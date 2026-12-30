@@ -454,7 +454,9 @@ streaming = false
   Masc_test_deps.write_sandbox_image_catalog ~base_path
     [ "base", Masc_test_deps.live_sandbox_image_tag ];
   Server_startup_state.mark_state_ready ();
-  Masc_test_deps.with_process_env Env_config.KeeperBootstrap.enabled_env (Some "true") f
+  Masc_test_deps.with_file_owned_values
+    [ Env_config.KeeperBootstrap.enabled_env, "true" ]
+    f
 ;;
 
 let up_status name wire =
@@ -623,7 +625,7 @@ let test_first_chat_after_create () =
        create ~name:manual ~mode:"manual" ~dry_run:false;
        no_owner manual;
        let disabled = "startup-disabled" in
-       Masc_test_deps.with_process_env Env_config.KeeperBootstrap.enabled_env (Some "false") (fun () ->
+       Masc_test_deps.with_saved_value Env_config.KeeperBootstrap.enabled_env "false" (fun () ->
          create ~name:disabled ~mode:"on_demand" ~dry_run:false);
        no_owner disabled;
        create ~name:keeper_name ~mode:"on_demand" ~dry_run:false;

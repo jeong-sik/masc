@@ -198,6 +198,10 @@ if ! SERVER_EXE="$(harness_find_server_exe "$ROOT_DIR" "${SERVER_EXE:-}")" \
   harness_print_log_tail "$LOG_FILE"
   exit 1
 fi
+if ! "$SERVER_EXE" config set --base-path "$BASE_PATH" autonomous.enabled=false >/dev/null; then
+  echo "FAIL: could not set autonomous.enabled=false for ${BASE_PATH}" >&2
+  exit 1
+fi
 AUTH_HEADER_FILE="$(harness_mktemp_file "masc-run-local-auth" ".headers")"
 printf 'Authorization: Bearer %s\n' "$OPERATOR_PAT" >"$AUTH_HEADER_FILE"
 unset OPERATOR_PAT
@@ -206,7 +210,6 @@ unset OPERATOR_PAT
   env \
     -u MASC_HOST \
     -u MASC_HTTP_PORT \
-    MASC_KEEPER_AUTONOMOUS_ENABLED=0 \
     bash "$RUN_LOCAL_SCRIPT" --target-dir "$BASE_PATH" --host 127.0.0.1 --port "$PORT"
 ) >"$LOG_FILE" 2>&1 &
 SERVER_PID="$!"

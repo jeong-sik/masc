@@ -9,8 +9,11 @@
 # failed every push for ~29 hours (#25663).
 #
 # Nothing here contacts a provider: every endpoint is an isolated dead port and
-# release-evidence.sh sets MASC_KEEPER_AUTONOMOUS_ENABLED=false. This fixture
+# [autonomous] enabled = false keeps spontaneous Keepers off. This fixture
 # only proves the installed binary boots and serves /health.
+
+[autonomous]
+enabled = false
 
 [runtime]
 default = "main"

@@ -791,7 +791,7 @@ def run(args):
             env.pop('DOCKER_CONFIG', None)
             if docker_host:
                 env['DOCKER_HOST'] = docker_host
-            env.update(HOME=str(home), MASC_KEEPER_AUTONOMOUS_ENABLED='true')
+            env.update(HOME=str(home))
             fixture.checkpoint_env = env
             require_checkpoint_inspector(fixture)
             command([binary, 'init', '--base-path', str(base)], env)
@@ -823,6 +823,8 @@ def run(args):
             content = content.replace('http://127.0.0.1:9/v1', model_endpoint)
             content = content.replace('streaming = true', 'streaming = false')
             (config / 'runtime.toml').write_text(content if not ssh else content + '\n' + ssh_config)
+            command([binary, 'config', 'set', '--base-path', str(base),
+                     'autonomous.enabled=true'], env)
             if ssh and args.ssh_disk_free_min_kib is not None:
                 command([binary, 'config', 'set', '--base-path', str(base),
                          f'{SSH_DISK_RESERVE_KEY}={args.ssh_disk_free_min_kib}'], env)

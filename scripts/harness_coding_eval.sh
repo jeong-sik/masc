@@ -227,13 +227,13 @@ declare_context_recovery_memory() {
   fi
 }
 
-# The copied config ships `https_port = 8938`, the port an installed server
-# already holds. The server reads that port from runtime.toml only, so the
-# isolated server turns its TLS listener off in this copy.
-turn_off_https_listener() {
+# The copied config ships `https_port = 8938` (which an installed server may
+# already hold) and `[autonomous] enabled = true`. The server reads both from
+# runtime.toml only, so the isolated server turns both off in this copy.
+configure_isolated_runtime() {
   if ! "${SERVER_EXE}" config set --base-path "${TARGET_DIR}" \
-    transport.https_port=0 >/dev/null; then
-    echo "coding eval failed: could not set [transport] https_port in ${CONFIG_DIR}/runtime.toml" >&2
+    transport.https_port=0 autonomous.enabled=false >/dev/null; then
+    echo "coding eval failed: could not set [transport] https_port and [autonomous] enabled in ${CONFIG_DIR}/runtime.toml" >&2
     exit 1
   fi
 }
@@ -249,7 +249,7 @@ prepare_live_environment() {
   mkdir -p "${TARGET_DIR}" "${CONFIG_DIR}"
   freeze_executables
   cp -R "${ROOT_DIR}/config/." "${CONFIG_DIR}"
-  turn_off_https_listener
+  configure_isolated_runtime
   # The eval Keeper names `base`, which the copied catalog lists with no build.
   # Promote the fixture image CI builds into Docker. The host file holds
   # builds only: the binary ships the names, `ocaml` included.
@@ -323,7 +323,6 @@ start_live_server() {
   # and may replace that binary after the experiment inputs have been frozen.
   SERVER_PID="$(
     unset OLLAMA_CLOUD_API_KEY
-    export MASC_HARNESS_KEEPER_AUTONOMOUS_ENABLED=0
     harness_start_server "${SERVER_EXE}" "${PORT}" "${TARGET_DIR}" "${SERVER_LOG}"
   )" || return 1
 

@@ -20,8 +20,7 @@ keeper_retry_sec = 30
 
 [autonomous]
 # Whether Keepers start on their own and take spontaneous (autonomous and
-# proactive) turns. MASC_KEEPER_AUTONOMOUS_ENABLED in the environment comes
-# first.
+# proactive) turns.
 enabled = true
 
 [reactive]

@@ -363,7 +363,6 @@ REPO_ENV_ROOT="$(resolve_repo_env_root)"
 
 # Caller-provided env must win over repo-local .env/.env.local files.
 for env_name in \
-    MASC_KEEPER_AUTONOMOUS_ENABLED \
     MASC_HTTP_PORT \
     MASC_HOST
 do
@@ -380,7 +379,6 @@ if [ "$REPO_ENV_ROOT" != "$SCRIPT_DIR" ]; then
 fi
 
 for env_name in \
-    MASC_KEEPER_AUTONOMOUS_ENABLED \
     MASC_HTTP_PORT \
     MASC_HOST
 do

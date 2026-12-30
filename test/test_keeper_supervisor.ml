@@ -1407,7 +1407,8 @@ let test_supervise_keepalive_wakes_ready_operation_drain () =
    publishes it. *)
 let test_sweep_counts_no_rejection_for_a_retained_keeper () =
   with_config_dir @@ fun ~base_dir config_dir ->
-  Masc_test_deps.with_process_env "MASC_KEEPER_AUTONOMOUS_ENABLED" (Some "false")
+  Masc_test_deps.with_file_owned_values
+    [ Env_config.KeeperBootstrap.enabled_env, "false" ]
   @@ fun () ->
   Eio_main.run @@ fun env ->
   ensure_test_runtime ();
@@ -2292,10 +2293,10 @@ let test_launch_fork_rejection_does_not_announce_running () =
 let test_on_demand_and_manual_launch_do_not_inject_bootstrap () =
   List.iter (fun mode -> assert_launch_bootstrap_policy ~mode ~expected_bootstrap:false ())
     [Masc.Keeper_activation_mode.On_demand; Manual];
-  Config_boot_overrides.reset_for_tests ();
-  Config_boot_overrides.set "MASC_KEEPER_AUTONOMOUS_ENABLED" "false";
-  Fun.protect ~finally:Config_boot_overrides.reset_for_tests (fun () ->
-    assert_launch_bootstrap_policy ~mode:Masc.Keeper_activation_mode.Autonomous ~expected_bootstrap:false ())
+  Masc_test_deps.with_file_owned_values
+    [ Env_config.KeeperBootstrap.enabled_env, "false" ]
+    (fun () ->
+      assert_launch_bootstrap_policy ~mode:Masc.Keeper_activation_mode.Autonomous ~expected_bootstrap:false ())
 
 let test_fork_rejection_preserves_replacement_lane () =
   Eio_main.run @@ fun env ->

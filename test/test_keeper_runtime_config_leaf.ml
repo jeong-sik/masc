@@ -162,10 +162,12 @@ let test_ignored_file_owned_env_warnings () =
   let set_pair_lookup = function
     | "MASC_MAX_BODY_BYTES" -> Some "1024"
     | "MASC_ATTACHMENT_MAX_BYTES" -> Some "2048"
+    | "MASC_KEEPER_AUTONOMOUS_ENABLED" -> Some "false"
     | _ -> None
   in
   check (list (pair string string)) "set Toml_only vars are reported in registry order"
-    [ "MASC_ATTACHMENT_MAX_BYTES", "attachments.max_bytes"
+    [ "MASC_KEEPER_AUTONOMOUS_ENABLED", "autonomous.enabled"
+    ; "MASC_ATTACHMENT_MAX_BYTES", "attachments.max_bytes"
     ; "MASC_MAX_BODY_BYTES", "transport.max_body_bytes"
     ]
     (K.ignored_file_owned_env_warnings ~env_lookup:set_pair_lookup ());

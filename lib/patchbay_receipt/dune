@@ -8,4 +8,4 @@
  (name masc_patchbay_receipt)
  (public_name masc.patchbay_receipt)
  (wrapped false)
- (libraries fs_compat masc.string_util))
+ (libraries masc.masc_entry fs_compat masc.string_util))

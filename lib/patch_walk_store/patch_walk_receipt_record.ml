@@ -74,7 +74,7 @@ let answer_of result = L.outcome_draft (outcome result)
 let statuses recipients = List.map (fun r -> r.status) recipients
 
 let receipts_dir ~masc_dir =
-  Filename.concat (Filename.concat masc_dir "patchbay") "walk-receipts"
+  Filename.concat (Filename.concat masc_dir Masc_entry.(name Patchbay)) "walk-receipts"
 
 let path_of_hex ~masc_dir hex =
   Filename.concat (receipts_dir ~masc_dir) (hex ^ ".json")

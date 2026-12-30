@@ -13,7 +13,7 @@ let port n =
   | None -> Error Invalid_port
 let to_int n = n
 let path base_path =
-  Filename.concat (Filename.concat (Common.masc_dir_from_base_path ~base_path) "config") Common.workspace_connection_file
+  Filename.concat (Filename.concat (Common.masc_dir_from_base_path ~base_path) Masc_entry.(name Config)) Common.workspace_connection_file
 let parse text =
   match Connection_toml.read_http_port text with
   | Ok None -> Ok None

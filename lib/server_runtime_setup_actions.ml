@@ -8,7 +8,7 @@ let error_message = function
   | Executable_path_unavailable error -> Runtime_official_cli_install.path_error_message error
 open Result.Syntax
 let config_path ~base_path =
-  Filename.concat (Filename.concat (Common.masc_dir_from_base_path ~base_path) "config") Config_dir_resolver.runtime_toml_filename
+  Filename.concat (Filename.concat (Common.masc_dir_from_base_path ~base_path) Masc_entry.(name Config)) Config_dir_resolver.runtime_toml_filename
 (* The person routes answer only error_message, and two callers keep only
    Ok, so the operator log written here is the one place the reason shows. *)
 module Parsed_config_map = Map.Make (String)

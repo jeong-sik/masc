@@ -162,7 +162,7 @@ let default_missing_root (inputs : inputs) =
   | Some base_path -> base_path_config_root ~cwd:inputs.cwd base_path
   | None ->
       let cwd = absolute_path_from ~cwd:inputs.cwd inputs.cwd in
-      Filename.concat (Common.masc_dir_from_base_path ~base_path:cwd) "config"
+      Filename.concat (Common.masc_dir_from_base_path ~base_path:cwd) Masc_entry.(name Config)
 
 let config_root_resolution (inputs : inputs) =
   let missing path warnings =

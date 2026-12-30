@@ -28,6 +28,7 @@
   patch_walk_store_write
   patch_walk_receipt_io)
  (libraries
+  masc.masc_entry
   eio
   unix
   yojson

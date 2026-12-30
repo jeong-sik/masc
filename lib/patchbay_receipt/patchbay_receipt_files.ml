@@ -43,7 +43,7 @@ module Make (Kind : Kind) = struct
 
   let receipts_dir ~masc_dir =
     Filename.concat
-      (Filename.concat masc_dir "patchbay")
+      (Filename.concat masc_dir Masc_entry.(name Patchbay))
       (Kind.noun ^ "-receipts")
 
   let receipt_path ~masc_dir ~request_id =

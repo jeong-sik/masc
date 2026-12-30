@@ -1,4 +1,5 @@
 module Fields = Json_decode_fields
+module Shape = Argument_shape
 module Ledger = Server_world_memory
 module Positions = Set.Make (Int)
 module States = Map.Make (struct
@@ -79,11 +80,11 @@ let kind = function
 
 let mask text = Secret_key_name.mask_read_text ~redact:Prose_text_mask.redact text
 
+let protected_text = Shape.checked (fun value -> Ok (mask value)) Shape.text
+
 let nonblank json name =
   let* value = Fields.required_string_field json name in
-  if String.equal (String.trim value) "" || not (String.is_valid_utf_8 value)
-  then Error (name ^ " must be nonblank text")
-  else Ok (mask value)
+  Shape.read protected_text name (`String value)
 ;;
 
 (* A protected value can cross the cut. Always mask a complete field first. *)
@@ -434,49 +435,44 @@ let numbered scene ~details n =
   `Assoc (if details then provider_field "text" row.text @ fields else fields)
 ;;
 
-let citation_numbers ~allowed json =
-  let* refs = Fields.required_list_field json "sources" in
-  let position = function
-    | `Int n when allowed n -> Ok n
-    | _ -> Error "reference outside the offered records"
-  in
-  let* sources = Fields.decode_list "sources" position refs in
-  if Positions.cardinal (Positions.of_list sources) = List.length sources
-  then Ok sources
-  else Error "expected distinct sources"
+(* A selector may return no sources. A narrator has to cite records it
+   saw. Both preserve the order of the model's distinct choices. *)
+let citations ~least ~most item =
+  Shape.many ~least ~most item
+  |> Shape.marked ("uniqueItems", `Bool true)
+  |> Shape.checked (fun ns ->
+    if Positions.cardinal (Positions.of_list ns) = List.length ns then Ok ns
+    else Error "expected distinct sources")
 ;;
 
-let sources_property =
-  "sources", `Assoc [ "type", string "array"; "items", `Assoc [ "type", string "integer" ] ]
+let requiring_one required sources =
+  let matches n = Result.is_ok (Shape.read required "source" (integer n)) in
+  sources
+  |> Shape.marked ("contains", Shape.schema required)
+  |> Shape.checked (fun ns ->
+    if List.exists matches ns then Ok ns
+    else Error "expected citations grounded in the requested records")
 ;;
 
-let step scene ~coverage ~stage ~input ~properties decode =
+let step scene ~coverage ~stage ~input response =
   let prompt = match stage with
     | Select -> Prompt_names.world_observer_select
     | Narrate -> Prompt_names.world_observer
     | Review -> Prompt_names.world_observer_review
   in
   let name = stage_name stage in
-  let names = List.map fst properties in
-  let schema =
-    `Assoc
-      [ "type", string "object"; "properties", `Assoc properties
-      ; "required", `List (List.map string names); "additionalProperties", `Bool false
-      ]
-  in
+  let schema = Shape.schema response in
   let message = `Assoc (("stage", string name) :: (scene.context @ input)) |> Yojson.Safe.to_string in
-  let decode json =
-    let* _ = Fields.object_fields ~context:name ~required:names json in
-    decode json
-  in
+  let decode = Shape.read response name in
   { stage; prompt; coverage; message; schema; decode }
 ;;
 
 let select scene { first; last } =
   let headings = List.init (last - first + 1) (fun i -> numbered scene ~details:false (first + i)) in
+  let position = Shape.whole ~least:first ~most:last in
+  let sources = citations ~least:0 ~most:(List.length headings) position in
   step scene ~coverage:Ledger.Catalog ~stage:Select
-    ~input:[ "catalog", `List headings ] ~properties:[ sources_property ]
-    (citation_numbers ~allowed:(fun n -> n >= first && n <= last))
+    ~input:[ "catalog", `List headings ] (Shape.closed (Shape.need "sources" sources))
 ;;
 
 let evidence scene ns = "evidence", `List (List.map (numbered scene ~details:true) ns)
@@ -492,30 +488,37 @@ let objections scene sources =
 ;;
 
 let narrate (scene : t) selected =
-  let selected, grounded =
+  let selected, least, required =
     match scene.target with
-    | Scene -> selected, (fun _ -> true)
-    | Matches count -> selected, List.exists (fun n -> n <= count)
-    | Pinned n -> List.init (Array.length scene.rows) succ, List.mem n
-    | Compare (first, last) ->
-      [first; last], (fun sources -> List.mem first sources && List.mem last sources)
+    | Scene -> selected, 1, None
+    | Matches last -> selected, 1, Some (Shape.whole ~least:1 ~most:last)
+    | Pinned n -> List.init (Array.length scene.rows) succ, 1, Some (Shape.whole ~least:n ~most:n)
+    (* Distinct choices from the two endpoints must include both. *)
+    | Compare (first, last) -> [first; last], 2, None
   in
   let allowed = Positions.of_list selected in
-  step scene ~coverage:(Ledger.Used selected) ~stage:Narrate
-    ~input:[ evidence scene selected ]
-    ~properties:[ "text", `Assoc [ "type", string "string" ]; sources_property ]
-    (fun json ->
-      let* text = nonblank json "text" in
-      let* sources = citation_numbers ~allowed:(fun n -> Positions.mem n allowed) json in
-      if List.is_empty sources || not (grounded sources)
-      then Error "expected citations grounded in the requested records"
-      else
-        let objections = objections scene sources in
-        let extra = List.filter (fun n -> not (Positions.mem n allowed)) objections in
-        let accounted = Positions.of_list (sources @ objections) in
-        let other_memory = List.filter (fun n ->
-          scene.rows.(n - 1).kind = Memory && not (Positions.mem n accounted)) selected in
-        Ok { selected = selected @ extra; text; sources; objections; other_memory })
+  let position =
+    Shape.count
+    |> Shape.marked ("enum", numbers (Positions.elements allowed))
+    |> Shape.checked (fun n ->
+      if Positions.mem n allowed then Ok n else Error "reference outside the offered records")
+  in
+  let choices = citations ~least ~most:(Positions.cardinal allowed) position in
+  let choices = match required with
+    | None -> choices
+    | Some focus -> requiring_one focus choices
+  in
+  let response = Shape.(closed (
+    let+ text = need "text" protected_text
+    and+ sources = need "sources" choices in
+    let objections = objections scene sources in
+    let extra = List.filter (fun n -> not (Positions.mem n allowed)) objections in
+    let accounted = Positions.of_list (sources @ objections) in
+    let other_memory = List.filter (fun n ->
+      scene.rows.(n - 1).kind = Memory && not (Positions.mem n accounted)) selected in
+    { selected = selected @ extra; text; sources; objections; other_memory }))
+  in
+  step scene ~coverage:(Ledger.Used selected) ~stage:Narrate ~input:[ evidence scene selected ] response
 ;;
 
 let review scene draft =
@@ -530,22 +533,11 @@ let review scene draft =
   let input = input
     |> include_records "counterevidence" draft.objections
     |> include_records "other_memory" draft.other_memory in
-  let verdict =
-    `Assoc
-      [ "type", string "string"
-      ; "enum", `List (List.map string [ "supported"; "unsupported"; "insufficient" ])
-      ]
+  let verdict = Shape.one_of
+      [ "supported", Supported; "unsupported", Unsupported; "insufficient", Insufficient ]
   in
-  step scene ~coverage:(Ledger.Used draft.selected) ~stage:Review
-    ~input
-    ~properties:[ "verdict", verdict ]
-    (fun json ->
-      let* verdict = Fields.required_string_field json "verdict" in
-      match verdict with
-      | "supported" -> Ok Supported
-      | "unsupported" -> Ok Unsupported
-      | "insufficient" -> Ok Insufficient
-      | _ -> Error "unknown verdict")
+  step scene ~coverage:(Ledger.Used draft.selected) ~stage:Review ~input
+    (Shape.closed (Shape.need "verdict" verdict))
 ;;
 
 let publish scene ~selectors ~narrator ~reviewer draft =

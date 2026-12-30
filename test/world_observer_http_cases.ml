@@ -37,18 +37,61 @@ let scene ?(mode = "observe") ?(question = `Null) ?(focus = `Null) ?compare_to ?
         ] @ comparison @ range @ limits @ picked))
 ;;
 
+let check_response_scope input schema =
+  let properties = Json.member "properties" schema in
+  let sources = Json.member "sources" properties in
+  let number name row = Json.(member name row |> to_int) in
+  let bounds row = number "minimum" row, number "maximum" row in
+  let lengths minimum maximum =
+    check (pair int int) "number of citations in this request" (minimum, maximum)
+      (number "minItems" sources, number "maxItems" sources);
+    check bool "a source cannot count twice" true Json.(member "uniqueItems" sources |> to_bool)
+  in
+  match field "stage" input with
+  | "select" ->
+    let page = numbers "catalog" input in
+    lengths 0 (List.length page);
+    check (pair int int) "a split page uses the original positions"
+      (List.hd page, List.hd (List.rev page)) (bounds (Json.member "items" sources))
+  | "narrate" ->
+    let seen = List.sort Int.compare (numbers "evidence" input) in
+    let required = Json.member "contains" sources in
+    check (list int) "only records sent to this narrator" seen (ids "enum" (Json.member "items" sources));
+    (match Json.member "compare_to" input, Json.member "focus" input, Json.member "memory_matches" input with
+     | `Int _, _, _ -> lengths 2 2
+     | _, `Int n, _ ->
+       lengths 1 (List.length seen);
+       check (pair int int) "the pinned record is required" (n, n) (bounds required)
+     | _, _, `Int last ->
+       lengths 1 (List.length seen);
+       check (pair int int) "a linked objection alone does not answer a search" (1, last) (bounds required)
+     | _ -> lengths 1 (List.length seen))
+  | "review" ->
+    check (list string) "the only review outcomes" ["supported"; "unsupported"; "insufficient"]
+      (Json.filter_string (entries "enum" (Json.member "verdict" properties)))
+  | _ -> fail "unexpected stage"
+;;
+
 let sent call =
   check bool "the observer never gets tools" true (List.mem (Json.member "tools" call) [ `Null; `List [] ]);
-  let user = List.find (fun row -> Json.member "role" row = `String "user") (entries "messages" call) in
-  let words =
+  let users = List.filter (fun row -> Json.member "role" row = `String "user") (entries "messages" call) in
+  let content user =
     match Json.member "content" user with
     | `String text -> text
     | `List parts -> String.concat "" (List.map (field "text") parts)
     | _ -> fail "no observation"
   in
+  let words, instruction = match List.map content users with
+    | [words; instruction] -> words, instruction
+    | _ -> fail "expected an observation and the Exact response instruction"
+  in
   check bool "no secret crossed the provider boundary" false
     (String_util.contains_substring words "synthetic-private");
-  Yojson.Safe.from_string words
+  let input = Yojson.Safe.from_string words in
+  let start = String.index instruction '{' in
+  let schema = Yojson.Safe.from_string (String.sub instruction start (String.length instruction - start)) in
+  check_response_scope input schema;
+  input
 ;;
 
 let written = function
@@ -413,6 +456,8 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
         let invalid = narrate "invented" ns in
         ignore (request 503 pinned [ invalid; invalid ]))
       [ [ 1 ]; [ 2; 3 ]; [ 2; 2 ]; [] ];
+    ignore (request 503 pinned
+      [ narrate "\u{3000}" [2]; reply ["text", `String "draft"; refs [2]; "extra", `Bool true] ]);
     let compared, _ =
       request 200 (compare (memory 7) 2) [ narrate "one side" [ 1 ]; narrate "both" [ 1; 2 ]; supported ]
     in
@@ -474,6 +519,11 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
       [ "unsupported"; "insufficient" ];
     ignore (request 503 whole [ select [ 103 ]; wrong; review "unknown"; review "unknown" ]);
     let pages = scene [ board; memory 3; memory 4; memory 5 ] in
+    let sparse, _ =
+      request 200 pages
+        [ select [1; 4]; narrate "not in this selection" [2]; narrate "r5" [4]; supported ]
+    in
+    check (list int) "a hole between selected positions is not a citation" [4] (ids "sources" sparse);
     let answer, sent =
       request 200 pages
         [ too_large; too_large; select []; select [ 4 ]; narrate "r5" [ 4 ]; supported ]

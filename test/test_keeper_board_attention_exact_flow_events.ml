@@ -35,17 +35,19 @@ let run_eio_with_http_pool f =
 let with_first_pass
       ?(job = Runtime_schema.Board_attention)
       ?(excluded_keepers = [])
+      ?(reserves = [])
       ~endpoint
       f
   =
+  let server endpoint =
+    { Runtime_schema.endpoint; model = "requested-model"; api_key_env = "BOARD_REVIEW_TEST_KEY" }
+  in
   Masc_test_deps.with_process_env "BOARD_REVIEW_TEST_KEY" (Some "test-system_one-key") (fun () ->
     Masc_test_deps.with_system_one_policy
       { (Masc_test_deps.shipped_system_one ()) with
         excluded_keepers;
         context_review = Runtime_schema.equal_system_one_job job Context_review;
-        routes =
-          [ job, Decision_servers
-              ({ Runtime_schema.endpoint; model = "requested-model"; api_key_env = "BOARD_REVIEW_TEST_KEY" }, []) ]
+        routes = [ job, Decision_servers (server endpoint, List.map server reserves) ]
       }
       f)
 ;;
@@ -98,6 +100,52 @@ let last_log_seq () =
   match Log.Ring.recent ~limit:1 () with
   | (entry : Log.Ring.entry) :: _ -> entry.seq
   | [] -> -1
+;;
+
+let check_private_values_absent ~since_seq values =
+  let entries = Log.Ring.recent ~limit:1000 ~module_filter:"Keeper" ~since_seq () in
+  List.iter (fun value ->
+    Alcotest.(check bool) "no private server value in a Keeper message or its details" false
+      (List.exists (fun (entry : Log.Ring.entry) ->
+         String_util.contains_substring (entry.message ^ Yojson.Safe.to_string entry.details) value)
+         entries)) values
+;;
+
+let fanout_entry ~since_seq (candidate : Candidate.candidate) =
+  Log.Ring.recent ~limit:1000 ~module_filter:"Keeper" ~since_seq ~order:`Oldest_first ()
+  |> List.filter_map (fun (entry : Log.Ring.entry) ->
+    match json_string_field "post_id" entry.details, json_field "system_one" entry.details with
+    | Some post_id, Some receipt when String.equal post_id candidate.signal.post_id ->
+      Some (entry.details, receipt)
+    | _ -> None)
+  |> function
+  | [ entry ] -> entry
+  | entries -> Alcotest.failf "expected one Board event, found %d" (List.length entries)
+;;
+
+let check_visits name receipt expected =
+  let open Yojson.Safe.Util in
+  let observed =
+    member name receipt |> to_list |> List.map (fun visit ->
+      let target = member "destination" visit in
+      (member "destination_uri" target |> to_string, member "model" target |> to_string),
+      (member "reason" visit |> to_string))
+  in
+  Alcotest.(check (list (pair (pair string string) string))) name expected observed
+;;
+
+let check_receipt receipt ~kind ~order ~requested ~endpoint ~model ~body ~passed_over =
+  Alcotest.(check (option string)) "route kind" (Some kind) (json_string_field "kind" receipt);
+  Alcotest.(check (option string)) "effective order" order (json_string_field "order" receipt);
+  Alcotest.(check (option string)) "requested model" (Some requested)
+    (json_string_field "requested_model" receipt);
+  let provenance = Yojson.Safe.Util.member "provenance" receipt in
+  Alcotest.(check bool) "only a confirmed model is named" true
+    (json_field "model" provenance = Some model);
+  List.iter (fun (name, expected) ->
+    Alcotest.(check (option string)) name (Some expected) (json_string_field name provenance))
+    [ "endpoint", endpoint; "request_body_sha256", Agent_core_sha256.hex body ];
+  check_visits "passed_over" receipt passed_over
 ;;
 
 (* The [system_one] details of every terminal entry the flow logged for this
@@ -237,14 +285,18 @@ let expected_first_pass_provenance run : Candidate.system_one_provenance =
       (List.length bodies)
 ;;
 
-let check_terminal_provenance label run provenance =
+let check_terminal_provenance label run (provenance : Candidate.system_one_provenance) =
   match run.terminal_first_pass with
   | [ first_pass ] ->
-    Alcotest.(check bool)
-      (label ^ ": terminal evidence repeats the request provenance")
-      true
-      (json_field "provenance" first_pass
-       = Some (Candidate.system_one_provenance_to_yojson provenance))
+    let recorded = Yojson.Safe.Util.member "provenance" first_pass in
+    Alcotest.(check (option string)) (label ^ ": destination")
+      (Some provenance.destination_uri) (json_string_field "endpoint" recorded);
+    Alcotest.(check (option string)) (label ^ ": request digest")
+      (Some provenance.request_body_sha256) (json_string_field "request_body_sha256" recorded);
+    Alcotest.(check (option string)) (label ^ ": submitted model")
+      (Some "requested-model") (json_string_field "requested_model" first_pass);
+    Alcotest.(check bool) (label ^ ": a different server-reported model stays private") true
+      (json_field "model" recorded = Some `Null)
   | _ -> Alcotest.failf "%s: terminal evidence is missing" label
 ;;
 
@@ -327,7 +379,9 @@ let test_board_without_a_route_uses_only_full_judgment () =
       ~first_pass_choice:"not_relevant" ~first_pass_confidence:1. ()
   in
   check_judged_by_the_llm_lane ~first_requests:0 "only context review has a server" run;
-  check_terminal_first_pass "unconfigured" ~answer:"off" ~rejudged:None run
+  check_terminal_first_pass "unconfigured" ~answer:"off" ~rejudged:None run;
+  Alcotest.(check (list (option string))) "the gate explains why there was no first request"
+    [ Some "route_unconfigured" ] (List.map (json_string_field "reason") run.terminal_first_pass)
 ;;
 
 let discovery_comment_with_parent ~parent_id name =
@@ -524,7 +578,11 @@ let test_first_pass_invalid_confidence_is_judged_again () =
     let run = execute_behind_first_pass ~name:"board-attention-first-invalid-confidence"
         ~first_pass_choice:"relevant" ~first_pass_confidence:confidence () in
     check_judged_by_the_llm_lane "invalid confidence" run;
-    check_terminal_first_pass "invalid confidence" ~answer:"failed" ~rejudged:None run)
+    check_terminal_first_pass "invalid confidence" ~answer:"failed" ~rejudged:None run;
+    match run.terminal_first_pass with
+    | [ entry ] -> check_visits "attempts" entry
+        [ (run.first_pass_destination, "requested-model"), "response_unusable" ]
+    | _ -> Alcotest.fail "no evidence of the unusable answer")
     [-0.1; 1.5]
 ;;
 
@@ -599,9 +657,16 @@ let test_first_pass_low_confidence_cli_fallback_is_in_the_terminal_entry () =
 ;;
 
 let test_first_pass_choice_outside_the_question_is_judged_again () =
-  let run = execute_behind_first_pass ~name:"board-attention-first-unknown-choice" ~first_pass_choice:"maybe" () in
+  let since_seq = last_log_seq () in
+  let private_label = "unoffered-private-label" in
+  let run = execute_behind_first_pass ~name:"board-attention-first-unknown-choice"
+      ~first_pass_choice:private_label () in
   check_judged_by_the_llm_lane "unknown choice" run;
-  check_terminal_first_pass "unknown choice" ~answer:"failed" ~rejudged:None run
+  check_terminal_first_pass "unknown choice" ~answer:"failed" ~rejudged:None run;
+  check_terminal_provenance "unknown choice" run (expected_first_pass_provenance run);
+  Alcotest.(check (list (option string))) "a fixed failure reason" [Some "invalid_choice"]
+    (List.map (json_string_field "reason") run.terminal_first_pass);
+  check_private_values_absent ~since_seq [ private_label; "server-choice" ]
 ;;
 
 (* The adapter alone, against the same stand-in: the request offers the two
@@ -1062,6 +1127,9 @@ let test_first_pass_event_fanout_settles_and_defers () =
     let relevant = make_keeper "delta" in
     let excluded = make_keeper "excluded" in
     let missing = make_keeper "missing" in
+    let invalid = make_keeper "invalid" in
+    let candidates = [first; second; third; relevant; excluded; missing; invalid] in
+    let private_model = "private-echo-in-model" and private_choice = "private-echo-in-choice" in
     let answer choice confidence =
       `Assoc [ "type", `String "choice"; "choice", `String choice
              ; "probabilities", `Assoc
@@ -1070,52 +1138,61 @@ let test_first_pass_event_fanout_settles_and_defers () =
              ; "confidence", `Float confidence ]
     in
     let response = Yojson.Safe.to_string (`Assoc
-      [ "model", `String "server-choice"
+      [ "model", `String private_model
       ; "answers", `Assoc
           [first.candidate_id, answer "not_relevant" 1.0
           ;second.candidate_id, answer "uncertain" 1.0
           ;third.candidate_id, answer "not_relevant" 0.0
+          ;invalid.candidate_id, answer private_choice 1.0
           ;relevant.candidate_id, answer "relevant" 1.0] ]) in
     let first_pass = Fixture.start_server ~sw ~net ~clock (Fixture.Reply response) in
     with_first_pass ~excluded_keepers:["excluded"] ~endpoint:first_pass.base_url (fun () ->
       List.iter (fun c -> match Candidate.record ~base_path c with
         | Candidate.Recorded _ -> ()
         | Candidate.Duplicate _ | Candidate.Record_error _ -> Alcotest.fail "record failed")
-        [first; second; third; relevant; excluded; missing];
+        candidates;
       let since_seq = last_log_seq () in
       Eio.Switch.run (fun batch_sw ->
-        Keeper_board_attention_fanout.dispatch ~sw:batch_sw ~clock ~base_path [first; second; third; relevant; excluded; missing]);
+        Keeper_board_attention_fanout.dispatch ~sw:batch_sw ~clock ~base_path candidates);
+      check_private_values_absent ~since_seq [ private_model; private_choice; "test-system_one-key" ];
       let load c = match Candidate.load_candidates ~base_path ~keeper_name:c.Candidate.keeper_name with
         | Ok [c] -> c
         | _ -> Alcotest.fail "candidate ledger missing" in
       (match (load first).status with
        | Candidate.Consumed { resolution = Candidate.Judged_and_delivered { delivery = Candidate.Not_relevant; judgment }; _ } ->
          (match judgment.source with
-          | Candidate.Vendor_system_one _ -> ()
+          | Candidate.Vendor_system_one source ->
+            Alcotest.(check string) "the durable answer still names the responding server's model"
+              private_model source.answering_model_id
           | _ -> Alcotest.fail "wrong judgment source")
        | _ -> Alcotest.fail "confident answer did not settle");
       List.iter (fun c ->
         (match (load c).status with Candidate.Pending _ -> () | _ -> Alcotest.fail "review candidate consumed");
         match Keeper_board_attention_partition.load ~base_path ~keeper_name:c.keeper_name with
         | Ok [{ state = Keeper_board_attention_partition.Ready; _ }] -> ()
-        | _ -> Alcotest.fail "review partition not returned to worker") [second; third; missing];
+        | _ -> Alcotest.fail "review partition not returned to worker") [second; third; missing; invalid];
       (match (load excluded).status with Candidate.Pending _ -> () | _ -> Alcotest.fail "excluded candidate judged");
       (match (load relevant).status with Candidate.Pending _ -> () | _ -> Alcotest.fail "relevant delivery bypassed owner");
       (match Partition.load ~base_path ~keeper_name:relevant.keeper_name with
        | Ok [{ state = Partition.Completed _; _ }] -> ()
        | _ -> Alcotest.fail "relevant completion not durable");
-      (match
-         Log.Ring.recent ~limit:1000 ~module_filter:"Keeper" ~since_seq ~order:`Oldest_first ()
-         |> List.filter_map (fun (entry : Log.Ring.entry) -> json_field "answers" entry.details)
-       with
-       | [ `List answers ] ->
-         let said (c : Candidate.candidate) =
+      let event, receipt = fanout_entry ~since_seq first in
+      (match json_field "answers" event with
+       | Some (`List answers) ->
+         let row (c : Candidate.candidate) =
            List.find_opt
              (fun answer -> json_field "candidate_id" answer = Some (`String c.candidate_id))
              answers
+         in
+         let said c =
+           row c
            |> Option.map (fun answer ->
              json_field "answer" answer, json_field "confidence" answer)
          in
+         List.iter (fun (c, reason) ->
+             Alcotest.(check (option string)) "typed per-candidate failure" (Some reason)
+               (Option.bind (row c) (json_string_field "reason")))
+           [ missing, "missing_answer"; invalid, "invalid_choice" ];
          List.iter
            (fun (name, c, expected) ->
               Alcotest.(check bool) ("the event's row keeps the answer: " ^ name) true
@@ -1125,14 +1202,17 @@ let test_first_pass_event_fanout_settles_and_defers () =
            ; "under the floor", third, Some (Some (`String "not_relevant"), Some (`Float 0.0))
            ; "relevant", relevant, Some (Some (`String "relevant"), Some (`Float 1.0))
            ; "no answer", missing, Some (Some (`String "failed"), None)
+           ; "invalid answer", invalid, Some (Some (`String "failed"), None)
            ; "never asked", excluded, None
            ]
        | _ -> Alcotest.fail "the event did not leave one row of answers");
       match Fixture.request_bodies first_pass with
       | [body] ->
+        check_receipt receipt ~kind:"servers" ~order:None ~requested:"requested-model"
+          ~endpoint:first_pass.base_url ~model:`Null ~body ~passed_over:[];
         let json = Yojson.Safe.from_string body in
         let questions = Yojson.Safe.Util.(json |> member "questions" |> to_assoc) in
-        Alcotest.(check int) "one request carries eligible questions" 5 (List.length questions);
+        Alcotest.(check int) "one request carries eligible questions" 6 (List.length questions);
         Alcotest.(check bool) "excluded keeper is not sent" false (List.mem_assoc excluded.candidate_id questions);
         Alcotest.(check bool) "signal-only state" true
           (Yojson.Safe.Util.member "state" json = `Assoc ["signal", Candidate.signal_to_yojson first.signal])
@@ -1143,13 +1223,24 @@ let test_first_pass_event_fanout_failure_releases_claim () =
   run_eio_with_http_pool (fun ~sw ~net ~clock ->
     with_temp_base "board-event-fanout-failure" @@ fun base_path ->
     let c = thread_reply "failed-event" in
+    let limited = Fixture.start_server ~sw ~net ~clock
+        (Fixture.Reply_with (fun _ _ -> `Too_many_requests, "private-echo test-system_one-key")) in
     let first_pass = Fixture.start_server ~sw ~net ~clock (Fixture.Reply "{}") in
-    with_first_pass ~endpoint:first_pass.base_url (fun () ->
+    with_first_pass ~endpoint:limited.base_url ~reserves:[first_pass.base_url] (fun () ->
       (match Candidate.record ~base_path c with
        | Candidate.Recorded _ -> ()
        | _ -> Alcotest.fail "record failed");
+      let since_seq = last_log_seq () in
       Eio.Switch.run (fun batch_sw ->
         Keeper_board_attention_fanout.dispatch ~sw:batch_sw ~clock ~base_path [c]);
+      let _, receipt = fanout_entry ~since_seq c in
+      Alcotest.(check int) "the primary was tried" 1 (Fixture.post_count limited);
+      check_visits "attempts" receipt
+        [ (limited.base_url, "requested-model"), "rate_limited"
+        ; (first_pass.base_url, "requested-model"), "response_unusable" ];
+      Alcotest.(check bool) "no invented source on exhaustion" true
+        (Option.is_none (json_field "provenance" receipt));
+      check_private_values_absent ~since_seq [ "private-echo"; "test-system_one-key" ];
       check_other_reply (first_pass_signal (Fixture.request_bodies first_pass));
       (match Candidate.load_candidates ~base_path ~keeper_name:c.keeper_name with
        | Ok [{ status = Candidate.Pending _; _ }] -> ()
@@ -1216,7 +1307,7 @@ let test_first_pass_adapter_sends_the_decisions_and_reads_not_relevant () =
       Fixture.start_server ~sw ~net ~clock (Fixture.Reply (first_pass_response ~choice:"not_relevant" ()))
     in
     with_first_pass ~endpoint:first_pass.base_url (fun () ->
-      let judged =
+      let receipt, judged =
         match
           System_one_board_attention.judge_candidate
             ~clock
@@ -1229,18 +1320,18 @@ let test_first_pass_adapter_sends_the_decisions_and_reads_not_relevant () =
             ~candidate
             ()
         with
-        | Ok judged -> judged
-        | Error detail ->
-          Alcotest.failf "the not_relevant answer did not decode: %s" detail
+        | Ok answer -> answer
+        | Error failure -> Alcotest.fail (System_one_board_attention.failure_detail failure)
       in
+      let provenance = System_one_board_attention.provenance receipt in
       Alcotest.(check string)
         "the destination used by the adapter"
         first_pass.base_url
-        judged.provenance.destination_uri;
+        provenance.destination_uri;
       Alcotest.(check string)
         "the model named in the decision response"
         "server-choice"
-        judged.provenance.answering_model_id;
+        provenance.answering_model_id;
       (match judged.assessment with
        | System_one_board_attention.Decided { Judgment.decision = Judgment.Not_relevant; _ } -> ()
        | System_one_board_attention.Decided { Judgment.decision = Judgment.Relevant; _ }
@@ -1255,7 +1346,7 @@ let test_first_pass_adapter_sends_the_decisions_and_reads_not_relevant () =
         Alcotest.(check string)
           "the adapter hashes the exact serialized body"
           (Agent_core_sha256.hex body)
-          judged.provenance.request_body_sha256;
+          provenance.request_body_sha256;
         let request_json = Yojson.Safe.from_string body in
         let state, relevance =
           match request_json with
@@ -1330,11 +1421,17 @@ let test_missing_board_policy_never_dispatches () =
     Alcotest.(check bool) "missing shared policy rejects one System One question" true
       (Result.is_error (System_one_board_attention.judge_candidate ~clock ~destinations ~candidate ()));
     Alcotest.(check bool) "missing shared policy rejects a System One batch" true
-      (Result.is_error (System_one_board_attention.judge_candidates ~clock ~destinations ~candidates:[candidate] ()));
+      (Result.is_error (System_one_board_attention.judge_candidates ~clock ~destinations ~candidates:(candidate, []) ()));
     Alcotest.(check int) "no System One dispatch without policy" 0 (Fixture.post_count first_pass);
     match prepare_exact ~net:(Some net) candidate with
     | Error (Exact_flow.Prompt_contract_unavailable _) -> ()
     | Error _ | Ok _ -> Alcotest.fail "full lane did not expose its unavailable prompt contract")))
+;;
+
+let decision_client_seats () =
+  match Runtime_official_client_seats.scheduler ~provider_id:"decision_client" with
+  | Some scheduler -> scheduler
+  | None -> Alcotest.fail "no seats for the decision client"
 ;;
 
 (* The client never starts: another request is holding its sole permit.
@@ -1346,10 +1443,7 @@ let check_exclusion_while_queued ~sw ~clock ~keeper_id ~http_route =
     | Ok route -> route
     | Error reason -> Alcotest.fail (System_one_config.unavailable_reason_to_string reason)
   in
-  let seats = match Runtime_official_client_seats.scheduler ~provider_id:"decision_client" with
-    | Some scheduler -> scheduler
-    | None -> Alcotest.fail "no seats for the decision client"
-  in
+  let seats = decision_client_seats () in
   let evaluate destinations =
     let question = System_one_types.Choice
         { instructions = "Choose"; criteria = [ "yes", None; "no", None ] } in
@@ -1373,6 +1467,75 @@ let check_exclusion_while_queued ~sw ~clock ~keeper_id ~http_route =
   withdrawn (Eio.Promise.await_exn pending);
   Alcotest.(check int) "the cancelled question left the client queue" 0 (Seats.snapshot seats).queue_length;
   withdrawn (evaluate http_route)
+;;
+
+let board_route keeper_id =
+  match System_one_config.for_keeper (System_one_config.current ()) Board_attention ~keeper_id with
+  | Ok route -> route
+  | Error reason -> Alcotest.fail (System_one_config.unavailable_reason_to_string reason)
+;;
+
+let check_order_receipt destinations reserve order reason receipt =
+  match System_one_client.identify_all destinations, List.rev (Fixture.request_bodies reserve) with
+  | (primary, [ selected ]), body :: _ ->
+    check_receipt receipt ~kind:"order" ~order:(Some order) ~requested:selected.model
+      ~endpoint:selected.destination_uri ~model:(`String selected.model) ~body
+      ~passed_over:[ (primary.destination_uri, primary.model), reason ]
+  | _ -> Alcotest.fail "missing primary or reserve request"
+;;
+
+(* A busy official client and one with a future reset both give way to the
+   HTTP account. Neither was asked. Only the reset belongs to the account. *)
+let check_mixed_order ~clock ~base_path ~reserve ~response
+    (item : Candidate.candidate) (peer : Candidate.candidate) =
+  let policy = (Option.get (Runtime.source_config ())).system_one in
+  Masc_test_deps.with_system_one_policy
+    { policy with routes = [ Board_attention, Model_order "mixed" ] } @@ fun () ->
+  let destinations = board_route item.keeper_name in
+  let primary, _ = System_one_client.identify_all destinations in
+  let client_outcome () = List.assoc_opt primary (System_one_client.destination_outcomes ()) in
+  let prior = client_outcome () in
+  let check_reason = check_order_receipt destinations reserve "mixed" in
+  let lane = List.find (fun lane -> Runtime_lane.id lane = "mixed") (Runtime.lanes ()) in
+  let client = match Runtime_lane.ordered_candidates lane with
+    | [ id; _ ] -> Option.get (Runtime.get_runtime_by_id id)
+    | _ -> Alcotest.fail "expected an official client and one HTTP account"
+  in
+  let held = candidate "order-held" in
+  response := Fixture.openai_response (`Assoc [ "relevance", `String "not_relevant" ]);
+  Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
+    Runtime_quota_window.note_exhausted ~source:Runtime_quota_window.Provider_quota_refused
+      ~scope:(Runtime_instance.quota_scope_of_runtime client) ~resets_at:(Time_compat.now () +. 3600.);
+    match System_one_board_attention.judge_candidate ~clock ~destinations ~candidate:held () with
+    | Ok (receipt, _) ->
+      check_reason "account_held" (`Assoc (System_one_board_attention.receipt_fields receipt))
+    | Error failure -> Alcotest.fail (System_one_board_attention.failure_detail failure));
+  let a = item.candidate_id, `String "relevant" in
+  let b = peer.candidate_id, `String "uncertain" in
+  response := Fixture.openai_response (`Assoc [ b; a ]);
+  List.iter (fun c ->
+    match Candidate.record ~base_path c with
+    | Candidate.Recorded _ -> ()
+    | _ -> Alcotest.fail "batch candidate was not recorded") [ item; peer ];
+  let since_seq = last_log_seq () in
+  let before = Fixture.post_count reserve in
+  Eio.Time.with_timeout_exn clock Fixture.fixture_wait_seconds (fun () ->
+    Llm_provider.Slot_scheduler.with_permit ~admission_class:Standard (decision_client_seats ()) (fun () ->
+      Eio.Switch.run (fun batch_sw ->
+        Keeper_board_attention_fanout.dispatch ~sw:batch_sw ~clock ~base_path [ item; peer ])));
+  Alcotest.(check int) "both candidates share one reserve request" (before + 1) (Fixture.post_count reserve);
+  let event, receipt = fanout_entry ~since_seq item in
+  check_reason "seats_full" receipt;
+  Alcotest.(check bool) "neither skip marks the client as refusing" true (client_outcome () = prior);
+  let answers = Yojson.Safe.Util.(member "answers" event |> to_list) in
+  List.iter (fun (id, choice) ->
+    match List.find_opt (fun row -> json_string_field "candidate_id" row = Some id) answers with
+    | Some row when json_field "answer" row = Some choice && json_field "confidence" row = Some `Null -> ()
+    | _ -> Alcotest.fail "the batch did not match the decisions by candidate ID") [ a; b ];
+  match Partition.load ~base_path ~keeper_name:item.keeper_name,
+        Partition.load ~base_path ~keeper_name:peer.keeper_name with
+  | Ok [{ state = Partition.Completed _; _ }], Ok [{ state = Partition.Ready; _ }] -> ()
+  | _ -> Alcotest.fail "only the uncertain answer should return to review"
 ;;
 
 (* Publish all three loopback accounts from runtime.toml, as at boot.
@@ -1429,7 +1592,7 @@ command = "/usr/bin/true"
 max-concurrent = 1
 [runtime.services.claude-code]
 accounts = ["decision_client"]
-[runtime.services.claude-code.models.claude-sonnet-5]
+[runtime.services.claude-code.models.claude-haiku-5-5]
 max-context = 200000
 [runtime.services.openrouter]
 accounts = ["primary", "reserve", "full"]
@@ -1441,7 +1604,12 @@ steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash", accounts = ["fu
 [runtime.orders.triage]
 steps = [{ service = "openrouter", model = "z-ai/glm-5.3-flash", accounts = ["primary", "reserve"] }]
 [runtime.orders.review]
-steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
+steps = [{ service = "claude-code", model = "claude-haiku-5-5" }]
+[runtime.orders.mixed]
+steps = [
+  { service = "claude-code", model = "claude-haiku-5-5" },
+  { service = "openrouter", model = "z-ai/glm-5.3-flash", accounts = ["reserve"] },
+]
 [system_one]
 order = "main"
 context_review = true
@@ -1475,6 +1643,8 @@ context_review = "review"
         (Fixture.post_count reserve) (Fixture.post_count full) (Exact_flow.error_detail error)
   in
   let item = candidate "order-chooses" in
+  let destinations = board_route item.keeper_name in
+  let check_order = check_order_receipt destinations reserve "triage" "response_unusable" in
   let since_seq = last_log_seq () in
   let before = board_attention_run_ids () in
   let decided = execute item in
@@ -1488,7 +1658,7 @@ context_review = "review"
   Alcotest.(check int) "the invalid label advanced within the order" 1 (Fixture.post_count rejected);
   Alcotest.(check int) "a complete order judgment needs no second judgment" 0 (Fixture.post_count full);
   (match terminal_first_pass_entries ~since_seq ~candidate_id:item.candidate_id with
-   | [ evidence ] when json_field "confidence" evidence = Some `Null -> ()
+   | [ evidence ] when json_field "confidence" evidence = Some `Null -> check_order evidence
    | _ -> Alcotest.fail "order choice was given invented confidence");
   response := respond "uncertain";
   let before = board_attention_run_ids () in
@@ -1510,14 +1680,8 @@ context_review = "review"
    | _ -> Alcotest.fail "the first model alone would have woken a reader for an unrelated comment");
   (match terminal_first_pass_entries ~since_seq:since_comment ~candidate_id:comment.candidate_id with
    | [ entry ] when json_string_field "answer" entry = Some "comment_review"
-                    && json_field "confidence" entry = Some `Null -> ()
+                    && json_field "confidence" entry = Some `Null -> check_order entry
    | _ -> Alcotest.fail "the order's comment review lost its reason or invented confidence");
-  let destinations =
-    match System_one_config.for_keeper (System_one_config.current ()) Board_attention
-            ~keeper_id:item.keeper_name with
-    | Ok route -> route
-    | Error reason -> Alcotest.fail (System_one_config.unavailable_reason_to_string reason)
-  in
   let outcomes = System_one_client.destination_outcomes () in
   (match System_one_client.evaluate ~clock ~destinations ~state:`Null ~questions:[] () with
    | Error ({ first_attempt = { refusal = Not_dispatched _; _ }; later_attempts = [] } as failure) ->
@@ -1533,20 +1697,13 @@ context_review = "review"
         `Assoc [ "lane_keeper_name", `String "beta"; "board_interests", `List [ `String "docs" ] ]
     }
   in
-  let batch fields =
-    response := Fixture.openai_response (`Assoc fields);
-    System_one_board_attention.judge_candidates ~clock ~destinations ~candidates:[ item; peer ] ()
-  in
   let a = item.candidate_id, `String "relevant" in
   let b = peer.candidate_id, `String "uncertain" in
-  (match batch [ b; a ] with
-  | Ok [ (_, Ok { assessment = Decided { decision = Relevant; _ }; _ })
-       ; (_, Ok { assessment = Needs_review _; _ }) ] -> ()
-  | Error detail -> Alcotest.fail detail
-  | Ok _ -> Alcotest.fail "the batch did not match the two decisions by candidate ID");
+  check_mixed_order ~clock ~base_path ~reserve ~response item peer;
   List.iter (fun (reason, fields) ->
     let before = Fixture.post_count reserve in
-    (match batch fields with
+    response := Fixture.openai_response (`Assoc fields);
+    (match System_one_board_attention.judge_candidates ~clock ~destinations ~candidates:(item, [peer]) () with
      | Error _ -> ()
      | Ok _ -> Alcotest.failf "the model order accepted a batch with %s" reason);
     Alcotest.(check int) "the reserve's answer ended this order" (before + 1)

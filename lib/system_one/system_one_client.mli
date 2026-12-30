@@ -121,6 +121,13 @@ type refusal_class =
 
 val refusal_class_to_string : refusal_class -> string
 
+type visit
+(** Destination and outcome only. A slot that was never called stays
+    distinct from a refusal. No response body or free-form diagnostic. *)
+
+val visit : attempt -> visit
+val visit_to_yojson : visit -> Yojson.Safe.t
+
 type destination_outcome =
   | Answered of { at : float }
   | Refusing of

@@ -8,7 +8,8 @@ module Types = System_one_types
 open Result.Syntax
 
 type t =
-  { base_path : string
+  { name : string
+  ; base_path : string
   ; routing : Runtime.Routing.snapshot
   ; first : Slots.t
   ; rest : Slots.t list
@@ -23,8 +24,10 @@ let resolve host ~name =
   match Runtime.exact_output_registry_stale (), Slots.of_resolved_lane order with
   | Some _, _ -> Error "the active model registry does not match the saved configuration"
   | None, [] -> Error (Printf.sprintf "no account of order %S takes a decision" name)
-  | None, first :: rest -> Ok { base_path; routing = Runtime.Routing.capture (); first; rest }
+  | None, first :: rest -> Ok { name; base_path; routing = Runtime.Routing.capture (); first; rest }
 ;;
+
+let name t = t.name
 
 type target =
   { destination_uri : string
@@ -68,10 +71,14 @@ let same_targets before after =
 type non_dispatch =
   | Policy_changed
   | Local_failure of string
+  | Account_held
+  | Seats_full
 
 let non_dispatch_detail = function
   | Policy_changed -> "the decision settings changed before dispatch"
   | Local_failure detail -> detail
+  | Account_held -> "account held until its stated reset"
+  | Seats_full -> "all seats were in use"
 ;;
 
 type slot_refusal = string Outcome.unanswered
@@ -176,24 +183,22 @@ let request ~state ~questions =
   Ok (prompt, Exact.make_output_requirement ~schema ~minimum_guarantee:Json_syntax, decode)
 ;;
 
-let rejected slot =
-  let bodies = { Visit.empty_or_partial = "incomplete output"; not_json = "invalid JSON" } in
-  let destination =
-    match slot with
-    | Walk.Held { slot; _ } | Walk.Failed { slot; _ } -> target slot
-  in
-  let refusal =
-    match Visit.of_passed slot with
-    | Error cause -> Before_dispatch (local_failure cause)
-    | Ok (Visit.Http_visit (_, visit)) -> Slot (Visit.classify_unanswered bodies (Http visit))
-    | Ok (Visit.Cli_visit (_, visit)) -> Slot (Visit.classify_unanswered bodies (Cli visit))
-  in
-  destination, refusal
+let rejected = function
+  | Walk.Held { slot; _ } -> target slot, Before_dispatch Account_held
+  | Walk.Failed { slot; _ } as failed ->
+    let bodies = { Visit.empty_or_partial = "incomplete output"; not_json = "invalid JSON" } in
+    let refusal =
+      match Visit.of_passed failed with
+      | Error cause -> Before_dispatch (local_failure cause)
+      | Ok (Visit.Http_visit (_, visit)) -> Slot (Visit.classify_unanswered bodies (Http visit))
+      | Ok (Visit.Cli_visit (_, visit)) -> Slot (Visit.classify_unanswered bodies (Cli visit))
+    in
+    target slot, refusal
 ;;
 
 let passed = function
   | Walk.Ruled_out slot -> rejected slot
-  | Walk.Seats_full slot -> target slot, Slot (Outcome.Silent Not_called)
+  | Walk.Seats_full slot -> target slot, Before_dispatch Seats_full
 ;;
 
 let ask ~is_current ~clock ~state ~questions t =

@@ -1009,8 +1009,8 @@ before editing the live file. An old server can read it during a tool call.
 
 The workspace chooses who receives short decisions. **There is no built-in
 recipient.** With no route the Board goes straight to its full judgment.
-The other three jobs send nothing. An exported key or a default Keeper
-model cannot select a decision route.
+Context review and Skill advice send nothing. An exported key or a
+default Keeper model cannot select a decision route.
 
 Use an existing model order for short decisions. This example assumes
 `runtime.orders.triage` and `runtime.orders.review` already exist.
@@ -1069,6 +1069,27 @@ content. Check each enabled job’s route kind, model order and available
 targets in `/health?full=1` under `system_one.jobs`. A job without a route
 reports `route_unconfigured`. A server list without any usable key reports
 `no_armed_destination`.
+
+**Tracing a Board decision.** Health shows the latest outcome per target.
+For one request, read `details.system_one` in the Keeper log entry for
+`board_attention_event_fanout` (one request for several candidates) or
+`board_attention exact_flow.execute terminal` (one candidate). Look for
+`kind`, the effective `order` when present, and `requested_model`.
+`provenance` identifies the endpoint and gives the digest of the HTTP
+request body or submitted client prompt. A model order records the admitted
+model. When a decision server reports a different model from the one
+requested, the log shows `provenance.model` as `null`. The durable judgment
+keeps the reported name. In a batch, match each row in `details.answers`
+by `candidate_id`. A missing answer and an invalid choice leave the fixed
+reasons `missing_answer` and `invalid_choice`.
+
+`passed_over` lists earlier destinations in the order the walk reports
+them. `seats_full` means every seat was in use. `account_held` means a
+reset time was still in the future. Neither caused a request to that
+account. `response_unusable` means the reply could not serve as an answer.
+When the route produces no answer, `attempts` lists the outcomes without
+any response bodies. A single-candidate `off` entry gives the gate in
+`reason`.
 
 Saving `runtime.toml` withdraws questions still waiting for an account and
 stops the remaining attempts. A context review withdrawn before its first

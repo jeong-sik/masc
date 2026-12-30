@@ -7,6 +7,9 @@ type t
 val resolve : Runtime_account_access.host_account -> name:string -> (t, string) result
 (** Freeze an order's admitted HTTP and official client slots. *)
 
+val name : t -> string
+(** The name captured at resolution, even if a later save changes the job. *)
+
 type target =
   { destination_uri : string
   ; model : string
@@ -21,6 +24,8 @@ val same_targets : t -> t -> bool
 type non_dispatch =
   | Policy_changed
   | Local_failure of string
+  | Account_held
+  | Seats_full
 
 val non_dispatch_detail : non_dispatch -> string
 

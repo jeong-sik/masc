@@ -134,7 +134,7 @@ let withdrawn_before_dispatch { first_attempt; later_attempts } =
   let rec check attempt rest =
     match attempt.refusal with
     | Not_dispatched Policy_changed -> List.is_empty rest
-    | Order_refusal (Silent Not_called) ->
+    | Not_dispatched (Account_held | Seats_full) | Order_refusal (Silent Not_called) ->
       (match rest with [] -> false | next :: tail -> check next tail)
     | Not_dispatched (Local_failure _) | Transport_failure _ | Http_response_failure _
     | Order_refusal (Refused _ | Silent (Unavailable | Busy | Overdue | Lost | Unusable _)) -> false
@@ -186,8 +186,8 @@ let failure_to_yojson failure =
   let last = List.fold_left (fun _ attempt -> attempt) failure.first_attempt failure.later_attempts in
   let kind =
     match last.refusal with
-    | Not_dispatched _ -> "dispatch_stopped"
-    | Order_refusal _ -> "order_failed"
+    | Not_dispatched (Policy_changed | Local_failure _) -> "dispatch_stopped"
+    | Not_dispatched (Account_held | Seats_full) | Order_refusal _ -> "order_failed"
     | Http_response_failure _ | Transport_failure _ -> "every_destination_refused"
   in
   `Assoc
@@ -250,15 +250,27 @@ type refusal_class =
   | Response_unusable
   | Transport
 
-let refusal_class = function
-  | Not_dispatched _ | Order_refusal (Silent Not_called) -> None
-  | Order_refusal (Refused _) -> Some Request_refused
-  | Order_refusal (Silent (Unusable _)) -> Some Response_unusable
-  | Order_refusal (Silent Unavailable) -> Some Runtime_unavailable
-  | Order_refusal (Silent Busy) -> Some Runtime_busy
-  | Order_refusal (Silent (Overdue | Lost)) | Transport_failure _ -> Some Transport
+type visit_outcome =
+  | Skipped
+  | Held
+  | Occupied
+  | Withdrawn
+  | Local_error
+  | Refusing_target of refusal_class
+
+let visit_outcome = function
+  | Not_dispatched Policy_changed -> Withdrawn
+  | Not_dispatched (Local_failure _) -> Local_error
+  | Not_dispatched Account_held -> Held
+  | Not_dispatched Seats_full -> Occupied
+  | Order_refusal (Silent Not_called) -> Skipped
+  | Order_refusal (Refused _) -> Refusing_target Request_refused
+  | Order_refusal (Silent (Unusable _)) -> Refusing_target Response_unusable
+  | Order_refusal (Silent Unavailable) -> Refusing_target Runtime_unavailable
+  | Order_refusal (Silent Busy) -> Refusing_target Runtime_busy
+  | Order_refusal (Silent (Overdue | Lost)) | Transport_failure _ -> Refusing_target Transport
   | Http_response_failure { status; _ } ->
-    Some
+    Refusing_target
       (if status = 402 then Payment_required
        else if status = 401 || status = 403 then Credential_refused
        else if status = 429 then Rate_limited
@@ -277,6 +289,28 @@ let refusal_class_to_string = function
   | Request_refused -> "request_refused"
   | Response_unusable -> "response_unusable"
   | Transport -> "transport"
+;;
+
+(* Keep server bodies and transport diagnostics out of the Board log, even
+   when a failed destination echoes the question in a successful fallback. *)
+type visit = { target : destination_id; outcome : visit_outcome }
+
+let visit (attempt : attempt) =
+  { target = { destination_uri = attempt.destination_uri; model = attempt.model }
+  ; outcome = visit_outcome attempt.refusal
+  }
+;;
+
+let visit_to_yojson { target; outcome } =
+  let reason = match outcome with
+    | Skipped -> "not_called"
+    | Held -> "account_held"
+    | Occupied -> "seats_full"
+    | Withdrawn -> "policy_changed"
+    | Local_error -> "local_failure"
+    | Refusing_target kind -> refusal_class_to_string kind
+  in
+  `Assoc [ "destination", destination_id_to_yojson target; "reason", `String reason ]
 ;;
 
 type destination_outcome =
@@ -315,9 +349,9 @@ let note_outcome key update =
 let note_answer key ~at = note_outcome key (fun _ -> Answered { at })
 
 let note_refusal key ~at refusal =
-  match refusal_class refusal with
-  | None -> ()
-  | Some last ->
+  match visit_outcome refusal with
+  | Skipped | Held | Occupied | Withdrawn | Local_error -> ()
+  | Refusing_target last ->
     note_outcome key (function
       | None -> Refusing { since = at; last_at = at; last; last_answer_at = None }
       | Some (Answered { at = answered_at }) ->

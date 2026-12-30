@@ -378,15 +378,22 @@ let delivery_failure_to_yojson failure =
     ]
 ;;
 
-let system_one_provenance_fields provenance =
+let system_one_provenance_fields ~model provenance =
   [ "endpoint", `String provenance.destination_uri
-  ; "model", `String provenance.answering_model_id
+  ; "model", model
   ; "request_body_sha256", `String provenance.request_body_sha256
   ]
 ;;
 
-let system_one_provenance_to_yojson provenance =
-  `Assoc (system_one_provenance_fields provenance)
+(* A direct decision server can put arbitrary text in its model field.
+   Only repeat a name known from the request in operational logs. *)
+let system_one_provenance_to_yojson ~requested_model provenance =
+  let model =
+    if String.equal requested_model provenance.answering_model_id
+    then `String requested_model
+    else `Null
+  in
+  `Assoc (system_one_provenance_fields ~model provenance)
 ;;
 
 let judgment_source_to_yojson = function
@@ -401,7 +408,7 @@ let judgment_source_to_yojson = function
   | Vendor_system_one provenance ->
     `Assoc
       (("kind", `String "vendor_system_one")
-       :: system_one_provenance_fields provenance)
+       :: system_one_provenance_fields ~model:(`String provenance.answering_model_id) provenance)
 ;;
 
 let judgment_to_yojson judgment =

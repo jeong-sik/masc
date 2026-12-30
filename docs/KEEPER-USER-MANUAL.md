@@ -105,8 +105,10 @@ Skills and attached tools have a **Limit to a list** checkbox:
 | On, names filled in | `["a", "b"]` | Only the names listed |
 
 An empty list is the opposite of no list. To give a Keeper every skill, turn the
-checkbox off instead of clearing the box. A skill that is left out can still be
-opened by its exact name; an attached tool that is left out cannot be used.
+checkbox off instead of clearing the box. When at least one skill is listed,
+the Keeper can open an unlisted skill by exact name. If no skill is listed,
+the Keeper cannot open skills by name. The Keeper can only use the attached
+service tools included by its setting.
 
 ### Which fields you actually need
 

@@ -1600,14 +1600,15 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
       field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.String_list
         ~default_value:(Val_string_list [])
         ~description:
-          "Attached connector/Add-on tools this Keeper may use. Without this setting it may \
-           use all of them; an empty list allows none."
+          "Attached service tools this Keeper may use. Without this setting all available \
+           service tools are included. An empty list includes none."
     | Skills_names ->
       field key ~cat:Cat_keepers_autonomy ~kind:Config_field_kind.String_list
         ~default_value:(Val_string_list [])
         ~description:
           "Names of the Skills listed for this Keeper. Without this setting every Skill is \
-           listed; an empty list shows none. A Skill left out still opens by its exact name."
+           listed. If at least one Skill is listed, an unlisted Skill can be opened by exact \
+           name. If none is listed, the skill lookup tool is unavailable."
     | Voice_always_allow ->
       field key ~cat:Cat_economy_connectors ~kind:Config_field_kind.Boolean
         ~default_value:(Val_bool false)

@@ -83,7 +83,7 @@ const keeperFields = new Map<string, FieldCopy>([
   }],
   ['keeper.skills.names', {
     label: '스킬',
-    description: '「목록으로 제한」을 끄면 모든 스킬이 Keeper에게 보입니다. 켜면 쉼표로 적은 스킬만 보이고, 비워 두면 하나도 보이지 않습니다. 보이지 않는 스킬도 Keeper가 정확한 이름을 알면 열 수 있습니다.',
+    description: '「목록으로 제한」을 끄면 모든 스킬이 Keeper에게 보입니다. 켜면 쉼표로 적은 스킬만 보입니다. 실제로 보이는 스킬이 하나 이상이면 목록 밖 스킬도 정확한 이름으로 열 수 있습니다. 보이는 스킬이 없으면 이름으로도 열 수 없습니다.',
   }],
   ['keeper.sandbox_profile', { label: '실행 환경', description: 'Docker, microVM 또는 원격 SSH에서 명령을 실행합니다.' }],
   ['keeper.network_mode', {

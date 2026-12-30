@@ -95,6 +95,7 @@ type trigger_fact =
   | Task_created
   | Task_transitioned of task_transition
   | Goal_phase_changed of goal_phase
+  | Goal_measured
   | Goal_criterion_reviewed
   | Verification_verdict of {
       verdict : verdict;
@@ -282,7 +283,7 @@ val out_ports_of_fact : trigger_fact -> Patchbay_first_class.out_port list
 (** The dedicated ports a fact fires, [Out_all] apart. A Goal moving to
     [Goal_verifying] fires [Out_goal_phase_changed] and [Out_goal_verifying];
     every Goal phase has its port. [Goal_criterion_reviewed] fires
-    [Out_goal_criterion_reviewed]. *)
+    [Out_goal_criterion_reviewed]. [Goal_measured] fires [Out_goal_measured]. *)
 
 val out_port_matches_fact : Patchbay_first_class.out_port -> trigger_fact -> bool
 (** [Out_all] matches every fact but [Connector_message], [Connector_answer],

@@ -44,7 +44,7 @@ let source ({ owner; port } : FC.out_jack) =
   | FC.Out_goal_phase_changed | FC.Out_goal_executing | FC.Out_goal_verifying
   | FC.Out_goal_awaiting_confirmation | FC.Out_goal_completed
   | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped
-  | FC.Out_goal_criterion_reviewed | FC.Out_panel_settled
+  | FC.Out_goal_measured | FC.Out_goal_criterion_reviewed | FC.Out_panel_settled
   | FC.Out_panel_degraded | FC.Out_board_post_published
   | FC.Out_board_comment_published | FC.Out_board_upvoted | FC.Out_schedule_tick
   | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed

@@ -4,7 +4,7 @@ type t = Goal_measurement_snapshot.t = {
   id : string;
   goal_id : string;
   criterion_revision : string;
-  observed_value : string;
+  observed_value : Goal_reading.t;
   evidence : string;
   actor : string;
   recorded_at : string;
@@ -32,12 +32,26 @@ let text = Snapshot.text
 let decode = Snapshot.decode
 let to_yojson = Snapshot.to_yojson
 
+let comparison_fields measurement =
+  let state name fields = [ "comparison", `Assoc (("state", `String name) :: fields) ] in
+  match Goal_reading.comparison measurement.observed_value with
+  | Unstructured -> []
+  | First_window -> state "first_window" []
+  | Different_source -> state "different_source" []
+  | Different_scope -> state "different_scope" []
+  | Different_duration -> state "different_duration" []
+  | Not_adjacent -> state "not_adjacent" []
+  | Missing_value -> state "missing_value" []
+  | Comparable { previous = before; current } ->
+      let change = if current > before then "increased" else if current < before then "decreased" else "unchanged" in
+      state "comparable" [ "change", `String change ]
+
 let receipt_fields receipt =
   [ "measurement_status", `String "reported_only"
   ; "measurement", to_yojson receipt.measurement
   ; "goal_at_recording", Goal_store.goal_to_yojson receipt.goal_at_recording
   ; "completion_effect", `String "unchanged"
-  ]
+  ] @ comparison_fields receipt.measurement
 
 let filename = Snapshot.filename
 let path = Snapshot.path
@@ -65,7 +79,12 @@ let latest rows (goal : Goal_store.goal) =
     rows
 
 let latest_for_goal records (goal : Goal_store.goal) : observation =
-  Result.map (fun rows -> latest rows goal) records
+  let* rows = records in
+  match latest rows goal with
+  | None -> Ok None
+  | Some row ->
+      let+ () = Goal_reading.check goal.measure row.observed_value in
+      Some row
 
 let observation_to_yojson (observation : observation) =
   match observation with
@@ -115,15 +134,11 @@ let content_revision (item : t) =
   Goal_event_row.measurement_content_revision ~goal_id:item.goal_id ~criterion_revision:item.criterion_revision
     ~observed_value:item.observed_value ~evidence:item.evidence
 
-let record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor =
-  (* The words as goals.json keeps them, so that the checks, the content
-     revision and the comparison with the previous reading are about the row
-     that is kept. *)
-  let observed_value = Safe_ops.sanitize_text_utf8 observed_value in
+let record_reading ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor =
   let evidence = Safe_ops.sanitize_text_utf8 evidence in
   let blank value = String.trim value = "" in
   let actor_name = Goal_event_row.caller_id actor in
-  if blank goal_id || blank criterion_revision || blank observed_value
+  if blank goal_id || blank criterion_revision
      || blank evidence || blank actor_name
   then Error (Invalid_request "goal_measurement: all fields are required")
   else
@@ -139,7 +154,7 @@ let record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~
        The complete event is committed before either the snapshot or the
        ledger is written. Both views can then be recovered using the same row. *)
     let effects _goal = function
-      | Ok ((item : t), (_ : bool)) ->
+      | Ok ((item : t), _) ->
           [ Goal_event_row.Measured
               { measurement_id = item.id
               ; criterion_revision = item.criterion_revision
@@ -158,14 +173,19 @@ let record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~
       Goal_store.transact_goal_with_input_state ~effects ~on_primary_commit config ~goal_id (fun state goal ->
         if not (String.equal goal.criterion_revision criterion_revision) then
           Ok (goal, Error (Conflict "goal_measurement: success criterion changed"))
-        else
-          let previous = Result.bind (Snapshot.load config) (Snapshot.with_pending state) in
-          match previous with
+        else match Goal_reading.check goal.measure observed_value with
+        | Error why -> Ok (goal, Error (Conflict why))
+        | Ok () ->
+          let rows = Result.bind (Snapshot.load config) (Snapshot.with_pending state) in
+          match latest_for_goal rows goal with
           | Error detail -> Ok (goal, Error (Store_error detail))
           | Ok previous ->
+              let observed_value = Goal_reading.with_previous
+                ~previous:(Option.map (fun (row : t) -> row.id, row.evidence, row.observed_value) previous)
+                observed_value in
               let item = { id = Random_id.hex ~bytes:16; goal_id; criterion_revision;
                 observed_value; evidence; actor = actor_name; recorded_at = Masc_domain.now_iso () } in
-              let changed_content = match latest previous goal with
+              let changed_content = match previous with
                 | None -> true
                 | Some row -> not (String.equal (content_revision row) (content_revision item)) in
               Ok (goal, Ok (item, changed_content)))
@@ -186,19 +206,24 @@ let record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~
              | Goal_store.Rejected _ | Goal_store.Persist_failed _) as error) ->
         Error (Store_error (Goal_store.write_error_to_string error))
 
+let record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor =
+  let* observed_value = Result.map_error (fun detail -> Invalid_request detail)
+      (Goal_reading.text observed_value) in
+  record_reading ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor
+
 let record_json ?observe_commit config ~actor json =
   let decode =
-    let* json =
-    fields "goal_measurement.request"
-      [ "goal_id"; "criterion_revision"; "observed_value"; "evidence" ] json
+    let* _ = Json_decode_fields.object_fields ~context:"goal_measurement.request"
+      ~required:["goal_id"; "criterion_revision"; "evidence"]
+      ~optional:["observed_value"; "window"] json
     in
     let* goal_id = text json "goal_id" in
     let* criterion_revision = text json "criterion_revision" in
-    let* observed_value = text json "observed_value" in
+    let* observed_value = Goal_reading.of_fields json in
     let* evidence = text json "evidence" in
     Ok (goal_id, criterion_revision, observed_value, evidence)
   in
   match decode with
   | Error detail -> Error (Invalid_request detail)
   | Ok (goal_id, criterion_revision, observed_value, evidence) ->
-      record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor
+      record_reading ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~evidence ~actor

@@ -133,6 +133,7 @@ let static_out_ports =
     Patchbay_first_class.Out_goal_blocked;
     Patchbay_first_class.Out_goal_paused;
     Patchbay_first_class.Out_goal_dropped;
+    Patchbay_first_class.Out_goal_measured;
     Patchbay_first_class.Out_goal_criterion_reviewed;
     Patchbay_first_class.Out_panel_settled;
     Patchbay_first_class.Out_panel_degraded;

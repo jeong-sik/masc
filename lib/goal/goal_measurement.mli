@@ -5,7 +5,7 @@ type t = private {
   id : string;
   goal_id : string;
   criterion_revision : string;
-  observed_value : string;
+  observed_value : Goal_reading.t;
   evidence : string;
       (** An Evidence Reference that
           {!Workspace_verification_store.classify_evidence_reference} resolves
@@ -45,7 +45,7 @@ val to_yojson : t -> Yojson.Safe.t
 val receipt_fields : receipt -> (string * Yojson.Safe.t) list
 (** Shared MCP/HTTP success fields: [measurement_status = reported_only],
     [measurement], [goal_at_recording], and [completion_effect = unchanged].
-    Transport success envelopes are supplied by their existing callers.
+    A window also reports its comparison with the preceding reading.
     Recording certifies no target, verifier proof, or human confirmation. *)
 
 val path : Workspace_utils.config -> string
@@ -110,9 +110,11 @@ val record_json :
   ?observe_commit:(receipt -> unit) ->
   Workspace_utils.config -> actor:Goal_event_row.caller -> Yojson.Safe.t ->
   (receipt, error) result
-(** Decode the four measurement fields after [masc_goal_measure] has checked
-    and removed the optional workspace precondition. The caller supplies the
-    actor its credential acts for. *)
+(** Decode [observed_value] or [window] and the common fields after
+    [masc_goal_measure] has checked and removed the optional workspace
+    precondition. The caller supplies the actor its credential acts for.
+    The writer reads the previous observation under the same Goal lock
+    and refuses any caller-supplied [previous_window]. *)
 
 val filename : string
 (** The measurement snapshot below [<base>/.masc]. *)

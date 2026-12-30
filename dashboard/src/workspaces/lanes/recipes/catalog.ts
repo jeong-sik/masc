@@ -60,6 +60,7 @@ export const events = {
   'failed': '그룹 검사 실패',
   'stopped': '그룹 검사 멈춤',
   'invalid': '그룹 검사 판정 없음',
+  'measured': '목표 측정 기록 변경',
   'criteria': '목표 기준 심사',
   'executing': '목표 실행 중으로 전환',
   'verifying': '목표 검증 중으로 전환',
@@ -121,7 +122,7 @@ const sourceOf: Record<Signal, Part> = {
   create: 'Task', claim: 'Task', start: 'Task', submit: 'Task', done: 'Task', cancel: 'Task',
   pass: 'Task', reject: 'Task', stalled: 'Task',
   checked: '그룹 검사', failed: '그룹 검사', stopped: '그룹 검사', invalid: '그룹 검사',
-  criteria: 'Goal', confirm: 'Goal', block: 'Goal', complete: 'Goal',
+  measured: 'Goal', criteria: 'Goal', confirm: 'Goal', block: 'Goal', complete: 'Goal',
   executing: 'Goal', verifying: 'Goal', paused: 'Goal', dropped: 'Goal',
   ask: '도구 승인', allow: '도구 승인', deny: '도구 승인',
   success: '도구', error: '도구',
@@ -222,7 +223,7 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '07', area: '경영·전략', title: '전략 파일럿 확대',
-    when: '시범 매장 실험이 사람 확인 단계에 도착',
+    when: '시범 매장 실험의 측정 기록이 바뀌거나 검수가 끝남',
     parts: ['Goal', '결정표', '성과 원가'],
     steps: [
       ['D', '대조군과 실험군의 기간·매장 구성을 확인'],
@@ -232,7 +233,7 @@ const cases: readonly Recipe[] = [
     ],
     stop: '대조군이 바뀌었으면 해당 비교를 제외하고 재측정',
     proof: '지역별 실측표와 확대 결정 기록',
-    wires: [['confirm', '실험 검수'], ['complete', '확산 기획']],
+    wires: [['measured', '측정 근거 확인'], ['confirm', '실험 검수'], ['complete', '확산 기획']],
   },
   {
     id: '08', area: '경영·전략', title: '사내 혁신 제안 연결',

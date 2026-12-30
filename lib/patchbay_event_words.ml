@@ -102,6 +102,8 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject
           work = named_goal ~refs ~subject;
           change = "moved to " ^ goal_phase_words phase ^ by;
         }
+  | Patchbay_signal.Goal_measured ->
+      Work_changed { work = named_goal ~refs ~subject; change = "has a new measurement" ^ by }
   | Patchbay_signal.Goal_criterion_reviewed ->
       Work_changed
         {
@@ -328,6 +330,8 @@ let operator_note_sentence_ko (envelope : Patchbay_signal.trigger_envelope) =
   | Patchbay_signal.Goal_phase_changed phase ->
       Printf.sprintf "%s 상태 변경: %s%s." (named_goal_ko ~refs ~subject)
         (goal_phase_words_ko phase) by
+  | Patchbay_signal.Goal_measured ->
+      Printf.sprintf "%s 측정 기록 변경%s." (named_goal_ko ~refs ~subject) by
   | Patchbay_signal.Goal_criterion_reviewed ->
       Printf.sprintf "%s 성공 조건 심사됨%s." (named_goal_ko ~refs ~subject) by
   | Patchbay_signal.Turn_closed -> Printf.sprintf "%s 턴 종료." subject

@@ -331,6 +331,41 @@ let test_a_row_without_its_line_break_waits () = with_workspace (fun _ config ->
     (fun out -> output_string out "\n");
   check (list string) "the completed row rings" [ resumed.event_id ] (event_ids (catch_up config)))
 
+let test_measurement_changes_reach_the_cable_once () = with_workspace (fun _ config ->
+  let goal_id = create config in
+  ignore (catch_up config);
+  write_patch config ~goal_id ~port:FC.Out_goal_measured;
+  let criterion_revision =
+    match Goal_store.find_goal config ~goal_id with
+    | Goal_store.Goal_found goal -> goal.criterion_revision
+    | Goal_store.Goal_absent | Goal_store.Store_unavailable _ -> fail "missing goal" in
+  let report actor observed_value evidence =
+    match Goal_measurement.record config ~goal_id ~criterion_revision ~actor ~observed_value ~evidence with
+    | Ok receipt -> receipt.measurement
+    | Error error -> fail (Goal_measurement.error_to_string error) in
+  let first = report (Row.Keeper "analyst") "initial" "note:source one" in
+  let repeated = report (Row.Keeper "analyst") "initial" "note:source one" in
+  check bool "a separate ledger row was committed" false (String.equal first.id repeated.id);
+  let assert_wake expected_actor (reading : Goal_measurement.t) =
+    match wakes (catch_up config) with
+    | [event] ->
+        check string "original event id" reading.id event.event_id;
+        check (option string) "exclude_actor uses the Keeper principal only" expected_actor event.actor;
+        check string "same revision as the measurement" (Goal_measurement.content_revision reading) (goal_revision event);
+        check bool "dedicated measurement fact" true (event.fact = Patchbay_signal.Goal_measured);
+        check string "original subject" goal_id event.subject_key
+    | _ -> fail "expected exactly one measurement wake" in
+  assert_wake (Some "analyst") first;
+  ignore (report (Row.Person "alpha") "initial" "note:source one");
+  check (list string) "the persisted cursor remembers identical content" [] (event_ids (catch_up config));
+  let source_change = report (Row.Person "alpha") "initial" "note:source two" in
+  assert_wake None source_change;
+  let value_change = report (Row.Service "alpha") "second" "note:source two" in
+  assert_wake None value_change;
+  move config goal_id ~by:(Row.Person "planner") Goal_phase.Public_action.Pause paused;
+  check (list string) "a phase does not ring the measurement cable" [] (event_ids (catch_up config));
+  check int "the receiving keeper has one event per change" 3 (queued_count config))
+
 (* A superseded review judged a criterion the Goal no longer has, so it
    rings nothing; the review after it rings. *)
 let test_a_superseded_review_does_not_ring () = with_workspace (fun _ config ->
@@ -618,6 +653,7 @@ let () =
         ; test_case "the file takes back every id the ledger writes" `Quick
             test_the_file_takes_back_every_id_the_ledger_writes
         ; test_case "a row without its line break waits" `Quick test_a_row_without_its_line_break_waits
+        ; test_case "measurement changes reach the cable once" `Quick test_measurement_changes_reach_the_cable_once
         ; test_case "a superseded review does not ring" `Quick test_a_superseded_review_does_not_ring
         ; test_case "a review after a criterion edit rings on one cable" `Quick
             test_a_review_after_a_criterion_edit_rings_on_one_cable

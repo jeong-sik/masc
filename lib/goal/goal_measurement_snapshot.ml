@@ -4,7 +4,7 @@ type t = {
   id : string;
   goal_id : string;
   criterion_revision : string;
-  observed_value : string;
+  observed_value : Goal_reading.t;
   evidence : string;
   actor : string;
   recorded_at : string;
@@ -24,18 +24,18 @@ let text json name =
   | Some (`String value) when String.trim value <> "" -> Ok value
   | _ -> Error ("goal_measurement: missing or blank " ^ name)
 
-let evidence_reference = Goal_event_row.measurement_evidence_reference
+let evidence_reference = Goal_reading.evidence_reference
 
 let decode json =
-  let* json =
-    fields "goal_measurement"
-      [ "id"; "goal_id"; "criterion_revision"; "observed_value";
-        "evidence"; "actor"; "recorded_at" ] json
+  let* _ =
+    Json_decode_fields.object_fields ~context:"goal_measurement"
+      ~required:[ "id"; "goal_id"; "criterion_revision"; "evidence"; "actor"; "recorded_at" ]
+      ~optional:["observed_value"; "window"; "previous_window"] json
   in
   let* id = text json "id" in
   let* goal_id = text json "goal_id" in
   let* criterion_revision = text json "criterion_revision" in
-  let* observed_value = text json "observed_value" in
+  let* observed_value = Goal_reading.of_fields json in
   let* evidence = Result.bind (text json "evidence") evidence_reference in
   let* actor = text json "actor" in
   let* recorded_at = text json "recorded_at" in
@@ -43,14 +43,14 @@ let decode json =
 
 let to_yojson item =
   `Assoc
-    [ "id", `String item.id
+    ([ "id", `String item.id
     ; "goal_id", `String item.goal_id
     ; "criterion_revision", `String item.criterion_revision
-    ; "observed_value", `String item.observed_value
-    ; "evidence", `String item.evidence
+    ] @ Goal_reading.fields item.observed_value @
+    [ "evidence", `String item.evidence
     ; "actor", `String item.actor
     ; "recorded_at", `String item.recorded_at
-    ]
+    ])
 
 let filename = Masc_entry.(name Goal_measurements)
 

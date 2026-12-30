@@ -139,6 +139,7 @@ let test_first_class_roundtrip () =
       "keeper:build.out.out.turn_closed";
       "goal:goal-42.out.executing";
       "domain:goals.out.criterion_reviewed";
+      "goal:goal-42.out.measured";
       "domain:tasks.out.task_claimed";
       "domain:verifier.out.verdict_approved";
       "panel:joj-panel.out.settled";

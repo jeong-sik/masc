@@ -290,7 +290,7 @@ let walk_end_of_port = function
   | FC.Out_goal_blocked
   | FC.Out_goal_paused
   | FC.Out_goal_dropped
-  | FC.Out_goal_criterion_reviewed
+  | FC.Out_goal_measured | FC.Out_goal_criterion_reviewed
   | FC.Out_panel_settled
   | FC.Out_panel_degraded
   | FC.Out_board_post_published

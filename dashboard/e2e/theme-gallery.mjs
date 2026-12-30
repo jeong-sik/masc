@@ -47,6 +47,7 @@ import { checkRackHandbook } from './theme-rack-handbook.mjs'
 import { checkApprovalRoute } from './theme-approval-route.mjs'
 import { checkRecipientRecovery } from './theme-recipient-recovery.mjs'
 import { checkRackNames, withRackGoals } from './theme-rack.mjs'
+import { checkGoalMeasurement } from './theme-goal-measurement.mjs'
 import { writePatchbayExample } from '../fixtures/patchbay/export.ts'
 import { checkPatchbayComparison, checkPatchbayExample } from './theme-patchbay-example.mjs'
 import { checkRecipeExample } from './theme-patchbay-recipes.mjs'
@@ -255,6 +256,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       notify: fixtures.notifyDataset, streamPost: fixtures.streamPost, pauseObserver: fixtures.pauseObserver })
     if (journey === 'constitution') return await checkConstitution({ page, origin, size, capture, choose, notifyBoard: fixtures.notifyBoard })
     if (journey === 'memory-jobs') return await checkMemoryJobs({ page, origin, size, capture, notify: fixtures.notifyDataset })
+    if (journey === 'goal-measurement') return await checkGoalMeasurement({ page, origin, size, capture })
     if (journey === 'world-access') return await checkWorldAccess({ page, origin, size, capture })
     if (journey === 'account-menu') return await checkAccountMenu({ page, origin, size, capture })
     if (journey === 'choices') return await checkWorkshopChoices({ page, capture, size, origin })
@@ -503,6 +505,7 @@ try {
   if (names.includes('firecracker')) journeys.push('firecracker')
   if (names.includes('skill-marketplaces')) journeys.push('skill-marketplaces')
   if (names.includes('webhook-conditions')) journeys.push('webhook-conditions')
+  if (names.includes('goal-measurement')) journeys.push('goal-measurement')
   assert.deepEqual(names.filter(name => !journeys.includes(name)), [],
     'Unknown journeys. Choose from ' + journeys.join(' '))
   const chosen = new Set(names.flatMap(name => [name, ...(sources[name] ?? [])]))

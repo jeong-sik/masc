@@ -7,6 +7,42 @@
 
 [GitHub Actions 검사 결과별 인계](patchbay-ci-review.md)에서는 서명한 Webhook의 결과에 따라 검토 그룹, 개발 그룹, 담당 Keeper를 깨웁니다.
 
+### 기간별 측정 결과를 다음 담당자에게 넘기기
+
+장기 프로젝트에서 배포 수와 사용자 수는 따로 봅니다. 예를 들어 **주간 출시 수**는
+개수 목표로, **일간 활성 사용자 수**와 **월간 활성 사용자 수**는 각기 다른 수량
+목표로 둡니다. 각 목표의 측정 절차에 활동의 정의, 집계 대상과 제외 조건,
+원본 보고서, 시간대와 기간을 적습니다. 활성 사용자는 해당 기간 전체에서
+중복을 제거한 값을 사용합니다. 일별 수치를 합하면 같은 사용자가 여러 번 들어갈 수 있습니다.
+
+1. **작업 → 목표**에서 수량 목표를 선택한 뒤 **측정값 기록**을 펼칩니다.
+   **기록 방식 → 기간별 수치**에서 UTC 시작 시각과 종료 시각을 적습니다.
+   시작 시각은 포함하고 종료 시각은 제외합니다.
+2. 출처와 집계 범위는 같은 조건일 때 같은 이름을 씁니다. 예를 들어 출처는
+   ‘독자 분석 보고서’, 범위는 ‘일간 고유 독자, 점검 트래픽 제외’입니다.
+   근거에는 실제로 읽은 Board 글이나 산출물 등 다시 확인할 수 있는 참조를 남깁니다.
+3. 결과가 0이면 수치에 0을 넣습니다. 원본에 필요한 지표가 없으면 **기간별 미측정 사유**를
+   선택합니다. 시스템은 보고서 원문에서 사용자 식별 방식까지 확인할 수 없으므로
+   기록한 사람과 검증자가 원문을 확인해야 합니다.
+4. **패치베이**에서 해당 Goal의 **측정 기록 변경** 출력을 담당 Keeper의 받아보기
+   입력에 연결합니다. 다음 턴에 살필 자료라면 `carry`를 씁니다. [꺼진 예제](../examples/patches/08-goal-measurement-review.toml)의
+   목표와 Keeper 이름을 실제 작업공간에 맞춰 바꾸고 저장 전에 가상 사건으로 시험합니다.
+5. 담당자는 Goal의 최근 측정과 이전 기간의 근거를 대조하고 유지·수정·중단 의견을
+   원래 작업에 남깁니다. 확인이 필요한 선택은 `masc_ask`로 묻습니다.
+   측정 저장만으로 목표의 단계가 바뀌지 않습니다.
+
+`goal:<id>.out.measured`는 그 목표만, `domain:goals.out.measured`는 모든 목표를
+다룹니다. 해당 Goal의 `out.all`에도 같은 사건이 전달됩니다. 기존의 **직접 기록**과
+새 기간별 기록 모두 적용됩니다. 생산자가 읽은 직전 기록과 성공 조건 판본, 값,
+기간, 출처, 범위, 근거가 같으면 원장에는 기록하되 새 신호를 보내지 않습니다.
+발신자가 Keeper인 경우 `exclude_actor`로 자신에게 돌아오는 알림을 제외할 수 있습니다.
+
+신호는 목표 ID와 기록 ID, 변경 판별용 값으로 전달합니다. 측정값과 근거 원문은
+메시지에 복사하지 않습니다. 전달 시점에 더 최근 측정이 있을 수 있으므로
+`masc_goal_list`에 목표 ID를 넣어 최신 기록을 엽니다. 기존 목표에 새 케이블을
+연결하면 과거 기록을 자동 재생하지 않습니다. 처음에는 현재 목표를 직접 읽습니다.
+자료 수집이나 정기 실행은 이 연결에 포함되지 않습니다.
+
 ### 패치베이 강좌에서 먼저 풀어 보기
 
 **Lanes → 패치베이 강좌**(`#/lanes/course`)를 엽니다. 대시보드 명령 팔레트에서 **강좌**로 검색할 수도 있습니다.
@@ -1114,6 +1150,7 @@ Add-on 설치 ID를 확인한 뒤 켜세요. 패치 ID는 파일 이름이나 `s
 | 05 | [`05-goal-completion-release.toml`](../examples/patches/05-goal-completion-release.toml) | `pipeline` | 일반 (`false`) | Goal `release-1` 에 묶인 Task 가 끝날 때마다(`domain:tasks.out.task_done`, `when = "goal:release-1"`) 조정자 Keeper 에게 전달 + 그 Goal 이 완료되면(`goal:release-1.out.completed`) 배포 그룹을 깨움 |
 | 06 | [`06-watch-radar-idle-refresh.toml`](../examples/patches/06-watch-radar-idle-refresh.toml) | `pipeline` | 일반 (`false`) | 작업 제출(`domain:tasks.out.task_submitted`)을 `at_tick` 으로 순찰 그룹에 전달(작성자 본인 제외) + 그룹이 모두 쉬면(`all_idle`) Add-on 갱신 |
 | 07 | [`07-operator-approval-audit.toml`](../examples/patches/07-operator-approval-audit.toml) | `watch` | 운영자 (`true`) | 구현 그룹의 `masc_lane_act` 승인 요청(`approval_requested`, `when = "tool:masc_lane_act"`)을 감사 그룹에 바로 전달 + 승인 반려(`approval_rejected`)는 `carry` 로 그룹 전체에 + 도구 실패도 감사 그룹에 |
+| 08 | [기간별 측정 검토](../examples/patches/08-goal-measurement-review.toml) | `pipeline` | 일반 (`false`) | `daily-readers` 목표의 측정값이나 근거가 바뀌면 검토 담당자에게 다음 턴에 전달합니다. |
 
 ---
 

@@ -45,7 +45,7 @@ let turn_end (envelope : Patchbay_signal.trigger_envelope) =
   | Patchbay_signal.Approval _ | Patchbay_signal.Task_submitted
   | Patchbay_signal.Task_created | Patchbay_signal.Task_transitioned _
   | Patchbay_signal.Goal_phase_changed _
-  | Patchbay_signal.Goal_criterion_reviewed
+  | Patchbay_signal.Goal_measured | Patchbay_signal.Goal_criterion_reviewed
   | Patchbay_signal.Verification_verdict _
   | Patchbay_signal.Addon_output_committed _
   | Patchbay_signal.Addon_action_completed _
@@ -131,7 +131,7 @@ let read_out_port : FC.out_port -> Laws.out_kind * string option = function
   | FC.Out_goal_phase_changed | FC.Out_goal_executing | FC.Out_goal_verifying
   | FC.Out_goal_awaiting_confirmation | FC.Out_goal_completed
   | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped
-  | FC.Out_goal_criterion_reviewed | FC.Out_board_post_published
+  | FC.Out_goal_measured | FC.Out_goal_criterion_reviewed | FC.Out_board_post_published
   | FC.Out_board_comment_published | FC.Out_board_upvoted
   | FC.Out_schedule_tick
   | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed

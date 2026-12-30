@@ -67,6 +67,7 @@ function signal(port: ParsedOutPort): Signal | null {
       }
     case 'goal_event':
       switch (port.event) {
+        case 'measured': return 'measured'
         case 'criterion_reviewed': return 'criteria'
         case 'Executing': return 'executing'
         case 'Verifying': return 'verifying'

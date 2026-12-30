@@ -2,8 +2,11 @@ name = "masc_goal_measure"
 domain = "work"
 description = """
 Record an explicit observation of a Goal's declared metric. Supply the exact
-current criterion_revision from masc_goal_list, the observed value, and
-supporting evidence. This records a reported value; it does not prove
+current criterion_revision from masc_goal_list, supporting evidence and exactly
+one of observed_value (text) or window (a quantity over an interval). Use a
+window for comparable measurements. Do not substitute visits for users or
+zero for missing data. A window receipt compares only consecutive equal
+intervals with the same source, scope, unit and criterion revision. This records a reported value; it does not prove
 that the target was reached or change the Goal phase. The receipt returns
 measurement_status=reported_only, the actual goal_at_recording from the same
 transaction, and completion_effect=unchanged. Report its phase accurately:
@@ -25,7 +28,52 @@ required = true
 [[params]]
 name = "observed_value"
 type = "string"
+description = "Free text report. Omit when providing a window."
+
+[[params]]
+name = "window"
+type = "object"
+description = "Quantity only. Use [start_at, end_at) with RFC 3339 timestamps at whole seconds. Provide either value or unavailable_reason."
+
+[[params.params]]
+name = "unit"
+type = "string"
 required = true
+description = "The unit of the observed metric. Must exactly match the Goal's quantity unit."
+
+[[params.params]]
+name = "source"
+type = "string"
+required = true
+description = "Stable source of the aggregate, without credentials."
+
+[[params.params]]
+name = "scope"
+type = "string"
+required = true
+description = "Population, exclusions and counting method. Keep the same identity across comparable reports."
+
+[[params.params]]
+name = "start_at"
+type = "string"
+required = true
+description = "Inclusive start including timezone."
+
+[[params.params]]
+name = "end_at"
+type = "string"
+required = true
+description = "Exclusive end including timezone."
+
+[[params.params]]
+name = "value"
+type = "number"
+description = "Finite observed quantity for the whole window."
+
+[[params.params]]
+name = "unavailable_reason"
+type = "string"
+description = "Why no measurement is available. Never supply a value with this field."
 
 [[params]]
 name = "evidence"

@@ -205,7 +205,7 @@ let addon_output (envelope : Patchbay_signal.trigger_envelope) =
         (Patchbay_first_class.addon_installation_id envelope.source)
   | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed | Approval _
   | Task_submitted | Task_created | Task_transitioned _ | Goal_phase_changed _
-  | Goal_criterion_reviewed | Verification_verdict _ | Addon_action_completed _
+  | Goal_measured | Goal_criterion_reviewed | Verification_verdict _ | Addon_action_completed _
   | Schedule_tick _ | Group_all_idle | Board_post_published
   | Board_comment_published | Board_upvoted | Panel_settled | Panel_degraded
   | Walk_ended _ | Check_ended _ | Connector_message _ | Connector_answer _

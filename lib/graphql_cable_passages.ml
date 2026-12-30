@@ -121,7 +121,7 @@ let passage_line_channel (line : Patchbay_passage.t) =
   | Patchbay_signal.Task_created
   | Patchbay_signal.Task_transitioned _
   | Patchbay_signal.Goal_phase_changed _
-  | Patchbay_signal.Goal_criterion_reviewed
+  | Patchbay_signal.Goal_measured | Patchbay_signal.Goal_criterion_reviewed
   | Patchbay_signal.Verification_verdict _
   | Patchbay_signal.Addon_output_committed _
   | Patchbay_signal.Addon_action_completed _

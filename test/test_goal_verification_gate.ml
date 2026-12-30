@@ -501,6 +501,92 @@ let create_goal ctx title =
   json_state created [ "goal_id" ]
 ;;
 
+let test_quantity_window_measurements () =
+  with_workspace @@ fun config ->
+  let module J = Yojson.Safe.Util in
+  let ctx = workspace_ctx config in
+  let goal_id =
+    dispatch ctx ~name:"masc_goal_upsert"
+      [ "title", `String "Daily readers"
+      ; "measure", `Assoc [ "kind", `String "quantity"; "unit", `String "DAU";
+                           "direction", `String "at_least"; "target", `Int 10 ]
+      ; "procedure", `String "Count distinct readers per UTC day from the report" ]
+    |> must_succeed "create a quantity goal" |> J.member "goal_id" |> J.to_string
+  in
+  let read () =
+    dispatch ctx ~name:"masc_goal_list" ["goal_id", `String goal_id]
+    |> must_succeed "read current goal" |> J.member "goals" |> J.to_list |> List.hd
+  in
+  let revision () = json_state (read ()) ["criterion_revision"] in
+  let initial = revision () in
+  let send ?(more = []) ?(rev = initial) fields =
+    dispatch ctx ~name:"masc_goal_measure"
+      ([ "goal_id", `String goal_id; "criterion_revision", `String rev;
+         "evidence", `String "note:aggregate report"; "window", `Assoc fields ] @ more)
+  in
+  let window ?(unit = "DAU") ?(source = "analytics") ?(scope = "all readers")
+      start_at end_at sample =
+    [ "unit", `String unit; "source", `String source; "scope", `String scope;
+      "start_at", `String start_at; "end_at", `String end_at; sample ]
+  in
+  let day n = Printf.sprintf "2026-12-%02dT00:00:00Z" n in
+  let number n = "value", `Int n in
+  let first = window (day 1) (day 2) (number 0) in
+  let zero = send first |> must_succeed "observed zero" in
+  let id = json_state zero ["measurement"; "id"] in
+  let state answer = json_state answer ["comparison"; "state"] in
+  check string "no earlier observation" "first_window" (state zero);
+  let refuse label result = ignore (must_fail label result) in
+  refuse "ambiguous input" (send ~more:["observed_value", `String "1"] first);
+  refuse "client-provided baseline" (send ~more:["previous_window", `Assoc []] first);
+  List.iter (fun (label, fields) -> refuse label (send fields))
+    [ "different metric", window ~unit:"visits" (day 1) (day 2) (number 2393)
+    ; "empty period", window (day 1) (day 1) (number 0)
+    ; "reversed period", window (day 2) (day 1) (number 0)
+    ; "unknown timezone", window "2026-12-01T00:00:00-00:00" (day 2) (number 0)
+    ; "absent value", List.remove_assoc "value" first
+    ; "duplicate", number 0 :: first
+    ; "unknown", ("unknown", `Null) :: first
+    ; "zero and missing", ("unavailable_reason", `String "no read") :: first
+    ; "blank scope", window ~scope:" " (day 1) (day 2) (number 1)
+    ; "string value", window (day 1) (day 2) ("value", `String "42") ];
+  check string "no rejected write replaced the reading" id
+    (json_state (read ()) ["measurement"; "record"; "id"]);
+  let second n = send (window "2026-12-02T09:00:00+09:00" (day 3) (number n))
+    |> must_succeed "adjacent period" in
+  check string "zero to eleven" "increased" (json_state (second 11) ["comparison"; "change"]);
+  let corrected = second 13 in
+  check string "correcting the period retains the baseline" id
+    (json_state corrected ["measurement"; "previous_window"; "id"]);
+  let current = read () in
+  check string "reaching a target is not proof" "executing" (json_state current ["phase"]);
+  let row = current |> J.member "measurement" |> J.member "record" in
+  check bool "durable comparison and evidence" true (Yojson.Safe.equal row (J.member "measurement" corrected));
+  check string "UTC boundary" (day 2) (json_state row ["window"; "start_at"]);
+  check (float 0.) "baseline retains observed zero" 0.
+    (row |> J.member "previous_window" |> J.member "window" |> J.member "value" |> J.to_number);
+  let missing = send (window (day 3) (day 4) ("unavailable_reason", `String "no reader identity"))
+    |> must_succeed "report a missing aggregate" in
+  check string "missing distinct from a reported zero" "missing_value" (state missing);
+  check bool "no invented figure" true (J.member "value" (J.member "window" (J.member "measurement" missing)) = `Null);
+  let expect reason fields =
+    let receipt = send fields |> must_succeed "retain an independent observation" in
+    check string "different windows never imply a trend" reason (state receipt);
+    let prior = receipt |> J.member "measurement" |> J.member "previous_window" in
+    check bool "history is bounded" true (J.member "previous_window" prior = `Null)
+  in
+  expect "missing_value" (window (day 4) (day 5) (number 4));
+  expect "different_source" (window ~source:"other" (day 5) (day 6) (number 10));
+  expect "different_scope" (window ~source:"other" ~scope:"signed in" (day 6) (day 7) (number 10));
+  expect "not_adjacent" (window ~source:"other" ~scope:"signed in" (day 8) (day 9) (number 17));
+  expect "different_duration" (window ~source:"other" ~scope:"signed in" (day 9) (day 16) (number 89));
+  ignore (dispatch ctx ~name:"masc_goal_upsert" ["id", `String goal_id; "procedure", `String "New rules"]
+          |> must_succeed "change criterion");
+  refuse "stale revision" (send first);
+  let next = send ~rev:(revision ()) first |> must_succeed "new series" in
+  check string "a new criterion starts fresh" "first_window" (state next)
+;;
+
 let test_measurement_requires_current_criterion_and_evidence () =
   with_workspace
   @@ fun config ->
@@ -567,7 +653,7 @@ let test_measurement_requires_current_criterion_and_evidence () =
     (Goal_projection_generation.current () > cache_before);
   (match Goal_measurement.load config with
    | Ok [ row ] ->
-       check string "latest replaces prior value" "1" row.observed_value;
+       check string "latest replaces prior value" "1" (Goal_reading.display row.observed_value);
        check string "latest replaces prior evidence" "artifact:updated-count" row.evidence
    | Ok _ | Error _ -> fail "measurement snapshot kept more than one row for a Goal");
   let before_revision = Goal_projection_generation.current () in
@@ -2852,6 +2938,8 @@ let () =
             test_goal_list_joins_the_ledger
         ; test_case "goal list renders a ledger-error state" `Quick
             test_goal_list_renders_a_ledger_error_state
+        ; test_case "record a time window, preserve its baseline and refuse unlike comparisons" `Quick
+            test_quantity_window_measurements
         ; test_case "measurements require current criterion and evidence" `Quick
             test_measurement_requires_current_criterion_and_evidence
         ; test_case "measurements check the selected workspace before writing" `Quick

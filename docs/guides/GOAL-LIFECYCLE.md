@@ -85,3 +85,58 @@ source, the error identifies the submitted ID when the server can
 attribute the failure to it. Return to the same Goal in this tab to
 correct the selection and submit again. A submitted request
 still requires a verdict and final operator confirmation.
+
+## Record a quantity over a time window
+
+Open **Work → Goals → 측정값 기록** on a quantity Goal. Select **기간별 수치**
+for an observed number, or **기간별 미측정 사유** for a missing aggregate.
+The dashboard takes UTC times. The API accepts whole-second RFC 3339 timestamps
+with a known offset and stores UTC. The start is inclusive and the end exclusive.
+
+A Keeper can read the criterion revision with `masc_goal_list` and submit
+`masc_goal_measure` with one of `observed_value` (free text) or `window`.
+Here is a fictional daily reader count.
+
+```json
+{
+  "goal_id": "daily-readers",
+  "criterion_revision": "replace-with-current-revision",
+  "window": {
+    "unit": "DAU",
+    "source": "Reader report",
+    "scope": "Distinct readers per UTC day, probes excluded",
+    "start_at": "2026-12-01T00:00:00Z",
+    "end_at": "2026-12-02T00:00:00Z",
+    "value": 0
+  },
+  "evidence": "note:Daily distinct readers report, December 1 UTC"
+}
+```
+
+If the source reports visits only, replace `"value": 0` with
+`"unavailable_reason": "The report does not identify distinct readers"`.
+Only a quantity Goal accepts a window. Its unit must match the reported unit
+exactly. Use a separate Goal for each metric. Specify the aggregation method
+and population in the procedure and check the source. MASC cannot decide
+whether a number reported as DAU actually counts distinct users.
+
+The latest measurement keeps at most one `previous_window` with its ID,
+window and evidence. The server attaches this under the Goal lock. The caller
+cannot supply it. Corrections to the same interval, source and scope keep the
+same baseline. Reports follow commit order. An intervening free text report
+or a criterion edit starts the next series with no baseline.
+
+The write receipt's `comparison.state` is `comparable` only for adjacent
+equal-duration windows with the same source, scope and unit, with values
+available on both sides. The receipt gives `change` as `increased`,
+`decreased` or `unchanged`. Other states are `first_window`,
+`different_source`, `different_scope`, `different_duration`, `not_adjacent`
+and `missing_value`. A comparison says nothing about causality or Goal completion.
+
+A changed reading or evidence can signal a Keeper through
+[`out.measured`](../examples/patches/08-goal-measurement-review.toml).
+The Goal and workspace `out.all` jacks also hear it. The signal carries a Goal
+reference, with the measurement ID as the event ID. Read the latest Goal
+before acting. The producer starts at the end of the ledger and suppresses
+consecutive identical readings it has seen. No schedule or analytics account
+is created.

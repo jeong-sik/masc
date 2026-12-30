@@ -36,7 +36,7 @@ import { makePatchFixture, makeUtilities } from './patchbay-model.test-fixture'
 describe('server jack grammar in the rack', () => {
   it('accepts each Goal phase on the Goal and workspace stream and refuses other facts and inputs', () => {
     for (const owner of ['goal:release', 'goal:release.out.1 beta', 'domain:goals']) {
-      for (const port of ['phase_changed', 'criterion_reviewed', ...GOAL_PHASE_OPTIONS.map((phase) => phase.value)]) {
+      for (const port of ['phase_changed', 'criterion_reviewed', 'measured', ...GOAL_PHASE_OPTIONS.map((phase) => phase.value)]) {
         const output = `${owner}.out.${port}`
         expect(canConnectJacks(output, 'keeper:reader.in.inbox')).toEqual({ ok: true })
       }

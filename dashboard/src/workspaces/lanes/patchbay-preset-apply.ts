@@ -9,8 +9,10 @@ import { sameEffectFilter } from '../../patchbay/patchbay-effect-filter'
 import { sameGate } from '../../patchbay/patchbay-gate'
 import { forgetUnwiredHidden } from './patchbay-hidden-modules'
 import {
+  encodeFilterExpr,
   judgesToolCalls,
   nextUniqueSlug,
+  parseFilterExpr,
   parseOutJack,
   renderPatchToml,
   type PatchbayCable,
@@ -35,6 +37,8 @@ type PresetSaveMode = 'new' | 'overwrite'
 
 export interface PresetSheetState {
   readonly opened: boolean
+  readonly goalChoices: ReadonlyMap<string, string>
+  readonly selectGoal: (slot: string, goalId: string) => void
   readonly mode: PresetSaveMode
   readonly setMode: (mode: PresetSaveMode) => void
   /** The group each Keeper goes to, by Keeper name. */
@@ -55,6 +59,7 @@ export interface PresetSheetState {
 
 export function usePresetSheetState(saving: boolean): PresetSheetState {
   const [opened, setOpened] = useState(false)
+  const [goalChoices, setGoalChoices] = useState<ReadonlyMap<string, string>>(new Map())
   const [mode, setMode] = useState<PresetSaveMode>('new')
   const [choices, setChoices] = useState<ReadonlyMap<string, string>>(new Map())
   const [progress, setProgress] = useState<string | null>(null)
@@ -62,6 +67,7 @@ export function usePresetSheetState(saving: boolean): PresetSheetState {
   const panelRef = useRef<HTMLDivElement>(null)
   const reset = useCallback(() => {
     setOpened(false)
+    setGoalChoices(new Map())
     setMode('new')
     setError(null)
     setProgress(null)
@@ -73,6 +79,8 @@ export function usePresetSheetState(saving: boolean): PresetSheetState {
   }, [saving])
   return {
     opened,
+    goalChoices,
+    selectGoal: (slot, goalId) => setGoalChoices(previous => new Map(previous).set(slot, goalId)),
     mode,
     setMode,
     choices,
@@ -105,7 +113,9 @@ interface ToolCableChange {
 }
 
 export interface PresetPlan {
-  /** What a press on 적용 saves. Null until the outputs of an installation are chosen. */
+  readonly goalSlots: ReadonlyMap<string, string>
+  readonly goalTitles: ReadonlyMap<string, string>
+  /** What a press on 적용 saves. Null until all required bindings have been chosen. */
   readonly patch: PatchbayPatch | null
   /** The saved patch that has the preset's id. */
   readonly target: NonNullable<PatchbayPatch['editBase']>['current']
@@ -135,9 +145,36 @@ function withKeptCables(own: readonly PatchbayCable[], kept: readonly PatchbayCa
   return cables
 }
 
+/** A template's named Goal filter is a role for a workspace Goal. Resolve
+ * equal filters together, and leave manual edits and non-Goal filters alone.
+ * Missing selections must block the whole write, including group assignments. */
+function bindGoalFilters(template: PatchbayPatch, raw: PatchbayPatch,
+  titles: ReadonlyMap<string, string>, choices: ReadonlyMap<string, string>) {
+  const declared = new Set(template.cables.map(cable => cable.whenFilter))
+  const slots = new Map<string, string>()
+  let blocked = false
+  const cables = raw.cables.map(cable => {
+    if (!declared.has(cable.whenFilter)) return cable
+    const filter = parseFilterExpr(cable.whenFilter)
+    if (filter.kind !== 'goal') return cable
+    const selected = choices.get(filter.value)
+    const id = selected !== undefined && titles.has(selected) ? selected : ''
+    slots.set(filter.value, id)
+    const whenFilter = encodeFilterExpr({ ...filter, value: id })
+    if (whenFilter === null) {
+      blocked = true
+      return cable
+    }
+    return { ...cable, whenFilter }
+  })
+  return { slots, blocked, patch: slots.size === 0 ? raw : { ...raw, enabled: false, cables } }
+}
+
 /** The sheet and the save share one plan. The Add-on jacks of a template that binds its outputs are examples until
  *  the user chooses a running installation and its outputs; `outputBlocked` says they have not yet. */
 function planPreset(input: {
+  readonly goalTitles: ReadonlyMap<string, string>
+  readonly goalChoices: ReadonlyMap<string, string>
   readonly preset: PatchbayPreset
   readonly draft: PatchbayPatch | null
   readonly boundPatch: PatchbayPatch | null
@@ -155,7 +192,9 @@ function planPreset(input: {
     : target === null ? null : storedTarget(input.listed).block
   const savesCopy = copyOnly !== null || (target !== null && input.mode === 'new')
   const keptRules = savesCopy ? [] : target?.outsideText ?? []
-  const raw = input.boundPatch ?? shown ?? preset.patch
+  const binding = bindGoalFilters(preset.patch, input.boundPatch ?? shown ?? preset.patch,
+    input.goalTitles, input.goalChoices)
+  const raw = binding.patch
   const ownJudges = new Map((raw.judges ?? []).map((judge) => [judge.id, judge]))
   const storedJudges = savesCopy ? [] : target?.judges ?? []
   const replacedJudges = storedJudges.filter((stored) => {
@@ -186,7 +225,7 @@ function planPreset(input: {
   const copyId = nextUniqueSlug(id, heldDraftId ? [...takenPatchIds, heldDraftId] : takenPatchIds)
 
   const patch = (): PatchbayPatch | null => {
-    if (input.outputBlocked) return null
+    if (input.outputBlocked || binding.blocked) return null
     if (!savesCopy) {
       // The judges of the replaced patch stay too, but for one whose id the preset gives to its own.
       const keptJudges = storedJudges.filter((judge) => !ownJudges.has(judge.id))
@@ -203,6 +242,7 @@ function planPreset(input: {
     return { ...raw, id: copyId, name, enabled: false, access: undefined, editBase: undefined }
   }
   return {
+    goalSlots: binding.slots, goalTitles: input.goalTitles,
     patch: patch(), target, copyId, copyOnly, savesCopy, keptRules, replacedJudges, keptToolCables, replacedToolCables,
   }
 }
@@ -329,6 +369,7 @@ export interface PresetApplication {
 }
 
 export function usePresetApplication(input: {
+  readonly goalTitles: ReadonlyMap<string, string>
   readonly sheet: PresetSheetState
   readonly store: RackSnapshot
   readonly desk: RackDraft
@@ -349,6 +390,8 @@ export function usePresetApplication(input: {
 }): PresetApplication {
   const { sheet, store, desk, sandbox, writes, sync, transport, mountedRef, isAdmin, canJoinGroup } = input
   const { snapshot } = store
+  const goalTitles = useRef(input.goalTitles)
+  useEffect(() => { goalTitles.current = input.goalTitles }, [input.goalTitles])
   const { saving } = writes
   const { preset } = sandbox
   const shown = sheet.opened && isAdmin ? preset : null
@@ -358,6 +401,8 @@ export function usePresetApplication(input: {
   const outputBlocked = bindsOutputs && (!outputs?.patch || outputs.stale)
   const setAside = sandbox.setAside()
   const plan = preset === null ? null : planPreset({
+    goalTitles: input.goalTitles,
+    goalChoices: sheet.goalChoices,
     preset,
     draft: desk.draft,
     boundPatch: outputs?.patch ?? null,
@@ -427,6 +472,9 @@ export function usePresetApplication(input: {
         transport, patch, creating, revision, roster, assignsKeepers, mountedRef,
         stopReason: () => {
           if (!isEpochCurrent(input.epoch)) return '세션이 바뀌어 적용을 멈췄습니다.'
+          for (const goalId of plan.goalSlots.values()) {
+            if (!goalTitles.current.has(goalId)) return '선택한 목표를 확인할 수 없어 적용을 멈췄습니다.'
+          }
           return withdrawal ?? (outputs && !outputs.stillCurrent() ? outputChange : null)
         },
         onProgress: sheet.setProgress,

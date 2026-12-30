@@ -393,11 +393,24 @@ let handle_task_history ~read_review ~tool_name ~start_time ctx args =
     | Some (`String id) when String.trim id <> "" -> Ok (Some (String.trim id))
     | Some _ -> Error "verification_id must be a non-empty string"
   in
-  match verification_id with
-  | Error message -> workflow_rejection_result ~tool_name ~start_time message
-  | Ok verification_id ->
+  let current_for =
+    let selections = match args with
+      | `Assoc fields -> List.filter_map (function
+          | "include_current", flag -> Some flag | _ -> None) fields
+      | _ -> []
+    in
+    match selections, verification_id with
+    | ([] | [`Bool false]), _ -> Ok None
+    | [`Bool true], Ok (Some _) -> Ok (Some ctx.agent_name)
+    | [`Bool true], _ -> Error "include_current requires verification_id"
+    | _ -> Error "include_current must be a single boolean"
+  in
+  match verification_id, current_for with
+  | Error message, _ | _, Error message ->
+      workflow_rejection_result ~tool_name ~start_time message
+  | Ok verification_id, Ok current_for ->
     (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-       Task_history.page ~read_review ?verification_id ctx.config ~task_id ~limit) with
+       Task_history.page ~read_review ?verification_id ?current_for ctx.config ~task_id ~limit) with
      | Ok data -> Tool_result.make_ok ~tool_name ~start_time ~data ()
      | Error error ->
        error_result_typed

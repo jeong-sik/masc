@@ -106,7 +106,7 @@ let read ?verification_id config ~task_id =
     { changes; unreadable_rows })
 ;;
 
-let page ~read_review ?verification_id config ~task_id ~limit =
+let page ~read_review ?verification_id ?current_for config ~task_id ~limit =
   let open Result.Syntax in
   let limit = max 0 limit in
   let response fields changes unreadable =
@@ -125,10 +125,18 @@ let page ~read_review ?verification_id config ~task_id ~limit =
         with_selection (fun () -> scan ~keep config ~task_id ~on_file:ignore ~project:Fun.id)
       in
       let summary = Summary.of_rows ~task_id ~verification_id:id rows in
-      let fields = match Summary.supplement read_review config summary with
-        | Some result -> [ "verification", Summary.to_yojson ~include_reason:(limit > 0) result ]
-        | None when limit = 0 -> [ "verification", Summary.to_yojson ~include_reason:false summary ]
-        | None -> []
+      let supplement = Summary.supplement read_review config summary in
+      let summary = Option.value supplement ~default:summary in
+      let fields =
+        if limit = 0 || Option.is_some supplement || Option.is_some current_for then
+          [ "verification", Summary.to_yojson ~include_reason:(limit > 0) summary ]
+        else []
+      in
+      let fields = match current_for with
+        | None -> fields
+        | Some reader ->
+            ("current_review", Summary.current_review config ~reader ~unreadable_rows:unreadable summary)
+            :: fields
       in
       response fields (List.filter (for_version id) rows |> verdict_first) unreadable
   | None ->

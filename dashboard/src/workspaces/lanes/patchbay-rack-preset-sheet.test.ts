@@ -1,3 +1,4 @@
+import { parse as parseToml } from 'smol-toml'
 import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, within } from '@testing-library/react'
 import { h } from '../../lib/html'
@@ -45,6 +46,39 @@ vi.mock('../keepers/keeper-identity-connections', async (importOriginal) => {
 
 describe('the preset sheet of the rack', () => {
   setUpRack()
+
+  it('binds both visual review routes to one chosen Goal before allowing any writes', async () => {
+    const saved: { id: string; toml: string }[] = []
+    const transport = makeMockTransport(saved)
+    const initialSnapshot = blankRackSnapshot()
+    const rack = (ids: string[]) => h(PatchbayRack, {
+      isAdmin: true, canWrite: true, initialSnapshot, transport,
+      goals: ids.map(id => ({ id, title: '화면 검수', phase: 'Executing' as const })),
+    })
+    const root = render(rack(['scope-one', 'scope-two']), { container })
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-visual-review', 'pb-preset-apply']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    const chooser = () => within(container).getByRole('combobox', { name: '목표 · visual-review' })
+    const submit = () => q('pb-preset-sheet-submit') as HTMLButtonElement
+    expect(submit().disabled).toBe(true)
+    await act(async () => { fireEvent.change(chooser(), { target: { value: 'scope-two' } }) })
+    expect(submit().disabled).toBe(false)
+    await act(async () => { root.rerender(rack(['scope-one'])) })
+    expect(submit().disabled).toBe(true)
+    expect(transport.saveGroup).not.toHaveBeenCalled()
+    expect(transport.setKeeperGroup).not.toHaveBeenCalled()
+    expect(saved).toEqual([])
+    await act(async () => { fireEvent.change(chooser(), { target: { value: 'scope-one' } }) })
+    await act(async () => { fireEvent.click(submit()) })
+    expect(saved).toHaveLength(1)
+    const written = parseToml(saved[0]!.toml)
+    expect(written.patch).toMatchObject({ enabled: false, operator_authority: false })
+    expect(written.cables).toMatchObject([
+      { from: 'domain:tasks.out.task_created', when: 'goal:scope-one', exclude_actor: true },
+      { from: 'group:visual-reviewers.out.verdict_approved', when: 'goal:scope-one' },
+    ])
+  })
 
   it('lists the Keepers a preset step can seat by the services its group asks for, without picking any', async () => {
     const on = (providerId: string): IdentityConnection => ({ providerId, providerLabel: providerId, state: { kind: 'on' } })

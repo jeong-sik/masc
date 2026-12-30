@@ -708,6 +708,61 @@ let test_a_check_end_rings_its_group_and_its_keeper () =
     ]
     ~base_path "coordinator"
 
+let test_current_review_observation () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  with_installed_runtime ~config @@ fun () ->
+  let open Yojson.Safe.Util in
+  let producer = "builder-a" in
+  let task_id = create_one config "Review both layouts" in
+  let read ?(reader = "reviewer") ?(limit = 0) args =
+    match
+      Masc.Task.Tool.dispatch ~read_review:Masc.Verifier_review_publication.read_confirmed
+        { config; agent_name = reader; sw = None }
+        ~name:"masc_task_history"
+        ~args:(`Assoc (("task_id", `String task_id) :: ("limit", `Int limit) :: args))
+    with
+    | None -> Alcotest.fail "history not routed"
+    | Some result -> result
+  in
+  let flag = "include_current", `Bool true in
+  let observe ?reader ?limit id =
+    let result = read ?reader ?limit [flag; "verification_id", `String id] in
+    if not (Tool_result.is_success result) then Alcotest.fail (Tool_result.message result);
+    let page = Tool_result.data result in
+    let current = member "current_review" page in
+    (member "verification" page |> member "state" |> to_string,
+     member "state" current |> to_string,
+     member "reader_is_submitter" current |> to_bool_option)
+  in
+  let check = Alcotest.(check (triple string string (option bool))) in
+  Alcotest.(check bool) "a Task alone cannot select a version" false
+    (Tool_result.is_success (read [flag]));
+  let first = submit_for_review config ~producer ~task_id in
+  let exact = "verification_id", `String first in
+  List.iter (fun invalid ->
+      Alcotest.(check bool) "ambiguous or invalid current read" false
+        (Tool_result.is_success (read (exact :: invalid))))
+    [[flag; flag]; ["include_current", `Null]; ["include_current", `String "true"]];
+  Alcotest.(check bool) "ordinary history does not load a live observation" true
+    (verification_page ~config ~task_id first |> member "current_review" = `Null);
+  check "independent recipient" ("submission_only", "pending", Some false) (observe first);
+  check "the owner sees its own submission" ("submission_only", "pending", Some true)
+    (observe ~reader:producer ~limit:2 first);
+  check "a missing history is no evidence" ("not_observed", "unknown", None)
+    (observe "unknown-version");
+  decide_task config ~task_id ~verification_id:first
+    ~verdict:(Masc_domain.Verdict_rejected { reason = "Capture is missing"; flaws = None });
+  check "only this rejection is still with this producer" ("rejected", "returned", Some true)
+    (observe ~reader:producer first);
+  let second = resubmit config ~producer ~task_id in
+  check "a delayed rejection is history" ("rejected", "inactive", None) (observe first);
+  check "the corrected report has its own review" ("submission_only", "pending", Some false)
+    (observe second);
+  let final = resubmit ~reason:"Correct the capture" config ~producer ~task_id in
+  check "replaced while awaiting a verdict" ("superseded", "inactive", None) (observe second);
+  decide_task config ~task_id ~verification_id:final ~verdict:Masc_domain.Verdict_approved;
+  check "completion leaves no active review" ("approved", "inactive", None) (observe final)
+
 let suites =
   [ ( "task creation"
     , [ Alcotest.test_case "a Task is created with no patchbay" `Quick
@@ -736,7 +791,9 @@ let suites =
             test_a_batch_announces_each_goal_trimmed
       ] )
   ; ( "task moves"
-    , [ Alcotest.test_case
+    , [ Alcotest.test_case "live review of one submission across rejection and replacement"
+          `Quick test_current_review_observation
+      ; Alcotest.test_case
             "a goal filter hears the moves of its Goal's Tasks" `Quick
             test_a_goal_filter_hears_the_moves_of_its_goals_tasks
       ] )

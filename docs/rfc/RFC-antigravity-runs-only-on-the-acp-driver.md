@@ -162,8 +162,8 @@ ACP 만의 크기 계산을 따로 두지 않는다. Agent Core 레인이 이미
     - Kimi Code 2.7.3 은 `usage_update` 를 prompt 마다 한 번, 응답 직후에만 보낸다. 압축한 뒤 같은 턴에서 직전 턴 끝 값보다 커지면 값 비교로는 놓친다.
       - 2026-11-27 01:51 KST 에 실제로 놓쳤다. uncle 세션이 압축했는데 02:07 정산이 held_context 34건을 그대로 뒀다.
       - 그래서 kimi 는 세션 기록도 읽는다. 위치는 `<KIMI_CODE_HOME, 없으면 ~/.kimi-code>/sessions/<작업 폴더>/<세션 id>/agents/main/wire.jsonl` 이다.
-      - prompt 를 보내기 전 파일 길이를 재 두고, 끝난 뒤 그 뒤에 쓰인 `full_compaction.begin` 과 `context.apply_compaction` 기록을 센다.
-      - 시작한 기록과 끝난 기록을 둘 다 센다. kimi 설정의 `compaction_trigger_ratio` 가 0.85 보다 작으면 kimi 는 압축을 기다리지 않고 턴을 끝낸다. 그러면 끝난 기록이 응답 뒤에 써져 다음 prompt 에서 읽힌다. 늦게 적용된 압축이 다음 prompt 의 입력까지 요약하는지는 확인하지 못했으므로, 두 prompt 모두 압축으로 본다. 시작했다가 실패한 압축도 센다. 그 비용은 World State 를 한 번 더 보내는 것뿐이다.
+      - prompt 를 보내기 전 파일 길이를 재 두고, 그 뒤에 메인 에이전트(`agentId` 가 `main`)가 남긴 `context.apply_compaction` 만 한 건씩 센다. 시작(`full_compaction.begin`)만 보이거나 적용 주체가 불분명하면 미확인으로 둔다.
+      - kimi 가 압축을 기다리지 않고 턴을 끝내면 적용 기록이 다음 prompt 에서 읽힐 수 있다. 시작만 본 턴과 실제 적용을 본 턴 모두 다음 입력에 World State 를 다시 보낸다. 적용을 이미 확인한 뒤 늦게 도착한 `full_compaction.complete` 는 다시 세거나 재전송을 일으키지 않는다. 대응하는 적용을 보지 못한 완료는 미확인으로 둔다.
       - 같은 세션의 다음 prompt 는 직전에 센 곳에서 이어 센다. 실패하거나 취소된 prompt 동안 생긴 압축도 다음 prompt 에서 센다.
       - 첫 줄 `metadata` 의 `protocol_version` 이 확인한 1.5 가 아니면 읽지 않는다.
     - 기록을 못 읽으면 `Compaction_unknown` 이다. 세션이 요약만 들고 있을 수 있으니 정산은 압축으로 보고 World State 를 다시 보낸다. 경고 로그에 이유가 남는다. Muse journal 을 못 읽을 때도 같다.

@@ -392,6 +392,7 @@ let test_acp_session_owns_its_context () =
   List.iter (fun (outcome, expected) ->
     check bool "settlement clears uncertain or compacted context" expected (clears old outcome))
     [ Some No_compaction_observed, false; Some Compacted, true; None, true
+    ; Some (Compaction_unknown Kimi_application_unconfirmed), true
     ; Some (Compaction_unknown (Kimi_session_record_unreadable Runtime_kimi_session_log.Home_unavailable)), true ];
   Session.stopped old None;
   Session.observe_latest old (Some {held_tokens = 70944; window_tokens = None});

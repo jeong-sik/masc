@@ -32,6 +32,9 @@ type compaction_unknown =
       (** The session may have lost held inputs. A smaller count alone
           cannot distinguish compaction from another context change. *)
   | Muse_journal_unreadable of Runtime_muse_session_log.error
+  | Kimi_application_unconfirmed
+      (** The journal has a compaction signal without an observed application
+          to the main agent's context. *)
   | Kimi_session_record_unreadable of Runtime_kimi_session_log.error
 
 val compaction_unknown_to_string : compaction_unknown -> string
@@ -40,7 +43,7 @@ val compaction_unknown_to_string : compaction_unknown -> string
 type context_compaction =
   | No_compaction_observed
   | Compacted
-      (** The Muse or Kimi Code session journal recorded a compaction. *)
+      (** The Muse or Kimi Code session journal recorded an installed summary. *)
   | Compaction_unknown of compaction_unknown
       (** Context retention cannot be established. *)
 

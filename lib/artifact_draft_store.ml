@@ -1104,7 +1104,8 @@ let publish
 
 type export_result =
   | Exported of
-      { format : Export_format.t
+      { target : Artifact_draft.target
+      ; format : Export_format.t
       ; draft_revision : int
       ; attachment : Attachment_store.meta
       ; record : Artifact_draft.export_record
@@ -1717,7 +1718,8 @@ let export_draft
                                        }
                                      in
                                      Exported
-                                       { format
+                                       { target = cur.target
+                                       ; format
                                        ; draft_revision = effective_rev
                                        ; attachment = meta
                                        ; record

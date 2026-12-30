@@ -324,26 +324,48 @@ let decode_browser_tab_row json =
       dialog_kind;
     }
 
-let decode_browser_tabs_response json =
+type 'a browser_view =
+  | View_read of 'a
+  | View_deferred
+  | View_refused of string option
+
+(* The dashboard wraps successful views, failures and HTTP 202 receipts.
+   A missing flag or contradictory payload cannot establish completion. *)
+let decode_view decode json =
   let* _, body = unwrap_v2_or_raw json in
   let* ok = required_bool_field body "ok" in
   let* status = optional_nonblank_string body "status" in
   match ok, status with
-  | false, Some "deferred" -> Ok Tabs_deferred
+  | false, Some "deferred" -> Ok View_deferred
   | false, (None | Some _) ->
       let+ reason = optional_nonblank_string body "error" in
-      Tabs_refused reason
-  | true, Some _ -> Error "unexpected status for a completed browser tab read"
+      View_refused reason
+  | true, Some _ -> Error "unexpected browser response status"
   | true, None ->
-      let* data = required_object_field body "data" in
-      let* client_id = required_nonblank_string data "clientId" in
-      let* space_id =
-        if has_field data "browserSpace" then (
-          let* space = required_object_field data "browserSpace" in
-          let+ id = required_int_field space "id" in
-          Some id)
-        else Ok None
-      in
+      if has_field body "error" then Error "browser response contains a conflicting error"
+      else
+        let* data = required_object_field body "data" in
+        let+ value = decode data in
+        View_read value
+
+let read_connection data =
+  let* client_id = required_nonblank_string data "clientId" in
+  let+ space_id =
+    if has_field data "browserSpace" then (
+      let* space = required_object_field data "browserSpace" in
+      let+ id = required_int_field space "id" in
+      Some id)
+    else Ok None
+  in
+  client_id, space_id
+
+let decode_browser_tabs_response json =
+  let* reply = decode_view Result.ok json in
+  match reply with
+  | View_refused reason -> Ok (Tabs_refused reason)
+  | View_deferred -> Ok Tabs_deferred
+  | View_read data ->
+      let* client_id, space_id = read_connection data in
       let* tabs_raw = required_list_field data "tabs" in
       let* tabs = decode_list "tabs" decode_browser_tab_row tabs_raw in
       (* Browser_surface.project_read omits both fields for a full read.
@@ -373,18 +395,28 @@ let decode_browser_tabs_response json =
         let coverage = if complete then All_tabs else Partial_tabs (List.length unavailable_ids) in
         Ok (Tabs_read { client_id; space_id; tabs; coverage })
 
+type browser_target = {
+  target_client : string;
+  target_space : int option;
+  target_tab : int;
+}
+
+type node_kind =
+  | Text
+  | Raster
+  | Region
+  | Control of { clickable : bool; editable : bool; disabled : bool }
+
 type browser_scene_node_summary = {
   node_id : string;
-  kind : string;
+  kind : node_kind;
   tag : string;
   text : string;
-  clickable : bool;
-  editable : bool;
 }
 
 type browser_scene_snapshot = {
   document_id : string;
-  tab_id : int option;
+  target : browser_target;
   url : string;
   title : string;
   width : float;
@@ -397,8 +429,10 @@ type browser_scene_snapshot = {
   nodes : browser_scene_node_summary list;
 }
 
+let scene_view_name = function `Content -> "content" | `Regions -> "regions"
+
 let encode_browser_scene_request ~client_id ~tab_id ~view =
-  let view_s = match view with `Content -> "content" | `Regions -> "regions" in
+  let view_s = scene_view_name view in
   `Assoc
     [
       ("lane", `String "live");
@@ -407,117 +441,65 @@ let encode_browser_scene_request ~client_id ~tab_id ~view =
       ("view", `String view_s);
     ]
 
+let read_target ~client_id ~tab_id data =
+  let* target_client, target_space = read_connection data in
+  let* target_tab = required_int_field data "tabId" in
+  if target_tab < 0 || target_tab <> tab_id || not (String.equal client_id target_client) then
+    Error "browser receipt does not match the requested client and tab"
+  else Ok { target_client; target_space; target_tab }
+
 let decode_browser_scene_node row =
   let* node_id = required_nonblank_string row "nodeId" in
-  let kind =
-    match optional_nonblank_string row "kind" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "text"
+  let* tag = required_nonblank_string row "tag" in
+  let* text = required_string_field row "text" in
+  let* kind = required_string_field row "kind" in
+  let+ kind =
+    match kind with
+    | "text" -> Ok Text
+    | "raster" -> Ok Raster
+    | "region" -> Ok Region
+    | "control" ->
+        let* clickable = required_bool_field row "clickable" in
+        let* editable = required_bool_field row "editable" in
+        let+ disabled = required_bool_field row "disabled" in
+        Control { clickable; editable; disabled }
+    | _ -> Error "unknown browser scene node"
   in
-  let tag =
-    match optional_nonblank_string row "tag" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let text =
-    match optional_string_field row "text" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let clickable =
-    match optional_bool_field row "clickable" with
-    | Ok (Some b) -> b
-    | Ok None | Error _ -> false
-  in
-  let editable =
-    match optional_bool_field row "editable" with
-    | Ok (Some b) -> b
-    | Ok None | Error _ -> false
-  in
-  Ok { node_id; kind; tag; text; clickable; editable }
+  { node_id; kind; tag; text }
 
-let decode_browser_scene_response json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* () =
-    match optional_bool_field body "ok" with
-    | Ok (Some false) ->
-        let msg =
-          match optional_nonblank_string body "error" with
-          | Ok (Some e) -> e
-          | Ok None | Error _ -> "browser scene failed"
-        in
-        Error msg
-    | Ok (Some true | None) | Error _ -> Ok ()
-  in
-  let data =
-    match optional_object_field body "data" with
-    | Ok (Some d) -> d
-    | Ok None | Error _ -> body
-  in
-  let* document_id = required_nonblank_string data "documentId" in
-  let tab_id =
-    match optional_int_field data "tabId" with Ok v -> v | Error _ -> None
-  in
-  let url =
-    match optional_string_field data "url" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let title =
-    match optional_string_field data "title" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let width, height, scroll_x, scroll_y =
-    match optional_object_field data "viewport" with
-    | Ok (Some vp) ->
-        let fl k =
-          match optional_float_field vp k with
-          | Ok (Some f) -> f
-          | Ok None | Error _ -> 0.0
-        in
-        (fl "width", fl "height", fl "scrollX", fl "scrollY")
-    | Ok None | Error _ -> (0.0, 0.0, 0.0, 0.0)
-  in
-  let view =
-    match optional_nonblank_string data "view" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "content"
-  in
-  let truncated =
-    match optional_bool_field data "truncated" with
-    | Ok (Some b) -> b
-    | Ok None | Error _ -> false
-  in
-  let elapsed_ms =
-    match optional_float_field data "elapsed_ms" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let* raw_nodes = optional_list_field data "nodes" in
-  let* nodes = decode_list "nodes" decode_browser_scene_node raw_nodes in
-  Ok
-    {
-      document_id;
-      tab_id;
-      url;
-      title;
-      width;
-      height;
-      scroll_x;
-      scroll_y;
-      view;
-      truncated;
-      elapsed_ms;
-      nodes;
-    }
+let decode_browser_scene_response ~client_id ~tab_id ~view:requested =
+  decode_view (fun data ->
+    let* target = read_target ~client_id ~tab_id data in
+    let* schema = required_string_field data "schema" in
+    let* view = required_string_field data "view" in
+    let* () =
+      if schema = "masc.browser.scene.v1" && view = scene_view_name requested then Ok ()
+      else Error "browser scene format or view does not match the request"
+    in
+    let* document_id = required_nonblank_string data "documentId" in
+    let* url = required_string_field data "url" in
+    let* title = required_string_field data "title" in
+    let* viewport = required_object_field data "viewport" in
+    let* width = required_finite_float viewport "width" in
+    let* height = required_finite_float viewport "height" in
+    let* () =
+      if width > 0. && height > 0. then Ok () else Error "invalid browser viewport"
+    in
+    let* scroll_x = required_finite_float viewport "scrollX" in
+    let* scroll_y = required_finite_float viewport "scrollY" in
+    let* truncated = required_bool_field data "truncated" in
+    let* elapsed_ms = optional_finite_float data "elapsed_ms" in
+    let* rows = required_list_field data "nodes" in
+    let+ nodes = decode_list "nodes" decode_browser_scene_node rows in
+    { document_id; target; url; title; width; height; scroll_x; scroll_y; view;
+      truncated; elapsed_ms; nodes })
 
 type browser_screenshot_meta = {
-  tab_id : int;
+  target : browser_target;
   url : string;
   title : string;
   mime_type : string;
-  base64_bytes : int;
+  image_bytes : int;
   elapsed_ms : float option;
 }
 
@@ -529,51 +511,22 @@ let encode_browser_screenshot_request ~client_id ~tab_id =
       ("tabId", `Int tab_id);
     ]
 
-let decode_browser_screenshot_response json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* () =
-    match optional_bool_field body "ok" with
-    | Ok (Some false) ->
-        let msg =
-          match optional_nonblank_string body "error" with
-          | Ok (Some e) -> e
-          | Ok None | Error _ -> "browser screenshot failed"
-        in
-        Error msg
-    | Ok (Some true | None) | Error _ -> Ok ()
-  in
-  let data =
-    match optional_object_field body "data" with
-    | Ok (Some d) -> d
-    | Ok None | Error _ -> body
-  in
-  let* tab_id = required_int_field data "tabId" in
-  let url =
-    match optional_string_field data "url" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let title =
-    match optional_string_field data "title" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> ""
-  in
-  let mime_type =
-    match optional_nonblank_string data "mimeType" with
-    | Ok (Some s) -> s
-    | Ok None | Error _ -> "image/png"
-  in
-  let base64_bytes =
-    match optional_string_field data "data" with
-    | Ok (Some s) -> String.length s
-    | Ok None | Error _ -> 0
-  in
-  let elapsed_ms =
-    match optional_float_field data "elapsed_ms" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  Ok { tab_id; url; title; mime_type; base64_bytes; elapsed_ms }
+let decode_browser_screenshot_response ~client_id ~tab_id =
+  decode_view (fun data ->
+    let* target = read_target ~client_id ~tab_id data in
+    let* url = required_string_field data "url" in
+    let* title = required_string_field data "title" in
+    let* mime_type = required_string_field data "mimeType" in
+    let* encoded = required_nonblank_string data "data" in
+    let* elapsed_ms = optional_finite_float data "elapsed_ms" in
+    match Base64.decode encoded with
+    | Error (`Msg _) -> Error "invalid browser screenshot encoding"
+    | Ok bytes ->
+        if mime_type <> Image_format.wire_mime Image_format.Png
+           || Option.is_none (Rgb_png.dimensions bytes)
+           || not (Rgb_png.has_complete_chunks bytes)
+        then Error "browser screenshot is not a PNG"
+        else Ok { target; url; title; mime_type; image_bytes = String.length bytes; elapsed_ms })
 
 let encode_browser_interact_request ~client_id ~tab_id ?expected_url ~action
     ?selector ?text ?x ?y () =
@@ -600,64 +553,60 @@ let encode_browser_interact_request ~client_id ~tab_id ?expected_url ~action
   in
   `Assoc (base @ opt)
 
-type browser_op_receipt = {
-  ok : bool;
-  summary : string;
-  data_json : Yojson.Safe.t option;
-  error : string option;
-}
+type browser_operation =
+  | Command
+  | Interaction of {
+      client_id : string;
+      tab_id : int;
+      action : string;
+      expected_url : string option;
+    }
 
-let decode_browser_op_receipt json =
-  let* _, body = unwrap_v2_or_raw json in
-  let outer_ok =
-    match optional_bool_field body "ok" with
-    | Ok (Some b) -> b
-    | Ok None | Error _ -> true
-  in
-  let outer_error =
-    match optional_nonblank_string body "error" with
-    | Ok v -> v
-    | Error _ -> None
-  in
-  let data_json =
-    if has_field body "data" then
-      match member "data" body with `Null -> None | v -> Some v
-    else Some body
-  in
-  let inner_is_error, inner_error_text =
-    match data_json with
-    | Some (`Assoc _ as d) -> (
-        match optional_bool_field d "isError" with
-        | Ok (Some true) ->
-            let txt =
-              match optional_list_field d "content" with
-              | Ok (first :: _) -> (
-                  match optional_nonblank_string first "text" with
-                  | Ok (Some s) -> Some s
-                  | Ok None | Error _ -> Some "tool error")
-              | Ok [] | Error _ -> Some "tool error"
-            in
-            (true, txt)
-        | Ok (Some false) | Ok None | Error _ -> (false, None))
-    | Some _ | None -> (false, None)
-  in
-  let ok = outer_ok && not inner_is_error in
-  let error =
-    match outer_error with
-    | Some _ as e -> e
-    | None -> inner_error_text
-  in
-  let summary =
-    match error with
-    | Some e -> "error: " ^ e
-    | None -> (
-        match data_json with
-        | Some d ->
-            let s = Yojson.Safe.to_string d in
-            if String.length s > 180 then
-              let cut = Masc_tui_core.Text_util.clamp_utf8_cursor s 180 in
-              String.sub s 0 cut ^ "…"
-            else s
-        | None -> if ok then "ok" else "failed")
-  in
-  Ok { ok; summary; data_json; error }
+type browser_op_receipt =
+  | Command_completed
+  | Interaction_completed of browser_target
+  | Operation_deferred
+  | Operation_failed of string
+
+(* The command endpoint wraps an MCP result. Its outer [ok] only means
+   the server returned the tool's receipt. *)
+let command_outcome result =
+  let* failed = required_bool_field result "isError" in
+  if failed then (
+    let* content = optional_list_field result "content" in
+    let+ text = match content with
+      | first :: _ -> optional_nonblank_string first "text"
+      | [] -> Ok None
+    in
+    Operation_failed (Option.value text ~default:"Browser command failed"))
+  else
+    let* receipt = required_object_field result "structuredContent" in
+    let* kind = required_string_field receipt "reply" in
+    let* answer = required_object_field receipt "answer" in
+    let* status = required_string_field answer "status" in
+    if kind <> "issue" || status <> "answered" then Error "browser command lacks an answer"
+    else
+      let* payload = required_object_field answer "payload" in
+      let* ok = required_bool_field payload "ok" in
+      if ok && has_field payload "data" && not (has_field payload "error") then
+        Ok Command_completed
+      else Error "browser command lacks a successful payload"
+
+let decode_browser_op_receipt ~request json =
+  let* response = decode_view Result.ok json in
+  match response with
+  | View_deferred -> Ok Operation_deferred
+  | View_refused reason ->
+      Ok (Operation_failed (Option.value ~default:"Browser request refused" reason))
+  | View_read data ->
+      (match request with
+       | Command -> command_outcome data
+       | Interaction { client_id; tab_id; action; expected_url = _ } ->
+           let* target = read_target ~client_id ~tab_id data in
+           let* actual = required_string_field data "action" in
+           let* reported = optional_bool_field data "ok" in
+           let* failed = optional_bool_field data "isError" in
+           if not (String.equal actual action) || has_field data "interactionFailure"
+              || has_field data "error" || reported = Some false || failed = Some true
+           then Error "browser interaction does not confirm the requested action"
+           else Ok (Interaction_completed target))

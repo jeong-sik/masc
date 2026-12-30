@@ -4,15 +4,20 @@ open Masc_tui_protocol
 type form =
   | Preset
   | Declaration
-  | Browser
+  | Browser of (Wire_browser_lane.browser_operation * int option)
 
 (* Keep the mapping exhaustive in one place. *)
 let matches form kind =
   match form, kind with
   | Preset, Nav.Preset_create_form
-  | Declaration, Nav.Addon_decl_form _
-  | Browser, Nav.Browser_interact_form _ -> true
-  | (Preset | Declaration | Browser),
+  | Declaration, Nav.Addon_decl_form _ -> true
+  | Browser (request, _), Nav.Browser_interact_form modal ->
+      (match request with
+       | Command -> false
+       | Interaction { client_id; tab_id; expected_url; _ } ->
+           String.equal client_id modal.client_id && Int.equal tab_id modal.tab_id
+           && Option.equal String.equal expected_url modal.expected_url)
+  | (Preset | Declaration | Browser _),
     ( Nav.Btw_query | Nav.Addon_decl_form _ | Nav.Addon_act_form _ | Nav.Browser_interact_form _
       | Nav.Gate_reject _ | Nav.Verification_reject _ | Nav.Harness_overrule _
       | Nav.Task_cancel _ | Nav.Goal_drop _ | Nav.Goal_measure_form _
@@ -38,14 +43,21 @@ let matches form kind =
       | Nav.Addon_detach_confirm _ | Nav.Addon_invoke_action _
       | Nav.Setup_login_input_form _ ) -> false
 
+let awaiting form (modal : Model.inline_modal_state) =
+  matches form modal.kind &&
+  match form with
+  | Browser (_, Some id) -> modal.submitting && Int.equal id modal.submission_id
+  | Browser (_, None) -> false
+  | Declaration | Preset -> true
+
 let close form (m : Model.t) =
-  if Option.exists (fun (modal : Model.inline_modal_state) -> matches form modal.kind) m.inline_modal
+  if Option.exists (awaiting form) m.inline_modal
   then { m with nav = { m.nav with overlay = None }; inline_modal = None }
   else m
 
 let form_error form detail (m : Model.t) =
   match m.inline_modal with
-  | Some modal when matches form modal.kind ->
+  | Some modal when awaiting form modal ->
       { m with inline_modal = Some { modal with submitting = false; error = Some detail } }
   | Some _ | None -> m
 
@@ -341,21 +353,46 @@ let addon_action ~now ~instance_id ~request_id ~submission_id ~operation
         | `Lookup -> [] in
       next, cmds
 
-let browser ~now ~label result (m : Model.t) =
+let browser ~now ~modal_submission_id ~(request : Wire_browser_lane.browser_operation) result (m : Model.t) =
+  let form = Browser (request, modal_submission_id) in
+  let context =
+    match request with
+    | Command -> Say.make ~ko:"브라우저 명령" ~en:"Browser command"
+    | Interaction { action; tab_id; _ } ->
+        Say.make ~ko:(Printf.sprintf "브라우저 조작 (%s · #%d)" action tab_id)
+          ~en:(Printf.sprintf "Browser interaction (%s · #%d)" action tab_id)
+  in
+  let result =
+    match result with
+    | Ok (Wire_browser_lane.Interaction_completed page)
+      when not (Runtime_browser_store.target_is_current page m.runtime) ->
+        Error (Msg.Decode_error "The browser connection changed. Check the action outcome before retrying.")
+    | Ok (Command_completed | Interaction_completed _ | Operation_deferred | Operation_failed _)
+    | Error _ -> result
+  in
   match result with
   | Error err ->
-      fail ~now ~source:(Health.Source_runtime "browser") ~context:label Browser err m
-  | Ok (recp : Wire_browser_lane.browser_op_receipt) ->
-      let runtime = Runtime_browser_store.apply_browser_op_receipt ~observed_at:now recp m.runtime in
+      let runtime = { m.runtime with browser_last_receipt = Observed.unreported } in
+      fail ~now ~source:(Health.Source_runtime "browser") ~context form err { m with runtime }
+  | Ok (receipt : Wire_browser_lane.browser_op_receipt) ->
+      let receipt = match receipt with
+        | Operation_failed reason -> Wire_browser_lane.Operation_failed
+            (Chat_secrets.scrub_secrets_in_text reason)
+        | Command_completed | Interaction_completed _ | Operation_deferred -> receipt
+      in
+      let runtime = Runtime_browser_store.apply_browser_op_receipt ~observed_at:now receipt m.runtime in
       let next, level, toast =
-        if recp.ok then close Browser m, Model.Toast_success, label
-        else
-          let clean =
-            Chat_secrets.scrub_secrets_in_text
-              (Option.value ~default:recp.summary recp.error)
-          in
-          ( form_error Browser clean m
-          , Model.Toast_warning
-          , Say.make ~ko:("브라우저 오류: " ^ clean) ~en:("Browser error: " ^ clean) )
+        match receipt with
+        | Command_completed | Interaction_completed _ ->
+            let label = Say.concat ~sep:" " [context; Say.make ~ko:"완료" ~en:"completed"] in
+            close form m, Model.Toast_success, label
+        | Operation_deferred ->
+            let label = Say.make ~ko:"브라우저 조작 보류 · 재시도 전에 결과를 확인하세요"
+                ~en:"Browser operation deferred · check the result before retrying" in
+            form_error form (Say.resolve m.lang label) m, Model.Toast_info, label
+        | Operation_failed reason ->
+            ( form_error form reason m
+            , Model.Toast_warning
+            , Say.make ~ko:("브라우저 오류: " ^ reason) ~en:("Browser error: " ^ reason) )
       in
       Model.with_toast ~now ~level toast { next with runtime }, []

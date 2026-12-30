@@ -133,9 +133,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
     let label = Say.make ~ko:(ko ^ ": " ^ instance_id) ~en:(en ^ ": " ^ instance_id) in
     say (Reply_lane_addon_mutation { label; refresh_addons; result = ack () })
   in
-  let browser_done label =
-    let result = read Wire_browser_lane.decode_browser_op_receipt in
-    say (Reply_browser_op_receipt { label; result })
+  let browser_reply ~modal_submission_id request =
+    let result = read (Wire_browser_lane.decode_browser_op_receipt ~request) in
+    say (Reply_browser_op_receipt { request; modal_submission_id; result })
   in
   match req with
   | Post_ask_answer { keeper; ask_id; _ } ->
@@ -271,9 +271,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       from_modal
         (Nav.Harness_overrule notes_hash)
         (Say.make ~ko:"판정 재정의 전송됨" ~en:"Harness overrule submitted")
-  | Post_browser_tabs { client_id } ->
+  | Post_browser_tabs { client_id; generation } ->
       let result = read Wire_browser_lane.decode_browser_tabs_response in
-      say (Reply_browser_tabs { client_id; result })
+      say (Reply_browser_tabs { client_id; generation; result })
   | Post_oauth_login { keeper; _ } ->
       let result = read Wire_keeper_oauth.decode_oauth_login_result in
       say (Reply_oauth_login { keeper; result })
@@ -536,19 +536,15 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
         match mode with Operator_describe -> "describe" | Operator_invoke _ -> "invoke"
       in
       say (Reply_lane_addon_operator { instance_id; mode_label; result = read Result.ok })
-  | Post_browser_scene { client_id; tab_id; _ } ->
-      let result = read Wire_browser_lane.decode_browser_scene_response in
+  | Post_browser_scene { client_id; tab_id; view } ->
+      let result = read (Wire_browser_lane.decode_browser_scene_response ~client_id ~tab_id ~view) in
       say (Reply_browser_scene { client_id; tab_id; result })
   | Post_browser_screenshot { client_id; tab_id } ->
-      let result = read Wire_browser_lane.decode_browser_screenshot_response in
+      let result = read (Wire_browser_lane.decode_browser_screenshot_response ~client_id ~tab_id) in
       say (Reply_browser_screenshot { client_id; tab_id; result })
-  | Post_browser_command _ ->
-      browser_done (Say.make ~ko:"브라우저 명령 완료" ~en:"Browser command completed")
-  | Post_browser_interact { action; tab_id; _ } ->
-      browser_done
-        (Say.make
-           ~ko:(Printf.sprintf "브라우저 인터랙션 완료 (%s · #%d)" action tab_id)
-           ~en:(Printf.sprintf "Browser interact ok (%s · #%d)" action tab_id))
+  | Post_browser_command _ -> browser_reply ~modal_submission_id:None Command
+  | Post_browser_interact { client_id; tab_id; action; expected_url; modal_submission_id; _ } ->
+      browser_reply ~modal_submission_id (Interaction { client_id; tab_id; action; expected_url })
 
 let execute_post t ~epoch req =
   let sender = Executor_state.current_endpoint t in

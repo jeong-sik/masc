@@ -19,34 +19,31 @@ let draw ~(model : Model.t) ~cache
       | `Clients -> Say.resolve lang (Say.make ~ko:"클라이언트 포커스" ~en:"Clients focus")
       | `Tabs -> Say.resolve lang (Say.make ~ko:"탭 포커스" ~en:"Tabs focus")
     in
-    let sel_tab_id =
-      Option.map (fun (tb : Wire_browser_lane.browser_tab_row) -> tb.id)
-        (Runtime_browser_store.selected_browser_tab rt)
-    in
-    let tab_matches tid =
-      match sel_tab_id with
-      | Some cur -> Int.equal cur tid
-      | None -> true
-    in
+    let current target = Runtime_browser_store.target_is_current target rt in
     let candidates =
       (match rt.browser_last_receipt with
-      | Observed.Value { observed_at; data = r; _ } ->
-          let tag = if r.ok then "ok" else "err" in
-          [ (observed_at, Printf.sprintf "op:%s %s" tag (H.redact_secrets_in_text r.summary)) ]
-      | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _ -> [])
+       | Observed.Value { observed_at; data; _ } ->
+           (match data with
+            | Command_completed -> [observed_at, "command:ok"]
+            | Interaction_completed page ->
+                if current page then [observed_at, Printf.sprintf "op:#%d ok" page.target_tab]
+                else []
+            | Operation_failed reason ->
+                [observed_at, "op:err " ^ H.redact_secrets_in_text reason]
+            | Operation_deferred -> [observed_at, "op:deferred"])
+       | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _ -> [])
       @ (match rt.browser_scene with
-        | Observed.Value { observed_at; data = tid, sc; _ } when tab_matches tid ->
-            [ (observed_at, Printf.sprintf "scene:#%d (%d nodes)" tid (List.length sc.nodes)) ]
-        | Observed.Value _ | Observed.Loading _ | Observed.Absent
-        | Observed.Unreported | Observed.Failed _ ->
-            [])
+         | Observed.Value { observed_at; data = sc; _ } when current sc.target ->
+             [observed_at, Printf.sprintf "scene:#%d (%d nodes%s)" sc.target.target_tab
+                (List.length sc.nodes) (if sc.truncated then ", partial" else "")]
+         | Observed.Value _ | Observed.Loading _ | Observed.Absent
+         | Observed.Unreported | Observed.Failed _ -> [])
       @
       match rt.browser_screenshot with
-      | Observed.Value { observed_at; data = tid, sh; _ } when tab_matches tid ->
-          [ (observed_at, Printf.sprintf "shot:#%d (%dB)" tid sh.base64_bytes) ]
+      | Observed.Value { observed_at; data = sh; _ } when current sh.target ->
+          [observed_at, Printf.sprintf "shot:#%d (%dB)" sh.target.target_tab sh.image_bytes]
       | Observed.Value _ | Observed.Loading _ | Observed.Absent
-      | Observed.Unreported | Observed.Failed _ ->
-          []
+      | Observed.Unreported | Observed.Failed _ -> []
     in
     let op_note =
       List.fold_left

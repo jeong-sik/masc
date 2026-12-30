@@ -221,8 +221,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_lanes.connectors ~now result m
   | Msg.Reply_browser_lane result ->
       Update_http_lanes.browser_lane ~now result m
-  | Msg.Reply_browser_tabs { client_id; result } ->
-      Update_http_lanes.browser_tabs ~now ~client_id result m
+  | Msg.Reply_browser_tabs { client_id; generation; result } ->
+      Update_http_lanes.browser_tabs ~now ~client_id ~generation result m
   | Msg.Reply_lane_addons result ->
       Update_http_lanes.lane_addons ~now result m
   | Msg.Reply_addon_history result ->
@@ -416,5 +416,5 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_lanes.browser_scene ~now ~client_id ~tab_id result m
   | Msg.Reply_browser_screenshot { client_id; tab_id; result } ->
       Update_http_lanes.browser_screenshot ~now ~client_id ~tab_id result m
-  | Msg.Reply_browser_op_receipt { label; result } ->
-      Update_reply_runtime.browser ~now ~label result m
+  | Msg.Reply_browser_op_receipt { request; modal_submission_id; result } ->
+      Update_reply_runtime.browser ~now ~modal_submission_id ~request result m

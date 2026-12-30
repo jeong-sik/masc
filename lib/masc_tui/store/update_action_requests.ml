@@ -1187,7 +1187,8 @@ let refresh_browser_tabs ~now (m : Model.t) =
         | Rbac.Allowed ->
         match Runtime_browser_store.selected_browser_client m.runtime with
         | Some cl ->
-            let req = Cmd.Post_browser_tabs { client_id = cl.client_id } in
+            let req = Cmd.Post_browser_tabs
+                { client_id = cl.client_id; generation = m.runtime.next_tab_read } in
             let runtime =
               Runtime_browser_store.mark_browser_tabs_loading
                 ~read:(Cmd.read_of_post ~epoch:m.epoch ~now req)

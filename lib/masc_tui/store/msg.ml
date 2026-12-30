@@ -751,6 +751,7 @@ type http_reply =
       (Wire_browser_lane.browser_lane_status, http_error) result
   | Reply_browser_tabs of {
       client_id : string;
+      generation : int;
       result : (Wire_browser_lane.browser_tabs_response, http_error) result;
     }
   | Reply_lane_addons of
@@ -1074,15 +1075,16 @@ type http_reply =
   | Reply_browser_scene of {
       client_id : string;
       tab_id : int;
-      result : (Wire_browser_lane.browser_scene_snapshot, http_error) result;
+      result : (Wire_browser_lane.browser_scene_snapshot Wire_browser_lane.browser_view, http_error) result;
     }
   | Reply_browser_screenshot of {
       client_id : string;
       tab_id : int;
-      result : (Wire_browser_lane.browser_screenshot_meta, http_error) result;
+      result : (Wire_browser_lane.browser_screenshot_meta Wire_browser_lane.browser_view, http_error) result;
     }
   | Reply_browser_op_receipt of {
-      label : Say.t;
+      modal_submission_id : int option;
+      request : Wire_browser_lane.browser_operation;
       result : (Wire_browser_lane.browser_op_receipt, http_error) result;
     }
 

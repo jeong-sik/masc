@@ -26,6 +26,7 @@ val browser_lane :
 val browser_tabs :
   now:Clock.Mono.t ->
   client_id:string ->
+  generation:int ->
   (Wire_browser_lane.browser_tabs_response, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
@@ -110,7 +111,7 @@ val browser_scene :
   now:Clock.Mono.t ->
   client_id:string ->
   tab_id:int ->
-  (Wire_browser_lane.browser_scene_snapshot, Msg.http_error) result ->
+  (Wire_browser_lane.browser_scene_snapshot Wire_browser_lane.browser_view, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
@@ -118,6 +119,6 @@ val browser_screenshot :
   now:Clock.Mono.t ->
   client_id:string ->
   tab_id:int ->
-  (Wire_browser_lane.browser_screenshot_meta, Msg.http_error) result ->
+  (Wire_browser_lane.browser_screenshot_meta Wire_browser_lane.browser_view, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

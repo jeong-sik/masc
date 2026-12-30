@@ -18,6 +18,8 @@ val apply_browser_tabs :
   Runtime_state.t ->
   Runtime_state.t
 
+(** Reserve [next_tab_read] for this client. Replacing the client or
+    reserving another read makes any older reply ineligible. *)
 val mark_browser_tabs_loading :
   read:Observed.read -> client_id:string -> Runtime_state.t -> Runtime_state.t
 
@@ -39,16 +41,18 @@ val selected_browser_client : Runtime_state.t -> Wire_browser_lane.browser_clien
 
 val selected_browser_tab : Runtime_state.t -> Wire_browser_lane.browser_tab_row option
 
+val target_is_current : Wire_browser_lane.browser_target -> Runtime_state.t -> bool
+(** Require the same browser connection and, when a tab is selected, the
+    same tab. A slash command can explicitly select an unlisted tab. *)
+
 val apply_browser_scene :
   observed_at:Clock.Mono.t ->
-  tab_id:int ->
   Wire_browser_lane.browser_scene_snapshot ->
   Runtime_state.t ->
   Runtime_state.t
 
 val apply_browser_screenshot :
   observed_at:Clock.Mono.t ->
-  tab_id:int ->
   Wire_browser_lane.browser_screenshot_meta ->
   Runtime_state.t ->
   Runtime_state.t

@@ -24,6 +24,7 @@ val addon_action :
 
 val browser :
   now:Clock.Mono.t ->
-  label:Say.t ->
+  modal_submission_id:int option ->
+  request:Wire_browser_lane.browser_operation ->
   (Wire_browser_lane.browser_op_receipt, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list

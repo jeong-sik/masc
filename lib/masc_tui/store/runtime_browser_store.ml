@@ -44,7 +44,10 @@ let apply_browser_lane ~observed_at lane t =
       | (None | Some Ambiguous), _ | Some (Unique _), (None | Some Ambiguous) -> false)
       t.Runtime_state.browser_tabs
   in
-  { t with Runtime_state.browser_lane; browser_tabs }
+  let pending_tab_reads =
+    Clients.filter (fun id _ -> Clients.mem id browser_tabs) t.pending_tab_reads
+  in
+  { t with Runtime_state.browser_lane; browser_tabs; pending_tab_reads }
 
 let tab_slot ~client_id t =
   match Runtime_state.String_map.find_opt client_id t.Runtime_state.browser_tabs with
@@ -60,10 +63,12 @@ let browser_tabs_for ~client_id t =
   | Observed.Value { reading = Idle | Read_failed _; _ }
   | Observed.Loading _ | Observed.Failed _ | Observed.Unreported | Observed.Absent -> slot
 
-let mark_browser_tabs_loading ~read ~client_id t =
+let mark_browser_tabs_loading ~read ~client_id (t : Runtime_state.t) =
   {
     t with
-    Runtime_state.browser_tabs =
+    next_tab_read = t.next_tab_read + 1;
+    pending_tab_reads = Clients.add client_id t.next_tab_read t.pending_tab_reads;
+    browser_tabs =
       Runtime_state.String_map.add client_id (Observed.supersede read (tab_slot ~client_id t))
         t.Runtime_state.browser_tabs;
   }
@@ -72,7 +77,8 @@ let mark_browser_tabs_failed ~at ~client_id ~reason ~retryable t =
   let held = Observed.without_value (tab_slot ~client_id t) in
   {
     t with
-    Runtime_state.browser_tabs =
+    Runtime_state.pending_tab_reads = Clients.remove client_id t.pending_tab_reads;
+    browser_tabs =
       Runtime_state.String_map.add client_id
         (Observed.settle (Observed.answer_failed (Observed.failure ~reason ~retryable ~at)) held)
         t.Runtime_state.browser_tabs;
@@ -168,6 +174,7 @@ let settle_browser_tabs ~observed_at ~client_id resp t =
       (Observed.settle (Observed.answer ~observed_at resp) held)
       t.Runtime_state.browser_tabs
   in
+  let t = { t with Runtime_state.pending_tab_reads = Clients.remove client_id t.pending_tab_reads } in
   if not selected_client_matches then
     { t with Runtime_state.browser_tabs = next_map }
   else
@@ -203,18 +210,29 @@ let apply_browser_tabs ~observed_at ~client_id resp t =
       mark_browser_tabs_failed ~at:observed_at ~client_id
         ~reason:"Refresh the browser client list, then read tabs again. The connection changed." ~retryable:false t
 
-let apply_browser_scene ~observed_at ~tab_id sc t =
+let target_is_current (target : Wire_browser_lane.browser_target) t =
+  match selected_browser_client t, Observed.to_option t.Runtime_state.browser_lane with
+  | Some client, Some lane when String.equal client.client_id target.target_client ->
+      (match Clients.find_opt client.client_id (connections lane) with
+       | Some (Unique space) when Option.equal Int.equal space target.target_space ->
+           (match selected_browser_tab t with
+            | None -> true
+            | Some tab -> Int.equal target.target_tab tab.id)
+       | None | Some (Ambiguous | Unique _) -> false)
+  | (None | Some _), _ -> false
+
+let apply_browser_scene ~observed_at sc t =
   {
     t with
     Runtime_state.browser_scene =
-      Observed.settle (Observed.answer ~observed_at (tab_id, sc)) t.Runtime_state.browser_scene;
+      Observed.settle (Observed.answer ~observed_at sc) t.Runtime_state.browser_scene;
   }
 
-let apply_browser_screenshot ~observed_at ~tab_id shot t =
+let apply_browser_screenshot ~observed_at shot t =
   {
     t with
     Runtime_state.browser_screenshot =
-      Observed.settle (Observed.answer ~observed_at (tab_id, shot)) t.Runtime_state.browser_screenshot;
+      Observed.settle (Observed.answer ~observed_at shot) t.Runtime_state.browser_screenshot;
   }
 
 let apply_browser_op_receipt ~observed_at recp t =

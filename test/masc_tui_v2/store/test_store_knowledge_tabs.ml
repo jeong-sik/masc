@@ -423,8 +423,11 @@ let test_ux_batch4_knowledge_runtime_infra () =
   let reply (m : Model.t) reply =
     fst (Update.step ~now:t0 m (Msg.Http_reply { epoch = m.epoch; reply }))
   in
+  let ticket (m : Model.t) =
+    Runtime_state.String_map.find br_client.client_id m.runtime.pending_tab_reads
+  in
   let tabs m rows = reply m (Msg.Reply_browser_tabs {
-    client_id = br_client.client_id;
+    client_id = br_client.client_id; generation = ticket m;
     result = Ok (Wire_browser_lane.Tabs_read
       { client_id = br_client.client_id; space_id = None; tabs = rows; coverage = All_tabs }) })
   in
@@ -432,8 +435,8 @@ let test_ux_batch4_knowledge_runtime_infra () =
     let reading, commands = step m (char_key "t") in
     Alcotest.(check bool) "refresh the chosen browser client" true
       (List.exists (function
-         | Cmd.Http_post { req = Cmd.Post_browser_tabs { client_id }; _ } ->
-             String.equal client_id br_client.client_id
+         | Cmd.Http_post { req = Cmd.Post_browser_tabs { client_id; generation }; _ } ->
+             String.equal client_id br_client.client_id && Int.equal generation (ticket reading)
          | _ -> false) commands);
     reading
   in
@@ -461,8 +464,9 @@ let test_ux_batch4_knowledge_runtime_infra () =
        | Cmd.Open_external_url url -> String.equal (url :> string) "https://b.test/after"
        | _ -> false) commands);
 
-  let receive m result = reply m (Msg.Reply_browser_tabs {
-    client_id = br_client.client_id; result = Ok result }) in
+  let answer m ~generation result = reply m (Msg.Reply_browser_tabs {
+    client_id = br_client.client_id; generation; result }) in
+  let receive m result = answer m ~generation:(ticket m) (Ok result) in
   let partial client_id space_id rows =
     Wire_browser_lane.Tabs_read { client_id; space_id; tabs = rows; coverage = Partial_tabs 1 }
   in
@@ -499,9 +503,24 @@ let test_ux_batch4_knowledge_runtime_infra () =
     br_lane with clients = [br_client; replacement]; client_count = 2 })) in
   Alcotest.(check (option int)) "an ambiguous ID cannot retain the previous tab"
     None (selected ambiguous);
-  let ambiguous_read = receive ambiguous (partial br_client.client_id None [first]) in
+  let ambiguous_read = receive (request ambiguous) (partial br_client.client_id None [first]) in
   Alcotest.(check (option int)) "an ambiguous ID cannot be used to select a connection"
     None (selected ambiguous_read);
+
+  let new_read = request (replace reading) in
+  let delayed model result = answer model ~generation:(ticket reading) result in
+  List.iter (fun result ->
+    let late = delayed new_read result in
+    Alcotest.(check int) "a prior space cannot settle the latest read" (ticket new_read) (ticket late);
+    let page = receive late (partial br_client.client_id (Some 2) [first]) in
+    Alcotest.(check (option int)) "a late message cannot clear the replacement"
+      (Some first.id) (selected (delayed page result)))
+    [ Ok Wire_browser_lane.Tabs_deferred; Ok (Tabs_refused None); Error (Msg.Http_error { status = 503; body = "late"; api_error = None }) ];
+  let newer = request reading in
+  let fresh = receive newer (partial br_client.client_id None [first]) in
+  let late = delayed fresh (Ok (partial br_client.client_id None [])) in
+  Alcotest.(check (option int)) "a newer read wins even when the clock did not move"
+    (Some first.id) (selected late);
 
   (* UX-34: Single-member succession chain is not expandable via Space; [g] jumps Home on Memory *)
   let solo_chain_post : Wire_board.board_post =

@@ -261,7 +261,6 @@ module Channel = struct
     | Board_trigger
     | Retry
     | Resume
-    | Fusion
     | Vision
     | Verifier
     | Autonomous
@@ -273,7 +272,6 @@ module Channel = struct
     | Board_trigger -> "board_trigger"
     | Retry -> "retry"
     | Resume -> "resume"
-    | Fusion -> "fusion"
     | Vision -> "vision"
     | Verifier -> "verifier"
     | Autonomous -> "autonomous"
@@ -286,7 +284,6 @@ module Channel = struct
     | "board_trigger" -> Some Board_trigger
     | "retry" -> Some Retry
     | "resume" -> Some Resume
-    | "fusion" -> Some Fusion
     | "vision" -> Some Vision
     | "verifier" -> Some Verifier
     | "autonomous" -> Some Autonomous

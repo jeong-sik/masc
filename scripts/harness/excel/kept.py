@@ -1,12 +1,16 @@
 """Say what an Excel file still has after an editor saved it.
 
-    python3 -I scripts/harness/excel/kept.py <before.xlsx> <after.xlsx>
+    python3 -I scripts/harness/excel/kept.py [--nothing-lost] <before.xlsx> <after.xlsx> [Z1=1]
+
+A cell and its value after the files must be in the saved one. With
+--nothing-lost a lost fact is a failure too, and not only told.
 
 Each feature is read as a set of facts ("this cell has this comment"), so a
 feature that moved, changed or lost one of two is seen, not only one that went.
 The parts of the file may be named and ordered differently: only facts count.
 """
 
+import argparse
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 import hashlib
@@ -465,13 +469,22 @@ def says(path: Path, cell: str, value: str) -> bool:
 
 
 if __name__ == "__main__":
-    for outcome in compare(Path(sys.argv[1]), Path(sys.argv[2])):
+    arguments = argparse.ArgumentParser(description="Say what an Excel file still has after an editor saved it.")
+    arguments.add_argument("--nothing-lost", action="store_true")
+    arguments.add_argument("before", type=Path)
+    arguments.add_argument("after", type=Path)
+    arguments.add_argument("edit", nargs="?")
+    asked = arguments.parse_args()
+    outcomes = compare(asked.before, asked.after)
+    for outcome in outcomes:
         print(f"{outcome.feature}: kept {outcome.had - len(outcome.lost)} of {outcome.had}")
         for fact in outcome.lost:
             print("   lost", " | ".join(fact)[:200])
-    if missing := gone(Path(sys.argv[1]), Path(sys.argv[2])):
+    if missing := gone(asked.before, asked.after):
         print("no longer in the file:", ", ".join(missing))
-    if len(sys.argv) > 3:
-        cell, _, value = sys.argv[3].partition("=")
-        if not says(Path(sys.argv[2]), cell, value):
+    if asked.edit is not None:
+        cell, _, value = asked.edit.partition("=")
+        if not says(asked.after, cell, value):
             sys.exit(f"the edit {cell}={value} is not in the saved file")
+    if asked.nothing_lost and any(outcome.lost for outcome in outcomes):
+        sys.exit("the saved file lost something")

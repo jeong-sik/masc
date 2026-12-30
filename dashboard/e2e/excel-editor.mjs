@@ -1,8 +1,8 @@
 // Edits an Excel file in ONLYOFFICE Docs the way masc will: the editor runs at
 // another host than the page that shows it, gets one signed configuration, reads
 // the file with a ticket for that file only, and hands the edited file back.
-// The editor may call no other address: one more editor, without masc's settings,
-// shows that it would. This server stands in for masc.
+// The editor may call no other address: one more editor, which differs only in
+// masc's settings file, shows that it would. This server stands in for masc.
 //
 //   node e2e/excel-editor.mjs <folder to save to> <workbook>...
 import assert from 'node:assert/strict'
@@ -34,20 +34,22 @@ const signed = (payload) => {
   const text = `${encoded({ alg: 'HS256', typ: 'JWT' })}.${encoded(payload)}`
   return `${text}.${signature(text).toString('base64url')}`
 }
+/** What the editor's server signed: a `payload`, which the configuration that a browser holds does not have. */
 function said(request) {
   const [head = '', body = '', proof = ''] = (request.headers.authorization ?? '').replace(/^Bearer /, '').split('.')
   const [given, right] = [Buffer.from(proof, 'base64url'), signature(`${head}.${body}`)]
   if (given.length !== right.length || !timingSafeEqual(given, right)) return null
-  return JSON.parse(Buffer.from(body, 'base64url')).payload
+  return JSON.parse(Buffer.from(body, 'base64url')).payload ?? null
 }
 
-const tickets = new Map() // ticket -> its workbook, how often the editor read it, and what the editor handed back
+const tickets = new Map() // ticket -> its workbook, the key of the edit, how often it was used, and what was handed back
 const outside = new Set() // what an editor asked for without a ticket, by the name of the editor
 function ticketFor(workbook) {
   const ticket = randomUUID()
-  tickets.set(ticket, { workbook, reads: 0, saves: [] })
+  tickets.set(ticket, { workbook, key: randomUUID(), uses: 0, saves: [] })
   return ticket
 }
+const documentOf = ticket => `http://masc.internal:${port}/documents/${ticket}`
 const masc = createServer(async (request, response) => {
   const [, kind, ticket] = new URL(request.url, 'http://masc').pathname.split('/')
   if (kind === '') {
@@ -59,11 +61,10 @@ const masc = createServer(async (request, response) => {
     return response.writeHead(404).end()
   }
   const [message, open] = [said(request), tickets.get(ticket)]
+  if (open !== undefined) open.uses += 1
   if (message === null || open === undefined) return response.writeHead(403).end()
-  if (kind === 'documents') {
-    open.reads += 1
-    return response.end(await readFile(open.workbook))
-  }
+  if (kind === 'documents') return message.url === documentOf(ticket) ? response.end(await readFile(open.workbook)) : response.writeHead(403).end()
+  if (kind !== 'saves' || message.key !== open.key) return response.writeHead(403).end()
   request.resume()
   open.saves.push(message)
   response.setHeader('content-type', 'application/json').end('{"error":0}')
@@ -76,12 +77,12 @@ const ours = `${root}assets/excel-editor`
 const HOST_PAGE = '/web-apps/apps/api/documents/masc.html'
 function start(...settings) {
   const id = docker('run', '--detach', '--memory', '4g', '--publish', '127.0.0.1::80', '--add-host', 'masc.internal:host-gateway',
-    '--env', `JWT_SECRET=${secret}`, '--env', 'PLUGINS_ENABLED=false',
+    '--env', `JWT_SECRET=${secret}`, '--env', 'PLUGINS_ENABLED=false', '--env', 'ALLOW_PRIVATE_IP_ADDRESS=true',
     '--volume', `${ours}/masc.html:/var/www/onlyoffice/documentserver${HOST_PAGE}:ro`, ...settings, image)
   return { id, where: `http://${docker('port', id, '80/tcp').split('\n')[0]}` }
 }
 const closed = start('--volume', `${ours}/local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro`)
-const free = start('--env', 'ALLOW_PRIVATE_IP_ADDRESS=true')
+const free = start()
 
 async function until(what, limit, ready) {
   for (const end = Date.now() + limit; Date.now() < end; await new Promise(next => setTimeout(next, 1_000))) {
@@ -99,20 +100,23 @@ async function open(view, { where }, config) {
 
 const frame = (view, where, config) => view.evaluate(([src, configuration]) => {
   window.said = []
-  window.addEventListener('message', ({ source, data }) => {
+  const editor = Object.assign(document.createElement('iframe'), { src })
+  editor.sandbox.add('allow-scripts', 'allow-same-origin')
+  window.addEventListener('message', ({ source, origin, data }) => {
+    if (source !== editor.contentWindow || origin !== new URL(src).origin) return
     window.said.push(data)
-    if (data.kind === 'waiting') source.postMessage({ kind: 'open', config: configuration }, new URL(src).origin)
+    if (data.kind === 'waiting') source.postMessage({ kind: 'open', config: configuration }, origin)
   })
-  document.body.append(Object.assign(document.createElement('iframe'), { src }))
+  document.body.append(editor)
 }, [where + HOST_PAGE, config])
 
 function configuration(ticket) {
-  const { workbook } = tickets.get(ticket)
+  const { workbook, key } = tickets.get(ticket)
   const config = {
     documentType: 'cell',
     document: {
-      fileType: extname(workbook).slice(1), key: randomUUID(), title: basename(workbook),
-      url: `http://masc.internal:${port}/documents/${ticket}`,
+      fileType: extname(workbook).slice(1), key, title: basename(workbook),
+      url: documentOf(ticket),
       permissions: { edit: true, download: false },
     },
     editorConfig: {
@@ -133,11 +137,29 @@ async function loginStaysHome(view, workbook) {
   }
 }
 
+/** A browser holds a signed configuration. It opens the editor and nothing else. */
+async function configurationIsNoPass(workbook) {
+  const ticket = ticketFor(workbook), headers = { authorization: `Bearer ${configuration(ticket).token}` }
+  for (const [method, kind] of [['GET', 'documents'], ['POST', 'saves']]) {
+    assert.equal((await fetch(`http://localhost:${port}/${kind}/${ticket}`, { method, headers })).status, 403, `${kind} with a configuration`)
+  }
+}
+
 async function forgedReadsNothing(view, workbook) {
   const ticket = ticketFor(workbook), forged = configuration(ticket)
   const heard = await open(view, closed, { ...forged, token: `${forged.token.slice(0, -4)}AAAA` })
   await until('the editor to refuse a forged configuration', OPEN_MS, async () => (await heard('error')).length > 0)
-  assert.equal(tickets.get(ticket).reads, 0, 'a forged configuration reads nothing')
+  return () => assert.equal(tickets.get(ticket).uses, 0, 'a forged configuration asks for nothing')
+}
+
+/** The file at the path that the message names, always from the editor that we know. */
+async function fetchFrom({ where }, named) {
+  const { protocol, pathname, search } = new URL(named), address = new URL(where)
+  assert.match(protocol, /^https?:$/)
+  Object.assign(address, { pathname, search })
+  const answer = await fetch(address, { redirect: 'error' })
+  assert.equal(answer.status, 200)
+  return Buffer.from(await answer.arrayBuffer())
 }
 
 const spreadsheet = view => view.frames().find(frame => frame.url().includes('/spreadsheeteditor/'))
@@ -150,7 +172,7 @@ async function askOutside(view, name) {
 }
 
 async function edit(view, workbook) {
-  const original = await readFile(workbook), ticket = ticketFor(workbook), { saves } = tickets.get(ticket)
+  const ticket = ticketFor(workbook), { saves } = tickets.get(ticket)
   const heard = await open(view, closed, configuration(ticket))
   await until('the workbook to open', OPEN_MS, async () => (await heard('ready')).length > 0)
   const reached = await view.mainFrame().childFrames()[0].evaluate(() => {
@@ -171,14 +193,9 @@ async function edit(view, workbook) {
   const saved = () => saves.find(({ status }) => status === SAVED_WHILE_OPEN)
   await until('the edited file', SAVE_MS, () => saved() !== undefined)
 
-  // Take the file from the editor's own address, whatever host the message names.
-  const { pathname, search } = new URL(saved().url)
-  const answer = await fetch(closed.where + pathname + search)
-  assert.equal(answer.status, 200)
   const edited = `${folder}/${basename(workbook)}`
-  await writeFile(edited, Buffer.from(await answer.arrayBuffer()))
-  console.log(`== ${basename(workbook)}\n${execFileSync('python3', ['-I', `${root}scripts/harness/excel/kept.py`, workbook, edited, 'Z1=1'], { encoding: 'utf8' })}`)
-  assert.deepEqual(await readFile(workbook), original, 'the original stays as it was')
+  await writeFile(edited, await fetchFrom(closed, saved().url))
+  console.log(`== ${basename(workbook)}\n${execFileSync('python3', ['-I', `${root}scripts/harness/excel/kept.py`, '--nothing-lost', workbook, edited, 'Z1=1'], { encoding: 'utf8' })}`)
 }
 
 let browser, view
@@ -189,14 +206,17 @@ try {
   view = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   await loginStaysHome(view, workbooks[0])
   console.log('the login stays with the dashboard')
-  await forgedReadsNothing(view, workbooks[0])
-  console.log('a forged configuration reads nothing')
+  await configurationIsNoPass(workbooks[0])
+  console.log('a configuration alone neither reads nor saves')
+  const readNothing = await forgedReadsNothing(view, workbooks[0])
   for (const workbook of workbooks) await edit(view, workbook)
-  assert.equal(await askOutside(view, 'closed'), false, 'the editor calls no address that masc did not sign')
+  assert.equal(await askOutside(view, 'closed'), false, 'with the settings the editor does not call it')
   const heard = await open(view, free, configuration(ticketFor(workbooks[0])))
   await until('the workbook to open', OPEN_MS, async () => (await heard('ready')).length > 0)
   assert.equal(await askOutside(view, 'free'), true, 'without the settings the editor does call it')
-  console.log('the editor calls no address that masc did not sign')
+  console.log('the editor fetches no picture from an address that masc did not sign')
+  readNothing()
+  console.log('a forged configuration asks for nothing')
 } catch (error) {
   await view?.screenshot({ path: `${folder}/failed.png` })
   console.error('the frame said', JSON.stringify(await view?.evaluate(() => window.said)), 'and asked outside', [...outside])

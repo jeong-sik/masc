@@ -416,8 +416,10 @@ export function CuratorStatus() {
   const gaps = inventoryRow('previous', last?.inventory)
   const previousProgress = progress(last?.progress)
   const off = turnedOff(last) && owner.activity.kind === 'waiting' && !owner.pending
-  const title = off ? '공유 기억 정리가 꺼져 있습니다.' : doing(owner)
-  if (!gaps && off && !previousProgress) return line(title)
+  // Turning off model classification leaves the inventory check running.
+  const retryRead = off && owner.observation_retry
+  const title = off ? '공유 기억 분류가 꺼져 있습니다.' : doing(owner)
+  if (!gaps && off && !previousProgress && !retryRead) return line(title)
   const end = last && ending(last)
   const walk = owner.activity.kind === 'walking_lane' ? owner.activity : null
   const active = owner.activity.kind === 'waiting' ? null : owner.activity
@@ -440,6 +442,9 @@ export function CuratorStatus() {
       </div>`}
       ${stage?.kind === 'waiting_for_slot' && stage.at_start && queueDetails(stage.at_start)}
       ${inventoryRow('current', current)}
+      ${retryRead && html`<div>
+        <dt>다음 점검</dt><dd><span role="note">확인하지 못한 자료를 다시 읽습니다.</span></dd>
+      </div>`}
       ${active && owner.pending && html`<div><dt>다음 정리</dt><dd>대기 중입니다.</dd></div>`}
       <div><dt>직전 정리</dt><dd>${last && end
         ? html`<${TimeAgo} timestamp=${last.ended_at} /> 종료${elapsed(last)} · ${end.words}

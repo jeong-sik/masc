@@ -22,10 +22,11 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
     kind: 'partial', ordinary: 2, source_bound: 1, departures: 3,
     causes: [{ kind: 'snapshot_read_failed', keepers: 2 }, { kind: 'history_read_failed', keepers: 1 }],
   }
+  const disabled = { subjects: 9, confirmed: 0 }
   let owner = {
     pending: false, set_aside: 0, observation_retry: true, activity: { kind: 'waiting' },
-    last_pass: { started_at: started, ended_at: ended, inventory: gaps,
-      outcome: { kind: 'ended', classification: { kind: 'drained' } } },
+    last_pass: { started_at: started, ended_at: ended, inventory: gaps, progress: disabled,
+      outcome: { kind: 'ended', classification: { kind: 'not_asked', reason: 'off', detail: 'fixture' } } },
   }
   await page.route(url => url.origin === origin && url.pathname === endpoint, async route => {
     requests.push(route.request().method())
@@ -72,7 +73,10 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert(await model(writers, 'librarian_memory').isVisible())
   await region.locator(`time[datetime="${ended}"]`).waitFor()
   await region.locator(`time[datetime="PT${seconds}S"]`).waitFor()
-  const previous = [gaps.ordinary, gaps.source_bound, gaps.departures, ...gaps.causes.map(c => c.keepers)]
+  const previous = [disabled.subjects, disabled.confirmed, gaps.ordinary, gaps.source_bound, gaps.departures,
+    ...gaps.causes.map(c => c.keepers)]
+  const revisit = region.getByRole('note')
+  assert(await revisit.isVisible())
   assert.deepEqual(await values(), previous)
   assert(await fits())
   await capture(page, size + '-memory-jobs-partial')
@@ -106,6 +110,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
     })
   }
   await region.locator('code').waitFor()
+  assert.equal(await revisit.count(), 0)
   assert.equal(await region.locator('code').textContent(), slot)
   const searchProblems = region.getByRole('list', { name: '이번 분류에서 원문만 검색한 이유' })
   assert.equal(await searchProblems.getByRole('listitem').count(), 2)

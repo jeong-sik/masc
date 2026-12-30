@@ -118,10 +118,20 @@ it('keeps gaps with their pass through a retry, recovery and reader change', asy
   refresh()
   await waitFor(() => expect(view.container.querySelector('time')).not.toBeNull())
   expect(warning()).toBeNull()
-  answer = observed({ kind: 'not_asked', reason: 'off', detail: 'fixture' }, gaps)
+  const off = observed({ kind: 'not_asked', reason: 'off', detail: 'fixture' }, gaps)
+  const progress = { subjects: 11, confirmed: 0 }
+  const disabled = { ...off.owner, last_pass: { ...off.owner.last_pass, progress } }
+  answer = { owner: disabled }
   refresh()
-  await waitFor(() => expect(counts()).toEqual([2, 1, 3]))
+  await view.findByRole('note')
+  expect(counts()).toEqual([progress.subjects, progress.confirmed, 2, 1, 3])
   expect(warning()).not.toBeNull()
+  answer = { owner: { ...disabled, observation_retry: false,
+    last_pass: { ...disabled.last_pass, inventory: { kind: 'collected' } } } }
+  refresh()
+  await waitFor(() => expect(counts()).toEqual([progress.subjects, progress.confirmed]))
+  expect(view.queryByRole('note')).toBeNull()
+  expect(warning()).toBeNull()
   answer = { owner: { phase: 'idle' } }
   refresh()
   expect(counts()).toEqual([])

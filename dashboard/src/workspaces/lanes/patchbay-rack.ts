@@ -1214,7 +1214,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             <button type="button" className="pb-btn" ref=${recipeTrigger}
               data-testid="pb-recipes-open" aria-haspopup="dialog" disabled=${snapshot === null || paused || store.lastRead.epoch !== epoch}
               onClick=${() => { menu.close(); desk.dropDelete(); setRecipeEpoch(epoch) }}>
-              업무 조합
+              업무 조합 · 마법사
             </button>
           `}
           ${planner}
@@ -1591,9 +1591,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
             key=${props.requestedRecipe?.id} initialId=${props.requestedRecipe?.id}
             epoch=${epoch} snapshot=${snapshot} draft=${draft} isNew=${desk.isNew}
             account=${isSignedInAccountMember(session) ? session.accountId : null}
-            rehearse=${transport.rehearse}
+            rehearse=${transport.rehearse} keeperNow=${props.keeperNow}
+            refresh=${{ read: sync.refresh, busy: loading || saving || pendingMove !== null, stale: loadError !== null }}
             canAppend=${canPlan} canWrite=${canWrite} isAdmin=${isAdmin} taken=${takenPatchIds}
-            blocked=${loadError ?? (paused || store.lastRead.epoch !== epoch ? '현재 작업과 목록을 확인하고 있습니다.' : null)}
+            blocked=${loadError ?? (paused || loading || store.lastRead.epoch !== epoch ? '현재 작업과 목록을 확인하고 있습니다.' : null)}
             close=${closeRecipes} focusAfter=${() => recipeTrigger.current}
             apply=${(next: PatchbayPatch, append: boolean) => {
               if (writes.inFlightRef.current || latestRef.current.draft !== draft || paused || !canWrite) return

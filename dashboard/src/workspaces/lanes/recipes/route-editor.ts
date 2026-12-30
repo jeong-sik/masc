@@ -102,7 +102,20 @@ function SourceNote({ row, ports }: { readonly row: Route; readonly ports: Ports
   `
 }
 
-export function RouteEditor({ row, ports, recipients, change, fillMissing, panel, setup, isAdmin }: {
+type Audience = 'any' | 'available' | 'goal' | 'keeper'
+
+function audiences(recipients: readonly Target[], scope: string) {
+  const kinds: { key: Audience; name: string; items: readonly Target[] }[] = [
+    { key: 'any', name: '전체', items: recipients },
+    { key: 'available', name: '대기 인원 있는 그룹',
+      items: recipients.filter(r => r.group?.members.some(m => m.status === 'IDLE')) },
+    { key: 'keeper', name: 'Keeper', items: recipients.filter(r => !r.group) },
+  ]
+  if (scope) kinds.push({ key: 'goal', name: '이 목표의 그룹', items: recipients.filter(r => r.group?.goals.includes(scope)) })
+  return kinds
+}
+
+export function RouteEditor({ row, ports, recipients, change, fillMissing, panel, setup, isAdmin, guidedScope }: {
   readonly row: Route
   readonly ports: Ports
   readonly recipients: readonly Target[]
@@ -111,7 +124,15 @@ export function RouteEditor({ row, ports, recipients, change, fillMissing, panel
   readonly panel: boolean
   readonly setup: string | null
   readonly isAdmin: boolean
+  /** Present only for a guided step. The filter never changes the draft. */
+  readonly guidedScope?: string
 }) {
+  const [filter, narrow] = useState<Audience>('any')
+  const options = guidedScope === undefined ? [] : audiences(recipients, guidedScope)
+  const visible = options.find(option => option.key === filter) ?? options[0]
+  const matches = visible?.items ?? recipients
+  const picked = recipients.find(option => option.value === row.target)
+  const keep = picked && !matches.includes(picked)
   const target = ports.targets.get(row.target)
   const guard = row.guard
   const gated = guard !== null || row.idleOnly
@@ -120,27 +141,41 @@ export function RouteEditor({ row, ports, recipients, change, fillMissing, panel
   const sources = ports.from.get(row.signal) ?? []
   return html`
     <section className="pb-recipe-route" aria-label=${row.role} data-included=${row.included}>
-      <label className="pb-recipe-check">
+      ${guidedScope === undefined ? html`<label className="pb-recipe-check">
         <input type="checkbox" checked=${row.included} name=${`recipe-include-${row.key}`} data-testid=${`recipe-include-${row.key}`}
           onChange=${(e: Input) => change({ included: e.currentTarget.checked })} />
         <strong>${row.role}</strong>
         <span>${events[row.signal]}${panel ? ' → Fusion' : ''}</span>
-      </label>
+      </label>` : html`
+        <div className="pb-setup-filters" role="group" aria-label="받는 곳 좁히기">
+          ${options.map(option => html`<button type="button" key=${option.key} className="pb-btn"
+            aria-pressed=${visible === option} disabled=${!option.items.length && visible !== option}
+            data-testid=${`setup-filter-${option.key}`} onClick=${() => narrow(option.key)}>
+            ${option.name} ${option.items.length}
+          </button>`)}
+        </div>
+        ${visible?.key === 'available' && html`<p>
+          이 목록은 지금 대기 중인 그룹을 보여 줍니다. 전달할 때도 확인하려면 ‘전달 설정’에서 ‘쉬는 멤버가 있을 때만’을 켜세요.
+        </p>`}
+        ${keep && html`<p>현재 선택은 필터 밖에 있어도 유지합니다.</p>`}
+        ${!matches.length && !!recipients.length && html`<p role="status">조건에 맞는 받는 곳이 없습니다. 전체에서 다시 고르세요.</p>`}
+      `}
       ${row.included && html`
         <div className="pb-recipe-controls">
-          <${Endpoint} label="받는 곳" id=${`recipe-to-${row.key}`} choices=${recipients}
+          <${Endpoint} key=${visible?.key} label="받는 곳" id=${`recipe-to-${row.key}`} choices=${keep ? [picked, ...matches] : matches}
             value=${row.target} onPick=${(value: string) => change({
               target: value, idleOnly: false, delivery: 'dispatch_one',
               otherwise: guard && row.otherwise !== value ? row.otherwise : null,
             })} />
           <label>보낼 사건
-              <select value=${row.signal} data-testid=${`recipe-event-${row.key}`}
+            <select value=${row.signal} data-testid=${`recipe-event-${row.key}`}
+              name=${guidedScope !== undefined ? `recipe-include-${row.key}` : undefined}
               onChange=${(e: Change) => {
                 const signal = signals.find(key => key === e.currentTarget.value)
-                  if (signal) {
-                    const choices = ports.from.get(signal)
-                    change({ signal, source: choices?.length === 1 ? choices[0]!.value : '' })
-                  }
+                if (signal) {
+                  const choices = ports.from.get(signal)
+                  change({ signal, source: choices?.length === 1 ? choices[0]!.value : '' })
+                }
               }}>
               ${signals.map(key => html`<option key=${key} value=${key}>
                 ${events[key]}${ports.from.has(key) ? '' : ' · 출력 없음'}
@@ -157,7 +192,7 @@ export function RouteEditor({ row, ports, recipients, change, fillMissing, panel
         ${!sources.length && html`
           <p className="pb-recipe-warn" role="status">
             ${row.signal === 'reviews'
-              ? '합의 대조 출력이 없습니다. 운영자가 review-join에 원장을 연결하고 켜야 합니다. 지금은 이 알림만 제외할 수 있습니다.'
+              ? '합의 대조 출력이 없습니다. 운영자가 review-join에 원장을 연결하고 켜야 합니다. 다른 사건을 선택하거나 이 알림을 제외하세요.'
               : '이 사건을 내보내는 출력이 보이지 않습니다. 설정과 권한을 확인하거나 다른 사건을 선택하세요.'}
           </p>
           ${row.signal === 'reviews' && setup && html`

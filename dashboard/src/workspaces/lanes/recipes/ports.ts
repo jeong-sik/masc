@@ -15,6 +15,7 @@ export interface Choice {
 }
 
 export interface Target extends Choice {
+  readonly name: string
   readonly group?: PatchbayGroup
 }
 
@@ -80,7 +81,7 @@ export function indexPorts({ outJacks, groups, configuredKeeperNames, availableA
   let verdictSource: string | null = null
   for (const group of groups) {
     const value = moduleAddrKey({ kind: 'group', id: group.id })
-    targets.set(value, { value, label: `그룹 · ${group.name} (${group.id})`, group })
+    targets.set(value, { value, name: group.name, label: `그룹 · ${group.name} (${group.id})`, group })
     if (group.checks.length) {
       checks.add(value)
       for (const member of group.members) checks.add(moduleAddrKey({ kind: 'keeper', name: member.name }))
@@ -88,7 +89,7 @@ export function indexPorts({ outJacks, groups, configuredKeeperNames, availableA
   }
   for (const name of configuredKeeperNames ?? []) {
     const value = moduleAddrKey({ kind: 'keeper', name })
-    targets.set(value, { value, label: `Keeper · ${name}` })
+    targets.set(value, { value, name, label: `Keeper · ${name}` })
   }
   for (const { jack, produced } of outJacks) {
     if (!produced) continue

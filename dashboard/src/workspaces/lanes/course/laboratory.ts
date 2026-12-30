@@ -11,7 +11,7 @@ const trial = { kind: 'example' } as const
  * administrator. The only output is disabled TOML held by this component. */
 export function Laboratory({ task }: { readonly task: Activity }) {
   const [selections, remember] = useState<Selections | null>(null)
-  const [editing, edit] = useState(false)
+  const [editing, edit] = useState<'all' | 'guided' | null>(null)
   const [draft, show] = useState<PatchbayPatch | null>(null)
   const start = useRef<HTMLButtonElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
@@ -26,14 +26,18 @@ export function Laboratory({ task }: { readonly task: Activity }) {
       <h3 tabIndex=${-1} ref=${title} data-part="lab">${draft ? '꺼진 예시 초안' : '직접 배선 바꾸기'}</h3>
       <p>예시 명단으로만 실습합니다. 여기서 만든 초안은 서버와 운영 랙에 저장되지 않으며 이 강의를 나가면 사라집니다.</p>
       ${!editing ? html`
-        <button className="pb-btn" type="button" ref=${start} onClick=${() => edit(true)}>
-          ${selections ? '이어서 실습하기' : '이 배선으로 실습하기'}
-        </button>
+        <div className="pc-actions">
+          <button className="pb-btn" type="button" ref=${start} onClick=${() => edit('all')}>
+            ${selections ? '이어서 실습하기' : '이 배선으로 실습하기'}
+          </button>
+          <button className="pb-btn pb-btn--primary" type="button" data-testid="recipe-wizard"
+            onClick=${() => edit('guided')}>설정 마법사 →</button>
+        </div>
       ` : html`
         <div className="pc-editor" hidden=${!!draft}>
-          <${Composer} recipe=${task.recipe} ports=${ports} panels=${[]} resume=${selections ?? task.selections}
+          <${Composer} recipe=${task.recipe} guided=${editing === 'guided'} ports=${ports} panels=${[]} resume=${selections ?? task.selections}
             base=${null} taken=${[]} blocked=${null} trial=${trial} isAdmin=${false}
-            back=${(current: Selections) => { remember(current); edit(false) }}
+            back=${(current: Selections) => { remember(current); edit(null) }}
             onDraft=${(patch: PatchbayPatch) => show(patch)} />
         </div>
         ${draft && html`

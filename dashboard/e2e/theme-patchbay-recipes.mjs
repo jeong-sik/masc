@@ -116,14 +116,38 @@ export async function checkRecipeTrial({ page, origin, sheet, size, capture }) {
   })
   const control = id => sheet.getByTestId('recipe-' + id)
   await page.getByTestId('pb-recipes-open').click()
+  await control('source-filter').selectOption('reject')
   await control('search').fill('독립 검수')
   await control('55').click()
-  await control('configure').click()
+  await control('wizard').click()
+  const next = sheet.getByTestId('setup-next')
+  const shot = async stage => {
+    await capture(page, size + '-wizard-' + stage)
+    const overflow = await sheet.evaluate(panel => [panel,
+      ...panel.querySelectorAll('.pb-recipes,.pb-recipe-scroll,.pb-recipe-actions,.pb-setup-wire,.pb-setup-steps,.pb-setup-filters'),
+    ].filter(node => node.clientWidth && node.scrollWidth > node.clientWidth + 1).map(node => node.className))
+    assert.deepEqual(overflow, [], 'Setup controls overflow on ' + stage)
+  }
   await control('goal').selectOption('review-chain')
+  await shot('plan')
+  await next.click()
   for (const [i, keeper] of ['dawn', 'mist', 'moon', 'mist'].entries()) {
-    await control('to-' + i).selectOption('keeper:' + keeper)
+    const field = control('to-' + i)
+    assert.equal(await field.inputValue(), '')
+    if (i === 0) await sheet.getByTestId('setup-filter-keeper').click()
+    await field.selectOption('keeper:' + keeper)
+    if (i === 0) {
+      await shot('recipient')
+      await control('switch').click()
+      assert.equal(await field.inputValue(), 'keeper:' + keeper)
+      await control('switch').click()
+      await next.click()
+      assert.equal(await field.inputValue(), 'keeper:' + keeper)
+    }
+    await next.click()
   }
   await control('split').check()
+  await shot('review')
   await control('trial').click()
   await control('trial-from').selectOption(topic)
   assert.equal(await control('trial-actor').count(), 0)
@@ -155,5 +179,5 @@ export async function checkRecipeTrial({ page, origin, sheet, size, capture }) {
   await results.waitFor({ state: 'detached' })
   await page.keyboard.press('Escape')
   await sheet.waitFor({ state: 'detached' })
-  console.info('Recipe trial', size, 'compared scoped verdicts and cleared both arms on editing')
+  console.info('Recipe wizard', size, 'kept choices across editing modes and rehearsed both scoped verdicts')
 }

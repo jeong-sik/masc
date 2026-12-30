@@ -1,6 +1,7 @@
 import type { ChangeEvent } from 'react'
 import { html } from '../../../lib/html'
-import { events, modules, recipes, referenceKinds, steps, type Recipe } from './catalog'
+import type { Ports } from './ports'
+import { events, modules, recipes, referenceKinds, steps, type Recipe, type Signal } from './catalog'
 
 const areas = [...new Set(recipes.map(r => r.area))]
 const axes = [...new Set(Object.values(modules).map(([axis]) => axis))]
@@ -27,7 +28,7 @@ const index = recipes.map(recipe => ({
   ].join(' ').normalize().toLowerCase(),
 }))
 
-export const empty = { query: '', area: '', part: '', method: 0, reference: '', offered: false, noExtension: false }
+export const empty = { signal: null as Signal | null, query: '', area: '', part: '', method: 0, reference: '', offered: false, noExtension: false }
 type Input = ChangeEvent<HTMLInputElement>
 type Select = ChangeEvent<HTMLSelectElement>
 
@@ -37,6 +38,7 @@ export function findRecipes(filter: typeof empty, matches?: SourceCounts) {
   const terms = filter.query.trim().normalize().toLowerCase().split(/\s+/)
   return index.filter(({ recipe, text }) =>
     (!filter.area || recipe.area === filter.area)
+    && (!filter.signal || recipe.wires.some(([kind]) => kind === filter.signal))
     && (!filter.part || recipe.parts.some(key => filter.part === `axis/${modules[key][0]}` || filter.part === key))
     && methods[filter.method]?.accepts(recipe)
     && (!filter.reference || (recipe.reference?.kind ?? 'none') === filter.reference)
@@ -45,16 +47,25 @@ export function findRecipes(filter: typeof empty, matches?: SourceCounts) {
     && terms.every(word => text.includes(word))).map(item => item.recipe)
 }
 
-export function RecipeFilters({ filter, change, count, liveOutputs }: {
+export function RecipeFilters({ filter, change, count, liveOutputs, sources }: {
   readonly filter: typeof empty
   readonly change: (patch: Partial<typeof empty>) => void
   readonly count: number
   readonly liveOutputs: boolean
+  readonly sources?: Ports['from']
 }) {
+  const offered = sources && [...sources.keys()].sort((a, b) => events[a].localeCompare(events[b], 'ko'))
   return html`
     <div className="pb-recipe-filters">
       <input type="search" aria-label="업무 조합 검색" data-testid="recipe-search" placeholder="번호, 업무, 모듈 검색"
         value=${filter.query} onChange=${(e: Input) => change({ query: e.currentTarget.value })} />
+      ${sources && offered && html`<select aria-label="현재 출력으로 조합 찾기" data-testid="recipe-source-filter" value=${filter.signal ?? ''}
+        onChange=${(e: Select) => change({ signal: offered.find(key => key === e.currentTarget.value) ?? null })}>
+        <option value="">${offered.length ? `현재 출력으로 찾기 · 사건 ${offered.length}종` : '연결할 수 있는 출력 없음'}</option>
+        ${filter.signal && !sources.has(filter.signal) && html`<option value=${filter.signal} disabled>
+          ${events[filter.signal]} · 출력 사라짐</option>`}
+        ${offered.map(kind => html`<option key=${kind} value=${kind}>${events[kind]} · 출력 ${sources.get(kind)?.length}개</option>`)}
+      </select>`}
       <div className="pb-recipe-pair">
         <select aria-label="업무 영역" value=${filter.area} onChange=${(e: Select) => change({ area: e.currentTarget.value })}>
           <option value="">모든 업무</option>

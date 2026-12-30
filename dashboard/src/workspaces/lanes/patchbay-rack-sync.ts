@@ -18,6 +18,8 @@ type RequestedRead = 'refresh' | { readonly takenId: string } | { readonly disca
 export interface RackSync {
   /** Reads now. A read in flight is dropped. Stable. */
   readonly readNow: () => void
+  /** The user requested the same full read as the rack refresh button. */
+  readonly refresh: () => void
   /** Reads the stored patches in place of `edited`, if that is still the draft on the rack. */
   readonly readToDiscard: (edited: PatchbayPatch) => void
   readonly readForFreeId: (takenId: string) => void
@@ -107,20 +109,23 @@ export function useRackSync(input: RackSyncInput): RackSync {
     rereads.restart(0)
   }, [refreshAfterWrite, rereads, saving])
 
+  const refresh = useCallback(() => {
+    requestedRef.current ??= 'refresh'
+    setLoading(true)
+    rereads.restart(0)
+  }, [rereads, setLoading])
   const skipInitialReadRef = useRef(!input.startsRead)
   useEffect(() => {
     if (skipInitialReadRef.current) {
       skipInitialReadRef.current = false
       return
     }
-    requestedRef.current ??= 'refresh'
-    setLoading(true)
-    rereads.restart(0)
-  }, [input.refreshToken, transport, rereads, setLoading])
+    refresh()
+  }, [input.refreshToken, transport, refresh])
 
   const readNow = useCallback(() => rereads.restart(0), [rereads])
   return useMemo(() => ({
-    readNow,
+    readNow, refresh,
     readToDiscard: (edited) => {
       requestedRef.current = { discard: edited }
       setLoading(true)
@@ -142,5 +147,5 @@ export function useRackSync(input: RackSyncInput): RackSync {
       if (rereads.cancelPending()) setRefreshAfterWrite(true)
     },
     duringApplyRef,
-  }), [readNow, rereads, setLoading])
+  }), [readNow, refresh, rereads, setLoading])
 }

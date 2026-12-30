@@ -7,8 +7,9 @@ import { renderPatchToml, type PatchbayPatch, type PatchbaySnapshot } from '../.
 import { useDialogWhileMounted } from '../patchbay-dialog'
 import { currentPatchEdit } from '../patchbay-edit-rights'
 import { RecipeBrowser } from './browser'
+import type { DraftOptions } from './composer'
 
-export interface RecipeSheetProps {
+export interface RecipeSheetProps extends Pick<DraftOptions, 'refresh' | 'keeperNow'> {
   readonly initialId?: string
   readonly epoch: number
   readonly snapshot: PatchbaySnapshot
@@ -66,7 +67,7 @@ export function RecipeSheet(props: RecipeSheetProps) {
           trial=${props.account && props.rehearse ? {
             kind: 'server', account: props.account, rehearse: props.rehearse, revision: current?.revision ?? null,
           } : null}
-          isAdmin=${props.isAdmin} canWrite=${props.canWrite}
+          isAdmin=${props.isAdmin} canWrite=${props.canWrite} keeperNow=${props.keeperNow} refresh=${props.refresh}
           blocked=${props.canWrite ? props.blocked : '쓰기 권한이 필요합니다.'}
           onDraft=${onDraft} onClose=${props.close} />
       </div>

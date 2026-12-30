@@ -144,11 +144,13 @@ export function useChatQueue(keeperName: string, epoch: number, chat: {
     // The server masks what looks like a secret in its copy.
     const sent = rows.find((entry) => entry.role === 'user' && entry.operationId === operationId)
     // A request that stopped for an approval waits here again. The Keeper has read that one, and the conversation keeps it.
-    const hasRead = (entries: typeof rows) => entries.some((entry) =>
-      (entry.role === 'user' && entry.operationId === operationId && entry.deliveryState === 'Delivered')
-      || operationReceiptId(entry, 'accepted_user') === operationId)
-    if (!await change(operationId, cancelQueuedChatOperation)
-      || hasRead(rows) || hasRead(messages.drawn(keeperName))) return
+    const hasReceipt = (entries: typeof rows) =>
+      entries.some((entry) => operationReceiptId(entry, 'accepted_user') === operationId)
+    const alreadyRead = sent?.deliveryState === 'Delivered' || hasReceipt(rows)
+    if (!await change(operationId, cancelQueuedChatOperation)) return
+    // The cancellation itself can reach the stream before this response.
+    // Only a transcript receipt establishes an intervening read.
+    if (alreadyRead || hasReceipt(messages.drawn(keeperName))) return
     dropSubmission(operationId)
     messages.edit(keeperName, (entries) => entries.filter((entry) => entry.operationId !== operationId))
     if (writer === null || writer !== sessionAccountId(authSession.peek())) return

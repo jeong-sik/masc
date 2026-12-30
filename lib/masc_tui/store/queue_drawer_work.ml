@@ -177,16 +177,17 @@ let run_next (m : Model.t) =
 (* ------------------------------------------------------------------ *)
 (* The queue and what this session holds *)
 
+let run_next_label (request : run_next) =
+  match request.interrupt_token with
+  | Some _ -> Say.make ~ko:"[n] 맨 앞으로 · 현재 턴 중단 요청" ~en:"[n] Prioritize and request interrupt"
+  | None -> Say.make ~ko:"[n] 맨 앞으로" ~en:"[n] Prioritize"
+
 let request_row (m : Model.t) ~next index (operation : Wire_chat_operations.chat_operation) =
   let body = one_line (Option.value operation.message ~default:"") in
   let id = Keeper_chat_operation.Operation_id.to_string operation.id in
   match next with
-  | Some { request_id; interrupt_token; _ } when String.equal id request_id ->
-      let action =
-        if Option.is_some interrupt_token then
-          Say.make ~ko:"[n] 지금 실행 (현재 턴 중단)" ~en:"[n] Run now (interrupt turn)"
-        else Say.make ~ko:"[n] 다음에 실행" ~en:"[n] Run next"
-      in
+  | Some ({ request_id; _ } as request) when String.equal id request_id ->
+      let action = run_next_label request in
       Page.Text
         (Accent, Printf.sprintf "  › %s · %s" (Say.resolve m.lang action) (String.trim body))
   | Some _ | None -> Page.Text (Body, Printf.sprintf "  %d. %s" (index + 1) body)

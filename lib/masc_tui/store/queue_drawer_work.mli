@@ -12,4 +12,7 @@ type run_next = {
 
 val run_next : Model.t -> run_next option
 (** The first queued request, while the drawer shows it and this TUI session
-    sent it, with the turn that running it now would interrupt. *)
+    sent it, with the turn whose interruption would be requested. *)
+
+val run_next_label : run_next -> Masc_tui_core.Say.t
+(** The list and footer both show whether this includes an interrupt. *)

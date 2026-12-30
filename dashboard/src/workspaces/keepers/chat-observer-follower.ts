@@ -25,7 +25,7 @@ import type { ChatRead } from './chat-reads'
 import { recoverCutReplyFromJournal, type RecoveredReply } from './chat-reply-journal'
 import type { ChatMessages } from './keeper-chat-messages'
 import { createChatStreamFrameDispatcher } from './chat-stream-frames'
-import { acceptedReplyState } from './chat-stream-notices'
+import { acceptedReplyState, cancelledUserEntry } from './chat-stream-notices'
 import type { KeeperObserverChatSignal } from './keeper-observer-events'
 import type { ChatDeliveryState, ChatTranscriptEntry } from './types'
 
@@ -297,10 +297,7 @@ export function createObserverFollower(chat: {
           callbacks: {
             // No row of the history tells it, so the message this tab sent would wait on the screen for good.
             onCancelled: () => {
-              const { delivery, detail } = acceptedReplyState('Cancelled')
-              messages.updateEntry(`user-${operationId}`, (entry) => ({
-                ...entry, deliveryState: delivery, errorDetail: detail ?? undefined,
-              }))
+              messages.updateEntry(`user-${operationId}`, cancelledUserEntry)
             },
           },
         }).dispatch(agUiEvent)

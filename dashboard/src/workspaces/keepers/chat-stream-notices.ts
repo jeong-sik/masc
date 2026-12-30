@@ -9,10 +9,19 @@ import type { KeeperOperationState } from '../../lib/keeper-chat-stream-contract
 import { callWords, type CallNames } from '../runtime/call-words'
 import type {
   ChatDeliveryState,
+  ChatTranscriptEntry,
   ChatProviderRetry,
   ChatRuntimeAttempt,
   ChatStreamNotice,
 } from './types'
+
+/** A terminal queue cancellation acknowledges the request, but cannot
+ * establish that the Keeper read the message. Preserve an earlier read. */
+export function cancelledUserEntry(entry: ChatTranscriptEntry): ChatTranscriptEntry {
+  if (entry.deliveryState === 'Delivered') return entry
+  const { delivery, detail } = acceptedReplyState('Cancelled')
+  return { ...entry, deliveryState: delivery, errorDetail: detail ?? undefined }
+}
 
 /** The reply's delivery state once the server has accepted the operation.
  *  A terminal failure or cancellation is not a delivery. */

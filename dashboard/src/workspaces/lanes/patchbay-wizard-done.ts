@@ -316,7 +316,7 @@ export function WizardDone(props: WizardDoneProps) {
 
         <div className="pb-wiz-box">
           <span className="pb-wiz-label">다음에 이렇게 쓰세요</span>
-          <ol className="pb-wiz-checklist">
+          <ol className="pb-wiz-checklist" aria-label="발신자 설정 순서">
             ${(registered === null ? words.setupSteps : [registered]).map((line, i) => html`<li key=${i}>${line}</li>`)}
           </ol>
         </div>

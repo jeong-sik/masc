@@ -43,6 +43,7 @@ import {
   type WizardTarget,
 } from './patchbay-wizard-draft'
 import {
+  KEY_ACCESS_DENIED,
   KEY_EXISTS,
   KEY_RECEIPT_UNKNOWN,
   KEY_UNCONFIRMED,
@@ -397,6 +398,7 @@ async function confirmTrigger(
     port: spec.direction === 'inbound' ? spec.outputId : spec.actionId,
   })
   if (!wanted() || status === 'stale') return dropped(false)
+  if (status === 'denied') return { kind: 'start_over', notice: KEY_ACCESS_DENIED }
   if (status === 'unknown') return hold(KEY_UNCONFIRMED)
   if (status === 'changed') return hold(BINDING_CHANGED)
   // An unchanged CAS syncs the file and verifies ownership. It cannot append
@@ -483,7 +485,7 @@ export async function connectTrigger(
   if (!wanted()) return dropped(true)
   if (replaced()) return startOver()
   let registration: KeyRegistration
-  if (provisioned === null || (!provisioned.ok && provisioned.error.code === 'credential_exists')) {
+  if (provisioned === null) {
     registration = { kind: 'occupied', notice: KEY_EXISTS }
   } else if (provisioned.ok) {
     registration = { kind: 'registered' }
@@ -491,6 +493,10 @@ export async function connectTrigger(
     const error = provisioned.error
     switch (credentialFailure(error)) {
       case 'ignore': return dropped(true)
+      case 'denied': return startOver(KEY_ACCESS_DENIED)
+      case 'occupied':
+        registration = { kind: 'occupied', notice: KEY_EXISTS }
+        break
       case 'unconfirmed':
         registration = { kind: 'retry', notice: KEY_RECEIPT_UNKNOWN }
         break

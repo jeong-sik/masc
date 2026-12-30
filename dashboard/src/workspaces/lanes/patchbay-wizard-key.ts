@@ -8,6 +8,7 @@ import type { OneWrite } from '../../lib/use-request'
 import { copyWithToast } from '../../shell/copy-with-toast'
 import { needsWebhookKey, parseWebhookKey, WEBHOOK_PROTOCOL_INFO, type WebhookKey } from '../runtime/addon-webhooks'
 import {
+  KEY_ACCESS_DENIED,
   KEY_EXISTS,
   KEY_MISSING,
   KEY_RECEIPT_UNKNOWN,
@@ -56,6 +57,7 @@ export function UnregisteredKey(props: KeyActions & {
     void writes.run(action.kind === 'inspect' ? 'check_key' : 'retry_key', async (wanted) => {
       const status = await checkKeyTarget(completion)
       if (!wanted() || status === 'stale') return
+      if (status === 'denied') return props.onReplaced(KEY_ACCESS_DENIED)
       if (status === 'unknown') return props.onStopped({ kind: 'retry', notice: KEY_UNCONFIRMED })
       const rack = props.around()
       if (status === 'changed' || replacedBinding(rack.inventory, completion, completion.previousKey, completion.refreshId)) {
@@ -75,9 +77,10 @@ export function UnregisteredKey(props: KeyActions & {
         await props.onRegistered(wanted)
         return
       }
-      if (result.error.code === 'credential_exists') return occupied()
       switch (credentialFailure(result.error)) {
         case 'ignore': return
+        case 'denied': return props.onReplaced(KEY_ACCESS_DENIED)
+        case 'occupied': return occupied()
         case 'unconfirmed': return props.onStopped({ kind: 'retry', notice: KEY_RECEIPT_UNKNOWN })
         case 'reselect': return props.onReplaced(BINDING_CHANGED)
         case 'edit': return props.onReplaced(`${credentialInputNotice(result.error)} 저장한 모듈에서 키를 다시 등록하세요.`)
@@ -157,7 +160,8 @@ export function WizardKeyBox(props: KeyActions & {
     const status = await checkKeyTarget(completion)
     if (!wanted() || status === 'stale') return null
     if (status === 'missing' || status === 'occupied') return status
-    if (status === 'changed') props.onReplaced(BINDING_CHANGED)
+    if (status === 'denied') props.onReplaced(KEY_ACCESS_DENIED)
+    else if (status === 'changed') props.onReplaced(BINDING_CHANGED)
     else uncertain(KEY_UNCONFIRMED)
     return null
   }
@@ -190,9 +194,10 @@ export function WizardKeyBox(props: KeyActions & {
         props.onKey(key.value)
         return
       }
-      if (result.error.code === 'credential_exists') return checked('occupied')
       switch (credentialFailure(result.error)) {
         case 'ignore': return
+        case 'denied': return props.onReplaced(KEY_ACCESS_DENIED)
+        case 'occupied': return checked('occupied')
         case 'reselect': return props.onReplaced(BINDING_CHANGED)
         case 'edit': return say({ message: credentialInputNotice(result.error), invalid: true })
         case 'unconfirmed':

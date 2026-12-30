@@ -781,6 +781,18 @@ anchor = "user-home"
 path = ".agents/skills"
 access = "read-write"
 
+# Knowledge > Skills > Marketplace can register a local plugin catalog here.
+# Use the absolute directory on the server. For codex and claude, it contains
+# .agents/plugins/marketplace.json or .claude-plugin/marketplace.json.
+# For antigravity, use a plugin directory or a directory of installed plugins.
+# Only plugins named below contribute read-only Skills, after skills.sources.
+# An empty list just saves the registration. No download, MCP or hook runs.
+# [[skills.marketplaces]]
+# id = "team"
+# provider = "codex"
+# path = "/srv/team/plugins"
+# plugins = ["review"]
+
 # ── Models ───────────────────────────────────────────────────────────────────
 # A Keeper calls an order: its steps from the top, the next one when the one
 # before it cannot answer. A step names a service and a model, and an account of

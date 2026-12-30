@@ -215,8 +215,59 @@ let skill_error_recovery error =
     , Server_skill_editor.recovery_disposition_to_string disposition ))
 ;;
 
+module Markets = Server_skill_marketplaces
+module Editor = Server_runtime_config_editor
+
+let marketplace_save state agent_name request reqd body =
+  let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+  let bad = Keeper_api_types.respond_error ~status:`Bad_request ~request reqd in
+  match Markets.decode body with
+  | Error message -> bad message
+  | Ok change ->
+    let operation = Editor.Runtime_config_marketplace (Markets.id change) in
+    match Markets.commit ~base_path change with
+    | Error error ->
+      let message =
+        match error with
+        | Conflict -> "설정이 변경되었습니다. 목록을 다시 불러온 후 저장하세요."
+        | Invalid reason -> reason
+      in
+      Editor.audit_runtime_config_write state agent_name ~operation ~text:body
+        ~outcome:(Audit_log.Failure message) ();
+      (match error with
+       | Conflict -> Http.Response.json_value ~request ~status:`Conflict
+           (Server_refusal.json ~code:Server_refusal.Code.Revision_conflict message) reqd
+       | Invalid _ -> bad message)
+    | Ok (receipt, choices) ->
+      let application =
+        Eio.Cancel.protect (fun () ->
+          let skill_application = Server_skill_snapshot_runtime.apply_commit ~base_path receipt in
+          Editor.audit_runtime_config_write state agent_name ~operation ~receipt ~skill_application
+            ~path:receipt.observation.path ~text:receipt.observation.source_text
+            ~outcome:Audit_log.Success ();
+          skill_application)
+      in
+      Http.Response.json_value ~request (Markets.saved receipt choices application) reqd
+;;
+
+let marketplace_response request reqd = function
+  | Ok json -> Http.Response.json_value ~compress:true ~request json reqd
+  | Error message -> Keeper_api_types.respond_error ~status:`Bad_request ~request reqd message
+;;
+
 let add_routes router =
   router
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/skills/marketplaces"
+       (fun state _agent request reqd ->
+         let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+         marketplace_response request reqd (Markets.inventory ~base_path))
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/skills/marketplaces/inspect"
+       (fun _state _agent request reqd ->
+         Http.Request.read_body_async reqd (fun body ->
+           marketplace_response request reqd (Markets.inspect body)))
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/skills/marketplaces"
+       (fun state agent request reqd ->
+         Http.Request.read_body_async reqd (marketplace_save state agent request reqd))
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/skills/editor/sources" (fun state _agent_name req reqd ->
            match
              Server_skill_editor.writable_sources

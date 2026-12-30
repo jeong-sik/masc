@@ -397,7 +397,7 @@ let test_resource_is_read_only_when_exact_file_is_requested () =
          Masc.Keeper_instruction_skill.instruction_skill
            ~resource_location:
              Masc.Keeper_instruction_skill.
-               { source_root; directory = "guide"; resource_read_max_bytes }
+               { source_root; ownership_root = source_root; directory = "guide"; resource_read_max_bytes }
            ~reference
            ~description:selected.description
            ~body:selected.body
@@ -489,6 +489,7 @@ let test_resource_is_read_only_when_exact_file_is_requested () =
            ~resource_location:
              Masc.Keeper_instruction_skill.
                { source_root
+               ; ownership_root = source_root
                ; directory = "guide"
                ; resource_read_max_bytes = boundary_read_max_bytes
                }
@@ -527,6 +528,73 @@ let test_resource_is_read_only_when_exact_file_is_requested () =
    [tui-chat-design/references/]. The resource root and its read bound come
    from the catalog, as in a turn. A small resource and the body still come
    back inline, and only a file over the Skill file cap is refused. *)
+let test_marketplace_boundary_follows_a_deferred_read () =
+  let ( / ) = Filename.concat in
+  let base_path = Filename.temp_dir "marketplace-files" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let root = base_path / "installed" in
+  let plugin = root / "authoring" in
+  let outside = base_path / "other" in
+  let contents = document ~name:"guide" ~description:"Guide" "Read the file." in
+  let prepare directory value =
+    let path = directory / "skills/guide" in
+    Fs_compat.mkdir_p (path / "references");
+    Fs_compat.save_file (path / "SKILL.md") contents;
+    Fs_compat.save_file (path / "references/PROOF.md") value
+  in
+  prepare plugin "public";
+  prepare outside "private-payload";
+  Fs_compat.save_file (plugin / "plugin.json") {|{"name":"authoring"}|};
+  let toml =
+    Printf.sprintf
+      {|[[skills.marketplaces]]
+id = "team"
+provider = "antigravity"
+path = %S
+plugins = ["authoring"]
+|} root
+  in
+  let observation = Runtime_config_projection.config_observation
+      ~path:(base_path / "runtime.toml") toml in
+  let module Runtime = Masc.Server_skill_snapshot_runtime in
+  (match Runtime.refresh_from_observation ~base_path observation with
+   | Error _ -> fail "could not publish marketplace fixture"
+   | Ok _ -> ());
+  let snapshot = match Runtime.lookup ~base_path with
+    | Ok (Ready { snapshot; _ }) -> snapshot
+    | _ -> fail "missing snapshot"
+  in
+  let reference = Snapshot.entries snapshot |> List.hd |> Snapshot.entry_reference in
+  let module Skill = Masc.Keeper_instruction_skill in
+  let catalog, _ = Masc.Keeper_skill_catalog.of_snapshot snapshot in
+  let tool = Skill.make_instruction_skill_tool ~config:(Masc.Workspace.default_config base_path)
+      ~available_list ~instruction_skills:(Skill.instruction_skills_of_catalog catalog) ()
+    |> Result.get_ok in
+  let read () =
+    let fields = Reference.to_yojson reference |> Yojson.Safe.Util.to_assoc in
+    run_skill_tool tool (`Assoc (("file", `String "references/PROOF.md") :: fields))
+  in
+  let get () =
+    Masc.Mcp_skill_methods.handle ~base_path ~id:(`Int 1) Get
+      (Some (`Assoc [ "name", `String "guide" ]))
+  in
+  check string "resource is initially available" "public" (read ());
+  check bool "MCP can initially verify the published file" true
+    (Yojson.Safe.Util.member "result" (get ()) <> `Null);
+  check bool "editor can open the same document" true
+    (Result.is_ok (Server_skill_editor.load ~base_path reference));
+  Unix.rename plugin (base_path / "moved");
+  Unix.symlink outside plugin;
+  let output = read () in
+  check bool "the frozen tool cannot follow a replaced plugin" false
+    (String_util.contains_substring output "private-payload");
+  check bool "even a byte-identical document behind the link is refused" true
+    (Result.is_error (Server_skill_editor.load ~base_path reference));
+  let refusal = Yojson.Safe.Util.(get () |> member "error" |> member "data") in
+  check string "MCP rejects the replaced parent before verifying the bytes" "file_unreadable"
+    Yojson.Safe.Util.(member "reason" refusal |> to_string)
+;;
+
 let test_resource_over_inline_boundary_returns_a_handle () =
   Eio_main.run @@ fun _ ->
   let workspace = Filename.temp_dir "keeper-skill-large-resource-" "" in
@@ -1260,6 +1328,8 @@ let () =
             test_keeper_skill_reads_a_skill_outside_the_selection_by_name
         ; test_case "resource read is exact and deferred" `Quick
             test_resource_is_read_only_when_exact_file_is_requested
+        ; test_case "a deferred marketplace read rechecks the registered root" `Quick
+            test_marketplace_boundary_follows_a_deferred_read
         ; test_case "resource over the inline boundary returns a handle" `Quick
             test_resource_over_inline_boundary_returns_a_handle
         ; test_case "the Skill route gives advice without changing selection" `Quick

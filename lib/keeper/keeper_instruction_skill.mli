@@ -11,6 +11,9 @@ val skill_tool_name : string
 
 type resource_location =
   { source_root : string
+  ; ownership_root : string
+        (** The no-follow boundary of the source, which for an imported
+            plugin includes the path from the registered marketplace. *)
   ; directory : string
   ; resource_read_max_bytes : Skill_source_config.resource_read_max_bytes
   }

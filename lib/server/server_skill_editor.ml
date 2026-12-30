@@ -163,6 +163,7 @@ type target =
   ; entry : Skill_catalog_snapshot.entry
   ; anchor : Skill_source_config.anchor
   ; source_root : string
+  ; ownership_root : string
   ; path : string
   ; access : access
   }
@@ -460,13 +461,15 @@ let resolve_target ~base_path reference =
   let path =
     Filename.concat source_root (Filename.concat entry.directory "SKILL.md")
   in
-  Ok { snapshot; entry; anchor = source_scan.source.source.anchor; source_root; path; access }
+  let ownership_root = Option.value source_scan.source.source.marketplace_root ~default:source_root in
+  Ok { snapshot; entry; anchor = source_scan.source.source.anchor; source_root; ownership_root; path; access }
 ;;
 
 let read_current target =
+  let max_bytes = Skill_source_config.skill_file_max_bytes in
   match
-    Fs_compat.load_owned_regular_file
-      ~ownership_root:target.source_root
+    Fs_compat.load_owned_regular_file_prefix
+      ~ownership_root:target.ownership_root ~max_bytes
       target.path
   with
   | Error { Fs_compat.failure; _ } ->
@@ -484,7 +487,9 @@ let read_current target =
      | Owned_path_owner_mismatch _ | Owned_path_writable_by_others _
      | Owned_file_operation_failed _ -> Error Source_read_failed)
   | Ok None -> Error Source_file_missing
-  | Ok (Some source_text) ->
+  | Ok (Some { truncated = true; file_size; _ }) ->
+    Error (Source_too_large { bytes = file_size; max_bytes })
+  | Ok (Some { truncated = false; content = source_text; _ }) ->
     let actual = Skill_reference.content_revision_of_source_text source_text in
     Ok (source_text, actual)
 ;;

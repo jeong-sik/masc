@@ -1,5 +1,6 @@
 type provenance =
   { source_root : string option
+  ; marketplace_root : string option
   ; resource_read_max_bytes : Skill_source_config.resource_read_max_bytes option
   ; directory : string
   }
@@ -100,6 +101,7 @@ let provenance_of_entry snapshot (entry : Skill_catalog_snapshot.entry) =
            None
        in
        { source_root
+       ; marketplace_root = scan.source.source.marketplace_root
        ; resource_read_max_bytes
        ; directory = entry.directory
        })

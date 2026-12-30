@@ -20,6 +20,9 @@ type source = private
   ; anchor : anchor
   ; configured_path : string
   ; access : access
+  ; marketplace_root : string option
+        (** When present, recheck every path component from the registration,
+            including the plugin and the directory containing its Skills. *)
   }
 
 type available_list =
@@ -32,6 +35,7 @@ type t = private
   { resource_read_max_bytes : resource_read_max_bytes option
   ; available_list : available_list
   ; sources : source list
+  ; marketplaces : Skill_marketplace_config.t list
   }
 
 type source_field =
@@ -67,6 +71,7 @@ type diagnostic =
   | Toml_syntax of string
   | Missing_resource_read_policy
   | Unexpected_skill_field of string
+  | Invalid_marketplace of string
   | Invalid_available_list_type of value_kind
   | Unsupported_available_list of string
   | Invalid_sources_type of value_kind
@@ -143,6 +148,9 @@ val validate_text : string -> (unit, diagnostic list) result
 val read_only_absolute_source :
   id:source_id -> path:string -> (source, path_rejection) result
 (** Typed source for an explicitly declared package export. *)
+val read_only_marketplace_source :
+  market:Skill_marketplace_config.t -> id:source_id -> path:string ->
+  (source, path_rejection) result
 val append_sources : t -> source list -> (t, diagnostic list) result
 (** Preserve source order and the configured read policy. Package sources
     require a [skills] policy; absent policies and duplicate IDs are errors. *)

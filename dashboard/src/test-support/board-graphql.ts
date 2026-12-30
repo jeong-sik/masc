@@ -245,6 +245,7 @@ export function fakeBoard(posts: readonly FakePost[]) {
       ...connection(
         board.posts.filter((post) =>
           (asked.hearth == null || post.hearth === asked.hearth)
+          && (asked.listedOnly !== true || post.visibility === 'PUBLIC' || post.visibility === 'INTERNAL')
           && (asked.query == null || `${post.title} ${post.body}`.includes(String(asked.query)))
           && (asked.excludeSystem !== true || post.postKind !== 'SYSTEM')
           && (asked.excludeSuperseded !== true || post.closed?.successorId == null)),

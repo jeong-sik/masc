@@ -115,9 +115,7 @@ let read_state kind json =
     | Task -> Option.is_some (Masc_domain.Task_status_tag.of_string value)
     | Board ->
       let module Board = Masc_board_handlers.Board_core_classify in
-      (match Board.visibility_of_string value with
-       | Some (Board.Public | Board.Internal) -> true
-       | Some (Board.Direct | Board.Unlisted) | None -> false)
+      Option.exists Board.is_listed_visibility (Board.visibility_of_string value)
     | Memory -> false  (* Only the ledger can name a memory's state. *)
     | Turn ->
       (* The turn can be live before any preview has arrived. *)

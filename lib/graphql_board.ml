@@ -431,7 +431,7 @@ let comments_page (row : post_row) ~first ~after ~last ~before =
   }
 
 let posts_page (auth : authorized) ~first ~after ~sort_by ~hearth ~query
-    ~exclude_system ~exclude_superseded =
+    ~exclude_system ~exclude_superseded ~listed_only =
   let* () = page_size "first" (Some first) in
   let* start =
     match after with
@@ -447,7 +447,7 @@ let posts_page (auth : authorized) ~first ~after ~sort_by ~hearth ~query
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
         Board_dispatch.list_posts_page ~reader:auth.reader ~start
           ~limit:(first + 1) ?hearth ?text_query:query
-          ~exclude_system ~exclude_superseded ())
+          ~exclude_system ~exclude_superseded ~listed_only ())
   in
   let page = List.take first found.rows in
   let posts = List.map fst page in
@@ -1344,7 +1344,9 @@ let make_bundle ~authorize ~page_info_typ =
       ~doc:
         "Page after page gives every post once in RECENT, whose order never \
          changes. In the other orders a vote, a comment or a pin moves a post, \
-         and one that moves between two pages can be on neither or on both."
+         and one that moves between two pages can be on neither or on both. \
+         listedOnly limits this page to Public and Internal posts before \
+         excluding superseded posts and counting first."
       ~typ:(Schema.non_null posts_typ)
       ~args:
         Arg.
@@ -1353,6 +1355,7 @@ let make_bundle ~authorize ~page_info_typ =
           ; Arg.arg "excludeSystem" ~typ:Arg.bool
           ; Arg.arg "first" ~typ:(Arg.non_null Arg.int)
           ; Arg.arg "hearth" ~typ:Arg.string
+          ; Arg.arg "listedOnly" ~typ:Arg.bool
           ; Arg.arg "query" ~typ:Arg.string
           ; Arg.arg "sortBy" ~typ:(Arg.non_null sort_order_arg)
           ]
@@ -1364,6 +1367,7 @@ let make_bundle ~authorize ~page_info_typ =
           exclude_system
           first
           hearth
+          listed_only
           query
           sort_by
         ->
@@ -1371,6 +1375,7 @@ let make_bundle ~authorize ~page_info_typ =
         posts_page auth ~first ~after ~sort_by
           ~hearth:(String_util.option_trim hearth)
           ~query:(String_util.option_trim query)
+          ~listed_only:(Option.value ~default:false listed_only)
           ~exclude_system:(Option.value ~default:false exclude_system)
           ~exclude_superseded:(Option.value ~default:false exclude_superseded))
   in

@@ -366,10 +366,15 @@ val list_posts_page : reader:Board_access.reader ->
   ?exclude_system:bool ->
   ?exclude_automation:bool ->
   ?exclude_superseded:bool ->
+  ?listed_only:bool ->
   unit ->
   posts_page
 (** At most [limit] posts of one page, each with its position. The other
     filters are those of {!list_posts}.
+
+    [listed_only] restricts matches to Public and Internal before
+    deciding which posts give way to successors and filling the page.
+    It never grants a reader access to a post.
 
     Reading page after page gives every post once in Recent, whose order never
     changes. In the other orders a vote, a comment or a pin moves a post, and

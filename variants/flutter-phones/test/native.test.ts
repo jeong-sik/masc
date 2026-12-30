@@ -403,7 +403,7 @@ test('the code for apps comes with every file that it asks for, and none of it r
   const isCode = (file: string) => /^react-native.*\.tsx?$/.test(file)
   assert.deepEqual(Object.keys(metafile.inputs).filter(isCode).toSorted(), [...files].filter(isCode).toSorted())
   const reached = new Set(['lib/slow_bread.dart'])
-  for (const file of reached) for (const next of all(await read(file), /^(?:import|export) '(?!package:)([^']+)'/gm)) reached.add(join(dirname(file), next))
+  for (const file of reached) for (const next of all(await read(file), /^(?:import|export) '(?!\w+:)([^']+)'/gm)) reached.add(join(dirname(file), next))
   assert.deepEqual([...reached].toSorted(), [...files].filter(file => file.endsWith('.dart')).toSorted())
   for (const file of files) if (/\.(svg|swift|kts?|tsx?|dart|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
   // What is written in the page is a string in the code, whatever its letters mean there.

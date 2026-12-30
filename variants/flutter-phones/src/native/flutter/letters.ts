@@ -15,6 +15,8 @@ function languageOf(lang: string): string {
 }
 /** `lang` is the language of the page, by which a phone chooses among the letters of a font. */
 export const lettersFor = (pack: string, lang: string): string => `// The words of the design, set as a browser sets them. This file goes with every screen of it.
+import 'dart:math' as math;
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -259,10 +261,18 @@ class Words extends StatelessWidget {
       }
     }
     final rows = this.rows;
+    final scaler = MediaQuery.textScalerOf(context);
+    final high = scaler.scale(size) / size * line;
+    // Flutter gives a line no height with a fraction.
+    final whole = math.max(1.0, high.roundToDouble());
     Widget shown = Text.rich(
       TextSpan(children: spans),
       style: lettering(face, size, line, ink),
-      strutStyle: StrutStyle.fromTextStyle(tallest, forceStrutHeight: true),
+      strutStyle: StrutStyle.fromTextStyle(
+        tallest,
+        height: whole / scaler.scale(tallest.fontSize!),
+        forceStrutHeight: true,
+      ),
       textAlign: align,
       softWrap: !straight,
       overflow: rows == null ? TextOverflow.visible : TextOverflow.ellipsis,
@@ -270,13 +280,10 @@ class Words extends StatelessWidget {
       semanticsLabel: joints.isEmpty ? null : all,
     );
     if (straight) shown = _Straight(child: shown);
-    if (balanced) {
-      shown = _Balanced(
-        align: align,
-        line: MediaQuery.textScalerOf(context).scale(size) / size * line,
-        child: shown,
-      );
+    if (!straight || whole != high) {
+      shown = _Kept(align: align, share: high / whole, child: shown);
     }
+    if (balanced) shown = _Balanced(align: align, line: high, child: shown);
     return heading ? Semantics(header: true, child: shown) : shown;
   }
 }
@@ -293,6 +300,64 @@ class _RenderStraight extends RenderProxyBox {
   @override
   double computeMinIntrinsicWidth(double height) =>
       computeMaxIntrinsicWidth(height);
+}
+
+/// Where lines stand in more room than they need.
+double _placed(TextAlign align, double room) => switch (align) {
+  TextAlign.center => room / 2,
+  TextAlign.end || TextAlign.right => room,
+  _ => 0,
+};
+
+/// Keeps words to the lines and to the height that they have in the design. Flutter makes their letters a hair wider
+/// than a browser does, and has a height of its own for their lines.
+class _Kept extends SingleChildRenderObjectWidget {
+  const _Kept({required this.align, required this.share, super.child});
+
+  final TextAlign align;
+
+  /// How high they are in the design for what they are here.
+  final double share;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderKept((align: align, share: share));
+
+  @override
+  void updateRenderObject(BuildContext context, RenderObject renderObject) {
+    (renderObject as _RenderKept).how = (align: align, share: share);
+  }
+}
+
+class _RenderKept extends RenderFitted<({TextAlign align, double share})> {
+  _RenderKept(super.how);
+
+  /// More than a line of a phone is ever wider here.
+  static const _hair = 0.5;
+
+  @override
+  BoxConstraints roomIn(BoxConstraints constraints) => BoxConstraints(
+    minWidth: constraints.minWidth,
+    maxWidth: constraints.maxWidth + _hair,
+  );
+
+  @override
+  Size sizeOf(Size held, BoxConstraints constraints) =>
+      constraints.constrain(Size(held.width, held.height * how.share));
+
+  @override
+  Offset placeOf(Size held, Size size) => Offset(
+    _placed(how.align, size.width - held.width),
+    held.height * (how.share - 1) / 2,
+  );
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      super.computeMinIntrinsicHeight(width + _hair) * how.share;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      super.computeMaxIntrinsicHeight(width + _hair) * how.share;
 }
 
 /// Has no line much shorter than the others.
@@ -354,10 +419,7 @@ class _RenderBalanced extends RenderFitted<({TextAlign align, double line})> {
   );
 
   @override
-  Offset placeOf(Size held, Size size) => Offset(switch (how.align) {
-    TextAlign.center => (size.width - held.width) / 2,
-    TextAlign.end || TextAlign.right => size.width - held.width,
-    _ => 0,
-  }, 0);
+  Offset placeOf(Size held, Size size) =>
+      Offset(_placed(how.align, size.width - held.width), 0);
 }
 `

@@ -38,7 +38,7 @@ class Check extends StatefulWidget {
 
 class _CheckState extends State<Check> {
   final _scroll = ScrollController();
-  Page? _page;
+  Shown? _page;
   double _width = 390;
   bool _whole = false;
 

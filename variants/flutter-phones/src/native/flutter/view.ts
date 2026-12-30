@@ -1,20 +1,20 @@
 // Writes the code of a screen in Flutter from its tree, and that of the
 // components that it is made of.
-import type { Area } from '../../eyes/layout.ts'
 import { fine, naming, number, thousandth } from '../code.ts'
 import { lying } from '../drawings.ts'
 import { alongEnd, endOf, pushedBy } from '../ends.ts'
-import { staysIn, ungridded } from '../plain.ts'
-import { canBreak, isHeaped, unshared } from '../rows.ts'
-import { type Component, type Drawing, type End, type Field, FILLS, type Free, type Grid, HUGS, isBare, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Sides, type Slot, type Stack, type Use, withEach, type Words } from '../screen.ts'
+import { ungridded } from '../plain.ts'
+import { isHeaped, unshared } from '../rows.ts'
+import { type Component, type Drawing, type End, type Field, type Free, type Grid, HUGS, isBare, isStack, NARROWEST, type Node, nodesIn, NOWHERE, type Screen, type Sides, type Slot, type Stack, type Use, type Words } from '../screen.ts'
 import { isEmpty, isFill, isHighSeen, isPressed } from '../seen.ts'
 import type { Miss } from '../styles.ts'
 import { alignedAt, apartBy, type Box, boxed, sideAt, without } from './boxes.ts'
 import { type Dart, linesIn, listed, live, made, px, quoted, several, spread, widgetFor, written } from './code.ts'
 import { callingsOf, callOf, type Drawn, isShown, type Kept, nameIn, sayingBy, type Takes, TOLD } from './component.ts'
+import { areaOf, freely } from './free.ts'
 import { ALONG, flexed, isWrap, lineSit, needsLine, sitsIn, usualIn } from './lines.ts'
 import { drawnFit, fitOf, type Paints, wornBy } from './looks.ts'
-import { fills, insets, isApart, isEven, isHugging, isLoose, isReached, isSameWide, isTick, heldTo, leastIn, partOf, type Place, type Room, roomIn, type Said, type Sized, sizesOf, softIn, wholeBy } from './room.ts'
+import { fills, insets, isApart, isEven, isHugging, isLoose, isReached, isSameWide, leastIn, partOf, type Place, type Room, roomIn, type Said, type Sized, sizesOf, softIn, wholeBy } from './room.ts'
 import type { Theme } from './theme.ts'
 import { wording } from './words.ts'
 
@@ -37,20 +37,14 @@ export interface Written { readonly page: Dart; readonly kept: readonly Kept[]; 
 /** So many lines are easier to read under a name of their own. */
 const LONG = 40
 const REST = made('Spacer', {})
-const SIDES = ['left', 'top', 'right', 'bottom'] as const
 /** Where a component stands is for whoever uses it to say. */
 const OWN: Place = { in: 'own', across: 'start', wide: 'at most', high: 'at most' }
 
-/** Where it came to lie, or how large it says it is. */
-const areaOf = ({ at, width, height }: Node): Area | undefined => at ?? (width.is === 'fixed' && height.is === 'fixed' ? { x: 0, y: 0, w: width.px, h: height.px } : undefined)
 /** What can be larger at some of its places than what it holds says where that stands then. */
 const roomy = ({ body, fills: sides }: Component): Node => ({ ...body, least: { ...Object.fromEntries(sides.map(side => [side, 0])), ...body.least } })
 const hasSlot = ({ kids }: Stack): boolean => kids.some(kid => kid.is === 'slot')
 /** What the slider goes from and to that a component has under that name. */
 const endsOf = ({ body }: Component, name: string): Field['ends'] => nodesIn(body).find((one): one is Field => one.is === 'field' && one.keeps === name)?.ends
-const inOneLine = (node: Node): Node => (node.is === 'words' && node.rows === 1 ? { ...node, straight: true } : withEach(node, inOneLine))
-/** A column that was as wide as its words in a browser keeps that width. Here the same letters can come out a hair wider, and would go on in the next line. */
-const fitted = (grid: Grid): Grid => { const stays = staysIn(grid); return { ...grid, cells: grid.cells.map(cell => (stays.slice(cell.column, cell.column + cell.across).every(Boolean) ? { ...cell, node: inOneLine(cell.node) } : cell)) } }
 const isSame = (one: Dart | undefined, other: Dart | undefined): boolean => one === other || (one !== undefined && other !== undefined && written(one).join('\n') === written(other).join('\n'))
 
 /** What there is for what something holds, also on the narrowest phone. */
@@ -64,7 +58,7 @@ interface Around { readonly names: Names; /** The width of the frame. */ readonl
 interface Writing { readonly rootOf: (node: Node, place: Place) => Dart; readonly freeOf: (one: Free) => Dart; readonly slots: ReadonlyMap<string, Place>; readonly parts: readonly Part[]; readonly kept: readonly Kept[] }
 
 function writing({ names: { face, drawing, paints, tells }, wide: frame, componentAt, missAt, own, taken = [] }: Around): Writing {
-  const parts: Part[] = [], kept: Kept[] = [], oncePart = naming(), slots = new Map<string, Place>(), takes: Takes = { takes: own?.takes ?? [], callings: callingsOf(own?.takes ?? []) }, says = sayingBy(takes), nameOf = (name: string) => nameIn(takes, name), narrow = NARROWEST / frame
+  const parts: Part[] = [], kept: Kept[] = [], oncePart = naming(), slots = new Map<string, Place>(), takes: Takes = { takes: own?.takes ?? [], callings: callingsOf(own?.takes ?? []) }, says = sayingBy(takes), nameOf = (name: string) => nameIn(takes, name), narrow = NARROWEST / frame, freeOf = freely((node, place) => viewOf(node, place), nameOf)
   const { words, field, keptBy } = wording({ ink: paints.ink, face, says, own: takes, once: naming(), keep: one => kept.push(one) }, missAt)
   for (const name of taken) oncePart(name)
 
@@ -159,40 +153,6 @@ function writing({ names: { face, drawing, paints, tells }, wide: frame, compone
     return node.down && (inside.high === 'exactly' || node.least.height !== undefined) ? standing(node, node.align, node.down, view, inside) : { view }
   }
   const named = ({ means }: Node, name: string) => (means.label === undefined || means.silent ? { excludeFromSemantics: 'true' } : { [name]: says(means.label, means.made) })
-
-  // -- What stands freely --
-  const freeOf = ({ from, node }: Free, lines: Sides = NOWHERE): Dart => {
-    const { width, height, least, most, pushes } = node, at = Object.fromEntries(SIDES.flatMap(side => { const one = from[side]; return one && 'px' in one ? [[side, one.px - lines[side]]] : [] })) as Partial<Record<(typeof SIDES)[number], number>>
-    const shown = { ...node, pushes: {}, apart: NOWHERE } as Node, x = pushedBy(pushes.left, pushes.right, from.left ? 'start' : 'end'), y = pushedBy(pushes.top, pushes.bottom, from.top ? 'start' : 'end'), isIn = { ...node, apart: node.apart }
-    if (width.is === 'part' || height.is === 'part' || SIDES.some(side => { const one = from[side]; return one && 'part' in one })) return pinned({ from, node: isIn, held: from.left !== undefined || from.top !== undefined } as Free, at, x, y)
-    // What is as wide as all of it goes on beyond one end as far as it begins after the other. Words that can go on in the next line end where the box does.
-    const isBound = width.is === 'hug' && canBreak(node), both = (low: number | undefined, high: number | undefined, size: Node['width'], bound: boolean) => (isFill(size) ? [low ?? -(high ?? 0), high ?? -(low ?? 0)] : bound ? [low ?? 0, high ?? 0] : [low, high])
-    const [left, right] = both(at.left, at.right, width, isBound), [top, bottom] = both(at.top, at.bottom, height, false), isAcross = left !== undefined && right !== undefined, isDown = top !== undefined && bottom !== undefined
-    const isAside = (isAcross && !fills(node, 'width')) || (isDown && !fills(node, 'height')), end = (is: boolean): Said => (!is ? 'nothing' : isAside ? 'at most' : 'exactly'), place: Place = { in: 'free', across: 'start', wide: end(isAcross), high: end(isDown) }
-    const view = viewOf({ ...shown, apart: node.apart, least, most } as Node, place), child = isAside ? alignedAt(x, y, view) : view, sides = { left, top, right, bottom }
-    return Object.values(sides).every(one => one === 0) ? made('Positioned.fill', { child }) : made('Positioned', { ...Object.fromEntries(Object.entries(sides).map(([side, one]) => [side, one !== undefined && px(one)])), child })
-  }
-  /** Where a part of a side says it. */
-  const pinned = ({ from, node }: Free, at: Partial<Record<(typeof SIDES)[number], number>>, x: End, y: End): Dart => {
-    const { width, height, least, most } = node, given: Record<string, Dart> = {}, shares: Record<string, Dart> = {}
-    for (const side of SIDES) {
-      const one = from[side], part = one && 'part' in one ? one.part : 0
-      if (part) shares[side] = fine(part)
-      if (one && (at[side] || !part)) given[side] = px(at[side] ?? 0)
-    }
-    for (const name of ['width', 'height'] as const) {
-      const size = node[name]
-      // Between two sides it is that by itself.
-      if (size.is === 'fill' && !(name === 'width' ? from.left && from.right : from.top && from.bottom)) shares[name] = '1'
-      if (size.is === 'part') { shares[name] = partOf(size, nameOf); if (size.and) given[name] = px(size.and) }
-      if (size.is === 'fixed') given[name] = px(heldTo(node, name, size.px))
-    }
-    const own = (limits: Node['least']): Node['least'] => ({ ...(width.is !== 'fixed' && limits.width !== undefined ? { width: limits.width } : {}), ...(height.is !== 'fixed' && limits.height !== undefined ? { height: limits.height } : {}) })
-    const area = areaOf(node), whole = { ...node, ...(area ? { at: area } : {}), pushes: {}, width: width.is === 'hug' ? width : FILLS, height: height.is === 'hug' ? height : FILLS, least: own(least), most: own(most) } as Node
-    // Something that has a limit takes no more than that of the room it is given.
-    const isLimited = (['width', 'height'] as const).some(name => node[name].is !== 'hug' && whole.most[name] !== undefined), view = viewOf(whole, { in: 'free', across: 'start', wide: width.is === 'hug' || isLimited ? 'at most' : 'exactly', high: height.is === 'hug' ? 'nothing' : isLimited ? 'at most' : 'exactly' })
-    return made('Positioned.fill', { child: made('Pinned', { ...given, parts: Object.keys(shares).length > 0 && made('Parts', shares), child: isLimited ? alignedAt(x, y, view) : view }) })
-  }
 
   // -- What something is, and how large --
   /** What a test calls the element with that mark. That of a component comes after the place that it stands at. */
@@ -293,7 +253,7 @@ function writing({ names: { face, drawing, paints, tells }, wide: frame, compone
     })
     return sizedBy(here, boxed({ width: more('width'), height: more('height'), limits: here.ratio === undefined ? more('limits') : undefined, child: called }))
   }
-  const flat = (grid: Grid): Stack => ungridded(fitted(grid), (what, say) => missAt(grid)(what, say, 'approximated'))
+  const flat = (grid: Grid): Stack => ungridded(grid, (what, say) => missAt(grid)(what, say, 'approximated'))
   function rootOf(node: Node, place: Place): Dart {
     if (node.use?.is !== undefined) return calledAt(node, node.use, componentAt(node.use.is), place)
     if (node.is === 'grid') return rootOf(flat(node), place)

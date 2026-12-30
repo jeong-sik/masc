@@ -2,7 +2,8 @@
    production route judges the upgrade on a loopback connection, and the socket
    closes once the session that opened it has ended: at the client's next
    message, at the next frame the server would send, and on the clock when
-   neither comes. *)
+   neither comes. The VM terminal takes the same upgrade path and only
+   chooses the Keeper after the socket is open. *)
 
 open Alcotest
 module F = Masc_test_rbac_fixture
@@ -16,11 +17,17 @@ let max_frame_bytes = 64 * 1024
 
 type heard =
   | Message of Yojson.Safe.t
-  | Closed
+  | Closed of int option
 
-let upgrade_request credentials =
+type service = Language_server | Vm_terminal
+
+let upgrade_request service credentials =
   let header (name, value) = Printf.sprintf "%s: %s\r\n" name value in
-  Printf.sprintf "GET %s HTTP/1.1\r\n" Server_auth.ide_lsp_upgrade_path
+  let path = match service with
+    | Language_server -> Server_auth.ide_lsp_upgrade_path
+    | Vm_terminal -> "/api/v1/infra/sandboxes/workspace-pool/terminal"
+  in
+  Printf.sprintf "GET %s HTTP/1.1\r\n" path
   ^ String.concat ""
       (List.map header
          ([ "Host", "127.0.0.1"
@@ -58,23 +65,26 @@ let next_frame reader =
   let payload = Eio.Buf_read.take length reader in
   match Frame.Opcode.of_int opcode with
   | Ok Frame.Opcode.Text -> Message (Yojson.Safe.from_string payload)
-  | Ok Frame.Opcode.Close -> Closed
+  | Ok Frame.Opcode.Close ->
+    Closed (if length < 2 then None else Some (String.get_uint16_be payload 0))
   | Ok Frame.Opcode.(Continuation | Binary | Ping | Pong) | Error (_ : int) ->
     failf "the server sent a frame with opcode %#x" opcode
 ;;
 
 (* The production accept loop and router, with the one route under test, which
    reads the time from [route_clock]. *)
-let serve ~clock ~route_clock ~socket =
+let serve ~service ~clock ~route_clock ~socket =
   let authority =
     match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
     | Ok authority -> authority
     | Error `Malformed -> fail "the loopback authority is malformed"
   in
   Eio.Switch.run (fun sw ->
-    let router =
-      Server_ide_lsp_proxy.add_routes ~transport_sw:sw ~clock:route_clock
-        (Masc.Http_server_eio.Router.create ())
+    let router = Masc.Http_server_eio.Router.create () in
+    let router = match service with
+      | Language_server -> Server_ide_lsp_proxy.add_routes ~transport_sw:sw ~clock:route_clock router
+      | Vm_terminal ->
+        Server_dashboard_http_infra_sandboxes.add_routes ~sw ~transport_sw:sw ~clock:route_clock router
     in
     Server_bootstrap_http.serve ~sw ~clock ~socket ~addr_label:"language server socket test"
       ~request_handler:(fun _addr (gluten_reqd : Httpun.Reqd.t Gluten.Reqd.t) ->
@@ -86,7 +96,7 @@ let serve ~clock ~route_clock ~socket =
 (* Opens the socket as the Admin. [say] sends a message on it and [hear] waits
    for the server's next frame. [mock] is the clock of the route, and without
    it the route has the one of the system. *)
-let with_socket ?mock run =
+let with_socket ?mock ?(service = Language_server) run =
   Eio_main.run
   @@ fun env ->
   let net = Eio.Stdenv.net env in
@@ -118,12 +128,16 @@ let with_socket ?mock run =
   Eio.Time.with_timeout_exn clock patience_s
   @@ fun () ->
   Eio.Fiber.first
-    (fun () -> serve ~clock ~route_clock ~socket)
+    (fun () -> serve ~service ~clock ~route_clock ~socket)
     (fun () ->
        Eio.Switch.run
        @@ fun client_sw ->
        let flow = Eio.Net.connect ~sw:client_sw net (Eio.Net.listening_addr socket) in
-       Eio.Flow.copy_string (upgrade_request (F.admin_headers fx)) flow;
+       let credentials = match service with
+         | Language_server -> F.admin_headers fx
+         | Vm_terminal -> F.admin_headers ~origin:"http://127.0.0.1:8935" fx
+       in
+       Eio.Flow.copy_string (upgrade_request service credentials) flow;
        let reader = Eio.Buf_read.of_flow ~max_size:max_frame_bytes flow in
        check string "the Admin's upgrade" "HTTP/1.1 101 Switching Protocols" (read_answer reader);
        run fx
@@ -142,11 +156,11 @@ let sign_out (fx : F.t) ~user_id session =
 
 let heard_message what = function
   | Message json -> json
-  | Closed -> failf "%s: the server closed the socket" what
+  | Closed _ -> failf "%s: the server closed the socket" what
 ;;
 
 let check_closed what = function
-  | Closed -> ()
+  | Closed _ -> ()
   | Message json -> failf "%s: the server sent %s" what (Yojson.Safe.to_string json)
 ;;
 
@@ -248,9 +262,36 @@ let test_a_quiet_socket_ends_on_the_clock () =
     check_closed "the check after the sign-out" (hear ()))
 ;;
 
+let test_terminal_authority () =
+  let verify prepare expected =
+    with_socket ~service:Vm_terminal (fun (fx : F.t) ~say ~hear ->
+      (* The terminal has already returned 101. It must judge the named
+         Keeper against the current session before reading the pool. *)
+      prepare fx;
+      say {|{"type":"open","worker":"managed","keeper":"pilot","generation":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","revision":"old","confirmed":true}|};
+      match hear () with
+      | Message _ -> fail "a denied request received data"
+      | Closed code -> check (option int) "terminal close status" (Some expected) code)
+  in
+  let operator fx = F.register_operator_keeper fx "pilot" in
+  verify (fun fx ->
+    F.create_person_keeper fx ~owner:fx.admin_user_id ~keeper_id:"my-pilot" ~engine_name:"pilot") 4403;
+  verify (fun fx ->
+    operator fx;
+    sign_out fx ~user_id:fx.admin_user_id fx.admin_session) 4403;
+  (* An authorized operator reaches the separate check for an up-to-date
+     selection. There is deliberately no assigned VM in this workspace. *)
+  verify (fun fx ->
+    operator fx;
+    let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:fx.base_path in
+    Fs_compat.mkdir_p (Filename.dirname path);
+    Out_channel.with_open_bin path (fun out -> output_string out "[runtime]\n")) 4409
+;;
+
 let () =
   run "ide_lsp_socket_access"
-    [ ( "after the sign-out"
+    [ "VM terminal", [test_case "judge the Keeper and session after HTTP 101" `Quick test_terminal_authority]
+    ; ( "after the sign-out"
       , [ test_case "a message closes the socket" `Quick
             test_a_message_after_the_sign_out_closes_the_socket
         ; test_case "what the language server says is not sent" `Quick

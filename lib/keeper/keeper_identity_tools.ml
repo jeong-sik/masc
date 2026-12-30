@@ -260,14 +260,10 @@ let load ~base_path ~keeper_name ~provider_id ~account =
 
 let forget_catalog_file ~base_path ~keeper_name ~provider_id ~account =
   let path = catalog_path ~base_path ~keeper_name ~provider_id ~account in
-  if not (Sys.file_exists path)
-  then Ok false
-  else
-    try
-      Sys.remove path;
-      Ok true
-    with
-    | Sys_error message -> Error message
+  match Unix.unlink path with
+  | () -> Ok true
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
+  | exception Unix.Unix_error (reason, _, _) -> Error (Unix.error_message reason)
 ;;
 
 let write_json_snapshot ~(path : string) (json : Yojson.Safe.t) :
@@ -299,6 +295,10 @@ type local_detachment = {
   tools_removed : bool;
   left_a_shared_login : bool;
 }
+
+type detachment_error =
+  | Detach_refused of string
+  | Detach_unconfirmed of string
 
 let detach_local ~base_path ~keeper_name ~(provider : Provider.t) ~account ~revoke =
   let provider_id = provider.id in
@@ -353,6 +353,8 @@ let detach_local ~base_path ~keeper_name ~(provider : Provider.t) ~account ~revo
           ; write = take_off ~left_a_shared_login:shared
           ; shared_login = Keeper_oauth_pending.Left_alone
           })
+  |> Result.map_error (fun message -> Detach_refused message)
+  |> Result.map (Result.map_error (fun message -> Detach_unconfirmed message))
   |> Result.join
 ;;
 

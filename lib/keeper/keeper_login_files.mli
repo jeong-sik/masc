@@ -67,6 +67,11 @@ val own_env_value :
 
 (** {1 Changing where a token is} *)
 
+val cleared_env_names :
+  provider:Keeper_oauth_provider.t -> account:Keeper_oauth_account.t -> string list
+(** Names cleared by a successful [Clear_own], also used by the disconnect
+    receipt. A bearer filed by the operator stays in its environment entry. *)
+
 val perform :
   base_path:string ->
   provider:Keeper_oauth_provider.t ->

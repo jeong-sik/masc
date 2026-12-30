@@ -379,7 +379,7 @@ val disconnect :
           Refused, with nothing deleted, for a login that other Keepers use. *)
   now:float ->
   unit ->
-  (Yojson.Safe.t, string) result
+  (Yojson.Safe.t, Keeper_identity_tools.detachment_error) result
 (** Detach one Keeper from one declared provider.
 
     Deletes the refresh token file entry, clears the access-token and expiry
@@ -392,9 +392,12 @@ val disconnect :
     revocation are not the same act, and a provider that cannot be reached
     does not undo the deletion. Without it no request is sent. Google ends
     every login of a project when one of its tokens is revoked, so masc does
-    not decide this on its own. The returned object is also written as a receipt under
-    [.masc/identity/disconnects/<keeper>/<provider>.json]. A [keeper] that is no
-    Keeper's name ({!Keeper_id.Keeper_name.of_string}) is an [Error], and nothing
+    not decide this on its own. The [receipt_status] is [recorded] if the answer
+    was saved under [.masc/identity/disconnects/<keeper>/<provider>.json] and
+    [unconfirmed] if saving failed after deletion. [registration_reset] is
+    [cleared] or [unconfirmed] for the provider's client metadata rejection
+    marker, independently of whether a login was revoked. A [keeper] that is no
+    Keeper's name ({!Keeper_id.Keeper_name.of_string}) is refused, and nothing
     is deleted. *)
 
 val account_named : string option -> (Keeper_oauth_account.t, string) result

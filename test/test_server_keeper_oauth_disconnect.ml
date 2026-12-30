@@ -116,6 +116,11 @@ let provider_or_fail id =
 
 let keeper = "disconnect-route-fixture"
 
+let detach_message = function
+  | Masc.Keeper_identity_tools.Detach_refused message -> message
+  | Masc.Keeper_identity_tools.Detach_unconfirmed message -> "incomplete: " ^ message
+;;
+
 (* The identity routes, with the accounts that call them. *)
 let with_identity_router f =
   let base_path = base_path () in
@@ -242,9 +247,12 @@ let test_the_route_removes_the_token_the_catalog_and_writes_a_receipt () =
       (provider.Keeper_oauth_provider.id ^ ".json")
   in
   check bool "a receipt was written" true (Sys.file_exists receipt_path);
+  check bool "response confirms the receipt" true
+    (member answer "receipt_status" = Some (`String "recorded"));
   let receipt =
     Yojson.Safe.from_file receipt_path
   in
+  check bool "the saved receipt records the same operation" true (Yojson.Safe.equal receipt answer);
   check bool "it names the provider" true
     (member receipt "provider" = Some (`String provider.Keeper_oauth_provider.id));
   check bool "and says the refresh token was deleted" true
@@ -745,9 +753,76 @@ let test_a_malformed_account_is_refused () =
     ; "a path", `String "../default"
     ; "a number", `Int 3
     ];
+  List.iter
+    (fun extra ->
+       let body = Yojson.Safe.to_string
+         (`Assoc ([ "keeper", `String keeper; "provider", `String provider.Keeper_oauth_provider.id ]
+                  @ extra)) in
+       let status, _ = dispatch_json ~router ~headers
+         ~path:"/api/v1/keepers/oauth/disconnect" ~body () in
+       check int "ambiguous disconnect rejected before deletion" 400 status)
+    [ [ "account", `String "default"; "account", `String "work" ]
+    ; [ "keeper", `String "other" ]
+    ; [ "provider", `String "other" ]
+    ; [ "revoke", `Bool false; "revoke", `Bool true ]
+    ; [ "revoke", `Null ]
+    ; [ "acount", `String "work" ]
+    ];
   check bool "the default account's refresh token is untouched" true
     (refresh_token_of base_path provider ~account:Keeper_oauth_account.default
      = Some "a-refresh-token")
+;;
+
+let test_disconnect_incomplete_or_unrecorded () =
+  let run failure =
+    with_disconnect_router
+    @@ fun ~base_path ~clock:_ ~router ~headers ->
+    let provider = provider_or_fail "slack" in
+    let provider_id = provider.Keeper_oauth_provider.id in
+    let account = Keeper_oauth_account.default in
+    seed_attachment base_path provider;
+    let catalog = Masc.Keeper_identity_tools.catalog_path ~base_path
+      ~keeper_name:keeper ~account ~provider_id in
+    let receipt =
+      Filename.concat (Masc.Keeper_identity_tools.identity_dir ~base_path)
+        (Filename.concat "disconnects" (Filename.concat keeper (provider_id ^ ".json")))
+    in
+    (* Use directories as file targets so even a privileged runner gets
+       a real unlink or rename failure, independent of mode bits. *)
+    (match failure with
+     | `Catalog -> Sys.remove catalog; Unix.mkdir catalog 0o700
+     | `Receipt -> Fs_compat.mkdir_p receipt
+     | `Marker ->
+         Fs_compat.mkdir_p (Filename.concat (Masc.Keeper_identity_tools.identity_dir ~base_path)
+           (Filename.concat "cimd-rejected" (provider_id ^ ".json"))));
+    let status, answer =
+      dispatch_json ~router ~headers ~path:"/api/v1/keepers/oauth/disconnect"
+        ~body:(Yojson.Safe.to_string
+          (`Assoc [ "keeper", `String keeper; "provider", `String provider_id ])) ()
+    in
+    check bool "the token was already removed" true
+      (refresh_token_of base_path provider ~account = None);
+    if failure = `Catalog then (
+      check int "failure after deletion began is not a request refusal" 500 status;
+      check bool "unconfirmed outcome" true
+        (member answer "error_code" = Some (`String "disconnect_unconfirmed"));
+      check bool "no receipt claims a complete deletion" false (Sys.file_exists receipt))
+    else (
+      check int "the completed local detach is still reported" 200 status;
+      check bool "the tool catalog was removed" false (Sys.file_exists catalog);
+      let expected_status = if failure = `Receipt then "unconfirmed" else "recorded" in
+      let expected_reset = if failure = `Marker then "unconfirmed" else "cleared" in
+      check bool "receipt storage and registration reset have separate results" true
+        (member answer "receipt_status" = Some (`String expected_status)
+         && member answer "registration_reset" = Some (`String expected_reset));
+      check bool "local deletion facts are preserved" true
+        (match member answer "deleted" with
+         | Some deleted ->
+           member deleted "tool_catalog" = Some (`Bool true)
+           && member deleted "refresh_token" = Some (`Bool true)
+         | None -> false))
+  in
+  List.iter run [ `Catalog; `Receipt; `Marker ]
 ;;
 
 (* gh holds one login per host. Every door that would capture a GitHub
@@ -777,7 +852,7 @@ let test_a_gh_service_refuses_another_account_at_every_door () =
        ~account:work ~now:0.);
   refused "disconnect"
     (Server_keeper_oauth.disconnect ~clock ~config ~keeper ~provider_id:"github"
-       ~account:work ~revoke:false ~now:0. ())
+       ~account:work ~revoke:false ~now:0. () |> Result.map_error detach_message)
 ;;
 
 (* The status read names its account in the query. A malformed one is a bad
@@ -908,7 +983,7 @@ let test_disconnect_revokes_with_the_logins_client_and_forgets_it () =
        ~keeper ~provider_id:provider.Keeper_oauth_provider.id ~revoke:true ~now:0. ()
    with
    | Ok _ -> ()
-   | Error message -> Alcotest.failf "disconnect failed: %s" message);
+   | Error message -> Alcotest.failf "disconnect failed: %s" (detach_message message));
   let form body =
     List.map (fun (key, values) -> key, String.concat "," values) (Uri.query_of_encoded body)
   in
@@ -983,7 +1058,7 @@ let test_disconnect_sends_no_revoke_it_cannot_make () =
           ~keeper ~provider_id:provider.Keeper_oauth_provider.id ~revoke:true ~now:0. ()
       with
       | Ok receipt -> receipt
-      | Error message -> Alcotest.failf "disconnect failed: %s" message
+      | Error message -> Alcotest.failf "disconnect failed: %s" (detach_message message)
     in
     let kind, detail =
       match receipt with
@@ -1054,7 +1129,7 @@ let test_disconnect_records_not_sent_when_discovery_fails () =
         ~keeper ~provider_id:provider.Keeper_oauth_provider.id ~revoke:true ~now:0. ()
     with
     | Ok receipt -> receipt
-    | Error message -> Alcotest.failf "disconnect failed: %s" message
+    | Error message -> Alcotest.failf "disconnect failed: %s" (detach_message message)
   in
   check int "nothing was sent to the provider" 0 !posted;
   match receipt with
@@ -1669,8 +1744,13 @@ let test_detaching_an_operator_bearer_keeps_the_operators_token () =
      Server_keeper_oauth.disconnect ~transports ~clock ~config:(workspace_config ()) ~keeper
        ~provider_id:operator_bearer_id ~account:Keeper_oauth_account.default ~revoke:true ~now:2_000. ()
    with
-   | Ok _ -> ()
-   | Error message -> Alcotest.failf "disconnect failed: %s" message);
+   | Ok receipt ->
+       let places = Keeper_oauth_provider.places (provider_or_fail operator_bearer_id)
+           ~account:Keeper_oauth_account.default in
+       check bool "the receipt omits the operator's retained environment entry" true
+         (member receipt "cleared_env" = Some (`List [ `String places.Keeper_oauth_provider.expiry_env ])
+          && not (String.equal operator_bearer_env places.Keeper_oauth_provider.expiry_env))
+   | Error message -> Alcotest.failf "disconnect failed: %s" (detach_message message));
   check bool "the operator's token is still filed" true (operator_token_filed base_path)
 
 let start_a_linear_login ~clock ~registered_at =
@@ -2246,7 +2326,7 @@ let test_cimd_rejection_triggers_automatic_dcr_fallback_and_clears_on_disconnect
        ~config:(workspace_config ()) ~keeper ~provider_id:"linear" ~revoke:false ~now:12.0 ()
    with
    | Ok _ -> ()
-   | Error msg -> Alcotest.failf "disconnect failed: %s" msg);
+   | Error msg -> Alcotest.failf "disconnect failed: %s" (detach_message msg));
   (* 5. Forged ?iss= on reject_callback must NOT poison the CIMD marker. *)
   let cid3, state3_opt = start_linear () in
   check (option string) "after disconnect CIMD is tried again" (Some expected_cimd) cid3;
@@ -2470,7 +2550,7 @@ let test_disconnect_refuses_revoke_when_discovered_issuer_changes () =
         ~revoke:true ~now:0. ()
     with
     | Ok r -> r
-    | Error msg -> Alcotest.failf "disconnect failed: %s" msg
+    | Error msg -> Alcotest.failf "disconnect failed: %s" (detach_message msg)
   in
   check int "never posts revoke to a changed issuer" 0 !posted;
   let open Yojson.Safe.Util in
@@ -2486,6 +2566,8 @@ let () =
         [ Alcotest.test_case
             "the route removes the token, the catalog and writes a receipt"
             `Quick test_the_route_removes_the_token_the_catalog_and_writes_a_receipt;
+          Alcotest.test_case "a failed deletion and a lost receipt are different outcomes"
+            `Quick test_disconnect_incomplete_or_unrecorded;
           Alcotest.test_case "an undeclared provider is refused" `Quick
             test_an_unknown_keeper_or_provider_is_refused;
           Alcotest.test_case "the shared secrets are no Keeper's login" `Quick

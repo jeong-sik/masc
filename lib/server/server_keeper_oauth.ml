@@ -1685,17 +1685,27 @@ let revoke_login ?transports ~clock ~(config : Workspace.config) ~(provider : Pr
 let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider_id
     ~account ~revoke ~now () =
   let base_path = config.Workspace.base_path in
-  let* provider = provider_of_id provider_id in
-  let* () = Provider.accepts_account provider account in
+  let before result =
+    Result.map_error (fun reason -> Keeper_identity_tools.Detach_refused reason) result
+  in
+  let* provider = before (provider_of_id provider_id) in
+  let* () = before (Provider.accepts_account provider account) in
   (* What a login leaves lies in folders of the Keeper's name, and beside them
      are folders that every Keeper reads. *)
-  let* name = Keeper_id.Keeper_name.of_string keeper in
+  let* name = before (Keeper_id.Keeper_name.of_string keeper) in
   let keeper_name = Keeper_id.Keeper_name.to_string name in
   let* detached =
     Keeper_identity_tools.detach_local ~base_path ~keeper_name ~provider ~account ~revoke
   in
   forget_drive_quota ~base_path ~provider ~account [ keeper_name ];
-  ignore (Store.clear_cimd_rejected ~identity_dir:(identity_dir ~base_path) ~provider);
+  let registration_reset =
+    match Store.clear_cimd_rejected ~identity_dir:(identity_dir ~base_path) ~provider with
+    | Ok () -> "cleared"
+    | Error reason ->
+        Log.Server.warn "failed to clear OAuth client metadata rejection for %s: %s"
+          provider.Provider.id reason;
+        "unconfirmed"
+  in
   let refresh_token = detached.Keeper_identity_tools.refresh_token in
   let tools_removed = detached.Keeper_identity_tools.tools_removed in
   let had_refresh_token =
@@ -1711,9 +1721,11 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
         ~client_issuer:detached.Keeper_identity_tools.client_issuer ~now ()
     else Revoke_not_asked
   in
-  let receipt =
+  let receipt status =
     `Assoc
-      [ "keeper", `String keeper_name
+      [ "receipt_status", `String status
+      ; "registration_reset", `String registration_reset
+      ; "keeper", `String keeper_name
       ; "provider", `String provider.Provider.id
       ; "account", `String (Keeper_oauth_account.to_string account)
       ; "provider_label", `String provider.Provider.label
@@ -1725,16 +1737,19 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
             ; "tool_catalog", `Bool tools_removed
             ; "use_of_shared_login", `Bool detached.Keeper_identity_tools.left_a_shared_login
             ] )
-      ; ( "cleared_env"
-        , let places = Provider.places provider ~account in
-          `List [ `String places.Provider.token_env; `String places.Provider.expiry_env ] )
+      ; "cleared_env", Json_encode.string_list (Keeper_login_files.cleared_env_names ~provider ~account)
       ; "revocation", revocation_to_json revocation
       ]
   in
-  let* () =
-    write_disconnect_receipt ~base_path ~keeper_name
-      ~provider_id:provider.Provider.id ~account receipt
-  in
-  Ok receipt
+  let recorded = receipt "recorded" in
+  match write_disconnect_receipt ~base_path ~keeper_name
+          ~provider_id:provider.Provider.id ~account recorded with
+  | Ok () -> Ok recorded
+  | Error reason ->
+      (* Local detachment and any provider request have already happened.
+         An operator must not retry them to repair an audit file. *)
+      Log.Server.warn "failed to record OAuth detachment for %s/%s: %s"
+        keeper_name provider.Provider.id reason;
+      Ok (receipt "unconfirmed")
 ;;
 

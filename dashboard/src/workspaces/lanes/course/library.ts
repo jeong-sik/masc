@@ -1,13 +1,14 @@
+import { useRef } from 'react'
 import { html } from '../../../lib/html'
 import { patchbayCoursePath } from '../../../routes/paths'
 import { events, modules, recipes, referenceKinds, type Part, type Recipe, type Signal } from '../recipes/catalog'
 import { empty, findRecipes, RecipeFilters } from '../recipes/filters'
 import { scopedSignals } from '../recipes/wiring'
+import { extensions, RequiredModules, toggled, type BusinessSelection } from './requirements'
 import { lessons } from './syllabus'
 
 const parts = Object.keys(modules) as Part[]
 const axes = [...new Set(parts.map(part => modules[part][0]))]
-const extensions = (recipe: Recipe) => recipe.parts.filter(part => modules[part][1] === '확장 제안')
 const initial = recipes.filter(r => !extensions(r).length).length
 export const byId = new Map(recipes.map(r => [r.id, r]))
 
@@ -50,48 +51,83 @@ export function LessonList({ solved }: { readonly solved: ReadonlySet<string> })
   `
 }
 
-export function PracticeList({ solved, filter, update }: {
+export function PracticeList({ solved, filter, update, selection, compare }: {
   readonly solved: ReadonlySet<string>
   readonly filter: typeof empty
   readonly update: (value: typeof empty) => void
+  readonly selection: BusinessSelection
+  readonly compare: () => void
 }) {
   const visible = findRecipes(filter)
+  const { chosen, toggle, clear } = selection
+  const filters = useRef<HTMLDivElement>(null)
+  const clearSelection = () => {
+    // Both buttons and even "select all" can be disabled after clearing.
+    filters.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus()
+    clear()
+  }
+  const included = visible.filter(r => chosen.has(r.id)).length
+  const all = visible.length > 0 && included === visible.length
   return html`
     <div className="pc-browser">
-      <div>
+      <div ref=${filters}>
         <${RecipeFilters} filter=${filter} count=${visible.length} liveOutputs=${false}
           change=${(patch: Partial<typeof empty>) => update({ ...filter, ...patch })} />
       </div>
-      <ul className="pc-list" aria-label="업무별 실습">
-        ${visible.map(r => {
-          const tags = topologyTags(r)
-          return html`
-            <li key=${r.id}>
-              <a href=${'#' + patchbayCoursePath(r.id)} data-lesson=${r.id} data-solved=${solved.has(r.id)}>
-                <b>${r.id}</b>
-                <span>
-                  ${r.title}
-                  <small>${r.area} · ${r.reference ? referenceKinds[r.reference.kind] : '설계 예시'}</small>
-                  <span className="pc-list-tags" aria-hidden="true">
-                    ${tags.map(tag => html`<span key=${tag} className="pc-list-tag">${tag}</span>`)}
+      <div className="pc-practice">
+        <div className="pc-actions pc-pick-bar">
+          <strong aria-live="polite">선택 ${chosen.size}개</strong>
+          <button type="button" className="pb-btn pb-btn--primary" disabled=${!chosen.size}
+            onClick=${compare}>모듈 비교 →</button>
+          <button type="button" className="pb-btn" disabled=${!chosen.size} aria-label="업무 선택 해제"
+            onClick=${clearSelection}>해제</button>
+        </div>
+        <small>제목을 눌러 풀거나 여러 업무를 골라 필요한 모듈을 비교하세요. 검색을 바꿔도 선택은 유지됩니다.</small>
+        <label className="pc-pick-all">
+          <input type="checkbox" checked=${all} disabled=${!visible.length} aria-label="검색 결과 전체 선택"
+            ref=${(el: HTMLInputElement | null) => { if (el) el.indeterminate = included > 0 && !all }}
+            onChange=${() => selection.include(visible.map(r => r.id), !all)} />
+          검색 결과 전체 선택 · ${included} / ${visible.length}
+        </label>
+        <ul className="pc-list" aria-label="업무별 실습">
+          ${visible.map(r => {
+            const tags = topologyTags(r)
+            return html`
+              <li key=${r.id} className="pc-pick-row">
+                <a href=${'#' + patchbayCoursePath(r.id)} data-lesson=${r.id} data-solved=${solved.has(r.id)}>
+                  <b>${r.id}</b>
+                  <span>
+                    ${r.title}
+                    <small>${r.area} · ${r.reference ? referenceKinds[r.reference.kind] : '설계 예시'}</small>
+                    <span className="pc-list-tags" aria-hidden="true">
+                      ${tags.map(tag => html`<span key=${tag} className="pc-list-tag">${tag}</span>`)}
+                    </span>
                   </span>
-                </span>
-                <span>${solved.has(r.id) ? '완료' : '→'}</span>
-              </a>
-            </li>
-          `
-        })}
-        ${!visible.length && html`<li>해당하는 조합이 없습니다. 조건을 줄이거나 초기화하세요.</li>`}
-      </ul>
+                  <span>${solved.has(r.id) ? '완료' : '→'}</span>
+                </a>
+                <label className="pc-pick">
+                  <input type="checkbox" checked=${chosen.has(r.id)} aria-label=${`${r.id} ${r.title} 비교`}
+                    onChange=${() => toggle(r.id)} />
+                  비교
+                </label>
+              </li>
+            `
+          })}
+          ${!visible.length && html`<li>해당하는 조합이 없습니다. 조건을 줄이거나 초기화하세요.</li>`}
+        </ul>
+      </div>
     </div>
   `
 }
 
-export function ModulePlan({ selected, select, open }: {
+export function ModulePlan({ selected, select, open, selection }: {
   readonly selected: ReadonlySet<Part>
   readonly select: (next: ReadonlySet<Part>) => void
-  readonly open: (part: Part) => void
+  readonly open: (part?: Part) => void
+  readonly selection: BusinessSelection
 }) {
+  if (selection.chosen.size) return html`<${RequiredModules} selection=${selection} assumed=${selected}
+    setAssumed=${select} chooseMore=${() => open()} />`
   const covered = recipes.filter(r => extensions(r).every(key => selected.has(key)))
   const added = covered.filter(r => extensions(r).length)
   return html`
@@ -101,6 +137,7 @@ export function ModulePlan({ selected, select, open }: {
         <p>확장 제안 중 구현했다고 가정할 기능을 선택하세요. 각 업무에 필요한 확장 제안을 모두 고르면 그 업무가 집계에 들어옵니다.</p>
         <p>설계상의 개수입니다. 실제 설치, 외부 연동, 운영 권한, 실행 결과는 따로 확인하세요.</p>
         <div className="pc-actions">
+          <button type="button" className="pb-btn pb-btn--primary" onClick=${() => open()}>업무를 골라 비교하기 →</button>
           <button type="button" className="pb-btn" disabled=${!selected.size} onClick=${() => select(new Set())}>선택 초기화</button>
         </div>
         ${added.length > 0 && html`<details>
@@ -130,12 +167,7 @@ export function ModulePlan({ selected, select, open }: {
               </details>
               ${status === '확장 제안' && html`<label>
                 <input type="checkbox" aria-label=${part + ' 구현 가정'} checked=${selected.has(part)}
-                  onChange=${() => {
-                    const next = new Set(selected)
-                    if (next.has(part)) next.delete(part)
-                    else next.add(part)
-                    select(next)
-                  }} />
+                  onChange=${() => select(toggled(selected, part))} />
                 가정
               </label>`}
             </div>`

@@ -28,9 +28,13 @@ function verify(id, assertion) {
   receipt.checks.push(id)
 }
 async function capture(name, fullPage = false) {
+  // On failure identify the capture. On success the next assertion still
+  // belongs to the surrounding interaction, not its screenshot.
+  const interaction = check
   check = `${name}-screenshot`
   const bytes = await page.screenshot({ path: `${output}/${name}.png`, fullPage })
   receipt.screenshots[name] = createHash('sha256').update(bytes).digest('hex')
+  check = interaction
 }
 const query = `query A12Readback { patchbay {
   templates { templateId card { order } patch {
@@ -301,6 +305,29 @@ async function checkCourse(baseline, readback) {
   verify(check, () => {
     assert.equal(sample.patch.enabled, false)
     assert.equal(sample.utilities.length, 1)
+  })
+  check = 'course-modules'
+  await course.getByRole('link', { name: '강좌 목록으로' }).click()
+  await course.getByRole('button', { name: /업무별 실습/ }).click()
+  for (const id of ['01', '47']) {
+    await course.getByTestId('recipe-search').fill(id)
+    await course.getByRole('checkbox', { name: new RegExp('^' + id + ' .* 비교$') }).check()
+  }
+  await course.getByRole('button', { name: /모듈 비교/ }).click()
+  const tally = course.getByRole('status', { name: '선택 업무 집계' })
+  const before = await tally.getAttribute('data-pending')
+  await course.getByLabel('역할 분리 구현 가정').check()
+  await course.getByLabel('결과 대조 구현 가정').check()
+  const contract = await course.locator('[data-job="01"]').getAttribute('data-missing')
+  const transfer = await course.locator('[data-job="47"]').getAttribute('data-missing')
+  const external = await course.getByRole('region', { name: '외부 연동' }).count()
+  await course.getByRole('region', { name: '모듈 지도' }).evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
+  await capture('course-modules')
+  verify(check, () => {
+    assert.equal(before, '3')
+    assert.equal(contract, '1')
+    assert.equal(transfer, '0')
+    assert.equal(external, 1)
   })
   const after = await readback()
   verify('course-no-save', () => assert.deepEqual(after.patches, baseline.patches))

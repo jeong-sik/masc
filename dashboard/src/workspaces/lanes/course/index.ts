@@ -14,11 +14,13 @@ import { Exercise } from './exercise'
 import { Laboratory } from './laboratory'
 import { byId, LessonList, ModulePlan, PracticeList } from './library'
 import { useProgress } from './progress'
+import { toggled } from './requirements'
 import { lessons } from './syllabus'
 import '../patchbay-theme.css'
 import '../patchbay-menus.css'
 import '../recipes/recipes.css'
 import './course.css'
+import './planning.css'
 import './diagram.css'
 
 const contents = {
@@ -136,6 +138,7 @@ function Course({ id, storageKey }: { readonly id?: string; readonly storageKey:
     id && byId.has(id) && !lessons.some(item => item.id === id) ? 'practice' : 'lessons')
   const [filter, update] = useState(empty)
   const [selected, plan] = useState<ReadonlySet<Part>>(() => new Set())
+  const [chosen, choose] = useState<ReadonlySet<string>>(() => new Set())
   const [confirming, confirm] = useState(false)
   const head = useRef<HTMLHeadingElement>(null)
   const actions = useRef<HTMLElement>(null)
@@ -153,10 +156,31 @@ function Course({ id, storageKey }: { readonly id?: string; readonly storageKey:
     target?.focus()
     confirm(false)
   }, [id])
-  const open = (part: Part) => {
-    update({ ...empty, part })
-    select('practice')
-    actions.current?.querySelector<HTMLButtonElement>('[data-section="practice"]')?.focus()
+  const show = (target: Section) => {
+    select(target)
+    const tab = actions.current?.querySelector<HTMLButtonElement>(`[data-section="${target}"]`)
+    tab?.focus({ preventScroll: true })
+    tab?.scrollIntoView?.({ block: 'start' })
+  }
+  const selection = {
+    chosen,
+    clear: () => {
+      choose(new Set())
+      if (section === 'modules') show('modules')
+    },
+    toggle: (key: string) => choose(previous => toggled(previous, key)),
+    include: (ids: readonly string[], enabled: boolean) => choose(previous => {
+      const next = new Set(previous)
+      for (const id of ids) {
+        if (enabled) next.add(id)
+        else next.delete(id)
+      }
+      return next
+    }),
+  }
+  const open = (part?: Part) => {
+    if (part) update({ ...empty, part })
+    show('practice')
   }
 
   return html`
@@ -207,8 +231,10 @@ function Course({ id, storageKey }: { readonly id?: string; readonly storageKey:
             `)}
           </nav>
           ${section === 'lessons' && html`<${LessonList} solved=${solved} />`}
-          ${section === 'practice' && html`<${PracticeList} solved=${solved} filter=${filter} update=${update} />`}
-          ${section === 'modules' && html`<${ModulePlan} selected=${selected} select=${plan} open=${open} />`}
+          ${section === 'practice' && html`<${PracticeList} solved=${solved} filter=${filter} update=${update}
+            selection=${selection} compare=${() => show('modules')} />`}
+          ${section === 'modules' && html`<${ModulePlan} selected=${selected} select=${plan} open=${open}
+            selection=${selection} />`}
           <aside className="pc-box pc-stack">
             <h3>랙에서 손으로 연결해 보기</h3>
             <p>실습용 랙을 새 탭에서 엽니다. 여기에서 푼 문제와 실습용 랙의 배선은 따로 관리합니다.</p>

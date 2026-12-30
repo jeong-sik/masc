@@ -1573,9 +1573,8 @@
 .ap-mobile-tab {
   position: relative;
   display: flex;
-  /* Equal columns keep short Korean tabs wide enough for icon + badge at 360px. */
-  flex: 1 1 0;
-  min-width: 0;
+  /* Start with each label's natural width and share the remaining space. */
+  flex: 1 1 max-content;
   flex-direction: column;
   align-items: center;
   justify-content: center;

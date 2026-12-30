@@ -440,6 +440,8 @@ when = "writer:guest;slack_mention:C1,G2:U1,U2"
 
 목록으로 들어온 요청은 기존 게이트와 답장 검토를 거치며 개인 MCP, 코드 실행, 다른 도구를 사용하지 않습니다. Keeper의 대화와 기억은 공유될 수 있으므로 답장 내용 확인이 필요하면 **답장 검토**를 설정하세요. 주인과 초대 손님은 기존 권한으로 대화합니다.
 
+다른 앱의 [직접 멘션](https://docs.slack.dev/reference/events/app_mention/)에서 작성자 워크스페이스가 빠지면 Keeper는 먼저 채널과 봇 멤버 ID가 허용 목록에 함께 있는지 확인합니다. 두 항목이 맞을 때 전용 앱의 기존 `users:read` 권한으로 [users.info](https://docs.slack.dev/reference/methods/users.info/)를 조회합니다. Slack이 같은 멤버 ID와 봇 ID, 봇 계정 여부, 같은 워크스페이스를 확인해 줘야 합니다. 조회가 끝났을 때도 명단에 있어야 합니다. 확인에 실패하면 새 요청을 만들지 않습니다. 일시적인 조회 오류나 시간 초과가 나면 Slack이 같은 이벤트를 다시 보낼 수 있도록 수신 확인을 보류합니다.
+
 멘션 이벤트에 대화 종류가 없으면 앱을 열 때 [users.conversations](https://docs.slack.dev/reference/methods/users.conversations/)에서 확인한 채널 정보를 먼저 씁니다. 같은 앱과 워크스페이스에서 해당 ID의 `is_im`과 `is_mpim`이 모두 `false`여야 합니다. 이름만 알거나 종류가 불분명하면 [conversations.info](https://docs.slack.dev/reference/methods/conversations.info/)로 확인합니다. 이때 필요한 봇 권한은 공개 채널의 `channels:read` 또는 비공개 채널의 `groups:read`입니다. 개인 Slack MCP 권한은 이 확인에 쓰이지 않습니다.
 
 **멘션했는데 수신 기록이 없을 때**

@@ -1,4 +1,4 @@
-(* A person's message or mention that names no writer's workspace (#60466),
+(* A message or mention that names no writer's workspace (#60466),
    against a real zone ({!Slack_sender_gate_rig}): every socket event passes
    {!Server_slack_names.with_sender_team} before its
    path, and it asks [users.info] for the workspace. A linked person's
@@ -7,6 +7,7 @@
 open Alcotest
 module Rig = Slack_sender_gate_rig
 module Gw = Slack_gateway_state
+module Guest = Slack_guest_gateway_cases
 
 let linked = "U0ADMIN1"
 
@@ -88,7 +89,7 @@ let a_failed_lookup_is_a_retryable_refusal () =
   let failing =
     Server_slack_names.user_directory ~sw ~clock:rig.clock ~fetch:(fun ~user_id ->
       if !failed then
-        Ok { Slack_rest_client.user_id; team_id = Some Rig.team; is_bot = Some false
+        Ok { Slack_rest_client.user_id; team_id = Some Rig.team; is_bot = Some false; profile_bot_id = None
            ; name = None; real_name = None; display_name = Some "Writer" }
       else (
         failed := true;
@@ -157,7 +158,7 @@ let a_missing_workspace_still_needs_an_answer () =
   check (pair int int) "no attention or wake" (0, 0) (rig.kept ());
   Eio.Switch.run (fun sw ->
     let other = Server_slack_names.user_directory ~sw ~clock:rig.clock ~fetch:(fun ~user_id ->
-      Ok { Slack_rest_client.user_id; team_id = Some Rig.host_team; is_bot = Some false
+      Ok { Slack_rest_client.user_id; team_id = Some Rig.host_team; is_bot = Some false; profile_bot_id = None
          ; name = None; real_name = None; display_name = Some "Other app" })
     in
     check (option string) "the same ID in another app reads its own workspace" (Some Rig.host_team)
@@ -182,7 +183,7 @@ let a_cancelled_waiter_leaves_the_other_profile_read_intact () =
     incr requests;
     if !requests = 1 then raise Interrupted_read;
     Eio.Promise.await hold;
-    Ok { Slack_rest_client.user_id; team_id = Some Rig.team; is_bot = Some false
+    Ok { Slack_rest_client.user_id; team_id = Some Rig.team; is_bot = Some false; profile_bot_id = None
        ; name = None; real_name = None; display_name = Some "Writer" }
   in
   let directory = Server_slack_names.user_directory ~sw ~clock:(Eio.Stdenv.clock env) ~fetch in
@@ -270,9 +271,158 @@ let an_app_mention_cannot_start_a_late_channel_read () =
   check int "one channel lookup" 1 !calls
 ;;
 
+let partial_bot_mention ?(user = Rig.robot) ?(channel = Rig.channel)
+    ?(bot = "B0PARTNER") ?(extra = []) ?(ts = "1710000000.000431") envelope =
+  let event = `Assoc
+    ([ "type", `String "app_mention"; "channel", `String channel; "user", `String user
+     ; "bot_id", `String bot; "ts", `String ts; "thread_ts", `String "1710000000.000430"
+     ; "text", `String "<@UOWNBOT> please review" ] @ extra)
+  in
+  let payload = `Assoc
+    [ "type", `String "event_callback"; "team_id", `String Rig.team; "event", event ]
+  in
+  let wire = `Assoc
+    [ "type", `String "events_api"; "envelope_id", `String envelope; "payload", payload ]
+  in
+  match Gw.parse_envelope ~bot_user_id:(Some Rig.own_bot) wire with
+  | Ok { envelope_id; event = Some event; _ } -> Gw.{ envelope_id; event }
+  | Ok _ -> fail "expected a Slack envelope with an event"
+  | Error detail -> fail detail
+;;
+
+let deliver_bot (rig : Rig.t) acks delivery =
+  Slack_socket_client.For_testing.deliver
+    ~admit:(fun ev -> Server_slack_names.with_sender_team ~clock:rig.clock
+      ~keeper_name:Rig.keeper ~user_directory:rig.user_directory ev rig.with_bot)
+    ~send_ack:(fun id -> acks := id :: !acks) delivery
+  |> Rig.receipt_label
+;;
+
+let a_listed_bot_recovers_a_missing_workspace () =
+  let calls = ref 0 and channels = ref 0 in
+  let read_profile ~user_id:_ =
+    incr calls;
+    if !calls = 1 then Error (Slack_rest_client.Http_status { code = 429; body = "" })
+    else Slack_rest_client.parse_users_info_response ~status:200
+      ~body:{|{"ok":true,"user":{"id":"U0ROBOT","team_id":"T0TEAM1","is_bot":true,
+        "profile":{"bot_id":"B0PARTNER","display_name":"Partner"}}}|}
+  in
+  let read_mention_channel ~channel_id =
+    incr channels;
+    Ok { Slack_rest_client.channel_id; channel_name = None; is_im = Some false; is_mpim = Some false }
+  in
+  Rig.with_rig ~read_profile ~read_mention_channel @@ fun rig ->
+  Guest.mention_patch rig ~enabled:true ~selection:"writer:guest;slack_mention:C123:U0ROBOT";
+  let acks = ref [] in
+  let send id = deliver_bot rig acks (partial_bot_mention id) in
+  check string "a rate limit leaves the event for Slack" "retryable" (send "first");
+  check (list string) "no early ACK" [] !acks;
+  check int "no channel read before identity" 0 !channels;
+  check (pair int int) "nothing recorded or queued" (0, 0) (rig.kept ());
+  check string "the same event can recover" "durable" (send "retry");
+  rig.drain ();
+  check (list string) "one guest turn" ["guest"] (Guest.judged_at_turn_start rig);
+  let route = (List.hd !(rig.asked)).delivery.continuation_channel in
+  (match route with
+   | Slack { sender_team_id; thread_ts; user_id; _ } ->
+     check (option string) "verified workspace saved" (Some Rig.team) sender_team_id;
+     check string "same bot user" Rig.robot user_id;
+     check (option string) "original thread" (Some "1710000000.000430") thread_ts
+   | _ -> fail "expected a Slack reply route");
+  let may post = post (Runtime_account_access.keeper_access_environment ())
+      ~keeper:Rig.keeper ~app_workspace:(Some Rig.team) route in
+  check bool "only the guest answer can be sent" true (may Masc.Slack_sender_access.may_post_guest_reply);
+  check bool "no ordinary post" false (may Masc.Slack_sender_access.may_post_reply);
+  check string "a duplicate reuses its receipt" "durable" (send "duplicate");
+  check string "another bot turn in the thread stays blocked" "bot_thread_reserved"
+    (deliver_bot rig acks (partial_bot_mention ~ts:"1710000000.000432" "next"));
+  rig.drain ();
+  check (list string) "no ACK on the first failure" ["next"; "duplicate"; "retry"] !acks;
+  check (pair int int) "only the failed profile read was repeated" (2, 1) (!calls, !channels);
+  check int "one saved original" 1 (fst (rig.kept ()));
+  check int "one operation id" 1 (List.length (List.sort_uniq String.compare
+    (List.map (fun (asked : Rig.asked) -> asked.operation_id) !(rig.asked))))
+;;
+
+let a_lookup_cannot_repair_a_conflicting_or_unlisted_bot () =
+  Rig.with_rig @@ fun rig ->
+  let acks = ref [] in
+  let send event = deliver_bot rig acks event in
+  let call = partial_bot_mention in
+  check string "no patch" "bot_echo" (send (call "no-list"));
+  Guest.mention_patch rig ~enabled:true ~selection:"writer:guest;slack_mention:C123:U0ROBOT,UOWNBOT";
+  List.iter (fun event -> check string "ineligible" "bot_echo" (send event))
+    [ call ~user:Rig.own_bot "self"; call ~user:"UOTHER" "not listed"
+    ; call ~channel:Rig.other_channel "outside"; call ~bot:"not an id" "invalid"
+    ; call ~extra:["channel_type", `String "mpim"] "group dm" ];
+  List.iter (fun extra ->
+    check string "conflicting evidence" "observational" (send (call ~extra "conflict")))
+    [ ["bot_profile", `Assoc ["id", `String "BOTHER"]]
+    ; ["bot_profile", `Assoc ["team_id", `Null]]
+    ; ["user_team", `String Rig.team; "user_team", `String Rig.host_team]
+    ; ["user", `String "UOTHER"] ];
+  check (list string) "no untrusted lookup" [] !(rig.looked_up);
+  check string "directory bot and message bot must agree" "bot_echo"
+    (send (call ~bot:"BOTHER" "different"));
+  check (list string) "one profile check" [Rig.robot] !(rig.looked_up);
+  check (pair int int) "no thread reserved" (0, 0) (rig.kept ());
+  check (list string) "no invitation notice" [] !(rig.ephemerals)
+;;
+
+let the_envelope_cannot_supply_a_bot_identity () =
+  let read_profile ~user_id =
+    let profile : Slack_rest_client.user_info_ok =
+      { user_id; name = None; real_name = None; display_name = None
+      ; team_id = Some Rig.team; is_bot = Some true; profile_bot_id = Some "B0PARTNER" }
+    in
+    match user_id with
+    | "UFOREIGN" -> Ok { profile with team_id = Some Rig.host_team }
+    | "UHUMAN" -> Ok { profile with is_bot = Some false }
+    | "UMISSING" -> Ok { profile with profile_bot_id = None }
+    | "UNOTEAM" -> Ok { profile with team_id = None }
+    | "UWRONG" -> Ok { profile with user_id = Rig.robot }
+    | "UDENIED" -> Slack_rest_client.parse_users_info_response ~status:200
+        ~body:{|{"ok":false,"error":"missing_scope"}|}
+    | _ -> fail "unexpected profile read"
+  in
+  Rig.with_rig ~read_profile @@ fun rig ->
+  let users = ["UFOREIGN"; "UHUMAN"; "UMISSING"; "UNOTEAM"; "UWRONG"; "UDENIED"] in
+  Guest.mention_patch rig ~enabled:true
+    ~selection:("writer:guest;slack_mention:C123:" ^ String.concat "," users);
+  let acks = ref [] in
+  List.iter (fun user ->
+    check string "not a verified local bot" "bot_echo"
+      (deliver_bot rig acks (partial_bot_mention ~user user))) users;
+  check (list string) "each was independently verified" users (List.rev !(rig.looked_up));
+  check (list string) "permanent refusals do not ask Slack for retries" users (List.rev !acks);
+  check (pair int int) "no original or wake" (0, 0) (rig.kept ())
+;;
+
+let a_bot_lookup_cannot_outlive_the_list () =
+  let revoke = ref (fun () -> fail "no lookup expected") in
+  Rig.with_rig ~on_lookup:(fun () -> !revoke ()) @@ fun rig ->
+  let save enabled =
+    Guest.mention_patch rig ~enabled ~selection:"writer:guest;slack_mention:C123:U0ROBOT"
+  in
+  save true;
+  revoke := (fun () -> save false);
+  check string "the changed list wins" "bot_echo"
+    (deliver_bot rig (ref []) (partial_bot_mention "disabled"));
+  check (list string) "revoked during the lookup" [Rig.robot] !(rig.looked_up);
+  check (pair int int) "no receipt under the expired list" (0, 0) (rig.kept ())
+;;
+
 let cases =
   [ test_case "a linked writer whose message names no workspace reaches a turn" `Quick
       a_linked_writer_whose_message_names_no_workspace_reaches_a_turn
+  ; test_case "a listed bot recovers missing team and channel on redelivery" `Quick
+      a_listed_bot_recovers_a_missing_workspace
+  ; test_case "no profile substitution for conflicting or unlisted bots" `Quick
+      a_lookup_cannot_repair_a_conflicting_or_unlisted_bot
+  ; test_case "a receiving workspace cannot identify a bot" `Quick
+      the_envelope_cannot_supply_a_bot_identity
+  ; test_case "disabling the list during a bot lookup stops admission" `Quick
+      a_bot_lookup_cannot_outlive_the_list
   ; test_case "a mention that names no workspace gets it too" `Quick
       a_mention_that_names_no_workspace_gets_it_too
   ; test_case "a message that names its workspace asks nothing" `Quick

@@ -293,7 +293,7 @@ let test_checked_slack_app_has_one_first_url () =
   in
   let profile : Slack_rest_client.user_info_ok =
     { user_id = "U"; name = Some "keeper_bot"; real_name = Some "Shown Name"; display_name = None
-    ; team_id = Some "T"; is_bot = Some true }
+    ; team_id = Some "T"; is_bot = Some true; profile_bot_id = None }
   in
   let identify ?(profile = Ok profile) auth =
     Open.identify ~on_scopes:observe ~auth_test:(fun () -> record "auth.test"; Ok auth) ~bots_info
@@ -996,7 +996,7 @@ let test_own_bot_mention_reads_as_its_keeper () =
       ~fetch:(fun ~user_id ->
         let named display_name =
           Ok { Slack_rest_client.user_id; name = None; real_name = None
-             ; display_name = Some display_name; team_id = None; is_bot = Some false } in
+             ; display_name = Some display_name; team_id = None; is_bot = Some false; profile_bot_id = None } in
         match user_id with
         | "UBOT" -> named "KinoBot"
         | "U999" -> named "Vincent"

@@ -129,6 +129,15 @@ val decide
   -> place:place
   -> decision
 
+(** Whether an active operator list selects this pair for a bot profile
+    lookup. This read never registers a grant. After Slack supplies the
+    workspace, [decide_with_registration] must still judge the event. *)
+val listed_for_bot_lookup
+  :  keeper:string
+  -> channel_id:string
+  -> sender_user_id:string
+  -> (bool, Patchbay_toml.cable_read_error) result
+
 (** Read the decision and private authorization together. Only a direct
     mention of the receiving app in a channel may consult the operator's
     mention list. A saved reference binds that decision to its owner,

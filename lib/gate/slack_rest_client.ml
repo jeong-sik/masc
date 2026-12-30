@@ -446,6 +446,7 @@ type user_info_ok = {
   display_name : string option;
   team_id : string option;
   is_bot : bool option;
+  profile_bot_id : string option;
 }
 
 let is_form_unreserved = function
@@ -501,6 +502,7 @@ let parse_users_info_response ~status ~body =
           ; display_name = profile_field "display_name"
           ; team_id = non_blank (Gate_rest_json.string_field "team_id" user)
           ; is_bot = Gate_rest_json.bool_field "is_bot" user
+          ; profile_bot_id = profile_field "bot_id"
           }
       | None -> Error (Other "ok=true but missing user.id"))
    | None -> Error (Other "ok=true but missing 'user'"))

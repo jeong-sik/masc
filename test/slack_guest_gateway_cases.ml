@@ -512,9 +512,10 @@ let bot_handoff () =
     ; "other user with same display name", bot_mention ~user:"U0THIRD" "1710000000.000702"
     ; "other channel", bot_mention ~channel:Rig.other_channel "1710000000.000703"
     ; "foreign workspace", bot_mention ~workspace:Rig.host_team "1710000000.000704"
-    ; "conflicting teams", bot_mention ~profile:[ "user_team", `String Rig.host_team ] "1710000000.000705"
     ; "missing user", bot_mention ~user:"" "1710000000.000706"
     ; "DM", bot_mention ~channel:"D0TEST" "1710000000.000707" ];
+  check string "conflicting teams are dropped before a workspace lookup" "observational"
+    (submit (bot_mention ~profile:[ "user_team", `String Rig.host_team ] "1710000000.000705"));
   rig.drain ();
   check (list string) "no bot notices" [] !(rig.ephemerals);
   check int "no refused bot stored" 0 (fst (rig.kept ()));

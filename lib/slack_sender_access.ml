@@ -235,6 +235,12 @@ let guest_registration trusted ~keeper grant =
     (owner_registration trusted ~keeper)
 ;;
 
+let mention_base_path () =
+  match Runtime_account_access.current () with
+  | Some (Multi_account { base_path; _ }) -> Some base_path
+  | Some (Host_tool _) | None -> None
+;;
+
 (* Only the registered app's own workspace can supply a member. The
    authorization is read from the active Guest request cable itself. A
    switched-off, ambiguous or unreadable path confers no authority. *)
@@ -249,11 +255,7 @@ let mention_context trusted ~keeper ~sender_team_id ~sender_user_id ~place =
   let* _, _ = account ~sender_team_id ~sender_user_id in
   let* owner = owner_registration trusted ~keeper in
   let* bot = installed_bot trusted ~keeper in
-  let* base_path =
-    match Runtime_account_access.current () with
-    | Some (Multi_account { base_path; _ }) -> Some base_path
-    | Some (Host_tool _) | None -> None
-  in
+  let* base_path = mention_base_path () in
   if String.equal bot.bot_user_id sender_user_id || not (String.equal workspace bot.team_id)
      || Runtime_account_access.trusted_engine_keeper_admission trusted keeper
         <> Runtime_account_access.Registered_operator_keeper
@@ -265,24 +267,46 @@ type mention_check = New_mention | Saved_mention
 
 let saved_mention registration = Option.map (fun _ -> Saved_mention) registration
 
+let selected_mention ~config_root ~keeper ~channel_id ~sender_user_id =
+  let open Result.Syntax in
+  let scan = Patchbay_toml.scan_cables ~config_root in
+  let+ path = Patchbay_connector_path.read ~scan ~keeper_name:keeper ~writer:Guest `Message in
+  match path with
+  | Carried { patch; cable } when Patchbay_toml.has_operator_authority patch ->
+    (match Patchbay_signal.slack_mentions cable.filter with
+     | Some allow when Patchbay_slack_mentions.allows allow ~channel_id ~user_id:sender_user_id ->
+       Some (patch, cable, Patchbay_slack_mentions.generation allow)
+     | Some _ | None -> None)
+  | Carried _ | Filtered _ | Turned_off _ | Not_wired -> None
+;;
+
+let mention_read ~keeper ~base_path ~channel_id ~sender_user_id use =
+  let result =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+      let read () = selected_mention ~config_root ~keeper ~channel_id ~sender_user_id in
+      use ~config_root read)
+  in
+  Result.iter_error (fun failure ->
+    Log.Keeper.warn "Slack mention not judged keeper=%s reason=%s" keeper
+      (decision_code (Mention_path_unread failure))) result;
+  result
+;;
+
+let listed_for_bot_lookup ~keeper ~channel_id ~sender_user_id =
+  match mention_base_path (), Authz_types.Slack_user_id.of_string sender_user_id with
+  | Some base_path, Ok _ ->
+    mention_read ~keeper ~base_path ~channel_id ~sender_user_id @@ fun ~config_root:_ read ->
+    Result.map Option.is_some (read ())
+  | None, _ | Some _, Error _ -> Ok false
+;;
+
 let mention_registration check trusted ~keeper ~sender_team_id ~sender_user_id ~place =
   match mention_context trusted ~keeper ~sender_team_id ~sender_user_id ~place with
   | None -> Ok None
   | Some (owner, app_id, workspace, channel_id, base_path) ->
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+    mention_read ~keeper ~base_path ~channel_id ~sender_user_id (fun ~config_root read ->
       let open Result.Syntax in
-      let read () =
-        let scan = Patchbay_toml.scan_cables ~config_root in
-        let+ path = Patchbay_connector_path.read ~scan ~keeper_name:keeper ~writer:Guest `Message in
-        match path with
-        | Carried { patch; cable } when Patchbay_toml.has_operator_authority patch ->
-          (match Patchbay_signal.slack_mentions cable.filter with
-           | Some allow when Patchbay_slack_mentions.allows allow ~channel_id ~user_id:sender_user_id ->
-             Some (patch, cable, Patchbay_slack_mentions.generation allow)
-           | Some _ | None -> None)
-        | Carried _ | Filtered _ | Turned_off _ | Not_wired -> None
-      in
       let* before = read () in
       (* An unversioned selection cannot speak for any queued turn. Only a
          matching, newly arriving request may establish a grant. Re-read
@@ -321,10 +345,7 @@ let judged_registration trusted ~keeper ~sender_team_id ~sender_user_id ~place ~
        (match mention_registration check trusted ~keeper ~sender_team_id ~sender_user_id ~place with
         | Ok (Some _ as reference) -> Guest { grant = Channel_mention; linked }, reference
         | Ok None -> refused, None
-        | Error failure ->
-          let decision = Mention_path_unread failure in
-          Log.Keeper.warn "Slack mention not judged keeper=%s reason=%s" keeper (decision_code decision);
-          decision, None)
+        | Error failure -> Mention_path_unread failure, None)
      | Not_a_guest, None
      | (Person_grant_revocation_pending _ | Owner_inactive _ | Owner_revocation_pending _), _ ->
        refused, None)

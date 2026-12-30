@@ -34,6 +34,7 @@ val remember_resolved_names :
 
 type sender_lookup =
   | Message of { channel_id : string; ts : string }
+  | Listed_bot_mention of { channel_id : string; ts : string; bot_id : Authz_types.Slack_bot_id.t }
   | Session_stop
 
 type sender_profile =
@@ -51,6 +52,8 @@ val lookup_sender_team :
   clock:_ Eio.Time.clock -> user_directory:Slack_user_directory.t option ->
   keeper_name:string -> source:sender_lookup -> user_id:string ->
   (string option, Slack_gateway_state.ingress_refusal) result
+(** A listed bot needs a matching Slack user, bot id and explicit bot
+    profile. A person or a control cannot borrow a bot's workspace. *)
 
 val with_sender_team :
   clock:_ Eio.Time.clock -> keeper_name:string -> ?user_directory:Slack_user_directory.t ->

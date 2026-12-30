@@ -1064,6 +1064,14 @@ let test_decode_blank_optional_message_fields () =
       | _ -> fail "an invalid bot marker must not reach a person or start a retry")
       ["message"; "app_mention"])
     [[`Bool false]; [`Null]; [`String "B1"; `String "B2"]];
+  List.iter (fun event_type ->
+    let payload = `Assoc
+        [ "channel", `String "C1"; "user", `String "U2"; "ts", `String "1700000000.000400"
+        ; "bot_profile", `Assoc ["id", `String "B1"; "team_id", `String "T1"] ] in
+    match S.decode_event ~bot_user_id:None ~team_id:None ~event_type ~payload with
+    | Ok (S.Ignored_event _) -> ()
+    | _ -> fail "a partial bot profile must not enter the person gate")
+    ["message"; "app_mention"];
   let payload = `Assoc
       [ "channel", `String "C1"; "user", `String "U2"; "ts", `String "1700000000.000400"
       ; "thread_ts", `String "   "; "username", `String ""; "parent_user_id", `String "\t"

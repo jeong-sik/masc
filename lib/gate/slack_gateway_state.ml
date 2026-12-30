@@ -628,19 +628,12 @@ let message_conversation payload =
   Option.bind (string_field_opt "channel_type" payload) conversation_kind_of_channel_type
 ;;
 
-(* Slack's @slack/types AppMentionEvent and GenericMessageEvent declare
-   [bot_id?: string]. Only omission means no marker. Treating JSON null,
-   another type or duplicate keys as omission could admit a bot as a person.
-   Acknowledge the permanent refusal. Leave blank strings for the bot gate. *)
-let with_message_bot payload decode =
-  let rec read found = function
-    | [] -> decode found
-    | ("bot_id", `String id) :: rest when Option.is_none found -> read (Some id) rest
-    | ("bot_id", _) :: _ -> Ok (Ignored_event "invalid message bot_id")
-    | _ :: rest -> read found rest
-  in
+let with_message_writer payload decode =
   match payload with
-  | `Assoc fields -> read None fields
+  | `Assoc _ ->
+    (match Slack_writer_team.checked_message payload with
+     | Error `Invalid_bot_identity -> Ok (Ignored_event "invalid message bot identity")
+     | Ok (bot_id, sender_team_id) -> decode ~bot_id ~sender_team_id)
   | _ -> Error "message event must be an object"
 ;;
 
@@ -650,7 +643,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
     match message_authorship (string_field_opt "subtype" payload) with
     | Room_change subtype -> Ok (Ignored_event ("message." ^ subtype))
     | Written_by_person ->
-      with_message_bot payload @@ fun bot_id ->
+      with_message_writer payload @@ fun ~bot_id ~sender_team_id ->
       let channel_id = string_field "channel" payload in
       let user_id = string_field "user" payload in
       let text = string_field "text" payload in
@@ -686,11 +679,11 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
              ; files
              ; conversation
              ; team_id
-             ; sender_team_id = Slack_writer_team.of_message payload
+             ; sender_team_id
              ; context_entities
              }))
   | "app_mention" ->
-    with_message_bot payload @@ fun bot_id ->
+    with_message_writer payload @@ fun ~bot_id ~sender_team_id ->
     let channel_id = string_field "channel" payload in
     let user_id = string_field "user" payload in
     let text = string_field "text" payload in
@@ -713,7 +706,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
            ; bot_id
            ; files
            ; team_id
-           ; sender_team_id = Slack_writer_team.of_message payload
+           ; sender_team_id
            })
   | "reaction_added" ->
     let user_id = string_field "user" payload in

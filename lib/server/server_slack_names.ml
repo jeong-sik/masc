@@ -167,6 +167,7 @@ let verify_mention_channel ~clock ~keeper_name ~team_id ~channel_id { directory;
 
 type sender_lookup =
   | Message of { channel_id : string; ts : string }
+  | Listed_bot_mention of { channel_id : string; ts : string; bot_id : Authz_types.Slack_bot_id.t }
   | Session_stop
 
 type sender_profile =
@@ -188,7 +189,7 @@ let sender_profile ~diagnostic (profile : Slack_user_directory.lookup_result) =
     | Person { team_id } -> Ok (Verified_person { team_id; info })
 ;;
 
-(* The writer's own workspace, asked of Slack when a person's message or
+(* The writer's own workspace, asked of Slack when a message or
    mention names none ({!Slack_writer_team.of_message}). A message that shares a file
    has come with neither [user_team] nor [team] (#60466). Without the
    workspace no link and no person grant finds the writer, and the sender
@@ -204,23 +205,43 @@ let lookup_sender_team ~clock ~user_directory ~keeper_name ~source ~user_id =
       let diagnostic reason =
         let receipt =
           match source with
-          | Message { channel_id; ts } -> "event_id=" ^ Keeper_external_attention.slack_message_event_id ~channel_id ~ts
+          | Message { channel_id; ts } | Listed_bot_mention { channel_id; ts; _ } ->
+            "event_id=" ^ Keeper_external_attention.slack_message_event_id ~channel_id ~ts
           | Session_stop -> "control=session_stop"
         in
         Printf.sprintf "Slack sender workspace keeper=%s %s method=users.info reason=%s"
           keeper_name receipt reason
       in
       let refused reason = Server_slack_gateway_app.ingress_refusal (diagnostic reason) in
+      let unconfirmed reason =
+        Log.Server.warn "%s" (diagnostic reason);
+        Ok None
+      in
       (match
          read_within ~clock ~seconds:(read_seconds ()) (fun () ->
            Slack_user_directory.user_info directory ~user_id)
        with
        | None -> refused "deadline"
        | Some profile ->
-         (match sender_profile ~diagnostic profile with
-          | Error error -> refused (Slack_app.error_kind error)
-          | Ok (Verified_person { team_id; _ }) -> Ok (Some team_id)
-          | Ok (No_person _) -> Ok None))
+         match source with
+         | Listed_bot_mention { bot_id; _ } ->
+           (* The directory has already matched user.id to the requested
+              user. Bind that bot user to the event's independent bot_id. *)
+           (match profile with
+            | Ok info when Slack_user_kind.of_user_info info = Slack_user_kind.Bot
+                        && Option.equal String.equal info.profile_bot_id
+                             (Some (Authz_types.Slack_bot_id.to_string bot_id))
+                        && Option.is_some info.team_id -> Ok info.team_id
+            | Ok _ | Error Different_user -> unconfirmed "bot_profile_unconfirmed"
+            | Error (Lookup_failed error) ->
+              let reason = Slack_app.error_kind error in
+              if Slack_app.retryable (Slack_app.call_error_of_rest error) then refused reason
+              else unconfirmed reason)
+         | Message _ | Session_stop ->
+           match sender_profile ~diagnostic profile with
+           | Error error -> refused (Slack_app.error_kind error)
+           | Ok (Verified_person { team_id; _ }) -> Ok (Some team_id)
+           | Ok (No_person _) -> Ok None)
 ;;
 
 let with_sender_team ~clock ~keeper_name ?user_directory (ev : Gw.slack_event) submit =

@@ -25,3 +25,9 @@
     (https://docs.slack.dev/apis/slack-connect), and is never read for the
     writer. *)
 val of_message : Yojson.Safe.t -> string option
+
+(** A decoded event's bot marker and writer workspace. Only a missing
+    workspace may be looked up. Contradictory or malformed bot identities
+    must be rejected before either the bot or the person gate. *)
+val checked_message :
+  Yojson.Safe.t -> (string option * string option, [ `Invalid_bot_identity ]) result

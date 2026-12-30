@@ -8,7 +8,7 @@ module D = Slack_user_directory
 module R = Slack_rest_client
 
 let info ?name ?real_name ?display_name user_id : R.user_info_ok =
-  { user_id; name; real_name; display_name; team_id = Some "T1"; is_bot = Some false }
+  { user_id; name; real_name; display_name; team_id = Some "T1"; is_bot = Some false; profile_bot_id = None }
 
 (* The cache times this test runs with; the server reads its own from
    [slack_caches] in runtime.toml. *)

@@ -76,6 +76,13 @@ async function checkChoice(app, { el, directory }) {
   await metronome.press('Enter')
   assert.equal(await metronome.getAttribute('aria-pressed'), 'false')
   assert(await metronome.evaluate(button => button === document.activeElement))
+  // Enter used the keyboard even when the preceding focus came from a script.
+  // Space on that button keeps toggling it. The transport stays still.
+  for (const state of ['true', 'false']) {
+    await metronome.press('Space')
+    assert.equal(await metronome.getAttribute('aria-pressed'), state)
+    assert(await metronome.evaluate(button => button === document.activeElement))
+  }
   await choice.locator('summary').focus()
   await metronome.waitFor({ state: 'hidden' })
   await el('toolChoice').locator('summary').click()

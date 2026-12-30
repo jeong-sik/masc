@@ -3228,11 +3228,22 @@ export function mountStudio(host, bridge) {
   }
   listen(ui.undo, () => undo(past, future))
   listen(ui.redo, () => undo(future, past))
-  // Space presses the button that the keyboard went to. One that was clicked can hold the focus too,
-  // and there Space plays. Which it was shows only as the focus comes: a key makes any focus visible.
+  // Space presses the button the keyboard went to. On one that was clicked, Space plays.
   let byKeyboard = false
   const focused = (e) => { byKeyboard = e.target.matches(':focus-visible') }
+  const releaseKey = e => e.target.classList.remove('ms-key-focus')
+  // Firefox can still report pointer focus when Enter activates a focused toggle.
+  // Know how it was pressed before turning it off can take it and its focus away.
+  function activated(e) {
+    if (!e.isTrusted) return
+    const button = e.target.closest('button[aria-pressed]')
+    if (!button || document.activeElement !== button) return
+    byKeyboard = e.detail === 0
+    button.classList.toggle('ms-key-focus', byKeyboard)
+    if (byKeyboard) button.addEventListener('blur', releaseKey, { once: true })
+  }
   host.addEventListener('focusin', focused)
+  host.addEventListener('click', activated, true)
   async function saveByKey(target) {
     const id = song.id
     await save()
@@ -3428,6 +3439,7 @@ export function mountStudio(host, bridge) {
     cubaseView?.close()
     roll.close()
     host.removeEventListener('focusin', focused)
+    host.removeEventListener('click', activated, true)
     document.removeEventListener('keydown', takeBack, true)
     host.removeEventListener('keydown', keys)
     document.removeEventListener('keydown', aroundFirst, true)

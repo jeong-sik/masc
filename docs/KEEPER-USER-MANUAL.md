@@ -1319,6 +1319,11 @@ a person to answer both, set both modes to `manual`: `/gate mode manual` and
 `/gate external-mode manual` in the TUI, or **승인 방식** in the dashboard's
 Inbox.
 
+Three things still allow a call without a person when both modes are `manual`:
+`always_allow` in the Keeper TOML, a standing rule that matches the call, and a
+Patchbay patch whose judge approves it. Look at those too if a person should
+answer every push.
+
 Gate is an authorization workflow. It is not a sandbox and not a credential
 boundary.
 

@@ -27,6 +27,9 @@ val below :
 
     When [root_mode] gives no search permission to group or others, only
     [me]'s processes can be inside [root], and other users' are passed over.
+    That leaves out root's own processes and those of a container that mounts
+    [root] elsewhere: both are the endpoint operator's doing, and [me] can
+    read neither.
 
     A process of [me] that is [Closed] is passed over in two cases, both the
     connection's own: it is in a session that a root process leads (sshd's

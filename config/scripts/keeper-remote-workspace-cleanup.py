@@ -178,29 +178,38 @@ def is_linked_worktree(repo: Path) -> bool:
 def unpushed_tip(repo: Path, *, linked: bool, origins: Origins) -> str | None:
     """The first commit that would be lost with [repo].
 
-    In a repository of its own that is a HEAD or a branch no remote is known
-    to hold. The branches a linked worktree sees stay in its main
-    repository, so only a HEAD that no branch and no remote reaches is at
-    stake. A tip is also held when origin advertises that exact commit (a
-    PR head fetched without a tracking ref).
+    In a repository of its own that is a HEAD, a branch or a tag no remote is
+    known to hold. The branches and tags a linked worktree sees stay in its
+    main repository, so only a HEAD that none of them and no remote reaches
+    is at stake. A tip is also held when origin advertises that exact object
+    (a PR head or a tag fetched without a tracking ref).
     """
-    tips = [] if linked else git(repo, "for-each-ref", "--format=%(objectname)", "refs/heads").split()
+    own_refs = () if linked else ("--branches", "--tags")
+    held = ("--branches", "--tags", "--remotes") if linked else ("--remotes",)
+
+    def lost(*tips: str) -> bool:
+        return bool(git(repo, "rev-list", "--max-count=1", *tips, "--not", *held).strip())
+
     try:
-        tips.append(git(repo, "rev-parse", "--verify", "HEAD").strip())
+        head = [git(repo, "rev-parse", "--verify", "HEAD").strip()]
     except Unreadable:
         # A repository with no commit yet has no HEAD to lose.
         if git(repo, "rev-list", "--all", "--max-count=1").strip():
             raise
-    held = ("--branches", "--remotes") if linked else ("--remotes",)
-    pending = [
-        tip
-        for tip in dict.fromkeys(tips)
-        if git(repo, "rev-list", "--max-count=1", tip, "--not", *held).strip()
-    ]
-    if not pending:
+        head = []
+    # One question for all of them: a clone can carry a thousand tags.
+    if not lost(*head, *own_refs):
         return None
+    refs = (
+        ""
+        if linked
+        else git(repo, "for-each-ref", "--format=%(objectname)", "refs/heads", "refs/tags")
+    )
     advertised = origins.advertised(repo)
-    return next((tip for tip in pending if tip not in advertised), None)
+    return next(
+        (tip for tip in dict.fromkeys(refs.split() + head) if tip not in advertised and lost(tip)),
+        None,
+    )
 
 
 def foreign_worktree(repo: Path, entry: Path) -> Path | None:

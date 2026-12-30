@@ -27,17 +27,20 @@ An entry goes only when all of this holds:
 - nothing in it changed within the retention;
 - no live process uses a path in it;
 - no git repository in it has a stash, a change that was not committed, an
-  untracked file, or a commit its origin does not hold. A linked worktree
-  answers for its own HEAD and files: its branches and stashes stay in the
-  main repository.
+  untracked file, or a commit on a branch, a tag or HEAD that its origin does
+  not hold. A linked worktree answers for its own HEAD and files: its
+  branches, tags and stashes stay in the main repository.
 
-A file outside every repository has only its age to go by. Ignored files do
-not keep a repository.
+A file outside every repository has only its age to go by. Files that
+`.gitignore` names do not keep a repository, so a local `.env` goes with it.
+Neither does a commit that only the reflog still names.
 
 The payload runs in a box where the kernel shows it no other process, so the
 endpoint's shim reads `/proc` and tells it which paths are in use. A process
 of the Keeper's account that the shim cannot read keeps the whole workspace,
-and the result names it. An endpoint whose shim is older than this answer
+and the result names it. The shim reads once, before the payload starts, so a
+process that only starts to read a two-day-old entry during the run does not
+keep it. An endpoint whose shim is older than this answer
 removes nothing; the server replaces the shim when it starts.
 
 A pass cleans the operator's Keepers only. A person's Keeper is counted in the

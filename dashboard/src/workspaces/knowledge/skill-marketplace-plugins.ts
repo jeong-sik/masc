@@ -76,7 +76,7 @@ function PluginCard({ plugin, checked, saved, term, toggle, inspect }: {
           ${label.toLowerCase() !== plugin.name.toLowerCase() &&
             html`<small title=${plugin.name}><bdi>${plugin.name}</bdi></small>`}
         </span>
-        ${enabled || saved
+        ${enabled || saved || checked
           ? html`<input type="checkbox" aria-label=${plugin.name} checked=${checked}
               disabled=${!enabled && !checked} onChange=${toggle} />`
           : html`<${CircleAlert} size=${16} className="sm-blocked-icon" aria-hidden="true" />`}
@@ -111,12 +111,8 @@ const Results = memo(function Results({ plugins, chosen, saved, term, toggle }: 
   const [detail, setDetail] = useState<{ plugin: Plugin; query: string } | null>(null)
   const selected = useMemo(() => new Set(chosen), [chosen])
   const stored = useMemo(() => new Set(saved), [saved])
-  const missing: Plugin[] = saved.filter(name => !plugins.some(p => p.name === name)).map(name => ({
-    name, state: 'unavailable', packages: [], reason: '현재 목록에 없습니다. 선택을 해제할 수 있습니다.',
-  }))
-  const inventory = [...missing, ...plugins]
-  const broken = inventory.filter(p => p.state !== 'available' && selected.has(p.name))
-  const matches = inventory.filter(p => !term || [p.name, labelOf(p), p.description ?? ''].some(v => includes(v, term))
+  const broken = plugins.filter(p => p.state !== 'available' && selected.has(p.name))
+  const matches = plugins.filter(p => !term || [p.name, labelOf(p), p.description ?? ''].some(v => includes(v, term))
     || p.packages.some(name => includes(name, term)))
   const groups = {
     available: matches.filter(p => p.state === 'available'),

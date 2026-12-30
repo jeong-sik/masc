@@ -96,9 +96,25 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
   await choose('glass')
   assert.equal(listings, 0)
   assert.deepEqual(previews, [])
+  const asset = /\/skill-marketplaces-[^/]+\.(?:js|css)$/
+  assert.deepEqual(resources.filter(name => asset.test(name)), [])
   const before = resources.length
+  // Lose one split stylesheet on desktop. The editor and view switch must
+  // survive, and retry must load the styles and open the same marketplace.
+  if (size === 'desktop') {
+    await page.route(url => asset.test(url.pathname) && url.pathname.endsWith('.css'),
+      route => route.abort('failed'), { times: 1 })
+  }
   await press(button('마켓플레이스'))
+  if (size === 'desktop') {
+    await button('다시 시도').waitFor()
+    assert.equal(listings, 0)
+    assert.equal(await button('마켓플레이스').getAttribute('aria-pressed'), 'true')
+    await press(button('다시 시도'))
+  }
   await box('figma').waitFor()
+  assert.equal(listings, 1)
+  assert(resources.slice(before).some(name => asset.test(name) && name.endsWith('.js')))
   assert.deepEqual(previews, [discovered[0].path])
   console.info('Resources fetched on marketplace open', size, resources.slice(before))
   const visit = async name => {
@@ -149,13 +165,30 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
   await dialog.waitFor({ state: 'detached' })
   await press(button(/^선택\s+2$/))
   assert.equal(await box('notion').count(), 0)
+  await press(button(/^linear 스킬 폴더/))
+  await press(button('선택 해제'))
+  await box('linear').waitFor({ state: 'detached' })
+  await page.waitForFunction(() => document.activeElement === document.querySelector('.sm-browser [type="search"]'))
+  await press(button(/^연결 가능\s+46$/))
+  await press(box('linear'))
   await visit('team-workflows')
   await press(button('계속 편집'))
   assert.deepEqual(previews, [discovered[0].path])
   assert(await box('linear').isChecked())
+  await press(button('출처 정보'))
+  await tab.getByLabel('출처 ID').fill('codex-studio')
+  await press(button('완료'))
+  await press(button('스킬 목록'))
+  await tab.locator('button[data-skill-key]').first().waitFor()
+  await press(button('마켓플레이스'))
+  await box('figma').waitFor()
+  assert(await box('figma').isChecked() && await box('linear').isChecked())
+  await press(button('출처 정보'))
+  assert.equal(await tab.getByLabel('출처 ID').inputValue(), 'codex-studio')
+  await press(button('완료'))
   await press(button('등록하고 연결'))
   await button('스킬 다시 적용').waitFor()
-  assert.deepEqual(writes[0], { action: 'register', id: 'codex-openai-curated',
+  assert.deepEqual(writes[0], { action: 'register', id: 'codex-studio',
     provider: 'codex', path: discovered[0].path, expected_revision: '1'.repeat(64), plugins: ['figma', 'linear'] })
   await press(box('figma'))
   await press(button('선택 저장'))
@@ -178,12 +211,19 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
   await button('스킬 다시 적용').waitFor()
   await press(button('출처 정보'))
   await press(button('등록 해제'))
+  await button('해제 확인').waitFor()
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  await page.waitForFunction(() => document.activeElement === document.querySelector('.sm-info'))
   assert.equal(writes.length, 3)
+  await press(button('출처 정보'))
+  await press(button('등록 해제'))
   await press(button('해제 확인'))
   // The removed folder was manual, so the first registered source resumes.
   await box('linear').waitFor()
   assert(await box('linear').isChecked())
-  assert.deepEqual([...registered.keys()], ['codex-openai-curated'])
+  assert.deepEqual([...registered.keys()], ['codex-studio'])
+  assert(await tab.evaluate(root => root.contains(document.activeElement)))
   await press(button('스킬 목록'))
   await tab.locator('button[data-skill-key]').first().waitFor()
 }

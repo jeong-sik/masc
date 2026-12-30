@@ -174,24 +174,47 @@ let permitted provider entry =
   | Codex_index, _ -> Error "Codex 설치 정책 형식이 올바르지 않습니다."
 ;;
 
-(* Use only the metadata we already read for this listing. Display strings
-   cannot choose a plugin, grant access, or change package discovery. *)
+(* Bound display previews in Unicode scalars, with the same budgets as
+   Skill names and descriptions. Decode only that prefix. Neither preview
+   participates in plugin selection, access checks or package discovery. *)
+let preview ~max_chars value =
+  let length = String.length value in
+  let line = Buffer.create (min length max_chars) in
+  let rec append offset left =
+    if offset < length && left > 0 then (
+      let decoded = String.get_utf_8_uchar value offset in
+      let next = offset + Uchar.utf_decode_length decoded in
+      let uchar = Uchar.utf_decode_uchar decoded in
+      let code = Uchar.to_int uchar in
+      (if left = 1 && next < length then Buffer.add_string line "…"
+       else if code < 0x20 || (code >= 0x7f && code <= 0x9f) || code = 0x2028 || code = 0x2029
+       then Buffer.add_char line ' '
+       else Buffer.add_utf_8_uchar line uchar);
+      append next (left - 1))
+  in
+  append 0 max_chars;
+  match String.trim (Buffer.contents line) with
+  | "" -> None
+  | text -> Some text
+;;
+
 let present ~name ~entry ?manifest availability =
   let docs = entry :: Option.to_list manifest in
-  let text key doc =
+  let text ~max_chars key doc =
     match Fields.member key doc with
-    | `String value when String.trim value <> "" -> Some (String.trim value)
+    | `String value -> preview ~max_chars value
     | _ -> None
   in
-  let in_interface key =
-    List.find_map (fun doc -> text key (Fields.member "interface" doc)) docs
+  let in_interface ~max_chars key =
+    List.find_map (fun doc -> text ~max_chars key (Fields.member "interface" doc)) docs
   in
+  let display_name = in_interface ~max_chars:64 "displayName" in
   let description =
-    match in_interface "shortDescription" with
+    match in_interface ~max_chars:1024 "shortDescription" with
     | Some _ as value -> value
-    | None -> List.find_map (text "description") docs
+    | None -> List.find_map (text ~max_chars:1024 "description") docs
   in
-  { name; display_name = in_interface "displayName"; description; availability }
+  { name; display_name; description; availability }
 ;;
 
 let plugin ~provider ~root ~prefix ~name entry =

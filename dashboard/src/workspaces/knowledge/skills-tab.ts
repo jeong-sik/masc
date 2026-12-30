@@ -34,7 +34,9 @@ import {
 } from '../../core'
 import { SkillRejections, type SkillRejectionRow } from './skill-rejections'
 import { createPreloadableLazy } from '../../lib/lazy-component'
-import type { MarketplaceActivity, MarketplaceProps } from './skill-marketplaces'
+import { ErrorBoundary } from '../../components/common/error-boundary'
+import { hasUnsavedMarketWork, marketWork } from './skill-marketplace-session'
+import type { MarketplaceProps } from './skill-marketplaces'
 import { skillKey, useSkillEditor, type Archive, type SkillReference } from './use-skill-editor'
 
 const market = createPreloadableLazy<MarketplaceProps>(
@@ -221,9 +223,8 @@ export function SkillsTab() {
   const canReadMember = canAccessMemberWorkspace(session)
   const canEdit = canAccessAdmin(session)
   const epoch = sessionEpoch.value
-  const [marketEpoch, setMarketEpoch] = useState<number | null>(null)
-  const [marketActivity, setMarketActivity] = useState<MarketplaceActivity>('idle')
-  const [leaveMarket, setLeaveMarket] = useState(false)
+  const [marketEpoch, setMarketEpoch] = useState<number | null>(() =>
+    marketWork.peek().kind === 'idle' ? null : epoch)
   const canManageMarkets = canManageWorkspaceContent(session)
   const marketsOpen = canManageMarkets && marketEpoch === epoch
   const errId = useId()
@@ -297,29 +298,19 @@ export function SkillsTab() {
       ${canManageMarkets && html`
         <div className="sm-switch" role="group" aria-label="스킬 보기">
           <button type="button" className="btn-ghost" aria-pressed=${!marketsOpen}
-            disabled=${marketsOpen && marketActivity === 'saving'}
-            onClick=${() => {
-              if (marketsOpen && marketActivity === 'dirty') setLeaveMarket(true)
-              else setMarketEpoch(null)
-            }}><${BookOpen} size=${16} aria-hidden="true" /> 스킬 목록</button>
+            onClick=${() => setMarketEpoch(null)}><${BookOpen} size=${16} aria-hidden="true" /> 스킬 목록</button>
           <button type="button" className="btn-ghost" aria-pressed=${marketsOpen}
-            onClick=${() => {
-              setLeaveMarket(false)
-              if (!marketsOpen) {
-                setMarketActivity('idle')
-                setMarketEpoch(epoch)
-              }
-            }}><${Store} size=${16} aria-hidden="true" /> 마켓플레이스</button>
+            onClick=${() => setMarketEpoch(epoch)}><${Store} size=${16} aria-hidden="true" /> 마켓플레이스</button>
+          ${!marketsOpen && hasUnsavedMarketWork(marketWork.value) && html`
+            <span role="status">${marketWork.value.kind === 'saving' ? '저장 중' : '미저장 변경'}</span>
+          `}
         </div>
       `}
       ${marketsOpen && html`
-        <${Suspense} fallback=${html`<p role="status">마켓플레이스를 여는 중…</p>`}>
-          <${market.Component} key=${epoch} epoch=${epoch} refreshSkills=${refreshSkills}
-            activity=${setMarketActivity} leaveRequested=${leaveMarket}
-            onLeave=${(discard: boolean) => {
-              setLeaveMarket(false)
-              if (discard) setMarketEpoch(null)
-            }} />
+        <${ErrorBoundary} label="마켓플레이스" severity="recoverable" resetKey=${epoch}>
+          <${Suspense} fallback=${html`<p role="status">마켓플레이스를 여는 중…</p>`}>
+            <${market.Component} key=${epoch} epoch=${epoch} refreshSkills=${refreshSkills} />
+          <//>
         <//>
       `}
 

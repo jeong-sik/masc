@@ -1,9 +1,10 @@
-import { useLayoutEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useLayoutEffect, useId, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { X } from 'lucide-react'
 import { html } from '../../lib/html'
 
 /** Keep the background inert, and return to the trigger on Escape or close. */
-export function MarketDialog({ title, close, children }: {
+export function MarketDialog({ title, close, children, returnTo }: {
+  readonly returnTo?: RefObject<HTMLElement | null>
   readonly title: string
   readonly close: () => void
   readonly children: ReactNode
@@ -13,9 +14,27 @@ export function MarketDialog({ title, close, children }: {
   useLayoutEffect(() => {
     const dialog = ref.current
     if (!dialog) return
+    const opener = document.activeElement
+    const scope = dialog.closest<HTMLElement>('.skill-marketplace')
     dialog.showModal()
-    return () => dialog.close()
-  }, [])
+    return () => {
+      dialog.close()
+      // The same commit can uncheck the last item in the selection filter
+      // or disable the editor for a save. Wait until React has removed it.
+      queueMicrotask(() => {
+        if (!scope?.isConnected || document.activeElement !== document.body) return
+        const target = returnTo?.current ?? opener
+        if (target instanceof HTMLElement && target.isConnected && !target.matches(':disabled')) {
+          target.focus({ preventScroll: true })
+        }
+        if (document.activeElement === document.body) {
+          const search = scope.querySelector<HTMLInputElement>('.sm-browser input[type="search"]:enabled')
+          const fallback = search ?? scope
+          fallback.focus({ preventScroll: true })
+        }
+      })
+    }
+  }, [returnTo])
   function onKey(event: KeyboardEvent<HTMLDialogElement>) {
     // Browsers otherwise consume Escape in a non-empty search field first.
     if (event.key !== 'Escape' || event.nativeEvent.isComposing) return

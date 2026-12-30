@@ -1,7 +1,8 @@
-import { useEffect, useState, type SyntheticEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { Info, FolderOpen, Layers, RefreshCw, ShieldCheck, Unplug } from 'lucide-react'
 import { html } from '../../lib/html'
 import { inspectMarket, providers, type Catalog, type Change, type Plugin } from './skill-marketplace-api'
+import type { MarketDraft } from './skill-marketplace-session'
 import { MarketDialog } from './skill-marketplace-dialog'
 import { MarketplacePlugins } from './skill-marketplace-plugins'
 import { ProviderIcon, type Source } from './skill-marketplace-sources'
@@ -13,7 +14,8 @@ interface EditorProps {
   readonly busy: boolean
   readonly current: () => boolean
   readonly save: (change: Change) => void
-  readonly dirty: (changed: boolean) => void
+  readonly draft: MarketDraft | null
+  readonly edit: (next: Pick<MarketDraft, 'id' | 'chosen'> | null) => void
   readonly editPath: () => void
 }
 
@@ -21,11 +23,11 @@ const empty: readonly Plugin[] = []
 const noSelection: readonly string[] = []
 const count = (n: number) => n.toLocaleString('ko-KR')
 
-export function MarketEditor({ source, busy, current, save, dirty, editPath }: EditorProps) {
+export function MarketEditor({ source, busy, current, save, draft, edit, editPath }: EditorProps) {
   const registered = 'id' in source ? source : null
   const saved = registered?.plugins ?? noSelection
-  const [chosen, setChosen] = useState(saved)
-  const [customId, setCustomId] = useState<string | null>(null)
+  const chosen = draft?.chosen ?? saved
+  const infoButton = useRef<HTMLButtonElement>(null)
   const [panel, setPanel] = useState<'info' | 'remove' | null>(null)
   const [reading, setReading] = useState<Read>({ phase: 'loading' })
   const [reload, setReload] = useState(0)
@@ -43,30 +45,37 @@ export function MarketEditor({ source, busy, current, save, dirty, editPath }: E
   }, [current, path, provider, reload])
 
   const catalog = reading.phase === 'ready' ? reading.catalog : null
-  const plugins = catalog?.plugins ?? empty
+  // Removed names must remain selectable for disconnection, and must
+  // contribute to the same totals in the filters and the heading.
+  const plugins = useMemo(() => {
+    const present = catalog?.plugins ?? empty
+    const found = new Set(present.map(plugin => plugin.name))
+    const missing: Plugin[] = [...new Set([...saved, ...chosen])].filter(name => !found.has(name)).map(name => ({
+      name, state: 'unavailable', packages: [], reason: '현재 목록에 없습니다. 선택을 해제할 수 있습니다.',
+    }))
+    return [...missing, ...present]
+  }, [catalog, saved, chosen])
   const name = catalog?.title ?? ('id' in source ? source.id : source.label) ?? providers[provider]
   const suggested = `${provider}-${name.replace(/[^a-zA-Z0-9_-]+/g, '-')}`
-  const id = registered?.id ?? customId ?? suggested
+  const id = registered?.id ?? draft?.id ?? suggested
   const idValid = /^[A-Za-z0-9_-]+$/.test(id)
-  const changed = chosen.length !== saved.length || chosen.some((value, index) => value !== saved[index])
-    || id !== (registered?.id ?? suggested)
+  const changed = draft !== null
   const available = plugins.filter(plugin => plugin.state === 'available')
   const folders = available.reduce((sum, plugin) => sum + plugin.packages.length, 0)
   const picked = available.filter(plugin => chosen.includes(plugin.name))
   const pickedFolders = picked.reduce((sum, plugin) => sum + plugin.packages.length, 0)
-  const emptyInstall = provider === 'antigravity' && catalog && plugins.length === 0
+  const emptyInstall = provider === 'antigravity' && catalog?.plugins.length === 0
   const canEdit = (catalog && !emptyInstall) || (reading.phase !== 'loading' && saved.length > 0)
 
-  useEffect(() => { dirty(changed) }, [changed, dirty])
+  function update(nextId: string, plugins: readonly string[]) {
+    const unchanged = nextId === (registered?.id ?? suggested)
+      && plugins.length === saved.length && plugins.every((value, index) => value === saved[index])
+    edit(unchanged ? null : { id: nextId, chosen: plugins })
+  }
 
   function submit() {
     if (registered) save({ action: 'select', id: registered.id, plugins: chosen })
     else save({ action: 'register', id, provider, path, plugins: chosen })
-  }
-
-  function reset() {
-    setCustomId(null)
-    setChosen(saved)
   }
 
   return html`
@@ -80,19 +89,19 @@ export function MarketEditor({ source, busy, current, save, dirty, editPath }: E
           </div>
           <p><span>${providers[provider]}${catalog && ' · '}</span>${catalog && `플러그인 ${count(plugins.length)}개 · 스킬 폴더 ${count(folders)}개`}</p>
         </div>
-        <button type="button" className="sm-info btn-ghost" aria-haspopup="dialog"
+        <button type="button" ref=${infoButton} className="sm-info btn-ghost" aria-haspopup="dialog"
           onClick=${() => setPanel('info')}><${Info} size=${15} aria-hidden="true" />출처 정보</button>
       </header>
       ${panel === 'info' && html`
-        <${MarketDialog} title="출처 정보" close=${() => setPanel(null)}>
+        <${MarketDialog} returnTo=${infoButton} title="출처 정보" close=${() => setPanel(null)}>
           <div className="sm-info-body">
             <span>서버 경로</span><code dir="ltr">${path}</code>
             ${registered
               ? html`<span>출처 ID</span><code>${registered.id}</code>`
-              : catalog && html`
+              : catalog && !emptyInstall && html`
                 <label>출처 ID
                   <input className="mono" value=${id} spellCheck=${false}
-                    onInput=${(e: SyntheticEvent<HTMLInputElement>) => setCustomId(e.currentTarget.value)} />
+                    onInput=${(e: SyntheticEvent<HTMLInputElement>) => update(e.currentTarget.value, chosen)} />
                 </label>
               `}
             <p>연결한 스킬은 서버에서 검증합니다. Keeper에는 설정에 따라 이름이나 설명이 먼저 보이고, 본문은 요청할 때 전달됩니다.</p>
@@ -110,7 +119,7 @@ export function MarketEditor({ source, busy, current, save, dirty, editPath }: E
         <//>
       `}
       ${panel === 'remove' && registered && html`
-        <${MarketDialog} title="출처 등록 해제" close=${() => setPanel(null)}>
+        <${MarketDialog} returnTo=${infoButton} title="출처 등록 해제" close=${() => setPanel(null)}>
           <p>‘${registered.id}’ 출처와 저장한 플러그인 ${saved.length}개의 연결을 MASC에서 해제합니다.
             원본 앱과 파일은 그대로 유지됩니다.</p>
           <div className="sm-dialog-actions">
@@ -155,8 +164,8 @@ export function MarketEditor({ source, busy, current, save, dirty, editPath }: E
       `}
       ${canEdit && html`
         <${MarketplacePlugins} plugins=${plugins} saved=${saved} chosen=${chosen}
-          toggle=${(key: string) => setChosen(items =>
-            items.includes(key) ? items.filter(item => item !== key) : [...items, key])} />
+          toggle=${(key: string) => update(id,
+            chosen.includes(key) ? chosen.filter(item => item !== key) : [...chosen, key])} />
         <div className="sm-actions">
           <div className="sm-total" aria-live="polite">
             <${chosen.length ? Layers : ShieldCheck} size=${18} aria-hidden="true" />
@@ -166,7 +175,7 @@ export function MarketEditor({ source, busy, current, save, dirty, editPath }: E
                 : html`<small>${registered ? '선택한 플러그인만 연결합니다.' : '출처만 먼저 등록할 수 있어요.'}</small>`}
             </span>
           </div>
-          ${changed && html`<button type="button" className="btn-ghost" onClick=${reset}>변경 취소</button>`}
+          ${changed && html`<button type="button" className="btn-ghost" onClick=${() => edit(null)}>변경 취소</button>`}
           <button type="button" className=${chosen.length || changed ? 'btn-primary' : 'btn-ghost'}
             disabled=${!idValid || (reading.phase === 'failed' && !changed)}
             onClick=${submit}>${busy ? '저장 중…' : registered

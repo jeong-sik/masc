@@ -258,12 +258,19 @@ describe('Knowledge › Skills', () => {
     expect(bodies).toEqual([])
   })
 
-  it('keeps a refused marketplace selection with its original revision and clears it on account change', async () => {
+  const warnsBeforeLeaving = () => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  it('restores an unsaved marketplace selection with its original revision and clears it on account change', async () => {
     installFetchMock()
     const fallback = globalThis.fetch
     const api = '/api/v1/skills/marketplaces'
     const saves: unknown[] = []
     const first = waitingReply()
+    let revision = 'base'
     const read = { provider: 'claude', label: 'team', path: '/home/author/team' }
     const selected = { provider: 'codex', label: 'tools', path: '/home/author/tools' }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -272,7 +279,7 @@ describe('Knowledge › Skills', () => {
         return jsonResponse({ code: 'revision_conflict', error: 'Changed' }, 409)
       }
       if (String(input) === api) return jsonResponse({
-        revision: 'base', registered: [], discovered: [read, selected], warnings: [],
+        revision, registered: [], discovered: [read, selected], warnings: [],
       })
       if (String(input) === api + '/inspect') {
         if (JSON.parse(String(init?.body)).path === read.path) return first.request
@@ -289,15 +296,69 @@ describe('Knowledge › Skills', () => {
     const plugin = await view.findByRole<HTMLInputElement>('checkbox', { name: 'draw' })
     fireEvent.click(plugin)
     await act(async () => first.answer(jsonResponse({ title: 'team', warnings: [], plugins: [] })))
+    render(null, { container })
+    expect(warnsBeforeLeaving()).toBe(true)
+    revision = 'elsewhere'
+    openScreen()
+    const restored = await view.findByRole<HTMLInputElement>('checkbox', { name: 'draw' })
+    expect(restored.checked).toBe(true)
     fireEvent.click(view.getByRole('button', { name: '등록하고 연결' }))
-    await view.findByRole('alert')
+    await waitFor(() => expect(view.getByRole('alert').textContent).toContain('설정이 변경되었습니다'))
     expect(saves).toEqual([{
       expected_revision: 'base', action: 'register', id: 'codex-tools',
       provider: 'codex', path: selected.path, plugins: ['draw'],
     }])
-    expect(plugin.checked).toBe(true)
+    expect(restored.checked).toBe(true)
+    expect(warnsBeforeLeaving()).toBe(true)
     act(() => { bumpSessionEpoch() })
     expect(view.queryByRole('checkbox', { name: 'draw' })).toBeNull()
+    expect(warnsBeforeLeaving()).toBe(false)
+  })
+
+  it('protects a marketplace save across navigation until its receipt updates the list', async () => {
+    installFetchMock()
+    const fallback = globalThis.fetch
+    const api = '/api/v1/skills/marketplaces'
+    const saving = waitingReply()
+    const source = { provider: 'codex', path: '/home/author/tools', id: 'my-tools' }
+    let calls = 0
+    let published = false
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === api && init?.method === 'POST') {
+        calls++
+        return saving.request
+      }
+      if (String(input) === api) return jsonResponse({
+        revision: published ? 'published' : 'base', discovered: [], warnings: [],
+        registered: [{ ...source, plugins: published ? ['draw'] : ['removed', 'draw'] }],
+      })
+      if (String(input) === api + '/inspect') return jsonResponse({
+        title: 'tools', warnings: [], plugins: [
+          { name: 'draw', state: 'available', reason: null, packages: ['drawing'] },
+        ],
+      })
+      return fallback(input, init)
+    })
+    openScreen()
+    const view = within(container)
+    fireEvent.click(await view.findByRole('button', { name: '마켓플레이스' }))
+    fireEvent.click(await view.findByRole('button', { name: /선택\s+2$/ }))
+    fireEvent.click(view.getByRole('checkbox', { name: 'removed' }))
+    fireEvent.click(view.getByRole('button', { name: '선택 저장' }))
+    await waitFor(() => expect(calls).toBe(1))
+    render(null, { container })
+    expect(warnsBeforeLeaving()).toBe(true)
+    openScreen()
+    const submit = await view.findByRole('button', { name: '저장 중…' })
+    expect(submit.matches(':disabled')).toBe(true)
+    fireEvent.click(submit)
+    expect(calls).toBe(1)
+    published = true
+    await act(async () => saving.answer(jsonResponse({ revision: 'published', published: null, warnings: [] })))
+    await view.findByRole('button', { name: '스킬 다시 적용' })
+    expect((await view.findByRole<HTMLInputElement>('checkbox', { name: 'draw' })).checked).toBe(true)
+    expect(view.queryByRole('button', { name: /연결 불가\s+0$/ })).not.toBeNull()
+    expect(warnsBeforeLeaving()).toBe(false)
   })
 
   async function openFirstSkill() {

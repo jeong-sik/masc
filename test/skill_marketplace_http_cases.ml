@@ -65,7 +65,7 @@ plugins = ["paint"]
   let plugin dir name =
     write (dir / ".codex-plugin/plugin.json")
       (Printf.sprintf
-         {|{"name":%S,"skills":"./skills/","interface":{"displayName":"Art tools","shortDescription":"Draw a picture"}}|}
+         {|{"name":%S,"skills":"./skills/","interface":{"displayName":"Art\u0000tools","shortDescription":"Draw\na picture"}}|}
          name)
   in
   plugin (root / "plugins/paint") "paint";
@@ -75,7 +75,11 @@ plugins = ["paint"]
   write (root / "plugins/paint/skills/oversized/SKILL.md")
     ("---\nname: oversized\ndescription: Beyond the file limit\n---\n"
      ^ String.make Skill_source_config.skill_file_max_bytes 'x');
-  plugin (root / "plugins/other") "other";
+  let repeated n = String.concat "" (List.init n (fun _ -> "그")) in
+  write (root / "plugins/other/.codex-plugin/plugin.json")
+    (Printf.sprintf
+       {|{"name":"other","interface":{"displayName":"%s"},"description":"%s"}|}
+       (repeated 65) (repeated 1025));
   skill (root / "plugins/other/skills") "unselected";
   plugin (base_path / "outside") "escape";
   skill (base_path / "outside/skills") "secret";
@@ -124,6 +128,9 @@ plugins = ["paint"]
   let offered = by_name "paint" in
   check string "manifest display name keeps its selection key" "Art tools" (field offered "display_name");
   check string "short listing from local manifest" "Draw a picture" (field offered "description");
+  let other = by_name "other" in
+  check string "display name ends on a Unicode boundary" (repeated 63 ^ "…") (field other "display_name");
+  check string "description preview is bounded" (repeated 1023 ^ "…") (field other "description");
   let state name = field (by_name name) "state" in
   check string "git subdirectory stays remote" "remote" (state "nested");
   check string "non-local plugin" "remote" (state "remote");

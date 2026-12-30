@@ -1,25 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { CheckCircle2, CircleAlert } from 'lucide-react'
 import { html } from '../../lib/html'
 import { authSession, isEpochCurrent } from '../../core'
 import { canManageWorkspaceContent } from '../../core/auth'
 import { listMarkets, saveMarket, type Change, type Inventory, type Location, type Receipt } from './skill-marketplace-api'
+import { marketWork, type MarketDraft } from './skill-marketplace-session'
 import { MarketEditor } from './skill-marketplace-editor'
 import { MarketDialog } from './skill-marketplace-dialog'
 import { identity, MarketSources, SourceForm, type Source } from './skill-marketplace-sources'
 import './skill-marketplaces.css'
 
-export type MarketplaceActivity = 'idle' | 'dirty' | 'saving'
 export interface MarketplaceProps {
   readonly epoch: number
   readonly refreshSkills: () => void
-  readonly activity: (state: MarketplaceActivity) => void
-  readonly leaveRequested: boolean
-  readonly onLeave: (discard: boolean) => void
 }
 
 type Reload = { readonly focus?: string }
-type Move = { kind: 'refresh' } | { kind: 'source'; source: Source | null }
+type Move = { kind: 'refresh' } | { kind: 'source'; source: Source | null } | { kind: 'path'; source: Source }
 
 function receiptNote(change: Change, receipt: Receipt) {
   const counts = receipt.published
@@ -36,93 +33,105 @@ function receiptNote(change: Change, receipt: Receipt) {
   }
 }
 
-export function SkillMarketplaces({ epoch, refreshSkills, activity, leaveRequested, onLeave }: MarketplaceProps) {
+export function SkillMarketplaces({ epoch, refreshSkills }: MarketplaceProps) {
   const [inventory, setInventory] = useState<Inventory | null>(null)
   const [source, setSource] = useState<Source | null>(null)
   const [initial, setInitial] = useState<Location>()
   const [request, setRequest] = useState<Reload>({})
-  const [dirty, setDirty] = useState(false)
   const [move, setMove] = useState<Move | null>(null)
-  const [error, setError] = useState('')
+  const [readError, setReadError] = useState('')
   const [notice, setNotice] = useState<ReturnType<typeof receiptNote> | null>(null)
-  const [busy, setBusy] = useState(false)
-  const alive = useRef(true)
-  const pending = useRef(false)
   const current = useCallback(() =>
     isEpochCurrent(epoch) && canManageWorkspaceContent(authSession.peek()), [epoch])
 
+  const work = marketWork.value
+  const draft = 'draft' in work ? work.draft : null
+  const busy = work.kind === 'saving'
+  const completed = work.kind === 'saved' ? work : null
+  const stale = draft && inventory && draft.revision !== inventory.revision
+  const error = readError || (work.kind === 'failed' ? work.message
+    : stale ? '편집 중에 설정이 바뀌었습니다. 다시 불러온 뒤 선택을 확인하세요.' : '')
+
   useEffect(() => {
-    alive.current = true
-    return () => { alive.current = false }
-  }, [])
-  useEffect(() => {
-    activity(busy ? 'saving' : dirty ? 'dirty' : 'idle')
-  }, [busy, dirty, activity])
-  useEffect(() => {
+    // A save may finish while another workspace is open. Consume its receipt
+    // exactly once, including when returning before the response arrives.
+    if (completed) {
+      if (marketWork.peek() !== completed || !current()) return
+      setInventory(null)
+      setNotice(receiptNote(completed.change, completed.receipt))
+      setRequest({ focus: identity(completed.source) })
+      marketWork.value = { kind: 'idle' }
+      return
+    }
     const visit = new AbortController()
     setInventory(null)
-    setDirty(false)
-    setError('')
+    setReadError('')
     void listMarkets(visit.signal).then(result => {
       if (visit.signal.aborted || !current()) return
-      if (!result.ok) return setError(result.error.message)
+      if (!result.ok) return setReadError(result.error.message)
       const { registered, discovered } = result.value
       const items = [...registered, ...discovered]
-      setSource(items.find(item => identity(item) === request.focus) ?? items[0] ?? null)
+      const held = marketWork.peek()
+      const resume = held.kind === 'editing' ? held.draft.source : 'source' in held ? held.source : null
+      setSource(resume ?? items.find(item => identity(item) === request.focus) ?? items[0] ?? null)
       setInventory(result.value)
     })
     return () => visit.abort()
-  }, [current, request])
+  }, [completed, current, request])
 
   function navigate(next: Move) {
-    setError('')
+    marketWork.value = { kind: 'idle' }
     setNotice(null)
     setMove(null)
-    setDirty(false)
-    setInitial(undefined)
+    setInitial(next.kind === 'path' ? next.source : undefined)
     if (next.kind === 'refresh') setRequest({ focus: source ? identity(source) : undefined })
-    else setSource(next.source)
+    else setSource(next.kind === 'path' ? null : next.source)
   }
 
   function requestMove(next: Move) {
     if (busy || (next.kind === 'source' && source && next.source && identity(next.source) === identity(source))) return
-    if (dirty) setMove(next)
+    if (draft) setMove(next)
     else navigate(next)
   }
 
-  async function save(change: Change) {
-    if (pending.current || !inventory || !current()) return
-    pending.current = true
-    setBusy(true)
+  function edit(next: Pick<MarketDraft, 'id' | 'chosen'> | null) {
+    if (!current() || !source || !inventory || marketWork.peek().kind === 'saving') return
     setNotice(null)
-    setError('')
-    const result = await saveMarket(inventory.revision, change)
-    pending.current = false
-    if (!current()) return
-    if (result.ok) refreshSkills()
-    if (!alive.current) return
-    setBusy(false)
-    if (!result.ok) {
-      setError(result.error.kind === 'conflict_cas'
-        ? '설정이 변경되었습니다. 다시 불러온 뒤 선택을 확인하세요.' : result.error.message)
-      return
-    }
-    setNotice(receiptNote(change, result.value))
-    setRequest({ focus: source ? identity(source) : undefined })
+    marketWork.value = next
+      ? { kind: 'editing', draft: { source, revision: draft?.revision ?? inventory.revision, ...next } }
+      : { kind: 'idle' }
+    if (!next && stale) setRequest({ focus: identity(source) })
   }
 
-  function cancelMove() {
-    setMove(null)
-    onLeave(false)
+  async function save(change: Change) {
+    if (!source || !inventory || !current() || marketWork.peek().kind === 'saving') return
+    const pending = { kind: 'saving', source, draft } as const
+    marketWork.value = pending
+    setNotice(null)
+    const result = await saveMarket(draft?.revision ?? inventory.revision, change)
+    if (marketWork.peek() !== pending) return
+    if (!current()) {
+      marketWork.value = { kind: 'idle' }
+      return
+    }
+    if (!result.ok) {
+      const message = result.error.kind === 'conflict_cas'
+        ? '설정이 변경되었습니다. 다시 불러온 뒤 선택을 확인하세요.' : result.error.message
+      marketWork.value = { kind: 'failed', source, draft, message }
+      return
+    }
+    marketWork.value = { kind: 'saved', source, change, receipt: result.value }
+    refreshSkills()
   }
 
   return html`
-    <section className="skill-marketplace" aria-label="스킬 마켓플레이스">
+    <section className="skill-marketplace" tabIndex=${-1} aria-label="스킬 마켓플레이스">
       ${notice && html`<div className=${notice.warn ? 'sm-issue' : 'sm-note'} role="status">
         <${notice.warn ? CircleAlert : CheckCircle2} size=${17} aria-hidden="true" />${notice.text}
       </div>`}
       ${error && html`<div className="sm-error" role="alert">${error}
-        <button type="button" className="btn-ghost" onClick=${() => requestMove({ kind: 'refresh' })}>
+        <button type="button" className="btn-ghost" disabled=${busy}
+          onClick=${() => readError ? setRequest({}) : requestMove({ kind: 'refresh' })}>
           다시 불러오기
         </button>
       </div>`}
@@ -135,24 +144,19 @@ export function SkillMarketplaces({ epoch, refreshSkills, activity, leaveRequest
         <div className="sm-detail">
           ${source
             ? html`<${MarketEditor} key=${identity(source)} source=${source} current=${current}
-                busy=${busy} save=${save} dirty=${setDirty} editPath=${() => {
-                  setInitial(source)
-                  setSource(null)
-                }} />`
+                busy=${busy} save=${save} draft=${draft} edit=${edit}
+                editPath=${() => requestMove({ kind: 'path', source })} />`
             : html`<${SourceForm} initial=${initial} inspect=${(location: Location) =>
                 navigate({ kind: 'source', source: inventory.registered.find(m =>
                   identity(m) === identity(location)) ?? location })} />`}
         </div>
       </div>`}
-      ${(leaveRequested || move) && html`
-        <${MarketDialog} title="저장하지 않은 변경이 있습니다" close=${cancelMove}>
+      ${move && html`
+        <${MarketDialog} title="저장하지 않은 변경이 있습니다" close=${() => setMove(null)}>
           <p>계속하면 이 출처에서 변경한 선택과 출처 ID를 버립니다.</p>
           <div className="sm-dialog-actions">
-            <button type="button" className="btn-ghost" onClick=${cancelMove}>계속 편집</button>
-            <button type="button" className="btn-ghost sm-remove" onClick=${() => {
-              if (leaveRequested) onLeave(true)
-              else if (move) navigate(move)
-            }}>변경 버리기</button>
+            <button type="button" className="btn-ghost" onClick=${() => setMove(null)}>계속 편집</button>
+            <button type="button" className="btn-ghost sm-remove" onClick=${() => navigate(move)}>변경 버리기</button>
           </div>
         <//>
       `}

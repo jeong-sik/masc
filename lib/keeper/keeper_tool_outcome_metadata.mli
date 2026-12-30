@@ -6,3 +6,10 @@
     guessed from its bytes. *)
 
 val declared : Yojson.Safe.t option -> Keeper_tool_outcome.t option
+
+val execution_evidence_metadata : (string * Yojson.Safe.t) list -> Yojson.Safe.t
+(** Pack the producer's execution facts and diagnostics outside model text. *)
+
+val execution_evidence_of_metadata : Yojson.Safe.t option -> Yojson.Safe.t option
+(** Read the producer's execution object, including Gate-wrapped results.
+    Missing or ambiguous evidence gives [None]. *)

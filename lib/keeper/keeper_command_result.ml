@@ -8,14 +8,6 @@ type t =
   | Effect_unknown
   | Unknown
 
-type settlement = Succeeded | Failed | Unsettled
-
-let settlement = function
-  | Process (Unix.WEXITED 0) -> Succeeded
-  | Process (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) | Timed_out _ -> Failed
-  | Started _ | Effect_unknown | Unknown -> Unsettled
-;;
-
 let of_completion ~completion ~timeout_budget =
   match Dispatch.command_status completion with
   | Ok status -> Process status

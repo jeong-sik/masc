@@ -61,7 +61,7 @@ let carry_to_row ~tool_name (result : Keeper_tool_execution.t) invocation =
     | Some _, Some data -> Tool_output.normalized_artifact_refs_in_json data
     | Some _, None | None, _ -> []
   in
-  let execution_evidence = Keeper_tool_call_log.execution_evidence_of_metadata result.metadata in
+  let execution_evidence = Keeper_tool_outcome_metadata.execution_evidence_of_metadata result.metadata in
   Keeper_tool_invocation.carry invocation (fun carried ->
     { carried with
       disposition = Some result.disposition

@@ -25,30 +25,8 @@ let action_radius_json_for_call =
   Keeper_tool_call_log_context.action_radius_json_for_call
 ;;
 
-let execution_evidence_metadata_key = "masc.execution_evidence"
-
-let execution_evidence_metadata fields =
-  `Assoc [ execution_evidence_metadata_key, `Assoc fields ]
-;;
-
-(* A Gate-authorized result keeps its producer's metadata under "producer"
-   ([Keeper_gate.authorization_metadata]); read through it the way
-   [Tool_projection.artifact_manifest_from_metadata] does. *)
-let execution_evidence_of_metadata metadata =
-  let rec find = function
-    | `Assoc fields ->
-      (match List.assoc_opt execution_evidence_metadata_key fields with
-       | Some (`Assoc _ as evidence) -> Some evidence
-       | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) ->
-         None
-       | None ->
-         (match List.assoc_opt "producer" fields with
-          | Some producer -> find producer
-          | None -> None))
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-  in
-  Option.bind metadata find
-;;
+let execution_evidence_metadata = Keeper_tool_outcome_metadata.execution_evidence_metadata
+let execution_evidence_of_metadata = Keeper_tool_outcome_metadata.execution_evidence_of_metadata
 
 type written = { canonical_masc_root : string; keeper_name : string }
 

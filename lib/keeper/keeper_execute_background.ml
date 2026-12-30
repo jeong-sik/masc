@@ -302,7 +302,7 @@ let defer ?continuation_channel ~made_in ~config ~meta ~args run =
        | Ok request_id ->
          Log.Keeper.info ~keeper_name "execute background %s durably accepted" request_id;
          Keeper_tool_execution.success_data
-           ~metadata:(Keeper_tool_call_log.execution_evidence_metadata
+           ~metadata:(Keeper_tool_outcome_metadata.execution_evidence_metadata
                         [ Keeper_command_result.evidence_field (Started request_id) ])
            (started_json
               ~request_id

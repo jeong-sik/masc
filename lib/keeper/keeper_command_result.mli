@@ -11,12 +11,6 @@ type t =
   | Unknown
       (** A command has no unambiguous observation. No exit is inferred. *)
 
-type settlement = Succeeded | Failed | Unsettled
-
-val settlement : t -> settlement
-(** The same interpretation for a recently completed call and for its
-    Patchbay output. Only a child exit of zero proves success. *)
-
 val of_completion :
   completion:Masc_exec.Exec_dispatch.completion ->
   timeout_budget:Keeper_tool_execute_input.timeout_budget -> t

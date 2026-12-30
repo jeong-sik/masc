@@ -317,7 +317,7 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
     | Ok_call, (Arguments _ | Artifact_reference | Unstated_input) -> add_success ()
     | Command_call { result; execution_id; reply_failed },
       (Arguments _ | Artifact_reference | Unstated_input) ->
-      (match Keeper_command_result.settlement result with
+      (match Keeper_tool_settlement.of_command result with
        | Succeeded when not reply_failed -> add_success ()
        | Succeeded | Failed | Unsettled ->
          add_own_row rows

@@ -686,7 +686,8 @@ let test_command_cables () =
     [ cable "pass" "Execute" "succeeded" "alpha"; cable "fail" "Execute" "failed" "beta"
     ; cable "pass-internal" "tool_execute" "succeeded" "alpha"
     ; cable "fail-internal" "tool_execute" "failed" "beta"
-    ; cable "read" "Read" "succeeded" "gamma" ];
+    ; cable "read" "Read" "succeeded" "gamma"
+    ; cable "read-failed" "Read" "failed" "gamma" ];
   Patchbay_runtime.register_active_config config;
   Patchbay_runtime.install ();
   let emit result =
@@ -716,10 +717,12 @@ let test_command_cables () =
   completed ();
   completed ~metadata:(evidence [Command.evidence_field (Process (Unix.WEXITED 0));
                                  Command.evidence_field Unknown]) ();
+  completed ~metadata:(`Assoc ["producer", metadata (Process (Unix.WEXITED 0));
+                               "producer", metadata (Process (Unix.WEXITED 1))]) ();
   emit (Tool_result.make_deferred ~tool_name:"Execute"
           ~start_time:(Tool_timing.start ()) ());
-  let failure effect_disposition =
-    emit (Tool_result.make_err ~tool_name:"Execute" ~start_time:(Tool_timing.start ())
+  let failure ?(tool_name = "Execute") effect_disposition =
+    emit (Tool_result.make_err ~tool_name ~start_time:(Tool_timing.start ())
             ~class_:Dependency_unavailable ~effect_disposition ~metadata:(metadata Unknown)
             "no child status")
   in
@@ -727,8 +730,12 @@ let test_command_cables () =
   expect "no settlement on start, lost transport, ambiguity or admission" 1 3;
   failure Proven_pre_effect;
   expect "a confirmed refusal is still a failed call" 1 4;
+  failure Proven_post_effect;
+  expect "a lost publication after the command is a tool failure" 1 5;
   completed ~tool_name:"Read" ();
-  Alcotest.(check int) "other tools keep their completion route" 1 (count "gamma")
+  Alcotest.(check int) "other tools keep their completion route" 1 (count "gamma");
+  failure ~tool_name:"Read" Effect_outcome_unknown;
+  Alcotest.(check int) "other tools keep their failure route" 2 (count "gamma")
 
 let test_tool_dispatch_async_under_root_switch () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->

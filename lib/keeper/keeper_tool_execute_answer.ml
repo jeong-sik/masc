@@ -111,7 +111,7 @@ let command_field ran =
 let lost ran ~code message =
   Keeper_tool_execution.failure
     ~class_:Tool_result.Runtime_failure
-    ~metadata:(Keeper_tool_call_log.execution_evidence_metadata [ command_field ran ])
+    ~metadata:(Keeper_tool_outcome_metadata.execution_evidence_metadata [ command_field ran ])
     ~effect_disposition:(effect_disposition ran)
     (Keeper_tool_shared_runtime.error_json
        ~fields:
@@ -160,7 +160,7 @@ let result_with ran (publication : Files.publication) completeness_evidence =
     | Files.Returned_inline -> false
   in
   let metadata =
-    Keeper_tool_call_log.execution_evidence_metadata
+    Keeper_tool_outcome_metadata.execution_evidence_metadata
       ([ command_field ran
        ; Receipts.evidence_field ran.receipts
        ; "compared_output_bytes", `Int publication.compared_output_bytes

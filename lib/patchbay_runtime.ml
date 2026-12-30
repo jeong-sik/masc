@@ -264,27 +264,11 @@ let observe_tool_dispatch outcome result =
       | None -> ()
       | Some config -> (
           let tool_name = Tool_result.tool_name r in
-          (* A completed Execute reply may carry a nonzero exit or only a
-             background receipt. Neither is evidence of command success. *)
           let outcome_opt =
-            match r with
-            | Tool_result.Completed { metadata; _ } ->
-              let evidence = Keeper_tool_call_log.execution_evidence_of_metadata metadata in
-              (match Keeper_command_result.of_evidence ~tool:tool_name evidence with
-               | None -> Some Patchbay_producer.Succeeded
-               | Some result ->
-                 (match Keeper_command_result.settlement result with
-                  | Succeeded -> Some Patchbay_producer.Succeeded
-                  | Failed -> Some Patchbay_producer.Failed
-                  | Unsettled -> None))
-            | Tool_result.Deferred _ -> None
-            | Tool_result.Failed { effect_disposition = Effect_outcome_unknown; _ }
-              when Keeper_command_result.is_command tool_name ->
-              (* Losing a transport after sending a request says nothing
-                 about the command's effect. Don't ask a failure recipient
-                 to act on a possibly completed command. *)
-              None
-            | Tool_result.Failed _ -> Some Patchbay_producer.Failed
+            match Keeper_tool_settlement.of_result r with
+            | Succeeded -> Some Patchbay_producer.Succeeded
+            | Failed -> Some Patchbay_producer.Failed
+            | Unsettled -> None
           in
           match outcome_opt with
           | None -> ()

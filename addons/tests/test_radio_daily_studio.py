@@ -934,6 +934,9 @@ class DailyTests(NewsDeskCase):
         today = await self.refresh()
         self.assertEqual(self.unlogged("main", today.start, today.day),
                          [(0, 4500, 4500), (4508, 8100, 3592)])
+        html = (self.output / "index.html").read_text()
+        self.assertIn("00:00:00.000-04:00 – 01:15:00.000-04:00", html)
+        self.assertIn("01:15:08.000-04:00 – 01:15:00.000-05:00", html)
 
     def test_enabled_rejects_nonfinite_json_constants(self):
         for token in ("NaN", "Infinity", "-Infinity"):

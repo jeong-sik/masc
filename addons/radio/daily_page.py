@@ -348,8 +348,12 @@ class Book:
                 rows.append([channel, slot["title"], left.isoformat(), right.isoformat(),
                              round(b - a, 6), before, stop])
                 if b - a >= 1:
-                    times = (t.timetz() if offset else t.time() for t in (left, right))
-                    clocks = " – ".join(t.isoformat(timespec="milliseconds") for t in times)
+                    # Keep the date attached until ZoneInfo resolves the UTC offset.
+                    clocks = " – ".join(
+                        t.isoformat(timespec="milliseconds").split("T", 1)[1]
+                        if offset else t.time().isoformat(timespec="milliseconds")
+                        for t in (left, right)
+                    )
                     body += paragraph(f"{clocks} · {b - a:.3f}초", f"{before} → {stop}")
             cards.append((longest, card(channel, self.when(start, "%H:%M"), slot["title"], summary, body)))
         cards.sort(key=lambda pair: -pair[0])

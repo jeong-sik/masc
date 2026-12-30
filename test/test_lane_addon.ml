@@ -2164,20 +2164,24 @@ let test_broadcast_pending_commit_recovers_same_identity () =
       (Sys.file_exists (member "evidence" uncertain |> text "path"));
     detach config id; await_phase clock config id "detached")
 
-let test_replacement_rechecks_a_frozen_turn read () = with_fixture (fun env _sw config dir state ->
+let test_replacement_rechecks_a_frozen_turn ?(declare_check=true) read () = with_fixture (fun env _sw config dir state ->
   let keeper_name = "studio-host" in
   let directory = Filename.concat dir "declarations" in
   Unix.mkdir directory 0o700;
   let path = manifest dir "studio" in
   let original = In_channel.with_open_bin path In_channel.input_all in
+  let contract =
+    if declare_check then Printf.sprintf
+      {|replacement_check = {read=%S, scope="channel", revision="revision", tools=["fixture_write"]}|} read
+    else "" in
   write path (original ^ Printf.sprintf {|
 [world.state]
 mode = "persistent"
 [world.tools]
 invocation = "host_context"
 export = [%S, "fixture_write"]
-replacement_check = {read=%S, scope="channel", revision="revision", tools=["fixture_write"]}
-|} read read);
+%s
+|} read contract);
   let file = Filename.concat directory "studio.toml" in
   let enable enabled run_id =
     write file (Printf.sprintf {|id = "studio"
@@ -2209,21 +2213,57 @@ sources = []
       ~arguments:(`Assoc args) in
   let completed (result:Keeper_tool_execution.t) =
     result.disposition = Tool_result.Completed () in
+  let requires_new_turn (result:Keeper_tool_execution.t) =
+    result.disposition = Tool_result.Failed Tool_result.Workflow_rejection
+    && result.failure_effect_disposition = Tool_result.Proven_pre_effect
+    && Option.exists (function
+      | `Assoc fields -> List.assoc_opt "code" fields = Some (`String "addon_tool_requires_new_turn")
+      | _ -> false) result.data in
   let scope = ["channel",`String "main"] in
   let args = ("text",`String "keep private until confirmed") :: scope in
   enable false "show"; settle 0;
-  check bool "an absent installation cannot accept a read" false
-    (completed (call admitted read scope));
+  let absent = call admitted read scope in
+  check bool "an absent installation cannot accept a read" false (completed absent);
+  check bool "absence does not imply another worker" false (requires_new_turn absent);
   enable true "show"; settle 2;
   let current = (List.hd (exports ())).instance_id in
   check bool "the fixture really replaced the worker" true ((tool read).instance_id <> current);
   let denied = surface [tool declared_write] in
   check bool "cannot refresh through a withheld read" false (completed (call denied declared_write args));
   check bool "no RPC without both capabilities" true (!(state.export_arguments) = []);
-  if read = hinted_read then (
-    check bool "a hint alone cannot enrol a worker" false (completed (call admitted declared_write args));
-    check bool "no hidden RPC without a private declaration" true (!(state.export_arguments) = []))
+  if read = hinted_read || not declare_check then (
+    let write = call admitted declared_write args in
+    check bool "old write is refused before effects with a new-turn explanation" true
+      (requires_new_turn write);
+    check bool "the old read also cannot switch workers" true
+      (requires_new_turn (call admitted read scope));
+    check bool "no hidden RPC without a private declaration" true (!(state.export_arguments) = []);
+    let live = exports () in
+    let reader = List.find (fun (e:Lane_addon_exports.tool_export) -> e.tool.name=read) live in
+    let module Export = Lane_addon_tool_export in
+    let unrelated ~installation_id ~package_id =
+      let owner = Export.create_owner ~installation_id ~package_id ~instance_id:"elsewhere" in
+      Export.create ~owner ~tool:reader.tool in
+    let no_plan offers =
+      Option.is_none (Keeper_addon_replacement.plan ~original:(tool read) ~arguments:(`Assoc scope)
+        ~admitted:(fun name -> if name = read then Some (tool read) else None) ~live:offers) in
+    let installation_id = Export.installation_id reader.owner in
+    let package_id = Export.package_id reader.owner in
+    check bool "same owner is not a replacement" true (no_plan frozen);
+    check bool "same name from another installation stays unrelated" true
+      (no_plan [unrelated ~installation_id:"elsewhere" ~package_id]);
+    check bool "a new package under the same installation stays unrelated" true
+      (no_plan [unrelated ~installation_id ~package_id:"elsewhere"]);
+    check bool "conflicting names offer no recovery" true
+      (no_plan [reader; unrelated ~installation_id ~package_id]);
+    let fresh = Keeper_lane_addon_runtime.call_admitted ~config ~keeper_name
+      ~surface:(surface live) ~export:reader ~arguments:(`Assoc scope) in
+    check bool "a new turn can read the current worker" true (completed fresh);
+    check bool "only the new turn's read was sent" true (!(state.export_arguments) = [`Assoc scope]))
   else (
+    let malformed = call admitted declared_write (scope @ args) in
+    check bool "duplicate fields do not require a different turn" false (requires_new_turn malformed);
+    check bool "duplicate fields never reach a worker" true (!(state.export_arguments) = []);
     let refused = call admitted declared_write args in
     check bool "no automatic replay" false (completed refused);
     check bool "only the channel crossed the boundary" true (!(state.export_arguments) = [`Assoc scope]);
@@ -3322,6 +3362,8 @@ let () = run "Lane Add-on runtime" ["optional extension", [
     `Quick (test_replacement_rechecks_a_frozen_turn declared_read);
   test_case "a public read-only hint cannot enrol replacement workers"
     `Quick (test_replacement_rechecks_a_frozen_turn hinted_read);
+  test_case "without a replacement check a new Keeper turn is needed to reach a changed worker"
+    `Quick (test_replacement_rechecks_a_frozen_turn ~declare_check:false declared_read);
   test_case "only the operator's package names a read" `Quick
     test_only_the_operators_package_names_a_read;
   test_case "keeper-only tool exports stay off non-Keeper MCP callers" `Quick

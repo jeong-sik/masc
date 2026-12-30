@@ -262,11 +262,19 @@ let call_admitted ~config ~keeper_name ~surface ~(export:Lane_addon_tool_export.
       "Lane Add-on export is outside the frozen capability surface"
   else
   match send ~export ~arguments with
-  | Error (Lane_addon_exports.Unavailable _) as refused
-    when Option.is_some (Lane_addon_tool_export.replacement_check export.owner) ->
+  | Error (Lane_addon_exports.Unavailable detail) as refused ->
       let live = (snapshot ~config ~keeper_name).exports in
       (match Keeper_addon_replacement.plan ~original:export ~arguments ~admitted ~live with
        | None -> finish refused
+       | Some New_turn ->
+           let message = Printf.sprintf
+             "%s\nThis turn holds the old %s tool. The installation now serves it from a different worker. \
+              The call was not forwarded. Do not retry it in this turn. If the work is still needed, \
+              check the target and current state in a new turn before deciding what to do."
+             detail export.tool.name in
+           Keeper_tool_execution.failure_data ~class_:Tool_result.Workflow_rejection
+             ~effect_disposition:Tool_result.Proven_pre_effect ~message
+             (`Assoc ["code",`String "addon_tool_requires_new_turn"; "tool",`String export.tool.name])
        | Some (Read reader) -> finish (send ~export:reader ~arguments)
        | Some (Check {reader;scope;candidate;revision_field}) ->
            (* A second replacement between the check and dispatch is refused
@@ -290,7 +298,7 @@ let call_admitted ~config ~keeper_name ~surface ~(export:Lane_addon_tool_export.
                   ~effect_disposition:Tool_result.Proven_pre_effect
                   (Printf.sprintf "The Add-on worker changed. %s was not sent. Read %s again before deciding."
                      export.tool.name reader.tool.name)))
-  | (Ok _ | Error (Lane_addon_exports.Unavailable _ | Host_refusal _ | Outcome_unknown _)) as result ->
+  | (Ok _ | Error (Lane_addon_exports.Host_refusal _ | Outcome_unknown _)) as result ->
       finish result
 
 let call_checked_webhook ~route ~recheck ~config ~keeper_name ~surface

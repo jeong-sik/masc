@@ -37,7 +37,10 @@ val call_admitted :
   export:Lane_addon_tool_export.t -> arguments:Yojson.Safe.t -> Keeper_tool_execution.t
 (** A pre-dispatch refusal may discover a compatible, explicitly enrolled
     replacement. Both the call and the check must be on the frozen surface.
-    An unconfirmed mutation is never forwarded to the new worker. *)
+    An unconfirmed mutation is never forwarded to the new worker.
+    If the same installation and package now serve the name from a
+    different worker and no such check or read is allowed, the refusal
+    explains that a new turn is needed to see the current tools. *)
 
 val call_checked_webhook :
   route:Lane_addon_tool_export.webhook_route ->

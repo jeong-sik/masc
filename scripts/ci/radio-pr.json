@@ -36,6 +36,7 @@
     "scripts/lib/radio_programme_limits.py",
     "scripts/lib/radio_input_silence.py",
     "scripts/lib/radio-source-id.sh",
+    "scripts/lib/radio_recording_window.py",
     "scripts/radio-ctl.py",
     "scripts/radio-caption.py",
     "scripts/ci/dune_deps.py",

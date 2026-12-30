@@ -395,6 +395,52 @@ async def reject_different_audio(script: Path, folder: Path) -> None:
         assert recorder.returncode == 1 and b"Traceback" not in errors, errors
         return json.loads(result), errors
 
+    # A rolling playlist can already have advanced when its peer is read.
+    # Supply the same real fragments, varying only the first sequence number.
+    # Keep the original sealed renditions for the mismatch tests below.
+    requested: dict[str, list[int]] = {}
+    starts: dict[str, int] = {}
+
+    async def rolling(_request: web.Request) -> web.Response:
+        item = _request.match_info["name"]
+        if item.endswith(".m3u8"):
+            name = item.split(".")[0]
+            start = starts[name]
+            header = (f'#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:{start}\n'
+                      f'#EXT-X-MAP:URI="init_{name}.mp4"\n')
+            lines = "".join(f"#EXTINF:2,\n{name}-{i:09d}.m4s\n" for i in range(start, 3))
+            return web.Response(text=header + lines, content_type="application/vnd.apple.mpegurl")
+        track = "radio" if "radio" in item else "tv"
+        key = "same" if track == "radio" else "tv"
+        if item == f"init_{track}.mp4":
+            file = media / f"init_{key}.mp4"
+        else:
+            number = int(item.removesuffix(".m4s").split("-")[-1])
+            requested[track].append(number)
+            file = media / f"{key}{number}.m4s"
+        return web.Response(body=file.read_bytes(), content_type="video/mp4")
+
+    live = web.Application()
+    live.router.add_get("/studio/status", status)
+    live.router.add_get(base + "{name}", rolling)
+    async with TestServer(live) as server:
+        assert server.port
+        for advance in ("tv", "radio"):
+            requested = {"tv": [], "radio": []}
+            starts = {k: int(k == advance) for k in requested}
+            output = folder / ("earlier-" + advance)
+            job = await asyncio.create_subprocess_exec(
+                sys.executable, "-B", script, "--port", str(server.port), "--channel", "main",
+                "--seconds", "2", "--out", output, stdout=asyncio.subprocess.PIPE,
+            )
+            content, _ = await job.communicate()
+            assert job.returncode == 0, content
+            paired = json.loads(content)
+            assert paired["capture_verified"] and paired["first_segment"] == 1
+            assert paired["audio_comparison"]["start_samples"] == {"tv": 97280, "radio": 96256}
+            assert requested["tv"][0] == requested["radio"][0] == 1
+            (output / "fetched.json").write_text(json.dumps(requested))
+
     async def reject(port: int, target: Path, method: str, owner: str = "confirmed") -> None:
         replies.extend(("confirmed", owner))
         deferred = method == "unverified" or owner != "confirmed"

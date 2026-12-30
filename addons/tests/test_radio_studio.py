@@ -204,6 +204,31 @@ class ProgrammeLimits(unittest.TestCase):
         self.assertIsNone(peak["measurements"][1]["value"])
 
 
+class RecordingWindows(unittest.IsolatedAsyncioTestCase):
+    async def test_rollover_can_change_either_start_but_not_the_next_fragment(self) -> None:
+        code = Path(__file__).resolve().parents[2] / "scripts" / "lib" / "radio_recording_window.py"
+        api = runpy.run_path(str(code))
+        pair, playlist = api["pair"], api["playlist"]
+
+        def manifest(key, start, count):
+            header = f'#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:{start}\n#EXT-X-MAP:URI="init_{key}.mp4"\n'
+            return (header + "".join(f"#EXTINF:2,\n{key}-{i:09d}.m4s\n" for i in range(start, start + count))).encode()
+
+        for a, b in ((0, 0), (15, 16), (16, 15)):
+            read = Mock(side_effect=lambda _, name: manifest(name.split(".")[0], a if name == "tv.m3u8" else b, 6))
+            with patch.dict(pair.__globals__, read=read):
+                result = await pair("station")
+            self.assertEqual({item.start for item in result.values()}, {max(a, b)})
+        with patch.dict(pair.__globals__, read=lambda _, name: manifest(name.split(".")[0], int(name == "tv.m3u8"), 1)):
+            with self.assertRaises(RuntimeError):
+                await pair("station")
+        body = manifest("tv", 0, 2)
+        for invalid in (b"radio-000000001.m4s", b"tv-000000003.m4s", b"sub/tv-000000001.m4s",
+                        b"#EXT-X-DISCONTINUITY\ntv-000000001.m4s"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                playlist(body.replace(b"tv-000000001.m4s", invalid), "tv")
+
+
 class RelayEnd(unittest.IsolatedAsyncioTestCase):
     def test_the_srt_receiver_never_reuses_the_station_port(self) -> None:
         # Force the OS choice that stopped a live comparison before SRT

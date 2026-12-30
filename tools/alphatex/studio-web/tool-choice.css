@@ -14,8 +14,9 @@
 .ms-transport > .ms-tool-choice { margin-inline-start: auto }
 /* It ends within the score, clear of a lesson that lies below. The rest of it scrolls. */
 .ms-tool-choice > div { width: min(58rem, 94cqi); box-sizing: border-box; max-height: min(72dvh, 100cqb - 6rem); overflow: auto; font-size: 12px; line-height: 1.5; white-space: normal; color: var(--fg-2) }
-.ms-shelf { display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr)); gap: 10px 14px }
-.ms-shelf fieldset { min-width: 0; margin: 0; padding: 0; border: 0 }
+/* Short groups share a column. */
+.ms-shelf { columns: 10.5rem; column-gap: 14px }
+.ms-shelf fieldset { break-inside: avoid; min-width: 0; margin: 0; padding: 0 0 10px; border: 0 }
 .ms-shelf legend { padding: 0 0 3px; color: var(--fg-1); font-weight: 600 }
 .music-studio .ms-shelf label { display: flex; align-items: center; gap: 7px; min-height: var(--ms-control); color: var(--fg-2) }
 .music-studio .ms-shelf label:has(:checked) { color: var(--fg-1) }

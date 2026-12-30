@@ -69,12 +69,12 @@ def exercise_terminal(user, port, key, known_hosts, overview, stale):
     generation, = overview()["activity"]
     assert generation != stale
 
-    def receive(proc, marker):
+    def receive(proc, *markers):
         end = time.monotonic() + 10
         data = bytearray()
-        while marker not in data:
+        while any(marker not in data for marker in markers):
             if not select.select([proc.stdout], [], [], max(0, end - time.monotonic()))[0]:
-                raise AssertionError(("PTY response timeout", data[-256:]))
+                raise AssertionError(("PTY response timeout", markers, data[-512:]))
             part = os.read(proc.stdout.fileno(), 4096)
             assert part, ("PTY ended before response", data[-256:])
             data.extend(part)
@@ -83,22 +83,33 @@ def exercise_terminal(user, port, key, known_hosts, overview, stale):
         proc.stdin.write(struct.pack(">H", len(data)) + data)
         proc.stdin.flush()
 
+    def foreground(proc):
+        # A printf before sleep races bash's hand-off of the foreground
+        # process group. Observe the waiting process itself, not a tty echo.
+        send(proc, b"python3 -IS -c 'import os,signal,sys,time; "
+                   b"assert os.tcgetpgrp(0)==os.getpgrp(); "
+                   b"signal.signal(signal.SIGINT, lambda *_: sys.exit(\"caught-\"+\"interrupt\")); "
+                   b"print(\"holding-\"+\"input\", flush=True); time.sleep(60)'\r")
+        receive(proc, b"holding-input")
+
     with subprocess.Popen([*ssh, "terminal", generation], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             receive(proc, b"masc-pty-v1\n")
             assert overview()["activity"][generation]["terminal"] is True
             refuse()
             proc.stdin.write(struct.pack(">HHH", 0, 37, 105))
+            prompt = b"ready-for-input$ "
+            send(proc, b"PS1='ready-for-''input$ '\r")
+            receive(proc, prompt)
             send(proc, b"test -t 0 && test -t 1 && pwd\r")
-            receive(proc, b"/masc-work/firecracker-proof")
+            receive(proc, b"/masc-work/firecracker-proof", prompt)
             send(proc, b"python3 -IS -c 'import os; print(tuple(os.get_terminal_size()))'\r")
-            receive(proc, b"(105, 37)")
-            send(proc, b"printf 'holding-%s\\n' input; sleep 60\r")
-            receive(proc, b"holding-input")
+            receive(proc, b"(105, 37)", prompt)
+            foreground(proc)
             send(proc, b"\x03")
-            receive(proc, b"^C")
+            receive(proc, b"caught-interrupt", prompt)
             send(proc, b"printf 'resumed-%s\\n' input\r")
-            receive(proc, b"resumed-input")
+            receive(proc, b"resumed-input", prompt)
             send(proc, b"printf 'leaving-%s\\n' shell; exit 0\r")
             receive(proc, b"leaving-shell")
             try:
@@ -116,8 +127,7 @@ def exercise_terminal(user, port, key, known_hosts, overview, stale):
     with subprocess.Popen([*ssh, "terminal", generation], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
         try:
             receive(proc, b"masc-pty-v1\n")
-            send(proc, b"printf 'busy-%s\\n' shell; sleep 60\r")
-            receive(proc, b"busy-shell")
+            foreground(proc)
         finally:
             proc.kill()
     await_result(lambda: not overview()["activity"], seconds=20)

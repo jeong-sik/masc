@@ -74,6 +74,12 @@ def main():
     # PTY input buffer prevents the pump from reading EOF.
     pid, master = os.forkpty()
     if pid == 0:
+        # exec preserves ignored and masked signals. Restore job-control
+        # and pipeline semantics even when inherited from Python or PID 1.
+        for sig in (signal.SIGPIPE, signal.SIGINT, signal.SIGQUIT, signal.SIGHUP,
+                    signal.SIGTERM, signal.SIGTSTP, signal.SIGTTIN, signal.SIGTTOU):
+            signal.signal(sig, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_SETMASK, [])
         env = {"TERM": "xterm-256color", "HOME": os.getcwd(), "PATH": "/usr/bin:/bin",
                "LANG": "C.UTF-8", "HISTFILE": "/dev/null"}
         os.execve("/bin/bash", ["bash", "--noprofile", "--norc", "-i"], env)

@@ -25,11 +25,38 @@ module.exports=async function open(browser,site,out){
  await page.addInitScript(()=>{
    localStorage.setItem("masc.radio.player.v1","station")
    const old=AudioNode.prototype.connect,start=AudioBufferSourceNode.prototype.start
-   const diag=window.diag={started:[],events:[],titles:[],people:[]}
-   AudioBufferSourceNode.prototype.start=function(...args){
-      if(this.buffer?.duration>=1)diag.started.push([Date.now(),this.context.currentTime,this.buffer.duration,this.playbackRate.value,...args])
-      return start.apply(this,args)
+   const diag=window.diag={started:[],events:[],titles:[],people:[],decoded:[],allStarts:[]}
+   // The sandbox station plays only the five synthetic speech recordings.
+   // Identify each by the encoded bytes accepted by the ordinary decoder.
+   // Keep the legacy one-second counter and do not delay playback.
+   const decoded=new WeakMap(),pending=[]
+   const decode=BaseAudioContext.prototype.decodeAudioData
+   BaseAudioContext.prototype.decodeAudioData=function(bytes,callback,...args){
+      const index=diag.decoded.length
+      const info={bytes:bytes.byteLength,index}
+      diag.decoded.push(info)
+      pending.push(crypto.subtle.digest("SHA-256",bytes).then(v=>{
+        info.sha256=Array.from(new Uint8Array(v),b=>b.toString(16).padStart(2,'0')).join('')
+      }))
+      const mark=buf=>{
+         decoded.set(buf,index)
+         Object.assign(info,{samples:buf.length,hz:buf.sampleRate,seconds:buf.duration})
+      }
+      const done=typeof callback==='function'?function(buf){mark(buf);return callback.call(this,buf)}:callback
+      const r=decode.call(this,bytes,done,...args)
+      r?.then?.(mark,()=>{})
+      return r
    }
+   AudioBufferSourceNode.prototype.start=function(...args){
+      const item={at:Date.now(),audio:this.context.currentTime,hz:this.context.sampleRate,index:decoded.get(this.buffer),
+          samples:this.buffer?.length,seconds:this.buffer?.duration,legacy:this.buffer?.duration>=1,rate:this.playbackRate.value,args}
+      const answer=start.apply(this,args)
+      diag.allStarts.push(item)
+      this.addEventListener("ended",()=>item.endedAt=this.context.currentTime,{once:true})
+      if(item.legacy)diag.started.push([item.at,item.audio,item.seconds,item.rate,...args])
+      return answer
+   }
+   window.waitHashes=()=>Promise.all(pending)
    AudioNode.prototype.connect=function(...args){
       const res=old.apply(this,args)
       if(this instanceof AnalyserNode&&args[0]===this.context.destination)window.meter=this
@@ -59,6 +86,7 @@ module.exports=async function open(browser,site,out){
        node.port.onmessage=async e=>{
           if("stop" in e.data){
             await Promise.all(writes)
+            await window.waitHashes()
             done({rate:ctx.sampleRate,...e.data,blocks:writes.length,...diag})
           }else{
             const bytes=new Uint8Array(e.data.wave.buffer)
@@ -110,6 +138,14 @@ module.exports=async function open(browser,site,out){
      report.firstVoice=Math.floor(got.started[0][1]*got.rate)
      report.programmeGaps=report.gaps.filter(g=>g.got>report.firstVoice)
      report.selected=report.turns.filter(row=>row.label?.includes(row.expected)&&row.name===row.speaker&&row.width===960&&!row.hidden).length
+     const ledger=got.allStarts.map(b=>{
+       const observed=got.decoded[b.index]
+       const scriptIndex=script.findIndex(s=>s.sha256===observed?.sha256)
+       return {...b,observed,scriptIndex}
+     })
+     report.traced=ledger.filter(a=>a.scriptIndex!==-1)
+     await fs.writeFile(path.join(out,"voice-starts.json"),JSON.stringify({
+       hz:got.rate,starts:ledger,legacy:got.started.length,expected:script.map(r=>r.sha256)},null,2)+"\n")
      await fs.writeFile(path.join(out,"listener.s16le"),pcm)
      await save()
      assert.deepEqual(report.errors,[])

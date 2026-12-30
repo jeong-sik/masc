@@ -261,6 +261,16 @@ async def exercise():
             mobile=feature.read(out/"mobile.json")
             assert mobile["selected"]==len(turns),mobile["turns"]
             assert not mobile["programmeGaps"],mobile["programmeGaps"]
+            if dialogue:
+                starts=mobile["traced"]
+                assert len(starts)==len(turns)
+                assert [r["scriptIndex"] for r in starts]==list(range(len(turns)))
+                for i,r in enumerate(starts):
+                    assert r["observed"]["sha256"]==turns[i]["sha256"],r
+                    assert r["samples"]>0 and r["samples"]==r["observed"]["samples"]
+                    assert r["hz"]==r["observed"]["hz"]
+                    assert r["endedAt"]>r["audio"],r
+                    print("decoder",i,r["samples"],r["hz"],r["seconds"],r["legacy"],r["endedAt"]-r["audio"])
             monitor=feature.read(out/"output-comparison.json")["summary"]
             assert monitor["count"]>len(turns) and monitor["scores_above_094"]==monitor["count"],monitor
     finally:

@@ -1,5 +1,6 @@
 name = "keeper_tasks_list"
 domain = "work"
+defer_loading = true
 description = """
 List backlog tasks. Rows carry id, title, priority, created_at, status, \
 assignee and lifecycle timestamps; projection=full adds completion notes, description, files, contract, \

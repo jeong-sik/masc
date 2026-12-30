@@ -123,17 +123,36 @@ let create_with_descriptors_policy
       ~masc_tools
       ~pull_requests_reader
       ~tool_descriptors
+      ~tool_allow
       ~tool_deny
       ~skill_names
       ~global_skill_catalog
       ~skill_inventory
   =
-  (* The profile's [tool_deny] takes a model-visible tool off this turn. It is
-     not listed to the model and not in the dispatch bundle. Its inventory row
-     stays, under the reason, so an operator reading the inventory sees why
+  (* The profile's [tool_allow] and [tool_deny] narrow the model-visible
+     built-in descriptors on this turn. When [tool_allow] is [Some allow],
+     only matching model-visible descriptors are admitted (so [Some []] drops
+     all built-ins while keeping attached services active under [Full]);
+     [tool_deny] narrows that selection fail-closed. Non-admitted descriptors
+     stay in the inventory under [Denied_by_profile] so an operator sees why
      the tool is absent; a row is not an invocation, and
-     [candidate_invocation_name] answers only for an active candidate. A deny
-     entry that names nothing is refused where the profile loads. *)
+     [candidate_invocation_name] answers only for an active candidate.
+     Descriptors with no model-visible names ([Operator_only],
+     [Transport_alias]) remain [Not_model_invocable]. *)
+  let allowed descriptor =
+    match tool_allow, Keeper_tool_descriptor.keeper_model_names descriptor with
+    | None, _ | Some _, [] -> true
+    | Some allow, (_ :: _ as names) ->
+      List.exists
+        (fun name ->
+           let lane_addon =
+             Option.is_some
+               (Keeper_tool_descriptor.lane_addon_export
+                  descriptor.Keeper_tool_descriptor.runtime_handler)
+           in
+           List.exists (Keeper_tool_deny.matches ~lane_addon ~name) allow)
+        names
+  in
   (* A one-item batch can perform a single create. An existing profile
      that forbids creation must not gain that ability through the loader. *)
   let creation_denied =
@@ -183,6 +202,8 @@ let create_with_descriptors_policy
   in
   let off_turn_availability descriptor =
     if not (in_masc_tools descriptor)
+    then Some Denied_by_profile
+    else if not (allowed descriptor)
     then Some Denied_by_profile
     else if denied descriptor
     then Some Denied_by_profile
@@ -252,6 +273,7 @@ let create_with_descriptors
     ~masc_tools:Keeper_masc_tools.Full
     ~pull_requests_reader:None
     ~tool_descriptors
+    ~tool_allow:None
     ~tool_deny
     ~skill_names
     ~global_skill_catalog
@@ -271,6 +293,7 @@ let create_with_policy
     ~masc_tools
     ~pull_requests_reader:None
     ~tool_descriptors:(Keeper_tool_descriptor.all_descriptors ())
+    ~tool_allow:None
     ~tool_deny
     ~skill_names
     ~global_skill_catalog

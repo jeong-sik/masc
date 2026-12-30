@@ -64,6 +64,7 @@ type keeper_toml_error_kind =
   | Invalid_name
   | Invalid_file_name
   | Declaration_not_found of string
+  | Unknown_allow_tool of string list
   | Unknown_deny_tool of string list
 
 type keeper_toml_load_error =
@@ -75,6 +76,11 @@ type keeper_toml_load_error =
   }
 
 val keeper_toml_load_error_to_string : keeper_toml_load_error -> string
+
+val unknown_allow_tools : string list option -> string list
+(** The subset of a [keeper.tools.allow] list that names no model-visible
+    descriptor. Every load path refuses a profile for which this is
+    non-empty, so a reader past the load may only assert on it. *)
 
 val unknown_deny_tools : string list -> string list
 (** The subset of a [keeper.tools.deny] list that names no model-visible

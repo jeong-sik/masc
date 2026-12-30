@@ -245,14 +245,36 @@ let partition_by_presence ~names ~actual_names =
    check would expect the listing exactly when the listing is there, which is
    the same as not checking. A listing that went missing is the one thing this
    must still catch. *)
-let agent_core_identity_names ~listed ~attached_names ~actual_names =
-  if not listed
-  then []
-  else (
-    let present, (_ : string list) =
-      partition_by_presence ~names:attached_names ~actual_names
+let agent_core_identity_names_for_loading
+      ~attached_tool_loading
+      ~listed
+      ~attached_names
+      ~actual_names
+  =
+  match attached_tool_loading with
+  | Keeper_types_profile.Attached_eager ->
+    let base =
+      if listed
+      then Keeper_identity_tool_search.tool_name :: attached_names
+      else attached_names
     in
-    Keeper_identity_tool_search.tool_name :: present |> List.sort_uniq String.compare)
+    List.sort_uniq String.compare base
+  | Keeper_types_profile.Attached_deferred ->
+    if not listed
+    then []
+    else (
+      let present, (_ : string list) =
+        partition_by_presence ~names:attached_names ~actual_names
+      in
+      Keeper_identity_tool_search.tool_name :: present |> List.sort_uniq String.compare)
+;;
+
+let agent_core_identity_names ~listed ~attached_names ~actual_names =
+  agent_core_identity_names_for_loading
+    ~attached_tool_loading:Keeper_types_profile.Attached_deferred
+    ~listed
+    ~attached_names
+    ~actual_names
 ;;
 
 (* Absent: the declared built-ins this surface really did leave out. *)
@@ -408,16 +430,32 @@ let prepare_agent_setup
       ~masc_tools
       ~pull_requests_reader:Repository_pulls.(resolved_reader (current ()))
       ~tool_descriptors
+      ~tool_allow:profile_defaults.Keeper_types_profile.tool_allow
       ~tool_deny:profile_defaults.Keeper_types_profile.tool_deny
       ~skill_names
       ~global_skill_catalog:skill_catalog
       ~skill_inventory:(Keeper_skill_inventory.of_snapshot skill_snapshot)
   in
-  (* A deny entry that names nothing is refused where the profile is loaded
-     ([Keeper_types_profile.unknown_deny_tools], kind [Unknown_deny_tool]), so
-     a profile that reaches setup cannot carry one. This is an assertion on
-     that contract, not a second classifier: it used to be a WARN row while
-     the surface silently denied nothing (audit F087). *)
+  (* Allow and deny entries that name nothing are refused where the profile is
+     loaded ([Keeper_types_profile.unknown_allow_tools],
+     [Keeper_types_profile.unknown_deny_tools]), so a profile that reaches
+     setup cannot carry one. This is an assertion on that contract, not a
+     second classifier. *)
+  let* () =
+    match
+      Keeper_types_profile.unknown_allow_tools
+        profile_defaults.Keeper_types_profile.tool_allow
+    with
+    | [] -> Ok ()
+    | unknown ->
+      Error
+        (Agent_core.Error.Internal
+           (Printf.sprintf
+              "keeper %s reached turn setup with keeper.tools.allow entries the \
+               profile load must have refused: %s"
+              meta.name
+              (String.concat ", " unknown)))
+  in
   let* () =
     match
       Keeper_types_profile.unknown_deny_tools
@@ -528,6 +566,13 @@ let prepare_agent_setup
   let turn_model_visible_descriptors =
     Keeper_capability_surface.descriptors capability_surface
   in
+  let attached_tool_loading =
+    match profile_defaults.Keeper_types_profile.attached_tool_loading with
+    | None | Some Keeper_types_profile.Attached_deferred ->
+      Keeper_types_profile.Attached_deferred
+    | Some Keeper_types_profile.Attached_eager ->
+      Keeper_types_profile.Attached_eager
+  in
   let*
     { Keeper_tools_agent_core.tools = keeper_tools
     ; agent_core_tools = keeper_agent_core_tools
@@ -563,6 +608,7 @@ let prepare_agent_setup
         ; load_receipts
         ; keeper_turn_id
         }
+      ~attached_tool_loading
       ~turn_ctx_cell
       ?execution_scope:
         (Option.map Keeper_repetition_scope.Execution.scope repetition_execution)
@@ -768,7 +814,8 @@ let prepare_agent_setup
                   (fun (tool : Agent_core.Tool.t) -> tool.Agent_core.Tool.schema.name)
                   agent_core_tools))
       ~identity_names:
-        (agent_core_identity_names
+        (agent_core_identity_names_for_loading
+           ~attached_tool_loading
            ~listed:
              (match listing with
               | Keeper_tools_agent_core.No_listing -> false

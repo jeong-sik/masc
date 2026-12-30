@@ -123,8 +123,17 @@ let parse_profile_fields (doc : Keeper_toml_loader.toml_doc)
     then Some (strs Tools_attached_allow |> dedupe_keep_order)
     else None
   in
-  (* Unlike [tools.attached_allow], absent and explicit [] mean the same thing
-     here -- deny nothing -- so a plain list carries no lost distinction. *)
+  (* Same absent-versus-empty rule as [skills.names] and [tools.attached_allow]:
+     an absent array admits every model-visible built-in descriptor, while an
+     explicit [] admits none of them. *)
+  let tool_allow =
+    if has Tools_allow
+    then Some (strs Tools_allow |> dedupe_keep_order)
+    else None
+  in
+  (* Unlike [tools.attached_allow] and [tools.allow], absent and explicit []
+     mean the same thing here -- deny nothing -- so a plain list carries no
+     lost distinction. *)
   let tool_deny = strs Tools_deny |> dedupe_keep_order in
   let* mcp_servers =
     List.fold_left
@@ -250,6 +259,13 @@ let parse_profile_fields (doc : Keeper_toml_loader.toml_doc)
         raw
         (String.concat ", " Runtime_native_tools.valid_posture_strings))
   in
+  let* attached_tool_loading =
+    closed Tools_attached_loading attached_tool_loading_of_string ~invalid:(fun raw ->
+      Printf.sprintf
+        "invalid keeper.tools.attached_loading '%s' (allowed: %s)"
+        raw
+        (String.concat ", " valid_attached_tool_loading_strings))
+  in
   let* activation_mode =
     closed Activation_mode Keeper_activation_mode.of_string ~invalid:(fun _ ->
       "keeper.activation_mode must be manual, on_demand, or autonomous")
@@ -339,6 +355,8 @@ let parse_profile_fields (doc : Keeper_toml_loader.toml_doc)
       native_tool_posture;
       skill_names;
       attached_tool_allow;
+      attached_tool_loading;
+      tool_allow;
       tool_deny;
       mcp_servers;
       meter = bool_ Meter;

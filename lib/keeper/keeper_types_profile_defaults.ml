@@ -1,3 +1,24 @@
+type attached_tool_loading =
+  | Attached_deferred
+  | Attached_eager
+
+let attached_tool_loading_to_string = function
+  | Attached_deferred -> "deferred"
+  | Attached_eager -> "eager"
+;;
+
+let attached_tool_loading_of_string = function
+  | "deferred" -> Some Attached_deferred
+  | "eager" -> Some Attached_eager
+  | _ -> None
+;;
+
+let all_attached_tool_loadings = [ Attached_deferred; Attached_eager ]
+
+let valid_attached_tool_loading_strings =
+  List.map attached_tool_loading_to_string all_attached_tool_loadings
+;;
+
 type keeper_profile_defaults = {
   id : Ids.Keeper_id.t option;
   manifest_path : string option;
@@ -42,6 +63,14 @@ type keeper_profile_defaults = {
      [tool_deny], and two axes over one attached tool would leave no way to
      read which one held it back. *)
   attached_tool_allow : string list option;
+  (* How attached-service schemas load on a turn. [None] keeps the
+     [Attached_deferred] default; [Some Attached_eager] sends attached
+     schemas upfront without [keeper_tool_search]. *)
+  attached_tool_loading : attached_tool_loading option;
+  (* Built-in model-visible tools (and [addon:NAME] selectors) this keeper
+     admits. [None] admits every model-visible descriptor; [Some []] admits
+     none while keeping attached services active. [tool_deny] narrows it. *)
+  tool_allow : string list option;
   (* Built-in tools this keeper never offers the model, named by their
      model-visible name (e.g. ["keeper_fork"; "masc_keeper_delegate"]).
      Absent and explicit [] both deny nothing, so unlike [skill_names] this is
@@ -84,6 +113,8 @@ let empty_keeper_profile_defaults =
     native_tool_posture = None;
     skill_names = None;
     attached_tool_allow = None;
+    attached_tool_loading = None;
+    tool_allow = None;
     tool_deny = [];
     mcp_servers = [];
     meter = None;

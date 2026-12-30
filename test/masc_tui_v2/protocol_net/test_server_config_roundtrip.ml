@@ -318,8 +318,10 @@ let test_config_schema_server_to_tui_roundtrip () =
                    (List.mem expected_key keeper_keys))
               [ "keeper.tools.native"
               ; "keeper.tools.masc_enabled"
+              ; "keeper.tools.allow"
               ; "keeper.tools.deny"
               ; "keeper.tools.attached_allow"
+              ; "keeper.tools.attached_loading"
               ; "keeper.skills.names"
               ];
             Alcotest.(check bool)

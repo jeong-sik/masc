@@ -12,6 +12,7 @@ type keeper_toml_error_kind =
   | Invalid_name
   | Invalid_file_name
   | Declaration_not_found of string
+  | Unknown_allow_tool of string list
   | Unknown_deny_tool of string list
 
 type keeper_toml_load_error =
@@ -28,6 +29,7 @@ let keeper_toml_error_kind_to_string = function
   | Invalid_name -> "invalid_name"
   | Invalid_file_name -> "invalid_file_name"
   | Declaration_not_found _ -> "declaration_not_found"
+  | Unknown_allow_tool _ -> "unknown_allow_tool"
   | Unknown_deny_tool _ -> "unknown_deny_tool"
 ;;
 
@@ -42,13 +44,12 @@ let keeper_toml_load_error_to_string error =
       error.detail
 ;;
 
-(* The deny axis is by model-visible name, so the only names a deny entry can
-   mean are the ones the descriptor spine projects to the model. Skipped when
-   the profile denies nothing: the model-visible walk revalidates every
-   descriptor's schema shape and is not free. *)
-let unknown_deny_tools = function
+(* Both allow and deny axes name model-visible built-in descriptors (or
+   dynamic [addon:NAME] exports). Skipped when empty: the model-visible walk
+   revalidates every descriptor's schema shape and is not free. *)
+let unknown_builtin_tool_selectors = function
   | [] -> []
-  | tool_deny ->
+  | selectors ->
     let model_visible_tool_names =
       Keeper_tool_descriptor.model_visible_descriptors ()
       |> List.concat_map Keeper_tool_descriptor.keeper_model_names
@@ -57,7 +58,14 @@ let unknown_deny_tools = function
       (fun name -> match Keeper_tool_deny.parse name with
         | Lane_addon _ -> false
         | Builtin name -> not (List.mem name model_visible_tool_names))
-      tool_deny
+      selectors
+;;
+
+let unknown_deny_tools = unknown_builtin_tool_selectors
+
+let unknown_allow_tools = function
+  | None -> []
+  | Some tool_allow -> unknown_builtin_tool_selectors tool_allow
 ;;
 
 let load_profile_doc_content ~path content =
@@ -70,14 +78,22 @@ let load_profile_doc_content ~path content =
     (match parse_profile_fields doc with
      | Error (key, detail) -> error (Profile_error key) detail
      | Ok defaults ->
-       (match unknown_deny_tools defaults.tool_deny with
-        | [] -> Ok (doc, defaults)
-        | unknown ->
+       (match unknown_allow_tools defaults.tool_allow with
+        | _ :: _ as unknown ->
           error
-            (Unknown_deny_tool unknown)
+            (Unknown_allow_tool unknown)
             (Printf.sprintf
-               "keeper.tools.deny names tools no descriptor offers the model: %s"
-               (String.concat ", " unknown))))
+               "keeper.tools.allow names tools no descriptor offers the model: %s"
+               (String.concat ", " unknown))
+        | [] ->
+          (match unknown_deny_tools defaults.tool_deny with
+           | [] -> Ok (doc, defaults)
+           | unknown ->
+             error
+               (Unknown_deny_tool unknown)
+               (Printf.sprintf
+                  "keeper.tools.deny names tools no descriptor offers the model: %s"
+                  (String.concat ", " unknown)))))
 ;;
 
 let keeper_toml_stem path = Filename.remove_extension (Filename.basename path)

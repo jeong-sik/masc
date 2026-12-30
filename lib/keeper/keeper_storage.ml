@@ -1364,9 +1364,15 @@ let assignable_uid ~base_path =
             ~base_path meta.name with
     | Error _ -> false
     | Ok profile ->
-        let denied = Keeper_tool_deny.matches ~lane_addon:false
+        let matches_peer = Keeper_tool_deny.matches ~lane_addon:false
             ~name:Keeper_runtime_schemas_toml.peer_artifact.name in
-        not (List.exists denied profile.tool_deny)
+        let allowed =
+          match profile.tool_allow with
+          | None -> true
+          | Some allow -> List.exists matches_peer allow
+        in
+        allowed
+        && not (List.exists matches_peer profile.tool_deny)
         && (match Keeper_meta_contract.effective_meta_of_profile_defaults profile meta with
             | Ok effective -> Keeper_masc_tools.is_full (Keeper_meta_contract.masc_tools effective)
             | Error _ -> false)

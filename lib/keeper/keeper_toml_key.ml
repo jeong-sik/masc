@@ -21,8 +21,10 @@ type t =
   | Always_allow
   | Tools_native
   | Tools_masc_enabled
+  | Tools_allow
   | Tools_deny
   | Tools_attached_allow
+  | Tools_attached_loading
   | Skills_names
   | Voice_always_allow
   | Telemetry_feedback_enabled
@@ -64,8 +66,10 @@ let table_and_key = function
   | Always_allow -> keeper, "always_allow"
   | Tools_native -> tools, "native"
   | Tools_masc_enabled -> tools, "masc_enabled"
+  | Tools_allow -> tools, "allow"
   | Tools_deny -> tools, "deny"
   | Tools_attached_allow -> tools, "attached_allow"
+  | Tools_attached_loading -> tools, "attached_loading"
   | Skills_names -> skills, "names"
   | Voice_always_allow -> keeper, "voice_always_allow"
   | Telemetry_feedback_enabled -> keeper, "telemetry_feedback_enabled"
@@ -95,7 +99,8 @@ let kind = function
   | Microvm_memory
   | Remote_endpoint
   | Observation_run
-  | Tools_native -> String
+  | Tools_native
+  | Tools_attached_loading -> String
   | Always_allow
   | Tools_masc_enabled
   | Voice_always_allow
@@ -104,7 +109,7 @@ let kind = function
   | Owned_by_person -> Bool
   | Max_context_override | Docker_pids_limit | Docker_nofile_limit
   | Microvm_cpus | Telemetry_feedback_window_hours -> Int
-  | Mention_targets | Board_interests | Tools_deny | Tools_attached_allow | Skills_names ->
+  | Mention_targets | Board_interests | Tools_allow | Tools_deny | Tools_attached_allow | Skills_names ->
     String_array
 ;;
 
@@ -132,8 +137,10 @@ let reload_scope = function
   | Always_allow
   | Tools_native
   | Tools_masc_enabled
+  | Tools_allow
   | Tools_deny
   | Tools_attached_allow
+  | Tools_attached_loading
   | Skills_names
   | Telemetry_feedback_enabled
   | Telemetry_feedback_window_hours

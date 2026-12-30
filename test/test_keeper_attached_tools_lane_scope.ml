@@ -76,7 +76,10 @@ let tool_names tools =
 let with_bundle
       ?(history = [])
       ?(attached = true)
+      ?(attached_names = [ "jira_search"; "confluence_search" ])
       ?(with_loader = true)
+      ?(tool_allow = None)
+      ?(attached_tool_loading = Keeper_types_profile_defaults.Attached_deferred)
       ?skills
       ?retained_agent
       ?(prepare = fun _ -> ())
@@ -131,7 +134,11 @@ let with_bundle
     | Some (snapshot, catalog) -> snapshot, catalog
   in
   let capability_surface =
-    Keeper_capability_surface.create
+    Keeper_capability_surface.create_with_descriptors_policy
+      ~masc_tools:Keeper_masc_tools.Full
+      ~pull_requests_reader:None
+      ~tool_descriptors:(Keeper_tool_descriptor.all_descriptors ())
+      ~tool_allow
       ~tool_deny:[]
       ~skill_names:None
       ~global_skill_catalog:skill_catalog
@@ -148,7 +155,7 @@ let with_bundle
     if with_loader then
       Some
         { Keeper_tools_agent_core.offered =
-            offered (if attached then [ "jira_search"; "confluence_search" ] else [])
+            offered (if attached then attached_names else [])
         ; agent_cell
         ; history
         ; load_receipts
@@ -168,6 +175,7 @@ let with_bundle
           }
       ~ctx_snapshot:(Keeper_context_runtime.create ~eio:false ~system_prompt:"test")
       ?identity_surface
+      ~attached_tool_loading
       ~capability_surface
       () |> Result.get_ok
   in
@@ -639,6 +647,149 @@ let test_the_agent_core_order_is_stated_by_the_bundle () =
        from_listing sent))
 ;;
 
+let schema_bytes tools =
+  List.fold_left
+    (fun total tool ->
+       total + Keeper_skill_observability.tool_component_bytes tool)
+    0
+    tools
+;;
+
+let tool_invocation ~tool_use_id (tool : Agent_core.Tool.t) =
+  Agent_core.Tool_contract.Invocation.create
+    ~tool_use_id
+    ~turn:0
+    ~schedule:
+      { planned_index = 0
+      ; batch_index = 0
+      ; batch_size = 1
+      ; execution_mode = Agent_core.Tool_contract.Serial
+      }
+    ~completion:(Agent_core.Tool.completion tool)
+;;
+
+let test_low_frequency_workspace_tools_are_deferred_but_loadable_on_demand () =
+  let deferred_targets =
+    [ "keeper_candle_balance"
+    ; "keeper_candle_catalog"
+    ; "keeper_candle_purchase"
+    ; "masc_schedule_list"
+    ; "masc_schedule_get"
+    ; "masc_board_post"
+    ; "masc_board_comment"
+    ; "keeper_tasks_list"
+    ; "keeper_task_claim"
+    ; "keeper_task_done"
+    ]
+  in
+  let cell = ref None in
+  with_bundle ~attached:false ~retained_agent:cell (fun bundle ->
+    let eager = tool_names bundle.Keeper_tools_agent_core.agent_core_tools in
+    let full = tool_names bundle.Keeper_tools_agent_core.tools in
+    List.iter
+      (fun name ->
+         check bool (name ^ " stays in full surface") true (List.mem name full);
+         check bool (name ^ " is deferred from default agent_core_tools") false
+           (List.mem name eager))
+      deferred_targets;
+    let agent = match !cell with Some a -> a | None -> fail "missing retained agent" in
+    let loader =
+      match Agent_core.Tool_set.find Keeper_identity_tool_search.tool_name
+              (Agent_core.Agent.tools agent) with
+      | Some tool -> tool
+      | None -> fail "missing keeper_tool_search"
+    in
+    let invocation = tool_invocation ~tool_use_id:"load-deferred-workspace" loader in
+    (match
+       Agent_core.Tool.execute
+         ~invocation
+         loader
+         (`Assoc
+            [ "names"
+            , `List [ `String "keeper_candle_balance"; `String "masc_schedule_list" ]
+            ])
+     with
+     | Ok _ -> ()
+     | Error err -> fail err.Agent_core.Types.message);
+    check bool "keeper_candle_balance became callable on demand" true
+      (Option.is_some
+         (Agent_core.Tool_set.find "keeper_candle_balance" (Agent_core.Agent.tools agent)));
+    check bool "masc_schedule_list became callable on demand" true
+      (Option.is_some
+         (Agent_core.Tool_set.find "masc_schedule_list" (Agent_core.Agent.tools agent))))
+;;
+
+let test_focused_attached_eager_surface_sheds_all_builtins_and_listing () =
+  let remote_tools = [ "exec_cmd"; "read_file"; "write_file"; "list_dir" ] in
+  let expected_attached =
+    List.map (fun name -> "atlassian_" ^ name) remote_tools
+    |> List.sort String.compare
+  in
+  with_bundle
+    ~attached:true
+    ~attached_names:remote_tools
+    ~tool_allow:(Some [])
+    ~attached_tool_loading:Keeper_types_profile_defaults.Attached_eager
+    (fun bundle ->
+       let actual =
+         tool_names bundle.Keeper_tools_agent_core.agent_core_tools
+         |> List.sort String.compare
+       in
+       check (list string) "agent_core_tools carries only attached tools"
+         expected_attached actual;
+       check bool "no listing is placed when nothing is deferred" false
+         (listing_placed bundle);
+       check (list string) "official clients mark no tools on demand" []
+         bundle.Keeper_tools_agent_core.on_demand_tool_names;
+       let identity_names =
+         Keeper_run_tools_setup.agent_core_identity_names_for_loading
+           ~attached_tool_loading:Keeper_types_profile_defaults.Attached_eager
+           ~listed:(listing_placed bundle)
+           ~attached_names:expected_attached
+           ~actual_names:actual
+       in
+       let expected =
+         Keeper_run_tools_setup.expected_model_tool_names
+           ~deferred_names:(listing_deferred_names bundle)
+           ~skill_catalog:Keeper_skill_catalog.empty
+           ~identity_names
+           ~model_visible_descriptors:[]
+           ()
+       in
+       check (list string) "projection agrees with eager attached-only surface"
+         expected actual;
+       let bytes = schema_bytes bundle.Keeper_tools_agent_core.agent_core_tools in
+       check bool
+         (Printf.sprintf "focused eager attached schema bytes (%d) stay compact (< 6000 B)" bytes)
+         true
+         (bytes > 0 && bytes < 6000))
+;;
+
+let test_focused_attached_deferred_surface_lists_only_attached_tools () =
+  let remote_tools = [ "exec_cmd"; "read_file"; "write_file"; "list_dir" ] in
+  with_bundle
+    ~attached:true
+    ~attached_names:remote_tools
+    ~tool_allow:(Some [])
+    ~attached_tool_loading:Keeper_types_profile_defaults.Attached_deferred
+    (fun bundle ->
+       let tools = bundle.Keeper_tools_agent_core.agent_core_tools in
+       check (list string) "only keeper_tool_search rides on turn 1"
+         [ Keeper_identity_tool_search.tool_name ] (tool_names tools);
+       let listing_desc = (List.hd tools).Agent_core.Tool.schema.description in
+       check bool "listing advertises attached tool" true
+         (String_util.contains_substring listing_desc "atlassian_exec_cmd");
+       check bool "listing omits unallowed built-in Execute" false
+         (String_util.contains_substring listing_desc "Execute");
+       check bool "listing omits unallowed built-in masc_board_post" false
+         (String_util.contains_substring listing_desc "masc_board_post");
+       let bytes = schema_bytes tools in
+       check bool
+         (Printf.sprintf "focused deferred listing bytes (%d) stay compact (< 6000 B)" bytes)
+         true
+         (bytes > 0 && bytes < 6000))
+;;
+
 let () =
   run
     "attached tools lane scope"
@@ -689,6 +840,18 @@ let () =
             "does not explain an unknown actual tool"
             `Quick
             test_an_unknown_actual_tool_stays_out_of_the_identity_expectation
+        ; test_case
+            "low-frequency workspace tools are deferred but loadable on demand"
+            `Quick
+            test_low_frequency_workspace_tools_are_deferred_but_loadable_on_demand
+        ; test_case
+            "focused eager attached surface sheds all built-ins and listing"
+            `Quick
+            test_focused_attached_eager_surface_sheds_all_builtins_and_listing
+        ; test_case
+            "focused deferred attached surface lists only attached tools"
+            `Quick
+            test_focused_attached_deferred_surface_lists_only_attached_tools
         
 ] )
     ]

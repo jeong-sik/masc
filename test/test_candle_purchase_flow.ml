@@ -763,7 +763,7 @@ let test_purchase_reprices_each_cursor_attempt () =
             | E.Purchased _ -> true | _ -> false) (events config)))))) [false;true]
 ;;
 
-let test_tool_surface_is_eager () =
+let test_tool_surface_is_deferrable () =
   List.iter
     (fun name ->
        check
@@ -775,10 +775,10 @@ let test_tool_surface_is_eager () =
             (Keeper_tool_descriptor.model_visible_schemas ()));
        check
          bool
-         (name ^ " is always loaded")
+         (name ^ " is deferrable on demand")
          true
          (Keeper_tool_descriptor.declared_loading_of_model_name name
-          = Tool_definition_toml.Always_loaded))
+          = Tool_definition_toml.Deferrable))
     [ "keeper_candle_balance"; "keeper_candle_catalog"; "keeper_candle_purchase" ]
 ;;
 
@@ -977,9 +977,9 @@ let () =
               `Quick
               test_keeper_dispatch_and_mcp_use_trusted_self
           ; test_case
-              "balance catalog and purchase are eager Keeper tools"
+              "balance catalog and purchase are deferrable Keeper tools"
               `Quick
-              test_tool_surface_is_eager
+              test_tool_surface_is_deferrable
           ] )
       ]
 ;;

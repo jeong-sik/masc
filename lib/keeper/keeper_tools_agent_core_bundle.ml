@@ -267,6 +267,7 @@ let make_tool_bundle_for_capability_surface
       ?(hitl_resolutions = Keeper_hitl_resolution_batch.empty)
       ?on_gate_deferred
       ?(identity_surface : Keeper_tools_agent_core.attached_surface option)
+      ?(attached_tool_loading = Keeper_types_profile_defaults.Attached_deferred)
       ?turn_ctx_cell
       ?(checkpoint_owner = fun () -> None)
       ?(tool_result_inline_ceiling_bytes = fun () -> Common.max_tool_result_wire_bytes)
@@ -827,6 +828,17 @@ let make_tool_bundle_for_capability_surface
      would name tools they can never make callable. *)
   let identity_agent_tools = List.map (fun offered -> gate_wrapped offered) identity_offered
   in
+  let attached_is_deferred =
+    match attached_tool_loading with
+    | Keeper_types_profile_defaults.Attached_deferred -> true
+    | Keeper_types_profile_defaults.Attached_eager -> false
+  in
+  let split_attached tools =
+    if attached_is_deferred then tools, [] else [], tools
+  in
+  let deferred_identity_tools, eager_identity_tools =
+    split_attached identity_agent_tools
+  in
   (* What the model is shown by name instead of by schema.
 
      Two sources, one answer. An attached tool is held back by default: a
@@ -879,16 +891,22 @@ let make_tool_bundle_for_capability_surface
       match identity_surface with
     | None -> None
     | Some surface ->
-      let receipt_surface =
+      let deferred_identity_receipts =
+        if not attached_is_deferred
+        then []
+        else
           List.map2
-             (fun (offered : Keeper_identity_tools.offered_tool) (tool : Agent_core.Tool.t) ->
+            (fun (offered : Keeper_identity_tools.offered_tool) (tool : Agent_core.Tool.t) ->
                { Keeper_tool_load_receipts.source = Keeper_tool_load_receipts.Attached
                     { provider_id = offered.provider.id
                     ; endpoint = offered.provider.mcp_url
                     ; remote_name = offered.remote_name
                     }
                ; schema = tool.schema })
-             identity_offered identity_agent_tools
+            identity_offered identity_agent_tools
+      in
+      let receipt_surface =
+          deferred_identity_receipts
            @ List.map (fun (tool : Agent_core.Tool.t) ->
                { Keeper_tool_load_receipts.source = Keeper_tool_load_receipts.Builtin
                ; schema = tool.schema }) deferred_builtin_tools
@@ -963,7 +981,7 @@ let make_tool_bundle_for_capability_surface
       Some (surface, receipts, conversation)
   in
   let listings = ref [] in
-  let make_identity_listing ?held_schemas ?(identity_tools = identity_agent_tools)
+  let make_identity_listing ?held_schemas ?(identity_tools = deferred_identity_tools)
         ?(placement_policy = Keeper_identity_tool_search.History_carry)
         ~admitted ~carried () =
     match identity_listing_data with
@@ -1056,8 +1074,9 @@ let make_tool_bundle_for_capability_surface
              , Tool_output.inline_ceiling_bytes projection ))
           skill_tools_with_loading
   in
-  let agent_core_view ~admitted ~deferred listing =
+  let agent_core_view ~admitted ~eager_attached ~deferred listing =
     List.filter admitted always_loaded
+    @ eager_attached
     @ (match listing with
        | None ->
          (* Without a callable loader, keep every admitted schema eager. *)
@@ -1104,6 +1123,7 @@ let make_tool_bundle_for_capability_surface
       (gate_wrapped ~accepts_image_input:accepts_identity_image_input
          ~inline_ceiling_bytes:(fun () -> inline_ceiling))
       identity_offered in
+    let deferred_attached, eager_attached = split_attached identity_tools in
     let mem_phys tool list = List.exists (fun candidate -> candidate == tool) list in
     let admitted tool =
       if mem_phys tool vision_read_tools then accepts_image_input
@@ -1125,26 +1145,29 @@ let make_tool_bundle_for_capability_surface
       | Runtime_execution.Codex_app_server _ | Runtime_execution.Claude_code _
       | Runtime_execution.Acp _ -> Keeper_identity_tool_search.History_carry
     in
-    let listing = make_identity_listing ~placement_policy ~held_schemas ~identity_tools ~admitted ~carried () in
+    let listing = make_identity_listing ~placement_policy ~held_schemas
+      ~identity_tools:deferred_attached ~admitted ~carried () in
     let is_offered = Set_util.mem_of_list
         (List.map (fun (tool : Agent_core.Tool.t) -> tool.schema.name) tools) in
     assemble_model_tool_surface
       ~image_admission ~tools
-      ~agent_core_tools:(agent_core_view ~admitted ~deferred listing)
+      ~agent_core_tools:(agent_core_view ~admitted ~eager_attached ~deferred listing)
       ~on_demand_tool_names:(List.map (fun (tool : Agent_core.Tool.t) -> tool.schema.name)
-        (deferred @ identity_tools))
+        (deferred @ deferred_attached))
       ~result_bounds:(List.filter (fun (name, _) -> is_offered name) result_bounds)
       ~listing:(placement deferred listing)
     |> with_image_generation_admitted image_generation_admitted
   in
   Ok { tools
-  ; agent_core_tools = agent_core_view ~admitted:(fun _ -> true) ~deferred:deferred_builtin_tools identity_listing
+  ; agent_core_tools = agent_core_view ~admitted:(fun _ -> true)
+      ~eager_attached:eager_identity_tools ~deferred:deferred_builtin_tools identity_listing
   ; on_demand_tool_names =
       (* What an official client holds back: the same built-ins the Agent
-         Core lane puts behind its listing, and every attached-service tool. *)
+         Core lane puts behind its listing, and any deferred attached-service
+         tools. *)
       List.map
         (fun (tool : Agent_core.Tool.t) -> tool.Agent_core.Tool.schema.name)
-        (deferred_builtin_tools @ identity_agent_tools)
+        (deferred_builtin_tools @ deferred_identity_tools)
   ; result_bounds
   ; listing = placement deferred_builtin_tools identity_listing
   ; project_for_runtime

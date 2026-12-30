@@ -95,6 +95,25 @@ let test_a_read_failure_is_unavailable () =
              }))
      = `Service_unavailable)
 
+let test_a_refusal_answers_its_own_status () =
+  let answers name expected error =
+    check int name expected
+      (Httpun.Status.to_code
+         (Server_auth.http_status_of_auth_error error))
+  in
+  let auth error = Masc_domain.Auth error in
+  answers "a missing token" 401
+    (auth (Masc_domain.Auth_error.Unauthorized { reason = Missing_token; message = "none" }));
+  answers "an invalid token" 401 (auth (Masc_domain.Auth_error.InvalidToken "bad signature"));
+  answers "an expired token" 401 (auth (Masc_domain.Auth_error.TokenExpired "alice"));
+  answers "a role without the right" 403
+    (auth (Masc_domain.Auth_error.Forbidden { agent = "alice"; action = "delete" }));
+  answers "another origin" 403 (auth Masc_domain.Auth_error.SameOriginBlocked);
+  answers "a task that is not there" 404
+    (Masc_domain.Task (Masc_domain.Task_error.NotFound "task-1"));
+  answers "an agent that is not there" 404
+    (Masc_domain.Agent (Masc_domain.Agent_error.NotFound "alice"))
+
 let test_store_outage_logs_only_the_refusal_class () =
   let check_refusal system_error =
     let error = Masc_domain.System system_error in
@@ -133,6 +152,8 @@ let () =
     [ ( "status"
       , [ test_case "a read failure is unavailable, not a bad request" `Quick
             test_a_read_failure_is_unavailable
+        ; test_case "credentials, rights and absent names answer 401, 403 and 404" `Quick
+            test_a_refusal_answers_its_own_status
         ] )
     ; ( "refusal_line"
       , [ test_case "respond_auth_error reaches the log ring" `Quick

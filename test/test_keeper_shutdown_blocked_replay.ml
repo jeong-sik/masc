@@ -5,9 +5,9 @@
    the record stayed on disk for every later boot.
 
    Boot recovery now replays such a record to completion, or closes it with a
-   warning when the Keeper or a later operation overtook it. These cases go
-   through [recover_at_boot], the same entry the server uses, so the boot
-   fence restore and the recovery run together. *)
+   warning when the Keeper or a later operation overtook it. These cases take
+   the server's boot steps in order, so the boot fence restore and the recovery
+   run together. *)
 
 open Alcotest
 open Masc
@@ -151,7 +151,7 @@ let test_meta_update_operator_stop_is_replayed () =
       make_operation ~keeper_name ~phase:latch_write_failed ~created_at:(Masc_domain.now_iso ())
     in
     persist_exn ~config operation;
-    let recovered = recovered_exn (Keeper_shutdown_runtime.recover_at_boot ~config) operation in
+    let recovered = recovered_exn (Masc_test_deps.recover_shutdowns_at_boot ~config) operation in
     (match recovered.phase with
      | Finalized { completion = Completion_not_requested; meta_removed = false; _ } -> ()
      | phase -> failf "replay ended in %s instead of finalized" (phase_to_string phase));
@@ -179,7 +179,7 @@ let test_trace_change_closes_instead_of_replaying () =
       make_operation ~keeper_name ~phase:latch_write_failed ~created_at:(Masc_domain.now_iso ())
     in
     persist_exn ~config operation;
-    let recovered = recovered_exn (Keeper_shutdown_runtime.recover_at_boot ~config) operation in
+    let recovered = recovered_exn (Masc_test_deps.recover_shutdowns_at_boot ~config) operation in
     (match recovered.phase with
      | Superseded
          (Boot_replay_abandoned
@@ -208,7 +208,7 @@ let test_newer_operation_overtakes_blocked_stop () =
     in
     persist_exn ~config older;
     persist_exn ~config newer;
-    let results = Keeper_shutdown_runtime.recover_at_boot ~config in
+    let results = Masc_test_deps.recover_shutdowns_at_boot ~config in
     let closed = recovered_exn results older in
     (match closed.phase with
      | Superseded (Boot_replay_abandoned { abandonment = Newer_operation by; _ }) ->

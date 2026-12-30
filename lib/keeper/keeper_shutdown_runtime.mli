@@ -65,35 +65,21 @@ val submit_dormant :
   request:Keeper_shutdown_prepare_join.request ->
   (Keeper_shutdown_types.t, submit_error) result
 
-(** Recover operations left by an earlier server process. Must run before
-    Keeper autoboot so a stopped Keeper cannot acquire a replacement lane
-    ahead of settlement. Returns one explicit result per durable operation.
+(** Recover one of the [operations] that {!restore_inventory_admission} gave
+    back, with the [corrupt_owner_fences] it gave back beside them. If recovery
+    releases admission and the owner also has corrupt durable state, restore
+    that deterministic fail-closed fence before returning success. It does
+    not consult the global inventory, so bootstrap can recover every Keeper in
+    its own fiber.
     A replayable [Blocked] operation is replayed to completion, closed as
     [Superseded (Boot_replay_abandoned _)] with a warning when a later
     operation or Keeper state overtook it, or left [Blocked] with fresh
-    evidence and a warning; the last two release admission. *)
-val recover_at_boot :
-  config:Workspace.config ->
-  (Keeper_shutdown_types.t, string) result list
-
-(** Recover one durable operation without consulting global inventory. This
-    lets bootstrap isolate every Keeper in its own process-lifetime fiber. *)
-val recover_operation :
-  config:Workspace.config ->
-  ?successor_operation_id:Keeper_shutdown_types.Operation_id.t ->
-  Keeper_shutdown_types.t ->
-  (Keeper_shutdown_types.t, string) result
-(** [successor_operation_id] hands the admission fence to that operation in the
-    same transition instead of releasing it: a keeper whose shutdown is
-    immediately superseded never has an unfenced moment between the two. Absent,
-    the fence is released as before. *)
-
-(** Recover one current operation. If recovery releases admission and the
-    owner also has corrupt durable state, restore that deterministic fail-closed
-    fence before returning success. *)
+    evidence and a warning. One left [Blocked] releases admission only when it
+    is a [Supervisor_cleanup]; an operator's stop or purge keeps the Keeper
+    fenced for this process. *)
 val recover_operation_with_corrupt_owner_fence :
   config:Workspace.config ->
-  corrupt_owner_fence:corrupt_owner_fence option ->
+  corrupt_owner_fences:corrupt_owner_fence list ->
   Keeper_shutdown_types.t ->
   (Keeper_shutdown_types.t, string) result
 

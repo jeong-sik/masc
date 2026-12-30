@@ -886,9 +886,10 @@ let ensure_current_roots ~base_path ~keeper_name candidates =
        append. Purge removes candidates before partitions: a stale request
        either finishes before partition purge or sees the missing candidate.
        Re-reading before taking the partition lock would leave that race open.
-       The settled-receipt prune holds the same lock and drops a receipt only
-       once its candidate is consumed or gone, so a candidate read here with
-       the caller's value never had its receipt dropped. *)
+       The settled-receipt prune holds the same lock. It drops a receipt once
+       its candidate is consumed or gone, and a drain also releases the
+       receipt of a candidate still [Pending], so that this gives it a new
+       root. *)
     let* current = Candidate.load_candidates ~base_path ~keeper_name in
     if List.for_all (fun candidate -> List.mem candidate current) candidates
     then (

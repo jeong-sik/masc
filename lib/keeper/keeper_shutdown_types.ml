@@ -271,8 +271,10 @@ let schema_version = 8
    durable truth half-torn-down. The stages below failed before cleanup
    touched metadata, session or registry, so boot recovery replays them from
    a phase whose remaining steps are safe to run again
-   ([Keeper_shutdown_runtime.recover_operation]). Between boots they do not
-   hold the fence, so a replay that fails again still lets the Keeper boot.
+   ([Keeper_shutdown_runtime.recover_operation_with_corrupt_owner_fence]).
+   Between boots they do not hold the fence. When a replay fails again, a
+   supervisor cleanup still lets the Keeper boot; an operator's stop or purge
+   keeps it fenced for that process.
 
    [Replay_unsettled_tasks]: the failure came before or without task
    settlement. [Task_discovery] and [Record_persist] have no producer that

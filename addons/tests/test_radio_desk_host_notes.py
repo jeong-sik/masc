@@ -617,10 +617,13 @@ class HostNotes(ScriptDeskCase):
         view = await self.call(EDITOR, "radio_scripts", grant=event)
         self.assertNotIn(cited, view["recent_host_lines"]["lines"])
         self.assertEqual(view["self_review_line"], {k: cited[k] for k in ("voice_segment_id", "aired_text", "ended_at")})
+        self.assertEqual(view["recent_host_lines"]["first_line"], view["self_review_line"])
         self.assertNotIn("self_review_line", str(view["history"]))
         self.assertNotIn("self_review_line", str(self.air.public_on_air("main")))
         self.store.db.execute("UPDATE segments SET status='skipped' WHERE id=?", (cited["voice_segment_id"],))
-        self.assertNotIn("self_review_line", await self.call(EDITOR, "radio_scripts", grant=event))
+        invalidated = await self.call(EDITOR, "radio_scripts", grant=event)
+        self.assertNotIn("self_review_line", invalidated)
+        self.assertNotIn("first_line", invalidated["recent_host_lines"])
 
     async def test_recent_host_lines_follow_actual_order_without_a_minimum_length_or_song(self):
         self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false", 1))
@@ -635,13 +638,36 @@ class HostNotes(ScriptDeskCase):
             self.now = voice["ends_at"]
             await self.air.tick()
             lines.append(voice)
+            if len(lines) <= 3:
+                self.assertNotIn("first_line", await self.host_lines())
         expected = [s["text"] for s in reversed(lines[-3:])]
+        first = {"voice_segment_id": lines[0]["id"], "aired_text": lines[0]["text"], "ended_at": lines[0]["ends_at"]}
         heard = await self.host_lines()
+        self.assertEqual(heard["first_line"], first)
         self.assertEqual([s["aired_text"] for s in heard["lines"]], expected)
         self.assertFalse(any("song_started" in s for s in heard["lines"]))
         self.store.db.execute("UPDATE segments SET started_at=started_at-60,ends_at=ends_at-60 WHERE id=?",
                               (lines[-1]["id"],))
         self.assertEqual([s["aired_text"] for s in (await self.host_lines())["lines"]], expected)
+        self.assertEqual((await self.host_lines(discussion=False))["first_line"], first)
+        self.assertIsNone(await self.host_lines("guest-c"))
+        self.assertNotIn("first_line", str(self.air.public_on_air("main")))
+        refusal = await self.call("host-a", "radio_speak", channel="main", delivery="scripted",
+                                  text="햇살이 드네요.", consent=True, rejected=True,
+                                  self_review={"voice_segment_id": lines[0]["id"], "observation": "새벽이다.",
+                                               "change": "밖을 본다."})
+        self.assertEqual(refusal["code"], "stale_self_review")
+        draft = await self.draft(track_id=None, text="해가 벌써 졌군요.")
+        detail = await self.call(EDITOR, "radio_scripts", grant=self.event(draft))
+        self.assertEqual(detail["recent_host_lines"]["first_line"], first)
+        self.assertNotIn("first_line", str(detail["history"]))
+        for who in ("host-a", None):
+            private = await self.call(who, "radio_scripts", script_id=draft["script_id"])
+            self.assertNotIn("first_line", str(private))
+        self.store.db.execute("UPDATE segments SET programme_key='other' WHERE id=?", (lines[1]["id"],))
+        remains = await self.host_lines()
+        self.assertEqual(len(remains["lines"]), 2)
+        self.assertNotIn("first_line", remains)
         self.now += 86400
         self.assertIsNone(await self.host_lines())
 
@@ -758,7 +784,8 @@ class HostNotes(ScriptDeskCase):
 
             db.set_progress_handler(step, 100)
             try:
-                view = shift_log.recent_host_lines(self.store, "main", 5000, 5100, "show", "host-a", 5020)
+                view = shift_log.recent_host_lines(self.store, "main", 5000, 5100, "show", "host-a", 5020,
+                                                   with_first=True)
             finally:
                 db.set_progress_handler(None, 0)
             self.assertEqual(len(view["lines"]), 3)

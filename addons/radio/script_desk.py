@@ -683,9 +683,10 @@ class ScriptDesk:
         return None
 
     def recent_host_lines(self, ch: ChannelConfig, actor: str, now: float,
-                          *, for_author: bool = False) -> dict | None:
+                          *, for_author: bool = False, with_first: bool = False) -> dict | None:
         if window := self._presenter_window(ch, actor, now):
-            return recent_host_lines(self.store, ch.id, *window, actor, now, for_author=for_author)
+            return recent_host_lines(self.store, ch.id, *window, actor, now,
+                                     for_author=for_author, with_first=with_first)
         return None
 
     def music_context(self, ch: ChannelConfig, actor: str, now: float) -> dict | None:
@@ -908,7 +909,7 @@ class ScriptDesk:
                     ch = station.channel(row["channel"])
                     if copy.get("track_id") and (reserve := self.air.reserve.status(self.air, ch, now)):
                         detail["music_reserve"] = reserve
-                    if self._current(row, now) and (recent := self.recent_host_lines(ch, host, now)):
+                    if self._current(row, now) and (recent := self.recent_host_lines(ch, host, now, with_first=True)):
                         detail["recent_host_lines"] = recent
                         note = copy.get("self_review")
                         if note and all(x["voice_segment_id"] != note["voice_segment_id"] for x in recent["lines"]):

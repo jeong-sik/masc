@@ -456,7 +456,7 @@ def status_payload(
                                          panel_return=panel_return):
             status["channel"]["music_reserve"] = reserve
     if actor and actor == active_host and (
-        recent := air.scripts.recent_host_lines(ch, actor, now, for_author=True)
+        recent := air.scripts.recent_host_lines(ch, actor, now, for_author=True, with_first=True)
     ):
         status["channel"]["recent_host_lines"] = recent
         if air.story_due(ch, actor, now, recent=recent):

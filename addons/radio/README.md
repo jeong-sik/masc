@@ -250,6 +250,13 @@ participating Keepers through Patchbay cables.
   presenter can develop a story or an objection without selecting a song.
   No duration or number of exchanges is prescribed.
 
+  When the first complete host turn is older than all three lines,
+  `recent_host_lines.first_line` shows just its spoken text, segment ID and
+  end time to the current presenter and assigned reviewer. It stays outside
+  the three choices for a new `self_review`. Compare the roles in a new
+  introduction with what listeners were told earlier. The first version
+  can also be wrong. Check the underlying source before approving a claim.
+
   For the next scripted `radio_speak`, optionally send a private `self_review`
   with the chosen line's `voice_segment_id`, an `observation` about what the
   line or reply revealed and a `change` explaining what to keep or adjust. Each note is one line

@@ -458,6 +458,7 @@ Rows below are your own previously published posts (newest first).
 
 ### world.own_recent_actions.intro
 Tool calls you already made, oldest turn first. `×N` means N consecutive calls. Attribution compares recorded task IDs with this turn's selected task. It covers the whole row and does not establish ownership or task status. Null means unknown. A `posted` row reports a connector result at the recorded call time. `has_receipt` means the service returned an identifier. Match the destination and content before treating a particular request as sent. Recipient acknowledgment and task completion need separate evidence.
+For commands, `started` names a pending receipt. Exit 124 alone can come from the program. Check existing effects before retrying after a lost reply or `effect_unknown`.
 
 ### world.own_recent_actions.unavailable (vars: detail)
 ### Your Recent Actions (unavailable)

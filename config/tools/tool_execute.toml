@@ -12,10 +12,7 @@ since a command may hide network failure and exit 0. Use request_effect for \
 persistent writes or network effects. The Gate decides before execution. A \
 nonzero exit alone does not request permission.
 
-Read status before acting. A started request still owes a receipt. A timeout \
-field identifies an expired limit. Exit 124 alone can come from the program. \
-If the effect is unknown, inspect the target before retrying. \
-Prefer argv for checks. A pipeline reports \
+Completion means the command ran. Prefer argv for checks. A pipeline reports \
 its last stage unless you use bash with -o pipefail. Large or non-UTF-8 output \
 is stored under structured_content as output_artifact (stdout then stderr), \
 stdout_artifact and stderr_artifact, with sha256 and preview. A stream with the \

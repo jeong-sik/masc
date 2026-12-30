@@ -2,18 +2,6 @@ open Alcotest
 open Llm_provider
 open Test_complete_http_fixture
 
-(* llama-server (OpenAI-compat SSE) attaches a [timings] object — including
-   [cache_n], the KV-cache-reused prompt tokens — to the final chunk without
-   opt-in. The stream path must land it in response telemetry and emit
-   [Prefill_complete], exactly like the Ollama NDJSON done line does. *)
-let openai_sse_with_llama_timings =
-  "data: \
-   {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"pong\"},\"finish_reason\":null}],\"id\":\"c-t\",\"model\":\"qwen3.8-27b\",\"object\":\"chat.completion.chunk\"}\n\n\
-   data: \
-   {\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"delta\":{}}],\"id\":\"c-t\",\"model\":\"qwen3.8-27b\",\"object\":\"chat.completion.chunk\",\"timings\":{\"cache_n\":1741,\"prompt_n\":26,\"prompt_ms\":709.5,\"predicted_n\":2,\"predicted_ms\":122.7,\"predicted_per_second\":16.3}}\n\n\
-   data: [DONE]\n\n"
-;;
-
 let test_complete_stream_openai_captures_llama_server_timings () =
   Eio_main.run
   @@ fun env ->

@@ -190,7 +190,7 @@ let test_request_input_binding () =
         let url =
           if stream
           then start_sse_server ~sw ~net:env#net ~capture_body:captured
-                 Test_complete_http_usage.openai_sse_with_llama_timings
+                 openai_sse_with_llama_timings
           else start_mock_server ~sw ~net:env#net ~capture_body:captured (openai_response "ok")
         in
         let config = make_openai_config url in

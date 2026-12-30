@@ -50,7 +50,8 @@ sql = panel.sql
 
 def cited(copy: Copy) -> bool:
     item = copy.get("newsroom")
-    return bool(copy.get("panel_report") or (isinstance(item, dict) and item.get("edition")))
+    return bool(copy.get("panel_report") or copy.get("script_source")
+                or (isinstance(item, dict) and item.get("edition")))
 
 
 def plain(copy: Copy) -> Copy:
@@ -370,6 +371,7 @@ class ScriptsInOcaml(unittest.TestCase):
                     done[answer] = done.get(answer, 0) + 1
             self.assertEqual(rows(ours / "radio.sqlite3"), rows(theirs / "radio.sqlite3"), folder)
         # The comparison means something only while the work is done and finds something.
+        self.assertGreater(done.get("private source stored", 0), 10)
         self.assertGreater(min(done.values()), 10, done)
 
 
@@ -382,6 +384,8 @@ def answers_of(request: Request, wanted: dict[str, object]) -> Iterator[str]:
     kind, said = str(request[0]), wanted.get("ok")
     if kind in ASKED_ELSEWHERE:
         return
+    if kind == "script" and "refused" not in wanted and "script_source" in request[6]:
+        yield "private source stored"
     match said:
         case _ if "refused" in wanted:
             yield f"{kind}: refused"
@@ -737,6 +741,9 @@ class Work(panel.Work):
         author, name, before, copy = rng.choice(panel.HOSTS[channel]), self.new_name(), [], self.presents()
         if rng.random() < 0.2:
             before, copy = self.reads(channel)
+        elif rng.random() < 0.5:
+            copy["script_source"] = {"publisher": "교통공사", "checked_on": "2027-01-15",
+                                     "url": "https://example.org/bus", "fact": "평일 막차는 여덟 시"}
         requests, voice = self.through(name, channel, author, copy, rng.random() < 0.7)
         requests = [*before, *requests, *self.heard(voice, channel)]
         start, ended = self.last_heard()

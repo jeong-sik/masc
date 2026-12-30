@@ -22,7 +22,11 @@ val reflection : Radio_store_fields.fields -> (Radio_store_copy.reflection, stri
 val listening_cue : string -> (string, string) result
 
 type citation
-val report : Radio_store_fields.fields -> (citation, string) result
-val citation : today:Radio_store_date.t -> citation -> (Radio_store_copy.report, string) result
+val reference : Radio_store_fields.fields -> (citation option, string) result
+val citation : today:Radio_store_date.t -> citation -> (Radio_store_copy.citation, string) result
 (** Use the station's date inside the writer, including at local midnight.
     This private reference is never fetched by the station. *)
+
+val eligible :
+  scripted:bool -> inviting:bool -> needs_report:bool -> Radio_store_copy.citation option -> (unit, string) result
+(** Enforce the role of the citation before preview or submission. *)

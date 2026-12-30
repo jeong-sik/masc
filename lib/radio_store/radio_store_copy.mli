@@ -30,6 +30,12 @@ type report = {
   fact : string;
 }
 
+(** Only a panel report may be shared with a guest. The date on a private
+    source records when the presenter checked it. *)
+type citation =
+  | Panel of report
+  | Checked of { publisher : string; checked_on : string; url : string; fact : string }
+
 type proposal = {
   edition : string;
   curator : string;
@@ -61,7 +67,7 @@ type presenter = {
   request : string option;  (** The listener's request that it answers. *)
   thread : string option;
   invites : invitation option;
-  report : report option;
+  citation : citation option;
   excerpt : string option;
   continues : string option;  (** The answer that the presenter takes up. *)
   repeats : string option;  (** An earlier question that is much like this one. *)
@@ -108,7 +114,10 @@ val words : t -> string option
 val song : t -> song option
 val request : t -> string option
 val follows : t -> string option
+
 val report : t -> report option
+(** Only the publication for a panel. Never a presenter's private source. *)
+
 val excerpt : t -> string option
 
 val guest : t -> invitation option
@@ -135,7 +144,7 @@ val reflection_json : reflection -> Yojson.Safe.t
 val aside_of : Radio_store_fields.fields -> (aside, string) result
 val reflection_of : Radio_store_fields.fields -> (reflection, string) result
 val offer_of_json : Yojson.Safe.t -> (offer, string) result
-val report_of : Radio_store_fields.fields -> (report, string) result
+val citation_of : Radio_store_fields.fields -> (citation option, string) result
 val report_to_json : report -> Yojson.Safe.t
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, string) result

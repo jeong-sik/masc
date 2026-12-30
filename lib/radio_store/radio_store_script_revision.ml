@@ -105,6 +105,6 @@ let invoke db ~load ~installation ~actor ~now ~mark_effect ~fits request =
           let* receipt = Command.failed (Receipts.find db ~usable:desk.actions.inputs.usable
               ~channel:kept.channel ~author ~programme:kept.script.sc_programme ~except:(Some kept.script.sc_id) copy) in
           match receipt with
-          | Pending _ | Awaiting_revision ->
+          | Pending _ | Awaiting_revision | Source_conflict ->
             Command.refused "duplicate_script" "This story already has another pending draft"
           | New -> publish writer desk ~installation ~station ~at ~fits ~mark_effect kept copy)

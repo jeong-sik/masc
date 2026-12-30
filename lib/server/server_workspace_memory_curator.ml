@@ -159,15 +159,10 @@ let walk_slots ~base_path ~check ~changed ~observe ~schema ~rendered_prompt ~val
          slots)
 ;;
 
-(* Why the curator could not use the body a slot sent. The decoder's reason
-   is shown only. *)
-type rejection =
-  | Decision_refused of string
-  | Empty_or_partial
-  | Not_json
-
-let bodies : rejection Visit.bodies =
-  { Visit.empty_or_partial = Empty_or_partial; not_json = Not_json }
+(* A decoder can mention the model's output. The walk needs only the
+   kind of refusal. Never retain the decoder text in a search plan. *)
+let bodies : Search.rejection Visit.bodies =
+  { Visit.empty_or_partial = Search.Empty_or_partial; not_json = Search.Not_json }
 ;;
 
 (* Only the host's refusal to send an oversized input can still
@@ -175,17 +170,17 @@ let bodies : rejection Visit.bodies =
    the request has already left and the refusal must stand. *)
 type reply = Before_dispatch_overflow | Final of Narrowing.word
 
-let reply ~before_dispatch : rejection Outcome.unanswered -> reply = function
+let reply ~before_dispatch : Search.rejection Outcome.unanswered -> reply = function
   | Outcome.Refused (Sized Input_too_large) ->
     if before_dispatch then Before_dispatch_overflow else Final Sized
   | Outcome.Refused (Sized (Output_over_reserve | Window_reached)) -> Final Sized
   | Outcome.Refused Unsized -> Final Unsized
-  | Outcome.Silent (Unusable (_ : rejection)) -> Final Unusable
+  | Outcome.Silent (Unusable _) -> Final Unusable
   | Outcome.Silent Overdue -> Final Overdue
   | Outcome.Silent (Not_called | Unavailable | Busy | Lost) -> Final Quiet
 ;;
 
-let heard one =
+let outcome one =
   let+ visit = Visit.of_passed one in
   let id, before_dispatch, visit = match visit with
     | Visit.Http_visit (id, http) ->
@@ -196,7 +191,12 @@ let heard one =
       id, before, Visit.Http http
     | Visit.Cli_visit (id, cli) -> id, false, Visit.Cli cli
   in
-  id, reply ~before_dispatch (Visit.classify_unanswered bodies visit), one
+  id, before_dispatch, Visit.classify_unanswered bodies visit
+;;
+
+let heard one =
+  let+ id, before_dispatch, result = outcome one in
+  id, reply ~before_dispatch result, one
 ;;
 
 type answer = Searches of Search.t | Assignments of Ledger.plan
@@ -219,7 +219,7 @@ let ask_step ~base_path ~check ~changed ~observe ~slots (batch : Request.batch) 
   let reply =
     Memory_lane_usage.observe operation (fun () ->
       walk_slots ~base_path ~check ~changed ~observe ~schema ~rendered_prompt
-        ~validate:(fun json -> decode json |> Result.map_error (fun detail -> Decision_refused detail))
+        ~validate:(fun json -> decode json |> Result.map_error (fun _ -> Search.Invalid_plan))
         slots)
   in
   Eio.Fiber.check ();
@@ -463,19 +463,25 @@ let awaits_tick = function
 
 (* What the owner is doing, from when. A projection for operators: the
    curator's own flow never reads it, so it decides nothing. *)
-type coverage = { original_only : int; omitted_neighbors : int }
-let complete = { original_only = 0; omitted_neighbors = 0 }
+type coverage =
+  { original_only : int
+  ; omitted_neighbors : int
+  ; search_problems : Search.Problems.t
+  }
+let complete = { original_only = 0; omitted_neighbors = 0; search_problems = Search.Problems.empty }
 
 let add_coverage a b =
   { original_only = a.original_only + b.original_only
-  ; omitted_neighbors = a.omitted_neighbors + b.omitted_neighbors }
+  ; omitted_neighbors = a.omitted_neighbors + b.omitted_neighbors
+  ; search_problems = Search.Problems.union a.search_problems b.search_problems }
 ;;
 
 let coverage (batch : Request.batch) =
   List.fold_left (fun total (row : Request.row) ->
     add_coverage total
-      { original_only = Bool.to_int row.expansion_unavailable
-      ; omitted_neighbors = row.omitted_neighbors }) complete batch.rows
+      { original_only = Bool.to_int (not (Search.Problems.is_empty row.search_problems))
+      ; omitted_neighbors = row.omitted_neighbors
+      ; search_problems = row.search_problems }) complete batch.rows
 ;;
 
 type visit = Choosing_queries | Classifying of { other_sources : int; coverage : coverage }
@@ -690,6 +696,36 @@ let finish_walk replies =
   Unanswered (List.map said replies, Exact_lane_walk.standing ~rests:Slots.rests passed)
 ;;
 
+(* Busy covers quotas and server failures too. Even a provider-specific
+   quota error can have arrived with 429. Only this generation's own
+   receipt can attest to the HTTP status. *)
+let search_http_429 (failure : (_, _) Slots.failure) =
+  match failure with
+  | Http_failed { error = Flow_execution_terminal { cause; _ }; _ } ->
+    (match cause with
+     | Exact.Flow_exact_execution_failed { candidate; _ } ->
+       let receipt = Exact.receipt_snapshot candidate.receipt in
+       Exact.generation_receipt_snapshot_generation_dispatched receipt
+       && Exact.generation_receipt_snapshot_http_status receipt =
+          Some (Httpun.Status.to_code `Too_many_requests)
+     | Flow_candidates_exhausted _ | Flow_attempt_already_started _
+     | Flow_attempt_start_failed _ | Flow_measurement_start_failed _
+     | Flow_before_measurement_dispatch_callback_failed _
+     | Flow_measurement_terminal_callback_failed _ | Flow_before_dispatch_callback_failed _
+     | Flow_before_advance_callback_failed _ -> false)
+  | Http_failed { error = Flow_semantic_candidates_exhausted _; _ }
+  | Cli_failed _ | Cli_rejected _ | Cli_unfit _ | Cli_seats_unpublished _ | Http_unfit _ -> false
+;;
+
+let search_problem one =
+  match one with
+  | Exact_lane_walk.Failed { failure; _ } when search_http_429 failure -> Search.Http_429
+  | Held _ | Failed _ ->
+    (match outcome one with
+     | Ok (_, _, result) -> Search.Candidate result
+     | Error _ -> Search.Walk_stopped)
+;;
+
 let run_step ~base_path ~owner ~check ~render ~ledger ~candidates batch step =
   (* Keep the first read guard for the whole operation, including the
      sources already seen at measurement. Only the classifier's actual
@@ -704,14 +740,19 @@ let run_step ~base_path ~owner ~check ~render ~ledger ~candidates batch step =
       set_activity owner (Walking_lane { since = Time_compat.now (); facts; visit; stage })
     in
     let response = ask_step ~base_path ~check ~changed:owner.changed ~observe ~slots batch step in
+    (* Search failures say nothing about classification capacity. Never
+       take this path for a cancellation or a lost read authority. *)
+    let originals first rest =
+      Ok (Planned (Search.originals ~because:(first, rest) batch.selected))
+    in
     match step, response with
     | _, Error (Interrupted (Superseded why)) -> Ok (Retired why)
     | _, Error (Interrupted (Reader_unavailable detail)) -> Error (Reading, detail)
-    | Request.Plan_search _, (Error (Lane_unavailable _) | Ok (Exhausted _ | Stopped _)) ->
-      (* A failed expansion says nothing about classification capacity
-         or refusal. Preserve lane holds. Never fall back on cancellation,
-         lost read authority, or a superseded request. *)
-      Ok (Planned (Search.originals batch.selected))
+    | Request.Plan_search _, Error (Lane_unavailable _) -> originals Search.Walk_unavailable []
+    | Request.Plan_search _, Ok (Stopped _) -> originals Search.Walk_stopped []
+    | Request.Plan_search _, Ok (Exhausted { passed = []; _ }) -> originals Search.No_candidate []
+    | Request.Plan_search _, Ok (Exhausted { passed = first :: rest; _ }) ->
+      originals (search_problem first) (List.map search_problem rest)
     | Classify, Error (Lane_unavailable detail) -> Error (Walking, detail)
     | Classify, Ok (Stopped { slot = _; stop; passed = _ }) -> Error (Walking, stop_detail stop)
     | _, Ok (Answered { slot = _; value; passed = _ }) ->
@@ -1204,8 +1245,34 @@ module Status = struct
         ]
   ;;
 
-  let coverage_json coverage =
-    `Assoc [ "original_only", `Int coverage.original_only; "omitted_neighbors", `Int coverage.omitted_neighbors ]
+  let search_problem_code : Search.problem -> string = function
+    | Template_unavailable -> "template"
+    | Walk_unavailable -> "walk_unavailable"
+    | Walk_stopped -> "walk_stopped"
+    | No_candidate -> "no_candidate"
+    | Http_429 -> "http_429"
+    | Candidate (Refused (Sized Input_too_large)) -> "input_limit"
+    | Candidate (Refused (Sized Output_over_reserve)) -> "output_limit"
+    | Candidate (Refused (Sized Window_reached)) -> "context_limit"
+    | Candidate (Refused Unsized) -> "refused"
+    | Candidate (Silent Not_called) -> "not_called"
+    | Candidate (Silent Unavailable) -> "unavailable"
+    | Candidate (Silent Busy) -> "busy"
+    | Candidate (Silent Overdue) -> "timeout"
+    | Candidate (Silent Lost) -> "lost"
+    | Candidate (Silent (Unusable Empty_or_partial)) -> "incomplete"
+    | Candidate (Silent (Unusable Not_json)) -> "not_json"
+    | Candidate (Silent (Unusable Invalid_plan)) -> "invalid_plan"
+  ;;
+
+  let coverage_json (coverage : coverage) =
+    let details = match Search.Problems.elements coverage.search_problems with
+      | [] -> []
+      | problems ->
+        [ "search_problems", `List (List.map (fun p -> `String (search_problem_code p)) problems) ]
+    in
+    `Assoc (("original_only", `Int coverage.original_only)
+            :: ("omitted_neighbors", `Int coverage.omitted_neighbors) :: details)
   ;;
 
   let activity_to_json = function

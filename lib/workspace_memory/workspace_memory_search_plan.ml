@@ -6,10 +6,22 @@ module Terms = Set.Make (String)
 
 open Result.Syntax
 
+type rejection = Empty_or_partial | Not_json | Invalid_plan
+
+type problem =
+  | Template_unavailable
+  | Walk_unavailable
+  | Walk_stopped
+  | No_candidate
+  | Http_429
+  | Candidate of rejection Exact_lane_slot_outcome.unanswered
+
+module Problems = Set.Make (struct type t = problem let compare = Stdlib.compare end)
+
 type query =
   { alternatives : string list
   ; per_query : int
-  ; expansion_unavailable : bool
+  ; problems : Problems.t
   }
 
 type t = query Ledger.Fact_map.t
@@ -26,9 +38,9 @@ let input selected =
   `Assoc [ "subjects", `List (List.map subject selected); "limits_per_subject", limits ]
 ;;
 
-let originals selected =
+let originals ~because:(first, rest) selected =
   let query =
-    { alternatives = []; per_query = Limits.default_limit; expansion_unavailable = true }
+    { alternatives = []; per_query = Limits.default_limit; problems = Problems.of_list (first :: rest) }
   in
   List.fold_left (fun plans (f : Ledger.pending_fact) -> Ledger.Fact_map.add f.fact query plans)
     Ledger.Fact_map.empty selected
@@ -109,7 +121,7 @@ let decode ~selected json =
         if per_query > Limits.max_limit / (1 + List.length alternatives)
         then Error "searches exceed a subject's total result allowance"
         else
-          let query = { per_query; alternatives; expansion_unavailable = false } in
+          let query = { per_query; alternatives; problems = Problems.empty } in
           collect (Ids.remove id remaining) (Ledger.Fact_map.add subject.fact query plan) rest
   in
   collect (Ids.of_list selected) Ledger.Fact_map.empty rows

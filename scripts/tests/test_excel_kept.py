@@ -57,6 +57,14 @@ class Kept(unittest.TestCase):
         cells = '<c r="A1"><v>1.0</v></c><c r="B1"><f>XLOOKUP(1,A1:A1,A1:A1)</f><v>0.3</v></c><c r="Z1"><v>1</v></c>'
         self.assertEqual({}, self.lost(cells, RULE.format("C1"), ("comments/comment9.xml", "A1")))
 
+    def test_a_rule_written_as_an_extension_is_the_same_rule(self) -> None:
+        rule = (
+            '<extLst><ext xmlns:x14="urn:x14" xmlns:xm="urn:xm"><x14:dataValidations><x14:dataValidation type="list">'
+            '<x14:formula1><xm:f>"a,b"</xm:f></x14:formula1><xm:sqref>C1</xm:sqref>'
+            "</x14:dataValidation></x14:dataValidations></ext></extLst>"
+        )
+        self.assertEqual({}, self.lost(CELLS, rule, ("comments1.xml", "A1")))
+
     def test_what_is_gone_is_named_with_its_place(self) -> None:
         self.assertEqual({"comments": (("S", "A1", "note"),), "input rules": (("S", "C1", "list", '"a,b"'),)}, self.lost(CELLS))
 

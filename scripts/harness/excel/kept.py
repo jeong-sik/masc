@@ -116,6 +116,11 @@ def open_part_links(files: dict[str, bytes]) -> Iterator[tuple[str, str]]:
         yield link.attrib["Type"].rpartition("/")[2], resolve(PurePosixPath(""), link.attrib["Target"])
 
 
+def area(rule: ET.Element) -> str:
+    """The cells a rule is for. Rules added after 2007 say it in an element."""
+    return rule.get("sqref") or " ".join(where.text or "" for where in under(rule, "sqref"))
+
+
 def content(book: Book, cell: ET.Element) -> ET.Element | None:
     """Where a cell's words are, when it has words."""
     match cell.get("t"):
@@ -184,13 +189,13 @@ def filters(book: Book, sheet: Sheet) -> Iterator[Fact]:
 
 def input_rules(book: Book, sheet: Sheet) -> Iterator[Fact]:
     for rule in under(sheet.part.root, "dataValidation"):
-        yield rule.attrib["sqref"], rule.get("type", "none"), "".join(rule.itertext()).strip()
+        said_as = (part for part in rule if local(part.tag) in ("formula1", "formula2"))
+        yield area(rule), rule.get("type", "none"), *("".join(part.itertext()).strip() for part in said_as)
 
 
 def conditional_formats(book: Book, sheet: Sheet) -> Iterator[Fact]:
-    for area in under(sheet.part.root, "conditionalFormatting"):
-        for rule in under(area, "cfRule"):
-            yield area.get("sqref") or "".join(s.text or "" for s in under(area, "sqref")), rule.get("type", "")
+    for rules in under(sheet.part.root, "conditionalFormatting"):
+        yield from ((area(rules), rule.get("type", "")) for rule in under(rules, "cfRule"))
 
 
 def comments(book: Book, sheet: Sheet) -> Iterator[Fact]:

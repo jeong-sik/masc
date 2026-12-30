@@ -22,6 +22,7 @@ import {
   resetAuthStateForTests,
   resolveWorkspaceUrl,
   sameOriginBasePath,
+  signOutDeniedSession,
   recheckSession,
   selectWorkspace,
   sessionEpoch,
@@ -760,6 +761,69 @@ describe('core/auth', () => {
       expect(currentSessionEpoch()).toBe(epoch + 1)
     } finally {
       stalled.finish()
+      vi.useRealTimers()
+    }
+  })
+
+  it('retires the old session on a workspace refusal and restores the same account after a new grant', async () => {
+    const session = makeSignedInSession()
+    authSession.value = session
+    const epoch = currentSessionEpoch()
+    let grant = false
+    const fetchImpl: typeof fetch = async input => {
+      if (String(input) === '/health') return jsonResponse({ account_mode: 'Multi_account' })
+      if (String(input) === '/auth/session') return jsonResponse({ user_id: session.accountId, csrf_token: 'new' })
+      if (String(input) === '/api/v1/auth/whoami') return grant
+        ? jsonResponse({ principal: { kind: 'human', id: session.accountId }, role: 'worker' })
+        : new Response(null, { status: 403 })
+      throw new Error('unexpected request')
+    }
+    expect(await refreshSessionCsrf(fetchImpl)).toBeNull()
+    expect(currentSessionEpoch()).toBe(epoch + 1)
+    expect(authSession.peek()).toMatchObject({ kind: 'access_denied', accountId: session.accountId })
+    expect(getActiveCsrfToken()).toBeNull()
+    expect(canAccessMemberWorkspace(authSession.peek())).toBe(false)
+    expect(canManageWorkspaceContent(authSession.peek())).toBe(false)
+    grant = true
+    const restored = await bootstrapAuthSession({ fetchImpl })
+    expect(currentSessionEpoch()).toBe(epoch + 2)
+    expect(canAccessMemberWorkspace(restored)).toBe(true)
+    expect(canManageWorkspaceContent(restored)).toBe(false)
+    expect(getActiveCsrfToken()).toBe('new')
+  })
+
+  it('never signs out an account that replaced the refused one, even during the check', async () => {
+    const first = makeSignedInSession()
+    const second = makeSignedInSession({ accountId: 'replacement' })
+    const denied = { kind: 'access_denied', accountId: first.accountId, authMethods: first.authMethods } as const
+    authSession.value = denied
+    const read = vi.fn(async () => jsonResponse({ user_id: second.accountId, csrf_token: 'second' }))
+    await signOutDeniedSession(read)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(authSession.peek()).toMatchObject({ kind: 'account_changed', nextAccountId: second.accountId })
+    authSession.value = denied
+    const late = vi.fn(async () => {
+      bumpSessionEpoch()
+      authSession.value = second
+      return jsonResponse({ user_id: first.accountId, csrf_token: 'first' })
+    })
+    expect(await signOutDeniedSession(late)).toBe(false)
+    expect(late).toHaveBeenCalledTimes(1)
+    expect(authSession.peek()).toEqual(second)
+  })
+
+  it('discards a whoami refusal arriving after the account changed', async () => {
+    authSession.value = makeSignedInSession()
+    const next = makeSignedInSession({ accountId: 'next-browser-account' })
+    vi.useFakeTimers()
+    try {
+      recheckSession(async () => new Response(null, { status: 403 }))
+      bumpSessionEpoch()
+      authSession.value = next
+      await vi.advanceTimersByTimeAsync(0)
+      expect(authSession.peek()).toEqual(next)
+      expect(getActiveCsrfToken()).toBe(next.csrfToken)
+    } finally {
       vi.useRealTimers()
     }
   })

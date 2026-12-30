@@ -25,6 +25,7 @@ import {
   recheckSession,
   refreshSessionCsrf,
   resolveWorkspaceUrl,
+  SESSION_CSRF_HEADER,
   sessionEpoch,
   workspaceTargets,
   type AuthSession,
@@ -143,6 +144,7 @@ function authSessionScopeKey(session: AuthSession): string {
       return `account_changed:${session.previousAccountId ?? ''}:${session.nextAccountId ?? ''}`
     case 'probing':
     case 'signed_out':
+    case 'access_denied':
     case 'unavailable':
       return session.kind
   }
@@ -418,7 +420,7 @@ function buildHeaders(
   const session = authSession.peek()
   if (session.kind === 'signed_in' && UNSAFE_METHODS.has(method)) {
     const csrf = getActiveCsrfToken()
-    if (csrf) headers['x-masc-csrf-token'] = csrf
+    if (csrf) headers[SESSION_CSRF_HEADER] = csrf
   }
   return headers
 }

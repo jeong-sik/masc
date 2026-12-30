@@ -523,7 +523,7 @@ export async function startObserverStream(
           setObserverSseInstanceId(null)
           markStreamGap(`observer_http_${response.status}`)
         })
-        if (response.status === 401) recheckSession(fetchImpl)
+        if (response.status === 401 || response.status === 403) recheckSession(fetchImpl)
         // Retry only transient server/network failures (408/429/5xx or empty 200 body); skip permanent 4xx.
         shouldReconnect =
           transientReadStatus(response.status) || (response.status === 200 && !response.body)

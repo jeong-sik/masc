@@ -741,7 +741,7 @@ export type RouteGuardDecision =
   | { readonly allowed: true }
   | {
       readonly allowed: false
-      readonly reason: 'probing' | 'auth_required' | 'admin_only' | 'role_restricted' | 'account_changed' | 'unavailable'
+      readonly reason: 'probing' | 'auth_required' | 'admin_only' | 'role_restricted' | 'account_changed' | 'access_denied' | 'unavailable'
     }
 
 /**
@@ -768,6 +768,8 @@ export function evaluateRouteAccess(
       return { allowed: false, reason: 'account_changed' }
     case 'signed_out':
       return { allowed: false, reason: 'auth_required' }
+    case 'access_denied':
+      return { allowed: false, reason: 'access_denied' }
     case 'signed_in':
       if (access === 'admin' && !canAccessAdmin(session)) {
         return { allowed: false, reason: 'admin_only' }

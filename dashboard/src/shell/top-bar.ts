@@ -116,6 +116,8 @@ function principalLabel(session: AuthSession): {
       return { avatar: '…', name: 'Checking session', roleBadge: null }
     case 'signed_out':
       return { avatar: '?', name: 'Sign In', roleBadge: null }
+    case 'access_denied':
+      return { avatar: '×', name: '접근 제한', roleBadge: null }
     case 'signed_in': {
       const cleaned = session.displayName.trim() || session.accountId
       const roleBadge = session.role === 'admin'

@@ -65,6 +65,7 @@ import { screenName } from './routes/screen-name'
 import { workspaceEntry } from './workspaces/registry'
 import { WorkspaceLoading } from './workspaces/workspace-loading'
 import { ShellIcon } from './shell/icons'
+import { AccessDenied } from './shell/access-denied'
 import { MobileNav } from './shell/mobile-nav'
 import { readLaneAddons } from './workspaces/runtime/addon-address'
 import { installShellNotifications, refreshShellNotifications } from './shell/notifications/install'
@@ -510,6 +511,7 @@ function drawWorkspace(
   epoch: number,
 ): ReactElement {
   if (!decision.allowed) {
+    if (decision.reason === 'access_denied') return html`<${AccessDenied} key=${epoch} />`
     if (decision.reason === 'probing') {
       if (route.access === 'member') {
         void workspaceEntry(route).preloadWorkspace?.().catch(() => {})

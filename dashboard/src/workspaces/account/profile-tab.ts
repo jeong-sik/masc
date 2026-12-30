@@ -8,6 +8,7 @@ import {
   bootstrapAuthSession,
   currentSessionEpoch,
   isEpochCurrent,
+  reconcileDeniedWhoami,
   reconcileSessionWhoami,
   registerWorkspaceTargets,
   sameOriginBasePath,
@@ -104,6 +105,8 @@ export function ProfileSessionsTab({
         setWhoami(res.value)
       } else if (res.error.kind === 'unauthorized') {
         reconcileSessionWhoami(startEpoch, null)
+      } else if (res.error.kind === 'forbidden') {
+        reconcileDeniedWhoami(startEpoch)
       } else if (res.error.kind !== 'epoch_stale' && res.error.kind !== 'aborted') {
         setWhoamiError(res.error.message)
       }

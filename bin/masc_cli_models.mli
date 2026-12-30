@@ -12,7 +12,9 @@ val ready_to_ask : base_path:string -> (unit, string list) result
 val last_check : base_path:string -> port:int -> int
 (** What [masc setup] does before it goes on: ask the accounts that Keepers
     call, in turn, until one can work, by the rule of [masc models check]. It
-    prints what came of each and returns the exit status. *)
+    prints what came of each and returns the exit status. On a running
+    server it asks each account on the file read by setup. An unconfirmed
+    check stops the sequence. *)
 
 val load_saved : config_root:string -> base_path:string -> port:int -> int
 (** The last step of [masc setup]: the server that runs the workspace loads the

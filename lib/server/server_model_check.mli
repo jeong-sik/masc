@@ -47,7 +47,3 @@ val run :
 val ask_runtime : env:Eio_unix.Stdenv.base -> Runtime_instance.t -> Yojson.Safe.t
 (** The same question to one runtime the file already has, and the answer as
     {!run} says that of its first step. *)
-
-val is_usable : Yojson.Safe.t -> bool
-(** Whether Keepers can work with the account of an answer, which says so as
-    [usable]: it answered, or it has only used up what it may use for now. *)

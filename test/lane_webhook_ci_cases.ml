@@ -14,6 +14,7 @@ let key binding = "isolated-ci-fixture-signature-key-" ^ binding
 let reviewer = "reviewer-a"
 let builder = "builder-a"
 let coordinator = "on-call"
+let selected_repo = "studio/mobile"
 
 let install_patch ~base_path =
   let root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
@@ -44,6 +45,29 @@ let install_patch ~base_path =
   write (Filename.concat root "patches/ci-review.toml")
     (Patchbay_toml.to_toml_string { patch with enabled = true })
 
+(* The Dashboard submits replace_webhook for an existing card. Run that
+   edit on the shipped declaration before routing any real fixture events. *)
+let select_repository source_text (hook : Lane_webhook_config.t) =
+  let fields = Lane_webhook_config.to_json hook |> Yojson.Safe.Util.to_assoc in
+  let update = function
+    | (("/repository/full_name" | "/workflow_run/head_repository/full_name") as key), _ ->
+      key, `String selected_repo
+    | field -> field
+  in
+  let conditions = List.assoc "deliver_when" fields |> Yojson.Safe.Util.to_assoc in
+  let fields =
+    ("deliver_when", `Assoc (List.map update conditions))
+    :: List.remove_assoc "deliver_when" (List.remove_assoc "id" fields)
+  in
+  let request =
+    `Assoc [ "source_text", `String source_text
+           ; "change", `Assoc [ "kind", `String "replace_webhook"
+                              ; "webhook_id", `String hook.id
+                              ; "fields", `Assoc fields ] ]
+  in
+  let edit = Edit.request_of_json request |> ok Edit.refusal_message in
+  Edit.edit edit.source_text edit.change |> ok Edit.refusal_message
+
 let install_lane ~config ~base_path ~directory =
   let packages = Config_dir_resolver.packages_dir ~base_path in
   let package = Lane_addon_carried.Webhook in
@@ -60,6 +84,7 @@ let install_lane ~config ~base_path ~directory =
       ~source_path ~source_text |> ok Fun.id
   in
   check bool "copying the installation does not start a worker" false declaration.enabled;
+  let source_text = List.fold_left select_repository source_text declaration.webhooks in
   let bindings = List.map (fun (hook : Lane_webhook_config.t) ->
       let path = List.fold_left Filename.concat (Workspace.masc_dir config)
           [Keeper_secret_projection.secrets_dirname; Common.webhook_installation_keys_dirname;
@@ -71,7 +96,7 @@ let install_lane ~config ~base_path ~directory =
                      |> ok Edit.refusal_message);
   bindings
 
-let payload ?(repository = "example/project") ?(head_repo = Some "example/project")
+let payload ?(repository = selected_repo) ?(head_repo = Some selected_repo)
     ?(path = ".github/workflows/verify.yml") ?(action = "completed")
     ?(event = "pull_request") ?(status = "completed") ?(attempt = 1) ?(run = 581)
     ?(sha = String.make 40 'a') conclusion =
@@ -128,6 +153,8 @@ let route ~config ~base_path ~await bindings =
   List.iter (fun (id,body) ->
       check (list string) id [] (deliver id body))
     [ "other-repo", payload ~repository:"example/elsewhere" "success"
+    ; "before-edit", payload ~repository:"example/project"
+        ~head_repo:(Some "example/project") "success"
     ; "fork-pass", payload ~head_repo:(Some "outside/fork") "success"
     ; "fork-failure", payload ~head_repo:(Some "outside/fork") "failure"
     ; "fork-attention", payload ~head_repo:(Some "outside/fork") "action_required"

@@ -2,6 +2,7 @@
 # workflow path in all three bindings before enabling the installation.
 # The base and head repository match by default.
 # Each binding takes a different GitHub webhook URL and signing secret.
+# Keep deliver_when inline so the Webhook card can edit it.
 id = "ci-runs"
 run_id = "review-pipeline"
 package = "webhook"
@@ -15,17 +16,7 @@ protocol = "github_v1"
 identity = { kind = "installation" }
 output_id = "passed"
 secret_name = "signing"
-
-[webhooks.deliver_when]
-"/repository/full_name" = "example/project"
-"/workflow_run/head_repository/full_name" = "example/project"
-"/workflow/path" = ".github/workflows/verify.yml"
-"/action" = "completed"
-"/workflow_run/event" = "pull_request"
-"/workflow_run/status" = "completed"
-"/workflow_run/id" = { gt = 0 }
-"/workflow_run/run_attempt" = { gt = 0 }
-"/workflow_run/conclusion" = "success"
+deliver_when = { "/repository/full_name" = "example/project", "/workflow_run/head_repository/full_name" = "example/project", "/workflow/path" = ".github/workflows/verify.yml", "/action" = "completed", "/workflow_run/event" = "pull_request", "/workflow_run/status" = "completed", "/workflow_run/id" = { gt = 0 }, "/workflow_run/run_attempt" = { gt = 0 }, "/workflow_run/conclusion" = "success" }
 
 [[webhooks]]
 id = "failure"
@@ -34,17 +25,7 @@ protocol = "github_v1"
 identity = { kind = "installation" }
 output_id = "failed"
 secret_name = "signing"
-
-[webhooks.deliver_when]
-"/repository/full_name" = "example/project"
-"/workflow_run/head_repository/full_name" = "example/project"
-"/workflow/path" = ".github/workflows/verify.yml"
-"/action" = "completed"
-"/workflow_run/event" = "pull_request"
-"/workflow_run/status" = "completed"
-"/workflow_run/id" = { gt = 0 }
-"/workflow_run/run_attempt" = { gt = 0 }
-"/workflow_run/conclusion" = "failure"
+deliver_when = { "/repository/full_name" = "example/project", "/workflow_run/head_repository/full_name" = "example/project", "/workflow/path" = ".github/workflows/verify.yml", "/action" = "completed", "/workflow_run/event" = "pull_request", "/workflow_run/status" = "completed", "/workflow_run/id" = { gt = 0 }, "/workflow_run/run_attempt" = { gt = 0 }, "/workflow_run/conclusion" = "failure" }
 
 [[webhooks]]
 id = "attention"
@@ -53,17 +34,7 @@ protocol = "github_v1"
 identity = { kind = "installation" }
 output_id = "undecided"
 secret_name = "signing"
-
-[webhooks.deliver_when]
-"/repository/full_name" = "example/project"
-"/workflow_run/head_repository/full_name" = "example/project"
-"/workflow/path" = ".github/workflows/verify.yml"
-"/action" = "completed"
-"/workflow_run/event" = "pull_request"
-"/workflow_run/status" = "completed"
-"/workflow_run/id" = { gt = 0 }
-"/workflow_run/run_attempt" = { gt = 0 }
-"/workflow_run/conclusion" = ["timed_out", "cancelled", "action_required", "startup_failure"]
+deliver_when = { "/repository/full_name" = "example/project", "/workflow_run/head_repository/full_name" = "example/project", "/workflow/path" = ".github/workflows/verify.yml", "/action" = "completed", "/workflow_run/event" = "pull_request", "/workflow_run/status" = "completed", "/workflow_run/id" = { gt = 0 }, "/workflow_run/run_attempt" = { gt = 0 }, "/workflow_run/conclusion" = ["timed_out", "cancelled", "action_required", "startup_failure"] }
 
 [binding]
 sources = []

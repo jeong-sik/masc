@@ -4,6 +4,7 @@ let () =
        [ Test_keeper_chat_store_row_contract.suites
        ; Test_keeper_chat_store_redaction.suites
        ; Test_keeper_chat_store_window.suites
+       ; Test_keeper_chat_store_exchange.suites
        ; Test_keeper_chat_store_passive.suites
        ; Test_keeper_chat_store_failures.suites
        ; Test_keeper_chat_store_delivery.suites

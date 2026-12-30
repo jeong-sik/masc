@@ -44,11 +44,12 @@ function anyModel({ accounts, offers }: ModelService, account: string): FirstMod
  */
 export function stepToAsk(settings: ModelSettings, account: string, first: FirstModel | null): CheckedStep | null {
   const called = placed(settings).find(({ step }) => !step.refusal && step.calls.some((call) => call.account === account))
-  if (called) return { body: { ...stepBody(called.step), accounts: [account] }, place: called.place }
+  if (called) return { firstAccount: account, body: { ...stepBody(called.step), accounts: [account] }, place: called.place }
   const service = serviceOfAccount(settings, account)
   const model = service && (first ?? anyModel(service, account))
   if (!model) return null
   return {
+    firstAccount: account,
     body: { service: service.name, model: model.model, ...(model.effort !== null && { effort: model.effort }), accounts: [account] },
     place: { kind: 'order', name: settings.defaultOrder ?? '', step: 0 },
   }

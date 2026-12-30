@@ -128,7 +128,7 @@ export function AccountRow(props: AccountRowProps) {
   const view = useModels()
   const { stored, now, mayChange, canChange } = view
   const [open, setOpen] = useState<Open | null>(null)
-  const asking = useAsking()
+  const asking = useAsking(stored.revision)
   const [drop, setDrop] = useState<'before' | 'after' | null>(null)
   const held = dragged.value
   const isOurs = held?.kind === 'account' && held.service === service.name

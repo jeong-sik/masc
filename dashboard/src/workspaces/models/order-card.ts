@@ -57,11 +57,11 @@ export function OrderCard({ order, isHidden, onRenamed, onHold, onNewOrder }: {
   readonly onHold: (isHeld: boolean) => void
   readonly onNewOrder: (keeper: string) => void
 }) {
-  const { shown, mayChange, canChange } = useModels()
+  const { shown, stored, mayChange, canChange } = useModels()
   const moveKeeper = useMoveKeeper()
   const [asks, setAsks] = useState<'name' | 'removal' | null>(null)
   const [isOver, setIsOver] = useState(false)
-  const asking = useAsking()
+  const asking = useAsking(stored.revision)
   const keepers = keepersOf(shown, order.name)
   const chain = { kind: 'order', name: order.name } as const
   const held = dragged.value

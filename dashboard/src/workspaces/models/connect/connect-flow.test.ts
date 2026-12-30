@@ -1,13 +1,17 @@
 import { effect } from '@preact/signals-react'
+import { act, fireEvent, render } from '@testing-library/react'
+import { html } from '../../../lib/html'
 import { expect, it, vi } from 'vitest'
 import { fakeLineServer } from '../../../test-support/model-line'
 import { makeAccount, makeKeeper, makeOrder, makeService, makeSettings, makeStep } from '../../../test-support/model-settings'
 import type { ModelSettings, ModelStep } from '../model-types'
+import { ModelsContext, type ModelsView } from '../models-view'
 import { placesOnlyOf } from '../only-steps'
 import { createSaveLine } from '../save-line'
-import type { CheckEnd } from './check-steps'
+import type { CheckEnd, StepAnswer } from './check-steps'
 import type { connectAccount } from './connect-account'
 import { createConnectFlow, type FlowServer } from './connect-flow'
+import { RowResult } from './row-result'
 import type { SignInEnd } from './sign-in'
 
 const KEY = 'sk-made-up-0123456789'
@@ -93,10 +97,60 @@ it('asks the new account by the whole step that calls it', async () => {
   const { settings, server, flow, row } = start(BEFORE, [connects(() => settings, AFTER)])
   await flow.connect(ROW, BY_KEY)
 
+  expect(vi.mocked(server.check).mock.calls[0]?.[1].revision).toBe(AFTER.revision)
   expect(vi.mocked(server.check).mock.calls[0]?.[0]).toEqual([
-    { body: { service: 'glm', model: 'glm-5.4', effort: 'high', accounts: ['glm-2'] }, place: { kind: 'order', name: 'main', step: 0 } },
+    { firstAccount: 'glm-2', body: { service: 'glm', model: 'glm-5.4', effort: 'high', accounts: ['glm-2'] }, place: { kind: 'order', name: 'main', step: 0 } },
   ])
-  expect(row()?.account?.check).toEqual({ kind: 'over', heard: { model: 'glm-5.4', answer: { kind: 'answered', account: 'glm-2', model: null, seconds: 1.8 } } })
+  expect(row()?.account?.check).toEqual({ kind: 'over', revision: AFTER.revision, heard: { model: 'glm-5.4', answer: { kind: 'answered', account: 'glm-2', model: null, seconds: 1.8 } } })
+})
+
+const lateAnswers: StepAnswer[] = [
+  { kind: 'answered', account: 'glm-1', model: null, seconds: 1 },
+  { kind: 'silent', account: 'glm-1', why: 'key_refused', message: 'The old key failed', detail: null },
+]
+
+it.each(lateAnswers)('hides a late window retest from an earlier settings revision ($kind)', async answer => {
+  let deliver!: () => void
+  const check = vi.fn<FlowServer['check']>()
+    .mockResolvedValueOnce({ kind: 'not_asked', message: 'Try again' })
+    .mockImplementationOnce(async (_steps, { onAnswer }) => {
+      await new Promise<void>(resolve => { deliver = resolve })
+      onAnswer({ at: 0, answer })
+      return { kind: 'over' }
+    })
+    .mockImplementation(async (_steps, { onAnswer }) => {
+      onAnswer({ at: 0, answer: { kind: 'answered', account: 'glm-1', model: null, seconds: 1 } })
+      return { kind: 'over' }
+    })
+  const { settings, flow, row } = start(BEFORE, [], { check })
+  await flow.ask(ROW, 'glm-1')
+
+  function Scene() {
+    const stored = settings.held.value
+    const view: ModelsView = {
+      stored, shown: stored, now: 0, mayChange: true, isBehind: false,
+      isBlocked: false, canChange: true, isUnheard: false, change: () => false, onNavigate: () => {},
+    }
+    const state = row()
+    return html`<${ModelsContext.Provider} value=${view}>
+      ${state?.account && html`<${RowResult}
+        flow=${flow} row=${ROW} state=${state} account=${state.account} label="GLM" connectable=${undefined}
+      />`}
+    <//>`
+  }
+
+  const view = render(html`<${Scene} />`)
+  const retry = () => view.getByRole('button', { name: /다시 테스트|Test again/ })
+  await act(async () => { fireEvent.click(retry()) })
+  expect(check.mock.calls[1]?.[1].revision).toBe(BEFORE.revision)
+
+  await act(async () => { settings.held.value = AFTER })
+  await act(async () => { deliver() })
+  expect(view.container.querySelector('.mdl-verdict')).toBeNull()
+
+  await act(async () => { fireEvent.click(retry()) })
+  expect(check.mock.calls[2]?.[1].revision).toBe(AFTER.revision)
+  expect(view.container.querySelector('.mdl-verdict')?.getAttribute('data-tone')).toBe('ok')
 })
 
 it('makes the first order in the save that connects the first account, and not once somebody made one', async () => {

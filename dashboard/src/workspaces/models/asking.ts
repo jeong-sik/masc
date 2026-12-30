@@ -33,7 +33,11 @@ export const isAsking = ({ asked }: Asking): boolean => asked !== null && asked.
 
 /** The steps of an order that can be asked, each with its own number in the order. The server has said already why it goes past another one. */
 export const stepsToAsk = ({ name, steps }: ModelOrder): readonly CheckedStep[] =>
-  steps.flatMap((step, at): readonly CheckedStep[] => (step.refusal ? [] : [{ body: stepBody(step), place: { kind: 'order', name, step: at } }]))
+  steps.flatMap((step, at): readonly CheckedStep[] => (step.refusal ? [] : [{
+    body: stepBody(step),
+    firstAccount: step.calls.find(({ enabled }) => enabled)?.account ?? null,
+    place: { kind: 'order', name, step: at },
+  }]))
 
 /** What a question uses up of whoever pays for the account. A computer of one's own asks for nothing. */
 function usedUpWords(billings: readonly ModelAccount['billing'][]): BilingualCopy | null {
@@ -60,26 +64,32 @@ export const billingsOf = (settings: ModelSettings, { steps }: ModelOrder): read
   steps.flatMap((step) => (step.refusal ? [] : step.calls.filter(({ enabled }) => enabled).flatMap(({ account }) =>
     serviceNamed(settings, step.service)?.accounts.find(({ name }) => name === account)?.billing ?? [])))
 
-/** Once nobody waits any more. With no answer there is nothing left to say. */
-const ended = (now: Asked, end: CheckEnd): Asked | null => (end.kind === 'stopped' && now.answers.size === 0 ? null : { ...now, end })
+type AskedAt = Asked & { readonly revision: string }
 
-export function useAsking(): Asking {
-  const [asked, setAsked] = useState<Asked | null>(null)
+/** Once nobody waits any more. With no answer there is nothing left to say. */
+const ended = (now: AskedAt, end: CheckEnd): AskedAt | null => (end.kind === 'stopped' && now.answers.size === 0 ? null : { ...now, end })
+
+export function useAsking(revision: string): Asking {
+  const [asked, setAsked] = useState<AskedAt | null>(null)
   const out = useRef<AbortController | null>(null)
   const cut = () => {
     out.current?.abort()
     out.current = null
   }
-  useEffect(() => cut, [])
+  useEffect(() => {
+    setAsked((now) => now?.revision === revision ? now : null)
+    return cut
+  }, [revision])
   return {
-    asked,
+    asked: asked?.revision === revision ? asked : null,
     ask(steps) {
       cut()
       const mine = new AbortController()
       out.current = mine
-      const put = (change: (now: Asked) => Asked | null) => { if (out.current === mine) setAsked((now) => now && change(now)) }
-      setAsked({ steps, answers: new Map(), end: null })
+      const put = (change: (now: AskedAt) => AskedAt | null) => { if (out.current === mine) setAsked((now) => now && change(now)) }
+      setAsked({ revision, steps, answers: new Map(), end: null })
       void checkSteps(steps, {
+        revision,
         signal: mine.signal,
         onAnswer: ({ at, answer }) => put((now) => ({ ...now, answers: new Map(now.answers).set(at, answer) })),
       }).then((end) => put((now) => ended(now, end)))

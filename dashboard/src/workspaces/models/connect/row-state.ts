@@ -17,15 +17,16 @@ export interface Heard {
 }
 
 /** Whether the account answers, asked once when it has been connected and again when a person presses for it. */
-export type Check =
+export type Check = (
   | { readonly kind: 'asking' }
   /** There is no model to ask it for yet. */
   | { readonly kind: 'nothing' }
-  | { readonly kind: 'over'; readonly heard: Heard }
+  | { readonly kind: 'over'; readonly heard: Heard; readonly revision: string }
   /** It was not asked. `message` is empty when the server gave no reason. */
   | { readonly kind: 'unasked'; readonly message: string }
   /** It was asked, or may have been, and no answer came to this page. */
   | { readonly kind: 'cut' }
+) & { readonly revision?: string }
 
 /** The account a row has in hand. */
 export interface RowAccount {

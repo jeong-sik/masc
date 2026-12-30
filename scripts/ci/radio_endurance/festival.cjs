@@ -7,7 +7,7 @@ async function output(page,native) {
  const chunks=[]
  pcm.stdout.on("data",b=>chunks.push(b))
  try{
-   await page.waitForFunction(()=>document.querySelector("#screen video,#screen audio")?.currentTime>=4.0)
+   await page.waitForFunction(()=>document.querySelector("#screen video,#screen audio")?.currentTime>=4.0,undefined,{polling:25})
  }finally{
    const finish=new Promise(resolve=>pcm.once("close",resolve))
    if(pcm.exitCode===null){pcm.kill("SIGTERM");await limit(finish,2500)}
@@ -30,17 +30,26 @@ const limit=async(p,d)=>{let t;try{return await Promise.race([p,new Promise((_,r
 const summary=err=>String(err.message||err).slice(0,360)
 async function selected(browser,engine,width,height){
  const entered=Date.now()
- const result={width,height,clicks:[],readings:[],layout:[],screen:false}
+ const result={width,height,clicks:[],timings:[],readings:[],layout:[],screen:false}
  report.engines[engine].views.push(result)
  const ctx=await browser.newContext({locale:"ko-KR",viewport:{width,height},offline:true,acceptDownloads:false})
  try{
   const p=await ctx.newPage()
+  let cut=Date.now()
+  function mark(step){
+    const now=Date.now()
+    result.timings.push({step,ms:now-cut})
+    cut=now
+  }
+  // Wait for the media clocks themselves. A page can skip animation
+  // frames while its audio device runs at the normal sample rate.
+  const until=(expression,argument)=>p.waitForFunction(expression,argument,{polling:25})
   p.on('request',r=>{if(/^https?:/i.test(r.url()))report.network.push(r.url().slice(0,180))})
   p.on('pageerror',e=>report.problems.push({engine,width,unhandled:summary(e)}))
   p.setDefaultTimeout(8000)
   const arrive=async()=>{await p.goto(origin,{waitUntil:"domcontentloaded"});await p.waitForSelector("a.primary")}
   await arrive()
-  await p.waitForFunction(()=>Array.from(document.querySelectorAll('.lead img')).length===2&&Array.from(document.querySelectorAll('.lead img')).every(m=>m.naturalWidth>0))
+  await until(()=>Array.from(document.querySelectorAll('.lead img')).length===2&&Array.from(document.querySelectorAll('.lead img')).every(m=>m.naturalWidth>0))
   const dims=await p.evaluate(()=>[innerWidth,document.documentElement.scrollWidth])
   assert.ok(dims[1]<=dims[0]+1,"layout "+dims)
   if(width===1300){
@@ -65,6 +74,7 @@ async function selected(browser,engine,width,height){
     result.layout.push(a)
     await s.click()
   }
+  mark("front")
   for(const [file,n] of [["listen.html",4],["dawn.html",6]]){
    await arrive()
    await p.locator('a[href="'+file+'"]').click()
@@ -75,21 +85,25 @@ async function selected(browser,engine,width,height){
     for(let j=0;j<4;j++){
      try{
        const audio=p.locator("audio").nth(j)
-       await audio.evaluate(a=>{a.play().catch(e=>a.dataset.failure=e.name)})
-       await p.waitForFunction(n=>{const a=document.querySelectorAll('audio')[n];return a&&(a.currentTime>.17||a.error||a.dataset.failure)},j)
-       let item=await audio.evaluate(a=>({time:a.currentTime,paused:a.paused,seconds:a.duration,playing:[...document.querySelectorAll("audio")].filter(q=>!q.paused).length,error:a.error?.message??a.error?.code??a.dataset.failure??null}))
+       const item=await audio.evaluate(async a=>{
+         const began=performance.now()
+         await a.play()
+         while(a.currentTime<=.17&&!a.error&&!a.paused&&performance.now()-began<7100)await new Promise(f=>setTimeout(f,22))
+         return {time:a.currentTime,began:performance.now()-began,paused:a.paused,seconds:a.duration,playing:[...document.querySelectorAll("audio")].filter(q=>!q.paused).length,error:a.error?.message??a.error?.code??a.dataset.failure??null}
+       })
        Object.assign(item,{file,scene:i,slot:j})
        result.readings.push(item)
        if(item.paused||item.time<.17||item.error||item.playing!==1)throw Error("compare playback "+JSON.stringify(item))
        if(file==="dawn.html"){
          await audio.evaluate(a=>a.pause())
          const r=p.getByRole("slider").nth(j)
-         await r.press("Home")
-         await r.press("ArrowRight")
-         await r.press("End")
+         await r.focus()
+         await p.keyboard.press("Home")
+         await p.keyboard.press("ArrowRight")
+         await p.keyboard.press("End")
          const offset=await audio.evaluate(a=>a.currentTime/a.duration)
          assert.ok(offset>.99,[i,j,offset])
-         await r.press("Home")
+         await p.keyboard.press("Home")
          const back=await audio.evaluate(a=>a.currentTime)
          assert.ok(back<.1)
          item.controls={offset,back}
@@ -100,6 +114,7 @@ async function selected(browser,engine,width,height){
     await p.locator('#reveal').click()
     assert.equal(await p.locator('#origin').isVisible(),true)
     await p.locator('audio').last().evaluate(z=>z.pause())
+    mark(file+" scene "+i)
    }
   }
   save()
@@ -113,18 +128,20 @@ async function selected(browser,engine,width,height){
       await p.locator("dialog[open]").waitFor({state:"visible"})
       const native=p.locator('#screen video,#screen audio')
       await native.waitFor({state:"visible"})
-      await p.waitForFunction(()=>{const v=document.querySelector('video,audio');return v&&(v.currentTime>.25||v.error||v.dataset.failure)})
+      await until(()=>{const v=document.querySelector('video,audio');return v&&(v.currentTime>.25||v.error||v.dataset.failure)})
       let stats=await native.evaluate(v=>({position:v.currentTime,duration:v.duration,at:v.currentSrc.split("/").at(-1),width:v.videoWidth||0,height:v.videoHeight||0,played:v.played.length,error:v.error?.message??v.error?.code??v.dataset.failure??null,volume:v.volume,muted:v.muted,within:Math.ceil(v.getBoundingClientRect().right)<=innerWidth&&v.getBoundingClientRect().left>=0,controls:v.controls,alt:v.getAttribute('aria-labelledby')}))
       item.stats=stats
       assert.ok(stats.played&&stats.position>.25&&!stats.error&&stats.duration>0&&stats.controls&&stats.within&&stats.volume>0&&!stats.muted&&stats.alt&&stats.at===file,JSON.stringify(stats))
       if(file.endsWith('.mp4'))assert.ok(stats.width===1920&&stats.height===1080)
       if(deadlines[file])assert.ok(Math.abs(stats.duration-deadlines[file])<.26)
+      mark(file+" opened")
       if(width===1300){
         item.monitor=await output(p,native)
         console.log(engine,width,file,JSON.stringify(item.monitor))
       }
       await native.evaluate(v=>{v.currentTime=v.duration*.72})
-      await p.waitForFunction(()=>{let v=document.querySelector('video,audio');return v&&!v.seeking&&v.currentTime>v.duration*.72+.1})
+      await until(()=>{let v=document.querySelector('video,audio');return v&&!v.seeking&&v.currentTime>v.duration*.72+.1})
+      mark(file+" clock and seek")
       item.seek=await native.evaluate(v=>v.currentTime)
       if(file==="market.mp4"||file==="bus.mp4"||file==="bell.mp4"||file==="draft.m4a"){
         await native.evaluate(v=>v.pause())
@@ -146,7 +163,7 @@ async function selected(browser,engine,width,height){
         await native.evaluate(v=>v.pause())
         await texts.nth(where).focus()
         await p.keyboard.press('Enter')
-        await p.waitForFunction(({i,t})=>{
+        await until(({i,t})=>{
            const v=document.querySelector('#screen video,#screen audio')
            return v&&!v.paused&&!v.seeking&&v.currentTime>t+.025&&
              document.querySelectorAll('#transcript button')[i].getAttribute('aria-current')==='true'
@@ -163,13 +180,14 @@ async function selected(browser,engine,width,height){
           await p.screenshot({path:path.join(out,engine+"-"+width+"-reaction.png")})
         }
       }
+      mark(file+" transcript")
       const match=({'market.mp4':'market.m4a','market.m4a':'market.mp4','club.mp4':'club.m4a','bus.mp4':'bus.m4a','station.mp4':'station.m4a','bell.mp4':'bell-radio.m4a',
         'club.m4a':'club.mp4','bus.m4a':'bus.mp4','station.m4a':'station.mp4','bell-radio.m4a':'bell.mp4'})[file]
       if(match){
         const stop=await native.evaluate(v=>{v.pause();v.muted=true;return v.currentTime})
         let previous=await native.elementHandle()
         await p.locator("#flip").click()
-        await p.waitForFunction(([tail,at])=>{
+        await until(([tail,at])=>{
           const v=document.querySelector('#screen video,#screen audio')
           return v&&v.currentSrc.endsWith('/'+tail)&&v.readyState>=2&&v.paused&&!v.seeking&&v.muted&&Math.abs(v.currentTime-at)<.09
         },[match,stop])
@@ -177,10 +195,10 @@ async function selected(browser,engine,width,height){
         await previous.dispose()
         const second=await native.evaluate(v=>{v.muted=false;return v.currentTime})
         await native.evaluate(v=>v.play())
-        await p.waitForFunction(t=>document.querySelector('#screen video,#screen audio').currentTime>t+.055,second)
+        await until(t=>document.querySelector('#screen video,#screen audio').currentTime>t+.055,second)
         const back=await native.evaluate(v=>v.currentTime)
         await p.locator("#flip").click()
-        await p.waitForFunction(([tail,at])=>{
+        await until(([tail,at])=>{
           const v=document.querySelector('#screen video,#screen audio')
           return v&&v.currentSrc.endsWith('/'+tail)&&v.readyState>=2&&!v.paused&&!v.seeking&&!v.muted&&v.currentTime>at+.07
         },[file,back])
@@ -188,14 +206,16 @@ async function selected(browser,engine,width,height){
         assert.ok(last-back<2,"long switch "+(last-back))
         item.switch={match,stop,second,back,last,drift:Math.abs(stop-second)}
       }else assert.ok(await p.locator("#flip").isHidden())
+      mark(file+" switch")
       let old=await native.elementHandle()
       if(file.endsWith("m4a"))await p.keyboard.press("Escape")
       else await p.locator("#close").click()
-      await p.waitForFunction(()=>!document.querySelector("dialog[open], #screen audio,#screen video"))
+      await until(()=>!document.querySelector("dialog[open], #screen audio,#screen video"))
       item.stopped=await old.evaluate(v=>v.paused&&!v.hasAttribute("src"))
       assert.ok(item.stopped)
       await old.dispose()
     }catch(e){item.issue=summary(e);report.problems.push({engine,width,file,reason:item.issue})}
+    mark(file+" close")
     result.clicks.push(item);save()
   }
  }finally{await ctx.close();result.duration_ms=Date.now()-entered}

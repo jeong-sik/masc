@@ -234,14 +234,9 @@ let drop_goal form ~goal_id =
   let* expected_workspace =
     Form.expected_workspace form ~before:"dropping a goal"
   in
-  Form.post form
-    (Cmd.Post_goal_transition
-       {
-         goal_id;
-         action = Wire_goals.Drop;
-         note = Some (Form.text form "note");
-         expected_workspace;
-       })
+  let* request = Wire_goal_transition.drop ~goal_id ~note:(Form.text form "note") ~expected_workspace in
+  Form.post_numbered form (fun id ->
+    Cmd.Post_goal_transition { request; modal_submission_id = Some id })
 
 let confirm_goal (form : Form.t) ~goal_id =
   match Modal_form.goal_proof_to_confirm form.modal with

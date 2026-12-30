@@ -97,7 +97,7 @@ let test_ux_sweep_12_fixes () =
       measurement = Masc_tui_protocol.Wire_goals.Measurement_not_recorded;
       last_review_note = None;
       last_review_at = None;
-      proof_refusal = Wire_goals.Proof_not_refused;
+      proof = Wire_goals.Proof_idle;
       linked_task_count = Observed.known ~observed_at:t0 0;
     }
   in
@@ -651,12 +651,9 @@ let test_ux_sweep_12_fixes () =
              {
                req =
                  Cmd.Post_goal_transition
-                   {
-                     goal_id = "g-paused";
-                     action = Wire_goals.Drop;
-                     note = Some "obsolete";
-                     _;
-                   };
+                   { request = { goal_id = "g-paused"; action = Wire_goals.Drop;
+                                 note = Some "obsolete"; _ };
+                     modal_submission_id = Some _ };
                _;
              } ->
              true
@@ -666,23 +663,19 @@ let test_ux_sweep_12_fixes () =
     (match m_gp_sub.inline_modal with
      | Some md -> md.submitting && String.equal (Modal_form.modal_field_value ~key:"note" md) "obsolete"
      | None -> false);
+  let id =
+    match m_gp_sub.inline_modal with
+    | Some modal -> modal.submission_id
+    | None -> Alcotest.fail "missing drop form"
+  in
+  let answer ?(submission = id) result =
+    Update.step ~now:t0 m_gp_sub (Msg.Http_reply {
+      epoch = m_gp_sub.epoch;
+      reply = Msg.Reply_goal_transition {
+        goal_id = "g-paused"; modal_submission_id = Some submission; result } })
+  in
   let m_gp_err, _ =
-    Update.step ~now:t0 m_gp_sub
-      (Msg.Http_reply
-         {
-           epoch = m_gp_sub.epoch;
-           reply =
-             Msg.Reply_action_ack
-               {
-                 label = Say.make ~ko:"목표 상태 변경됨" ~en:"Goal transitioned";
-                 ack_scope = Msg.Ack_close_modal_and_refresh;
-                 for_modal = Some (Nav.Goal_drop "g-paused");
-                 result =
-                   Error
-                     (Msg.Http_error
-                        { status = 400; body = {|{"error":"conflict"}|}; api_error = None });
-               };
-         })
+    answer (Error (Msg.Http_error { status = 400; body = {|{"error":"conflict"}|}; api_error = None }))
   in
   Alcotest.(check bool)
     "Item 9 (Finding #10): Goal_drop Error preserves typed note and surfaces error"
@@ -693,21 +686,26 @@ let test_ux_sweep_12_fixes () =
          && Option.is_some md.error
          && String.equal (Modal_form.modal_field_value ~key:"note" md) "obsolete"
      | None -> false);
-  let m_gp_closed, _ =
-    Update.step ~now:t0 m_gp_sub
-      (Msg.Http_reply
-         {
-           epoch = m_gp_sub.epoch;
-           reply =
-             Msg.Reply_action_ack
-               {
-                 label = Say.make ~ko:"목표 상태 변경됨" ~en:"Goal transitioned";
-                 ack_scope = Msg.Ack_close_modal_and_refresh;
-                 for_modal = Some (Nav.Goal_drop "g-paused");
-                 result = Ok ();
-               };
-         })
-  in
+  let dropped = Ok { Wire_goal_transition.change = Phase_changed Dropped; delivery = Delivered } in
+  let late, _ = answer ~submission:(id + 1) dropped in
+  Alcotest.(check bool) "a different click cannot close this drop form" true
+    (match late.inline_modal with Some modal -> modal.submitting | None -> false);
+  List.iter (fun result ->
+      let unresolved, cmds = answer result in
+      Alcotest.(check bool) "lost reply and previously dropped keep the new reason for the operator" true
+        (match unresolved.inline_modal, unresolved.toast with
+         | Some modal, Some toast ->
+             not modal.submitting && Option.is_some modal.error && toast.level = Model.Toast_warning
+             && String.equal (Modal_form.modal_field_value ~key:"note" modal) "obsolete"
+             && not (has_cmd (function Cmd.Http_post _ -> true | _ -> false) cmds)
+         | _ -> false))
+    [ Error (Msg.Decode_error "missing receipt");
+      Ok { Wire_goal_transition.change = Already_in_phase Dropped; delivery = Delivered } ];
+  let deferred, _ = answer (Ok { Wire_goal_transition.change = Phase_changed Dropped; delivery = Deferred }) in
+  Alcotest.(check bool) "a committed change closes the form but warns when delivery is deferred" true
+    (Option.is_none deferred.inline_modal
+     && match deferred.toast with Some toast -> toast.level = Model.Toast_warning | None -> false);
+  let m_gp_closed, _ = answer dropped in
   Alcotest.(check bool) "Item 9 (Finding #10): Goal_drop Ok closes modal cleanly" true
     (Option.is_none m_gp_closed.inline_modal && Option.is_none m_gp_closed.nav.overlay);
   (* 9d. HTTP 400 JSON error extraction (plain + nested tool_result JSON + UTF-8 Korean) *)

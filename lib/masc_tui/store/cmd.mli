@@ -266,10 +266,8 @@ type post_request =
       reason : string option;
     }
   | Post_goal_transition of {
-      goal_id : string;
-      action : Wire_goals.goal_action;
-      note : string option;
-      expected_workspace : Wire_common.expected_workspace;
+      request : Wire_goal_transition.request;
+      modal_submission_id : int option;
     }
   | Post_goal_confirmation of {
       goal_id : string;

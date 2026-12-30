@@ -265,7 +265,7 @@ let test_removed_pipeline_goal_requires_selection () =
   let reselected, _ = step removed (mk_key Keymap.Input.Down) in
   Alcotest.(check (option string)) "Down selects the remaining Goal" (Some b.id) (selected reselected);
   match posts reselected with
-  | [Cmd.Post_goal_transition { goal_id; action = Wire_goals.Request_complete; _ }] ->
+  | [Cmd.Post_goal_transition { request = { goal_id; action = Wire_goals.Request_complete; _ }; _ }] ->
       Alcotest.(check string) "a targets the explicitly selected Goal" b.id goal_id
   | _ -> Alcotest.fail "expected one Goal completion request"
 

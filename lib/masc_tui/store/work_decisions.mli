@@ -18,6 +18,10 @@ val reject_verification_request :
   Wire_verification.verification_request ->
   Model.t * Cmd.t list
 
+val request_goal_transition :
+  now:Clock.Mono.t -> Model.t -> level:Model.toast_level -> toast:Say.t ->
+  Wire_goals.goal -> Wire_goals.goal_action -> Model.t * Cmd.t list
+
 val goal_measure_target : Model.t -> (Nav.goal_measure_target, Say.t) result
 
 val request_goal_complete_guarded :

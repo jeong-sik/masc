@@ -139,11 +139,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       say (Reply_tool_approval { keeper; approval_id; attention_id; decision; result })
   | Post_gate_resolution { id; approved; _ } ->
       gate_decided ~id ~approved ~remember_rule:false ~rule_expires_at:None
-  | Post_goal_transition { goal_id; action; _ } -> (
-      let label = Say.make ~ko:"목표 상태 변경됨" ~en:"Goal transitioned" in
-      match action with
-      | Drop -> from_modal (Nav.Goal_drop goal_id) label
-      | Request_complete | Pause | Resume | Block | Unblock | Reopen -> from_screen label)
+  | Post_goal_transition { request; modal_submission_id } ->
+      let result = read (Wire_goal_transition.decode request) in
+      say (Reply_goal_transition { goal_id = request.goal_id; modal_submission_id; result })
   | Post_goal_confirmation { goal_id; _ } ->
       decided Decision_goal_confirmed ~attention_id:("goal:" ^ goal_id) ~target_id:goal_id
         ~send:(fun () -> read Wire_goal_confirmation.decode_confirmed)

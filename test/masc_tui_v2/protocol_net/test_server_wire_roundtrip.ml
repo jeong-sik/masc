@@ -2112,8 +2112,9 @@ let test_wiki_page_embeds_roundtrip () =
 let test_goal_transition_workspace_roundtrip () =
   with_workspace (fun config expected_workspace ->
       let body =
-        Wire_goals.encode_goal_transition ~goal_id:"goal-1"
-          ~action:Wire_goals.Pause ~note:None ~expected_workspace
+        match Wire_goal_transition.drop ~goal_id:"goal-1" ~note:"no longer needed" ~expected_workspace with
+        | Ok request -> Wire_goal_transition.encode request
+        | Error detail -> Alcotest.fail detail
       in
       Alcotest.(check bool)
         "the body names the workspace" true
@@ -2121,7 +2122,7 @@ let test_goal_transition_workspace_roundtrip () =
       match Workspace.validate_expected_workspace ~config body with
       | Ok args ->
           Alcotest.(check (list string))
-            "the Goal tool reads goal_id and action" [ "action"; "goal_id" ]
+            "the Goal tool reads goal_id, action and reason" [ "action"; "goal_id"; "note" ]
             (List.sort String.compare (Yojson.Safe.Util.keys args))
       | Error error ->
           Alcotest.fail (Workspace.expected_workspace_error_message error))
@@ -2154,7 +2155,7 @@ let goal_confirmation_sent ~config proof =
    refuses a confirmation that names another verifier run, and completes the
    Goal for the proof that was read. *)
 let test_goal_confirmation_roundtrip () =
-  with_workspace (fun config _ ->
+  with_workspace (fun config expected_workspace ->
       let goal_id =
         match
           Goal_store.upsert_goal_with_events config
@@ -2165,7 +2166,7 @@ let test_goal_confirmation_roundtrip () =
         | Ok (goal, _, _) -> goal.Goal_store.id
         | Error error -> Alcotest.fail (Goal_store.write_error_to_string error)
       in
-      let node_id =
+      let selected =
         let response =
           Masc_test_graphql.handle_query ~config ~caller:(operator_caller ())
             ~allow_mutations:false
@@ -2178,11 +2179,12 @@ let test_goal_confirmation_roundtrip () =
         | Error e -> Alcotest.fail ("planning decode failed: " ^ e)
         | Ok (snapshot, _) -> (
             match snapshot.Wire_planning.goals with
-            | [ goal ] -> goal.Wire_goals.node_id
+            | [ goal ] -> goal
             | goals ->
                 Alcotest.failf "expected the one Goal, got %d"
                   (List.length goals))
       in
+      let node_id = selected.Wire_goals.node_id in
       let standing () =
         match goal_standing_read ~config ~node_id with
         | Ok standing -> standing
@@ -2204,16 +2206,29 @@ let test_goal_confirmation_roundtrip () =
       let ctx : Masc.Workspace_types.context =
         { config; agent_name = "planner" }
       in
-      succeeds
-        (Masc.Workspace_goals.handle_goal_transition
-           ~actor:(Goal_event_row.Person "planner")
-           ~tool_name:"masc_goal_transition" ~start_time:(Tool_timing.start ())
-           ctx
-           (`Assoc
-              [
-                ("goal_id", `String goal_id);
-                ("action", `String "request_complete");
-              ]));
+      let prepare goal action = match Wire_goal_transition.for_goal ~goal ~action ~expected_workspace with
+        | Ok req -> req | Error _ -> Alcotest.fail "planning did not supply a transition target" in
+      let submit req =
+        let body = Wire_goal_transition.encode req in
+        let result = Masc.Workspace_goals.handle_goal_transition
+            ~actor:(Goal_event_row.Person "planner")
+            ~tool_name:"masc_goal_transition" ~start_time:(Tool_timing.start ()) ctx body in
+        succeeds result;
+        let response = `Assoc ["ok", `Bool true; "result", Tool_result.to_json result] in
+        match Wire_goal_transition.decode req response with
+        | Ok receipt -> receipt
+        | Error detail -> Alcotest.fail ("the server's transition did not decode: " ^ detail)
+      in
+      let pause = prepare selected Pause in
+      let paused = Wire_goals.Paused Resume_executing in
+      Alcotest.(check bool) "the requested phase includes the resume target" true
+        ((submit pause).change = Wire_goal_transition.Phase_changed paused);
+      Alcotest.(check bool) "repeating a pause preserves the existing phase" true
+        ((submit pause).change = Wire_goal_transition.Already_in_phase paused);
+      let resume = prepare { selected with phase = paused } Resume in
+      Alcotest.(check bool) "resume restores the original phase" true
+        ((submit resume).change = Wire_goal_transition.Phase_changed Executing);
+      let submitted = submit (prepare selected Request_complete) in
       let request_id, criterion =
         match Goal_verification.get_record_authoritative config ~goal_id with
         | Ok
@@ -2227,6 +2242,8 @@ let test_goal_confirmation_roundtrip () =
         | Ok (Some _) | Ok None -> Alcotest.fail "no review was asked for"
         | Error e -> Alcotest.fail e
       in
+      Alcotest.(check bool) "the receipt only confirms the verification now pending" true
+        (submitted.change = Wire_goal_transition.Verification_requested request_id);
       succeeds
         (Masc.Workspace_goals.commit_verifier_decision
            ~tool_name:"goal_verifier_commit" ~start_time:(Tool_timing.start ())

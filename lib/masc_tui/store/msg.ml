@@ -1039,6 +1039,11 @@ type http_reply =
       run_id : string;
       result : (Wire_lane_runs.exact_lane_run_detail, http_error) result;
     }
+  | Reply_goal_transition of {
+      goal_id : string;
+      modal_submission_id : int option;
+      result : (Wire_goal_transition.receipt, http_error) result;
+    }
   | Reply_goal_confirmation of {
       goal_id : string;
       result : (Wire_goal_confirmation.standing, http_error) result;

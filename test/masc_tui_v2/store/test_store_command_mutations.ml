@@ -215,7 +215,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       criterion_verdict = Wire_goals.Criterion_valid;
       last_review_note = None;
       last_review_at = None;
-      proof_refusal = Wire_goals.Proof_not_refused;
+      proof = Wire_goals.Proof_idle;
       created_at = None;
       updated_at = None;
       linked_task_count = Observed.known ~observed_at:t0 1;
@@ -712,7 +712,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
              {
                req =
                  Cmd.Post_goal_transition
-                   { goal_id = "goal-101"; action = Wire_goals.Request_complete; _ };
+                   { request = { goal_id = "goal-101"; action = Wire_goals.Request_complete; _ }; _ };
                _;
              } ->
              true
@@ -734,7 +734,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
              {
                req =
                  Cmd.Post_goal_transition
-                   { goal_id = "goal-101"; action = Wire_goals.Pause; _ };
+                   { request = { goal_id = "goal-101"; action = Wire_goals.Pause; _ }; _ };
                _;
              } ->
              true

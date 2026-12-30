@@ -673,8 +673,27 @@ let test_goal_transition_uses_authenticated_actor () =
     let status, _ = post_with_workspace expected_workspace in
     check int "foreign or invalid workspace cannot transition goal" 400 status)
     [ foreign; `Null ];
-  let status, _ = post_with_workspace current in
+  let status, receipt = post_with_workspace current in
   check int "goal transition accepted in its own workspace" 200 status;
+  let check_drop ~noop receipt =
+    let open Yojson.Safe.Util in
+    let tool = member "result" receipt in
+    let data = member "data" tool in
+    check string "the completed transition names its tool" "masc_goal_transition"
+      (member "tool_name" tool |> to_string);
+    check string "the transition has completed" "completed" (member "disposition" tool |> to_string);
+    check bool "repeated drops are distinguishable" noop (member "noop" data |> to_bool);
+    check string "the receipt names the same goal" goal.id (member "goal_id" data |> to_string);
+    check string "the store kept the original reason" "route actor audit"
+      (member "goal" data |> member "last_review_note" |> to_string);
+    check bool "the outbox answered" true
+      (List.mem (member "effect_delivery" data |> member "status" |> to_string) ["delivered"; "deferred"])
+  in
+  check_drop ~noop:false receipt;
+  let again, receipt = post (["expected_workspace", current; "note", `String "different reason"]
+                              @ List.remove_assoc "note" fields) in
+  check int "a repeated drop reads the saved row" 200 again;
+  check_drop ~noop:true receipt;
   let events_path =
     Filename.concat (Workspace_utils.masc_dir config) "goal_events.jsonl"
   in

@@ -35,7 +35,7 @@ let goal ?(verdict = Wire_goals.Criterion_pending) ?(phase = Wire_goals.Executin
   ; criterion_verdict = verdict
   ; last_review_note = None
   ; last_review_at = None
-  ; proof_refusal = Wire_goals.Proof_not_refused
+  ; proof = Wire_goals.Proof_idle
   ; created_at = None
   ; updated_at = None
   ; linked_task_count = Observed.absent }

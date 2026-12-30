@@ -143,7 +143,48 @@ let gate_writes () =
   restore (restored 0) (Some (Journal_restored { uncertain = 0; skipped = 0 })) Toast_success;
   restore (restored 1) (Some (Journal_restored { uncertain = 0; skipped = 1 })) Toast_warning
 
+let goal_drop () =
+  with_writes @@ fun post ->
+  let m = Model.initial ~auth_session:Rbac.admin_session () in
+  let expected_workspace = { Wire_common.base_path = "/tmp/a"; masc_root = "/tmp/a/.masc" } in
+  let request = match Wire_goal_transition.drop ~expected_workspace ~goal_id:"ship" ~note:"no buyers" with
+    | Ok req -> req | Error reason -> Alcotest.fail reason
+  in
+  let m, _ = Nav_forms.open_inline_modal m (Nav.Goal_drop "ship") in
+  let modal = match m.inline_modal with
+    | Some modal -> Modal_form.modal_update_active_field (fun _ -> "no buyers") modal
+    | None -> Alcotest.fail "missing goal drop form"
+  in
+  let id, pending = Model.modal_mark_submitting_with_id modal m in
+  let req = Cmd.Post_goal_transition { request; modal_submission_id = Some id } in
+  let receipt ?(target = "ship") ?(phase = "dropped") ?(reason = "no buyers") ?(noop = false)
+      ?(delivery = `Assoc ["status", `String "delivered"]) () =
+    let goal = `Assoc ["id", `String target; "phase", `String phase; "last_review_note", `String reason] in
+    let data = `Assoc ["status", `String "ok"; "goal_id", `String "ship"; "action", `String "drop";
+                       "goal", goal; "noop", `Bool noop; "effect_delivery", delivery] in
+    `Assoc ["ok", `Bool true; "result", `Assoc ["tool_name", `String "masc_goal_transition";
+             "disposition", `String "completed"; "data", data]]
+  in
+  let confirm reply level keep =
+    let _, after, cmds = post pending req reply in
+    Alcotest.(check bool) "only the submitted change can close the form" true
+      ((match after.inline_modal with
+        | None -> not keep
+        | Some form ->
+            keep && not form.submitting && Option.is_some form.error
+            && Modal_form.modal_field_value ~key:"note" form = "no buyers")
+       && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds)
+       && match after.toast with Some t -> t.level = level | None -> false)
+  in
+  List.iter (fun reply -> confirm reply Model.Toast_warning true)
+    [ `Assoc ["ok", `Bool true]; receipt ~phase:"executing" (); receipt ~target:"another" ();
+      receipt ~reason:"old" (); receipt ~noop:true ~reason:"old" (); receipt ~delivery:`Null () ];
+  confirm (receipt ~delivery:(`Assoc ["status", `String "deferred"; "durable_retry", `Bool true;
+                                      "detail", `String "outbox busy"]) ()) Model.Toast_warning false;
+  confirm (receipt ()) Model.Toast_success false
+
 let suites =
   [ "decision_receipts",
-    [ Alcotest.test_case "Ask and Gate replies distinguish resolution from rule and audit" `Quick decisions;
+    [ Alcotest.test_case "Goal drops require the intended reason, phase and outbox disposition" `Quick goal_drop;
+      Alcotest.test_case "Ask and Gate replies distinguish resolution from rule and audit" `Quick decisions;
       Alcotest.test_case "Gate and recovery writes distinguish commitment, audit and skipped rows" `Quick gate_writes ] ]

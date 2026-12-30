@@ -304,17 +304,23 @@ export function WizardDone(props: WizardDoneProps) {
         />
       `}
 
-      ${endpoint !== null && html`
-        <${SenderExample} completion=${completion} endpoint=${endpoint} held=${held} secret=${secret}
-          fill=${fillExample} onFill=${setFillExample} />
-      `}
+      ${replacing ? html`
+        <p className="pb-wiz-hint" role="status">
+          서명 키 등록을 확인한 뒤 발신자를 설정하세요.
+        </p>
+      ` : html`
+        ${endpoint !== null && html`
+          <${SenderExample} completion=${completion} endpoint=${endpoint} held=${held} secret=${secret}
+            fill=${fillExample} onFill=${setFillExample} />
+        `}
 
-      <div className="pb-wiz-box">
-        <span className="pb-wiz-label">다음에 이렇게 쓰세요</span>
-        <ol className="pb-wiz-checklist">
-          ${(registered === null ? words.setupSteps : [registered]).map((line, i) => html`<li key=${i}>${line}</li>`)}
-        </ol>
-      </div>
+        <div className="pb-wiz-box">
+          <span className="pb-wiz-label">다음에 이렇게 쓰세요</span>
+          <ol className="pb-wiz-checklist">
+            ${(registered === null ? words.setupSteps : [registered]).map((line, i) => html`<li key=${i}>${line}</li>`)}
+          </ol>
+        </div>
+      `}
 
       <div className="pb-wiz-foot">
         <button

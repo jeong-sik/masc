@@ -240,13 +240,13 @@ describe('Keeper channel bindings', () => {
     // The narrow row places the marks as one box, so both strips sit in it, channels first.
     expect([...(view.container.querySelector('[data-keeper="alpha"] .kp-roster-marks')?.children ?? [])].map((strip) => strip.className))
       .toEqual(['kp-channels', 'kp-identity'])
-    // alpha is bound through two connectors: two of the four slots are left, one of them for the count.
+    // alpha is bound through two connectors: one of the three slots is left, taken by the count.
     expect(chipsOf(view.container.querySelector('[data-keeper="alpha"]'))).toHaveLength(2)
-    expect(services_of('alpha')).toEqual(['atlassian'])
-    expect(folded('alpha')).toBe('+3')
-    // beta is bound through one: three slots are left.
-    expect(services_of('beta')).toEqual(['atlassian', 'datadog'])
-    expect(folded('beta')).toBe('+2')
+    expect(services_of('alpha')).toEqual([])
+    expect(folded('alpha')).toBe('+4')
+    // beta is bound through one: two slots are left, one mark plus the count.
+    expect(services_of('beta')).toEqual(['atlassian'])
+    expect(folded('beta')).toBe('+3')
   })
 
   it('marks the header of the open Keeper too', async () => {

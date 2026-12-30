@@ -1,25 +1,25 @@
 /* 1-line scannable row surface for multi-item Jira, GitHub, Linear, and Zendesk lists. */
 
 :is(.cr-scan-card, .connector-grid) {
-  --cr-pill-done-bg: light-dark(oklch(0.915 0.075 130), color-mix(in oklch, var(--ok-fg) 18%, var(--bg-1)));
-  --cr-pill-done-fg: light-dark(oklch(0.32 0.095 134), var(--ok-fg));
-  --cr-pill-resolved-bg: light-dark(oklch(0.915 0.055 202), color-mix(in oklch, oklch(0.78 0.11 198) 18%, var(--bg-1)));
+  --cr-pill-done-bg: color-mix(in oklab, var(--ok-fg) 14%, var(--bg-1));
+  --cr-pill-done-fg: var(--ok-fg);
   --cr-pill-resolved-fg: light-dark(oklch(0.33 0.095 206), oklch(0.82 0.11 198));
-  --cr-pill-progress-bg: light-dark(oklch(0.915 0.055 248), color-mix(in oklch, var(--info-fg) 18%, var(--bg-1)));
-  --cr-pill-progress-fg: light-dark(oklch(0.34 0.125 252), var(--info-fg));
-  --cr-pill-open-bg: light-dark(oklch(0.945 0.006 75), var(--bg-2));
-  --cr-pill-open-fg: light-dark(oklch(0.36 0.01 70), var(--fg-2));
-  --cr-pill-merged-bg: light-dark(oklch(0.92 0.055 302), color-mix(in oklch, var(--stalled-fg) 20%, var(--bg-1)));
-  --cr-pill-merged-fg: light-dark(oklch(0.36 0.14 302), var(--stalled-fg));
-  --cr-pill-closed-bg: light-dark(oklch(0.93 0.055 24), color-mix(in oklch, var(--err-fg) 18%, var(--bg-1)));
-  --cr-pill-closed-fg: light-dark(oklch(0.40 0.145 24), var(--err-fg));
-  --cr-pill-warn-bg: light-dark(oklch(0.935 0.065 85), color-mix(in oklch, var(--warn-fg) 18%, var(--bg-1)));
-  --cr-pill-warn-fg: light-dark(oklch(0.38 0.115 72), var(--warn-fg));
+  --cr-pill-resolved-bg: color-mix(in oklab, var(--cr-pill-resolved-fg) 14%, var(--bg-1));
+  --cr-pill-progress-bg: color-mix(in oklab, var(--info-fg) 14%, var(--bg-1));
+  --cr-pill-progress-fg: var(--info-fg);
+  --cr-pill-open-bg: var(--bg-2);
+  --cr-pill-open-fg: var(--fg-2);
+  --cr-pill-merged-bg: color-mix(in oklab, var(--stalled-fg) 14%, var(--bg-1));
+  --cr-pill-merged-fg: var(--stalled-fg);
+  --cr-pill-closed-bg: color-mix(in oklab, var(--err-fg) 14%, var(--bg-1));
+  --cr-pill-closed-fg: var(--err-fg);
+  --cr-pill-warn-bg: color-mix(in oklab, var(--warn-fg) 14%, var(--bg-1));
+  --cr-pill-warn-fg: var(--warn-fg);
 }
 
 /* Double-framed surface around scannable 1-line lists in Timeline and Chat. */
 .connector-results:is([data-in-timeline], [data-in-chat]):has(.cr-scan-card) {
-  background: light-dark(color-mix(in oklch, var(--bg-0) 65%, var(--bg-1)), color-mix(in oklch, var(--bg-0) 55%, var(--bg-1)));
+  background: color-mix(in oklab, var(--bg-0) 60%, var(--bg-1));
   border: 1px solid var(--line-1);
   border-radius: var(--radius-xl);
   padding: var(--sp-3);
@@ -31,8 +31,8 @@
 }
 
 .cr-scan-card {
-  --cr-row-hover: light-dark(oklch(0.962 0.006 245), color-mix(in oklch, var(--fg-1) 5%, transparent));
-  --cr-row-open: light-dark(oklch(0.968 0.015 245), color-mix(in oklch, var(--info-fg) 7%, var(--bg-1)));
+  --cr-row-hover: color-mix(in oklab, var(--fg-1) 5%, transparent);
+  --cr-row-open: color-mix(in oklab, var(--info-fg) 7%, var(--bg-1));
 
   background: var(--bg-1);
   border: 1px solid var(--line-1);

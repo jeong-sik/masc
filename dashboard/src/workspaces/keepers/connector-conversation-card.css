@@ -180,7 +180,7 @@
 }
 
 .ct-burst[data-flow="out"] {
-  background: light-dark(oklch(0.968 0.015 245), color-mix(in oklch, var(--info-fg) 7%, var(--bg-1)));
+  background: color-mix(in oklab, var(--info-fg) 7%, var(--bg-1));
   box-shadow: inset 3px 0 0 var(--info-fg);
 }
 

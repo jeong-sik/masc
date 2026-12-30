@@ -2,6 +2,7 @@ import { createElement, useMemo, type ReactNode } from 'react'
 import { Marked } from 'marked'
 import { sanitizeHtml } from '../../lib/dompurify'
 import { html } from '../../lib/html'
+import { cjkMarkdownExtension } from '../../lib/markdown-cjk'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { parseUrl } from '../../lib/parse-url'
 import { codeElement, ConnectorCode, markdownCode } from './connector-prose'
@@ -19,7 +20,7 @@ const taskMark = (checked: boolean) => checked ? '☑ ' : '☐ '
 const markdown = new Marked({
   async: false, gfm: true,
   renderer: { code: markdownCode, checkbox: ({ checked }) => taskMark(checked) },
-})
+}).use(cjkMarkdownExtension)
 
 function integer(raw: unknown) {
   const value = typeof raw === 'string' && /^-?\d+$/.test(raw.trim()) ? Number(raw) : raw

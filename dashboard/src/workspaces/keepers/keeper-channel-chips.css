@@ -33,7 +33,8 @@
 .kp-channel-mark[data-warns="true"] {
   color: var(--warn-fg);
   /* Beside coloured marks the tone alone does not stand out. */
+  padding: var(--sp-0);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-border);
   border-radius: var(--radius-xs);
-  outline: 1px solid currentColor;
-  outline-offset: 1px;
 }

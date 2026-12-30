@@ -360,10 +360,10 @@ describe('Keeper Add-on subscriptions', () => {
     expect(more?.textContent?.trim()).toBe('+2')
     // The count names the marks it folds.
     expect(more?.getAttribute('title')?.split('\n').map((line) => line.split(' · ')[0])).toEqual(['Browser', 'gone'])
-    // The Add-on mark takes none of the slots: one channel still leaves the services three.
+    // The Add-on mark takes none of the slots: one channel still leaves the services two.
     expect([...(alpha?.querySelectorAll('.kp-identity-mark') ?? [])].map((chip) => chip.getAttribute('data-provider')))
-      .toEqual(['atlassian', 'datadog'])
-    expect(alpha?.querySelector('.kp-identity-more')?.textContent?.trim()).toBe('+2')
+      .toEqual(['atlassian'])
+    expect(alpha?.querySelector('.kp-identity-more')?.textContent?.trim()).toBe('+3')
 
     // A Keeper that only subscribes gets the box for that one strip, and no count.
     expect(strips('beta')).toEqual(['kp-addons'])

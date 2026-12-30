@@ -37,7 +37,7 @@ const WAITING_UNREAD_MARKER = '대기 ?'
  * slot at least. So a row draws one mark more than this only when a Keeper is bound through as many
  * connectors as there are slots and is attached to a service as well.
  */
-const ROSTER_MARK_SLOTS = 4
+const ROSTER_MARK_SLOTS = 3
 
 /**
  * How many of the Add-ons a Keeper has saved subscriptions to a row draws, after the channels and the services and

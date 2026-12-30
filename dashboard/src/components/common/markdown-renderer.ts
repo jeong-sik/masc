@@ -23,6 +23,7 @@ import { MediaLightbox, type MediaLightboxContent } from './media-lightbox'
 import { authSession, canWriteWorkspaceContent, sessionEpoch } from '../../core/auth'
 import { sanitizeHtml } from '../../lib/dompurify'
 import { escapeHtml } from '../../lib/html-escape'
+import { cjkMarkdownExtension, inlineMathMaskHook } from '../../lib/markdown-cjk'
 import {
   hasWorkspaceMediaPrefix,
   isValidPublishedArtifactId,
@@ -376,7 +377,7 @@ const blockTokenizer: TokenizerObject = {
   },
 }
 
-const md = new Marked({ gfm: true, breaks: false }).use({
+const md = new Marked({ gfm: true, breaks: false }).use(cjkMarkdownExtension, inlineMathMaskHook, {
   tokenizer: blockTokenizer,
   renderer: documentRenderer,
   extensions: [blockMathExtension, inlineMathExtension, obsidianEmbedExtension],
@@ -594,7 +595,7 @@ const thinkBlock = {
   },
 }
 
-const chatMarkdown = new Marked({ gfm: true, breaks: true }).use({
+const chatMarkdown = new Marked({ gfm: true, breaks: true }).use(cjkMarkdownExtension, inlineMathMaskHook, {
   tokenizer: blockTokenizer,
   renderer: documentRenderer,
   extensions: [thinkBlock, blockMathExtension, inlineMathExtension, obsidianEmbedExtension],
@@ -610,7 +611,7 @@ export const renderMarkdown = memoizeLru(renderMarkdownUncached, { max: MARKDOWN
 // The same chat grammar, with a link preview slot for a line that is one bare
 // URL. Text inside a <think> block still renders through `chatMarkdown`, so
 // those lines keep the plain link.
-const chatMarkdownWithLinkPreviews = new Marked({ gfm: true, breaks: true }).use({
+const chatMarkdownWithLinkPreviews = new Marked({ gfm: true, breaks: true }).use(cjkMarkdownExtension, inlineMathMaskHook, {
   tokenizer: blockTokenizer,
   renderer: chatRendererWithLinkPreviews,
   extensions: [thinkBlock, blockMathExtension, inlineMathExtension, obsidianEmbedExtension],

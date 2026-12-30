@@ -421,4 +421,84 @@ describe('Lanes picture card polarity isolation and WCAG 2.1 AA contrast', () =>
       }
     }
   })
+
+  it('keeps surface-invariant inline <code> >= 4.5:1 AA across all 21 dashboard themes x 3 surfaces and all 19 look-card variants', () => {
+    const tokensCss = readFileSync(resolve(LOOKS_DIR, '../../../styles/tokens.generated.css'), 'utf8')
+    const userPrefsCss = readFileSync(resolve(LOOKS_DIR, '../../../styles/user-prefs.css'), 'utf8')
+    const primitivesCss = readFileSync(resolve(LOOKS_DIR, '../../../styles/primitives.css'), 'utf8')
+    const inlineCodeDecls = collectMatchingDecls(primitivesCss, (s) => s === '.markdown-content :not(pre) > code')
+    const inlineCodeBgExpr = inlineCodeDecls.background
+    const inlineCodeFgExpr = inlineCodeDecls.color ?? 'var(--fg-1)'
+    expect(inlineCodeBgExpr).toBeTruthy()
+
+    const baseDark = collectMatchingDecls(tokensCss, (s) => s === ':root')
+    const baseLight = { ...baseDark, ...collectMatchingDecls(tokensCss, (s) => s === '[data-theme="light"]') }
+    const hcDark = { ...baseDark, ...collectMatchingDecls(tokensCss, (s) => s === ':root[data-contrast="high"]') }
+    const hcLight = { ...baseLight, ...collectMatchingDecls(tokensCss, (s) => s === '[data-theme="light"][data-contrast="high"]') }
+
+    const allDashboardThemes: ReadonlyArray<readonly [string, ColorScheme, Readonly<Record<string, string>>]> = [
+      ['dark', 'dark', baseDark],
+      ['light', 'light', baseLight],
+      ['midnight', 'dark', { ...baseDark, ...collectMatchingDecls(userPrefsCss, (s) => s.includes('midnight')) }],
+      ['ash', 'dark', { ...baseDark, ...collectMatchingDecls(userPrefsCss, (s) => s.includes('ash')) }],
+      ['paper-sepia', 'light', { ...baseLight, ...collectMatchingDecls(userPrefsCss, (s) => s.includes('paper-sepia')) }],
+      ['hc-dark', 'dark', hcDark],
+      ['hc-light', 'light', hcLight],
+      ...PICTURE_THEMES.map((id): readonly [string, ColorScheme, Readonly<Record<string, string>>] => {
+        const scheme: ColorScheme = THEMES[id].scheme
+        const themeCss = readFileSync(resolve(LOOKS_DIR, `../../../styles/looks/${id}/theme.css`), 'utf8')
+        const base = scheme === 'light' ? baseLight : baseDark
+        return [`look:${id}`, scheme, { ...base, ...collectMatchingDecls(themeCss, (s) => s === `:root[data-dashboard-look="${id}"]`) }]
+      }),
+    ]
+
+    for (const [name, scheme, tokens] of allDashboardThemes) {
+      for (const surface of ['--bg-1', '--bg-2', '--bg-3'] as const) {
+        const parentBg = oklabToSrgb(resolveExpr(`var(${surface})`, tokens, scheme).oklab)
+        const chipBg = compositeOver(resolveExpr(inlineCodeBgExpr!, tokens, scheme), parentBg)
+        const chipFg = compositeOver(resolveExpr(inlineCodeFgExpr, tokens, scheme), chipBg)
+        expect(contrastRatio(chipFg, chipBg), `${name} inline code on ${surface}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+
+    for (const variant of CARD_VARIANTS) {
+      const { scheme, tokens } = resolveCardContext(variant, OUTER_THEMES[0]![1])
+      const cardBg = oklabToSrgb(resolveExpr('var(--bg-1)', tokens, scheme).oklab)
+      const chipBg = compositeOver(resolveExpr(inlineCodeBgExpr!, tokens, scheme), cardBg)
+      const chipFg = compositeOver(resolveExpr(inlineCodeFgExpr, tokens, scheme), chipBg)
+      expect(contrastRatio(chipFg, chipBg), `${variant.label} inline code on card`).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('keeps world-live --wl-beacon at >= 3.0:1 UI contrast on all 5 light looks and scoped off light-surface root', () => {
+    const tokensCss = readFileSync(resolve(LOOKS_DIR, '../../../styles/tokens.generated.css'), 'utf8')
+    const liveWorldCss = readFileSync(resolve(LOOKS_DIR, '../../knowledge/world-live/live-world.css'), 'utf8')
+    const baseDark = collectMatchingDecls(tokensCss, (s) => s === ':root')
+    const baseLight = { ...baseDark, ...collectMatchingDecls(tokensCss, (s) => s === '[data-theme="light"]') }
+
+    // `.wl-world[data-illustration]` must not override `--wl-beacon` at the root with a pale dark-only yellow.
+    const rootIllusDecls = collectMatchingDecls(liveWorldCss, (s) => s === '.wl-world[data-illustration]')
+    expect(rootIllusDecls['--wl-beacon']).toBeUndefined()
+
+    const worldRootDecls = collectMatchingDecls(liveWorldCss, (s) => s === '.wl-world')
+    const beaconExpr = worldRootDecls['--wl-beacon']
+    expect(beaconExpr).toBeTruthy()
+
+    const lightLooks = PICTURE_THEMES.filter((id) => THEMES[id].scheme === 'light')
+    expect(lightLooks).toHaveLength(5)
+    for (const id of lightLooks) {
+      const themeCss = readFileSync(resolve(LOOKS_DIR, `../../../styles/looks/${id}/theme.css`), 'utf8')
+      const tokens: Record<string, string> = {
+        ...baseLight,
+        ...collectMatchingDecls(themeCss, (s) => s === `:root[data-dashboard-look="${id}"]`),
+      }
+      // Standard brass accent maps --brass-1 to --theme-accent (user-prefs.css).
+      if (tokens['--theme-accent']) tokens['--brass-1'] = tokens['--theme-accent']
+      for (const surface of ['--bg-1', '--bg-2'] as const) {
+        const bg = oklabToSrgb(resolveExpr(`var(${surface})`, tokens, 'light').oklab)
+        const beacon = compositeOver(resolveExpr(beaconExpr!, tokens, 'light'), bg)
+        expect(contrastRatio(beacon, bg), `world-live --wl-beacon on look:${id} ${surface}`).toBeGreaterThanOrEqual(3.0)
+      }
+    }
+  })
 })

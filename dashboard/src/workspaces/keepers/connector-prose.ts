@@ -4,6 +4,7 @@ import { HighlightedCodeBlock } from '../../components/common/rich-code-preview'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { sanitizeHtml } from '../../lib/dompurify'
 import { html } from '../../lib/html'
+import { cjkMarkdownExtension } from '../../lib/markdown-cjk'
 import { parseUrl } from '../../lib/parse-url'
 import { serviceLink } from './connector-model'
 import './connector-prose.css'
@@ -31,7 +32,7 @@ const parser = new Marked({
     checkbox: ({ checked }) => `<span class="task-mark">${checked ? '☑' : '☐'}</span> `,
     image: ({ text }) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
   },
-})
+}).use(cjkMarkdownExtension)
 
 // A link in a GitHub file resolves inside its repository. A leading slash
 // names the repository root, not the root of github.com.

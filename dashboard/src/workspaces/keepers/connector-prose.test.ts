@@ -329,4 +329,18 @@ describe('GitHub discussion and change provenance', () => {
       view.unmount()
     }
   })
+
+  it('applies CJK range-tilde, tilde-adjacent codespan, and particle-flanked emphasis rules', () => {
+    const source = '2026-12-30T02:22Z~02:23Z / 11:22~11:23 KST (`02:22:52Z`~`02:23:09Z` 실측) · **`askda8cb91da9e36883`**을 · ~~구버전~~'
+    const view = render(html`<${ConnectorProse} source=${source} />`)
+    expect(Array.from(view.container.querySelectorAll('del'), el => el.textContent)).toEqual(['구버전'])
+    expect(Array.from(view.container.querySelectorAll('code'), el => el.textContent)).toEqual([
+      '02:22:52Z',
+      '02:23:09Z',
+      'askda8cb91da9e36883',
+    ])
+    expect(view.container.querySelector('strong > code')?.textContent).toBe('askda8cb91da9e36883')
+    expect(view.container.textContent).not.toContain('**')
+    expect(view.container.textContent).not.toContain('`')
+  })
 })

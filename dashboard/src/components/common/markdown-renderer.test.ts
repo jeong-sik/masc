@@ -1077,3 +1077,107 @@ describe('MarkdownContent collapsible long code blocks', () => {
     }
   })
 })
+
+describe('MarkdownContent Korean / CJK range tilde, backtick, and emphasis handling', () => {
+  it.each([false, true])('preserves Korean range tildes, tilde-adjacent codespans, and CJK-flanked emphasis (document=%s)', (documentMode) => {
+    const container = window.document.createElement('div')
+    try {
+      const sample = [
+        '2026-12-30T02:22Z~02:23Z / 11:22~11:23 KST (`02:22:52Z`~`02:23:09Z` 실측)',
+        '',
+        '10~20개, 30~40개 및 ~근사치~ 는 유지되고 ~~취소선~~과 ~~`old`~~을 지운다.',
+        '',
+        '**`askda8cb91da9e36883`**을 확인하고 **(테스트)**을 거쳐 **100%**를 달성했다.',
+        '',
+        '앞**`code`**뒤 · **`02:22:52Z`**~**`02:23:09Z`** · **외부 (**내부**) 끝** · **$a * b$**을',
+        '',
+        '**"내부"**을 · **\'내부\'**을 · **외부 "**내부**" 끝** · ~~외부 "~~내부~~" 끝~~',
+      ].join('\n')
+
+      render(h(MarkdownContent, { document: documentMode, text: sample }), { container })
+
+      const paragraphs = Array.from(container.querySelectorAll('p'))
+      expect(paragraphs).toHaveLength(5)
+
+      // 1. Single-tilde ranges do not trigger <del>, and tilde immediately before `` ` `` keeps both codespans.
+      expect(paragraphs[0]!.querySelectorAll('del')).toHaveLength(0)
+      expect(Array.from(paragraphs[0]!.querySelectorAll('code'), el => el.textContent)).toEqual([
+        '02:22:52Z',
+        '02:23:09Z',
+      ])
+      expect(paragraphs[0]!.textContent).toBe('2026-12-30T02:22Z~02:23Z / 11:22~11:23 KST (02:22:52Z~02:23:09Z 실측)')
+
+      // 2. Double-tilde strikethrough still works including CJK right-flanking around inline code.
+      expect(Array.from(paragraphs[1]!.querySelectorAll('del'), el => el.textContent)).toEqual(['취소선', 'old'])
+      expect(paragraphs[1]!.querySelector('del > code')?.textContent).toBe('old')
+      expect(paragraphs[1]!.textContent).toContain('10~20개, 30~40개 및 ~근사치~')
+
+      // 3. Bold around inline code, parens, and punctuation attaches directly to Korean particles without raw **.
+      expect(Array.from(paragraphs[2]!.querySelectorAll('strong'), el => el.textContent)).toEqual([
+        'askda8cb91da9e36883',
+        '(테스트)',
+        '100%',
+      ])
+      expect(paragraphs[2]!.querySelector('strong > code')?.textContent).toBe('askda8cb91da9e36883')
+      expect(paragraphs[2]!.textContent).not.toContain('**')
+
+      // 4. Opening after CJK, tilde between bold codespans, nested bold, and inline math inside bold.
+      expect(paragraphs[3]!.textContent).not.toContain('**')
+      expect(Array.from(paragraphs[3]!.querySelectorAll('strong > code'), el => el.textContent)).toEqual([
+        'code',
+        '02:22:52Z',
+        '02:23:09Z',
+      ])
+      expect(paragraphs[3]!.querySelector('strong > strong')?.textContent).toBe('내부')
+      expect(paragraphs[3]!.querySelector('strong > .masc-math-slot')?.getAttribute('data-masc-math-tex'))
+        .toBe(encodeURIComponent('a * b'))
+
+      // 5. Quoted CJK emphasis and nested emphasis/strikethrough after space-preceded quotes.
+      expect(paragraphs[4]!.textContent).not.toContain('**')
+      expect(paragraphs[4]!.textContent).not.toContain('~~')
+      expect(Array.from(paragraphs[4]!.querySelectorAll(':scope > strong'), el => el.textContent)).toEqual([
+        '"내부"',
+        "'내부'",
+        '외부 "내부" 끝',
+      ])
+      expect(paragraphs[4]!.querySelector('strong > strong')?.textContent).toBe('내부')
+      expect(paragraphs[4]!.querySelector(':scope > del')?.textContent).toBe('외부 "내부" 끝')
+      expect(paragraphs[4]!.querySelector('del > del')?.textContent).toBe('내부')
+    } finally {
+      render(null, { container })
+    }
+  })
+
+  it.each([false, true])('keeps underscores, ASCII intraword punct, escapes, URLs, and code fences untouched (document=%s)', (documentMode) => {
+    const container = window.document.createElement('div')
+    try {
+      const sample = [
+        'foo_bar_baz 한글_변수_이름',
+        '',
+        'a**(b)**c',
+        '',
+        '\\*\\*`code`\\*\\*을',
+        '',
+        'https://example.com/a**b**c',
+        '',
+        '```md',
+        '**`code`**을 10~20~30',
+        '```',
+      ].join('\n')
+
+      render(h(MarkdownContent, { document: documentMode, text: sample }), { container })
+
+      const paragraphs = Array.from(container.querySelectorAll('p'))
+      expect(paragraphs).toHaveLength(4)
+      expect(container.querySelectorAll('em, strong, del')).toHaveLength(0)
+      expect(paragraphs[0]!.textContent).toBe('foo_bar_baz 한글_변수_이름')
+      expect(paragraphs[1]!.textContent).toBe('a**(b)**c')
+      expect(paragraphs[2]!.querySelector('code')?.textContent).toBe('code')
+      expect(paragraphs[2]!.textContent).toBe('**code**을')
+      expect(paragraphs[3]!.querySelector('a')?.getAttribute('href')).toBe('https://example.com/a**b**c')
+      expect(container.querySelector('pre code')?.textContent).toContain('**`code`**을 10~20~30')
+    } finally {
+      render(null, { container })
+    }
+  })
+})

@@ -142,7 +142,6 @@ val workspace_memory_curator : string
 val workspace_memory_search : string
 
 val panel_judge : string
-val panel_judge_meta : string
 val panel_judge_output : string
 val mcp_full : string
 val mcp_managed_agent : string

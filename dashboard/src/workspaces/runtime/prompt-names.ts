@@ -85,7 +85,6 @@ const GROUPS: readonly PromptGroupSpec[] = [
     usedFrom: '응답 비교 모듈이 구조화된 결과를 요청할 때 쓰는 공통 서식입니다. 각 모듈의 지시문은 Patchbay의 「모델 흐름」에서 바꿉니다.',
     prompts: [
       ['panel.judge', '질문과 수집된 응답', '비교 모델에 질문과 응답을 어떻게 보여 줄지 정합니다.'],
-      ['panel.judge.meta', '앞선 비교 결과', '수집한 비교 결과를 다음 비교 모델에 전달할 때 씁니다.'],
       ['panel.judge.output', '판단 기준과 응답 형식', '비교 모델이 근거를 살피는 기준과 JSON으로 답하는 방법을 정합니다.'],
     ],
   },

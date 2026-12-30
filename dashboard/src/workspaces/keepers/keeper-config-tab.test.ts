@@ -1160,8 +1160,15 @@ describe('Keeper connections', () => {
     expect(saveClient.getAttribute('aria-disabled')).toBe('true')
 
     act(() => { bumpSessionEpoch() })
-    await waitFor(() => expect(saveClient.getAttribute('aria-disabled')).toBe('false'))
-    resolveClient!(json({ ok: true }))
+    // The form went with the session that typed the secret. The next one opens its own while the old request hangs.
+    expect(saveClient.isConnected).toBe(false)
+    fireEvent.click(view.getByRole('button', { name: 'Slack 앱 설정' }))
+    const clientId = view.getByLabelText('OAuth Client ID') as HTMLInputElement
+    fireEvent.input(clientId, { target: { value: 'cid-2' } })
+    expect(view.getByRole('button', { name: '공용 앱 저장' }).getAttribute('aria-disabled')).toBe('false')
+    // The answer to the old request does not close it.
+    await act(async () => { resolveClient!(json({ ok: true })) })
+    expect(clientId.isConnected && clientId.value).toBe('cid-2')
   })
 
   it('drops stale named-account refresh settlement after an A->B->A lock toggle within the same epoch', async () => {

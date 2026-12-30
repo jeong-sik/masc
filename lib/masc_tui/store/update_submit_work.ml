@@ -67,13 +67,13 @@ let overrule_harness form ~notes_hash =
   in
   let* verdict =
     match String.lowercase_ascii (Form.text form "verdict") with
-    | "approve" -> Ok `Approve
-    | "reject" -> Ok `Reject
+    | "approve" -> Ok Wire_verification.Harness_approve
+    | "reject" -> Ok Wire_verification.Harness_reject
     | _ -> Error "Verdict must be 'approve' or 'reject'"
   in
-  Form.post form
-    (Cmd.Post_harness_overrule
-       { notes_hash; verdict; reason = Form.text form "reason" })
+  Form.post_numbered form (fun modal_submission_id ->
+    Cmd.Post_harness_overrule
+       { notes_hash; verdict; modal_submission_id; reason = Form.text form "reason" })
 
 let default_task_priority = 3
 

@@ -10,6 +10,11 @@ import { HarnessCorrections } from './harness-corrections'
 const first = 'a'.repeat(64)
 const second = 'b'.repeat(64)
 
+const recorded = (change: Record<string, unknown> = {}) => Response.json({
+  ok: true, state: 'recorded', notes_hash: first, verdict: 'reject',
+  shares_submitted_note: false, follow_up: 'completed', ...change,
+})
+
 function judgment(notesHash: string, taskId: string, decision: 'APPROVE' | 'REJECT' | null = null, sharesSubmittedNote = false) {
   return {
     verdict: {
@@ -136,7 +141,7 @@ describe('reviewing a model decision in Tasks', () => {
     expect(write).toHaveBeenCalledWith({ notes_hash: second, verdict: 'reject', reason: '실행 결과 없음' })
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.getByRole('dialog')).toBeTruthy()
-    save.resolve(Response.json({ ok: true }))
+    save.resolve(recorded({ notes_hash: second }))
     expect(await screen.findByText(/다시 읽은 판정과 일치/)).toBeTruthy()
     expect(screen.getByText(/관리자 판정 · 반려/)).toBeTruthy()
     expect(button('판정 기록').disabled).toBe(true)
@@ -144,11 +149,36 @@ describe('reviewing a model decision in Tasks', () => {
     expect(fetch).toHaveBeenCalledTimes(3)
   })
 
+  it.each([
+    { notes_hash: second }, { verdict: 'approve' }, { shares_submitted_note: true },
+    { ok: false }, { error: 'not recorded' }, { state: 'pending' }, { follow_up: null },
+  ])('preserves the draft on a conflicting write result %j', async patch => {
+    const { read, write } = serve(history(), recorded(patch), history())
+    open()
+    fireEvent.click(await draft())
+    expect(await screen.findByText(/저장 결과를 확인할 수 없습니다/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '판정 기록' })).toBeNull()
+    expect(read).toHaveBeenCalledTimes(1)
+    fireEvent.click(button('판정 다시 읽기'))
+    const restored = await screen.findByRole<HTMLTextAreaElement>('textbox')
+    expect(restored.value).toBe('  다시 확인함  ')
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a committed label even if the follow-up failed', async () => {
+    const { read, write } = serve(history(), recorded({ follow_up: 'unconfirmed' }), history())
+    open()
+    fireEvent.click(await draft())
+    expect(await screen.findByText(/판정을 기록했습니다.*후속 처리 결과/)).toBeTruthy()
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
   it('loads a single preview on demand, shares the exact text and lets the next label withdraw it', async () => {
     const text = '자료 수집 완료.\n표 이름은 "새벽"입니다. '
     const withNote = judgment(first, 'task-one', 'REJECT', true)
-    const { notes, write } = serve(history(), preview(text), Response.json({ ok: true }), history([withNote]),
-      Response.json({ ok: true }), history([judgment(first, 'task-one', 'REJECT')]))
+    const { notes, write } = serve(history(), preview(text), recorded({ shares_submitted_note: true }), history([withNote]),
+      recorded(), history([judgment(first, 'task-one', 'REJECT')]))
     open()
     const save = await draft()
     expect(notes).not.toHaveBeenCalled()
@@ -173,7 +203,7 @@ describe('reviewing a model decision in Tasks', () => {
   it.each([false, true])('forgets a checked quote on collapse even if reopened (%s)', async reopen => {
     const text = '내용이 같은 제출문'
     const { write } = serve(history(), preview(text), ...(reopen ? [preview(text)] : []),
-      Response.json({ ok: true }), history())
+      recorded(), history())
     open()
     const save = await draft()
     const toggle = button('제출문 확인')
@@ -196,7 +226,7 @@ describe('reviewing a model decision in Tasks', () => {
 
   it('drops a delayed preview and a checked quotation when the submission changes', async () => {
     const late = pending()
-    const { notes, write } = serve(history(), late.promise, preview('두 번째 글'), Response.json({ ok: true }), history())
+    const { notes, write } = serve(history(), late.promise, preview('두 번째 글'), recorded(), history())
     open()
     await draft()
     fireEvent.click(button('제출문 확인'))
@@ -236,7 +266,7 @@ describe('reviewing a model decision in Tasks', () => {
 
   it('distinguishes a failed read from no note and still records a decision on its own', async () => {
     const { write } = serve(history(), Response.json({ errors: [{ message: 'source missing' }] }),
-      preview(null), Response.json({ ok: true }), history())
+      preview(null), recorded(), history())
     open()
     const save = await draft()
     fireEvent.click(button('제출문 확인'))
@@ -249,7 +279,7 @@ describe('reviewing a model decision in Tasks', () => {
   })
 
   it('does not treat a matching verdict as a matching sharing choice', async () => {
-    serve(history(), preview('선택한 글'), Response.json({ ok: true }), history([judgment(first, 'task-one', 'REJECT')]))
+    serve(history(), preview('선택한 글'), recorded({ shares_submitted_note: true }), history([judgment(first, 'task-one', 'REJECT')]))
     open()
     const save = await draft()
     fireEvent.click(button('제출문 확인'))
@@ -279,7 +309,7 @@ describe('reviewing a model decision in Tasks', () => {
   })
 
   it('keeps an accepted label distinct from a failed read and a different latest label', async () => {
-    const { write } = serve(history(), Response.json({ ok: true }), Response.json({}, { status: 503 }), history())
+    const { write } = serve(history(), recorded(), Response.json({}, { status: 503 }), history())
     open()
     fireEvent.click(await draft())
     expect((await screen.findByRole('alert')).textContent).toContain('판정 폴더')
@@ -292,7 +322,7 @@ describe('reviewing a model decision in Tasks', () => {
   })
 
   it('never transfers a saved correction to the next submission when the first leaves the window', async () => {
-    const { write } = serve(history(), Response.json({ ok: true }), history([other]))
+    const { write } = serve(history(), recorded(), history([other]))
     open()
     fireEvent.click(await draft())
     expect(await screen.findByText(/이 제출의 판정을 확인할 수 없습니다/)).toBeTruthy()
@@ -330,7 +360,7 @@ describe('reviewing a model decision in Tasks', () => {
   })
 
   it('retains only confirmation when access is lost after an accepted write', async () => {
-    const { write, whoami } = serve(history(), Response.json({ ok: true }), Response.json({}, { status: 403 }))
+    const { write, whoami } = serve(history(), recorded(), Response.json({}, { status: 403 }))
     open()
     fireEvent.click(await draft())
     const notice = await screen.findByRole('alert')
@@ -345,7 +375,7 @@ describe('reviewing a model decision in Tasks', () => {
   })
 
   it('withdraws the entire dialog on a confirmed role change after a saved correction', async () => {
-    const { principal, whoami, write } = serve(history(), Response.json({ ok: true }), Response.json({}, { status: 403 }))
+    const { principal, whoami, write } = serve(history(), recorded(), Response.json({}, { status: 403 }))
     whoami.mockReturnValueOnce(Response.json({ principal, role: 'worker' }))
     open()
     fireEvent.click(await draft())
@@ -405,7 +435,7 @@ describe('reviewing a model decision in Tasks', () => {
     fireEvent.click(await draft())
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
     act(() => { bumpSessionEpoch() })
-    await act(async () => { delayed.resolve(Response.json({ ok: true })) })
+    await act(async () => { delayed.resolve(recorded()) })
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(read).toHaveBeenCalledTimes(1)
   })

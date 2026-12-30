@@ -408,8 +408,9 @@ type post_request =
       expected_workspace : Wire_common.expected_workspace;
     }
   | Post_harness_overrule of {
+      modal_submission_id : int;
       notes_hash : string;
-      verdict : [ `Approve | `Reject ];
+      verdict : Wire_verification.harness_verdict_decision;
       reason : string;
     }
   | Post_browser_tabs of { client_id : string; generation : int }

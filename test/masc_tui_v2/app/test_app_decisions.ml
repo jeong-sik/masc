@@ -183,8 +183,47 @@ let goal_drop () =
                                       "detail", `String "outbox busy"]) ()) Model.Toast_warning false;
   confirm (receipt ()) Model.Toast_success false
 
+let harness_corrections () =
+  let notes_hash = String.make 64 'a' in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
+  let m = { base with nav = { base.nav with workspace = Nav.Work };
+                      work = Work_store.set_tab Nav.Work_harness base.work } in
+  let current, _ = Nav_forms.open_inline_modal m (Nav.Harness_overrule notes_hash) in
+  let modal = Modal_form.modal_update_active_field (fun _ -> "private") (Option.get current.inline_modal) in
+  let id, pending = Model.modal_mark_submitting_with_id modal current in
+  let request = Cmd.Post_harness_overrule { notes_hash; verdict = Wire_verification.Harness_reject;
+      reason = "private"; modal_submission_id = id } in
+  let receipt ?(hash = notes_hash) ?(decision = "reject") ?(shared = false)
+      ?(follow_up = "completed") ?(extra = []) () =
+    `Assoc ([ "ok", `Bool true; "state", `String "recorded"; "notes_hash", `String hash;
+              "verdict", `String decision; "shares_submitted_note", `Bool shared;
+              "follow_up", `String follow_up ] @ extra)
+  in
+  with_writes @@ fun post ->
+  let check body level keep =
+    let _, after, cmds = post pending request body in
+    let has_read = List.exists (function Cmd.Http_get { req = Cmd.Get_harness_health; _ } -> true | _ -> false) cmds in
+    let no_replay = not (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds) in
+    Alcotest.(check bool) "confirmation, draft ownership and one-way reread" true
+      (has_read && no_replay && (match after.toast with Some toast -> toast.level = level | None -> false)
+       && match after.inline_modal with
+          | None -> not keep
+          | Some md -> keep && not md.submitting && md.fields = modal.fields && Option.is_some md.error)
+  in
+  check (receipt ()) Model.Toast_success false;
+  check (receipt ~follow_up:"unconfirmed" ()) Model.Toast_warning false;
+  List.iter (fun body -> check body Model.Toast_warning true)
+    [ `Assoc [ "ok", `Bool true ]; receipt ~hash:(String.make 64 'b') ();
+      receipt ~decision:"approve" (); receipt ~shared:true (); receipt ~follow_up:"unknown" ();
+      receipt ~extra:[ "error", `String "failed" ] () ];
+  let _, newer = Model.modal_mark_submitting_with_id modal pending in
+  let _, late, _ = post newer request (receipt ()) in
+  Alcotest.(check bool) "earlier response does not close the new correction" true
+    (late.inline_modal = newer.inline_modal)
+
 let suites =
   [ "decision_receipts",
-    [ Alcotest.test_case "Goal drops require the intended reason, phase and outbox disposition" `Quick goal_drop;
+    [ Alcotest.test_case "A correction confirms its target, verdict and sharing choice" `Quick harness_corrections;
+      Alcotest.test_case "Goal drops require the intended reason, phase and outbox disposition" `Quick goal_drop;
       Alcotest.test_case "Ask and Gate replies distinguish resolution from rule and audit" `Quick decisions;
       Alcotest.test_case "Gate and recovery writes distinguish commitment, audit and skipped rows" `Quick gate_writes ] ]

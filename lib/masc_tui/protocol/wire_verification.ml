@@ -322,6 +322,21 @@ let harness_verdict_decision_to_string = function
   | Harness_approve -> "approve"
   | Harness_reject -> "reject"
 
+type harness_correction = Correction_recorded | Correction_follow_up_unconfirmed
+
+let decode_harness_correction ~notes_hash ~verdict json =
+  let* () = require_write_ok json in
+  let* () = require_string_value json "state" "recorded" in
+  let* () = require_string_value json "notes_hash" notes_hash in
+  let* () = require_string_value json "verdict" (harness_verdict_decision_to_string verdict) in
+  let* shared = required_bool_field json "shares_submitted_note" in
+  let* follow_up = required_string_field json "follow_up" in
+  if shared || not (is_valid_notes_hash notes_hash) then Error "Unexpected correction target or sharing choice"
+  else match follow_up with
+    | "completed" -> Ok Correction_recorded
+    | "unconfirmed" -> Ok Correction_follow_up_unconfirmed
+    | _ -> Error "Unknown correction follow-up status"
+
 let format_harness_verdict decision reason =
   match reason with
   | "" -> harness_verdict_decision_to_string decision

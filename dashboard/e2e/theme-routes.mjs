@@ -439,7 +439,10 @@ async function checkHarness(page, main, screenshot) {
   const path = '**/api/v1/dashboard/harness-label'
   const record = route => {
     writes.push({ method: route.request().method(), body: route.request().postDataJSON() })
-    return route.fulfill({ json: { ok: true } })
+    return route.fulfill({ json: {
+      ok: true, state: 'recorded', notes_hash: reviewedSubmission.hash, verdict: 'approve',
+      shares_submitted_note: true, follow_up: 'completed',
+    } })
   }
   // The fixture keeps the prior decision on readback, as if a different
   // administrator had since written it. Capture the requested write here.

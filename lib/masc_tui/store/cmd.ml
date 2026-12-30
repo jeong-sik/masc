@@ -387,8 +387,9 @@ type post_request =
       expected_workspace : Wire_common.expected_workspace;
     }
   | Post_harness_overrule of {
+      modal_submission_id : int;
       notes_hash : string;
-      verdict : [ `Approve | `Reject ];
+      verdict : Wire_verification.harness_verdict_decision;
       reason : string;
     }
   | Post_browser_tabs of { client_id : string; generation : int }
@@ -1184,10 +1185,8 @@ let post_request_body = function
       `Assoc fields
   | Post_task_cancel { task_id; reason; expected_workspace } ->
       Wire_tasks.encode_task_cancel ~task_id ~reason ~expected_workspace
-  | Post_harness_overrule { notes_hash; verdict; reason } ->
-      let verdict_str =
-        match verdict with `Approve -> "approve" | `Reject -> "reject"
-      in
+  | Post_harness_overrule { notes_hash; verdict; reason; _ } ->
+      let verdict_str = Wire_verification.harness_verdict_decision_to_string verdict in
       `Assoc
         [
           ("notes_hash", `String notes_hash);

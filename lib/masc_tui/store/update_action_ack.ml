@@ -324,6 +324,33 @@ let schedule_create ~now ~schedule_id ~modal_submission_id result (m : Model.t) 
              ~en:"Creation unconfirmed · check the schedule id before resubmitting.") in
            retain_and_refresh ~now ~for_modal notice next cmds)
 
+let harness_overrule ~now ~notes_hash ~modal_submission_id result m =
+  let for_modal =
+    submitted_modal ~modal_submission_id
+      ~accept:(Nav.equal_inline_action_kind (Nav.Harness_overrule notes_hash)) m
+  in
+  let ack_scope = Msg.Ack_close_modal_and_refresh in
+  let label = Say.make ~ko:"판정 정정" ~en:"Judgment correction" in
+  match result with
+  | Ok Masc_tui_protocol.Wire_verification.Correction_recorded ->
+      let label = Say.make ~ko:"정정한 판정을 기록했습니다" ~en:"Correction recorded" in
+      apply ~now ~label ~ack_scope ~for_modal (Ok ()) m
+  | Ok Masc_tui_protocol.Wire_verification.Correction_follow_up_unconfirmed ->
+      let label = Say.make ~ko:"판정 기록됨 · 후속 처리 미확인"
+                    ~en:"Correction recorded · follow-up unconfirmed" in
+      apply_with_level ~level:Model.Toast_warning ~now ~label ~ack_scope ~for_modal (Ok ()) m
+  | Error err ->
+      (match Msg.write_outcome err with
+       | Msg.Write_refused -> apply ~now ~label ~ack_scope ~for_modal (Error err) m
+       | Msg.Write_unknown ->
+           let next, cmds =
+             Update_incident.record_http_incident ~now ~source:Health.Source_client_http ~context:label err m
+           in
+           let notice = Say.make
+               ~ko:"판정 기록 미확인 · 다시 제출하기 전에 최근 판정을 확인하세요."
+               ~en:"Correction unconfirmed · check recent judgments before resubmitting." in
+           retain_and_refresh ~now ~for_modal notice next cmds)
+
 let publication_notice label (receipt : Masc_tui_protocol.Wire_board_mutation.publication) =
   match receipt with
   | Published { unresolved = []; _ } -> Model.Toast_success, label

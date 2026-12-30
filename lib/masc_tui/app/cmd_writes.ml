@@ -286,10 +286,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       say (Reply_action_ack { label; ack_scope = Ack_close_modal_and_refresh;
                               for_modal = Some (Nav.Task_cancel task_id);
                               result = Result.map ignore receipt })
-  | Post_harness_overrule { notes_hash; _ } ->
-      from_modal
-        (Nav.Harness_overrule notes_hash)
-        (Say.make ~ko:"판정 재정의 전송됨" ~en:"Harness overrule submitted")
+  | Post_harness_overrule { notes_hash; verdict; modal_submission_id; _ } ->
+      let result = read (Wire_verification.decode_harness_correction ~notes_hash ~verdict) in
+      say (Reply_harness_overrule { notes_hash; modal_submission_id; result })
   | Post_browser_tabs { client_id; generation } ->
       let result = read Wire_browser_lane.decode_browser_tabs_response in
       say (Reply_browser_tabs { client_id; generation; result })

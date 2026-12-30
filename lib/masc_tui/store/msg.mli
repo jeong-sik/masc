@@ -608,6 +608,11 @@ type http_reply =
       result : (unit, http_error) result;
     }
   (* Wave 3 Replies *)
+  | Reply_harness_overrule of {
+      modal_submission_id : int;
+      notes_hash : string;
+      result : (Wire_verification.harness_correction, http_error) result;
+    }
   | Reply_harness_health_started of Clock.Mono.t
   | Reply_harness_health of (Wire_verification.harness_health, http_error) result
   | Reply_verification_evidence of {

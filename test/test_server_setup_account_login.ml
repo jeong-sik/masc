@@ -61,25 +61,29 @@ let controls ~router ~headers ~workspace ~agent =
       (request router ~headers ~method_:"POST"
         ~path:("/api/v1/setup/host-accounts/login/" ^ id ^ "/cancel") ~body:"{}")
 
-let boundaries () = Eio_main.run (fun env ->
+let with_routes use = Eio_main.run (fun env ->
   let base = Filename.temp_dir "masc-login-routes-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     Masc_test_rbac_fixture.with_fixture ~base_path:base (fun fx ->
       Eio.Switch.run (fun sw ->
         let state = Mcp_server.For_testing.create_state ~base_path:base in
-        let admin_get = Masc_test_rbac_fixture.admin_headers fx in
         let admin_post =
           Masc_test_rbac_fixture.admin_headers ~origin:"http://localhost:8935" ~unsafe:true fx
         in
-        let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
-        let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
-        let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
         let previous = Server_auth.For_testing.snapshot_server_state () in
         Eio.Switch.on_release sw (fun () -> Server_auth.For_testing.restore_server_state previous);
         Server_auth.publish_server_state state;
         let router = Server_routes_http_routes_dashboard.add_routes ~sw ~clock:(Eio.Stdenv.clock env)
           (Http_server_eio.Router.create ())
           |> Server_dashboard_http_infra_sandboxes.add_routes ~sw ~transport_sw:sw ~clock:(Eio.Stdenv.clock env) in
+        use ~base ~router ~fx ~admin_post))))
+
+let boundaries () =
+  with_routes (fun ~base ~router ~fx ~admin_post ->
+        let admin_get = Masc_test_rbac_fixture.admin_headers fx in
+        let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
+        let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+        let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
         controls ~router ~headers:admin_post ~workspace:base ~agent:(Masc_test_rbac_fixture.admin_actor fx);
         let pool_path = "/api/v1/infra/sandboxes/workspace-pool" in
         let terminal = pool_path ^ "/terminal" in
@@ -130,7 +134,12 @@ let boundaries () = Eio_main.run (fun env ->
            {|{"integration_id":"agy","terminal_size":{"rows":132,"columns":500}}|};
            {|{"integration_id":"agy","terminal_size":{"rows":40,"rows":41}}|}];
         check string "invalid recovery reference refused" "404"
-          (request router ~headers:admin_get ~method_:"GET" ~path:"/api/v1/setup/host-accounts/login/invalid" ~body:"");
+          (request router ~headers:admin_get ~method_:"GET" ~path:"/api/v1/setup/host-accounts/login/invalid" ~body:""))
+
+(* Exercise the selection with its own workspace and actor. A series of
+   rejected authorization attempts above consumes a separate request budget. *)
+let row_selection () =
+  with_routes (fun ~base ~router ~fx:_ ~admin_post ->
         let config = Filename.concat (Common.masc_dir_from_base_path ~base_path:base) "config" in
         Fs_compat.mkdir_p config;
         Out_channel.with_open_bin (Filename.concat config Config_dir_resolver.runtime_toml_filename)
@@ -253,7 +262,7 @@ path = %S
         check string "nor one for the folder the file had before" "409"
           (sign_in ~account:"work" ~scope_id:shown ());
         check string "until the screen has the new one" "503"
-          (sign_in ~account:"work" ~scope_id:(scope_shown "work") ())))))
+          (sign_in ~account:"work" ~scope_id:(scope_shown "work") ()))
 
 let acp_person_refusals () =
   let cfg_toml = {|[runtime]
@@ -433,7 +442,9 @@ let auth_hint_sse_frames () =
     (List.rev !emitted)
 
 let () = run "setup-account-login-routes" [
-  "boundaries", [test_case "admin and request boundaries" `Quick boundaries];
+  "boundaries", [
+    test_case "admin and request boundaries" `Quick boundaries;
+    test_case "login selection and file revision" `Quick row_selection];
   "acp_refusals", [test_case "client-specific host-keyring refusal messages" `Quick acp_person_refusals];
   "account", [test_case "a login signs in to the account it names" `Quick
     a_login_signs_in_to_the_account_it_names;

@@ -94,6 +94,10 @@ export function scoreSurface(host, actions) {
     host.scrollTop = top
     view.top = host.scrollTop
   }
+  // Where a note stands on the staff that is worked on.
+  const heightOf = (row, note) => state.scale * (page.compact ? row.bottomLine
+    : activePart === 'tab' && page.tab ? stringY(row, note && fingerOf(note) || 1)
+      : staffY(row, note ? page.written(note).degree : 4))
   function reveal(left, row, note) {
     const { scale } = state, seen = look()
     const padding = 20, x = left * scale, top = row.top * scale, bottom = row.bottom * scale
@@ -108,9 +112,7 @@ export function scoreSurface(host, actions) {
     } else {
       // On a short screen the complete system may not fit. Stay on the
       // chosen staff when the player or the insertion point changes rows.
-      const tab = activePart === 'tab' && page.tab
-      const y = scale * (page.compact ? row.bottomLine : tab ? stringY(row, note && fingerOf(note) || 1)
-        : staffY(row, note ? page.written(note).degree : 4))
+      const y = heightOf(row, note)
       if (y < seen.top + padding || y > seen.top + seen.height - padding) scrollTo(y - seen.height / 2)
     }
   }
@@ -273,8 +275,16 @@ export function scoreSurface(host, actions) {
   // A taller pane reveals more rows without changing the line breaks.
   // Use the same window of rows as a wheel gesture at this position.
   const viewport = new ResizeObserver(() => {
+    const before = view
     view = undefined
-    if (width === look().width) showPages()
+    if (width !== look().width) return
+    showPages()
+    // A pane that gets lower must not close over the note that is worked on.
+    const note = before?.height > view.height && state && !drag ? lead() ?? state.entry : null
+    const row = note && locate(note.tick)?.row
+    if (!row) return
+    const y = heightOf(row, note)
+    if (y > view.top + view.height && y < before.top + before.height) followTick(note.tick, note)
   })
   viewport.observe(host)
   lifetime.signal.addEventListener('abort', () => viewport.disconnect())
@@ -448,6 +458,8 @@ export function scoreSurface(host, actions) {
   })
   on('blur', e => {
     if (!drawing || e.relatedTarget?.closest('[role=menu]')) return
+    // Only the window lost the focus. The second digit of a fret can still come.
+    if (typed && document.activeElement === host) return
     keepTyped()
     cancel()
   })
@@ -568,7 +580,8 @@ export function scoreSurface(host, actions) {
       if (key === 's') keepTyped()
       if (!edit) return
       e.preventDefault()
-      edit()
+      // Holding the key down must not go on from the notes that were cut to the next ones.
+      if (key !== 'x' || !e.repeat) edit()
       return
     }
     if (key === 'Home' || key === 'End' || key === 'PageUp' || key === 'PageDown') {

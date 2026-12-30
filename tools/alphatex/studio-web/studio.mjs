@@ -246,8 +246,8 @@ export function mountStudio(host, bridge) {
         <details class="ms-arrange-panel" data-el="arrangePanel" hidden></details>
       </div>
     </section>
-    <div class="ms-notice" data-el="notice" hidden><div><p class="ms-message" data-el="message" role="status"></p>
-      <button data-el="closeMessage" aria-label="알림 닫기" title="알림 닫기">×</button></div></div>
+    <div class="ms-notice" data-el="notice"><div><p class="ms-message" data-el="message" role="status"></p>
+      <button data-el="closeMessage" aria-label="알림 닫기" title="알림 닫기" hidden>×</button></div></div>
     <section class="ms-lesson" data-el="lesson" aria-label="따라 하며 배우기" hidden></section>
   </section>`
   const ui = Object.fromEntries(Array.from(host.querySelectorAll('[data-el]'), (el) => [el.dataset.el, el]))
@@ -413,7 +413,7 @@ export function mountStudio(host, bridge) {
   const message = (text, failed = false) => {
     if (!active()) return
     writeLabel(ui.message, text)
-    updateControl(ui.notice, { hidden: !text })
+    updateControl(ui.closeMessage, { hidden: !text })
     ui.notice.classList.toggle('is-error', failed)
   }
   function fail(error) {
@@ -597,6 +597,8 @@ export function mountStudio(host, bridge) {
     made = null
     if (song && reset) {
       updateTime(0, true)
+      // The original score went back to its start, wherever it was opened.
+      if (view === 'source') openedAt = 0
       // Leaving playback already refreshes the entry controls in enter().
       if (mode !== 'playing' && !disposed) drawNotation()
     }
@@ -2364,7 +2366,8 @@ export function mountStudio(host, bridge) {
     render()
     drawScore()
     updateTime(Math.min(state.tick, maxTick))
-    openedAt = first
+    // The original score opens at its bar and does not turn the page of the roll.
+    openedAt = view === 'source' ? range?.startTick ?? tick : first
     headThen = tick
     setLoop(loop)
   }

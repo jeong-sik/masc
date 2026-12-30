@@ -126,6 +126,8 @@ let test_a_restored_machine_plays_on_as_if_never_stopped () =
     check string "and names its slot" "mid" (string_field "slot" saved);
     eject ();
     let restored = restore_as ~base_path "mid" in
+    check bool "the restore names the mounted files" true
+      (member "files" (Tool_result.data restored) <> None);
     check bool "restore succeeds with no machine loaded" true (is_completed restored);
     check bool "the saved screen is back" true
       (contains "a" (string_field "screen_text" restored));

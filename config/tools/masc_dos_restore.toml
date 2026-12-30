@@ -4,7 +4,7 @@ description = """
 Resume a saved DOS machine, or list the saved ones.
 
 Replaces the current machine with the named checkpoint only after it reads; \
-you then hold the controller. Needs the controller free or yours, like \
+you then hold the controller. The answer lists files, the mounted names. Needs the controller free or yours, like \
 masc_dos_load. The key ledger continues from the checkpoint; the game's \
 saves folder is left as it is. No slot lists checkpoints, newest first, a \
 page at a time, and needs no controller: when more remain the answer carries \

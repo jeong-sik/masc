@@ -54,5 +54,5 @@ description = "If supplied, press only while this saved program identity is stil
 [[params]]
 name = "include_frame"
 type = "boolean"
-description = "true adds the screen this call leaves as a PNG, as masc_dos_screen returns it, so reading it takes no second call. Default false."
+description = "true adds the screen this call leaves as a PNG, as masc_dos_screen returns it, in place of frame_ascii, so reading it takes no second call. Default false."
 default = false

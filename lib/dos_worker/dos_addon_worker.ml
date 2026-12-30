@@ -183,17 +183,18 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
     Ok (actor, freed) in
   (* The input has already moved the machine when this runs, so a frame that
      cannot be captured is said in the answer and does not turn the call into a
-     failure: the caller would repeat an input that landed. *)
-  let frame_blocks () =
-    let missing reason = S.TextContent {type_="text"; annotations=None;
+     failure: the caller would repeat an input that landed. That answer keeps
+     [frame_ascii], the only view of the screen it has. *)
+  let answer_with_frame result =
+    let missing reason = response result ~extra_content:[S.TextContent {type_="text"; annotations=None;
       text="include_frame: the input was applied and the frame is missing (" ^ reason
-        ^ "). Read it with masc_dos_screen."} in
+        ^ "). Read it with masc_dos_screen."}] in
     match Machine.capture_png () with
-    | Ok {png; _} -> [png_content png]
-    | Error (Machine.Lane error) -> [missing (Dos_lane.error_to_string error)]
-    | Error (Machine.Encode message) -> [missing message]
+    | Ok {png; _} -> response ~extra_content:[png_content png] (Machine.beside_picture result)
+    | Error (Machine.Lane error) -> missing (Dos_lane.error_to_string error)
+    | Error (Machine.Encode message) -> missing message
     | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
-    | exception exn -> [missing (Printexc.to_string exn)] in
+    | exception exn -> missing (Printexc.to_string exn) in
   (* A departed holder's controller is freed before the call runs. The answer of
      a call that worked shows who holds it now; one that failed has to say it. *)
   let tell_of_release freed (result : Tool_result.result) = match freed, result with
@@ -208,7 +209,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
       (Machine.dispatch ~base_path ~slot_cap ~agent:actor ~tool ~arguments) in
     match result with
     | Tool_result.Completed _ when frame_after_input arguments tool ->
-        response ~extra_content:(frame_blocks ()) result
+        answer_with_frame result
     | Tool_result.Completed _ | Tool_result.Deferred _ | Tool_result.Failed _ -> response result in
   let screen ~arguments () =
     let tool_name = Controller.dos_tool_name Controller.Dos_screen
@@ -259,7 +260,7 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
         failure Controller.Screen_encode_failed (Machine.image_capture_failed ~tool_name ~start_time message)
     | Ok {observation; width; height; png} ->
         response ~extra_content:[png_content png]
-          (Machine.of_lane ~base_path ~tool_name ~start_time
+          (Machine.of_lane ~with_picture:true ~base_path ~tool_name ~start_time
             ~extra:(Machine.png_fields ~width ~height ~png @ [Machine.core_field] @ pad observation @ ints) (Ok observation)) in
   let schemas = schemas () in
   let server = Server.create ~name:"masc-dos-addon" ~version:Build_version.current () in

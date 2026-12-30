@@ -67,8 +67,8 @@ import { WorkspaceLoading } from './workspaces/workspace-loading'
 import { ShellIcon } from './shell/icons'
 import { AccessDenied } from './shell/access-denied'
 import { MobileNav } from './shell/mobile-nav'
-import { readLaneAddons } from './workspaces/runtime/addon-address'
-import { installShellNotifications, refreshShellNotifications } from './shell/notifications/install'
+import { installShellNotifications } from './shell/notifications/install'
+import { startMemberWorkspace } from './shell/switch-workspace'
 import { NavRail } from './shell/nav-rail'
 import { ServerBootCard } from './shell/server-boot-view'
 import { ShellPart } from './shell/shell-part'
@@ -88,7 +88,6 @@ import {
   pauseShellToastTimer,
   pushShellToast,
   recordIncident,
-  refreshPendingHitl,
   resumeShellToastTimer,
   shellToasts,
   type ShellOverlay,
@@ -802,10 +801,7 @@ export function App(): ReactElement {
       bootstrapped = true
       lastObserverEpoch = sessionEpoch.peek()
       if (canAccessMemberWorkspace(session)) {
-        void startObserverStream()
-        void refreshPendingHitl()
-        void refreshShellNotifications('mount')
-        void readLaneAddons('mount')
+        startMemberWorkspace()
       }
     })
 

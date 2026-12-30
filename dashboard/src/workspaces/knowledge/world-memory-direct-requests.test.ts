@@ -228,11 +228,19 @@ describe('World Memory Keeper-to-Keeper direct requests', () => {
 
   it('clears an open receipt and stops polling when access changes to forbidden', async () => {
     vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] })
-    const fetchMock = vi.fn<typeof fetch>()
+    const readRequests = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(response('bert', 'atlas', [request('revoked', 'Running', '2026-12-02T00:00:00Z')]))
       .mockResolvedValueOnce(indexing())
       .mockResolvedValue(json({ error: 'Forbidden' }, 403))
-    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>((input, init) => {
+      if (String(input).endsWith('/api/v1/auth/whoami')) {
+        return Promise.resolve(json({
+          principal: { kind: 'human', id: 'acct-admin-1' },
+          role: 'admin',
+        }))
+      }
+      return readRequests(input, init)
+    }))
     const view = render(history())
     const receipt = (await view.findByRole('listitem')).querySelector('details')!
     const summary = receipt.querySelector('summary')!
@@ -246,7 +254,7 @@ describe('World Memory Keeper-to-Keeper direct requests', () => {
     expect(receipt.isConnected).toBe(false)
     expect(view.queryByText('직접 요청 기록을 준비하고 있습니다.')).toBeNull()
     await vi.advanceTimersByTimeAsync(6_000)
-    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(readRequests).toHaveBeenCalledTimes(3)
   })
 
   it('cancels an indexing retry when the private view becomes unavailable', async () => {

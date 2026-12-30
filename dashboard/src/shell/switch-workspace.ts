@@ -4,7 +4,16 @@ import {
   isEpochCurrent, selectWorkspace, type WorkspaceTarget,
 } from '../core/auth'
 import { startObserverStream } from '../core/observer'
-import { pushShellToast } from './shell-state'
+import { readLaneAddons } from '../workspaces/runtime/addon-address'
+import { refreshShellNotifications } from './notifications/install'
+import { pushShellToast, refreshPendingHitl } from './shell-state'
+
+export function startMemberWorkspace(): void {
+  void startObserverStream()
+  void refreshPendingHitl()
+  void refreshShellNotifications('mount')
+  void readLaneAddons('mount')
+}
 
 /** Both workspace pickers leave the old role and token behind before
  * observers see the new address. A denied workspace can still switch back. */
@@ -18,6 +27,6 @@ export function switchWorkspace(target: WorkspaceTarget): void {
   const epoch = currentSessionEpoch()
   pushShellToast(`작업 공간 전환 · ${target.label}`, 'info')
   void bootstrapAuthSession().then(session => {
-    if (isEpochCurrent(epoch) && canAccessMemberWorkspace(session)) void startObserverStream()
+    if (isEpochCurrent(epoch) && canAccessMemberWorkspace(session)) startMemberWorkspace()
   })
 }

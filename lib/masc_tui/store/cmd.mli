@@ -312,7 +312,7 @@ type post_request =
     }
   | Post_model_login_removal of { attempt : int; service : string; login : string }
       (** of a login no account is on *)
-  | Post_model_listing of { account : string }
+  | Post_model_listing of Wire_model_listing.request
       (** has the server of the account say which models it has *)
   | Post_ma_setup_account_key of {
       integration_id : string;

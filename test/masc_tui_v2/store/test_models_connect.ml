@@ -93,7 +93,7 @@ let shown : Models_request.t -> string = function
       Printf.sprintf "replace %d: the key of %s" attempt account
   | Remove_login { attempt; service; login } ->
       Printf.sprintf "remove %d: %s of %s" attempt login service
-  | List_models { account } -> "list the models of " ^ account
+  | List_models request -> "list the models of " ^ request.account
   | Open_page page -> "open " ^ (page :> string)
   | Copy text -> "copy " ^ text
 
@@ -1364,12 +1364,21 @@ let under_cursor store =
 
 (* Somebody looks for a model the catalog does not know. *)
 let asked () = press (letters "+grok-9" @ [ enter ]) (on (Order "main"))
-let answers result = told (Models_joining.listed ~account:"openrouter-home" result)
+let waiting account store =
+  match List.assoc_opt account (choice store).listings with
+  | Some (Asked request) -> request
+  | Some (Answered _ | Not_answered _) | None -> Alcotest.fail "waiting for this account"
+
+let answers result store =
+  let request = waiting "openrouter-home" store in
+  told (Models_joining.listed ~request result) store
 
 let test_a_server_is_asked () =
   let store, sent = asked () in
-  let asks : Models_request.t list = [ List_models { account = "openrouter-home" } ] in
-  Alcotest.check requests "the server of an account is asked" asks sent;
+  let request = waiting "openrouter-home" store in
+  Alcotest.check requests "the server of an account is asked" [ List_models request ] sent;
+  Alcotest.(check string) "the file in use" Fixture.settings.revision request.source_revision;
+  Alcotest.check requests "one pending read" [] (snd (press [ enter ] store));
   let store = answers (Ok (Models on_the_server)) store in
   Alcotest.(check string) "the cursor is on the first one it lists" "x-ai/grok-9"
     (under_cursor store);
@@ -1415,13 +1424,45 @@ let test_a_server_that_does_not_answer () =
   let asks_again store =
     Alcotest.(check string) "the cursor stays on the account" "openrouter-home"
       (under_cursor store);
-    Alcotest.check requests "it can be asked again" (snd (asked ()))
-      (snd (press [ enter ] store))
+    let again, sent = press [ enter ] store in
+    let request = waiting "openrouter-home" again in
+    Alcotest.check requests "it can be asked again" [ List_models request ] sent
   in
   let store = fst (asked ()) in
   asks_again (answers (Ok (Declined [ Key_refused ])) store);
   asks_again (answers (Error (Say.literal "it took too long")) store);
   asks_again (Models_joining.lost ~reason:(Say.literal "the server changed") store)
+
+let test_late_and_replaced_listings () =
+  let first = fst (asked ()) in
+  let old = waiting "openrouter-home" first in
+  let next = fst (asked ()) in
+  let request = waiting "openrouter-home" next in
+  Alcotest.(check bool) "each opening has a new request" false
+    (String.equal old.listing_id request.listing_id);
+  let late = told (Models_joining.listed ~request:old (Ok (Models on_the_server))) next in
+  Alcotest.(check string) "a late list does not answer the current request"
+    request.listing_id (waiting "openrouter-home" late).listing_id;
+  let current = answers (Ok (Models on_the_server)) late in
+  Alcotest.(check string) "still selected after a read of the same file" "x-ai/grok-9"
+    (under_cursor (fst (read Fixture.settings current)));
+  List.iter
+    (fun settings ->
+      let cleared store =
+        let store, _ = read settings store in
+        let store = told (Models_joining.listed ~request (Ok (Models on_the_server))) store in
+        let panel = choice store in
+        Alcotest.(check bool) "the old account has no pending or completed list" true
+          (panel.listings = [] && Option.is_none panel.question);
+        Alcotest.(check bool) "the cursor did not move to a replacement" true
+          (Option.is_none (Models_choice.current settings panel));
+        Alcotest.check requests "Enter cannot save from the retired list" []
+          (snd (press [ enter ] store))
+      in
+      cleared next;
+      cleared current)
+    [ { Fixture.settings with revision = "r2" };
+      { Fixture.settings with file = Unread { is_running = true; revision = "r2" } } ]
 
 let test_a_model_that_cannot_do_the_work () =
   let settings = Fixture.settings in
@@ -1438,9 +1479,10 @@ let test_a_model_that_cannot_do_the_work () =
   names "a part of its name does not mean it" [] (unfit for_an_order "grok-image");
   names "where images are made it is on the list" [] (unfit draws "x-ai/grok-image-2");
   let listed =
+    let request = Wire_model_listing.prepare ~revision:settings.revision ~account in
     for_an_order
-    |> Models_choice.ask_account settings ~account
-    |> Models_choice.heard settings ~account (Ok on_the_server)
+    |> Models_choice.ask_account settings ~request
+    |> Models_choice.heard settings ~request (Ok on_the_server)
   in
   names "so is what a server says of one the catalog does not know" [ "openrouter" ]
     (unfit listed "x-ai/grok-9-draws")
@@ -1459,8 +1501,9 @@ let test_two_accounts_that_say_different_things () =
     { Fixture.settings with services = List.map with_another Fixture.settings.services }
   in
   let hear account models choice =
-    Models_choice.ask_account settings ~account choice
-    |> Models_choice.heard settings ~account (Ok models)
+    let request = Wire_model_listing.prepare ~revision:settings.revision ~account in
+    Models_choice.ask_account settings ~request choice
+    |> Models_choice.heard settings ~request (Ok models)
   in
   let of_the_team : Wire_model_listing.model list =
     [
@@ -1540,9 +1583,9 @@ let test_a_server_of_ones_own () =
   Alcotest.check requests "there is no model to ask yet" [] sent;
   Alcotest.check requests "nor to ask again" [] (snd (press (letters "t") store));
   let store, sent = press [ enter ] store in
+  let request = waiting label store in
   Alcotest.check requests "so its server is asked which ones it has"
-    [ Hang_up; List_models { account = label } ]
-    sent;
+    [ Hang_up; List_models request ] sent;
   let on_top store =
     match Models_choice.items settings (choice store) with
     | Line line :: _ -> Some ((Models_items.service_of line).name, Models_items.model_of line)
@@ -1550,11 +1593,11 @@ let test_a_server_of_ones_own () =
   in
   let its model = Some (label, model) in
   let listed =
-    told (Models_joining.listed ~account:label (Ok (Models on_the_server))) store
+    told (Models_joining.listed ~request (Ok (Models on_the_server))) store
   in
   Alcotest.(check bool) "they stand before the ones of every other service" true
     (on_top listed = its "x-ai/grok-4.7");
-  let silent = Models_joining.listed ~account:label (Error (Say.literal "no list")) in
+  let silent = Models_joining.listed ~request (Error (Say.literal "no list")) in
   let typed, _ = press (letters "grok-image-2") (told silent store) in
   Alcotest.(check bool) "and so does one that is typed when it gives no list" true
     (on_top typed = its "grok-image-2")
@@ -1642,6 +1685,7 @@ let () =
       ( "the models of a server",
         [
           case "are listed" test_a_server_is_asked;
+          case "retire old listings" test_late_and_replaced_listings;
           case "are not" test_a_server_that_does_not_answer;
           case "cannot all do the work" test_a_model_that_cannot_do_the_work;
           case "are told of differently" test_two_accounts_that_say_different_things;

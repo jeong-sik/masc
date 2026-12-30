@@ -20,7 +20,7 @@ val without_maker : string -> string
 (** What follows the maker: [kimi-k3] of [moonshotai/kimi-k3]. *)
 
 type listing =
-  | Asked
+  | Asked of Wire_model_listing.request
   | Answered of Wire_model_listing.model list
   | Not_answered of Say.t
 (** Which models the server of an account has. *)

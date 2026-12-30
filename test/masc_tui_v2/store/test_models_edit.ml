@@ -411,11 +411,11 @@ let test_catalogue_tools_and_listed_window () =
       { model; window = Some 128_000; takes_tools; takes_images = None;
         efforts = None; thinking_switch = false }
     in
-    let account = "openrouter-home" in
+    let request = Wire_model_listing.prepare ~revision:settings.revision ~account:"openrouter-home" in
     let choice =
       Models_choice.start settings (Add (In_order "main"))
-      |> Models_choice.ask_account settings ~account
-      |> Models_choice.heard settings ~account (Ok [ listed ])
+      |> Models_choice.ask_account settings ~request
+      |> Models_choice.heard settings ~request (Ok [ listed ])
       |> Models_choice.type_text model
     in
     match sent_for settings choice with

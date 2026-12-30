@@ -24,10 +24,10 @@ let put_in settings (check : Models_check.t) (purpose : Models_choice.purpose) :
       | Some (service, _), Some suggested ->
           opens (Models_choice.suggest settings ~service:service.name suggested choice)
       | Some (service, { lists_models = true; _ }), None when check.lines = [] ->
-          let choice = Models_choice.look_at settings ~service:service.name ~account choice in
           fun t ->
-            ( Models_store.show (Model choice) t
-            , [ Models_request.List_models { account } ] )
+            let request = Wire_model_listing.prepare ~revision:settings.revision ~account in
+            let choice = Models_choice.look_at settings ~service:service.name ~request choice in
+            (Models_store.show (Model choice) t, [ Models_request.List_models request ])
       | Some _, None | None, _ -> opens choice)
   | Connected _, (Order _ | Step _)
   | (Asked_for | Got_into), (Order _ | Step _ | Account _) ->

@@ -487,8 +487,11 @@ let on_same settings item =
   | Line line -> on_model settings ~service:(service_of line).name ~model:(model_of line)
   | More { account; _ } -> on settings (is_account account.name)
 
-let follow ~before ~after t =
-  Option.fold ~none:t ~some:(fun item -> on_same after item t) (under_cursor before t)
+let follow ~(before : Wire_models.t) ~(after : Wire_models.t) t =
+  if t.listings <> []
+     && (not (String.equal before.revision after.revision) || Option.is_some (Wire_models.unread after))
+  then { t with listings = []; cursor = None; question = None; leads = None }
+  else Option.fold ~none:t ~some:(fun item -> on_same after item t) (under_cursor before t)
 
 let nothing_said = { window = ""; tools = None; images = None }
 
@@ -659,16 +662,27 @@ let with_listing settings ~account listing t =
   let t = { t with listings = (account, listing) :: List.remove_assoc account t.listings } in
   Option.fold ~none:t ~some:(fun item -> on_same settings item t) now
 
-let ask_account settings ~account = with_listing settings ~account Asked
+let ask_account settings ~(request : Wire_model_listing.request) =
+  with_listing settings ~account:request.account (Asked request)
 
-let look_at settings ~service ~account t =
-  ask_account settings ~account { t with leads = Some service }
-  |> on settings (is_account account)
+let look_at settings ~service ~request t =
+  ask_account settings ~request { t with leads = Some service }
+  |> on settings (is_account request.account)
 
-let heard settings ~account result t =
-  match List.assoc_opt account t.listings with
-  | Some (Answered _ | Not_answered _) | None -> t
-  | Some Asked -> (
+let awaits (settings : Wire_models.t) ~(request : Wire_model_listing.request) t =
+  Option.is_none (Wire_models.unread settings)
+  && String.equal request.source_revision settings.revision
+  &&
+  match List.assoc_opt request.account t.listings with
+  | Some (Asked sent) ->
+      String.equal sent.listing_id request.listing_id
+      && String.equal sent.source_revision request.source_revision
+  | Some (Answered _ | Not_answered _) | None -> false
+
+let heard settings ~request result t =
+  if not (awaits settings ~request t) then t
+  else (
+      let account = request.account in
       let waits =
         Option.fold ~none:false ~some:(is_account account) (under_cursor settings t)
       in
@@ -687,7 +701,7 @@ let heard settings ~account result t =
 
 let lost ~reason t =
   let after = function
-    | account, Asked -> (account, Not_answered reason)
+    | account, Asked _ -> (account, Not_answered reason)
     | (_, (Answered _ | Not_answered _)) as listing -> listing
   in
   { t with listings = List.map after t.listings }

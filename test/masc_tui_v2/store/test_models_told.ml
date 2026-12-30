@@ -48,8 +48,9 @@ let listed ?efforts ?(thinking_switch = false) () : Wire_model_listing.model =
 let heard purpose said =
   List.fold_left
     (fun choice (account, model) ->
-      Models_choice.ask_account settings ~account choice
-      |> Models_choice.heard settings ~account (Ok [ model ]))
+      let request = Wire_model_listing.prepare ~revision:settings.revision ~account in
+      Models_choice.ask_account settings ~request choice
+      |> Models_choice.heard settings ~request (Ok [ model ]))
     (Models_choice.start settings purpose)
     said
   |> Models_choice.type_text grok

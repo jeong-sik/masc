@@ -59,7 +59,7 @@ let chosen view (choice : Models_choice.t) =
 (* How far the question of this account has come. *)
 let listing view : Models_items.listing option -> string = function
   | None -> ""
-  | Some Asked -> say view ~ko:"조회 중" ~en:"loading"
+  | Some (Asked _) -> say view ~ko:"조회 중" ~en:"loading"
   | Some (Answered models) ->
       let count = List.length models in
       say view ~ko:(Printf.sprintf "모델 %d개" count) ~en:(Printf.sprintf "%d models" count)
@@ -288,7 +288,7 @@ let further (service : service) : Models_items.listing option -> Models_sentence
   | None ->
       Models_sentence.calm ~ko:"목록에 없는 모델이 있는지 이 계정의 서버에서 조회합니다."
         ~en:"Queries this account's server for additional models not listed here."
-  | Some Asked ->
+  | Some (Asked _) ->
       Models_sentence.calm
         ~ko:(service.label ^ " 제공자에서 모델 목록을 조회하는 중입니다.")
         ~en:(Printf.sprintf "Fetching available models from %s." service.label)

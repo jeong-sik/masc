@@ -19,8 +19,14 @@ type answer =
       (** The server of the account did not say. *)
 
 val path : string
-val body : account:string -> Yojson.Safe.t
-val decode : status:int -> Yojson.Safe.t -> (answer, string) result
+type request = Runtime_model_listing_result.identity
+
+val prepare : revision:string -> account:string -> request
+(** A fresh identity for each attempt, even in a reopened picker. *)
+
+val body : request -> Yojson.Safe.t
+val decode : request -> status:int -> Yojson.Safe.t -> (answer, string) result
+(** Only a complete list for this account and the selected settings. *)
 
 val decode_declined : status:int -> Yojson.Safe.t -> (answer, string) result
 (** As {!Wire_models_answer.decode_declined}. *)

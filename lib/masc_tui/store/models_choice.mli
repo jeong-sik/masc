@@ -166,20 +166,23 @@ val accounts_left : Wire_models.t -> t -> line -> string list
 
 (** {1 Models the catalog does not know} *)
 
-val ask_account : Wire_models.t -> account:string -> t -> t
+val ask_account : Wire_models.t -> request:Wire_model_listing.request -> t -> t
 (** Its server is asked now. *)
 
-val look_at : Wire_models.t -> service:string -> account:string -> t -> t
+val look_at : Wire_models.t -> service:string -> request:Wire_model_listing.request -> t -> t
 (** Asks the server of the account too. What it has goes first, and the cursor
     waits for that. *)
 
+val awaits : Wire_models.t -> request:Wire_model_listing.request -> t -> bool
+(** The account, request and current settings all still match. *)
+
 val heard :
   Wire_models.t ->
-  account:string ->
+  request:Wire_model_listing.request ->
   (Wire_model_listing.model list, Say.t) result ->
   t ->
   t
-(** From the account, the cursor goes on to the first model it listed. *)
+(** The reply to the current attempt can move the cursor to the first model it listed. *)
 
 val lost : reason:Say.t -> t -> t
 (** What was asked is answered no more. *)
@@ -190,7 +193,8 @@ val listed_as : t -> line -> Wire_model_listing.model option
 (** {1 Moving and writing} *)
 
 val follow : before:Wire_models.t -> after:Wire_models.t -> t -> t
-(** Stays on the same line when the settings are read again. *)
+(** Stays on the same line when the settings are read again. A change of file
+    retires model listings, their pending requests and the active selection. *)
 
 val move : Wire_models.t -> int -> t -> t
 val turn_manner : Wire_models.t -> int -> t -> t

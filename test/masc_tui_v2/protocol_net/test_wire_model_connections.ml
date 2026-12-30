@@ -429,10 +429,27 @@ let test_a_login_is_looked_up () =
             `Assoc (List.remove_assoc "authentication" fields); `Assoc (List.remove_assoc "login_id" fields) ])
 
 let test_an_account_lists_its_models () =
-  let read ?(status = 200) rest =
-    Wire_model_listing.decode ~status
-      (json (Printf.sprintf {|{"models":[{"model":"a/b",%s}]}|} rest))
+  let request = Wire_model_listing.prepare ~revision:"r1" ~account:"desk" in
+  let read ?(status = 200) ?(sent = request) rest =
+    Wire_model_listing.decode sent ~status
+      (json (Printf.sprintf
+         {|{"ok":true,"account":"desk","source_revision":"r1","listing_id":%S,"models":[{"model":"a/b",%s}]}|}
+         request.listing_id rest))
   in
+  let row = {|"window":null,"takes_tools":null,"takes_images":null,"efforts":null,"thinking_switch":true|} in
+  let sent = Wire_model_listing.body request in
+  let field key = Yojson.Safe.Util.(member key sent |> to_string) in
+  Alcotest.(check (list string)) "one listing on the settings that were read"
+    [ "r1"; "desk"; request.listing_id ]
+    (List.map field [ "expected_revision"; "account"; "listing_id" ]);
+  List.iter
+    (fun sent ->
+      Alcotest.(check bool) "a different listing cannot answer it" true
+        (Result.is_error (read ~sent row)))
+    [ { request with source_revision = "r2" }; { request with account = "other" };
+      Wire_model_listing.prepare ~revision:"r1" ~account:"desk" ];
+  Alcotest.(check bool) "a bare list confirms nothing" true
+    (Result.is_error (Wire_model_listing.decode request ~status:200 (json {|{"models":[]}|})));
   Alcotest.(check bool) "a list that was only accepted is not ready" true
     (Result.is_error (read ~status:202
         {|"window":null,"takes_tools":null,"takes_images":null,"efforts":null,"thinking_switch":true|}));

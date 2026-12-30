@@ -510,7 +510,7 @@ type http_reply =
       result : (Wire_model_kept_login.removed, http_error) result;
     }
   | Reply_model_listing of {
-      account : string;
+      request : Wire_model_listing.request;
       result : (Wire_model_listing.answer, http_error) result;
     }
   | Reply_runtime_accounts of

@@ -92,7 +92,7 @@ val told :
 
 val listed :
   now:Clock.Mono.t ->
-  account:string ->
+  request:Wire_model_listing.request ->
   (Wire_model_listing.answer, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

@@ -14,28 +14,35 @@ type answer = Models of model list | Declined of Wire_models_answer.refusal list
 
 open Result.Syntax
 let path = "/api/v1/runtime/models/listed"
-let body ~account : Yojson.Safe.t = `Assoc [ ("account", `String account) ]
+module Listing = Runtime_model_listing_result
+type request = Listing.identity
 
-let efforts json =
-  let* stated = required_member json "efforts" in
-  match stated with
-  | `Null -> Ok None
-  | _ -> Result.map Option.some (Wire_models_answer.efforts json "efforts")
+let prepare ~revision ~account : request =
+  { account; listing_id = Random_id.uuid_v7 (); source_revision = revision }
 
-let model json =
-  let* model = required_string_field json "model" in
-  let* window = required_nullable_int_field json "window" in
-  let* takes_tools = required_nullable_bool_field json "takes_tools" in
-  let* takes_images = required_nullable_bool_field json "takes_images" in
-  let* efforts = efforts json in
-  let* thinking_switch = required_bool_field json "thinking_switch" in
-  Ok { model; window; takes_tools; takes_images; efforts; thinking_switch }
+let body = Listing.request
 
-let decode ~status json =
+let model (row : Listing.model) =
+  let level token =
+    effort_of_token token |> Option.to_result ~none:"unknown effort in model listing"
+  in
+  let+ efforts =
+    match row.efforts with
+    | None -> Ok None
+    | Some names -> Result.map Option.some (decode_list "efforts" level names)
+  in
+  { model = row.model;
+    window = row.window;
+    takes_tools = row.takes_tools;
+    takes_images = row.takes_images;
+    efforts;
+    thinking_switch = row.thinking_switch }
+
+let decode request ~status json =
   let* () = if status = 200 then Ok () else Error "unexpected model listing status" in
-  let* items = required_list_field json "models" in
-  let* models = decode_list "models" model items in
-  Ok (Models models)
+  let* items = Listing.read request json in
+  let+ models = decode_list "models" model items in
+  Models models
 
 let decode_declined ~status json =
   let* answer = Wire_models_answer.decode_declined ~status json in

@@ -887,8 +887,10 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   console.info(size, 'World sent two conflicting current revisions outside the selected period without browser prose')
   console.info(size, 'World kept the dated report on turn replacement, cited live sources and kept a draft pinned on SSE')
 
-  await shared.fill('썰물 때도')
+  const pasted = '썰물\u3000때도'
+  await shared.fill(pasted)
   await hit('검색 결과 1건 선택')
+  assert.equal(await shared.inputValue(), pasted)
   await words.fill('이 규정과 어긋나는 기록이 있어?')
   const chosenMemories = world.getByRole('list', { name: '질문에 선택한 기억' })
   const objection = chosenMemories.getByRole('button', { name: /직접 연결.*충돌.*비운다/ })
@@ -915,6 +917,8 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   assert.equal(matches.memory_range, undefined)
   assert.deepEqual(matches.evidence, questions[5].evidence)
   assert(!JSON.stringify(matches).includes('썰물 때도'))
+  assert(!JSON.stringify(matches).includes(pasted))
+  console.info(size, 'World selected the exact shared fact across a wide space and kept the filter local')
   assert(await world.evaluate(el => el.scrollWidth <= el.clientWidth))
   await world.locator('.wl-report').scrollIntoViewIfNeeded()
   await capture(page, size + '-world-results-answer')

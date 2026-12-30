@@ -122,7 +122,8 @@ val start
 
     [Commit]: the fresh pool is the facts that are in no place and do not wait.
     [Tick]: those facts and the waiting ones together, then each
-    place that is not set aside, oldest first. A quiet place is retried as it
+    place that is not set aside, oldest first unless a withdrawal has
+    preserved turns for waiting places. A quiet place is retried as it
     is. An unsent suffix or newer half still uses the kept size. Waiting facts are
     retained until each request consumes them, so a tick interrupted before
     its first walk does not make them eligible for a commit. Each identity
@@ -157,7 +158,7 @@ val input_changed :
   memory -> pass -> sent:fact list -> affected:fact list -> (memory * pass, error) result
 (** Retire a pass whose input changed, including before dispatch. [sent]
     names the prepared subjects and [affected] the ones whose dependencies
-    failed a check. Keep only this grouping for the next observation in
+    failed a check. For a fresh selection keep this grouping for the next observation in
     this generation. If a subject left the pending set or needs rechecking,
     ask the other eligible subjects from that selection together. When
     fresh groups were waiting behind it, offer them in order before
@@ -165,7 +166,9 @@ val input_changed :
     survives, refill the remaining pool in pending order. An unreadable
     store does not establish departure. No refusal, kept size,
     place, waiting status or ledger decision is learned from a withdrawal.
-    Narrowed requests already occupy their own places. *)
+    For a narrowed request give the other waiting places their turns
+    before retrying the original place, even across intervening commits.
+    A withdrawal neither splits the place nor makes it eligible before a tick. *)
 
 val answered : memory -> pass -> sent:fact list -> (memory * pass, error) result
 (** Model [Commit]. A slot answered the batch of [sent], and the ledger took

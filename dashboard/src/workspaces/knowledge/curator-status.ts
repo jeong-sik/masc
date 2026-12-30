@@ -188,7 +188,7 @@ const causeWords = new Map<string, string>([
   ['writer_busy', '기록 작업이 처리 중'],
   ['writer_changed', '읽는 사이에 기록 상태 변경'],
   ['writer_stopped', '기록 작업 중단'],
-  ['writer_offline', '서버에 기록 작업 없음'],
+  ['writer_offline', '읽는 시점에 기록 작업 없음'],
   ['writer_not_started', '기록 작업 시작 전'],
   ['writer_booting', '기록 작업 준비 중'],
   ['writer_retired', '기록 작업 종료'],

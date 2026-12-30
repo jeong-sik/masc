@@ -780,7 +780,8 @@ describe('core/auth', () => {
     }
     expect(await refreshSessionCsrf(fetchImpl)).toBeNull()
     expect(currentSessionEpoch()).toBe(epoch + 1)
-    expect(authSession.peek()).toMatchObject({ kind: 'access_denied', accountId: session.accountId })
+    expect(authSession.peek()).toMatchObject({ kind: 'access_denied', lastAccountId: session.accountId })
+    expect('accountId' in authSession.peek()).toBe(false)
     expect(getActiveCsrfToken()).toBeNull()
     expect(canAccessMemberWorkspace(authSession.peek())).toBe(false)
     expect(canManageWorkspaceContent(authSession.peek())).toBe(false)
@@ -795,7 +796,7 @@ describe('core/auth', () => {
   it('never signs out an account that replaced the refused one, even during the check', async () => {
     const first = makeSignedInSession()
     const second = makeSignedInSession({ accountId: 'replacement' })
-    const denied = { kind: 'access_denied', accountId: first.accountId, authMethods: first.authMethods } as const
+    const denied = { kind: 'access_denied', lastAccountId: first.accountId, authMethods: first.authMethods } as const
     authSession.value = denied
     const read = vi.fn(async () => jsonResponse({ user_id: second.accountId, csrf_token: 'second' }))
     await signOutDeniedSession(read)

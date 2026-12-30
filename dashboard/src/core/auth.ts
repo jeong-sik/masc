@@ -43,7 +43,9 @@ export type AuthSession =
     }
   | {
       readonly kind: 'access_denied'
-      readonly accountId: string
+      /** Only for detecting a switch before retry or logout. Consumers
+       * use the presence of accountId to scope signed-in content. */
+      readonly lastAccountId: string
       readonly authMethods: AuthMethods
     }
   | {
@@ -468,7 +470,7 @@ async function readBrowserSession(
     if (whoRes.status === 403) {
       activeCsrfToken = null
       writeAccountMarker(userId)
-      return { kind: 'access_denied', accountId: userId, authMethods }
+      return { kind: 'access_denied', lastAccountId: userId, authMethods }
     }
     if (!whoRes.ok) {
       activeCsrfToken = null
@@ -626,7 +628,7 @@ async function bootstrapAuthSessionInternal(
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
   const timeoutMs = opts.timeoutMs ?? DEFAULT_BOOTSTRAP_TIMEOUT_MS
   const prev = authSession.peek()
-  const prevAccountId = prev.kind === 'signed_in' || prev.kind === 'access_denied' ? prev.accountId : null
+  const prevAccountId = prev.kind === 'signed_in' || prev.kind === 'access_denied' ? browserAccountId(prev) : null
   const epoch = currentSessionEpoch()
   const isCurrent = () => isEpochCurrent(epoch)
 
@@ -821,17 +823,19 @@ export async function refreshSessionCsrf(
 
 type BrowserAccount = Extract<AuthSession, { readonly kind: 'signed_in' | 'access_denied' }>
 
+function browserAccountId(session: BrowserAccount) {
+  return session.kind === 'signed_in' ? session.accountId : session.lastAccountId
+}
+
 /** The browser is signed in as another account now, or as nobody. */
-function leaveSession(
-  { accountId, authMethods }: BrowserAccount,
-  nextAccountId: string | null,
-): void {
+function leaveSession(session: BrowserAccount, nextAccountId: string | null): void {
+  const { authMethods } = session
   activeCsrfToken = null
   batch(() => {
     bumpSessionEpoch()
     authSession.value = nextAccountId === null
       ? { kind: 'signed_out', authMethods }
-      : { kind: 'account_changed', previousAccountId: accountId, nextAccountId, authMethods }
+      : { kind: 'account_changed', previousAccountId: browserAccountId(session), nextAccountId, authMethods }
   })
 }
 
@@ -843,7 +847,7 @@ export async function signOutDeniedSession(fetchImpl: typeof fetch = globalThis.
   if (denied.kind !== 'access_denied') return false
   const epoch = currentSessionEpoch()
   const current = () => isEpochCurrent(epoch) && authSession.peek() === denied
-  function finish(account: string | null) {
+  const finish = (account: string | null) => {
     if (!current()) return false
     writeAccountMarker(account)
     leaveSession(denied, account)
@@ -857,7 +861,7 @@ export async function signOutDeniedSession(fetchImpl: typeof fetch = globalThis.
     const account = asNonEmptyString(body?.user_id)
     const token = asNonEmptyString(body?.csrf_token)
     if (!probe.ok || !account || !token) return false
-    if (account !== denied.accountId) return finish(account)
+    if (account !== denied.lastAccountId) return finish(account)
     const response = await fetchWithBootstrapTimeout(fetchImpl, '/auth/logout', {
       method: 'POST', credentials: 'same-origin', redirect: 'error',
       headers: { [SESSION_CSRF_HEADER]: token },
@@ -924,7 +928,7 @@ export function reconcileSessionWhoami(
 export function reconcileDeniedWhoami(expectedEpoch: number): void {
   const cur = authSession.peek()
   if (isEpochCurrent(expectedEpoch) && cur.kind === 'signed_in') {
-    applySessionTransition(cur, { kind: 'access_denied', accountId: cur.accountId, authMethods: cur.authMethods })
+    applySessionTransition(cur, { kind: 'access_denied', lastAccountId: cur.accountId, authMethods: cur.authMethods })
   }
 }
 
@@ -979,7 +983,7 @@ export function installAuthLifecycleGuards(
     if (event.key !== ACCOUNT_MARKER_STORAGE_KEY) return
     const cur = authSession.peek()
     if (cur.kind !== 'signed_in' && cur.kind !== 'access_denied') return
-    if (event.newValue !== cur.accountId) leaveSession(cur, event.newValue)
+    if (event.newValue !== browserAccountId(cur)) leaveSession(cur, event.newValue)
   }
 
   const onVisibilityChange = () => {

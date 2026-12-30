@@ -9,11 +9,13 @@ export async function checkWorldAccess({ page, origin, size, capture }) {
   const writes = []
   let denied = true
   const beforeAccess = []
+  const protectedReads = new Set([
+    '/api/v1/auth/permission-sets', '/api/v1/auth/invites', '/api/v1/auth/events',
+    '/api/v1/dashboard/world-observer', '/graphql',
+  ])
   page.context().on('request', request => {
     const url = new URL(request.url())
-    if (denied && ['/api/v1/auth/permission-sets', '/api/v1/auth/events', '/graphql'].includes(url.pathname)) {
-      beforeAccess.push(url.pathname)
-    }
+    if (denied && protectedReads.has(url.pathname)) beforeAccess.push(url.pathname)
     if ((url.pathname.startsWith('/api/v1/auth/') || url.pathname === '/auth/logout') && request.method() !== 'GET') {
       writes.push([request.method(), url.pathname])
     }

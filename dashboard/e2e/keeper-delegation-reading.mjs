@@ -36,6 +36,7 @@ const text = '구현과 코드 검토를 마쳤습니다. 모바일 검증이 �
 export async function checkDelegatedReplies({ page, origin, size, capture }) {
   const base = '/api/v1/keepers/' + keeper + '/'
   const requests = []
+  const directRead = { keeper, turn, followApproval: false }
   const replies = []
   let allowed = true
   let design = queued
@@ -74,7 +75,7 @@ export async function checkDelegatedReplies({ page, origin, size, capture }) {
   assert.equal(await summaries.locator('.kp-block-preview').count(), 0)
   await toggle.click()
   await summaries.first().waitFor({ state: 'hidden' })
-  assert.deepEqual(requests, [{ keeper, turn }])
+  assert.deepEqual(requests, [directRead])
   assert.deepEqual(replies, [])
   assert.deepEqual(await list.getByRole('listitem').evaluateAll(rows => rows.map(row => row.dataset.state)),
     ['SUCCEEDED', 'RUNNING', 'QUEUED'])
@@ -106,7 +107,7 @@ export async function checkDelegatedReplies({ page, origin, size, capture }) {
   allowed = false
   await refresh.click()
   await evidence.getByRole('status').filter({ hasText: '일부 기록을 확인할 수 없습니다.' }).waitFor()
-  assert.deepEqual(requests, [{ keeper, turn }, { keeper, turn }])
+  assert.deepEqual(requests, [directRead, directRead])
   await list.waitFor({ state: 'detached' })
   assert.equal(await page.getByText(text).count(), 0)
   assert.deepEqual(replies, [{ keeper, turn, peer, operation, execution }])
@@ -118,7 +119,7 @@ export async function checkDelegatedReplies({ page, origin, size, capture }) {
   assert.equal(await designRow.getAttribute('data-state'), 'CANCELLED')
   assert.equal(await designRow.getByText('요청자 수신 미확인').count(), 0)
   assert.equal(await list.getByText('요청자 수신 미확인').count(), 1)
-  assert.deepEqual(requests, [{ keeper, turn }, { keeper, turn }, { keeper, turn }])
+  assert.deepEqual(requests, [directRead, directRead, directRead])
   assert.equal(replies.length, 1)
   allowed = false
   await list.getByRole('button', { name: '동료 답변 보기' }).click()

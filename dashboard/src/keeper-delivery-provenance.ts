@@ -74,7 +74,7 @@ function keeperRequestId(value: unknown): value is string {
 
 // The backend publishes Ids.Turn_ref.to_string's final '#' and decimal
 // ordinal. Keep the trace and ordinal opaque; do not coerce them to JS numbers.
-function canonicalTurnRef(value: unknown): value is string {
+export function canonicalTurnRef(value: unknown): value is string {
   if (typeof value !== 'string') return false
   const separator = value.lastIndexOf('#')
   if (separator <= 0) return false

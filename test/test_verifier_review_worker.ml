@@ -1099,6 +1099,13 @@ let check_mismatched_completion ~config ~store ~attempt ~load =
   check_unverifiable ~issue:"record_invalid" config;
   save (("summary",`Assoc [])::List.remove_assoc "summary" owner);
   check_unverifiable ~issue:"record_invalid" config;
+  (* A well-formed reference with no body fails in the storage layer,
+     before the verifier can check the original binding. *)
+  let missing=String.make 64 '0' in
+  Alcotest.(check bool) "the fixture has no body at the substituted key" true
+    (Option.is_none (get (Owners.load_tool_request_body store ~scope ~request_digest:missing)));
+  save (("request_digest",`String missing)::List.remove_assoc "request_digest" owner);
+  check_unverifiable ~issue:"store_unavailable" config;
   save owner
 
 let submit_history_row config ~id ~time ~origin links =

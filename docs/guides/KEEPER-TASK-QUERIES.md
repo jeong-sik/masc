@@ -98,17 +98,20 @@ decision time, authority and rejection reason. If present,
 
 | Review issue | What is known |
 | --- | --- |
-| `store_unavailable` | The verifier store could not serve the read. This includes unreadable files. |
-| `record_invalid` | The retained original, attempt chain or receipt failed validation. |
+| `store_unavailable` | The store could not read or restore a request. Damaged files, missing bodies and digest mismatches can all produce this code. |
+| `record_invalid` | After the store restored a request, the verifier rejected its original binding, attempt chain or receipt. |
 | `task_read_failed` | The workspace could not verify the Task against its authoritative records. |
 | `commit_intended` | An intent exists without a confirmed Task change. |
 | `commit_unknown` | The outcome of applying the change is uncertain. |
 | `commit_conflict` | The verifier encountered a different Task state. |
 | `publication_unconfirmed` | The change was observed but registration or completion lacks confirmation. |
 
-Conflicting ledger rows and a lone correction link can also produce
-`indeterminate` without a verifier issue. Never use these states to authorize
-another submission or repeat a tool call. Recheck the Task and its history.
+The verifier checks that the Task still exists before returning a finished
+decision. It can report an issue before checking the Task, even after a
+deletion. An issue alone says nothing about current ownership, whether the
+Task exists or whether a future read will succeed. Conflicting ledger rows
+and a lone correction link can also produce `indeterminate` without a
+verifier issue. Recheck the Task and its history before acting.
 
 When a submission is visible, `submitted_at` records its time. A correction
 links back with `follows_rejected_verification_id` and the rejection points

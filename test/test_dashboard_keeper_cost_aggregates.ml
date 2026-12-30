@@ -716,6 +716,13 @@ let test_cache_evidence_in_cost_window () =
     mixed.total_input_tokens;
   check (option (float 0.)) "a rejected counter does not erase an independent price"
     (Some 10.) mixed.total_cost_usd;
+  let bad_total = row_with ~ts ~latency_ms:1 ~cost:(Some (`Int 1))
+      ~usage:(`Assoc ["input_tokens", `Int 100; "output_tokens", `Int 1;
+                       "total_tokens", `Int 202; "cache_read_tokens", `Int 100]) in
+  let inconsistent = read "inconsistent" [bad_total; valid] in
+  check (option (float 1e-8)) "contradictory total cannot participate in the cache share"
+    (Some 20.) inconsistent.cache_hit_pct;
+  check int "the inconsistent token row is unread" 1 inconsistent.tokens_samples.unread;
   let impossible = read "impossible" [turn 150; turn ~extra:[creation 11] 90] in
   check (option (float 0.)) "no clamping to 100" None impossible.cache_hit_pct;
   let huge = read "overflow" [turn ~input:max_int max_int; turn 100; valid] in

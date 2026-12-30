@@ -9,11 +9,29 @@ type t =
   ; resolution : Resolution.t reading
   }
 
-let fields = function `Assoc fields -> fields | _ -> []
+let projection (resolution : Resolution.t) =
+  let scope = Resolution.scope_of_basis resolution.basis in
+  let trust = Resolution.delta_trust resolution in
+  let count field = Json_encode.int_opt (Option.map field resolution.delta) in
+  let cache field = Json_encode.int_opt (Option.bind resolution.delta field) in
+  let total = Option.bind resolution.delta (fun delta ->
+    if delta.output_tokens > max_int - delta.input_tokens then None
+    else Some (Inference_utils.total_tokens (Resolution.spend_usage delta))) in
+  `Assoc
+    ([ "usage_scope", `String (Runtime_usage_scope.to_string scope)
+     ; "input_tokens", count (fun delta -> delta.input_tokens)
+     ; "output_tokens", count (fun delta -> delta.output_tokens)
+     ; "cache_creation_tokens", cache (fun delta -> delta.cache_creation_input_tokens)
+     ; "cache_read_tokens", cache (fun delta -> delta.cache_read_input_tokens)
+     ; "total_tokens", Json_encode.int_opt total
+     ; "resolution_status", `String (Resolution.status_to_string resolution.status)
+     ] @ Keeper_usage_trust.json_fields trust)
+;;
 
 let values key json =
+  let fields = match json with `Assoc fields -> fields | _ -> [] in
   List.filter_map (fun (name, value) ->
-    if String.equal name key then Some value else None) (fields json)
+    if String.equal name key then Some value else None) fields
 ;;
 
 let count ~optional key usage =
@@ -47,13 +65,12 @@ let tokens_of usage input delta =
 let cache_of usage input delta =
   let read = count ~optional:true "cache_read_tokens" usage in
   let write = count ~optional:true "cache_creation_tokens" usage in
-  match input, read, write with
-  | Unread, _, _ | _, Unread, _ | _, _, Unread -> Unread
-  | _, Unreported, _ ->
+  match read, write with
+  | Unread, _ | _, Unread -> Unread
+  | Unreported, (Reported _ | Unreported) ->
     if Option.exists (fun (s : Resolution.sample) -> Option.is_some s.cache_read_input_tokens) delta
     then Unread else Unreported
-  | Unreported, Reported _, _ -> Unread
-  | Reported input, Reported read, (Reported _ | Unreported) ->
+  | Reported read, (Reported _ | Unreported) ->
     let write = match write with Reported n -> Some n | Unreported | Unread -> None in
     match Prompt_cache_counts.make ~input ~read:(Some read) ~write with
     | Some pair when Option.for_all (fun sample ->
@@ -64,7 +81,7 @@ let cache_of usage input delta =
 let consistent usage resolution =
   let scope =
     match values "usage_scope" usage with
-    | [] -> true
+    | [] -> Option.is_none resolution
     | [ `String raw ] ->
       (match Runtime_usage_scope.of_string raw with
        | Some (Per_request | Turn_total | Conversation_cumulative as scope) ->
@@ -74,7 +91,7 @@ let consistent usage resolution =
   in
   scope &&
   match values "resolution_status" usage with
-  | [] -> true
+  | [] -> Option.is_none resolution
   | [ `String raw ] ->
     (match Resolution.status_of_string raw with
      | Ok (Exact | Exact_cost_unavailable as status) ->
@@ -94,23 +111,17 @@ let read row =
     let delta = Option.bind resolved (fun (r : Resolution.t) -> r.delta) in
     let tokens = tokens_of usage input delta in
     let claim = Evidence.declaration fields in
-    if tokens = Unreported && (claim = Missing || claim = Not_assessed) then
-      { tokens; cache = Unreported; resolution }
-    else if not (Evidence.permits_counters claim)
-            || Option.exists (fun (r : Resolution.t) -> Option.is_none r.delta) resolved
-            || not (consistent usage resolved) then rejected
-    else { tokens; cache = cache_of usage input delta; resolution }
-  | [], Reported { delta = Some sample; _ } ->
-    (* A legacy receipt with no projection has only its original trust
-       claim. This compatibility path cannot override a nested verdict. *)
-    let cache = match Evidence.declaration (fields row) with
-      | Trusted ->
-        (match Keeper_prompt_cache_window.of_sample sample with
-         | Some counts -> Reported counts
-         | None -> if Option.is_some sample.cache_read_input_tokens then Unread else Unreported)
-      | Missing | Not_assessed -> Unreported
-      | Partial | Untrusted _ -> Unread
-    in
-    { rejected with cache }
+    (match tokens with
+     | Unread -> rejected
+     | Unreported ->
+       if claim = Missing || claim = Not_assessed then
+         { tokens; cache = Unreported; resolution }
+       else rejected
+     | Reported { input; _ } ->
+       if not (Evidence.permits_counters claim)
+          || Option.exists (fun (r : Resolution.t) ->
+               Option.is_none r.delta || claim <> Trusted) resolved
+          || not (consistent usage resolved) then rejected
+       else { tokens; cache = cache_of usage input delta; resolution })
   | _, (Unread | Unreported | Reported _) -> rejected
 ;;

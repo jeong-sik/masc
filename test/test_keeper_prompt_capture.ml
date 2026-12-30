@@ -324,8 +324,12 @@ let test_captured_client_cache () =
       ; cache_creation_input_tokens = None; cost_usd = None }
     in
     let append ?(at = captured_at) ?(name = keeper) ?(trace = trace_id) ?(turn = 7)
-        ?(trust = "trusted") ?(runtime = runtime_id) ?(extras = []) ?cursor basis observation =
+        ?(trust = "trusted") ?(runtime = runtime_id) ?extras ?cursor basis observation =
       let resolution, _ = R.resolve ~cursor ~basis ~observation:(Some observation) ~observed_at:1. in
+      let extras = match extras with
+        | Some fields -> fields
+        | None -> [ "usage", Masc.Keeper_metric_usage.projection resolution ]
+      in
       Dated_jsonl.append_at store ~ts:at
         (`Assoc (Metrics.fields Turn @ extras @
           [ "name", `String name; "trace_id", `String trace; "keeper_turn_id", `Int turn
@@ -375,12 +379,12 @@ let test_captured_client_cache () =
     append ~cursor ~runtime:"other-client" basis total;
     Alcotest.(check string) "a cursor from another client cannot supply this reading"
       "unreadable" (read () |> member "state" |> to_string);
-    append ~cursor ~trust:"untrusted" basis total;
-    Alcotest.(check string) "a rejected sample does not expose an earlier trusted sample"
+    append ~cursor ~extras:[] basis total;
+    Alcotest.(check string) "a missing projection does not expose an earlier trusted sample"
       "unreadable" (read () |> member "state" |> to_string);
-    let projection ?(extra = []) trust reads =
+    let projection ?(extra = []) ?(output = 1) ?(total = 51) trust reads =
       "usage", `Assoc ([
-        "input_tokens", `Int 50; "output_tokens", `Int 1; "total_tokens", `Int 51;
+        "input_tokens", `Int 50; "output_tokens", `Int output; "total_tokens", `Int total;
         "cache_read_tokens", `Int reads; "cache_creation_tokens", `Null;
         "usage_scope", `String "turn_total"; "resolution_status", `String "exact_cost_unavailable";
         "usage_trust", `String trust
@@ -397,7 +401,8 @@ let test_captured_client_cache () =
       append ~extras R.Turn_total settled;
       Alcotest.(check string) "terminal trust cannot certify damaged or denied usage"
         "unreadable" (read () |> member "state" |> to_string))
-      [ [projection "untrusted" 30]; [projection "trusted" 31]
+      [ ["cache_window", `Null]; [projection "untrusted" 30]; [projection "trusted" 31]
+      ; [projection ~output:2 ~total:52 "trusted" 30]; [projection ~total:52 "trusted" 30]
       ; [projection ~extra:["usage_anomaly", `Bool true] "trusted" 30]
       ; [projection ~extra:["cache_read_tokens", `Int 30] "trusted" 30]
       ; [projected; projected]; [projected; "usage_resolution", `Null]
@@ -472,6 +477,7 @@ let test_timeline_cache_windows () =
           ; "ts_unix", `Float now
           ; "runtime", `Assoc (extra_runtime @ runtime)
           ; "usage_trust", `String "trusted"; "usage_resolution", R.to_json winner.resolution
+          ; "usage", Keeper_metric_usage.projection winner.resolution
           ; "cache_window", Window.to_json window ]))
     in
     (* Same runtime and lane index, different routing run. No losing usage

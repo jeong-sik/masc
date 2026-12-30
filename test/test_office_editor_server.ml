@@ -295,7 +295,7 @@ let with_edit ?(on_request = fun () -> ()) env answer use =
                       ~filename:edit.title
                       ~origin:Attachment_store.User_upload
                       ~created_by:"Member"
-                      ~retention:(Attachment_store.Ephemeral { keeper = "writer" })
+                      ~retention:Attachment_store.Durable
                       store
                       ~bytes:original
                   with
@@ -353,13 +353,47 @@ let a_save_becomes_a_new_attachment env () =
     | _ -> Alcotest.fail "one save of an editor that stays open")
 ;;
 
-let a_save_of_the_original_leaves_it_alone env () =
-  with_edit env (200, original) (fun ~base_path ~store ~edit ~ticket ~table ->
+let a_save_of_the_original_is_no_copy env () =
+  with_edit env (200, original) (fun ~base_path ~store:_ ~edit ~ticket ~table ->
     Alcotest.(check int) "heard" 200 (report_a_save ~table ~ticket ~editing:edit 2);
-    same "no copy" [ "closed"; "the original of 60 from closing" ] (recorded ~base_path ~edit);
-    match Attachment_store.get_meta_by_sha256 store ~sha256:edit.document with
-    | Ok (Some { retention = Attachment_store.Ephemeral _; _ }) -> ()
-    | Ok (Some _ | None) | Error _ -> Alcotest.fail "the original is kept as it was")
+    same "no copy" [ "closed"; "the original of 60 from closing" ] (recorded ~base_path ~edit))
+;;
+
+let a_file_opens_when_its_copy_has_no_new_readers env () =
+  with_edit env (200, "") (fun ~base_path:_ ~store ~edit:_ ~ticket:_ ~table:_ ->
+    let opens name expected ~retention ~filename bytes =
+      match
+        Attachment_store.put
+          ~filename
+          ~origin:Attachment_store.User_upload
+          ~created_by:"Member"
+          ~retention
+          store
+          ~bytes
+      with
+      | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error)
+      | Ok meta ->
+        Alcotest.(check int)
+          name
+          expected
+          (match Routes.opens_for_editing meta with
+           | Ok () -> 200
+           | Error (status, (_ : string)) -> Httpun.Status.to_code status)
+    in
+    let few = Attachment_store.Ephemeral { keeper = "writer" } in
+    opens "a workbook a few members read" 403 ~retention:few ~filename:"few.xlsx" (workbook "few");
+    opens
+      "the same workbook once it was uploaded for all"
+      200
+      ~retention:Attachment_store.Durable
+      ~filename:"few.xlsx"
+      (workbook "few");
+    opens
+      "a file that is no workbook"
+      415
+      ~retention:Attachment_store.Durable
+      ~filename:"notes.txt"
+      "notes")
 ;;
 
 let a_file_that_did_not_come_is_asked_for_again env () =
@@ -414,7 +448,10 @@ let () =
       ; ( "routes"
         , [ case "the editor reads the workbook" (the_editor_reads_the_workbook env)
           ; case "a save becomes a new attachment" (a_save_becomes_a_new_attachment env)
-          ; case "a save of the original leaves it alone" (a_save_of_the_original_leaves_it_alone env)
+          ; case "a save of the original is no copy" (a_save_of_the_original_is_no_copy env)
+          ; case
+              "a file opens when its copy has no new readers"
+              (a_file_opens_when_its_copy_has_no_new_readers env)
           ; case
               "a file that did not come is asked for again"
               (a_file_that_did_not_come_is_asked_for_again env)

@@ -82,6 +82,21 @@ let unreadable request reqd error =
   refuse request reqd `Service_unavailable "attachment unreadable"
 ;;
 
+(* The edited copy is an attachment every member can read, so the original has
+   to be one too. A [Durable] attachment never becomes an [Ephemeral] one. *)
+let opens_for_editing (meta : Attachment_store.meta) =
+  match meta.retention with
+  | Attachment_store.Ephemeral _ ->
+    Error
+      ( `Forbidden
+      , "only a file that every member can read opens for editing: its edited copy is one" )
+  | Attachment_store.Durable
+    when meta.content = Attachment_store.Known (Attachment_store.Document Document_format.Xlsx) ->
+    Ok ()
+  | Attachment_store.Durable ->
+    Error (`Unsupported_media_type, "only .xlsx files open for editing")
+;;
+
 let started connected request reqd (meta : Attachment_store.meta) =
   let edit : Office_editor.edit =
     { document = meta.sha256
@@ -129,12 +144,10 @@ let start_edit state request reqd =
          (match Attachments.authorize_http_read_meta ~store ~meta with
           | Error error -> unreadable request reqd error
           | Ok false -> refuse request reqd `Forbidden "this attachment is not yours to read"
-          | Ok true
-            when meta.content
-                 = Attachment_store.Known (Attachment_store.Document Document_format.Xlsx) ->
-            started connected request reqd meta
           | Ok true ->
-            refuse request reqd `Unsupported_media_type "only .xlsx files open for editing")))
+            (match opens_for_editing meta with
+             | Ok () -> started connected request reqd meta
+             | Error (status, detail) -> refuse request reqd status detail))))
 ;;
 
 (* What the editor's server asks for, by the ticket in the address. *)
@@ -240,8 +253,7 @@ let edited_title title =
 ;;
 
 (* The saved file, as a new attachment, kept as long as an uploaded one: a
-   person edited it. The original's own bytes are not put again, because that
-   would change how long the original is kept. *)
+   person edited it. The original's own bytes are no edited copy. *)
 let taken_from_the_editor ~base_path (edit : Office_editor.edit) file =
   match
     Masc_http_client.get_response_sync

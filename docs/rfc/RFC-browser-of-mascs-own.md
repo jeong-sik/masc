@@ -33,10 +33,13 @@ masc 는 ego lite 를 두 명령으로만 부른다. `ego-browser --version` 과
 | 방법 | 고르지 않은 이유 |
 |---|---|
 | 도구마다 Playwright 를 부르는 두 번째 구현 | 같은 도구가 두 벌이 되고, 한쪽만 고쳐진다 |
+| 같은 함수를 Playwright 위에 새로 만들기 | Playwright 는 페이지마다 `Runtime.enable` 을 켠다. 사이트는 그것을 알아챈다(2.4) |
 | ego 연결 코드에서 CDP 를 직접 부르기 | 요소 찾기, 누를 수 있는지 보기, iframe, 파일 선택을 새로 만들어야 한다 |
 | 맥 화면을 보고 마우스를 움직이기(Computer Use) | 화면 하나를 사람과 Keeper 들이 나눠 쓴다. 웹에는 브라우저가 맞고, 맥 앱 조작은 다른 RFC 로 다룬다 |
 
-페이지 조작은 `playwright-core`(Apache-2.0)가 한다. 요소 찾기와 누를 수 있을 때까지 기다리기가 이미 들어 있다.
+페이지 조작은 ego lite 의 SDK 가 그대로 한다. [citrolabs/ego-lite](https://github.com/citrolabs/ego-lite) 가 SDK 의 소스를 MIT 로 공개한다. 브라우저 본체는 공개하지 않는다.
+SDK 는 본체가 넣어 주는 `globalThis.ego` 로만 브라우저와 말한다. masc 는 그 자리를 채운다: 작업 공간, 탭, CDP 전달, 스냅샷, 창이 없을 때의 붙여넣기.
+SDK 는 커밋 하나로 고정한다. 판을 올릴 때는 계약 시험을 다시 돌린다.
 
 ### 2.2 브라우저를 쥔 프로세스는 스크립트보다 오래 산다
 
@@ -59,6 +62,9 @@ host 의 Unix socket 은 이 사용자만 들어가는 폴더(0700)에 있다.
 `masc-browser login [주소]` 는 같은 프로필을 자동화 없이 연다. 사람이 로그인하고 닫으면 쿠키가 프로필에 남는다.
 Keeper 가 쓰는 창도 사이트에는 보통 Chrome 으로 보인다. 사람의 로그인을 담은 사람의 브라우저이고, ego lite 도 그렇게 보인다.
 파이프로 켠 Chromium 은 모든 페이지에 `navigator.webdriver = true` 를 알린다. 그래서 그 표시를 끄고 켠다.
+CDP 의 `Runtime.enable` 도 켜지 않는다. 켜면 페이지가 콘솔에 쓴 값을 브라우저가 모두 풀어서 내보낸다. 페이지는 자기 콘솔이 느려진 것으로 프로그램이 듣고 있음을 안다.
+ego lite 의 본체에는 스크립트가 이것을 켜도 숨기는 기능(`egoAutomated`)이 있다. 보통 Chrome 에는 없어서 host 가 맡는다. 숨기는 동안에는 잠깐 켜서 실행 환경 목록만 받고 바로 끈다.
+콘솔 읽기는 ego lite 에서도 숨김을 풀고 한다. 그 순간에는 두 브라우저 모두 사이트가 알 수 있다.
 창이 없는 서버에서는 User-Agent 에 `HeadlessChrome` 이 남는다. 다른 기기인 척하거나 캡차를 대신 푸는 기능은 없다.
 
 ### 2.5 ego 가 있으면 ego 를 먼저 고른다
@@ -95,27 +101,30 @@ worker 는 하나를 같이 쓴다. 전송 방식의 이름도 `ego_task_space` 
 
 ## 3. ego lite 와 견준 것
 
-같은 시험을 두 실행 파일에 돌린다(`tools/browser/test/contract.test.ts`).
+페이지를 조작하는 코드가 같다. 다를 수 있는 것은 masc 가 채운 자리다. 같은 시험을 두 실행 파일에 돌릴 수 있다(`tools/browser/test/contract.test.ts`).
 
 | 하는 일 | masc 브라우저 |
 |---|---|
 | 작업 공간 만들기·다시 열기·끝내기, 페이지 라벨 | 같다 |
 | 사람에게 넘기기, 되찾기, 가져오기 | 같다. 창을 띄울 화면이 없으면 넘기기를 거절한다 |
-| 스냅샷과 `@번호`, 역할·글자·CSS·XPath·주소로 찾기, iframe | 같다 |
+| 역할·글자·CSS·XPath·주소로 찾기, iframe | 같다 |
+| 스냅샷과 `@번호` | 글 모양과 쓰는 법은 같다. masc 가 따로 만들어서, 묶음이나 이름이 조금 다르게 나올 수 있다 |
 | 누르기 전에 거절한 것인지 알려 주는 오류, 대화상자, 새 창, 다운로드, 파일 선택 | 같다 |
 | 진짜 키 입력, 화면 캡처 좌표 | 같다 |
 | CDP 와 페이지 이벤트 | 같다 |
 
-다른 점은 넷이다.
+그 밖에 다른 점은 여섯이다.
 
 - 페이지마다 창이 하나씩이다. ego 는 한 창의 탭이다. 사람에게 보여 준 페이지 때문에 다른 Keeper 의 화면이 가려지지 않게 하려고 나눴다.
 - 프로필이 하나다. ego 는 사용자의 프로필 여러 개를 쓴다.
-- 붙여넣기는 사용자의 클립보드를 건드리지 않는다. 대신 페이지가 받는 붙여넣기 이벤트의 `isTrusted` 는 `false` 다.
+- 붙여넣기는 진짜 키로 한다. macOS 의 창에서는 ego 처럼 사용자의 클립보드를 잠깐 쓰고 되돌린다. Linux 의 창에서는 그 화면의 클립보드에 남는다. 창이 없으면 브라우저 안의 클립보드만 쓴다.
 - 사용자가 평소 쓰는 브라우저가 아니라서, 사이트마다 한 번은 로그인해야 한다.
+- 설치된 ego lite 에는 공개 SDK 보다 새 SDK 가 들어 있다. CSS 선택자 중간에 쓰는 `:has-text`(`tr:has-text("Kim") button`)와 사이트별 플러그인은 masc 브라우저에 아직 없다. `:has-text` 를 끝에 쓰는 것은 된다.
+- 새 탭을 열어 시작하는 다운로드를 ego lite 는 누른 페이지에 알려 주지 않는다. masc 브라우저는 알려 준다.
 
 ### 설치
 
-`masc-browser` 는 masc 와 함께 깔린다. `scripts/build-masc-browser.sh` 가 `playwright-core` 까지 파일 하나로 묶어, 설치한 곳에 `node_modules` 가 없어도 돈다. Node.js 와 Chromium 은 넣지 않고 그 기계에 있는 것을 쓴다.
+`masc-browser` 는 masc 와 함께 깔린다. `scripts/build-masc-browser.sh` 가 ego SDK 까지 파일 하나로 묶어, 설치한 곳에 `node_modules` 가 없어도 돈다. Node.js 와 Chromium 은 넣지 않고 그 기계에 있는 것을 쓴다.
 
 브라우저는 masc 를 다시 켜도 계속 떠 있다. 그래서 스크립트가 붙을 때마다 브라우저 프로세스가 자기가 켜진 파일을 다시 읽는다. 내용이 바뀌었으면 스스로 끝나고, 새 판이 작업 공간을 다시 연다.
 다른 스크립트가 붙어 있거나 사람이 쓰는 탭이 있으면 끝내지 않는다. 다시 연 탭에는 입력하던 내용이 남지 않기 때문이다. 바로 바꾸려면 `masc-browser quit` 를 쓴다.
@@ -124,7 +133,7 @@ worker 는 하나를 같이 쓴다. 전송 방식의 이름도 `ego_task_space` 
 ## 4. 확인
 
 `tools/browser/test/contract.test.ts` 가 실제 Chromium 으로 위 표를 확인한다. 마지막 시험은 `assets/browser/` 의 workflow 스크립트를 그대로 돌린다.
-PR 자동 검사에는 넣지 않았다. 손으로 돌리는 `Manual probe artifacts` 의 `own-browser` 가 Linux 와 macOS 에서 돌린다. 창이 없을 때는 소스로, 창이 있을 때는 설치되는 파일로 돌린다.
+PR 자동 검사에는 넣지 않았다. 손으로 돌리는 `Manual probe artifacts` 의 `own-browser` 가 Linux 와 macOS 에서 돌린다. 창이 없을 때와 있을 때 모두 설치되는 파일로 돌린다.
 
 아직 모르는 것은 하나다. 어느 사이트가 막는지는 사람이 로그인해 봐야 안다.
 ego lite 도 막히는 사이트가 있다([hCaptcha](https://github.com/citrolabs/ego-lite/issues/1023), [Instagram](https://github.com/citrolabs/ego-lite/issues/376)).

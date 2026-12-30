@@ -1,0 +1,86 @@
+"""Run only inside a Firecracker guest, through an interactive exec-shim request."""
+
+import errno
+import os
+import select
+import signal
+import struct
+import termios
+
+
+def pump(master: int) -> None:
+    # Each input record starts with a big-endian uint16. Nonzero is
+    # the byte count, zero introduces a (rows, columns) resize. Read
+    # only one record ahead even when the foreground job stops reading.
+    os.set_blocking(master, False)
+    incoming = bytearray()
+    pending = b""
+    os.write(1, b"masc-pty-v1\n")
+    while True:
+        wanted = 2
+        if len(incoming) >= 2:
+            length = int.from_bytes(incoming[:2], "big")
+            wanted += length or 4
+        reading, writing, _ = select.select(
+            [master] if pending else [master, 0], [master] if pending else [], [],
+        )
+        if master in reading:
+            try:
+                data = os.read(master, 16384)
+            except BlockingIOError:
+                continue
+            except OSError as error:
+                if error.errno == errno.EIO:  # Linux slave closed
+                    return
+                raise
+            if not data:
+                return
+            while data:
+                data = data[os.write(1, data):]
+        if master in writing:
+            try:
+                pending = pending[os.write(master, pending):]
+            except BlockingIOError:
+                pass
+        if 0 in reading:
+            chunk = os.read(0, wanted - len(incoming))
+            if not chunk:
+                return
+            incoming.extend(chunk)
+            if wanted > 2 and len(incoming) == wanted:
+                if incoming[:2] == b"\0\0":
+                    rows, columns = struct.unpack(">HH", incoming[2:])
+                    termios.tcsetwinsize(master, (rows, columns))
+                else:
+                    pending = bytes(incoming[2:])
+                incoming.clear()
+
+
+def main():
+    # A closed shim channel must not strand the shell, even when a full
+    # PTY input buffer prevents the pump from reading EOF.
+    pid, master = os.forkpty()
+    if pid == 0:
+        env = {"TERM": "xterm-256color", "HOME": os.getcwd(), "PATH": "/usr/bin:/bin",
+               "LANG": "C.UTF-8", "HISTFILE": "/dev/null"}
+        os.execve("/bin/bash", ["bash", "--noprofile", "--norc", "-i"], env)
+
+    def stop(_signal, _frame):
+        raise SystemExit(1)
+
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        termios.tcsetwinsize(master, (24, 80))
+        pump(master)
+    finally:
+        os.close(master)
+        if os.waitpid(pid, os.WNOHANG)[0] == 0:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.waitpid(pid, 0)
+
+
+if __name__ == "__main__":
+    main()

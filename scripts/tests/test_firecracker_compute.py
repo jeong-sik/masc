@@ -1049,6 +1049,59 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(self.backend.generations, [("new-one", "2g"), ("new-two", "2g")])
         self.assertEqual(self.capacity(), (0, 0))
 
+    def test_terminal_pins_existing_boot_without_replacing_the_keeper_ticket(self):
+        self.guest()
+        spec = workspace_ssh.specification({"profile": "small", "work_size": "2g", "idle_sec": 30},
+                                           self.jobs.profiles)
+        path = self.state / "pool.sock"
+        pool = self.enterContext(workspace_ssh.Server(path, self.jobs, self.backend, spec))
+        self.enterContext(serving(pool, "test-terminal"))
+        generation, previous, request = "a" * 32, "b" * 32, "c" * 32
+
+        def channel(subject, target=path):
+            client = self.enterContext(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+            client.settimeout(5)
+            client.connect(str(target))
+            client.sendall(f"{subject}\n".encode())
+            return client
+
+        def refused(subject, target=path):
+            with self.assertLogs(level="WARNING"):
+                self.assertEqual(channel(subject, target).recv(1), b"")
+
+        attach = f"alpha terminal {generation}"
+        with mock.patch.object(self.backend, "start_guest",
+                               return_value={"generation": generation, "vsock": self.backend.path}) as launch:
+            refused(attach)
+            launch.assert_not_called()
+            keeper = channel(f"alpha run {request}")
+            self.borrow(keeper)
+            until(lambda: self.report()["activity"][generation]["last_ticket"] == request)
+            refused(attach, self.address)
+            refused(f"alpha terminal {previous}")
+            refused(f"beta terminal {generation}")
+            term = channel(attach)
+            self.borrow(term)
+            refused(attach)
+            keeper.close()
+            until(lambda: self.report()["activity"][generation]["users"] == 1)
+            running = self.report()["activity"][generation]
+            self.assertTrue(running["terminal"])
+            self.assertIsNone(running["idle_for_sec"])
+            self.assertEqual(running["last_ticket"], request)
+            term.close()
+            until(lambda: self.report()["capacity"]["idle"] == 1)
+            next_term = channel(attach)
+            self.borrow(next_term)
+            next_term.close()
+            until(lambda: self.report()["capacity"]["idle"] == 1)
+            summary = self.report()
+            self.assertFalse(summary["activity"][generation].get("terminal"))
+            self.assertEqual(sum(h["requests"] for h in summary["history"]["hours"]), 1)
+            self.jobs.workspaces.close()
+            until(lambda: self.capacity() == (2, 1024))
+            launch.assert_called_once()
+
     def test_pool_history_counts_overlapping_leases_once_and_tickets_only_after_handoff(self):
         self.guest()
         self.backend.can_start.set()
@@ -1100,6 +1153,9 @@ class WorkspaceTest(unittest.TestCase):
                      "masc-workspace a run extra", "masc-workspace a run\n", "masc-workspace a;id probe",
                      "masc-workspace a probe " + "1" * 32, "masc-workspace a run " + "z" * 32,
                      "masc-workspace a run " + "a" * 32 + " extra",
+                     "masc-workspace a terminal", "masc-workspace a terminal " + "z" * 32,
+                     "masc-workspace .install terminal " + "a" * 32,
+                     "masc-workspace a terminal " + "f" * 32 + " cmd",
                      "masc-workspace " + "k" * 129 + " run"):
             with self.subTest(text=text), mock.patch.dict(os.environ, SSH_ORIGINAL_COMMAND=text):
                 with self.assertRaises(Refusal):

@@ -8,7 +8,8 @@ SSH multiplexing keeps the master channel open independently of VM leases.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import suppress
+from contextlib import nullcontext, suppress
+from dataclasses import dataclass
 from enum import Enum
 import json
 import logging
@@ -25,7 +26,7 @@ from typing import BinaryIO, cast
 
 from boot_plan import Refusal, keeper_segment, mapping, positive, text, volume_bytes
 from compute_guest import (
-    Cancellation, Firecracker, GuestTransportError, GuestUnavailable, Profile, chunk, with_guest,
+    Cancellation, Firecracker, GuestTransportError, GuestUnavailable, Profile, chunk, encode, with_guest,
 )
 from compute_jobs import Jobs, fields
 from compute_workspaces import Backend, PriorGuest, Workspace
@@ -43,13 +44,21 @@ _TICKET = re.compile(r"[a-f0-9]{32}")
 TICKET_CAPABILITY = "masc-workspace-ticket-v1"
 
 
-def channel_fields(words: list[str]) -> tuple[str, Command, str | None]:
+@dataclass(frozen=True)
+class Terminal:
+    owner: str
+    generation: str
+
+
+def channel_fields(words: list[str]) -> tuple[str, Command | Terminal, str | None]:
     """The optional correlation ID is inert, never an owner, argument or credential."""
     match words:
         case [owner, action] if action in ("open", "probe", "run"):
             return workspace_name(owner), Command[action.upper()], None
         case [owner, "run", ticket] if _TICKET.fullmatch(ticket):
             return workspace_name(owner), Command.RUN, ticket
+        case [owner, "terminal", generation] if owner != ".install" and re.fullmatch("[a-f0-9]{32}", generation):
+            return workspace_name(owner), Terminal(owner, generation), None
         case _:
             raise Refusal("expected one MASC workspace pool channel")
 
@@ -138,12 +147,17 @@ class Request(socketserver.StreamRequestHandler):
             raise Refusal("workspace client disconnected before handoff") from error
 
     def serve_channel(self, server: Server, owner: str, spec: Workspace, started: float,
-                      command: Command, ticket: str | None):
-        with server.jobs.workspaces.lease(owner, spec, server.jobs, server.backend) as guest:
+                      command: Command | Terminal, ticket: str | None):
+        workspaces = server.jobs.workspaces
+        generation = command.generation if isinstance(command, Terminal) else None
+        with workspaces.lease(owner, spec, server.jobs, server.backend, terminal_generation=generation) as guest:
             with_guest(guest["vsock"], server.backend.identity, Cancellation(), self.grant, starting=False)
             delay = time.monotonic() - started
             logging.info("Workspace %s generation %s channel ready in %.3fs", owner, guest["generation"], delay)
-            with server.jobs.workspaces.granted(owner, delay=delay, probe=command != Command.RUN, ticket=ticket):
+            # Operator time holds capacity but it is neither a Keeper
+            # handoff nor a health probe. Preserve the last Keeper ticket.
+            with (nullcontext() if isinstance(command, Terminal) else
+                  workspaces.granted(owner, delay=delay, probe=command != Command.RUN, ticket=ticket)):
                 try:
                     # The forced command closes its control socket after the
                     # guest channel, including on cancellation or process death.
@@ -157,13 +171,13 @@ class Request(socketserver.StreamRequestHandler):
         try:
             self.connection.settimeout(10)
             # owner (128), verb, optional hex ticket and delimiters
-            line = self.rfile.readline(168)
+            line = self.rfile.readline(172)
             if not line.endswith(b"\n"):
                 raise Refusal("missing workspace name")
             words = line[:-1].decode("ascii").split(" ")
             owner, command, ticket = channel_fields(words)
-            if ticket is not None and not isinstance(server.specs, Workspace):
-                raise Refusal("unexpected request ID on a fixed-key channel")
+            if (ticket is not None or isinstance(command, Terminal)) and not isinstance(server.specs, Workspace):
+                raise Refusal("pool request on a fixed-key channel")
             spec = server.specs if isinstance(server.specs, Workspace) else server.specs.get(owner)
             if spec is None:
                 raise Refusal("workspace is not configured")
@@ -172,6 +186,8 @@ class Request(socketserver.StreamRequestHandler):
             try:
                 self.serve_channel(server, owner, spec, started, command, ticket)
             except GuestUnavailable:
+                if isinstance(command, Terminal):
+                    raise
                 # Only the pre-handoff handshake can take this path. The
                 # forced command has no descriptor and has sent no input.
                 logging.warning("Workspace %s was unreachable before handoff, requesting a fresh guest", owner)
@@ -196,12 +212,28 @@ def copy_input(guest: socket.socket):
             pass  # The output reader already closed the connection.
 
 
-def relay(guest: socket.socket, command: Command, *, pool: bool = False) -> int:
-    if command != Command.OPEN:
+def terminal_request(terminal: Terminal) -> bytes:
+    # The forced command supplies the entire exec request before any
+    # browser input. Only the guest interprets the subsequent PTY data.
+    import inspect
+    import workspace_pty
+
+    argv = ["/usr/bin/python3", "-I", "-S", "-B", "-c", inspect.getsource(workspace_pty)]
+    root = encode(("/masc-work/" + terminal.owner).encode())
+    body = json.dumps(dict(v=3, mode="guest_local", argv=[encode(s.encode()) for s in argv],
+                           env=[], cwd=root, remote_root=root, stdin_stream=True,
+                           timeout_sec=3600), separators=(",", ":")).encode()
+    frame = struct.pack(">Q", len(body)) + body
+    return struct.pack(">H", len(frame)) + frame
+
+
+def relay(guest: socket.socket, command: Command | Terminal, *, pool: bool = False) -> int:
+    terminal = isinstance(command, Terminal)
+    if not terminal and command != Command.OPEN:
         sys.stdout.buffer.write(b"ready\n")
         sys.stdout.buffer.flush()
-    if command == Command.RUN:
-        guest.sendall(b"V")
+    if command == Command.RUN or terminal:
+        guest.sendall(b"V" + (terminal_request(command) if isinstance(command, Terminal) else b""))
         # One short-lived process per SSH channel. Read raw fd 0 so a
         # blocked input cannot hold a buffered stdio lock during shutdown.
         Thread(target=copy_input, args=(guest,), daemon=True).start()
@@ -209,7 +241,7 @@ def relay(guest: socket.socket, command: Command, *, pool: bool = False) -> int:
         guest.sendall(b"P")
     # Advertise the pool transport only on the two bounded shim probes.
     # A RUN remains a byte stream and its stdin never contains a ticket.
-    probe = bytearray() if pool and command != Command.RUN else None
+    probe = bytearray() if pool and command in (Command.OPEN, Command.PROBE) else None
     with guest.makefile("rb") as incoming:
         while True:
             kind, data = chunk(incoming)
@@ -262,12 +294,15 @@ def forward_pool(state: Path) -> int:
             raise Refusal("expected one MASC workspace pool channel")
 
 
-def connect(state: Path, channel: str, keeper: str, command: Command, *, ticket: str | None = None) -> int:
+def connect(state: Path, channel: str, keeper: str, command: Command | Terminal, *, ticket: str | None = None) -> int:
     if not state.is_absolute():
         raise Refusal("workspace state needs an absolute path")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as supervisor:
         supervisor.connect(str(directory(state) / channel))
-        fields = [keeper, command.name.lower()]
+        if isinstance(command, Terminal):
+            fields = [keeper, "terminal", command.generation]
+        else:
+            fields = [keeper, command.name.lower()]
         if ticket is not None:
             fields.append(ticket)
         supervisor.sendall((" ".join(fields) + "\n").encode("ascii"))

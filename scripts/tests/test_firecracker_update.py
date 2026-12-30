@@ -30,6 +30,39 @@ def answer(source):
 
 
 class Mac(unittest.TestCase):
+    def test_terminal_executes_the_pinned_forced_command_only_for_the_reviewed_vm(self):
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        host = runpy.run_path(str(SCRIPTS / "workspace-host.py"))
+        attach = host["attach_terminal"]
+        files = host["WorkerFiles"](base / "worker.json", base / "key", base / "pin")
+        name, generation = "masc-fc-012345678abc", "a" * 32
+        guest = dict(state="running", generation=generation, keeper="pilot", users=0)
+        usage = dict(worker_current=True, shim_source=NEW, guests=[guest])
+        known = dict(state="running", name=name, usage=usage)
+        inspect, execute = Mock(), Mock()
+        with patch.dict(attach.__globals__, inspect_worker=inspect, ensure_key=Mock(),
+                        os=SimpleNamespace(execv=execute)):
+            for measurement in ({**known, "name": "different"}, {**known, "state": "stopped"},
+                                {**known, "usage": {**usage, "worker_current": False}},
+                                {**known, "usage": {**usage, "shim_source": OLD}},
+                                {**known, "usage": {**usage, "guests": None}},
+                                *({**known, "usage": {**usage, "guests": [{**guest, **delta}]}} for delta in (
+                                    {"keeper": "other"}, {"generation": "b" * 32}, {"terminal": True},
+                                    {"state": "stopped"}))):
+                inspect.return_value = measurement
+                with self.assertRaises(ValueError):
+                    attach(base, files, NEW, 22345, name, "pilot", generation)
+            inspect.return_value = known
+            with self.assertRaises(ValueError):
+                attach(base, files, NEW, 22345, name, "pilot run", generation)
+            execute.assert_not_called()
+            attach(base, files, NEW, 22345, name, "pilot", generation)
+            execute.assert_called_once()
+            command = execute.call_args.args[1]
+            self.assertEqual(command[-2:], ["masc-pool@127.0.0.1", f"masc-workspace pilot terminal {generation}"])
+            self.assertIn("StrictHostKeyChecking=yes", command)
+            self.assertIn("UserKnownHostsFile=" + str(files.pin), command)
+
     def test_host_requires_fresh_idle_evidence_and_a_new_service_receipt(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
         root = base / "worker"

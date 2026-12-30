@@ -53,6 +53,8 @@ def annotate_activity(state, guests, idle_sec, leases=None):
         users, idle = lease.get("users"), lease.get("idle_for_sec")
         if type(users) is int and users > 0 and idle is None:
             guest.update(users=users)
+            if lease.get("terminal") is True:
+                guest.update(terminal=True)
         elif type(users) is int and users == 0 and type(idle) is int and idle >= 0:
             guest.update(users=0, idle_left_sec=max(0, idle_sec - idle))
         else:

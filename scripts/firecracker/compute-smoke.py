@@ -12,9 +12,11 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shlex
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -50,6 +52,59 @@ def await_result(invoke, seconds=30):
             return result
         time.sleep(0.15)
     raise AssertionError("compute smoke did not reach its expected state")
+
+
+def exercise_terminal(user, port, key, known_hosts, overview, stale):
+    ssh = ["ssh", "-F", "none", "-T", "-i", str(key), "-p", str(port), "-o", "BatchMode=yes",
+           "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
+           "-o", f"UserKnownHostsFile={known_hosts}", f"{user}@127.0.0.1", "masc-workspace firecracker-proof"]
+
+    def refuse():
+        result = subprocess.run([*ssh, "terminal", stale], input=b"", capture_output=True, timeout=10)
+        assert result.returncode != 0 and not result.stdout
+
+    refuse()
+    assert not overview()["activity"], "a closed VM was restarted"
+    subprocess.run([*ssh, "probe"], check=True, stdout=subprocess.PIPE, timeout=30)
+    generation, = overview()["activity"]
+    assert generation != stale
+    with subprocess.Popen([*ssh, "terminal", generation], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        def receive(marker):
+            end = time.monotonic() + 10
+            data = bytearray()
+            while marker not in data:
+                if not select.select([proc.stdout], [], [], max(0, end - time.monotonic()))[0]:
+                    raise AssertionError(("PTY response timeout", data[-256:]))
+                part = os.read(proc.stdout.fileno(), 4096)
+                assert part, ("PTY ended before response", data[-256:])
+                data.extend(part)
+
+        def send(data):
+            proc.stdin.write(struct.pack(">H", len(data)) + data)
+            proc.stdin.flush()
+
+        try:
+            receive(b"masc-pty-v1\n")
+            assert overview()["activity"][generation]["terminal"] is True
+            refuse()
+            proc.stdin.write(struct.pack(">HHH", 0, 37, 105))
+            send(b"test -t 0 && test -t 1 && pwd\r")
+            receive(b"/masc-work/firecracker-proof")
+            send(b"python3 -IS -c 'import os; print(tuple(os.get_terminal_size()))'\r")
+            receive(b"(105, 37)")
+            send(b"printf 'holding-%s\\n' input; sleep 60\r")
+            receive(b"holding-input")
+            send(b"\x03")
+            receive(b"^C")
+            send(b"printf 'resumed-%s\\n' input\r")
+            receive(b"resumed-input")
+            send(b"exit 0\r")
+            assert proc.wait(timeout=10) == 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    await_result(lambda: not overview()["activity"])
+    print("Workspace PTY PASS: pinned shell, two-way I/O, resize, interrupt, stale refusal and idle release.")
 
 
 def exercise_workspace(root, temp, state, launcher, user, port, key, known_hosts, capacity, *, pool=False):
@@ -139,6 +194,9 @@ remote_root = "/masc-work"
     assert sum(h["requests"] for h in hours) > 0 and sum(h["idle_ms"] for h in hours) > 0, hours
     print("Workspace history PASS: two boots, channel grants and idle time persisted after both releases.")
     print("Workspace PASS: Keeper Write, idle release, Edit on another boot, Read and Execute, full capacity.")
+    if pool:
+        exercise_terminal(user, port, key, known_hosts, overview, second)
+        assert capacity() == before and not inventory()
 
 
 def main():

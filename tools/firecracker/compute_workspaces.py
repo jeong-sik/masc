@@ -91,6 +91,7 @@ class Allocation:
     busy_since: float | None = None
     tickets: set[str] = field(default_factory=set)
     last_ticket: str | None = None
+    terminal: bool = False
 
 
 class Workspaces:
@@ -148,6 +149,7 @@ class Workspaces:
                 entry.guest["generation"]: {
                     "users": entry.users,
                     "idle_for_sec": int(now - entry.idle.since) if entry.idle else None,
+                    **({"terminal": True} if entry.terminal else {}),
                     **({"tickets": sorted(entry.tickets), "last_ticket": entry.last_ticket}
                        if include_tickets else {}),
                 }
@@ -216,10 +218,17 @@ class Workspaces:
             self.changed.notify_all()
         return True
 
-    def _take(self, owner: str, spec: Workspace, budget: Budget) -> tuple[Allocation, Profile | None]:
+    def _take(self, owner: str, spec: Workspace, budget: Budget,
+              terminal_generation: str | None) -> tuple[Allocation, Profile | None]:
         with self.changed:
             while not self.stopping:
                 entry = self.allocations.get(owner)
+                # The operator confirmed this boot only. Never wait for
+                # another boot, create a guest, or evict a different VM.
+                if terminal_generation is not None:
+                    if (entry is None or entry.phase != Phase.READY or entry.guest is None
+                            or entry.guest["generation"] != terminal_generation or entry.terminal):
+                        raise Refusal("terminal requires the selected running workspace and a free console")
                 if entry is not None:
                     if entry.phase == Phase.UNCONFIRMED:
                         raise Refusal("the previous workspace has not confirmed release")
@@ -228,6 +237,8 @@ class Workspaces:
                             entry.busy_since = time.monotonic()
                             self.history.span(entry.busy_since - entry.idle.since, idle=True)
                         entry.users += 1
+                        if terminal_generation is not None:
+                            entry.terminal = True
                         entry.idle = None
                         self.changed.notify_all()
                         return entry, None
@@ -269,8 +280,10 @@ class Workspaces:
                     logging.info("Workspace %s released, work disk retained", name)
                 return
 
-    def _return(self, name: str, spec: Workspace, entry: Allocation, backend: Backend):
+    def _return(self, name: str, spec: Workspace, entry: Allocation, backend: Backend, *, terminal: bool):
         with self.changed:
+            if terminal:
+                entry.terminal = False
             entry.users -= 1
             if entry.users:
                 return
@@ -294,8 +307,9 @@ class Workspaces:
         self._release(name, entry, backend, flush=True)
 
     @contextmanager
-    def lease(self, name: str, spec: Workspace, budget: Budget, backend: Backend) -> Iterator[dict]:
-        entry, boot = self._take(name, spec, budget)
+    def lease(self, name: str, spec: Workspace, budget: Budget, backend: Backend, *,
+              terminal_generation: str | None = None) -> Iterator[dict]:
+        entry, boot = self._take(name, spec, budget, terminal_generation)
         try:
             if boot is not None:
                 guest = backend.start_guest(name, boot)
@@ -319,7 +333,7 @@ class Workspaces:
                     self._release_ready(entry)
             raise
         finally:
-            self._return(name, spec, entry, backend)
+            self._return(name, spec, entry, backend, terminal=terminal_generation is not None)
 
     def close(self):
         with self.changed:

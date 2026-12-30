@@ -17,6 +17,7 @@ import subprocess
 import time
 from contextlib import AsyncExitStack, suppress
 from datetime import UTC, datetime
+from decimal import Decimal
 from fractions import Fraction
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
@@ -344,14 +345,18 @@ async def record(base: str, name: str, file: Path, seconds: int) -> tuple[float,
 
 
 def intervals(log: str, tracks: dict) -> dict[str, list[list[float]]]:
-    # FFmpeg emits the end of an ongoing silence at EOF. An ongoing freeze
-    # may only have a start. In that case use the last presentation time.
+    # Frame metadata closes a black interval only on a nonblack frame.
+    # The blackdetect EOF log instead uses the last frame's start PTS.
+    # Close intervals still open at EOF at their own track's end.
     names = {"silence": "audio", "black": "video", "freeze": "video"}
     windows: dict[str, list[list[float]]] = {k: [] for k, v in names.items() if v in tracks}
-    markers = re.finditer(r"\b(silence|black|freeze)_(start|end):\s*([-+.0-9eE]+)", log)
+    markers = re.finditer(
+        r"\b(?:((?:silence|freeze)_(?:start|end)):\s*|lavfi\.(black_(?:start|end))=)([-+.0-9eE]+)", log,
+    )
     open_at: dict[str, float] = {}
     for marker in markers:
-        kind, edge, value = marker.groups()
+        diagnostic, metadata, value = marker.groups()
+        kind, edge = (diagnostic or metadata).split("_")
         timestamp = max(0.0, float(value))
         if edge == "start":
             open_at[kind] = timestamp
@@ -359,7 +364,13 @@ def intervals(log: str, tracks: dict) -> dict[str, list[list[float]]]:
             windows[kind].append([open_at.pop(kind), timestamp])
     for kind, start in open_at.items():
         track = tracks[names[kind]]
-        windows[kind].append([start, float(track["duration"]) + float(track["start_time"])])
+        end = Decimal(track["duration"]) + Decimal(track["start_time"])
+        windows[kind].append([start, float(end)])
+    if "black" in windows:
+        windows["black"] = [
+            pair for pair in windows["black"]
+            if Decimal(str(pair[1])) - Decimal(str(pair[0])) >= Decimal(str(WINDOW["black"]))
+        ]
     return windows
 
 
@@ -400,6 +411,7 @@ def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
     # Decode once for both the meter and the audio comparison. Hash a
     # separate, unfiltered output. Loudness processing changes the samples.
     visual = ["-map", "0:v:0", "-vf", f"blackdetect=d={WINDOW['black']}:pic_th=0.98:pix_th=0.1,"
+              "metadata=mode=print:key=lavfi.black_start,metadata=mode=print:key=lavfi.black_end,"
               f"freezedetect=n=-60dB:d={WINDOW['freeze']}",
               "-fps_mode:v", "passthrough"]
     meter = subprocess.run([

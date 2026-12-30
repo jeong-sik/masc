@@ -31,6 +31,7 @@ on:
           - radio-boundary
           - radio-partition
           - radio-archive
+          - radio-quiet
           - radio-sample-start
           - radio-seek
           - radio-cue-read
@@ -3449,6 +3450,66 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: samples-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-quiet:
+    if: inputs.target == 'radio-quiet'
+    name: Measure missing audio and surviving cues in the two completed captures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      ORIGINAL: ${{ inputs.aircheck_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - name: Recover both HLS recordings after both receivers finished
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo timeout 150 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -qq update || true
+          sudo timeout 420 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          OUT="$RUNNER_TEMP/recordings"
+          mkdir -p "$RUNNER_TEMP/proof"
+          [[ "$ORIGINAL" =~ ^[0-9]+$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGINAL" > "$RUNNER_TEMP/run.json"
+          test "$(jq -r .head_branch "$RUNNER_TEMP/run.json")" = "verify/radio-aircheck-av"
+          test "$(jq -r .status "$RUNNER_TEMP/run.json")" = "completed"
+          TITLE="$(jq -r .display_title "$RUNNER_TEMP/run.json")"
+          if [ "$TITLE" = "radio-cut-phase · $SOURCE" ]; then NAME=phase; elif [ "$TITLE" = "radio-cut-tail · $SOURCE" ]; then NAME=tail; else exit 1; fi
+          gh run download "$ORIGINAL" --repo "$GITHUB_REPOSITORY" --name "$NAME-$SOURCE" --dir "$OUT"
+          test "$(head -1 "$OUT/source.txt")" = "$SOURCE"
+          test "$(tail -1 "$OUT/source.txt")" = "$(jq -r .head_sha "$RUNNER_TEMP/run.json")"
+          mv "$OUT/source.txt" "$OUT/origin.txt"
+          mv "$OUT/log.txt" "$OUT/original.log"
+          echo "$ORIGINAL" > "$OUT/recording.txt"
+          git rev-parse HEAD > "$OUT/source.txt"
+          git -C driver rev-parse HEAD >> "$OUT/source.txt"
+          echo "PROFILE=radio-cut-$NAME" >> "$GITHUB_ENV"
+          ffmpeg -version > "$OUT/ffmpeg.txt"
+      - name: Decode both tracks and classify each transition from the received files
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/scan_quiet.py "$RUNNER_TEMP/recordings" "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
+      - name: Save independent windows, receiver samples and observed frame times
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: quiet-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

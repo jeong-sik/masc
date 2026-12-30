@@ -27,7 +27,8 @@ type delivery = Shared_types.Operator_note.delivery =
       }
 
 type note = Shared_types.Operator_note.t =
-  { text : string
+  { note_id : string option
+  ; text : string
   ; created_at : float
   ; created_by : string
   ; delivery : delivery
@@ -59,24 +60,38 @@ type read_error =
   | Read_unknown_keeper of string
   | No_note
   | Malformed of string
+  | Unavailable
 
 val read_error_to_string : read_error -> string
 
 val read : config:Workspace.config -> keeper:string -> (note, read_error) result
 
-(** The note this turn should render, if any. [None] when there is no note or
-    the stored one was already consumed — a consumed note stays on disk as a
-    delivery record and must not render again. *)
-val pending : config:Workspace.config -> keeper:string -> note option
+(** No instruction is pending only if the record is absent or consumed.
+    A damaged or inaccessible record stops assembly. *)
+val pending : config:Workspace.config -> keeper:string -> (note option, read_error) result
 
-(** Stamp [note], the one {!pending} gave and the request carries, as consumed by
-    [absolute_turn]. A note that the operator saved since then is another note
-    and stays pending. Called after the block is assembled, so a turn that
-    failed to assemble does not burn the note. Failure degrades to a warning:
-    the note already reached the prompt, and losing the stamp costs the
-    delivery record, not the delivery. *)
-val mark_consumed :
-  config:Workspace.config -> keeper:string -> note:note -> absolute_turn:int -> unit
+type admission_error =
+  | Read_failed of read_error
+  | Assembly_mismatch
+  | Already_consumed
+  | Replaced
+  | Invalid_turn
+  | Stamp_unconfirmed
+
+val admission_error_to_string : admission_error -> string
+
+(** Admit the assembled request when its only operator note is the one
+    rendered from the pending record, or when both are absent. Consume that
+    record under the same lock as replacement. Call after input writers are
+    recorded and before dispatch. An error forbids sending this assembly.
+    A stamp records assembly, without claiming provider receipt. *)
+val admit_request :
+  config:Workspace.config
+  -> keeper:string
+  -> note:note option
+  -> blocks:(Prompt_block_id.t * string) list
+  -> absolute_turn:int
+  -> (unit, admission_error) result
 
 (** The rendered block text, or [None] for an empty note. *)
 val render : note -> string option

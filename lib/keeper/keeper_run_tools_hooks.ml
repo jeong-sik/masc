@@ -783,18 +783,14 @@ let assemble_hooks
                 in
                 List.iter (fun (id, text) -> record_block id text)
                   (readings ~checkpoint_owner ~post_tool_round ~usage_line);
-                (* Last in assembly order. Mark the operator note consumed
-                   only once the request has been assembled. *)
-                let rendered_operator_note =
-                  match Keeper_operator_note.pending ~config ~keeper:meta.name with
-                  | None -> None
-                  | Some note ->
-                    (match Keeper_operator_note.render note with
-                     | None -> None
-                     | Some block ->
-                       record_block Prompt_block_id.Operator_note block;
-                       Some note)
+                let fail_note detail =
+                  Agent_core.Hooks.HookFailed { stage = Before_turn_params; detail }
                 in
+                match Keeper_operator_note.pending ~config ~keeper:meta.name with
+                | Error err -> fail_note (Keeper_operator_note.read_error_to_string err)
+                | Ok rendered_operator_note ->
+                Option.iter (record_block Prompt_block_id.Operator_note)
+                  (Option.bind rendered_operator_note Keeper_operator_note.render);
                 let system = match current_params.system_prompt_override with
                   | None -> turn_system
                   | Some text -> Keeper_turn_system.with_bytes ~issued:turn_system text in
@@ -827,6 +823,13 @@ let assemble_hooks
                   Agent_core.Hooks.HookFailed
                     { stage = Before_turn_params
                     ; detail = Agent_core.Error.to_string error }
+                | Ok () ->
+                (* An already consumed or replaced note invalidates this
+                   assembly. Never dispatch it or publish it as the last prompt. *)
+                match Keeper_operator_note.admit_request ~config ~keeper:meta.name
+                        ~note:rendered_operator_note ~absolute_turn:keeper_turn_id
+                        ~blocks:extra_system_context_assembly.blocks with
+                | Error err -> fail_note (Keeper_operator_note.admission_error_to_string err)
                 | Ok () ->
                 let carries_personal_memory =
                   Keeper_context_assembly.has_connector_personal_memory extra_system_context_assembly
@@ -870,14 +873,6 @@ let assemble_hooks
                         read as #721 in last-prompt and #13 in turn-records. *)
                      ~absolute_turn:keeper_turn_id
                      ~assembly:capture_assembly);
-                Option.iter
-                  (fun note ->
-                     Keeper_operator_note.mark_consumed
-                       ~config
-                       ~keeper:meta.name
-                       ~note
-                       ~absolute_turn:keeper_turn_id)
-                  rendered_operator_note;
                 (* AGENT_CORE treats [None] in AdjustParams as "keep the base
                    config", so strict choices must be explicitly relaxed.
                    Tools remain available, but the model may finish without

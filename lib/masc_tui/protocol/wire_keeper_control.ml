@@ -42,7 +42,7 @@ let note_from_body ~keeper body =
   let* () = require_string_value body "keeper" keeper in
   let* pending = required_bool_field body "pending" in
   let* raw = required_object_field body "note" in
-  let* { Shared_types.Operator_note.text; created_at; created_by; delivery } =
+  let* { Shared_types.Operator_note.text; created_at; created_by; delivery; _ } =
     Shared_types.Operator_note.of_json raw
   in
   match pending, delivery with

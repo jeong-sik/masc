@@ -49,9 +49,12 @@ class Kept(unittest.TestCase):
         self.folder = Path(folder.name)
         self.before = workbook(self.folder / "before.xlsx", CELLS, RULE.format("C1"), ("comments1.xml", "A1"))
 
-    def lost(self, *saved: object) -> dict[str, tuple[tuple[str, ...], ...]]:
-        after = workbook(self.folder / "after.xlsx", *saved)
-        return {o.feature: o.lost for o in kept.compare(self.before, after) if o.lost}
+    def lost(self, cells: str, after: str = "", notes: tuple[str, str] | None = None) -> dict[str, tuple[tuple[str, ...], ...]]:
+        saved = workbook(self.folder / "after.xlsx", cells, after, notes)
+        return {o.feature: o.lost for o in kept.compare(self.before, saved) if o.lost}
+
+    def formulas(self, before: Path, after: Path) -> dict[str, tuple[tuple[str, ...], ...]]:
+        return {o.feature: o.lost for o in kept.compare(before, after) if o.feature == "formulas"}
 
     def test_another_way_to_write_the_same_file_loses_nothing(self) -> None:
         cells = '<c r="A1"><v>1.0</v></c><c r="B1"><f>XLOOKUP(1,A1:A1,A1:A1)</f><v>0.3</v></c><c r="Z1"><v>1</v></c>'
@@ -69,13 +72,17 @@ class Kept(unittest.TestCase):
         alone = '<c r="A1"><f>B1*$D$1+SUM(C1:C3)&amp;"B1"</f></c><c r="A2"><f>B2*$D$1+SUM(C2:C4)&amp;"B1"</f></c>'
         shared = '<c r="A1"><f t="shared" ref="A1:A2" si="0">B1*$D$1+SUM(C1:C3)&amp;"B1"</f></c><c r="A2"><f t="shared" si="0"/></c>'
         before = workbook(self.folder / "alone.xlsx", alone)
-        self.assertEqual([()], [o.lost for o in kept.compare(before, workbook(self.folder / "shared.xlsx", shared))])
+        self.assertEqual({"formulas": ()}, self.formulas(before, workbook(self.folder / "shared.xlsx", shared)))
 
     def test_a_shared_formula_that_changed_is_lost(self) -> None:
         shared = '<c r="A1"><f t="shared" ref="A1:A2" si="0">{}</f></c><c r="A2"><f t="shared" si="0"/></c>'
         before = workbook(self.folder / "one.xlsx", shared.format("B1*2"))
-        (outcome,) = kept.compare(before, workbook(self.folder / "other.xlsx", shared.format("$B$1*2")))
-        self.assertEqual((("S", "A1", "B1*2"), ("S", "A2", "B2*2")), outcome.lost)
+        after = workbook(self.folder / "other.xlsx", shared.format("$B$1*2"))
+        self.assertEqual({"formulas": (("S", "A1", "B1*2"), ("S", "A2", "B2*2"))}, self.formulas(before, after))
+
+    def test_an_edit_that_was_not_saved_is_noticed(self) -> None:
+        after = workbook(self.folder / "edited.xlsx", '<c r="Z1"><v>1</v></c>')
+        self.assertEqual((True, False), (kept.says(after, "Z1", "1"), kept.says(self.before, "Z1", "1")))
 
     def test_what_is_gone_is_named_with_its_place(self) -> None:
         self.assertEqual({"comments": (("S", "A1", "note"),), "input rules": (("S", "C1", "list", '"a,b"'),)}, self.lost(CELLS))

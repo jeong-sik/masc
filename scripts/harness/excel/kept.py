@@ -283,6 +283,28 @@ def tables(book: Book, sheet: Sheet) -> Iterator[Fact]:
         yield part.root.get("displayName", ""), part.root.get("ref", ""), *(c.attrib["name"] for c in under(part.root, "tableColumn"))
 
 
+def pivots(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    """Where a pivot table is, what it reads, and what it puts where."""
+    for part in linked(book, sheet.part, "pivotTable"):
+        (cache,) = linked(book, part, "pivotCacheDefinition")
+        names = [field.get("name", "") for field in under(cache.root, "cacheField")]
+        source = next(under(cache.root, "worksheetSource"), ET.Element("none"))
+        yield "reads", source.get("sheet", ""), source.get("ref", source.get("name", ""))
+        yield from (("is at", place.attrib["ref"]) for place in under(part.root, "location"))
+        for group, inside in (("rowFields", "field"), ("colFields", "field"), ("pageFields", "pageField")):
+            for fields in under(part.root, group):
+                # -2 stands for the list of values, which is not a field of the source.
+                used = [int(f.get("x", f.get("fld", "0"))) for f in under(fields, inside)]
+                yield group, *(names[at] for at in used if at >= 0)
+        yield from (("dataField", names[int(f.attrib["fld"])], f.get("subtotal", "sum")) for f in under(part.root, "dataField"))
+
+
+def inserted_files(book: Book, sheet: Sheet) -> Iterator[Fact]:
+    for kind, path in sheet.part.links.values():
+        if kind in ("oleObject", "package"):
+            yield (hashlib.sha256(book.files[path]).hexdigest(),)
+
+
 def printing(book: Book, sheet: Sheet) -> Iterator[Fact]:
     root = sheet.part.root
     yield from (("orientation", p.attrib["orientation"]) for p in under(root, "pageSetup") if p.get("orientation", "default") not in ("default", "portrait"))
@@ -297,12 +319,16 @@ OF_A_SHEET: dict[str, Callable[[Book, Sheet], Iterator[Fact]]] = {
     "values": values, "formulas": formulas, "cell formats": cell_formats, "bold inside a cell": mixed_text,
     "layout": layout, "filters": filters, "input rules": input_rules, "conditional formats": conditional_formats,
     "comments": comments, "links": web_links, "charts": charts, "pictures": pictures, "sparklines": sparklines,
-    "tables": tables, "printing": printing, "protection": protection,
+    "tables": tables, "pivot tables": pivots, "inserted files": inserted_files, "printing": printing, "protection": protection,
 }
 
 
 def facts(book: Book) -> dict[str, frozenset[Fact]]:
     found = {name: frozenset((sheet.name, *fact) for sheet in book.sheets for fact in look(book, sheet)) for name, look in OF_A_SHEET.items()}
+    found["sheets"] = frozenset((sheet.name, local(sheet.part.root.tag)) for sheet in book.sheets)
+    found["macros"] = frozenset((hashlib.sha256(book.files[path]).hexdigest(),) for kind, path in book.part.links.values() if kind == "vbaProject")
+    outside = (target for part in linked(book, book.part, "externalLink") for kind, target in part.links.values() if kind == "externalLinkPath")
+    found["other files"] = frozenset((target,) for target in outside)
     names = under(book.part.root, "definedName")
     found["names"] = frozenset((n.attrib["name"], (n.text or "").replace("'", "")) for n in names if not n.get("hidden"))
     return found
@@ -321,8 +347,17 @@ def compare(before: Path, after: Path) -> tuple[Outcome, ...]:
     return tuple(Outcome(name, len(old), tuple(sorted(old - has[name]))) for name, old in had.items() if old)
 
 
+def says(path: Path, cell: str, value: str) -> bool:
+    book = read(path)
+    return any((cell, value) in values(book, sheet) for sheet in book.sheets)
+
+
 if __name__ == "__main__":
     for outcome in compare(Path(sys.argv[1]), Path(sys.argv[2])):
         print(f"{outcome.feature}: kept {outcome.had - len(outcome.lost)} of {outcome.had}")
         for fact in outcome.lost:
             print("   lost", " | ".join(fact)[:200])
+    if len(sys.argv) > 3:
+        cell, _, value = sys.argv[3].partition("=")
+        if not says(Path(sys.argv[2]), cell, value):
+            sys.exit(f"the edit {cell}={value} is not in the saved file")

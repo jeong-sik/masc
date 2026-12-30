@@ -4,7 +4,7 @@
 """
 
 from collections.abc import Callable
-from datetime import date
+from datetime import datetime
 from pathlib import Path
 import struct
 import sys
@@ -53,7 +53,7 @@ def new_functions(book: Workbook, sheet: Worksheet) -> None:
 def cell_formats(book: Workbook, sheet: Worksheet) -> None:
     sheet.write("E2", 1234567, book.add_format({"num_format": '#,##0"원"', "bold": True, "bg_color": "#E8EDF4", "border": 1}))
     sheet.write("E3", 0.125, book.add_format({"num_format": "0.0%", "font_color": "#C00000", "align": "center"}))
-    sheet.write_datetime("E4", date(2026, 12, 30), book.add_format({"num_format": "yyyy-mm-dd"}))
+    sheet.write_datetime("E4", datetime(2026, 12, 30), book.add_format({"num_format": "yyyy-mm-dd"}))
     sheet.write_rich_string("E5", book.add_format({"bold": True}), "굵게", " 보통")
 
 
@@ -81,6 +81,7 @@ def notes_and_links(book: Workbook, sheet: Worksheet) -> None:
 def charts(book: Workbook, sheet: Worksheet) -> None:
     for place, kind in (("E2", "column"), ("E18", "line"), ("E34", "pie")):
         chart = book.add_chart({"type": kind})
+        assert chart is not None
         chart.add_series({"name": "=예산!$B$1", "categories": "=예산!$A$2:$A$13", "values": "=예산!$B$2:$B$13"})
         chart.set_title({"name": "달마다 수입"})
         sheet.insert_chart(place, chart)
@@ -101,17 +102,21 @@ def tables(book: Workbook, sheet: Worksheet) -> None:
     book.define_name("수입", "=예산!$B$2:$B$13")
 
 
-def printing_and_protection(book: Workbook, sheet: Worksheet) -> None:
+def printing(book: Workbook, sheet: Worksheet) -> None:
     sheet.set_landscape()
     sheet.print_area("A1:C13")
     sheet.repeat_rows(0)
     sheet.set_header("&C예산")
+
+
+def protection(book: Workbook, sheet: Worksheet) -> None:
+    sheet.write_blank("Z1", None, book.add_format({"locked": False}))  # the cell that onlyoffice.sh changes
     sheet.protect("", {"select_locked_cells": True})
 
 
 FEATURES: tuple[Callable[[Workbook, Worksheet], None], ...] = (
     formulas, new_functions, cell_formats, layout, filters_and_rules, notes_and_links,
-    charts, pictures, sparklines, tables, printing_and_protection,
+    charts, pictures, sparklines, tables, printing, protection,
 )
 
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Open each workbook of a folder in ONLYOFFICE's editor, change one cell that
-# nothing refers to, and save it to another folder. The editor runs without its
-# screens and without a network.
+# Open each workbook of a folder in ONLYOFFICE's editor, write 1 in Z1, a cell
+# that no workbook uses, and save it to another folder. The editor runs without
+# its screens and without a network.
 #
 #   scripts/harness/excel/onlyoffice.sh <folder of .xlsx> <folder to save to>
 set -euo pipefail
@@ -15,14 +15,16 @@ docker run --rm --network none --memory 4g --entrypoint bash \
   -v "$source:/source:ro" -v "$saved:/saved" "$image" -euo pipefail -c '
     # The editor measures text with a list of fonts that the image makes when it first starts.
     documentserver-generate-allfonts true > /tmp/fonts.log 2>&1 || { cat /tmp/fonts.log >&2; exit 1; }
-    for workbook in /source/*.xlsx; do
+    missing=0
+    for workbook in /source/*.xls[xm]; do
       name=$(basename "$workbook")
       cat > /tmp/edit.docbuilder <<SCRIPT
 builder.OpenFile("$workbook");
 Api.GetActiveSheet().GetRange("Z1").SetValue("1");
-builder.SaveFile("xlsx", "/saved/$name");
+builder.SaveFile("${name##*.}", "/saved/$name");
 builder.CloseFile();
 SCRIPT
-      /var/www/onlyoffice/documentserver/server/FileConverter/bin/docbuilder /tmp/edit.docbuilder
-      test -s "/saved/$name" || { echo "$name was not saved" >&2; exit 1; }
-    done'
+      /var/www/onlyoffice/documentserver/server/FileConverter/bin/docbuilder /tmp/edit.docbuilder || true
+      test -s "/saved/$name" || { echo "$name was not saved" >&2; missing=1; }
+    done
+    exit $missing'

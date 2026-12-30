@@ -95,7 +95,8 @@ export function emptyOAuthClientFields() {
 
 // A reply can move a service between lists or remove the picker altogether.
 // Capture focus at reply time so navigating away during a request wins.
-export function useOAuthFocus(providers: readonly unknown[] | null, client: OAuthClientDraft | null) {
+/** [openForms] names the app forms that are open. A change of it is a form that opened or closed. */
+export function useOAuthFocus(providers: readonly unknown[] | null, openForms: string) {
   const heading = useRef<HTMLHeadingElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -125,7 +126,7 @@ export function useOAuthFocus(providers: readonly unknown[] | null, client: OAut
       else if (usable && active?.contains(button)) button.focus()
     }
     restore.current = false
-  }, [client?.provider])
+  }, [openForms])
 
   const restoreOnClose = () => { restore.current = true }
   const restoreAfterSave = () => {

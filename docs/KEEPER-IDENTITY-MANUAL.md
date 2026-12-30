@@ -65,7 +65,7 @@ server with the dashboard. An older server rejects the account constraint.
 
 ## The ones that just work
 
-On the dashboard, open **Settings → Messengers, Services & Secrets** on the Keeper page
+On the dashboard, open **Settings → Services** on the Keeper page
 and press **Connect**.
 A new browser tab opens on the service's consent page. If it does not, the
 panel shows the link.
@@ -393,7 +393,7 @@ This changes the shared registration. Choose **Keeper 연결** or
 
 **2. Google Workspace personal setup**
 
-1. Open the Keeper's **Settings → Messengers, Services & Secrets** and select **App settings** on any
+1. Open the Keeper's **Settings → Services** and select **App settings** on any
    Google service. Choose the account alias first. Changing accounts clears the
    app fields.
 2. Open [Google personal setup](https://developers.google.com/workspace/guides/configure-mcp-servers)

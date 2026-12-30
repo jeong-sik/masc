@@ -180,6 +180,13 @@ export function RevokeChoice({ providerLabel, checked, onChange, when = '해제�
   `
 }
 
+/** What was typed in the form of an account. */
+export interface AccountDraft {
+  readonly name: string
+  readonly shares: boolean
+  readonly chosen: ReadonlySet<string>
+}
+
 export interface AddIdentityAccountProps {
   /** For the opening button's `aria-controls`. */
   readonly id: string
@@ -207,6 +214,9 @@ export interface AddIdentityAccountProps {
    */
   readonly onLogin: (account: string, registrationName?: string, shareWith?: readonly string[]) => void
   readonly onCancel: () => void
+  /** What the form starts with, when it was typed before another service was shown. */
+  readonly draft?: AccountDraft
+  readonly onDraft?: (draft: AccountDraft) => void
 }
 
 /** Names with an app of their own that the Keeper does not hold yet: the accounts an operator readied for a login. */
@@ -243,10 +253,13 @@ export function keeperLoginOptions(provider: KeeperAttachedProvider) {
   return { held, setup, readied, editAccount, promptSetup, consentNeeded, form }
 }
 
-export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps = [], appsProblem, registrationNames = [], sharedBy, sharing, onLogin, onCancel }: AddIdentityAccountProps): ReactElement {
-  const [name, setName] = useState(sharing?.startWith ?? '')
-  const [shares, setShares] = useState(sharing?.startWith !== undefined)
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
+export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps = [], appsProblem, registrationNames = [], sharedBy, sharing, onLogin, onCancel, draft, onDraft }: AddIdentityAccountProps): ReactElement {
+  const [name, setName] = useState(draft?.name ?? sharing?.startWith ?? '')
+  const [shares, setShares] = useState(draft?.shares ?? sharing?.startWith !== undefined)
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(() => draft?.chosen ?? new Set())
+  const keep = useRef(onDraft)
+  keep.current = onDraft
+  useEffect(() => { keep.current?.({ name, shares, chosen }) }, [name, shares, chosen])
   const input = useRef<HTMLInputElement>(null)
   // The form opens where its button asked for it; the name is the first thing to type.
   useEffect(() => { input.current?.focus() }, [])

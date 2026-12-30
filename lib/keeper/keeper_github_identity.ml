@@ -530,7 +530,7 @@ let stored_token ~config ~keeper_name ~hostname =
   let not_logged_in state =
     Error
       (Printf.sprintf
-         "keeper %S has %s; log it in with 'masc keeper-github login --keeper %s --hostname %s' or on its dashboard page under Messengers, Services & Secrets"
+         "keeper %S has %s; log it in with 'masc keeper-github login --keeper %s --hostname %s' or on its dashboard page under Services"
          keeper_name
          state
          keeper_name

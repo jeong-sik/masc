@@ -436,6 +436,23 @@ describe('Keeper connections', () => {
     expect(document.activeElement).toBe(save)
   })
 
+  it('says that a secret was not saved after the person went to another tab', async () => {
+    resetRouterForTests('/keepers/alpha/config?section=secrets')
+    let answer!: (response: Response) => void
+    const reply = new Promise<Response>(resolve => { answer = resolve })
+    const view = setup(url => url.endsWith('/secrets') ? reply : json({ providers: [] }))
+    fireEvent.input(view.getByLabelText('시크릿 이름'), { target: { value: 'EXAMPLE_KEY' } })
+    fireEvent.input(view.getByLabelText('시크릿 값'), { target: { value: 'fixture' } })
+    fireEvent.click(view.getByRole('button', { name: '시크릿 저장' }))
+    openKeeperSettings('alpha', 'services')
+    expect(view.queryByLabelText('시크릿 이름')).toBeNull()
+    await act(async () => { answer(json({ error: { message: 'blocked' } }, 400)) })
+    await waitFor(() => expect(shellToasts.value.map(({ tone }) => tone)).toEqual(['error']))
+    const told = shellToasts.value[0]!.message
+    for (const known of ['alpha', 'EXAMPLE_KEY', 'blocked']) expect(told).toContain(known)
+    expect(told).not.toContain('fixture')
+  })
+
   it('deletes a saved secret from its own row, and still can while the server refuses to give the Keeper its secrets', async () => {
     resetRouterForTests('/keepers/alpha/config?section=secrets')
     const row = (scope: string, name: string, source = 'file') => ({ scope, name, source })
@@ -686,10 +703,14 @@ describe('Keeper connections', () => {
   it('keeps a shared login request and reports its failure after switching services', async () => {
     let resolveShare!: (response: Response) => void
     const reply = new Promise<Response>(resolve => { resolveShare = resolve })
-    const { view, writes } = setupAccounts(() => [
-      { ...slack, attached: true, shared_logins: [{ account: 'default', keepers: ['beta'] }] },
-      { ...slack, provider: 'notion', provider_label: 'Notion', attached: true },
-    ], undefined, undefined, reply)
+    let reads = 0
+    const { view, writes } = setupAccounts(() => {
+      reads++
+      return [
+        { ...slack, attached: true, shared_logins: [{ account: 'default', keepers: ['beta'] }] },
+        { ...slack, provider: 'notion', provider_label: 'Notion', attached: true },
+      ]
+    }, undefined, undefined, reply)
     const useLogin = () => view.getByRole('button', { name: 'Slack 로그인을 이 Keeper도 쓰기' })
     await openService(view.container, 'Slack')
     fireEvent.click(useLogin())
@@ -704,6 +725,29 @@ describe('Keeper connections', () => {
     await openService(view.container, 'Notion')
     await act(async () => { resolveShare(json({ error: { message: 'token revoked' } }, 400)) })
     expect(await view.findByText('Slack: token revoked')).toBeTruthy()
+    // What the server kept of the request is read, whichever service is shown.
+    await waitFor(() => expect(reads).toBe(2))
+  })
+
+  it('keeps the account being named while another service is looked at', async () => {
+    const { view } = setupAccounts(() => ['slack', 'notion'].map(provider => ({
+      ...slack, provider, provider_label: provider, attached: true, several_accounts: true, login_kept_here: true,
+      accounts: [{ account: 'default', tool_count: 1, discovered_at: 1 }],
+    })))
+    const name = () => view.getByLabelText('계정 이름') as HTMLInputElement
+    await openService(view.container, 'slack')
+    fireEvent.click(view.getByRole('button', { name: 'slack 계정 추가' }))
+    fireEvent.input(name(), { target: { value: 'work' } })
+    await openService(view.container, 'notion')
+    fireEvent.click(view.getByRole('button', { name: 'notion 계정 추가' }))
+    expect(name().value).toBe('')
+    await openService(view.container, 'slack')
+    fireEvent.click(view.getByRole('button', { name: 'slack 계정 추가' }))
+    expect(name().value).toBe('work')
+    // Closing the form is what throws the name away.
+    fireEvent.click(view.getByRole('button', { name: 'slack 계정 추가' }))
+    fireEvent.click(view.getByRole('button', { name: 'slack 계정 추가' }))
+    expect(name().value).toBe('')
   })
 
   it('never asks the service to revoke a login that other Keepers use', async () => {
@@ -1561,9 +1605,15 @@ describe('Keeper connections', () => {
     fireEvent.input(view.getByLabelText('OAuth Client ID'), { target: { value: 'half-typed' } })
     await openService(view.container, 'Notion')
     expect(view.queryByRole('form')).toBeNull()
-    expect((view.getByRole('button', { name: 'Notion 앱 설정' }) as HTMLButtonElement).disabled).toBe(false)
+    const clientId = () => view.getByLabelText('OAuth Client ID') as HTMLInputElement
+    fireEvent.click(view.getByRole('button', { name: 'Notion 앱 설정' }))
+    expect(clientId().value).toBe('')
+    expect(document.activeElement).toBe(clientId())
+    fireEvent.input(clientId(), { target: { value: 'for-notion' } })
     await openService(view.container, 'Linear')
-    expect((view.getByLabelText('OAuth Client ID') as HTMLInputElement).value).toBe('half-typed')
+    expect(clientId().value).toBe('half-typed')
+    await openService(view.container, 'Notion')
+    expect(clientId().value).toBe('for-notion')
   })
 
   it('stays with a service once its login works again, and opens the linked one each time a link is followed', async () => {

@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { ConfirmButton } from '../../components/primitives/confirm-button'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { isMoot } from '../../core/transport'
 import { html } from '../../lib/html'
 import { isSubmitEnter } from '../../lib/keyboard'
 import { readFailureMessage } from '../../lib/read-failure'
+import { pushShellToast } from '../../shell/shell-state'
 import {
   fetchKeeperSecretsApi,
   mutateKeeperSecretApi,
@@ -64,7 +66,14 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
     setError(null)
     try {
       const res = await mutateKeeperSecretApi(keeperName, payload)
-      if (!mountedRef.current || !isEpochCurrent(startEpoch) || !mayChange()) return false
+      if (!isEpochCurrent(startEpoch) || !mayChange()) return false
+      if (!mountedRef.current) {
+        // The person went to another tab, and the line that says it went with the card.
+        if (!res.ok && !isMoot(res.error)) {
+          pushShellToast(`${keeperName} 시크릿 ${payload.name} ${payload.action === 'set_env' ? '저장' : '삭제'} 실패: ${res.error.message}`, 'error')
+        }
+        return false
+      }
       if (!res.ok) {
         setError(`${payload.name}: ${res.error.message}`)
         return false

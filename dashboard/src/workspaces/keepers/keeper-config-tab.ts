@@ -74,7 +74,7 @@ import { KeeperSecretsCard } from './keeper-secrets-card'
 import { KeeperSlackBot, KeeperSlackCards, KeeperSlackPeople } from './keeper-slack-cards'
 import { KeeperWebhooksCard } from './keeper-webhooks-card'
 import { GoogleDriveQuotaLines } from './google-drive-quota'
-import { AddIdentityAccount, IdentityAccountChips, RevokeChoice, accountChoicesOf, keeperLoginOptions } from './keeper-identity-accounts'
+import { AddIdentityAccount, IdentityAccountChips, RevokeChoice, accountChoicesOf, keeperLoginOptions, type AccountDraft } from './keeper-identity-accounts'
 import { SharedLogins, canShareOwnLogin, sharedLoginUsedBy, type SharedLoginOutcome } from './keeper-shared-logins'
 import { fetchKeeperOAuthAttachedToolsApi } from './keeper-attached-tools-api'
 import type {
@@ -198,12 +198,25 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const [providerReadError, setProviderReadError] = useState<string | null>(null)
   const [oauthError, setOauthError] = useState<string | null>(null)
   const [activeOAuthFlow, setActiveOAuthFlow] = useState<ActiveKeeperOAuthFlow | null>(null)
-  const [clientDrawer, setClientDrawer] = useState<OAuthClientDraft | null>(null)
+  /** The open app forms by service. One service is shown at a time, and another one's form keeps what was typed. */
+  const [clientDrafts, setClientDrafts] = useState<ReadonlyMap<string, OAuthClientDraft>>(new Map())
+  const setClientDraft = (provider: string, draft: OAuthClientDraft | null) => setClientDrafts(current => {
+    const next = new Map(current)
+    if (draft === null) next.delete(provider)
+    else next.set(provider, draft)
+    return next
+  })
   const [clientBusy, setClientBusy] = useState(false)
   const nextBusyTokenRef = useRef(0)
   const clientBusyTokenRef = useRef<number | null>(null)
   /** The service whose new account is being named, before its login opens. */
   const [addingAccountFor, setAddingAccountFor] = useState<string | null>(null)
+  /** What was typed in the forms of accounts, kept while another service is shown. */
+  const accountDrafts = useRef(new Map<string, AccountDraft>())
+  const closeAccountForm = (provider: string) => {
+    accountDrafts.current.delete(provider)
+    setAddingAccountFor(null)
+  }
   const addAccountOpener = useRef<HTMLButtonElement | null>(null)
   const addAccountFormId = useId()
   /** The account chip whose refresh or detach is under way. */
@@ -243,7 +256,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const [sharingOwn, setSharingOwn] = useState<{ readonly provider: string; readonly account: string } | null>(null)
   /** The services whose detach also asks the service to revoke the login. */
   const [revokeToo, setRevokeToo] = useState<ReadonlySet<string>>(new Set())
-  const oauthFocus = useOAuthFocus(providers, clientDrawer)
+  const oauthFocus = useOAuthFocus(providers, [...clientDrafts.keys()].join(' '))
   const captureProviderFocus = oauthFocus.capture
   const oauthFlowRef = useRef<KeeperOAuthFlowHandle | null>(null)
   const mountedRef = useRef(true)
@@ -499,9 +512,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   }
 
   const openClient = (prov: KeeperAttachedProvider, opener: HTMLButtonElement | null, account = DEFAULT_ACCOUNT) => {
-    if (clientBusy || clientDrawer?.provider === prov.provider) return
+    if (clientBusy || clientDrafts.has(prov.provider)) return
     oauthFocus.opener.current = opener
-    setClientDrawer({
+    setClientDraft(prov.provider, {
       provider: prov.provider,
       providerLabel: prov.provider_label,
       clientGroup: prov.client_group,
@@ -577,6 +590,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     setProviderBusy(new Set())
     clientBusyTokenRef.current = null
     setClientBusy(false)
+    accountDrafts.current.clear()
     setAddingAccountFor(null)
     setSharingOwn(null)
     accountBusyTokenRef.current = null
@@ -585,7 +599,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     setProviderReadError(null)
     setOauthError(null)
     setActiveOAuthFlow(null)
-    setClientDrawer(null)
+    setClientDrafts(new Map())
     if (!adminLocked) void loadSchema()
     return () => {
       schemaAbortRef.current?.abort()
@@ -974,7 +988,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                       const isProvBusy = providerBusy.has(prov.provider)
                       // A login that is alone needs no row of its own: what is done with it stands here.
                       const soleLogin = held && !hasOtherAccounts(prov)
-                      const clientLocked = clientBusy || clientDrawer?.provider === prov.provider
+                      const clientLocked = clientBusy || clientDrafts.has(prov.provider)
                       return html`
                       <div className="ap-service-actions">
                         ${soleLogin && prov.accounts.some(entry => entry.loginEndedAt !== undefined) && html`
@@ -1034,7 +1048,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             aria-controls=${addingAccountFor === prov.provider ? addAccountFormId : undefined}
                             onClick=${(event: MouseEvent<HTMLButtonElement>) => {
                               addAccountOpener.current = event.currentTarget
-                              setAddingAccountFor(addingAccountFor === prov.provider ? null : prov.provider)
+                              if (addingAccountFor === prov.provider) closeAccountForm(prov.provider)
+                              else setAddingAccountFor(prov.provider)
                             }}
                           >
                             ${accountAction}
@@ -1094,31 +1109,33 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                       </div>
                     `
                     } : undefined}
-                    renderDetail=${(prov: KeeperAttachedProvider) => html`
-                      ${canMutateOAuth && clientDrawer?.provider === prov.provider && html`
+                    renderDetail=${(prov: KeeperAttachedProvider) => {
+                      const clientDraft = clientDrafts.get(prov.provider)
+                      return html`
+                      ${canMutateOAuth && clientDraft && html`
                         <${OAuthClientForm}
-                          draft=${clientDrawer}
+                          draft=${clientDraft}
                           busy=${clientBusy}
                           focus=${oauthFocus}
-                          onClose=${() => setClientDrawer(null)}
-                          onEdit=${setClientDrawer}
+                          onClose=${() => setClientDraft(prov.provider, null)}
+                          onEdit=${(draft: OAuthClientDraft) => setClientDraft(prov.provider, draft)}
                           onSubmit=${async (ev: SyntheticEvent) => {
                             ev.preventDefault()
                             const cur = authSession.peek()
-                            if (!canAdminOperatorKeeper(ownership, cur) || clientBusyTokenRef.current !== null || !clientDrawer.clientId.trim()) return
+                            if (!canAdminOperatorKeeper(ownership, cur) || clientBusyTokenRef.current !== null || !clientDraft.clientId.trim()) return
                             const targetKeeper = keeperName
                             const startEpoch = currentSessionEpoch()
-                            const submittedLabel = clientDrawer.providerLabel
+                            const submittedLabel = clientDraft.providerLabel
                             const token = ++nextBusyTokenRef.current
                             clientBusyTokenRef.current = token
                             setClientBusy(true)
                             try {
                               const res = await saveKeeperOAuthClient({
-                                provider: clientDrawer.provider,
-                                account: clientDrawer.account,
-                                clientId: clientDrawer.clientId,
-                                clientSecret: clientDrawer.clientSecret,
-                                scopes: clientDrawer.scopes,
+                                provider: clientDraft.provider,
+                                account: clientDraft.account,
+                                clientId: clientDraft.clientId,
+                                clientSecret: clientDraft.clientSecret,
+                                scopes: clientDraft.scopes,
                               })
                               if (
                                 !mountedRef.current
@@ -1128,13 +1145,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                                 || clientBusyTokenRef.current !== token
                               ) return
                               if (!res.ok) {
-                                setOauthError(`앱 등록 실패: ${res.error.message}`)
+                                setOauthError(`${submittedLabel} 앱 등록 실패: ${res.error.message}`)
                                 return
                               }
                               setOauthError(null)
                               pushShellToast(`${submittedLabel} OAuth 앱 등록 완료`, 'success')
                               oauthFocus.restoreAfterSave()
-                              setClientDrawer(null)
+                              setClientDraft(clientDraft.provider, null)
                               void loadProviders()
                             } finally {
                               if (activeKeeperRef.current === targetKeeper && isEpochCurrent(startEpoch) && clientBusyTokenRef.current === token) {
@@ -1204,19 +1221,22 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                           sharing=${prov.login_kept_here
                             ? { provider: prov.provider, keeper: keeperName, startWith: keeperLoginOptions(prov).form?.startWith }
                             : undefined}
+                          draft=${accountDrafts.current.get(prov.provider)}
+                          onDraft=${(draft: AccountDraft) => { accountDrafts.current.set(prov.provider, draft) }}
                           onLogin=${(account: string, name?: string, shareWith?: readonly string[]) => {
-                            setAddingAccountFor(null)
+                            closeAccountForm(prov.provider)
                             // The form goes; its button is where the operator was.
                             restoreAddAccountFocus()
                             startLogin(prov, account, name, shareWith)
                           }}
                           onCancel=${() => {
-                            setAddingAccountFor(null)
+                            closeAccountForm(prov.provider)
                             restoreAddAccountFocus()
                           }}
                         />
                       `}
-                    `}
+                    `
+                    }}
                   />
                 `}
           `}

@@ -118,15 +118,17 @@ let queued db = Radio_release_cases.ids db "SELECT id FROM segments WHERE status
 
 let spoken_comment db =
   air db first 1 100.;
-  let solo reply =
-    accepted (Speech.request Speak (`Assoc [
+  let solo ?(delivery = [ "delivery", `String "scripted" ]) reply =
+    accepted (Speech.request Speak (`Assoc (delivery @ [
       "text", `String "I would leave the silence in.";
-      "delivery", `String "scripted"; "consent", `Bool true;
-      "thread_id", `String thread; "no_reply", `Bool true;
-      "queue_revision", `String revision; "panel_reply_id", `String reply ])) in
+      "consent", `Bool true; "thread_id", `String thread; "no_reply", `Bool true;
+      "queue_revision", `String revision; "panel_reply_id", `String reply ]))) in
   let filed ~mark_effect:_ = function
     | Speech.Filed page -> Ok Yojson.Safe.Util.(member "script_id" page |> to_string)
     | Preview _ | Record _ | Immediate _ | Repeated _ -> Alcotest.fail "expected a new script" in
+  List.iter (fun delivery ->
+    refused "invalid_input" (receive ~inviting:false db ~at:now (solo ~delivery first) filed))
+    [[]; [ "delivery", `String "ad_lib" ]];
   refused "stale_reply" (receive ~inviting:false db ~at:now (solo second) filed);
   let id = accepted (receive ~inviting:false ~writes:true db ~at:now (solo first) filed) in
   let draft = require "the comment was filed" (ok (Script.find db id)) in

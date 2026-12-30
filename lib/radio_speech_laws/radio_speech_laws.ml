@@ -28,15 +28,15 @@ let intention required thread invite closing prompt =
                  then if required then Invalid_turn else Comment
                  else Statement
 
-(** val suggestion : bool -> bool -> bool -> turn -> bool **)
+(** val suggestion : bool -> bool -> bool -> bool -> turn -> bool **)
 
-let suggestion author version song choice =
+let suggestion author version song scripted choice =
   (&&) ((&&) author version)
     (match choice with
      | Statement -> false
      | First_question -> false
      | Follow_up -> negb song
-     | Sign_off -> true
+     | Sign_off -> (||) song scripted
      | Comment -> false
      | Invalid_turn -> false)
 

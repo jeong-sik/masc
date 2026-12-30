@@ -1061,6 +1061,13 @@ class PanelTurns(ScriptDeskCase):
         before = list(self.voice.calls)
         await self.call("host-a", **call, text=words, consent=False, rejected=True)
         await self.call("host-a", **call, text=words, consent=True, ask_guest="guest-c", rejected=True)
+        for delivery in ("ad_lib", None):
+            altered = {k: v for k, v in call.items() if k != "delivery"}
+            if delivery:
+                altered["delivery"] = delivery
+            await self.call("host-a", **altered, text=words, consent=True, rejected=True)
+        self.assertFalse(self.store.queued_segments())
+        self.assertEqual((await self.panel_choices())["panel_comment"], offer)
         draft = await self.call("host-a", **call, text=words, consent=True)
         ref = {"script_id": draft["script_id"], "revision": draft["revision"]}
         copy = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))

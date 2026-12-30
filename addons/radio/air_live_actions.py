@@ -363,7 +363,7 @@ class AirLiveActionsMixin:
 
         if panel_reply_id is not None and not (
             actor and thread_id and queue_revision and approval is None
-            and ((clean_guest and not track) or no_reply)
+            and ((clean_guest and not track) or (no_reply and (track or delivery == Delivery.SCRIPTED)))
         ):
             raise ValueError("Use panel_reply_id only with the suggested thread, queue revision and one choice")
 

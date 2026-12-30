@@ -18,11 +18,11 @@ Definition intention (required thread invite closing prompt : bool) : turn :=
   else if thread then if required then Invalid_turn else Comment
   else Statement.
 
-Definition suggestion (author version song : bool) (choice : turn) :=
+Definition suggestion (author version song scripted : bool) (choice : turn) :=
   author && version &&
     match choice with
     | Follow_up => negb song
-    | Sign_off => true
+    | Sign_off => song || scripted
     | _ => false
     end.
 
@@ -52,17 +52,24 @@ Theorem a_new_question_names_a_guest : forall required thread invite closing pro
     thread = false /\ invite = true /\ closing = false.
 Proof. intros [] [] [] [] []; simpl; intuition congruence. Qed.
 
-Theorem the_choice_needs_a_versioned_presenter : forall author version song choice,
-    suggestion author version song choice = true ->
+Theorem the_choice_needs_a_versioned_presenter : forall author version song scripted choice,
+    suggestion author version song scripted choice = true ->
     author = true /\ version = true.
-Proof. intros [] [] [] []; simpl; intuition congruence. Qed.
+Proof. intros [] [] [] [] []; simpl; intuition congruence. Qed.
 
-(** A presenter can respond alone with or without music. An invitation
-    to continue the conversation still leaves the song undecided. *)
-Theorem a_versioned_response_or_invitation : forall song choice,
-    suggestion true true song choice = true <->
-    (choice = Follow_up /\ song = false) \/ choice = Sign_off.
-Proof. intros [] []; simpl; intuition congruence. Qed.
+(** A suggested solo response without a song goes through script review.
+    An invitation leaves the song undecided. *)
+Theorem a_versioned_response_or_invitation : forall song scripted choice,
+    suggestion true true song scripted choice = true <->
+    (choice = Follow_up /\ song = false) \/
+    (choice = Sign_off /\ (song || scripted) = true).
+Proof.
+  intros song scripted choice. split.
+  - destruct choice; simpl; intro accepted; try discriminate accepted.
+    + left. split; [reflexivity | destruct song; [discriminate accepted | reflexivity]].
+    + right. split; [reflexivity | exact accepted].
+  - intros [[-> ->] | [-> allowed]]; simpl; [reflexivity | exact allowed].
+Qed.
 
 Theorem a_listener_keeps_the_chosen_recording : forall scripted song,
     substitution scripted song true = false.

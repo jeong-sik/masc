@@ -49,11 +49,12 @@ let confirm_completed ~base_path (transition : Partition.exact_transition) =
     | Partition.Fsync_completed -> Ok confirmed.partition
     | Partition.Visible_sync_unconfirmed detail -> Error detail
 
-let complete ~base_path ~worker_epoch candidate partition (judged : Decision.judged) verdict =
+let complete ~base_path ~worker_epoch candidate partition receipt verdict =
+  let provenance = Decision.provenance receipt in
   let judgment : Candidate.judgment =
     { verdict
-    ; slot_id = judged.provenance.answering_model_id
-    ; source = Candidate.Vendor_system_one judged.provenance
+    ; slot_id = provenance.answering_model_id
+    ; source = Candidate.Vendor_system_one provenance
     ; judged_at = Time_compat.now ()
     }
   in
@@ -105,14 +106,12 @@ let complete ~base_path ~worker_epoch candidate partition (judged : Decision.jud
    settled candidate leaves the ledgers within hours. [answer] is the model's own
    decision also when [confidence] is under the floor, where the row of a
    single candidate says [low_confidence]. *)
-let answers_to_yojson ~post_id
-      (answers : ((Candidate.candidate * (Decision.judged, string) result) list, string) result)
-  : Yojson.Safe.t =
+let answers_to_yojson ~post_id answers =
   let answer ((candidate : Candidate.candidate), judged) =
     let said =
       match judged with
       | Error reason -> [ "answer", `String "failed"; "reason", `String reason ]
-      | Ok { Decision.assessment; confidence; provenance = _ } ->
+      | Ok { Decision.assessment; confidence } ->
         let label =
           match assessment with
           | Decision.Needs_review (_ : string) -> "uncertain"
@@ -129,9 +128,14 @@ let answers_to_yojson ~post_id
        @ said)
   in
   match answers with
-  | Error reason -> `Assoc [ "post_id", `String post_id; "reason", `String reason ]
-  | Ok answers ->
-    `Assoc [ "post_id", `String post_id; "answers", `List (List.map answer answers) ]
+  | Error failure ->
+    `Assoc [ "post_id", `String post_id
+           ; "reason", `String (Decision.failure_detail failure)
+           ; "system_one", `Assoc (Decision.failure_fields failure) ]
+  | Ok (receipt, answers) ->
+    `Assoc [ "post_id", `String post_id
+           ; "system_one", `Assoc (Decision.receipt_fields receipt)
+           ; "answers", `List (List.map answer answers) ]
 ;;
 
 let run ~clock ~base_path ~wake ~admit candidates =
@@ -168,22 +172,23 @@ let run ~clock ~base_path ~wake ~admit candidates =
       (* The claims above may have suspended across a change to exclusions
          or routing. Release them to the owners below without sending. *)
       ()
-    | (first, destinations) :: _ ->
+    | (first, destinations) :: rest ->
       let started = Time_compat.now () in
-      let answers = Decision.judge_candidates ~clock ~destinations ~candidates:(List.map fst eligible) () in
+      let answers = Decision.judge_candidates ~clock ~destinations ~candidates:(first, List.map fst rest) () in
       Log.Keeper.emit Log.Info
         ~details:(answers_to_yojson ~post_id:first.Candidate.signal.Board_dispatch.post_id answers)
         (Printf.sprintf "board_attention_event_fanout candidates=%d duration_ms=%.0f outcome=%s"
            (List.length eligible) ((Time_compat.now () -. started) *. 1000.)
            (match answers with Ok _ -> "answered" | Error _ -> "failed"));
       (match answers with
-       | Error detail -> List.iter (fun (candidate, _) -> report candidate detail) !claimed
-       | Ok answers ->
+       | Error failure ->
+         List.iter (fun (candidate, _) -> report candidate (Decision.failure_detail failure)) !claimed
+       | Ok (receipt, answers) ->
          List.iter (fun (candidate, answer) ->
            match answer with
            | Error detail -> report candidate detail
            | Ok ({ Decision.assessment = Decision.Needs_review _; _ }) -> ()
-           | Ok ({ Decision.assessment = Decision.Decided verdict; confidence; _ } as judged) ->
+           | Ok { Decision.assessment = Decision.Decided verdict; confidence } ->
              match Decision.settlement ~floor:(System_one_config.board_attention_confidence_floor policy)
                      ~confidence ~signal:candidate.Candidate.signal verdict with
              | Decision.Review _ -> ()
@@ -191,7 +196,7 @@ let run ~clock ~base_path ~wake ~admit candidates =
                match List.find_opt (fun (c, _) -> String.equal c.Candidate.candidate_id candidate.Candidate.candidate_id) !claimed with
                | None -> ()
                | Some (_, partition) ->
-                 (match complete ~base_path ~worker_epoch candidate partition judged verdict with
+                 (match complete ~base_path ~worker_epoch candidate partition receipt verdict with
                   | Error detail ->
                     report candidate detail;
                     (* Completion may already be durable. The owner rechecks

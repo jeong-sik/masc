@@ -13,7 +13,6 @@ let decision_label = function
 
 type judged =
   { assessment : assessment
-  ; provenance : Keeper_board_attention_candidate.system_one_provenance
   ; confidence : float option
   }
 
@@ -72,7 +71,7 @@ let relevance_question ~board_policy ~choices ~interests candidate =
   Ok (System_one_types.choice_of_set ~instructions choices)
 ;;
 
-let assessed ~provenance (decided : decision System_one_types.decoded_choice) =
+let assessed (decided : decision System_one_types.decoded_choice) =
   let label = decision_label decided.choice in
   let rationale, confidence =
     match decided.distribution with
@@ -95,95 +94,133 @@ let assessed ~provenance (decided : decision System_one_types.decoded_choice) =
     | Settled decision -> Decided { Judgment.decision; rationale }
     | Uncertain -> Needs_review rationale
   in
-  { assessment; provenance; confidence }
+  { assessment; confidence }
 ;;
 
-let judge_candidate ~clock ~destinations ~candidate () =
-  let* choices, board_policy = relevance_choices () in
-  let* interests = Keeper_board_attention_candidate.board_interests candidate in
-  let* question = relevance_question ~board_policy ~choices ~interests candidate in
-  let state =
-    `Assoc [ "signal", Keeper_board_attention_candidate.judgment_signal candidate ]
-  in
-  let* evaluated =
-    System_one_client.evaluate
-      ~clock
-      ~destinations
-      ~state
-      ~questions:[ relevance_question_id, question ]
-      ()
-    |> Result.map_error System_one_client.failure_to_string
-  in
-  (* The candidate's provenance names the destination that answered; the ones
-     asked before it are said here, where the keeper's log is read. *)
-  (match evaluated.System_one_client.passed_over with
-   | [] -> ()
-   | passed_over ->
-     Log.Keeper.warn
-       ~keeper_name:candidate.Keeper_board_attention_candidate.keeper_name
-       "board attention System One: %s answered after %d destination(s) refused: %s"
-       evaluated.destination.destination_uri
-       (List.length passed_over)
-       (Yojson.Safe.to_string
-          (`List (List.map System_one_client.attempt_to_yojson passed_over))));
-  let response = evaluated.System_one_client.response in
-  let* answer =
-    match List.assoc_opt relevance_question_id response.answers with
-    | Some answer -> Ok answer
-    | None -> Error "system_one: response missing answer for relevance question"
-  in
-  let* (decided : decision System_one_types.decoded_choice) =
-    System_one_types.decode_choice choices answer
-  in
-  let provenance =
-    { Keeper_board_attention_candidate.destination_uri = evaluated.destination.destination_uri
-    ; answering_model_id = response.model
-    ; request_body_sha256 = evaluated.request_body_sha256
-    }
-  in
-  Ok (assessed ~provenance decided)
+module Candidate = Keeper_board_attention_candidate
+module Client = System_one_client
+
+type route = Servers | Order of string
+
+type receipt =
+  { route : route
+  ; requested_model : string
+  ; provenance : Candidate.system_one_provenance
+  ; passed_over : Client.visit list
+  }
+
+type failure =
+  | Before_request of string
+  | Unanswered of route * Client.visit list
+  | Invalid_answer of receipt * string
+
+let provenance receipt = receipt.provenance
+let before_request detail = Before_request detail
+
+let route_fields = function
+  | Servers -> [ "kind", `String "servers" ]
+  | Order name -> [ "kind", `String "order"; "order", `String name ]
 ;;
 
-let judge_candidates ~clock ~destinations ~(candidates : Keeper_board_attention_candidate.candidate list) () =
-  match candidates with
-  | [] -> Ok []
-  | first :: _ ->
-    let* choices, board_policy = relevance_choices () in
-    let signal = Keeper_board_attention_candidate.judgment_signal first in
-    let rec questions seen = function
-      | [] -> Ok []
-      | candidate :: rest ->
-        let id = candidate.Keeper_board_attention_candidate.candidate_id in
-        if List.mem id seen then Error "system_one: duplicate candidate identity"
-        else if Keeper_board_attention_candidate.judgment_signal candidate <> signal
-        then Error "system_one: event batch contains different signals"
-        else
-          let* interests = Keeper_board_attention_candidate.board_interests candidate in
-          let* question = relevance_question ~board_policy ~choices ~interests candidate in
-          let* tail = questions (id :: seen) rest in
-          Ok ((id, question) :: tail)
-    in
-    let* questions = questions [] candidates in
-    let* evaluated =
-      System_one_client.evaluate ~clock ~destinations
-        ~state:(`Assoc ["signal", signal]) ~questions ()
-      |> Result.map_error System_one_client.failure_to_string
-    in
-    let response = evaluated.System_one_client.response in
+let receipt_fields receipt =
+  route_fields receipt.route
+  @ [ "requested_model", `String receipt.requested_model
+    ; "provenance", Candidate.system_one_provenance_to_yojson receipt.provenance
+    ; "passed_over", `List (List.map Client.visit_to_yojson receipt.passed_over)
+    ]
+;;
+
+let failure_detail = function
+  | Before_request detail | Invalid_answer (_, detail) -> detail
+  | Unanswered _ -> "no destination supplied a usable Board decision"
+;;
+
+let failure_fields failure =
+  let evidence =
+    match failure with
+    | Before_request _ -> []
+    | Unanswered (route, visits) ->
+      route_fields route @ [ "attempts", `List (List.map Client.visit_to_yojson visits) ]
+    | Invalid_answer (receipt, _) -> receipt_fields receipt
+  in
+  ("reason", `String (failure_detail failure)) :: evidence
+;;
+
+let prepared result = Result.map_error before_request result
+
+(* Capture the route that actually served this request. The next settings
+   publication can change both the order and the accounts behind its name. *)
+let evaluate ~clock ~(destinations : Client.destinations) ~state ~questions =
+  let route =
+    match destinations.route with
+    | Client.Order order -> Order (System_one_order.name order)
+    | Client.Servers _ -> Servers
+  in
+  match Client.evaluate ~clock ~destinations ~state ~questions () with
+  | Error failure -> Error (Unanswered (route, List.map Client.visit (Client.attempts failure)))
+  | Ok evaluated ->
     let provenance =
-      { Keeper_board_attention_candidate.destination_uri = evaluated.destination.destination_uri
-      ; answering_model_id = response.model
+      { Candidate.destination_uri = evaluated.destination.destination_uri
+      ; answering_model_id = evaluated.response.model
       ; request_body_sha256 = evaluated.request_body_sha256
       }
     in
-    let decode candidate =
-      let* answer =
-        match List.assoc_opt candidate.Keeper_board_attention_candidate.candidate_id response.answers with
-        | Some answer -> Ok answer
-        | None -> Error "system_one: response missing candidate answer"
-      in
-      let* decided = System_one_types.decode_choice choices answer in
-      Ok (assessed ~provenance decided)
+    let receipt =
+      { route
+      ; requested_model = evaluated.destination.model
+      ; provenance
+      ; passed_over = List.map Client.visit evaluated.passed_over
+      }
     in
-    Ok (List.map (fun candidate -> candidate, decode candidate) candidates)
+    Ok (receipt, evaluated.response.answers)
+;;
+
+let decode choices answers id =
+  let* answer =
+    List.assoc_opt id answers
+    |> Option.to_result ~none:"system_one: response missing Board decision"
+  in
+  Result.map assessed (System_one_types.decode_choice choices answer)
+;;
+
+let judge_candidate ~clock ~destinations ~candidate () =
+  let* choices, board_policy = prepared (relevance_choices ()) in
+  let* interests = prepared (Candidate.board_interests candidate) in
+  let* question = prepared (relevance_question ~board_policy ~choices ~interests candidate) in
+  let state = `Assoc [ "signal", Candidate.judgment_signal candidate ] in
+  let* receipt, answers =
+    evaluate ~clock ~destinations ~state ~questions:[ relevance_question_id, question ]
+  in
+  let* judgment =
+    decode choices answers relevance_question_id
+    |> Result.map_error (fun detail -> Invalid_answer (receipt, detail))
+  in
+  Ok (receipt, judgment)
+;;
+
+let judge_candidates ~clock ~destinations ~candidates:(first, rest) () =
+  let* choices, board_policy = prepared (relevance_choices ()) in
+  let signal = Candidate.judgment_signal first in
+  let rec questions seen = function
+    | [] -> Ok []
+    | candidate :: rest ->
+      let id = candidate.Candidate.candidate_id in
+      if List.mem id seen then Error "system_one: duplicate candidate identity"
+      else if Candidate.judgment_signal candidate <> signal
+      then Error "system_one: event batch contains different signals"
+      else
+        let* interests = Candidate.board_interests candidate in
+        let* question = relevance_question ~board_policy ~choices ~interests candidate in
+        let* tail = questions (id :: seen) rest in
+        Ok ((id, question) :: tail)
+  in
+  let candidates = first :: rest in
+  let* questions = prepared (questions [] candidates) in
+  let* receipt, answers =
+    evaluate ~clock ~destinations ~state:(`Assoc [ "signal", signal ]) ~questions
+  in
+  let per_candidate (candidate : Candidate.candidate) =
+    candidate, decode choices answers candidate.candidate_id
+  in
+  Ok (receipt, List.map per_candidate candidates)
 ;;

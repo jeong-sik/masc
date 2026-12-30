@@ -476,10 +476,9 @@ let error_detail = function
    The terminal log line carries this value, so what System One said and what the
    lane then decided are read from one entry. *)
 type system_one_first =
-  | System_one_off
-      (** No key in any variable the destinations name, [\[system_one\] enabled = false], this
-          gate's own [\[system_one\] board_attention = false], or the keeper
-          is in [\[system_one\] excluded_keepers] (the log says which). *)
+  | System_one_off of System_one_config.unavailable_reason
+      (** The policy, route or account access left this Keeper without a
+          first decision. Record the gate that stopped the request. *)
   | System_one_cli_only
       (** A decision server is not asked before a CLI-only lane.
           A named order has its own admitted slots. *)
@@ -487,24 +486,24 @@ type system_one_first =
       (** System One is on, but the candidate is not pending, so it is not
           eligible for a new judgment. *)
   | System_one_decided of
-      { provenance : Keeper_board_attention_candidate.system_one_provenance
+      { receipt : System_one_board_attention.receipt
       ; verdict : Keeper_board_attention_judgment.t
       ; confidence : float option
       ; judged_at : float
       }
   | System_one_review of
       { reason : System_one_board_attention.review_reason
-      ; provenance : Keeper_board_attention_candidate.system_one_provenance
+      ; receipt : System_one_board_attention.receipt
       ; verdict : Keeper_board_attention_judgment.t
       ; confidence : float option
       }
   | System_one_uncertain of
-      { provenance : Keeper_board_attention_candidate.system_one_provenance
+      { receipt : System_one_board_attention.receipt
       ; rationale : string
       ; confidence : float option
       }
       (** System One explicitly requested full review. *)
-  | System_one_failed of { reason : string }
+  | System_one_failed of System_one_board_attention.failure
 
 let declares_http_slot slots =
   List.exists
@@ -517,22 +516,18 @@ let declares_http_slot slots =
 let ask_system_one ~clock prepared =
   let policy = System_one_config.current () in
   match System_one_config.for_keeper policy Board_attention ~keeper_id:prepared.candidate.keeper_name with
-  | Error (System_one_config.Order_unavailable reason) -> System_one_failed { reason }
+  | Error (System_one_config.Order_unavailable reason) ->
+    System_one_failed (System_one_board_attention.before_request reason)
   | Error System_one_config.Policy_changed ->
-    System_one_failed { reason = "the decision settings changed before dispatch" }
-  | Error System_one_config.Keeper_excluded ->
-    (* The record says [off]; this line says why, by name. *)
-    Log.Keeper.info
-      ~keeper_name:prepared.candidate.keeper_name
-      "board attention: this keeper is in [system_one].excluded_keepers; System One not asked";
-    System_one_off
+    System_one_failed (System_one_board_attention.before_request "the decision settings changed before dispatch")
   | Error
-      ( System_one_config.Lane_disabled | System_one_config.Access_unpublished
+      (( System_one_config.Keeper_excluded | System_one_config.Lane_disabled
+      | System_one_config.Access_unpublished
       | System_one_config.Host_account_not_shared | System_one_config.Route_unconfigured
       | System_one_config.No_armed_destination
       | System_one_config.Board_attention_disabled
-      | System_one_config.Context_review_disabled | System_one_config.Skill_applicability_disabled ) ->
-    System_one_off
+      | System_one_config.Context_review_disabled | System_one_config.Skill_applicability_disabled ) as reason) ->
+    System_one_off reason
   | Ok { System_one_client.route = Servers _; _ } when not (declares_http_slot prepared.slots) ->
     System_one_cli_only
   | Ok ({ System_one_client.route = (Servers _ | Order _); _ } as destinations) ->
@@ -554,23 +549,23 @@ let ask_system_one ~clock prepared =
               ~candidate:prepared.candidate
               ()
           with
-          | Error reason -> System_one_failed { reason }
-          | Ok { System_one_board_attention.assessment; provenance; confidence } ->
+          | Error failure -> System_one_failed failure
+          | Ok (receipt, { System_one_board_attention.assessment; confidence }) ->
             (match assessment with
              | System_one_board_attention.Needs_review rationale ->
-               System_one_uncertain { provenance; rationale; confidence }
+               System_one_uncertain { receipt; rationale; confidence }
              | System_one_board_attention.Decided verdict ->
                match System_one_board_attention.settlement
                        ~floor:(System_one_config.board_attention_confidence_floor policy)
                        ~confidence ~signal:prepared.candidate.signal verdict with
-               | Review reason -> System_one_review { reason; provenance; verdict; confidence }
+               | Review reason -> System_one_review { reason; receipt; verdict; confidence }
                | Settle ->
                  System_one_decided
-                   { provenance; verdict; confidence; judged_at = Eio.Time.now clock })))
+                   { receipt; verdict; confidence; judged_at = Eio.Time.now clock })))
 ;;
 
 let system_one_answer_label = function
-  | System_one_off -> "off"
+  | System_one_off _ -> "off"
   | System_one_cli_only -> "cli_only"
   | System_one_not_pending -> "not_pending"
   | System_one_decided { verdict; _ } ->
@@ -588,12 +583,8 @@ let system_one_answer_label = function
 let system_one_first_to_yojson system_one_first result =
   let answer = "answer", `String (system_one_answer_label system_one_first) in
   let confidence_json = function Some value -> `Float value | None -> `Null in
-  let with_provenance provenance fields =
-    `Assoc
-      (fields
-       @ [ ( "provenance"
-           , Keeper_board_attention_candidate.system_one_provenance_to_yojson
-               provenance ) ])
+  let with_receipt receipt fields =
+    `Assoc (fields @ System_one_board_attention.receipt_fields receipt)
   in
   let rejudged =
     match result with
@@ -604,13 +595,16 @@ let system_one_first_to_yojson system_one_first result =
     | Error _ -> `Null
   in
   match system_one_first with
-  | System_one_off | System_one_cli_only | System_one_not_pending -> `Assoc [ answer ]
-  | System_one_decided { provenance; confidence; _ } ->
-    with_provenance provenance [ answer; "confidence", confidence_json confidence ]
-  | System_one_failed { reason } -> `Assoc [ answer; "reason", `String reason ]
-  | System_one_review { reason = _; provenance; verdict; confidence } ->
-    with_provenance
-      provenance
+  | System_one_off reason ->
+    `Assoc [ answer; "reason", `String (System_one_config.unavailable_reason_to_string reason) ]
+  | System_one_cli_only | System_one_not_pending -> `Assoc [ answer ]
+  | System_one_decided { receipt; confidence; _ } ->
+    with_receipt receipt [ answer; "confidence", confidence_json confidence ]
+  | System_one_failed failure ->
+    `Assoc (answer :: System_one_board_attention.failure_fields failure)
+  | System_one_review { reason = _; receipt; verdict; confidence } ->
+    with_receipt
+      receipt
       [ answer
       ; ( "decision"
         , `String
@@ -620,9 +614,9 @@ let system_one_first_to_yojson system_one_first result =
       ; "confidence", confidence_json confidence
       ; "rejudged", rejudged
       ]
-  | System_one_uncertain { provenance; rationale; confidence } ->
-    with_provenance
-      provenance
+  | System_one_uncertain { receipt; rationale; confidence } ->
+    with_receipt
+      receipt
       [ answer
       ; "rationale", `String rationale
       ; "confidence", confidence_json confidence
@@ -748,7 +742,8 @@ let execute
     try
       let system_one_first = ask_system_one ~clock prepared in
       match system_one_first with
-      | System_one_decided { provenance; verdict; judged_at; confidence = _ } ->
+      | System_one_decided { receipt; verdict; judged_at; confidence = _ } ->
+        let provenance = System_one_board_attention.provenance receipt in
         ( system_one_first
         , ( Ok
               { Keeper_board_attention_candidate.verdict
@@ -758,7 +753,7 @@ let execute
               }
           , None
           , None ) )
-      | System_one_off
+      | System_one_off _
       | System_one_cli_only
       | System_one_not_pending
       | System_one_review _

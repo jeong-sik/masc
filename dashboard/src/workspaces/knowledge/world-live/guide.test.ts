@@ -219,6 +219,45 @@ it('coalesces changes while busy, ignores token previews and pauses on lost stre
   expect(view.queryByText('취소한 답')).toBeNull()
 })
 
+it('compares a cited activity with the latest read without revising the answer or asking again', async () => {
+  authSession.value = makeSignedInSession()
+  let answer!: (response: Response) => void
+  const provider = vi.fn<typeof fetch>(() => new Promise(resolve => { answer = resolve }))
+  vi.stubGlobal('fetch', provider)
+  const point = vi.fn<(citation: Citation | null) => void>()
+  const view = render(page(1, { point }))
+  fireEvent.click(view.getByRole('button', { name: '지금 해설' }))
+  const tool: RecordView = { ...runningTurn, state: 'tool', version: 'opened', line: '파일 읽는 중' }
+  view.rerender(page(1, { point, turn: tool }))
+  await act(async () => { answer(reviewed('응답을 기다리고 있었습니다.')) })
+  const activity = view.getByLabelText('한 턴 활동')
+  const observations = () => Array.from(activity.querySelectorAll('dd'), dd => dd.textContent)
+  expect(observations()).toEqual([runningTurn.line, tool.line])
+  expect(point.mock.calls.at(-1)?.[0]?.source).toBe(runningTurn)
+  const marker = view.getByRole('button', { name: '근거 1 지도에서 보기' })
+  marker.focus()
+  const later = { ...tool, version: 'next-call', line: '다른 도구 실행 중' }
+  view.rerender(page(1, { point, turn: later }))
+  expect(observations()).toEqual([runningTurn.line, later.line])
+  expect(document.activeElement).toBe(marker)
+  // A reconnect or a pending roster read cannot advertise a live comparison.
+  view.rerender(page(1, { point, connected: false, turn: later }))
+  expect(observations()).toEqual([runningTurn.line])
+  view.rerender(page(1, { point, turnDistrict: {
+    state: 'stale', note: null, records: [], reportRead: { records: [later] },
+  } }))
+  expect(observations()).toEqual([runningTurn.line])
+  expect(marker.getAttribute('aria-disabled')).toBe('true')
+  // A change to the timestamp or display copy is not an activity transition.
+  view.rerender(page(1, { point, turn: { ...runningTurn, line: 'Waiting', at: 900 } }))
+  expect(observations()).toEqual([runningTurn.line])
+  expect(marker.getAttribute('aria-disabled')).toBe('false')
+  view.rerender(page(1, { point, turn: { ...tool, next: 'task:new' } }))
+  expect(activity.isConnected).toBe(false)
+  expect(point.mock.calls.at(-1)?.[0]).toBeNull()
+  expect(provider).toHaveBeenCalledTimes(1)
+})
+
 it('shows a dated report when a cited turn ends during the request, if the Keeper is still visible', async () => {
   authSession.value = makeSignedInSession()
   let release!: (response: Response) => void

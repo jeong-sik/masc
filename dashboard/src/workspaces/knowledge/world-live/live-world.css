@@ -319,6 +319,16 @@
 .wl-report ol { list-style: decimal; }
 .wl-report li button { margin-inline-start: var(--sp-1); }
 .wl-report li button[aria-disabled="true"] { color: var(--fg-2); cursor: progress; }
+.wl-turn-update {
+  margin-block: var(--sp-1);
+  padding-inline-start: var(--sp-2);
+  border-inline-start: var(--wl-rule);
+  font-size: var(--fs-13);
+}
+.wl-turn-update > div { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-2); }
+.wl-turn-update dt { color: var(--fg-2); }
+.wl-turn-update dd { margin: 0; overflow-wrap: anywhere; }
+.wl-turn-update > div + div dd { font-weight: 600; }
 .wl-guide li { margin-block-start: var(--sp-1); }
 .wl-guide summary { color: var(--fg-2); font-size: var(--fs-13); }
 .wl-report { margin-block-start: var(--sp-3); padding-block: var(--sp-3); border-block: var(--wl-rule); }

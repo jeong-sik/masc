@@ -119,11 +119,15 @@ export function description(row: RecordView) {
   return [row.at === null ? null : new Date(row.at).toJSON(), row.title, excerpt(row)].filter(Boolean).join(' · ')
 }
 
+function sameObservation(a: RecordView, b: RecordView) {
+  return a.state === b.state && a.version === b.version
+}
+
 export function sameRecord(a: RecordView, b: RecordView) {
   if (a.place !== b.place || a.key !== b.key || a.next !== b.next) return false
   // A running turn's activity is a dated observation. Its task link can change
   // the question's subject, while opening or closing a tool does not.
-  return a.place === 'turn' || (a.state === b.state && a.version === b.version)
+  return a.place === 'turn' || sameObservation(a, b)
 }
 
 // The six reads are immutable and refresh independently. Compare changed
@@ -150,22 +154,35 @@ export function sameScene(previous: Scene, scene: Scene) {
     // dated report about this same turn can stay on screen.
     return before.records.every(row => {
       const current = rows.get(row.key)
-      return current && current.state === row.state && current.version === row.version && current.next === row.next
+      return current && sameObservation(current, row) && current.next === row.next
     })
   })
 }
 
+type Turn = Extract<RecordView, { place: 'turn' }>
+export interface ReportTurns {
+  readonly ended: ReadonlySet<string>
+  readonly changed: ReadonlyMap<string, Turn>
+}
+
 /** Null withdraws the report. A dated reference to a finished turn can
- * stay, but that turn is no longer a destination on the live map. */
-export function endedTurns(scene: Scene, selected: readonly RecordView[]): ReadonlySet<string> | null {
+ * stay, but that turn is no longer a destination on the live map. Only
+ * a fresh observation can accompany the original activity. */
+export function reportTurns(scene: Scene, selected: readonly RecordView[]): ReportTurns | null {
   // The draft can quote every selected record, including uncited ones.
   const ended = new Set<string>()
+  const changed = new Map<string, Turn>()
   for (const row of selected) {
     const district = scene[row.place]
     const read = district.reportRead ?? (district.state === 'ready' ? district : null)
     if (!read) return null
     const visible = index(read).get(row.key)
-    if (visible && sameRecord(visible, row)) continue
+    if (visible && sameRecord(visible, row)) {
+      if (visible.place === 'turn' && district.state === 'ready' && !sameObservation(visible, row)) {
+        changed.set(row.key, visible)
+      }
+      continue
+    }
     // A successful read for this Keeper can establish that the prior turn
     // is no longer active. A missing or failed Keeper read cannot.
     if (!visible && row.place === 'turn' && read.observedKeepers?.has(row.keeper)) {
@@ -174,7 +191,7 @@ export function endedTurns(scene: Scene, selected: readonly RecordView[]): Reado
       return null
     }
   }
-  return ended
+  return { ended, changed }
 }
 
 export interface Story {

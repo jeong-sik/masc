@@ -232,37 +232,56 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
   await box('linear').waitFor()
   assert(await holdsFocus())
 
-  // A reapply has no draft. A conflict therefore removes its own retry
-  // button immediately, before the effect that fetches the inventory.
+  // Reapplying has no draft, while a changed selection has a discard dialog.
+  // Both paths remove the conflict banner when the operator reloads.
   const market = tab.getByRole('region', { name: '스킬 마켓플레이스' })
   const active = target => target.evaluate(el => el === document.activeElement)
   const savedCount = writes.length
-  const conflict = Promise.withResolvers()
-  await page.route(url => url.pathname === endpoint, async route => {
-    assert.equal(route.request().method(), 'POST')
-    assert.equal(route.request().postDataJSON().action, 'select')
-    await conflict.promise
-    await route.fulfill({ status: 409, json: { code: 'revision_conflict', error: 'Changed' } })
-  }, { times: 1 })
-  try {
-    await button('스킬 다시 적용').press('Enter')
-    await button('저장 중…').waitFor()
-    assert(await active(market), 'keyboard focus while the editor is disabled')
-    await button('마켓플레이스').focus()
-  } finally {
-    conflict.resolve()
+  for (const edited of [false, true]) {
+    if (edited) await press(box('figma'))
+    const conflict = Promise.withResolvers()
+    await page.route(url => url.pathname === endpoint, async route => {
+      const request = route.request()
+      assert.equal(request.method(), 'POST')
+      assert.equal(request.postDataJSON().action, 'select')
+      assert.deepEqual(request.postDataJSON().plugins, edited ? ['linear', 'figma'] : ['linear'])
+      await conflict.promise
+      await route.fulfill({ status: 409, json: { code: 'revision_conflict', error: 'Changed' } })
+    }, { times: 1 })
+    try {
+      await button(edited ? '선택 저장' : '스킬 다시 적용').press('Enter')
+      await button('저장 중…').waitFor()
+      assert(await active(market), 'keyboard focus while the editor is disabled')
+      await button('마켓플레이스').focus()
+    } finally {
+      conflict.resolve()
+    }
+    const retry = tab.getByRole('alert').getByRole('button', { name: '다시 불러오기' })
+    await retry.waitFor()
+    assert(await active(button('마켓플레이스')), 'keep user focus outside the editor on a late response')
+    if (edited) {
+      await retry.press('Enter')
+      await button('계속 편집').press('Enter')
+      await dialog.waitFor({ state: 'detached' })
+      assert(await active(retry), 'cancel returns to the conflict banner')
+      assert(await box('figma').isChecked())
+    }
+    const refreshed = page.waitForResponse(r => new URL(r.url()).pathname === endpoint && r.request().method() === 'GET')
+    await retry.press('Enter')
+    if (edited) await button('변경 버리기').press('Enter')
+    await refreshed
+    await retry.waitFor({ state: 'detached' })
+    await box('linear').waitFor()
+    assert(await box('linear').isChecked())
+    assert(!await box('figma').isChecked())
+    assert.equal(writes.length, savedCount)
+    const focus = await market.evaluate(root => ({
+      inside: root.contains(document.activeElement), tag: document.activeElement?.tagName,
+    }))
+    console.info('Conflict recovery focus', size, { edited, ...focus })
+    assert(focus.inside, 'keyboard focus after closing the conflict banner')
+    if (!edited) assert(await active(market), 'keyboard focus after reapplying')
   }
-  const retry = tab.getByRole('alert').getByRole('button', { name: '다시 불러오기' })
-  await retry.waitFor()
-  assert(await active(button('마켓플레이스')), 'keep user focus outside the editor on a late response')
-  const refreshed = page.waitForResponse(r => new URL(r.url()).pathname === endpoint && r.request().method() === 'GET')
-  await retry.press('Enter')
-  await refreshed
-  await retry.waitFor({ state: 'detached' })
-  await box('linear').waitFor()
-  assert(await active(market), 'keyboard focus after closing the conflict banner')
-  assert(await box('linear').isChecked())
-  assert.equal(writes.length, savedCount)
   await press(button('스킬 목록'))
   await tab.locator('button[data-skill-key]').first().waitFor()
 }

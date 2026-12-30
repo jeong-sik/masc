@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from lib.radio_input_silence import Journal
+    from lib.radio_programme_limits import Limits
 
 
 def channel_id(name: str) -> bool:
@@ -381,6 +382,10 @@ def probe(file: Path, *options: str) -> list[dict]:
     ]))["streams"]
 
 
+# The CLI must not accept limits below the durations used by the filters.
+WINDOW = {"silence": .5, "black": 1., "freeze": 2.}
+
+
 def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
     streams = probe(file) if video else probe(file, "-count_frames")
     expected = {"audio": "aac", **({"video": "h264"} if video else {})}
@@ -394,12 +399,14 @@ def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
         tracks["audio"].update(sound)
     # Decode once for both the meter and the audio comparison. Hash a
     # separate, unfiltered output. Loudness processing changes the samples.
-    visual = ["-map", "0:v:0", "-vf", "blackdetect=d=1:pic_th=0.98:pix_th=0.1,freezedetect=n=-60dB:d=2",
+    visual = ["-map", "0:v:0", "-vf", f"blackdetect=d={WINDOW['black']}:pic_th=0.98:pix_th=0.1,"
+              f"freezedetect=n=-60dB:d={WINDOW['freeze']}",
               "-fps_mode:v", "passthrough"]
     meter = subprocess.run([
         *_ANALYSIS, "ffmpeg", "-nostdin", "-nostats", "-xerror", "-progress", "pipe:1",
         "-threads", "1", "-filter_threads", "1", *_LOCAL_MP4, "-i", str(file), *(visual if video else []),
-        "-map", "0:a:0", "-af", "silencedetect=n=-60dB:d=0.5,loudnorm=print_format=json", "-f", "null", "-",
+        "-map", "0:a:0", "-af", f"silencedetect=n=-60dB:d={WINDOW['silence']},loudnorm=print_format=json",
+        "-f", "null", "-",
         "-map", "0:a:0", "-c:a", "pcm_s16le", "-threads:a", "1", "-f", "hash", "-hash", "sha256", "pipe:1",
     ], check=True, capture_output=True, text=True)
     digests = re.findall(r"^SHA256=([0-9a-f]{64})$", meter.stdout, re.MULTILINE)
@@ -695,7 +702,7 @@ def describe(receipt: dict) -> None:
         raise RuntimeError(clock["error"])
 
 
-def analyze(directory: Path, receipt: dict | None = None) -> None:
+def analyze(directory: Path, receipt: dict | None = None, *, limits: Limits | None = None) -> None:
     # A killed analyst must not leave a lock file or make another analyst
     # decode the same inputs just to find that the result already exists.
     folder = os.open(directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
@@ -707,7 +714,7 @@ def analyze(directory: Path, receipt: dict | None = None) -> None:
         for name in ("measurement.json", "index.html"):
             if os.path.lexists(directory / name):
                 raise ValueError(f"Already contains {name}. Copy capture.json and both recordings to a new folder.")
-        evaluate(directory, receipt or read_capture(directory), offline=receipt is None)
+        evaluate(directory, receipt or read_capture(directory), offline=receipt is None, limits=limits)
     finally:
         os.close(folder)
 
@@ -738,7 +745,7 @@ def align_inputs(paths: dict[str, Path], report: dict, recording: dict) -> None:
     report["input_overlaps"] = result
 
 
-def evaluate(directory: Path, receipt: dict, *, offline: bool) -> None:
+def evaluate(directory: Path, receipt: dict, *, offline: bool, limits: Limits | None = None) -> None:
     measured_at = time.monotonic()
     recording = receipt["recording"]
     observations, files = recording["observed"], recording["files"]
@@ -764,6 +771,10 @@ def evaluate(directory: Path, receipt: dict, *, offline: bool) -> None:
     align_inputs(paths, report, recording)
     if initial != versions():
         raise ValueError("The recording or its receipt changed during analysis")
+    if limits is not None:
+        from lib.radio_programme_limits import check
+
+        report["programme_check"] = check(limits, report)
     report["measurement_seconds"] = round(time.monotonic() - measured_at, 3)
     summary = json.dumps(report, indent=2, allow_nan=False)
     page = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
@@ -773,9 +784,13 @@ def evaluate(directory: Path, receipt: dict, *, offline: bool) -> None:
     require_publisher(report["publisher_check"])
     if not report["audio_match"]:
         raise RuntimeError(comparison.get("error", "TV and radio audio differs. Check both recordings."))
+    if limits is not None and not report["programme_check"]["within_limits"]:
+        raise RuntimeError("Programme outside the requested limits or measurement unavailable. See measurement.json.")
 
 
 if __name__ == "__main__":
+    from lib.radio_programme_limits import add_options, requested
+
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--port", type=int, help="The station's private loopback port")
     cli.add_argument("--channel")
@@ -787,10 +802,15 @@ if __name__ == "__main__":
     mode.add_argument("--analyze", type=Path, help="Check an existing capture directory without the station")
     mode.add_argument("--srt-port", type=int, help="Local SRT listener for MPEG-TS video and audio")
     mode.add_argument("--rtmp-port", type=int, help="Local RTMP server accepting /live/<channel>")
+    add_options(cli, WINDOW)
     args = cli.parse_args()
+    try:
+        selected = requested(args, WINDOW)
+    except ValueError as exc:
+        cli.error(str(exc))
     if args.analyze:
         if any(v is not None for v in (args.port, args.channel, args.seconds)):
-            cli.error("--analyze takes only a capture directory")
+            cli.error("--analyze cannot use a station connection or --seconds")
     elif args.port is None or args.channel is None:
         cli.error("Recording and relay modes require --port and --channel")
     if args.seconds is not None and args.seconds <= 0:
@@ -800,13 +820,13 @@ if __name__ == "__main__":
     os.umask(0o077)
     try:
         if args.analyze:
-            analyze(args.analyze)
+            analyze(args.analyze, limits=selected)
         elif args.out or args.capture_only:
             if args.seconds is None:
                 cli.error("Recording requires --seconds")
             receipt = asyncio.run(capture(args.port, args.channel, args.seconds, args.out or args.capture_only))
             if args.out:
-                analyze(args.out, receipt)
+                analyze(args.out, receipt, limits=selected)
             else:
                 describe(receipt)
         else:

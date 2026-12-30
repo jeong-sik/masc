@@ -1096,6 +1096,44 @@ The checks use FFmpeg [silencedetect](https://ffmpeg.org/ffmpeg-filters.html#sil
 [blackdetect](https://ffmpeg.org/ffmpeg-filters.html#blackdetect) and
 [freezedetect](https://ffmpeg.org/ffmpeg-filters.html#freezedetect).
 
+#### Check the programme against your own limits
+
+Matching files can both be silent. To check the contents, choose limits
+on an ordinary recording or when you analyse a saved capture. For example,
+a station might rehearse a live programme with the following limits.
+
+```sh
+python3 -B scripts/radio-aircheck.py --analyze artifacts/shift \
+  --integrated-lufs -24 -22 --max-true-peak-dbtp -2 \
+  --max-silence-seconds 3 --max-black-seconds 1 --max-freeze-seconds 2
+```
+
+These are example limits. The loudness interval uses the live production
+example in the [EBU production guidelines](https://tech.ebu.ch/docs/tech/tech3343.pdf).
+These measurements use FFmpeg on decoded files. They do not certify a meter,
+the station or a distribution platform. Set the limits for your delivery
+contract and the material being aired. Long intentional pauses or stills
+are included.
+
+Every option is independent. With no limits, the original comparison
+and exit codes apply. With limits, the recording must also pass every
+requested check. The loudness interval and all upper bounds are inclusive.
+A missing or non-finite requested reading cannot pass. Silence is checked
+on each audio track. Black and freeze are checked only on the TV picture.
+The longest detected interval is used for each limit. Limits below the
+meter's detection durations (0.5 s of quiet, 1 s of black, 2 s of freeze)
+are rejected before recording.
+
+`programme_check.measurements` in `measurement.json` lists the file, check,
+bounds, measured value, outcome and longest interval when applicable.
+`programme_check.within_limits` describes the files alone. `capture_verified`
+still describes the sender and audio comparison. An unmet or unavailable
+reading exits with status 1 and keeps the files, measurements and playable
+report. Open the report and select the longest interval to inspect it.
+The player pauses half a second before it starts. For another analysis,
+copy only `capture.json`, `tv.mp4` and `radio.m4a` to a fresh directory.
+Capture-only and relay modes cannot check these limits.
+
 #### Check where silence began
 
 Open **Silent input** during a local HLS transmission to see the latest

@@ -46,6 +46,18 @@
   #player-note, #publisher-warning, #comparison[data-match="false"] { color:var(--cue) }
   #publisher-warning { border-left:3px solid; padding:10px 16px; margin-bottom:18px; background:#28221d }
   #comparison { margin-bottom:12px; color:var(--on) }
+  #programme-limits { border-block:1px solid var(--line); padding:12px 0; margin-bottom:20px }
+  #programme-limits summary { color:var(--on); font-weight:700; cursor:pointer }
+  #programme-limits [data-outcome="outside"], #programme-limits [data-outcome="unavailable"],
+  #programme-limits[data-within="false"] summary { color:var(--cue) }
+  .measures { display:grid; gap:8px 24px; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); margin:10px 0 }
+  .measures h2 { margin:8px 0 }
+  .measures ul { list-style:none; padding:0; margin:0 }
+  .measures li { display:flex; gap:6px; align-items:center; justify-content:space-between;
+    padding:9px 0; border-top:1px solid var(--line); font-size:.9rem; font-variant-numeric:tabular-nums }
+  .measures span,.measures small { display:block }
+  .measures [data-outcome=outside] small,.measures [data-outcome=unavailable] small { color:inherit }
+  .measures button { padding:6px 9px; flex-shrink:0 }
   @media (max-width:750px) { main { grid-template-columns:1fr; gap:6px } }
   @media print { :root { color-scheme:light; filter:invert(1) } }
 </style>
@@ -55,6 +67,12 @@
 </header>
 <div class="headline"><h1 id="title">수신 녹화</h1><a href="measurement.json">측정 원본 JSON ↗</a></div>
 <p id="publisher-warning" role="status" hidden></p>
+<details id="programme-limits" hidden>
+  <summary></summary>
+  <div class="measures"></div>
+  <p>운영자가 이 녹화에 지정한 기준입니다. 송신자 확인과 두 파일의 소리 비교는 별도입니다.
+    가장 긴 구간만 표시합니다. 무음 0.5초, 검은 화면 1초, 정지 화면 2초부터 검출합니다.</p>
+</details>
 <main>
   <div>
     <video id="tv" src="tv.mp4" controls muted playsinline preload="metadata" aria-label="영상과 소리"></video>
@@ -223,6 +241,7 @@
       block.style.left = position(start);
       block.style.width = position(end - start);
       const button = add(list, "button", names[kind] + " " + start.toFixed(2) + "–" + end.toFixed(2) + "초");
+      button.id = [key, kind, start, end].join("-");
       const matches = kind === "silence" && data.input_overlaps?.[key][index];
       if (matches) {
         const label = matches.length ? [...new Set(matches.map(item => states[item.state]))].join(" · ")
@@ -247,6 +266,41 @@
       cursor.style.left = position(player.currentTime);
       clock.textContent = player.currentTime.toFixed(2) + " / " + duration.toFixed(2) + " s";
     };
+  }
+  const policy = data.programme_check;
+  if (policy) {
+    const group = id("programme-limits");
+    const status = { within:"충족", outside:"범위 밖", unavailable:"측정 불가" };
+    const labels = { integrated_lufs:["통합 음량", " LUFS"], true_peak_dbtp:["트루 피크", " dBTP"],
+      silence:["무음", "초"], black:["검은 화면", "초"], freeze:["정지 화면", "초"] };
+    const missed = policy.measurements.filter(row => row.outcome !== "within").length;
+    group.hidden = false;
+    group.open = !policy.within_limits;
+    group.dataset.within = String(policy.within_limits);
+    group.querySelector("summary").textContent = missed ? "녹화 기준 · " + missed + "건 확인 필요"
+      : "녹화 기준 · " + policy.measurements.length + "건 충족";
+    for (const [key, name] of [["tv", "영상과 소리"], ["radio", "소리 전용"]]) {
+      const readings = policy.measurements.filter(row => row.stream === key);
+      if (!readings.length) continue;
+      const column = add(group.querySelector(".measures"), "div");
+      add(column, "h2", name);
+      const list = add(column, "ul");
+      for (const row of readings) {
+        const [title, unit] = labels[row.metric];
+        const line = add(list, "li");
+        line.dataset.outcome = row.outcome;
+        const words = add(line, "div");
+        const shown = row.value === null ? "" : unit === "초" && !row.interval_s ? "검출 없음" : row.value + unit;
+        add(words, "span", title + (shown ? " · " + shown : ""));
+        const range = row.minimum === null ? row.maximum + unit + " 이하" : row.minimum + " ~ " + row.maximum + unit;
+        add(words, "small", range + " · " + status[row.outcome]);
+        if (row.interval_s) {
+          const jump = add(line, "button", "구간 이동");
+          jump.setAttribute("aria-label", name + " · " + title + " 구간으로 이동");
+          jump.onclick = () => id([key, row.metric, ...row.interval_s].join("-")).click();
+        }
+      }
+    }
   }
 </script>
 </html>

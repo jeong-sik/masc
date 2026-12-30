@@ -765,6 +765,34 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert.equal(await marks.nth(1).getAttribute("aria-current"), "false");
     assert(await review.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await capture(review, "offline-mobile");
+    // A criterion that rejects this recording must point to the actual
+    // worst interval in the selected player, including on a narrow screen.
+    await review.goto(pathToFileURL(path.resolve(screens, "limits/index.html")).href);
+    const policy = review.locator("#programme-limits");
+    assert(await policy.evaluate(el => el.open));
+    await review.waitForFunction(() => ["tv", "radio"].every(id => {
+      const player = document.getElementById(id);
+      return player.readyState > 0 || !!player.error;
+    }));
+    report.offline.limits = [];
+    for (const [index, key] of ["tv", "radio"].entries()) {
+      await policy.getByRole("button").nth(index).click();
+      await review.waitForFunction(id => {
+        const player = document.getElementById(id);
+        return !player.seeking || !!player.error;
+      }, key);
+      const playback = await review.locator("#" + key).evaluate(el => ({
+        paused: el.paused, seconds: el.currentTime, playable: !el.error,
+      }));
+      assert(playback.paused);
+      if (playback.playable) assert(Math.abs(playback.seconds + .5 - saved[key].intervals_s.silence[0][0]) < .1);
+      report.offline.limits.push({ key, ...playback });
+    }
+    assert(await review.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await capture(review, "limits-mobile");
+    await review.setViewportSize({ width: 1240, height: 1100 });
+    await capture(review, "limits");
+    await review.setViewportSize({ width: 320, height: 640 });
     await review.goto(pathToFileURL(path.resolve(screens, "rolling/index.html")).href);
     const later = JSON.parse(await fs.readFile(path.join(screens, "rolling/measurement.json"), "utf8"));
     assert.equal(later.audio_comparison.method, "aac_overlap");

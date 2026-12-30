@@ -256,6 +256,37 @@ async def check_offline(script: Path, directory: Path, capture: dict) -> dict:
         return report
 
 
+async def check_programme_limits(script: Path, recording: Path, limits: Path) -> None:
+    """Use the same capture in both analyses. Neither file may be changed."""
+    limits.mkdir()
+    for name in ("capture.json", "tv.mp4", "radio.m4a"):
+        shutil.copyfile(recording / name, limits / name)
+
+    async def analyze(*options: str) -> dict:
+        job = await asyncio.create_subprocess_exec(
+            sys.executable, "-B", script, "--analyze", limits, *options,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        data, errors = await job.communicate()
+        assert job.returncode == 1 and b"Traceback" not in errors, errors
+        return json.loads(data)
+
+    original = json.loads((recording / "measurement.json").read_bytes())
+    assert original["programme_check"]["within_limits"] and original["capture_verified"]
+    report = await analyze("--max-silence-seconds", "1")
+    assert report == json.loads((limits / "measurement.json").read_bytes())
+    assert report["capture_verified"] and not report["programme_check"]["within_limits"]
+    assert report["capture_sha256"] == original["capture_sha256"]
+    rows = report["programme_check"]["measurements"]
+    assert len(rows) == 2 and {row["stream"] for row in rows} == {"tv", "radio"}
+    for row in rows:
+        stream = row["stream"]
+        assert report[stream]["sha256"] == original[stream]["sha256"]
+        assert row["metric"] == "silence" and row["outcome"] == "outside"
+        assert row["interval_s"] == report[stream]["intervals_s"]["silence"][0]
+        assert row["value"] > 3.5
+
+
 async def check_rolling(script: Path, port: int, folder: Path) -> None:
     """Start again after the live playlists have evicted their opening segments."""
     target = folder / "rolling"
@@ -551,7 +582,9 @@ class OutputExercise:
         recording = self.folder / "recording"
         self.recorder = await asyncio.create_subprocess_exec(
             sys.executable, "-B", path, "--port", str(station.port), "--channel", "main",
-            "--seconds", "24", "--out", recording, stdout=asyncio.subprocess.PIPE,
+            "--seconds", "24", "--out", recording, "--integrated-lufs", "-40", "-10",
+            "--max-true-peak-dbtp", "0", "--max-silence-seconds", "5",
+            "--max-black-seconds", "1", "--max-freeze-seconds", "2", stdout=asyncio.subprocess.PIPE,
         )
         # Durations of the calibration programme, independent of browser timers.
         for duration, name in ((3, "refused"), (4, "master"), (3, "replace"), (2, "announcer")):
@@ -569,6 +602,7 @@ class OutputExercise:
         assert self.recorder.returncode == 0, "The aircheck recorder failed"
         print(stdout.decode(), flush=True)
         await check_rolling(path, station.port, self.folder)
+        await check_programme_limits(path, recording, self.folder / "limits")
         if self.links:
             # Point this recorder alone at an empty executable search path.
             # Both rendition jobs fail. Neither may publish a success report.

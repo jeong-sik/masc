@@ -5,10 +5,13 @@ description = """
 Find published workspace artifacts, read their latest published source, look at
 an HTML artifact as pictures of its screens, and collaboratively edit, discuss,
 and publish shared Markdown artifact drafts by typed block ID.
-find searches title, summary, all revision authors, Task and Goal references,
-returning candidate ids and current revisions. Follow next_cursor with the same
-query; if matching artifacts or catalog diagnostics change, restart the search.
-published reads the latest immutable publication.
+find takes query and an optional cursor. It searches title, summary, all
+revision authors, Task and Goal references. The server sizes each page.
+Follow next_cursor with the same query. Restart the search if results change.
+Each candidate and publish result includes read_latest. Pass that object as
+the entire input to this tool to read the latest publication. This uses
+action=published and artifact_id. Compare the returned revision if it matters
+which version you read.
 url is a dashboard path, not a link a person can open. When the workspace has
 a public address, find, published and publish also return public_url: the
 dashboard page on that address, which asks for a login. published also reports

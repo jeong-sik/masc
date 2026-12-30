@@ -36,7 +36,8 @@ let test_discovery_bundle () = with_base (fun base_path ->
         let candidates = member "artifacts" found |> Yojson.Safe.Util.to_list in
         Alcotest.(check string) "bundle finds another author" artifact.id
           (member "id" (List.hd candidates) |> Yojson.Safe.Util.to_string);
-        let published = run_tool tool (`Assoc ["action", `String "published"; "artifact_id", `String artifact.id]) in
+        let read_latest = member "read_latest" (List.hd candidates) in
+        let published = run_tool tool read_latest in
         let data = member "structured_content" published in
         Alcotest.(check string) "model receives the published source" "other author's exact source"
           (member "content" data |> Yojson.Safe.Util.to_string);
@@ -50,7 +51,9 @@ let test_discovery_bundle () = with_base (fun base_path ->
           "format", `String "markdown"; "content", `String source]) |> require in
         ignore (Published_artifact_store.publish ~base_path ~author:"second-author" update
           |> Result.map_error Published_artifact_store.error_message |> require);
-        let output = run_tool_raw tool (`Assoc ["action", `String "published"; "artifact_id", `String artifact.id]) in
+        (* The same arguments must follow the publication even when another
+           author has updated it and the new body needs a paged read. *)
+        let output = run_tool_raw tool read_latest in
         let reference = match Tool_output.decode_from_agent_core output with
           | Tool_output.Decoded reference -> reference
           | Tool_output.Not_marker -> Alcotest.fail "large published result did not produce a marker"

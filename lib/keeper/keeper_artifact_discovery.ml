@@ -35,6 +35,9 @@ let published_id_of_json json =
   | Some (`String id) when Published_artifact.valid_id id -> Ok id
   | _ -> Error ("published requires artifact_id; " ^ Published_artifact.invalid_id_message)
 
+let latest_read_field ~id =
+  "read_latest", `Assoc ["action", `String "published"; "artifact_id", `String id]
+
 let fail class_ message =
   Keeper_tool_execution.failure ~class_ ~effect_disposition:Tool_result.Proven_pre_effect message
 
@@ -55,7 +58,8 @@ let entries items =
 
 let metadata ~public_base id = function
   | `Assoc fields ->
-    `Assoc (List.filter (fun (name, _) -> name <> "body") fields
+    `Assoc (latest_read_field ~id ::
+            List.filter (fun (name, _) -> name <> "body") fields
             @ Published_artifact.public_link_fields ~public_base id)
   | json -> json
 
@@ -96,7 +100,8 @@ let page_json ~unreadable_count ~snapshot ~after rows =
     "next_cursor", (match after with None -> `Null | Some id -> cursor_json snapshot id)]
 
 let compact id revision =
-  `Assoc ["id", `String id; "revision", `Int revision; "metadata_omitted", `Bool true]
+  `Assoc ["id", `String id; "revision", `Int revision; latest_read_field ~id;
+          "metadata_omitted", `Bool true]
 
 let page ~public_base ~unreadable_count ~snapshot items =
   let fits rows after =

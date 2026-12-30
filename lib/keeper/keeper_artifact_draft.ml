@@ -566,6 +566,7 @@ let handle ?is_keeper ?renderer ~base_path ~public_base ~keeper ~args () =
               (`Assoc
                  ([ "status", `String "published"
                   ; "already_current", `Bool already_current
+                  ; Discovery.latest_read_field ~id:draft.target.artifact_id
                   ; "artifact",
                     Published_artifact.summary_to_json
                       ~id:draft.target.artifact_id publication

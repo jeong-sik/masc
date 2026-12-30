@@ -319,7 +319,12 @@ let test_a_withdrawn_call_leaves_the_word_that_it_did_not_run () = with_workspac
   let pending = load base_path in
   check int "the next turn gets the result and the word" 2
     (List.length (Outbox.receipt_ids pending));
-  check int "which is not taken for a result" 1 (List.length (Outbox.words pending));
+  check (list string) "and only the result can open that turn" [ "next-call" ]
+    (List.filter_map
+       (fun receipt_id ->
+          Option.map (fun (call : Outbox.Summary.t) -> call.call_id)
+            (Outbox.receipt_summary pending ~receipt_id))
+       (Outbox.wake_receipts pending));
   let context = String.concat "\n" (Outbox.developer_context pending) in
   List.iter
     (fun bytes ->
@@ -823,19 +828,20 @@ let test_a_call_that_the_end_of_the_turn_interrupts_is_told () = with_workspace 
    | () -> fail "the turn did not end"
    | exception Turn_ended -> ());
   let pending = load base_path in
-  let words = Outbox.words pending in
   let told receipt_id =
     let open Yojson.Safe.Util in
     let receipt = Yojson.Safe.from_file
         (Filename.concat (outbox_directory ~keeper_name base_path) (receipt_id ^ ".json")) in
-    let field = if List.mem receipt_id words then "no_result" else "content" in
     let call = receipt |> member "call_id" |> to_string in
     check string "the arguments say which call it was" call
       (receipt |> member "arguments" |> member "known" |> member "input" |> to_string);
     check bool "the receipt keeps the secret of a call" false
       (String_util.contains_substring (Yojson.Safe.to_string receipt) secret);
+    let response = receipt |> member "response" in
     call,
-    receipt |> member "response" |> member field |> to_string in
+    match response |> member "no_result" with
+    | `String word -> word
+    | _ -> response |> member "content" |> to_string in
   check (list (pair string string)) "how each call of the turn ended"
     [ "answered", marker
     ; "in review", Tool_guidance.to_string Tool_guidance.Turn_ended_before_start

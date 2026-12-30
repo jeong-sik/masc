@@ -749,6 +749,7 @@ let spent_result_row view selection =
        (match Keeper_client_tool_outbox_wake.eligibility wakes ~receipt_id with
         | Can_wake -> None
         | Held -> Some (receipt_id, "held_after_failure")
+        | No_own_wake -> Some (receipt_id, "no_own_wake")
         | No_unowned_result -> Some (receipt_id, "no_unowned_result")))
 ;;
 

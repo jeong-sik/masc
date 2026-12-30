@@ -68,17 +68,19 @@ module Ids = Set_util.StringSet
 (* The outbox owns delivery. A failed autonomous turn can retire only
    the right of its particular inputs to start another turn on their own.
    A new turn, including an Owner's turn, still carries the original bytes. *)
-type automatic_wakes = { unowned : Outbox.snapshot; held : Ids.t }
+type automatic_wakes = { unowned : Outbox.snapshot; wakes : Ids.t; held : Ids.t }
 
 type eligibility =
   | Can_wake
   | Held
+  | No_own_wake
   | No_unowned_result
 
 let eligibility view ~receipt_id =
   if not (Outbox.contains_receipt view.unowned ~receipt_id) then No_unowned_result
   else if Ids.mem receipt_id view.held then Held
-  else Can_wake
+  else if Ids.mem receipt_id view.wakes then Can_wake
+  else No_own_wake
 ;;
 
 let read_wakes ~base_path ~keeper_name ~prune =
@@ -98,9 +100,7 @@ let read_wakes ~base_path ~keeper_name ~prune =
         if pending != held then Atomic.set cell pending;
         pending)
   in
-  (* Work can go on from a result. From word that a call has none it cannot, and the
-     person who stopped that call would see the stopped work start again. *)
-  Ok { unowned; held = Ids.union held (Ids.of_list (Outbox.words unowned)) }
+  Ok { unowned; wakes = Ids.of_list (Outbox.wake_receipts unowned); held }
 ;;
 
 let automatic_wakes ~base_path ~keeper_name =
@@ -169,18 +169,19 @@ let after_failure ~(entry : Keeper_registry.registry_entry) ~route ~selections =
       Ok ()
 ;;
 
-(* Every eligible receipt is committed in one queue transaction. *)
+(* Every eligible wake is committed in one queue transaction. The queue holds
+   a bounded number of rows, and a Keeper cut off in the middle of its turns
+   leaves unread results without a bound: a row for each result took the
+   places of the answers and messages that only the queue holds. *)
 let enqueue_unowned ~intake_token ~base_path ~keeper_name =
   let* view = read_wakes ~base_path ~keeper_name ~prune:true in
-  let snapshot = view.unowned in
   let rec collect acc = function
     | [] -> Ok (List.rev acc)
-    | id :: rest when Ids.mem id view.held -> collect acc rest
     | receipt_id :: rest ->
-      let* tr_channel = Outbox.receipt_origin snapshot ~receipt_id in
+      let* tr_channel = Outbox.receipt_origin view.unowned ~receipt_id in
       collect ({ Keeper_event_queue.tr_receipt_id = receipt_id; tr_channel } :: acc) rest
   in
-  let* results = collect [] (Outbox.receipt_ids snapshot) in
+  let* results = collect [] (Ids.elements (Ids.diff view.wakes view.held)) in
   match results with
   | [] -> Ok { Keeper_event_queue_state.wake_pending = false; deferred = false }
   | _ :: _ ->

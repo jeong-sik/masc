@@ -11,7 +11,10 @@ val automatic_wakes :
 type eligibility =
   | Can_wake
   | Held
-      (** A failed turn stopped it, or it is word of a call that has no result. It
+      (** A failed turn stopped it. It stays unread for the next turn. *)
+  | No_own_wake
+      (** Another result of the same run has the wake, or it is word of a call
+          that has no result ({!Keeper_client_tool_outbox.wake_receipts}). It
           stays unread for the next turn. *)
   | No_unowned_result
       (** This Keeper's outbox has no unowned result with this ID. It may have
@@ -45,7 +48,9 @@ val notify_error_to_string : notify_error -> string
 
 val notify : base_path:string -> keeper_name:string -> (unit, notify_error) result
 (** Read the authoritative outbox, durably enqueue pointer-only notifications
-    with pending/outbox deduplication, then hint the existing live owner.
+    with pending/outbox deduplication, then hint the existing live owner. One
+    notification tells of every result a host run left
+    ({!Keeper_client_tool_outbox.wake_receipts}).
     An unread receipt may be notified again unless an attempted effect in
     its turn put that particular wake on hold for review. Word of a call that
     has no result ({!Keeper_client_tool_outbox.retain_word}) is not notified.

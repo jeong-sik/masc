@@ -3,7 +3,7 @@ rfc: "retained-tool-results-wait-and-resend"
 title: "Retained tool results: read the outbox once per turn entry, and stop resending results a resumed session already holds"
 status: Draft
 created: 2026-11-26
-updated: 2026-12-24
+updated: 2026-12-30
 author: claude-main
 related: ["tool-results-age-out-of-context"]
 ---
@@ -16,7 +16,8 @@ related: ["tool-results-age-out-of-context"]
   - 턴 시작 때 쓴 `Tool_result_ready` 행을 지우는 자리(`keeper_heartbeat_stimulus_intake.ml`).
   - ACP 실행이 남은 결과 묶음(carrier)을 요청에 붙이는 자리(`keeper_acp_runtime.ml`).
   - host receipt 파일 형식(어느 세션에서 보냈는지).
-- 건드리지 않는다: receipt 를 정리(acknowledge)하는 규칙(`Completed` 만 정리), queue 행을 receipt 마다 하나 두는 구조, 소유된 receipt 경로(`Keeper_receipt_wait_resolution`).
+- 결정(운영자, 2026-12-30): queue 행을 끝난 실행마다 하나 둔다(5.4).
+- 건드리지 않는다: receipt 를 정리(acknowledge)하는 규칙(`Completed` 만 정리), 소유된 receipt 경로(`Keeper_receipt_wait_resolution`).
 
 ## 1. 사건
 
@@ -53,7 +54,7 @@ related: ["tool-results-age-out-of-context"]
 
 ### 3.2 queue 의 행은 outbox 의 사본이다
 
-- `notify` 는 남은 receipt 마다 queue 행을 하나 넣는다. 이 행의 `post_id` 는 `keeper-tool-result:<receipt_id>` 다(`keeper_client_tool_outbox_wake.ml:45-75`).
+- `notify` 는 깨울 receipt 마다 queue 행을 하나 넣는다. 어느 receipt 가 깨우는지는 5.4 에 있다. 이 행의 `post_id` 는 `keeper-tool-result:<receipt_id>` 다(`keeper_client_tool_outbox_wake.ml:45-75`).
 - maintenance 가 60초마다 `reconcile → notify` 를 다시 돈다(`server_bootstrap_maintenance.ml:14`). 그래서 잃어버린 행은 outbox 에서 다시 만들어진다.
 - 턴은 받아들이는 행 수에 상한이 있다(`remaining`, `keeper_heartbeat_stimulus_intake.ml:1006-1015`). `Completed` 턴은 자기가 받아들인 행만 정리한다. outbox 는 전부 정리했어도 나머지 행은 남는다.
 - 다음 턴 시작 때 남은 행을 `reconcile_spent_selection` 이 한 줄씩 본다(`:600-627`). 그때마다 outbox 를 읽고, receipt 가 없으면 그 행 하나를 따로 저장해 지운다(`:1050-1052`).
@@ -73,10 +74,11 @@ related: ["tool-results-age-out-of-context"]
 
 | 안 | 내용 | 결론 |
 |---|---|---|
-| A | 지금처럼 receipt 마다 행 하나 | 유지. 5.1 로 정리 비용만 고친다 |
+| A | receipt 마다 행 하나 | 탈락. queue 의 자리를 다 쓴다(5.4) |
 | B | Keeper 마다 행 하나(receipt id 없음) | 탈락 |
 | C | queue 행 없이 outbox 만 보고 깨운다 | 탈락 |
 | D | 넘긴 턴에서도 vendor 에 보낸 host 결과를 정리한다 | 탈락. 5.2 로 바꿔 받는다 |
+| E | 끝난 실행(host producer)마다 행 하나 | 채택. 5.4 |
 
 - **B 가 깨지는 곳.** 행이 이미 있으면 새 receipt 는 「이미 있음」으로 무시된다(`keeper_registry_event_queue.ml:488-496`).
   - 턴 도중 들어온 결과가 모델의 「Arrived While This Turn Ran」 목록에 안 나온다(`keeper_arrived_stimuli.ml:73-74`, `:157-160`).
@@ -93,7 +95,7 @@ related: ["tool-results-age-out-of-context"]
 - 턴 시작은 meta 와 unowned outbox 를 한 번 읽고, 그 결과로 모든 `Tool_result_ready` 행을 본다. 지금은 행마다 둘을 다시 읽는다.
 - 순서가 이 읽기를 안전하게 만든다. 행은 receipt 를 남긴 뒤에 들어가고(`notify`), 턴 시작은 행 목록을 읽은 뒤에 outbox 를 읽는다. 그래서 각 행의 receipt 는 「남아 있음」 아니면 「이미 정리됨」이다. 읽은 뒤에 정리된 receipt 는 남은 것으로 보이고, 그 행은 턴에 들어갔다가 다음 턴 시작에 지워진다.
 - 턴 시작이 receipt 가 없는 행을 처음 만나면, 그 행과 뒤에 선 receipt 없는 행을 queue 저장 한 번으로 모두 지운다. 그 앞에서 다른 대화의 행이라 건너뛴 것은 남아 있다가, 턴 시작이 그 행에 닿을 때 지워진다. 이 행을 지우는 일은 transition 기록을 남기지 않으므로 저장 형식은 그대로다. 행마다 따로 저장하던 때에는 12-21~23 사흘 동안 턴 시작 574번이 13,587행을 지웠고, 그중 102번이 10초 넘게 걸렸다(합쳐 2,783초).
-- 행 구조, receipt id, 깨우기 규칙, 저장 형식은 그대로다.
+- 저장 형식은 그대로다.
 
 확인: 같은 읽기를 쓰는 동안 receipt 를 정리하면 그 행이 지워지지 않고, 새 읽기는 그 행을 지우는지 시험한다. 이것이 「한 번 읽어 같이 쓴다」를 보여 준다.
 
@@ -112,6 +114,23 @@ related: ["tool-results-age-out-of-context"]
 - 이것은 고침이 아니라 5.2 의 효과를 재는 근거다. 이 기록으로 「새 세션 비율」과 「새 세션마다 실린 묶음 바이트」를 하루 단위로 센다. 그 수가 크면 세션이 바뀌는 원인을 별도 RFC 로 다룬다.
 
 확인: resume 실패를 흉내 낸 시험에서 이유가 세션 기록에 남는지 본다.
+
+### 5.4 끝난 실행 하나가 queue 에서 한 자리를 쓴다
+
+2026-12-30 에 한 Keeper 가 사람의 Ask 답을 받지 못했다. queue 4,096자리 가운데 4,086자리가 `Tool_result_ready` 행이었다.
+이 Keeper 의 턴은 10:07 부터 15:47 까지 여섯 번 연달아 서버 재시작에 끊겼다. 끊긴 턴은 receipt 를 정리하지 않으므로 턴마다 수백~수천 개가 남았고, 그 수만큼 행이 들어갔다.
+11:14 뒤에 시작한 턴은 묶음 32자리도 모두 이 행으로 채웠다. 그동안 먼저 와 있던 Board 글 8개와 예약 2개는 턴에 들어가지 못했다.
+
+행이 하는 일은 「읽을 결과가 있다」고 깨우는 것뿐이다. 깨어난 턴은 행이 몇 개든 outbox 를 전부 읽는다(3.1). 결과의 원본은 outbox 에 있고, 답과 글은 queue 에만 있다.
+
+- host producer 하나가 남긴 결과 가운데 snapshot 순서로 첫 receipt 만 행을 갖는다(`Keeper_client_tool_outbox.wake_receipts`). producer 의 receipt 는 실행이 끝날 때 한꺼번에 읽을 수 있게 된다(`load_committed` 가 살아 있는 producer 를 뺀다). 그래서 B 와 달리 행이 생긴 뒤에 같은 실행의 결과가 더 오지 않는다.
+- producer 의 receipt 는 모두 같은 `origin` 을 갖는다. 한 행이 실행 전체의 대화를 가리킨다.
+- vendor receipt(Codex 가 못 받은 결과, 백그라운드 실행, 예약)는 하나씩 따로 쓰이므로 행도 하나씩 갖는다. 턴 도중 도착 목록에 그대로 나온다.
+- 결과가 없는 호출의 기록(`retain_word`)은 전처럼 깨우지 않는다.
+- 실패한 턴이 멈춘 행은 그 실행 전체를 멈춘다. 같은 실행의 다른 결과가 대신 깨우지 않는다.
+- 제 차례가 아닌 receipt 를 가리키는 행은 턴 시작에서 5.1 의 정리에 같이 걸린다.
+
+확인: 결과를 여러 개 남긴 실행 둘이 행 둘만 만들고, 결과가 한 묶음보다 많은 실행이 있어도 다른 일이 같은 턴에 들어가며, 실패한 턴 뒤에 같은 실행의 다른 결과가 턴을 열지 않는지 시험한다.
 
 ## 6. 측정 계획
 

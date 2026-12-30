@@ -82,6 +82,8 @@ export async function checkAccountMenu({ page, origin, size, capture }) {
   await page.route(on('/api/v1/auth/whoami'), route => route.fulfill({ json: whoami }))
   await page.reload()
   await search.waitFor()
+  // The page can be ready while the button still shows one '…' for the session check.
+  await trigger.locator('.ap-switcher-principal', { hasText: id }).waitFor({ state: 'attached' })
   await enlarge()
   await measure('long-account')
   if (phone) await trigger.tap()
@@ -98,6 +100,5 @@ export async function checkAccountMenu({ page, origin, size, capture }) {
   await profile.click()
   await slider.waitFor()
   assert.equal(new URL(page.url()).hash, '#' + ROUTE.accountProfile)
-  await page.unrouteAll({ behavior: 'wait' })
   assert.deepEqual(writes, [])
 }

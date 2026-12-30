@@ -83,8 +83,9 @@ const rosterReads = {
 async function checkMarks(page, size, capture, choose) {
   const row = page.locator(`.kp-roster-row[data-keeper="${keeper}"][data-selected=true]`)
   const mark = provider => `.kp-identity-mark[data-provider="${provider}"]`
-  const borders = await row.locator('.kp-identity-mark').evaluateAll(marks => marks.map(node => getComputedStyle(node).borderTopStyle))
-  assert.deepEqual(borders, ['none', 'none', 'solid'], 'Only the mark that warns has a border')
+  // The reset gives every element a solid border of zero width, so only the width tells them apart.
+  const borders = await row.locator('.kp-identity-mark').evaluateAll(marks => marks.map(node => getComputedStyle(node).borderTopWidth))
+  assert.deepEqual(borders, ['0px', '0px', '1px'], 'Only the mark that warns has a border')
   for (const theme of THEME_PRESETS) {
     await choose(theme)
     // The list that has the focus tints its picked row the most.

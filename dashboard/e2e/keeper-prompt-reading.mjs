@@ -556,7 +556,7 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
     posted.push(input)
     return route.fulfill({ json: {
       ok: true, keeper, plan_id: input.plan_id, memory_id: input.memory_id,
-      outcome: 'corrected', revision: 8, corrected_memory_id: 'sha256:' + 'b'.repeat(64),
+      outcome: 'corrected', revision: 8, corrected_memory_id: 'sha256:' + createHash('sha256').update(input.claim).digest('hex'),
       removed_memory_ids: [input.memory_id], support_invalidations: [], working_state_retained: true,
     } })
   })

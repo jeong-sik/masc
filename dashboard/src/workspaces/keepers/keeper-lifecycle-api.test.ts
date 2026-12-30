@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as shellPaths from '../../api/dashboard-shell-paths'
 import { fireEvent, render, waitFor } from '@testing-library/react'
 import { bumpSessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
@@ -28,6 +29,11 @@ const partial = (id: string) => ({
 
 describe('Keeper control receipts', () => {
   setUpKeeperScreens()
+  beforeEach(() => {
+    vi.spyOn(shellPaths, 'fetchDashboardShellPaths').mockResolvedValue({
+      ok: true, value: { effective_base_path: '/room', effective_masc_root: '/room/.masc' },
+    })
+  })
 
   it('pins a lost resume through remount and clears only after the committed 202, without booting', async () => {
     const keeper = makeRosterKeeper({ name: 'alpha', phase: 'paused', paused: true })

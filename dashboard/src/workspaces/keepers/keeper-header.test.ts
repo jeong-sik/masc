@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { keeperRosterRows } from '../../test-support/keeper-rows'
 import { describe, expect, it, vi } from 'vitest'
@@ -102,6 +103,7 @@ describe('the header of a Keeper', () => {
     const keeper = makeRosterKeeper({ phase, paused, keepalive_running: false, status: 'offline', health: 'offline' })
     const writes: { path: string; body: unknown }[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/room')
       if (graphqlOperation(String(input), init) === 'KeeperToolApprovalModesQuery') {
         return Response.json({
           data: { keeperToolApprovalModes: { defaultMode: 'AUTO', overrides: [], restoreError: null } },
@@ -138,10 +140,11 @@ describe('the header of a Keeper', () => {
     expect(view.queryByRole('alert')).toBeNull()
     expect(shellToasts.peek().at(-1)?.tone).toBe(action === 'pause' ? 'info' : 'success')
     const path = `/api/v1/keepers/${encodeURIComponent(keeper.name)}`
-    if (action === 'start') expect(writes).toEqual([{ path: `${path}/boot`, body: {} }])
+    const expected_workspace = { base_path: '/room', masc_root: '/room/.masc' }
+    if (action === 'start') expect(writes).toEqual([{ path: `${path}/boot`, body: { expected_workspace } }])
     else {
       const body = action === 'resume' ? { action, operator_operation_id: expect.any(String) } : { action }
-      expect(writes).toEqual([{ path: `${path}/directive`, body }])
+      expect(writes).toEqual([{ path: `${path}/directive`, body: { ...body, expected_workspace } }])
     }
   })
 
@@ -183,8 +186,9 @@ describe('the header of a Keeper', () => {
   it('does not credit an empty response with a completed boot or repeat the POST', async () => {
     const keeper = makeRosterKeeper({ phase: 'offline', paused: false, keepalive_running: false })
     const writes = vi.fn()
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
-      if (String(input).endsWith('/boot')) writes()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/room')
+      if (String(input).endsWith('/boot') && init?.method === 'POST') writes(JSON.parse(String(init.body)))
       return Response.json({})
     })
     const refresh = vi.fn()
@@ -193,6 +197,7 @@ describe('the header of a Keeper', () => {
     await waitFor(() => expect(view.getByRole('alert').textContent).toContain('결과 미확인'))
     expect(refresh).toHaveBeenCalledOnce()
     expect(writes).toHaveBeenCalledOnce()
+    expect(writes).toHaveBeenCalledWith({ expected_workspace: { base_path: '/room', masc_root: '/room/.masc' } })
     expect(shellToasts.peek().some((toast) => toast.tone === 'success')).toBe(false)
   })
 

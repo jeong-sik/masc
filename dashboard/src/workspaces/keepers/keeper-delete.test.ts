@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { observerConnected, startObserverStream } from '../../core/observer'
+import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 import { resourceCache } from '../../core/resource-cache'
 import { resetRouterForTests } from '../../routes/router'
 import { screenShortSide, viewportWidth } from '../../shell/shell-state'
@@ -27,6 +28,7 @@ import { KeeperHeader } from './keeper-header'
 
 beforeEach(() => {
   resetAuthStateForTests()
+  resourceCache.clearAll()
   bumpSessionEpoch()
   authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-delete' })
 })
@@ -89,6 +91,7 @@ it.each([
     let reads = 0
     let posts = 0
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/room')
       const url = String(input)
       const path = new URL(url, 'http://localhost').pathname
       if (path === '/api/v1/auth/events') {
@@ -125,6 +128,7 @@ it.each([
       await vi.waitFor(() => expect(reads).toBe(1))
       fireEvent.click(actions)
       fireEvent.click(view.getByRole('menuitem', { name: /^삭제/ }))
+      await waitFor(() => expect(view.getByLabelText('삭제 확인 Keeper 이름').hasAttribute('disabled')).toBe(false))
       fireEvent.input(view.getByLabelText('삭제 확인 Keeper 이름'), { target: { value: 'alpha' } })
       fireEvent.click(view.getByRole('button', { name: '영구 삭제 실행' }))
       await vi.waitFor(() => expect(reads).toBe(2))
@@ -164,7 +168,41 @@ it.each([
   },
 )
 
-function deleting(
+it.each(['root', 'base', 'lost', 'account'] as const)(
+  'refuses a purge when only its confirmation target changes (%s)', async change => {
+    let paths = 0
+    const writes = vi.fn()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isWorkspacePathsRead(input, init)) {
+        paths++
+        if (paths === 1) return workspacePathsReply('/room')
+        if (change === 'lost') return Response.json({}, { status: 503 })
+        if (change === 'account') authSession.value = makeSignedInSession({ accountId: 'another' })
+        return Response.json({ data: { dashboardShell: { paths: {
+          effectiveBasePath: change === 'base' ? '/other' : '/room',
+          effectiveMascRoot: change === 'root' ? '/other/.masc' : '/room/.masc',
+        } } } })
+      }
+      if (String(input).endsWith('/agents/purge')) writes()
+      return Response.json({})
+    })
+    const keeper = makeRosterKeeper({ name: 'alpha', ownership: { kind: 'operator' } })
+    const view = render(html`<${KeeperHeader} keeper=${keeper} activeTab="chat"
+      onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} />`)
+    fireEvent.click(view.getByTestId('keeper-actions-menu'))
+    fireEvent.click(view.getByRole('menuitem', { name: /^삭제/ }))
+    await view.findByText('/room/.masc')
+    fireEvent.input(view.getByLabelText('삭제 확인 Keeper 이름'), { target: { value: 'alpha' } })
+    fireEvent.click(view.getByRole('button', { name: '영구 삭제 실행' }))
+    await view.findByRole('button', { name: '삭제 대상 다시 확인' })
+    expect(paths).toBeGreaterThanOrEqual(2)
+    expect(writes).not.toHaveBeenCalled()
+    expect(view.getByRole('button', { name: '영구 삭제 실행' }).hasAttribute('disabled')).toBe(true)
+    expect((view.getByLabelText('삭제 확인 Keeper 이름') as HTMLInputElement).value).toBe('')
+  },
+)
+
+async function deleting(
   receipt: unknown,
   read: () => Response | Promise<Response>,
   status = 202,
@@ -172,6 +210,7 @@ function deleting(
   const posts: unknown[] = []
   const reads = vi.fn(read)
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/room')
     const path = new URL(String(input), 'http://localhost').pathname
     if (path === '/api/v1/dashboard/agents/purge') {
       posts.push(JSON.parse(String(init?.body)))
@@ -198,6 +237,7 @@ function deleting(
   `)
   fireEvent.click(view.getByTestId('keeper-actions-menu'))
   fireEvent.click(view.getByRole('menuitem', { name: /^삭제/ }))
+  await waitFor(() => expect(view.getByLabelText('삭제 확인 Keeper 이름').hasAttribute('disabled')).toBe(false))
   fireEvent.input(view.getByLabelText('삭제 확인 Keeper 이름'), { target: { value: 'alpha' } })
   fireEvent.click(view.getByRole('button', { name: '영구 삭제 실행' }))
 
@@ -206,7 +246,10 @@ function deleting(
     expect(asksBeforeClosing()).toBe(true)
     expect(keeperChatDraft(scope).text.peek()).toBe('half a message')
     expect(keeperEdits('alpha')[instructions.full_key]?.text).toBe('half a sentence')
-    expect(posts).toEqual([{ agent_name: 'alpha', expected_target_kind: 'keeper' }])
+    expect(posts).toEqual([{
+      agent_name: 'alpha', expected_target_kind: 'keeper',
+      expected_workspace: { base_path: '/room', masc_root: '/room/.masc' },
+    }])
   }
   return { view, onDeleted, posts, reads, scope, draft, checkPending }
 }
@@ -219,7 +262,7 @@ it.each([
   { receipt: { ...accepted, accepted: false }, status: 200 },
   { receipt: { ...accepted, target_kind: 'agent' }, status: 200 },
 ])('keeps drafts on refusal or an unconfirmed submission $receipt', async ({ receipt, status }) => {
-  const { view, checkPending, reads } = deleting(receipt, () => Response.json(inventory()), status)
+  const { view, checkPending, reads } = await deleting(receipt, () => Response.json(inventory()), status)
   await view.findAllByRole('alert')
   checkPending()
   await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1))
@@ -236,7 +279,7 @@ it.each([
   inventory([{ ...runtime('delivered'), failure: 'not removed' }]),
   { ...inventory([runtime('delivered')]), errors: [{ keeper_name: 'alpha', operation_id: 'op-1', error: 'unreadable' }] },
 ])('does not discard drafts when deletion cannot be established for this operation %j', async records => {
-  const { view, checkPending } = deleting(accepted, () => Response.json(records))
+  const { view, checkPending } = await deleting(accepted, () => Response.json(records))
   const button = await view.findByRole('button', { name: '삭제 기록 다시 확인' })
   await vi.waitFor(() => expect(button.hasAttribute('disabled')).toBe(false))
   checkPending()
@@ -244,7 +287,7 @@ it.each([
 
 it('rechecks a pending cleanup without a second delete and forgets only after delivery', async () => {
   let records = inventory([runtime('pending')])
-  const { view, checkPending, posts, reads, onDeleted, scope } = deleting(accepted, () => Response.json(records))
+  const { view, checkPending, posts, reads, onDeleted, scope } = await deleting(accepted, () => Response.json(records))
   const again = await view.findByRole('button', { name: '삭제 기록 다시 확인' })
   await vi.waitFor(() => expect(again.hasAttribute('disabled')).toBe(false))
   checkPending()
@@ -260,7 +303,7 @@ it('rechecks a pending cleanup without a second delete and forgets only after de
 
 it('uses the matching configuration removal record even after a failed read', async () => {
   let offline = true
-  const { view, checkPending, posts, onDeleted } = deleting(
+  const { view, checkPending, posts, onDeleted } = await deleting(
     { ...accepted, operation_kind: 'configuration_removal' },
     () => offline ? Response.json({}, { status: 503 }) : Response.json(inventory([], [removed])),
     200,
@@ -277,7 +320,7 @@ it('uses the matching configuration removal record even after a failed read', as
 
 it('settles the captured draft when the roster reads the completed operation after the header left', async () => {
   let records = inventory([runtime('pending')])
-  const { view, checkPending, posts, reads } = deleting(accepted, () => Response.json(records))
+  const { view, checkPending, posts, reads } = await deleting(accepted, () => Response.json(records))
   const button = await view.findByRole('button', { name: '삭제 기록 다시 확인' })
   await vi.waitFor(() => expect(button.hasAttribute('disabled')).toBe(false))
   checkPending()
@@ -291,7 +334,7 @@ it('settles the captured draft when the roster reads the completed operation aft
 
 it('does not consume the next session’s drafts from an earlier deletion', async () => {
   let records = inventory([runtime('pending')])
-  const { view } = deleting(accepted, () => Response.json(records))
+  const { view } = await deleting(accepted, () => Response.json(records))
   const button = await view.findByRole('button', { name: '삭제 기록 다시 확인' })
   await vi.waitFor(() => expect(button.hasAttribute('disabled')).toBe(false))
   view.unmount()
@@ -311,7 +354,7 @@ it('does not consume the next session’s drafts from an earlier deletion', asyn
 it('retains edits and a message changed after submitting even if cleanup finishes', async () => {
   let finish!: (response: Response) => void
   const answer = new Promise<Response>(resolve => { finish = resolve })
-  const { reads, draft, onDeleted, scope } = deleting(accepted, () => answer)
+  const { reads, draft, onDeleted, scope } = await deleting(accepted, () => answer)
   await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1))
   draft.text.value = 'a later message'
   editKeeperField('alpha', instructions, { text: 'a later sentence', remove: false })

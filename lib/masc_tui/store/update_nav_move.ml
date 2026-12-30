@@ -16,9 +16,13 @@ let move_sidebar (m : Model.t) (dir : Keymap.move_dir) =
       | Keymap.Left | Keymap.Right -> Text_util.clamp_index n m.nav.sidebar_cursor
     in
     let inner_h = Nav_sidebar.sidebar_inner_height m in
+    let rows =
+      Sidebar_layout.sidebar_visual_rows_for
+        ~collapsed:m.nav.collapsed_sidebar_sections
+    in
     let scroll =
-      Sidebar_layout.sidebar_viewport_start ~inner_h ~scroll:m.nav.sidebar_scroll
-        ~cursor:next_cursor
+      Sidebar_layout.sidebar_viewport_start_for ~rows ~inner_h
+        ~scroll:m.nav.sidebar_scroll ~cursor:next_cursor
     in
     let m_moved =
       {
@@ -186,26 +190,46 @@ let move_inspector ~delta (active : Nav.inspector) (m : Model.t) =
       Nav_scroll.inspector ~delta m
         ~max_scroll:(Update_nav_scroll_limits.file_inspector_max_scroll peek m)
 
-let move_workspace ~delta ~viewport_rows (m : Model.t) dir =
+let move_workspace ~bypass_composer ~delta ~viewport_rows (m : Model.t) dir =
   match m.nav.workspace with
-  | Nav.Pulse -> move_pulse ~delta ~viewport_rows m
+  | Nav.Pulse ->
+      if
+        bypass_composer
+        && Drafts.is_focused m.drafts
+        &&
+        match Model.active_pulse_pane m with
+        | Model.Pulse_companies -> true
+        | Model.Pulse_attention | Model.Pulse_goals | Model.Pulse_world -> false
+      then (m, [])
+      else move_pulse ~delta ~viewport_rows m
   | Nav.Keepers ->
-      Update_nav_move_keepers.apply_move ~delta ~pane_index:m.nav.pane_index
-        ~viewport_rows m dir
+      if
+        bypass_composer
+        && Drafts.is_focused m.drafts
+        && Option.is_none (Memory_diagram.active_diagram m)
+        && (not (Model.is_zoomed_active m))
+        && m.nav.pane_index <= 0
+      then (m, [])
+      else
+        Update_nav_move_keepers.apply_move ~delta ~pane_index:m.nav.pane_index
+          ~viewport_rows m dir
   | Nav.Work -> Update_nav_move_work.apply_move ~delta m dir
   | Nav.Knowledge -> Update_nav_move_knowledge.apply_move ~delta m
   | Nav.Runtime -> Update_nav_move_runtime.apply_move ~delta m
   | Nav.Infra -> Update_nav_move_infra.apply_move ~delta m
 
-let apply_move (m : Model.t) dir =
+let apply_move ?(bypass_composer = false) (m : Model.t) dir =
   let allow_in_filter =
     match dir with
     | Keymap.Up | Keymap.Down | Keymap.Page_up | Keymap.Page_down -> true
     | Keymap.Left | Keymap.Right | Keymap.Home | Keymap.End -> false
   in
   if m.nav.filter_focused && not allow_in_filter then (m, [])
-  else if Option.is_none m.nav.overlay && Drafts.is_focused m.drafts then
-    move_in_composer m dir
+  else if
+    (not bypass_composer)
+    && Option.is_none m.nav.overlay
+    && Drafts.is_focused m.drafts
+  then move_in_composer m dir
   else
     let delta = move_delta dir in
     match m.nav.overlay with
@@ -235,16 +259,15 @@ let apply_move (m : Model.t) dir =
               | Some active -> move_inspector ~delta active m
               | None ->
                   let viewport_rows = Surface_frame.estimated_viewport_rows m in
-                  move_workspace ~delta ~viewport_rows m dir))
+                  move_workspace ~bypass_composer ~delta ~viewport_rows m dir))
 
 let apply_wheel (m : Model.t) dir =
   let reaches_keepers =
     Option.is_none m.nav.overlay
-    && (not (Drafts.is_focused m.drafts))
     && (not (Sidebar_layout.sidebar_has_focus m))
     && Option.is_none (Model.active_inspector m)
     && Nav.equal_workspace m.nav.workspace Nav.Keepers
-    && Option.is_none (Pane_focus.personal_memory_focused m)
+    && Option.is_none (Pane_focus.personal_memory_in_front m)
   in
   if reaches_keepers then
     Update_nav_move_keepers.wheel_facts_tree ~delta:(move_delta dir)

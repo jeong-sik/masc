@@ -358,9 +358,13 @@ let navigate_menu_target ?(keep_sidebar_focus = false) (m : Model.t)
     else
       let cursor = Nav.menu_item_index target in
       let inner_h = Nav_sidebar.sidebar_inner_height next in
+      let rows =
+        Sidebar_layout.sidebar_visual_rows_for
+          ~collapsed:next.nav.collapsed_sidebar_sections
+      in
       let scroll =
-        Sidebar_layout.sidebar_viewport_start ~inner_h ~scroll:m.nav.sidebar_scroll
-          ~cursor
+        Sidebar_layout.sidebar_viewport_start_for ~rows ~inner_h
+          ~scroll:m.nav.sidebar_scroll ~cursor
       in
       ( {
           next with

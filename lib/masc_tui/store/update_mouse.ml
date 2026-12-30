@@ -47,19 +47,24 @@ let apply_mouse ~now (m : Model.t) (ev : Keymap.Input.mouse_event) =
                   ~h:(Int.max 0 (sr.h - 2))
               in
               if gy >= inner.y && gy < Rect.bottom inner then
+                let rows =
+                  Sidebar_layout.sidebar_visual_rows_for
+                    ~collapsed:m.nav.collapsed_sidebar_sections
+                in
                 let effective_cursor =
                   if Sidebar_layout.sidebar_has_focus m then m.nav.sidebar_cursor
                   else Nav.menu_item_index (Sidebar_layout.active_menu_target m)
                 in
                 let start =
-                  Sidebar_layout.sidebar_viewport_start ~inner_h:inner.h
+                  Sidebar_layout.sidebar_viewport_start_for ~rows ~inner_h:inner.h
                     ~scroll:m.nav.sidebar_scroll ~cursor:effective_cursor
                 in
                 if
-                  Sidebar_layout.sidebar_has_below_overflow ~inner_h:inner.h ~start
+                  Sidebar_layout.sidebar_has_below_overflow_for ~rows ~inner_h:inner.h
+                    ~start
                   && gy = Rect.bottom inner - 1
                 then
-                  let total_rows = List.length Sidebar_layout.sidebar_visual_rows in
+                  let total_rows = List.length rows in
                   let max_scroll = Int.max 0 (total_rows - inner.h) in
                   let step = Int.max 4 (inner.h / 2) in
                   let sidebar_scroll =
@@ -74,8 +79,7 @@ let apply_mouse ~now (m : Model.t) (ev : Keymap.Input.mouse_event) =
                             last_item index rest
                         | Sidebar_layout.Sidebar_section _ :: rest -> last_item acc rest
                       in
-                      last_item m_focused.nav.sidebar_cursor
-                        Sidebar_layout.sidebar_visual_rows
+                      last_item m_focused.nav.sidebar_cursor rows
                     else
                       let min_vis_idx = sidebar_scroll + 1 in
                       let rec first_item_from idx = function
@@ -87,7 +91,7 @@ let apply_mouse ~now (m : Model.t) (ev : Keymap.Input.mouse_event) =
                           :: rest ->
                             first_item_from (idx + 1) rest
                       in
-                      first_item_from 0 Sidebar_layout.sidebar_visual_rows
+                      first_item_from 0 rows
                   in
                   ( {
                       m_focused with
@@ -101,7 +105,7 @@ let apply_mouse ~now (m : Model.t) (ev : Keymap.Input.mouse_event) =
                   , [] )
                 else
                   let vis_idx = start + (gy - inner.y) in
-                  match List.nth_opt Sidebar_layout.sidebar_visual_rows vis_idx with
+                  match List.nth_opt rows vis_idx with
                   | Some (Sidebar_layout.Sidebar_item { index; item }) ->
                       let m_sel =
                         {
@@ -186,7 +190,11 @@ let apply_mouse ~now (m : Model.t) (ev : Keymap.Input.mouse_event) =
             | Some sr -> Int.max 1 (sr.h - 2)
             | None -> 10
           in
-          let total_rows = List.length Sidebar_layout.sidebar_visual_rows in
+          let rows =
+            Sidebar_layout.sidebar_visual_rows_for
+              ~collapsed:m.nav.collapsed_sidebar_sections
+          in
+          let total_rows = List.length rows in
           let max_scroll = Int.max 0 (total_rows - inner_h) in
           let delta =
             match dir with
@@ -211,7 +219,8 @@ let apply_mouse ~now (m : Model.t) (ev : Keymap.Input.mouse_event) =
             match Update_nav_move.apply_wheel target move_dir with
             | Some scrolled -> (scrolled, [])
             | None ->
-                Update_actions.execute_action ~now target (Keymap.Move move_dir)
+                Update_action_focus.move ~bypass_composer:true ~now target
+                  move_dir
           in
           match hit_pane with
           | Some idx when not (Int.equal idx m_base.nav.pane_index) ->

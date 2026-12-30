@@ -639,7 +639,12 @@ let browser_view ~now ~client_id ~tab_id ~ko ~en ~target ~publish ~clear ~fail
          | Some tab -> Int.equal tab.id tab_id)
     | None | Some _ -> false
   in
-  if not current then m, []
+  if not current then
+    match result with
+    | Ok _ -> (m, [])
+    | Error err ->
+        Update_reply_failure.stale_err_reply ~now
+          ~source:(Health.Source_runtime "browser") ~ko ~en err m
   else
     match result with
     | Error err ->

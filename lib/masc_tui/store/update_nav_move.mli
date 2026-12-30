@@ -15,7 +15,12 @@
 
 open Masc_tui_keymap
 
-val apply_move : Model.t -> Keymap.move_dir -> Model.t * Cmd.t list
+val apply_move :
+  ?bypass_composer:bool -> Model.t -> Keymap.move_dir -> Model.t * Cmd.t list
+(** When [bypass_composer] is [true] (default [false]), movement scrolls the
+    surface behind a focused composer without toggling composer focus,
+    altering composer height, or changing the active Keeper target via the
+    Keepers roster or Pulse companies panel. *)
 
 val apply_wheel : Model.t -> Keymap.move_dir -> Model.t option
 (** The wheel where it does not do what the arrow keys do: over the Facts Tree

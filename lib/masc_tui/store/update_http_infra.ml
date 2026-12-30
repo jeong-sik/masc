@@ -314,20 +314,24 @@ let workspace_files ~now
         }
       , [] )
   | Error err ->
-      Update_reply_failure.read_err_reply ~now
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_infra (fun (x : Infra_store.t) ->
-               {
-                 x with
-                 code =
-                   {
-                     x.code with
-                     files_catalog = settle_failed_read x.code.files_catalog;
-                   };
-               })))
-        ~source:Health.Source_client_http ~ko:"작업 공간 파일 목록 조회"
-        ~en:"Workspace files fetch" err m
+      if not (Wire_infra.equal_workspace_scope scope m.infra.code.scope) then
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"작업 공간 파일 목록 조회" ~en:"Workspace files fetch" err m
+      else
+        Update_reply_failure.read_err_reply ~now
+          ~fail:
+            (fun { settle_failed_read } ->
+              (on_infra (fun (x : Infra_store.t) ->
+                 {
+                   x with
+                   code =
+                     {
+                       x.code with
+                       files_catalog = settle_failed_read x.code.files_catalog;
+                     };
+                 })))
+          ~source:Health.Source_client_http ~ko:"작업 공간 파일 목록 조회"
+          ~en:"Workspace files fetch" err m
 
 let workspace_search ~now
     ~(scope : Wire_infra.workspace_scope)
@@ -349,19 +353,23 @@ let workspace_search ~now
       in
       ({ m with infra; nav }, [])
   | Error err ->
-      Update_reply_failure.read_err_reply ~now
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_infra (fun (x : Infra_store.t) ->
-               {
-                 x with
-                 code =
-                   {
-                     x.code with
-                     search_result = settle_failed_read x.code.search_result;
-                   };
-               })))
-        ~source:Health.Source_client_http ~ko:"코드 검색" ~en:"Code search" err m
+      if not (Wire_infra.equal_workspace_scope scope m.infra.code.scope) then
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"코드 검색" ~en:"Code search" err m
+      else
+        Update_reply_failure.read_err_reply ~now
+          ~fail:
+            (fun { settle_failed_read } ->
+              (on_infra (fun (x : Infra_store.t) ->
+                 {
+                   x with
+                   code =
+                     {
+                       x.code with
+                       search_result = settle_failed_read x.code.search_result;
+                     };
+                 })))
+          ~source:Health.Source_client_http ~ko:"코드 검색" ~en:"Code search" err m
 
 let workspace_file ~now
     ~(scope : Wire_infra.workspace_scope)
@@ -421,20 +429,24 @@ let git_branches ~now
         }
       , [] )
   | Error err ->
-      Update_reply_failure.read_err_reply ~now
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_infra (fun (x : Infra_store.t) ->
-               {
-                 x with
-                 code =
-                   {
-                     x.code with
-                     git_branches = settle_failed_read x.code.git_branches;
-                   };
-               })))
-        ~source:Health.Source_client_http ~ko:"Git 브랜치 조회"
-        ~en:"Git branches fetch" err m
+      if not (Wire_infra.equal_workspace_scope scope m.infra.code.scope) then
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"Git 브랜치 조회" ~en:"Git branches fetch" err m
+      else
+        Update_reply_failure.read_err_reply ~now
+          ~fail:
+            (fun { settle_failed_read } ->
+              (on_infra (fun (x : Infra_store.t) ->
+                 {
+                   x with
+                   code =
+                     {
+                       x.code with
+                       git_branches = settle_failed_read x.code.git_branches;
+                     };
+                 })))
+          ~source:Health.Source_client_http ~ko:"Git 브랜치 조회"
+          ~en:"Git branches fetch" err m
 
 let git_worktrees ~now
     ~(scope : Wire_infra.workspace_scope)
@@ -449,20 +461,24 @@ let git_worktrees ~now
         }
       , [] )
   | Error err ->
-      Update_reply_failure.read_err_reply ~now
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_infra (fun (x : Infra_store.t) ->
-               {
-                 x with
-                 code =
-                   {
-                     x.code with
-                     git_worktrees = settle_failed_read x.code.git_worktrees;
-                   };
-               })))
-        ~source:Health.Source_client_http ~ko:"Git 워크트리 조회"
-        ~en:"Git worktrees fetch" err m
+      if not (Wire_infra.equal_workspace_scope scope m.infra.code.scope) then
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"Git 워크트리 조회" ~en:"Git worktrees fetch" err m
+      else
+        Update_reply_failure.read_err_reply ~now
+          ~fail:
+            (fun { settle_failed_read } ->
+              (on_infra (fun (x : Infra_store.t) ->
+                 {
+                   x with
+                   code =
+                     {
+                       x.code with
+                       git_worktrees = settle_failed_read x.code.git_worktrees;
+                     };
+                 })))
+          ~source:Health.Source_client_http ~ko:"Git 워크트리 조회"
+          ~en:"Git worktrees fetch" err m
 
 let git_status ~now
     ~(scope : Wire_infra.workspace_scope)
@@ -479,20 +495,24 @@ let git_status ~now
       then (next, [])
       else (next, View_fetches.fetches_for_current_view next)
   | Error err ->
-      Update_reply_failure.read_err_reply ~now
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_infra (fun (x : Infra_store.t) ->
-               {
-                 x with
-                 code =
-                   {
-                     x.code with
-                     git_status = settle_failed_read x.code.git_status;
-                   };
-               })))
-        ~source:Health.Source_client_http ~ko:"Git 상태 조회"
-        ~en:"Git status fetch" err m
+      if not (Wire_infra.equal_workspace_scope scope m.infra.code.scope) then
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"Git 상태 조회" ~en:"Git status fetch" err m
+      else
+        Update_reply_failure.read_err_reply ~now
+          ~fail:
+            (fun { settle_failed_read } ->
+              (on_infra (fun (x : Infra_store.t) ->
+                 {
+                   x with
+                   code =
+                     {
+                       x.code with
+                       git_status = settle_failed_read x.code.git_status;
+                     };
+                 })))
+          ~source:Health.Source_client_http ~ko:"Git 상태 조회"
+          ~en:"Git status fetch" err m
 
 let git_blame ~now
     ~(scope : Wire_infra.workspace_scope)
@@ -509,17 +529,21 @@ let git_blame ~now
         }
       , [] )
   | Error err ->
-      Update_reply_failure.read_err_reply ~now
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_infra (fun (x : Infra_store.t) ->
-               {
-                 x with
-                 code =
-                   { x.code with git_blame = settle_failed_read x.code.git_blame };
-               })))
-        ~source:Health.Source_client_http ~ko:"Git blame 조회"
-        ~en:"Git blame fetch" err m
+      if not (Infra_store.git_diff_target_matches ~scope ~path m.infra) then
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"Git blame 조회" ~en:"Git blame fetch" err m
+      else
+        Update_reply_failure.read_err_reply ~now
+          ~fail:
+            (fun { settle_failed_read } ->
+              (on_infra (fun (x : Infra_store.t) ->
+                 {
+                   x with
+                   code =
+                     { x.code with git_blame = settle_failed_read x.code.git_blame };
+                 })))
+          ~source:Health.Source_client_http ~ko:"Git blame 조회"
+          ~en:"Git blame fetch" err m
 
 let lsp_question ~now
     ~(attempt : Wire_infra.lsp_attempt)
@@ -563,16 +587,20 @@ let git_log ~now
         }
       , [] )
   | Error err ->
-      Update_reply_failure.read_err_reply ~now
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_infra (fun (x : Infra_store.t) ->
-               {
-                 x with
-                 code = { x.code with git_log = settle_failed_read x.code.git_log };
-               })))
-        ~source:Health.Source_client_http ~ko:"Git 로그 조회"
-        ~en:"Git log fetch" err m
+      if not (Infra_store.git_diff_target_matches ~scope ~path m.infra) then
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"Git 로그 조회" ~en:"Git log fetch" err m
+      else
+        Update_reply_failure.read_err_reply ~now
+          ~fail:
+            (fun { settle_failed_read } ->
+              (on_infra (fun (x : Infra_store.t) ->
+                 {
+                   x with
+                   code = { x.code with git_log = settle_failed_read x.code.git_log };
+                 })))
+          ~source:Health.Source_client_http ~ko:"Git 로그 조회"
+          ~en:"Git log fetch" err m
 
 let git_diff ~now
     ~(scope : Wire_infra.workspace_scope)

@@ -1700,9 +1700,18 @@ A live `keeper_tool_search` can load a deferred reader. When retrieval
 is unavailable, the Keeper should describe the gap if it matters to the
 answer. See [the recall contract](spec/12-memory-systems.md#recall-contract).
 
+In the recorded input for a reply, open a World search result and choose
+**공유 기억 검색 결과 대조**. This checks the page on demand. For a verified
+fact, **형성 기록** opens its history at the revision in that input. A search
+can match a title or a facet. A result with no recorded change sequence
+has no verified version link. If the server rejects the comparison request,
+check that the server and dashboard versions match. For a temporary
+failure, **다시 시도** requests the same captured page. Neither action runs a
+new memory search.
+
 ### Correct a memory
 
-In **Keepers → Memory**, open a fact and choose **고치기**, or choose it in the table under **자세히 보기**. Change the text and select **저장**. The Keeper reads the corrected text from its next turn. The journal keeps the old text, and **바뀐 기억** shows the two side by side. An Admin can correct the memories of an operator’s Keeper. Only the owner can correct those of a personal Keeper.
+In **Keepers → Memory**, open a fact and choose **고치기**, or choose it in the table under **자세히 보기**. Change the text and select **저장**. The corrected text is available for the next turn. It may fall outside the digest, so use current memory search to confirm it. The journal keeps the old text, and **바뀐 기억** shows the two side by side. An Admin can correct the memories of an operator’s Keeper. Only the owner can correct those of a personal Keeper.
 
 Memories that the Keeper derived from the old text leave together with it. The form names them before you save. A corrected memory that the Keeper derived from a Board post that is not public stays as private as it was, and leaves when the memory it was derived from leaves. A memory that follows a source file is corrected in the file. The Librarian may later reword or retire a corrected memory, as it may any other.
 

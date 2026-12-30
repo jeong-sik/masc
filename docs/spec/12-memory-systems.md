@@ -200,8 +200,20 @@ text must identify the requested `memory_id`, with exactly one such row
 and the requested `fact_version`. A unique retrieval receipt for the same
 Keeper must record that version and the same query or browse. A later
 reply can contain that earlier exchange. Reading it cannot establish that
-the claim is still current. A World by-ID read instead binds the requested
-ID and the public revision and sequence to the captured response.
+the claim is still current.
+
+A World by-ID read binds the ID, public revision and change sequence to the
+captured response. For a World search use `origin=world_search` at the same
+private `provider-input/memory-formation` endpoint. It verifies the original
+query and returns the ordered World facts with their zero-based positions
+on that page. `all_terms_count` counts all visible hits matching every term,
+including resources. The complete matches precede partial matches. A null
+count means the query was shortened and full coverage is unknown.
+The optional `reply_id` selects a specific reply within the turn.
+Only those facts can open `view=history` or an authorized `view=source`.
+A resource has no World fact coordinates. An absent sequence, repeated fact
+or mismatched result leaves the raw input readable without a verified link.
+No reader infers the original version from today's record or a timestamp.
 
 `keeper_memory_search` requires a string query. A deliberately blank query
 browses durable stores. An invalid query, source, limit or cursor shape

@@ -6,6 +6,7 @@ module Event = Keeper_memory_os_events
 module Search = Keeper_memory_search_request
 module Message = Agent_core.Types
 module World_history = World_memory_fact_history
+module World_reader = Keeper_workspace_memory_read
 
 open Result.Syntax
 
@@ -17,7 +18,8 @@ type lookup =
   ; fact_version : string
   }
 
-type world_origin = World_fact | World_recall
+type world_tool = World_fact | World_search
+type world_origin = World_tool of world_tool | World_recall
 type world_evidence = History | Source of { event_seq : int }
 type world_view = Capture | Evidence of { fact_id : string; evidence : world_evidence }
 
@@ -100,7 +102,8 @@ let parse_lookup req =
       if List.exists (fun name -> List.mem_assoc name parameters) supplied_coordinates
       then Error "automatic digest accepts only captured turn and part coordinates"
       else Ok (Automatic_digest { turn_ref; index })
-    | [ [ "world_fact" ] ] -> captured_world World_fact
+    | [ [ "world_fact" ] ] -> captured_world (World_tool World_fact)
+    | [ [ "world_search" ] ] -> captured_world (World_tool World_search)
     | [ [ "world_recall" ] ] -> captured_world World_recall
     | [ [ _ ] ] -> Error "invalid origin"
     | _ -> Error "origin must occur exactly once with one value"
@@ -108,12 +111,43 @@ let parse_lookup req =
   Ok (reply_id, lookup)
 ;;
 
+(* A stage is safe for diagnostics. Never attach tool arguments, claims,
+   reply coordinates or owner identities to an evidence refusal. *)
+type stage =
+  | Capture_binding
+  | Tool_owner
+  | Inline_result
+  | Wire_omission
+  | Search_page
+  | Search_row
+  | Missing_receipt
+  | Receipt_kind
+  | Context_carrier
+  | World_result
+  | World_member
+  | World_source
+
+let stage_name = function
+  | Capture_binding -> "capture_binding"
+  | Tool_owner -> "tool_owner"
+  | Inline_result -> "inline_result"
+  | Wire_omission -> "wire_omission"
+  | Search_page -> "search_page"
+  | Search_row -> "search_row"
+  | Missing_receipt -> "missing_receipt"
+  | Receipt_kind -> "receipt_kind"
+  | Context_carrier -> "context_carrier"
+  | World_result -> "world_result"
+  | World_member -> "world_member"
+  | World_source -> "world_source"
+;;
+
 type read_error =
-  | Not_found
+  | Not_found of stage
   | Unavailable
 
 let snapshot_error = function
-  | Snapshot.Snapshot_not_found _ | Snapshot.Part_not_found _ -> Not_found
+  | Snapshot.Snapshot_not_found _ | Snapshot.Part_not_found _ -> Not_found Capture_binding
   | Snapshot.Unknown_keeper _ | Snapshot.Store_read_failed _ | Snapshot.Malformed_snapshot _
   | Snapshot.Artifact_unreadable _ -> Unavailable
 ;;
@@ -142,13 +176,6 @@ let assistant_index_for_result index (manifest : Snapshot.manifest) =
         | Some (Message.System | Message.User) | None -> walk None rest
   in
   walk None manifest.mf_parts
-;;
-
-let single_field name fields =
-  match List.filter_map (fun (key, value) -> if String.equal name key then Some value else None)
-          fields with
-  | [ value ] -> Some value
-  | [] | _ :: _ -> None
 ;;
 
 let rec unique_json_fields (json : Yojson.Safe.t) =
@@ -218,27 +245,27 @@ let result_payload (message : Message.message) =
         | RedactedThinking _ | ToolUse _ | ToolReference _ | Image _ | Document _ | Audio _) ] -> None
 ;;
 
-let require_evidence value = Option.to_result ~none:Not_found value
+let require_evidence stage value = Option.to_result ~none:(Not_found stage) value
 
 let captured_exchange ~config ~descriptor_id (manifest : Snapshot.manifest) ~index ~read_result =
   let snapshot = manifest.mf_snapshot in
-  let* _ = require_evidence snapshot.reply_request_node_id in
-  let* assistant_index = require_evidence (assistant_index_for_result index manifest) in
+  let* _ = require_evidence Capture_binding snapshot.reply_request_node_id in
+  let* assistant_index = require_evidence Tool_owner (assistant_index_for_result index manifest) in
   let* result = read_result () in
-  let* tool_use_id, payload = require_evidence (result_payload result) in
+  let* tool_use_id, payload = require_evidence Inline_result (result_payload result) in
   let* assistant =
     read_captured_message ~config ~keeper:snapshot.keeper ~turn_ref:snapshot.turn_ref
       ~index:assistant_index manifest in
-  let* input = require_evidence (captured_tool_input ~descriptor_id tool_use_id assistant) in
+  let* input = require_evidence Tool_owner (captured_tool_input ~descriptor_id tool_use_id assistant) in
   if Snapshot.reply_omits_messages ~config manifest ~parts:[assistant_index; index]
-  then Error Not_found
+  then Error (Not_found Wire_omission)
   else Ok (tool_use_id, input, payload)
 ;;
 
 let captured_search ~config manifest ~index ~read_result =
   let* id, input, payload =
     captured_exchange ~config ~descriptor_id:"keeper.memory.search" manifest ~index ~read_result in
-  let+ search = require_evidence (Search.captured ~input ~payload) in
+  let+ search = require_evidence Search_page (Search.captured ~input ~payload) in
   id, search
 ;;
 
@@ -252,47 +279,15 @@ let verify_capture ~config ~keeper ~manifest lookup =
   let read_result () =
     read_captured_message ~config ~keeper ~turn_ref:lookup.turn_ref ~index:lookup.index manifest in
   let* _, search = captured_search ~config manifest ~index:lookup.index ~read_result in
-  require_evidence (Search.ordinary_event search ~retrieval_id:lookup.retrieval_id
+  require_evidence Search_row (Search.ordinary_event search ~retrieval_id:lookup.retrieval_id
     ~memory_id:lookup.memory_id ~fact_version:lookup.fact_version)
 ;;
 
-let world_fact_of_payload (json : Yojson.Safe.t) : World_history.captured option =
-  let open Option.Syntax in
-  let fields = function
-    | `Assoc fields -> Some fields
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
-  in
-  let* payload = fields json in
-  let* memory = Option.bind (single_field "workspace_memory" payload) fields in
-  if single_field "ok" payload <> Some (`Bool true)
-     || single_field "backend" payload <> Some (`String "sqlite_wal_mvcc")
-     || single_field "found" memory <> Some (`Bool true)
-  then None
-  else
-    let* fact = Option.bind (single_field "fact" memory) fields in
-    match single_field "fact_id" fact, single_field "claim" fact,
-          single_field "revision" fact, single_field "updated_seq" fact,
-          single_field "scope" fact, single_field "lifecycle" fact,
-          single_field "edges" memory with
-    | Some (`String fact_id), Some (`String claim), Some (`Int revision),
-      Some (`Int updated_seq), Some (`String scope), Some (`String lifecycle), Some (`List _)
-      when World_memory_types.is_world_fact_id fact_id
-           && (match World_memory_types.scope_of_string scope with
-               | Ok (World_memory_types.Shared _) -> true
-               | Ok (World_memory_types.Private _) | Error _ -> false)
-           && Option.exists World_memory_types.is_active_lifecycle
-                (World_memory_types.lifecycle_of_string lifecycle)
-           && revision > 0 && updated_seq > 0 ->
-      Some { World_history.fact_id; claim; revision; updated_seq }
-    | _, _, _, _, _, _, _ -> None
-;;
-
-let read_world_fact ~config ~keeper ~turn_ref ~index ~manifest =
+let read_world_tool ~config ~keeper ~turn_ref ~index ~manifest =
   let read_result () = read_captured_message ~config ~keeper ~turn_ref ~index manifest in
   let* _, input, payload =
     captured_exchange ~config ~descriptor_id:"keeper.workspace.memory.read" manifest ~index ~read_result in
-  let* fact = require_evidence (world_fact_of_payload payload) in
-  if input <> `Assoc [ "id", `String fact.fact_id ] then Error Not_found else Ok fact
+  require_evidence World_result (World_reader.captured ~input ~payload)
 ;;
 
 module Proof = Keeper_memory_formation_proof
@@ -320,8 +315,8 @@ let read_retrieval ~(config : Workspace.config) ~keeper ~manifest lookup =
     |> Result.map_error (fun _ -> Unavailable)
   in
   match event with
-  | None -> Error Not_found
-  | Some event when event.kind <> expected -> Error Not_found
+  | None -> Error (Not_found Missing_receipt)
+  | Some event when event.kind <> expected -> Error (Not_found Receipt_kind)
   | Some { observed_version = None; _ } -> Error Unavailable
   | Some { observed_version = Some observed; _ }
     when not (String.equal lookup.fact_version observed.fact_version) -> Error Unavailable
@@ -341,9 +336,9 @@ let read_retrieval ~(config : Workspace.config) ~keeper ~manifest lookup =
 ;;
 
 let read_carrier ~config ~keeper ~turn_ref ~index manifest ordinal =
-  if index <> Snapshot.message_part_index manifest ordinal
-     || Snapshot.reply_omits_messages ~config manifest ~parts:[index]
-  then Error Not_found
+  if index <> Snapshot.message_part_index manifest ordinal then Error (Not_found Context_carrier)
+  else if Snapshot.reply_omits_messages ~config manifest ~parts:[index]
+  then Error (Not_found Wire_omission)
   else read_captured_message ~config ~keeper ~turn_ref ~index manifest
 ;;
 
@@ -352,8 +347,8 @@ let verify_automatic_capture ~config ~keeper ~turn_ref ~index ~(manifest : Snaps
   match snapshot.reply_request_node_id, snapshot.automatic_memory_digest with
   | Some _, Some digest ->
     let* message = read_carrier ~config ~keeper ~turn_ref ~index manifest digest.captured_message_index in
-    if Keeper_fleet_context.is_outside_carrier message then Ok digest else Error Not_found
-  | None, _ | Some _, None -> Error Not_found
+    if Keeper_fleet_context.is_outside_carrier message then Ok digest else Error (Not_found Context_carrier)
+  | None, _ | Some _, None -> Error (Not_found Capture_binding)
 ;;
 
 let source_fact_json ?source_turn_refs (memory_id, fact_version) ~claim ~status ~events =
@@ -409,14 +404,14 @@ let read_world_recall ~config ~keeper ~turn_ref ~index ~(manifest : Snapshot.man
     let* message = read_carrier ~config ~keeper ~turn_ref ~index manifest recall.world_message_index in
     if message.role <> Message.User || message.origin <> Message.System_context
        || message.name <> None || message.tool_call_id <> None || message.metadata <> []
-    then Error Not_found
+    then Error (Not_found Context_carrier)
     else
       (match message.content with
        | [ Text _ ] -> Ok recall.world_facts
        | [] | _ :: _ :: _
        | [ (Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolResult _
-           | ToolReference _ | Image _ | Document _ | Audio _) ] -> Error Not_found)
-  | None, _ | Some _, None -> Error Not_found
+           | ToolReference _ | Image _ | Document _ | Audio _) ] -> Error (Not_found Context_carrier))
+  | None, _ | Some _, None -> Error (Not_found Capture_binding)
 ;;
 
 let world_capture_json ~schema ~turn_ref ~index payload =
@@ -496,7 +491,7 @@ let read_world_source ~(config : Workspace.config) ~turn_ref ~index ~can_read_so
       ~event_seq ~can_read_source
     |> Result.map_error (fun _ -> Unavailable) in
   match source with
-  | None -> Error Not_found
+  | None -> Error (Not_found World_source)
   | Some (keeper, receipt) ->
     let facts = List.filter_map
         (fun (source : Librarian_lifecycle.world_promotion_source) ->
@@ -542,32 +537,41 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~manifest ~can_read_sou
     | Source { event_seq } ->
       read_world_source ~config ~turn_ref ~index ~can_read_source fact ~event_seq
   in
-  match origin, view with
-  | World_fact, Capture ->
-    let* fact = read_world_fact ~config ~keeper ~turn_ref ~index ~manifest in
-    Ok (world_capture_json ~schema:"masc.reply-world-fact.v1" ~turn_ref ~index
-      [ "fact", `Assoc
-          [ "fact_id", `String fact.fact_id
-          ; "claim", `String fact.claim
-          ; "revision", `Int fact.revision
-          ; "updated_seq", `Int fact.updated_seq
-          ]
-      ])
-  | World_recall, Capture ->
+  let captured_fields (fact : World_history.captured) =
+    [ "fact_id", `String fact.fact_id; "claim", `String fact.claim
+    ; "revision", `Int fact.revision; "updated_seq", `Int fact.updated_seq ]
+  in
+  let respond facts capture = match view with
+    | Capture -> Ok (capture ())
+    | Evidence { fact_id; evidence } ->
+      let* fact = require_evidence World_member (List.find_opt (fun (fact : World_history.captured) ->
+          String.equal fact_id fact.fact_id) facts) in
+      read_evidence fact evidence
+  in
+  match origin with
+  | World_tool origin ->
+    let* returned = read_world_tool ~config ~keeper ~turn_ref ~index ~manifest in
+    (match origin, returned with
+     | World_fact, World_reader.By_id fact ->
+       respond [fact] (fun () ->
+         world_capture_json ~schema:"masc.reply-world-fact.v1" ~turn_ref ~index
+           [ "fact", `Assoc (captured_fields fact) ])
+     | World_search, World_reader.Search_page {query; all_terms_count; facts} ->
+       respond (List.map snd facts) (fun () ->
+         let hit (position, fact) =
+           `Assoc (("position", `Int position) :: captured_fields fact) in
+         world_capture_json ~schema:"masc.reply-world-search.v1" ~turn_ref ~index
+           [ "query", `String query
+           ; "all_terms_count", Json_encode.option (fun n -> `Int n) all_terms_count
+           ; "facts", `List (List.map hit facts) ])
+     | World_fact, World_reader.Search_page _ | World_search, By_id _ -> Error (Not_found World_result))
+  | World_recall ->
     let* facts = read_world_recall ~config ~keeper ~turn_ref ~index ~manifest in
-    Ok (world_capture_json ~schema:"masc.reply-automatic-world-recall.v1" ~turn_ref ~index
-      [ "facts", `List (List.map (Snapshot.world_recall_fact_to_json ~include_details:true) facts) ])
-  | World_fact, Evidence { fact_id; evidence } ->
-    let* fact = read_world_fact ~config ~keeper ~turn_ref ~index ~manifest in
-    if not (String.equal fact_id fact.fact_id) then Error Not_found
-    else read_evidence fact evidence
-  | World_recall, Evidence { fact_id; evidence } ->
-    let* facts = read_world_recall ~config ~keeper ~turn_ref ~index ~manifest in
-    match List.find_opt (fun (fact : Snapshot.captured_world_fact) ->
-      String.equal fact_id fact.fact_id) facts with
-    | None -> Error Not_found
-    | Some { fact_id; claim; revision; updated_seq; selection_use = _ } ->
-      read_evidence { fact_id; claim; revision; updated_seq } evidence
+    let historical ({fact_id; claim; revision; updated_seq; selection_use = _} : Snapshot.captured_world_fact) =
+      {World_history.fact_id; claim; revision; updated_seq} in
+    respond (List.map historical facts) (fun () ->
+      world_capture_json ~schema:"masc.reply-automatic-world-recall.v1" ~turn_ref ~index
+        [ "facts", `List (List.map (Snapshot.world_recall_fact_to_json ~include_details:true) facts) ])
 ;;
 
 let read_manifest ~config ~keeper ~turn_ref = function
@@ -576,7 +580,7 @@ let read_manifest ~config ~keeper ~turn_ref = function
     (match Reply_capture.resolve ~config ~keeper ~reply_id ~expected_turn:(Some turn_ref) with
      | Ok (Reply_capture.Captured { manifest; _ }) -> Ok manifest
      | Ok (Legacy _ | Unobserved _ | Storage_failed _ | Capture_unavailable _)
-     | Error Reply_capture.Not_found -> Error Not_found
+     | Error Reply_capture.Not_found -> Error (Not_found Capture_binding)
      | Error Reply_capture.Unavailable -> Error Unavailable)
 ;;
 
@@ -626,6 +630,8 @@ let handle_get state req reqd keeper =
           read ~config ~keeper ~can_read_source ~reply_id lookup)
       with
       | Ok json -> respond ~status:`OK json
-      | Error Not_found -> error ~status:`Not_found "reply memory receipt not found"
+      | Error (Not_found stage) ->
+        Log.Dashboard.debug "keeper_reply_memory_evidence stage=%s" (stage_name stage);
+        error ~status:`Not_found "reply memory receipt not found"
       | Error Unavailable -> error ~status:`Service_unavailable "reply memory evidence unavailable"
 ;;

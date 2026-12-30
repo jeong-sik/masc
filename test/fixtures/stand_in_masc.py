@@ -112,7 +112,10 @@ def main():
     elif command == ['models', 'connect']:
         code = connect(workspace, json.loads(typed))
     elif command == ['models', 'listed']:
-        say({'models': workspace['served']})
+        request = json.loads(typed)
+        assert request['expected_revision'] == workspace['revision'], 'an old listing'
+        say(dict(ok=True, listing_id=request['listing_id'], account=request['account'],
+                 source_revision=workspace['revision'], models=workspace['served']))
     elif command == ['models', 'check']:
         code = check(workspace, json.loads(typed))
     elif command[0] == 'signed-in':

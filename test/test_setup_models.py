@@ -496,11 +496,77 @@ class OwnServer(Screen):
         self.connect('5', 'http://127.0.0.1:8080/v1', '6', secrets=[''], goes_on=False)
         self.later(serving={'context': 32768, 'tools': True})
         self.connect('5', 'http://127.0.0.1:8080/v1', secrets=[''])
-        self.assertEqual(self.calls('models', 'listed'), [{'account': 'own-server'}])
+        [listing] = self.calls('models', 'listed')
+        self.assertEqual(listing['account'], 'own-server')
+        self.assertEqual(listing['expected_revision'], 'first+')
+        self.assertEqual(uuid.UUID(listing['listing_id']).version, 7)
+        self.assertNotIn(listing['listing_id'], [save['connection_id'] for save in self.calls('models', 'connect')])
         order = self.calls('models', 'connect')[-1]
         self.assertEqual(order['accounts'], [])
         self.assertEqual([change['steps'] for change in order['changes'] if change['change'] == 'set_order'],
                          [[dict(TINY, service='own-server')]])
+
+    def test_a_different_saved_address_cannot_use_the_entered_key(self):
+        entered = 'https://example.invalid/api'
+        account = dict(name='own', label='example.invalid', service='own', enabled=True, home=None)
+        self.workspace(accounts=[dict(account, address='https://example.invalid/other/v1')],
+                       refusals=[{'code': 'already_connected', 'account': 'own'}])
+        step = SETUP.ModelStep(self.masc, self.root, PORT)
+        step.look()
+        with typing(self, [entered], [KEY]), self.assertRaises(SETUP.SetupError):
+            step.own_server()
+        self.assertEqual(self.calls('models', 'listed'), [])
+        self.assertEqual(self.calls('runtime-serving-context'), [])
+        self.assertEqual(len(self.calls('models', 'connect')), 1)
+
+        # The same check applies to the account read back after a successful save.
+        self.workspace(served=[{'model': 'tiny', 'window': None, 'takes_tools': None}])
+        step.look()
+        look = step.look
+
+        def replaced():
+            look()
+            step.accounts['own-server']['address'] = 'https://other.invalid/api/v1'
+
+        with patch.object(step, 'look', replaced), typing(self, [entered], [KEY]), self.assertRaises(SETUP.SetupError):
+            step.own_server()
+        self.assertEqual(self.calls('runtime-serving-context'), [])
+        self.assertEqual(len(self.calls('models', 'connect')), 1)
+
+    def test_only_the_list_for_the_selected_file_can_lead_to_a_context_request(self):
+        entered = 'https://example.invalid/api/'
+        saved = 'https://example.invalid/api/v1'
+        account = dict(name='own', label='Work', service='own', enabled=True, home=None, address=saved)
+        row = dict(model='tiny', window=None, takes_tools=None)
+        self.workspace(accounts=[account])
+        step = SETUP.ModelStep(self.masc, self.root, PORT)
+        step.look()
+        run = SETUP.run_masc
+
+        def listing(argv, request, waiting, on_line):
+            if argv[2] != 'listed':
+                return run(argv, request=request, waiting=waiting, on_line=on_line)
+            sent = json.loads(request)
+            reply = dict(ok=True, account='own', source_revision='first', listing_id=sent['listing_id'], models=[row])
+            for patch_fields in replies:
+                on_line(json.dumps(dict(reply, **patch_fields)))
+            return 0, [], ''
+
+        refused = {'code': 'already_connected', 'account': 'own'}
+        for replies in [[], [{}, {}], [{'account': 'wrong'}], [{'ok': 1}], [{'error': 'not ready'}],
+                        [{'listing_id': 'other'}], [{'source_revision': 'second'}], [{'models': [row, row]}],
+                        [{'models': [dict(row, window=True)]}], [{'models': [dict(row, takes_tools='yes')]}]]:
+            self.later(refusals=[refused])
+            with self.subTest(replies=replies), patch.object(SETUP, 'run_masc', listing), typing(self, [entered], [KEY]):
+                with self.assertRaises(SETUP.SetupError):
+                    step.own_server()
+        self.assertEqual(self.calls('runtime-serving-context'), [])
+        self.assertEqual(self.asked(), [])
+        self.later(refusals=[refused], served=[row])
+        with typing(self, [entered], [KEY]):
+            self.assertEqual(step.own_server().model, 'tiny')
+        self.assertEqual(self.calls('runtime-serving-context'), [
+            {'choice': 'openai_compatible', 'endpoint': saved, 'key': KEY}])
 
     def test_its_key_goes_to_masc_and_lies_in_no_file(self):
         self.workspace(served=[{'model': 'tiny', 'window': None, 'takes_tools': None}])

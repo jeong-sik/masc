@@ -995,7 +995,8 @@ let test_export_prechecks_media_and_ledger () =
               | Export_format.Hwpx
               | Export_format.Hwp )
           | Masc.Document_renderer.Export_page _
-          | Masc.Document_renderer.Look _ ->
+          | Masc.Document_renderer.Look _
+          | Masc.Document_renderer.Workbook_losses ->
             Masc.Document_renderer.Reply_unavailable
               (Masc.Document_renderer.Output_invalid "unexpected op"))
     ; sweep_orphans = (fun ~base_path:_ -> Ok 0)

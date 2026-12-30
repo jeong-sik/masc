@@ -349,7 +349,8 @@ let test_a_keeper_looks_at_its_page () =
           | Document_renderer.Page _
           | Document_renderer.Pdf _
           | Document_renderer.Export _
-          | Document_renderer.Export_page _ ->
+          | Document_renderer.Export_page _
+          | Document_renderer.Workbook_losses ->
             Document_renderer.Reply_unavailable (Document_renderer.Output_invalid "unexpected op"))
     ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
     }

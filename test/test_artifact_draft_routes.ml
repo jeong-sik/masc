@@ -488,7 +488,8 @@ let test_export_route_lifecycle_and_errors () =
               | Export_format.Hwpx
               | Export_format.Hwp )
           | Document_renderer.Export_page _
-          | Document_renderer.Look _ ->
+          | Document_renderer.Look _
+          | Document_renderer.Workbook_losses ->
             Document_renderer.Reply_unavailable
               (Document_renderer.Output_invalid "unexpected op"))
     ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
@@ -639,7 +640,8 @@ let test_import_route_docx_pdf_and_normalization () =
           | Document_renderer.Pdf _
           | Document_renderer.Export _
           | Document_renderer.Export_page _
-          | Document_renderer.Look _ ->
+          | Document_renderer.Look _
+          | Document_renderer.Workbook_losses ->
             Document_renderer.Reply_unavailable
               (Document_renderer.Output_invalid "unexpected op"))
     ; sweep_orphans = (fun ~base_path:_ -> Ok 0)

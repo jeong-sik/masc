@@ -2132,6 +2132,24 @@ let test_world_fact_reply_evidence () =
   store 18 search_calls (change_fact (`Assoc (List.remove_assoc "updated_seq" (Yojson.Safe.Util.to_assoc hit))));
   store 19 search_calls (change_fact (modify "target_id" (`String "wf-malformed") hit));
   store 20 search_calls (change_fact (modify "lifecycle" (`String "molted") hit));
+  let partial_input = `Assoc ["query", `String "service notice pending"] in
+  let partial = Keeper_workspace_memory_read.handle ~keeper_name ~base_path ~args:partial_input in
+  let partial_body = Yojson.Safe.from_string partial.raw_output in
+  let partial_page = Yojson.Safe.Util.member "workspace_memory" partial_body in
+  let partial_rows = Yojson.Safe.Util.(partial_page |> member "matches" |> to_list) in
+  let original = List.find is_fact partial_rows in
+  let partial_calls = [tool_call partial_input] in
+  store 21 partial_calls (make_result ~json:partial_body partial.raw_output);
+  let with_terms values =
+    let changed = modify "matched_terms" (`List (List.map (fun s -> `String s) values)) original in
+    let rows = List.map (fun row -> if is_fact row then changed else row) partial_rows in
+    let memory = modify "matches" (`List rows) partial_page in
+    make_result (Yojson.Safe.to_string (modify "workspace_memory" memory partial_body))
+  in
+  store 22 partial_calls (with_terms [ "another" ]);
+  store 23 partial_calls (with_terms [ "notice"; "service" ]);
+  store 24 partial_calls (with_terms [ "service"; "service" ]);
+  store 25 search_calls (change_fact (modify "matched_terms" (`List [`String "service"]) hit));
   let corrected = "publish the new service at six" in
   let next =
     require_ok World_memory_db.error_to_string
@@ -2190,7 +2208,14 @@ let test_world_fact_reply_evidence () =
   List.iter (fun (turn, label) -> ignore (expect label admin (searched turn) 404 : string))
     [ 1, "a by-ID lookup cannot stand in for a page"; 14, "a different search"
     ; 15, "another tool"; 16, "unbound result"; 17, "duplicate fact"; 18, "no recorded sequence"
-    ; 19, "malformed identity"; 20, "inactive record" ];
+    ; 19, "malformed identity"; 20, "inactive record"; 22, "word outside the query"
+    ; 23, "reordered words"; 24, "a repeated word"; 25, "partial evidence on a complete hit" ];
+  let past = expect "a partial result after correction and retirement" admin (searched 21) 200 |> json_body in
+  let old_hit = Yojson.Safe.Util.(past |> member "facts" |> index 0) in
+  check string "the capture still opens the original body" claim
+    Yojson.Safe.Util.(old_hit |> member "claim" |> to_string);
+  check (list string) "the page still names its recorded term" [ "service" ]
+    Yojson.Safe.Util.(old_hit |> member "matched_terms" |> to_list |> List.map to_string);
   let captured = expect "a verified mixed page" admin (searched 13) 200 |> json_body in
   let module Json = Yojson.Safe.Util in
   check bool "only the returned World fact and its original version are available" true

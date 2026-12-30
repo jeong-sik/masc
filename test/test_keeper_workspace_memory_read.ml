@@ -122,6 +122,11 @@ let test_complete_terms_precede_partial_evidence () =
   let result = search "배포 프리징" in
   let matches = items "matches" result in
   check string "both terms reach the first result" complete (field "target_id" (List.hd matches));
+  check bool "a complete hit needs no repeated terms" true
+    (List.assoc_opt "matched_terms" (Json.to_assoc (List.hd matches)) = None);
+  List.iter (fun hit ->
+    check (list string) "the incidental result matches only the deployment term"
+      [ "배포" ] (List.map Json.to_string (items "matched_terms" hit))) (List.tl matches);
   check int "only one visible hit covers both terms" 1
     Json.(result |> member "all_terms_count" |> to_int);
   check bool "the remaining page does not count private evidence" true
@@ -134,7 +139,19 @@ let test_complete_terms_precede_partial_evidence () =
   let shortened = search ("배포 " ^ String.make 2048 'a') in
   check bool "the result cannot establish coverage of a shortened query" true
     (Json.(shortened |> member "query_truncated" |> to_bool)
-     && Json.member "all_terms_count" shortened = `Null)
+     && Json.member "all_terms_count" shortened = `Null
+     && List.for_all (fun row -> not (List.mem_assoc "matched_terms" (Json.to_assoc row)))
+          (items "matches" shortened));
+  let cafe = publish base_path keeper_name 9. "Café by the water" in
+  let folded = search "CAFÉ" in
+  check int "trigram case folding is broader than literal ASCII folding" 0
+    Json.(folded |> member "all_terms_count" |> to_int);
+  match items "matches" folded with
+  | [hit] ->
+    check string "the index-only hit remains accessible" cafe (field "target_id" hit);
+    check (list string) "present, no literal matches" []
+      (List.map Json.to_string (items "matched_terms" hit))
+  | _ -> fail "expected one Unicode trigram hit"
 ;;
 
 (* The reader has more matches than fit even on the largest page.
@@ -214,6 +231,17 @@ let test_same_id_new_kind_and_stale_index () =
     (matches "beacon AP" |> List.map (field "entry_type") |> List.sort String.compare);
   check string "no trigram hit still allows the short facet" "artifact"
     (field "entry_type" (only "absent AP"));
+  let evidence term =
+    matches term
+    |> List.map (fun hit ->
+      field "entry_type" hit, items "matched_terms" hit |> List.map Json.to_string)
+    |> List.sort compare
+  in
+  check (list (pair string (list string))) "literal matches stay attached to each namespace"
+    [ "artifact", [ "ap"; "TIDE" ]; "world_fact", [ "beacon" ] ]
+    (evidence "beacon ap AP TIDE absent");
+  check (list (pair string (list string))) "a short name inside a longer word is absent"
+    [ "artifact", [ "timetable" ] ] (evidence "ti timetable");
   ignore (Index.sync ~base_path ~now:4. ~actor:keeper_name ~unread:[] [] |> world);
   check bool "pruning the resource removes its body" true (matches "timetable" = []);
   let hit = only "beacon" in

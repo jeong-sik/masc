@@ -234,10 +234,13 @@ describe('captured World Memory input evidence', () => {
       : Response.json({
           schema: 'masc.reply-world-search.v1', turn_ref: reply.turnRef, reply_id: reply.replyId, index: 8,
           query: '공유 공차', all_terms_count: 2,
-          facts: [{ ...worldFact, position: 0 }, { ...secondWorldFact, position: 2 }],
+          facts: [{ ...worldFact, position: 0 }, { ...secondWorldFact, position: 2, matched_terms: ['공차'] }],
         }))
     vi.stubGlobal('fetch', request)
-    const result = worldPage()
+    // A facet can supply the match even though the visible body lacks it.
+    const result = worldPage({ matches: worldPage().workspace_memory.matches.map(
+      (hit, i) => i === 2 ? { ...hit, matched_terms: ['공차'] } : hit,
+    ) })
     const capture = capturedWorld([worldToolBlock({ content: JSON.stringify(result), tool_result_json: result })])
     const view = render(html`<${KeeperInputPartContent} ...${capture} capturedReply=${reply} />`)
     expect(request).not.toHaveBeenCalled()
@@ -247,7 +250,7 @@ describe('captured World Memory input evidence', () => {
     expect(entries).toHaveLength(2)
     expect(entries[0]!.textContent).toContain(worldFact.claim)
     expect(entries[1]!.textContent).toContain(secondWorldFact.claim)
-    expect(entries[1]!.textContent).toContain('검색어 일부 일치')
+    expect(entries[1]!.textContent).toContain('검색어 일부 일치 · 공차')
     expect(request).toHaveBeenCalledTimes(1)
     const url = new URL(request.mock.calls[0]![0], 'http://localhost')
     expect(Object.fromEntries(url.searchParams)).toEqual({
@@ -309,6 +312,25 @@ describe('captured World Memory input evidence', () => {
     await view.findByText('답변 당시 기록을 확인할 수 없습니다.')
     expect(view.queryByRole('link', { name: currentWorldLink })).toBeNull()
     expect(view.queryByRole('button', { name: '형성 기록' })).toBeNull()
+  })
+
+  it('does not attach another partial match to an identical version and position', async () => {
+    const request = vi.fn(async () => Response.json({
+      schema: 'masc.reply-world-search.v1', turn_ref: capturedReply.turnRef, index: 8,
+      query: '공유 공차', all_terms_count: 2,
+      facts: [{ ...worldFact, position: 0 }, { ...secondWorldFact, position: 2, matched_terms: ['공유'] }],
+    }))
+    vi.stubGlobal('fetch', request)
+    const result = worldPage({ matches: worldPage().workspace_memory.matches.map(
+      (hit, i) => i === 2 ? { ...hit, matched_terms: ['공차'] } : hit,
+    ) })
+    const capture = capturedWorld([worldToolBlock({ content: JSON.stringify(result) })])
+    const view = render(html`<${KeeperInputPartContent} ...${capture} capturedReply=${capturedReply} />`)
+    fireEvent.click(view.getByRole('button', { name: worldSearchLabel }))
+    await view.findByText('답변 당시 기록을 확인할 수 없습니다.')
+    expect(view.queryByRole('list', { name: '검색으로 받은 공유 기억' })).toBeNull()
+    expect(view.queryByRole('button', { name: '형성 기록' })).toBeNull()
+    expect(request).toHaveBeenCalledTimes(1)
   })
 
   it('reads the exact captured claim on demand and links its coordinates to World Memory', async () => {

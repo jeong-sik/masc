@@ -35,7 +35,8 @@ type hit =
 (** The visible fact and its search row come from the same read transaction.
     Each hit is checked against the same projection that wrote the index.
     Inconsistent text on a visible row fails the read. A public hit omits
-    local IDs. *)
+    local IDs. Partial matches disclose only literal query words verified
+    against this document, including its facets. *)
 
 type page =
   { hits : hit list

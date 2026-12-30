@@ -537,4 +537,85 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   assert.deepEqual(posted.map(({ memory_id, claim }) => [memory_id, claim]), [[id, replacement]])
   await capture(page, size + '-keeper-memory-retained')
 
+  await checkWorldTerms({ page, origin, base, capture, size })
+}
+
+// The reply has one partial World match, one indexed resource and a
+// second partial match for a different term. The evidence read is lazy.
+async function checkWorldTerms({ page, origin, base, capture, size }) {
+  const turn_ref = 'trace-one#7'
+  const query = '관측 강설'
+  const facts = [
+    { fact_id: 'wf-' + '1'.repeat(24), claim: '바람은 해가 뜨기 전에 관측합니다.', revision: 2,
+      updated_seq: 31, position: 0, matched_terms: ['관측'] },
+    { fact_id: 'wf-' + '2'.repeat(24), claim: '강설 기록은 북쪽 능선에서 받습니다.', revision: 1,
+      updated_seq: 36, position: 2, matched_terms: ['강설'] },
+  ]
+  const row = fact => ({
+    entry_type: 'world_fact', target_id: fact.fact_id, title: 'workspace:fact', body: fact.claim,
+    revision: fact.revision, updated_seq: fact.updated_seq, matched_terms: fact.matched_terms, lifecycle: 'working',
+  })
+  const result = { ok: true, backend: 'sqlite_wal_mvcc', workspace_memory: {
+    status: 'available', query, total_matches: 3, all_terms_count: 0, query_truncated: false, truncated: false,
+    matches: [row(facts[0]), { entry_type: 'wiki_page', target_id: 'winter', title: '강설 기록',
+      body: '기록지', matched_terms: ['강설'] }, row(facts[1])],
+  } }
+  const text = JSON.stringify({ role: 'tool', tool_call_id: 'weather',
+    content_blocks: [{ type: 'tool_result', tool_use_id: 'weather', is_error: false,
+      content: JSON.stringify(result), tool_result_json: result }] })
+  const part = { kind: 'message', role: 'tool', index: 0, bytes: Buffer.byteLength(text),
+    sha256: createHash('sha256').update(text).digest('hex') }
+  let proofs = 0
+  const now = Math.floor(Date.now() / 1000)
+  await page.route(url => url.origin === origin && url.pathname.startsWith(base), route => {
+    const url = new URL(route.request().url())
+    const send = json => route.fulfill({ json })
+    if (url.pathname === base + 'chat/history/page') {
+      return send({ has_more: false, next_cursor: null, messages: [
+        { id: 'question', role: 'user', ts: now - 90, speaker_authority: 'owner', content: '눈이 온 날의 풍향 기록이 있나요?' },
+        { id: 'answer', role: 'assistant', ts: now - 60, turn_ref,
+          content: '관측 시각과 강설 기록 장소를 찾았습니다. 두 조건을 함께 확인할 기록은 더 찾아볼게요.' },
+      ] })
+    }
+    if (url.searchParams.get('turn_ref') !== turn_ref) return route.fallback()
+    switch (url.pathname.slice(base.length)) {
+      case 'provider-input':
+        return send({ dashboard_surface: '/api/v1/keepers/:name/provider-input',
+          schema: 'masc.provider-input-manifest.v1', keeper, turn_ref, absolute_turn: 7, trace_id: 'trace-one',
+          runtime_profile: 'local', captured_at: now - 70, reply_request: { node_id: 'weather-request' },
+          wire: { phase: 'Pre_dispatch_serialization', capture_id: 'weather', provider: 'openai-compatible',
+            model: 'example-model', http_codec: 'responses', stream: true, body_bytes: 8192,
+            body_sha256: 'a'.repeat(64) }, parts: [part] })
+      case 'provider-input/part':
+        return send({ dashboard_surface: '/api/v1/keepers/:name/provider-input/part',
+          schema: 'masc.provider-input-part.v1', keeper, turn_ref, part, text })
+      case 'provider-input/memory-formation':
+        assert.equal(url.searchParams.get('origin'), 'world_search')
+        assert.equal(url.searchParams.get('index'), '0')
+        proofs++
+        return send({ schema: 'masc.reply-world-search.v1', turn_ref, index: 0, query, all_terms_count: 0, facts })
+      default: return route.fallback()
+    }
+  })
+  await page.goto(origin + '/dashboard/#' + keeperPath(keeper, 'chat'))
+  await page.getByTestId('chat-reply-evidence').click()
+  const evidence = page.getByTestId('keeper-reply-evidence-confirmed')
+  await evidence.locator('.kp-reply-evidence-inputs > summary').click()
+  await evidence.getByTestId('keeper-prompt-part').locator(':scope > summary').click()
+  const proof = evidence.getByRole('button', { name: '공유 기억 검색 결과 대조' })
+  await proof.waitFor()
+  assert.equal(proofs, 0)
+  await proof.click()
+  const list = evidence.getByRole('list', { name: '검색으로 받은 공유 기억' })
+  await list.waitFor()
+  const rows = list.getByRole('listitem')
+  assert.equal(await rows.count(), facts.length)
+  for (const [index, fact] of facts.entries()) {
+    await rows.nth(index).getByText(fact.claim, { exact: true }).waitFor()
+    await rows.nth(index).getByText('검색어 일부 일치 · ' + fact.matched_terms[0], { exact: true }).waitFor()
+  }
+  assert.equal(proofs, 1)
+  await list.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  assert(await list.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+  await capture(page, size + '-keeper-world-terms')
 }

@@ -712,6 +712,7 @@ type search_hit =
   ; title : string
   ; body : string
   ; score : float
+  ; matched_terms : Workspace_memory_terms.evidence
   }
 
 let search_hit_fields (h : search_hit) =
@@ -720,4 +721,5 @@ let search_hit_fields (h : search_hit) =
   ; "title", `String h.title
   ; "body", `String h.body
   ]
+  @ Workspace_memory_terms.fields h.matched_terms
 ;;

@@ -932,6 +932,26 @@ the whole phrase first and can fall back to literal and all-term hits when
 its index fails, with `ranking_unavailable=true`. A search match alone
 cannot establish applicability.
 
+For bounded queries on either backend, each partial hit carries
+`matched_terms`, the literal query words found in this row. The words are
+in query order, keeping the first spelling of ASCII case variants.
+For World this uses the same title, body and facets as the complete-hit
+check. For the Curator this uses the claim or conflict text. A short ASCII
+code needs word boundaries. A trigram tokenizer can find a hit without
+a literal match under the host's ASCII case folding. In that case the list
+is empty. The member is absent on a complete hit or outside the shared
+disclosure bounds of 2,048 bytes and 16 distinct words. Curator ranking
+still processes its own query. A field's absence alone cannot distinguish
+a complete hit from missing evidence.
+
+Opening a World search from a reply checks the actual input and the
+captured page. A recorded term list must be a proper subsequence of the
+query's distinct words and belong to a partial hit. The dashboard checks
+the list against the server's record for the same position, text and
+revision before opening its history. It never re-runs the query on today's
+index. Unrecorded terms stay unknown. These words explain matches, not
+the writer's intent or a decision made by the reader.
+
 ## See also
 
 - [05-keeper-agent.md](./05-keeper-agent.md)

@@ -7,7 +7,7 @@ import type { KeeperNowIndex } from '../patchbay-keeper-card'
 import { events, panelPart, type Recipe } from './catalog'
 import { CopyText, Guide } from './guide'
 import { PanelPreview } from './panel-preview'
-import { selectedPanel, type Panel, type PanelChoice } from './panels'
+import { panelGroups, selectedPanel, type Panel, type PanelChoice } from './panels'
 import type { Ports } from './ports'
 import { Endpoint } from './endpoint'
 import { RouteEditor } from './route-editor'
@@ -78,6 +78,7 @@ export function Composer(props: DraftOptions & {
   const [retry, setRetry] = useState<TrialInputs | null>(null)
   const returnTo = useRef<Field | null>(null)
   const recipients = useMemo(() => [...ports.targets.values()], [ports])
+  const examples = useMemo(() => panelGroups(panels), [panels])
   const active = routes.filter(row => row.included)
   const availablePanel = isAdmin && !append ? selectedPanel(panels, panel) : null
   const panelRoute = panel && active.find(row => row.key === panel.route)
@@ -268,8 +269,12 @@ export function Composer(props: DraftOptions & {
                       disabled=${!active.length} data-testid="recipe-panel">
                       <option value="">심의 없이 알림</option>
                       ${panel && !availablePanel && html`<option value=${panel.key} disabled>사용할 수 없는 심의</option>`}
-                      ${isAdmin && panels.map(p => html`<option key=${p.key} value=${p.key}
-                        data-template=${p.templateId} data-preset=${p.preset}>${p.option}</option>`)}
+                      ${isAdmin && examples.map(group => html`
+                        <optgroup key=${group.templateId} label=${group.example}>
+                          ${group.options.map(p => html`<option key=${p.key} value=${p.key}
+                            data-template=${p.templateId} data-preset=${p.preset}>${p.option}</option>`)}
+                        </optgroup>
+                      `)}
                     </select>
                   </label>
                   ${panel && availablePanel && html`<label>심의를 거칠 연결

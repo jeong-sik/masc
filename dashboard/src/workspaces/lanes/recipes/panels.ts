@@ -16,7 +16,7 @@ function choices({ templateId, patch }: PatchbayTemplate) {
     return [{
       // Opaque select value. The same panel name can occur in several templates.
       key: JSON.stringify([templateId, preset]), templateId, preset,
-      label: patch.name || templateId, address, utilities: seats, inside,
+      label: patch.name.trim() || templateId, address, utilities: seats, inside,
       input: inJack(address, panelPorts.input),
       settled: outJack(address, panelPorts.settled),
       degraded: outJack(address, panelPorts.degraded),
@@ -28,19 +28,37 @@ function choices({ templateId, patch }: PatchbayTemplate) {
 export function panelsOf(templates: readonly PatchbayTemplate[]) {
   const panels = templates.flatMap(choices)
   const occurrences = new Map<string, number>()
-  for (const { preset } of panels) occurrences.set(preset, (occurrences.get(preset) ?? 0) + 1)
+  const owners = new Map<string, string | null>()
+  for (const { preset, label, templateId } of panels) {
+    occurrences.set(preset, (occurrences.get(preset) ?? 0) + 1)
+    if (!owners.has(label)) owners.set(label, templateId)
+    else if (owners.get(label) !== templateId) owners.set(label, null)
+  }
   return panels.map(panel => {
     const { preset, label, templateId } = panel
     const shared = occurrences.get(preset) !== 1
     return {
       ...panel,
       option: shared ? `${preset} · 예제 ${templateId}` : preset,
-      example: shared && label !== templateId ? `${label} (${templateId})` : label,
+      example: owners.get(label) === null && label !== templateId ? `${label} (${templateId})` : label,
     }
   })
 }
 
 export type Panel = ReturnType<typeof panelsOf>[number]
+
+/** Group by server identity. A display name can belong to multiple templates. */
+export function panelGroups(panels: readonly Panel[]) {
+  const groups = new Map<string, { templateId: string; example: string; options: Panel[] }>()
+  for (const panel of panels) {
+    const { templateId, example } = panel
+    const group = groups.get(templateId)
+    if (group) group.options.push(panel)
+    else groups.set(templateId, { templateId, example, options: [panel] })
+  }
+  return [...groups.values()]
+}
+
 export interface PanelChoice {
   readonly key: Panel['key']
   /** Several paths can carry the request. Wait for an explicit choice. */

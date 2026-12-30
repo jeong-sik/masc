@@ -14,7 +14,8 @@ async function checkPanelPicker({ page, course, pick, capture, size }) {
   ]
   const templates = inputs.map(({ patch, ...template }) => ({
     ...template, patch: {
-      ...patch, revision: patch.id, mounted: [], bays: [], outsideText: [], judges: [], layout: null, selfRunningLoop: null,
+      ...patch, name: `${patch.name} · ${template.templateId}`, revision: patch.id,
+      mounted: [], bays: [], outsideText: [], judges: [], layout: null, selfRunningLoop: null,
       utilities: patch.utilities.map(u => ({
         panelPreset: null, minAnswered: null, modelSeat: null, ...u,
       })),
@@ -58,8 +59,11 @@ async function checkPanelPicker({ page, course, pick, capture, size }) {
     await pick(sheet.getByTestId('recipe-include-1'))
     const picker = sheet.getByTestId('recipe-panel')
     const preview = sheet.getByRole('region', { name: '선택한 패널 배선' })
+    assert.equal(await picker.inputValue(), '')
     const choose = async (template, preset) => {
-      const option = picker.locator(`option[data-template="${template}"][data-preset="${preset}"]`)
+      const { patch } = templates.find(item => item.templateId === template)
+      const group = picker.locator(`optgroup[label="${patch.name}"]`)
+      const option = group.locator(`option[data-preset="${preset}"]`)
       await picker.selectOption(await option.getAttribute('value'))
       await preview.waitFor()
       assert.equal(await preview.getAttribute('data-template'), template)
@@ -78,6 +82,7 @@ async function checkPanelPicker({ page, course, pick, capture, size }) {
       }))
       await capture(live, size + '-course-' + key)
     }
+    await choose('south', 'legal')
     await choose('south', 'price')
     await sheet.getByTestId('recipe-failure').selectOption(recipients[1])
     assert.equal(await preview.getByRole('alert').count(), 1)

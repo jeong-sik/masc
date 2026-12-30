@@ -2,8 +2,9 @@
 import hashlib,json,os,subprocess,sys,time,unicodedata
 from pathlib import Path
 root,cli,models,out=map(Path,sys.argv[1:])
-mobile=os.environ.get("SOURCE_AUDIO")=="listener"
-recording=root/"listener.wav" if mobile else root/"recording"/"radio.m4a"
+tap=os.environ.get("SOURCE_AUDIO")
+mobile=tap in {"listener","device"}
+recording=root/(str(tap)+".wav") if mobile else root/"recording"/"radio.m4a"
 assert (root/"source.txt").read_text().splitlines()[0]==os.environ["SOURCE"]
 def digest(file):
     with file.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
@@ -25,7 +26,8 @@ for model in ["small","large-v3-turbo-q5_0"]:
     checks[model]=dict(model_sha256=digest(weights),wall_s=wall,text="".join(q["text"] for q in result["transcription"]).strip())
     print(model,wall,checks[model]["text"],flush=True)
 cue=json.loads((root/"cues.json").read_text())
-evidence=json.loads((root/"listening.json").read_text()) if mobile else cue["radio"]
+evidence=(json.loads((root/"output-comparison.json").read_text())["summary"] if tap=="device" else
+          json.loads((root/"listening.json").read_text()) if mobile else cue["radio"])
 assert evidence["sha256"]==digest(recording)
 def normalize(text):
     return "".join(c.lower() for c in unicodedata.normalize("NFC",text) if c.isalnum())
@@ -88,3 +90,15 @@ if not mobile and (root/"listener.wav").is_file():
         delta[model]=dict(full_transcript_distance=distance,pairs=pairs,hls=capture["edits"],mobile=third["edits"])
     write("difference.json",delta)
     print("distances",delta)
+    if (root/"device.wav").is_file():
+        device=out/"device"
+        device.mkdir()
+        subprocess.run([sys.executable,"-B",__file__,root,cli,models,device],
+            env={**os.environ,"SOURCE_AUDIO":"device"},check=True)
+        extra=json.loads((device/"recognition.json").read_text())
+        assert extra["reference_characters"]==len(reference) and extra["source"]==cue["sha"]
+        for model,capture in checks.items():
+            heard=extra["models"][model]
+            delta[model].update(device=heard["edits"],device_vs_browser=compare(
+                normalize(heard["text"]),normalize(received["models"][model]["text"]))[1])
+        write("difference.json",delta)

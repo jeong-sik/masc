@@ -122,6 +122,13 @@ if edition:
     data.update(name="사라진 3초",episode=dict(pause=gap,start=lo/48000,end=hi/48000,
         waveform=profile,aligned=overlap,rate=heard["rate"],samples=heard["samples"],count=heard["snapshots"],
         gaps=mobile["programmeGaps"],startup=mobile["missing"],inputs=len(raw["input_silence"]["intervals"])))
+    if (source/"output-comparison.json").is_file():
+        monitor=load("output-comparison.json")["summary"]
+        for file in ["device.wav","output-comparison.json","devices.txt"]:
+            copy(file)
+        assert hashlib.sha256((show/"device.wav").read_bytes()).hexdigest()==monitor["sha256"]
+        assert heard["sha256"]==monitor["reference"]
+        data["episode"]["device"]=monitor
 text=json.dumps(data,allow_nan=False,ensure_ascii=False,indent=2)
 (show/"cues.json").write_text(text+"\n")
 template=Path(__file__).with_name("episode.html" if edition else "feature.html" if feature else "replay.html").read_text()

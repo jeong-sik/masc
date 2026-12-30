@@ -137,7 +137,10 @@ li{padding:5px 0}
    <figure><img id="desk-shot" src="received-0.png" alt="송출본의 현재 장면"><figcaption>제작 콘솔에서 장면 전환 · HLS 영상</figcaption></figure>
    <figure><img id="phone-shot" src="listener-1.png" alt="같은 발언의 모바일 수신 화면"><figcaption>공개 수신기에서 자동으로 그린 장면 · 390px 화면</figcaption></figure>
   </div>
-  <p id="listener-note"></p><a href="listener.wav">브라우저에서 받은 소리 듣기 ↗</a>
+  <p id="listener-note"></p><a href="listener.wav">브라우저 출력 녹음 ↗</a>
+  <div id="device" hidden><p id="device-note"></p>
+   <a href="device.wav">가상 출력 장치 녹음 ↗</a>　<a href="output-comparison.json">구간별 수치 ↗</a>
+  </div>
  </section>
  <section aria-label="녹화 검측값">
   <dl id="meters"></dl>
@@ -165,7 +168,7 @@ li{padding:5px 0}
  <p>대화에서 소개한 약 3초의 무음은 과거 기준음 실험에서 발견했습니다. 이번 방송에서는 진행자들이 쉬어 가는 장면으로 재현했습니다.
  <a href="https://github.com/jeong-sik/masc/actions/runs/52669270036">처음 무음을 확인한 녹화</a> · <a href="https://github.com/jeong-sik/masc/actions/runs/52669172626">수정 전 96개 위치</a> · <a href="https://github.com/jeong-sik/masc/actions/runs/52669523911">수정 후 96개 위치</a></p>
  <details><summary>대본과 측정 방법</summary><ol id="script"></ol>
-  <p>방송국의 Supertonic 3 합성 음성 F2와 M2를 사용했습니다. 신호가 있는 대사별 시작과 끝은 수신한 48 kHz PCM을 10 ms씩 나눠 양 채널 절댓값 평균이 33 이상인 첫 구간과 마지막 구간에서 정했습니다. 내장 자막 파일은 발화별 양 채널 평균 절댓값이 100을 넘은 첫 표본과 끝 표본에 맞추고 쉼을 따로 표시했습니다. 음량과 트루 피크는 영상 파일의 오디오 트랙에서 측정했습니다.</p>
+  <p>방송국의 Supertonic 3 합성 음성 F2와 M2를 사용했습니다. 신호가 있는 대사별 시작과 끝은 수신한 48 kHz PCM을 10 ms씩 나눠 양 채널 절댓값 평균이 33 이상인 첫 구간과 마지막 구간에서 정했습니다. 자막 포함 MP4의 대사 자막은 모노로 합친 수신 음성이 절댓값 100을 넘은 첫 표본부터 끝 표본까지 표시합니다. 의도한 쉼도 표시합니다. 음량과 트루 피크는 영상 파일의 오디오 트랙에서 측정했습니다.</p>
   <p><a href="model.txt">합성 모델 버전</a> · <a href="source.txt">방송국과 실험 소스 버전</a> · <a href="takes.json">콘솔 장면 기록</a> · <a href="script.json">합성 입력</a></p>
  </details>
 </footer>
@@ -220,6 +223,12 @@ id("rest-note").textContent="영상에서 받은 소리를 10ms마다 측정했�
   +[...values.entries()].map(([k,n])=>states[k]+" "+(n/48000).toFixed(3)+"초").join(", ")+"입니다.";
 id("listener-note").textContent="모바일 브라우저에서 대사 "+sample.count+"개의 제목과 발언자를 확인했습니다. 아래 WAV는 공개 수신기 오디오 출력단 한 채널의 별도 기록입니다. "+(sample.rate/1000)+" kHz, "+num(sample.samples)+"개 표본이며 방송 전후의 준비 시간도 들어 있습니다. 첫 음성이 시작한 뒤 오디오 처리 중에 감지한 표본 간격 오류는 "+sample.gaps.length+"건입니다."
   +(sample.startup?" 시작 전에는 "+sample.startup+"개 표본이 수집되지 않았습니다.":"");
+if(sample.device){
+  const d=sample.device;
+  id("device").hidden=false;
+  id("device-note").textContent="같은 청취기의 소리를 가상 출력 장치에서도 따로 받았습니다. 목소리가 있는 0.5초 구간마다 가장 에너지가 높은 0.2초를 찾아 두 녹음의 파형을 비교했습니다. "
+     +d.count+"개 중 "+d.scores_above_094+"개 구간에서 상관계수가 0.94를 넘었습니다. 기기의 실제 스피커는 측정하지 않았습니다.";
+}
 const strip=id("strip").querySelector("svg"), wave=sample.waveform, high=Math.max(...wave);
 strip.setAttribute("viewBox","0 -50 "+wave.length+" 100");
 strip.querySelector("path").setAttribute("d",wave.map((peak,i)=>{

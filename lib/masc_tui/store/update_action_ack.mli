@@ -42,8 +42,9 @@ val harness_correction_read :
   Model.t -> Model.t * Cmd.t list
 
 val harness_overrule :
+  now:Clock.Mono.t -> notes_hash:string ->
   verdict:Masc_tui_protocol.Wire_verification.harness_verdict_decision ->
-  now:Clock.Mono.t -> notes_hash:string -> modal_submission_id:int ->
+  modal_submission_id:int ->
   (Masc_tui_protocol.Wire_verification.harness_correction, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 

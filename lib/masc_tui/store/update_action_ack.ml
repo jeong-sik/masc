@@ -344,7 +344,8 @@ let harness_correction_read ~now ~notes_hash ~submission_id result (m : Model.t)
             Update_incident.record_http_incident ~now ~source:Health.Source_client_http ~context err next
       in
       Model.with_toast ~now ~level:Model.Toast_warning notice next, cmds
-  | Some _ | None -> m, []
+  | Some { correction_recovery = (None | Some (Model.Checking_label _ | Model.Reviewed_label _)); _ }
+  | None -> m, []
 
 let harness_overrule ~now ~notes_hash ~verdict ~modal_submission_id result m =
   let for_modal =

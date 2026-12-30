@@ -338,10 +338,13 @@ let lost_correction_response () =
   Alcotest.(check bool) "one append, an independent label and a draft, still unconfirmed" true
     (done_ = [] && !writes = [ notes_hash, "approve" ] && not md.submitting && md.fields = modal.fields
      && match md.correction_recovery with
-        | Some (Model.Reviewed_label { observed = Some { latest = Wire_verification.Operator_label current;
-                                                           unreadable = 0 }; _ }) ->
-            current.decision = Wire_verification.Harness_approve && not current.shares_note
-        | _ -> false)
+        | Some (Model.Reviewed_label { observed = Some { latest; unreadable }; _ }) ->
+            unreadable = 0
+            && (match latest with
+                | Wire_verification.Operator_label current ->
+                    current.decision = Wire_verification.Harness_approve && not current.shares_note
+                | Submission_outside_window | No_readable_label -> false)
+        | Some (Model.Reviewed_label { observed = None; _ } | Model.Checking_label _) | None -> false)
 
 let suites =
   [ "decision_receipts",

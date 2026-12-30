@@ -23,6 +23,8 @@ B = "later-delivery"
 FIRST = "webhook:bad617fac6423207e491859cd41533f54b1c336cc1910fc2a8d5f25ee45ffdae"
 SECOND = "webhook:5885e385e69cc9788a10d10f3df2eefd00865b99fb3554e4fab0cf7a20e73fd8"
 PRIVATE = "private input 보고서"
+RECEIVER = "https://receiver.example/api/v1/lane-webhooks/sample/incoming"
+ATTEMPT = 9007199254740993  # GitHub delivery numbers can exceed 2**53.
 
 
 def review(rid, second, state="APPROVED", head=HEAD):
@@ -61,6 +63,7 @@ class WakeTrace(unittest.TestCase):
         self.pages = [[review(1, 2, "DISMISSED"), review(2, 4, head=OLD)],
                       [review(3, 5), review(4, 6), review(5, 3, "COMMENTED")]]
         self.head = HEAD
+        self.sender = {}
 
     def retain(self, delivery, event, *, repo=REPO, repo_id=12, number=8, action="review_requested", **overrides):
         pr = {"number": 8, "id": 99, "title": PRIVATE, "body": PRIVATE, "state": "open", "draft": False,
@@ -89,10 +92,24 @@ class WakeTrace(unittest.TestCase):
         stimuli += [{"kind": "patchbay_event", "event": key} for key in events]
         return append(self.log, {"line": "opened", "at": 7.5, "turn_ref": ref, "stimuli": stimuli})
 
+    def attempt(self, number, *, guid=A, status=503, redelivery=False):
+        received = json.loads(self.db.execute("SELECT body FROM observations WHERE event=?", (FIRST,)).fetchone()[0])
+        row = {
+            "guid": guid, "id": number, "event": "pull_request", "repository_id": 12,
+            "action": received["action"], "url": RECEIVER, "status_code": status, "redelivery": redelivery,
+            "request": {"headers": {"signature": PRIVATE}, "payload": dict(reversed(received.items()))},
+            "response": {"payload": PRIVATE},
+        }
+        self.sender[f"repos/{REPO}/hooks/23/deliveries/{number}"] = row
+        return row
+
     def github(self, args):
         # No writable verbs or operator fields may leave the process.
         self.assertEqual(args[0], "api")
         self.assertNotIn(PRIVATE, str(args))
+        self.assertNotIn(RECEIVER, str(args))
+        if len(args) == 2 and args[1] in self.sender:
+            return self.sender[args[1]]
         if args[1] == f"repos/{REPO}/pulls/8":
             return {"number": 8, "id": 99, "user": {"id": 9}, "head": {"sha": self.head},
                     "base": {"repo": {"full_name": REPO, "id": 12}, "sha": OLD},
@@ -100,9 +117,9 @@ class WakeTrace(unittest.TestCase):
         if args[1] == "--paginate":
             self.assertEqual(args[2:], ["--slurp", f"repos/{REPO}/pulls/8/reviews"])
             return self.pages
-        self.fail("Only PR and review reads are allowed")
+        self.fail("Only PR, review and explicit attempt reads are allowed")
 
-    def read(self, *deliveries, success=True, binding="incoming", installation="sample"):
+    def read(self, *deliveries, success=True, binding="incoming", installation="sample", sender=None):
         self.db.commit()
         before = self.db.execute("PRAGMA data_version").fetchone()
         out, err = io.StringIO(), io.StringIO()
@@ -110,7 +127,7 @@ class WakeTrace(unittest.TestCase):
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status = trace.main([REPO, "8", "--base-path", str(self.root.parent),
                                  "--installation", installation, "--binding", binding,
-                                 "--delivery", *deliveries])
+                                 *(["--delivery", *deliveries] if sender is None else sender)])
         self.assertEqual(before, self.db.execute("PRAGMA data_version").fetchone())
         self.assertNotIn(PRIVATE, out.getvalue() + err.getvalue())
         if not success:
@@ -119,6 +136,54 @@ class WakeTrace(unittest.TestCase):
             return
         self.assertEqual(status, 0, err.getvalue())
         return json.loads(out.getvalue())
+
+    def sender_trace(self, *numbers, success=True):
+        return self.read(sender=["--hook", "23", "--receiver-url", RECEIVER, "--attempt",
+                                 *map(str, numbers)], success=success)
+
+    def test_failed_attempt_joins_the_retry_but_does_not_count_as_a_second_receipt(self):
+        self.attempt(ATTEMPT)
+        self.attempt(ATTEMPT + 1, status=202, redelivery=True)
+        self.opened("session#3", FIRST)
+        result = self.sender_trace(ATTEMPT, ATTEMPT + 1)
+        request, = result["requests"]
+        self.assertEqual(request["delivery_id"], A)
+        self.assertEqual(request["sender"]["attempts"], [
+            {"id": str(ATTEMPT), "redelivery": False, "http_status": 503},
+            {"id": str(ATTEMPT + 1), "redelivery": True, "http_status": 202},
+        ])
+        self.assertEqual(request["receipt"]["redeliveries"], 0)
+        self.assertEqual(result["receiving_turns"][0]["delivery_ids"], [A])
+        self.assertEqual(result["by_commit"][0]["delivery_ids"], [A])
+
+    def test_missing_receipt_is_unknown_even_if_the_sender_saw_success(self):
+        self.attempt(11, guid=B, status=202)
+        self.attempt(12, guid="failed", status=503)
+        result = self.sender_trace(11, 12)
+        self.assertEqual([r["receipt"] for r in result["requests"]], [None, None])
+        self.assertEqual([r["sender"]["attempts"][0]["http_status"] for r in result["requests"]], [202, 503])
+        self.assertEqual(result["receiving_turns"], [])
+        self.assertEqual(result["by_commit"], [])
+
+    def test_attempt_scope_and_payload_disagreements_never_join(self):
+        for key, value in (("id", 24), ("repository_id", 22), ("action", "edited"),
+                           ("event", "push"), ("url", RECEIVER + "-elsewhere"),
+                           ("status_code", True), ("redelivery", "false")):
+            with self.subTest(key=key):
+                self.attempt(23)[key] = value
+                self.sender_trace(23, success=False)
+        self.attempt(23)["request"]["payload"]["pull_request"]["id"] = 27
+        self.sender_trace(23, success=False)
+        self.attempt(23)["request"]["payload"]["pull_request"]["draft"] = 0
+        self.sender_trace(23, success=False)
+        self.attempt(23)["request"]["payload"]["sender"]["login"] = "different"
+        self.sender_trace(23, success=False)
+        self.attempt(23, guid=B)
+        self.attempt(24, guid=B)["request"]["payload"]["pull_request"]["head"]["sha"] = OLD
+        self.sender_trace(23, 24, success=False)
+        self.sender_trace(23, 23, success=False)
+        self.read(sender=["--attempt", "23"], success=False)
+        self.read(sender=["--delivery", A, "--hook", "23"], success=False)
 
     def test_two_requests_one_shared_turn_and_a_delivery_retry(self):
         self.retain(B, SECOND)

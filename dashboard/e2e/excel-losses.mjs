@@ -82,6 +82,8 @@ try {
   console.table(rows)
   console.log('asked for without a signature:', [...unsigned])
   await writeFile(join(folder, 'comparison.json'), JSON.stringify(rows, null, 2) + '\n')
+  const differ = rows.filter(({ service, outcome }) => service === 'docbuilder' && outcome !== 'same').map(({ name }) => name)
+  assert.deepEqual(differ, [], 'docbuilder loses what the browser editor loses')
 } catch (error) {
   console.error(docker('logs', '--tail', '60', editor.id))
   throw error

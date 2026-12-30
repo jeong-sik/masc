@@ -21,6 +21,8 @@ export interface ListRead {
   readonly retained?: boolean
   /** The read answered, and said why this list could not be read. */
   readonly problem?: string | null
+  /** Rows in the returned list that could not be decoded. */
+  readonly unreadable?: number
 }
 
 interface Failure {
@@ -91,8 +93,12 @@ export function ReadState({ reads, onReread }: {
   // Reads that failed alike, as all of them do while the server is down, are told of together.
   const failed = new Map<string, Failure & { readonly labels: string[] }>()
   const late: string[] = []
+  const partial: string[] = []
   const reading: ListRead[] = []
   for (const read of reads) {
+    if (read.observation.kind === 'value' && read.unreadable !== undefined && read.unreadable > 0) {
+      partial.push(`${read.label} ${read.unreadable}건을 읽지 못했습니다.`)
+    }
     const failure = failureOf(read)
     if (failure) {
       const key = JSON.stringify([failure.earlier, failure.reason])
@@ -108,10 +114,11 @@ export function ReadState({ reads, onReread }: {
   // A first read has no time limit of its own, so one that stays out is offered again.
   const slow = useStayedTrue(reading.length > 0, READ_LATE_AFTER_MS)
   const waiting = reading.filter((read) => slow || pressed === 'reading' || !read.retained).map((read) => read.label)
-  const quiet = failed.size + late.length + waiting.length === 0
+  const warning = partial.length > 0 || late.length > 0
+  const quiet = failed.size === 0 && !warning && waiting.length === 0
   if (quiet && pressed === 'no') return null
 
-  const tone = failed.size > 0 ? 'err' : late.length > 0 ? 'warn' : 'info'
+  const tone = failed.size > 0 ? 'err' : warning ? 'warn' : 'info'
   return html`
     <div
       ref=${strip}
@@ -126,10 +133,11 @@ export function ReadState({ reads, onReread }: {
           </p>
         `)}
         ${late.length > 0 && html`<p role="status">${late.join(', ')} · 마지막 조회 결과</p>`}
+        ${partial.length > 0 && html`<p role="status">${partial.join(' ')}</p>`}
         ${waiting.length > 0 && html`<p role="status"><${InlineSpinner} size="xs" /> ${waiting.join(', ')} 불러오는 중…</p>`}
         ${quiet && pressed === 'read' && html`<p role="status">다시 읽었습니다.</p>`}
       </div>
-      ${(failed.size > 0 || late.length > 0 || slow || pressed !== 'no') && html`
+      ${(failed.size > 0 || warning || slow || pressed !== 'no') && html`
         <${RefreshButton} label="다시 읽기" onRefresh=${reread} />
       `}
     </div>

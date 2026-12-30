@@ -405,6 +405,7 @@ export function TasksTab(props: TasksTabProps) {
   }, [planning, execution])
   const tasksCurrent = planningObs.kind === 'value' && !planningObs.stale
     && executionObs.kind === 'value' && !executionObs.stale && !executionObs.data.retained
+  const partial = (execution?.unreadable ?? 0) > 0
 
   useEffect(() => {
     const named = routedTaskFilter(routeViewParam)
@@ -506,8 +507,8 @@ export function TasksTab(props: TasksTabProps) {
     if (props.readsOwnedByWorkspace) void loadTaskSources('mount', 'retryable-failures')
   }, [props.readsOwnedByWorkspace, epoch])
   useEffect(() => {
-    if (tasksCurrent) markViewSynced()
-  }, [planningObs, executionObs, tasksCurrent])
+    if (tasksCurrent && !partial) markViewSynced()
+  }, [planningObs, executionObs, tasksCurrent, partial])
   useFollowedReads(VERIFICATION_READS, () => setVerifRefreshTick(tick => tick + 1))
 
   const counts = useMemo(() => computeTaskFilterCounts(tasks), [tasks])
@@ -923,7 +924,7 @@ export function TasksTab(props: TasksTabProps) {
     await loadTaskSources('manual')
   }
 
-  const taskCountLabel = (count: number) => tasksCurrent ? String(count) : '—'
+  const taskCountLabel = (count: number) => !tasksCurrent ? '—' : partial ? `확인 ${count}` : String(count)
 
   const chipItems: readonly { id: TaskFilterChip; label: string; count: string }[] = [
     { id: 'all', label: '전체', count: taskCountLabel(counts.all) },
@@ -938,12 +939,16 @@ export function TasksTab(props: TasksTabProps) {
 
   // The server lists only the latest of the finished Tasks, which matters to a filter that lists them.
   const omittedHere = chip === 'all' || chip === 'done' || chip === 'cancelled' ? execution?.omitted ?? 0 : 0
+  const emptyMessage = partial
+    ? '읽은 Task 중에는 조건에 맞는 항목이 없습니다.'
+    : omittedHere > 0 ? '표시 범위에 해당하는 Task가 없습니다.' : '조건에 맞는 Task가 없습니다.'
   const createFace = createButtonFace(isMobileViewport.value, showCreateTask, '새 Task')
   const readState = html`
     <${ReadState}
       reads=${[
         { label: '계획 목록', observation: planningObs, late: planningLate },
-        { label: '실행 Task', observation: executionObs, late: executionLate, retained: execution?.retained },
+        { label: '실행 Task', observation: executionObs, late: executionLate,
+          retained: execution?.retained, unreadable: execution?.unreadable },
       ]}
       onReread=${() => loadTaskSources('manual')}
     />
@@ -1042,9 +1047,7 @@ export function TasksTab(props: TasksTabProps) {
           selectedKey=${selectedTaskKey}
           empty=${tasksCurrent && html`
             <div className="wk-detail-pad">
-              <span className="dtable-absent">${omittedHere > 0
-                ? '표시 범위에 해당하는 Task가 없습니다.'
-                : '조건에 맞는 Task가 없습니다.'}</span>
+              <span className="dtable-absent">${emptyMessage}</span>
               ${(query.trim() !== '' || (tasks.length > 0 && chip !== 'all')) && (() => {
                 const chipHasTasks = filterTasksByChip(tasks, chip).length > 0
                 const searchOnly = query.trim() !== '' && (chipHasTasks || tasks.length === 0 || chip === 'all')

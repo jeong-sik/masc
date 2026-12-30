@@ -10,9 +10,14 @@
   const IDENT_GAIN = 0.045;
   const IDENT_ATTACK_SECONDS = 0.08;
 
+  const canBuffer = seconds => seconds > 0 && seconds <= RECORDING_SECONDS_MAX;
+  const MEDIA_ERR_DECODE = 3;
+  const canRecover = media => media.error?.code === MEDIA_ERR_DECODE && media.currentTime > 0 && canBuffer(media.duration);
+
   // Chromium can defer the first media element load until the tab is
-  // visible again. The listener already started the station's Web Audio
-  // context. Use that context only for bounded, one-play station files.
+  // visible again. A first seek into a local track can also fail to decode
+  // even though the same recording decodes successfully from the start.
+  // Use the listener's running context only for bounded station files.
   // It has the parts of a media element that the player reads.
   class Recording {
     // `output` answers the node to play into, read when it starts.
@@ -33,7 +38,7 @@
     async load(url) {
       const { signal } = this.controller;
       const response = await fetch(url, { credentials: "same-origin", cache: "no-store", redirect: "error", signal });
-      if (!response.ok) throw new Error("Station interval unavailable");
+      if (!response.ok || response.status === 206) throw new Error("Station recording unavailable");
       const size = Number(response.headers?.get("Content-Length"));
       if (!(size > 0 && size <= RECORDING_BYTES_MAX)) {
         this.controller.abort();
@@ -43,7 +48,7 @@
       if (signal.aborted) return false;
       if (bytes.byteLength !== size) throw new Error("Incomplete station interval");
       this.buffer = await window.RadioVoice.decode(this.ctx, bytes);
-      return !signal.aborted && this.buffer.duration <= RECORDING_SECONDS_MAX;
+      return !signal.aborted && canBuffer(this.buffer.duration);
     }
 
     get duration() { return this.buffer.duration; }
@@ -59,7 +64,17 @@
       if (this.ended) return this.duration;
       return (this.cutReached ? this.until : this.ctx.currentTime) - this.started;
     }
-    set currentTime(offset) { this.offset = offset; }
+    set currentTime(offset) {
+      this.offset = offset;
+      if (!this.source || this.paused) return;
+      // A context may resume behind the station. A scheduled buffer
+      // cannot seek in place. Keep its existing deadline on the new node.
+      this.source.onended = null;
+      this.source.stop();
+      this.source.disconnect();
+      this.play();
+      if (Number.isFinite(this.until)) this.source.stop(this.until);
+    }
 
     play() {
       const node = this.ctx.createBufferSource();
@@ -141,5 +156,5 @@
     return { play, stop, isSounding: () => tones.length > 0 };
   }
 
-  window.RadioStationAudio = { Recording, ident };
+  window.RadioStationAudio = { Recording, canBuffer, canRecover, ident };
 })();

@@ -756,13 +756,20 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
 
   (* 3. Knowledge: Memory [a] -> Post_memory_act, Wiki [e]/[Ctrl+E] -> Post_wiki_page / Edit_wiki_page *)
   let m_kmem =
+    let writer_status : Wire_memory_diff.keeper_writer_status =
+      Keeper_writer_active { keeper = "alpha"; state = Writer_stopped "offline";
+                             available_act_tokens = [ "resume" ]; snapshot_file = None }
+    in
+    let report = Tui_memory_diff_fixture.keeper_diff ~writer_status [] in
     {
       m0 with
-      nav = { m0.nav with workspace = Nav.Knowledge };
+      nav = { m0.nav with workspace = Nav.Knowledge; pane_index = 1 };
       knowledge =
         Knowledge_state.empty
         |> Knowledge_store.set_tab Nav.Knowledge_memory
-        |> Knowledge_memory_store.set_memory_diff_keeper (Some "alpha");
+        |> Knowledge_memory_store.set_memory_diff_keeper (Some "alpha")
+        |> Knowledge_memory_store.set_memory_diff ~keeper:(Some "alpha") ~window:Window_24h
+             (Observed.known ~observed_at:t0 report);
     }
   in
   let _, cmds_mact = step m_kmem (char_key "a") in

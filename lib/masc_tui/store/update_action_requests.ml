@@ -621,6 +621,24 @@ let unbind_connector ~now (m : Model.t) =
     | Nav.Infra ->
         (m, [])
 
+let resume_writer ~now (m : Model.t) =
+  match Rbac.decide m.auth_session Rbac.Admin_only with
+  | Rbac.Denied reason -> Notice.denied ~now reason m
+  | Rbac.Allowed -> (
+      match resolve_memory_act_keeper m with
+      | None -> open_memory_act_modal m ~keeper_default:""
+      | Some keeper -> (
+          match Memory_recovery.actions ~keeper m.knowledge with
+          | Some acts when List.mem "resume" acts ->
+              Update_memory_recovery.resume ~now ~keeper m
+          | Some _ ->
+              let notice =
+                Say.make ~ko:(keeper ^ " 기록기의 현재 작업 목록에 재개가 없습니다.")
+                  ~en:("Resume is unavailable for " ^ keeper)
+              in
+              (Model.with_toast ~now ~level:Model.Toast_info notice m, [])
+          | None -> open_memory_act_modal m ~keeper_default:keeper))
+
 let entity_approve_or_assign ~now (m : Model.t) =
   if Option.is_some m.nav.overlay then (m, [])
   else
@@ -724,30 +742,12 @@ let entity_approve_or_assign ~now (m : Model.t) =
                  Nav.Knowledge_board ->
             open_board_comment_for_selected ~now m
         | Nav.Knowledge
-          when Nav.equal_knowledge_tab m.knowledge.active_tab
-                 Nav.Knowledge_memory -> (
-            match resolve_memory_act_keeper m with
-            | Some keeper -> (
-                match
-                  Rbac.decide m.auth_session
-                    Rbac.Admin_only
-                with
-                | Rbac.Denied reason -> Notice.denied ~now reason m
-                | Rbac.Allowed -> Update_memory_recovery.resume ~now ~keeper m)
-            | None -> open_memory_act_modal m ~keeper_default:"")
+          when Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_memory ->
+            resume_writer ~now m
         | Nav.Keepers
           when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
-               && Nav.equal_keeper_tab m.fleet.keeper_dive_tab
-                    Nav.Keeper_memory -> (
-            match Model.selected_keeper_name m with
-            | Some name -> (
-                match
-                  Rbac.decide m.auth_session
-                    Rbac.Admin_only
-                with
-                | Rbac.Denied reason -> Notice.denied ~now reason m
-                | Rbac.Allowed -> Update_memory_recovery.resume ~now ~keeper:name m)
-            | None -> (m, []))
+               && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory ->
+            resume_writer ~now m
         | Nav.Keepers
           when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
                && Nav.equal_keeper_tab m.fleet.keeper_dive_tab

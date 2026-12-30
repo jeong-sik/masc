@@ -1118,28 +1118,28 @@ let toggle_memory_scope ~now (m : Model.t) =
         let next_keeper =
           match m.knowledge.memory_diff_keeper with
           | Some _ -> None
-          | None -> (
-              match Model.target_keeper m with
-              | Some _ as k -> k
-              | None -> (
-                  match Observed.to_option m.fleet.keepers with
-                  | Some (first :: _) -> Some first.name
-                  | Some [] | None -> None))
+          | None -> Memory_recovery.selected_keeper m
         in
-        let knowledge =
-          Knowledge_memory_store.set_memory_diff_keeper next_keeper m.knowledge
-        in
-        let lbl =
-          match next_keeper with
-          | Some k -> "Keeper: " ^ k
-          | None -> "World"
-        in
-        let next =
-          { m with knowledge }
-          |> Model.with_toast ~now ~level:Model.Toast_info
-               (Say.make ~ko:("기억 범위: " ^ lbl) ~en:("Memory scope: " ^ lbl))
-        in
-        (next, View_fetches.fetches_for_current_view next)
+        if Option.is_none next_keeper && Option.is_none m.knowledge.memory_diff_keeper then
+          let notice =
+            Say.make ~ko:"기억을 볼 Keeper를 선택하세요." ~en:"Select a Keeper to view its memory."
+          in
+          (Model.with_toast ~now ~level:Model.Toast_info notice m, [])
+        else
+          let knowledge =
+            Knowledge_memory_store.set_memory_diff_keeper next_keeper m.knowledge
+          in
+          let lbl =
+            match next_keeper with
+            | Some k -> "Keeper: " ^ k
+            | None -> "World"
+          in
+          let next =
+            { m with knowledge }
+            |> Model.with_toast ~now ~level:Model.Toast_info
+                 (Say.make ~ko:("기억 범위: " ^ lbl) ~en:("Memory scope: " ^ lbl))
+          in
+          (next, View_fetches.fetches_for_current_view next)
     | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime
     | Nav.Infra ->
         (m, [])

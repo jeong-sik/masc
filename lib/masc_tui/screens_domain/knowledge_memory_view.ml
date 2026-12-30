@@ -53,7 +53,7 @@ let briefing_status_display ~lang = function
 
 let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~bp ~lang ~(auth_session : Rbac.auth_session) ~(k : Knowledge_state.t)
-    ~focused =
+    ~recovery_target ~focused =
   let badge =
     match Observed.to_option k.world_memory with
     | Some { conflicts = _ :: _ as conflicts; _ } ->
@@ -321,7 +321,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             ();
           incr y
         end;
-        let available_tokens =
+        let () =
           match wm.librarian_writers with
           | Wire_world_memory.Writers_none_in_process ->
               if !y < bottom then begin
@@ -332,18 +332,17 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                         (Say.make ~ko:"○ 프로세스 내 활성 사서 기록기 없음"
                            ~en:"○ No in-process Librarian writers")));
                 incr y
-              end;
-              []
+              end
           | Wire_world_memory.Writers_running { error_count; warn_count; keepers } ->
               if !y < bottom then begin
-                let tone =
-                  if error_count > 0 then Theme.Status_critical
-                  else if warn_count > 0 then Theme.Status_attention
-                  else Theme.Status_ok
+                let glyph, tone =
+                  if error_count > 0 then (Glyph.Live_failing, Theme.Status_critical)
+                  else if warn_count > 0 then (Glyph.Action_required, Theme.Status_attention)
+                  else (Glyph.Live_healthy, Theme.Status_ok)
                 in
                 let hdr =
                   Printf.sprintf "%s %s: %d · err %d · warn %d"
-                    (Glyph.to_utf8 Glyph.Live_healthy)
+                    (Glyph.to_utf8 glyph)
                     (Say.resolve lang (Say.make ~ko:"기록기" ~en:"Writers"))
                     (List.length keepers) error_count warn_count
                 in
@@ -470,27 +469,10 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                           ~left:left_s ~right:acts_s ());
                     incr y
                   end)
-                (List.drop start_s scope_entries |> List.take max_w);
-              List.concat_map
-                (fun (w : Wire_world_memory.librarian_writer_row) ->
-                  w.available_act_tokens)
-                keepers
-              |> Text_util.unique_strings
+                (List.drop start_s scope_entries |> List.take max_w)
         in
-        let keeper_diff_tokens =
-          match Observed.to_option (Knowledge_memory_store.current_memory_diff k) with
-          | None -> []
-          | Some { body = Wire_memory_diff.World_diff _; _ } -> []
-          | Some { body = Wire_memory_diff.Keeper_diff { writer_status; _ }; _ } -> (
-              match writer_status with
-              | Wire_memory_diff.Keeper_writer_active { available_act_tokens; _ } ->
-                  available_act_tokens
-              | Wire_memory_diff.Keeper_writer_none_in_process
-              | Wire_memory_diff.Keeper_writer_none ->
-                  [])
-        in
-        let available_tokens =
-          Text_util.unique_strings (available_tokens @ keeper_diff_tokens)
+        let report =
+          Option.bind recovery_target (fun keeper -> Memory_recovery.actions ~keeper k)
         in
         if !y < bottom then begin
           let act_specs =
@@ -502,23 +484,26 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               ("skip_line", Say.make ~ko:"줄 건너뛰기" ~en:"Skip Line");
             ]
           in
-          if available_tokens = [] then
-            ignore
-              (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y
-                 ~max_w:content.w ~style:(H.whisper_style ~theme ())
-                 (Say.resolve lang
-                    (Say.make
-                       ~ko:"복구 액션: 대기 중인 복구 없음 (재개 · 수용 · 다시 읽기 · 건너뛰기)"
-                       ~en:"Recovery: no actions needed (Resume · Adopt · Restart · Skip)")))
-          else begin
+          (match report with
+          | None | Some [] ->
+              let message =
+                match recovery_target, report with
+                | None, _ ->
+                    Say.make ~ko:"복구할 Keeper를 선택하세요." ~en:"Select a Keeper for recovery."
+                | Some _, None ->
+                    Say.make ~ko:"현재 복구 작업을 확인할 수 없습니다." ~en:"Recovery actions are unknown."
+                | Some keeper, Some _ ->
+                    Say.make ~ko:(keeper ^ " 기록기에 가능한 복구 작업이 없습니다.")
+                      ~en:("No recovery actions are available for " ^ keeper)
+              in
+              ignore
+                (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y
+                   ~max_w:content.w ~style:(H.whisper_style ~theme ()) (Say.resolve lang message))
+          | Some (_ :: _ as available_tokens) -> begin
             let act_pills =
               List.map
                 (fun (tok, label_say) ->
-                  let avail =
-                    List.exists
-                      (fun t -> String.equal (String.lowercase_ascii t) tok)
-                      available_tokens
-                  in
+                  let avail = List.mem tok available_tokens in
                   {
                     H.label = Say.resolve lang label_say;
                     active = avail;
@@ -534,11 +519,11 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             ignore
               (H.draw_pills ~grid ~rect:act_rect ~theme ~bg:theme.surface_1
                  act_pills)
-          end;
+          end);
           incr y
         end;
         (match k.last_memory_act_answer with
-         | Some (kp, ans) when !y < bottom ->
+         | Some (kp, ans) when !y < bottom && recovery_target = Some kp ->
              let tone, summary =
                match ans with
                | Wire_world_memory.Memory_act_done st ->
@@ -811,6 +796,7 @@ let render_memory ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     draw_right ~rect:panes.detail ~focused:(Pane_focus.body_has_focus model)
   else begin
     draw_world_and_librarian ~grid ~cache ~rect:panes.list ~theme ~bp ~lang
+      ~recovery_target:(Memory_recovery.target model)
       ~auth_session:model.auth_session ~k ~focused:(Pane_focus.pane_focused model 0);
     draw_right ~rect:panes.detail ~focused:(Pane_focus.pane_focused model 1)
   end

@@ -87,6 +87,7 @@ import {
   WORKSPACE_DOCUMENT_MEDIA_ACCEPT,
   useWorkspaceMediaComposer,
   type UploadQueueItem,
+  type UploadQueueItemStatus,
 } from '../../lib/use-workspace-media-composer'
 import { pushShellToast } from '../../shell/shell-state'
 import { resolveDiff3Hunks, type HunkChoice } from './wiki-diff'
@@ -304,6 +305,19 @@ export function EditorFormatBar({ disabled = false, onInsertSnippet, onToggleSla
   `
 }
 
+const uploadStates = {
+  pending: ['대기', ''],
+  uploading: ['업로드 중', 'kn-badge--info'],
+  inserting: ['본문에 저장 중', 'kn-badge--info'],
+  done: ['완료', 'kn-badge--ok'],
+  error: ['업로드 미확인', 'kn-badge--err'],
+  rejected: ['업로드 거절', 'kn-badge--err'],
+  storage_unknown: ['저장 확인 필요', 'kn-badge--err'],
+  insertion_unknown: ['본문 확인 필요', 'kn-badge--err'],
+  not_sent: ['전송 안 함', ''],
+  interrupted: ['중단됨', ''],
+} satisfies Record<UploadQueueItemStatus, readonly [string, string]>
+
 export function UploadQueuePanel({
   items,
   uploading,
@@ -343,22 +357,8 @@ export function UploadQueuePanel({
         ${items.map((item) => html`
           <div key=${item.id} className="kn-upload-queue-row" role="listitem" data-status=${item.status}>
             <span className="kn-upload-queue-name">${item.filename}</span>
-            <span className=${`kn-badge ${
-              item.status === 'done'
-                ? 'kn-badge--ok'
-                : item.status === 'error'
-                  ? 'kn-badge--err'
-                  : item.status === 'uploading'
-                    ? 'kn-badge--info'
-                    : ''
-            }`}>
-              ${item.status === 'pending'
-                ? '대기'
-                : item.status === 'uploading'
-                  ? '업로드 중'
-                  : item.status === 'done'
-                    ? '완료'
-                    : '실패'}
+            <span className=${`kn-badge ${uploadStates[item.status][1]}`}>
+              ${uploadStates[item.status][0]}
             </span>
             ${item.error && html`<span className="kn-upload-queue-err">${item.error}</span>`}
           </div>
@@ -692,6 +692,7 @@ export function ArtifactDraftEditor({
     opts?: {
       readonly answering?: string | null
       readonly submittedDirtyTextByBlock?: Readonly<Record<string, string>>
+      readonly confirmsInsertion?: (blocks: readonly DraftBlock[]) => boolean
     },
   ): Promise<'saved' | 'conflict' | 'error'> => {
     const cur = draftRef.current
@@ -724,6 +725,9 @@ export function ArtifactDraftEditor({
       const submittedMap = opts?.submittedDirtyTextByBlock
       switch (outcome.status) {
         case 'saved': {
+          if (opts?.confirmsInsertion && (
+            outcome.rev <= expectedRev || !opts.confirmsInsertion(outcome.blocks)
+          )) return 'error'
           const mergedIds = new Set(outcome.merged)
           const clearedIds = new Set<string>()
           const peerMergedDirtyIds: string[] = []
@@ -785,6 +789,16 @@ export function ArtifactDraftEditor({
           // Refresh full view before closing conflict panel so server state and
           // save controls transition atomically when saving completes.
           const refreshed = await fetchArtifactDraft(artifactId)
+          if (opts?.confirmsInsertion) {
+            // Only continue the queue from a confirmed head in this generation.
+            if (!mountedRef.current || !refreshed.ok || refreshed.value.mode !== 'full'
+              || refreshed.value.target.artifact_id !== artifactId
+              || refreshed.value.target.generation !== cur.target.generation
+              || refreshed.value.rev < outcome.rev
+              || draftRef.current?.target.generation !== cur.target.generation) return 'error'
+            applyDraftView(refreshed.value)
+            return opts.confirmsInsertion(draftRef.current.blocks) ? 'saved' : 'error'
+          }
           if (mountedRef.current && refreshed.ok && refreshed.value.mode === 'full') {
             applyDraftView(refreshed.value)
           }
@@ -898,21 +912,22 @@ export function ArtifactDraftEditor({
     }
   }, [artifactId, applyDraftView, loadOrOpen, syncFromServer])
 
-  // Multi-file upload queue inserting Media blocks sequentially without aborting
-  // subsequent files while an earlier file's save request is in flight.
+  // Keep the queue across saves, but never append the next file to a new generation.
   const mediaUpload = useWorkspaceMediaComposer({
     value: '',
     onChange: () => {},
-    draftKey: `artifact-draft:${artifactId}`,
+    draftKey: `artifact-draft:${artifactId}:${draft?.target.generation ?? ''}`,
     disabled: !draft,
     acceptDocuments: true,
     onUploadedAttachment: async (att, file) => {
       const cur = draftRef.current
-      if (!cur) return
+      if (!cur || cur.target.artifact_id !== artifactId || cur.target.generation !== draft?.target.generation) {
+        return 'error'
+      }
       const lastTopBlock = [...cur.blocks].reverse().find((b) => b.parent === null) ?? null
       const newBlockId = generateUuidV7()
       const caption = file.name || att.filename || 'attachment'
-      await submitOps(
+      return submitOps(
         [
           {
             op: 'insert',
@@ -922,6 +937,13 @@ export function ArtifactDraftEditor({
           },
         ],
         cur.rev,
+        {
+          confirmsInsertion(blocks) {
+            const matches = blocks.filter((entry) => entry.id === newBlockId)
+            const body = matches[0]?.body
+            return matches.length === 1 && body?.kind === 'media' && body.attachment === att.id
+          },
+        },
       )
     },
   })

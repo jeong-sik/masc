@@ -1320,6 +1320,8 @@ export function mountStudio(host, bridge) {
     ui.program.value = String(program ?? '')
     ui.level.value = String(level)
     ui.pan.value = String(pan)
+    // Says why nothing is heard, also where the volume is put away.
+    ui.levelLabel.classList.toggle('is-on', level === 0)
     drawSoundText()
     ui.program.disabled = ui.level.disabled = ui.pan.disabled = busy
   }

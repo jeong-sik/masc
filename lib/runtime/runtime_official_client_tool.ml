@@ -140,10 +140,16 @@ let validate_image_inputs images =
   | _ :: _ -> check_on_pool ~name:__FUNCTION__ (fun () -> loop 0 images)
 ;;
 
+(* Both transports send the fallback as one item, even when it is empty.
+   An explicit list, including an empty one, already is the payload. *)
+let visible_blocks ~content ~content_blocks =
+  match content_blocks with
+  | None -> [ Llm_provider.Types.Text content ]
+  | Some blocks -> blocks
+;;
+
 let project_content_in_place transport ~content ~content_blocks =
-  (* DET-OK: [None] is the producer's text-only result, so [content] is the payload;
-     [Some] stays authoritative even when empty, and unsupported media error below. *)
-  let blocks = Option.value ~default:[Llm_provider.Types.Text content] content_blocks in
+  let blocks = visible_blocks ~content ~content_blocks in
   (* [Api_common.content_block_to_json] sanitizes every Text it serializes, so
      a block that reaches a provider through the canonical path can never carry
      invalid UTF-8. This path writes the client's JSON itself; without the same
@@ -238,7 +244,22 @@ let mcp_tool_result_content ~success ~content ~content_blocks =
       ]
     , true )
 
-let host_text_separator = "\n\n"
+(* The fallback and the projected items can differ. A short fallback must
+   not allow a notice to push the actual text over the client's bound. *)
+let result_text_bytes (result : dynamic_tool_result) =
+  let length s = String.length (Llm_provider.Utf8_sanitize.sanitize s) in
+  let original = length result.content in
+  match result.content_blocks with
+  | None -> original
+  | Some items ->
+    let add n (block : Llm_provider.Types.content_block) =
+      match block with
+      | Text value -> n + length value
+      | Image _ | Audio _ | Document _ | Thinking _ | ReasoningDetails _
+      | RedactedThinking _ | ToolUse _ | ToolReference _ | ToolResult _ -> n
+    in
+    max original (List.fold_left add 0 items)
+;;
 
 let append_host_text (result : dynamic_tool_result) ~text ~limit ~on_response_sent =
   (* Sanitized here for the reason [response_observer] states: it binds an
@@ -246,22 +267,18 @@ let append_host_text (result : dynamic_tool_result) ~text ~limit ~on_response_se
      client repaired would leave the original result's observer unbound. The
      limit is judged on the sanitized text because repair can make it longer. *)
   let text = Llm_provider.Utf8_sanitize.sanitize text in
-  let content = result.content ^ host_text_separator ^ text in
   let fits =
     match limit with
     | Unbounded -> true
-    | Bounded_bytes bytes -> String.length content <= bytes
+    | Bounded_bytes bytes -> result_text_bytes result + String.length text <= bytes
   in
   if not fits
   then None
   else
+    let blocks = visible_blocks ~content:result.content ~content_blocks:result.content_blocks in
     Some
       { result with
-        content
-      ; content_blocks =
-          Option.map
-            (fun blocks -> blocks @ [ Llm_provider.Types.Text text ])
-            result.content_blocks
+        content_blocks = Some (blocks @ [ Llm_provider.Types.Text text ])
       ; on_response_sent =
           Some
             (fun () ->

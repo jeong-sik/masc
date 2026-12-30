@@ -54,8 +54,8 @@ let collect ~collector ~required parents =
         gather {batch with question = Some text} rest
     | (_, Reply response) :: rest ->
         gather {batch with replies = response :: batch.replies} rest
-    | (id, Missing _) :: rest ->
-        gather {batch with missing = id :: batch.missing} rest
+    | (input_id, Missing blocked_by) :: rest ->
+        gather {batch with missing = {T.input_id; blocked_by} :: batch.missing} rest
     | (id, Batch _) :: _ -> Error (G.Invalid_declaration ("nested collection: " ^ id))
   in
   gather {question = None; replies = []; missing = []} (List.rev parents)
@@ -139,7 +139,8 @@ let evaluate ~calls ~plan:(plan:G.plan) ~question =
   let* output =
     match terminal.value with
     | Reply answer -> Ok (T.Returned (C.reference answer))
-    | Batch batch -> Ok (T.Collected (List.map C.reference batch.replies))
+    | Batch batch ->
+        Ok (T.Collected {responses = List.map C.reference batch.replies; missing = batch.missing})
     | Missing blocked -> Ok (T.Blocked blocked)
     | Original _ -> Error (G.Missing_input plan.output_id)
   in

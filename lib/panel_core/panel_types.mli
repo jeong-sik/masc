@@ -365,9 +365,17 @@ type blocked =
   | Too_few_inputs of { collector : string; shortage : skip_reason }
 [@@deriving yojson, show, eq]
 
+(** One direct input that produced no reply. A failed upstream call can
+    block several such inputs before their own models are invoked. *)
+type missing_input = {
+  input_id : string;
+  blocked_by : blocked;
+}
+[@@deriving yojson, show, eq]
+
 type output =
   | Returned of seat
-  | Collected of seat list
+  | Collected of { responses : seat list; missing : missing_input list }
   | Blocked of blocked
 [@@deriving yojson, show, eq]
 
@@ -392,7 +400,7 @@ type public_answer =
 
 type public_output =
   | One of public_answer
-  | Responses of (string * public_answer) list
+  | Responses of { responses : (string * public_answer) list; missing_count : int }
 
 type blocked_cause =
   | Call_failed of panel_failure

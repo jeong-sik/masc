@@ -384,9 +384,17 @@ type blocked =
   | Too_few_inputs of { collector : string; shortage : skip_reason }
 [@@deriving yojson, show, eq]
 
+(** One direct input that produced no reply. A failed upstream call can
+    block several such inputs before their own models are invoked. *)
+type missing_input = {
+  input_id : string;
+  blocked_by : blocked;
+}
+[@@deriving yojson, show, eq]
+
 type output =
   | Returned of seat
-  | Collected of seat list
+  | Collected of { responses : seat list; missing : missing_input list }
   | Blocked of blocked
 [@@deriving yojson, show, eq]
 
@@ -411,7 +419,7 @@ type public_answer =
 
 type public_output =
   | One of public_answer
-  | Responses of (string * public_answer) list
+  | Responses of { responses : (string * public_answer) list; missing_count : int }
 
 type blocked_cause =
   | Call_failed of panel_failure
@@ -468,8 +476,22 @@ let resolve_output evidence =
     | Ok answer -> Ok answer
     | Error _ -> Error ("failed step selected as an answer: " ^ seat_id source)
   in
+  let cause = function
+    | Failed_input source ->
+        let* outcome = lookup source in
+        (match outcome with
+         | Error reason -> Ok reason
+         | Ok _ -> Error ("successful step selected as a failure: " ^ seat_id source))
+    | Too_few_inputs {collector; shortage} ->
+        let possible = match shortage with
+          | No_panel_answers {total} -> total > 0
+          | Quorum_shortfall {answered; required} -> answered > 0 && answered < required in
+        if String.trim collector = "" || Observations.mem collector known || not possible then
+          Error "invalid collection shortfall"
+        else Ok (Collection_shortfall shortage)
+  in
   let rec collect seen acc = function
-    | [] -> Ok (Responses (List.rev acc))
+    | [] -> Ok (seen, List.rev acc)
     | source :: rest ->
         let id = seat_id source in
         if Names.mem id seen then Error ("repeated output of model step " ^ id)
@@ -477,22 +499,30 @@ let resolve_output evidence =
           let* answer = select source in
           collect (Names.add id seen) ((id, answer) :: acc) rest
   in
+  let check_missing seen {input_id; blocked_by} =
+    let* seen = seen in
+    let* _ = cause blocked_by in
+    (* The skipped step has no observation. A step which did run can be
+       missing only on account of its own failure. *)
+    let matches =
+      match blocked_by with
+      | Failed_input failed ->
+          String.equal (seat_id failed) input_id || not (Observations.mem input_id known)
+      | Too_few_inputs {collector; _} ->
+          not (String.equal collector input_id || Observations.mem input_id known)
+    in
+    if String.trim input_id = "" || Names.mem input_id seen || not matches then
+      Error ("invalid missing collection input " ^ input_id)
+    else Ok (Names.add input_id seen)
+  in
   match evidence.output with
-  | Blocked (Failed_input source) ->
-      let* outcome = lookup source in
-      (match outcome with
-       | Error cause -> Ok (Unavailable cause)
-       | Ok _ -> Error ("successful step selected as a failure: " ^ seat_id source))
-  | Blocked (Too_few_inputs {collector; shortage}) ->
-      let possible = match shortage with
-        | No_panel_answers {total} -> total > 0
-        | Quorum_shortfall {answered; required} -> answered > 0 && answered < required in
-      if String.trim collector = "" || Observations.mem collector known || not possible then
-        Error "invalid collection shortfall"
-      else Ok (Unavailable (Collection_shortfall shortage))
+  | Blocked reason -> let+ failure = cause reason in Unavailable failure
   | Returned source -> let+ answer = select source in Available (One answer)
-  | Collected [] -> Error "the output collection has no answers"
-  | Collected refs -> let+ batch = collect Names.empty [] refs in Available batch
+  | Collected {responses = []; _} -> Error "the output collection has no answers"
+  | Collected {responses; missing} ->
+      let* seen, responses = collect Names.empty [] responses in
+      let+ _ = List.fold_left check_missing (Ok seen) missing in
+      Available (Responses {responses; missing_count = List.length missing})
 
 let validate_evidence evidence = Result.map (fun _ -> ()) (resolve_output evidence)
 

@@ -1,6 +1,6 @@
 (** Values on one collection's input cables. The original question is
-    present only if it was explicitly connected. Failed sources supply IDs
-    without error details. Replies retain their relative cable order. *)
+    present only if it was explicitly connected. Only the IDs of missing inputs reach a model.
+    Their causes remain in the execution record. Replies retain their relative cable order. *)
 type response =
   | Text of Panel_types.panel_answer
   | Analysis of string * Panel_attribution.checked
@@ -8,7 +8,7 @@ type response =
 type t = {
   question : string option;
   replies : response list;
-  missing : string list;
+  missing : Panel_types.missing_input list;
 }
 
 let reference = function
@@ -32,7 +32,8 @@ let response_json = function
       ]
 
 let to_yojson {question; replies; missing} =
-  let fields = ["missing", strings missing; "responses", `List (List.map response_json replies)] in
+  let ids = List.map (fun (row : Panel_types.missing_input) -> row.input_id) missing in
+  let fields = ["missing", strings ids; "responses", `List (List.map response_json replies)] in
   match question with
   | None -> `Assoc fields
   | Some text -> `Assoc (("question", `String text) :: fields)

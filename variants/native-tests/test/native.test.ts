@@ -8,9 +8,12 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { transform } from 'esbuild'
+import { compose } from '../src/compose.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
 import type { Area, LayoutBox } from '../src/eyes/layout.ts'
-import { renamed } from '../src/native/named-font.ts'
+import { draw } from '../src/eyes/look.ts'
+import type { Pixels } from '../src/eyes/png.ts'
+import { ownFont } from '../src/native/own-font.ts'
 import { ungridded } from '../src/native/plain.ts'
 import { type Node, type Screen, turned, withEach } from '../src/native/screen.ts'
 import { koreanSpace } from '../src/native/spaces.ts'
@@ -48,6 +51,9 @@ const PAGE = `<style>
   table { width: 100%; border-collapse: collapse }
   td { padding: 6px 0; border-top: 1px solid #dca }
   td:last-child { width: 80px; text-align: right }
+  details { padding: 12px 0; border-top: 1px solid #dca }
+  summary { display: flex; justify-content: space-between; font-weight: 700 }
+  details p { margin-top: 8px; padding-left: 12px; border-left: 3px solid #b06c34 }
 </style>
 <main>
   <header><h1>밤새 부푼 빵을 아침 여덟 시에 엽니다</h1><p>오늘은 식빵 마흔 개와 바게트 스무 개를 구웠습니다. 남은 빵은 저녁에 반값으로 팝니다.</p></header>
@@ -63,6 +69,10 @@ const PAGE = `<style>
   "bread": "a loaf that takes the whole night to rise", "left": 12
 }</pre>
   <table><tr><td>식빵</td><td>40</td></tr><tr><td>바게트</td><td>20</td></tr></table>
+  <section>
+    <details open><summary>몇 시에 여나요?<b>−</b></summary><p>아침 여덟 시에 엽니다.</p></details>
+    <details><summary>맡아 두나요?<b>+</b></summary><p>오후 두 시까지 맡아 둡니다. 그 뒤에는 저녁 손님에게 반값으로 팝니다.</p><p>단체는 사흘 전에 알려 주세요.</p></details>
+  </section>
 </main>`
 
 /** Where every element lies, by the name that `named` reads off it. */
@@ -76,17 +86,61 @@ const withoutGrids = (screen: Screen): Screen => {
   const plain = (node: Node): Node => withEach(node.is === 'grid' ? ungridded(node, () => undefined) : node, plain)
   return turned(screen, plain)
 }
+const jobOf = (html: string) => ({ html, lang: 'ko', foundation: undefined, parts: [], assets: new Map(), frames: [] })
 
 test('what was read on one phone lies on every other as the page does there', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
   t.after(() => eyes.close())
-  const jobOf = (html: string) => ({ html, lang: 'ko', foundation: undefined, parts: [], assets: new Map(), frames: [] })
   const { screen } = screenOf(await hand.layout(jobOf(PAGE), frame), { frame, pictureAt: () => undefined })
   for (const [what, tree] of [['with grids', screen], ['of rows and columns alone', withoutGrids(screen)]] as const) for (const width of ['360', '390', '430']) {
     const was = areas(await hand.layout(jobOf(PAGE), frameOf(width)), box => box.mark), is = areas(await hand.layout(jobOf(laidAgain(tree, false)), frameOf(width)), box => box.attributes[AT])
     assert.ok(is.size > 30, `only ${is.size} elements of the page are in the tree`)
     const away = [...is].flatMap(([mark, at]) => { const page = was.get(mark); return page && (['x', 'y', 'w', 'h'] as const).every(side => Math.abs(at[side] - page[side]) <= 1) ? [] : [`${mark} ${JSON.stringify(page)} came to ${JSON.stringify(at)}`] })
     assert.deepEqual(away, [], `${what}, on ${width}`)
+  }
+})
+
+test('a title is told of that changes when its part opens, and no other', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390')
+  t.after(() => eyes.close())
+  const read = await openHand(eyes, noFonts).layout(jobOf(`<style>summary { list-style: none } .turns summary::after { content: "+"; transition: rotate .2s } .turns[open] summary::after { rotate: 45deg }</style>
+    <details name="one" open><summary>몇 시에 여나요?</summary><p>아침 여덟 시에 엽니다.</p></details><details name="one" class="turns"><summary>맡아 두나요?</summary><p>오후 두 시까지 맡아 둡니다.</p></details>`), frame)
+  const parts: string[] = [], titles: string[] = [], see = (node: Node): Node => { if (node.is === 'column' && node.folds) parts.push(node.folds); return withEach(node, see) }
+  const walk = (box: LayoutBox): void => { if (box.tag === 'summary') titles.push(box.mark!); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
+  walk(read)
+  const { screen, lost } = screenOf(read, { frame, pictureAt: () => undefined })
+  turned(screen, see)
+  assert.deepEqual([parts, lost.map(({ what }) => what.split(':')[0])], [['open', 'closed'], [titles[1]]])
+})
+
+/** What lies behind things: a band at one end, lines and points that come again, and a light that begins somewhere. */
+const GROUNDS = `<style>
+  * { box-sizing: border-box; margin: 0 }
+  main { display: grid; gap: 12px; padding: 20px }
+  i { height: 72px }
+  .band { border: 2px solid #b06c34; border-radius: 18px; background: linear-gradient(90deg, #b06c34, #2b1a10) 100% 0 / 40% 8px no-repeat, #faf3e6 }
+  .paper { background: linear-gradient(#0000 23px, #b06c34 23px) 0 5px / 100% 24px, #faf3e6 }
+  .dots { border: 3px solid #2b1a10; background: radial-gradient(circle at 3px 3px, #b06c34 2px, #0000 2px) 5px 7px / 16px 16px }
+  .marks { background: linear-gradient(90deg, #2b1a10 1px, #0000 1px) 0 0 / 25% 100% }
+  .light { background: radial-gradient(circle at 20% 30%, #b06c34, #faf3e6 60%) }
+  .strip { background: repeating-linear-gradient(45deg, #dca 0 6px, #fff 6px 12px) }
+</style><main>${'band paper dots marks light strip'.replace(/\w+/g, '<i class="$&"></i>')}</main>`
+
+test('what lies behind things is laid on every phone as the page has it there', { ...drawing, timeout: 120_000 }, async t => {
+  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390'), job = jobOf(GROUNDS)
+  t.after(() => eyes.close())
+  const { screen, lost } = screenOf(await hand.layout(job, frame), { frame, pictureAt: () => undefined }), THINGS = 6, TOP = 20, HIGH = 72, EVERY = 84, SEEN = 32
+  assert.deepEqual(lost, [])
+  const pointsOf = async (html: string, width: number): Promise<Pixels> => {
+    const drawn = await draw(eyes, html)
+    try { await drawn.wants(frameOf(`${width}`)); return await drawn.pixels({ x: 0, y: 0, width, height: TOP + THINGS * EVERY }) } finally { await drawn.close() }
+  }
+  for (const width of [360, 390, 430]) {
+    const [was, is] = await Promise.all([pointsOf(compose({ ...job, css: '' }).leaving(''), width), pointsOf(laidAgain(screen, true), width)]), row = width * was.channels
+    assert.equal(is.data.length, was.data.length)
+    // One thing after the other, so that none of them hides among the others.
+    const away = Array.from({ length: THINGS }, (_, i) => { const from = (TOP + i * EVERY) * row, to = from + HIGH * row; return was.data.subarray(from, to).reduce((n, one, at) => n + (Math.abs(one - is.data[from + at]!) > SEEN ? 1 : 0), 0) / (to - from) })
+    assert.ok(away.every(share => share < 0.01), `on ${width}, of each of them so much has another colour: ${away.map(share => share.toFixed(3)).join(', ')}`)
   }
 })
 
@@ -102,10 +156,11 @@ const words = (...all: number[]): Buffer => { const data = Buffer.alloc(2 * all.
 const tag = (name: string): number[] => [name.charCodeAt(0) << 8 | name.charCodeAt(1), name.charCodeAt(2) << 8 | name.charCodeAt(3)]
 /** Its glyphs are nothing, a space, and the space of Korean. */
 const SPACE = 1, KOREAN_SPACE = 2, WIDTHS = [500, 224, 280]
+const EM = 1000
 const bread = (): Buffer => fontOf({
   // One letter, U+0020, by a table of format 4.
   'cmap': words(0, 1, 3, 1, 0, 12, 4, 32, 0, 4, 4, 1, 0, 0x20, 0xffff, 0, 0x20, 0xffff, SPACE - 0x20, 1, 0, 0),
-  'head': Buffer.concat([words(1, 0, 1, 0, 0, 0, 0x5f0f, 0x3cf5, 0, 1000), Buffer.alloc(34)]), 'hhea': words(1, 0, 900, -300, 0, 500, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, WIDTHS.length), 'hmtx': words(...WIDTHS.flatMap(width => [width, 0])),
+  'head': Buffer.concat([words(1, 0, 1, 0, 0, 0, 0x5f0f, 0x3cf5, 0, EM), Buffer.alloc(34)]), 'OS/2': Buffer.alloc(96), 'hhea': words(1, 0, 900, -300, 0, 500, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, WIDTHS.length), 'hmtx': words(...WIDTHS.flatMap(width => [width, 0])),
   'name': Buffer.concat([words(0, 1, 18, 3, 1, 0x409, 13, 8, 0), Buffer.from('OFL!', 'utf16le').swap16()]),
   // For Korean the feature `locl` sets the one space in the place of the other.
   'GSUB': words(
@@ -114,11 +169,14 @@ const bread = (): Buffer => fontOf({
   ),
 })
 
-test('a file for a phone is called by its weight, has the space of Korean, and is a whole font', () => {
-  const font = openFont(bread()), space = koreanSpace(font)
+test('a file for a phone is called by its weight, has the space of Korean, stands as high as the page has it, and is a whole font', () => {
+  const font = openFont(bread()), space = koreanSpace(font), level = { scale: 1.1, above: 0.9, below: 0.3 }
   assert.deepEqual(space, { glyph: SPACE, width: WIDTHS[KOREAN_SPACE] })
-  const made = openFont(renamed(font, { family: 'Slow Bread', style: 'Bold', postscript: 'SlowBread-Bold' }, space)), { bytes, tables } = made, at = (name: string, offset: number) => bytes.readUInt16BE(tables.get(name)! + offset)
+  const made = openFont(ownFont(font, { names: { family: 'Slow Bread', style: 'Bold', postscript: 'SlowBread-Bold' }, space, level })), { bytes, tables } = made, at = (name: string, offset: number) => bytes.readUInt16BE(tables.get(name)! + offset)
   assert.deepEqual([at('hmtx', 4 * SPACE), at('hmtx', 0)], [WIDTHS[KOREAN_SPACE], WIDTHS[0]])
+  // Of letters that a page sets at one px: how large they come out, and how far a line goes over and under them.
+  const em = at('head', 18), far = (name: string, offset: number) => bytes.readInt16BE(tables.get(name)! + offset) / em, near = (all: readonly number[]) => all.map(n => n.toFixed(2)), { scale, above, below } = level
+  assert.deepEqual(near([EM / em, far('hhea', 4), far('hhea', 6), far('OS/2', 68), far('OS/2', 70)]), near([scale, above * scale, -below * scale, above * scale, -below * scale]))
   const names = new Map(Array.from({ length: at('name', 2) }, (_, i) => { const row = 6 + 12 * i, from = tables.get('name')! + at('name', 4) + at('name', row + 10); return [at('name', row + 6), Buffer.from(bytes.subarray(from, from + at('name', row + 8))).swap16().toString('utf16le')] as const }))
   // The licence stays what it was.
   assert.deepEqual([names.get(6), names.get(16), names.get(17), names.get(13)], ['SlowBread-Bold', 'Slow Bread', 'Bold', 'OFL!'])

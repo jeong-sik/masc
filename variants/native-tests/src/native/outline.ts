@@ -69,9 +69,9 @@ const typeIn = (all: ReadonlyMap<string, string>): Type => ({
 })
 /** The words of a drawing, and how they are set. */
 export const typesDrawn = (svg: string): readonly { readonly text: string; readonly type: Type }[] => [...svg.matchAll(WORDS)].map(([, tag = '', text = '']) => ({ text: plain(text), type: typeIn(readIn(tag)) }))
-/** `drawnBy` is the font of a letter, and how many times its size it draws that. Words with a letter that no font has stay as they are. */
-export const outlined = (svg: string, drawnBy: (type: Type, letter: string) => { readonly font: Font; readonly scale: number } | undefined): string => svg.replace(WORDS, (whole, tag: string, text: string) => {
+/** `drawnBy` is the font of a letter. Words with a letter that no font has stay as they are. */
+export const outlined = (svg: string, drawnBy: (type: Type, letter: string) => Font | undefined): string => svg.replace(WORDS, (whole, tag: string, text: string) => {
   const all = readIn(tag), type = typeIn(all), [xs, ys] = ['x', 'y'].map(name => (all.get(name) ?? '').split(' ').map(Number)) as [number[], number[]]
-  const paths = [...plain(text)].map((letter, i) => { const by = drawnBy(type, letter); return !letter.trim() ? '' : by && pathOf(by.font, letter, type.size * by.scale, xs[i] ?? 0, ys[i] ?? 0) })
+  const paths = [...plain(text)].map((letter, i) => { const by = drawnBy(type, letter); return !letter.trim() ? '' : by && pathOf(by, letter, type.size, xs[i] ?? 0, ys[i] ?? 0) })
   return paths.includes(undefined) ? whole : `<path${tag.replace(/ (x|y|font-[a-z]+)="[^"]*"/g, '')} d="${paths.join('')}"/>`
 })

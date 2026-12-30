@@ -93,7 +93,7 @@ export async function nativeOf({ name, phone: { frame, layout, fonts }, values, 
   const made = new Map([...faces.values()].map(face => [`fonts/${face.file}`, face]))
   for (const [file, { font }] of made) files.set(file, font.bytes)
   const at = (folder: string) => (one: Loss): Loss => (one.in.includes('/') ? one : { ...one, in: `${folder}${one.in}` })
-  const renamed = [...made].flatMap(([file, { family, isMade, postscript }]): Loss[] => (isMade && !postscript.startsWith(`${family.replace(/[^A-Za-z\d]/g, '')}-`) ? [{ in: file, what: family, outcome: 'approximated', say: 'It is one weight of that font. The licence keeps the name for the whole font, so this file has another.' }] : []))
+  const renamed = [...made].flatMap(([file, { family, isMade, postscript }]): Loss[] => (isMade && !postscript.startsWith(`${family.replace(/[^A-Za-z\d]/g, '')}-`) ? [{ in: file, what: family, outcome: 'approximated', say: 'This file was made of that font, and the licence keeps the name for the font itself.' }] : []))
   const night: Loss[] = values && !frame.dark && [...values.values()].some(value => value.dark) ? [{ in: SCREEN_JSON, what: 'the colours of a dark screen', outcome: 'dropped', say: 'The code for apps has those of a light one, and shows them on a dark phone as well.' }] : []
   return {
     files, asks: [...new Set([...swift.fonts.map(face => `fonts/${face.file}`), ...swift.pictures.map(file => `pictures/${file}`)])],

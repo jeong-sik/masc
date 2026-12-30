@@ -1,6 +1,6 @@
 // Lays a screen out again from its tree alone, for tests: where everything
 // comes to lie as it did, the tree says enough for a toolkit to do the same.
-import type { Across, Edge, Free, Inset, Look, Node, Paint, Part, Run, Screen, Sides, Size, Track, Type } from '../../src/native/screen.ts'
+import type { Across, Edge, Edges, Free, Inset, Look, Node, Paint, Part, Run, Screen, Sides, Size, Stack, Track, Type } from '../../src/native/screen.ts'
 
 export const AT = 'data-at'
 type Way = 'row' | 'column' | 'grid' | 'free'
@@ -11,12 +11,14 @@ const text = (words: string) => words.replaceAll('&', '&amp;').replaceAll('<', '
 const share = ({ of, and = 0 }: Part) => (and ? `calc(${of * 100}% + ${px(and)})` : `${of * 100}%`)
 const sides = ({ top, right, bottom, left }: Sides) => [top, right, bottom, left].map(px).join(' ')
 
+const long = (size: Size) => (size.is === 'fixed' ? px(size.px) : size.is === 'part' ? share(size) : '100%')
 const paint = (one: Paint): string => {
   switch (one.is) {
     case 'colour': return `linear-gradient(${one.colour}, ${one.colour})`
     case 'linear': return `${one.every ? 'repeating-' : ''}linear-gradient(${one.angle}deg, ${one.stops.map(s => `${s.colour} ${one.every ? px(s.at * one.every) : `${s.at * 100}%`}`).join(', ')})`
-    case 'radial': return `radial-gradient(at ${one.x * 100}% ${one.y * 100}%, ${one.stops.map(s => `${s.colour} ${s.at * 100}%`).join(', ')})`
+    case 'radial': return `radial-gradient(${one.circle ? 'circle ' : ''}at ${one.x * 100}% ${one.y * 100}%, ${one.stops.map(s => `${s.colour} ${s.at * 100}%`).join(', ')})`
     case 'picture': return 'none'
+    case 'tiles': return `${paint(one.of)} ${px(one.x)} ${px(one.y)}${one.size ? ` / ${long(one.size.width)} ${long(one.size.height)}` : ''} ${one.across ? 'repeat' : 'no-repeat'} ${one.down ? 'repeat' : 'no-repeat'} border-box`
   }
 }
 const edge = (one: Edge | undefined) => (one ? `${px(one.width)} ${one.dashed ? 'dashed' : 'solid'} ${one.colour}` : '0 none')
@@ -54,15 +56,16 @@ function sized(node: Node, way: Way, across: Across): string[] {
   ]
 }
 
-const inset = (at: Inset) => ('px' in at ? px(at.px) : `${at.part * 100}%`)
+/** Told from the edge of what it stands on, which a browser counts from the inside of. */
+const inset = (at: Inset, edge: Edge | undefined) => ('px' in at ? px(at.px - (edge?.width ?? 0)) : `${at.part * 100}%`)
 /** `turns` is left out where only the places are read: a page tells of what is turned by the box around it. */
 export function laidAgain(screen: Screen, turns: boolean): string {
-  const free = ({ from, node, held }: Free, z: number): string => element(node, 'free', 'start', [`position:${held ? 'fixed' : 'absolute'}`, `z-index:${z}`, ...Object.entries(from).map(([side, at]) => `${side}:${inset(at)}`)])
+  const free = ({ from, node, held }: Free, z: number, edges: Edges = {}): string => element(node, 'free', 'start', [`position:${held ? 'fixed' : 'absolute'}`, `z-index:${z}`, ...Object.entries(from).map(([side, at]) => `${side}:${inset(at, edges[side as keyof Edges])}`)])
   const inner = (node: Node): readonly [styles: string[], held: string] => {
     switch (node.is) {
       case 'row': case 'column': return [
         ['display:flex', `flex-direction:${node.is}`, `gap:${px(node.is === 'row' ? node.wraps ?? 0 : node.gap)} ${px(node.is === 'row' ? node.gap : 0)}`, `justify-content:${said(node.along)}`, `align-items:${said(node.across)}`, ...(node.wraps === undefined ? [] : ['flex-wrap:wrap']), ...(node.scrolls ? ['overflow-x:auto'] : [])],
-        node.kids.map(kid => element(kid, node.is, node.across)).join(''),
+        heldIn(node.kids.map(kid => element(kid, node.is, node.across)), node),
       ]
       case 'grid': return [
         ['display:grid', `grid-template-columns:${node.columns.map(track).join(' ')}`, `gap:${px(node.gapY)} ${px(node.gapX)}`],
@@ -77,10 +80,15 @@ export function laidAgain(screen: Screen, turns: boolean): string {
       case 'field': return [[...type(node.type)], text(node.value || node.hint || ' ')]
     }
   }
+  /** What is closed takes no room, and lies as it does once it is open. */
+  function heldIn([title = '', ...rest]: readonly string[], { folds, gap, across }: Stack): string {
+    if (folds !== 'closed') return [title, ...rest].join('')
+    return `${title}<div style="height:0;margin-top:${px(-gap)}"><div style="display:flex;flex-direction:column;align-items:${said(across)};gap:${px(gap)};padding-top:${px(gap)}">${rest.join('')}</div></div>`
+  }
   function element(node: Node, way: Way, across: Across, more: readonly string[] = []): string {
     const { mark, look, pad, over, under } = node, { edges } = look, [styles, held] = inner(node), inside = (side: keyof Sides) => Math.max(0, pad[side] - (edges[side]?.width ?? 0))
     const all = ['box-sizing:border-box', ...(more.some(s => s.startsWith('position')) ? [] : ['position:relative']), ...(under.length ? ['isolation:isolate'] : []), ...sized(node, way, across), ...looks(look, turns), `padding:${sides({ top: inside('top'), right: inside('right'), bottom: inside('bottom'), left: inside('left') })}`, ...styles, ...more]
-    return `<div${mark === undefined ? '' : ` ${AT}="${mark}"`} style="${text(all.join(';'))}">${under.map(one => free(one, -1)).join('')}${held}${over.map((one, i) => free(one, i + 1)).join('')}</div>`
+    return `<div${mark === undefined ? '' : ` ${AT}="${mark}"`} style="${text(all.join(';'))}">${under.map(one => free(one, -1, edges)).join('')}${held}${over.map((one, i) => free(one, i + 1, edges)).join('')}</div>`
   }
   const { ground, lang, body, over, under } = screen
   return `<!doctype html><html lang="${lang}"><meta charset="utf-8"><style>*{margin:0;padding:0} svg{display:block;width:100%;height:100%} html{background:${ground}} body{position:relative;min-height:100vh;display:flex;flex-direction:column;align-items:stretch}</style><body>${under.map(one => free(one, -1)).join('')}${element(body, 'column', 'stretch')}${over.map((one, i) => free(one, i + 1)).join('')}</body></html>`

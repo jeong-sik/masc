@@ -1,7 +1,7 @@
 // The columns of a grid, and the cell that each thing in it came to lie in.
 import type { Area, LayoutBox } from '../eyes/layout.ts'
-import { listed, px } from './looks.ts'
 import type { Grid, Track } from './screen.ts'
+import { listed, px } from './styles.ts'
 
 const trackOf = (value: string, came: number): Track => {
   const [, most] = /^minmax\((.*)\)$/s.exec(value) ? listed(value.slice('minmax('.length, -1)) : [undefined, value], is = most ?? value

@@ -1,6 +1,6 @@
 // The colours and the fonts of a screen, under names that its code uses.
 import type { Hex } from '../../colour.ts'
-import { block, call, type Code, naming, thousandth, weightName } from '../code.ts'
+import { block, type Code, naming, weightName } from '../code.ts'
 import type { Type } from '../screen.ts'
 import { faceKey, type Typeface } from '../typeface.ts'
 import { nameFor, quoted } from './code.ts'
@@ -32,7 +32,7 @@ export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap
     '// The colours and the fonts of this design.', ...(used.size ? ['import CoreText'] : []), 'import SwiftUI', '',
     ...(inks.size ? [...block('enum Colors', [...inks].toSorted(([, a], [, b]) => (a < b ? -1 : 1)).map(([hex, name]) => `static let ${name} = ${literal(hex)}`)), ''] : []),
     ...(used.size ? [...block('enum Faces', [
-      ...[...used.values()].map(({ name, face: one }) => `static let ${name} = ${call('Face', [quoted(one.postscript), `scale: ${thousandth(one.scale)}`, one.middle !== undefined && `middle: ${thousandth(one.middle)}`])}`), '',
+      ...[...used.values()].map(({ name, face: one }) => `static let ${name} = Face(${quoted(one.postscript)})`), '',
       '/// Takes the files of the fonts into the app, once.',
       'static func load() { files }',
       ...block('private static let files: Void =', block(`for file in [${[...new Set([...used.values()].map(({ face: one }) => quoted(one.file)))].join(', ')}]`, ['if let url = Bundle.design.url(forResource: file, withExtension: nil) { CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) }']), '}()'),

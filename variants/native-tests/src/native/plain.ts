@@ -41,6 +41,13 @@ function widthOf(tracks: readonly Track[], came: readonly number[], gap: number)
   return share ? { is: 'fill', share, ...(px ? { from: px } : {}) } : { is: 'fixed', px }
 }
 
+/** In a row nothing gets a share before it has what it keeps free inside, and in a grid that is a part of its share. So one that keeps more than the others stands in a cell of its own. */
+function evened(kids: readonly Node[]): readonly Node[] {
+  const more = kids.map(({ width, pad }) => (width.is !== 'fill' || !width.share || typeof (width.from ?? 0) !== 'number' ? undefined : Math.max(0, pad.left + pad.right - ((width.from as number | undefined) ?? 0)) / width.share)), all = more.filter(n => n !== undefined)
+  if (all.length < 2 || Math.max(...all) - Math.min(...all) < 0.1) return kids
+  return kids.map((kid, i): Node => (more[i] ? { ...PLAINLY, ...(kid.at ? { at: kid.at } : {}), is: 'column', gap: 0, along: 'start', across: 'stretch', scrolls: false, width: kid.width, height: FILLS, kids: [{ ...kid, width: FILLS }] } : kid))
+}
+
 const alongOf = (across: Cell['y']): Along => (across === 'center' || across === 'end' ? across : 'start')
 const endOf = (across: Cell['x']): End | 'stretch' => (across === 'baseline' ? 'start' : across)
 /** A cell of its own around something, where that is not as wide as the cell. */
@@ -94,7 +101,7 @@ function rowsOf(cells: readonly Cell[], first: number, tracks: readonly Track[],
       }
     }
     upTo(first + tracks.length)
-    return { is: 'row', gap: grid.gapX, along: 'start', across: 'stretch', scrolls: false, kids }
+    return { is: 'row', gap: grid.gapX, along: 'start', across: 'stretch', scrolls: false, kids: evened(kids) }
   }
   const [only, second] = rows
   if (only && !second) return row(only)

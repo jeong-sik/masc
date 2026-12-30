@@ -3,7 +3,7 @@
 // by itself, and has no grid.
 import type { Hex } from '../../colour.ts'
 import type { Across, Along, Edge, Look, Node, Paint, Part, Sides, Size, Words } from '../screen.ts'
-import { Said, type Style, type Value } from './code.ts'
+import type { Style, Value } from './code.ts'
 
 export type Ink = (colour: Hex) => Value
 /** What a view stands in, and by what that sets it across. `hugs` is a column that is only as high as what it holds. */
@@ -52,10 +52,10 @@ export function padded({ pad, look: { edges } }: Pick<Node, 'pad' | 'look'>): St
 }
 
 const percent = (n: number) => `${Math.round(n * 1000) / 10}%`
-/** None for a picture, which is a view of its own, and for a gradient that comes again. */
+/** None for what is a view of its own there: a picture, and a gradient that comes again. */
 export const gradientOf = (paint: Paint): string | undefined =>
   (paint.is === 'linear' && paint.every === undefined ? `linear-gradient(${Math.round(paint.angle * 100) / 100}deg, ${paint.stops.map(s => `${s.colour} ${percent(s.at)}`).join(', ')})`
-    : paint.is === 'radial' ? `radial-gradient(ellipse farthest-corner at ${percent(paint.x)} ${percent(paint.y)}, ${paint.stops.map(s => `${s.colour} ${percent(s.at)}`).join(', ')})` : undefined)
+    : paint.is === 'radial' ? `radial-gradient(${paint.circle ? 'circle' : 'ellipse'} farthest-corner at ${percent(paint.x)} ${percent(paint.y)}, ${paint.stops.map(s => `${s.colour} ${percent(s.at)}`).join(', ')})` : undefined)
 
 export function wornBy({ ground, edges, corners, shades, opacity, cuts, turn }: Look, ink: Ink): Style {
   const [a, b, c, d] = corners, sides = Object.entries(edges) as readonly (readonly [string, Edge])[], first = sides[0]?.[1], colour = ground.findLast(one => one.is === 'colour'), images = ground.flatMap(one => gradientOf(one) ?? [])
@@ -71,4 +71,3 @@ export function wornBy({ ground, edges, corners, shades, opacity, cuts, turn }: 
     } : {}),
   }
 }
-export { Said }

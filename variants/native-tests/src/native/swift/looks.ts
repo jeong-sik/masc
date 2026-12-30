@@ -1,9 +1,9 @@
 // What something wears, as changes to a SwiftUI view.
 import type { Hex } from '../../colour.ts'
 import type { Area } from '../../eyes/layout.ts'
-import { block, call, type Code, number, thousandth } from '../code.ts'
-import type { Miss } from '../looks.ts'
-import type { Corners, Edge, Look, Paint, Shade } from '../screen.ts'
+import { block, call, type Code, fine, number, thousandth } from '../code.ts'
+import type { Corners, Edge, Look, Paint, Shade, Size } from '../screen.ts'
+import type { Miss } from '../styles.ts'
 
 /** The name or the value of a colour in Swift. */
 export type Ink = (colour: Hex) => string
@@ -17,17 +17,23 @@ export function shapeOf(corners: Corners, at: Pick<Area, 'w' | 'h'> | undefined)
   return `RoundedRectangle(cornerRadius: ${number(a)}, style: .circular)`
 }
 
+export const farOf = (size: Size): string => (size.is === 'fixed' ? `.points(${number(size.px)})` : `.part(${size.is === 'part' ? fine(size.of) : 1})`)
 const paintOf = (paint: Paint, ink: Ink, pictureOf: (name: string) => string): Code => {
   const stops = 'stops' in paint ? `[${paint.stops.map(s => `(${ink(s.colour)}, ${thousandth(s.at)})`).join(', ')}]` : ''
   switch (paint.is) {
     case 'colour': return [ink(paint.colour)]
     case 'linear': return [call('Slope', [`angle: ${number(paint.angle)}`, paint.every !== undefined && `every: ${number(paint.every)}`, stops])]
-    case 'radial': return [call('Glow', [`x: ${number(paint.x)}`, `y: ${number(paint.y)}`, stops])]
+    case 'radial': return [call('Glow', [`x: ${thousandth(paint.x)}`, `y: ${thousandth(paint.y)}`, paint.circle && 'circle: true', stops])]
     case 'picture': {
       const image = pictureOf(paint.picture)
       // One that covers all of it is larger than it, and would show around it.
       if (paint.fit === 'cover') return [`Color.clear.overlay { ${image}.resizable().scaledToFill() }.clipped()`]
-      return [paint.tiled ? `${image}.resizable(resizingMode: .tile)` : paint.fit === 'none' ? `${image}.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).clipped()` : `${image}.resizable()${paint.fit === 'contain' ? '.scaledToFit()' : ''}`]
+      return [`${image}.resizable()${paint.fit === 'contain' ? '.scaledToFit()' : ''}`]
+    }
+    case 'tiles': {
+      const { of, size, x, y, across, down } = paint
+      if (!size) return of.is === 'picture' ? [`${pictureOf(of.picture)}.resizable(resizingMode: .tile)`] : paintOf(of, ink, pictureOf)
+      return block(call('Tiles', [`width: ${farOf(size.width)}`, `height: ${farOf(size.height)}`, x !== 0 && `x: ${number(x)}`, y !== 0 && `y: ${number(y)}`, !across && 'across: false', !down && 'down: false']), paintOf(of, ink, pictureOf))
     }
   }
 }

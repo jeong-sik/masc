@@ -45,7 +45,7 @@ export function openNumbers(): Numbers {
     return { text, left }
   }
 
-  const DOTS: Readonly<Record<string, string>> = { disc: '•', circle: '◦', square: '▪' }
+  const DOTS: Readonly<Record<string, string>> = { 'disc': '•', 'circle': '◦', 'square': '▪', 'disclosure-closed': '▸', 'disclosure-open': '▾' }
   const nth = (e: Element): number => {
     const list = e.parentElement, all = [...(list?.children ?? [])].filter(one => getComputedStyle(one).display.includes('list-item')), i = all.indexOf(e)
     if (list instanceof HTMLOListElement && list.reversed) return (list.hasAttribute('start') ? list.start : all.length) - i

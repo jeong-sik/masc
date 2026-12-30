@@ -1,7 +1,7 @@
 // Writes the code of a screen in SwiftUI from its tree.
 import { block, call, type Code, fine, indented, naming, number } from '../code.ts'
-import type { Miss } from '../looks.ts'
-import { type Across, type Drawing, type End, type Field, type Free, type Grid, type Inset, isBare, leadOf, NARROWEST, type Node, type Part, type Run, type Screen, type Sides, type Size, type Stack, type Track, type Type, type Words } from '../screen.ts'
+import { type Across, type Drawing, type Edges, type End, type Field, type Free, type Grid, type Inset, isBare, leadOf, NARROWEST, type Node, type Part, type Run, type Screen, type Sides, type Size, type Stack, type Track, type Type, type Words } from '../screen.ts'
+import type { Miss } from '../styles.ts'
 import { changed, nameFor, quoted } from './code.ts'
 import { type Ink, wornBy } from './looks.ts'
 
@@ -18,12 +18,14 @@ export interface Names {
 /** Where a view stands. */
 type Way = 'column' | 'row' | 'flex' | 'grid' | 'free'
 interface Views { readonly name: string; readonly code: Code }
-export interface Written { readonly body: Code; readonly views: readonly Views[]; readonly states: readonly string[]; readonly held: Code }
+/** `held` is what stays on the screen while the page moves, on the page and behind it. */
+export interface Written { readonly body: Code; readonly views: readonly Views[]; readonly states: readonly string[]; readonly held: { readonly over: Code; readonly under: Code } }
 
 /** So many lines of one view are easier to read, and to check for the compiler, under a name of their own. */
 const LONG = 26
 const ACROSS_ROW: Readonly<Record<Across, string>> = { start: '.top', center: '.center', end: '.bottom', stretch: '.top', baseline: '.firstTextBaseline' }
 const ACROSS_COLUMN: Readonly<Record<Across, string>> = { start: '.leading', center: '.center', end: '.trailing', stretch: '.leading', baseline: '.leading' }
+const LEVELS = 6
 const X = { start: 'leading', center: '', end: 'trailing' } as const, Y = { start: 'top', center: '', end: 'bottom' } as const
 
 const corner = (x: End, y: End): string => { const [a, b] = [Y[y], X[x]]; return `.${a && b ? a + b[0]!.toUpperCase() + b.slice(1) : a || b || 'center'}` }
@@ -50,7 +52,7 @@ export function paddingOf(sides: Sides): string[] {
 const partOf = ({ of, and }: Part): string => (and === undefined ? fine(of) : `Share(${fine(of)}, and: ${number(and)})`)
 const trackOf = (track: Track): string => (track.is === 'fixed' ? `.fixed(${number(track.px)})` : track.is === 'part' ? `.part(${fine(track.of)})` : track.is === 'hug' ? '.content' : track.share ? `.share(${number(track.share)})` : '.auto')
 
-export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing, picture, tells }: Names, missAt: (node: Node) => Miss): Written {
+export function writeScreen({ frame, body, over, under }: Screen, { ink, face, drawing, picture, tells }: Names, missAt: (node: Node) => Miss): Written {
   const views: Views[] = [], states: string[] = [], free = naming()
 
   // -- Words --
@@ -59,6 +61,7 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
   const wordsOf = (node: Words): Code => {
     const { runs, align, straight, mostRows, rows } = node, first = runs[0]!, line = `line: ${number(leadOf(runs))}`
     if (runs.some(run => run.ground)) missAt(node)('a colour behind a few words', 'They stand on the same ground as the others.')
+    if (runs.some(run => run.to !== undefined)) missAt(node)('a link among other words', 'It looks like one, and leads nowhere yet.')
     const set = runs.length === 1 && !first.raised ? changed([`Text(${quoted(first.text)})`], [`.set(${[...styled(first), line].join(', ')})`]) : [...['Text(of:', ...indented(runs.map((run, i) => runOf(run) + (i < runs.length - 1 ? ',' : ''))), ')'], `.set(${face(first.type)}, ${number(first.type.size)}, ${line})`]
     return changed(set, [...(align !== 'start' && !(straight && rows === 1) ? [`.multilineTextAlignment(.${align === 'center' ? 'center' : 'trailing'})`] : []), ...(mostRows ? [`.lineLimit(${mostRows})`] : straight ? ['.fixedSize(horizontal: true, vertical: false)'] : [])])
   }
@@ -88,10 +91,12 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
     // What is spread over a row makes that as wide as it can get.
     return node.is === 'words' ? node.align === 'start' : node.is === 'column' ? begins(node.across) : node.is === 'row' ? (node.along === 'start' || (node.along === 'between' && node.kids.length > 1)) && !node.scrolls : false
   }
-  /** An HStack gives the same as a browser where at most one thing gives way to the others. */
+  /** What it has before the room is shared. */
+  const baseOf = ({ width, pad }: Node): 'content' | number | Part => { const from = isFill(width) ? width.from ?? 0 : 0; return typeof from === 'number' ? Math.max(from, pad.left + pad.right) : from }
+  /** An HStack gives the same as a browser where at most one thing gives way to the others, or all that do have the same before that. */
   const isShared = ({ kids, wraps, along }: Stack): boolean => {
-    const grow = kids.map(k => k.width).filter(isFill), broken = kids.filter(k => !isFill(k.width) && k.width.is !== 'fixed' && isBroken(k))
-    return wraps !== undefined || along === 'around' || kids.some(k => k.width.is === 'part' || (k.width.is === 'fixed' && k.width.gives)) || (grow.length > 1 && grow.some(g => g.share !== grow[0]!.share || g.from !== undefined)) || broken.length > 1 || (broken.length > 0 && grow.length > 0)
+    const grow = kids.flatMap(k => (isFill(k.width) ? [{ share: k.width.share, base: baseOf(k) }] : [])), [first] = grow, broken = kids.filter(k => !isFill(k.width) && k.width.is !== 'fixed' && isBroken(k))
+    return wraps !== undefined || along === 'around' || kids.some(k => k.width.is === 'part' || (k.width.is === 'fixed' && k.width.gives)) || (grow.length > 1 && grow.some(g => g.share !== first!.share || typeof g.base !== 'number' || g.base !== first!.base)) || broken.length > 1 || (broken.length > 0 && grow.length > 0)
   }
   const rowOf = (row: Stack): Code => {
     const { kids, gap, along, across, wraps } = row
@@ -109,6 +114,9 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
     const all = kids.map(known).flatMap((kid, i) => [...((isSpread && i) || kid.pushes.top ? [`Spacer(minLength: ${number(isSpread ? gap : 0)})`] : []), ...viewOf(kid, 'column', across), ...(kid.pushes.bottom ? ['Spacer(minLength: 0)'] : [])])
     return block(call('VStack', [endOf(across) !== 'center' && `alignment: ${ACROSS_COLUMN[across]}`, `spacing: ${number(isSpread ? 0 : gap)}`]), all)
   }
+  const foldsOf = ({ kids: [title, ...rest], folds, gap, across }: Stack): Code => [
+    `${call('Folds', [folds === 'open' && 'isOpen: true', gap !== 0 && `spacing: ${number(gap)}`]).replace('()', '')} {`, ...indented(title ? viewOf(title, 'column', across) : []), '} rest: {', ...indented(rest.flatMap(kid => viewOf(kid, 'column', across))), '}',
+  ]
   const gridOf = ({ columns, gapX, gapY, cells }: Grid): Code => block(call('Tracks', [`columns: [${columns.map(trackOf).join(', ')}]`, gapX !== 0 && `gapX: ${number(gapX)}`, gapY !== 0 && `gapY: ${number(gapY)}`]), cells.flatMap(({ column, row, across, down, x, y, node }) => {
     // What reaches to the ends of its cell does so by itself.
     const fills = { ...node, width: x === 'stretch' && node.width.is === 'hug' ? { is: 'fill', share: 1 } as const : node.width, height: y === 'stretch' && node.height.is === 'hug' ? { is: 'fill', share: 1 } as const : node.height }
@@ -135,7 +143,7 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
       case 'words': return wordsOf(node)
       // What it keeps free goes to the side with what it holds.
       case 'row': return node.scrolls ? block('ScrollView(.horizontal, showsIndicators: false)', changed(rowOf(node), paddingOf(node.pad))) : rowOf(node)
-      case 'column': return columnOf(node)
+      case 'column': return node.folds ? foldsOf(node) : columnOf(node)
       case 'grid': return gridOf(node)
       case 'drawing': return [`Image(${quoted(drawing(node))}, bundle: .design).resizable()`]
       case 'picture': return node.picture === undefined ? ['Color.clear'] : node.fit === 'cover' ? block('Color.clear.overlay', [`${picture(node.picture)}.resizable().scaledToFill()`]) : [`${picture(node.picture)}${node.fit === 'none' ? '' : `.resizable()${node.fit === 'contain' ? '.scaledToFit()' : ''}`}`]
@@ -145,9 +153,11 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
 
   // -- What stands freely --
   const far = (inset: Inset | undefined): string | undefined => inset && ('px' in inset ? `.points(${number(inset.px)})` : `.part(${number(inset.part)})`)
-  const freeOf = ({ from, node }: Free, where: 'overlay' | 'background'): Code => {
+  const freeOf = ({ from, node }: Free, where: 'overlay' | 'background', edges: Edges = {}): Code => {
     const { top, right, bottom, left } = from, isPart = [top, right, bottom, left].some(at => at && 'part' in at), px = (at: Inset | undefined) => (at && 'px' in at ? at.px : 0)
-    if (isPart) return block(`.${where}`, block(call('Pinned', [top && `top: ${far(top)}`, right && `right: ${far(right)}`, bottom && `bottom: ${far(bottom)}`, left && `left: ${far(left)}`]), viewOf(node, 'free', 'start')))
+    // A part of a side is one of the room inside its edges.
+    const edge = (side: keyof Edges) => edges[side]?.width ?? 0, inside = (side: keyof Edges, at: Inset | undefined) => far(at && 'px' in at ? { px: at.px - edge(side) } : at)
+    if (isPart) return block(`.${where}`, changed(block(call('Pinned', [top && `top: ${inside('top', top)}`, right && `right: ${inside('right', right)}`, bottom && `bottom: ${inside('bottom', bottom)}`, left && `left: ${inside('left', left)}`]), viewOf(node, 'free', 'start')), paddingOf({ top: edge('top'), right: edge('right'), bottom: edge('bottom'), left: edge('left') })))
     return block(`.${where}(alignment: ${corner(left ? 'start' : 'end', top ? 'start' : 'end')})`, changed(viewOf(node, 'free', 'start'), paddingOf({ top: px(top), right: px(right), bottom: px(bottom), left: px(left) })))
   }
 
@@ -179,15 +189,15 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
     const { width, most, apart, pushes, pad, over, under, look, means, at, self, ratio, mark } = node
     let code = node.is === 'row' && node.scrolls ? contentOf(node) : changed(contentOf(node), paddingOf(pad))
     // A block is as wide as there is room. One that hugs is as wide as the widest that it holds, and those fill that.
-    const kids = kidsOf(node), isHugging = width.is === 'hug' && (most.width !== undefined || kids.some(k => k.width.is === 'part' || (k.width.is === 'fill' && !(node.is === 'column' && isLoose(k, 'column', node.across))))) && !(node.is === 'row' && node.scrolls)
+    const kids = kidsOf(node), isHugging = width.is === 'hug' && (most.width !== undefined || ('folds' in node && node.folds !== undefined) || kids.some(k => k.width.is === 'part' || (k.width.is === 'fill' && !(node.is === 'column' && isLoose(k, 'column', node.across))))) && !(node.is === 'row' && node.scrolls)
     if (isHugging) code = block(call('Fit', [most.width !== undefined && `most: ${number(most.width)}`]).replace('()', ''), code)
     // What it holds does not make it as large as that by itself.
     if (ratio !== undefined) code = changed(code, [...(node.is === 'drawing' || node.is === 'picture' || isEmpty(node) ? [] : [`.frame(maxWidth: .infinity, maxHeight: .infinity${holdsAt(node) === '.center' ? '' : `, alignment: ${holdsAt(node)}`})`]), `.aspectRatio(${fine(ratio)}, contentMode: .fit)`])
     const worn = wornBy(look, at, ink, picture, missAt(node))
-    code = changed(code, [...framesOf(node, way, across), ...under.flatMap(one => freeOf(one, 'background')), ...worn.behind, ...worn.above, ...over.flatMap(one => freeOf(one, 'overlay')), ...worn.whole])
+    code = changed(code, [...framesOf(node, way, across), ...under.toReversed().flatMap(one => freeOf(one, 'background', look.edges)), ...worn.behind, ...worn.above, ...over.flatMap(one => freeOf(one, 'overlay', look.edges)), ...worn.whole])
     if (means.button || means.link !== undefined) code = changed(block(`Button {} label:`, look.ground.length ? code : changed(code, ['.contentShape(Rectangle())'])), ['.buttonStyle(.plain)'])
     if (means.silent) code = changed(code, ['.accessibilityHidden(true)'])
-    else code = changed(code, [...(means.label ? [`.accessibilityLabel(${quoted(means.label)})`] : []), ...(means.heading ? [`.accessibilityAddTraits(.isHeader)`] : [])])
+    else code = changed(code, [...(means.label ? [`.accessibilityLabel(${quoted(means.label)})`] : []), ...(means.heading ? ['.accessibilityAddTraits(.isHeader)', `.accessibilityHeading(.h${Math.min(LEVELS, means.heading)})`] : [])])
     if (tells && mark !== undefined) code = changed(code, [`.tells(${quoted(mark)}${isLoose(node, way, across) || (node.is === 'words' && width.is === 'hug' && node.rows > 1) ? ', loose: true' : ''})`])
     if (code.length > LONG && node !== body) {
       const name = free(nameFor(node.called ?? '') ?? node.is)
@@ -203,9 +213,9 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
     if (way === 'column' && !x && isOwn && width.is !== 'fill') all.push(`.frame(maxWidth: .infinity, alignment: ${corner(endOf(across), 'center')})`)
     if (way === 'row' && isOwn && node.height.is !== 'fill') all.push(`.frame(maxHeight: .infinity, alignment: ${corner('center', endOf(across))})`)
     if (way === 'flex') {
-      const sits = isOwn ? `.${across}` : undefined
+      const sits = isOwn ? `.${across}` : undefined, from = baseOf(node)
       if (x) all.push(call('.grows', ['from: nil', sits && `across: ${sits}`]))
-      else if (isFill(width)) all.push(call('.grows', [width.share !== 1 && number(width.share), ...(typeof width.from === 'object' ? [`part: ${fine(width.from.of)}`, width.from.and !== undefined && `and: ${number(width.from.and)}`] : [width.from === 'content' ? 'from: nil' : (width.from ?? 0) + sideways !== 0 && `from: ${number((width.from ?? 0) + sideways)}`]), sits && `across: ${sits}`]))
+      else if (isFill(width)) all.push(call('.grows', [width.share !== 1 && number(width.share), ...(typeof from === 'object' ? [`part: ${fine(from.of)}`, from.and !== undefined && `and: ${number(from.and)}`] : [from === 'content' ? 'from: nil' : from + sideways !== 0 && `from: ${number(from + sideways)}`]), sits && `across: ${sits}`]))
       else if (width.is === 'fixed' && width.gives) all.push(call('.grows', ['0', `from: ${number(width.px)}`, sits && `across: ${sits}`]))
       else if (width.is === 'part') all.push(call('.takes', [fine(width.of), width.and !== undefined && `and: ${number(width.and)}`, sits && `across: ${sits}`]))
       else if (sits) all.push(`.sits(${sits})`)
@@ -213,6 +223,8 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
     return all
   }
 
-  const written = viewOf(body, 'column', 'stretch'), held = over.flatMap(one => freeOf(one, 'overlay'))
-  return { body: written, views, states, held }
+  // The last of a list lies on the others, and the first background of a view is the one next to it.
+  const placed = (all: readonly Free[], isHeld: boolean, where: 'overlay' | 'background') => (where === 'overlay' ? all : all.toReversed()).filter(one => one.held === isHeld).flatMap(one => freeOf(one, where))
+  const written = changed(viewOf(body, 'column', 'stretch'), [...placed(under, false, 'background'), ...placed(over, false, 'overlay')])
+  return { body: written, views, states, held: { over: placed(over, true, 'overlay'), under: placed(under, true, 'background') } }
 }

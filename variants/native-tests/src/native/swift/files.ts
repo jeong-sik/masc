@@ -4,13 +4,14 @@
 import type { Loss } from '../../loss.ts'
 import { block, type Code, typeFor } from '../code.ts'
 import { drawingsBy } from '../drawings.ts'
-import type { Miss } from '../looks.ts'
 import { type Node, nodesOf } from '../screen.ts'
+import type { Miss } from '../styles.ts'
 import type { Given, Made } from '../writer.ts'
 import { changed, nameFor, quoted } from './code.ts'
-import { KIT } from './kit.ts'
+import { LAYOUTS } from './layouts.ts'
 import { theming } from './theme.ts'
 import { writeScreen } from './view.ts'
+import { VIEWS } from './views.ts'
 
 export const CATALOG = 'Design.xcassets'
 const INFO = { author: 'xcode', version: 1 }
@@ -36,7 +37,7 @@ export function swiftFiles({ name, screen, faces, named, svgs = new Map(), tells
     'import SwiftUI', '',
     ...block(`public struct ${type}Screen: View`, [
       theme.worn().length ? 'public init() { Faces.load() }' : 'public init() {}', '',
-      ...block('public var body: some View', [`ScrollView { ${type}Content() }`, `  .background(${ground})`, ...held.map(line => `  ${line}`)]),
+      ...block('public var body: some View', changed([`ScrollView { ${type}Content() }`], [...held.under, `.background(${ground})`, ...held.over])),
     ]), '',
     ...block(`struct ${type}Content: View`, [
       ...states, ...(states.length ? [''] : []),
@@ -45,7 +46,8 @@ export function swiftFiles({ name, screen, faces, named, svgs = new Map(), tells
     ]),
   ]))
   files.set('Theme.swift', written(theme.code()))
-  files.set('DesignKit.swift', KIT)
+  files.set('DesignLayouts.swift', LAYOUTS)
+  files.set('DesignViews.swift', VIEWS)
   for (const { name: own, svg } of drawings.all()) {
     files.set(`${CATALOG}/Contents.json`, contents({}))
     files.set(`${CATALOG}/${own}.imageset/${own}.svg`, svg)

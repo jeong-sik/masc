@@ -1,8 +1,8 @@
 // How words are set, and what of an element stands in its lines.
 import type { Hex } from '../colour.ts'
 import type { Area, LayoutBox, Style, Words as Said } from '../eyes/layout.ts'
-import { colourOf, edgeWidths, listed, type Miss, px } from './looks.ts'
 import type { End, Run, Type } from './screen.ts'
+import { colourOf, edgeWidths, listed, type Miss, px } from './styles.ts'
 
 export const isWords = (kid: LayoutBox | Said): kid is Said => 'text' in kid
 export const displayOf = (box: LayoutBox): string => box.style['display'] ?? 'block'

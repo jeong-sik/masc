@@ -1,112 +1,12 @@
 // What an element looks like, read from what its styles come to.
-import type { Hex } from '../colour.ts'
-import type { Area, Style } from '../eyes/layout.ts'
-import type { Outcome } from '../loss.ts'
-import type { Corners, Edge, Edges, Fit, Look, Paint, Shade, Sides, Stop, Turn } from './screen.ts'
-
-/** Tells of what no toolkit is given as it was. */
-export type Miss = (what: string, say: string, outcome?: Outcome) => void
-
-export const px = (value: string | undefined): number => { const n = parseFloat(value ?? ''); return Number.isFinite(n) ? n : 0 }
-const CLEAR = /^#[\da-f]{6}00$/
-const isHex = (value: string): value is Hex => /^#([\da-f]{6}|[\da-f]{8})$/.test(value)
-/** None for one that shows nothing. */
-export const colourOf = (value: string | undefined): Hex | undefined => (value !== undefined && isHex(value) && !CLEAR.test(value) ? value : undefined)
-
-/** Cuts a list at its commas, but not at those inside brackets. */
-export function listed(value: string, at = ','): string[] {
-  const all: string[] = []
-  let deep = 0, from = 0
-  for (let i = 0; i < value.length; i++) {
-    const c = value[i]
-    if (c === '(') deep++
-    else if (c === ')') deep--
-    else if (c === at && !deep) { all.push(value.slice(from, i).trim()); from = i + 1 }
-  }
-  return [...all, value.slice(from).trim()].filter(Boolean)
-}
-
-const TOWARDS: Readonly<Record<string, number>> = { 'to top': 0, 'to right': 90, 'to bottom': 180, 'to left': 270 }
-/** In degrees. Towards a corner it depends on the box. */
-function angleIn(first: string, { w, h }: Pick<Area, 'w' | 'h'>): number | undefined {
-  if (first in TOWARDS) return TOWARDS[first]
-  const corner = /^to (?:(top|bottom) (left|right)|(left|right) (top|bottom))$/.exec(first)
-  if (corner) {
-    const up = (corner[1] ?? corner[4]) === 'top', right = (corner[2] ?? corner[3]) === 'right', slope = (Math.atan2(h, w) * 180) / Math.PI
-    return up ? (right ? slope : 360 - slope) : right ? 180 - slope : 180 + slope
-  }
-  const turned = /^(-?[\d.]+)(deg|turn|rad)$/.exec(first)
-  return turned ? Number(turned[1]) * (turned[2] === 'turn' ? 360 : turned[2] === 'rad' ? 180 / Math.PI : 1) : undefined
-}
-
-/** The colours of a gradient, each at its share of a way that is so long. Where one has no place of its own, it stands between its neighbours. */
-function stopsIn(parts: readonly string[], long: number): Stop[] | undefined {
-  const placed: { colour: Hex; at: number | undefined }[] = []
-  for (const part of parts) {
-    const [colour = '', ...places] = part.split(/\s+/), at = places.map(p => (p.endsWith('%') ? px(p) / 100 : px(p) / long))
-    if (!isHex(colour)) return undefined
-    placed.push(...(at.length ? at.map(one => ({ colour, at: one })) : [{ colour, at: undefined }]))
-  }
-  if (placed.length < 2) return undefined
-  placed[0]!.at ??= 0
-  placed.at(-1)!.at ??= 1
-  return placed.map(({ colour, at }, i) => {
-    if (at !== undefined) return { colour, at }
-    const before = placed.findLastIndex((p, j) => j < i && p.at !== undefined), after = placed.findIndex((p, j) => j > i && p.at !== undefined), a = placed[before]!.at!, b = placed[after]!.at!
-    return { colour, at: a + ((b - a) * (i - before)) / (after - before) }
-  })
-}
-
-const HEAD = /^(repeating-)?(linear|radial)-gradient\((.*)\)$/s
-function gradientOf(image: string, box: Pick<Area, 'w' | 'h'>): Paint | undefined {
-  const [, again, kind, inside = ''] = HEAD.exec(image) ?? []
-  if (!kind) return undefined
-  const parts = listed(inside), first = parts[0] ?? ''
-  if (kind === 'linear') {
-    const said = angleIn(first, box), angle = said ?? 180, turn = (angle * Math.PI) / 180, long = Math.abs(box.w * Math.sin(turn)) + Math.abs(box.h * Math.cos(turn)), stops = stopsIn(said === undefined ? parts : parts.slice(1), long)
-    if (!stops) return undefined
-    if (!again) return { is: 'linear', angle, stops }
-    const end = stops.at(-1)!.at
-    return end ? { is: 'linear', angle, stops: stops.map(s => ({ ...s, at: s.at / end })), every: end * long } : undefined
-  }
-  const at = /\bat ([\d.]+)% ([\d.]+)%/.exec(first), hasShape = !isHex(first.split(/\s+/)[0] ?? ''), x = at ? Number(at[1]) / 100 : 0.5, y = at ? Number(at[2]) / 100 : 0.5
-  // A circle or an ellipse that ends at the farthest corner is the usual one. Any other is drawn as that.
-  const stops = again ? undefined : stopsIn(hasShape ? parts.slice(1) : parts, Math.hypot(Math.max(x, 1 - x) * box.w, Math.max(y, 1 - y) * box.h))
-  return stops && { is: 'radial', x, y, stops }
-}
+import type { Area, LayoutBox, Style } from '../eyes/layout.ts'
+import { groundOf, type PictureAt } from './grounds.ts'
+import type { Corners, Edge, Edges, Fit, Free, Look, Shade, Turn } from './screen.ts'
+import { colourOf, edgeWidths, listed, type Miss, px } from './styles.ts'
 
 export const fitOf = (value: string | undefined): Fit => (value === 'cover' || value === 'contain' || value === 'none' ? value : value === 'scale-down' ? 'contain' : 'fill')
 
-/** `pictureAt` knows the name of a picture by its address. */
-export function groundOf(style: Style, box: Pick<Area, 'w' | 'h'>, pictureAt: (address: string) => string | undefined, miss: Miss): Paint[] {
-  const colour = colourOf(style['background-color']), sizes = listed(style['background-size'] ?? 'auto')
-  const images = listed(style['background-image'] ?? 'none').filter(image => image !== 'none')
-  const painted = images.flatMap((image, i): readonly Paint[] => {
-    const address = /^url\("([^]*)"\)$/.exec(image)?.[1], size = sizes[i % sizes.length] ?? 'auto'
-    if (address !== undefined) {
-      const picture = pictureAt(address)
-      if (picture === undefined) { miss('a picture in its ground', 'The design has no picture of that name.'); return [] }
-      const from = listed(style['background-position'] ?? '0% 0%')[i % sizes.length] ?? '0% 0%', repeats = listed(style['background-repeat'] ?? 'repeat')[i % sizes.length] ?? 'repeat'
-      const fit = size === 'cover' || size === 'contain' ? size : size === '100% 100%' ? 'fill' : 'none', tiled = fit === 'none' && repeats === 'repeat'
-      if (fit === 'none' && size !== 'auto') miss('how large a picture behind it is', `The styles say ${size}. Here it is as large as its file.`, 'approximated')
-      if (fit === 'none' && !tiled && repeats !== 'no-repeat') miss('a picture that comes again to one side', 'It is there once.', 'approximated')
-      if (fit === 'cover' ? from !== '50% 50%' : fit === 'none' && !tiled && from !== '0% 0%') miss('where a picture behind it stands', fit === 'cover' ? 'Its middle is seen.' : 'It begins at the top left.', 'approximated')
-      return [{ is: 'picture', picture, fit, ...(tiled ? { tiled } : {}) }]
-    }
-    if (size !== 'auto') { miss('a ground in tiles', 'It is laid in pieces of its own size, and only its colour is here.'); return [] }
-    const paint = gradientOf(image, box)
-    if (!paint) miss('a gradient', `Nothing here can say "${image.slice(0, 60)}".`)
-    return paint ? [paint] : []
-  })
-  return [...painted, ...(colour ? [{ is: 'colour', colour } as const] : [])]
-}
-
 const SIDES = ['top', 'right', 'bottom', 'left'] as const
-/** How wide its edges are, seen or not. */
-export const edgeWidths = (style: Style): Sides => {
-  const one = (side: string) => (style[`border-${side}-style`] === undefined ? 0 : px(style[`border-${side}-width`]))
-  return { top: one('top'), right: one('right'), bottom: one('bottom'), left: one('left') }
-}
 export function edgesOf(style: Style): Edges {
   const widths = edgeWidths(style)
   return Object.fromEntries(SIDES.flatMap((side): readonly (readonly [string, Edge])[] => {
@@ -154,12 +54,16 @@ const UNSAID: readonly (readonly [property: string, what: string])[] = [
 export const UNSAID_OF_WORDS: readonly (readonly [property: string, what: string])[] = [
   ['text-shadow', 'a shadow behind letters'], ['-webkit-text-stroke-width', 'a line around letters'], ['font-variant-caps', 'small capitals'], ['word-spacing', 'more room between words'], ['writing-mode', 'words from top to bottom'],
 ]
-export function lookOf(style: Style, box: Pick<Area, 'w' | 'h'>, pictureAt: (address: string) => string | undefined, miss: Miss): Look {
+/** `pieces` are what of its ground has a place of its own there. They stand behind what it holds. */
+export function lookOf({ style, files }: Pick<LayoutBox, 'style' | 'files'>, at: Pick<Area, 'w' | 'h'>, pictureAt: PictureAt, miss: Miss): { readonly look: Look; readonly pieces: readonly Free[] } {
   for (const [property, what] of UNSAID) if (style[property] !== undefined) miss(what, `Its ${property} is "${style[property].slice(0, 60)}", and nothing here says it.`)
   if (style['background-clip'] === 'text') miss('letters filled with a gradient or a picture', 'They have the first of its colours.', 'approximated')
-  const turn = turnOf(style, box, miss), shades = shadesOf(style)
+  const turn = turnOf(style, at, miss), corners = cornersOf(style, at), { ground, pieces } = style['background-clip'] === 'text' ? { ground: [], pieces: [] } : groundOf({ style, ...(files ? { files } : {}) }, at, corners, pictureAt, miss)
   return {
-    ground: style['background-clip'] === 'text' ? [] : groundOf(style, box, pictureAt, miss), edges: edgesOf(style), corners: cornersOf(style, box), shades,
-    opacity: Number(style['opacity'] ?? 1), cuts: /hidden|clip|auto|scroll/.test(`${style['overflow-x'] ?? ''} ${style['overflow-y'] ?? ''}`), ...(turn ? { turn } : {}),
+    look: {
+      ground, edges: edgesOf(style), corners, shades: shadesOf(style), opacity: Number(style['opacity'] ?? 1),
+      cuts: /hidden|clip|auto|scroll/.test(`${style['overflow-x'] ?? ''} ${style['overflow-y'] ?? ''}`), ...(turn ? { turn } : {}),
+    },
+    pieces,
   }
 }

@@ -1,7 +1,7 @@
 // How something takes its room, in the words that toolkits share.
 import type { Area, LayoutBox, Style } from '../eyes/layout.ts'
-import { edgeWidths, type Miss, px } from './looks.ts'
 import type { Across, Along, Bounds, Inset, Part, Sides, Size } from './screen.ts'
+import { edgeWidths, isPx, type Miss, partIn, px } from './styles.ts'
 import { displayOf, isSized } from './words.ts'
 
 export type Side = 'width' | 'height'
@@ -10,7 +10,6 @@ export type Among = 'flow' | 'row' | 'column' | 'grid' | 'line' | 'free'
 export interface Place { readonly among: Among; /** How what is around it sets it across, where it does not say so itself. */ readonly x: Across; readonly y: Across }
 
 const ENDS = { width: ['left', 'right'], height: ['top', 'bottom'] } as const
-const isPx = (value: string | undefined): boolean => value !== undefined && /^-?[\d.]+px$/.test(value)
 const HUGS: Size = { is: 'hug' }, FILLS: Size = { is: 'fill', share: 1 }
 
 export const acrossOf = (value: string | undefined, usual: Across): Across => {
@@ -28,11 +27,6 @@ export const sitsIn = ({ style }: Pick<LayoutBox, 'style'>, side: Side, { among,
 export function padOf(style: Style): Sides {
   const edges = edgeWidths(style)
   return { top: edges.top + px(style['padding-top']), right: edges.right + px(style['padding-right']), bottom: edges.bottom + px(style['padding-bottom']), left: edges.left + px(style['padding-left']) }
-}
-/** `50%`, and what is written as `calc(50% - 8px)`. */
-export function partIn(value: string): Part | undefined {
-  const [, share, , sign, more] = /^(?:calc\()?(-?[\d.]+)%( ([+-]) ([\d.]+)px)?\)?$/.exec(value) ?? [], and = more === undefined ? 0 : Number(more) * (sign === '-' ? -1 : 1)
-  return share === undefined ? undefined : { is: 'part', of: Number(share) / 100, ...(and ? { and } : {}) }
 }
 const wider = (part: Part, by: number): Part => { const and = (part.and ?? 0) + by; return { is: 'part', of: part.of, ...(and ? { and } : {}) } }
 

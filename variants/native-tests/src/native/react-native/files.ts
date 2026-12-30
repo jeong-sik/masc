@@ -4,10 +4,11 @@
 import type { Loss } from '../../loss.ts'
 import { type Code, indented, typeFor } from '../code.ts'
 import { drawingsBy } from '../drawings.ts'
-import type { Miss } from '../looks.ts'
 import type { Node } from '../screen.ts'
+import type { Miss } from '../styles.ts'
 import type { Given, Made } from '../writer.ts'
 import { nameFor, quoted, valued } from './code.ts'
+import { FOLDS } from './folds.ts'
 import { theming } from './theme.ts'
 import { type Names, type Shown, writeScreen } from './view.ts'
 
@@ -28,19 +29,19 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
   }
   const { page, held, parts, styles, uses } = writeScreen(screen, { ink: theme.ink, face: theme.face, drawing, picture, tells }, missAt), ground = theme.ink(screen.ground)
   const returned = (code: Code): Code => (code.length === 1 ? [`return ${code[0]}`] : ['return (', ...indented(code), ')'])
-  const drawings = all.all(), isKorean = uses.includes('Words'), views = [...new Set([...uses.filter(one => one !== 'Words'), 'ScrollView', 'StyleSheet', 'View'])].toSorted(), sheet = [`screen: { flex: 1, backgroundColor: ${valued(ground)} },`, ...styles]
+  const drawings = all.all(), isKorean = uses.includes('Words'), isFolding = uses.includes('Folds'), views = [...new Set([...uses.filter(one => one !== 'Words' && one !== 'Folds'), 'ScrollView', 'StyleSheet', 'View'])].toSorted(), sheet = [`screen: { flex: 1, backgroundColor: ${valued(ground)} },`, ...styles]
   const themed = [...THEMED.filter(([, says]) => sheet.some(line => says.test(line))).map(([word]) => word), ...(isKorean ? ['Words'] : [])]
   if (isKorean) lost.set('Words', { in: file, what: 'Korean words that stay whole at the end of a line', outcome: 'approximated', say: 'They do on iOS, and on Android from 14 on where Korean is a language of the phone. Elsewhere a line can end inside a word.' })
   const files = new Map<string, string>([
     [file, written([
-      `import { ${views.join(', ')} } from 'react-native'`, ...(drawings.length ? [`import { SvgXml } from '${SVG}'`, "import { drawings } from './drawings'"] : []), ...(themed.length ? [`import { ${themed.join(', ')} } from './theme'`] : []), '',
+      `import { ${views.join(', ')} } from 'react-native'`, ...(drawings.length ? [`import { SvgXml } from '${SVG}'`, "import { drawings } from './drawings'"] : []), ...(isFolding ? ["import { Folds } from './folds'"] : []), ...(themed.length ? [`import { ${themed.join(', ')} } from './theme'`] : []), '',
       `export function ${type}Screen() {`, ...indented(returned([
         '<View style={styles.screen}>', ...indented(['<ScrollView>', ...indented(page), '</ScrollView>', ...held]), '</View>',
       ])), '}',
       ...parts.flatMap(part => ['', `function ${part.name}() {`, ...indented(returned(part.code)), '}']), '',
       'const styles = StyleSheet.create({', ...indented(sheet), '})',
     ])],
-    ['theme.tsx', written(theme.code())],
+    ['theme.tsx', written(theme.code())], ...(isFolding ? [['folds.tsx', FOLDS] as const] : []),
     ...(drawings.length ? [['drawings.ts', written([
       '/** The drawings of this design, as SVG. */', 'export const drawings = {', ...indented(drawings.map(one => `${one.name}: ${quoted(one.svg)},`)), '} as const',
     ])] as const] : []),

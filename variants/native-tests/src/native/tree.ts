@@ -5,13 +5,15 @@ import type { Frame } from '../eyes/look.ts'
 import type { Loss } from '../loss.ts'
 import { folded } from './fold.ts'
 import { liesIn, tracksOf } from './grid.ts'
-import { colourOf, edgeWidths, fitOf, lookOf, type Miss, px, UNSAID_OF_WORDS } from './looks.ts'
+import type { PictureAt } from './grounds.ts'
+import { fitOf, lookOf, UNSAID_OF_WORDS } from './looks.ts'
 import { type Along, type Cell, type End, type Field, type FieldKind, FILLS, type Free, HUGS, leadOf, type Means, NARROWEST, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Stack } from './screen.ts'
 import { acrossOf, alongOf, boundsOf, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf } from './sizes.ts'
+import { colourOf, edgeWidths, type Miss, px } from './styles.ts'
 import { alignOf, displayOf, isFree, isInline, isSized, isWords, type Piece, piecesOf, tidied, typeOf } from './words.ts'
 
 export const SCREEN_JSON = 'screen.json'
-export interface Given { readonly frame: Frame; /** The name of a picture by its address. */ readonly pictureAt: (address: string) => string | undefined }
+export interface Given { readonly frame: Frame; readonly pictureAt: PictureAt }
 
 type Kid = LayoutBox | Said
 type Own<N> = N extends Node ? Omit<N, keyof Placed> : never
@@ -216,7 +218,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
       const node = nodeOf(cell, { among: 'grid', x: 'stretch', y: 'stretch' }), sits: End = cell.style['vertical-align'] === 'top' || cell.style['vertical-align'] === 'baseline' || cell.style['vertical-align'] === undefined ? 'start' : cell.style['vertical-align'] === 'bottom' ? 'end' : 'center'
       const column = starts.findIndex(x => Math.abs(x - at.x) <= 1), across = Math.max(1, starts.filter(x => x > at.x + 1 && x < at.x + at.w - 1).length + 1), down = Number(cell.attributes['rowspan'] ?? 1) || 1
       // A row has no box in a grid, so its cells wear what it does.
-      const looks = behind.map(one => lookOf(one.style, one.at ?? at, pictureAt, () => undefined)), look = { ...node.look, ground: [...node.look.ground, ...looks.flatMap(l => l.ground)], edges: { ...(looks[0]?.edges.top ? { top: looks[0].edges.top } : {}), ...(looks[0]?.edges.bottom ? { bottom: looks[0].edges.bottom } : {}), ...node.look.edges } }
+      const looks = behind.map(one => lookOf(one, one.at ?? at, pictureAt, () => undefined).look), look = { ...node.look, ground: [...node.look.ground, ...looks.flatMap(l => l.ground)], edges: { ...(looks[0]?.edges.top ? { top: looks[0].edges.top } : {}), ...(looks[0]?.edges.bottom ? { bottom: looks[0].edges.bottom } : {}), ...node.look.edges } }
       const least = node.height.is === 'fixed' ? { ...node.least, height: node.height.px } : node.least, sized = { ...node, look, least, width: FILLS, height: FILLS }
       const isAlone = node.is === 'column' || sits === 'start'
       return { column, row: r, across, down, x: 'stretch', y: 'stretch', node: node.is === 'column' ? { ...sized, ...ownOf(node), along: sits } as Node : isAlone ? sized : { ...sized, ...EMPTY, along: sits, kids: [{ ...PLAINLY, ...(cell.at ? { at: within(cell.at, node.pad) } : {}), width: FILLS, height: HUGS, ...ownOf(node) } as Node] } }
@@ -235,19 +237,29 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
   }
 
   // -- Any of them. --
-  const placedOf = (box: LayoutBox, place: Place, area: Area): Omit<Placed, 'over' | 'under'> => {
+  const placedOf = (box: LayoutBox, place: Place, area: Area): Omit<Placed, 'over'> => {
     const { style, asked, mark, attributes, tag } = box, miss = missAt(box), width = sizeOf(box, 'width', place, miss), height = sizeOf(box, 'height', place, miss), { among } = place, isPicture = /^(img|svg|video|canvas)$/.test(tag)
     const ratio = ratioOf(box) ?? (isPicture && width.is !== 'fixed' && asked['height'] === undefined && area.h ? area.w / area.h : undefined), sits = among === 'row' ? sitsIn(box, 'height', place) : among === 'column' ? sitsIn(box, 'width', place) : undefined
     const margin = (side: keyof Sides) => (among === 'free' || (among === 'flow' && (side === 'top' || side === 'bottom')) ? 0 : asked[`margin-${side}`] === 'auto' ? 0 : px(style[`margin-${side}`]))
-    const called = attributes['id'] ?? attributes['class']?.trim().split(/\s+/)[0], look = lookOf(style, area, pictureAt, miss)
+    const called = attributes['id'] ?? attributes['class']?.trim().split(/\s+/)[0], { look, pieces } = lookOf(box, area, pictureAt, miss)
     if (tag.startsWith('::') && attributes['content'] !== undefined) miss('what the styles write there', `It is ${attributes['content']}, and nothing here says it.`)
     if (style['position'] === 'sticky') miss('a place that it holds while the page moves', 'It moves with the page.')
     return {
       ...(mark === undefined ? {} : { mark }), ...(called ? { called } : {}), ...(box.at ? { at: box.at } : {}), width, height: ratio !== undefined && isPicture ? HUGS : height, least: boundsOf(box, 'min', miss), most: boundsOf(box, 'max', miss),
       ...(ratio === undefined ? {} : { ratio }), apart: { top: margin('top'), right: margin('right'), bottom: margin('bottom'), left: margin('left') },
       pushes: Object.fromEntries((['top', 'right', 'bottom', 'left'] as const).filter(side => asked[`margin-${side}`] === 'auto').map(side => [side, true as const])),
-      ...(sits !== undefined && sits !== (among === 'row' ? place.y : place.x) ? { self: sits } : {}), look: style['visibility'] === undefined ? look : { ...look, opacity: 0 }, pad: padOf(style), means: meansOf(box),
+      ...(sits !== undefined && sits !== (among === 'row' ? place.y : place.x) ? { self: sits } : {}), look: style['visibility'] === undefined ? look : { ...look, opacity: 0 }, pad: padOf(style), means: meansOf(box), under: pieces,
     }
+  }
+  /** What somebody has to open lies as it does then, and only the title of it was seen. */
+  const foldsOf = (box: LayoutBox, inside: Area): Inner => {
+    const isOpen = box.attributes['open'] !== undefined, title = box.kids.find((kid): kid is LayoutBox => !isWords(kid) && kid.tag === 'summary'), rest = box.kids.filter(kid => kid !== title), last = rest.findLast(kid => !isBlank(kid))
+    if (!title) { if (!isOpen) missAt(box)('a part that is closed and has no title', 'Nothing here opens it.'); return isOpen ? flowOf(box, inside) : EMPTY }
+    const inner = flowOf({ ...box, kids: [title, ...rest] }, inside)
+    if (inner.is !== 'column') return inner
+    if (title.changes) missAt(title)('a title that changes when its part opens or closes', 'It stays as it was seen here.', 'approximated')
+    const own = isOpen || !last || isWords(last) ? 0 : roomBelow(last), kids = inner.kids.map((kid, i) => (own && i && i === inner.kids.length - 1 ? { ...kid, apart: { ...kid.apart, bottom: own } } : kid))
+    return { ...inner, kids, folds: isOpen ? 'open' : 'closed' }
   }
   function innerOf(box: LayoutBox, inside: Area): Inner {
     const { tag, drawing, style, attributes } = box, display = displayOf(box)
@@ -255,6 +267,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
     if (tag === 'img') return { is: 'picture', picture: pictureAt(attributes['src'] ?? ''), fit: fitOf(style['object-fit']) }
     if (tag === 'input' && /^(submit|button|reset)$/.test(attributes['type'] ?? '')) return wordsFrom([{ text: attributes['value'] ?? '', type: typeOf(style, undefined) }], box, 1, inside.w)
     if (isSized(box) && tag !== 'button') return fieldOf(box)
+    if (tag === 'details') return foldsOf(box, inside)
     return /flex$/.test(display) ? flexOf(box, inside) : /grid$/.test(display) ? gridOf(box, inside) : /^(inline-)?table$/.test(display) ? tableOf(box) : flowOf(box, inside)
   }
   function nodeOf(box: LayoutBox, place: Place): Node {
@@ -264,7 +277,9 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
     const inside = { x: area.x + pad.left, y: area.y + pad.top, w: area.w - pad.left - pad.right, h: area.h - pad.top - pad.bottom }, inner = rolled(box, innerOf(box, inside), inside)
     hangIn(box.kids)
     if (holder) holders.pop()
-    return { ...placed, ...hungOf(holder), ...inner }
+    if (/auto|scroll/.test(style['overflow-y'] ?? '') && box.kids.some(({ at }) => at && at.y + at.h > area.y + area.h + 1)) missAt(box)('a part that is scrolled by itself', 'What found no room in it is cut off.')
+    const hung = hungOf(holder)
+    return { ...placed, over: hung.over, under: [...placed.under, ...hung.under], ...inner }
   }
 
   const [first] = root.kids, body = first && !isWords(first) ? first : root, top = nodeOf(body, FLOW), WHITE: Hex = '#ffffff'

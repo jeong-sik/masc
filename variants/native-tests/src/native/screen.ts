@@ -10,7 +10,7 @@ export type Size =
   | { readonly is: 'hug' }
   /** One that `gives` gets narrower where a row has less room than all of them ask for. */
   | { readonly is: 'fixed'; readonly px: number; readonly gives?: true }
-  /** All that there is. In a row or a column it is what the others leave, shared by these numbers. `from` is what it has before that, where it does not begin with nothing. */
+  /** All that there is. In a row or a column it is what the others leave, shared by these numbers. `from` is what it has before that, and is never less than what it keeps free inside. */
   | { readonly is: 'fill'; readonly share: number; readonly from?: 'content' | number | Part }
   | Part
 /** So much of what holds it, from 0 to 1, and so many px more or less than that. */
@@ -26,9 +26,11 @@ export type Paint =
   | { readonly is: 'colour'; readonly colour: Hex }
   /** `angle` is in degrees as CSS has it: 0 goes up, 90 to the right. A stop is at a share of the way, or of the piece that `every` so many px comes again. */
   | { readonly is: 'linear'; readonly angle: number; readonly stops: readonly Stop[]; readonly every?: number }
-  | { readonly is: 'radial'; readonly x: number; readonly y: number; readonly stops: readonly Stop[] }
-  /** One in tiles has its own size, and comes again to the side and below. */
-  | { readonly is: 'picture'; readonly picture: string; readonly fit: Fit; readonly tiled?: true }
+  /** From a point as far as the farthest corner, as wide for its height as the box unless it is a circle. */
+  | { readonly is: 'radial'; readonly x: number; readonly y: number; readonly stops: readonly Stop[]; readonly circle?: true }
+  | { readonly is: 'picture'; readonly picture: string; readonly fit: Fit }
+  /** The same piece again to the side, below, or both, one of them so far from the corner. A picture without a size is as large as its file. */
+  | { readonly is: 'tiles'; readonly of: Paint; readonly size?: { readonly width: Size; readonly height: Size }; readonly x: number; readonly y: number; readonly across: boolean; readonly down: boolean }
 export type Fit = 'cover' | 'contain' | 'fill' | 'none'
 
 export interface Edge { readonly width: number; readonly colour: Hex; readonly dashed: boolean }
@@ -132,6 +134,8 @@ export type Stack = Placed & {
   readonly wraps?: number
   /** It is as wide as what holds it, and what it holds goes on to the side, where somebody drags it in. */
   readonly scrolls: boolean
+  /** Its first thing opens and closes the others, which lie as they do once they are open. */
+  readonly folds?: 'open' | 'closed'
   readonly kids: readonly Node[]
 }
 /** `came` is how wide each column was on this frame. */

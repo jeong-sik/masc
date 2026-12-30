@@ -29,12 +29,13 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow } from '../../core/time-window'
 import { MEMORY_JOB_PATH } from '../../routes/paths'
-import { navigate, resetRouterForTests } from '../../routes/router'
+import { resetRouterForTests } from '../../routes/router'
 import { normalizeWikiGraphqlFixture } from '../../test-support/wiki-graphql'
 import { memoryActAnswer } from '../../test-support/memory-act'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { renderInShell } from '../../test-support/relay-shell'
 import { claimChange, fakeWorldLog } from '../../test-support/world-log-graphql'
+import { isCuratorStatus, navigateMemory, openMemoryDetails, reconnectMemoryTab } from '../../test-support/memory-tab'
 import { isWorldMemoryGraphql, type WorldMemorySaid, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
 import {
   isPublishedArtifactDetailGqlUrl,
@@ -827,6 +828,7 @@ describe('workspaces/knowledge', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       fetchedUrls.push(url)
+      if (isCuratorStatus(input)) return jsonResponse({ owner: null })
       if (isWorldMemoryGraphql(input)) {
         return worldAvailable
           ? jsonResponse(worldMemoryGraphqlBody(world))
@@ -848,40 +850,35 @@ describe('workspaces/knowledge', () => {
       html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
-    await flushUi()
-
-    within(container).getByText('관계와 상세', { selector: 'button' }).click()
-    await flushUi()
+    await openMemoryDetails(container)
     expect(log.askedPeriods()).toEqual(['WINDOW_24H'])
     expect(container.textContent).toContain('main is squash-only')
 
     // Another period is read, and the map is not.
-    setTimeWindow('7d')
-    await flushUi()
+    await act(async () => { setTimeWindow('7d') })
     expect(log.askedPeriods()).toEqual(['WINDOW_24H', 'WINDOW_7D'])
     expect(fetchedUrls.filter(url => isWorldMemoryGraphql(url))).toHaveLength(1)
     expect(readState()?.textContent).toContain('불러오는 중')
     expect(container.textContent).not.toContain('+1 / ~0 / -0')
     expect(container.textContent).toContain('main is squash-only')
-    failSevenDayRead(jsonResponse({ error: 'diff unavailable' }, 500))
+    await act(async () => { failSevenDayRead(jsonResponse({ error: 'diff unavailable' }, 500)) })
     await vi.waitFor(() => expect(readState()?.textContent).toContain('diff unavailable'))
     expect(container.textContent).toContain('main is squash-only')
-    setTimeWindow('24h')
-    await flushUi()
+    await act(async () => { setTimeWindow('24h') })
     expect(container.textContent).toContain('+1 / ~0 / -0')
     expect(readState()).toBeNull()
 
     worldAvailable = false
-    observer.rereadMountedViews()
+    await reconnectMemoryTab()
     await vi.waitFor(() => expect(readState()?.textContent).toContain('공유 기억 조회 불가'))
     expect(container.textContent).toContain('+1 / ~0 / -0')
     worldAvailable = true
-    rereadButton().click()
+    await act(async () => { fireEvent.click(rereadButton()) })
     await vi.waitFor(() => expect(readState()).toBeNull())
     expect(container.textContent).toContain('main is squash-only')
 
     // The one contradiction, with both memories and every Keeper behind each.
-    within(container).getByRole('tab', { name: '충돌' }).click()
+    fireEvent.click(within(container).getByRole('tab', { name: '충돌' }))
     const conflicts = within(await within(container).findByRole('region', { name: '활성 충돌 비교' }))
     await conflicts.findByText('Competing port numbers')
     const [portA, portB, ...others] = conflicts.getAllByRole('article').map((card) => card.textContent)
@@ -890,17 +887,14 @@ describe('workspaces/knowledge', () => {
     for (const said of ['Port is 8080', 'dreamer', 'port-b']) expect(portB).toContain(said)
 
     // The memory job of each Keeper: trying again and taking the file as it is fire exact POST /api/v1/keepers/sangsu/memory/act
-    act(() => { navigate(MEMORY_JOB_PATH) })
-    await flushUi(2)
+    await navigateMemory(MEMORY_JOB_PATH)
 
-    const resumeBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === '다시 시도') as HTMLButtonElement
-    resumeBtn.click()
-    await flushUi()
+    const resumeBtn = await within(container).findByRole('button', { name: '다시 시도' })
+    await act(async () => { fireEvent.click(resumeBtn) })
     expect(actPosts[0]).toEqual({ url: '/api/v1/keepers/sangsu/memory/act', body: { action: 'resume' } })
 
-    const adoptBtn = [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === '지금 파일 그대로 쓰기') as HTMLButtonElement
-    adoptBtn.click()
-    await flushUi()
+    const adoptBtn = await within(container).findByRole('button', { name: '지금 파일 그대로 쓰기' })
+    await act(async () => { fireEvent.click(adoptBtn) })
     expect(actPosts[1]).toEqual({
       url: '/api/v1/keepers/sangsu/memory/act',
       body: { action: 'adopt', observed: 'snapsha999' },
@@ -943,6 +937,7 @@ describe('workspaces/knowledge', () => {
           outgoingLinks: [{ kind: 'PAGE', shape: null, target: 'architecture', text: 'Architecture', raw: 'architecture.md', line: 3, exists: true }],
         })
       }
+      if (isCuratorStatus(input)) return jsonResponse({ owner: null })
       if (isWorldMemoryGraphql(input)) {
         return jsonResponse(worldMemoryGraphqlBody({}))
       }
@@ -969,22 +964,17 @@ describe('workspaces/knowledge', () => {
     render(null, { container })
     resourceCache.clearAll()
     renderInShell(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await flushUi(3)
+    await within(container).findByRole('button', { name: '관계와 상세' })
 
     // One switch on screen picks the period, in the list and in the details.
     const periodSwitches = () => [...container.querySelectorAll('[data-testid="period-switch"]')].filter((el) => !el.closest('[hidden]'))
     expect(periodSwitches()).toHaveLength(1)
-    within(container).getByText('관계와 상세', { selector: 'button' }).click()
-    await flushUi()
+    await openMemoryDetails(container)
     expect(periodSwitches()).toHaveLength(1)
-    const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-      .find((b) => b.textContent?.includes('바뀐 기억'))!
-    diffTab.click()
-    await flushUi()
-    const diffEntry = container.querySelector<HTMLDetailsElement>('[data-testid="memory-diff-entry"]')
-    expect(diffEntry).not.toBeNull()
-    expect(diffEntry?.open).toBe(false)
-    expect(diffEntry?.querySelector('summary')?.textContent).toContain('Compact UI saves vertical space')
+    fireEvent.click(await within(container).findByRole('tab', { name: /바뀐 기억/ }))
+    const diffEntry = await within(container).findByTestId<HTMLDetailsElement>('memory-diff-entry')
+    expect(diffEntry.open).toBe(false)
+    expect(diffEntry.querySelector('summary')?.textContent).toContain('Compact UI saves vertical space')
   })
 
   it('Wiki pane switch: "+ 새 페이지" shows the editor, the second time as the first', async () => {

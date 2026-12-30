@@ -231,6 +231,8 @@ let file_owned_keys =
   ; "dashboard.keeper_action_stale_sec"
   ; "dashboard.access_change_ring_entries"
   ; "dashboard.activity_summary_rows"
+  ; "dashboard.office_editor_url"
+  ; "dashboard.office_editor_masc_url"
   ; "dashboard.agent_stuck_threshold_sec"
   ]
 ;;

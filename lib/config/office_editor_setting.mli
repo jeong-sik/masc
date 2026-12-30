@@ -1,0 +1,22 @@
+(** Where the ONLYOFFICE editor of this workspace answers, and the secret it
+    shares with masc. masc ships and runs no editor: with nothing set, a
+    workbook is only shown. *)
+
+type address =
+  | Editor  (** Where a browser, and masc, reach the editor. *)
+  | Masc_for_the_editor
+      (** Where the editor's server reaches masc. Inside a container it is
+          seldom the address a browser uses. *)
+
+val toml_key : address -> string
+val store_name : address -> string
+val description : address -> string
+
+val address : address -> (Public_base_url.t option, string) result
+(** [None] when unset. [Error] names the key and what it needs. *)
+
+val secret_name : string
+(** The environment variable of the shared secret, [JWT_SECRET] on the
+    editor's side. *)
+
+val secret : unit -> string option

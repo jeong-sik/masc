@@ -5,41 +5,7 @@ module Secret = struct
   let of_string text = if String.length text < minimum_bytes then None else Some text
 end
 
-module Origin = struct
-  type t =
-    { scheme : string
-    ; host : string
-    ; port : int option
-    }
-
-  let of_string text =
-    match Url_text.read_as_written text with
-    | None -> Error ("not a server: it needs " ^ Url_text.readable_server)
-    | Some uri ->
-      (match Uri.scheme uri, Uri.host uri, Uri.path uri with
-       | Some (("http" | "https") as scheme), Some host, ("" | "/")
-         when Option.is_none (Uri.userinfo uri)
-              && Option.is_none (Uri.verbatim_query uri)
-              && Option.is_none (Uri.fragment uri) ->
-         Ok { scheme; host; port = Uri.port uri }
-       | _, _, _ -> Error "write only http or https, a host and a port")
-  ;;
-
-  let uri { scheme; host; port } = Uri.make ~scheme ~host ?port ()
-  let to_string t = Uri.to_string (uri t)
-  let at t path = Uri.to_string (Uri.with_path (uri t) path)
-
-  (* The path and query of [named], at this server. *)
-  let instead t named =
-    Uri.with_uri
-      ~scheme:(Some t.scheme)
-      ~userinfo:None
-      ~host:(Some t.host)
-      ~port:t.port
-      ~fragment:None
-      named
-  ;;
-end
+let at (server : Public_base_url.t) path = server.text ^ path
 
 type edit =
   { document : Agent_core_sha256.t
@@ -71,7 +37,7 @@ let ticket ~secret edit =
   body ^ "." ^ encoded (ticket_mac secret body)
 ;;
 
-let document_address ~masc ticket = Origin.at masc (documents_prefix ^ ticket)
+let document_address ~masc ticket = at masc (documents_prefix ^ ticket)
 
 let token secret content =
   let header = `Assoc [ "alg", `String "HS256"; "typ", `String "JWT" ] in
@@ -95,7 +61,7 @@ let configuration ~secret ~masc edit =
           ] )
     ; ( "editorConfig"
       , `Assoc
-          [ "callbackUrl", `String (Origin.at masc (saves_prefix ^ ticket))
+          [ "callbackUrl", `String (at masc (saves_prefix ^ ticket))
           ; "lang", `String "ko"
           ; "mode", `String "edit"
           ; "user", `Assoc [ "id", `String edit.editor_name; "name", `String edit.editor_name ]
@@ -211,7 +177,7 @@ let saved_file ~editor fields =
   | Some address ->
     (match Url_text.read address with
      | Some named when String.starts_with ~prefix:"/" (Uri.path named) ->
-       Ok (Origin.instead editor named)
+       Ok (Uri.of_string (at editor (Uri.path_and_query named)))
      | Some _ | None -> Error (Unreadable "it names no saved file"))
   | None -> Error (Unreadable "it names no saved file")
 ;;

@@ -8,14 +8,14 @@ let secret =
   | None -> failwith "a 32-byte secret is long enough"
 ;;
 
-let origin text =
-  match O.Origin.of_string text with
-  | Ok origin -> origin
+let server text =
+  match Public_base_url.parse text with
+  | Ok server -> server
   | Error detail -> failwith detail
 ;;
 
-let masc = origin "http://masc.internal:8935"
-let editor = origin "http://127.0.0.1:8080"
+let masc = server "http://masc.internal:8935"
+let editor = server "http://127.0.0.1:8080"
 
 let edit : O.edit =
   { document = Agent_core_sha256.digest_string "a workbook"
@@ -166,17 +166,6 @@ let another_edit_is_not_this_one () =
     (hears {|{"key":"key-2","status":4}|})
 ;;
 
-let a_server_and_nothing_more () =
-  let read text = Result.is_ok (O.Origin.of_string text) in
-  let check = Alcotest.(check bool) in
-  check "a host and a port" true (read "http://office.localhost:8080");
-  check "https" true (read "https://office.example.org");
-  check "a path" false (read "https://office.example.org/editor");
-  check "a user name" false (read "http://name@office.localhost:8080");
-  check "a query" false (read "http://office.localhost:8080?a=1");
-  check "another scheme" false (read "file:///etc/hosts")
-;;
-
 let a_short_secret_is_refused () =
   Alcotest.(check bool) "31 bytes" true (Option.is_none (O.Secret.of_string (String.make 31 'a')))
 ;;
@@ -198,8 +187,7 @@ let () =
         ; case "another edit is not this one" another_edit_is_not_this_one
         ] )
     ; ( "settings"
-      , [ case "an address names a server and nothing more" a_server_and_nothing_more
-        ; case "a short secret is refused" a_short_secret_is_refused
+      , [ case "a short secret is refused" a_short_secret_is_refused
         ] )
     ]
 ;;

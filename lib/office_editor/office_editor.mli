@@ -16,17 +16,6 @@ module Secret : sig
   (** [None] for a text shorter than {!minimum_bytes}. *)
 end
 
-module Origin : sig
-  type t
-
-  val of_string : string -> (t, string) result
-  (** The scheme, host and port of [http://host:port] or [https://host].
-      [Error] says what is wrong with another text: a path, a query, a user
-      name or a server that cannot be read. *)
-
-  val to_string : t -> string
-end
-
 type edit =
   { document : Agent_core_sha256.t  (** The workbook the edit starts from. *)
   ; key : string
@@ -47,7 +36,7 @@ val saves_prefix : string
 (** The paths, before the ticket, where the editor's server reads the workbook
     and says what became of the edit. *)
 
-val configuration : secret:Secret.t -> masc:Origin.t -> edit -> Yojson.Safe.t
+val configuration : secret:Secret.t -> masc:Public_base_url.t -> edit -> Yojson.Safe.t
 (** The signed configuration that opens a workbook for editing. [masc] is
     where the editor's server reaches this masc. *)
 
@@ -63,7 +52,7 @@ type refusal =
 val refusal_to_string : refusal -> string
 
 val admit_read :
-  secret:Secret.t -> masc:Origin.t -> authorization:string option -> ticket:string -> (edit, refusal) result
+  secret:Secret.t -> masc:Public_base_url.t -> authorization:string option -> ticket:string -> (edit, refusal) result
 (** The edit whose workbook the editor's server asks for. *)
 
 val edit_of_ticket : secret:Secret.t -> string -> (edit, refusal) result
@@ -84,7 +73,7 @@ type news =
 
 val news :
   secret:Secret.t
-  -> editor:Origin.t
+  -> editor:Public_base_url.t
   -> authorization:string option
   -> ticket:string
   -> (edit * news, refusal) result

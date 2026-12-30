@@ -8,7 +8,7 @@ import { dressed } from '../src/native/typeface.ts'
 
 const [, , fontsAt = '', made = '', out = ''] = process.argv
 mkdirSync(made, { recursive: true })
-const all = [...new Set(families.values())], chosen = all.filter((f, i) => f.korean || f.open || f.axes.opsz || (f.axes.wdth && i % 4 === 0) || i % 20 === 0)
+const all = [...new Set(families.values())], chosen = all.filter((f, i) => f.korean || f.open || Object.keys(f.axes).length > 0 || i % 5 === 0)
 console.log(`${all.length} families, ${chosen.length} of them here: ${chosen.filter(f => f.korean).length} Korean, ${chosen.filter(f => f.axes.opsz).length} drawn for sizes, ${chosen.filter(f => f.axes.wdth).length} with widths, ${chosen.filter(f => !Object.keys(f.axes).length).length} that do not vary`)
 const folder = openFonts(fontsAt), fetcher = openFetcher(folder), finder = withCustomFound(folder, [])
 const each = async <T>(some: readonly T[], most: number, does: (one: T) => Promise<void>) => { const left = [...some]; await Promise.all(Array.from({ length: most }, async () => { for (let one = left.shift(); one !== undefined; one = left.shift()) await does(one) })) }

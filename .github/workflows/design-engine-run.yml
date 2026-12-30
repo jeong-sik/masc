@@ -25,6 +25,7 @@ jobs:
       matrix:
         include:
           - { os: macos-26, what: app-fonts }
+          - { os: ubuntu-24.04, what: native-tests }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

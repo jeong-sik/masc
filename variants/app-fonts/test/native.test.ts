@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { transform } from 'esbuild'
 import { compose } from '../src/compose.ts'
+import { heldFont } from '../src/cut.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
 import type { Area, LayoutBox, Style } from '../src/eyes/layout.ts'
 import { draw } from '../src/eyes/look.ts'
@@ -206,6 +207,17 @@ test('a file for a phone is called by its weight, has the space of Korean, stand
   let sum = 0
   for (let from = 0; from < bytes.length; from += 4) sum = (sum + bytes.readUInt32BE(from)) >>> 0
   assert.equal(sum, 0xb1b0afba, 'the sum of a font is told in its head')
+})
+
+test('a font that weighs as much as the largest ones keeps its letters when it is held at one weight', async () => {
+  // One letter that is a box, and as many bytes beside it as thousands of others would have.
+  const box = words(1, 0, 0, LETTER, LETTER, 3, 0, 0x0101, 0x0101, 0, LETTER, 0, -LETTER, 0, 0, LETTER, 0), code = 'A'.codePointAt(0)!, heavy = 40 * 2 ** 20
+  const whole = fontOf({
+    'cmap': words(0, 1, 3, 1, 0, 12, 4, 32, 0, 4, 0, 0, 0, code, 0xffff, 0, code, 0xffff, 1 - code, 1, 0, 0), 'glyf': box, 'loca': words(0, 0, box.length / 2), 'maxp': Buffer.concat([words(1, 0, 2, 4, 1), Buffer.alloc(22)]),
+    'head': Buffer.concat([words(1, 0, 1, 0, 0, 0, 0x5f0f, 0x3cf5, 0, EM), Buffer.alloc(34)]), 'hhea': words(1, 0, 800, -200, 0, LETTER, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2), 'hmtx': words(LETTER, 0, LETTER, 0), 'more': Buffer.alloc(heavy),
+  })
+  const { bytes, tables } = openFont(await heldFont(whole, {}))
+  assert.deepEqual([bytes.length > heavy, bytes.subarray(tables.get('glyf')!).subarray(0, box.length)], [true, box])
 })
 
 test('words in the second font of a list stand in lines of the first one, with its spaces between them', async () => {

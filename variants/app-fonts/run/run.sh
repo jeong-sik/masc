@@ -6,5 +6,5 @@ within() { local most="$1"; shift; "$@" & local it=$!; ( sleep "$most"; kill -9 
 log() { echo "$(date +%T) $*" | tee -a "$out/steps.txt"; }
 log "begins"
 ( within 180 swiftc -O run/check.swift -o /tmp/check > "$out/compiled.txt" 2>&1; log "compiled: $?" ) & compiling=$!
-within 600 node run/make.ts /tmp/fonts /tmp/made "$out" 2>&1 | tee "$out/made.txt"; log "made"
-wait "$compiling"; within 120 /tmp/check /tmp/made "$out/list.json" > "$out/checked.txt" 2>&1; log "checked: $?"; tail -60 "$out/checked.txt"
+within 900 node run/make.ts /tmp/fonts /tmp/made "$out" 2>&1 | tee "$out/made.txt"; log "made"
+wait "$compiling"; within 400 /tmp/check /tmp/made "$out/list.json" > "$out/checked.txt" 2>&1; log "checked: $?"; tail -60 "$out/checked.txt"

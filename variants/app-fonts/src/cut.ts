@@ -35,10 +35,25 @@ interface HarfBuzz {
 // These come from hb.h and hb-subset.h.
 const WRITABLE = 2, LAYOUT_FEATURES = 6, NO_HINTING = 1
 
+// Its program is built with 65 MB of memory, and never gets more. A Korean or
+// Chinese font that varies weighs up to 30 MB, and comes out nearly as large again.
+/** What asks for memory in a program: 4096 pages of 64 KB. */
+const MEMORY = 5, ROOM = Buffer.from([MEMORY, 4, 1, 0, 0x80, 0x20]), HEADER = 8
+/** The program with that. It is a row of sections, each with its number, its length and its words, and a length has seven bits to a byte. */
+function roomier(program: Buffer) {
+  for (let at = HEADER; at < program.length;) {
+    let size = 0, from = at + 1, bits = 0
+    do { size |= (program[from]! & 0x7f) << bits; bits += 7 } while (program[from++]! & 0x80)
+    if (program[at] === MEMORY) return Buffer.concat([program.subarray(0, at), ROOM, program.subarray(from + size)])
+    at = from + size
+  }
+  throw new Error('the font cutter has no memory of its own')
+}
+
 let loaded: Promise<HarfBuzz> | undefined
 // One that could not be loaded, as when too many files are open, is tried again.
 const harfbuzz = () => (loaded ??= readFile(subsetter).then(async bytes => {
-  const { instance } = await WebAssembly.instantiate(bytes)
+  const { instance } = await WebAssembly.instantiate(roomier(bytes))
   const hb = instance.exports as unknown as HarfBuzz
   hb._initialize()
   return hb
@@ -48,6 +63,8 @@ const harfbuzz = () => (loaded ??= readFile(subsetter).then(async bytes => {
 const MOVED_BY_CSS = ['wght', 'wdth', 'opsz', 'slnt', 'ital']
 const tagOf = (axis: string) => Buffer.from(axis, 'latin1').readUInt32BE(0)
 
+const OUTLINES = ['glyf', 'CFF ', 'CFF2']
+const hasLetters = (font: Buffer): boolean => { const { tables } = openFont(font); return OUTLINES.some(tag => tables.has(tag)) }
 /** What HarfBuzz makes of a font, asked for by what is set on the input. */
 async function madeOf(whole: Buffer, asks: (hb: HarfBuzz, input: number, face: number) => void): Promise<Buffer> {
   const hb = await harfbuzz(), at = hb.malloc(whole.length)
@@ -63,6 +80,8 @@ async function madeOf(whole: Buffer, asks: (hb: HarfBuzz, input: number, face: n
     const out = hb.hb_face_reference_blob(cut), from = hb.hb_blob_get_data(out, 0), size = hb.hb_blob_get_length(out)
     const data = Buffer.from(new Uint8Array(hb.memory.buffer, from, size))
     hb.hb_blob_destroy(out); hb.hb_face_destroy(cut)
+    // It leaves out a table that it has no room for, and tells nobody.
+    if (hasLetters(whole) && !hasLetters(data)) throw new Error('the font cutter has no room for the letters of the font')
     return data
   } finally {
     if (input) hb.hb_subset_input_destroy(input)

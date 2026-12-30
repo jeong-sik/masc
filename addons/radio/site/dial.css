@@ -1195,8 +1195,7 @@ body {
 }
 
 .cab-badge,
-.cab-tag,
-.cab-people span {
+.cab-tag {
   padding: 1px 9px 2px;
   border-radius: 99px;
   background: #0b0a0d;
@@ -1236,23 +1235,58 @@ body {
   background: #b23320;
 }
 
+/* The portraits share a narrow door. Give the names the whole row
+   below the cabinet, even when more people spoke than fit in the scene. */
 .cab-people {
-  flex: 1;
   display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  justify-content: center;
+  padding: 0;
+  margin: clamp(20px, 4cqw, 36px) auto 0;
+  list-style: none;
+}
+
+.cab-people li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  gap: 2px 7px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 10px;
+  background: var(--sunken);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: .875rem;
+  font-weight: 700;
+}
+
+.cab-people bdi {
+  overflow-wrap: anywhere;
 }
 
 .cab-people span {
-  flex: 0 1 auto;
-  margin-inline: auto;
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  font-size: clamp(13px, 1.15vw, 15px);
+  font-size: .75rem;
+  color: var(--muted);
 }
 
 .cab-people .is-away {
-  color: #cfbdc9;
-  outline: 1px dashed #8a7686;
+  color: var(--muted);
+  border-style: dashed;
+}
+
+.cab-people [aria-current] {
+  border-color: var(--accent);
+}
+
+.cab-people [aria-current] span {
+  color: var(--accent);
+}
+
+@container (max-width: 300px) {
+  .cab-tag, .cab-badge { font-size: .75rem; padding-inline: 3px; }
 }
 
 /* ---- The song fills the waves ---- */

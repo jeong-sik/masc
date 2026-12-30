@@ -36,6 +36,7 @@ function page() {
       this.classList = { toggle: (name, on) => { this.classes = { ...this.classes, [name]: on }; } };
     }
     get firstChild() { return this.children[0]; }
+    after(node) { this.nextElementSibling = node; }
     append(...nodes) { this.children.push(...nodes); }
     replaceChildren(...nodes) { this.children = nodes; }
     remove() { for (const parent of nodes) parent.children = parent.children.filter((node) => node !== this); }
@@ -57,7 +58,7 @@ function page() {
   const parts = {
     hero: new Node("div", 1280, 800), scene: new Node("canvas", 1280, 800), tide: new Node("canvas", 1280, 112),
     box: new Node("div", 720, 500), note: new Node("p"),
-    words: { onAir: "now", away: "not yet", empty: "empty", at: (s) => `${s.start_hour}h`, hours: (s) => `${s.start_hour}-${s.end_hour}` },
+    words: { host: "Host", guest: "Guest", speaking: "Speaking", waiting: "Waiting", onAir: "now", away: "not yet", empty: "empty", at: (s) => `${s.start_hour}h`, hours: (s) => `${s.start_hour}-${s.end_hour}` },
   };
   return {
     nacre: window.RadioNacre, parts, calls,
@@ -145,13 +146,38 @@ test("the cabinet draws the programme on air and opens another one on a click", 
   drawers[3].onclick();
   assert.equal(draw(), 1);
   assert.equal(door.attributes["aria-label"], "Programme 3, 6-8, Host, Guest");
-  assert.deepEqual(door.children[1].children.map((tag) => tag.textContent), ["Host", "Guest"]);
+  assert.deepEqual(parts.box.nextElementSibling.children.map((tag) => tag.children[1].textContent), ["Host", "Guest"]);
   assert.equal(parts.note.hidden, false);
   assert.deepEqual(parts.note.children.map((row) => row.textContent), ["Programme 3", "6-8 · Stories"]);
   assert.deepEqual([drawers[2].classes, drawers[3].classes], [{ "is-live": true, "is-open": false }, { "is-live": false, "is-open": true }]);
 
   door.listeners.click();
   assert.equal(door.attributes["aria-label"], "Programme 2, 4-6, now, Host, Late (not yet)");
+});
+
+test("the current speaker follows the voice, not the last guest heard or an open drawer", () => {
+  const { nacre, parts } = page();
+  const cabinet = nacre.create(parts);
+  const shows = [programme(0, { panelist_credits: ["First", "Later"] }), programme(1)];
+  const spoken = new Set(["Host", "First", "Two", "Three", "Stand-in"]);
+  const current = () => parts.box.nextElementSibling.children.filter(item => item.attributes["aria-current"] === "true")
+    .map(item => item.children[1].textContent);
+  const live = { shows, now: 0, live: true, spoken };
+  cabinet.show({ ...live, speaker: "Stand-in" });
+  assert.deepEqual(current(), ["Stand-in"]);
+  assert.equal(parts.box.nextElementSibling.children.length, 6);
+  assert.equal(parts.box.nextElementSibling.children[2].classes["is-away"], true);
+  cabinet.show({ ...live, speaker: "Host" });
+  assert.deepEqual(current(), ["Host"]);
+  parts.box.children[2].onclick();
+  assert.deepEqual(current(), []);
+  parts.box.children[0].listeners.click();
+  assert.deepEqual(current(), ["Host"]);
+  cabinet.show(live);
+  assert.deepEqual(current(), []);
+  cabinet.show({ shows: [], now: -1, spoken: new Set(), live: false });
+  assert.equal(parts.box.nextElementSibling.hidden, true);
+  assert.equal(parts.box.nextElementSibling.children.length, 0);
 });
 
 test("the same answer from the station draws nothing, and the next programme opens the door", () => {

@@ -305,14 +305,17 @@
     const still = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     let shows = [], now = -1, open = 0, spoken = new Set(), live = false, frame = 0, wave = null, passed = 0, drawn = "";
 
+    let speaker;
     const door = document.createElement("button");
     door.type = "button";
     door.className = "cab-door";
     const badge = document.createElement("span");
     badge.className = "cab-badge";
-    const people = document.createElement("span");
+    const people = document.createElement("ul");
     people.className = "cab-people";
-    door.append(badge, people);
+    people.hidden = true;
+    box.after(people);
+    door.append(badge);
     door.addEventListener("click", () => choose(now >= 0 ? now : 0));
     box.append(door);
     const drawers = [];
@@ -346,20 +349,33 @@
       const show = shows[open];
       box.hidden = !show;
       note.hidden = !show || open === now;
-      if (!show) return;
+      if (!show) {
+        people.hidden = true;
+        people.replaceChildren();
+        return;
+      }
       const onAir = open === now;
       badge.textContent = hours(show);
       badge.hidden = !badge.textContent;
       const who = cast(show, onAir, spoken);
-      // This label replaces the words inside the door, so it names the people too.
+      // The picture shows up to five portraits. Keep every credit visible
+      // and the accessible name of the door independent of its size.
       door.setAttribute("aria-label", [show.title, hours(show), onAir && live ? words.onAir : "",
         ...who.map(({ name, here }) => here ? name : `${name} (${words.away})`)].filter(Boolean).join(", "));
-      people.replaceChildren(...who.map(({ name, here }) => {
-        const tag = document.createElement("span");
-        tag.className = here ? "" : "is-away";
-        tag.textContent = name;
-        if (!here) tag.title = words.away;
-        return tag;
+      people.hidden = !who.length;
+      people.setAttribute("aria-label", show.title || "");
+      people.replaceChildren(...who.map(({ name, host, here }) => {
+        const item = document.createElement("li");
+        const role = document.createElement("span");
+        const credit = document.createElement("bdi");
+        const talking = onAir && live && name === speaker;
+        item.classList.toggle("is-away", !here);
+        if (talking) item.setAttribute("aria-current", "true");
+        role.textContent = [host ? words.host : words.guest,
+          talking ? words.speaking : !here ? words.waiting : ""].filter(Boolean).join(" · ");
+        credit.textContent = name;
+        item.append(role, credit);
+        return item;
       }));
       note.replaceChildren();
       if (open !== now) {
@@ -591,7 +607,7 @@
       // Follows the station: `shows` in the order it sent them, `now` on air or -1.
       // The page asks every few seconds, and most answers change nothing here.
       show(next) {
-        const key = JSON.stringify([next.now, next.live, [...next.spoken], next.shows.map((s) => [
+        const key = JSON.stringify([next.now, next.live, next.speaker, [...next.spoken], next.shows.map((s) => [
           s.title, s.start, s.start_hour, s.end_hour, s.credit, s.panelist_credits, s.concept, s.topic,
         ])]);
         if (key === drawn) return;
@@ -602,6 +618,7 @@
         shows = next.shows;
         live = next.live;
         spoken = next.spoken;
+        speaker = next.speaker;
         // The door follows the station to a new programme, and stays put when none is named.
         const place = before && (sameNow || next.now < 0)
           ? shows.findIndex((s) => s.title === before.title && s.start_hour === before.start_hour)

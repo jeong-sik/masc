@@ -18,6 +18,15 @@ type runtime_attempt_error =
   ; error : Agent_core.Error.t
   }
 
+let last_dispatched_runtime attempts =
+  List.fold_left
+    (fun last (attempt : runtime_attempt_error) ->
+      match attempt.dispatch with
+      | Keeper_attempt_dispatch.Dispatched -> Some attempt.runtime_id
+      | Keeper_attempt_dispatch.Rejected_before_dispatch -> last)
+    None attempts
+;;
+
 (** Immutable per-turn accumulator threaded through [run_keeper_cycle] and
     the retry loop. *)
 type turn_state =
@@ -82,14 +91,8 @@ let keeper_cycle_failed_runtime_attribution
       ~(lane_terminal_error : Keeper_lane_walk.lane_terminal_error option)
   =
   let reported_runtime =
-    match
-      List.rev runtime_attempt_errors
-      |> List.find_opt (fun (attempt : runtime_attempt_error) ->
-           match attempt.dispatch with
-           | Keeper_attempt_dispatch.Dispatched -> true
-           | Keeper_attempt_dispatch.Rejected_before_dispatch -> false)
-    with
-    | Some last_dispatched -> Dispatched_candidate last_dispatched.runtime_id
+    match last_dispatched_runtime runtime_attempt_errors with
+    | Some runtime_id -> Dispatched_candidate runtime_id
     | None -> No_candidate_dispatched
   in
   let deferred_next_runtime_id =

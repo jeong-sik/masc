@@ -127,8 +127,22 @@ let only_metrics_row config name =
    completion. Only the second asks a person for anything, and every reader
    has to keep them apart: the decision row, the trust snapshot, and the
    receipt it falls back to when no decision row was kept. *)
-let check_stop ~stop_reason ~code ~action config (meta : KMC.keeper_meta) =
+let check_stop ~stop_reason ~code ~action ~answered config (meta : KMC.keeper_meta) =
   let updated : KMC.keeper_meta = handle ~stop_reason config meta in
+  let module Pulse = Masc.Keeper_turn_pulse in
+  let check_chat () =
+    match Pulse.get ~base_path:config.base_path ~keeper_name:meta.name with
+    | Some { slots = [ slot ]; last_answer; _ } ->
+      check "the direct turn counts once" (slot.causes.chat = 1 && slot.tally.ok = 1);
+      check "the direct turn neither failed nor rested"
+        (slot.tally.failed = 0 && slot.tally.rested = 0);
+      check "only an answer supplies a runtime" (Option.is_some last_answer = answered)
+    | Some _ | None -> Alcotest.fail "expected one chat pulse slot"
+  in
+  check_chat ();
+  Pulse.reset_for_tests ();
+  Pulse.seed_from_decision_log ~config ~keeper_name:meta.name ();
+  check_chat ();
   let metrics = only_metrics_row config meta.name in
   check "metrics: the unified turn id" (member "keeper_turn_id" metrics = `Int 1);
   check
@@ -183,6 +197,7 @@ let test_a_checkpoint () =
        ~stop_reason:
          (Runtime_agent.Yielded_to_durable_stimulus { turns_used = 53; provider_turn_ordinal = 17 })
        ~code:"checkpoint"
+       ~answered:true
        ~action:`Null)
 ;;
 
@@ -191,6 +206,7 @@ let test_a_request_for_input () =
     (check_stop
        ~stop_reason:input_required
        ~code:"input_required"
+       ~answered:false
        ~action:(`String "provide_input_or_decline"))
 ;;
 

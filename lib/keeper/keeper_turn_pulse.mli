@@ -24,6 +24,9 @@ type outcome =
   | Turn_rested
   | Turn_failed
 
+val outcome_of_decision : Keeper_decision_outcome.t -> outcome
+(** Count a live decision and a decision read at startup in the same tally. *)
+
 (** Why the scheduler opened a turn, or the direct chat lane. *)
 type cause = Scheduled | Reacted | Chat | Own
 

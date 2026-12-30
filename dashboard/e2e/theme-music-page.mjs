@@ -75,6 +75,9 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
   const origin = new URL(parent.url()).origin, errors = [], imports = [], fonts = []
   const projects = new Map()
   const page = await context.newPage()
+  if (process.env.PROBE_LATENCY === 'skipped') await page.addInitScript(() => {
+    AudioContext.prototype.getOutputTimestamp = function () { return { contextTime: this.currentTime, performanceTime: performance.now() } }
+  })
   await page.addInitScript(() => {
     window.__audio = []
     window.AudioContext = class extends window.AudioContext {

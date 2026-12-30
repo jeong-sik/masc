@@ -147,7 +147,7 @@ def _introduction_credit(song: Recording, plan: Policy | None) -> Credit | None:
         return None
     if channel and artist.casefold() == channel:
         return None
-    return Credit(match, artist, title)
+    return Credit(match, artist, title, note="")
 
 
 @dataclass(frozen=True)

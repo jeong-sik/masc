@@ -127,7 +127,7 @@ val start
     retained until each request consumes them, so a tick interrupted before
     its first walk does not make them eligible for a commit. Each identity
     occurs once. The pool forms one batch except after {!input_changed},
-    which can separate previously selected subjects from new ones. Within
+    which preserves the turns of previously queued groups. Within
     each batch the order is that of first occurrences in [pending]. *)
 
 (** The next request of a pass. [facts] in pending order; prepare at most
@@ -159,8 +159,11 @@ val input_changed :
     names the prepared subjects and [affected] the ones whose dependencies
     failed a check. Keep only this grouping for the next observation in
     this generation. If a subject left the pending set or needs rechecking,
-    ask the other eligible subjects together before mixing in new ones. An
-    unreadable store does not establish departure. No refusal, kept size,
+    ask the other eligible subjects from that selection together. When
+    fresh groups were waiting behind it, offer them in order before
+    retrying changed subjects, then admit arrivals. If no waiting group
+    survives, refill the remaining pool in pending order. An unreadable
+    store does not establish departure. No refusal, kept size,
     place, waiting status or ledger decision is learned from a withdrawal.
     Narrowed requests already occupy their own places. *)
 

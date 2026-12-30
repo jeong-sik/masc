@@ -719,11 +719,19 @@ attested basis invalidates the whole affected store for this pass.
 Source-bound commits always invalidate requests using that store.
 Each new pass reads the stores again. A withdrawal discards the whole
 answer. For a fresh group, the Curator checks each row's dependencies and
-keeps only the grouping of subject identities until the next observation.
-A subject can still be pending after its evidence changed. The next pass
-can ask for the unaffected subjects first, with a new search over the full
-readable inventory. The other subjects remain eligible in pending order
-alongside new ones. A temporarily unreadable store cannot prove a departure.
+keeps the order of the remaining groups and the identities in each group
+until the next observation. It carries over no statements, search plans or
+answers. A temporarily unreadable store cannot prove a departure.
+
+If a subject left or its evidence changed, the next read first offers
+the unaffected subjects from that selection. Each fresh group still
+waiting behind the interrupted selection keeps its turn before the changed
+subjects are retried. Newly arrived subjects follow. For example, with
+one subject per request, withdrawing A and then B leaves C ahead of A and
+B. If no waiting group survives, the remaining pool can fill a frame
+together. Membership and order within each group come from the new
+eligible pool. Each search can still use the full readable inventory.
+Narrowed places and facts waiting for a tick keep their eligibility rules.
 
 The Curator assigns each selected source once. To start a group it chooses
 one source to create the claim or conflict. Each additional member points

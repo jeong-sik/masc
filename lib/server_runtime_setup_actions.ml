@@ -62,7 +62,7 @@ let rec store_parsed_config ~path ~home ~source_text ~parsed =
   if not (Atomic.compare_and_set parsed_config_cache cur next) then
     store_parsed_config ~path ~home ~source_text ~parsed
 
-let config ~base_path =
+let config_with_revision ~base_path =
   let path = config_path ~base_path in
   let unread reason =
     let kind, diagnostic = match reason with
@@ -76,20 +76,24 @@ let config ~base_path =
   | Error detail -> unread (Unreadable detail)
   | Ok observation ->
     let source_text = observation.source_text in
+    let parsed_at_source parsed = Ok (parsed, observation.source_revision) in
     let home = Env_config_core.home_dir_opt () in
     (match Parsed_config_map.find_opt path (Atomic.get parsed_config_cache).pcc_entries with
      | Some entry
        when Option.equal String.equal entry.pc_home home
             && (entry.pc_source_text == source_text
                 || String.equal entry.pc_source_text source_text) ->
-       Ok entry.pc_parsed
+       parsed_at_source entry.pc_parsed
      | Some _ | None ->
        (match Runtime_toml.read_text source_text with
         | Ok parsed ->
           if Option.equal String.equal home (Env_config_core.home_dir_opt ()) then
             store_parsed_config ~path ~home ~source_text ~parsed;
-          Ok parsed
+          parsed_at_source parsed
         | Error unparsed -> unread (Unparsable unparsed)))
+
+let config ~base_path = Result.map fst (config_with_revision ~base_path)
+
 type login_target = {
   client : Runtime_setup_login_client.client;
   cli_path : string;

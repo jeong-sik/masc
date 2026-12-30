@@ -43,6 +43,9 @@ val stream_cors_headers : owner -> Httpun.Request.t -> (string * string) list
     the login, so a refused sign-in has no directory made for it. *)
 val sign_in_browser : owner -> (Runtime_setup_login_client.browser, string) result
 
+(** An operator login to an existing row may include [expected_revision]
+    alongside the selected scope. A mismatch returns 409 before resolving a
+    client or starting a session. Omission keeps the scope-only contract. *)
 val start : owner:owner -> base_path:string -> body:string ->
   Httpun.Request.t -> Http_reqd.t -> unit
 (** Starts the account login stream. The body is [integration_id], or for the

@@ -114,6 +114,9 @@ let boundaries () = Eio_main.run (fun env ->
         List.iter (fun body -> check string "admin malformed login refused" "400"
           (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login" ~body))
           ["{"; {|{"integration_id":"codex","home":"/tmp/other"}|};
+           {|{"integration_id":"codex","expected_revision":null}|};
+           {|{"integration_id":"codex","expected_revision":"short"}|};
+           {|{"integration_id":"codex","expected_revision":"a","expected_revision":"b"}|};
            {|{"integration_id":"codex","expected_scope_id":null}|};
            {|{"integration_id":"codex","expected_scope_id":""}|};
            {|{"integration_id":"codex","expected_scope_id":" x "}|};
@@ -221,6 +224,29 @@ path = %S
         check bool "the settings say which login the account uses" true (Option.is_some shown);
         check string "a login for the account on the screen begins" "503"
           (sign_in ~account:"work" ~scope_id:shown ());
+        let revision text =
+          Runtime_config_projection.(config_source_revision_of_text text |> config_source_revision_to_string)
+        in
+        let on_file text =
+          let body = Yojson.Safe.to_string (`Assoc
+            [ "integration_id", `String "work"
+            ; "expected_scope_id", `String (Option.get shown)
+            ; "expected_revision", `String (revision text)
+            ])
+          in
+          request router ~headers:admin_post ~method_:"POST"
+            ~path:"/api/v1/setup/host-accounts/login" ~body
+        in
+        let original = In_channel.with_open_bin runtime_file In_channel.input_all in
+        check string "the selected file and account reach the login" "503" (on_file original);
+        let changed = original ^ "\n# another save on the same account\n" in
+        Out_channel.with_open_bin runtime_file (fun out -> output_string out changed);
+        check string "same scope on another revision is refused" "409" (on_file original);
+        check string "reading the edited file allows the same login" "503" (on_file changed);
+        check string "a new account cannot select a row revision" "400"
+          (request router ~headers:admin_post ~method_:"POST"
+            ~path:"/api/v1/setup/host-accounts/login"
+            ~body:(Printf.sprintf {|{"service":"claude-code","expected_revision":%S}|} (revision changed)));
         check string "one from a screen that saw no login there does not" "409"
           (sign_in ~account:"work" ~scope_id:None ());
         live_in "second";

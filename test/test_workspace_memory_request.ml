@@ -208,6 +208,16 @@ let test_searches_reach_sources_by_identity () =
   let light = pending "pilot" "Beacon maintenance" in
   let inventory = [dock; signal; local; literal; left; right; light] in
   let selected = ["new", dock; "other", signal] in
+  Alcotest.(check bool) "an empty selection has exactly the empty plan" true
+    (match decode [] [] with Ok plan -> Ledger.Fact_map.is_empty plan | Error _ -> false);
+  Alcotest.(check bool) "no subject can be invented for the empty selection" true
+    (Result.is_error (decode [] [lookup "new" 1 []]));
+  Alcotest.(check bool) "two labels cannot overwrite one fact's search" true
+    (Result.is_error (decode ["new", dock; "other", dock]
+      [lookup "new" 1 []; lookup "other" 2 ["beacon"]]));
+  Alcotest.(check bool) "a repeated local ID cannot cover two facts" true
+    (Result.is_error (decode ["new", dock; "new", signal]
+      [lookup "new" 1 []; lookup "new" 2 ["beacon"]]));
   let run ?(pending = [dock; signal]) ?(frame = max_int) search =
     get (Request.prepare ~search ~render ~ledger:Ledger.empty ~current:inventory ~pending
            ~previous_claims:Ledger.Fact_map.empty ~size:Request.Fill_frame ~frame

@@ -37,7 +37,8 @@ val originals : because:(problem * problem list) -> Workspace_memory_ledger.pend
     This differs from the model choosing no alternatives. *)
 
 val response : selected:(string * Workspace_memory_ledger.pending_fact) list -> t Argument_shape.t
-(** The schema and reader for this selection require one row per subject. *)
+(** The schema lists only the selected local IDs and sets the exact row
+    count. The reader also checks that each fact occurs only once. *)
 
 val decode
   :  selected:(string * Workspace_memory_ledger.pending_fact) list

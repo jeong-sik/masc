@@ -29,29 +29,22 @@ let actions batch =
 
 module String_map = Map.Make (String)
 
-let local_map pairs =
-  List.fold_left (fun map (local, value) -> String_map.add local value map) String_map.empty pairs
-
-let resolve batch rows =
+let resolve batch facts rows =
   let open Result.Syntax in
-  let selected = Request.selected_ids batch in
-  let facts = local_map (List.map (fun (id, (pending : Ledger.pending_fact)) -> id, pending.fact) selected) in
-  let claims = local_map (Request.claim_ids batch) in
-  let conflicts = local_map (Request.conflict_ids batch) in
-  let parse (id, kind, value) =
-    let* fact = match String_map.find_opt id facts with
-      | Some fact -> Ok fact
-      | None -> Error ("workspace curator named a fact outside the selected batch: " ^ id) in
+  let claims = String_map.of_list (Request.claim_ids batch) in
+  let conflicts = String_map.of_list (Request.conflict_ids batch) in
+  let parse (fact, kind, value) =
+    let creator () = Shape.read facts "creator" (`String value) in
     let shown what entries = match String_map.find_opt value entries with
       | Some ledger_id -> Ok ledger_id
       | None -> Error ("workspace curator named a " ^ what ^ " this request does not show: " ^ value) in
     let* decision = match kind with
       | `Join_claim -> let+ id = shown "claim" claims in Ledger.Join_claim id
       | `Create_claim -> Ok (Ledger.Create_claim value)
-      | `Join_new_claim -> let+ creator = shown "selected fact" facts in Ledger.Join_new_claim creator
+      | `Join_new_claim -> let+ target = creator () in Ledger.Join_new_claim target
       | `Join_conflict -> let+ id = shown "conflict" conflicts in Ledger.Join_conflict id
       | `Create_conflict -> Ok (Ledger.Create_conflict value)
-      | `Join_new_conflict -> let+ creator = shown "selected fact" facts in Ledger.Join_new_conflict creator
+      | `Join_new_conflict -> let+ target = creator () in Ledger.Join_new_conflict target
       | `Exclude -> Ok (Ledger.Exclude value)
     in
     Ok ({ fact; decision } : Ledger.assignment) in
@@ -61,15 +54,18 @@ let resolve batch rows =
 ;;
 
 let response ~batch =
-  let count = List.length (Request.selected_ids batch) in
+  let selected = Request.selected_ids batch in
+  let count = List.length selected in
+  let facts = Shape.one_of
+      (List.map (fun (id, (pending : Ledger.pending_fact)) -> id, pending.fact) selected) in
   let row = Shape.(closed (
-    let+ id = need "fact_id" text
+    let+ fact = need "fact_id" facts
     and+ kind = need "kind" (one_of (actions batch))
     and+ value = need "value" text in
-    id, kind, value))
+    fact, kind, value))
   in
   Shape.closed (Shape.need "decisions" (Shape.many ~least:count ~most:count row))
-  |> Shape.checked (resolve batch)
+  |> Shape.checked (resolve batch facts)
 ;;
 
 let decode ~batch = Shape.read (response ~batch) "workspace curator decisions"

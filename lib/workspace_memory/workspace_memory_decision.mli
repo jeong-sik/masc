@@ -3,8 +3,9 @@
     answer that changes a fact outside it. *)
 
 val response : batch:Workspace_memory_request.batch -> Workspace_memory_ledger.plan Argument_shape.t
-(** The exact row count and possible kinds follow the selected subjects
-    and the claims and conflicts shown in this request. *)
+(** The exact row count, subject IDs and possible kinds follow the selected
+    subjects and the claims and conflicts shown in this request. Neighbors
+    shown only for context cannot be subjects or creators. *)
 
 val decode
   :  batch:Workspace_memory_request.batch

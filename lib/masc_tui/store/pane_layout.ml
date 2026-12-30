@@ -1,11 +1,19 @@
 open Masc_tui_core
 
-let full_inset_width m =
+let normalize_viewport (m : Model.t) =
   let cols = max 0 m.Model.viewport.Model.cols in
+  let rows = max 0 m.Model.viewport.Model.rows in
+  let breakpoint = Masc_tui_ui.Layout.classify_viewport ~cols ~rows in
+  { m with Model.viewport = { Model.cols; rows }; breakpoint }
+
+let full_inset_width m =
+  let m = normalize_viewport m in
+  let cols = m.Model.viewport.Model.cols in
   let margin = Masc_tui_ui.Layout.outer_margin m.Model.breakpoint in
   if margin <= 0 || cols <= margin * 2 then cols else cols - (margin * 2)
 
 let inner_body_width m =
+  let m = normalize_viewport m in
   let full = full_inset_width m in
   let sw = Sidebar_layout.effective_sidebar_width m in
   if Sidebar_layout.sidebar_docked m && full >= sw + 20 then
@@ -21,7 +29,8 @@ let has_sub_tab_bar_for_model m =
       | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime | Nav.Infra -> true)
 
 let vertical_chrome_bands m =
-  let rows = max 0 m.Model.viewport.Model.rows in
+  let m = normalize_viewport m in
+  let rows = m.Model.viewport.Model.rows in
   let top_rail_h = if rows >= 1 then 1 else 0 in
   let footer_h = if rows >= 2 then 1 else 0 in
   if Model.is_too_small_viewport m.Model.viewport || Model.equal_breakpoint m.Model.breakpoint Model.Micro
@@ -74,7 +83,8 @@ let composer_rect m =
   else None
 
 let body_top_y m =
-  let rows = max 0 m.Model.viewport.Model.rows in
+  let m = normalize_viewport m in
+  let rows = m.Model.viewport.Model.rows in
   let top_rail_h = if rows >= 1 then 1 else 0 in
   if Model.is_too_small_viewport m.Model.viewport || Model.equal_breakpoint m.Model.breakpoint Model.Micro
   then top_rail_h
@@ -83,7 +93,8 @@ let body_top_y m =
     top_rail_h + sub_h
 
 let sidebar_rect m =
-  let cols = max 0 m.Model.viewport.Model.cols in
+  let m = normalize_viewport m in
+  let cols = m.Model.viewport.Model.cols in
   let top_h = body_top_y m in
   let body_h = inner_body_height m in
   let margin = Masc_tui_ui.Layout.outer_margin m.Model.breakpoint in
@@ -99,6 +110,7 @@ let sidebar_rect m =
   else None
 
 let body_rect m =
+  let m = normalize_viewport m in
   let top_h = body_top_y m in
   let body_h = inner_body_height m in
   let margin = Masc_tui_ui.Layout.outer_margin m.Model.breakpoint in

@@ -455,15 +455,7 @@ let copy_source_of_chart ?tz_offset_sec ~ko ?now ?keeper_name ~max_width ~kind
       | Knowledge_state.Diagram_world_graph ->
           tree_text ())
 
-(* --- Single-SSOT Screen Geometry (matches Chrome + Knowledge + Keepers) --- *)
-
-let voice_state_of_drafts (drafts : Drafts.t) =
-  match drafts.voice with
-  | Drafts.Voice_off | Drafts.Voice_error _ ->
-      Composer.Voice_off
-  | Drafts.Voice_recording { levels; elapsed_s; _ } ->
-      Composer.Voice_recording { levels = Array.of_list levels; elapsed_s }
-  | Drafts.Voice_transcribing -> Composer.Voice_transcribing
+(* --- Single-SSOT Screen Geometry (delegates to Pane_layout.body_rect) --- *)
 
 let chrome_body_rect (m : Model.t) =
   let cols = Int.max 0 m.viewport.cols in
@@ -473,72 +465,7 @@ let chrome_body_rect (m : Model.t) =
     Layout.is_too_small_blocker ~cols ~rows
     || Layout.equal_breakpoint bp Layout.Micro
   then None
-  else
-    let top_h = (if rows >= 1 then 1 else 0) + (if rows >= 5 then 1 else 0) in
-    let footer_h = if rows >= 2 then 1 else 0 in
-    let sized_model =
-      { m with viewport = { cols; rows }; breakpoint = bp }
-    in
-    let comp_mode = Model.composer_mode sized_model in
-    let comp_h_raw =
-      match comp_mode with
-      | Model.Auto_folded_pill -> 0
-      | Model.Collapsed_bar -> 1
-      | Model.Expanded_multiline ->
-          let max_h = Int.max 2 (Int.min 6 (rows / 4)) in
-          let draft = Drafts.current_draft sized_model.drafts in
-          let keeper = Model.target_keeper_key sized_model in
-          let phase = Chat_live_phase.live_chat_phase ~model:sized_model ~keeper in
-          let pending_tx = Chat_live_phase.composer_pending_tx_of_phase phase in
-          let comp_st : Composer.state =
-            {
-              target_keeper = keeper;
-              draft = draft.text;
-              cursor = draft.cursor;
-              focused = Drafts.is_focused sized_model.drafts;
-              pending_tx;
-              voice = voice_state_of_drafts sized_model.drafts;
-              popup = Composer.Popup_none;
-              draft_count_other_keepers =
-                Drafts.other_keepers_draft_count sized_model.drafts;
-              attachments = List.map Wire_attachment.format_chip draft.attachments;
-              uploading_count = draft.uploading_count;
-            }
-          in
-          Composer.desired_height ~breakpoint:bp ~max_height:max_h comp_st
-    in
-    let has_approval = Option.is_some (Fast_approval_strip.fast_approval_strip_item m) in
-    let avail = Int.max 0 (rows - top_h - footer_h) in
-    let comp_h = Int.min comp_h_raw (Int.max 0 (avail - 3)) in
-    let approval_h =
-      if has_approval && avail - comp_h >= 4 then 1 else 0
-    in
-    let footer_sep_h =
-      if
-        Layout.equal_breakpoint bp Layout.Wide
-        && rows >= 36
-        && avail - comp_h - approval_h >= 24
-      then 1
-      else 0
-    in
-    let approval_y = rows - footer_h - footer_sep_h - comp_h - approval_h in
-    let body_h = Int.max 0 (approval_y - top_h) in
-    let full_body =
-      Layout.inset_body bp (Rect.make ~x:0 ~y:top_h ~w:cols ~h:body_h)
-    in
-    let body =
-      if
-        Sidebar_layout.sidebar_docked sized_model
-        && full_body.w >= Sidebar_layout.sidebar_width + 20
-      then
-        let sw = Sidebar_layout.sidebar_width in
-        let gap = Sidebar_layout.sidebar_gap in
-        Rect.make ~x:(full_body.x + sw + gap) ~y:full_body.y
-          ~w:(Int.max 0 (full_body.w - sw - gap))
-          ~h:full_body.h
-      else full_body
-    in
-    Some (bp, body)
+  else Some (bp, Pane_layout.body_rect m)
 
 let keeper_memory_content_of_tabs_body ~(model : Model.t) ~name ~bp ~embedded
     ~has_keeper (target_rect : Rect.t) =

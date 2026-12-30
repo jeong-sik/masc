@@ -2734,7 +2734,7 @@ let test_html_artifact_workspace_images_and_graphics () =
   check int "Scrolled-past HTML artifact registers 0 image placements" 0
     (List.length (Cell_grid.document_placements (render_artifact m_scrolled)));
 
-  (* Defense-in-depth Document_graphics transport guard *)
+  (* Defense-in-depth Document_graphics + Html_doc + Text_util shared path guard *)
   check bool "is_safe_retained_path accepts /api/v1/attachments/" true
     (Document_graphics.is_safe_retained_path att_path);
   check bool "is_safe_retained_path accepts /api/v1/media/" true
@@ -2745,6 +2745,33 @@ let test_html_artifact_workspace_images_and_graphics () =
     (Document_graphics.is_safe_retained_path "/api/v1/attachments/../secret");
   check bool "is_safe_retained_path rejects whitespace/control" false
     (Document_graphics.is_safe_retained_path (media_path ^ " evil"));
+  List.iter
+    (fun (label, bad_suffix) ->
+      let candidate = att_path ^ bad_suffix in
+      check bool ("Text_util.has_unsafe_path_char rejects " ^ label) true
+        (Text_util.has_unsafe_path_char candidate);
+      check bool ("Document_graphics rejects " ^ label) false
+        (Document_graphics.is_safe_retained_path candidate);
+      check (option string) ("Html_doc rejects " ^ label) None
+        (Html_doc.normalize_workspace_media_src candidate))
+    [
+      ("NUL", "\000x");
+      ("CR", "\rx");
+      ("LF", "\nx");
+      ("TAB", "\tx");
+      ("DEL", "\x7fx");
+      ("backslash", "\\x");
+    ];
+  check bool "Text_util.contains_dot_dot detects .." true
+    (Text_util.contains_dot_dot "/api/v1/attachments/../secret");
+  check bool "Text_util.contains_dot_dot accepts clean path" false
+    (Text_util.contains_dot_dot att_path);
+  check bool "Text_util.has_unsafe_path_char accepts clean path" false
+    (Text_util.has_unsafe_path_char att_path);
+  check (option string) "Html_doc accepts valid /api/v1/attachments/ path"
+    (Some att_path) (Html_doc.normalize_workspace_media_src att_path);
+  check (option string) "Html_doc rejects .. traversal" None
+    (Html_doc.normalize_workspace_media_src "/api/v1/attachments/../secret");
 
   let endpoint =
     Masc_tui_net.Http_client.make_endpoint ~host:(Host_address.Host_name "localhost") ~port:1 ()

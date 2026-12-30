@@ -26,3 +26,10 @@ val clamp_utf8_cursor : string -> int -> int
 
 val unique_strings : string list -> string list
 (** Each string once, where it first stands. *)
+
+val has_unsafe_path_char : string -> bool
+(** [true] if [s] contains ASCII control characters ([<= 0x20]), DEL ([0x7F]),
+    whitespace, or backslash (['\\']). *)
+
+val contains_dot_dot : string -> bool
+(** [true] if [s] contains a [".."] path-traversal sequence. *)

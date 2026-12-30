@@ -1,4 +1,5 @@
 module Clock = Masc_tui_core.Clock
+module Child_process = Masc_tui_term.Child_process
 module Palette = Masc_tui_term.Palette
 
 type format =
@@ -176,23 +177,6 @@ let resolve_executable ?(getenv = Sys.getenv_opt)
                 else executable
             | Some _ | None -> executable))
 
-let kill_and_reap pid =
-  (match Unix.kill pid Sys.sigkill with
-   | () -> ()
-   | exception Unix.Unix_error _ -> ());
-  let rec reap () =
-    match Unix.waitpid [] pid with
-    | _, _ -> ()
-    | exception Unix.Unix_error (Unix.EINTR, _, _) -> reap ()
-    | exception Unix.Unix_error _ -> ()
-  in
-  reap ()
-
-let safe_close_fd fd =
-  match Unix.close fd with
-  | () -> ()
-  | exception Unix.Unix_error _ -> ()
-
 let effective_timeout timeout_s =
   if timeout_s = 0. then None
   else Some (if Float.is_finite timeout_s && timeout_s > 0. then timeout_s
@@ -205,7 +189,9 @@ let process_runner ?(executable = "masc-pele") ?(timeout_s = default_timeout_s)
     let resolved = resolve_executable executable in
     let with_file path flags fn =
       let descriptor = Unix.openfile path flags 0o600 in
-      Fun.protect ~finally:(fun () -> safe_close_fd descriptor) (fun () -> fn descriptor)
+      Fun.protect
+        ~finally:(fun () -> Child_process.safe_close_fd descriptor)
+        (fun () -> fn descriptor)
     in
     let pid =
       with_file input [ Unix.O_RDONLY; Unix.O_CLOEXEC ] (fun stdin_fd ->
@@ -225,7 +211,7 @@ let process_runner ?(executable = "masc-pele") ?(timeout_s = default_timeout_s)
     in
     let rec wait observe poll_s =
       if cancelled () then begin
-        kill_and_reap pid;
+        Child_process.kill_and_reap pid;
         Cancelled
       end
       else begin
@@ -239,14 +225,14 @@ let process_runner ?(executable = "masc-pele") ?(timeout_s = default_timeout_s)
                 ~some:(fun seconds -> seconds -. Clock.Mono.seconds_since now ~since:started_at)
                 timeout in
             if remaining <= 0. then begin
-              kill_and_reap pid;
+              Child_process.kill_and_reap pid;
               Killed_at_deadline
             end else begin
               sleep_step (Float.min poll_s remaining);
               wait observe (Float.min 0.025 (poll_s *. 1.5))
             end
         | _, (Unix.WSTOPPED _ as status) ->
-            kill_and_reap pid;
+            Child_process.kill_and_reap pid;
             Exited status
         | _, ((Unix.WEXITED _ | Unix.WSIGNALED _) as status) -> Exited status
         | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait observe poll_s
@@ -284,10 +270,10 @@ let process_runner ?(executable = "masc-pele") ?(timeout_s = default_timeout_s)
       | None -> wait (fun _ -> ()) 0.005)
     with
     | Eio.Cancel.Cancelled _ as ex ->
-        Eio.Cancel.protect (fun () -> kill_and_reap pid);
+        Eio.Cancel.protect (fun () -> Child_process.kill_and_reap pid);
         raise ex
     | ex ->
-        kill_and_reap pid;
+        Child_process.kill_and_reap pid;
         raise ex
 
 let cache_dir ~base_path =

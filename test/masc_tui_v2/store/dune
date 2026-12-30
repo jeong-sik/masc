@@ -365,3 +365,13 @@
   masc_tui_store
   yojson
   alcotest))
+
+(test
+ (name test_tui_ssot_round4)
+ (modules test_tui_ssot_round4)
+ (libraries
+  masc_tui_core
+  masc_tui_protocol
+  masc_tui_store
+  masc_tui_ui
+  alcotest))

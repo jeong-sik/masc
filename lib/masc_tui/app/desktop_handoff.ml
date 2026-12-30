@@ -85,18 +85,6 @@ let is_safe_local_export_file path =
 
 let url_opener_timeout_s = 3.0
 
-let kill_and_reap_pid pid =
-  (match Unix.kill pid Sys.sigkill with
-   | () -> ()
-   | exception Unix.Unix_error _ -> ());
-  let rec reap () =
-    match Unix.waitpid [] pid with
-    | _, _ -> ()
-    | exception Unix.Unix_error (Unix.EINTR, _, _) -> reap ()
-    | exception Unix.Unix_error _ -> ()
-  in
-  reap ()
-
 let wait_reap_pid ?(timeout_s = url_opener_timeout_s)
     ?(cancelled = fun () -> false) pid =
   let timeout_s =
@@ -106,7 +94,7 @@ let wait_reap_pid ?(timeout_s = url_opener_timeout_s)
   let deadline = Clock.Mono.after_s (Clock.Mono.now ()) timeout_s in
   let rec loop poll_s =
     if cancelled () then begin
-      kill_and_reap_pid pid;
+      Child_process.kill_and_reap pid;
       Error "url opener cancelled"
     end
     else
@@ -116,7 +104,7 @@ let wait_reap_pid ?(timeout_s = url_opener_timeout_s)
             Clock.Mono.seconds_since deadline ~since:(Clock.Mono.now ())
           in
           if remaining <= 0.0 then begin
-            kill_and_reap_pid pid;
+            Child_process.kill_and_reap pid;
             Error (Printf.sprintf "url opener timed out after %.1fs" timeout_s)
           end
           else begin
@@ -129,20 +117,20 @@ let wait_reap_pid ?(timeout_s = url_opener_timeout_s)
       | _, Unix.WSIGNALED sig_num ->
           Error (Printf.sprintf "url opener stopped by signal %d" sig_num)
       | _, Unix.WSTOPPED sig_num ->
-          kill_and_reap_pid pid;
+          Child_process.kill_and_reap pid;
           Error (Printf.sprintf "url opener stopped by signal %d" sig_num)
       | exception Unix.Unix_error (Unix.EINTR, _, _) -> loop poll_s
       | exception Unix.Unix_error (Unix.ECHILD, _, _) -> Ok ()
       | exception Unix.Unix_error (err, fn, _) ->
-          kill_and_reap_pid pid;
+          Child_process.kill_and_reap pid;
           Error (Printf.sprintf "%s: %s" fn (Unix.error_message err))
   in
   try loop 0.005 with
   | Eio.Cancel.Cancelled _ as ex ->
-      Eio.Cancel.protect (fun () -> kill_and_reap_pid pid);
+      Eio.Cancel.protect (fun () -> Child_process.kill_and_reap pid);
       raise ex
   | ex ->
-      kill_and_reap_pid pid;
+      Child_process.kill_and_reap pid;
       raise ex
 
 let run_cancellable_systhread ~closed fn =

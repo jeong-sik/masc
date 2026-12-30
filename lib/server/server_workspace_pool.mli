@@ -9,7 +9,7 @@ val create :
   sw:Eio.Switch.t ->
   base_path:string ->
   inspect:(base_path:string -> selection:Managed_workspace_pool.selection -> (Yojson.Safe.t, string) result) ->
-  prepare:(task:Managed_workspace_pool.web_task -> base_path:string -> expected_port:int ->
+  prepare:(task:Managed_workspace_pool.web_task -> base_path:string -> selection:Managed_workspace_pool.selection ->
            update:(Server_workspace_pool_worker.progress -> unit) -> (int, string) result) ->
   t
 

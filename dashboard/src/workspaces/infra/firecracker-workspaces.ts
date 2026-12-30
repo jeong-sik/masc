@@ -115,8 +115,11 @@ function DirectGuests({ guests, measuredAt }: { guests: readonly MicroVmGuest[];
     </section>`
 }
 
-export function FirecrackerWorkspaces({ pools, guests = [], measuredAt = null, filtering, complete, refreshKey, onSettled, onOpen }: {
+export function FirecrackerWorkspaces({
+  pools, visiblePools = pools, guests = [], measuredAt = null, filtering, complete, refreshKey, onSettled, onOpen,
+}: {
   readonly pools: readonly SshPool[]
+  readonly visiblePools?: readonly SshPool[]
   readonly guests?: readonly MicroVmGuest[]
   readonly measuredAt?: number | null
   readonly onOpen?: (keeper: string) => void
@@ -125,21 +128,22 @@ export function FirecrackerWorkspaces({ pools, guests = [], measuredAt = null, f
   readonly refreshKey: number
   readonly onSettled: () => void
 }) {
-  const workspaces = pools.filter((pool) => poolChannelLabel(pool) !== null)
+  // The sandbox search narrows its tables and SSH evidence. The VM
+  // monitor has its own filter and keeps a single observation session.
+  const workspaces = visiblePools.filter((pool) => poolChannelLabel(pool) !== null)
   const direct = guests.filter(g => g.backend.kind === 'known' && g.backend.code === 'firecracker')
   const empty = workspaces.length === 0
-  if (empty && filtering && !direct.length) return null
   // The admin API can read the managed worker while the independent fleet
   // inventory is pending. Never offer the empty-fleet guide on a partial read.
-  const shellOnly = empty && complete && pools.every(pool => pool.channel === 'SHELL')
+  const shellOnly = !filtering && empty && complete && pools.every(pool => pool.channel === 'SHELL')
   return html`
     <section className=${shellOnly ? 'sbx-fc wka-card sbx-fc-help' : 'sbx-fc wka-card'} aria-label="Firecracker 작업 공간">
       <h2 className="fc-heading">Firecracker 작업 공간</h2>
       <p>관리 풀은 요청이 오면 오프라인 VM을 켭니다. VM이 꺼져도 파일은 Keeper별로 보관합니다.</p>
       ${direct.length > 0 && html`<${DirectGuests} guests=${direct} measuredAt=${measuredAt} />`}
-      ${!filtering && html`<${WorkspaceConsole} key=${sessionEpoch.value}
+      <${WorkspaceConsole} key=${sessionEpoch.value}
         pools=${pools} complete=${complete} onOpen=${onOpen}
-        refreshKey=${refreshKey} onSettled=${onSettled} />`}
+        refreshKey=${refreshKey} onSettled=${onSettled} />
       ${!empty && html`<details className="fc-evidence-log" open=${filtering || undefined}>
       <summary>SSH 연결과 최근 명령 · 풀 ${workspaces.length}개</summary>
       ${workspaces.map((pool, index) => {

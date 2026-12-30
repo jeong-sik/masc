@@ -17,6 +17,6 @@ val inspect :
 
 val prepare :
   task:Managed_workspace_pool.web_task ->
-  base_path:string -> expected_port:int -> update:(progress -> unit) ->
+  base_path:string -> selection:Managed_workspace_pool.selection -> update:(progress -> unit) ->
   (int, string) result
 (** A port is accepted only after a clean exit and a complete guest receipt. *)

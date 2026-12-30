@@ -673,12 +673,16 @@ def inspect_fleet(base, files, source, expected_port, request):
         listing = [json.loads(line) for line in capture("limactl", "list", "--format", "json",
                                                        quiet=True, timeout=5).splitlines()]
     except (OSError, ValueError, subprocess.SubprocessError):
-        return dict(state="unavailable" if managed else "operator", linked=None)
+        return dict(state="unavailable" if managed else "operator", reason="catalog", linked=None)
     try:
         view = (inspect_worker(base, files, source, expected_port, listing=listing)
                 if managed else dict(state="operator"))
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-        view = dict(state="unavailable")
+    except (subprocess.TimeoutExpired, TimeoutError):
+        view = dict(state="unavailable", reason="timeout")
+    except (OSError, subprocess.SubprocessError):
+        view = dict(state="unavailable", reason="ssh")
+    except (ValueError, KeyError, TypeError):
+        view = dict(state="unavailable", reason="sample")
     view["linked"] = linked(base, endpoints, listing, view.get("name"), monitor_bundle(), deadline=deadline)
     return view
 
@@ -724,6 +728,7 @@ def main():
     parser.add_argument("--worker-files", type=Path, nargs=3, required=True, metavar=("RECORD", "KEY", "PIN"))
     parser.add_argument("--source", required=True)
     parser.add_argument("--expected-port", type=int, default=0)
+    parser.add_argument("--expected-record")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--resume", action="store_true")
     mode.add_argument("--inspect", action="store_true")
@@ -750,6 +755,12 @@ def main():
         except BlockingIOError as error:
             report("busy")
             raise Refused("worker setup or resume is already running") from error
+        if args.expected_record is not None:
+            # Check again under the same lock as setup. Even a replacement
+            # on the same port must not inherit the previous confirmation.
+            current = (hashlib.sha256(owned(files.state, private=True)).hexdigest()
+                       if os.path.lexists(files.state) else "absent")
+            require(args.expected_record == current, "managed worker changed since review, refresh and try again")
         if args.update_shim:
             result = update_shim(base, files, args.source, args.expected_port)
         else:

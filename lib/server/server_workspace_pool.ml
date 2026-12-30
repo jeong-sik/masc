@@ -27,7 +27,7 @@ type t =
   { sw : Eio.Switch.t
   ; base_path : string
   ; inspect : base_path:string -> selection:Pool.selection -> (Yojson.Safe.t, string) result
-  ; prepare : task:Pool.web_task -> base_path:string -> expected_port:int ->
+  ; prepare : task:Pool.web_task -> base_path:string -> selection:Pool.selection ->
       update:(Worker.progress -> unit) -> (int, string) result
   ; lock : Stdlib.Mutex.t
   ; mutable nonce : string
@@ -132,6 +132,28 @@ let refresh t = locked t (fun () -> t.sample <- None)
 (* Coalesce tabs. Only readers on the resource screen trigger inspection. *)
 let sample_interval = 5.
 
+(* The helper reports stages, never the subprocess output or key paths.
+   Keep the specific failing registration in the admin inventory. *)
+let measurement_problem = function
+  | Error detail -> Some detail
+  | Ok (`Assoc fields) ->
+    let stage label fields =
+      match List.assoc_opt "reason" fields with
+      | Some (`String code) -> Some (label ^ " " ^ String.escaped code)
+      | Some _ | None -> None
+    in
+    let linked =
+      match List.assoc_opt "linked" fields with
+      | Some (`List rows) ->
+        List.filter_map (function `Assoc row -> stage "linked" row | _ -> None) rows
+      | Some _ | None -> []
+    in
+    (match Option.to_list (stage "worker" fields) @ List.sort_uniq String.compare linked with
+     | [] -> None
+     | issues -> Some (String.concat ", " issues))
+  | Ok _ -> Some "worker inspection returned invalid data"
+;;
+
 let observe ?(refresh = false) t =
   let* choice = selection t in
   let now = Time_compat.now () in
@@ -183,15 +205,14 @@ let observe ?(refresh = false) t =
       let measured =
         { revision = version; local_endpoints = choice.local_endpoints; at = Time_compat.now (); result }
       in
-      let new_failure = locked t (fun () ->
+      let previous = locked t (fun () ->
         let previous = t.sample in
         t.sample <- Some measured;
-        match result, previous with
-        | Ok _, _ -> None
-        | Error reason, Some { result = Error last; _ } when String.equal last reason -> None
-        | Error reason, _ -> Some reason)
+        previous)
       in
-      Option.iter (fun detail -> Log.Server.warn "Workspace pool measurement: %s" detail) new_failure) : bool));
+      let problem = measurement_problem result in
+      if problem <> Option.bind previous (fun row -> measurement_problem row.result) then
+        Option.iter (fun detail -> Log.Server.warn "Workspace pool measurement: %s" detail) problem) : bool));
   Ok snapshot
 ;;
 
@@ -213,7 +234,7 @@ let perform t (expected : Pool.selection) action update =
   in
   let check task =
     let expected_port = Pool.expected_port expected in
-    let* port = t.prepare ~task ~base_path ~expected_port ~update in
+    let* port = t.prepare ~task ~base_path ~selection:expected ~update in
     if expected_port <> 0 && expected_port <> port then Error "worker port changed"
     else Ok port
   in

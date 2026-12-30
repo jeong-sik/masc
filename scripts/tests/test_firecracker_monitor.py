@@ -9,6 +9,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+from threading import Barrier
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -35,8 +36,9 @@ def payload(*guests):
 
 class LocalInventory(unittest.TestCase):
     def setUp(self):
-        self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         home = self.base / "lima"
+        self.home = home
         key = home / "_config/user"
         key.parent.mkdir(parents=True)
         key.write_bytes(b"test-only")
@@ -67,6 +69,8 @@ class LocalInventory(unittest.TestCase):
             self.assertNotEqual(self.observe(machines=[dict(self.machine, **changes)])[0]["state"], "running")
         self.assertEqual(self.observe(seconds=-1)[0]["state"], "unavailable")
         self.assertEqual(self.observe(machines=[self.machine, self.machine])[0]["state"], "unverified")
+        self.assertEqual(self.observe(machines=[self.machine, dict(self.machine, sshLocalPort=24568)])[0]["reason"],
+                         "address")
         self.send.assert_not_called()
 
         def verify(argv, _bundle, _deadline):
@@ -100,15 +104,46 @@ class LocalInventory(unittest.TestCase):
             self.assertEqual(result["state"], "unverified")
         self.send.assert_not_called()
 
+    def test_only_the_lima_root_may_redirect_to_another_volume(self):
+        link = self.base / "mounted"
+        link.symlink_to(self.home, target_is_directory=True)
+        with patch.dict(os.environ, LIMA_HOME=str(link)):
+            row, = self.observe()
+            self.assertEqual(row["usage"]["guests"], [GUEST])
+            key = self.home / "_config/user"
+            original = key.rename(key.with_name("other"))
+            key.symlink_to(original)
+            self.assertEqual(self.observe()[0]["reason"], "identity")
+            self.send.assert_called_once()
+
+    def test_independent_logins_overlap_while_aliases_still_share_one_sample(self):
+        second_pin = self.pin.with_name("second")
+        second_pin.write_bytes(self.pin.read_bytes().replace(b":24567 ", b":24568 "))
+        second = dict(self.link, endpoint="other", port=24568, pin=str(second_pin))
+        rendezvous = Barrier(2, timeout=5)
+
+        def respond(argv, _bundle, _deadline):
+            rendezvous.wait()
+            if argv[argv.index("-p") + 1] == "24567":
+                raise TimeoutError("sensitive path must stay local")
+            return payload(GUEST)
+
+        self.send.side_effect = respond
+        a, b = self.observe([self.link, second, dict(self.link, endpoint="alias")],
+                            [self.machine, dict(self.machine, name="other", sshLocalPort=24568)])
+        self.assertEqual(a, dict(state="unavailable", endpoints=["lab", "alias"], reason="timeout"))
+        self.assertEqual(b["usage"]["guests"], [GUEST])
+        self.assertEqual(self.send.call_count, 2)
+
     def test_ssh_failure_and_corrupt_measurements_are_never_counted(self):
-        for failure in (subprocess.CalledProcessError(255, "ssh"), TimeoutError()):
+        for failure, reason in ((subprocess.CalledProcessError(255, "ssh"), "ssh"), (TimeoutError(), "timeout")):
             self.send.side_effect = failure
-            self.assertEqual(self.observe(), [dict(state="unavailable", endpoints=["lab"])])
+            self.assertEqual(self.observe(), [dict(state="unavailable", endpoints=["lab"], reason=reason)])
         self.send.side_effect = None
         for bad in (dict(GUEST, rss_bytes=True), dict(GUEST, cpu_cores=float("nan")),
                     dict(GUEST, keeper="/private"), dict(GUEST, state="leased")):
             self.send.return_value = payload(bad)
-            self.assertEqual(self.observe()[0]["state"], "unavailable")
+            self.assertEqual(self.observe()[0]["reason"], "sample")
         self.send.return_value = payload(GUEST, GUEST)
         self.assertEqual(self.observe()[0]["state"], "unavailable")
         self.send.return_value = payload(GUEST, dict(GUEST, generation="b" * 32))
@@ -123,6 +158,7 @@ class LocalInventory(unittest.TestCase):
                 patch.dict(inspect.__globals__, inspect_worker=Mock(side_effect=ValueError)) as scope:
             view = inspect(self.base, None, "", 5555, {"local": [self.link]})
             self.assertEqual(view["state"], "unavailable")
+            self.assertEqual(view["reason"], "sample")
             self.assertEqual(view["linked"][0]["usage"]["guests"], [GUEST])
             scope["inspect_worker"].reset_mock()
             view = inspect(self.base, None, "", 0, {"managed": False, "local": [self.link]})

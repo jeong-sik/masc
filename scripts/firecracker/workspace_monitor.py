@@ -1,6 +1,7 @@
 """Project Linux measurements and bind registered endpoints to local Lima instances."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -117,7 +118,14 @@ def pin_for(base, endpoint):
 
 def lima_key(row):
     home = Path(os.environ.get("LIMA_HOME") or Path.home() / ".lima")
-    check(home.is_absolute() and str(home) == row["LimaHome"] and not re.search(r"[%$\r\n]", str(home)))
+    check(home.is_absolute())
+    # Lima reports the canonical root, including when its disks are
+    # on another volume. Keep rejecting links *inside* the key directory.
+    try:
+        home = home.resolve(strict=True)
+    except RuntimeError as error:  # symlink loop on Python < 3.13
+        raise ValueError("cannot resolve Lima home") from error
+    check(str(home) == row["LimaHome"] and not re.search(r"[%$\r\n]", str(home)))
     keys = owned(owned(home, directory=True) / "_config", directory=True)
     key = owned(keys / "user", private=True)
     check(str(key) == row["IdentityFile"])
@@ -148,7 +156,7 @@ def receive(argv, payload, deadline):
                     proc.kill()
 
 
-def probe(row, pin, bundle, deadline):
+def probe(row, pin, key, bundle, deadline):
     user = row["config"]["user"]["name"]
     check(re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.-]{0,63}", user))
     # No user SSH config, shared master, agent, inherited trust or enrollment.
@@ -156,7 +164,7 @@ def probe(row, pin, bundle, deadline):
     with tempfile.NamedTemporaryFile(dir="/tmp") as trusted:
         trusted.write(pin)
         trusted.flush()
-        argv = ["/usr/bin/ssh", "-F", "none", "-T", "-i", str(lima_key(row)), "-p", str(row["sshLocalPort"])]
+        argv = ["/usr/bin/ssh", "-F", "none", "-T", "-i", str(key), "-p", str(row["sshLocalPort"])]
         for option in (
             "BatchMode=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "ControlPath=none",
             "ClearAllForwardings=yes", "ForwardAgent=no", "ConnectTimeout=3", "HostKeyAlgorithms=ssh-ed25519",
@@ -165,37 +173,76 @@ def probe(row, pin, bundle, deadline):
         ):
             argv.extend(["-o", option])
         argv.extend([user + "@127.0.0.1", shlex.join(command("linked", user))])
-        return project(receive(argv, bundle, deadline), managed=False)
+        return receive(argv, bundle, deadline)
+
+
+def read_instance(row, pins, bundle, deadline):
+    # Exceptions may include paths, remote output or the full argv. Project
+    # only the failing stage. One login at a time per physical instance.
+    results = []
+    verified = False
+    for pin, aliases in pins.items():
+        reason = "identity"
+        if verified:
+            results.append(dict(state="unverified", reason="pin", endpoints=aliases))
+            continue
+        try:
+            key = lima_key(row)
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            reason = "ssh"
+            raw = probe(row, pin, key, bundle, deadline)
+            verified = True
+            reason = "sample"
+            capacity = {k: number(row, k) for k in ("cpus", "memory", "disk")}
+            usage = project(raw, managed=False)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, RecursionError) as failure:
+            if isinstance(failure, (TimeoutError, subprocess.TimeoutExpired)):
+                reason = "timeout"
+            results.append(dict(state="unavailable", endpoints=aliases, reason=reason))
+        else:
+            results.append(dict(state="running", name=row["name"], endpoints=aliases, usage=usage, **capacity))
+    return results
 
 
 def linked(base, endpoints, instances, managed_name, bundle, *, deadline):
     """Join locally, before any SSH. One sample per instance, including its verified aliases."""
     by_port = defaultdict(list)
+    names = Counter()
     for row in instances:
         if row.get("name") != managed_name and row.get("sshAddress") == "127.0.0.1":
             by_port[row.get("sshLocalPort")].append(row)
-    groups = defaultdict(list)
+            names[row.get("name")] += 1
+    groups = defaultdict(lambda: defaultdict(list))
     excluded = []
     for ep in endpoints:
         if not by_port.get(ep["port"]):
             continue  # A non-Lima SSH endpoint is outside this view.
+        reason = "address"
         try:
             row, = by_port[ep["port"]]
-            check(row["status"] == "Running" and type(ep["port"]) is int and 1 <= ep["port"] <= 65535
-                  and ep["user"] == row["config"]["user"]["name"] and _LABEL.fullmatch(row["name"]))
-            groups[(ep["port"], pin_for(base, ep))].append(ep["endpoint"])
+            check(type(ep["port"]) is int and 1 <= ep["port"] <= 65535
+                  and _LABEL.fullmatch(row["name"]) and names[row["name"]] == 1)
+            reason = "power"
+            check(row["status"] == "Running")
+            reason = "login"
+            check(ep["user"] == row["config"]["user"]["name"])
+            reason = "pin"
+            pin = pin_for(base, ep)
+            groups[ep["port"]][pin].append(ep["endpoint"])
         except (OSError, ValueError, KeyError, TypeError):
-            excluded.append(dict(state="unverified", endpoints=[ep["endpoint"]]))
-    result = []
-    seen = set()
-    for (port, pin), aliases in groups.items():
-        row, = by_port[port]
-        try:
-            check(row["name"] not in seen and time.monotonic() < deadline)
-            capacity = {key: number(row, key) for key in ("cpus", "memory", "disk")}
-            usage = probe(row, pin, bundle, min(time.monotonic() + 7, deadline))
-            seen.add(row["name"])
-            result.append(dict(state="running", name=row["name"], endpoints=aliases, usage=usage, **capacity))
-        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, RecursionError):
-            excluded.append(dict(state="unavailable", endpoints=aliases))
-    return result + excluded
+            excluded.append(dict(state="unverified", endpoints=[ep["endpoint"]], reason=reason))
+
+    # Share one SSH time budget across the fleet. A stalled address must
+    # not consume a fresh timeout ahead of every subsequent worker.
+    end = min(deadline, time.monotonic() + 7)
+
+    def sample(port):
+        return read_instance(by_port[port][0], groups[port], bundle, end)
+
+    if len(groups) < 2:
+        return (sample(next(iter(groups))) if groups else []) + excluded
+    # Each task owns an ssh subprocess and a pair of temporary files on
+    # the Mac. Keep fan-out bounded even with a large local catalog.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return [row for batch in pool.map(sample, groups) for row in batch] + excluded

@@ -5,6 +5,7 @@ import { authSession, resetAuthStateForTests } from '../../core'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import type { SshPool } from './sandboxes-model'
+import { FirecrackerWorkspaces } from './firecracker-workspaces'
 import { WorkspaceConsole } from './workspace-console'
 import { addPoint, inventory, selectGroups } from './workspace-inventory'
 import type { LinkedWorker, PoolView, RunningWorker, WorkspaceGuest } from './workspace-pool'
@@ -181,6 +182,46 @@ describe('VM inventory on the administrator screen', () => {
     await click('archive VM 상세')
     expect(screen.queryByRole('button', { name: '실행 점검' })).toBeNull()
     expect(screen.queryByRole('button', { name: '기본 배정 끄기' })).toBeNull()
+    expect(calls).toEqual(['GET'])
+  })
+
+  it('keeps two distinct sample times and the VM selection during sandbox search and an undated refresh', async () => {
+    const panel = (refreshKey: number, filtering = false) => html`<${FirecrackerWorkspaces}
+      refreshKey=${refreshKey} onSettled=${vi.fn()} pools=${pools} complete=${true}
+      onOpen=${navigate} filtering=${filtering} visiblePools=${filtering ? [] : pools} />`
+    const ui = render(panel(0))
+    await click('실행 중 2')
+    snapshot = { ...base, observed_at: 145, worker: { ...managed, linked: [] } }
+    ui.rerender(panel(1))
+    await screen.findByRole('button', { name: '실행 중 1' })
+    await click('VM 대수 측정 기록')
+    const history = screen.getByRole('button', { name: 'VM 대수 측정 기록' })
+    const log = document.getElementById(history.getAttribute('aria-controls')!)!
+    ui.rerender(panel(1, true))
+    expect(history.isConnected).toBe(true)
+    expect(screen.getByRole('button', { name: 'alpha Keeper 샌드박스 설정' })).toBeTruthy()
+    ui.rerender(panel(1))
+    expect(history.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('button', { name: '실행 중 1' }).getAttribute('aria-pressed')).toBe('true')
+    snapshot = { ...base, observed_at: null }
+    ui.rerender(panel(2))
+    await screen.findByRole('button', { name: '실행 중 2' })
+    const positions = Array.from(history.querySelectorAll('rect'), r => Number(r.getAttribute('x')))
+    expect(positions[0]).toBeLessThan(positions[1]!)
+    expect(within(log).getAllByRole('listitem')).toHaveLength(2)
+    expect(calls).toEqual(['GET', 'GET', 'GET'])
+  })
+
+  it('keeps known VMs available for inspection when a different worker times out', async () => {
+    snapshot = { ...base, worker: { ...managed, linked: [
+      { state: 'unavailable', endpoints: ['other'], reason: 'timeout' },
+    ] } }
+    render(renderView(0))
+    await click('실행 중 1')
+    await click('alpha VM 상세')
+    const summary = screen.getByRole('group', { name: 'Firecracker 실행 현황' })
+    expect(within(summary).getByText('최소 1대', { selector: 'strong' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'beta Keeper 샌드박스 설정' })).toBeNull()
     expect(calls).toEqual(['GET'])
   })
 })

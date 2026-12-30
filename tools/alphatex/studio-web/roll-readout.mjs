@@ -26,13 +26,19 @@ export function noteTime(ui, clock) {
       field.setAttribute('aria-label', label + '(' + name + ')')
     }
   }
-  function describe(pending) {
+  function describe(pending, selected) {
     const at = read(ui.tick)
     const label = pending ? '입력 중 · ' : ''
-    const summary = Number.isSafeInteger(at) && at >= 0
-      ? label + position(clock, at) + ' · 시작 ' + at + '틱 · 4분음표 ' + clock.ppq + '틱'
+    const where = Number.isSafeInteger(at) && at >= 0 ? position(clock, at) : null
+    const summary = where
+      ? label + where + ' · 시작 ' + at + '틱 · 4분음표 ' + clock.ppq + '틱'
       : '시작 위치를 확인하세요. 곡 처음은 0입니다.'
     writeLabel(ui.notePosition, summary)
+    if (selected) {
+      // Keep the anchor of a group at its original position while typing a move.
+      const current = selected.tick === at ? where : position(clock, selected.tick)
+      writeLabel(ui.pickedTime, (selected.count > 1 ? '기준 ' : '') + current)
+    }
   }
   function switchUnit(drawn, mixed) {
     const next = ui.timeUnit.value

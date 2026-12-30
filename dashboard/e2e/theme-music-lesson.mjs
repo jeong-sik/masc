@@ -159,6 +159,13 @@ export async function checkLesson(page, app, directory) {
   await edit('longer').waitFor()
   assert(await edit('longer').evaluate(button => button.classList.contains('is-lesson-target')))
   await shot('note-picked')
+  // The toolbar button starts put away. The selected note itself opens the fields.
+  assert(!await tool('properties').isVisible())
+  await el('noteName').click()
+  assert(await el('pitch').evaluate(input => input === document.activeElement && input.valueAsNumber === 67))
+  await el('cancelProperties').click()
+  assert(await el('paper').evaluate(node => node === document.activeElement))
+  assert(!await el('noteValues').isVisible())
   const grip = await el('paper').locator('[data-grip]').first().boundingBox()
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
   await page.mouse.down()

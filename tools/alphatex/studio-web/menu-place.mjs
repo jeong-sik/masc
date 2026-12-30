@@ -6,7 +6,7 @@ const besideEdge = 8
 export function closeOnFocusExit(host, close) {
   host.addEventListener('mousedown', event => {
     if (event.button !== 0 || event.defaultPrevented) return
-    const button = event.target.closest('.ms-popover[open] button:enabled')
+    const button = event.target.closest('.ms-popover[open] button:not(:disabled)')
     if (!button) return
     event.preventDefault()
     button.focus({ preventScroll: true })

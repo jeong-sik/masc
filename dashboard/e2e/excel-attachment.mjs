@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { appendFile, mkdir, mkdtemp, open as openFile, readFile, readdir, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, open as openFile, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
 import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, extname, join, resolve } from 'node:path'
@@ -21,7 +21,6 @@ if (workbook === undefined) throw new Error('Give masc, its dashboard, a folder 
 await mkdir(folder, { recursive: true })
 const home = await mkdtemp(join(tmpdir(), 'masc-excel-'))
 const workspace = join(home, 'workspace'), prefix = join(home, 'prefix')
-await mkdir(workspace)
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 
 const listening = async (server, host) => {
@@ -29,25 +28,34 @@ const listening = async (server, host) => {
   await once(server, 'listening')
   return server.address().port
 }
-const reserved = createServer()
-const port = await listening(reserved, '127.0.0.1')
-await new Promise(done => reserved.close(done))
+let port, origin, carrier, editor, log, masc, stopped
+const sockets = new Set()
 
-// masc listens on this machine alone. Docker Desktop carries a container's
-// calls of the host to there, and this does it where Docker does not.
-const carrier = createServer((from) => {
-  const to = connect(port, '127.0.0.1')
-  for (const [one, other] of [[from, to], [to, from]]) one.on('error', () => other.destroy()).pipe(other)
-})
-const carried = await listening(carrier, '0.0.0.0')
+async function start() {
+  await mkdir(workspace)
+  const reserved = createServer()
+  try { port = await listening(reserved, '127.0.0.1') }
+  finally { if (reserved.listening) await new Promise(done => reserved.close(done)) }
 
-const secret = randomUUID() + randomUUID()
-const editor = startEditor(secret, ...MASC_SETTINGS)
-const origin = `http://localhost:${port}`
-assert.notEqual(new URL(editor.where).hostname, new URL(origin).hostname)
+  // masc listens on this machine alone. Docker Desktop carries a container's
+  // calls of the host to there, and this does it where Docker does not.
+  carrier = createServer((from) => {
+    const to = connect(port, '127.0.0.1')
+    for (const [one, other] of [[from, to], [to, from]]) {
+      sockets.add(one)
+      one.once('close', () => sockets.delete(one))
+      one.on('error', () => other.destroy()).pipe(other)
+    }
+  })
+  const carried = await listening(carrier, '0.0.0.0')
 
-// The installer's own step puts the dashboard beside the binary.
-execFileSync('bash', ['-c', `
+  const secret = randomUUID() + randomUUID()
+  editor = startEditor(secret, ...MASC_SETTINGS)
+  origin = `http://localhost:${port}`
+  assert.notEqual(new URL(editor.where).hostname, new URL(origin).hostname)
+
+  // The installer's own step puts the dashboard beside the binary.
+  execFileSync('bash', ['-c', `
 set -euo pipefail
 source "$1/scripts/lib/install-dashboard-beside-binary.sh"
 source_identity_of() { printf '%s/clean\\n' "$("$1" build-commit)"; }
@@ -55,14 +63,14 @@ workspace() { :; }
 lock_local_install_prefix "$3"
 install_server_and_dashboard "$2" "$3" "$4" workspace
 `, 'install', root, dashboard, prefix, binary], { stdio: 'inherit' })
-const installed = join(prefix, 'masc')
-const env = {
-  PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', MASC_KEEPER_AUTONOMOUS_ENABLED: '0', MASC_OTEL_ENABLED: '0',
-  MASC_OFFICE_EDITOR_SECRET: secret,
-}
-execFileSync(installed, ['init', '--config-only', '--base-path', workspace], { env, stdio: 'inherit' })
-const config = join(workspace, '.masc/config')
-await writeFile(join(config, 'runtime.toml'), `${await readFile(`${root}test/fixtures/item-http/runtime.toml`, 'utf8')}
+  const installed = join(prefix, 'masc')
+  const env = {
+    PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', MASC_KEEPER_AUTONOMOUS_ENABLED: '0', MASC_OTEL_ENABLED: '0',
+    MASC_OFFICE_EDITOR_SECRET: secret,
+  }
+  execFileSync(installed, ['init', '--config-only', '--base-path', workspace], { env, stdio: 'inherit' })
+  const config = join(workspace, '.masc/config')
+  await writeFile(join(config, 'runtime.toml'), `${await readFile(`${root}test/fixtures/item-http/runtime.toml`, 'utf8')}
 [transport]
 host = "127.0.0.1"
 https_port = 0
@@ -74,13 +82,17 @@ enabled = false
 office_editor_url = "${editor.where}"
 office_editor_masc_url = "http://masc.internal:${carried}"
 `)
-const keepers = join(config, 'keepers')
-for (const name of await readdir(keepers).catch(() => [])) if (name.endsWith('.toml')) await unlink(join(keepers, name))
+  const keepers = join(config, 'keepers')
+  for (const name of await readdir(keepers).catch(() => [])) if (name.endsWith('.toml')) await unlink(join(keepers, name))
 
-const log = await openFile(join(folder, 'server.log'), 'w')
-const masc = spawn(installed, ['--port', String(port), '--base-path', workspace],
-  { env: { ...env, MASC_CONFIG_BOOTSTRAP: 'skip' }, stdio: ['ignore', log.fd, log.fd] })
-const stopped = once(masc, 'exit')
+  log = await openFile(join(folder, 'server.log'), 'w')
+  masc = spawn(installed, ['--port', String(port), '--base-path', workspace],
+    { env: { ...env, MASC_CONFIG_BOOTSTRAP: 'skip' }, stdio: ['ignore', log.fd, log.fd] })
+  stopped = new Promise(resolve => {
+    masc.once('close', () => resolve())
+    masc.on('error', error => console.error('masc process error', error))
+  })
+}
 
 /** The browser's own request, with the cookie and the token of its session. */
 const ask = (view, csrf, path, { method = 'GET', headers = {}, body = null, base64 = false } = {}) =>
@@ -113,6 +125,31 @@ async function posted(view, csrf, title) {
   return { id, post: data.createBoardPost.post.id }
 }
 
+async function boardPost(view, csrf, post) {
+  const response = await ask(view, csrf, '/graphql', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      query: `query ExcelPost($post: String!) {
+        boardPost(id: $post) {
+          __typename
+          ... on BoardPost {
+            attachments { ... on Attachment { attachmentId } }
+            comments(first: 10) {
+              edges { node { id attachments { ... on Attachment { attachmentId } } } }
+            }
+          }
+        }
+      }`,
+      variables: { post },
+    }),
+  })
+  assert.equal(response.status, 200)
+  const { data, errors } = JSON.parse(response.bytes)
+  assert.equal(errors, undefined, JSON.stringify(errors))
+  assert.equal(data?.boardPost?.__typename, 'BoardPost')
+  return data.boardPost
+}
+
 const records = async () => {
   const kept = join(workspace, '.masc/office_edits')
   const names = (await readdir(kept).catch(() => [])).filter(name => name.endsWith('.jsonl'))
@@ -124,6 +161,8 @@ const seen = new Set()
 /** One edit from the post to the copy under it. [while_open] is what the person does before closing. */
 async function edit(view, csrf, name, whileOpen) {
   const { id, post } = await posted(view, csrf, name)
+  const before = await boardPost(view, csrf, post)
+  const existingComments = new Set(before.comments.edges.map(({ node }) => node.id))
   await view.goto(`${origin}/dashboard#/knowledge/board/${encodeURIComponent(post)}`)
   await view.getByTestId('dpv-edit-excel-btn').first().click()
   await view.getByTestId('excel-editor-frame').waitFor({ timeout: OPEN_MS })
@@ -148,10 +187,18 @@ async function edit(view, csrf, name, whileOpen) {
   console.log(text)
   await appendFile(join(folder, 'records.txt'), text)
 
-  const original = await ask(view, csrf, `/api/v1/attachments/${id}`)
-  assert.equal(digest(original.bytes), digest(await readFile(workbook)), 'the original is the same file')
+  assert.equal(rows.some(row => Object.hasOwn(row, 'failed')), false, 'no save callback failed')
   const copies = rows.flatMap(({ saved }) => saved ?? [])
-  const newest = await ask(view, csrf, `/api/v1/attachments/att_${copies.at(-1)}`)
+  assert.ok(copies.length > 0, 'a save callback recorded a copy')
+  const after = await boardPost(view, csrf, post)
+  assert.deepEqual(after.attachments.map(item => item.attachmentId), [id], 'the post retains the original')
+  const newComments = after.comments.edges.map(({ node }) => node).filter(node => !existingComments.has(node.id))
+  const postedCopies = newComments.flatMap(node => node.attachments.map(item => item.attachmentId))
+  assert.deepEqual(postedCopies, [`att_${copies.at(-1)}`], 'the comment links the latest saved copy')
+  const original = await ask(view, csrf, `/api/v1/attachments/${id}`)
+  assert.equal(original.status, 200)
+  assert.equal(digest(original.bytes), digest(await readFile(workbook)), 'the original is the same file')
+  const newest = await ask(view, csrf, `/api/v1/attachments/${postedCopies[0]}`)
   assert.equal(newest.status, 200)
   const edited = join(folder, `${name}${extname(workbook)}`)
   await writeFile(edited, newest.bytes)
@@ -161,8 +208,28 @@ async function edit(view, csrf, name, whileOpen) {
   return new Set(copies).size
 }
 
-let browser, view
+async function exitsWithin(ms) {
+  let timer
+  try {
+    return await Promise.race([
+      stopped.then(() => true),
+      new Promise(resolve => { timer = setTimeout(() => resolve(false), ms) }),
+    ])
+  } finally { clearTimeout(timer) }
+}
+
+const cleanupErrors = []
+async function attempt(label, action) {
+  try { await action() }
+  catch (error) {
+    console.error(label, error)
+    cleanupErrors.push(error)
+  }
+}
+
+let browser, view, failed = false
 try {
+  await start()
   const ended = () => masc.exitCode !== null || masc.signalCode !== null
   await Promise.all([
     editorStarts(editor),
@@ -187,15 +254,27 @@ try {
   })
   console.log(`saving and then closing with nothing more made ${copies} different copies`)
 } catch (error) {
-  await view?.screenshot({ path: join(folder, 'failed.png') }).catch(() => {})
-  console.error('masc recorded', JSON.stringify([...await records()]))
-  console.error(docker('logs', '--tail', '60', editor.id))
+  failed = true
+  await attempt('take failure screenshot', () => view?.screenshot({ path: join(folder, 'failed.png') }))
+  await attempt('read save records', async () => console.error('masc recorded', JSON.stringify([...await records()])))
+  if (editor) await attempt('read editor logs', () => docker('logs', '--tail', '60', editor.id))
   throw error
 } finally {
-  await browser?.close()
-  docker('rm', '--force', '--volumes', editor.id)
-  masc.kill('SIGTERM')
-  await stopped
-  carrier.close()
-  await log.close()
+  await attempt('close browser', () => browser?.close())
+  if (editor) await attempt('remove editor', () => docker('rm', '--force', '--volumes', editor.id))
+  if (masc) await attempt('stop masc', async () => {
+    masc.kill('SIGTERM')
+    if (await exitsWithin(5_000)) return
+    masc.kill('SIGKILL')
+    if (!await exitsWithin(5_000)) throw new Error('masc did not exit after SIGKILL')
+  })
+  await attempt('close carrier', async () => {
+    for (const socket of sockets) socket.destroy()
+    if (carrier?.listening) await new Promise((resolve, reject) => {
+      carrier.close(error => error ? reject(error) : resolve())
+    })
+  })
+  await attempt('close server log', () => log?.close())
+  await attempt('remove temporary home', () => rm(home, { recursive: true, force: true }))
+  if (!failed && cleanupErrors.length) throw new AggregateError(cleanupErrors, 'Excel journey cleanup failed')
 }

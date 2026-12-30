@@ -22,7 +22,13 @@ export function startEditor(secret, ...settings) {
   const id = docker('run', '--detach', '--memory', '4g', '--publish', '127.0.0.1::80', '--add-host', 'masc.internal:host-gateway',
     '--env', `JWT_SECRET=${secret}`, '--env', 'PLUGINS_ENABLED=false', '--env', 'ALLOW_PRIVATE_IP_ADDRESS=true',
     '--volume', `${ours}/masc.html:/var/www/onlyoffice/documentserver${HOST_PAGE}:ro`, ...settings, image)
-  return { id, where: `http://${docker('port', id, '80/tcp').split('\n')[0]}` }
+  try {
+    return { id, where: `http://${docker('port', id, '80/tcp').split('\n')[0]}` }
+  } catch (error) {
+    try { docker('rm', '--force', '--volumes', id) }
+    catch (cleanupError) { console.error('remove editor after port lookup failed', cleanupError) }
+    throw error
+  }
 }
 
 export async function until(what, limit, ready) {

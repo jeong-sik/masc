@@ -166,25 +166,26 @@ let refusals : Edit.refusal list =
     Invalid { path = "runtime.max-context"; message = "it is not a number" };
   ]
 
-let declined ~code ~fields text =
-  match Answer.decode_declined (Server_refusal.json ~code ~fields text) with
+(* What the screen reads of a refusal as the server sends it: its own status with
+   its own body. *)
+let read_declined refusal =
+  let status, body = Server_refusal.to_status_and_json refusal in
+  Answer.decode_declined ~status:(Httpun.Status.to_code status) body
+
+let declined (refusal : Server_refusal.t) =
+  match read_declined refusal with
   | Ok answer -> answer
-  | Error reason -> failf "the screen cannot read %S: %s" text reason
+  | Error reason -> failf "the screen cannot read %S: %s" refusal.message reason
 
 let test_every_refusal_of_a_save () =
   List.iter
     (fun refusal ->
-      let text = Wire.refusal_text refusal in
-      let answer =
-        declined text
-          ~code:(Server_refusal.Code.Runtime_config Model_settings_refused)
-          ~fields:[ ("refusals", `List [ Wire.refusal_to_yojson refusal ]) ]
-      in
-      check bool text true (answer = Refused [ as_the_screen_reads_it refusal ]))
+      let answer = declined (Server_model_answer.not_saved (Models_refused [ refusal ])) in
+      check bool (Wire.refusal_text refusal) true
+        (answer = Refused [ as_the_screen_reads_it refusal ]))
     refusals;
   check bool "the file is another one" true
-    (declined "read it again" ~code:Server_refusal.Code.Revision_conflict ~fields:[]
-     = Revision_conflict)
+    (declined Server_model_answer.revision_conflict = Revision_conflict)
 
 (* {1 Connections} *)
 
@@ -201,13 +202,11 @@ let why_not_connected : Connection.refusal -> Answer.refusal option = function
 let test_every_refusal_of_a_connection () =
   List.iter
     (fun (refusal : Connection.refusal) ->
-      let ({ code; message; fields; _ } : Server_refusal.t) =
-        Server_model_answer.not_connected (Refused refusal)
-      in
-      let read = Answer.decode_declined (Server_refusal.json ?code ~fields message) in
+      let sent = Server_model_answer.not_connected (Refused refusal) in
+      let read = read_declined sent in
       match why_not_connected refusal with
-      | Some why -> check bool message true (read = Ok (Refused [ why ]))
-      | None -> check bool message true (Result.is_error read))
+      | Some why -> check bool sent.message true (read = Ok (Refused [ why ]))
+      | None -> check bool sent.message true (Result.is_error read))
     [
       Login_not_finished;
       Not_on_this_computer "a login folder";
@@ -380,7 +379,7 @@ let test_the_models_of_a_server () =
     }
   in
   check bool (Yojson.Safe.to_string listed) true
-    (Listing.decode (`Assoc [ ("models", listed) ]) = Ok (Models [ known; unknown ]))
+    (Listing.decode ~status:200 (`Assoc [ ("models", listed) ]) = Ok (Models [ known; unknown ]))
 
 let () =
   let case name test = test_case name `Quick test in

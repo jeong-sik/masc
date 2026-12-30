@@ -20,7 +20,7 @@ type answer =
 
 val path : string
 val body : account:string -> Yojson.Safe.t
-val decode : Yojson.Safe.t -> (answer, string) result
+val decode : status:int -> Yojson.Safe.t -> (answer, string) result
 
-val decode_declined : Yojson.Safe.t -> (answer, string) result
+val decode_declined : status:int -> Yojson.Safe.t -> (answer, string) result
 (** As {!Wire_models_answer.decode_declined}. *)

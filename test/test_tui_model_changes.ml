@@ -258,7 +258,7 @@ let change =
   testable (fun ppf change -> Yojson.Safe.pp ppf (Wire.change_to_yojson change)) ( = )
 
 let test_the_server_reads_every_change () =
-  let body = Sent.body ~expected_revision:sent_revision (Edit (List.map fst changes)) in
+  let body = Sent.body (Sent.prepare ~expected_revision:sent_revision (Edit (List.map fst changes))) in
   match Wire.changes_of_yojson (Yojson.Safe.Util.member "changes" body) with
   | Ok read -> check (list change) "each as the screen means it" (List.map snd changes) read
   | Error reason ->
@@ -306,15 +306,19 @@ let accounts : (Sent.connection * Connection.account) list =
 
 let test_the_server_reads_every_connection () =
   let reads (sent : Sent.changes) (wanted : Connection.wanted) =
-    let body = Yojson.Safe.to_string (Sent.body ~expected_revision:sent_revision sent) in
-    let meant : Connection.request = { expected_revision = revision; connection_id = None; wanted } in
-    let with_id id =
-      let fields = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string body) in
-      Connection.request_of_body (Yojson.Safe.to_string (`Assoc (("connection_id", id) :: fields)))
+    let submission = Sent.prepare ~expected_revision:sent_revision sent in
+    let body = Sent.body submission in
+    let fields = List.remove_assoc "connection_id" (Yojson.Safe.Util.to_assoc body) in
+    let read fields = Connection.request_of_body (Yojson.Safe.to_string (`Assoc fields)) in
+    let meant : Connection.request =
+      { expected_revision = revision; connection_id = submission.connection_id; wanted }
     in
+    let with_id id = read (("connection_id", id) :: fields) in
+    check bool "a new connection always carries an identity" true (Option.is_some meant.connection_id);
+    check bool "older clients can still connect" true
+      (read fields = Ok { meant with connection_id = None });
     let id = "019ae144-abc1-7012-9012-abcdef987654" in
-    check bool "connection identity is preserved" true
-      (with_id (`String id) = Ok { meant with connection_id = Some id });
+    let body = Yojson.Safe.to_string body in
     List.iter
       (fun bad -> check bool "refused before connecting" true (Result.is_error (with_id bad)))
       [ `Null; `String ""; `String (String.uppercase_ascii id); `String "not a UUID" ];

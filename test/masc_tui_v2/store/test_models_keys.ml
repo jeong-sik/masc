@@ -49,7 +49,7 @@ let sent =
          match request with
          | Settings Read -> Format.pp_print_string ppf "read the settings"
          | Settings (Write { expected_revision; changes }) ->
-             Yojson.Safe.pretty_print ppf (body ~expected_revision changes)
+             Yojson.Safe.pretty_print ppf (body (prepare ~expected_revision changes))
          | _ -> Format.pp_print_string ppf "something that is not about the settings")
        ( = ))
 

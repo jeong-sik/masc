@@ -77,6 +77,18 @@ type changes =
   | Undo of undo
   | Connect of { account : connection; along : change list }
 
+type submission = {
+  expected_revision : string;
+  changes : changes;
+  connection_id : string option;
+}
+
+let prepare ~expected_revision changes =
+  let connection_id =
+    match changes with Edit _ | Undo _ -> None | Connect _ -> Some (Random_id.uuid_v7 ())
+  in
+  { expected_revision; changes; connection_id }
+
 let path = function
   | Edit _ | Undo _ -> "/api/v1/runtime/models"
   | Connect _ -> "/api/v1/runtime/models/accounts"
@@ -265,7 +277,7 @@ let first_call_json ({ order; model; effort } : first_call) =
 let connection_fields { target; call } =
   target_fields target @ [ given "call" first_call_json call ]
 
-let body ~expected_revision changes =
+let body { expected_revision; changes; connection_id } =
   let changed changes = always "changes" (`List (List.map change_json changes)) in
   let what =
     match changes with
@@ -275,4 +287,6 @@ let body ~expected_revision changes =
     | Connect { account; along = _ :: _ as along } ->
         [ always "accounts" (`List [ fields (connection_fields account) ]); changed along ]
   in
-  fields (always "expected_revision" (text expected_revision) :: what)
+  fields
+    (always "expected_revision" (text expected_revision)
+    :: given "connection_id" text connection_id :: what)

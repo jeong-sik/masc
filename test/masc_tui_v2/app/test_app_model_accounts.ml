@@ -68,7 +68,51 @@ let read_scope () =
     (not (Option.equal String.equal before after)
      && not (Masc_tui_app.Executor_bus.equal_bus_key before_reply after_reply))
 
+let connection () =
+  let open Masc_tui_protocol in
+  let open Wire_models_write in
+  let model = Model.initial ~auth_session:Rbac.admin_session () in
+  let target = Of_service { service = "codex"; way_in = Own_login } in
+  let changes = Connect { account = { target; call = None }; along = [] } in
+  let fresh () = prepare ~expected_revision:"before" changes in
+  let submission = fresh () in
+  let command = Cmd.Post_models submission in
+  let receipt attempt =
+    `Assoc [ "ok", `Bool true; "connection_id", Yojson.Safe.Util.member "connection_id" (body attempt);
+             "expected_revision", `String "before"; "revision", `String "after"; "undo", `Null;
+             "keys_left", `List []; "warnings", `List []; "account", `String "new";
+             "orders", `List []; "jobs", `List []; "seats", `List [] ]
+  in
+  let conflict extra =
+    `Assoc ([ "code", `String "revision_conflict"; "error", `String "file changed" ] @ extra)
+  in
+  let cases status samples =
+    Test_app_writes.with_writes ~status @@ fun post ->
+    List.iter
+      (fun (response, expected) ->
+        let reply, _, commands = post model command response in
+        let outcome =
+          match reply with
+          | Msg.Reply_models (Ok (Saved { connected = Some { account; _ }; _ })) -> `Connected account
+          | Msg.Reply_models (Ok Revision_conflict) -> `Conflict
+          | Msg.Reply_models (Error _) -> `Unconfirmed
+          | _ -> Alcotest.fail "wrong model save reply"
+        in
+        Alcotest.(check bool) "only this attempt and a genuine file conflict are actionable" true
+          (outcome = expected
+           && not (List.exists (function Cmd.Http_post _ | Cmd.Http_post_stream _ -> true | _ -> false) commands)))
+      samples
+  in
+  cases 200 [ receipt submission, `Connected "new"; receipt (fresh ()), `Unconfirmed ];
+  cases 202 [ receipt submission, `Unconfirmed ];
+  cases 409
+    [ conflict [], `Conflict;
+      conflict [ "ok", `Bool true ], `Unconfirmed;
+      conflict [ "revision", `String "after" ], `Unconfirmed ];
+  cases 503 [ conflict [], `Unconfirmed ]
+
 let suites =
   [ "model_account_writes",
-    [ Alcotest.test_case "read after saving the credential" `Quick read_scope;
+    [ Alcotest.test_case "connection identity and status" `Quick connection;
+      Alcotest.test_case "read after saving the credential" `Quick read_scope;
       Alcotest.test_case "credential commit and revision" `Quick replace_key ] ]

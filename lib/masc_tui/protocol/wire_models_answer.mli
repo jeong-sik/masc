@@ -96,14 +96,15 @@ val renumber : (owner -> int -> int) -> refusal -> refusal
 (** The server numbers the steps of the lists it was sent. This gives the step it means
     another number. *)
 
-val decode_saved : changes -> Yojson.Safe.t -> (answer, string) result
-(** The body of a 200 to these changes. *)
+val decode_saved : submission -> status:int -> Yojson.Safe.t -> (answer, string) result
+(** A 200 must confirm the save. A connection must also match the request
+    identity, source file and number of accounts. *)
 
 val refusal : Yojson.Safe.t -> (refusal, string) result
 
 val efforts : Yojson.Safe.t -> string -> (effort list, string) result
 (** The list under this key. *)
 
-val decode_declined : Yojson.Safe.t -> (answer, string) result
+val decode_declined : status:int -> Yojson.Safe.t -> (answer, string) result
 (** The body of a refusal or a conflict. Any other body is an [Error], so the
     caller reports the response it came in. *)

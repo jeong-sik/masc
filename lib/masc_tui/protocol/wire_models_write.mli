@@ -125,6 +125,14 @@ val path : changes -> string
 val steps_json : spec list -> Yojson.Safe.t
 val seat_of_token : string -> media_seat option
 
-val body : expected_revision:string -> changes -> Yojson.Safe.t
+type submission = private {
+  expected_revision : string;
+  changes : changes;
+  connection_id : string option;
+}
+(** A single attempt. A connection gets its own identity even when retried. *)
+
+val prepare : expected_revision:string -> changes -> submission
+val body : submission -> Yojson.Safe.t
 (** A key the person set nothing for is left out. [Edit []] saves nothing and
     makes the server read the file named by [expected_revision]. *)

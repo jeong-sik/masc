@@ -50,7 +50,7 @@ let reads cmds =
 let writes cmds =
   List.filter_map
     (function
-      | Cmd.Http_post { req = Cmd.Post_models { expected_revision; changes }; _ } ->
+      | Cmd.Http_post { req = Cmd.Post_models { expected_revision; changes; _ }; _ } ->
           Some (expected_revision, changes)
       | _ -> None)
     cmds
@@ -59,7 +59,7 @@ let sent =
   Alcotest.list
     (Alcotest.testable
        (fun ppf (expected_revision, changes) ->
-         Yojson.Safe.pretty_print ppf (Wire_models_write.body ~expected_revision changes))
+         Yojson.Safe.pretty_print ppf (Wire_models_write.(body (prepare ~expected_revision changes))))
        ( = ))
 
 (* Account 1 of the first service goes after account 2. *)

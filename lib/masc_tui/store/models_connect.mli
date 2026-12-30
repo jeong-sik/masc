@@ -90,6 +90,18 @@ type next =
 
 val next : Wire_models.t -> Wire_model_connections.t -> choosing -> item -> next
 
+val calling_account : Wire_models.t -> string -> Wire_models_write.owner list
+(** Every order, job with its own steps, and media seat that calls this account, once. *)
+
+val confirmed :
+  Wire_models.t ->
+  account:string ->
+  target:[ `Service of string | `Label of string ] ->
+  places:Wire_models_answer.places ->
+  saved_as:string ->
+  service option
+(** The service of the single account matching a save and the settings it left. *)
+
 val callers : Wire_models.t -> string -> order list
 (** The orders that call whichever account of the service answers, and so a new
     one too. *)

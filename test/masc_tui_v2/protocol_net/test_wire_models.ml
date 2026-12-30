@@ -103,7 +103,7 @@ let with_ was now =
 let is_sent says changes expected =
   Alcotest.(check bool) says true
     (Yojson.Safe.equal
-       (Yojson.Safe.sort (body ~expected_revision:"r1" (Edit changes)))
+       (Yojson.Safe.sort (body (prepare ~expected_revision:"r1" (Edit changes))))
        (Yojson.Safe.sort
           (Yojson.Safe.from_string
              (Printf.sprintf {|{"expected_revision":"r1","changes":%s}|} expected))))
@@ -259,7 +259,7 @@ let test_an_unknown_value_names_its_field () =
   refuses "minutes without a number" {|"minutes": 180|} {|"minutes": null|}
     "services[0].accounts[0].usage[0].minutes"
 
-let declined text = Wire_models_answer.decode_declined (Yojson.Safe.from_string text)
+let declined ?(status = 400) text = Wire_models_answer.decode_declined ~status (Yojson.Safe.from_string text)
 
 let test_a_refusal_names_its_step () =
   let text =
@@ -317,13 +317,13 @@ let test_a_refusal_names_its_step () =
               Differs_only_in_case { named = Order_name; name = "Main"; known = "main" };
             ]));
   Alcotest.(check bool) "another revision is not a refusal" true
-    (declined {|{"ok":false,"error":"changed","code":"revision_conflict"}|}
+    (declined ~status:409 {|{"ok":false,"error":"changed","code":"revision_conflict"}|}
      = Ok Revision_conflict);
   Alcotest.(check bool) "a failure with no code is not one either" true
     (Result.is_error (declined {|{"ok":false,"error":"the file is locked"}|}))
 
 let undo_of text =
-  match Wire_models_answer.decode_saved (Edit []) (Yojson.Safe.from_string text) with
+  match Wire_models_answer.decode_saved ~status:200 (prepare ~expected_revision:"r1" (Edit [])) (Yojson.Safe.from_string text) with
   | Ok (Saved { undo; _ }) -> undo
   | Ok (Refused _ | Revision_conflict) | Error _ -> Alcotest.fail "it was saved"
 
@@ -337,7 +337,7 @@ let test_undo_is_not_read () =
   | Some undo ->
       Alcotest.(check bool) "it goes back exactly as it came" true
         (Yojson.Safe.equal
-           (body ~expected_revision:"r2" (Undo undo))
+           (body (prepare ~expected_revision:"r2" (Undo undo)))
            (`Assoc
              [
                ("expected_revision", `String "r2");

@@ -12,7 +12,7 @@ type refused = {
 type not_connected =
   | Refused of refused
   | Not_saved of Say.t option  (** With what went wrong. *)
-  | No_answer  (** It can be connected all the same. *)
+  | Unconfirmed of Models_save.doubt  (** It can be connected all the same. *)
 
 type t =
   | Change of refused

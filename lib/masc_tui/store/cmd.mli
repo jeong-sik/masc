@@ -285,10 +285,7 @@ type post_request =
       submission_id : int;
       act : Wire_world_memory.memory_recovery_act;
     }
-  | Post_models of {
-      expected_revision : string;
-      changes : Wire_models_write.changes;
-    }
+  | Post_models of Wire_models_write.submission
   | Post_model_account_key of {
       attempt : int;
       account : string;

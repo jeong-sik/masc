@@ -242,8 +242,13 @@ let undo json =
       let* changes = required_list_field json "undo" in
       Ok (Some (undo_of_answer changes))
 
+let identifier json key =
+  let* value = required_nonempty_string_field json key in
+  if String.equal value (String.trim value) then Ok value
+  else Error (key ^ ": expected a nonblank identifier without surrounding spaces")
+
 let account json =
-  let* account = required_string_field json "account" in
+  let* account = identifier json "account" in
   let* places = places json in
   Ok { account; places }
 
@@ -259,20 +264,58 @@ let connected changes json =
       | [] | _ :: _ :: _ ->
           Error (Printf.sprintf "accounts: %d instead of one" (List.length accounts)))
 
-let decode_saved changes json =
-  let* revision = required_string_field json "revision" in
+let confirm { expected_revision; changes; connection_id } json revision =
+  let has key = match json with `Assoc fields -> List.mem_assoc key fields | _ -> false in
+  let* ok = required_bool_field json "ok" in
+  if not ok || has "error" || has "code" then Error "the server did not confirm the save"
+  else
+    match changes, connection_id with
+    | (Edit _ | Undo _), None ->
+        if List.exists has [ "connection_id"; "account"; "accounts" ] then
+          Error "unexpected connection receipt"
+        else Ok ()
+    | Connect { along; _ }, Some id ->
+        let* received = identifier json "connection_id" in
+        let* source = identifier json "expected_revision" in
+        if not (String.equal received id && String.equal source expected_revision) then
+          Error "the connection receipt belongs to another request or file"
+        else if String.equal source revision then Error "the new account did not change the file"
+        else if (if List.is_empty along then has "accounts"
+                 else List.exists has [ "account"; "orders"; "jobs"; "seats" ]) then
+          Error "unexpected connection receipt shape"
+        else Ok ()
+    | Connect _, None | (Edit _ | Undo _), Some _ -> Error "missing or unexpected connection id"
+
+let decode_saved ({ changes; _ } as submission : submission) ~status json =
+  let* () = if status = 200 then Ok () else Error "unexpected model save status" in
+  let* revision = identifier json "revision" in
+  let* () = confirm submission json revision in
   let* undo = undo json in
   let* keys_left = require_string_list json "keys_left" in
   let* warnings = require_string_list json "warnings" in
   let* connected = connected changes json in
   Ok (Saved { revision; undo; keys_left; warnings; connected })
 
-let decode_declined json =
+(* A revision conflict can cause a new write. Only a definite refusal of this
+   request may enter that path. The server omits [ok] on a refusal. *)
+let decode_declined ~status json =
   let* code = required_string_field json "code" in
-  match code with
-  | "revision_conflict" -> Ok Revision_conflict
-  | "model_settings_refused" ->
+  let* message = required_string_field json "error" in
+  let refusal_fields extra =
+    let* fields =
+      object_fields ~context:"model settings refusal" ~required:("code" :: "error" :: extra)
+        ~optional:[ "ok" ] json
+    in
+    let refused = match List.assoc_opt "ok" fields with None | Some (`Bool false) -> true | _ -> false in
+    if refused && String.trim message <> "" then Ok () else Error "inconsistent model refusal"
+  in
+  match status, code with
+  | 409, "revision_conflict" ->
+      let* () = refusal_fields [] in
+      Ok Revision_conflict
+  | 400, "model_settings_refused" ->
+      let* () = refusal_fields [ "refusals" ] in
       let* items = required_list_field json "refusals" in
       let* refusals = decode_list "refusals" refusal items in
-      Ok (Refused refusals)
-  | other -> Error (Printf.sprintf "code: unknown value %S" other)
+      if List.is_empty refusals then Error "missing model refusal" else Ok (Refused refusals)
+  | _ -> Error "unexpected status or code for a model refusal"

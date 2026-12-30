@@ -79,7 +79,7 @@ let shown : Models_request.t -> string = function
   | Settings Read -> "read the settings"
   | Read_key_settings { attempt; before } -> Printf.sprintf "read for key %d after %s" attempt before
   | Settings (Write { expected_revision; changes }) ->
-      Yojson.Safe.to_string (body ~expected_revision changes)
+      Yojson.Safe.to_string (body (prepare ~expected_revision changes))
   | Connections -> "read what can be connected"
   | Ask { attempt; steps } ->
       Printf.sprintf "ask %d: %s" attempt (Yojson.Safe.to_string (steps_json steps))
@@ -137,13 +137,16 @@ let order name =
 
 let steps_of name = List.map (fun (s : step) -> s.spec) (order name).steps
 
+(* All three orders follow the accounts of this service in the fixture. *)
+let codex_orders = [ "main"; "reviewers"; "trial" ]
+
 (* {1 Connecting} *)
 
 let test_a_login_that_is_here () =
   let store, sent = pick "second@example" in
   Alcotest.check requests "one key connects it" (connects "codex" (Kept_login "codex-2"))
     sent;
-  let store, sent = connected ~service:"codex" "codex-2" ~orders:[ "main" ] store in
+  let store, sent = connected ~service:"codex" "codex-2" ~orders:codex_orders store in
   let first = List.hd (steps_of "main") in
   Alcotest.check requests "its first step is asked, on the new account alone"
     [ Ask { attempt = 1; steps = [ { first with accounts = Some [ "codex-2" ] } ] } ]
@@ -171,7 +174,7 @@ let test_only_the_connection_goes_back () =
   let cap = Set_context_cap { tokens = Some 100_000 } in
   let connecting, _ = press [ escape ] (fst (pick "second@example")) in
   let store, _ = Models_store.ask (Change (Set cap)) connecting in
-  let store, _ = connected ~service:"codex" "codex-2" ~orders:[ "main" ] store in
+  let store, _ = connected ~service:"codex" "codex-2" ~orders:codex_orders store in
   let goes_back store = snd (press (letters "u") store) in
   let since = (checked store).since in
   Alcotest.check requests "the change is not taken back while it is saved" []
@@ -188,7 +191,7 @@ let test_only_the_connection_goes_back () =
 
 (* The settings with the new account could not be read at first. *)
 let test_an_account_that_is_seen_late () =
-  let store = joined "codex-2" ~orders:[ "main" ] (fst (pick "second@example")) in
+  let store = joined "codex-2" ~orders:codex_orders (fst (pick "second@example")) in
   let failure =
     Observed.failure ~reason:"no answer" ~retryable:true ~at:(Clock.Mono.of_ns 2L)
   in
@@ -200,6 +203,55 @@ let test_an_account_that_is_seen_late () =
     sent;
   let store, _ = press [ escape ] store in
   Alcotest.check requests "and only once" [] (snd (read settings store))
+
+let test_only_the_committed_account_is_checked () =
+  let pending = fst (pick "second@example") in
+  let made = joined "codex-2" ~orders:codex_orders pending in
+  let waiting store =
+    let failure = Observed.failure ~reason:"offline" ~retryable:true ~at:(Clock.Mono.of_ns 2L) in
+    Models_store.failed failure store
+  in
+  let saved = Fixture.with_account ~service:"codex" "codex-2" Fixture.settings in
+  let no_call store settings =
+    let stopped, requests_sent = read settings store in
+    Alcotest.check requests "the replacement is not asked" [] requests_sent;
+    Alcotest.(check bool) "no test window or deferred check" true
+      (Option.is_none stopped.panel && Option.is_none stopped.unseen && Option.is_some stopped.told);
+    Alcotest.check requests "restoring the original cannot restart the test" []
+      (snd (read saved stopped))
+  in
+  let wrong_service = Fixture.with_account ~service:"deepseek" "codex-2" Fixture.settings in
+  List.iter
+    (fun store ->
+      List.iter (no_call store)
+        [ { saved with revision = "r3" };
+          { saved with file = Unread { revision = "r3"; is_running = true } };
+          { saved with services = Fixture.settings.services };
+          { saved with services = wrong_service.services };
+          Fixture.with_account ~service:"deepseek" "codex-2" saved ])
+    [ made; waiting made ];
+  no_call (joined "codex-2" ~orders:[ "main" ] pending) saved;
+  no_call (joined "codex-2" ~orders:("trial" :: codex_orders) pending) saved;
+  let old = joined "codex-home" ~orders:codex_orders pending in
+  let is_open_again (store : Models_store.t) =
+    match open_now store, store.setback with
+    | ( Connect (Open _)
+      , Some { what = Account (Unconfirmed Existing_account); is_earlier = false } ) ->
+        true
+    | _ -> false
+  in
+  let says = Models_notice.in_panel Fixture.settings in
+  let reason = Say.literal "it took too long" in
+  let no_reply =
+    told (Models_store.answered (Error { Models_save.reason; may_be_saved = true })) pending
+  in
+  Alcotest.(check bool) "an existing account leads back to the window" true (is_open_again old);
+  Alcotest.(check bool) "which does not say that no reply came" true
+    (says old <> [] && says old <> says no_reply);
+  let after, sent = read saved old in
+  Alcotest.check requests "no automatic check or second connection" [] sent;
+  Alcotest.(check bool) "and the reason is still said" true
+    (is_open_again after && says after = says old)
 
 let deepseek_model = "deepseek-v4.1"
 
@@ -405,7 +457,7 @@ let test_a_key () =
   Alcotest.check requests "and it is sent without the end of its line"
     (connects "openrouter" (Pasted_key "k-t1u"))
     sent;
-  let store, _ = connected ~service:"openrouter" "openrouter-2" ~orders:[ "main" ] store in
+  let store, _ = connected ~service:"openrouter" "openrouter-2" ~orders:[ "quick-answers" ] store in
   Alcotest.(check bool) "it is not kept once it was taken" true (store.asked = [])
 
 (* Until the account is connected its key is written nowhere else. *)
@@ -1450,6 +1502,7 @@ let () =
           case "a login that is here" test_a_login_that_is_here;
           case "taken back, and nothing else" test_only_the_connection_goes_back;
           case "one that is seen late" test_an_account_that_is_seen_late;
+          case "only the committed account" test_only_the_committed_account_is_checked;
           case "a service no order calls" test_a_service_no_order_calls;
           case "a service that is called by name" test_a_service_that_is_called_by_name;
           case "where its step is" test_where_the_step_for_a_new_account_is;

@@ -26,7 +26,7 @@ let command (m : Model.t) : Models_request.t -> Cmd.t =
   | Settings Read -> get (Cmd.Get_model_settings m.runtime.models.settings_generation)
   | Read_key_settings { attempt; before } -> get (Cmd.Get_model_key_settings { attempt; before })
   | Settings (Write { expected_revision; changes }) ->
-      post (Cmd.Post_models { expected_revision; changes })
+      post (Cmd.Post_models (Wire_models_write.prepare ~expected_revision changes))
   | Connections -> get Cmd.Get_model_connections
   | Ask { attempt; steps } -> follow (Cmd.Stream_model_check { attempt; steps })
   | Sign_in { attempt; into } ->

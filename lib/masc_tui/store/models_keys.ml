@@ -71,7 +71,7 @@ let stopped (store : Models_store.t) (settings : Wire_models.t) =
     | Connect _ -> [ close ]
   in
   match store.save.progress with
-  | Unanswered { sent = { action; _ }; since } -> (
+  | Unanswered { sent = { action; _ }; since; doubt = _ } -> (
       match action, since with
       (* The settings are on their way, and say what became of it. *)
       | (Change _ | Go _ | Read_file), Not_read ->

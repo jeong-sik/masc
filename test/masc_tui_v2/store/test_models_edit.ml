@@ -10,7 +10,7 @@ module Fixture = Tui_models_fixture
 let changes =
   Alcotest.testable
     (fun ppf changes ->
-      Yojson.Safe.pretty_print ppf (body ~expected_revision:"" (Edit changes)))
+      Yojson.Safe.pretty_print ppf (body (prepare ~expected_revision:"" (Edit changes))))
     ( = )
 
 let made settings edit =

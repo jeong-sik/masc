@@ -2,7 +2,14 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 type setback = { what : Models_setback.t; is_earlier : bool }
-type connected = { account : string; since : Models_check.since }
+type connected = {
+  account : string;
+  target : [ `Service of string | `Label of string ];
+  saved_as : string;
+  places : Wire_models_answer.places;
+  put : Models_save.put;
+  suggested : Wire_model_connections.suggestion option;
+}
 
 type t = {
   settings : Wire_models.t Observed.t;
@@ -317,29 +324,39 @@ let connected (save : Models_save.t) =
   match save.progress with
   | Settling
       {
-        action = Connect { suggested; _ };
+        action = Connect { suggested; connection = { target; _ }; _ };
         joined = Some { account; places; put };
         saved_as;
         _;
       } ->
-      Some { account; since = Connected { suggested; places; put; saved_as } }
+      let target =
+        match target with
+        | Of_service { service; _ } -> `Service service
+        | At_address { label; _ } -> `Label label
+      in
+      Some { account; target; suggested; places; put; saved_as }
   | Settling { action = Connect _; joined = None; _ }
   | Settling { action = Change _ | Go _ | Read_file; _ }
   | Quiet | Sending _ | Rereading _ | Stopped _ | Unanswered _ ->
       None
 
-(* It is asked for an answer as soon as it is on the screen, unless the person
-   opened something meanwhile. *)
-let seen settings ~follows { account; since } t =
-  match Models_words.account_named settings account with
-  | None -> (t, [])
-  | Some (service, _) -> (
+(* A later file may reuse the name. A mismatch ends this attempt, even if the
+   old file is restored later. Rechecking then is a decision for the person. *)
+let seen settings ~follows { account; target; suggested; places; put; saved_as } t =
+  let t = { t with unseen = None } in
+  match Models_connect.confirmed settings ~account ~target ~places ~saved_as with
+  | None ->
+      let why =
+        Say.make ~ko:"저장한 계정과 현재 설정을 대조할 수 없어 자동 테스트를 건너뛰었습니다."
+          ~en:"The saved account could not be matched to these settings. Automatic test skipped."
+      in
+      (tell why t, [])
+  | Some service -> (
       let row = Models_rows.Account { service = service.name; account } in
       let t = if follows then stand_on (Line row) t else t in
-      let t = { t with unseen = None } in
       match t.panel with
       | Some _ -> (t, [])
-      | None -> try_out since (Account account) t)
+      | None -> try_out (Connected { suggested; places; put; saved_as }) (Account account) t)
 
 let arrived ?(after_key_save = false) ~now ~observed_at settings t =
   let t = follow ~after:settings t in

@@ -436,6 +436,20 @@ section is diagnostic and does not change the health grade.
 | `librarian_memory` | `read_range`, `read_item_alone`, `make_room`, `molt` |
 | `workspace_memory_curator` | `plan_search`, `classify` |
 
+The [provider wait event](../guides/provider-admission-fairness.md#verify-the-effect)
+uses the same `lane` and `operation` labels for waits reported within these
+walks. Many producers can share one provider and admission class. An event
+without the labels cannot identify a memory producer. A wait ends before
+the slot visit ends, so a grant can occur without a later dispatch, accepted
+answer or commit.
+
+For a Librarian read that no slot answered, `last_read.slots` in the
+[writer row](../guides/KEEPER-MEMORY-RECOVERY.md) retains
+`answer_rejection` only for an `unusable` outcome. It exposes the closed
+reason from `Librarian_answer.rejection_kind`. The latest row can be
+replaced. It provides no history of failed slots before another slot
+succeeded and no breakdown of room requests.
+
 Both counters use `lane`, `operation`, `transport` (`http` or `cli`) and
 `outcome`. A narrower batch or a second candidate can incur its own cost.
 

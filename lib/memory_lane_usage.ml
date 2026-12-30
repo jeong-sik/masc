@@ -96,12 +96,20 @@ let record labels (visit : Slot.t) =
     add Cache_creation usage.cache_creation_input_tokens
 ;;
 
+(* The wait observer runs on the requesting fiber, possibly before any
+   slot visit. Concurrent walks may queue on the very same endpoint. *)
+let scope : operation Eio.Fiber.key = Eio.Fiber.create_key ()
+
+let current_labels () =
+  Option.fold ~none:[] ~some:labels (Eio.Fiber.get scope)
+;;
+
 let observe operation walk =
   let capture = Capture.create () in
   Fun.protect
     ~finally:(fun () ->
       Option.iter (List.iter (record (labels operation))) (Capture.observations capture))
-    (fun () -> Capture.with_capture capture walk)
+    (fun () -> Eio.Fiber.with_binding scope operation (fun () -> Capture.with_capture capture walk))
 ;;
 
 (* Copy a named family under the store lock and check each dimension

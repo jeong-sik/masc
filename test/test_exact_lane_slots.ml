@@ -237,6 +237,61 @@ let test_memory_capture_unwinds () =
   check (float 0.) "the next walk is outside memory" 2. (visits () -. before)
 ;;
 
+(* One endpoint, one class, three simultaneous requests. Each reads the
+   event of its own grant while the other two cannot take the permit. *)
+let test_memory_waits_share_the_endpoint () =
+  let module Admission = Llm_provider.Provider_admission in
+  let module Config = Llm_provider.Provider_config in
+  let module Bus = Agent_core.Event_bus in
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10. @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let bus = Bus.create () in
+  let sub =
+    Runtime_event_bus.subscribe ~capacity:8 ~overflow:Bus.Drop_oldest
+      ~purpose:"memory wait attribution" bus
+  in
+  Eio.Switch.on_release sw (fun () -> Runtime_event_bus.unsubscribe bus sub);
+  Provider_admission_events.install ~sw bus;
+  let config =
+    Config.make ~kind:Config.OpenAI_compat ~model_id:"test"
+      ~base_url:"http://memory-waits.test:1" ~request_path:"/v1/chat/completions"
+      ~max_concurrent_requests:1 ()
+  in
+  let take () = snd (Admission.take_first_seat ((), Admission.Endpoint_seats config) Seq.empty) in
+  let request expected () =
+    let seat = take () in
+    Fun.protect ~finally:(fun () -> Admission.release_seat seat) (fun () ->
+      match Runtime_event_bus.drain sub with
+      | [ { payload = Bus.Custom ("masc.provider_admission.waited", `Assoc fields); _ } ] ->
+        let field key = Option.map Yojson.Safe.Util.to_string (List.assoc_opt key fields) in
+        check (option string) "granted" (Some "granted") (field "outcome");
+        check (pair (option string) (option string)) "only this producer's labels"
+          expected (field "lane", field "operation")
+      | _ -> fail "expected a single queued endpoint grant")
+  in
+  let held = take () in
+  let rec release_when_queued () =
+    match Admission.snapshot_for ~config with
+    | Some snapshot when snapshot.queue_length = 3 -> Admission.release_seat held
+    | Some _ | None -> Eio.Fiber.yield (); release_when_queued ()
+  in
+  let ordinary () =
+    let exception Stop in
+    (try Memory_lane_usage.observe Molt (fun () -> raise Stop) with Stop -> ());
+    request (None, None) ()
+  in
+  Fun.protect ~finally:(fun () -> Admission.release_seat held) (fun () ->
+    Eio.Fiber.all
+      [ (fun () -> Memory_lane_usage.observe Read_range
+            (request (Some "librarian_memory", Some "read_range")))
+      ; (fun () -> Memory_lane_usage.observe Classify
+            (request (Some "workspace_memory_curator", Some "classify")))
+      ; ordinary
+      ; release_when_queued
+      ])
+;;
+
 (* A slot whose own declaration cannot start a flow is a failed visit, not a
    stop: RFC section 3.3 Q1 stops the walk only for masc's own failure. *)
 let test_a_slot_its_own_declaration_cannot_start_does_not_stop_the_walk () =
@@ -321,6 +376,8 @@ let () =
             test_a_run_capture_records_each_unknown_runtime_as_not_run
         ; test_case "a memory walk records skips and preserves exceptions" `Quick
             test_memory_capture_unwinds
+        ; test_case "memory and ordinary waits share a seat without sharing labels" `Quick
+            test_memory_waits_share_the_endpoint
         ] )
     ]
 ;;

@@ -481,11 +481,9 @@ let question_id =
   | None -> fail "the test question halves are not 32 hexadecimal characters"
 ;;
 
-(* An ask no model answers: every slot of the lane value it started with
-   refused the first unread unit, read whole as one item, and gave no size.
-   The question names the snapshot the writer's tail names, as the
-   Librarian's own ask does. *)
-let refused_without_a_size config (input : Masc.Librarian_ask.input)
+(* An ask no model answers. Each slot returns the specified outcome on
+   the first unread item, against the writer's actual snapshot. *)
+let unanswered_with outcome config (input : Masc.Librarian_ask.input)
   : Masc.Librarian_read_result.t
   =
   let tail =
@@ -515,21 +513,14 @@ let refused_without_a_size config (input : Masc.Librarian_ask.input)
         ; shown_memory = None
         ; personal_sources = []
         }
-    ; slots =
-        List.map
-          (fun slot -> slot, Masc.Librarian_slot_outcome.Refused Unsized)
-          input.lane.slots
+    ; slots = List.map (fun slot -> slot, outcome) input.lane.slots
     }
 ;;
 
-(* §12.2 E4: every slot the lane declares refused one item, and not every one
-   gave a size. The row names that end by its own word and says whether the
-   lane value the refusals were read against is the one declared now, so a
-   lane value that is gone shows on the row and E4 is off. *)
-let test_a_writer_every_slot_refused () =
+let with_unanswered outcome observe =
   in_workspace_with_ask (fun ~sw ~env config ->
     let (_ : Writers.t) =
-      Masc.Keeper_memory_writers.start ~sw ~ask:(refused_without_a_size config)
+      Masc.Keeper_memory_writers.start ~sw ~ask:(unanswered_with outcome config)
         ~ask_room:Deps.never_makes_room
         ~start_turn_log:(Masc.Keeper_turn_log_store_start.run config) ~config
     in
@@ -537,6 +528,38 @@ let test_a_writer_every_slot_refused () =
     close_a_turn_with_an_item config;
     Writers.declaration_changed (writers config) (Some declared);
     rested ~clock:env.clock (writers config);
+    observe ~clock:env.clock config)
+    ()
+;;
+
+let test_unusable_answer () =
+  let check_rejected why expected =
+    with_unanswered (Masc.Librarian_slot_outcome.Silent (Unusable why)) (fun ~clock:_ config ->
+      let row = row_of config in
+      check bool "the unaccepted item remains unread" true (member "unread" row = `Bool true);
+      let last = member "last_read" row in
+      check string "no answer" "lane" (text "ended" last);
+      match member "slots" last with
+      | `List [ slot ] ->
+        check string "stable outcome" "unusable" (text "outcome" slot);
+        check string "what the decoder rejected" expected (text "answer_rejection" slot);
+        check bool "no decoder details outside the public fields" true
+          (Yojson.Safe.equal slot
+             (`Assoc [ "slot", `String slot_id; "outcome", `String "unusable"
+                     ; "answer_rejection", `String expected ]))
+      | _ -> fail "missing slot")
+  in
+  check_rejected Echo_mismatch "echo_mismatch";
+  check_rejected (Schema_violation { path = []; reason = Unknown_token "private-value" })
+    "schema_violation"
+;;
+
+(* §12.2 E4: every slot the lane declares refused one item, and not every one
+   gave a size. The row names that end by its own word and says whether the
+   lane value the refusals were read against is the one declared now, so a
+   lane value that is gone shows on the row and E4 is off. *)
+let test_a_writer_every_slot_refused () =
+  with_unanswered (Masc.Librarian_slot_outcome.Refused Unsized) (fun ~clock config ->
     let wire ~about_lane_now : Yojson.Safe.t =
       `Assoc
         [ "ended", `String "refused_not_all_sized"
@@ -560,7 +583,7 @@ let test_a_writer_every_slot_refused () =
       (Yojson.Safe.to_string (member "last_read" row));
     check_listed_as_asked "the Keeper's writer offers the same acts" config;
     Writers.declaration_changed (writers config) None;
-    held_as ~clock:env.clock (writers config) ~what:"let the lane value go"
+    held_as ~clock (writers config) ~what:"let the lane value go"
       (fun (machine : Masc.Librarian_machine.t) -> Option.is_none machine.lane);
     let row = row_of config in
     check (list string) "with the lane value gone E4 is off" [ "W1" ] (alarms row);
@@ -569,7 +592,6 @@ let test_a_writer_every_slot_refused () =
     check string "and the refusal is about a lane value that is not declared now"
       (Yojson.Safe.to_string (wire ~about_lane_now:false))
       (Yojson.Safe.to_string (member "last_read" row)))
-    ()
 ;;
 
 let () =
@@ -588,6 +610,7 @@ let () =
         ; test_case "a writer resting on an input fault" `Quick test_a_writer_resting_on_an_input_fault
         ; test_case "a writer every slot refused without a size" `Quick
             test_a_writer_every_slot_refused
+        ; test_case "an unusable answer discloses only the kind" `Quick test_unusable_answer
         ] )
     ]
 ;;

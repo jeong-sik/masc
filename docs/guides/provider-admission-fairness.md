@@ -163,8 +163,16 @@ Read `/api/v1/providers` to verify the enforced slot count. Inspect
 `masc:provider_admission:waited` records in
 `<base-path>/.masc/agent-core-events/YYYY-MM/DD.jsonl` by provider and
 `admission_class`; the payload states the wait duration and whether a permit
-was granted or the wait expired. Immediately admitted calls do not emit a wait
-record. Background grants and completed Librarian runs must continue alongside
+was granted or the wait expired. The event covers a completed provider
+wait. It omits immediate grants, cancellations, unfinished waits and seats
+owned by a local client scheduler. When multiple seats compete, only a
+winning provider endpoint reports a grant. A grant can still be unused.
+
+For [memory work](../spec/12-memory-systems.md#background-model-usage),
+the wait payload adds `lane` and `operation` from the calling producer.
+Keep unlabelled events separate, including events from older builds. A
+provider and class can serve several jobs. Use `waited_ms` only when
+measured. Check background grants and completed Librarian runs alongside
 foreground Keeper responses, tool continuations, and Standard judgment lanes.
 
 Use `Streaming_first_chunk.requested_at` and `Streaming_summary.total_ms` to

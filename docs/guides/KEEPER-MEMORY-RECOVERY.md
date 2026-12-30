@@ -39,12 +39,22 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
   물을 수 있다. 한 항목까지 좁혔다면 같은 질문과 후보에 대해 이미 확인한
   크기 거절을 다시 표시할 수 있다. 표시 횟수로 새 호출 수를 세지 않는다.
   한도에 닿았다는 이유로 항목을 건너뛰거나 기억을 지우지 않는다.
+- `unusable`이면 같은 후보의 `answer_rejection`을 확인한다. `not_json`은 응답을
+  읽을 수 없었고 `schema_violation`은 구조나 필드 값이 맞지 않았다는 뜻이다.
+  `echo_mismatch`는 답이 질문의 식별값과 맞지 않은 경우다. `empty_or_partial`은
+  빈 답이나 완전하게 받지 못한 답을 나타낸다. 이 값만으로 출력 한도에
+  닿았다고 판단하지 않는다. 이전 서버에 원인이 없으면 알 수 없다.
 - `lost`에는 전송 실패와 요청을 보내기 전의 시간 초과, 원인을 분류하지 못한
   실패 등이 포함된다. 제공자가 요청을 받았는지는 이 값만으로 확인할 수 없다.
 - [모델 호출 집계](../spec/12-memory-systems.md#background-model-usage)에서 같은
   프로세스의 `output_limit` 증가량과 보고된 입력·출력을 함께 본다. 보고하지 않은
   토큰을 `max_output_tokens`로 대신하지 않는다. 대기 중인 질문에는 실행이
   끝난 뒤에야 관측이 추가된다.
+- [공유 계정의 대기 기록](provider-admission-fairness.md#verify-the-effect)에서
+  `lane`과 `operation`이 있는 경우에만 해당 작업의 `waited_ms`를 집계한다.
+  `librarian_memory`의 `read_range`와 `workspace_memory_curator`의 `classify`는
+  같은 계정과 우선순위를 쓸 수 있다. 대기 중인 요청과 취소된 요청은 여기에
+  잡히지 않는다. 특정 Keeper의 반영 시간은 아래 저널로 확인한다.
 - 관리자 세션으로 `/health?full=1`의 `memory_model_usage`를 읽는다.
   외부 수집기가 없어도 `visits`와 `tokens`에 같은 프로세스 누계가 나온다.
   각 배열에서 `lane`, `operation`, `transport`, `outcome`과 각각의 `coverage`

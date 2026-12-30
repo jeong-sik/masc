@@ -146,12 +146,19 @@ let input_fault_json : Librarian_unit.input_fault -> Yojson.Safe.t = function
 ;;
 
 (* What each slot of the walk said to a reading ask no slot answered. *)
+let rejection_fields : Librarian_slot_outcome.unanswered -> (string * Yojson.Safe.t) list =
+  function
+  | Silent (Unusable why) -> [ "answer_rejection", `String (Librarian_answer.rejection_kind why) ]
+  | Silent (Not_called | Unavailable | Busy | Overdue | Lost) | Refused _ -> []
+;;
+
 let slots_json slots : Yojson.Safe.t =
   `List
     (List.map
        (fun ((key : Librarian_memory_lane.slot_key), outcome) ->
           `Assoc
-            [ "slot", `String key.id; "outcome", `String (Machine.unanswered_token outcome) ])
+            ([ "slot", `String key.id; "outcome", `String (Machine.unanswered_token outcome) ]
+             @ rejection_fields outcome))
        slots)
 ;;
 

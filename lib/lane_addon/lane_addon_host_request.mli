@@ -22,6 +22,7 @@ type t =
           original request and source. The advertised SHA alone grants no read. *)
   | Ask of {
       request_id : string; questions : Keeper_ask.question list; context : string option;
+      study_notes : Shared_types.Study_notes.t list;
       keeper : Keeper_id.Keeper_name.t option;
     }
       (** Questions to the operator. The request id is the question's id.

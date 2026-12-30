@@ -5,8 +5,6 @@
 
     [Keeper_sandbox_microvm] includes this module. *)
 
-open Keeper_sandbox_microvm_network
-
 val microvm_backend_label_key : string
 
 type constraint_refusal =

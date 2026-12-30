@@ -123,9 +123,8 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
     let label = Say.make ~ko:(ko ^ ": " ^ name) ~en:(en ^ ": " ^ name) in
     say (Reply_preset_mutation { label; result = ack () })
   in
-  let addon_changed instance_id ~refresh_addons ~ko ~en =
-    let label = Say.make ~ko:(ko ^ ": " ^ instance_id) ~en:(en ^ ": " ^ instance_id) in
-    say (Reply_lane_addon_mutation { label; refresh_addons; result = ack () })
+  let addon_changed ?submission_id decode =
+    say (Reply_lane_addon_mutation { submission_id; result = read decode })
   in
   let browser_reply ~modal_submission_id request =
     let result = read (Wire_browser_lane.decode_browser_op_receipt ~request) in
@@ -370,9 +369,10 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       say (Reply_keeper_lifecycle { keeper; op; req_seq; modal_submission_id; result })
   | Post_keeper_purge { keeper; _ } ->
       say (Reply_keeper_purge { keeper; result = ack () })
-  | Post_lane_addon_attach { from_modal = opened_here; _ } ->
-      let label = Say.make ~ko:"Add-on 연결 요청 완료" ~en:"Lane addon attached" in
-      if opened_here then from_modal Nav.Addon_attach_form label else from_screen label
+  | Post_lane_addon_attach
+      { manifest_path; expected_execution_revision; run_id; binding; submission_id } ->
+      addon_changed ?submission_id
+        (Wire_addon_mutation.decode_attach ~manifest_path ~expected_execution_revision ~run_id ~binding)
   | Post_lane_addon_detach target ->
       let answer = match target with
         | Nav.Detach_worker instance_id ->
@@ -536,14 +536,12 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       in
       say (Reply_lane_addon_declaration_saved { file_name; submission_id; result })
   | Post_lane_addon_observe { instance_id } ->
-      addon_changed instance_id ~refresh_addons:true ~ko:"Add-on 관측 트리거"
-        ~en:"Add-on observe triggered"
+      addon_changed (Wire_addon_mutation.decode_observe ~instance_id)
   | Post_lane_addon_retain { instance_id } ->
-      addon_changed instance_id ~refresh_addons:true ~ko:"Add-on 리소스 인수 완료"
-        ~en:"Add-on resources retained"
-  | Post_lane_addon_evidence { instance_id; _ } ->
-      addon_changed instance_id ~refresh_addons:false ~ko:"Add-on 증거 보존/전달 완료"
-        ~en:"Add-on evidence preserved/delivered"
+      addon_changed (Wire_addon_mutation.decode_retain ~instance_id)
+  | Post_lane_addon_evidence { instance_id; row_ids; keeper_name; broadcast; request_id } ->
+      addon_changed
+        (Wire_addon_mutation.decode_evidence ~instance_id ~row_ids ~keeper_name ~broadcast ~request_id)
   | Post_lane_addon_operator { instance_id; mode; _ } ->
       let mode_label =
         match mode with Operator_describe -> "describe" | Operator_invoke _ -> "invoke"

@@ -507,20 +507,90 @@ let lane_addon_slice ~now
         ~source:(Health.Source_runtime "addons") ~ko:"Add-on 슬라이스 조회"
         ~en:"Add-on slice fetch" err m
 
-let lane_addon_mutation ~now ~(label : Say.t) ~refresh_addons
-    (result : (unit, Msg.http_error) result) (m : Model.t) =
+let evidence_notice count delivery =
+  let open Wire_addon_mutation in
+  let saved =
+    Say.make ~ko:(Printf.sprintf "증거 %d행 보존" count)
+      ~en:(Printf.sprintf "%d evidence rows preserved" count)
+  in
+  let note level ko en = level, Say.concat ~sep:" · " [ saved; Say.make ~ko ~en ] in
+  match delivery with
+  | Preserve_only -> Model.Toast_success, saved
+  | Keeper_accepted keeper ->
+      note Model.Toast_info ("Keeper 접수: " ^ keeper) ("Accepted by Keeper: " ^ keeper)
+  | Keeper_deferred keeper ->
+      note Model.Toast_info ("Keeper 처리 대기: " ^ keeper) ("Deferred by Keeper: " ^ keeper)
+  | Broadcast_committed ->
+      note Model.Toast_info "방송 전달 대기열에 등록" "Broadcast admitted for delivery"
+  | Delivery_failed ->
+      note Model.Toast_warning "전달 실패" "Delivery failed"
+  | Delivery_pending_commit ->
+      note Model.Toast_warning "방송 기록 확정 대기" "Broadcast commit pending"
+  | Delivery_outcome_unknown | Delivery_unconfirmed ->
+      note Model.Toast_warning "전달 결과 미확인 · 재전송 전 확인" "Delivery unconfirmed. Check before retrying."
+
+let addon_notice (receipt : Wire_addon_mutation.receipt) =
+  let with_id level id ko en = level, Say.make ~ko:(ko ^ " · " ^ id) ~en:(en ^ " · " ^ id) in
+  match receipt with
+  | Attached id -> with_id Model.Toast_success id "Add-on 연결됨" "Add-on attached"
+  | Observation_requested id ->
+      with_id Model.Toast_info id "관측 요청 접수" "Observation requested"
+  | Resources_retained id ->
+      with_id Model.Toast_success id "리소스 인수 완료" "Resources retained"
+  | Already_released id ->
+      with_id Model.Toast_info id "이미 해제된 리소스" "Resources already released"
+  | Evidence_stored { count; delivery } -> evidence_notice count delivery
+
+let lane_addon_mutation ~now ~submission_id result (m : Model.t) =
+  let refresh (m : Model.t) cmds =
+    let runtime = { m.runtime with lane_addons = Observed.invalidate m.runtime.lane_addons } in
+    { m with runtime }, cmds @ [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons } ]
+  in
+  let current (m : Model.t) =
+    match m.inline_modal, submission_id with
+    | Some modal, Some id when modal.kind = Nav.Addon_attach_form
+      && modal.submitting && Int.equal modal.submission_id id -> Some modal
+    | _ -> None
+  in
   match result with
-  | Ok () ->
-      let runtime, cmds =
-        if refresh_addons then
-          ( { m.runtime with lane_addons = Observed.invalidate m.runtime.lane_addons },
-            [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons } ] )
-        else (m.runtime, [])
-      in
-      (Model.with_toast ~now ~level:Model.Toast_success label { m with runtime }, cmds)
+  | Ok receipt ->
+      let level, notice = addon_notice receipt in
+      (match receipt with
+       | Wire_addon_mutation.Attached _ when Option.is_some (current m) ->
+           Update_action_ack.apply ~now ~label:notice ~ack_scope:Msg.Ack_close_modal_and_refresh
+             ~for_modal:(Some Nav.Addon_attach_form) (Ok ()) m
+       | Evidence_stored _ -> Model.with_toast ~now ~level notice m, []
+       | Attached _ | Observation_requested _ | Resources_retained _ | Already_released _ ->
+           refresh (Model.with_toast ~now ~level notice m) [])
   | Error err ->
-      Update_reply_failure.err_reply ~now ~fail:Fun.id ~source:(Health.Source_runtime "addons")
-        ~ko:(Say.resolve Say.Lang_ko label) ~en:(Say.resolve Say.Lang_en label) err m
+      let context = Say.make ~ko:"Add-on 요청 확인" ~en:"Check Add-on request" in
+      let next, cmds =
+        Update_incident.record_http_incident ~now ~source:(Health.Source_runtime "addons")
+          ~context err m
+      in
+      (* A runtime error can follow resource retention or file publication.
+         Read current state once. Never resubmit the write during recovery. *)
+      let level, notice, next, cmds =
+        match err with
+        | Msg.Workspace_mismatch _ | Msg.Http_error { status = 401 | 403; _ } ->
+            Model.Toast_error, Msg.http_error_summary err, next, cmds
+        | Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _ ->
+            let next, cmds = refresh next cmds in
+            let notice = Say.make
+                ~ko:"Add-on 결과 미확인 · 다시 보내기 전에 현재 상태를 확인하세요"
+                ~en:"Add-on result unconfirmed. Check current state before retrying."
+            in
+            Model.Toast_warning, notice, next, cmds
+      in
+      let next =
+        match current next with
+        | None -> next
+        | Some modal ->
+            let detail = Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err) in
+            let error = Some (Say.resolve next.lang notice ^ " · " ^ detail) in
+            { next with inline_modal = Some { modal with submitting = false; error } }
+      in
+      Model.with_toast ~now ~level notice next, cmds
 
 let lane_addon_operator ~now ~instance_id ~mode_label
     (result : (Yojson.Safe.t, Msg.http_error) result) (m : Model.t) =
@@ -542,7 +612,9 @@ let lane_addon_operator ~now ~instance_id ~mode_label
             (Printf.sprintf "Add-on operator %s (%s): %s" mode_label instance_id
                preview)
       in
-      ( { m with runtime } |> Model.with_toast ~now ~level:Model.Toast_success toast
+      (* An operator may return arbitrary JSON, including a refusal. A preview
+         conveys the response without interpreting it as an applied change. *)
+      ( { m with runtime } |> Model.with_toast ~now ~level:Model.Toast_info toast
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addons } ] )
   | Error err ->
       let next, cmds =

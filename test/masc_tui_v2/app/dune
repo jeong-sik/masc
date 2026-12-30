@@ -6,6 +6,8 @@
    test_app
    test_app_cli_args
    test_app_commands
+   test_app_writes
+   test_app_addons
    test_app_decisions
    test_app_dictation
    test_app_fixture

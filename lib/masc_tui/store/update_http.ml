@@ -410,8 +410,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_reply_runtime.addon_action ~now ~instance_id ~request_id ~submission_id ~operation result m
   | Msg.Reply_lane_addon_slice result ->
       Update_http_lanes.lane_addon_slice ~now result m
-  | Msg.Reply_lane_addon_mutation { label; refresh_addons; result } ->
-      Update_http_lanes.lane_addon_mutation ~now ~label ~refresh_addons result m
+  | Msg.Reply_lane_addon_mutation { submission_id; result } ->
+      Update_http_lanes.lane_addon_mutation ~now ~submission_id result m
   | Msg.Reply_lane_addon_operator { instance_id; mode_label; result } ->
       Update_http_lanes.lane_addon_operator ~now ~instance_id ~mode_label result m
   | Msg.Reply_browser_scene { client_id; tab_id; result } ->

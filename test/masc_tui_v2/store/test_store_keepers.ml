@@ -1011,7 +1011,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
         expected_execution_revision = None;
         run_id = "run-1";
         binding = `Assoc [ ("mode", `String "local") ];
-        from_modal = true;
+        submission_id = Some 1;
       }
   in
   Alcotest.(check string) "addon attach path" "/api/v1/lane-addons/attach"

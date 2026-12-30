@@ -179,6 +179,16 @@ let test_cache_default_is_frozen () =
         { frozen with cache_extended_ttl = true } None;
       verify ~lifetime:None "an explicit context-cache duration is a separate control"
         { frozen with explicit_context_cache_ttl_s = Some 45 } None;
+      let wire =
+        {|{"id":"c","model":"catalog-model","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":2,"prompt_tokens_details":{"cache_write_tokens":10,"cache_write_tokens_details":{"ttl_30m_tokens":10}}}}|}
+      in
+      let fixed_lifetime =
+        match Backend_openai_parse.parse_openai_response_result wire with
+        | Ok response -> response
+        | Error _ -> Alcotest.fail "expected OpenAI cache write response"
+      in
+      verify ~input:fixed_lifetime ~lifetime:None
+        "the wire 30-minute write cannot borrow the configured 300-second expiry" frozen None;
       let mixed =
         { Types.default_inference_telemetry with
           cache_write_lifetime = Some One_hour

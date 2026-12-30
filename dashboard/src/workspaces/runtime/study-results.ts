@@ -4,7 +4,7 @@ import { currentSessionEpoch } from '../../core/auth'
 import { apiGet, decodeFailed, type ApiError } from '../../core/transport'
 import { readStudyPages, studyPages, type StudyPages } from './study-pages'
 import { findStudyAddress } from '../../api/addon-asks'
-import { isRecord } from '../../lib/type-guards'
+import { isCount, isRecord } from '../../lib/type-guards'
 import { err, ok, type Result } from '../../lib/result'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { expectRequiredArrayField, expectRequiredNumberField, expectRequiredRecordField,
@@ -44,6 +44,7 @@ interface RoundScore {
   readonly pending: number
   readonly skipped: number
   readonly voided: number
+  readonly shortfall: { readonly requested: number; readonly posed: number; readonly rejected: number | null } | null
 }
 export interface StudyResults {
   readonly rounds: ReadonlyMap<string, RoundScore>
@@ -63,8 +64,19 @@ const text = (f: Fields, key: string) => expectRequiredStringField(f, key, 'stud
 const number = (f: Fields, key: string) => expectRequiredNumberField(f, key, 'study')
 const count = (f: Fields, key: string) => {
   const value = number(f, key)
-  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`학습 기록의 ${key} 값을 확인할 수 없습니다.`)
+  if (!isCount(value)) throw new Error(`학습 기록의 ${key} 값을 확인할 수 없습니다.`)
   return value
+}
+
+// A worker may discard extra drafts even after filling the round. Only the
+// published request and question counts establish a shortfall. Keep reasons private.
+function shortfall(fields: Fields): RoundScore['shortfall'] {
+  const { questions_requested: requested, posed, rejected_drafts: drafts } = fields
+  if (!isCount(requested) || !isCount(posed) || posed === 0 || posed >= requested) return null
+  const rejected = Array.isArray(drafts)
+    && drafts.every(draft => isRecord(draft) && isCount(draft.index) && typeof draft.reason === 'string')
+    ? drafts.length : null
+  return { requested, posed, rejected }
 }
 
 function fraction(f: Fields, key: string): Fraction {
@@ -204,6 +216,7 @@ export function readStudyRows(rows: readonly unknown[], address: StudyAddress): 
         if (rounds.has(id)) throw new Error('같은 회차의 점수가 여러 개입니다.')
         const counts = child(f, 'counts')
         rounds.set(id, {
+          shortfall: shortfall(f),
           score: fraction(f, 'score'), pending: count(counts, 'awaiting_judgment'),
           skipped: count(counts, 'skipped'), voided: count(counts, 'void'),
         })

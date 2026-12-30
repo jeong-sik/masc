@@ -182,6 +182,10 @@ export function StudyFeedback({ data, askId, onLeave, onHistory, history = 'read
   const answers = view.kind === 'round' ? data.answers.filter((item) => item.askId === askId) : data.answers
   const first = answers[0]
   const round = view.kind === 'round' && first ? data.rounds.get(first.sessionId) : undefined
+  const shortfall = round?.shortfall
+  const issued = shortfall && answers.length === shortfall.posed
+    && answers.every(a => a.sessionId === first?.sessionId)
+    && new Set(answers.map(a => a.id)).size === shortfall.posed ? shortfall : null
   // The published denominator includes skips. Pending and void questions
   // are outside it, so even a published 1/1 may cover only part of the round.
   const allCorrect = round && round.pending === 0 && round.voided === 0
@@ -199,6 +203,9 @@ export function StudyFeedback({ data, askId, onLeave, onHistory, history = 'read
       <${StudyGuide} pose=${round.pending > 0 ? 'waiting' : allCorrect ? 'done' : 'review'} />
       <h3>이번 회차 정답 ${ratio(round.score)}</h3>
       <span>채점 대기 ${round.pending} · 건너뜀 ${round.skipped} · 무효 ${round.voided}</span>
+      ${issued && html`<p className="study-round-issued" role="note" aria-label="출제 내역">
+        요청한 ${issued.requested}문항 중 ${issued.posed}문항을 출제했습니다.${issued.rejected ? ` 후보 ${issued.rejected}개를 제외했습니다.` : ''}
+      </p>`}
     </section>`}
     <${StudyTotals} data=${data} />
     <div className="study-switch" role="group" aria-label="학습 기록">

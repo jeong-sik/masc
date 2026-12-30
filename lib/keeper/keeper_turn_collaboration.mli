@@ -23,7 +23,12 @@ type branch = private {
   returns : execution list;
   reply_address : reply_address option;
 }
-type t = private { branches : branch list; partial : bool }
+type t = private {
+  source_keeper : string;
+  source_turn : Ids.Turn_ref.t;
+  branches : branch list;
+  partial : bool;
+}
 
 (** Follow the caller's log back to the selected closed turn, collecting
     only returns for the exact operations it launched. Search each peer
@@ -36,6 +41,18 @@ val read :
   keeper_name:string ->
   turn_ref:Ids.Turn_ref.t ->
   t option
+
+type handoff = private { turns : execution list; pending : bool }
+
+(** On selection of a reply written before an approval, follow the
+    request's retained decisions into completed turns of the same Keeper.
+    [pending] means the request can still hand over or some decisions
+    lack a completed turn. No specific action is attributed to a decision.
+    An ambiguous selection or unreadable evidence returns [None]. *)
+val approval_handoff :
+  config:Workspace.config ->
+  reads_keeper:(string -> bool) ->
+  t -> handoff option
 
 type reply = Text of string | Missing | Ambiguous | Unreadable
 

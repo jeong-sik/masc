@@ -150,8 +150,17 @@ let inspect_pending_inputs ~path =
 
 type request_approvals =
   { request_state : Operation.state
+  ; handed_over : bool
   ; approval_ids : string list
   }
+
+let handed_over (execution : Semantic.t) =
+  match execution.phase with
+  | Settled {terminal = Handed_over; _} -> true
+  | Settled {terminal = (Completed | Cancelled | Failed _); _}
+  | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _
+  | Resuming_gate _ | Recovering _ | Preparation_wait _ | Suspended _ -> false
+;;
 
 let inspect_request_approvals ~path ~operation_id =
   inspect_file ~path (fun db ->
@@ -164,6 +173,7 @@ let inspect_request_approvals ~path ~operation_id =
     let* () = exec db ~operation:"end read-only inspection" "COMMIT" in
     Ok (Option.map (fun (operation : Operation.t) ->
       { request_state = operation.state
+      ; handed_over = Option.exists handed_over execution
       ; approval_ids = Option.fold ~none:[] ~some:Semantic.gate_approval_ids execution
       }) operation))
 ;;

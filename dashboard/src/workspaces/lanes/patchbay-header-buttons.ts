@@ -17,19 +17,20 @@ export interface SaveButtonProps {
   readonly onSave: (event: ReactMouseEvent<HTMLButtonElement>) => void
 }
 
-export function SaveButton(props: SaveButtonProps & { readonly inInspector?: boolean }) {
-  const { dirty, saving, inInspector } = props
+export function SaveButton(props: SaveButtonProps & { readonly inspector?: { readonly scopeId: string } }) {
+  const { dirty, saving, inspector } = props
   return html`
     <button
       type="button"
       className=${`pb-btn ${dirty ? 'pb-btn--primary' : ''}`}
-      data-testid=${inInspector ? 'pb-cable-save-patch' : 'patchbay-save-btn'}
+      data-testid=${inspector ? 'pb-cable-save-patch' : 'patchbay-save-btn'}
       aria-busy=${saving}
+      aria-describedby=${inspector?.scopeId}
       disabled=${props.disabled}
       title=${props.note}
       onClick=${props.onSave}
     >
-      ${saving ? '저장 중…' : inInspector ? '패치 저장' : dirty ? '저장 *' : '저장'}
+      ${saving ? '저장 중…' : inspector ? '패치 저장' : dirty ? '저장 *' : '저장'}
     </button>
   `
 }

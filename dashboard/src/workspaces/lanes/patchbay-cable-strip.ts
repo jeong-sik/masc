@@ -200,10 +200,11 @@ export function CableStrip(props: CableStripProps) {
     readonly at: number
   } | null>(null)
   const lastPreview = preview?.route === signature ? preview : null
+  const saveScopeId = useId()
   const check = useRef<HTMLDivElement>(null)
   const previewButton = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
-    // Keep the result and its trigger together across both scroll containers.
+    // Keep the result, its trigger and the patch save scope together.
     // Only clicking preview creates a result. Returning to an earlier
     // setting can reveal an old result without moving the reader.
     if (preview) check.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
@@ -383,7 +384,7 @@ export function CableStrip(props: CableStripProps) {
           >
             통과 미리보기
           </button>
-          ${inspector?.kind === 'edit' && html`<${SaveButton} ...${inspector.save} inInspector=${true} />`}
+          ${inspector?.kind === 'edit' && html`<${SaveButton} ...${inspector.save} inspector=${{ scopeId: saveScopeId }} />`}
           ${!inspector && unplug}
           ${!inspector && close}
         </div>
@@ -394,13 +395,13 @@ export function CableStrip(props: CableStripProps) {
             <span>사건별 필터와 실제 전달 여부는 통과 기록에서 확인하세요.</span>
           </div>
         `}
+        ${inspector?.kind === 'edit' && html`
+          <p className="pb-cable-hint" aria-live="polite" id=${saveScopeId}>
+            ${inspector.save.dirty ? '패치 전체의 변경을 함께 저장합니다.' : '저장할 변경이 없습니다.'}
+            ${!inspector.enabled && ' 패치를 켜고 저장해야 신호가 전달됩니다.'}
+          </p>
+        `}
       </div>
-      ${inspector?.kind === 'edit' && html`
-        <p className="pb-cable-hint" aria-live="polite">
-          ${!inspector.save.dirty ? '저장할 변경이 없습니다.' : '다른 연결을 포함해 패치 전체의 변경 사항을 저장합니다.'}
-          ${!inspector.enabled && ' 패치를 켜고 저장해야 신호가 전달됩니다.'}
-        </p>
-      `}
       ${passages !== null && html`
         <${SavedCableLog} passages=${passages}
           groupNameById=${groupNameById} utilById=${utilById} channelNames=${props.channelNames} nowSec=${props.nowSec} />

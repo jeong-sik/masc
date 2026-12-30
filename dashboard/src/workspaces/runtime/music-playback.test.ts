@@ -1262,7 +1262,7 @@ it('accumulates fine scrolling on a low PPQ file and keeps overlapping strikes p
   field('feel').value = 'straight'
   field('snap').dispatchEvent(new Event('change'))
   for (let i = 0; i < 13; i++) wheel({ shiftKey: true, deltaY: 1 })
-  pointer('pointerdown', 64, 12)
+  pointer('pointerdown', 62, 12)
   pointer('pointerup', 62, 12)
   expect(field('seek').valueAsNumber).toBe(6)
   roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }))

@@ -372,7 +372,13 @@ let refused_look = function
     fail Tool_result.Runtime_failure
       "This host has no document renderer to draw the page with. Whoever runs MASC \
        builds it with `masc document-renderer-setup`."
-  | Document_renderer.Page_export (Document_renderer.Export_unavailable reason) ->
+  | Document_renderer.Page_export
+      (Document_renderer.Export_unavailable
+         (( Document_renderer.Engine_unreachable _
+          | Document_renderer.Spawn_failed _
+          | Document_renderer.Timed_out
+          | Document_renderer.Output_invalid _
+          | Document_renderer.Cancelled ) as reason)) ->
     fail Tool_result.Runtime_failure
       ("The document renderer did not draw the page: "
        ^ Yojson.Safe.to_string (Document_renderer.unavailable_to_json reason))

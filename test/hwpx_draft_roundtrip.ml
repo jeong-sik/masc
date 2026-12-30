@@ -234,6 +234,14 @@ body { margin: 0 } section { height: 100vh } header { position: sticky; top: 0; 
 <script>document.body.style.filter = 'brightness(0)'</script></body></html>|}
     picture
   |> look ~base_path ~save ~name:"scenes" ~screens:[ "phone"; "laptop" ];
+  (* The slides scroll in a box of their own, and the second one holds another
+     box that scrolls. *)
+  look ~base_path ~save ~name:"slides" ~screens:[ "laptop" ]
+    {|<!doctype html><html lang="ko" data-masc-foundation="off"><head><meta charset="utf-8"><style>
+body { margin: 0 } main { height: 100vh; overflow-y: auto } section { height: 100vh; display: grid; place-items: center }
+section div { width: 60%; height: 60%; overflow-y: auto; background: #fff } section p { height: 300vh; margin: 0 }
+</style></head><body><main><section style="background: #c62828"></section>
+<section style="background: #2e7d32"><div><p>긴 목록</p></div></section><section style="background: #1565c0"></section></main></body></html>|};
   look ~base_path ~save ~name:"wide" ~screens:[ "phone" ]
     {|<!doctype html><html lang="ko" data-masc-foundation="off"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"></head>

@@ -32,15 +32,16 @@ SCROLLER = """(() => {
   return page
 })()"""
 
+# The box is chosen once, at the top: another one may stand in the middle of a
+# screen further down.
 MEASURE = """(() => {
-  const box = %s
+  const box = globalThis.boxOfTheLook = %s
   const page = document.scrollingElement ?? document.documentElement
   return [box.scrollHeight, box === page ? innerHeight : box.clientHeight, page.scrollWidth - %d]
 })()"""
 
 GO_TO = """(() => {
-  const box = %s
-  box.scrollTo({ top: %d, behavior: 'instant' })
+  globalThis.boxOfTheLook.scrollTo({ top: %d, behavior: 'instant' })
 })()"""
 
 # An entrance is over when the reader looks. One that repeats has no end.
@@ -72,7 +73,7 @@ def look(files: dict[str, str], workdir: str, screen: page_browser.Screen, first
                 raise page_browser.PageError("the page could not be measured")
         pictures: list[tuple[int, bytes]] = []
         for number in range(first, min(screens, first + PICTURES_IN_ONE_LOOK - 1) + 1):
-            browser.run(GO_TO % (SCROLLER, (number - 1) * shown))
+            browser.run(GO_TO % ((number - 1) * shown))
             browser.run(END_ENTRANCES)
             pictures.append((number, browser.screen_picture()))
     return Look(tuple(pictures), screens, max(0, wider_by))

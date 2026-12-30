@@ -19,8 +19,9 @@ after another on a phone or a laptop, and answers with those pictures. shown
 lists the numbers of the screens in the pictures, in the same order, and screens
 is how many the page has: ask for the next ones with first_screen.
 wider_than_screen_px above 0 means that the page reaches past the right edge.
-Scripts do not run. It reads the stored revision, so publish the page first; what
-the pictures show can go into the next revision.
+Scripts do not run, and a stored picture that you may not open shows as broken
+although its reader may see it. look reads the stored revision, so publish the
+page first; what the pictures show can go into the next revision.
 open creates or returns the shared block draft for a Markdown publication
 revision (HTML publications and unsupported Markdown structures are refused).
 The publication may be another author's: to change such a Markdown document,

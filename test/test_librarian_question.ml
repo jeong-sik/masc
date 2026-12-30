@@ -188,7 +188,8 @@ let earlier_speech_keeps_its_record_time () =
     in
     let tool : Fragments.line =
       Fragment (Tool_observation
-        { turn_ref; recorded_at = 202.; observation = { tool_name = "read"; outcome = Succeeded } })
+        { turn_ref; recorded_at = 202.
+        ; observation = { tool_name = "read"; outcome = Succeeded; command_result = None } })
     in
     let unit : Read_unit.t =
       { line = 120; at = closed_at; missing = []

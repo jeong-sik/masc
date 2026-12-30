@@ -10,11 +10,12 @@ type tool_observation_outcome =
 type tool_observation =
   { tool_name : string
   ; outcome : tool_observation_outcome
+  ; command_result : Keeper_command_result.t option
   }
-(** Host-authored current-turn tool evidence. Tool payloads stay excluded from
-    the Librarian prompt; this says only which tool completed and its typed
-    execution outcome. [Unknown] remains explicit rather than being treated as
-    evidence of either success or failure. *)
+(** Host-authored current-turn tool evidence. [outcome] describes the
+    call. A command's status is carried separately, with [Some Unknown]
+    when an accepted command has no usable evidence. No arguments or output
+    enter the prompt. *)
 
 type goal_context =
   | No_task

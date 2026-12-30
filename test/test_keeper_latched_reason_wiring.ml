@@ -233,9 +233,9 @@ let test_pause_directive_records_reason () =
        |> ignore;
        Keeper_registry.For_testing.clear ();
        ignore (Keeper_registry.For_testing.register ~base_path:config.base_path keeper_name meta);
-       Keeper_keepalive.process_directive ~base_path:config.base_path
-         ~agent_name:keeper_name
-         Keeper_directive.Pause;
+       let directive = Keeper_keepalive.process_directive ~base_path:config.base_path ~agent_name:keeper_name in
+       check bool "pause reports a committed, paused lane" true
+         (directive Keeper_directive.Pause = Keeper_keepalive.Pause_committed Pause_applied);
        (match Keeper_registry.get ~base_path:config.base_path keeper_name with
         | Some entry ->
           check bool "pause directive pauses keeper" true entry.meta.paused;
@@ -245,9 +245,10 @@ let test_pause_directive_records_reason () =
             (Some wire_directive)
             (latched_reason_wire entry.meta)
         | None -> fail "expected registered keeper after pause directive");
-       Keeper_keepalive.process_directive ~base_path:config.base_path
-         ~agent_name:keeper_name
-         Keeper_directive.Wakeup;
+       check bool "a paused Keeper cannot report delivery of a wake" true
+         (match directive Keeper_directive.Wakeup with
+          | Keeper_keepalive.Wake (Keeper_registry.Exact_wake_lifecycle_denied _) -> true
+          | Wake _ | Pause_reserved | Pause_committed _ | Pause_failed _ -> false);
        (match Keeper_registry.get ~base_path:config.base_path keeper_name with
         | Some entry ->
           check bool "wakeup does not resume paused keeper" true entry.meta.paused;
@@ -302,7 +303,9 @@ let test_reflected_operator_pause_reconciles_registry_phase () =
        |> ignore;
        Keeper_registry.For_testing.clear ();
        ignore (Keeper_registry.For_testing.register ~base_path:config.base_path keeper_name meta);
-       Keeper_keepalive.process_directive ~base_path:config.base_path ~agent_name:keeper_name Keeper_directive.Pause;
+       check bool "existing receipt reaches the lane" true
+         (Keeper_keepalive.process_directive ~base_path:config.base_path ~agent_name:keeper_name Keeper_directive.Pause
+          = Keeper_keepalive.Pause_committed Pause_applied);
        match Keeper_registry.get ~base_path:config.base_path keeper_name with
        | Some entry ->
          check
@@ -329,7 +332,15 @@ let test_keeper_down_retain_records_reason () =
     (option string)
     "keeper_down retain records keeper_down operator pause"
     (Some wire_keeper_down)
-    (latched_reason_wire retained)
+    (latched_reason_wire retained);
+  let repeated =
+    apply_reducer_command retained
+      (Keeper_owner_reducer.Pause
+         { reason = Operator_paused { operator_actor = Directive }; updated_at = "later" })
+  in
+  check (option string) "a later pause cannot relabel the shutdown" (Some wire_keeper_down)
+    (latched_reason_wire repeated);
+  check string "a later pause leaves the shutdown time intact" retained.updated_at repeated.updated_at
 
 (* ── Site 1: supervisor cleanup ─────────────────────────────── *)
 

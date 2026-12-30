@@ -51,15 +51,22 @@ val lifecycle_log_line :
     to spaces, so free text from a dispatched tool stays on one log line. *)
 
 
+val wake_result :
+  Keeper_registry.exact_wakeup_outcome -> (unit, [ `Conflict | `Not_found ] * string) result
+(** Only a scheduling signal delivered to the captured lane is successful.
+    No outcome claims that a turn has started. *)
+
 type shutdown_outcome =
-  | Shutdown_submitted
+  | Shutdown_submitted of { accepted : bool; operation_id : Keeper_shutdown_types.Operation_id.t }
   | Shutdown_target_absent
 
-val shutdown_outcome_of_data : Yojson.Safe.t -> (shutdown_outcome, string) result
+val shutdown_outcome_of_data :
+  name:string -> Yojson.Safe.t -> (shutdown_outcome, string) result
 (** Read what [keeper_down] did from its data: [accepted] means it took the
     shutdown (a new operation or one already running), [already_absent] means
     the name has no lane and no metadata, so there is nothing to pause. Data
-    that carries neither is an [Error], never a submission. *)
+    without a matching name and valid operation id or a distinct absence
+    receipt is an [Error]. *)
 
 type up_workspace_error =
   | Invalid_workspace_precondition

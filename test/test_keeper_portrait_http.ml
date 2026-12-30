@@ -1144,13 +1144,36 @@ let test_directives_bind_full_workspace_before_effects () =
       (Keeper_wake_flag.get foreign.fiber_wakeup);
     (* The matching pair still reaches the existing pause/resume owner path. *)
     let matching = ["expected_workspace", expected base root] in
-    check int "matching pause applies" 200
-      (post ~router ~headers directive (body "pause" matching)).status;
+    let module Reservation = Keeper_lifecycle_reservation in
+    let token =
+      match Reservation.acquire ~base_path:config.base_path ~keeper_name:keeper ~purpose:Paused_work_disposition with
+      | Ok token -> token
+      | Error _ -> fail "could not reserve the test lane"
+    in
+    Fun.protect ~finally:(fun () -> check bool "released lane" true (Reservation.release token = Released)) (fun () ->
+      List.iter (fun action ->
+        check int "another lifecycle writer holds this lane" 409
+          (post ~router ~headers directive (body action matching)).status)
+        [ "pause"; "wakeup" ];
+      check bool "no pause was written under another reservation" true (file_state meta_path = before);
+      match require_ok Fun.id (Keeper_meta_store.read_meta config keeper) with
+      | Some meta -> check bool "reservation protects the owner pause" false meta.paused
+      | None -> fail "missing owner during reservation");
+    let pause = post ~router ~headers directive (body "pause" matching) in
+    check int "matching pause applies" 200 pause.status;
+    let pause = Yojson.Safe.from_string pause.body in
+    check bool "the pause reached the owner" true Yojson.Safe.Util.(pause |> member "committed" |> to_bool);
+    check string "the lane is paused" "paused" Yojson.Safe.Util.(pause |> member "projection" |> to_string);
     let paused () =
       match require_ok Fun.id (Keeper_meta_store.read_meta config keeper) with
       | Some meta -> meta.paused
       | None -> fail "fixture Keeper disappeared" in
     check bool "owner was paused" true (paused ());
+    let denied = post ~router ~headers directive (body "wakeup" matching) in
+    check int "a paused Keeper reports no wake" 409 denied.status;
+    check bool "denial did not signal the lane" false
+      Yojson.Safe.Util.(Yojson.Safe.from_string denied.body |> member "signalled" |> to_bool);
+    check bool "a wake cannot replace a resume" true (paused ());
     let foreign_paused = match Keeper_registry.get ~base_path:foreign_base keeper with
       | Some entry -> entry.meta.paused | None -> fail "foreign Keeper disappeared" in
     check bool "same-name foreign lane was not paused" false foreign_paused;
@@ -1161,10 +1184,22 @@ let test_directives_bind_full_workspace_before_effects () =
       | Some entry -> entry | None -> fail "local Keeper registry entry disappeared" in
     Keeper_wake_flag.set local.fiber_wakeup false;
     Keeper_wake_flag.set foreign.fiber_wakeup false;
-    check int "matching wakeup applies" 200
-      (post ~router ~headers directive (body "wakeup" matching)).status;
+    let wake = post ~router ~headers directive (body "wakeup" matching) in
+    check int "matching wakeup applies" 200 wake.status;
+    check bool "the receipt confirms a signal" true
+      Yojson.Safe.Util.(Yojson.Safe.from_string wake.body |> member "signalled" |> to_bool);
     check bool "wake signal reaches the requested workspace" true
       (Keeper_wake_flag.get local.fiber_wakeup);
+    Keeper_registry.For_testing.unregister ~base_path:config.base_path keeper;
+    let missing = post ~router ~headers directive (body "wakeup" matching) in
+    check int "an unregistered Keeper cannot receive a wake" 404 missing.status;
+    check bool "absence is not a scheduling success" false
+      Yojson.Safe.Util.(Yojson.Safe.from_string missing.body |> member "ok" |> to_bool);
+    let stored = post ~router ~headers directive (body "pause" matching) in
+    check int "can still pause the owner without a lane" 200 stored.status;
+    check string "the response distinguishes a durable pause from a live lane" "unregistered"
+      Yojson.Safe.Util.(Yojson.Safe.from_string stored.body |> member "projection" |> to_string);
+    check bool "owner remains paused until the next resume" true (paused ());
     check bool "same-name foreign lane is never signalled" false
       (Keeper_wake_flag.get foreign.fiber_wakeup)))
 

@@ -385,6 +385,11 @@ let apply_existing (state : state) meta command =
       let state = { state with meta = None } in
       Ok (publish_transition state (Remove_snapshot meta))
     else Error Snapshot_changed
+  | Pause { reason = Operator_paused { operator_actor = Directive }; _ }
+    when meta.paused && Option.is_some meta.latched_reason ->
+    (* Decide against the authoritative state in the owner. A stale or
+       missing registry entry must not relabel an operator shutdown. *)
+    Ok (publish_transition state No_persistence)
   | Pause { reason; updated_at } ->
     with_meta state { meta with paused = true; latched_reason = Some reason; updated_at }
   | Resume { updated_at } ->

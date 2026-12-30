@@ -70,6 +70,8 @@ type meta_command =
       { reason : Keeper_latched_reason.t
       ; updated_at : string
       }
+      (** A repeated operator directive preserves an existing classified
+          pause. It cannot change who or what paused the lane. *)
   | Resume of { updated_at : string }
   | Reset_latch of { updated_at : string }
   | Retain_shutdown_latch of

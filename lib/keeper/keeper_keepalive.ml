@@ -33,23 +33,16 @@ module StringMap = Set_util.StringMap
 let set_bus bus = Event_bus_slots.set_keeper bus
 (* ── Directive processing ── *)
 
-let with_keeper_entry_by_identity ~base_path ~identity ~on_missing f =
-  match Keeper_registry.get ~base_path identity with
-  | Some entry -> f entry
-  | None -> on_missing ()
-;;
+type pause_projection =
+  | Pause_applied
+  | Pause_without_lane
+  | Pause_projection_failed of string
 
-let apply_owner_meta (entry : Keeper_registry.registry_entry) command =
-  match
-    Keeper_owner_registry.apply_meta_for_base_path
-      ~base_path:(Keeper_registry.Registry_base_path.of_entry entry)
-      ~keeper_name:entry.name
-      command
-  with
-  | Ok (Some meta) -> Ok meta
-  | Ok None -> Error "Keeper metadata disappeared during directive commit"
-  | Error error -> Error (Keeper_owner_registry.command_error_to_string error)
-;;
+type directive_outcome =
+  | Wake of Keeper_registry.exact_wakeup_outcome
+  | Pause_committed of pause_projection
+  | Pause_reserved
+  | Pause_failed of string
 
 (* Unknown-keeper directives can repeat while boot/crash truth is still
    elsewhere. Keep WARN output low-cardinality; the caller-side
@@ -161,121 +154,71 @@ let log_directive_agent_not_in_registry ~agent_name ~action =
   )
 ;;
 
-let set_keeper_paused_state ~base_path ~agent_name paused =
-  with_keeper_entry_by_identity ~base_path
-    ~identity:agent_name
-    ~on_missing:(fun () ->
-      let action = if paused then "pause" else "resume" in
-      Otel_metric_store.inc_counter
-        Keeper_metrics.(to_string DirectiveFailures)
-        ~labels:[ "keeper", agent_name; "site", "pause_resume_not_in_registry" ]
-        ();
-      log_directive_agent_not_in_registry ~agent_name ~action)
-    (fun entry ->
-       (* The reducer's [Pause] overwrites [latched_reason] unconditionally, and
-          the only reason available here is a synthesized [Operator_paused].
-          Applying it to a lane that already carries a classified latch would
-          relabel a terminal failure as an operator pause, and the real reason
-          would be lost. Skip the durable owner command, but still reconcile a
-          stale registry phase with the existing pause bit (#28397).
-
-          A paused lane with no latched reason is left alone by this guard: the
-          contract calls that a fail-closed unclassified state, and deciding what
-          it should become is a separate question from not clobbering a reason
-          that exists. *)
-       if paused && entry.meta.paused && Option.is_some entry.meta.latched_reason
-       then (
-         Log.Keeper.debug
-           "directive pause: %s already latched, leaving its reason intact"
-           entry.name;
-         if
-           Keeper_state_machine.can_transition
-             ~from_phase:entry.phase
-             ~to_phase:Keeper_state_machine.Paused
-         then
-           Keeper_registry.dispatch_event_exact_unit entry
-             Keeper_state_machine.Operator_pause)
-       else (
-         let previous_failure_reason = entry.last_failure_reason in
-         let command =
-           if paused
-           then
-             Keeper_owner_reducer.Pause
-               { reason =
-                   Keeper_latched_reason.Operator_paused
-                     { operator_actor =
-                         Keeper_latched_reason.operator_actor_directive
-                     }
-               ; updated_at = now_iso ()
-               }
-           else Keeper_owner_reducer.Resume { updated_at = now_iso () }
-         in
-         match apply_owner_meta entry command with
-         | Error err ->
-           ignore
-             (Keeper_registry.set_failure_reason_exact entry
-                ~site:"directive_pause_resume_persist" previous_failure_reason : bool);
-           Otel_metric_store.inc_counter
-             Keeper_metrics.(to_string DirectiveFailures)
-             ~labels:
-               [ "keeper", entry.name; "site", "pause_resume_persist" ]
-             ();
-           Log.Keeper.error
-             "directive %s: meta persist failed for %s: %s"
-             (if paused then "pause" else "resume")
-             entry.name
-             err
-         | Ok _committed_meta ->
-           Keeper_registry.dispatch_event_exact_unit entry
-             (if paused
-              then Keeper_state_machine.Operator_pause
-              else Keeper_state_machine.Operator_resume);
-           if not paused
-           then (
-             Keeper_wake_flag.set entry.fiber_wakeup true;
-             (* Cycle 43: [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v]
-                [Hb_wakeup_signal] post-condition routed through
-                [Keeper_fsm_guard_runtime.wrap_unit ~stage:"guard"]. *)
-             post_wakeup_signal ~wakeup:entry.fiber_wakeup;
-             Keeper_board_attention_worker_wake.request_after_resume_for_base_path
-               ~base_path:(Keeper_registry.Registry_base_path.of_entry entry)
-               ~keeper_name:entry.name)))
+let project_pause token ~agent_name =
+  let base_path = Keeper_lifecycle_reservation.base_path token in
+  match Keeper_registry.get_for_base_path ~base_path agent_name with
+  | None -> Pause_without_lane
+  | Some entry when not entry.meta.paused ->
+    Pause_projection_failed "registered lane has not received the committed pause"
+  | Some entry when entry.phase = Keeper_state_machine.Paused -> Pause_applied
+  | Some entry ->
+    match Keeper_registry.dispatch_event_exact_for_lifecycle token entry Keeper_state_machine.Operator_pause with
+    | Ok transition when transition.new_phase = Keeper_state_machine.Paused -> Pause_applied
+    | Ok transition ->
+      Pause_projection_failed
+        ("pause left the lane " ^ Keeper_state_machine.phase_to_string transition.new_phase)
+    | Error reason ->
+      Pause_projection_failed (Keeper_state_machine.transition_error_to_string reason)
 ;;
 
-let wakeup_keeper_by_agent_name ~base_path ~agent_name =
-  with_keeper_entry_by_identity ~base_path
-    ~identity:agent_name
-    ~on_missing:(fun () ->
+(* Persist and project under one reservation. A second owner write here
+   could overwrite a newer resume or replace a shutdown latch. *)
+let pause ~base_path ~agent_name =
+  let module Reservation = Keeper_lifecycle_reservation in
+  match Reservation.acquire ~base_path ~keeper_name:agent_name ~purpose:Paused_work_disposition with
+  | Error (Already_reserved _) -> Pause_reserved
+  | Ok token ->
+    let release () =
+      match Reservation.release token with
+      | Released -> ()
+      | (Release_missing | Release_not_owner _) as failure ->
+        Log.Keeper.error "directive pause: %s reservation release failed: %s"
+          agent_name (Reservation.release_outcome_to_string failure)
+    in
+    let finally () =
+      match Fs_compat.execution_context () with
+      | Fs_compat.Eio_fiber -> Eio.Cancel.protect release
+      | Fs_compat.Non_eio -> release ()
+    in
+    Fun.protect ~finally (fun () ->
+      let command =
+        Keeper_owner_reducer.Pause
+          { reason = Keeper_latched_reason.Operator_paused { operator_actor = Directive }
+          ; updated_at = now_iso ()
+          }
+      in
+      match Keeper_owner_registry.apply_meta ~base_path ~keeper_name:agent_name
+              ~lifecycle_token:token command with
+      | Error error -> Pause_failed (Keeper_owner_registry.command_error_to_string error)
+      | Ok None -> Pause_failed "Keeper metadata disappeared during pause"
+      | Ok (Some meta) when not meta.paused -> Pause_failed "Keeper did not commit the pause"
+      | Ok (Some _) -> Pause_committed (project_pause token ~agent_name))
+;;
+
+let process_directive ~base_path ~agent_name = function
+  | Keeper_directive.Pause -> pause ~base_path ~agent_name
+  | Keeper_directive.Wakeup ->
+    (* A scheduling signal never clears a pause. Keep the observed lane
+       identity through admission so a replacement cannot receive this wake. *)
+    match Keeper_registry.get ~base_path agent_name with
+    | Some entry -> Wake (Keeper_registry.wakeup_running_exact ~intent:Reactive_signal entry)
+    | None ->
       Otel_metric_store.inc_counter
         Keeper_metrics.(to_string DirectiveFailures)
         ~labels:[ "keeper", agent_name; "site", "wakeup_not_in_registry" ]
         ();
-      log_directive_agent_not_in_registry ~agent_name ~action:"wakeup")
-    (fun entry -> wake_registered_keeper entry)
-;;
-
-(** Apply one typed runtime directive. Parsing belongs to the transport
-    boundary; this domain path cannot receive an unknown command. *)
-let process_directive ~base_path ~agent_name directive =
-  match directive with
-  | Keeper_directive.Pause ->
-    Log.Keeper.emit
-      Log.Info
-      ~category:Log.Directive
-      ~details:(`Assoc [ "agent_name", `String agent_name; "action", `String "pause" ])
-      (Printf.sprintf "directive: pausing keeper %s" agent_name);
-    set_keeper_paused_state ~base_path ~agent_name true
-  | Keeper_directive.Wakeup ->
-    (* Wakeup is only a scheduling signal. It must never clear an operator
-       pause: paused-work disposition belongs to the receipt-first
-       [Resume_owner] transaction. Lifecycle admission keeps a paused lane
-       parked until that transaction commits. *)
-    Log.Keeper.emit
-      Log.Debug
-      ~category:Log.Directive
-      ~details:(`Assoc [ "agent_name", `String agent_name; "action", `String "wakeup" ])
-      (Printf.sprintf "directive: waking up %s" agent_name);
-    wakeup_keeper_by_agent_name ~base_path ~agent_name
+      log_directive_agent_not_in_registry ~agent_name ~action:"wakeup";
+      Wake Keeper_registry.Exact_wake_missing
 ;;
 
 (* Ambient Board judgment is a sibling worker on the Keeper lifecycle switch:

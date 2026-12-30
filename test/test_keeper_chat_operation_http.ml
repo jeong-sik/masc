@@ -986,12 +986,12 @@ let test_public_operation_source_integrity_tracks_actual_redaction () =
     in
     let moved = receipt Api.Move_to_end Keeper_owner.Chat_operation.Queued in
     let cancelled = receipt Api.Cancel (Keeper_owner.Chat_operation.Cancelled { completed_at = 102. }) in
-    let field key body = Yojson.Safe.Util.(body |> member key |> to_string) in
     List.iter (fun (body, action, state) ->
-      check string "Keeper affected by the write" "alpha" (field "keeper_name" body);
-      check string "operation returned by the store" "peer-integrity" (field "operation_id" body);
-      check string "queue action" action (field "mutation" body);
-      check string "resulting state" state (field "state" body);
+      let text key = Yojson.Safe.Util.(body |> member key |> to_string) in
+      check string "Keeper affected by the write" "alpha" (text "keeper_name");
+      check string "operation returned by the store" "peer-integrity" (text "operation_id");
+      check string "queue action" action (text "mutation");
+      check string "resulting state" state (text "state");
       check string "source projection survives" "intact" (integrity body))
       [ moved, "move_to_end", "Queued"; cancelled, "cancel", "Cancelled" ];
     check string "unmasked source has positive provenance" "intact"

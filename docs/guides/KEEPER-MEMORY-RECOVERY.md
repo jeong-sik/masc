@@ -34,6 +34,15 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
   `true`일 때는 기억을 함께 보냈을 수도 있다. `refused_not_all_sized`는
   항상 한 항목을 물은 결과이며 `one_item`과 `silent` 필드가 없다.
   거절이 확인된 후보 중 하나 이상이 크기를 밝히지 않았다.
+- `busy`는 HTTP 429와 서버 오류 등 여러 경우에 나타난다. 같은 프로세스의
+  `memory_model_usage.http_refusals`에서 `lane`, `operation`, `coverage`별로
+  `status_group`이 `429`인 행의 증가량을 본다. `other`는 크기 거절을 포함한
+  그 밖의 HTTP 거절이다. 이 수는 `visits`의 HTTP 실패에 이미 들어 있다.
+  한도 소진으로 분류된 HTTP 429도 429에 포함한다. HTTP 200 본문의
+  오류가 429로 해석돼도 HTTP 거절에 넣지 않는다. 응답 상태가 없는 실패,
+  대기 중인 요청, 다시 사용한 거절도 제외한다.
+  같은 계정의 `librarian_exact` 실행 기록으로 일반 기억과 World의 실패 원인을
+  채우지 않는다. 이전 서버에 집계가 없으면 원인은 알 수 없다.
 - `output_over_reserve`는 제공자가 출력 한도로 답변을 끝냈다는 뜻이다.
   `input_too_large`와 구별한다. 여러 항목을 읽던 중에는 범위를 좁혀 다시
   물을 수 있다. 한 항목까지 좁혔다면 같은 질문과 후보에 대해 이미 확인한
@@ -53,6 +62,10 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
   프로세스의 `output_limit` 증가량과 보고된 입력·출력을 함께 본다. 보고하지 않은
   토큰을 `max_output_tokens`로 대신하지 않는다. 대기 중인 질문에는 실행이
   끝난 뒤에야 관측이 추가된다.
+- `transport=cli`에서 `reported`는 공식 클라이언트가 한 실행의 입력·출력을
+  모두 보고한 경우다. 실패한 실행도 사용량이 있을 수 있다. 같은 실행의
+  중간 보고는 합산하지 않는다. 일부만 보고한 경우와 예전 서버 기록은
+  `unreported`일 수 있다. CLI의 캐시 수치는 따로 집계하지 않는다.
 - [공유 계정의 대기 기록](provider-admission-fairness.md#verify-the-effect)에서
   `lane`과 `operation`이 있는 경우에만 해당 작업의 `waited_ms`를 집계한다.
   `librarian_memory`의 `read_range`와 `workspace_memory_curator`의 `classify`는
@@ -62,13 +75,15 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
   외부 수집기가 없어도 `visits`와 `tokens`에 같은 프로세스 누계가 나온다.
   각 배열에서 `lane`, `operation`, `transport`, `outcome`과 각각의 `coverage`
   또는 `field`가 같은 행의 `count`를 비교한다. 프로세스가 재시작되면 새로
-  측정한다. 두 배열과 개별 수치는 따로 갱신되므로 한 번에 읽은 차이를
+  측정한다. 배열과 개별 수치는 따로 갱신되므로 한 번에 읽은 차이를
   한 질문의 비용이나 청구액으로 해석하지 않는다.
 
 ### 출력 한도를 바꾸기 전후
 
 `librarian_memory`의 `max_output_tokens`는 질문을 구성하는 값이다. 모델의
-지원 범위와 입력에 남을 공간을 확인하고 변경한다. [설정을 저장](exact-lane-activity.md)한 뒤
+지원 범위와 입력에 남을 공간을 확인하고 변경한다. HTTP 후보에는 출력
+한도가 전달된다. 공식 CLI의 출력 길이는 클라이언트가 정한다.
+[설정을 저장](exact-lane-activity.md)한 뒤
 실행 중인 서버에 적용됐는지도 확인한다. 질문의 지시문, 응답 스키마나 출력 한도가
 달라지면 진행 중인 질문을 취소하고 저장된 위치에서 다시 읽는다. 이미 나간 호출이
 돌아와도 이전 질문의 답을 새 질문에 쓰지 않는다. 질문 구성이 같고 후보만 바뀌면

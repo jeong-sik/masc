@@ -441,11 +441,11 @@ collector. The full operator read `GET /health?full=1` also returns the
 same counters in `memory_model_usage`, even with export disabled. The
 public and short health responses omit this section.
 
-`visits` and `tokens` are arrays of labelled rows with a numeric `count`.
-Only known label keys and values for the two counters appear. An absent
+`visits`, `tokens` and `http_refusals` are arrays of labelled rows with a
+numeric `count`. Only declared label keys and values appear. An absent
 series or a startup zero without labels says nothing about usage. Compare
 deltas for the same process lifetime. Restarts reset the counters. Each
-family is read separately. A read may cross a visit or token update. The
+family is read separately. A read can span an update. The
 section is diagnostic and does not change the health grade.
 
 | Lane | Operation |
@@ -467,7 +467,7 @@ reason from `Librarian_answer.rejection_kind`. The latest row can be
 replaced. It provides no history of failed slots before another slot
 succeeded and no breakdown of room requests.
 
-Both counters use `lane`, `operation`, `transport` (`http` or `cli`) and
+`visits` and `tokens` use `lane`, `operation`, `transport` (`http` or `cli`) and
 `outcome`. A narrower batch or a second candidate can incur its own cost.
 
 | Outcome | Evidence |
@@ -483,7 +483,9 @@ Both counters use `lane`, `operation`, `transport` (`http` or `cli`) and
 - `masc_keeper_memory_model_visits_total` adds `coverage`. For the observed
   dispatches, compare `reported` to the sum of `reported` and `unreported`.
   Track `not_dispatched` separately. A CLI dispatch means the local client
-  was invoked. Its remote usage is unknown. Slots filtered before a walk
+  was invoked. A complete usage report can accompany a failed invocation.
+  A local invocation alone cannot establish a remote charge.
+  Slots filtered before a walk
   contribute no observation. Even within a walk, the capture records a
   full HTTP slot and a held CLI slot, but omits held HTTP slots, full CLI
   slots, clients with unpublished seats and invalid HTTP declarations that
@@ -494,8 +496,36 @@ Both counters use `lane`, `operation`, `transport` (`http` or `cli`) and
   can include cached tokens in input. Missing reports contribute no sample.
   Exact needs both input and output counts for a subtotal. An incomplete
   report contributes to `unreported` even if it names one count. An absent
-  cache field in a decoded report can normalize to zero. Reusing a remembered
-  refusal without dispatch contributes no new token usage.
+  cache field in a decoded HTTP report can normalize to zero. Reusing a
+  remembered refusal without dispatch contributes no new token usage.
+
+For an official CLI, the report belongs to one invocation. The latest
+snapshot replaces earlier snapshots. Only a complete single-attempt
+report from `Official_client_oneshot` contributes `input` and `output`.
+Claude includes both cache counts in input. A partial Codex snapshot
+after counter replacement remains unreported even when it has both
+numbers. ACP uses the driver's normalized counts. The client does not
+supply separate cache fields to this counter. Do not turn their absence
+into a measured zero. Injected text-only runners and older servers have
+no such observations. The report stays in the live capture and adds
+nothing to stored Exact run records.
+
+`http_refusals` exposes `masc_keeper_memory_model_http_refusals_total`.
+It counts the subset of dispatched `http` visits with `outcome=failed`
+whose generation receipt records a non-2xx HTTP response. Use the
+response to that attempt, before the provider error is classified.
+An HTTP 429 classified as a hard quota still counts. An HTTP 200
+with a rate limit in its body contributes no HTTP refusal.
+Compare with failed visits for the same `lane`, `operation` and `coverage`
+(`reported` or `unreported`). Never add these counts to the visit total.
+
+`status_group=429` means HTTP 429. `other` groups all other refusal
+statuses, including request size refusals. A failed call with no refusal
+status, a held candidate, a rejected answer, and a replay of a stored
+size fact contribute nothing to this counter. The scope excludes official
+clients and `librarian_exact`, even when they use the same model. No
+retry deadline, request identity or billing information follows from
+the status. Older servers omit this breakdown.
 
 These best-effort counters measure neither the Keeper turn prompt nor the
 separate working-context Librarian. They carry no prompt, query, identity

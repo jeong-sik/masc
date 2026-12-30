@@ -84,6 +84,12 @@ let failed_candidate = function
 let semantic (rejection:'a Exact.semantic_rejection_receipt) =
   (Exact.flow_success_candidate rejection.Exact.transport_success).visit.ordinal,Semantic_rejected
 
+type receipt =
+  | Http_status of int
+  | Client_total of { input : int; output : int }
+
+type live = { visit : t; receipt : receipt option }
+
 let capture (evidence:Exact.flow_evidence) outcomes =
   let outcomes = outcomes @ List.map (fun (advance:Exact.flow_advance_receipt) ->
     failed_snapshot advance.failed) evidence.advances in
@@ -112,14 +118,25 @@ let capture (evidence:Exact.flow_evidence) outcomes =
          Exact.generation_receipt_snapshot_generation_dispatched receipt,
          Exact.generation_receipt_snapshot_execution_started_at receipt,
          Exact.generation_receipt_snapshot_execution_finished_at receipt) in
-    {slot_id=identity.candidate_id;lane_key=None;binding;call_id;flow_id=Some (Exact.flow_id_to_string visit.flow_id);
-     visit_ordinal=Some (Exact.flow_visit_ordinal_to_int visit.ordinal);plan_fingerprint;request_body_sha256;
-     catalog_generation=Some (Exact.catalog_generation_fingerprint identity.catalog_generation);
-     catalog_evidence=Some (Exact.catalog_evidence_sha256 identity.catalog_evidence);
-     target_identity=Some (Exact.target_identity_fingerprint identity.target_identity);
-     phase;generation_dispatched;started_at;finished_at;outcome;
-     usage=Option.bind attempt (fun (a : Exact.flow_attempt_snapshot) ->
-       Exact.generation_receipt_snapshot_usage a.receipt)}) evidence.admissions
+    let from_receipt get =
+      Option.bind attempt (fun (a : Exact.flow_attempt_snapshot) -> get a.receipt)
+    in
+    let observation =
+      { slot_id=identity.candidate_id; lane_key=None; binding; call_id;
+        flow_id=Some (Exact.flow_id_to_string visit.flow_id);
+        visit_ordinal=Some (Exact.flow_visit_ordinal_to_int visit.ordinal);
+        plan_fingerprint; request_body_sha256;
+        catalog_generation=Some (Exact.catalog_generation_fingerprint identity.catalog_generation);
+        catalog_evidence=Some (Exact.catalog_evidence_sha256 identity.catalog_evidence);
+        target_identity=Some (Exact.target_identity_fingerprint identity.target_identity);
+        phase; generation_dispatched; started_at; finished_at; outcome;
+        usage=from_receipt Exact.generation_receipt_snapshot_usage }
+    in
+    let receipt =
+      from_receipt Exact.generation_receipt_snapshot_http_status
+      |> Option.map (fun status -> Http_status status)
+    in
+    { visit = observation; receipt }) evidence.admissions
 
 let of_evidence evidence = capture evidence []
 let terminal_evidence = function

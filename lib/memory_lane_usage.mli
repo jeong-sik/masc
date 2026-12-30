@@ -11,10 +11,11 @@ type operation =
 
 val observe : operation -> (unit -> 'a) -> 'a
 (** Scope to one producer's walk. Include earlier visits even when a later
-    slot answers. A launched CLI is an invocation of a local client and
-    provides no provider usage. Unreported usage contributes no token
-    samples. An HTTP output stop uses the provider's reported counts,
-    never the configured reserve. A held CLI did not run. Only bounded
+    slot answers. A CLI dispatch invokes a local client. Only a complete
+    report for that invocation supplies input and output. It supplies no
+    separate cache fields. Unreported or partial counts supply no samples.
+    An HTTP output stop uses the provider's reported counts, never the
+    configured reserve. A held CLI did not run. Only bounded
     labels and counts leave this scope.
     Results, exceptions and cancellation belong to the caller. *)
 
@@ -26,5 +27,9 @@ val current_labels : unit -> (string * string) list
 val health_json : unit -> Yojson.Safe.t
 (** Process-wide counters for the full operator health read. Only series
     with the closed label vocabulary of these producers are visible.
-    Unlabelled startup cells and missing samples supply no rows. Both
-    families read the same store the OTLP exporter reads. *)
+    Unlabelled startup cells and missing samples supply no rows.
+    [http_refusals] breaks down a subset of failed HTTP visits by status
+    group and usage coverage. Only a non-2xx generation response counts.
+    A status assigned while decoding the body cannot supply this evidence.
+    This subset never increases the number of visits.
+    All families read the same store the OTLP exporter reads. *)

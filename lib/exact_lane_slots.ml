@@ -282,8 +282,9 @@ let visit_cli
           let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
           let result =
              Exact_lane_slot_capture.run_selected_cli
-               ~runner:(Option.value runner
-                 ~default:(Oneshot.official_runner ~codex_tools ~base_dir ~images:cli_images))
+               ?runner
+               ~codex_tools
+               ~images:cli_images
                ~base_dir
                ~runtime
                ~system_prompt

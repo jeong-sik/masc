@@ -18,6 +18,9 @@ permissions:
   pull-requests: read
   checks: read
   statuses: read
+  # Sign the record of where the assets came from.
+  id-token: write
+  attestations: write
 
 concurrency:
   group: release-publication-${{ github.ref }}
@@ -50,6 +53,14 @@ jobs:
           python3 scripts/ci/prepare-release-publication.py \
             --repo "$REPO" --run "$RC_RUN" --commit "$COMMIT" --tag "$TAG" \
             --output "$RUNNER_TEMP/release-publication"
+      # SHA256SUMS lies beside the files it names, so whoever can replace a file
+      # can replace its sum. This record is signed for this workflow, tag and
+      # commit, and `gh attestation verify` checks a file against it.
+      - name: Attest where the assets came from
+        if: inputs.publish
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release-publication/assets/*
       - name: Publish the verified assets
         if: inputs.publish
         env:

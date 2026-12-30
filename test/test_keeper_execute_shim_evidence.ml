@@ -603,17 +603,44 @@ let test_a_stored_result_is_the_commands_stdin () =
 
 let test_a_call_without_its_stored_result_runs_nothing () =
   with_workspace ~response_kind:"recorded" @@ fun _execute requests run base_path ->
-  let too_large = String.make (Masc_exec.Exec_dispatch.max_sandbox_stdin_bytes + 1) 'x' in
+  let maximum = Masc_exec.Exec_dispatch.max_sandbox_stdin_bytes in
+  let too_large = String.init (maximum + 1) (fun i -> Char.chr (65 + (i mod 23))) in
+  let oversized = store ~base_path too_large in
+  let corrupt = store ~base_path "original bytes" in
+  let directory = Tool_blob_store.root_dir (Tool_blob_store.create ~base_path) in
+  save (Filename.concat (Filename.concat directory (String.sub corrupt 0 2)) corrupt)
+    "unrelated bytes";
+  let read args =
+    match Keeper_artifact_read.handle_with_page ~base_path ~args with
+    | _, Some page ->
+      check string "read the original result" oversized (Agent_core_sha256.to_hex page.sha256);
+      check int "the page has the original size" (String.length too_large) page.total_bytes;
+      check bool "a partial page makes progress" true (not page.eof && page.next_offset > page.offset);
+      check string "a bounded slice of the stored bytes"
+        (String.sub too_large page.offset (page.next_offset - page.offset)) page.content;
+      page
+    | _, None -> fail "the suggested arguments did not yield a page"
+  in
   List.iter (fun (code, class_, sha256, argv) ->
     let result = run ~fields:(stdin_result sha256) ~always_allow:false argv in
-    check string "the refusal names its cause" code
-      (Yojson.Safe.from_string result.raw_output |> text "code");
+    let output = Yojson.Safe.from_string result.raw_output in
+    check string "the refusal names its cause" code (text "code" output);
+    if String.equal sha256 oversized then (
+      check int "command limit" maximum (integer "max_stdin_bytes" output);
+      check int "reported size" (String.length too_large) (integer "total_bytes" output);
+      let first = read (field "first_page" output) in
+      check int "starts at the beginning" 0 first.offset;
+      let second = read (`Assoc ["sha256", `String sha256; "offset", `Int first.next_offset]) in
+      check int "same position on continuation" first.next_offset second.offset)
+    else
+      check bool "no page suggested for this refusal" true (field "first_page" output = `Null);
     check bool (code ^ " is refused before the Gate is asked") true
       (match result.disposition, result.failure_effect_disposition with
        | Tool_result.Failed actual, Tool_result.Proven_pre_effect -> actual = class_
        | (Tool_result.Completed _ | Deferred _ | Failed _), _ -> false))
     [ "stored_result_not_found", Tool_result.Workflow_rejection, String.make 64 'a', ["echo"; "first"]
-    ; "stored_result_too_large", Tool_result.Policy_rejection, store ~base_path too_large, ["echo"; "first"]
+    ; "stored_result_unreadable", Tool_result.Runtime_failure, corrupt, ["echo"; "first"]
+    ; "stored_result_too_large", Tool_result.Policy_rejection, oversized, ["echo"; "first"]
     ; "tool_command_reads_no_stdin", Tool_result.Policy_rejection, store ~base_path "rows", ["masc"; "board"; "list"] ];
   check int "nothing was dispatched" 0 (List.length (requests ()))
 

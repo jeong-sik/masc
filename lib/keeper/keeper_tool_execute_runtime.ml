@@ -27,6 +27,32 @@ let refused ~class_ ~fields message =
 
 let typed = "typed", `Bool true
 
+let stdin_refusal ~location error =
+  let reject ~class_ ~code ?(extra = []) message =
+    refused ~class_ ~fields:(typed :: ("code", `String code) :: extra @ location) message
+  in
+  match error with
+  | Stdin.Missing ->
+    reject
+      ~class_:(Keeper_blob_lookup_failure.failure_class Keeper_blob_lookup_failure.Absent)
+      ~code:"stored_result_not_found"
+      "No stored result has this sha256. Copy the value a result's marker writes as \
+       sha256=, not its answer_sha256=."
+  | Stdin.Unreadable (class_, message) ->
+    reject ~class_ ~code:"stored_result_unreadable" message
+  | Stdin.Too_large { sha256; actual; maximum } ->
+    let args = `Assoc [ "sha256", `String (Agent_core_sha256.to_hex sha256) ] in
+    reject
+      ~class_:Tool_result.Policy_rejection
+      ~code:"stored_result_too_large"
+      ~extra:[ "total_bytes", `Int actual; "max_stdin_bytes", `Int maximum; "first_page", args ]
+      (Printf.sprintf
+         "The command did not run. This result has %d bytes. Standard input accepts at most \
+          %d. If %s is available, pass first_page as its arguments. To continue, use the \
+          same sha256 and offset set to next_offset."
+         actual maximum Keeper_runtime_schemas_toml.artifact_read.name)
+;;
+
 (* {1 On the caller's turn}
 
    Each step below, here and under the Gate, answers [Error] with the whole
@@ -146,8 +172,7 @@ let admit ~(config : Workspace.config) ~meta ~args =
   let* (input : Input.execute_input) = read_input ~location args in
   let* stdin =
     Stdin.read ~base_path:config.base_path input.stdin_result
-    |> Result.map_error (fun ({ class_; code; message } : Stdin.refusal) ->
-      refused ~class_ ~fields:(typed :: ("code", `String code) :: location) message)
+    |> Result.map_error (stdin_refusal ~location)
   in
   Ok { config; meta; args; endpoint; cwd; location; input; stdin }
 ;;

@@ -38,10 +38,23 @@ let test_names_of_the_caller () =
   refuses "one name for two" (parts [ "card", `String "<p>"; "card", `String "<b>" ]);
   refuses "another kind of value" (parts [ "card", `Int 1 ])
 
+let test_fixed_selection () =
+  let seen = ref 0 in
+  let rows = many ~least:2 ~most:2 (checked (fun value -> incr seen; Ok value) text) in
+  let accept values = read rows "rows" (`List (List.map (fun value -> `String value) values)) in
+  refuses "too few" (accept ["one"]);
+  refuses "too many" (accept ["one"; "two"; "three"]);
+  Alcotest.(check int) "invalid lengths never read an item" 0 !seen;
+  refuses "a wide blank is not a value" (accept ["one"; "　 "]);
+  refuses "invalid bytes after a non-blank" (accept ["one"; "two\xff"]);
+  Alcotest.(check (result (list string) string)) "inclusive bounds, in order"
+    (Ok ["two"; "one"]) (accept ["two"; "one"])
+
 let () =
   Alcotest.run "Add-on arguments"
     [ "edit",
       [ Alcotest.test_case "accepted values" `Quick test_edit
       ; Alcotest.test_case "refused values" `Quick test_refusals
       ; Alcotest.test_case "names that the caller chooses" `Quick test_names_of_the_caller
+      ; Alcotest.test_case "fixed selection" `Quick test_fixed_selection
       ] ]

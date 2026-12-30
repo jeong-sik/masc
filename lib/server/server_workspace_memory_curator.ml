@@ -203,15 +203,18 @@ type answer = Searches of Search.t | Assignments of Ledger.plan
 type ask_error = Interrupted of callback_error | Lane_unavailable of string
 
 let ask_step ~base_path ~check ~changed ~observe ~slots (batch : Request.batch) step =
-  let operation, schema, rendered_prompt, decode =
+  let contract shape wrap =
+    let decode json = Argument_shape.read shape "workspace curator" json |> Result.map wrap in
+    Argument_shape.schema shape, decode
+  in
+  let operation, rendered_prompt, (schema, decode) =
     match step with
     | Request.Plan_search prompt ->
       let selected = Request.selected_ids batch in
-      Memory_lane_usage.Plan_search, Search.output_schema, prompt,
-      (fun json -> Search.decode ~selected json |> Result.map (fun plans -> Searches plans))
+      Memory_lane_usage.Plan_search, prompt, contract (Search.response ~selected) (fun plans -> Searches plans)
     | Classify ->
-      Memory_lane_usage.Classify, Decision.output_schema, batch.rendered_prompt,
-      (fun json -> Decision.decode ~batch json |> Result.map (fun plan -> Assignments plan))
+      Memory_lane_usage.Classify, batch.rendered_prompt,
+      contract (Decision.response ~batch) (fun plan -> Assignments plan)
   in
   let ready () = Result.map_error (fun reason -> Interrupted reason) (check ()) in
   let* () = ready () in

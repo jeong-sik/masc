@@ -28,7 +28,8 @@ version, identifier, date, threshold or count differs from the claim states
 something else: do not join it, however small the change. Create a claim for
 it instead.
 
-For each new_facts id, choose one kind and value:
+For each new_facts id, choose one kind and value. Use only kinds offered
+in this request's response schema. An action needs an available target.
 - join_claim: the id of an existing claim from claims. Only join a claim if the
   fact on its own independently entails the entire existing claim text.
 - create_claim: the shared claim text. Choose one selected fact to create each

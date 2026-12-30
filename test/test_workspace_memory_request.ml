@@ -335,6 +335,12 @@ let test_model_answer_uses_request_local_ids () =
     (answer [row "f3" "exclude" "no"; row (id_of second) "exclude" "out of scope"]);
   refused "duplicate fact" (answer [row (id_of changed) "exclude" "one"; row (id_of changed) "exclude" "two"]);
   refused "missing fact" (answer [row (id_of changed) "exclude" "one"]);
+  refused "extra decision field"
+    (answer [`Assoc ["fact_id", `String (id_of changed);
+                     "kind", `String "exclude"; "value", `String "one"; "more", `Bool false];
+             row (id_of second) "exclude" "two"]);
+  refused "a wide blank cannot become a new claim"
+    (answer [row (id_of changed) "create_claim" "　"; row (id_of second) "exclude" "two"]);
   refused "unknown action" (answer [row (id_of changed) "magic" "one"; row (id_of second) "exclude" "two"]);
   let left = row (id_of changed) and right = row (id_of second) in
   let creates = left "create_claim" "The release evidence is ready" in

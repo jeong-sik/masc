@@ -1210,7 +1210,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     )
   })
 
-  it('preserves pre-move dirty edits and keystrokes typed while Move is in flight', async () => {
+  it.each([false, true])('preserves typing and advances its base across moves (reopen %s)', async (reopen) => {
     const b1 = generateUuidV7()
     const b2 = generateUuidV7()
     const gen = generateUuidV7()
@@ -1280,9 +1280,9 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
             }
             return Promise.resolve(resp)
           }
-          // Update save after moves
+          const update = firstOp.body as { text: string }
           serverBlocks = serverBlocks.map(block =>
-            block.id === firstOp.id ? { ...block, rev: currentRev } : block)
+            block.id === firstOp.id ? { ...block, rev: currentRev, body: { kind: 'paragraph', text: [{ kind: 'text', text: update.text }] } } : block)
           return Promise.resolve(
             jsonResponse({
               status: 'saved',
@@ -1301,15 +1301,18 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
       }),
     )
 
-    const view = render(html`
+    const open = () => render(html`
       <${ArtifactDraftEditor}
         artifactId=${ART_ID}
         artifactTitle="Move Dirty Preservation Draft"
         artifactRevision=${1}
+        initialDirtyBlocks=${reopen ? unsavedArtifactEdits().get(ART_ID) : undefined}
+        onDirtyBlocksChange=${reopen ? (blocks: DraftDirtyBlockMap, id: string) => keepArtifactEdits(id, blocks) : undefined}
         onClose=${vi.fn()}
         onNavigate=${vi.fn()}
       />
     `)
+    let view = open()
 
     await waitFor(() => {
       expect(view.queryByTestId(`draft-block-input-${b2}`)).not.toBeNull()
@@ -1331,6 +1334,11 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     // 3. Keep typing into b2 while Move is still in flight
     fireEvent.input(inputB2, { target: { value: 'edited before move + typed during move' } })
 
+    if (reopen) {
+      view.unmount()
+      view = open()
+      await view.findByTestId(`draft-block-input-${b2}`)
+    }
     // 4. Resolve Move save
     resolveMove!(
       jsonResponse({
@@ -1344,7 +1352,9 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     )
 
     await waitFor(() => {
+      expect((view.getByTestId('artifact-draft-save-btn') as HTMLButtonElement).disabled).toBe(false)
       expect(view.getByTestId('artifact-draft-rev').textContent).toContain('draft rev 1')
+      if (reopen) expect(unsavedArtifactEdits().get(ART_ID)?.[b2]?.baseRev).toBe(1)
     })
 
     // Dirty body text MUST survive Move intact (never wiped to server text!)
@@ -1375,6 +1385,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     expect(((savePayloads[2]!.ops as Record<string, unknown>[])[0]!.body as Record<string, unknown>).text).toBe(
       'edited before move + typed during move',
     )
+    if (reopen) await waitFor(() => expect(unsavedArtifactEdits().has(ART_ID)).toBe(false))
   })
 
   it('P1-A: keeps pre-peer baseRev when server returns Saved with merged=[b1] and user typed further during save', async () => {
@@ -2898,7 +2909,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     })
   })
 
-  it.each(['read failed', 'older block', 'another generation', 'late deletion',
+  it.each(['read failed', 'older block', 'other text at same revision', 'another generation', 'late deletion',
     'reopen after read failed', 'reopen during deletion',
     'session switch during read', 'session switch while waiting'])(
     'keeps edits until a read confirms a committed change (%s)', async fault => {
@@ -2936,6 +2947,9 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         if (reads.length === 1 && !(reopen && remove)) {
           await new Promise<void>(resolve => { release = resolve })
           if (fault === 'older block') return jsonResponse({ ...full(1), blocks: [block(0)] })
+          if (fault === 'other text at same revision') return jsonResponse({
+            ...full(1), blocks: [{ ...block(1), body: block(0).body }],
+          })
           if (fault === 'another generation') {
             return jsonResponse({ ...full(1), target: { ...target, generation: generateUuidV7() } })
           }
@@ -3193,6 +3207,66 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
     const heldBase = (block: string) => unsavedArtifactEdits().get(ART_ID)?.[block]?.baseRev
 
     afterEach(() => forgetArtifactEdits(ART_ID))
+
+    it.each(['unchanged', 'new edit', 'peer deleted', 'after read failed'])(
+      'reconciles a recovered paragraph after reopening (%s)', async fault => {
+        const old = generateUuidV7()
+        const target = { artifact_id: ART_ID, generation: generateUuidV7() }
+        const edit = { text: edited, baseRev: 0 }
+        keepArtifactEdits(ART_ID, { [old]: edit })
+        let inserted = ''
+        let release!: () => void
+        let attempts = 0
+        let rev = 1
+        let failRead = fault === 'after read failed'
+        const block = () => ({
+          id: inserted, parent: null, rev: 2, edited_by: 'operator', edited_at: '2026-12-01T10:00:00Z',
+          body: { kind: 'paragraph', text: [{ kind: 'text', text: edited }] },
+        })
+        vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+          if (String(input).endsWith('/saves')) {
+            const cmd = JSON.parse(String(init?.body))
+            attempts++
+            inserted = cmd.ops[0].id
+            if (!failRead) await new Promise<void>(resolve => { release = resolve })
+            rev = fault === 'peer deleted' ? 3 : 2
+            return jsonResponse({
+              ...savedCommand(cmd), status: 'saved', rev: 2, merged: [], blocks: [block()],
+              next_request_id: generateUuidV7(),
+            })
+          }
+          if (init?.method !== 'POST' && failRead) return jsonResponse({ error: 'unavailable' }, 503)
+          return jsonResponse({
+            mode: 'full', target, rev, base_publication: 1, base_sha256: 'a'.repeat(64),
+            blocks: rev === 2 ? [block()] : [], content: rev === 2 ? edited : '', threads: [],
+            next_request_id: generateUuidV7(),
+          })
+        }))
+        const left = openEditor()
+        fireEvent.click(await left.findByTestId(`orphaned-reinsert-btn-${old}`))
+        if (failRead) await left.findByTestId('draft-read-saved')
+        else await waitFor(() => expect(typeof release).toBe('function'))
+        left.unmount()
+        if (fault === 'new edit') keepArtifactEdits(ART_ID, { [old]: { ...edit, text: 'later edit' } })
+        const delayed = !failRead
+        failRead = false
+        const back = openEditor()
+        if (delayed) {
+          await back.findByTestId(`orphaned-dirty-text-${old}`)
+          release()
+        }
+        if (fault !== 'peer deleted') expect((await input(back, inserted)).value).toBe(edited)
+        if (fault === 'new edit' || fault === 'peer deleted') {
+          const again = await back.findByTestId(`orphaned-reinsert-btn-${old}`) as HTMLButtonElement
+          await waitFor(() => expect(again.disabled).toBe(false))
+          expect(unsavedArtifactEdits().get(ART_ID)?.[old]?.text).toBe(fault === 'new edit' ? 'later edit' : edited)
+        } else {
+          await waitFor(() => expect(unsavedArtifactEdits().has(ART_ID)).toBe(false))
+          expect(back.queryByTestId(`orphaned-reinsert-btn-${old}`)).toBeNull()
+        }
+        expect(attempts).toBe(1)
+      },
+    )
 
     it('sends text put back after coming back on top of that save', async () => {
       const draft = heldSaveDraft('plain')

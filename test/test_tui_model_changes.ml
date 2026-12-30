@@ -336,10 +336,12 @@ let test_the_server_reads_which_login_goes () =
 
 let test_the_server_reads_what_to_ask () =
   match
-    Server_model_check.steps_of_body
+    Server_model_check.request_of_body
       (Yojson.Safe.to_string (Check.body [ spec; bare_spec ]))
   with
-  | Ok steps -> check bool "each step as an order has it" true (steps = [ step; bare_step ])
+  | Ok request ->
+      check bool "each step as an order has it" true (request.steps = [ step; bare_step ]);
+      check bool "no guard added to an older request" true (request.guard = Server_model_check.Unpinned)
   | Error reason -> failf "the server cannot read the steps: %s" reason
 
 let () =

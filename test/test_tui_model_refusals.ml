@@ -261,23 +261,70 @@ let test_the_steps_nobody_is_asked_for () =
       request = [];
     }
   in
-  let said = ref [] in
-  Eio_main.run (fun env ->
-      Server_model_check.run ~env
-        ~say:(fun answer -> said := answer :: !said)
-        { content = file; config }
-        [
-          step "codex" "gpt-6.2-sol";
-          step "claude-code" "claude-opus-5-6" ~effort:Effort.Minimal;
-          step "lost" "small";
-        ]);
-  let said = List.rev !said in
+  let module Server = Server_model_check in
+  let settings : Server.settings = { content = file; config } in
+  let steps =
+    [
+      step "codex" "gpt-6.2-sol";
+      step "claude-code" "claude-opus-5-6" ~effort:Effort.Minimal;
+      step "lost" "small";
+    ]
+  in
+  let check_id = "019ae144-abc1-7012-9012-abcdef987654" in
+  let revision =
+    Runtime_config_projection.(config_source_revision_of_text file |> config_source_revision_to_string)
+  in
+  let parse fields =
+    `Assoc (("steps", `List (List.map Wire.step_to_yojson steps)) :: fields)
+    |> Yojson.Safe.to_string |> Server.request_of_body
+  in
+  let request fields =
+    match parse fields with
+    | Ok request -> request
+    | Error reason -> failf "could not prepare check: %s" reason
+  in
+  let id = "check_id", `String check_id in
+  let rev = "expected_revision", `String revision in
+  List.iter
+    (fun fields -> check bool "incomplete or invalid guard refused" true (Result.is_error (parse fields)))
+    [ [ id ]; [ rev ]; [ id; id; rev ]; [ ("check_id", `Null); rev ];
+      [ ("check_id", `String (String.uppercase_ascii check_id)); rev ];
+      [ id; ("expected_revision", `String "not a revision") ] ];
+  let pinned = request [ id; rev ] in
+  let changed = { settings with content = file ^ "\n" } in
+  check bool "no runnable check after another save" true (Option.is_none (Server.prepare changed pinned));
+  let run wanted =
+    let prepared =
+      match Server.prepare settings wanted with
+      | Some prepared -> prepared
+      | None -> fail "unchanged file refused"
+    in
+    let said = ref [] in
+    Eio_main.run (fun env ->
+        Server.run ~env ~say:(fun answer -> said := answer :: !said) prepared);
+    List.rev !said
+  in
+  let said = run pinned in
+  let field key json = Yojson.Safe.Util.member key json |> Yojson.Safe.Util.to_string in
+  List.iter
+    (fun event ->
+      check string "same attempt" check_id (field "check_id" event);
+      check string "same file" revision (field "source_revision" event))
+    said;
+  let legacy = run (request []) in
+  List.iter
+    (fun event ->
+      let keys = Yojson.Safe.Util.keys event in
+      check bool "no invented legacy identity" false
+        (List.mem "check_id" keys || List.mem "source_revision" keys))
+    legacy;
   let heard answer =
     match Check.decode ~event:"step" answer with
     | Ok event -> event
     | Error reason ->
         failf "the screen cannot read %s: %s" (Yojson.Safe.to_string answer) reason
   in
+  check bool "same outcomes for the original client" true (List.map heard legacy = List.map heard said);
   match List.map heard said with
   | [
    {

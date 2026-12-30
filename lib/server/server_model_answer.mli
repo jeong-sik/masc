@@ -28,5 +28,6 @@ val listed_by_account :
     calls it there ({!Runtime_model_thinking}). *)
 
 val unread : string -> Server_refusal.t
+val revision_conflict : Server_refusal.t
 val not_saved : Runtime_models_commit.models_edit_error -> Server_refusal.t
 val not_connected : Server_model_connection.failure -> Server_refusal.t

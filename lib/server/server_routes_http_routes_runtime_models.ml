@@ -137,17 +137,18 @@ let check ~sw ~clock state request reqd body =
   let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
   let unavailable = Refusal.make Refusal.Code.Service_unavailable in
   let ready =
-    let* steps = Result.map_error Answer.unread (Check.steps_of_body body) in
+    let* wanted = Result.map_error Answer.unread (Check.request_of_body body) in
     let* settings = Result.map_error unavailable (Check.settings ~base_path) in
+    let* prepared = Check.prepare settings wanted |> Option.to_result ~none:Answer.revision_conflict in
     let+ env =
       Eio_context.get_env_opt ()
       |> Option.to_result ~none:(unavailable "The environment of this server is not up yet.")
     in
-    steps, settings, env
+    prepared, env
   in
   match ready with
   | Error refusal -> respond request reqd (Error refusal)
-  | Ok (steps, settings, env) ->
+  | Ok (prepared, env) ->
     let headers =
       Httpun.Headers.of_list (Http.Response.scoped_headers () @ Server_sse_headers.stream No_store)
     in
@@ -161,7 +162,7 @@ let check ~sw ~clock state request reqd body =
         (Httpun.Response.create ~headers `OK)
     in
     Server_sse_response.serve ~sw stream (fun () ->
-      Check.run ~env settings steps ~say:(fun answer ->
+      Check.run ~env prepared ~say:(fun answer ->
         match
           Server_sse_response.send stream (Sse_wire.format_event_yojson ~event_type:"step" answer)
         with

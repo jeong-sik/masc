@@ -251,7 +251,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     if (!opener?.isConnected) return
     const active = deepestActiveElement()
     const formEl = document.getElementById(addAccountFormId)
-    if ((formEl !== null && active !== null && formEl.contains(active)) || canRestoreFocus(opener)) {
+    if ((formEl !== null && active !== null && formEl.contains(active))
+        || active?.contains(opener) || canRestoreFocus(opener)) {
       opener.focus()
     }
   }

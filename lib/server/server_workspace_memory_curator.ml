@@ -168,38 +168,33 @@ let bodies : rejection Visit.bodies =
   { Visit.empty_or_partial = Empty_or_partial; not_json = Not_json }
 ;;
 
-(* What one slot said to a classification request, as the curator reads the
-   slot outcome table (RFC curator-narrows-a-refused-batch-and-sets-a-refused-
-   fact-aside §4.1). *)
-let word : rejection Outcome.unanswered -> Narrowing.word = function
-  | Outcome.Refused
-      (Outcome.Sized (Outcome.Input_too_large | Outcome.Output_over_reserve | Outcome.Window_reached))
-    -> Narrowing.Sized
-  | Outcome.Refused Outcome.Unsized -> Narrowing.Unsized
-  | Outcome.Silent (Outcome.Unusable (_ : rejection)) -> Narrowing.Unusable
-  | Outcome.Silent Outcome.Overdue -> Narrowing.Overdue
-  | Outcome.Silent (Outcome.Not_called | Outcome.Unavailable | Outcome.Busy | Outcome.Lost) ->
-    Narrowing.Quiet
-;;
-
 (* Only the host's refusal to send an oversized input can still
    admit a shorter frame. A provider's 413 has the same outcome, but
    the request has already left and the refusal must stand. *)
 type reply = Before_dispatch_overflow | Final of Narrowing.word
 
+let reply ~before_dispatch : rejection Outcome.unanswered -> reply = function
+  | Outcome.Refused (Sized Input_too_large) ->
+    if before_dispatch then Before_dispatch_overflow else Final Sized
+  | Outcome.Refused (Sized (Output_over_reserve | Window_reached)) -> Final Sized
+  | Outcome.Refused Unsized -> Final Unsized
+  | Outcome.Silent (Unusable (_ : rejection)) -> Final Unusable
+  | Outcome.Silent Overdue -> Final Overdue
+  | Outcome.Silent (Not_called | Unavailable | Busy | Lost) -> Final Quiet
+;;
+
 let heard one =
   let+ visit = Visit.of_passed one in
-  let id, visit = match visit with
-    | Visit.Http_visit (id, http) -> id, Visit.Http http
-    | Visit.Cli_visit (id, cli) -> id, Visit.Cli cli
+  let id, before_dispatch, visit = match visit with
+    | Visit.Http_visit (id, http) ->
+      let before = match http with
+        | Rejected_before_dispatch _ -> true
+        | Held | Execution_failed _ | Answer_rejected _ -> false
+      in
+      id, before, Visit.Http http
+    | Visit.Cli_visit (id, cli) -> id, false, Visit.Cli cli
   in
-  let result = Visit.classify_unanswered bodies visit in
-  let reply = match visit, result with
-    | Visit.Http (Rejected_before_dispatch _), Outcome.Refused (Sized Input_too_large) ->
-      Before_dispatch_overflow
-    | _ -> Final (word result)
-  in
-  id, reply, one
+  id, reply ~before_dispatch (Visit.classify_unanswered bodies visit), one
 ;;
 
 type answer = Searches of Search.t | Assignments of Ledger.plan

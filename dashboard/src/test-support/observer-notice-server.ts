@@ -6,6 +6,7 @@
  * revision: a step that changes the read raises it, the ETag is the revision, and a read that sends
  * the current ETag back gets 304. Requests are counted by the operation name the dashboard sends.
  */
+import type { PatchbayRelayQuery } from '../__generated__/PatchbayRelayQuery.graphql'
 import { parseGraphqlRequest } from './graphql-request'
 
 import { act } from '@testing-library/react'
@@ -53,6 +54,11 @@ const READ_BODY: Readonly<Record<ReadName, () => unknown>> = {
         availableTools: [],
         availableAddons: [],
         outJacks: [],
+        localSignals: [],
+        outsideTextWriters: [],
+        outsideTextEffects: [],
+        outsideTextReadable: true,
+        outsideTextProblems: [],
         goalThroughput: { linkedGoalIds: [] },
         passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
         configuredKeeperNames: [],
@@ -61,7 +67,7 @@ const READ_BODY: Readonly<Record<ReadName, () => unknown>> = {
         walkHostKeeperNames: [],
         aiCoverAvailable: false,
       },
-    },
+    } satisfies PatchbayRelayQuery['response'],
   }),
   host_disk: () => ({
     data: {

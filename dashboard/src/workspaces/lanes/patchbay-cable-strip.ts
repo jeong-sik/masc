@@ -29,6 +29,7 @@ import {
   judgesToolCalls,
   wakeOptionsFor,
   type PatchbayCable,
+  type SignalFields,
   type PatchbayJudge,
   type PatchbayToolPort,
   type PatchbayUtility,
@@ -42,7 +43,6 @@ import {
 } from './patchbay-rack-helpers'
 import type { SlackAppChannels } from './patchbay-slack-channels'
 import type { SignalWave } from './patchbay-signal-flow'
-import { outputFields } from '../../patchbay/patchbay-output-fields'
 import { FilterField } from './patchbay-cable-filters'
 import { ToolEffects } from './patchbay-tool-effects'
 import { WALK_CARD_TEXT } from './patchbay-walk-card'
@@ -87,6 +87,7 @@ export function SavedCableLog({ passages, startOpen, channelNames, nowSec, group
 
 export interface CableStripProps {
   readonly cable: PatchbayCable
+  readonly fields: SignalFields | null
   readonly settingsRef?: Ref<HTMLDivElement>
   readonly inspector?: CableInspector
   readonly otherPatches?: OtherPatches
@@ -189,9 +190,9 @@ export function CableStrip(props: CableStripProps) {
   const wakesKeeper = cableDelivery(cable)?.kind === 'keeper'
   const source = parseOutJack(cable.fromJack)
   const route = connectorRoute(cable)
-  const fields = outputFields(source)
+  const { fields } = props
   // Let the user explicitly remove a stored exclusion on an actorless event.
-  const canExcludeAuthor = cable.excludeActor || fields.canNameActor
+  const canExcludeAuthor = cable.excludeActor || fields?.canNameActor
   const toolCalls = judgesToolCalls(cable)
   const signature = cableSignature(cable)
   const [preview, setPreview] = useState<{
@@ -357,15 +358,16 @@ export function CableStrip(props: CableStripProps) {
         data-walkthrough-target=${targetAttr('pb-cable-excl')}
         disabled=${locked}
         aria-pressed=${cable.excludeActor}
-        title="작업을 일으킨 Keeper 본인은 대상에서 제외합니다"
+        title=${fields?.canNameActor ? '사건을 일으킨 Keeper를 받는 대상에서 제외합니다'
+          : '기존 제외 설정을 해제합니다. 필터나 입력이 바뀌면 다시 설정할 수 있습니다.'}
         onClick=${(event: SyntheticEvent<HTMLButtonElement>) => {
           // Removing a legacy exclusion also removes this button. Keep
           // keyboard navigation at the next action in the same settings.
-          if (!fields.canNameActor && event.currentTarget === document.activeElement) previewButton.current?.focus()
+          if (!fields?.canNameActor && event.currentTarget === document.activeElement) previewButton.current?.focus()
           onChange({ excludeActor: !cable.excludeActor })
         }}
       >
-        작성자 본인 제외
+        ${fields?.canNameActor ? '작성자 본인 제외' : '작성자 제외 해제'}
       </button>`}
       ${inspector && html`
         <h4>${inspector.kind === 'edit' ? '확인 및 저장' : '경로 확인'}</h4>

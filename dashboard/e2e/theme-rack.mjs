@@ -630,11 +630,21 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
       cables: [wire('archive', patch.cables[0].fromJack, 'office-docs', 'approval_clear')],
     }
     json.data.patchbay.patches = [patch, saves.length ? newer : office, neighbour].map(p => ({ ...p, toml: renderPatchToml(p) }))
+    const offer = (jack, ...signalCases) => ({ jack, produced: true, signalCases })
+    const submission = { canNameActor: true, filters: ['GOAL_ID'], references: ['TASK', 'GOAL', 'VERIFICATION'] }
+    const accepted = { ...submission, canNameActor: false, filters: ['GOAL_ID', 'VERDICT_APPROVED'] }
+    const rejected = { ...submission, canNameActor: false, filters: ['GOAL_ID', 'VERDICT_REJECTED'] }
     json.data.patchbay.outJacks = [
-      patch.cables[0].fromJack, outJack('goal:review-chain', 'executing'), ...office.cables.map(c => c.fromJack),
-      ...json.data.patchbay.configuredKeeperNames.map(name => outJack(keeper(name), 'task_submitted')),
-      ...['all', 'verdict_approved', 'verdict_rejected', 'verdict_stopped'].map(port => outJack('domain:verifier', port)),
-    ].map(jack => ({ jack, produced: true }))
+      offer(patch.cables[0].fromJack, submission),
+      offer(patch.cables[1].fromJack, accepted),
+      offer(outJack('goal:review-chain', 'executing'), { canNameActor: true, filters: ['GOAL_ID'], references: ['GOAL'] }),
+      ...office.cables.map(c => offer(c.fromJack, { canNameActor: false, filters: [], references: ['ADDON_OUTPUT'] })),
+      ...json.data.patchbay.configuredKeeperNames.map(name => offer(outJack(keeper(name), 'task_submitted'), submission)),
+      offer(outJack('domain:verifier', 'all'), accepted, rejected),
+      offer(outJack('domain:verifier', 'verdict_approved'), accepted),
+      offer(outJack('domain:verifier', 'verdict_rejected'), rejected),
+      offer(outJack('domain:verifier', 'verdict_stopped'), rejected),
+    ]
     json.data.patchbay.goalThroughput.linkedGoalIds = ['office-ledger', 'office-documents', 'review-chain']
     return route.fulfill({ response, json })
   })
@@ -725,6 +735,26 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
   await capture(page, size + '-rack-branches')
   await page.getByRole('button', { name: '미리보기 표시 지우기' }).click()
   await stops.waitFor({ state: 'detached' })
+
+  // The same job passes from submission to a verdict. The reviewer can
+  // skip the submitter on the first wire, not on the decision after it.
+  const settings = page.getByRole('complementary', { name: '선택한 연결' })
+  const filter = settings.getByTestId('pb-cable-when-kind')
+  await route(2).click()
+  await filter.waitFor()
+  assert.equal(await settings.getByTestId('pb-cable-excl').count(), 0)
+  assert.equal(await filter.locator('option[value="verdict:rejected"]:enabled').count(), 0)
+  await filter.selectOption('verdict:approved')
+  await filter.selectOption('any')
+  await settings.getByRole('button', { name: '설정 닫기', exact: true }).click()
+  await route(1).click()
+  await settings.getByTestId('pb-cable-excl').waitFor()
+  await filter.selectOption('has_ref:verification')
+  assert.equal(await filter.inputValue(), 'has_ref:verification')
+  await filter.selectOption('any')
+  await settings.getByRole('button', { name: '설정 닫기', exact: true }).click()
+  assert.ok(await page.getByTestId('patchbay-save-btn').isDisabled(), 'Restoring the two filters should restore the saved draft')
+  assert.deepEqual(saves, [])
 
   // Each output has its own row and its own destination, so none should cross another.
   await choose('glass')

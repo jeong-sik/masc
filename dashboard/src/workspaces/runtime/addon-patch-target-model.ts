@@ -1,4 +1,5 @@
 /** Routing is by installation and run. An exact model output is not a Patchbay event. */
+import { signalReader } from '../../patchbay/patchbay-output-fields'
 import { inJack, moduleAddrKey } from '../../lib/patchbay-address'
 import { unsavedPatch } from '../../patchbay/patchbay-drafts'
 import {
@@ -99,13 +100,13 @@ export function deliveryRule(base: PatchbayPatch | null, from: string) {
   return { kind: 'copy', rule: { gate, whenFilter, wake, excludeActor } } as const
 }
 
-export function retarget(patch: PatchbayPatch, base: PatchbayPatch | null, from: string, to: string, old?: PatchbayCable) {
+export function retarget(snapshot: PatchbaySnapshot, patch: PatchbayPatch, base: PatchbayPatch | null, from: string, to: string, old?: PatchbayCable) {
   if (old) return { ...patch, cables: patch.cables.map(c => c.id === old.id ? repointed(c, to) : c) }
   const policy = deliveryRule(base, from)
   if (policy.kind === 'complex') return null
   // A replacement is a new connection even if an earlier row was removed
   // in this edit. Its passage history still belongs to that original row.
-  const added = newCable([...(base?.cables ?? []), ...patch.cables], from, to)
+  const added = newCable([...(base?.cables ?? []), ...patch.cables], from, to, { fields: signalReader(snapshot)(from, patch) })
   return { ...patch, cables: [...patch.cables, policy.kind === 'copy' ? { ...added, ...policy.rule } : added] }
 }
 

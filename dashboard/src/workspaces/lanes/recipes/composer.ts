@@ -13,7 +13,7 @@ import { Endpoint } from './endpoint'
 import { RouteEditor } from './route-editor'
 import { Trial, type TrialContext, type TrialInputs } from './trial'
 import { TrialRoute } from './trial-results'
-import { canSplit, compose, newRoute, routeActorExclusion, scopedSignals, type Field, type RecipientField, type Route } from './wiring'
+import { canSplit, compose, newRoute, routeActorExclusion, canScopeRoute, type Field, type RecipientField, type Route } from './wiring'
 import { ChooseAlerts, receiverStatus, SignalPath, stepForField, WizardSteps, type WizardStep } from './wizard'
 
 export interface DraftOptions {
@@ -35,6 +35,7 @@ export interface Selections {
   readonly id: string
   readonly append: boolean
   readonly scope: string
+  readonly scopedRoutes?: readonly number[]
   readonly routes: readonly Route[]
   readonly panel: PanelChoice | null
   readonly split: boolean
@@ -67,7 +68,9 @@ export function Composer(props: DraftOptions & {
     return taken.includes(prefix) ? nextUniqueSlug(prefix, taken) : prefix
   })
   const [append, setAppend] = useState(resume?.append ?? false)
-  const [scope, setScope] = useState(resume?.scope ?? '')
+  const [{ goal: scope, scopedRoutes }, setScope] = useState({
+    goal: resume?.scope ?? '', scopedRoutes: resume?.scopedRoutes,
+  })
   const [routes, setRoutes] = useState(() => resume?.routes ?? recipe.wires.map(([event, role], i) => newRoute(i, role, event, ports)))
   const [panel, setPanel] = useState<Selections['panel']>(resume?.panel ?? null)
   const [split, setSplit] = useState(resume?.split ?? false)
@@ -94,7 +97,9 @@ export function Composer(props: DraftOptions & {
       else if (changes.target === panel.failureTarget) setPanel({ ...panel, failureTarget: null })
     }
   }
-  const canScope = active.some(row => scopedSignals.has(row.signal))
+  const scoped = active.filter(row => canScopeRoute(row, ports, split))
+  const unscoped = active.filter(row => !scoped.includes(row))
+  const canScope = scoped.length > 0
   const fillMissing = (chosen: Route) => {
     const needsSource = (row: Route) => row.included && row.signal === chosen.signal && !row.source
     if (!chosen.included || !chosen.source || !ports.from.get(chosen.signal)?.some(item => item.value === chosen.source)
@@ -104,7 +109,7 @@ export function Composer(props: DraftOptions & {
   const hasVerdicts = active.some(row => row.signal === 'pass') && active.some(row => row.signal === 'reject')
   const readyToSplit = canSplit(active, ports)
   const result = compose({ recipe, ports, routes, id, base: append ? base : null, taken, panel, panels, isAdmin, split,
-    goal: canScope ? scope : '' })
+    goal: scope, scopedRoutes })
   const blocked = props.blocked ?? (append && !base ? '현재 패치를 더 이상 편집할 수 없습니다.'
     : !recipients.length ? '받을 대상이 없습니다. Keeper를 등록하거나 그룹을 만든 뒤 다시 여세요.'
     : null)
@@ -156,7 +161,7 @@ export function Composer(props: DraftOptions & {
       panel=${panel?.route === row.key} change=${(changes: Partial<Route>) => update(row.key, changes)}
       fillMissing=${fillMissing(row)} setup=${isAdmin ? '#' + ROUTE.lanesAddons : null}
       guidance=${guided ? {
-        scope: scopedSignals.has(row.signal) && ports.goals.has(scope) ? scope : '', now: props.keeperNow,
+        scope: scoped.includes(row) && ports.goals.has(scope) ? scope : '', now: props.keeperNow,
       } : undefined} />
   `
   const path = (row: Route, editable: boolean) => html`
@@ -175,7 +180,7 @@ export function Composer(props: DraftOptions & {
       <div>
         <div className="pb-recipe-nav">
           <button type="button" className="pb-btn" data-testid="recipe-back"
-            onClick=${() => props.back({ id, append, scope, routes, panel, split })}>‹ 조합 보기</button>
+            onClick=${() => props.back({ id, append, scope, scopedRoutes, routes, panel, split })}>‹ 조합 보기</button>
           <h3>${recipe.title}</h3>
           <span className="pb-setup-mode">${example ? '실습용' : '실제 설정'}</span>
           ${!testing && html`<button type="button" className="pb-btn pb-setup-switch" data-testid="recipe-switch"
@@ -204,17 +209,19 @@ export function Composer(props: DraftOptions & {
                   </option>`}
                 </select>
               </label>
-              ${canScope && (ports.goals.size > 0 || scope) && html`<label>작업·검사·판정의 목표 범위
-                <select value=${scope} name="recipe-goal" data-testid="recipe-goal" onChange=${(e: Change) => setScope(e.currentTarget.value)}>
+              ${(scope || (canScope && ports.goals.size > 0)) && html`<label>신호에 연결된 목표
+                <select value=${scope} name="recipe-goal" data-testid="recipe-goal" onChange=${(e: Change) =>
+                  setScope({ goal: e.currentTarget.value, scopedRoutes: scoped.map(row => row.key) })}>
                   <option value="">목표로 제한하지 않음</option>
                   ${scope && !ports.goals.has(scope) && html`<option value=${scope} disabled>선택한 목표 없음</option>`}
                   ${[...ports.goals].map(goal => html`<option key=${goal} value=${goal}>${goal}</option>`)}
                 </select>
               </label>`}
             </div>
-            <p>${canScope && scope
-              ? '목표 범위는 작업·검사·판정에만 적용합니다. 다른 알림은 출력을 따로 확인하세요.'
-              : '‘전체’는 같은 종류의 모든 사건을 받습니다. 필요 없는 연결은 체크를 빼세요.'}</p>
+            ${scope && canScope ? html`<p>목표 제한 적용 · ${scoped.map(row => row.role).join(', ')}
+              ${unscoped.length > 0 && html`<br />`}
+              ${unscoped.length > 0 && '목표 제한 없이 전달 · ' + unscoped.map(row => row.role).join(', ')}
+            </p>` : html`<p>‘전체’는 같은 종류의 모든 사건을 받습니다. 필요 없는 연결은 체크를 빼세요.</p>`}
           `}
           ${current && html`
             ${path(current, false)}

@@ -55,7 +55,7 @@ const candles = names.map((name, index) => ({
 const patchbay = {
   groups: [], refusedGroups: [], unresolvedKeepers: [], patches: [], refusedPatches: [],
   shutGuestPaths: [], templates: [], refusedTemplates: [], availableTools: [], availableAddons: [],
-  outJacks: [], goalThroughput: { linkedGoalIds: [] }, configuredKeeperNames: names,
+  outJacks: [], localSignals: [], goalThroughput: { linkedGoalIds: [] }, configuredKeeperNames: names,
   passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
   outsideTextWriters: [], outsideTextEffects: [], outsideTextReadable: true, outsideTextProblems: [],
   walkToolNames: [], walkMemoryNames: [], walkHostKeeperNames: [], aiCoverAvailable: false,

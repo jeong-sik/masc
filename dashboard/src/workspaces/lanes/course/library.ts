@@ -3,7 +3,7 @@ import { html } from '../../../lib/html'
 import { patchbayCoursePath } from '../../../routes/paths'
 import { events, modules, recipes, referenceKinds, type Part, type Recipe, type Signal } from '../recipes/catalog'
 import { empty, findRecipes, RecipeFilters } from '../recipes/filters'
-import { scopedSignals } from '../recipes/wiring'
+import { activity } from './activity'
 import { extensions, RequiredModules, toggled, type BusinessSelection } from './requirements'
 import { lessons } from './syllabus'
 
@@ -12,17 +12,25 @@ const axes = [...new Set(parts.map(part => modules[part][0]))]
 const initial = recipes.filter(r => !extensions(r).length).length
 export const byId = new Map(recipes.map(r => [r.id, r]))
 
-function topologyTags(recipe: Recipe, incoming?: Signal): readonly string[] {
-  const sigs = recipe.wires.map(([sig]) => sig)
+// Count the actual cables, including switch inlets and alternate recipients.
+// Both course lists share the immutable example wiring.
+const topology = new Map(recipes.map(recipe => {
+  const task = activity(recipe)
   const tags: string[] = []
-  if (incoming) tags.push(events[incoming])
-  const wireCount = recipe.id === '01' ? recipe.wires.length + 1 : recipe.wires.length
-  tags.push(`배선 ${wireCount}`)
-  if (recipe.id === '01') tags.push('그룹 · 조건 분기')
-  else if (sigs.includes('pass') && sigs.includes('reject')) tags.push('판정 분기')
-  else if (new Set(sigs).size < sigs.length) tags.push('동시 분기')
-  else if (sigs.some(sig => scopedSignals.has(sig))) tags.push('목표 필터')
-  return tags
+  if (task.ok) {
+    const { added, verdictSplit } = task.built
+    tags.push(`배선 ${added.length}`)
+    if (task.selections.routes.some(route => route.otherwise && route.idleOnly)) tags.push('그룹 · 조건 분기')
+    else if (verdictSplit) tags.push('판정 분기')
+    else if (new Set(added.map(line => line.fromJack)).size < added.length) tags.push('동시 분기')
+    if (task.selections.scope) tags.push('목표 필터')
+  }
+  return [recipe.id, tags] as const
+}))
+
+function topologyTags(recipe: Recipe, incoming?: Signal): readonly string[] {
+  const tags = topology.get(recipe.id) ?? []
+  return incoming ? [events[incoming], ...tags] : tags
 }
 
 export function LessonList({ solved }: { readonly solved: ReadonlySet<string> }) {

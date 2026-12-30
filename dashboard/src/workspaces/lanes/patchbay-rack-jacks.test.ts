@@ -1,3 +1,4 @@
+import { exampleSignals as events } from './patchbay-example-signals'
 import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, waitFor, within } from '@testing-library/react'
 import { parse as parseToml } from 'smol-toml'
@@ -151,6 +152,84 @@ describe('plugging cables on the rack', () => {
     await act(async () => { fireEvent.click(saveButton()) })
     await waitFor(() => expect(savedCalls).toHaveLength(1))
     expect(parseToml(savedCalls[0]!.toml).cables).toMatchObject([{ from: line.fromJack, when: 'any' }])
+  })
+
+  it('keeps only rejection fields across a mixed group output, a switch and a gate', async () => {
+    const base = storedWithCable()
+    const patch = base.patches[0]!
+    const source = 'group:builders.out.all'
+    const wire = (id: string, fromJack: string, toJack: string) => ({
+      ...patch.cables[0]!, id, fromJack, toJack, excludeActor: false,
+    })
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack({
+      ...base,
+      outJacks: [{ jack: source, produced: true, signalCases: [events.submission, events.check, events.rejected, events.accepted] }],
+      patches: [{
+        ...patch,
+        utilities: [
+          { kind: 'SWITCH', id: 'intake', gate: null, branches: ['revise=verdict:rejected', 'audit=has_ref:check'] },
+          { kind: 'GATE', id: 'office', gate: 'approval_clear', branches: [] },
+        ],
+        cables: [
+          wire('incoming', source, 'utility:intake.in.trigger'),
+          wire('rejected', 'utility:intake.out.branch:revise', 'utility:office.in.trigger'),
+          wire('notify', 'utility:office.out.fire', 'keeper:b-1.in.inbox'),
+          wire('evidence', 'utility:intake.out.branch:audit', 'group:reviewers.in.dispatch_one'),
+        ],
+      }],
+    }, { savedCalls })
+    await startEditing(container)
+    const rack = within(container)
+    const open = async (id: string) => {
+      const wire = within(rack.getByTestId('patchbay-cable-' + id))
+      await act(async () => { fireEvent.click(wire.getByRole('button')) })
+      return rack.getByTestId<HTMLSelectElement>('pb-cable-when-kind')
+    }
+    const offers = (el: HTMLSelectElement, value: string) => [...el.options].some(o => !o.disabled && o.value === value)
+    const revision = await open('notify')
+    expect(offers(revision, 'verdict:rejected')).toBe(true)
+    expect(offers(revision, 'verdict:approved')).toBe(false)
+    expect(offers(revision, 'has_ref:check')).toBe(false)
+    expect(rack.queryByTestId('pb-cable-excl')).toBeNull()
+    await act(async () => { fireEvent.change(revision, { target: { value: 'has_ref:verification' } }) })
+    const evidence = await open('evidence')
+    expect(offers(evidence, 'has_ref:check')).toBe(true)
+    expect(offers(evidence, 'has_ref:verification')).toBe(false)
+    await act(async () => { fireEvent.change(evidence, { target: { value: 'has_ref:check' } }) })
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-cable-excl')) })
+    expect(savedCalls).toHaveLength(0)
+    await act(async () => { fireEvent.click(saveButton()) })
+    await waitFor(() => expect(savedCalls).toHaveLength(1))
+    expect(parseToml(savedCalls[0]!.toml).cables).toMatchObject([
+      { id: 'incoming', when: 'any' }, { id: 'rejected', when: 'any' },
+      { id: 'notify', when: 'has_ref:verification', exclude_actor: false },
+      { id: 'evidence', when: 'has_ref:check', exclude_actor: true },
+    ])
+  })
+
+  it('uses the server fields even when the output name and ring status stay the same', async () => {
+    const base = storedWithCable()
+    const patch = base.patches[0]!
+    const cable = { ...patch.cables[0]!, whenFilter: 'has_ref:verification' }
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...base, patches: [{ ...patch, cables: [cable] }],
+      outJacks: [{ jack: OUT_JACK, produced: true, signalCases: [{ canNameActor: false, filters: ['has_ref_task'] }] }],
+    }, { savedCalls })
+    await startEditing(container)
+    const rack = within(container)
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-flow-chip-1')) })
+    const filter = rack.getByTestId<HTMLSelectElement>('pb-cable-when-kind')
+    expect(filter.value).toBe('has_ref:verification')
+    expect(filter.selectedOptions[0]?.disabled).toBe(true)
+    expect(rack.queryByTestId('pb-cable-excl')).toBeNull()
+    expect([...filter.options].some(o => o.value === 'goal:g-beta')).toBe(false)
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-wake-CARRY')) })
+    await act(async () => { fireEvent.click(saveButton()) })
+    await waitFor(() => expect(savedCalls).toHaveLength(1))
+    expect(parseToml(savedCalls[0]!.toml).cables).toMatchObject([
+      { when: 'has_ref:verification', wake: 'carry', exclude_actor: false },
+    ])
   })
 
   it('preserves a stored goal unavailable in the picker when another option changes', async () => {

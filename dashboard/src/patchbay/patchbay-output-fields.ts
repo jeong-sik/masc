@@ -1,80 +1,111 @@
-/** The event on the selected output determines what a filter can inspect.
- * Patchbay_producer.envelope supplies the references. Patchbay_signal.filter_matches_envelope
- * reads verdicts and tool names from the fact itself, not from the references. */
-import type { ParsedFilterKind, ParsedOutJack } from './patchbay-model'
+/** Read the selected output's server contract. A gate or switch forwards
+ * its inputs, so its fields follow the current draft, including unsaved edits. */
+import {
+  parseFilterExpr, parseInJack, parseOutJack, parseSwitchBranches,
+  type LocalOutput, type ParsedOutJack, type PatchbayPatch, type PatchbaySnapshot, type SignalFields,
+} from './patchbay-model'
 
-type Kind = Exclude<ParsedFilterKind, 'custom'>
-const goals = ['has_ref_goal', 'goal'] as const
-const tasks = ['has_ref_task', ...goals] as const
-const submissions = ['has_ref_verification', ...tasks] as const
-const verdicts = ['verdict_approved', 'verdict_rejected', ...submissions] as const
-const addon = ['has_ref_addon_output'] as const
+type Inventory = Pick<PatchbaySnapshot, 'outJacks' | 'localSignals'>
 
-/** A switch or gate passes its input on. A module's "all" output takes the
- * union of its events. Never infer an event from the spelling of a jack ID. */
-export function outputFields(source: ParsedOutJack | null): {
-  readonly filters: readonly Kind[]
-  /** An envelope for this output may name a Keeper as its actor. */
-  readonly canNameActor: boolean
-} {
-  if (!source) return { filters: [], canNameActor: false }
-  const { port, owner } = source
+function localOutput({ owner, port }: ParsedOutJack): LocalOutput | null {
+  if (owner.kind === 'panel' && port.kind === 'all') return 'PANEL_ALL'
   switch (port.kind) {
-    case 'addon_output':
-    case 'addon_action_completed': return { filters: addon, canNameActor: false }
-    case 'goal_event': return { filters: goals, canNameActor: true }
-    case 'task_created':
-    case 'task_claimed':
-    case 'task_started':
-    case 'task_done':
-    case 'task_cancelled':
-    case 'check_passed':
-    case 'check_failed':
-    case 'check_stopped':
-    case 'check_invalid': return { filters: tasks, canNameActor: true }
-    case 'task_submitted': return { filters: submissions, canNameActor: true }
-    case 'verdict_approved': return { filters: ['verdict_approved', ...submissions], canNameActor: true }
-    case 'verdict_rejected':
-    case 'verdict_stopped': return { filters: ['verdict_rejected', ...submissions], canNameActor: true }
-    case 'approval_requested':
-    case 'approval_approved':
-    case 'approval_rejected': return { filters: ['tool', ...tasks], canNameActor: true }
-    case 'tool_called':
-    case 'tool_succeeded':
-    case 'tool_failed': return { filters: ['tool'], canNameActor: true }
-    case 'utility_fire':
-    case 'switch_branch': return { filters: ['tool', ...verdicts, ...addon], canNameActor: true }
-    case 'all':
-      switch (owner.kind) {
-        case 'domain':
-          switch (owner.source) {
-            case 'tasks': return { filters: submissions, canNameActor: true }
-            case 'verifier': return { filters: verdicts, canNameActor: true }
-            case 'goals': return { filters: goals, canNameActor: true }
-            case 'board': return { filters: [], canNameActor: true }
-          }
-        case 'addon': return { filters: addon, canNameActor: false }
-        case 'goal': return { filters: goals, canNameActor: true }
-        case 'tool': return { filters: ['tool'], canNameActor: true }
-        case 'group':
-        case 'keeper': return { filters: ['tool', ...verdicts], canNameActor: true }
-        case 'utility': return { filters: ['tool', ...verdicts, ...addon], canNameActor: true }
-        case 'schedule':
-        case 'panel':
-        case 'walk': return { filters: [], canNameActor: false }
-      }
-    case 'board_event':
-    case 'turn_closed': return { filters: [], canNameActor: true }
-    case 'group_all_idle':
-    case 'schedule_tick':
-    case 'panel_settled':
-    case 'panel_degraded':
-    case 'walk_answered':
-    case 'walk_blocked':
-    case 'walk_failed':
-    case 'connector_message':
-    case 'connector_answer':
-    case 'owner_mention':
-    case 'tool_input': return { filters: [], canNameActor: false }
+    case 'panel_settled': return 'PANEL_SETTLED'
+    case 'panel_degraded': return 'PANEL_DEGRADED'
+    case 'walk_answered': return 'WALK_ANSWERED'
+    case 'walk_blocked': return 'WALK_BLOCKED'
+    case 'walk_failed': return 'WALK_FAILED'
+    default: return null
   }
 }
+
+// A filter on the way into a utility can rule out one of its inputs.
+// A blocked input supplies no fields. An unknown one cannot justify a choice.
+function through(fields: SignalFields, filter: string): SignalFields | null {
+  const { kind, value } = parseFilterExpr(filter)
+  if (kind === 'any') return fields
+  if (kind === 'custom' || !fields.filters.includes(kind)) return null
+  if (kind === 'tool') {
+    if (fields.tools && !fields.tools.includes(value)) return null
+    return { ...fields, tools: [value] }
+  }
+  // A task can link several goals. A match on one does not remove the rest.
+  if (kind === 'goal' && fields.goals && !fields.goals.includes(value)) return null
+  return fields
+}
+
+function combine(inputs: readonly SignalFields[], selected: string): SignalFields | null {
+  if (!inputs.length) return null
+  // Keep all alternatives in the picker. Exclusion concerns only the
+  // Keepers on events that would actually reach the selected recipient.
+  const canNameActor = inputs.some(input => input.canNameActor && through(input, selected) !== null)
+  if (inputs.length === 1) return { ...inputs[0]!, canNameActor }
+  const choices = (filter: 'tool' | 'goal', field: 'tools' | 'goals') => {
+    const carrying = inputs.filter(input => input.filters.includes(filter))
+    if (carrying.some(input => !input[field])) return undefined
+    return [...new Set(carrying.flatMap(input => input[field] ?? []))]
+  }
+  return {
+    canNameActor,
+    filters: [...new Set(inputs.flatMap(input => input.filters))],
+    tools: choices('tool', 'tools'),
+    goals: choices('goal', 'goals'),
+  }
+}
+
+export function signalReader(inventory: Inventory | null) {
+  const offered = new Map(inventory?.outJacks.map(entry => [entry.jack, entry.signalCases]))
+  return (jack: string, draft?: Pick<PatchbayPatch, 'cables' | 'utilities'>, selected = 'any'): SignalFields | null => {
+    const path = new Set<string>()
+    // Keep each event's fields together until every upstream filter ran.
+    // E.g. a group's "all" can carry an author and a verdict, never together.
+    type Cases = readonly SignalFields[] | null
+    const resolved = new Map<string, Cases>()
+    const visit = (address: string): Cases => {
+      if (path.has(address)) return null
+      if (resolved.has(address)) return resolved.get(address) ?? null
+      const source = parseOutJack(address)
+      if (!source) return null
+      const { owner, port } = source
+      if (owner.kind !== 'utility') {
+        const local = localOutput(source)
+        if (local) return inventory?.localSignals?.get(local) ?? null
+        const cases = offered.get(address)
+        if (!cases) return null
+        if (owner.kind === 'tool') return cases.map(fields => ({ ...fields, tools: [owner.name] }))
+        if (owner.kind === 'goal') return cases.map(fields => ({ ...fields, goals: [owner.id] }))
+        return cases
+      }
+      if (!draft) return null
+      const utility = draft.utilities.find(u => u.id === owner.id)
+      const branch = utility?.kind === 'SWITCH' && port.kind === 'switch_branch'
+        ? parseSwitchBranches(utility).find(b => b.name === port.branch)?.filter
+        : utility?.kind === 'GATE' && port.kind === 'utility_fire' ? 'any' : null
+      if (!branch) return null
+      path.add(address)
+      const inputs = new Set<SignalFields>()
+      for (const cable of draft.cables) {
+        const inlet = parseInJack(cable.toJack)
+        if (inlet?.target.kind !== 'utility' || inlet.target.id !== owner.id || inlet.port.kind !== 'utility_trigger') continue
+        const upstream = visit(cable.fromJack)
+        if (!upstream) {
+          path.delete(address)
+          return null
+        }
+        for (const event of upstream) {
+          const incoming = through(event, cable.whenFilter)
+          const passing = incoming && through(incoming, branch)
+          if (passing) inputs.add(passing)
+        }
+      }
+      path.delete(address)
+      const result = [...inputs]
+      resolved.set(address, result)
+      return result
+    }
+    const cases = visit(jack)
+    return cases && combine(cases, selected)
+  }
+}
+
+export type ReadSignal = ReturnType<typeof signalReader>

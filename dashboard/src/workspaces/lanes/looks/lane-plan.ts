@@ -6,6 +6,7 @@
  * answer.
  */
 
+import { signalReader } from '../../../patchbay/patchbay-output-fields'
 import { moduleAddrKey } from '../../../lib/patchbay-address'
 import {
   cableDelivery, createEmptyPatch, judgesToolCalls, newCable, nextUniqueSlug, parseOutJack, reachedMembers, repointed,
@@ -79,7 +80,7 @@ function refusedBy(reasons: readonly (LineRefusal | null)[]): PlanNo {
 function addLine(
   patches: PatchbaySnapshot, flow: PatchbayPatch, isNew: boolean, jack: string, keeper: string, answers: Answers,
 ): Plan {
-  const added = newCable(flow.cables, jack, keeperInbox(keeper))
+  const added = newCable(flow.cables, jack, keeperInbox(keeper), { fields: signalReader(patches)(jack, flow) })
   const wakes = wakeOptionsFor(added)
   const beside = flow.cables.filter((cable) => cable.fromJack === jack && cableDelivery(cable)?.kind === 'keeper'
     && wakes.some((wake) => wake.mode === cable.wake))

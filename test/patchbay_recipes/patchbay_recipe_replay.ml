@@ -84,7 +84,18 @@ let example scene (source : F.out_jack) =
   | Some (For_task make) -> make ~actor:(Some member) ~goal
   | Some (For_verdict make) -> make ~producer:(Some member) ~goal
   | Some (For_work make | For_check make) -> make ~keeper_name:sender ~goal
-  | Some (For_member make) -> make ~keeper_name:sender
+  | Some (For_member make) -> (
+      match make ~keeper_name:sender with
+      | P.Approval_moved approval ->
+          (* A tool request made while processing the contract. The unlinked
+             and unread controls below keep this same Task and request. *)
+          P.Approval_moved
+            { approval with task = Some ("contract-review", P.Goals_linked [scene.goal_id]) }
+      | Keeper_turn_closed _ as turn -> turn
+      | Task_moved _ | Verdict_given _ | Tool_settled _ | Schedule_due _
+      | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle _
+      | Goal_recorded _ | Board_moved _ | Panel_finished _ | Walk_finished _
+      | Check_finished _ -> failwith "Unexpected group member event")
   | Some (For_schedule _) | None ->
       failwith ("No independent example for " ^ F.out_jack_to_string source)
 
@@ -94,7 +105,9 @@ let relink : P.t -> (P.task_goals -> P.t) option = function
   | Task_moved row -> Some (fun goals -> P.Task_moved {row with goals})
   | Verdict_given row -> Some (fun goals -> P.Verdict_given {row with goals})
   | Check_finished row -> Some (fun goals -> P.Check_finished {row with goals})
-  | Tool_settled _ | Keeper_turn_closed _ | Approval_moved _ | Schedule_due _
+  | Approval_moved ({task = Some (id, _); _} as row) ->
+      Some (fun goals -> P.Approval_moved {row with task = Some (id, goals)})
+  | Tool_settled _ | Keeper_turn_closed _ | Approval_moved {task = None; _} | Schedule_due _
   | Addon_output_committed _ | Addon_action_completed _ | Group_all_idle _
   | Goal_recorded _ | Board_moved _ | Panel_finished _ | Walk_finished _ -> None
 

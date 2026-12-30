@@ -2,11 +2,11 @@ import { html } from '../../../lib/html'
 import type { PlanEffect, Rehearsal, TrialResult } from '../../../api/patchbay-plan-wire'
 import { parseGate, gateText, type Gate } from '../../../patchbay/patchbay-gate'
 import {
-  humanGateLabel, parseFilterExpr, parseInJack, parseOutJack, receiverLabel, shortJackLabel, verdictBranch,
+  humanGateLabel, parseFilterExpr, parseInJack, parseOutJack, receiverLabel, shortJackLabel,
   type PatchbayCable,
 } from '../../../patchbay/patchbay-model'
 import { outcomes } from '../patchbay-trial-outcomes'
-import { verifierInput, type Ports } from './ports'
+import { sampleBranch, type Ports } from './ports'
 import type { Composition, RecipientField } from './wiring'
 
 function gateLabel(gate: Gate, ports: Ports): string {
@@ -68,12 +68,12 @@ function Decision({ result, cable, title, ports, split }: {
   const { sample } = result
   const target = parseInJack(cable.toJack)?.target
   const source = parseOutJack(sample.from)
-  const direct = input.fromJack === sample.from || (input.fromJack === ports.verdictSource && verifierInput(sample.from, ports))
-  const excluded = direct && (source?.owner.kind === 'domain' || source?.port.kind === 'task_submitted' || source?.port.kind === 'task_created')
+  const branch = sampleBranch(sample.from, ports)
+  const direct = input.fromJack === sample.from || (input.fromJack === ports.verdictSource && branch !== null)
+  const excluded = direct && ports.readSignal(sample.from, undefined, input.whenFilter)?.canNameActor
     && cable.excludeActor && target?.kind === 'keeper' && target.name === sample.actor
   const scope = direct && source?.port.kind !== 'goal_event' && filter.kind === 'goal' && filter.value !== sample.goalId
-  const otherBranch = arm && result.byCable.get(input.id)?.some(e => e.kind === 'forward')
-    && arm !== (source?.port.kind === 'verdict_approved' ? verdictBranch.approved : verdictBranch.rejected)
+  const otherBranch = arm && branch && arm !== branch && result.byCable.get(input.id)?.some(e => e.kind === 'forward')
   return html`
     <div className="pb-trial-decision">
       <small>${title}</small>
@@ -99,9 +99,10 @@ export function TrialReport({ answer, composition, ports, revise }: {
   if (answer.kind !== 'rehearsed') return html`<p role="alert">이 초안의 시험 결과를 확인할 수 없습니다.</p>`
   const primary = column(answer.sample)
   const other = answer.withoutGoal && column(answer.withoutGoal)
-  const split = verifierInput(answer.sample.from, ports) ? composition.verdictSplit : null
+  const branch = sampleBranch(answer.sample.from, ports)
+  const split = branch ? composition.verdictSplit : null
   const selected = (c: PatchbayCable) => c.fromJack === answer.sample.from
-    || (c.fromJack === ports.verdictSource && verifierInput(answer.sample.from, ports))
+    || (c.fromJack === ports.verdictSource && branch !== null)
   const visible = composition.patch.cables.filter(c => {
     const owner = parseOutJack(c.fromJack)?.owner
     return selected(c) || primary.byCable.has(c.id) || other?.byCable.has(c.id)

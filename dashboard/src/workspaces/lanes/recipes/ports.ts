@@ -1,12 +1,13 @@
 /** Only jacks the current reader was offered, never addresses inferred from old cables. */
+import { signalReader } from '../../../patchbay/patchbay-output-fields'
 import { moduleAddrKey } from '../../../lib/patchbay-address'
 import {
-  humanModuleTitle, parseOutJack, outEventLabel,
+  humanModuleTitle, parseOutJack, outEventLabel, verdictBranch,
   type ParsedOutPort, type PatchbayGroup, type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
 import type { Signal } from './catalog'
 
-export type Inventory = Pick<PatchbaySnapshot, 'outJacks' | 'groups' | 'configuredKeeperNames' | 'templates'>
+export type Inventory = Pick<PatchbaySnapshot, 'outJacks' | 'localSignals' | 'groups' | 'configuredKeeperNames' | 'templates'>
   & Partial<Pick<PatchbaySnapshot, 'availableAddons'>>
 
 export interface Choice {
@@ -82,7 +83,9 @@ function signal(port: ParsedOutPort): Signal | null {
   }
 }
 
-export function indexPorts({ outJacks, groups, configuredKeeperNames, availableAddons }: Inventory) {
+export function indexPorts(inventory: Inventory) {
+  const { outJacks, groups, configuredKeeperNames, availableAddons } = inventory
+  const readSignal = signalReader(inventory)
   const from = new Map<Signal, Output[]>()
   const goals = new Set<string>()
   const targets = new Map<string, Target>()
@@ -109,7 +112,10 @@ export function indexPorts({ outJacks, groups, configuredKeeperNames, availableA
     if (!produced) continue
     const out = parseOutJack(jack)
     if (!out) continue
-    if (out.owner.kind === 'domain' && out.owner.source === 'verifier' && out.port.kind === 'all') verdictSource = jack
+    if (out.owner.kind === 'domain' && out.owner.source === 'verifier' && out.port.kind === 'all') {
+      const filters = readSignal(jack)?.filters
+      if (filters?.includes('verdict_approved') && filters.includes('verdict_rejected')) verdictSource = jack
+    }
     if (out.owner.kind === 'goal') goals.add(out.owner.id)
     const kind = signal(out.port)
     if (kind === null) continue
@@ -126,12 +132,20 @@ export function indexPorts({ outJacks, groups, configuredKeeperNames, availableA
     bucket.push({ value: jack, family, label: `${source} · ${outEventLabel(out)}` })
     from.set(kind, bucket)
   }
-  return { from, targets, names, goals, groups, keepers: configuredKeeperNames ?? [], verdictSource }
+  return { readSignal, from, targets, names, goals, groups, keepers: configuredKeeperNames ?? [], verdictSource }
 }
 
 export type Ports = ReturnType<typeof indexPorts>
 
-export function verifierInput(source: string, ports: Ports): boolean {
+/** Only a concrete verifier event can choose an arm. The combined stream
+ * and other inputs do not encode a verdict. */
+export function sampleBranch(source: string, ports: Ports) {
   const jack = parseOutJack(source)
-  return ports.verdictSource !== null && jack?.owner.kind === 'domain' && jack.owner.source === 'verifier'
+  if (!ports.verdictSource || jack?.owner.kind !== 'domain' || jack.owner.source !== 'verifier') return null
+  switch (jack.port.kind) {
+    case 'verdict_approved': return verdictBranch.approved
+    case 'verdict_rejected':
+    case 'verdict_stopped': return verdictBranch.rejected
+    default: return null
+  }
 }

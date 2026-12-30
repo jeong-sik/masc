@@ -12,7 +12,7 @@ import { exampleOutput, recipePorts } from '../../src/workspaces/lanes/patchbay-
 import { shippedPatchTemplates } from '../../src/workspaces/lanes/patchbay-server-presets.test-fixture'
 import { events, modules, panelPart, recipes, steps, type Recipe, type Signal } from '../../src/workspaces/lanes/recipes/catalog'
 import { panelsOf } from '../../src/workspaces/lanes/recipes/panels'
-import { canSplit, compose, newRoute, scopedSignals, type Route } from '../../src/workspaces/lanes/recipes/wiring'
+import { canFilterGoal, canScopeRoute, canSplit, compose, newRoute, type Route } from '../../src/workspaces/lanes/recipes/wiring'
 
 const suggested = new Set(recipes.flatMap(r => r.wires.map(([signal]) => signal)))
 const remaining = (Object.keys(exampleOutput) as Signal[]).filter(signal => !suggested.has(signal))
@@ -33,8 +33,9 @@ function scenario(recipe: Recipe) {
   assert.ok(signals.length > 0, id)
   const split = signals.includes('pass') && signals.includes('reject')
   assert.equal(canSplit(routes, ports), split, id)
+  const goal = routes.some(route => canScopeRoute(route, ports, split)) ? 'pilot' : ''
   const draft = compose({
-    recipe, id, ports, routes, base: null, taken: [], panels: [], panel: null, isAdmin: false, goal: 'pilot', split,
+    recipe, id, ports, routes, base: null, taken: [], panels: [], panel: null, isAdmin: false, goal, split,
   })
   if (!draft.ok) throw new Error(id + ' · ' + draft.reason)
   // Deliberately drive the intended port, even if the UI picked a different one.
@@ -71,7 +72,7 @@ function verify(recipe: Recipe, signal: Signal, observed: Observation, split: bo
   assert.equal(observed.enabled.filter(d => d.kind === 'forward').length, viaSwitch ? 1 : 0, where)
   assert.equal(observed.enabled.length, wakes.length + Number(viaSwitch), where)
   for (const decision of observed.enabled) assert.equal(decision.cables.length, 1, where)
-  if (scopedSignals.has(signal)) {
+  if (canFilterGoal(ports, exampleOutput[signal])) {
     assert.deepEqual(observed.withoutGoal, [], where + ' · unlinked')
     assert.deepEqual(observed.otherGoal, [], where + ' · different Goal')
     assert.deepEqual(observed.unreadGoal?.map(d => d.kind), expected.map(() => 'links_unread'), where + ' · unread')
@@ -210,7 +211,7 @@ const exercises = [...course, ...comparisons].map(({ task, input }, i) => {
       assert.deepEqual(actual.sort(), expected.sort(), where + ' · goal=' + goal)
     }
     compare(task.selections.scope, row.enabled)
-    if (scopedSignals.has(signal.signal)) {
+    if (canFilterGoal(coursePorts, signal.from)) {
       assert.ok(row.withoutGoal && row.otherGoal && row.unreadGoal, where + ' · missing Goal controls')
       compare('', row.withoutGoal)
       compare('elsewhere', row.otherGoal)

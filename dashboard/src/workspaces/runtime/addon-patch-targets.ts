@@ -201,7 +201,7 @@ function RoutingEditor({
       if (routesLocked) return
       const to = event.currentTarget.value
       if (!outputs.has(from) || !people.some(p => p.jack === to && p.members?.length !== 0)) return
-      const next = retarget(draft, base, from, to, old)
+      const next = retarget(snapshot, draft, base, from, to, old)
       if (!next) return
       const cable = old ? next.cables.find(c => c.id === old.id) : next.cables.at(-1)
       if (!cable) return

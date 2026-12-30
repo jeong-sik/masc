@@ -1,4 +1,5 @@
 // What the tests of the rack share: a snapshot, a transport, the mounted rack and the ways to press it.
+import { exampleSignals } from './patchbay-example-signals'
 import { afterEach, beforeEach, expect, vi } from 'vitest'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { h } from '../../lib/html'
@@ -107,6 +108,15 @@ export function makeMockTransport(
 
 export const blankRackSnapshot = (): PatchbaySnapshot => ({
   ...makeFixtureSnapshot(),
+  outJacks: [
+    { jack: OUT_JACK, produced: true, signalCases: [exampleSignals.submission] },
+    { jack: 'group:builders.out.task_submitted', produced: true, signalCases: [exampleSignals.submission] },
+    { jack: 'group:builders.out.all_idle', produced: true, signalCases: [exampleSignals.idle] },
+    { jack: 'schedule:morning.out.tick', produced: true,
+      signalCases: [{ canNameActor: false, filters: ['has_ref_schedule_occurrence'] }] },
+    { jack: 'addon:run1/wkbl.out.summary', produced: true, signalCases: [exampleSignals.publication] },
+    { jack: 'addon:run1/wkbl.out.task_submitted', produced: true, signalCases: [exampleSignals.publication] },
+  ],
   patches: [{
     id: 'blank-rack',
     revision: 'blank-original',

@@ -6,7 +6,7 @@ import {
   type PatchbayPatch, type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
 import { outcomes } from '../patchbay-trial-outcomes'
-import { indexPorts, verifierInput, type Ports } from './ports'
+import { indexPorts, sampleBranch, type Ports } from './ports'
 import { contextOf, ServerEvent, trialRoster, type ServerTrial } from './server-event'
 import './review-trial.css'
 
@@ -69,7 +69,7 @@ export function ReviewTrial({ trial, snapshot, before, draft, baseline }: Review
     const wired = new Set([...before.cables, ...draft.cables].map(c => c.fromJack))
     const all = ports.verdictSource !== null && wired.has(ports.verdictSource)
     return snapshot.outJacks.flatMap(({ jack, produced }) => {
-      if (!produced || (!wired.has(jack) && !(all && verifierInput(jack, ports)))) return []
+      if (!produced || (!wired.has(jack) && !(all && sampleBranch(jack, ports) !== null))) return []
       const context = contextOf(jack)
       return context ? [{ jack, context }] : []
     })

@@ -32,9 +32,10 @@ async function checkPanelPicker({ page, course, pick, capture, size }) {
     const response = await route.fetch()
     const json = await response.json()
     json.data.patchbay.templates = templates
+    const signalCases = [{ canNameActor: true, filters: [], references: ['BOARD_POST'] }]
     json.data.patchbay.outJacks = [
-      { jack: 'board:work.out.post_published', produced: true },
-      { jack: 'board:work.out.comment_published', produced: true },
+      { jack: 'board:work.out.post_published', produced: true, signalCases },
+      { jack: 'board:work.out.comment_published', produced: true, signalCases },
     ]
     await route.fulfill({ response, json })
   }

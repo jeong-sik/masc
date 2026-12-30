@@ -1,5 +1,6 @@
 /** Plugging a cable from a 내보냄 jack into a 받음 jack, by two presses or by a drag. */
 
+import type { ReadSignal } from '../../patchbay/patchbay-output-fields'
 import { useCallback, useMemo, useRef } from 'react'
 import { inJack, outJack } from '../../lib/patchbay-address'
 import { toolBranch, type ToolConnection } from '../../patchbay/patchbay-tool-branch'
@@ -27,6 +28,7 @@ import { inactiveOutput } from './patchbay-rack-status'
 import type { SignalPreview } from './patchbay-signal-preview'
 
 export interface CableConnectionInput {
+  readonly readSignal: ReadSignal
   readonly desk: RackDraft
   readonly focus: CableFocus
   readonly forms: RackForms
@@ -115,7 +117,7 @@ export function useCableConnection(input: CableConnectionInput) {
       )
       return false
     }
-    const wire = newCable(cables, fromJack, toJack)
+    const wire = newCable(cables, fromJack, toJack, { fields: input.readSignal(fromJack, { cables, utilities }) })
     const { added, append } = review ? toolBranch(wire, review)
       : { added: wire, append: (lines: readonly PatchbayCable[]) => [...lines, wire] }
     const patchId = draft?.id ?? nextUniqueSlug('patch', takenPatchIds)

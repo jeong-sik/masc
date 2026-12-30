@@ -6,7 +6,6 @@
  * without relying on unsafe wire casts or silent unknown-value fallbacks.
  */
 
-import { outputFields } from './patchbay-output-fields'
 import { declaresGuestList, writerFilterLabel } from './patchbay-writer-filter'
 import { channelFilterLabel, isChannelFilter, NO_CHANNEL_YET, type ChannelNames } from './patchbay-channel-filter'
 import { effectFilterLabel, isEffectFilter } from './patchbay-effect-filter'
@@ -561,10 +560,26 @@ export interface PatchbayAddonPort {
   readonly outJacks: readonly PatchbayOutJack[]
 }
 
-/** A 내보냄 jack the server offers, and whether something on the server rings it. */
+export type SignalFilter = Exclude<ParsedFilterKind, 'any' | 'custom'>
+
+export interface SignalFields {
+  readonly canNameActor: boolean
+  readonly filters: readonly SignalFilter[]
+  /** A named tool or goal remains fixed even across utility connections. */
+  readonly tools?: readonly string[]
+  readonly goals?: readonly string[]
+}
+
+export type LocalOutput =
+  | 'PANEL_ALL' | 'PANEL_SETTLED' | 'PANEL_DEGRADED'
+  | 'WALK_ANSWERED' | 'WALK_BLOCKED' | 'WALK_FAILED'
+
+/** The full workspace query includes the signal fields. A shelf listing
+ * only needs the address and availability. Missing fields mean unknown. */
 export interface PatchbayOutJack {
   readonly jack: string
   readonly produced: boolean
+  readonly signalCases?: readonly SignalFields[]
 }
 
 export interface PatchbayGoalThroughput {
@@ -638,6 +653,7 @@ export interface PatchbaySnapshot {
   readonly availableAddons: readonly PatchbayAddonPort[]
   /** Every out jack the server offers on this rack, with whether something rings it. */
   readonly outJacks: readonly PatchbayOutJack[]
+  readonly localSignals?: ReadonlyMap<LocalOutput, readonly SignalFields[]>
   readonly configuredKeeperNames?: readonly string[]
   readonly outsideTextPolicy?: {
     readonly readable: boolean
@@ -973,12 +989,12 @@ export function cableTouches(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>, 
 }
 
 /**
- * null means this output cannot name an actor. A fresh wire may skip the
+ * null means the output is not known to name an actor. A fresh wire may skip the
  * sender only when the event can actually identify one. Default to skipping
  * them for a single group seat, unless the operator has chosen otherwise.
  */
-export function actorExclusion(fromJack: string, toJack: string | null, chosen: boolean | null): boolean | null {
-  if (!outputFields(parseOutJack(fromJack)).canNameActor) return null
+export function actorExclusion(fields: SignalFields | null, toJack: string | null, chosen: boolean | null): boolean | null {
+  if (!fields?.canNameActor) return null
   if (chosen !== null) return chosen
   const port = toJack === null ? null : parseInJack(toJack)?.port.kind
   return port === 'group_dispatch_one' || port === 'group_route_owner'
@@ -989,7 +1005,7 @@ export function newCable(
   existing: readonly PatchbayCable[],
   fromJack: string,
   toJack: string,
-  settings?: { readonly excludeActor: boolean | null },
+  settings?: { readonly fields: SignalFields | null; readonly excludeActor?: boolean | null },
 ): PatchbayCable {
   return {
     id: nextUniqueSlug('cable', existing.map((c) => c.id)),
@@ -997,7 +1013,7 @@ export function newCable(
     toJack,
     wake: 'NOW',
     whenFilter: bringsOwnerMentions({ fromJack }) ? NO_CHANNEL_YET : 'any',
-    excludeActor: actorExclusion(fromJack, toJack, settings?.excludeActor ?? null) ?? false,
+    excludeActor: actorExclusion(settings?.fields ?? null, toJack, settings?.excludeActor ?? null) ?? false,
     gate: null,
     lastSubjectKey: null,
     lastFiredAt: null,
@@ -2096,6 +2112,8 @@ export function domainSourceLabel(source: PatchbayDomainSource): string {
 }
 
 export function humanFilterLabel(filter: string, channelNames?: ChannelNames): string {
+  const reference = referenceFilter(filter.trim())
+  if (reference) return referenceLabels[reference]
   switch (filter.trim()) {
     case '':
     case 'any':
@@ -2104,20 +2122,6 @@ export function humanFilterLabel(filter: string, channelNames?: ChannelNames): s
       return '승인 판정만'
     case 'verdict:rejected':
       return '반려 판정만'
-    case 'has_ref:task':
-      return '작업 참조 포함'
-    case 'has_ref:goal':
-      return '목표 참조 포함'
-    case 'has_ref:verification':
-      return '검증 참조 포함'
-    case 'has_ref:addon_output':
-      return 'Add-on 출력 포함'
-    case 'has_ref:board_post':
-      return 'Board 글 포함'
-    case 'has_ref:schedule_occurrence':
-      return '예약 회차 참조 포함'
-    case 'has_ref:check':
-      return '검사 참조 포함'
     default:
       if (isEffectFilter(filter)) return effectFilterLabel(filter)
       return isChannelFilter(filter) ? channelFilterLabel(filter, channelNames) : writerFilterLabel(filter, channelNames)
@@ -2798,14 +2802,49 @@ export function encodeGateExpr(expr: ParsedGateExpr, optional = false): string |
   }
 }
 
+/** One codec for the picker's typed reference kinds and the stored TOML. */
+export const referenceExpressions = {
+  has_ref_task: 'has_ref:task',
+  has_ref_goal: 'has_ref:goal',
+  has_ref_verification: 'has_ref:verification',
+  has_ref_addon_output: 'has_ref:addon_output',
+  has_ref_board_post: 'has_ref:board_post',
+  has_ref_panel_run: 'has_ref:panel_run',
+  has_ref_schedule_occurrence: 'has_ref:schedule_occurrence',
+  has_ref_walk_result: 'has_ref:walk_result',
+  has_ref_check: 'has_ref:check',
+} as const
+
+type ReferenceFilter = keyof typeof referenceExpressions
+
+export const referenceLabels: Record<ReferenceFilter, string> = {
+  has_ref_task: '작업 참조 포함',
+  has_ref_goal: '목표 참조 포함',
+  has_ref_verification: '검증 참조 포함',
+  has_ref_addon_output: 'Add-on 출력 포함',
+  has_ref_board_post: '게시판 원글 포함',
+  has_ref_panel_run: '심의 기록 포함',
+  has_ref_schedule_occurrence: '예약 회차 참조 포함',
+  has_ref_walk_result: '탐색 답변 포함',
+  has_ref_check: '검사 참조 포함',
+}
+
+function referenceFilter(text: string): ReferenceFilter | undefined {
+  for (const kind in referenceExpressions) {
+    if (isReferenceFilter(kind) && referenceExpressions[kind] === text) return kind
+  }
+  return undefined
+}
+
+function isReferenceFilter(kind: string): kind is ReferenceFilter {
+  return Object.hasOwn(referenceExpressions, kind)
+}
+
 export type ParsedFilterKind =
   | 'any'
   | 'verdict_approved'
   | 'verdict_rejected'
-  | 'has_ref_task'
-  | 'has_ref_goal'
-  | 'has_ref_verification'
-  | 'has_ref_addon_output'
+  | ReferenceFilter
   | 'tool'
   | 'goal'
   | 'custom'
@@ -2818,6 +2857,8 @@ export interface ParsedFilterExpr {
 
 export function parseFilterExpr(raw: string): ParsedFilterExpr {
   const trimmed = raw.trim()
+  const kind = referenceFilter(trimmed)
+  if (kind) return { kind, value: '', raw: trimmed }
   switch (trimmed) {
     case '':
     case 'any':
@@ -2826,14 +2867,6 @@ export function parseFilterExpr(raw: string): ParsedFilterExpr {
       return { kind: 'verdict_approved', value: '', raw: trimmed }
     case 'verdict:rejected':
       return { kind: 'verdict_rejected', value: '', raw: trimmed }
-    case 'has_ref:task':
-      return { kind: 'has_ref_task', value: '', raw: trimmed }
-    case 'has_ref:goal':
-      return { kind: 'has_ref_goal', value: '', raw: trimmed }
-    case 'has_ref:verification':
-      return { kind: 'has_ref_verification', value: '', raw: trimmed }
-    case 'has_ref:addon_output':
-      return { kind: 'has_ref_addon_output', value: '', raw: trimmed }
     default:
       if (trimmed.startsWith('tool:')) {
         return { kind: 'tool', value: trimmed.slice('tool:'.length).trim(), raw: trimmed }
@@ -2847,6 +2880,7 @@ export function parseFilterExpr(raw: string): ParsedFilterExpr {
 
 /** Only an explicit "all signals" choice may broaden a filter to any. */
 export function encodeFilterExpr(expr: ParsedFilterExpr): string | null {
+  if (isReferenceFilter(expr.kind)) return referenceExpressions[expr.kind]
   switch (expr.kind) {
     case 'any':
       return 'any'
@@ -2854,14 +2888,6 @@ export function encodeFilterExpr(expr: ParsedFilterExpr): string | null {
       return 'verdict:approved'
     case 'verdict_rejected':
       return 'verdict:rejected'
-    case 'has_ref_task':
-      return 'has_ref:task'
-    case 'has_ref_goal':
-      return 'has_ref:goal'
-    case 'has_ref_verification':
-      return 'has_ref:verification'
-    case 'has_ref_addon_output':
-      return 'has_ref:addon_output'
     case 'tool':
       return expr.value.trim().length > 0 ? `tool:${expr.value.trim()}` : null
     case 'goal':

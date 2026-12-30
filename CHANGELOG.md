@@ -1,5 +1,421 @@
 ## [Unreleased]
 
+## [0.95.1] - 2026-12-30
+
+Version 0.95.0 was prepared and tagged but never published.
+
+### Upgrade notes
+
+- **Rename `[typesafeai]` to `[system_one]` in `runtime.toml` before starting 0.95.1.** The 0.93.1 and 0.94.0 default files include `[typesafeai]` even if you never set a decision key, and an upgrade keeps your existing file. If the old header remains, the server opens model setup without starting Keepers. Work on a private copy: rename the table and any destination headers, keep the job switches and `excluded_keepers`, and remove destinations you no longer want. Stop the old server, wait until it releases the workspace and only then replace the live file. Follow [the ordered steps](https://github.com/jeong-sik/masc/blob/v0.95.1/docs/INSTALL.md#moving-decision-settings-to-system-one) for both the upgrade and a rollback. (#64609)
+- 0.95.1 adds no decision server of its own. Set `system_one.order` to an existing model order, name decision servers explicitly or give one job its own route. Without a route the Board skips the first judgment and uses its full judgment. (#64609)
+- **Resolve every pending approval for Keepers using Codex or an ACP client before upgrading** (Kimi Code, Mistral Vibe, Grok Build, Antigravity or Muse Code). Tool descriptions changed since 0.94.0, so those approvals cannot resume in the original client conversation. If you have already upgraded, check what the earlier request completed and continue only the remaining work.
+- **Replace the server before opening the new TUI or dashboard.** Against an older server, the new TUI cannot open the PR list, and the Pulse shell request is refused as a whole. Monthly spend, the new schedule hold reasons and model reasoning choices also need the new server. The dashboard shows a reopened Goal as unconfirmed when the server does not report `noop`, and does not resend a refused write when the server gives no reason code. (#64694, #64697, #64737, #64754, #64812, #64894, #64900, #64901)
+- **Check apps and scripts that read `Query.keeperEfficiency` before switching servers.** If a required monthly rate or `toolMs` cannot be calculated, the whole GraphQL response can be lost, including healthy Keeper rows. Move those clients to a query both servers accept, switch the server, then enable the new fields. [The upgrade guide](https://github.com/jeong-sik/masc/blob/v0.95.1/docs/INSTALL.md#upgrade-and-recovery) has the queries. (#64880)
+- **Add Bot to your own Slack rules that ask before acting on outside text.** Messages newly received from other apps now carry a bot identity. A rule that selects only the existing writers will not ask for approval on them. Keep the existing selections for older messages and add **Bot**. The built-in `connector-path-reviewed` and `outside-text-guard` templates already include it. (#64746, #64772)
+- A queued Slack request that fails because its original message cannot be read does not run again automatically. Once storage recovers, check the timeline and resend only the failed requests. A bot must start a new thread. (#64772)
+- **Before rolling back to 0.94.0, finish the work that is still waiting and keep a backup from before the upgrade.**
+  - Finish deliberations waiting for delivery, their follow-ups and their webhooks. 0.94.0 cannot read the new deliberation records. (#64710)
+  - Restore the Keeper stores saved before the upgrade. 0.94.0 cannot read compacted conversations that contain the new delegation references. (#64621)
+  - Finish pending Slack mention replies before both a rollback and a later upgrade. 0.94.0 keeps the mention list but drops its grant record on save. (#64683)
+  - After a rollback, Keeper tool statistics can count held calls as successes again. (#64689)
+- Run `masc document-renderer-setup` again after upgrading a server that exports artifacts or Hangul documents. The rebuilt Docker image includes a browser, so it is larger, and exported files show the new charts. (#64666, #64715)
+- If a host Soloist wrapper uses the `bin/soloist` form, update it to exit with code 0 and print `{"ok":true}` once on standard output. A wrapper that returns only an exit code is no longer treated as successful. (#64785)
+- Update the Linux Compute worker together with the Compute add-on. (#64684)
+- To offer visual radio, update the public receiver to the same package as the station. Register a recording for each channel before turning on HLS in the console. (#64615)
+- `masc-cost --json` returns null for a `*_known` value when no amount or token count was observed. Read it with `cost_complete`, `tokens_complete` and the missing and conflicting counts. `--log` now fails without writing if both the token counts and the amount are omitted, or if a report-only option is given. The monthly cache is rebuilt from the existing ledger on first read. (#64898, #64901)
+- Existing Mac shared-folder registrations remain readable. A restart or remount can disconnect registrations that use a device number. (#64585)
+  - Before you migrate a registration or roll it back, open Shared Storage settings in the dashboard while the original registration is still present. Record only currently effective grants and their access levels. Skip any grant marked with an identity or worker warning. Confirm that each Keeper is the same identity and that each Lane has the same installation and worker revision. Recheck immediately before restoring access, including when passing Keeper grants to `masc storage set`. Leave out any grant whose original grantee or current eligibility you cannot verify.
+  - To migrate to UUID registration, re-register the same folder with `masc storage set` and the verified Keeper grants. This replaces the registration and clears Lane grants. Restore the verified Lane grants in Shared Storage settings, then check access before resuming Lane jobs. Keep the existing registration if you cannot safely inspect or restore its grants.
+  - To roll back to a version that cannot read UUID registrations, apply the same checks before removing them. Re-register with the older version and restore only the grants that still meet those checks.
+
+### Experimental
+
+- Administrators can update the guest executable on an idle managed Firecracker worker from Sandboxes. The update keeps the guest image, Keeper disks and assignments and verifies a guest command before reporting success. Replacing a real worker and recovering from a failed replacement have not been exercised end to end, so try it first on a worker you can recreate. (#64766)
+
+### Added
+
+- Pass both Task and verification IDs to `masc_task_history` with `limit=0` to
+  see a submission's decision, its authority and explicit links to other
+  versions without loading the notes. A pending submission's replacement is
+  distinguished from a correction after rejection. (#64780)
+- The Music Studio programs for recording, playback and MIDI devices run on Linux through ALSA, on x86-64 and ARM64. `scripts/install-alphatex.sh` takes them from the release of its checkout, so no Swift toolchain is needed. MIDI 2.0 needs kernel 6.5 and alsa-lib 1.2.10. Opening a Cubase project in Cubase stays on macOS. Playback and recording were checked on x86-64 with a virtual sound card. The ARM64 programs were built, installed and started, but their sound was not checked, and no physical speaker or microphone was used. (#64597)
+- 게시한 산출물을 [PDF, HWPX, HWP, DOCX, PPTX, XLSX, Markdown, HTML 파일로 내보냅니다](docs/guides/artifact-export.ko.md). `data-masc-chart` 차트는 PDF에 그대로 그려지고, 문서와 Markdown에는 그림과 원본 표로 들어갑니다.
+- 산출물의 `data-masc-chart` 표를 누적 막대(`stacked`), 영역(`area`), 히트맵(`heatmap`)으로도 그립니다.
+- The connector timeline has a Messages only filter. It shows incoming and outgoing channel messages together, even when webhooks fill the latest page, and keeps the previous webhook setting.
+- 공유 기억 정리가 모델을 기다릴 때 운영자는 대기 직전의 자리 사용량과 대기 요청 수를 확인할 수 있습니다. 같은 등급의 요청 수와 실행 순서를 정하는 규칙도 함께 표시합니다.
+- 공유 기억 정리 중 요청을 거두면 운영자가 직전 정리에서 읽기 범위 변경, 정리 중단·재시작, 모델 구성 변경, 기억 저장소의 쓰기 알림을 구분해 볼 수 있습니다.
+- In Design Studio, open **요소 속성** to choose an element by name or select it on the drawing. X and Y describe its top left in the original drawing, even when zoomed. A placement proposal shows its previous and proposed positions.
+- Administrators can prepare an offline Firecracker workspace, verify a guest or turn off automatic assignment for new Keepers in the Sandboxes dashboard. The resource monitor shows the managed Linux worker's CPU, memory, disk and running guests without waking an idle workspace.
+- Received Prompts shows how a resumed Codex turn refreshed its System instructions and which identified context blocks the host sent in full, sent in part, or left out after prior delivery.
+- 대시보드의 지식 → 세계 헌법에서 표지를 골라 Keeper들이 쓴 조문을 읽을 수 있습니다. 변경 연표에서 당시 판본을 펼치고 Board 대화와 촛불 의석에서 누가 어떤 말을 보탰는지 살펴볼 수 있습니다. 고른 장정은 판본 링크에 남고, 원장 정보에서 조항 ID와 근거를 복사할 수 있습니다.
+- 워크플로 그림에서 흐름과 Goal을 숨기거나 선택한 항목만 볼 수 있습니다. Keeper, 그룹, 활동 상태로도 좁힐 수 있으며 이 브라우저에서 계정과 워크스페이스별로 선택을 기억합니다.
+- Open note properties from the piano roll or score with I. Enter applies, Escape cancels, and Ctrl+S or Command+S saves the edit. Invalid values leave the project untouched.
+- Music Studio shows the bar and beat alongside an absolute tick position. The note inspector can switch between quarter notes and exact MIDI ticks for start and duration without applying a pending edit.
+- Drag either way on the Music Studio piano roll ruler to set a loop. L toggles A–B and Shift + L repeats the selected bars. Selected bars follow notes through moves and undo.
+- Music Studio keeps the active note visible when you zoom, move it or undo. Use Z for larger keys, Alt + wheel to zoom around the pointer, Shift + wheel to pan and F to find the selection. Shift + arrow keys change note lengths or move by octaves.
+- Music Studio shows the pitch, bar, beat, length and velocity below the piano roll. Dragging shows where the note would land, including snap and group limits. Esc cancels the preview.
+- Music Studio lets you switch tracks in the editor even with the track list collapsed. The piano roll finds the register of the current passage. In the arrangement, use Up and Down on a track name or lane, or Home and End to jump to the first and last tracks.
+- Open **Lanes → Patchbay course** to practise 11 guided lessons or any of 99 business scenarios. Predict which routes open, compare conditions and edit a disabled example without changing a live patch. This browser remembers solved exercises separately for each account and workspace.
+- Open the Patchbay manual from the rack to try wiring, approval rules, judge splits and signal tracing without changing your draft. Search the guide and seven example patches, share a chapter, or practise routing tool failures and successes in a separate tab.
+- Patchbay shows how long a delivered input has waited as of the last read, which other turn is in progress on the same Keeper and how many tool calls still await results. Approvals remain scoped to the turn that received the input. After the turn ends, the trace shows its recorded results.
+- Test a Patchbay recipe before saving it. Compare the same event with and without a Goal, inspect delivery and withholding decisions, and choose alternate recipients for closed gates and failed panels. The recipe browser links selected cases to public operating procedures and research.
+- Filter Patchbay recipes by source, available outputs and required extensions together. Public procedures, research and product examples are identified separately. An optional manual test compares the Dashboard's recipe wiring with the OCaml engine's delivery decisions.
+- When a trial group has no recipient or too few members, jump directly to the recipient or headcount setting, including on a fallback route. Reopening the trial keeps the selected event and clears the old result.
+- Pick an action directly on a multi-action tool cable in Patchbay to preview moving it to another judge. The preview explains which approval settings cover future actions after splitting an all-calls cable. On narrow screens, each judge and its instructions sit side by side under the action they review.
+- In Patchbay, operators can move one action to another judge while keeping the other actions on their original cable. A preview shows both branches and the condition they share. Try it in the offline example under 작업 분리.
+- Choose from 99 business workflows in Patchbay, connect available signals to groups and Keepers, preview the TOML and bring the result into the rack for review. An optional read-only review-join add-on compares role decisions for the same request revision. When registering an add-on by manifest path, you can connect a snapshot file and review the disabled installation before it reads the file.
+- 라디오 수신기에서 소리를 끊지 않고 보이는 라디오와 전체 화면을 켤 수 있습니다. 방송국 영상이나 사진이 준비되면 그 무대를 먼저 보여 줍니다. 방송국 콘솔은 화면이 실제로 표시됐는지 보여 주고, 승인한 녹음만 영상과 소리 전용 HLS로 이 기기에 동시 송출합니다. 영상은 최대 1080p, 소리는 모노 또는 스테레오로 선택할 수 있습니다. 같은 기기의 SRT·RTMP 수신기에 연결하거나 두 출력을 녹화해 음량과 시간차를 확인할 수 있습니다. 격리한 시험 방송국에서 확인했으며 운영 중인 방송에서는 아직 확인하지 않았습니다. (#64615)
+- 방송을 녹화할 때 두 파일의 해시와 첫 AAC 패킷의 원래 시각을 먼저 저장합니다. `--capture-only`로 송출 중에는 녹화만 하고, 방송이 끝난 뒤 `--analyze`로 확인할 수 있습니다. 일반 녹화에서 분석이 중단된 경우에도 저장한 파일로 다시 분석할 수 있습니다.
+- 두 녹화의 시작 시각을 맞출 수 없거나 마지막 송신자를 확인할 수 없으면 녹화 직후 실패를 알립니다. 두 파일이 수신된 경우에는 나중에 확인할 수 있도록 보존합니다.
+- 시간을 정해 SRT나 RTMP로 중계할 때 `--save-reference`로 송신 원본을 남길 수 있습니다. `scripts/radio-check-receiver.py`가 별도 수신기의 MP4를 열어 전체 해상도 영상, AAC 패킷과 재생 시각을 대조합니다.
+- 방송국 콘솔에서 송출을 시작하기 전에 현재 HLS 입력을 최대 1초까지 점검할 수 있습니다. 승인한 녹음의 좌우 피크와 무음 사유를 보여 주며 편성과 청취 상태는 그대로 유지합니다.
+- Operators can let selected Slack members and bot users mention a Keeper in selected
+  channels from its Patchbay request cable. These guests get a reply without tools.
+  The Keeper takes one bot request per thread. Existing invitations stay in place.
+- An administrator can open an Operator Keeper's request patch from its Slack guest
+  card and see whether a mention list is configured. A personal Keeper's card
+  offers invitation codes only.
+- The connector timeline identifies the bot request that used a Slack
+  thread's allowance. It shows delivery outcomes for that exact operation
+  on the visible page. An absent receipt leaves delivery unknown.
+- Subsequent bot requests in that thread get a private timeline receipt,
+  identified by Slack timestamp, and a `bot_thread_reserved` metric. No
+  new task, author, content or files are saved. Redeliveries of the
+  original event can still resume its operation.
+- Slack 손님 설정에서 대시보드 초대와 기존 계정의 권한을 확인할 수 있습니다. 관리자가 초대나 허용 목록에 쓸 권한 묶음을 고르면 공유 기억 조회와 AI 해설 요청 가능 여부가 따로 표시됩니다.
+- 구성원은 내 프로필에서 월드 읽기 권한을 확인하고 세계 보기를 열 수 있습니다. 관리자가 구성원의 도구 권한을 확인하면 같은 응답에서 가져온 최신 계정 권한을 함께 표시합니다.
+- 공유 기억에서 **이 판 확인**과 **나중에 보기**를 본인 계정에 저장하고 검색과 함께 필터링할 수 있습니다. 새 판은 미확인으로 시작하며, 이전 판에 남긴 표시는 변경 이력에서 볼 수 있습니다.
+- 세계 해설에 질문하면 자료를 고르는 중인지, 해설을 쓰는 중인지, 인용 근거를 검토하는 중인지 볼 수 있습니다. 모델 자리를 기다릴 때도 구분해 표시합니다. 검토가 끝나기 전에는 초안을 공개하지 않습니다.
+- 세계 보기에서 **현재 공유 기억 → 제안 출처 대조**를 누르면 해당 판을 제안한 Keeper별로 확인 가능한 원문과 분류를 봅니다. 분류 연결이 빠진 경우, 원문이 사라진 경우와 저장소를 읽지 못한 경우를 구분합니다. 공유 기억을 갱신하면 같은 판의 출처를 다시 읽습니다. 이 원문은 AI 해설에 보내지 않습니다.
+
+### Changed
+
+- HTML 산출물 미리보기가 오른쪽 칸에 남은 높이를 모두 씁니다. 창이 낮으면 지금처럼 460px을 지키고 칸을 스크롤합니다.
+- 공유 기억을 정리할 때 운영자가 읽을 수 있는 다른 Keeper의 기록이 있으면 기존 모델에 대체 검색어와 조회 건수를 한 번 더 묻습니다. 같은 일을 다른 언어로 기록해도 대조할 수 있습니다. 검색어를 만들지 못해 원문만 검색했거나 입력 한도로 참고 자료를 생략하면 대시보드에 건수가 표시됩니다.
+- Clicking, moving the cursor and switching views in the dashboard take less time. A small change on the screen no longer makes the browser work out the style of the whole page again to learn whether it is on a phone. Music Studio, which redraws on every click and key, gains the most.
+- Keeper가 작업을 맡으면 완료 조건과 검증에 필요한 자료를 함께 받습니다. 별도 조건이 없으면 작성자가 적은 설명을 받습니다. 설명이나 긴 내용을 생략한 경우에는 해당 작업의 원문을 읽을 수 있는 도구와 인수를 제공합니다.
+- Keeper의 자율 턴에 본인의 배정, 진행 중, 검증 대기 건수를 구분해 표시합니다. 원본 목록을 읽지 못하거나 담당 작업 번호가 중복되면 건수를 확정하지 않습니다. 중복된 번호는 Keeper에게 배정 후보로 안내하지 않습니다.
+- Received Prompts shows why Codex started a new session when the runtime recorded that decision alongside measured usage. A change that leaves the block size unchanged is now labeled explicitly.
+- Keeper의 최근 행동과 직접 대화에 위임 접수 기록이 남아 있으면 같은 동료와 작업의 완료 알림을 받은 턴도 함께 보여 줍니다. 알림 수신과 업무 성공은 따로 구분합니다.
+- Received Prompts compares the start of each captured System prompt and extra context byte by byte. Diff shows how much they share even when a block changes partway through or unchanged blocks move.
+- Received Prompts now shows the cache read share for the answering attempt's request sum or client usage when available. Compare the first reported request and the last request, see excluded retries and identify the first differing block in the prepared prompt.
+- 대시보드에서 Keeper의 기존 GitHub CLI 로그인으로 도구를 연결할 수 있습니다. 인증이 거절되면 연결을 멈추며, 새 기기 승인은 사용자가 선택한 경우에만 시작합니다.
+- Board attention, context review, Skill advice and memory selection can each use a
+  model order from the workspace or a separate list of decision servers. See the
+  [runtime configuration guide](docs/RUNTIME-TOML-REFERENCE.md#61-choosing-decision-models-with-system_one).
+- Applying an edit to a MIDI file reuses the parsed events for note pairing and export validation. Unaffected tracks keep their existing playback order.
+- Music Studio reads MIDI track names, original channels and playable notes from the same pass through a file without a custom score clock. Unedited tracks no longer rebuild edit indexes and reorder events on load.
+- The player writes time-ordered MIDI directly into its playback buffers when starting, seeking or changing a loop. Only metronome events need sorting.
+- Music Studio prepares the MIDI mix in a dedicated browser worker during playback and export. When editing notes on independent MIDI tracks it reuses the unchanged tracks. Browsers that block workers can still prepare the mix on the page.
+- Moving the loop, seeking or changing speed during playback in Music Studio reuses the parsed MIDI while the file stays byte-for-byte identical. The player releases it at the end of playback.
+- Music Studio reuses the piano roll time index when checking note edits for overlaps. Adjusting velocity alone skips the overlap scan.
+- Music Studio moves the WAV selection without redrawing the waveform. Shift-drag to slide the range, use the arrow keys for single frames, Z to zoom and Enter to preview. Esc or losing pointer capture restores the old range.
+- Patchbay에서 패치를 수정하면 화면 아래에 바뀐 연결과 저장 후의 켜짐 상태가 표시됩니다. 스크롤 위치와 관계없이 변경을 검토하고 저장할 수 있습니다. 같은 연결의 전달 시점이나 조건을 바꾸면 이전 값과 새 값을 한 곳에서 비교합니다.
+- 공유 기억의 제안 출처를 대조할 때 선택한 판을 먼저 확인합니다. 전체 분류를 아직 조회하지 않았다면 대조할 수 있는 원문이 있는 Keeper의 일반 기억만 읽습니다.
+- 공유 기억을 열면 현재 적용되는 문장이 먼저 나옵니다. 변경 이력과 충돌 검토를 나눴고, 휴대폰에서는 기록을 읽은 뒤 검색하던 행으로 돌아갈 수 있습니다. 관계 지도, 변화·참여 순위, 세계 보기와 정리 작업은 상단에서 엽니다.
+- 좁은 화면에서는 공유 기억의 설명과 보조 링크를 **안내·도구**에 모았습니다. 현재 기억, 변경 이력, 충돌 검토와 기간 선택은 그대로 보입니다. 변경 번호로 직접 열면 그 번호와 안내도 항상 보입니다.
+- 기억 정리기는 이미 분류된 이웃을 임의로 새 충돌에 넣지 않습니다. 반대 주장이 나중에 한 건씩 도착하면 별도 주장으로 남을 수 있습니다. `workspace_memory_curator` 프롬프트를 직접 바꾼 설치는 새 그룹의 생성자 ID를 가리키는 `join_new_claim`, `join_new_conflict`를 반영해 주세요.
+
+### Fixed
+
+- ACP 진단은 같은 세션에서 지정한 스킬을 읽고 그 응답에만 담긴 확인값을 돌려받아야 통과합니다. 목록 조회, 읽기 실패, 전송 실패를 구분합니다.
+- 모델을 지정하지 않으면 드라이버의 기본 선택을 유지합니다. 요청한 모델, 세션에서 선택한 모델과 호스트가 보고한 모델을 따로 표시합니다.
+- The Add-on editor now reports a completed write or removal even if the ownership
+  record needs attention. It asks the server to reread the configuration in either case.
+- `masc_agent_timeline`은 권한이 있는 Keeper 대화를 요청 범위까지 여러 페이지에 걸쳐 읽습니다. 같은 시각의 메시지 순서를 보존하며, `chat_observation`에 정상·제한·부분 실패·읽기 실패·범위 밖을 구별해 표시합니다. `limit_exceeded`는 읽은 이벤트가 요청 상한을 넘으면 참이고 대화의 나머지를 확인하지 못해 판단할 수 없으면 `null`입니다.
+- `masc_agent_timeline`은 실제 세션 기록이 있을 때만 연결 시각을 표시합니다. 명단의 출처와 읽기 실패는 `session_observation`에 남깁니다.
+- 표시한 턴에서 입력·출력 토큰이나 비용을 빠짐없이 관측하지 못했으면 해당 `summary.total_*` 값은 `null`입니다. 필드별 부분합은 `summary.usage_coverage`의 `observed_sum`과 측정·누락·무효 건수로 확인할 수 있습니다.
+- PPTX로 내보낸 산출물과 초안에서 목록, 인용, 글 중간에 있던 표와 그림이 빠지지 않습니다. 있던 자리 바로 뒤에 들어갑니다.
+- HTML 산출물 작성 지침을 한 번에 읽을 수 있도록 테마 변수와 부품 예시를 같은 스킬의 참조 문서로 옮겼습니다.
+- 파일 저장소의 상태 검사에서 쓰기부터 삭제 시도까지 걸린 시간을 밀리초로 측정합니다. 각 검사는 전용 파일을 새로 만들어 같은 노드의 다른 검사나 기존 값을 덮어쓰지 않습니다.
+- Board에서 읽은 댓글 뒤에 다른 댓글이 있으면 남은 수와 다음 조회에 쓸 댓글 ID를 알려줍니다. 앞 댓글이 만료돼도 다음 정정이나 답글을 건너뛰지 않고 이어 읽을 수 있습니다.
+- 커밋 후 12시간이 지났다는 이유만으로 서버가 재빌드와 재시작을 권하지 않습니다. 시작 로그에는 릴리스와 실행 파일에 기록된 커밋을 남깁니다. 커밋 경과 시간은 `/health`에서 계속 확인할 수 있습니다.
+- 브라우저 Space를 열면 어떤 Profile이 선택됐는지와 선택 경위를 표시합니다. 기존 이름으로 돌아갈 때의 로그인과 화면 검증 중 공유되는 사이트 저장값을 안내합니다.
+- 업데이트 전에 `BrowserAct` 또는 `BrowserInteract`를 제공받는 Codex·ACP Keeper의 대기 중인 승인을 처리하세요. 도구 설명이 바뀌면 승인 대기 중이던 대화를 재개할 수 없습니다. 이미 업데이트했다면 처리 내역을 확인하고 남은 일만 이어 가세요.
+- TUI 브라우저에서 전체 조회가 확인된 경우에만 빈 목록으로 표시합니다. 일부 탭을 읽지 못하면 확인한 항목과 누락 범위를 구분하고, 조회 보류·거절과 필터 결과 없음도 따로 알립니다. 다른 연결이나 작업 공간의 탭을 선택하지 않습니다.
+- 대시보드와 TUI가 같은 탭을 두 번 세거나 읽은 탭과 미확인 탭에 동시에 포함한 응답을 거절합니다.
+- Keeper가 음수나 유한하지 않은 비용을 받으면 가격 오류 사유를 남깁니다. 기존 기록의 금액과 보고 상태가 모순되면 모델 통계에서 미보고로 읽고 월간 비용 합계에서 제외합니다. 명시한 무료 호출과 정상 금액은 그대로 집계합니다.
+- 채팅 감사를 마치지 못한 작업은 저널이 남아 있는 동안 다음 감사에서 다시 확인합니다. 읽기 실패와 손상된 대화는 실제 불일치와 별도 지표에 기록합니다.
+- 체크포인트 파일 크기로 요청 이력, 도구, 기억 중 무엇이 입력을 많이 차지하는지 단정하던 `dominant_pressure`를 삭제했습니다. OCaml `forecast_next_request`는 추정 입력 토큰과 문맥 한도, 전달한 압축 기준으로만 계산하며 잘못된 예측 입력이나 표현 범위 초과를 `Error`로 반환합니다. 저장 형식은 유지합니다.
+- Compute 사용 권한이 없는 Keeper가 프로필을 조회하면 작업을 만들지 않고 권한 상태만 알려 줍니다. 다른 워커로 잘못 보낸 요청과 허가받지 않은 실행은 계속 거절합니다.
+- The connector timeline shows how many Gate rejections match the current filters. If a connection lookup fails, the timeline marks the results as incomplete and keeps the selected service visible beside a separate retry button.
+- A worker can receive a ready host result behind 64 pages of waiting requests.
+  The host remembers where it stopped and gives actions and observations a turn
+  before continuing a large listing.
+- 공유 기억을 정리할 모델을 기다리는 중에 원문이 사라지거나 읽기 권한이나 모델 설정이 바뀌면 무효가 된 요청은 대기열에서 빠집니다. 운영자는 월드 메모리에서 대기와 호출을 구분하고 해당 단계의 시작 시각을 볼 수 있습니다. 상태 새로고침은 정리 작업을 실행하지 않습니다.
+- 공유 기억 정리가 다시 시도할 때 이미 거절한 모델의 입력 한도까지 참고 자료를 채우던 문제를 고쳤습니다. HTTP 모델이 답변에 쓸 공간도 미리 반영합니다.
+- Exact가 모델의 전체 창보다 작게 설정한 `max-context`를 잃어버리던 문제를 고쳤습니다. 요청을 조립할 때와 입력 토큰을 측정해 전송 여부를 결정할 때 같은 한도를 씁니다.
+- 긴 기억 한 건의 바이트 수가 모델의 토큰 한도를 넘더라도 공유 기억 정리를 계속합니다. 실제로 입력을 거절한 경우와 토큰 수를 확인하지 못한 경우를 구분하고, 뒤에 있는 기억도 같은 회차에 분류할 수 있습니다.
+- 공유 기억의 **정리 작업**에서 Keeper 간 비교가 어느 단계까지 진행됐는지 실시간으로 볼 수 있습니다. Keeper별 기록 상태를 읽지 못해도 비교 진행 상황은 계속 갱신됩니다. 운영자에게는 현재 단계와 직전 정리 결과를 구분해 보여주고, 멤버 화면에서는 관리자용 모델 설정 링크를 숨깁니다.
+- 여러 Keeper의 새 기억을 함께 정리할 때 이미 읽고 있는 원문이 다른 근거를 검색 결과에서 밀어내던 문제를 고쳤습니다. 한 번에 처리할 분량이 줄면 이번에 빠진 원문을 다시 검색할 수 있습니다.
+- 월드 메모리에서 운영자는 마지막 정리 때 확인하지 못한 일반 기억, 파일에 연결된 기억, 변경 이력을 따로 볼 수 있습니다. 읽은 자료의 분류가 끝나도 누락된 자료가 있으면 다시 읽을 예정임을 표시합니다. 상태를 새로고침해도 버튼에 키보드 초점이 남습니다.
+- 공유 기억을 비교할 때 여러 기록에 흔하게 등장하는 짧은 단어가 장비 번호처럼 구별에 도움이 되는 단서를 밀어내던 문제를 고쳤습니다. Keeper와 월드 기억 검색에도 같은 계산을 적용합니다.
+- 공유 기억 정리 상태를 조회할 때 일반 멤버에게는 현재 단계만 보입니다. 전체 Keeper를 대상으로 집계한 건수와 내부 오류 상세는 운영자 권한이 있어야 볼 수 있습니다.
+- Add-on updates from a replacement worker no longer poll the previous worker's pending actions. Use the result button to check the original request without resubmitting it.
+- Board, Keeper, 작업, 웹, 브라우저와 DOS·MSX 도구가 인자를 생략하면 각 도구가 공개한 기본값을 적용합니다. 일괄 작업의 우선순위도 항목 선언에서 읽습니다.
+- DOS 프로그램을 열거나 저장을 복원할 때 이전 자동 저장을 버리는 동의는 한 번 전달된 불리언 `true`만 인정합니다. OCaml에서 MSX 저장과 조회의 기본 슬롯은 공용 `Msx_tool.default_checkpoint_slot` 대신 각각 `Tool_defaults.Masc_msx_save.slot.default`와 `Tool_defaults.Masc_msx_checkpoint_info.slot.default`로 확인합니다.
+- Holding Enter while closing a saved Design Studio note or its code links keeps the panel closed. Release Enter and press it again to reopen the panel.
+- A quick second tap at the same spot on a Design Studio drawing no longer activates a newly exposed button. Other inspector controls remain available immediately.
+- Design Studio shows the outline or drag preview as soon as the first measurements arrive, even if the pointer has stopped. The coordinates below the drawing follow a selected element during a drag. Cancelling restores its previous position and keeps your note.
+- Design Studio remembers the start of a drag when the element measurements arrive late. Cancelling or choosing another point discards the move.
+- Opening the move handle in Design Studio keeps the original title visible until you move it. Returning the handle to its starting position reveals the original even if the preview image is still loading.
+- Design Studio accepts clicks in the element picker and placement controls as soon as they appear. Dragging updates the preview and coordinates together, and a new scroll takes priority over revealing a pin.
+- In Design Studio, browse the element list with the arrow keys or by typing, then press Enter to inspect your choice. Cancelling a move while the drawing is still being measured returns the caret to your note. Holding Enter through either action no longer starts or sends a note.
+- 디자인 스튜디오가 한 표나 여러 표에 걸쳐 1부터 28까지 붙은 행 번호 때문에 목록의 늘리기·비우기 검사를 생략하지 않습니다. 달력은 표나 목록에서 일주일 단위로 배치된 칸과 날짜, 양끝의 빈칸 또는 월 경계를 확인합니다. 날짜 표기 없이 숫자만 세로로 이어진 목록은 일반 목록으로 검사합니다.
+- 목록을 비울 때 다른 영역의 상태 문구나 숫자만으로 안내가 있다고 판정하지 않습니다. 여러 목록이 공통 문구를 참조한다면 `aria-describedby` 또는 `aria-details`로 연결할 수 있습니다.
+- Design Studio pins mark the selected point immediately. Side-by-side and overlaid drawings stay still when opening properties or zooming to the width of the screen. Selecting an element and switching placement tools also take less work in WebKit.
+- Holding Enter on a Design Studio pin now focuses the first suggested note without sending it. Press Enter again to send the selected note.
+- Design Studio keeps zoom shortcuts working after a mouse click on WebKit. Holding Enter while closing the element picker or the release file viewer no longer reopens it.
+- Discord의 멘션 전용 채널에서 본문에 적힌 봇 호출 예시를 실제 호출로 처리하지 않습니다. 발신자가 쓴 멘션과 Discord가 알려 준 대상이 일치해야 Keeper 이름으로 표시하고 명령을 해석합니다. 답글 알림과 스레드 설정은 유지합니다.
+- 코딩 평가 보고서에서 시나리오별 합격 배지를 없애고 실제 성공 횟수와 실행 수, 성공률, 표본 크기와 `pass@k`를 구분해 표시합니다. 실행이 k보다 적으면 JSON의 `pass_at_k`는 `null`이고 OCaml 결과는 `None`입니다. 개별 실행의 판정은 그대로 유지합니다.
+- 모의 거래소에 실제 운영 관측이 없으면 `runtime_status`를 `not_observed`로, 활성 Keeper 수와 미제공 이름을 null로 표시합니다. 종목 대소문자를 보존하고 큐·접속지·운영 메모는 관측할 때만 권한 범위에 맞춰 제공합니다.
+- 법인 정관을 읽었다는 근거가 없는 요약값을 제거했습니다. 신규 주문에서 순번 지정은 거절합니다. 거래소가 부여한 `placed_seq`는 전량 체결과 동일 요청을 다시 읽을 때도 확인할 수 있습니다.
+- 토큰 통계는 관측한 값, 분모 없음, 모순된 수치를 구분합니다. 표본이 없는 상태의 정상 판정과 근거가 없는 최적화 지시를 제거했습니다.
+- 별도 프로세스에서 같은 밀리초에 발생한 도구 실행이 동일한 순번 때문에 한 건으로 합쳐지는 문제를 방지했습니다. 새 실행 ID는 `exec-` 뒤에 UUIDv7을 사용합니다. 기존 실행과 Core 저널에 있는 ID를 그대로 읽습니다.
+- Fusion 심판이 응답하지 않은 패널이나 배선상 근거를 받지 못한 패널을 출처로 쓰면 해당 종합 결과를 거절합니다. 다음 심판에는 직접 받은 답변과 앞선 종합문이 인용한 출처를 구분해 전달합니다.
+- Fusion 심의 기록에서 호출 전 거절, 사용량 미보고, 부분 보고, 실제 0을 구분합니다. 패널과 심판의 합계에 사용량을 확인한 시도 수와 전체 호출 시도 수를 남깁니다. 기존 심의 결과는 원래 결정과 답변을 유지하고 사용량과 시도 수를 미확인으로 표시합니다.
+- Gemini가 캐시 요청을 거절하면 해당 자원이나 필드를 지목한 오류를 확인합니다. 상세 정보가 없는 400·403·404 응답은 같은 자격 증명으로 캐시를 직접 조회해 만료나 접근 거절이 확인될 때 한 번 복구합니다. 다른 자원의 오류나 단순 설명문으로는 캐시를 지우지 않습니다.
+- 다시 열린 목표가 실행 중이라는 이유만으로 이번 요청이 적용됐다고 판단하지 않습니다. 첫 변경과 반복 요청을 구분하고 감사 기록의 전달 상태를 따로 유지합니다.
+- Goal 심사 판정을 저장한 뒤 이벤트 저장이 끊겨도 재시작하면 기존 판정으로 누락된 이벤트를 복구합니다. 이미 전달한 이벤트는 다시 쓰지 않습니다.
+- 서버가 파일 복구 대상을 조사할 때 MicroVM 인증 정보의 저장 이름을 올바르게 인식합니다. 잘못된 이름과 복구 실패는 계속 표시합니다.
+- A damaged Add-on observation sequence no longer prevents Keepers from reading,
+  acknowledging or waking on other installations. A subscription scan indexes
+  worker identities once and checks that each saved reading position is durable.
+- Jira 이슈의 이름이 `QA`나 `Resolved`여도 실제 진행 분류에 맞게 표시합니다. 분류를 읽을 수 없거나 같은 이름에 여러 분류가 섞인 경우에는 완료 표시를 붙이지 않습니다.
+- Renaming an Add-on declaration keeps a large host result readable in chunks.
+  A persistent installation can still resume the same result after a worker
+  replacement. Access and input changes continue to invalidate the result.
+- Detaching an Add-on no longer deletes an installation file edited while its worker
+  was stopping. The reply, Dashboard and TUI say when the file was kept.
+- 한 턴에서 도구를 수백 번 호출해도 다음 턴이 첫 작업과 마지막 거절 사유를 함께 볼 수 있습니다. 대화를 지운 뒤 늦게 도착한 이전 기록은 최근 행동에서 제외합니다.
+- `turn.own_calls_per_turn`으로 턴별 상세 표시 건수를 조정할 수 있습니다. 생략한 호출의 범위와 건수를 표시하며 거절 횟수는 모두 집계합니다. 업데이트 후 파생 인덱스를 처음 다시 만들 때 조회가 느려질 수 있습니다.
+- Keeper 감사에서 페이지 크기가 0 이하이면 입력 오류로 답합니다. 검사할 Keeper가 남아 있는데 다음 페이지로 갈 수 없는 빈 결과를 반환하지 않습니다. 직접 지정한 이름은 전체를 검사하고 자동 탐색만 한 번에 500명으로 제한합니다.
+- 도구 결과의 사용 여부를 확인하는 일일 검사가 Keeper의 정상적인 수신 기록에서 멈추던 문제를 고쳤습니다. GitHub 로그인 설정은 읽지 않습니다. 수신 기록 형식이 깨졌거나 심볼릭 링크가 있으면 계속 검사를 중단합니다.
+- Keeper가 작업 중 새 댓글을 받으면 미리보기에서 해당 글과 댓글을 찾아볼 수 있습니다. 작성자와 글 제목이 같아도 어떤 댓글이 도착했는지 구별할 수 있습니다.
+- 게시판 답글의 관련성을 판단할 때 다른 사람에게 단 답글인지 알려 줍니다. 같은 분야를 맡은 Keeper가 다른 사람의 재제출 요청까지 받는 일을 줄이기 위한 변경입니다.
+- 위임 취소가 거절되면 원래 담당자와 접수번호를 한 쌍으로 돌려줍니다. 상태를 읽을 권한이 있고 원래 요청을 다시 확인한 경우에는 거절 뒤의 상태도 표시합니다.
+- `masc_keeper_delegate_cancel`을 제공받는 Codex·ACP Keeper는 업데이트 전에 대기 중인 승인을 처리하세요. 도구 설명이 바뀌면 기존 승인 대화를 재개할 수 없습니다. 이미 업데이트했다면 원래 담당자와 접수번호로 처리 결과부터 확인하세요.
+- A Codex usage update that repeats the previous input and cache-read totals no longer hides the first measured request when the next frame accounts for the entire increase.
+- 직접 지목되지 않은 게시판 댓글에서 빠른 분류기가 관련 가능성을 찾으면 정밀 검토를 거칩니다. 담당 업무가 다른 팀의 대화로 Keeper가 깨어나는 일을 줄이고, 두 판정과 출처를 기록에 남깁니다.
+- Keeper가 일을 시작할 때 이미 대기 중인 대화가 있으면 첫 모델 요청에서 알립니다. 도구 호출 뒤 이전 안내가 남지 않는 모델에는 대기열을 다시 읽어 현재 건수를 보여 줍니다.
+- 위임한 Keeper가 답을 마치지 못해도 작업이 이미 진행됐을 수 있습니다. 개별·일괄 상태 조회에서 결과 확인이 필요하거나 이미 처리된 경우를 안내합니다. 다른 담당자에게 넘기기 전에 원래 변경 내역을 확인하도록 했습니다.
+- Keeper끼리 참고 자료를 전달할 때 원래 요청에 수신 확인을 남기는 방법을 안내합니다. 같은 Keeper에게 답하는 요청을 묶어도 안내는 한 번만 표시됩니다.
+- 업데이트 전에 `masc_keeper_delegate`를 제공받는 Codex·ACP Keeper의 대기 중인 승인을 처리하세요. 도구 설명이 바뀌면 승인 대기 중이던 대화를 재개할 수 없습니다. 이미 업데이트했다면 처리 내역을 확인하고 남은 일만 이어 가세요.
+- Keeper 대화에서 대기 중 취소한 위임은 수신 미확인으로 표시하지 않습니다. 다른 작업이 끝날 때마다 취소된 위임 때문에 기록을 다시 조회하던 문제도 고쳤습니다.
+- Keeper가 최근 대화와 자율 턴에서 동료에게 맡긴 작업의 대상과 접수번호를 다시 확인할 수 있습니다. 위임 접수와 작업 완료를 구분하며, 같은 턴에 여러 요청을 보내도 각각의 실행 기록과 맞는 번호만 전달합니다.
+- Keeper 대화를 압축할 때 짝이 맞는 위임 호출과 접수증에서 대상과 작업 번호를 남깁니다. 대화를 이어서 같은 작업의 결과를 확인할 수 있습니다.
+- Keeper 협업 기록에서 오래전 위임을 열어도 동료가 처리한 턴과 결과를 받은 턴을 확인할 수 있습니다.
+- `masc_keeper_audit`는 직접 지정한 Keeper를 모두 검사합니다. 전체 목록을 나눠 검사할 때 남은 수와 다음 시작 위치를 알려 주며, 목록을 읽지 못하면 오류를 반환합니다.
+- GitHub 로그인 직후 저장 계정과 실제 사용 계정을 확인합니다. 인증이 거절되거나 두 계정이 다르면 연결을 중단합니다. 터미널의 토큰 입력을 숨기고 기기 승인 전에 다른 로그인이 취소될 수 있음을 알립니다.
+- Keeper와 검증자의 실행 기록에서 확정된 도구 결과 참조를 찾습니다. 손상된 기록을 만나면 조사를 중단하고 저장된 결과를 보존합니다.
+- Keeper가 보고서를 제출할 때 검증에 필요한 파일을 각각 첨부하고 접수 목록과 대조하도록 안내합니다. 검증자는 공유 폴더의 링크와 실제로 첨부된 파일을 구분하고 원문을 어디까지 확인했는지 밝힙니다.
+- Keeper가 읽을 수 있는 범위로 공유 기억의 개수와 요약을 계산합니다. 충돌을 확인할 때는 `view=conflicts`로 해당 관계만 조회할 수 있습니다.
+- DB가 그대로면 활성 World 데이터를 다시 읽는 비용을 줄이고, 각 조회에서 소유자별 권한을 새로 확인합니다.
+- World Memory 검색과 상세 조회에 원래 근거가 현재 기억에 있는지, 병합·교정되거나 보관됐는지, 확인할 수 없는지를 표시합니다. 원본에 대한 Curator의 충돌 판정도 별도로 알려 줍니다.
+- 기억 검색에서 검색어가 모두 있는 결과를 부분 일치보다 먼저 보여 줍니다. 잘못된 검색 입력이 전체 파일 기억을 다시 검사하던 문제를 고쳤습니다.
+- 공식 클라이언트가 세션을 이어갈 때 이미 받은 기억 ID의 공통 부분을 한 번만 안내합니다. 짧게 표시한 ID가 겹치면 전체 자릿수를 사용합니다.
+- Librarian 질문의 World 색인은 JSON 변환 후 한 줄 전체를 4 KiB로 제한합니다. 작업 인계 지침에 다음 턴의 기억 전달 조건을 반영했습니다.
+- 사용할 수 없는 기억 선택 도구를 턴에서 제외하고, 패치 워크의 기억 용량을 XML 변환 후의 크기로 계산합니다.
+- 도구 인자 검증에서 실행 전에 거절된 호출도 상세 기록과 월간 실패 수에 반영합니다. 결과 미확정과 손상은 따로 집계합니다.
+- 비용 원장에서 해석하지 못한 행이 있으면 월간 금액을 부분 합계로 표시합니다. 읽힌 금액과 관측하지 못한 행 수를 캐시에 함께 보존합니다.
+- Keeper가 답글의 대상을 판단할 때 누구를 기준으로 삼는지 명시하고, 웹훅 조회에 쓸 수 있는 번호와 일반 알림 번호를 구분했습니다. 예약 도구의 GitHub 알림 접수 가능 여부와 실제 조회가 다른 경우도 안내합니다.
+- Keeper가 이전 도구 결과 여러 건의 수신을 처리하다 오류를 만나면 이미 처리가 확인된 접수번호와 해당 턴을 기록합니다. 실패한 항목과 확인하지 못한 나머지 항목은 완료 목록에서 제외합니다.
+- Received Prompts shows the cache read share of input tokens and distinguishes a partial hit from 100%. The selected turn separates the last request from the client's resolved session increment or turn total when available.
+- Retrying a Keeper turn no longer displaces older turns from the prompt capture list. The memory summary follows the captured first round even while block text loads.
+- Received Prompts keeps the turn you are inspecting when new turns arrive. Use **최신 턴 따라가기** to follow the latest one again. The next turn notice retries temporary detail failures. A zero session increase no longer shows an old request's cache reading on legacy turns.
+- Received Prompts updates the selected Keeper's cache readings as turns settle. A measured total can appear before the last request, and an unchanged session counter no longer repeats a previous request's cache percentage. A retry replaces the old prompt and provider input even if their reads were still in flight.
+- 곡 없이 패널에게 질문할 때 곡 소개 메모나 출처 양식을 잘못 붙이면 방송국이 두 항목의 사용 조건을 함께 알려 줍니다. 출처 검수가 필요한 첫 질문과 같은 대담의 후속 질문을 구분합니다.
+- 방송국 추가 기능을 갱신하기 전에 `radio_speak`를 제공받는 Codex·ACP Keeper의 대기 중인 도구 승인을 처리하세요. 도구 설명이 바뀌면 기존 승인 대화를 재개할 수 없습니다. 이미 갱신했다면 원고의 검수 상태와 송출 내역을 확인해 중복 제출을 피하세요.
+- Keeper가 이전 턴에서 남긴 도구 결과를 어느 턴에서 수신 처리했는지 로그에서 확인할 수 있습니다. 결과 본문과 호출 인자는 남기지 않습니다.
+- 새 버전의 설치 도우미에서 `preview-runtime-config --base-path BASE CANDIDATE`로 설정 초안을 확인할 수 있습니다. 구버전이 새 형식을 읽을 수 없을 때 SSH 작업이 중단되지 않도록 운영 파일 교체 순서를 안내합니다.
+- `masc keeper-github logout`은 로그인한 실행 환경에서 해당 Keeper의 저장 정보만 제거합니다. 여러 계정 중 하나를 지우려면 `--user LOGIN`을 사용하세요. GitHub CLI 2.106부터는 토큰 취소를 막는 옵션을 사용하며 버전을 확인하지 못하면 변경 전에 멈춥니다. 제거 후 남은 계정을 확인할 수 없으면 상태를 다시 조회하도록 안내하고 오류로 종료합니다.
+- Keeper에게 작업 승인·반려·취소와 위임 결과 등 알림의 번호를 `event_id`로 전달합니다. 게시판 도구에 쓸 수 있는 글에만 `post_id`를 표시합니다.
+- 도구 호출 화면에서 측정하지 않은 시간과 실제 0ms를 구분합니다. 출처·종류를 확인하지 못한 기록은 미리보기로만 열고, 시각이 빠지면 반복 호출 순서를 추정하지 않습니다.
+- Keeper 월간 효율에 도구 기록 누락 수, 시간 측정·미보고·오류 건수와 합계 넘침을 표시합니다. GraphQL의 `fleet.rates`에서 분모나 측정이 불완전한 지표는 null입니다. 기존 필수 턴당 지표나 `toolMs`를 요구했는데 전체 값을 확인할 수 없으면 오류를 반환합니다. 부분 집계는 toolTiming으로 읽을 수 있습니다.
+- TUI 비용 표에서 조직과 Keeper 모두 턴당 비용을 표시합니다. 24시간 지출 표본에서 도구 호출 수를 만들지 않습니다. 새 TUI는 새 필드를 제공하는 서버에 연결합니다.
+- 상태 조회에서 진행 중인 작업의 담당자를 확인하지 못하면 `active_task_owner_unresolved`로 알립니다. 작업은 `unresolved_active_task_owners`에 표시하고, 확인된 Keeper의 실행 장애는 기존 목록에 따로 집계합니다. 두 경우 모두 운영 경고를 유지합니다.
+- Kimi 지갑에서 통화가 없거나 서로 다르면 해당 잔액을 합계에서 빼고 진단 로그에 이유를 남깁니다. 플랜 한도는 계속 표시합니다. 대시보드와 TUI에서 통화가 비어 있으면 잔액 합산이나 소진 판정에서 제외합니다. 이전 이력에 공백 통화가 있으면 해당 보고서를 불완전한 것으로 처리합니다.
+- A scheduled Add-on action waits when its schedule cannot be read. After a successful
+  schedule tick the worker checks the original ledger again before starting it. A
+  cancellation or change that took effect while the worker was busy still applies.
+- The Add-ons dashboard checks an unresolved action by its original request ID when the operator repeats the same input. It keeps the row editor open after a lost response and rejects unsafe numbers in JSON input.
+- Upgrade checks require each retained Add-on record to name one instance
+  matching its filename. Declared workers also need a unique run and
+  installation ID, even after detach. Operators can locate a misfiled
+  binding in Inspect even during recovery of the named worker.
+- Deployment checks now ask operators to preserve refused bindings and
+  verify ownership before any reset. The check and running server report
+  dangling bindings and pipes without waiting for a writer.
+- A new Add-on notification can now reach the first page of waiting requests
+  even when the host has already scheduled the next page. Repeated notifications
+  still give requests farther down the list a turn.
+- Dashboard and TUI registration ask for the VST Phrase snapshot path before saving. The TUI also supplies Theme Studio's empty record grants.
+- Patchbay retries failed Add-on settlement checks on the next maintenance tick using the saved worker receipt. It never resends the action.
+- The Add-ons tab refreshes during a continuous stream of notices and combines changes received during a slow read into one follow-up.
+- Add-on subscriptions stop before reading, acknowledging or waking from
+  an uncertain producer when a retained declaration has an incomplete or
+  conflicting identity. A repaired record preserves the last acknowledged
+  position. The host also keeps observation and action folders while the
+  instance named by a binding file is uncertain.
+- Moving a Keeper subscription into an existing run preserves the destination's wake setting and explains which reading position stays in effect.
+- The Add-ons dashboard verifies the worker before showing a Keeper's reading position. A replacement triggers one fresh subscription inspection.
+- VST Phrase registration gives the snapshot path its own input row
+  and links the relative path instructions to the field for screen readers.
+- Add-on actions now report a receipt check already in progress. A subscription rejected by the server has a distinct message. After an unconfirmed disk sync, operators can save the same subscriptions again if their revision still matches.
+- Add-on inspection now reads the current declarations and their workers together.
+  A configuration pass reuses its judgement of shared upstream inputs and
+  checks the graph afresh after an edit.
+- Saving Lane subscriptions now prevents a stale scan from scheduling a disabled wake. A reader with an inconsistent cursor leaves other outputs visible to the Keeper. The dashboard reports a published change whose directory sync failed and the server preserves the old cursors until a durable save.
+- 워크플로 그림에서 연결이 없고 담당자가 Keeper 목록에도 없는 Goal은 새 필터 후보에서 제외합니다. 첫 조회가 늦거나 실패하면 필터 안에 이유를 표시하고, 이전에 선택한 항목은 계속 해제할 수 있습니다.
+- 관리형 Linux 작업 풀의 설정·점검·재개에 필요한 워커 기록, SSH 키와 호스트 파일 위치를 워크스페이스 기준으로 통일했습니다. 새 Keeper의 자동 할당을 해제해도 기존 작업의 연결 설정을 보존합니다. 재개할 때 기록이 일반 파일이 아니면 오류로 알립니다.
+- 수동 입력에서 생략한 값과 명시한 0을 구분합니다. 이전 기록의 모호한 0은 미보고로 남깁니다. 일반 비용 보고서와 Goal 보고서가 같은 금액 판정을 사용하며, 조회 범위 안에서 중복된 자동 실행 키는 합계에서 제외합니다.
+- 금액·토큰 합계가 범위를 넘으면 오류를 반환합니다. 부분 비용을 전체 비용으로 삼아 에이전트별 비중을 계산하지 않습니다.
+- 대시보드와 TUI에서 Keeper가 사용할 모델의 도구 지원을 자동으로 켜지 않습니다. 공급자나 설정에 정보가 없으면 답변을 받아 저장합니다. TUI의 이미지 읽기 설정도 같은 방식으로 확인합니다.
+- 대시보드와 TUI에서 지원 범위를 모르는 API 모델의 추론 강도를 지정하면 이번에 요청한 강도와 기존 유효한 단계에서 쓰는 강도만 모델 설정에 저장합니다. 저장 전에 허용 목록과 확인 범위를 표시합니다. 공급자가 범위를 정하지 않은 모델은 다시 편집하거나 일괄 교체할 때 기존 허용 목록에 강도를 추가할 수 있습니다.
+- 같은 월에 같은 정산 키가 여러 번 보이면 해당 행의 비용, 토큰과 캐시 통계를 모두 제외하고 충돌한 행 수를 표시합니다. 조회하는 사람에게 보이는 기록만 대조합니다. 재시도별로 구별되는 정산과 함께 관측한 턴, 도구 기록은 유지합니다. 같은 Keeper의 자동 정산 금액은 날짜 순서가 바뀌거나 캐시를 다시 읽어도 같은 합계와 넘침 판정을 내립니다.
+- 월간 효율에서 정산되지 않은 턴은 턴 수에 남기고 비용과 토큰 평균은 비웁니다. 같은 날 해당 Keeper와 턴의 정산이 오면 평균을 다시 계산합니다. 입력과 출력의 미보고를 분리하고 합계가 넘친 값으로 평균을 만들지 않습니다. 금액을 확인한 행은 부분 소계로 표시하며 미보고와 합계 넘침은 금액을 비웁니다. 수동 비용 기록은 합계에 남기고, 수동 기록이 섞인 묶음에는 턴당 비용과 토큰 평균을 표시하지 않습니다.
+- MSX 화면을 기다릴 때 작은 색상 변화와 원래 화면으로 돌아온 기록을 확인할 수 있습니다. 자동 정지에 쓰는 표본 간격과 허용 칸 수는 호출마다 조절할 수 있습니다.
+- After a playback worker fails, Music Studio tries to start a new one when you play another project. Stopping and replaying the same song keeps the working fallback.
+- An invalid start or end no longer discards a playing loop.
+- The piano roll accumulates small trackpad movements on low-resolution MIDI, preserves a stationary click during a layout change and makes room for the note position on small screens.
+- 운영자 진단에서 마지막 요청에 해당하는 답변 기록과 대기, 요청 실패, 이력 조회 실패를 구별합니다. 다른 요청의 답변은 현재 요청의 응답으로 표시하지 않습니다.
+- Keeper를 재시작한 뒤에도 오프라인이거나 계속 실패하면 확인 응답과 작업 기록에 오류가 남습니다. 재시작이 진행 중이면 보류로 표시합니다.
+- The Slack mention editor opens the saved bot approval rules for the
+  receiving Keeper without saving the draft. When no approval actions are
+  selected for a source, an editor can start a rule with that Keeper and
+  source. The editor warns when all reply cables for that Keeper in the
+  patch exclude guests.
+- Operators can switch off a patch with a previously accepted oversized
+  Slack ID. The server still requires valid selections for edits and
+  reactivation and identifies the cable that needs repair.
+- Patchbay에서 연결을 선택하면 보내는 곳과 받는 곳을 확인하고 같은 패널에서 전달 시점, 신호 조건, 미리보기, 패치 저장까지 이어갈 수 있습니다. 패널 폭에 맞춰 버튼을 배치해 큰 글씨에서도 마지막 전달 방식까지 선택할 수 있습니다.
+- Opening a Keeper’s fork records in Patchbay no longer stalls WebKit. The five stages stay in order on narrow screens, with a button to inspect the receiving turn when it is known.
+- Keep the focused wire in view when the execution guide folds on a narrow rack. Short judge IDs wrap at the hyphen in the editor and the manual, and the settings close button scales with text size.
+- The selected tool cable now shows which actions another cable already covers, even when none can be split off. Open a competing cable in the same patch from the inspector to adjust its scope.
+- Patchbay keeps unfinished judge instructions and their intended connections in the current tab. The editor explains when a connection is unavailable, lists all overlapping cables and flags tool restrictions before the first connection.
+- Opening a saved patch with cables from a link now shows the module menu in view mode even when the rack loads after the address.
+- Patchbay rechecks the pinned Keeper when reading another recipient. It keeps an already measured wait if older history cannot be read and flags clock reversals at the edge of the first page. A fresh Fork view can recover if the server changed before its first live update.
+- Patchbay refreshes a selected input’s queue status even when the recipient’s turn history is unavailable. Leaving the queue does not imply that the turn succeeded. Switching recipients keeps keyboard focus and the auto-refresh setting while checking the latest history. A late response cannot replace the new selection.
+- Patchbay keeps the recipient picker available after a temporary read failure. Retry checks the selected recipient before showing its turn, approvals and results. The full list keeps its warning until a read succeeds. Returning to a recipient can reuse the older turns you opened when the latest page still confirms access, delivery and the same log cursor.
+- Patchbay에서 잭 사이가 좁으면 선택한 전달 시점이나 미리보기 중단 이유를 카드 위에 표시합니다. 이때 ‘연결 보기’를 누르면 해당 연결 설정으로 바로 이동합니다.
+- ‘변경 검토’에서 현재 저장본으로 되돌리면 저장 안내가 사라지고 키보드 초점이 배선 랙으로 돌아갑니다. 같은 연결을 다시 한 번 눌러 바로 열 수 있습니다.
+- 호스트의 Soloist 래퍼가 재생이나 정지를 거절한 경우 명령을 성공으로 기록하지 않습니다. 기본 실행 파일 방식은 이전 프로세스의 종료를 확인한 뒤 교체합니다.
+- 음수 또는 유한하지 않은 단가와 배율은 모델 카탈로그를 읽을 때 거절합니다. 비용을 산출할 수 없거나 일부 토큰 수가 빠진 요청에는 사유를 남깁니다. 직접 보고된 유효한 금액과 명시적인 무료 단가는 유지합니다.
+- Pulse의 조직별 금액을 표시할 때 갱신 표시와 1센트 미만의 값까지 너비에 반영합니다. 공간이 부족하면 보조 열을 줄이고 그래도 들어가지 않는 금액은 생략 기호로 표시합니다.
+- Pulse에서 목표 조회가 실패하면 실제 0건과 구분합니다. 이전 값이 있으면 오래된 관측임을 표시하고 시각이 알려진 경우 경과 시간을 함께 표시합니다. 게시물 24시간 합계는 원본을 온전히 읽은 서버 집계에서만 가져옵니다. 일부 피드나 특정 유형의 글로 일간 합계를 추산하지 않습니다.
+- Pulse와 작업 화면에서 일부 Keeper나 일부 시간만 읽힌 턴은 부분 집계로 표시합니다. 선언된 Keeper 중 한 명이라도 시작한 적이 없거나 48개 반시간 구간을 모두 관측하지 못했다면 전체 합계와 추세선을 표시하지 않습니다. 휴식은 실행 횟수에서 제외합니다.
+- TUI Pulse의 추세선은 합계와 같은 기록에서 계산합니다. Keeper 화면의 24시간 그래프도 선택한 명단 전체를 관측했을 때만 표시합니다.
+- Keeper 설정 폴더를 읽을 수 없으면 새 GraphQL 셸의 `keeperDirectory`는 `null`이고 다른 통계는 유지됩니다. 읽을 수 있는 빈 폴더는 0명과 빈 그룹 목록으로 구분합니다. `counts.configuredKeepers`와 `groups`의 기존 필수 타입은 유지하고, 두 필드의 조회 실패는 명시적 오류로 응답합니다.
+- 보이는 라디오의 송출 캔버스에서 JPEG 변환용으로 매번 화면을 읽는 작업을 최적화하도록 브라우저에 요청합니다. 미리보기와 청취 화면은 기존 설정을 유지합니다.
+- 라디오 녹화 검사가 두 파일의 소리와 시작 시각을 비교합니다. 방송 도중 소리 전용 녹화가 한 블록 먼저 시작하면 겹치는 구간의 모든 AAC 패킷을 대조합니다. 소리가 다르거나 확인할 수 없으면 녹화와 결과를 보존하고 실패를 알립니다. 확인 화면에서 시작 차이를 반영해 두 파일을 같은 지점으로 맞출 수 있습니다.
+- Radio distinguishes a rejected Turbo voice connection from an interrupted
+  stream, a provider error or invalid audio. The warning leaves out the
+  provider's response body and the speaker's text.
+- Radio reports the WebSocket close code when Turbo dialogue stops before
+  the audio is complete. The warning keeps the provider's message private.
+- 방송국 콘솔에서 승인 목록만 바뀌어도 이전 입력 점검 결과를 지웁니다. 키보드로 점검한 뒤에도 버튼에 초점이 남고, 중복 요청과 승인 변경, 디코더 응답 지연을 구분해 안내합니다.
+- 채널을 바꾸고 보이는 라디오 버튼을 누른 상태에서 방송 정보가 도착해도 WebKit에서 화면을 열 수 있습니다.
+- 스튜디오의 첫 영상이 도착하는 순간에도 수신 중지 버튼이 손가락 아래에 그대로 남습니다.
+- 스튜디오에서 편성이 바뀌면 이전 피크를 지우고 점검 버튼에 키보드 초점을 유지합니다. 새 편성 정보가 도착할 때까지 입력 요청을 막습니다. 점검 시점에 승인이 바뀌면 재점검을 안내합니다.
+- SRT 중계가 영상과 음성을 재생 시간 순으로 묶은 뒤 전송합니다. 입력 조각 하나에 든 패킷이 한꺼번에 전송돼 짧은 회선 중단에도 수신 내용이 손상되던 문제를 줄였습니다.
+- Radio keeps the previous synthesis record and keyboard focus while refreshing. Late failures from a replaced voice key no longer obscure a recent success, and a missing provider voice is identified when the service reports it with HTTP 404.
+- Radio stops automatic requests with an explicitly rejected ElevenLabs key across speakers. The administrator can inspect the last successful render, failure and fallback without making a paid call.
+- The OCaml Radio voice desk now reports the station's own rendering results separately from auditions and skips a key the service has explicitly rejected until it changes.
+- Keeper 반응 원장의 손상 경고는 최근 활동 20행 밖으로 밀려나도 유지됩니다. 전체 상태 응답에서 남아 있는 원장의 격리 수와 최근 구간의 수, 사건별 날짜와 위치를 구분합니다.
+- 원장 단일 요약은 v3, 플릿 요약은 v4입니다. `quarantined_row_count`는 보존 중인 원장 전체가 기준이며 확인에 실패하면 `null`입니다. 기존 최근 구간 수는 `recent_quarantined_row_count`에서 확인할 수 있습니다.
+- 이전 커밋에 남은 승인과 최신 커밋의 댓글을 합쳐 병합 준비로 세던 문제를 고쳤습니다. PR 작성자와 다른 쓰기 권한 계정의 최신 커밋 승인을 따로 확인합니다. 리뷰 목록이 잘리거나 판정을 읽을 수 없으면 승인 미확인으로 표시합니다.
+- PR 검토 자료에 강제 푸시 전후의 커밋을 표시합니다. 현재 커밋에 연결된 리뷰 중 푸시 전 제출된 것과 시각이 같아 순서를 알 수 없는 것을 구분합니다.
+- Review Join keeps the same result ID when conflicting reviews arrive in a different order. Each rejected role appears once and the register retains every distinct receipt.
+- 공식 클라이언트와 MCP가 직접 호출한 도구는 배치 없이 기록하며, 한 턴에서 배치 호출과 단독 호출이 섞여도 각각 표시합니다.
+- Runtime Lens에서 공급자를 고르기만 한 턴에 도구 배치가 완료됐다고 표시하던 문제를 고쳤습니다. 선택한 턴의 실행 기록과 실제 배치 크기를 대조하고, 보류와 기록 누락을 표시합니다. 이전 기록에는 없는 배치 번호를 붙이지 않습니다.
+- 반복 깨우기에서 일정 원본이나 Keeper 대기열을 읽지 못하면 다음 회차를 보류합니다. 이전 항목과 예정 시각을 보존하고 다음 점검 때 다시 확인합니다. 화면에서 조회 실패와 실제 미처리를 구분할 수 있습니다.
+- `masc_schedule_list`의 `can_request_github_watch`로 GitHub Actions 완료 알림을 요청할 수 있는지 미리 확인할 수 있습니다. 서버의 조회 계정과 Keeper의 GitHub 로그인은 별개입니다. 개별 실행의 접근 권한은 조회 시점에 확인합니다.
+- 업데이트 전에 실행 도구나 예약 생성·수정·목록 도구를 제공받는 Codex·ACP Keeper의 대기 중인 승인을 처리하세요. 도구 설명이 바뀌면 승인 대기 중이던 대화를 재개할 수 없습니다. 이미 업데이트했다면 처리 내역을 확인하고 남은 일만 이어 가세요.
+- A Mac shared folder registered with its volume UUID can reconnect after a restart or remount. Volumes that do not supply a UUID still use the device number at registration. A UUID registration requires the same UUID and directory inode on use. A filesystem clone that preserves both identifiers can also match.
+- 공유 기억 목록을 더 펼쳐도 검색창과 본문이 밀리지 않습니다. 키보드로 **기록 더 보기**를 누르면 새로 펼친 첫 행에 초점이 갑니다. 긴 Keeper 이름이 확인·충돌 표시를 가리지 않습니다.
+- 휴대폰에서 공유 기억을 갱신할 때 조회 시각이 길어져도 탭과 검색창이 밀리지 않도록 했습니다. 마지막 조회 시각은 세계 보기와 같은 시·분·초 형식으로 표시됩니다.
+- 공유 기억을 읽다가 내 표시만 조회하지 못해도 확인 버튼과 아래 링크가 움직이지 않습니다. 상태가 확인될 때까지 저장은 잠시 중지됩니다.
+- When a turn combines Slack messages, MASC checks the whole batch against
+  one read of the originals before writing the conversation. An inconsistent
+  sender is an input error. An unreadable log or a batch input that could
+  not be written to the conversation is a storage error.
+- Patchbay can ask before an outward action based on a Slack bot's words.
+  Newly received bot mentions carry their bot identity into the turn and
+  stored conversation. The channel cables still treat a listed caller as a
+  guest. A conflicting original or unreadable admission stops input assembly.
+- Patchbay checks Slack member and channel IDs against MASC's 64-byte limit
+  before saving. An invalid edit leaves the previous grant intact. Older
+  patches remain readable so an operator can correct an entry or remove it.
+  Picking and validating long channel lists no longer scans every earlier
+  selection for each ID.
+- Patchbay preserves whitespace between Slack IDs while typing and keeps
+  malformed channel entries visible when picking a different channel.
+  Operator administrators can open the active request patch from a Keeper's
+  Slack card without seeing another account's invitations. The card also
+  shows pending approvals when only the mention list is in use. The request
+  editor links to the same Keeper's reply settings in that patch.
+- Slack can retry direct mentions when the Keeper cannot read its Patchbay
+  policy. Reordering members, channels or writers keeps pending replies valid.
+  Restoring a revoked list through Patchbay no longer revives old requests.
+- `/health`의 하위 작업에서 등록, 실행, 비활성, 일회성 작업 완료, 상주 작업 중단, 취소와 비정상 종료를 구별합니다. 등록 시각과 마지막 진행 시각을 따로 제공합니다. 기존에 `alive`와 `dead` 두 값만 읽던 클라이언트는 새 상태를 처리해야 합니다.
+- `/health?full=1`의 종합 상태에 필수 세션 정리 루프, 자동 시작 후 실제 Keeper 감독 루프, 현재 메모리 작성 오류를 반영합니다. 저장소 정지, 최하위 입력 거부, 손상된 입력은 운영자 확인이 필요한 원인으로 표시합니다. 일회성 결과와 선택 기능은 상세 내역에서 확인할 수 있습니다.
+- Telegram이 전송을 제한하면 알려 준 시각까지 기다렸다가 아직 보내지 않은 조각부터 이어갑니다. 기다린 뒤 같은 Keeper와 봇인지 확인하고, 전송 결과를 알 수 없으면 다시 보내지 않습니다. 커넥터 상태에 대기 건수와 가장 이른 재개 시각이 표시됩니다.
+- Keeper와 Agent Core의 추적은 공개하지 않는 본문 길이를 `byte_count`와 `codepoint_count`로 구분합니다. 기존 궤적의 `char_count`는 바이트 수로 읽습니다. 이전 행, 잘못된 UTF-8, 제공자가 가린 블록의 코드 포인트 수는 미상입니다. 원문과 서명은 저장하지 않습니다.
+- Keeper, Fusion, 공급자 진단에서 `thinking_chars`와 `text_chars`를 각각 바이트와 코드 포인트 항목으로 나눴습니다. 이 값을 사용하는 로그 수집기는 새 단위에 맞춰야 합니다.
+- `masc_agent_timeline`에서 Task의 담당·시작·검증 제출·반려·재제출·승인과 해제·취소 기록이 기간 안에 있으면 함께 보여 줍니다. 검증 ID로 제출과 판정을 연결합니다. 현재 상태만 남았거나 기록을 읽지 못한 경우는 `task_observation`에서 구별하며 완료 건수와 활동 시간은 확인한 사건으로만 계산합니다.
+- 대시보드 쓰기 요청과 첨부 업로드에서 서버가 세션 토큰의 누락 또는 불일치를 알릴 때만 갱신 후 한 번 재시도합니다.
+- Keeper별 도구 기록과 통계가 다른 Keeper의 오류 수에 가려지지 않습니다. 이후 호출이 성공해도 빠진 실행의 원본 기록을 확인할 때까지 경고를 유지합니다. 내역이 잘리면 남은 건수를 별도로 표시합니다.
+- 도구 실행이 보류되면 감사 이력, 활동 타임라인과 사용량 통계에 따로 표시합니다. 후속 처리가 남은 호출을 완료된 작업으로 집계하지 않습니다.
+- 도구 목록에서 읽지 못한 기록 수와 조회 범위 제한을 함께 알려 부분 집계와 실제 0건을 구별할 수 있습니다.
+- 도구 사용량에서 같은 에이전트와 실행 ID의 보류·완료 기록을 한 번만 셉니다. 결과가 충돌하면 미확정으로 표시하고 도구 이름까지 다르면 특정 도구 실적에 넣지 않습니다. 새 기록이 들어오면 이전 사용량 캐시를 다시 읽습니다.
+- Keeper 도구 통계와 대화 이력에서 승인 대기와 정산 전 호출을 성공에서 분리했습니다. 같은 실행의 후속 정산은 한 번만 세고 이력에 실행 상태와 오류가 모두 없으면 미확정으로 표시합니다. 대시보드는 보류와 미확정을 나눠 표시하며 TUI 요약은 두 상태를 합쳐 보여줍니다.
+- 실행 이력에 깨진 행이 있는 경우 파일별 누락 수와 위치를 보존합니다. 대시보드의 미측정 통계와 실제 0도 구분합니다.
+- The TUI reports an Add-on result after a failed lookup, even if you edited or closed the form. A late confirmation from the original submission can close its unchanged draft. A refresh reports the result of queued work without closing the editor. If a concurrent manual lookup then fails, the TUI records the failure in incident history and keeps the result visible.
+- When the original Add-on request is refused during a repeat check, the TUI keeps the draft ready for a fresh submission. A late lookup failure no longer replaces the refusal.
+- TUI의 Add-on 선언 편집기에서 현재 제출한 파일과 내용이 일치할 때 생성·수정·변경 없음을 구분합니다. 디스크 기록과 소유자 확인이 끝나지 않은 경우 경고하고, 잘못된 응답이나 늦은 응답으로 다른 편집창을 닫던 문제를 고쳤습니다.
+- The Add-on menu and `/addon act` now use the same receipt. Repeating an unresolved action on the same worker checks the original request. Only the matching reply can close its editor. Use `/addon forget <worker> <request> --allow-duplicate` to stop tracking an uncertain request locally after checking the risk of repeating it.
+- TUI가 모델과 Keeper 비용의 차액을 시스템 지출로 표시하던 문제를 고쳤습니다. 모델, 런타임과 Keeper의 하루 비용을 집계 출처별로 표시합니다. 조회 기간이 다르거나 일부 기록만 읽은 값을 하루 전체 비용으로 쓰지 않습니다.
+- 조직·상태·실행 환경별 Keeper 그룹의 하루 비용은 모든 구성원의 값이 확인된 경우에 표시합니다. 턴이 없다고 확인한 구성원은 건너뛰고 보고된 0달러와 1센트 미만 금액도 표시합니다. 비용 갱신 중에는 이전 금액에 오래된 값 표시를 붙입니다.
+- The TUI stops automatically checking requests for workers that leave the live Add-on list. Their original IDs and manual recovery commands stay in the Installations pane. A late refusal of a first submission now clears that request even after another action starts.
+- The TUI Add-on action form now fills the worker's required selector, such as
+  Camera's `action_id`. It distinguishes TRPG commands that use `kind` from
+  cable actions that use `action_id`. Entering a selector in JSON takes
+  precedence over the suggested command.
+- 에이전트 타임라인에서 토큰 집계에 이상이 있는 턴도 별도로 보고된 유효한 비용은 합산합니다. 비용을 알 수 없는 턴이 섞이면 관측한 소계만 표시합니다.
+- Keeper가 사용할 수 있는 음성 경로와 공급자별 음성 설정을 조회할 수 있습니다. 음성 설정이 없거나 잘못된 경우를 구분합니다. 실행 시계가 없으면 발화가 실패하며 텍스트도 자동 전송되지 않습니다.
+- 월드 메모리에서 다른 기록을 읽어도 쓰던 질문이 남습니다. 원래 기록으로 돌아가거나 질문 대상을 직접 변경할 수 있습니다. 전체 기억에 질문할 때는 조회 범위와 근거가 달라지면 전송 전에 다시 확인합니다.
+- 변경 기록마다 바로 열고 복사할 수 있는 주소가 생겼습니다. 기간 밖의 철회나 관계 변경도 번호로 확인할 수 있고, 열람할 수 없으면 그 번호를 확인할 수 없다고 안내합니다. Keeper 답변 링크에서는 계속 인용한 판을 검증합니다.
+- 공유 기억을 월드 원장에 합칠 때 모든 제안자의 출처가 같은 주장을 가리키는지 확인합니다. 문장이 같아도 분류 근거가 부족하면 별도 기록으로 남습니다. 과거에 합쳐진 기록은 그대로 둡니다.
+- 이미 합친 문장을 다른 Keeper가 다시 제안해도 분류 전까지 별도로 보관합니다. 원래 출처 일부가 사라진 뒤에도 기존 주장의 단계가 갱신되고 늦게 합쳐진 과거 문장이 최신 문장을 덮지 않습니다.
+- 세계 보기에서 Keeper 상태를 갱신해도 읽던 월드 메모리와 검색창이 밀리지 않습니다. **기억 찾기**로 기록을 고정하고 **충돌 원문 대조**에서 정리 모델의 분류를 확인할 수 있습니다.
+- 세계 해설의 질문 길이와 발췌 한도를 서버에서 받아 표시합니다. 이모지가 든 질문도 서버와 같은 단위로 셉니다. 긴 질문을 붙여넣어도 끝을 자르지 않고 줄여야 한다는 안내를 보여 줍니다.
+- 같은 GraphQL 요청에서 공유 기억의 제안 출처와 전체 분류를 함께 읽을 때, 어떤 필드를 먼저 적어도 같은 시점에 읽은 Keeper 원문을 사용합니다.
+- 월드 해설이 모델을 기다리는 동안 선택한 기억이 수정되거나 읽기 권한이 사라지면 자리가 날 때까지 기다리지 않고 알려 줍니다. 다른 기억의 저장은 질문에 필요한 근거가 그대로일 때 대기를 중단하지 않습니다. 로그아웃과 세션 만료도 대기에 반영합니다.
+- 월드 메모리에서 새 기록이 도착하면 검색창 옆에서 건수를 확인하고 목록에 반영할 수 있습니다. 이전·다음 기록은 검색 결과 안에서 이동하며, 후속 기억을 읽은 뒤 원래 행으로 돌아갈 수 있습니다.
+- 세계 보기에서 질문을 쓰느라 고정한 기록도 **최신 기록 따라가기**로 풀 수 있습니다. 가장 최근 변경을 열고 새 기록을 계속 따라갑니다.
+- 공유 기억에서 개인 표시를 저장할 때 다른 창의 변경과 판 변경, 저장 실패, 저장 여부가 불확실한 경우를 구분해 알려 줍니다.
+- 세계 해설이 선별한 기억 중 답에 인용되지 않은 문장도 검토 단계에서 빠진 조건이 있는지 대조합니다. **AI 해설 및 근거 검토**를 펼치면 이 기억의 원문을 인용 목록과 따로 확인할 수 있습니다.
+
+### Performance
+
+- A request that goes on after it handed over its turn, changed its runtime or
+  waited for an approval now reads the end of the Keeper's saved history, as an
+  ordinary turn does, instead of all of it. It still reads the whole history
+  when the end cannot tell what the turn needs, and when an approval's outcome
+  is added to it.
+- Music Studio reuses independent MIDI tracks when you mute or solo a channel during playback. If a file ends partway through a bar, turning the first track back on reuses its padded ending.
+- Music Studio retains independent MIDI tracks for later edits when a playback worker fails and the browser prepares the mix on the page.
+- Music Studio reuses the last GP score when you switch between two projects and return to the same source and revision. Scores with embedded backing audio are read again.
+- A turn that goes on with a model call a server stop cut now reads the end of
+  the Keeper's saved history, as an ordinary turn does, instead of all of it.
+  It still reads the whole history when the end cannot tell what the turn
+  needs.
+- The Slack guest card reads both cables and approval rules from one directory
+  scan. Turn admission and reply delivery still check current permissions.
+- Starting the server no longer holds every retained review record in memory at
+  once. The recovery of unfinished reviews and the cleanup of old review
+  executions now read the records one at a time and keep only what they need.
+
 ## [0.94.0] - 2026-12-29
 
 ### Upgrade notes
@@ -24069,7 +24485,7 @@ This release also includes the [v0.83.23 changes](https://github.com/jeong-sik/m
 - RFC-tui-json-display-boundary (Draft) proposes that the TUI turn JSON into
   terminal text at one boundary that takes the value, not serialized text:
   serializing first and then sanitizing as plain text lets an orphan U+FE0F
-  after `\u0000` reach the terminal raw. It classifies all 227 serialization
+  after `^@` reach the terminal raw. It classifies all 227 serialization
   sites, splits eight decoded fields that mix text and serialized JSON into a
   closed type, and plans the migration as a stack. It adds no code
   (#47489, #52182).

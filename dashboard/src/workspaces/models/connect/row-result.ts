@@ -148,7 +148,9 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
   return html`
     <div ref=${holder} className="mdl-result" tabIndex=${-1} role="group" aria-label=${label} data-testid="connect-result">
       <div role="status">
-        <p className="mdl-result-head">${connected
+        <p className="mdl-result-head">${connected?.kind === 'confirmed_by_user'
+          ? say(`목록에서 ${label} 계정을 확인했습니다.`, `You confirmed the ${label} account from the list.`)
+          : connected
           ? say(`${label} 계정을 연결했습니다.`, `Connected the ${label} account.`)
           : resolveCopy(accountName(stored, name))}</p>
         ${connected && service && kept && placeWords(stored, service.name, name, account.put).map((line) => html`<p key=${line.en}>${resolveCopy(line)}</p>`)}
@@ -156,7 +158,7 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
           <p className="mdl-verdict" data-tone=${verdict.tone}><span className="mdl-dot" data-tone=${verdict.tone} aria-hidden="true" />${resolveCopy(verdict.short)}</p>
           ${verdict.more.map((line) => html`<p key=${line.en} className="mdl-hint">${resolveCopy(line)}</p>`)}
         `}
-        ${connected?.warnings.map((warning) => html`<p key=${warning.en} className="mdl-hint" data-tone="rest">${resolveCopy(warning)}</p>`)}
+        ${connected?.kind === 'saved' && connected.warnings.map((warning) => html`<p key=${warning.en} className="mdl-hint" data-tone="rest">${resolveCopy(warning)}</p>`)}
         ${!isReplacing && html`<${BusyLine} phase=${phase} />`}
       </div>
       ${back?.kind === 'terminal' && html`<${TerminalLogin} command=${back.command} />`}

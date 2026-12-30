@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { bumpSessionEpoch, resetAuthStateForTests } from '../../../core/auth'
 import { ok } from '../../../lib/result'
 import { fakeLineServer } from '../../../test-support/model-line'
-import { makeSettings } from '../../../test-support/model-settings'
+import { makeAccount, makeService, makeSettings } from '../../../test-support/model-settings'
 import { createSaveLine } from '../save-line'
 import type { FlowServer } from './connect-flow'
 import { foundRow, inPlace, openConnectSession } from './connect-session'
@@ -19,8 +19,7 @@ it('keeps what was found in its place, with what was connected here, and puts wh
 })
 
 /** The parts of a server that a test does not come to are never answered. */
-function serverWith(over: Partial<FlowServer>): FlowServer {
-  const settings = fakeLineServer(makeSettings())
+function serverWith(over: Partial<FlowServer>, settings = fakeLineServer(makeSettings())): FlowServer {
   return {
     stored: settings.stored,
     reread: settings.reread,
@@ -38,12 +37,19 @@ const PLAIN = { plan: { kind: 'left_out' }, first: null } as const
 
 it('does not go on from a login that was done once it is connected from the list', async () => {
   const kept: Found = { ...found('codex'), way: { kind: 'kept_login', id: 'k1' } }
+  const settings = fakeLineServer(makeSettings())
   const session = openConnectSession(serverWith({
-    connect: vi.fn()
+    connect: vi.fn<FlowServer['connect']>()
       .mockResolvedValueOnce({ kind: 'failed', message: 'busy' })
-      .mockResolvedValue({ kind: 'done', value: { account: 'codex-1', warnings: [] } }),
+      .mockImplementation(async () => {
+        settings.now = makeSettings({ revision: 'r2', services: [makeService('codex', [makeAccount('codex-1', 0)])] })
+        return { kind: 'done', value: {
+          kind: 'saved', account: 'codex-1', revision: 'r2', orders: [], seats: [], jobs: [], warnings: [],
+        } }
+      }),
+    check: async () => ({ kind: 'not_asked', message: 'no model yet' }),
     signIn: async () => ({ kind: 'done', id: 'l1' }),
-  }), async () => ok({ found: [kept], services: [], ownServer: null }))
+  }, settings), async () => ok({ found: [kept], services: [], ownServer: null }))
   const login = () => session.flow.rows.value.get('service/codex')?.finishedLogin
   await session.flow.signIn('service/codex', 'codex', PLAIN)
   await vi.waitFor(() => { expect(session.look.value.connections?.found).toEqual([kept]) })

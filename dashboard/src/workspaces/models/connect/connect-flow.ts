@@ -14,7 +14,7 @@ import type { Refusal } from '../refusals'
 import type { LineServer } from '../save'
 import type { SaveLine, UndrawnAnswer } from '../save-line'
 import type { checkSteps, StepAnswer } from './check-steps'
-import { newSince, type connectAccount, type Connected, type Connecting } from './connect-account'
+import { confirmsConnection, newSince, type connectAccount, type Connected, type Connecting } from './connect-account'
 import { placing, putFor, toSend, type PlacePlan, type Put } from './connect-plan'
 import { isOfTheLogin, type ConnectRefusal } from './connect-refusals'
 import { afterEvent, STARTING, type Sent } from './login-view'
@@ -24,7 +24,7 @@ import { IDLE, questionOf, type Act, type Check, type KeyResult, type RowAccount
 import type { LoginInput, sayTo, signIn, SignInEnd, SignInFor } from './sign-in'
 import { serviceOfAccount, stepToAsk } from './step-to-ask'
 import { namedInstead, takingOut } from './take-out'
-import { OVERTAKEN, selectionOf, stillSelected } from './the-account-shown'
+import { OVERTAKEN, selectionOf, stillSelected, type SelectedAccount } from './the-account-shown'
 
 export interface FlowServer extends Pick<LineServer, 'stored' | 'reread' | 'save'> {
   /** What every change of the screen goes out on. Once something was saved on it, the settings have been read again. */
@@ -152,13 +152,14 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     const attempt = begin(row, { phase: { kind: 'busy', act: 'connect' }, account: null, finishedLogin: null })
     let sentOn: ModelSettings | null = null
     let put: Put = null
-    const done = await server.line.sendUndrawn<Connected | { readonly perhaps: string }, ConnectRefusal>((settings) => {
+    const done = await server.line.sendUndrawn<Connected | { readonly perhaps: SelectedAccount }, ConnectRefusal>((settings) => {
       const sent = toSend(settings, connecting, plan)
       sentOn = settings
       put = sent.put
       return server.connect(settings.revision, sent.connecting, sent.changes)
     }, (now) => {
-      const perhaps = sentOn && newSince(sentOn, now, connecting)
+      const name = sentOn && sentOn.revision !== now.revision ? newSince(sentOn, now, connecting) : null
+      const perhaps = name === null ? null : selectionOf(now, name)
       return perhaps === null ? null : { perhaps }
     })
     if (done.kind !== 'done') {
@@ -173,11 +174,21 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     }
     if ('perhaps' in done.value) {
       attempt.put({ finishedLogin: loginLeft(connecting) })
-      tell(row, attempt, { kind: 'perhaps', account: done.value.perhaps, put, first })
+      tell(row, attempt, { kind: 'perhaps', account: done.value.perhaps.account, selected: done.value.perhaps, put, first })
       return 'unconfirmed'
     }
-    if (!isClosed) onChanged(row)
-    await ask(attempt, { name: done.value.account, connected: done.value, put, first, check: ASKING })
+    if (attempt.signal.aborted) return 'unconfirmed'
+    // The save line has reread the settings. Do not check a different file,
+    // a previous account, or a different service under the same name.
+    const current = await server.stored().catch(() => null)
+    if (attempt.signal.aborted) return 'unconfirmed'
+    if (!current || !confirmsConnection(sentOn, current, connecting, done.value)) {
+      onFailed()
+      tell(row, attempt, { kind: 'unheard', act: 'connect' })
+      return 'unconfirmed'
+    }
+    onChanged(row)
+    await ask(attempt, { name: done.value.account, connected: done.value, put, first, check: ASKING }, current)
     return 'accepted'
   }
 
@@ -377,10 +388,15 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
       const { outcome } = stateOf(row)
       if (outcome?.kind !== 'perhaps') return
       if (!isMine) return fail(row, begin(row, {}), 'connect', { kind: 'failed', message: '' })
-      const attempt = begin(row, { finishedLogin: null })
+      const attempt = begin(row, { finishedLogin: null, phase: { kind: 'busy', act: 'connect' } })
+      const current = await server.reread().catch(() => null)
+      if (attempt.signal.aborted) return
+      if (!current || !stillSelected(outcome.selected, current)) {
+        return tell(row, attempt, { kind: 'unheard', act: 'connect' })
+      }
       onChanged(row)
       const { account: name, put, first } = outcome
-      await ask(attempt, { name, connected: { account: name, warnings: [] }, put, first, check: ASKING })
+      await ask(attempt, { name, connected: { kind: 'confirmed_by_user' }, put, first, check: ASKING }, current)
     },
     close() {
       isClosed = true

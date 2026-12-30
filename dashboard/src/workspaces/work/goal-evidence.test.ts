@@ -4,12 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
+import { h } from '../../lib/html'
 import { dismissShellToast, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { GoalsTab } from '../../test-support/ready-goals-tab'
 import { routed } from '../../test-support/routed-screen'
 import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 import { goal, quantityGoal, notRecorded, reported, revision } from '../../test-support/goal-measurement'
+import { GoalMeasurementEntry, type MeasurementDraft } from './goal-measurement-entry'
 
 type Fixture = Record<string, unknown>
 
@@ -145,6 +147,38 @@ describe('Goals tab: the latest measurement and its evidence', () => {
     await waitFor(() => expect(save.disabled).toBe(false))
     return { view, enter, save }
   }
+
+  it('uses the same UTC instant for the warning and the submitted window', () => {
+    // Supply the stored draft directly. A browser can shorten zero seconds
+    // when a datetime-local input is edited, masking the two spellings.
+    const request = vi.fn()
+    const form = (end: string) => h(GoalMeasurementEntry, {
+      unit: period.unit, revision, current: true, busy: false, request, setDraft: vi.fn(),
+      draft: {
+        revision, mode: 'value', value: '', source: { kind: 'note', label: '근거 메모' },
+        evidence: { note: { text: 'Aggregate', literal: false } },
+        period: { start: '2026-12-01T00:00', end, source: period.source, scope: period.scope, number: '0', reason: '' },
+      } satisfies MeasurementDraft,
+    })
+    const view = render(form('2026-12-01T00:00:00'))
+    fireEvent.click(view.getByText('측정값 기록'))
+    const save = view.getByRole('button', { name: '측정값 저장' }) as HTMLButtonElement
+    expect(view.getByRole('alert')).toBeTruthy()
+    expect(save.disabled).toBe(true)
+    fireEvent.click(save)
+    expect(request).not.toHaveBeenCalled()
+    view.rerender(form('2026-12-01T00:00:00.500'))
+    expect(view.getByRole('alert')).toBeTruthy()
+    expect(save.disabled).toBe(true)
+    view.rerender(form('2026-12-01T00:00:01'))
+    expect(view.queryByRole('alert')).toBeNull()
+    expect(save.disabled).toBe(false)
+    fireEvent.click(save)
+    expect(request).toHaveBeenCalledExactlyOnceWith({
+      action: 'measure', criterion_revision: revision, evidence: 'note:Aggregate',
+      window: { ...period, end_at: '2026-12-01T00:00:01Z', value: 0 },
+    })
+  })
 
   it.each([
     { mode: 'value', sample: { value: 0 } },

@@ -1,7 +1,7 @@
 import { useRef, type ChangeEvent, type ClipboardEvent } from 'react'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
-import { ok } from '../../lib/result'
+import { err, ok, type Result } from '../../lib/result'
 import { callMcpToolViaCore, type ExpectedWorkspace } from './types'
 
 const sources = [
@@ -73,20 +73,25 @@ function utcBoundary(input: string): string | null {
   return instant.toISOString().slice(0, -5) + 'Z'
 }
 
-function readingFor(mode: Mode, value: string, period: PeriodDraft, unit: string | null): Reading | null {
-  if (mode === 'text') return value.trim() ? { observed_value: value.trim() } : null
+// A partially filled form is quiet. A complete but invalid interval has one
+// diagnosis for the alert, the disabled button and the submit handler.
+function readingFor(mode: Mode, value: string, period: PeriodDraft, unit: string | null): Result<Reading | null, string> {
+  if (mode === 'text') return ok(value.trim() ? { observed_value: value.trim() } : null)
+  if (!period.start || !period.end) return ok(null)
   const start_at = utcBoundary(period.start)
   const end_at = utcBoundary(period.end)
+  if (!start_at || !end_at) return err('시작 시각과 종료 시각을 초 단위까지 입력하세요.')
+  if (end_at <= start_at) return err('종료 시각을 시작 시각보다 뒤로 설정하세요.')
   const source = period.source.trim()
   const scope = period.scope.trim()
-  if (!unit || !start_at || !end_at || start_at >= end_at || !source || !scope) return null
+  if (!unit || !source || !scope) return ok(null)
   const common = { unit, start_at, end_at, source, scope }
   if (mode === 'unavailable') {
     const unavailable_reason = period.reason.trim()
-    return unavailable_reason ? { window: { ...common, unavailable_reason } } : null
+    return ok(unavailable_reason ? { window: { ...common, unavailable_reason } } : null)
   }
   const n = Number(period.number)
-  return period.number.trim() && Number.isFinite(n) ? { window: { ...common, value: n } } : null
+  return ok(period.number.trim() && Number.isFinite(n) ? { window: { ...common, value: n } } : null)
 }
 
 function sameReading(row: Record<string, unknown>, sent: Reading) {
@@ -137,7 +142,8 @@ export function GoalMeasurementEntry({ revision, unit, draft, setDraft, current,
   const value = draft?.value ?? ''
   const mode = draft?.mode ?? 'text'
   const period = draft?.period ?? emptyPeriod
-  const reading = readingFor(mode, value, period, unit)
+  const candidate = readingFor(mode, value, period, unit)
+  const reading = candidate.ok ? candidate.value : null
   const source = draft?.source ?? sources[0]
   const entries: MeasurementDraft['evidence'] = draft?.evidence ?? {}
   const entry = entries[source.kind] ?? { text: '', literal: false }
@@ -199,9 +205,7 @@ export function GoalMeasurementEntry({ revision, unit, draft, setDraft, current,
               value=${period.scope} onChange=${editPeriod('scope')} />
           </label>
         </div>
-        ${period.start && period.end && period.end <= period.start && html`
-          <p role="alert">종료 시각을 시작 시각보다 뒤로 설정하세요.</p>
-        `}
+        ${!candidate.ok && html`<p role="alert">${candidate.error}</p>`}
       `}
       <div className="wk-form-grid">
         ${mode === 'text' ? html`

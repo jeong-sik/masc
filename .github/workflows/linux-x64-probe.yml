@@ -4723,6 +4723,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/radio"
           PY="$RUNNER_TEMP/radio/bin/python"
           "$PY" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          "$PY" -B -m unittest discover -v -s addons/tests -p 'test_radio_desk_*.py' 2>&1 | tee "$OUT/desk.log"
+          "$PY" -B -m unittest discover -v -s addons/tests -p 'test_radio_web.py' -k test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm 2>&1 | tee "$OUT/advert.log"
           export HF_HUB_DISABLE_XET=1 HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DOWNLOAD_TIMEOUT=90
           "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --only-binary=:all: supertonic==1.3.1
           "$RUNNER_TEMP/radio/bin/python" -m pip freeze >> "$RUNNER_TEMP/proof/environment.txt"

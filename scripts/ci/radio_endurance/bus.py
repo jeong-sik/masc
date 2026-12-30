@@ -142,6 +142,8 @@ class Demonstration(PanelTurns):
         self.now=played[-1]["ends_at"]
         await self.air.tick()
         options=await self.panel_choices()
+        self.assertNotIn('panel_song_intro',options)
+        self.assertNotIn('panel_followup',options)
         solo=options["panel_comment"]["suggested_call"]
         self.assertEqual(solo["panel_reply_id"],played[-1]["id"])
         await self.call("host-a",**solo,text=lines[4],consent=False,rejected=True)
@@ -150,6 +152,7 @@ class Demonstration(PanelTurns):
         self.assertEqual(len(voices),4)
         ref={"script_id":last["script_id"],"revision":last["revision"]}
         editor=await self.call(EDITOR,"radio_scripts",grant=self.event(ref))
+        self.assertEqual(editor["aired_dialogue"]["latest"]["answer"],lines[3])
         self.assertEqual(editor["history"][0]["copy"]["script_source"],reference)
         self.assertIn("source_check",editor)
         feedback="다음 해 서울시가 공개한 조사에서 승객이 지적한 혼잡, 간격 단축 제안을 확인했습니다. 현재 안내와 구별합니다."

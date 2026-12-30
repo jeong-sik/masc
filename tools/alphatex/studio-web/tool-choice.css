@@ -1,7 +1,8 @@
-/* A button that is put away still shows while what it does is on, while its menu is open
-   and while the lesson asks for it. */
+/* A button that is put away still shows while what it does is on, while its menu is open,
+   while the lesson asks for it and while the keyboard is on it. */
 .music-studio .is-away:not(
   [aria-pressed=true], .is-on, [open], .is-lesson-target, :has(.is-lesson-target),
+  :focus-visible, :has(:focus-visible),
   :is([data-el=speedLabel], [data-el=copyTracks]):has(option:checked:not(:first-child)),
   [data-el=practice]:has([aria-pressed=true])
 ) { display: none }

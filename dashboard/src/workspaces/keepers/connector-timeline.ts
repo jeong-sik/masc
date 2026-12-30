@@ -474,9 +474,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   useLayoutEffect(() => {
     if (reader?.id && readerIndex < 0) setReader({ id: null })
   }, [reader, readerIndex])
+  const readingId = reading && reader?.id
   useLayoutEffect(() => {
-    if (reading) start.current?.querySelector('.ct-output-line [aria-current]')?.scrollIntoView?.({ block: 'nearest' })
-  }, [reading && reader?.id])
+    if (readingId) start.current?.querySelector('.ct-output-line [aria-current]')?.scrollIntoView?.({ block: 'nearest' })
+  }, [readingId])
   const loadedIds = useMemo(() => new Set(received.map(row => row.id)), [received])
   const loadMore = useCallback(() => setLimit(n => Math.max(n, items.length) + batch), [items.length])
   const outsideSource = origin && sourceGroup < 0 ? received.find(row => row.id === origin) : undefined

@@ -221,11 +221,11 @@
   background: var(--ct-active);
   border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
 }
-.ct-conversation[data-service="imessage"] .ct-burst[data-flow="out"] .ct-burst-head { justify-content: flex-end; }
+.ct-conversation[data-service="imessage"] .ct-burst[data-flow="out"] .ct-chat-msg-tags { justify-content: flex-end; }
 
 .ct-chat-avatar {
   grid-column: 1;
-  grid-row: 1 / span 2;
+  grid-row: 1;
   width: 28px;
   height: 28px;
   margin-top: 1px;
@@ -246,17 +246,8 @@
 .ct-chat-avatar[data-tint="3"] { color: light-dark(oklch(0.42 0.14 350), oklch(0.82 0.12 350)); }
 .ct-chat-avatar[data-tint="4"] { color: light-dark(oklch(0.42 0.14 60), oklch(0.84 0.13 75)); }
 
-.ct-burst-head {
-  grid-column: 2;
-  grid-row: 1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--sp-2);
-  min-width: 0;
-}
-
 .ct-burst-speaker {
+  overflow-wrap: anywhere;
   font-size: var(--fs-13);
   font-weight: 700;
   color: var(--ct-ink);
@@ -275,7 +266,7 @@
 
 .ct-burst-lines {
   grid-column: 2;
-  grid-row: 2;
+  grid-row: 1;
   display: grid;
   gap: var(--sp-0);
   min-width: 0;
@@ -304,6 +295,9 @@
 .ct-chat-msg-tags {
   grid-column: message;
   grid-row: 1;
+  min-width: 0;
+  min-height: var(--ct-hit);
+  align-self: start;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -315,7 +309,9 @@
   grid-row: 1;
   justify-self: end;
   align-self: start;
-  min-height: 0;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--ct-hit);
   font-family: var(--font-mono);
   font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;

@@ -90,12 +90,14 @@ describe('Timeline output provenance', () => {
   })
 
   it('filters stored logs by the recorded level and preserves the original rows and query warnings', async () => {
-    const content = JSON.stringify({
+    // "rows" belongs to RailQL. Only the enclosing MCP call is "complete".
+    const result = {
       resultType: 'rows', warnings: ['partial window'], environment: { name: 'staging' },
       rows: { columns: [{ name: 'message' }, { name: 'level' }, { name: 'timestamp' }],
         rows: [['no error found', 'info', '12:10:04.3'], ['upstream timeout', 'ERROR', '12:10:04.4'],
           ['fatal', null, '12:10:04.5']], hasMore: { newer: false, older: true } },
-    })
+    }
+    const content = JSON.stringify({ resultType: 'complete', content: [], structuredContent: result })
     vi.stubGlobal('fetch', async () => page(content))
     const view = openRow(null, 'first', 'railway_railql-query')
     const filter = await view.findByRole('button', { name: /오류만/ })

@@ -750,16 +750,24 @@ let save_unavailable_message = function
   | Journal_undecodable _ -> journal_undecodable_message
   | Storage_failure _ -> storage_unavailable_message
 
+let saved_fields ~rev ~blocks ~merged =
+  [ "status", `String "saved"
+  ; "rev", `Int rev
+  ; "blocks", `List (List.map block_to_json blocks)
+  ; "merged", `List (List.map (fun id -> `String (Draft_block.Block_id.to_string id)) merged)
+  ]
+
+let saved_receipt_to_json ~(submitted : save) ~next_request ~rev ~blocks ~merged =
+  let id value = `String (Draft_block.Draft_request_id.to_string value) in
+  `Assoc
+    (("target", target_to_json submitted.target)
+     :: ("expected", `Int submitted.expected)
+     :: ("request", id submitted.request)
+     :: ("next_request_id", id next_request)
+     :: saved_fields ~rev ~blocks ~merged)
+
 let save_result_to_json = function
-  | Saved { rev; blocks; merged } ->
-    `Assoc
-      [ "status", `String "saved"
-      ; "rev", `Int rev
-      ; "blocks", `List (List.map block_to_json blocks)
-      ; "merged",
-        `List
-          (List.map (fun id -> `String (Draft_block.Block_id.to_string id)) merged)
-      ]
+  | Saved { rev; blocks; merged } -> `Assoc (saved_fields ~rev ~blocks ~merged)
   | Conflict { current_rev; conflicts; merged } ->
     `Assoc
       [ "status", `String "conflict"

@@ -39,6 +39,9 @@ val save :
   body:string ->
   unit ->
   response
+(** On a committed save or exact replay, the response identifies the original
+    [target], [expected] revision and [request] alongside the committed [rev].
+    A failed or uncertain save never supplies a new request ID. *)
 
 val discuss :
   ?is_keeper:(Keeper_id.Keeper_name.t -> bool) ->

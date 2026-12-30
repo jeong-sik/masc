@@ -37,6 +37,7 @@ import {
   useConnectorNameDirectory,
 } from './connectors-shared'
 import { bumpSessionEpoch } from '../../core/auth'
+import { bindingReply } from '../runtime/connector-bindings.test-fixture'
 import { decodeCheck } from './connector-check'
 import { ConnectorsPanel } from './connectors-panel'
 import { SettingsWorkspace } from './index'
@@ -1269,7 +1270,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         return new Promise<Response>((resolve) => {
           finishUnbind = () => {
             bound = false
-            resolve(jsonResponse({ ok: true }))
+            resolve(jsonResponse(bindingReply('telegram', 'unbind', { target_id: '-1001', keeper_name: 'sangsu' })))
           }
         })
       }
@@ -1376,7 +1377,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     const targets = ['123', stored].map(target_id => ({
       target_kind: 'channel', target_id, keeper_name: 'sol', trigger: null, unmentioned: 'passive',
     }))
-    const mutate = vi.fn(() => jsonResponse({ ok: true }))
+    const mutate = vi.fn(() => jsonResponse(bindingReply('discord', 'unbind', { target_id: stored, keeper_name: 'sol' })))
     wireChecks(async () => jsonResponse({}, 404), () => latest([]), () => jsonResponse(gqlGateConnectorsEnvelope(
       SAMPLE_CONNECTORS.map(row => row.connector_id === 'discord' ? { ...row, configured_targets: targets } : row),
     )), mutate)
@@ -1457,7 +1458,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     view.unmount()
     const previousReads = reads
     const notices = shellToasts.peek()
-    await act(async () => { finishUnbind(jsonResponse({ ok: true })) })
+    await act(async () => { finishUnbind(jsonResponse(bindingReply('discord', 'unbind', { target_id: '1001', keeper_name: 'sangsu' }))) })
     expect(invalidateSpy).toHaveBeenCalledWith(['gate_connector'])
     expect(reads).toBe(previousReads)
     expect(shellToasts.peek()).toEqual(notices)

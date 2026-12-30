@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { bindingReply } from './connector-bindings.test-fixture'
 import {
+  bindingObservation,
   bindRequestBody,
   canSubmitBind,
   unbindRequestBody,
@@ -23,6 +25,43 @@ const channelForm: BindForm = {
   targetId: ' C1 ',
   keeperName: 'luna',
 }
+
+describe('bindingObservation', () => {
+  const connector = 'discord'
+  const sent = { target_kind: 'server', target_id: '123', keeper_name: 'luna', trigger: 'all', unmentioned: 'passive' } as const
+  const status = bindingReply(connector, 'bind', sent)
+  const inspect = (raw: unknown) => bindingObservation(raw, connector, 'bind', sent)
+
+  it('requires exact operation, scope, owner and disposition even on HTTP success', () => {
+    expect(inspect({ ok: true })).toBeNull()
+    expect(inspect({ ...status, ok: false })).toBeNull()
+    for (const change of [
+      { action: 'unbind' }, { state: 'pending' }, { connector: 'telegram' }, { target_kind: 'channel' },
+      { target_id: '123 ' }, { keeper_name: 'sol' }, { trigger: null }, { unmentioned: 'wake' },
+    ]) {
+      expect(inspect({ ...status, binding_change: { ...status.binding_change, ...change } })).toBeNull()
+    }
+  })
+
+  it('distinguishes a later change, unreadable state, gateway health and the row committed', () => {
+    expect(inspect({ ...status, error: 'gateway offline' })).toBe('as-written')
+    expect(inspect({ ...status, configured_targets: [] })).toBe('different')
+    expect(inspect({ ...status, configured_targets: [{ ...sent, trigger: 'mention_only' }] })).toBe('different')
+    expect(inspect({ ...status, configured_targets: [sent, sent] })).toBe('unavailable')
+    expect(inspect({ ...status, binding_store_read_ok: false })).toBe('unavailable')
+    expect(inspect({ ...status, channel: 'other' })).toBe('unavailable')
+  })
+
+  it('checks the exact stored id and scope even when a channel has the same name as a server', () => {
+    const target = { target_kind: 'server', target_id: '123', keeper_name: 'luna' } as const
+    const gone = bindingReply(connector, 'unbind', target)
+    const check = (patch: unknown[]) => bindingObservation({ ...gone, configured_targets: patch }, connector, 'unbind', target)
+    expect(check([{ ...sent, target_kind: 'channel' }])).toBe('as-written')
+    expect(check([{ ...sent, keeper_name: 'sol' }])).toBe('different')
+    expect(check([{}])).toBe('unavailable')
+    expect(bindingObservation({ ...gone, binding_store_read_ok: false }, connector, 'unbind', target)).toBe('unavailable')
+  })
+})
 
 describe('bindRequestBody', () => {
   it('sends the channel body to a connector that binds channels only', () => {

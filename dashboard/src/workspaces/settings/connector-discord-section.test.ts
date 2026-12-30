@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import type { GateConnectorRow, IMessageSelfChat } from '../../api/schemas/gate-connectors'
 import type { GateConnectorNameMapping } from '../../api/gate-connectors-read'
 import { bumpSessionEpoch } from '../../core/auth'
+import { bindingReply } from '../runtime/connector-bindings.test-fixture'
 import { html } from '../../lib/html'
 
 interface MockDirectoryState {
@@ -438,7 +439,9 @@ describe('DiscordConnectorSection', () => {
         method: init?.method ?? 'GET',
         body: init?.body ? JSON.parse(String(init.body)) : null,
       })
-      return jsonResponse({ ok: true }, 200)
+      return jsonResponse(calls.length === 1
+        ? bindingReply('discord', 'bind', { target_id: '1003', keeper_name: 'sangsu', unmentioned: 'wake', trigger: 'user_only:777888999' })
+        : bindingReply('discord', 'bind', { target_kind: 'server', target_id: '888777666', keeper_name: 'sol', unmentioned: 'ignore', trigger: 'mention_only' }))
     }) as typeof fetch
 
     const onMutated = vi.fn()
@@ -563,7 +566,7 @@ describe('DiscordConnectorSection', () => {
         method: init?.method ?? 'GET',
         body: init?.body ? JSON.parse(String(init.body)) : null,
       })
-      return jsonResponse({ ok: true }, 200)
+      return jsonResponse(bindingReply('discord', 'unbind', { target_kind: 'server', target_id: '2001', keeper_name: 'luna' }))
     }) as typeof fetch
 
     const onMutated = vi.fn()
@@ -1091,7 +1094,9 @@ describe('SimpleConnectorSection', () => {
         method: init?.method ?? 'GET',
         body: init?.body ? JSON.parse(String(init.body)) : null,
       })
-      return jsonResponse({ ok: true }, 200)
+      return jsonResponse(calls.length === 1
+        ? bindingReply('telegram', 'unbind', { target_id: '-100999888', keeper_name: 'sangsu' })
+        : bindingReply('telegram', 'bind', { target_id: '-100555666', keeper_name: 'sol' }))
     }) as typeof fetch
 
     const onMutated = vi.fn()
@@ -1372,9 +1377,35 @@ describe('SimpleConnectorSection', () => {
       `,
     )
     fireEvent.change(view.getByTestId('simple-channel-id-input'), { target: { value: '-100222' } })
-    await act(async () => { resolveFirst(jsonResponse({ ok: true })) })
+    await act(async () => {
+      resolveFirst(jsonResponse(bindingReply('telegram', 'bind', { target_id: '-100111', keeper_name: 'sangsu' })))
+    })
     expect(onMutated).toHaveBeenCalledTimes(1)
     expect((view.getByTestId('simple-channel-id-input') as HTMLInputElement).value).toBe('-100222')
+  })
+
+  it.each([
+    { ok: true },
+    bindingReply('telegram', 'bind', { target_id: '-1002', keeper_name: 'other' }),
+    bindingReply('telegram', 'unbind', { target_id: '-1002', keeper_name: 'sangsu' }),
+  ])('keeps an unconfirmed binding and rereads without resubmitting, %j', async reply => {
+    const fetch = vi.fn(async () => jsonResponse(reply))
+    globalThis.fetch = fetch as typeof globalThis.fetch
+    const onMutated = vi.fn()
+    const view = render(html`
+      <${SimpleConnectorSection}
+        row=${sampleTelegramRow({ status: 'connected', error: '' })} canAdmin=${true}
+        keeperNames=${['sangsu']} preselectedKeeper="sangsu" refreshNonce=${0}
+        onMutated=${onMutated} />
+    `)
+    const field = view.getByTestId('simple-channel-id-input') as HTMLInputElement
+    fireEvent.change(field, { target: { value: '-1002' } })
+    fireEvent.submit(view.getByTestId('simple-bind-form'))
+    const notice = await view.findByTestId('simple-mutation-error')
+    expect(notice.textContent).toContain('저장 여부')
+    expect(field.value).toBe('-1002')
+    expect(onMutated).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it('surfaces server errors honestly on bind failure without calling onMutated', async () => {

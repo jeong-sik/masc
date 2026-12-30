@@ -16,7 +16,7 @@ export async function changeBinding(connector: string, action: BindingAction, se
   } else {
     const { status } = reply.error
     if (status !== null && status >= 400 && status < 500 && status !== 408) {
-      return { ok: false, refresh: status === 409 || status === 404, message: reply.error.message }
+      return { ok: false, refresh: action === 'unbind' && (status === 409 || status === 404), message: `HTTP ${status} · ${reply.error.message}` }
     }
   }
   return { ok: false, refresh: true, message: '저장 여부를 확인하지 못했습니다. 다시 요청하기 전에 연결 목록을 확인하세요.' }

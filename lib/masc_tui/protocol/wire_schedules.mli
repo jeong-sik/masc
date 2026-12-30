@@ -224,6 +224,17 @@ val decode_schedule_create :
 (** Check the creation against the submitted id, Keeper, message, rule and
     first run. The server may have a zone file the terminal lacks. *)
 
+type schedule_outcome =
+  | Registered of schedule_receipt
+  | Already_registered of schedule_receipt
+  | Review_existing
+  | Id_reserved
+
+val decode_schedule_conflict :
+  schedule_create_request -> Yojson.Safe.t -> (schedule_outcome, string) result
+(** A typed duplicate refusal cannot confirm a new creation. Compare a
+    readable earlier registration with the current draft before closing. *)
+
 val sched_nonblank : field:string -> string -> (string, string) result
 
 val sched_opt_nonblank : string option -> string option

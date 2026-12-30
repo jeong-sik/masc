@@ -260,7 +260,14 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       let refusal status = if status = 409 then Some decode else None in
       say (Reply_artifact_share { id; result = read_refusals decode ~refusal })
   | Post_schedule_create { request; modal_submission_id } ->
-      let result = read (Wire_schedules.decode_schedule_create request) in
+      let decode json =
+        Wire_schedules.decode_schedule_create request json
+        |> Result.map (fun receipt -> Wire_schedules.Registered receipt)
+      in
+      let refusal status =
+        if status = 400 || status = 409 then Some (Wire_schedules.decode_schedule_conflict request) else None
+      in
+      let result = read_refusals decode ~refusal in
       say (Reply_schedule_create { schedule_id = request.schedule_id; modal_submission_id; result })
   | Post_connector_bind _ ->
       from_modal Nav.Connector_form (Say.make ~ko:"커넥터 연결 완료" ~en:"Connector bound")

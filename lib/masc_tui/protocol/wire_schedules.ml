@@ -927,10 +927,8 @@ let check_first_due (req : schedule_create_request) ~requested_at ~due_at =
       | Some from_date -> calendar ~from_date ()
       | None -> Error "invalid schedule start day"
 
-let decode_schedule_create (req : schedule_create_request) json =
+let decode_created_row (req : schedule_create_request) row =
   let open Wire_common in
-  let* () = require_write_ok json in
-  let* row = required_object_field json "data" in
   let* () = require_string_value row "schedule_id" req.schedule_id in
   let* created_instance = required_nonblank_string row "schedule_instance_id" in
   let* () = require_string_value row "schedule_instance_id" created_instance in
@@ -963,3 +961,32 @@ let decode_schedule_create (req : schedule_create_request) json =
   else
     let* first_due = check_first_due req ~requested_at ~due_at in
     Ok { created_instance; first_due }
+
+let decode_schedule_create req json =
+  let* () = Wire_common.require_write_ok json in
+  let* row = required_object_field json "data" in
+  decode_created_row req row
+
+type schedule_outcome =
+  | Registered of schedule_receipt
+  | Already_registered of schedule_receipt
+  | Review_existing
+  | Id_reserved
+
+let decode_schedule_conflict (req : schedule_create_request) json =
+  let open Wire_common in
+  let* ok = required_bool_field json "ok" in
+  let* data = required_object_field json "data" in
+  let* () = require_string_value data "status" "error" in
+  let* () = require_string_value data "error_kind"
+      (Schedule_contract_values.refusal_kind_to_string Refusal_schedule_already_exists) in
+  let* () = require_string_value data "schedule_id" req.schedule_id in
+  if ok || has_field json "success" && required_bool_field json "success" <> Ok false then
+    Error "contradictory schedule refusal"
+  else
+    match required_nonblank_string data "existing_instance_id" with
+    | Error _ -> Ok Id_reserved
+    | Ok instance ->
+        match decode_created_row req (member "existing" data) with
+        | Ok receipt when String.equal receipt.created_instance instance -> Ok (Already_registered receipt)
+        | Ok _ | Error _ -> Ok Review_existing

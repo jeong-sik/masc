@@ -900,6 +900,32 @@ let test_status_active_lists_every_status_that_is_not_terminal () =
           ]))
 ;;
 
+let test_conflict_rechecks_private_read () =
+  with_config @@ fun config ->
+  with_two_readers config @@ fun ~member:reader ~admin ->
+  let schedule_id = "private-retry" in
+  let payload = keeper_wake_payload_for "personal" "wake" in
+  let caller = human "operator" in
+  let row =
+    match Schedule_service.create config ~runner_tick_sec ~now:100.0 ~schedule_id
+        ~requested_at:100.0 ~requested_by:caller ~scheduled_by:caller ~due_at:future_due_at
+        ~payload ~source:Schedule_domain.Operator_request () with
+    | Ok row -> row
+    | Error err -> fail (Schedule_service.service_error_to_string err)
+  in
+  let observation keeper_caller =
+    let refusal = Tool_schedule.duplicate_schedule ~config ~keeper_caller ~caller ~schedule_id ~payload in
+    Tool_schedule.refusal_result ~tool_name:"masc_schedule_create"
+      ~start_time:(Tool_timing.start ()) refusal |> Tool_result.data
+  in
+  let visible = observation reader and hidden = observation admin in
+  let open Yojson.Safe.Util in
+  check string "a reader sees the stored definition" row.schedule_instance_id
+    (visible |> member "existing" |> member "schedule_instance_id" |> to_string);
+  check bool "an identical request by a non-reader cannot recover a private row" true
+    (member "existing" hidden = `Null && member "existing_instance_id" hidden = `Null)
+;;
+
 let test_notes_check_readers_before_the_definition () =
   with_config @@ fun config ->
   with_two_readers config @@ fun ~member ~admin ->
@@ -1437,6 +1463,8 @@ let suites =
             test_repeated_note_submission
       ; test_case "unreadable notes leave the previous page and its cursor intact" `Quick
             test_note_text_is_readable_before_appending
+      ; test_case "schedule creation conflicts recheck private read" `Quick
+            test_conflict_rechecks_private_read
       ; test_case "note reads check permissions before matching a definition" `Quick
             test_notes_check_readers_before_the_definition
       ; test_case "note filter returns matching notes and pages over them" `Quick

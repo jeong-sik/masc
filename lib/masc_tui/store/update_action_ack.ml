@@ -286,7 +286,27 @@ let schedule_create ~now ~schedule_id ~modal_submission_id result (m : Model.t) 
   let with_id notice = Say.concat ~sep:" · " [ notice; Say.literal (Text_util.sanitize_single_line schedule_id) ] in
   let label = with_id (Say.make ~ko:"예약 등록" ~en:"Schedule creation") in
   match result with
-  | Ok { first_due; _ } ->
+  | Ok Review_existing ->
+      let notice = Say.make
+        ~ko:"이미 등록된 번호입니다. 초안은 저장하지 않았습니다. 기존 예약을 확인하고 그 예약에서 수정하세요."
+        ~en:"Already registered. Draft not saved. Check and edit the existing schedule." in
+      retain_and_refresh ~now ~for_modal (with_id notice) m []
+  | Ok Id_reserved ->
+      let notice = Say.make
+        ~ko:"이미 사용한 번호입니다. 등록 내용을 확인할 수 없습니다. 새로 등록하기 전에 예약 이력을 확인하세요."
+        ~en:"Id in use. Contents unconfirmed. Check schedule history before creating another." in
+      retain_and_refresh ~now ~for_modal (with_id notice) m []
+  | Ok (Already_registered { first_due; _ }) ->
+      let notice = match first_due with
+        | Checked -> Say.make ~ko:"같은 예약을 확인했습니다. 새로 등록하지 않았습니다."
+            ~en:"Matching schedule found. No additional schedule created."
+        | Zone_unavailable _ -> Say.make
+            ~ko:"기존 예약을 확인했습니다. 이 기기에서는 첫 시각을 확인할 수 없습니다."
+            ~en:"Found an existing schedule. Cannot check its first due time on this device."
+      in
+      let level = match first_due with Checked -> Model.Toast_info | Zone_unavailable _ -> Model.Toast_warning in
+      apply_with_level ~now ~level ~label:(with_id notice) ~ack_scope ~for_modal (Ok ()) m
+  | Ok (Registered { first_due; _ }) ->
       let level, notice =
         match first_due with
         | Checked -> Model.Toast_success, Say.make ~ko:"예약 등록됨" ~en:"Schedule created"

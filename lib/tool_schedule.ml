@@ -1334,6 +1334,39 @@ type write_target =
       ; stored : Schedule_domain.schedule_request
       }
 
+(* A duplicate may follow a lost reply, an edit or retention of notes
+   after pruning. Read after the creation fence, with the same authorization
+   as get. An id alone never entitles the caller to the stored payload. *)
+let duplicate_schedule ~config ~keeper_caller ~(caller : Schedule_domain.actor)
+    ~schedule_id ~payload =
+  let owned_by_caller (actor : Schedule_domain.actor) =
+    actor.kind = caller.kind && String.equal actor.id caller.id
+  in
+  let current =
+    match Schedule_store.read_state_result config with
+    | Error _ -> None
+    | Ok state -> Schedule_store.find_schedule state ~schedule_id
+  in
+  let observation =
+    match current with
+    | Some request
+      when owned_by_caller request.requested_by && owned_by_caller request.scheduled_by
+           && schedule_readable_by ~config ~caller:keeper_caller request ->
+      let existing =
+        if Yojson.Safe.equal payload (Schedule_domain.payload_to_yojson request.payload)
+        then [ "existing", schedule_request_json request ]
+        else []
+      in
+      ("existing_instance_id", `String request.schedule_instance_id) :: existing
+    | Some _ | None -> []
+  in
+  Typed_refusal
+    { kind = Schedule_contract_values.Refusal_schedule_already_exists
+    ; message = "Schedule ID already in use. Check the existing schedule before creating another."
+    ; facts = ("schedule_id", `String schedule_id) :: observation
+    }
+;;
+
 (* [written_in] is the Keeper turn that makes the call: its model wrote the
    arguments. A person's call and an agent session's have none. *)
 let handle_write
@@ -1544,14 +1577,17 @@ let handle_write
           ~schedule_id ~requested_at ?expires_at
           ?written_in ~requested_by ~scheduled_by ~due_at ~payload ~source ~recurrence ()
     in
-    Ok
-      (match keeper_wake_target with
-       | None -> write_request ()
-       | Some keeper_name ->
-         ctx.admit_keeper_wake_creation
-           ctx.config
-           ~keeper_name
-           write_request)
+    let written =
+      match keeper_wake_target with
+      | None -> write_request ()
+      | Some keeper_name ->
+        ctx.admit_keeper_wake_creation ctx.config ~keeper_name write_request
+    in
+    match target, written with
+    | New_row { schedule_id = Some schedule_id },
+      Error (Schedule_service.Store_error Schedule_store.Schedule_already_exists) ->
+      Error (duplicate_schedule ~config:ctx.config ~keeper_caller ~caller ~schedule_id ~payload)
+    | (New_row _ | Stored_row _), (Ok _ | Error _) -> Ok written
   in
   match result with
   | Error refusal -> refusal_result ~tool_name ~start_time refusal

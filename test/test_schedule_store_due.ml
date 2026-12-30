@@ -1323,6 +1323,7 @@ let test_contract_vocabularies_own_strings_and_errors () =
        ; "cursor_mismatch"
        ; "not_schedule_owner"
        ; "schedule_id_begins_another"
+       ; "schedule_already_exists"
        ],
        Schedule_contract_values.refusal_kind_strings,
        (fun v -> Result.is_ok (Schedule_contract_values.refusal_kind_of_string v)),

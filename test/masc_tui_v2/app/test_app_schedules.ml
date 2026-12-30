@@ -93,12 +93,47 @@ let create () =
   Alcotest.(check bool) "a server-only zone warns without inviting a duplicate creation" true
     (reports Model.Toast_warning after && after.inline_modal = None)
 
+let recover () =
+  let schedule_id, id, m = draft () in
+  let make number delay = post_for schedule_id number (After_seconds delay) One_shot in
+  let original = answer ~schedule_id ~rule:(`Assoc ["kind", `String "one_shot"]) ~due:1060.125 in
+  let unresolved = with_writes ~status:201 @@ fun post ->
+    let _, after, _ = post m (make id 60) `Null in
+    after
+  in
+  let next, waiting = match unresolved.inline_modal with
+    | Some modal when not modal.submitting && modal.schedule_draft_id = Some schedule_id ->
+        Model.modal_mark_submitting_with_id modal unresolved
+    | Some _ | None -> Alcotest.fail "lost reply lost the schedule draft" in
+  with_writes ~status:400 @@ fun post ->
+  let conflict fields = `Assoc [
+    "ok", `Bool false;
+    "data", `Assoc (["status", `String "error"; "error_kind", `String "schedule_already_exists";
+                     "schedule_id", `String schedule_id] @ fields) ] in
+  let duplicate = conflict [ "existing_instance_id", `String "version-1";
+                             "existing", Yojson.Safe.Util.member "data" original ] in
+  let _, found, reads = post waiting (make next 60) duplicate in
+  Alcotest.(check bool) "a confirmed earlier registration closes without announcing a new creation" true
+    (found.inline_modal = None && reports Model.Toast_info found && refreshes reads);
+  List.iter (fun (delay, response, expected) ->
+    let reply, after, commands = post waiting (make next delay) response in
+    Alcotest.(check bool) "editing an existing draft or losing access cannot confirm its contents" true
+      (reports Model.Toast_warning after && refreshes commands
+       && match after.inline_modal, reply with
+          | Some modal, Msg.Reply_schedule_create { result = Ok outcome; _ } ->
+              not modal.submitting && Option.is_some modal.error
+              && modal.schedule_draft_id = Some schedule_id && outcome = expected
+          | _ -> false))
+    [ 61, duplicate, Wire_schedules.Review_existing;
+      60, conflict [ "existing_instance_id", `String "version-1" ], Review_existing;
+      60, conflict [], Id_reserved ]
+
 let refused () =
   with_writes ~status:409 @@ fun post ->
   let schedule_id, id, m = draft () in
   let req = post_for schedule_id id (After_seconds 60) One_shot in
   let _, after, commands = post m req (`Assoc [ "ok", `Bool false; "message", `String "duplicate" ]) in
-  Alcotest.(check bool) "a duplicate is refused without losing the draft or reposting" true
+  Alcotest.(check bool) "an untyped refusal cannot confirm the registration" true
     (reports Model.Toast_error after && refreshes commands &&
      match after.inline_modal with
      | Some modal -> not modal.submitting && modal.schedule_draft_id = Some schedule_id
@@ -107,4 +142,5 @@ let refused () =
 let suites =
   [ "schedule_receipts",
     [ Alcotest.test_case "only the saved draft, recipient and first run confirm a schedule" `Quick create;
-      Alcotest.test_case "a duplicate creation stays refused" `Quick refused ] ]
+      Alcotest.test_case "recover only the earlier draft after losing the response" `Quick recover;
+      Alcotest.test_case "an untyped error stays refused" `Quick refused ] ]

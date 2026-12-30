@@ -60,6 +60,7 @@ RUN apt-get update \
       bind9-dnsutils \
       python3-pip \
       python3-yaml \
+      universal-ctags \
       libev-dev \
       libgmp-dev \
       libsqlite3-dev \
@@ -67,7 +68,8 @@ RUN apt-get update \
       libzstd-dev \
       libncurses-dev \
       zlib1g-dev \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && ctags --list-features | grep -q '^json '
 
 # Commands Keepers were measured invoking (README.md: Measured tool usage).
 RUN npm install --global --no-fund --no-audit pnpm@12.26.0 \

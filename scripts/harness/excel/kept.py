@@ -195,7 +195,33 @@ def formulas(book: Book, sheet: Sheet) -> Iterator[Fact]:
                     yield at, plain(written or "")
 
 
-BUILT_IN_SHAPES = {"0": "General", "9": "0%", "10": "0.00%", "14": "mm-dd-yy"}
+# Number formats and colors that a file may name by number (ECMA-376 part 1, 18.8.30 and 18.8.27).
+BUILT_IN_SHAPES = {
+    "0": "General", "1": "0", "2": "0.00", "3": "#,##0", "4": "#,##0.00", "9": "0%", "10": "0.00%", "11": "0.00E+00",
+    "12": "# ?/?", "13": "# ??/??", "14": "mm-dd-yy", "15": "d-mmm-yy", "16": "d-mmm", "17": "mmm-yy", "18": "h:mm AM/PM",
+    "19": "h:mm:ss AM/PM", "20": "h:mm", "21": "h:mm:ss", "22": "m/d/yy h:mm", "45": "mm:ss", "46": "[h]:mm:ss", "47": "mmss.0",
+    "48": "##0.0E+0", "49": "@",
+}
+NUMBERED_COLORS = """
+    000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF 000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF
+    800000 008000 000080 808000 800080 008080 C0C0C0 808080 9999FF 993366 FFFFCC CCFFFF 660066 FF8080 0066CC CCCCFF
+    000080 FF00FF FFFF00 00FFFF 800080 800000 008080 0000FF 00CCFF CCFFFF CCFFCC FFFF99 99CCFF FF99CC CC99FF FFCC99
+    3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333
+""".split()
+
+
+def color(book: Book, said_as: ET.Element) -> str | None:
+    """None for a color this tool cannot name, such as the system's own."""
+    match said_as.attrib:
+        case {"rgb": code}:
+            return code[-6:]
+        case {"indexed": at}:
+            own = [c.attrib["rgb"][-6:] for c in under(book.styles, "rgbColor")]
+            return dict(enumerate(own or NUMBERED_COLORS)).get(int(at))
+        case {"theme": theme}:
+            return f"theme {theme} {float(said_as.get('tint', '0')):.3f}"
+        case _:
+            return None
 
 
 def cell_formats(book: Book, sheet: Sheet) -> Iterator[Fact]:
@@ -207,8 +233,8 @@ def cell_formats(book: Book, sheet: Sheet) -> Iterator[Fact]:
         shape = shapes.get(style.get("numFmtId", "0"), style.get("numFmtId", "0")).replace("\\", "").replace('"', "")
         found = [("shape", shape)] if shape != "General" else []
         found += [("bold", "")] if any(b.get("val", "1") in ("1", "true") for b in under(font, "b")) else []
-        found += [("ink", c.attrib["rgb"][-6:]) for c in under(font, "color") if "rgb" in c.attrib and c.attrib["rgb"][-6:] != "000000"]
-        found += [("fill", c.attrib["rgb"][-6:]) for c in under(fill, "fgColor") if "rgb" in c.attrib]
+        found += [("ink", ink) for c in under(font, "color") if (ink := color(book, c)) not in (None, "000000", "theme 1 0.000")]
+        found += [("fill", inside) for c in under(fill, "fgColor") if (inside := color(book, c)) is not None]
         found += [("align", a.attrib["horizontal"]) for a in under(style, "alignment") if a.get("horizontal", "general") != "general"]
         yield from ((cell.attrib["r"], *what) for what in found)
 

@@ -23,13 +23,16 @@ def relations(*links: tuple[str, str, str]) -> str:
     return f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rows}</Relationships>'
 
 
-def workbook(path: Path, cells: str, after: str = "", notes: tuple[str, str] | None = None) -> Path:
+PLAIN = "<fonts><font/></fonts><fills><fill/></fills><cellXfs><xf/></cellXfs>"
+
+
+def workbook(path: Path, cells: str, after: str = "", notes: tuple[str, str] | None = None, styles: str = PLAIN) -> Path:
     """`notes` is where the comments are kept, and the cell that has one."""
     with ZipFile(path, "w") as archive:
         archive.writestr("_rels/.rels", relations(("a", "officeDocument", "xl/workbook.xml")))
         archive.writestr("xl/workbook.xml", f'<workbook xmlns="{MAIN}" xmlns:r="{OFFICE}"><sheets><sheet name="S" r:id="s"/></sheets></workbook>')
         archive.writestr("xl/_rels/workbook.xml.rels", relations(("s", "worksheet", "worksheets/sheet1.xml"), ("t", "styles", "styles.xml")))
-        archive.writestr("xl/styles.xml", f'<styleSheet xmlns="{MAIN}"><fonts><font/></fonts><fills><fill/></fills><cellXfs><xf/></cellXfs></styleSheet>')
+        archive.writestr("xl/styles.xml", f'<styleSheet xmlns="{MAIN}">{styles}</styleSheet>')
         archive.writestr("xl/worksheets/sheet1.xml", f'<worksheet xmlns="{MAIN}"><sheetData><row r="1">{cells}</row></sheetData>{after}</worksheet>')
         if notes is not None:
             place, cell = notes
@@ -83,6 +86,16 @@ class Kept(unittest.TestCase):
     def test_an_edit_that_was_not_saved_is_noticed(self) -> None:
         after = workbook(self.folder / "edited.xlsx", '<c r="Z1"><v>1</v></c>')
         self.assertEqual((True, False), (kept.says(after, "Z1", "1"), kept.says(self.before, "Z1", "1")))
+
+    def test_a_color_and_a_number_format_named_by_number_are_the_same(self) -> None:
+        said = "<fonts><font/></fonts><fills><fill><patternFill><fgColor {}/></patternFill></fill></fills>"
+        named = "<cellXfs><xf numFmtId='49'/></cellXfs>"
+        spelled = "<numFmts><numFmt numFmtId='164' formatCode='@'/></numFmts>"
+        cell = '<c r="A1"><v>1</v></c>'
+        before = workbook(self.folder / "numbers.xlsx", cell, styles=said.format('indexed="43"') + named)
+        after = workbook(self.folder / "names.xlsx", cell, styles=spelled + said.format('rgb="FFFFFF99"') + named.replace("49", "164"))
+        kept_formats = [o for o in kept.compare(before, after) if o.feature == "cell formats"]
+        self.assertEqual([(2, ())], [(o.had, o.lost) for o in kept_formats])
 
     def test_what_is_gone_is_named_with_its_place(self) -> None:
         self.assertEqual({"comments": (("S", "A1", "note"),), "input rules": (("S", "C1", "list", '"a,b"'),)}, self.lost(CELLS))

@@ -3,7 +3,7 @@
 import { editMidiSourceNotes, encodeMidiFile, exportMidiSource, meterEvent, midiSourceInfo, midiSourceLanes, midiSourceProjection, tempoEvent } from './midi-source.mjs'
 import { scoredPerformance } from './studio-clock.mjs'
 import { joinedStaves } from './studio-sheet.mjs'
-import { bendRangeEvents, laneEvents, setsBend, slideLanes, staffStrokes } from './studio-slide-sound.mjs'
+import { bendRangeEvents, bendRangeOf, laneEvents, setsBend, slideLanes, staffStrokes } from './studio-slide-sound.mjs'
 
 const endTrack = tick => ({ tick, kind: 'meta', type: 0x2f, data: [] })
 
@@ -292,14 +292,14 @@ function planSlides({ kind, strokes, performance, parts, sounds, resets, soundin
   const tracks = [], routes = new Set(), silent = new Set(), velocities = new Map()
   const lanesOf = (name, slides, routed) => {
     for (const groups of slideLanes(slides, performance.timing.ppq)) {
-      const route = free(false), channel = route % 16, port = portOf(route)
+      const route = free(false), channel = route % 16, port = portOf(route), range = bendRangeOf(groups)
       routes.add(route)
       const own = routed(route), end = Math.max(...groups.flat().map(({ tick, duration }) => tick + duration))
       const setup = [0, ...resets.filter(tick => tick > 0 && tick < end)]
-        .flatMap(tick => [...own ? soundEvents(tick, route, own) : [], ...bendRangeEvents(tick, channel)])
+        .flatMap(tick => [...own ? soundEvents(tick, route, own) : [], ...bendRangeEvents(tick, channel, range)])
       tracks.push([{ tick: 0, kind: 'meta', type: 3, data: [...new TextEncoder().encode(name)] },
         ...port ? [portChange(0, port)] : [],
-        ...[...setup, ...laneEvents(groups, channel)].sort((a, b) => a.tick - b.tick), endTrack(end)])
+        ...[...setup, ...laneEvents(groups, channel, range)].sort((a, b) => a.tick - b.tick), endTrack(end)])
     }
   }
   for (const part of parts) {

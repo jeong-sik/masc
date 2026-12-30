@@ -4,18 +4,20 @@ import { fingersFor } from './studio-web/score-fingering.mjs'
 import { linksOf, strokesOf } from './studio-joins.mjs'
 
 const wheelCenter = 8192, wheelMax = 16383
-const bendRange = 24 // semitones, as wide as a neck
+const neck = 24 // semitones
 const stepsPerSemitone = 8
 const note = { off: 0x80, on: 0x90 }, control = 0xb0, wheel = 0xe0
-// The registered parameter of the bend range, its value, and then no parameter,
-// so that a later data entry of the file does not change it.
-const rangeControls = [[101, 0], [100, 0], [6, bendRange], [38, 0], [101, 127], [100, 127]]
 const parameterControls = new Set([6, 38, 96, 97, 98, 99, 100, 101])
 
 const channelEvent = (tick, ...bytes) => ({ tick, kind: 'channel', bytes })
 export const setsBend = ([status, controller]) =>
   (status & 0xf0) === wheel || (status & 0xf0) === control && parameterControls.has(controller)
-export const bendRangeEvents = (tick, channel) => rangeControls.map(bytes => channelEvent(tick, control | channel, ...bytes))
+// How far the channel of these notes bends either way. An instrument can have a longer neck than most.
+export const bendRangeOf = groups => Math.max(neck, ...groups.flatMap(([{ bends }]) => bends.map(({ end }) => Math.abs(end))))
+// The registered parameter of the bend range, its value, and then no parameter,
+// so that a later data entry of the file does not change it.
+export const bendRangeEvents = (tick, channel, range) => [[101, 0], [100, 0], [6, range], [38, 0], [101, 127], [100, 127]]
+  .map(bytes => channelEvent(tick, control | channel, ...bytes))
 
 export function staffStrokes(notes, { instrument, positions }, ppq) {
   const fingers = fingersFor(notes, instrument, new Map(positions.map(({ id, string }) => [id, string])))
@@ -37,9 +39,9 @@ export function slideLanes(strokes, ppq) {
   return lanes.map(({ groups }) => groups)
 }
 
-export function laneEvents(groups, channel) {
+export function laneEvents(groups, channel, range) {
   const bend = (tick, semitones) => {
-    const value = Math.max(0, Math.min(wheelMax, wheelCenter + Math.round(semitones / bendRange * wheelCenter)))
+    const value = Math.min(wheelMax, wheelCenter + Math.round(semitones / range * wheelCenter))
     return channelEvent(tick, wheel | channel, value & 127, value >> 7)
   }
   // At one tick a note ends before the channel bends for the next one.

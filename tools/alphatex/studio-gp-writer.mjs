@@ -112,10 +112,15 @@ function writeTrack(model, score, sheet, source, bars) {
   const part = playableStaff(model, score, sheet, source)
   const { staff, clef, noteOf, fingers } = part
   const durations = gpDurations(source.transcription)
-  // GP looks for the next note of a string in the same voice.
-  const joins = joinsFor(sheet, source)
-  const streams = voicesFor(source, staff.isPercussion, staff.isStringed).map(notes => ({ beats: beatStream(notes, durations), dynamic: null, last: new Map(),
-    notes, links: fingers ? linksOf(notes, fingers, joins, ticksPerQuarter) : new Map() }))
+  const joins = joinsFor(sheet, source), links = fingers ? linksOf(source.notes, fingers, joins, ticksPerQuarter) : new Map()
+  const streams = voicesFor(source, staff.isPercussion, staff.isStringed, links).map(notes => {
+    // GP looks for the next note of a string in the same voice.
+    const own = links.size ? linksOf(notes, fingers, joins, ticksPerQuarter) : links
+    for (const { id, tick } of notes) if (links.has(id) && own.get(id)?.note !== links.get(id).note)
+      throw new Error(source.name + ' 트랙 ' + (bars.findIndex(({ end }) => tick < end) + 1) + '마디에서 이어지는 두 음이 다른 성부로 나뉘어 슬라이드나 해머온을 GP에 쓸 수 없습니다. 성부 나누기를 끄거나 함께 치는 음의 길이를 맞추세요.',
+        { cause: { kind: 'voices', track: source.id, tick } })
+    return { beats: beatStream(notes, durations), dynamic: null, last: new Map() }
+  })
   for (const [index, timing] of bars.entries()) {
     const bar = new model.Bar()
     bar.clef = clef
@@ -141,12 +146,13 @@ function writeTrack(model, score, sheet, source, bars) {
     }
   }
   // A held note goes on from the last of its tied heads.
-  for (const { links, last } of streams) for (const [id, { kind }] of links) {
-    if (kind === 'slide') last.get(id).slideOutType = model.SlideOutType.Legato
-    else last.get(id).isHammerPullOrigin = true
+  for (const { last } of streams) for (const [id, head] of last) {
+    const kind = links.get(id)?.kind
+    if (kind === 'slide') head.slideOutType = model.SlideOutType.Legato
+    if (kind === 'hammer') head.isHammerPullOrigin = true
   }
-  return { ...part, struck: streams.flatMap(({ notes, links }) => strokesOf(notes, links, ticksPerQuarter)),
-    hammers: streams.flatMap(({ links }) => [...links.values()]).filter(({ kind }) => kind === 'hammer').length }
+  return { ...part, struck: strokesOf(source.notes, links, ticksPerQuarter),
+    hammers: [...links.values()].filter(({ kind }) => kind === 'hammer').length }
 }
 
 function sameVoice(voice, read) {

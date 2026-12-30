@@ -1707,6 +1707,7 @@ export function mountStudio(host, bridge) {
   }
   const joinProblems = {
     elsewhere: '다음 음이 다른 줄에 있습니다. TAB에서 같은 줄로 옮긴 뒤(' + (onMac ? '⌥' : 'Alt+') + '↑↓) 누르세요.',
+    between: '두 음 사이에 같은 줄을 쓰는 음이 있습니다. 그 음도 함께 고르거나 다른 줄로 옮기세요.',
     same: '다음 음의 높이가 같습니다. 그대로 이어서 울리려면 L을 누르세요.',
     unplaced: '지판에 놓을 수 없는 음입니다. 튜닝과 겹친 음을 확인하세요.',
   }

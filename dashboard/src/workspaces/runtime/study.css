@@ -17,9 +17,24 @@
 .study-resume.btn-ghost { align-self: flex-end; flex: none; margin-inline-end: var(--sp-2); }
 .study-intro { flex: 1; color: var(--fg-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .study-intro b { margin-inline-end: var(--sp-2); color: var(--fg-1); font-family: var(--look-heading, inherit); }
+/* Truncate each label separately. Even a long installation title must
+   leave the scope reachable, with the focus ring inside the button. */
+.study-intro:has(> .study-scope-preview) {
+  display: flex;
+  align-items: center;
+  overflow: visible;
+}
+.study-intro:has(> .study-scope-preview) > b {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .study-bar .study-scope-preview {
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 100%;
-  padding: 0;
+  padding: var(--sp-1);
   color: var(--info-fg);
   background: none;
   border: 0;
@@ -28,7 +43,6 @@
   text-decoration: underline;
   text-underline-offset: .2em;
   cursor: pointer;
-  vertical-align: bottom;
 }
 .study-scope-preview > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .study-book {
@@ -457,7 +471,9 @@
   .study-panel.ap-card { padding: var(--sp-3); }
   .study-bar { gap: var(--sp-1); padding-inline: var(--sp-2); }
   .study-bar button { padding-inline: var(--sp-2); min-height: 2.75rem; }
-  .study-bar .study-scope-preview { display: block; padding: 0; font-size: var(--fs-12); }
+  .study-intro:has(> .study-scope-preview) { flex-direction: column; align-items: flex-start; }
+  .study-intro:has(> .study-scope-preview) > b { max-width: 100%; margin-inline-end: 0; }
+  .study-bar .study-scope-preview { font-size: var(--fs-12); }
   .study-book :is(summary, button) { min-height: var(--mobile-touch-target-min); }
   .study-bar a { display: inline-flex; align-items: center; min-height: 2.75rem; }
   .study-intro > :is(b, span) {

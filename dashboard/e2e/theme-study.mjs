@@ -254,18 +254,30 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     await reachable(start)
     const scope = bar.getByRole('button', { name: /시험 범위와 노트 보기/ })
     await reachable(scope)
-    await scope.focus()
-    assert(await scope.evaluate(el => {
+    // Use the tab order an operator uses. Calling focus() directly can
+    // preserve pointer modality and skips the focus-visible interaction.
+    await scope.and(page.locator(':enabled')).waitFor()
+    await bar.getByRole('button', { name: '나중에', exact: true }).press('Shift+Tab')
+    await waitForColours(scope)
+    const outline = await scope.evaluate(el => {
       const style = getComputedStyle(el)
       const ring = Math.max(0, parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth))
       const button = el.getBoundingClientRect()
       const clip = el.parentElement.getBoundingClientRect()
-      return document.activeElement === el && button.bottom + ring <= clip.bottom
-        && button.right + ring <= clip.right && button.left - ring >= clip.left && button.top - ring >= clip.top
-    }), 'The study invitation must not clip the keyboard focus ring')
+      return {
+        active: document.activeElement === el, visible: el.matches(':focus-visible') && style.outlineStyle !== 'none',
+        ring, scale: devicePixelRatio,
+        x: { before: button.left - clip.left - ring, after: clip.right - button.right - ring },
+        y: { before: button.top - clip.top - ring, after: clip.bottom - button.bottom - ring },
+      }
+    })
+    console.info(size, 'study scope focus', JSON.stringify(outline))
     await capture(page, size + '-study-invite')
+    assert(outline.active && outline.visible && [outline.x, outline.y].every(axis =>
+      insideViewport({ ...axis, scale: outline.scale })),
+    'The study invitation must show the keyboard focus ring inside the row ' + JSON.stringify(outline))
     if (mobile) await resizeDashboard(page, viewport)
-    await scope.press('Enter')
+    await page.keyboard.press('Enter')
     const book = panel.getByRole('region', { name: '주제별 정리 노트' })
     await book.getByText(wikiQuote, { exact: true }).waitFor()
     await fits(book)

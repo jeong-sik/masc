@@ -222,7 +222,7 @@ test('a dialog that a script left open is there for the next one', async t => {
     const task = await taskSpace(name), page = task.page(label), at = performance.now()
     const told = async (work: Promise<unknown>) => (await work as { dialog?: { message?: string } } | undefined)?.dialog?.message
     // ego lite waits here for a page that does not answer, and refuses the press after 15 seconds.
-    const steps = own ? [await told(page.info()), await told(page.click('#ask')), await told(page.press('#ask', 'a'))] : []
+    const steps = own ? [await told(page.info()), await told(page.click('#ask')), await told(page.press('#ask', 'a')), await told(page.mouse.click(5, 5)), await told(page.keyboard.press('a'))] : []
     const took = performance.now() - at
     const answered = await page.acceptDialog('Lee'), title = await page.title(), after = await told(page.click('#ask'))
     await page.dismissDialog()
@@ -231,7 +231,7 @@ test('a dialog that a script left open is there for the next one', async t => {
   }, { name, label: opened.label, own: browser.own })
   assert.deepEqual([next.answered, next.title, next.after], [true, 'Lee', 'Your name?'])
   if (!browser.own) { t.diagnostic('only the answer: ego lite does not tell the next script of the dialog'); return }
-  assert.deepEqual(next.steps, Array(3).fill('Your name?'))
+  assert.deepEqual(next.steps, Array(5).fill('Your name?'))
   assert.ok(next.took < 2_000, `a page with a dialog kept the script for ${Math.round(next.took)}ms`)
 })
 

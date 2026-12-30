@@ -19,6 +19,7 @@ import { insertActions, insertAtCursor, maxBlankBars } from './gp-insert-actions
 import { editPitch, noteAt, tieForward } from './gp-pitches.mjs'
 import { editSimile } from './gp-simile.mjs'
 import { measureRepeats } from './musicxml-repeat.mjs'
+import { keyLabel, signCount, signedKeys } from './key-signature.mjs'
 import { creditValue, feels, jumps, measureFields, pedalAt, setAutomation, setBeatText, setCredits,
   setMeasure, songFields, targets, tempoAt, tempoUnits } from './gp-measures.mjs'
 
@@ -107,6 +108,11 @@ function previousBars(host, bar, score, pos, apply, model) {
   }
 }
 
+// The file keeps a count of sharps or flats, so each is named by both of its keys.
+const [majors, minors] = signedKeys
+const keyChoices = Object.fromEntries(majors.map((major, i) => [major.fifths,
+  keyLabel(major) + ' / ' + keyLabel(minors[i]) + signCount(major.fifths)]))
+
 function measureTools({ host, place, pos, apply, engine, score }) {
   const current = measureFields(place)
   function form(title, id, fields) {
@@ -125,7 +131,7 @@ function measureTools({ host, place, pos, apply, engine, score }) {
   if (engine) previousBars(host, place.bar, score, pos, apply, engine.model)
   form('반복과 이동', 'repeat', [['start','도돌이표 시작'],['times','끝 · 총 횟수 (0은 해제)'],
     ['endings','몇 번째에 연주 (1, 3)'],['target','표지',withNone(targets)],['jump','이동',withNone(jumps)]])
-  form('조표와 박자', 'meter', [['key','조표 (♭ −7 ~ ♯ 7)'],['minor','단조'],
+  form('조표와 박자', 'meter', [['key','조표',keyChoices],['minor','단조'],
     ['clef','음자리표',{ G2: '높은음', F4: '낮은음', C3: '알토', C4: '테너', Neutral: '타악기' }],
     ['numerator','박 수'], ['denominator','기준 음가'], ['free','자유 박자'],
     ...(pos.bar === 0 ? [['pickup','못갖춘마디 · 모든 트랙']] : []),
@@ -202,9 +208,6 @@ function credits({ host, tree, apply }) {
   })
 }
 
-export const inspectorTabs = { effects: '주법', notes: '음표', performance: '발음', drums: '드럼 믹스',
-  measures: '마디', notation: '기보', chord: '코드',
-  scale: '음계도', text: '가사 · 템포', track: '트랙', transpose: '이조 · 조율', song: '곡' }
 export function gpInspector(host, page, { tree, score, archiveId, id: revision }, pos, apply, {
   engine, zip, stringCursor, live = apply, previewString, previewVoicing,
 } = {}) {

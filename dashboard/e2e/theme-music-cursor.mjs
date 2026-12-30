@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as engine from '@coderline/alphatab'
+import { openTab } from './theme-music-tabs.mjs'
 
 const tracks = 12, measures = 64
 function project(title) {
@@ -117,7 +118,7 @@ export async function checkGpCursor(page, app, directory) {
 // be selectable before the browser has any glyphs for its row.
 async function checkTabJump(editor, pick, directory) {
   const paper = pick('paper')
-  await editor.locator('[data-panel=view]').click()
+  await openTab(editor, 'view')
   await editor.locator('[data-view=layout]').selectOption('2')
   await pick('profile').selectOption('tab')
   const start = await paper.evaluate(root => {

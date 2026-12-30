@@ -2,13 +2,14 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
 import { unzipSync } from 'fflate'
+import { openTab } from './theme-music-tabs.mjs'
 
 export async function checkStylesheet(page, studio, dialog, pick, download, directory, size) {
   const panel = dialog.locator('.ms-gp-stylesheet')
   const item = name => panel.locator('[data-gp-style="' + name + '"]')
   const numbers = dialog.locator('[data-view=numbers]')
   await pick('profile').selectOption('score')
-  await dialog.locator('[data-panel=view]').click()
+  await openTab(dialog, 'view')
   await panel.locator('summary').click()
   await pick('format').selectOption('gp')
   const read = async () => new Uint8Array(await download(page, pick('download'), 'gp'))
@@ -32,7 +33,7 @@ export async function checkStylesheet(page, studio, dialog, pick, download, dire
   assert.deepEqual(JSON.parse(await preset()), changed)
   assert(!('title' in original || 'notes' in original || 'tracks' in original))
   assert.deepEqual(await read(), initial)
-  await dialog.locator('[data-panel=effects]').click()
+  await openTab(dialog, 'effects')
   assert.equal(await panel.count(), 0)
   const dismiss = page.waitForEvent('dialog').then(async prompt => {
     const kind = prompt.type()
@@ -42,7 +43,7 @@ export async function checkStylesheet(page, studio, dialog, pick, download, dire
   await pick('close').click()
   assert.equal(await dismiss, 'confirm')
   assert(await dialog.isVisible())
-  await dialog.locator('[data-panel=view]').click()
+  await openTab(dialog, 'view')
   assert.deepEqual(JSON.parse(await preset()), changed)
   assert.deepEqual(await read(), initial)
   assert(await pick('undo').isDisabled())

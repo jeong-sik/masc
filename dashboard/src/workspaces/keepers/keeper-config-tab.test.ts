@@ -328,7 +328,7 @@ describe('Keeper connections', () => {
         })
       }
       if (url.endsWith('/composite')) return json({ secret_projection: { error: null, saved_env: [] } })
-      return json({ providers: [slack] })
+      return json({ keeper: 'alpha', providers: [slack] })
     })
     const panel = within(await view.findByTestId('slack-guest-mentions'))
     const link = panel.getByRole('link', { name: /Patchbay 열기/ })
@@ -358,7 +358,7 @@ describe('Keeper connections', () => {
         }), { headers: { 'content-type': 'application/json' } })
       }
       if (source === 'schema') return envelope(CONTEXT_AND_ACTIVATION_SCHEMA)
-      if (source === 'attached-tools') return json({ providers: [github] })
+      if (source === 'attached-tools') return json({ keeper: 'alpha', providers: [github] })
       return json({ data: gqlScheduledAutomationPageData([]) })
     })
     const { view } = renderAlpha()
@@ -417,7 +417,7 @@ describe('Keeper connections', () => {
     let answer!: (response: Response) => void
     const reply = new Promise<Response>(resolve => { answer = resolve })
     const view = setup(url => {
-      if (!url.endsWith('/secrets')) return json({ providers: [] })
+      if (!url.endsWith('/secrets')) return json({ keeper: 'alpha', providers: [] })
       writes.push(url)
       return reply
     })
@@ -443,7 +443,7 @@ describe('Keeper connections', () => {
     resetRouterForTests('/keepers/alpha/config?section=secrets')
     let answer!: (response: Response) => void
     const reply = new Promise<Response>(resolve => { answer = resolve })
-    const view = setup(url => url.endsWith('/secrets') ? reply : json({ providers: [] }))
+    const view = setup(url => url.endsWith('/secrets') ? reply : json({ keeper: 'alpha', providers: [] }))
     fireEvent.input(view.getByLabelText('시크릿 이름'), { target: { value: 'EXAMPLE_KEY' } })
     fireEvent.input(view.getByLabelText('시크릿 값'), { target: { value: 'fixture' } })
     fireEvent.click(view.getByRole('button', { name: '시크릿 저장' }))
@@ -465,7 +465,7 @@ describe('Keeper connections', () => {
     const writes: string[] = []
     const view = setup(url => {
       if (url.endsWith('/composite')) return json(isKept ? saved : { secret_projection: { error: null, saved_env: [] } })
-      if (!url.endsWith('/secrets')) return json({ providers: [] })
+      if (!url.endsWith('/secrets')) return json({ keeper: 'alpha', providers: [] })
       writes.push(url)
       return reply
     })
@@ -505,7 +505,7 @@ describe('Keeper connections', () => {
         compositeReads += 1
         return json(compositeReads === 1 ? { secret_projection: { error: null, saved_env: [] } } : epoch2Secrets)
       }
-      if (!url.endsWith('/secrets')) return json({ providers: [] })
+      if (!url.endsWith('/secrets')) return json({ keeper: 'alpha', providers: [] })
       writeCount += 1
       return new Promise<Response>((resolve) => {
         if (writeCount === 1) resolveEpoch1Write = resolve
@@ -567,7 +567,7 @@ describe('Keeper connections', () => {
     const writes: unknown[] = []
     const view = setup((url, init) => {
       if (url.endsWith('/composite')) return json(answer('TOKEN is both a file and a reference', [row('shared', 'TOKEN'), reference, own]))
-      if (!url.endsWith('/secrets')) return json({ providers: [] })
+      if (!url.endsWith('/secrets')) return json({ keeper: 'alpha', providers: [] })
       writes.push(JSON.parse(String(init?.body)))
       // The delete worked. Another value the server cannot read does not turn it into a failure.
       return json({ ok: true, ...answer('another value is not read', [reference, own]) })
@@ -591,13 +591,13 @@ describe('Keeper connections', () => {
     resetRouterForTests('/keepers/alpha/config?section=secrets')
     const view = setup(url => url.endsWith('/composite')
       ? json({ error: 'keeper "sangsu" not found' }, 404)
-      : json({ providers: [github] }))
+      : json({ keeper: 'alpha', providers: [github] }))
     expect(await view.findByTestId('keeper-secrets-never-ran')).toBeTruthy()
     expect(view.queryByRole('button', { name: '시크릿 저장' })).toBeNull()
   })
 
   it.each([undefined, null, 'false'])('does not guess a switch direction when enabled is %s', async enabled => {
-    const view = setup(() => json({ providers: [{ ...github, enabled }] }))
+    const view = setup(() => json({ keeper: 'alpha', providers: [{ ...github, enabled }] }))
     await view.findAllByText(/서비스가 켜져 있는지 확인할 수 없습니다/)
     expect(view.queryByRole('switch', { name: 'GitHub 사용' })).toBeNull()
   })
@@ -607,7 +607,7 @@ describe('Keeper connections', () => {
     const view = setup(url => {
       if (url.includes('/attached-tools')) {
         reads++
-        return json({ providers: [github, { ...slack, problem: reads === 1 ? 'expired' : 'needs auth' }] })
+        return json({ keeper: 'alpha', providers: [github, { ...slack, problem: reads === 1 ? 'expired' : 'needs auth' }] })
       }
       // The Slack guests card reads its own list; only the switch is refused.
       if (url.includes('/slack-guests')) return json({ grants: [], invitations: [], owner: { state: 'unregistered' } })
@@ -627,12 +627,47 @@ describe('Keeper connections', () => {
     expect(view.getByRole('region', { name: '서비스 설정' }).contains(refused()!)).toBe(false)
   })
 
+  it.each([
+    ['missing providers', { keeper: 'alpha' }],
+    ['wrong Keeper', { keeper: 'beta', providers: [] }],
+  ])('keeps the observed connections when switch recovery returns %s', async (_case, invalid) => {
+    let reads = 0
+    let switches = 0
+    const view = setup(url => {
+      if (url.includes('/attached-tools')) {
+        reads++
+        if (reads === 1) return json({ keeper: 'alpha', providers: [github] })
+        if (reads === 2) return json(invalid)
+        return json({ keeper: 'alpha', providers: [] })
+      }
+      if (url.endsWith('/identity-switch')) {
+        switches++
+        return json({ ok: true, keeper: 'beta', provider: 'github', enabled: false })
+      }
+      return json({})
+    })
+
+    const toggle = await view.findByRole('switch', { name: 'GitHub 사용' })
+    fireEvent.click(toggle)
+    await view.findByText(/마지막 연결 목록 · 갱신 실패/)
+    expect(view.getByRole('switch', { name: 'GitHub 사용' }).getAttribute('aria-checked')).toBe('true')
+    expect(switches).toBe(1)
+
+    fireEvent.click(view.getByRole('button', { name: '연결 다시 불러오기' }))
+    await waitFor(() => {
+      expect(view.queryByText(/마지막 연결 목록 · 갱신 실패/)).toBeNull()
+      expect(view.queryByRole('switch', { name: 'GitHub 사용' })).toBeNull()
+    })
+    expect(reads).toBe(3)
+    expect(switches).toBe(1)
+  })
+
   it.each([true, false])('recovers removed focus after disconnect only if it did not move (stay %s)', async stay => {
     let answer!: (response: Response) => void
     const reply = new Promise<Response>(resolve => { answer = resolve })
     let reads = 0
     const view = setup(url => {
-      if (url.includes('/attached-tools')) return ++reads === 1 ? json({ providers: [github] }) : reply
+      if (url.includes('/attached-tools')) return ++reads === 1 ? json({ keeper: 'alpha', providers: [github] }) : reply
       return json({ ok: true })
     })
     const disconnect = await view.findByRole('button', { name: 'GitHub 연결 해제' })
@@ -641,7 +676,7 @@ describe('Keeper connections', () => {
     await waitFor(() => expect(reads).toBe(2))
     const other = view.getByRole('link', { name: '도구 호출 기록' })
     if (!stay) other.focus()
-    answer(json({ providers: [{ ...github, attached: false }] }))
+    answer(json({ keeper: 'alpha', providers: [{ ...github, attached: false }] }))
     await waitFor(() => expect(disconnect.isConnected).toBe(false))
     // The detail stays with the service, which can now be connected again.
     expect(view.getByRole('button', { name: 'GitHub 연결' })).toBeTruthy()
@@ -668,7 +703,7 @@ describe('Keeper connections', () => {
         } })
       }
       if (url.endsWith('/composite')) return json({ secret_projection: { error: null, saved_env: [] } })
-      if (url.includes('/attached-tools')) return json({ providers: reply() })
+      if (url.includes('/attached-tools')) return json({ keeper: 'alpha', providers: reply() })
       if (url.includes('/share-choices')) return json({ keepers: [{ keeper: 'alpha', login: 'none' }, { keeper: 'beta', login: 'its_own' }] })
       const path = new URL(url, 'http://localhost').pathname
       if (init?.method === 'POST') writes.push({ path, body: JSON.parse(String(init.body)) })
@@ -1117,7 +1152,7 @@ describe('Keeper connections', () => {
         checks.push(url)
         return receipt ? json(receipt) : json({ error: 'unreachable' }, 400)
       }
-      return json({ providers: [{
+      return json({ keeper: 'alpha', providers: [{
         provider: 'enterprise', provider_label: 'Company', login_kept_here: false,
         gh_hostname: 'git.example', attached: false,
       }] })
@@ -1147,7 +1182,7 @@ describe('Keeper connections', () => {
     vi.spyOn(window, 'open').mockReturnValue(null)
     const posts: string[] = []
     const view = setup((url, init) => {
-      if (init?.method !== 'POST') return json({ providers: [{ ...service, attached: false }] })
+      if (init?.method !== 'POST') return json({ keeper: 'alpha', providers: [{ ...service, attached: false }] })
       posts.push(url.replace('/api/v1/keepers/alpha', ''))
       if (url.includes('/github-login')) {
         return new Response(
@@ -1203,6 +1238,7 @@ describe('Keeper connections', () => {
       if (url.endsWith('/composite')) return json({ secret_projection: { error: null, saved_env: [] } })
       if (url.includes('/attached-tools')) {
         return json({
+          keeper: 'alpha',
           providers: [{
             ...slack, attached: true, enabled: true, tools: ['a'], accounts,
             login_kept_here: true, app_required: true, client_secret_required: true,
@@ -1281,6 +1317,7 @@ describe('Keeper connections', () => {
       if (url.endsWith('/composite')) return json({ secret_projection: { error: null, saved_env: [] } })
       if (url.includes('/attached-tools')) {
         return json({
+          keeper: 'alpha',
           providers: [{ ...slack, attached: true, enabled: true, tools: ['a'], accounts }],
         })
       }
@@ -1345,6 +1382,7 @@ describe('Keeper connections', () => {
       if (url.endsWith('/composite')) return json({ secret_projection: { error: null, saved_env: [] } })
       if (url.includes('/attached-tools')) {
         return json({
+          keeper: 'alpha',
           providers: [{
             ...slack, attached: true, enabled: true, tools: ['a'], accounts,
             login_kept_here: true, app_required: true, client_secret_required: true,
@@ -1646,7 +1684,7 @@ describe('Keeper connections', () => {
   it('keeps the shared app form accessible after a delayed rejection and an IME Escape', async () => {
     let answer!: (response: Response) => void
     const reply = new Promise<Response>(resolve => { answer = resolve })
-    const view = setup(url => url.endsWith('/oauth/client') ? reply : json({ providers: [{ ...slack, login_kept_here: true }] }))
+    const view = setup(url => url.endsWith('/oauth/client') ? reply : json({ keeper: 'alpha', providers: [{ ...slack, login_kept_here: true }] }))
     await openService(view.container, 'Slack')
     const opener = view.getByRole('button', { name: 'Slack 앱 설정' })
     fireEvent.click(opener)
@@ -1675,6 +1713,7 @@ describe('Keeper connections', () => {
     const view = setup((url, init) => {
       if (url.includes('/attached-tools')) {
         return json({
+          keeper: 'alpha',
           providers: [
             { ...github, attached: true, enabled: true, accounts: [{ account: 'default', tool_count: 1, discovered_at: 1 }] },
             { ...slack, attached: true, enabled: true, accounts: [{ account: 'default', tool_count: 1, discovered_at: 1 }] },
@@ -1732,7 +1771,7 @@ describe('Keeper connections', () => {
 
   it('opens the app form with the service it is for, and leaves the others free', async () => {
     const service = { attached: false, login_kept_here: true }
-    const view = setup(() => json({ providers: [
+    const view = setup(() => json({ keeper: 'alpha', providers: [
       { ...service, provider: 'linear', provider_label: 'Linear' },
       { ...service, provider: 'notion', provider_label: 'Notion' },
     ] }))
@@ -1764,7 +1803,7 @@ describe('Keeper connections', () => {
     const service = (provider: string, client_group?: string) =>
       ({ provider, provider_label: provider, client_group, attached: false, login_kept_here: true })
     const view = setup(url => url.endsWith('/oauth/client') ? reply
-      : json({ providers: [service('mail', 'office'), service('drive', 'office'), service('notes')] }))
+      : json({ keeper: 'alpha', providers: [service('mail', 'office'), service('drive', 'office'), service('notes')] }))
     const clientId = () => view.queryByLabelText('OAuth Client ID') as HTMLInputElement | null
     for (const name of ['mail', 'notes', 'drive']) {
       await openService(view.container, name)
@@ -1786,7 +1825,7 @@ describe('Keeper connections', () => {
   })
 
   it('does not call a service on or off while its switch cannot be read', async () => {
-    const view = setup(() => json({ providers: [
+    const view = setup(() => json({ keeper: 'alpha', providers: [
       { ...slack, attached: true, tools: ['a'], switch_problem: 'the switch file is not read' },
     ] }))
     const detail = await view.findByRole('group', { name: 'Slack' })
@@ -1796,7 +1835,7 @@ describe('Keeper connections', () => {
 
   it('opens no other service for a link to one that is not there', async () => {
     resetRouterForTests('/keepers/alpha/config?section=oauth&provider=retired')
-    const view = setup(() => json({ providers: [{ ...slack, attached: true, tools: ['a'] }] }))
+    const view = setup(() => json({ keeper: 'alpha', providers: [{ ...slack, attached: true, tools: ['a'] }] }))
     expect((await view.findByTestId('linked-item-absent')).textContent).toContain('retired')
     expect(view.queryByRole('group', { name: 'Slack' })).toBeNull()
     await openService(view.container, 'Slack')
@@ -1812,7 +1851,7 @@ describe('Keeper connections', () => {
         return json(refreshed('default'))
       }
       const account = { account: 'default', tool_count: 1, discovered_at: 1 }
-      return json({ providers: [
+      return json({ keeper: 'alpha', providers: [
         { ...github, enabled: true, tools: ['a'], accounts: [account] },
         { ...slack, attached: true, enabled: true, tools: ['a'], accounts: [ended ? { ...account, login_ended_at: 1 } : account] },
       ] })
@@ -1832,7 +1871,7 @@ describe('Keeper connections', () => {
   it('comes back to the service that was open after another tab was looked at', async () => {
     const view = setup(url => json(url.endsWith('/composite')
       ? { secret_projection: { error: null, saved_env: [] } }
-      : { providers: [github, { ...slack, attached: true }, { ...slack, provider: 'linear', provider_label: 'Linear', attached: true }] }))
+      : { keeper: 'alpha', providers: [github, { ...slack, attached: true }, { ...slack, provider: 'linear', provider_label: 'Linear', attached: true }] }))
     const comeBack = async (name: string) => {
       openKeeperSettings('alpha', 'secrets')
       expect(view.queryByRole('group', { name })).toBeNull()
@@ -2892,7 +2931,7 @@ describe('KeeperConfigTab progressive disclosure and mode split', () => {
         })
       }
       if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
-      return json({ providers: [] })
+      return json({ keeper: 'alpha', providers: [] })
     }))
 
     const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
@@ -2924,7 +2963,7 @@ describe('KeeperConfigTab progressive disclosure and mode split', () => {
       const url = String(input)
       if (url.includes('/api/v1/config/schema')) return envelope(CONTEXT_AND_ACTIVATION_SCHEMA)
       if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
-      return json({ providers: [] })
+      return json({ keeper: 'alpha', providers: [] })
     }))
 
     const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)

@@ -175,7 +175,7 @@ describe('what each account may do with a Keeper', () => {
       const url = String(input)
       seenUrls.push(url)
       if (url.includes('/api/v1/keepers/oauth/attached-tools')) {
-        return new Response(JSON.stringify({ providers: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+        return new Response(JSON.stringify({ keeper: new URL(url, 'http://localhost').searchParams.get('keeper'), providers: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }
       return new Response(JSON.stringify({ entries: [], turns: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }))

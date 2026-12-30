@@ -11,7 +11,7 @@ import { isRecord } from '../../lib/type-guards'
 import { asNonEmptyString } from '../../lib/json-coerce'
 
 export interface KeeperAttachedToolsSnapshot {
-  readonly keeper?: string
+  readonly keeper: string
   readonly providers: readonly KeeperAttachedProvider[]
   readonly callbackUrl: string | null
 }
@@ -46,8 +46,7 @@ function decodeSharedLogins(raw: unknown): readonly SharedLogin[] {
   })
 }
 
-function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedProvider[] {
-  const list = isRecord(raw) && Array.isArray(raw.providers) ? raw.providers : []
+function decodeKeeperAttachedProviders(list: readonly unknown[]): readonly KeeperAttachedProvider[] {
   return list.filter(isRecord).map((p): KeeperAttachedProvider => {
     const cb = isRecord(p.callback) ? p.callback : null
     const accounts = decodeKeeperAttachedAccounts(p.accounts)
@@ -101,10 +100,16 @@ export function fetchKeeperOAuthAttachedToolsApi(
       cache: 'no-store',
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,
       decode: (raw) => {
-        const callback = isRecord(raw) && isRecord(raw.callback) ? raw.callback : null
+        if (!isRecord(raw) || raw.keeper !== keeper) {
+          throw new Error('응답의 Keeper가 요청한 Keeper와 일치하지 않습니다.')
+        }
+        if (!Array.isArray(raw.providers)) {
+          throw new Error('응답에 연결 목록이 없습니다.')
+        }
+        const callback = isRecord(raw.callback) ? raw.callback : null
         return {
-          keeper: isRecord(raw) && typeof raw.keeper === 'string' ? raw.keeper : undefined,
-          providers: decodeKeeperAttachedProviders(raw),
+          keeper,
+          providers: decodeKeeperAttachedProviders(raw.providers),
           callbackUrl: callback ? asNonEmptyString(callback.url) : null,
         }
       },

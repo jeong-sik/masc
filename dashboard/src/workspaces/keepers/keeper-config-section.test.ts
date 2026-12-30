@@ -39,6 +39,7 @@ describe('the settings that a link opens', () => {
       }
       if (url.includes('/api/v1/keepers/oauth/attached-tools')) {
         return json({
+          keeper: new URL(url, 'http://localhost').searchParams.get('keeper'),
           providers: [
             { provider: 'github', provider_label: 'GitHub', attached: true, enabled: true, tools: ['gh_pr'] },
             { provider: 'slack', provider_label: 'Slack', attached: false, login_kept_here: true },
@@ -189,7 +190,7 @@ describe('the settings that a link opens', () => {
         })
       }
       if (url.includes('/api/v1/keepers/oauth/attached-tools')) {
-        return json({ providers: [] })
+        return json({ keeper: new URL(url, 'http://localhost').searchParams.get('keeper'), providers: [] })
       }
       return json({})
     }))

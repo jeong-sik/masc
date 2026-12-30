@@ -357,7 +357,7 @@ describe('KeeperSlackBotSection', () => {
     const example = 'search:read.users users:read'
     const callback = 'https://masc.test/api/v1/keepers/oauth/callback'
     const sent = recordRequests(({ url }) => {
-      if (url.includes('/oauth/attached-tools')) return jsonResponse({ providers: [{
+      if (url.includes('/oauth/attached-tools')) return jsonResponse({ keeper: new URL(url, 'http://localhost').searchParams.get('keeper'), providers: [{
         provider: 'slack', provider_label: 'Slack', login_kept_here: true, attached: false,
         app_required: true, client_secret_required: true,
         apps: [{ account: 'default', app_state: { kind: 'none' } }],

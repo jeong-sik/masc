@@ -338,6 +338,7 @@ describe('KeeperMessengerCard', () => {
       }
       if (url.includes('/api/v1/keepers/oauth/attached-tools')) {
         return json({
+          keeper: new URL(url, 'http://localhost').searchParams.get('keeper'),
           providers: [{ provider: 'github', provider_label: 'GitHub', attached: true, enabled: true, tools: ['gh_pr'] }],
         })
       }

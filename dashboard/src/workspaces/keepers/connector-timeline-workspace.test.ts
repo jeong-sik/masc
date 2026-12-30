@@ -146,7 +146,7 @@ function network(options: {
       } } })
     }
     if (pathname === '/api/v1/external-activity') return options.activity?.(url) ?? activityPage([])
-    if (pathname === '/api/v1/keepers/oauth/attached-tools') return options.catalog?.(url) ?? Response.json({ providers: [] })
+    if (pathname === '/api/v1/keepers/oauth/attached-tools') return options.catalog?.(url) ?? Response.json({ keeper: url.searchParams.get('keeper'), providers: [] })
     const rawUrl = input instanceof Request ? input.url : String(input)
     if (isKeepersRosterGqlUrl(rawUrl, init)) {
       const vars = parseKeepersGqlVariables(rawUrl, init)
@@ -1964,7 +1964,8 @@ describe('Keeper workspace connector timeline', () => {
   })
 
   it('finds a Keeper tool by a word its declaration gives, not only by its English name', async () => {
-    network({ catalog: () => Response.json({
+    network({ catalog: url => Response.json({
+      keeper: url.searchParams.get('keeper'),
       providers: [
         { provider: 'googlecalendar', provider_label: 'Google Calendar', keywords: ['구글', '캘린더', '일정'], attached: false },
         { provider: 'gmail', provider_label: 'Gmail', keywords: ['구글', '메일'], attached: false },

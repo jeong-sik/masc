@@ -9,6 +9,13 @@ module Identity_tools = Masc.Keeper_identity_tools
 module Provider = Keeper_oauth_provider
 module Projection = Masc.Keeper_secret_projection
 
+let detach_local ~account ~base_path ~keeper_name ~provider ~revoke =
+  Identity_tools.detach_local ~account ~base_path ~keeper_name ~provider ~revoke
+  |> Result.map_error (function
+       | Identity_tools.Detach_refused reason -> reason
+       | Identity_tools.Detach_unconfirmed reason -> "incomplete: " ^ reason)
+
+
 (* The Keeper name here is deliberately not a word: an ordinary one
    eventually picks a live Keeper's. *)
 let check = Alcotest.check
@@ -894,7 +901,7 @@ let test_method_not_found_rediscovery_cannot_reattach_after_disconnect () =
   let normal_post, _, calls = drifting_transport () in
   let post ~url ~headers ~body =
     if Yojson.Safe.Util.member "method" (Yojson.Safe.from_string body) = `String "tools/list" then
-      (match Identity_tools.detach_local ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider ~revoke:false with
+      (match detach_local ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider ~revoke:false with
        | Ok _ -> ()
        | Error message -> Alcotest.fail message);
     normal_post ~url ~headers ~body
@@ -1215,7 +1222,7 @@ let test_absent_tool_rediscovery_cannot_reattach_after_disconnect () =
   in
   let post ~url ~headers ~body =
     if Yojson.Safe.Util.member "method" (Yojson.Safe.from_string body) = `String "tools/list" then
-      (match Identity_tools.detach_local ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider:p ~revoke:false with
+      (match detach_local ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider:p ~revoke:false with
        | Ok _ -> ()
        | Error message -> Alcotest.fail message);
     normal_post ~url ~headers ~body
@@ -1847,7 +1854,7 @@ let test_an_ended_login_is_marked_until_it_is_replaced () =
   renew ~now:65. refused;
   check ended "with nothing to present, masc says so itself" (Some 65.) (ended_at ());
   (match
-     Identity_tools.detach_local ~base_path ~keeper_name ~provider
+     detach_local ~base_path ~keeper_name ~provider
        ~account:Keeper_oauth_account.default ~revoke:false
    with
   | Ok _ -> ()
@@ -2234,7 +2241,7 @@ let test_catalog_discovery_cannot_reattach_after_disconnect () =
   let normal_post, _ = recording_transport () in
   let mcp_post ~url ~headers ~body =
     if Yojson.Safe.Util.member "method" (Yojson.Safe.from_string body) = `String "tools/list" then (
-      (match Identity_tools.detach_local ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider ~revoke:false with
+      (match detach_local ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider ~revoke:false with
        | Ok _ -> ()
        | Error message -> Alcotest.fail message);
       Ok {Masc_http_client.status=200;headers=["content-type", "application/json"];
@@ -2280,7 +2287,7 @@ let test_renewal_cannot_restore_detached_credentials () =
     scopes_supported=[];token_endpoint_auth_methods_supported=[];iss_parameter_supported=false;
     supports_public_cimd=false;supports_pkce_s256=true} in
   let token_post ~url:_ ~headers:_ ~body:_ =
-    ignore (Identity_tools.detach_local ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider ~revoke:false |> require);
+    ignore (detach_local ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider ~revoke:false |> require);
     Ok (200, {|{"access_token":"late-access","refresh_token":"late-refresh","expires_in":3600}|}) in
   (match Identity_tools.renew_if_needed ~attachment:(attachment ~base_path)
            ~token_post ~discover ~base_path ~keeper_name ~provider ~now:0.

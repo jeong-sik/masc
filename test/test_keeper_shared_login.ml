@@ -183,6 +183,12 @@ let capture ~base_path keeper =
   Pending.capture_attachment (Pending.for_base_path base_path) ~keeper ~provider_id ~account
 ;;
 
+let detached = function
+  | Ok value -> value
+  | Error (Identity_tools.Detach_refused reason) -> Alcotest.failf "detach refused: %s" reason
+  | Error (Identity_tools.Detach_unconfirmed reason) -> Alcotest.failf "detach incomplete: %s" reason
+;;
+
 let take_off ~base_path ?(revoke = false) keeper =
   Identity_tools.detach_local ~base_path ~keeper_name:keeper ~provider:(provider ()) ~account
     ~revoke
@@ -329,7 +335,7 @@ let test_a_keeper_taken_off_does_not_lose_the_answer () =
   share_with ~base_path [ "alpha"; "beta" ];
   let beta = capture ~base_path "beta" in
   let token_post ~url:_ ~headers:_ ~body:_ =
-    ignore (ok (take_off ~base_path "alpha"));
+    ignore (detached (take_off ~base_path "alpha"));
     renewed_answer
   in
   refused "the Keeper that was taken off makes no call"
@@ -406,12 +412,14 @@ let test_taking_one_keeper_off_leaves_the_login () =
   write_its_own ~base_path "alpha";
   let alpha = capture ~base_path "alpha" and beta = capture ~base_path "beta" in
   check bool "revoking it from one Keeper is refused" true
-    (Result.is_error (take_off ~base_path ~revoke:true "alpha"));
+    (match take_off ~base_path ~revoke:true "alpha" with
+     | Error (Identity_tools.Detach_refused _) -> true
+     | Error (Identity_tools.Detach_unconfirmed _) | Ok _ -> false);
   check bool "with nothing changed" true
     (Pending.attachment_current alpha
      && Shared.users ~base_path ~provider_id ~account = Ok [ "alpha"; "beta" ]
      && its_own_refresh ~base_path "alpha" = Some "its-own-refresh");
-  let taken_off = ok (take_off ~base_path "alpha") in
+  let taken_off = detached (take_off ~base_path "alpha") in
   check bool "the answer says that the login was shared" true
     taken_off.Identity_tools.left_a_shared_login;
   check (list string) "only the other Keeper uses it now" [ "beta" ]
@@ -655,7 +663,7 @@ let test_a_mark_left_on_a_moved_login_does_not_lose_it () =
     let joined = ok (share ~base_path Sharing.The_shared_login [ "beta" ]) in
     check (list string) "another Keeper can join it" [ "beta" ] joined.Sharing.users
   in
-  after_everybody_left (fun ~base_path -> ignore (ok (take_off ~base_path "alpha")));
+  after_everybody_left (fun ~base_path -> ignore (detached (take_off ~base_path "alpha")));
   after_everybody_left (fun ~base_path ->
     ok (Shared.end_moves_of ~base_path ~keeper:"alpha");
     ok (Shared.clear_use ~base_path ~keeper:"alpha" ~provider_id ~account))

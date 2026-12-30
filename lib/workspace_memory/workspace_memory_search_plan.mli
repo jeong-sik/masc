@@ -2,10 +2,24 @@
     the host supplies the original words, owner filter and source identities.
     Plans are scoped to one captured inventory and prompt generation. *)
 
+(** Evidence from the failed search, with no request text, model identity
+    or provider detail. A plan with no alternatives is still a valid plan. *)
+type rejection = Empty_or_partial | Not_json | Invalid_plan
+
+type problem =
+  | Template_unavailable
+  | Walk_unavailable
+  | Walk_stopped
+  | No_candidate
+  | Http_429
+  | Candidate of rejection Exact_lane_slot_outcome.unanswered
+
+module Problems : Set.S with type elt = problem
+
 type query = private
   { alternatives : string list
   ; per_query : int
-  ; expansion_unavailable : bool
+  ; problems : Problems.t
   }
 
 type t = query Workspace_memory_ledger.Fact_map.t
@@ -14,7 +28,7 @@ val input : (string * Workspace_memory_ledger.pending_fact) list -> Yojson.Safe.
 (** New statements, request-local IDs and the shared search resource bounds.
     No source paths, ledger IDs, Keeper names or previously classified text. *)
 
-val originals : Workspace_memory_ledger.pending_fact list -> t
+val originals : because:(problem * problem list) -> Workspace_memory_ledger.pending_fact list -> t
 (** If expansion failed, look up the stored words at the standard depth.
     This differs from the model choosing no alternatives. *)
 

@@ -14,6 +14,7 @@ const CURATOR_READS: readonly ServerRead[] = ['memory_curator']
 const CoverageSchema = Schema.Struct({
   original_only: Schema.NonNegativeInt,
   omitted_neighbors: Schema.NonNegativeInt,
+  search_problems: Schema.optional(Schema.Unknown),
 })
 
 const QueueSchema = Schema.Struct({
@@ -96,6 +97,28 @@ const inputCheckWords = new Map<string, string>([
   ['source_bound', '파일에 연결된 기억의 저장소가 갱신됐습니다.'],
 ])
 
+const searchProblemWords = new Map<string, string>([
+  ['template', '검색어 요청에 쓸 지침을 준비하지 못했습니다.'],
+  ['walk_unavailable', '검색어를 요청할 실행 환경을 준비하지 못했습니다.'],
+  ['walk_stopped', '검색어 요청 도중 내부 처리가 멈췄습니다.'],
+  ['no_candidate', '검색어를 요청할 모델 후보가 없었습니다.'],
+  ['http_429', '제공자가 요청을 제한했습니다(HTTP 429).'],
+  ['input_limit', '검색어 요청의 입력이 너무 컸습니다.'],
+  ['output_limit', '검색어 응답이 출력 한도에서 끊겼습니다.'],
+  ['context_limit', '입력과 응답이 모델의 전체 한도에 닿았습니다.'],
+  ['refused', '모델이 검색어 요청을 거절했습니다.'],
+  ['not_called', '호출하지 않은 모델 후보가 있었습니다.'],
+  ['unavailable', '사용할 수 없는 모델 후보가 있었습니다.'],
+  ['busy', '요청량이나 사용 한도, 서버 상태 때문에 응답을 받지 못했습니다.'],
+  ['timeout', '검색어 요청 시간이 초과됐습니다.'],
+  ['lost', '요청을 끝까지 처리했는지 확인하지 못했습니다.'],
+  ['incomplete', '모델의 답이 비었거나 끝나지 않았습니다.'],
+  ['not_json', '모델의 답을 JSON으로 읽지 못했습니다.'],
+  ['invalid_plan', '검색 대상이나 검색어, 조회 건수 등 응답 검사를 통과하지 못했습니다.'],
+])
+
+const decodeSearchProblems = Schema.decodeUnknownResult(Schema.NonEmptyArray(Schema.NonEmptyString))
+
 // Validate the optional diagnosis separately. A malformed or unrelated
 // extension must not hide the rest of the pass or the current queue.
 const decodeInputChecks = Schema.decodeUnknownResult(Schema.Struct({
@@ -151,14 +174,25 @@ const decode = Schema.decodeUnknownSync(AnswerSchema)
 
 const count = (n: number) => html`<data value=${n}>${n}</data>`
 
-function limits(coverage: Schema.Schema.Type<typeof CoverageSchema> | undefined) {
+function observations(label: string, codes: readonly string[], words: ReadonlyMap<string, string>) {
+  const reasons = new Set(codes.map(code => words.has(code) ? code : undefined))
+  return html`<ul className="kn-curator-limits" aria-label=${label}>
+    ${Array.from(reasons, code => html`<li key=${code ?? 'unknown'}>
+      ${code === undefined ? '이 버전에서 표시할 수 없는 검사 결과가 있습니다.' : words.get(code)}
+    </li>`)}
+  </ul>`
+}
+
+function limits(coverage: Schema.Schema.Type<typeof CoverageSchema> | undefined, label: string) {
   if (!coverage) return null
   const { original_only, omitted_neighbors } = coverage
   if (original_only === 0 && omitted_neighbors === 0) return null
-  return html`<span className="kn-curator-limits">
+  const problems = decodeSearchProblems(coverage.search_problems)
+  return html`<div className="kn-curator-limits">
     ${original_only > 0 && html`<span>검색어를 만들지 못한 기억 ${count(original_only)}건은 원문으로만 찾았습니다.</span>`}
+    ${original_only > 0 && problems.ok && observations(label, problems.value, searchProblemWords)}
     ${omitted_neighbors > 0 && html`<span>입력 한도로 참고 자료 ${count(omitted_neighbors)}건을 생략했습니다.</span>`}
-  </span>`
+  </div>`
 }
 
 function currentStage(stage: Schema.Schema.Type<typeof StageSchema>) {
@@ -283,13 +317,8 @@ function elapsed(last: LastPass) {
 }
 
 function inputWithdrawal(checks: readonly string[]) {
-  const reasons = new Set(checks.map(code => inputCheckWords.has(code) ? code : undefined))
   return html`이전 요청을 거두었습니다.
-    <ul className="kn-curator-limits" aria-label="직전 요청을 거둔 이유">
-      ${Array.from(reasons, code => html`<li key=${code ?? 'unknown'}>
-        ${code === undefined ? '이 버전에서 표시할 수 없는 검사 결과가 있습니다.' : inputCheckWords.get(code)}
-      </li>`)}
-    </ul>`
+    ${observations('직전 요청을 거둔 이유', checks, inputCheckWords)}`
 }
 
 /** The prior pass and the active request can have different coverage. */
@@ -381,7 +410,7 @@ export function CuratorStatus() {
         <dt>단계 시작</dt><dd><${TimeAgo} timestamp=${active.since} mode="both" /></dd>
       </div>`}
       ${visit?.kind === 'classify' && html`<div>
-        <dt>비교 자료</dt><dd>다른 원문 ${count(visit.other_sources)}건${limits(visit.coverage)}</dd>
+        <dt>비교 자료</dt><dd>다른 원문 ${count(visit.other_sources)}건${limits(visit.coverage, '이번 분류에서 원문만 검색한 이유')}</dd>
       </div>`}
       ${stage && 'slot_id' in stage && html`<div>
         <dt>${stage.kind === 'client' ? '클라이언트' : '모델 후보'}</dt><dd><code>${stage.slot_id}</code></dd>
@@ -390,7 +419,7 @@ export function CuratorStatus() {
       ${inventoryRow('current', current)}
       ${active && owner.pending && html`<div><dt>다음 정리</dt><dd>대기 중입니다.</dd></div>`}
       <div><dt>직전 정리</dt><dd>${last && end
-        ? html`<${TimeAgo} timestamp=${last.ended_at} /> 종료${elapsed(last)} · ${end.words}${limits(last.coverage)}`
+        ? html`<${TimeAgo} timestamp=${last.ended_at} /> 종료${elapsed(last)} · ${end.words}${limits(last.coverage, '직전 정리에서 원문만 검색한 이유')}`
         : '아직 끝난 정리가 없습니다.'}</dd></div>
       ${gaps}
       ${owner.set_aside > 0 && html`<div>

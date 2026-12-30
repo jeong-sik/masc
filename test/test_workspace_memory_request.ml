@@ -179,7 +179,8 @@ let test_searches_reach_sources_by_identity () =
      [keep; lookup "new" 1 (List.init (Limits.max_words + 1) string_of_int)];
      [keep; `Assoc ["fact_id", `String "new"; "per_query", `Int 1;
                     "alternatives", `List []; "keeper", `String "pilot"]]];
-  let reference = run ~pending:[dock] (Request.Planned (Search.originals [dock])) in
+  let reference = run ~pending:[dock]
+    (Request.Planned (Search.originals ~because:(Search.Walk_unavailable, []) [dock])) in
   let frame = String.length reference.rendered_prompt in
   let ask render_search =
     get (Request.next ~plans:Ledger.Fact_map.empty ~render_search ~render
@@ -189,6 +190,11 @@ let test_searches_reach_sources_by_identity () =
   let batch, step = ask (fun _ -> Error "operator template unavailable") in
   Alcotest.(check bool) "the available words still reach classification" true
     (step = Request.Classify && neighbors batch = [[literal]]);
+  Alcotest.(check bool) "the operator can distinguish the template failure" true
+    (match batch.rows with
+     | [row] -> Search.Problems.elements row.search_problems = [Search.Template_unavailable]
+     | [] | _ :: _ :: _ -> false);
+  Alcotest.check json "diagnostics never change the classifier's evidence" reference.input batch.input;
   Alcotest.check json "the classifier can tell expansion was unavailable" (`Bool true)
     (member "new_facts" batch.input |> to_list |> List.hd |> member "expansion_unavailable");
   let prompt = String.make (frame + 1) 'x' in
@@ -357,13 +363,17 @@ let test_a_revised_fact_names_its_previous_claims () =
   Alcotest.check json "the revised fact names its previous claim" (`List [ `String local_claim ])
     (member "previous_claims" (row_of changed));
   Alcotest.check json "another fact names none" (`List []) (member "previous_claims" (row_of second));
-  let smallest, step = get (Request.next ~plans:(Search.originals [changed; second])
+  let plans = Ledger.Fact_map.union (fun _ _ _ -> Alcotest.fail "expected distinct subjects")
+      (Search.originals ~because:(Search.Walk_stopped, []) [changed])
+      (Search.originals ~because:(Search.Http_429, []) [second]) in
+  let smallest, step = get (Request.next ~plans
       ~render_search:render ~render ~ledger ~current ~pending:[changed; second]
       ~window_tokens:(Some (String.length changed.claim)) ~previous_claims ~size:(Request.Up_to 2)) in
   Alcotest.(check bool) "ranked context can shrink without dropping the revised source or its support" true
     (step = Request.Classify && smallest.selected = [changed]
      && match smallest.rows with
-        | [row] -> row.neighbors = [] && row.omitted_neighbors > 0 && row.expansion_unavailable
+        | [row] -> row.neighbors = [] && row.omitted_neighbors > 0
+                   && Search.Problems.elements row.search_problems = [Search.Walk_stopped]
                    && row.previous_claims = ["c-unrelated"]
         | [] | _ :: _ :: _ -> false);
   Alcotest.(check (list string)) "the minimum keeps the accepted previous claim reference"

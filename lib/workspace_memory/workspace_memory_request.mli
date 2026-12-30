@@ -17,7 +17,8 @@ type row =
   ; neighbors : Workspace_memory_ledger.pending_fact list
   ; previous_claims : string list
   ; omitted_neighbors : int  (** Retrieved sources that did not fit the frame. *)
-  ; expansion_unavailable : bool  (** Host used the original after a search failure. *)
+  ; search_problems : Workspace_memory_search_plan.Problems.t
+    (** Only the presence of a problem enters the classifier's input. *)
   }
 
 (** Request-local ids and the ledger identities they name. *)

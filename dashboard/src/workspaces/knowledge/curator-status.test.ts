@@ -287,11 +287,38 @@ it('refreshes the subject count and only shows retrieved sources during classifi
   answer = walking(2, { kind: 'classify', other_sources: 7, coverage })
   act(() => { rereadMountedViews() })
   await waitFor(() => expect(counts()).toEqual([2, 7, 1, 3]))
+  expect(view.queryByRole('list')).toBeNull()
   const { owner } = ended({ kind: 'drained' })
-  answer = { owner: { ...owner, last_pass: { ...owner.last_pass, coverage } } }
+  const previous = { ...owner.last_pass, coverage: { ...coverage, search_problems: ['busy'] } }
+  const show = async (search_problems: unknown, original_only = 1) => {
+    const { owner: active } = walking(2, { kind: 'classify', other_sources: 7,
+      coverage: { ...coverage, original_only, search_problems } })
+    answer = { owner: { ...active, last_pass: previous } }
+    act(() => { rereadMountedViews() })
+    await waitFor(() => expect(counts()).toEqual([2, 7, ...(original_only ? [original_only] : []), 3, 1, 3]))
+  }
+  const activeList = () => view.queryByRole('list', { name: '이번 분류에서 원문만 검색한 이유' })
+  const priorList = () => view.getByRole('list', { name: '직전 정리에서 원문만 검색한 이유' })
+  const unknown = 'private-provider-failure'
+  await show(['http_429', 'invalid_plan', 'http_429', unknown, 'future_reason'])
+  expect(activeList()?.querySelectorAll('li')).toHaveLength(3)
+  expect(activeList()?.textContent).toContain('HTTP 429')
+  expect(view.container.textContent).not.toContain(unknown)
+  expect(priorList().querySelectorAll('li')).toHaveLength(1)
+  expect(priorList().textContent).not.toContain('HTTP 429')
+  for (const malformed of [null, [], { code: 'http_429' }, ['http_429', 0]]) {
+    await show(malformed)
+    expect(activeList()).toBeNull()
+    expect(priorList()).toBeTruthy()
+  }
+  await show(['http_429'], 0)
+  expect(activeList()).toBeNull()
+  answer = { owner: { ...owner, last_pass: previous } }
   act(() => { rereadMountedViews() })
   await waitFor(() => expect(counts()).toEqual([1, 3]))
+  expect(priorList().querySelectorAll('li')).toHaveLength(1)
   answer = walking(1, { kind: 'search' })
   act(() => { rereadMountedViews() })
   await waitFor(() => expect(counts()).toEqual([1]))
+  expect(view.queryByRole('list')).toBeNull()
 })

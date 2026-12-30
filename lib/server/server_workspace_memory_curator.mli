@@ -90,6 +90,9 @@ type step_end =
 type coverage =
   { original_only : int  (** Subjects searched without a usable plan. *)
   ; omitted_neighbors : int  (** Retrieved references left out of the frame. *)
+  ; search_problems : Workspace_memory_search_plan.Problems.t
+    (** Distinct observations for the original-only subjects, never a count
+        of calls. Does not include failed candidates of a successful search. *)
   }
 
 type visit =

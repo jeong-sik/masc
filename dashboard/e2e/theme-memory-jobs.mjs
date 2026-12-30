@@ -99,11 +99,14 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
       current_inventory: partial,
       activity: { kind: 'walking_lane', since: new Date().toISOString(), facts: 2,
         stage: { kind: 'http', slot_id: slot }, visit: { kind: 'classify', other_sources: 7,
-          coverage: { original_only: 1, omitted_neighbors: 0 } } },
+          coverage: { original_only: 1, omitted_neighbors: 0,
+            search_problems: ['invalid_plan', 'http_429'] } } },
     })
   }
   await region.locator('code').waitFor()
   assert.equal(await region.locator('code').textContent(), slot)
+  const searchProblems = region.getByRole('list', { name: '이번 분류에서 원문만 검색한 이유' })
+  assert.equal(await searchProblems.getByRole('listitem').count(), 2)
   assert.deepEqual(await values(), [2, 7, 1, 1, 1, 1, ...previous])
   assert.equal(await region.getByRole('status').count(), 2)
   assert(await onTarget(point))
@@ -130,6 +133,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   notify({ dataset: 'dashboard_observation', topic: 'memory_curator', scope: 'workspace' })
   const queues = region.getByRole('list', { name: '대기 직전의 실행 대기열' })
   await queues.waitFor()
+  assert.equal(await searchProblems.count(), 0)
   assert.equal(await queues.getByRole('listitem').count(), 1)
   const reasons = region.getByRole('list', { name: '직전 요청을 거둔 이유' })
   assert.equal(await reasons.getByRole('listitem').count(), 2)
@@ -147,6 +151,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   await region.getByRole('status').waitFor()
   assert.equal(await region.locator('code, time, data').count(), 0)
   assert.equal(await queues.count(), 0)
+  assert.equal(await searchProblems.count(), 0)
   assert.equal(await reasons.count(), 0)
   assert.deepEqual(requests, ['GET', 'GET', 'GET', 'GET'])
   assert.deepEqual(reads, ['current', 'writers'])

@@ -10,7 +10,7 @@ type row =
   ; neighbors : Ledger.pending_fact list
   ; previous_claims : string list
   ; omitted_neighbors : int
-  ; expansion_unavailable : bool
+  ; search_problems : Plan.Problems.t
   }
 
 type ids =
@@ -134,7 +134,7 @@ let build ~ledger rows =
       Ok ((id, row.fact),
           `Assoc ["id", `String id; "neighbors", `List (List.map (fun id -> `String id) neighbors);
                   "omitted_neighbors", `Int row.omitted_neighbors;
-                  "expansion_unavailable", `Bool row.expansion_unavailable;
+                  "expansion_unavailable", `Bool (not (Plan.Problems.is_empty row.search_problems));
                   "previous_claims", `List (List.map (fun id -> `String id) previous)]))
       rows in
   Ok (`Assoc ["new_facts", `List (List.map snd new_facts); "facts", `List (List.rev shown);
@@ -217,7 +217,7 @@ let remember sources groups (subject, probe) hits =
 
 let retrieve ~search ~rank ~sources fresh =
   match search with
-  | Selected_only -> Ok (List.map (fun _ -> [], false) fresh)
+  | Selected_only -> Ok (List.map (fun _ -> [], Plan.Problems.empty) fresh)
   | Planned plan ->
     let job (fact : Ledger.pending_fact) =
       match Fact_map.find_opt fact.fact plan with
@@ -225,13 +225,13 @@ let retrieve ~search ~rank ~sources fresh =
       | Some (q : Plan.query) ->
         let owner = keeper_id fact.fact in
         let probe position text = (fact.fact, position), { Index.owner; text; limit = q.per_query } in
-        Ok (fact.fact, q.expansion_unavailable, List.mapi probe (fact.claim :: q.alternatives))
+        Ok (fact.fact, q.problems, List.mapi probe (fact.claim :: q.alternatives))
     in
     let* jobs = Masc_result_list.map job fresh in
     let* groups = rank ~init:Fact_map.empty ~visit:(remember sources)
         (List.concat_map (fun (_, _, queries) -> queries) jobs)
       |> Result.map_error (fun error -> Index_unavailable (Index.error_to_string error)) in
-    let ordered (id, unavailable, _) =
+    let ordered (id, problems, _) =
       match Fact_map.find_opt id groups with
       | None -> Error (Invalid_batch "search missed a subject")
       | Some positions ->
@@ -239,7 +239,7 @@ let retrieve ~search ~rank ~sources fresh =
           Fact_map.bindings positions |> List.map snd
           |> List.sort (fun (a, _) (b, _) -> Stdlib.compare a b) |> List.map snd
         in
-        Ok (sources, unavailable)
+        Ok (sources, problems)
     in
     Masc_result_list.map ordered jobs
 ;;
@@ -270,9 +270,9 @@ let rank_prefix ~search ~rank ~sources ~positions ~previous_claims pending cache
     | Some index -> min limit index
     | None -> limit
   in
-  let remember cache (fact : Ledger.pending_fact) (neighbors, expansion_unavailable) =
+  let remember cache (fact : Ledger.pending_fact) (neighbors, search_problems) =
     let row =
-      { fact; neighbors; expansion_unavailable; omitted_neighbors = 0
+      { fact; neighbors; search_problems; omitted_neighbors = 0
       ; previous_claims = Option.value ~default:[] (Fact_map.find_opt fact.fact previous_claims) }
     in
     let through = List.fold_left boundary max_int neighbors in
@@ -421,7 +421,9 @@ let next ~plans ~render_search ~render ~ledger ~current ~previous_claims ~pendin
     | Some batch when not (needs_search ~current batch) -> Ok (Some (batch, Classify))
     | Some batch ->
       let search_prompt batch = render_search (Plan.input (selected_ids batch)) in
-      let originals () = classify (Plan.originals batch.selected) batch.selected in
+      let originals () =
+        classify (Plan.originals ~because:(Plan.Template_unavailable, []) batch.selected) batch.selected
+      in
       match search_prompt batch with
       | Error _ -> originals ()
       | Ok prompt when String.length prompt <= frame || List.compare_length_with batch.selected 1 = 0 ->

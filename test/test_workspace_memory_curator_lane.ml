@@ -360,6 +360,27 @@ let check_read_failure ~base_path ~inventory =
   | Ok (Some { last_pass = None; _ } | None) | Error _ -> fail "missing result after read failure"
 ;;
 
+let operator_status base_path =
+  match Curator.Status.read ~base_path with
+  | Ok (Some status) -> Curator.Status.to_json status
+  | Ok None | Error _ -> fail "missing operator status"
+;;
+
+let recorded_coverage base_path =
+  operator_status base_path |> member "last_pass" |> member "coverage"
+;;
+
+let check_search_problems coverage subjects expected =
+  let open Yojson.Safe.Util in
+  check int "subjects, not failed candidates" subjects (member "original_only" coverage |> to_int);
+  let seen = match member "search_problems" coverage with
+    | `Null -> []
+    | items -> to_list items |> List.map to_string |> List.sort String.compare
+  in
+  check (list string) "only the distinct outcomes of the failed searches"
+    (List.sort String.compare expected) seen
+;;
+
 (* The first slot answers the wrong subject. The next finds an old claim
    with different words. An oversized classification then renumbers both
    subjects, without repeating the searches or applying either plan as data. *)
@@ -461,6 +482,7 @@ let test_cross_language_search_before_classification () =
           (member "keeper" item = `Null && member "path" item = `Null)) subjects;
       check (list int) "only the classification was split" [2; 2; 1; 1]
         (List.map List.length (assignments ()));
+      check_search_problems (recorded_coverage base_path) 0 [];
       let ledger = get (Ledger.load ~base_path) in
       check int "no invented replacement claims" 2 (List.length (Ledger.claims ledger));
       let membership keeper claim =
@@ -520,10 +542,7 @@ let test_search_reset_and_retry () =
         (true, 1) (List.hd (Atomic.get evidence));
       check int "search refusal did not block the new fact" 2 (claim_count base_path);
       check int "the slot never refused this classification" 0 (set_aside base_path);
-      (match Curator.Status.read ~base_path with
-       | Ok (Some { last_pass = Some pass; _ }) ->
-         check int "operator sees the fallback after publication" 1 pass.coverage.original_only
-       | _ -> fail "missing coverage");
+      check_search_problems (recorded_coverage base_path) 1 ["refused"];
       check bool "no unnecessary replay" false (snapshot base_path).observation_retry;
       Atomic.set available true;
       after_pass ~clock base_path (fun () ->
@@ -531,7 +550,63 @@ let test_search_reset_and_retry () =
       check int "a fresh plan for the next subject" 3 (Atomic.get searches);
       check (pair bool int) "choosing no alternatives is a successful plan"
         (false, 1) (List.hd (Atomic.get evidence));
+      check_search_problems (recorded_coverage base_path) 0 [];
       check int "all facts are available" 3 (claim_count base_path)))
+;;
+
+(* Two distinct search failures can affect the same subjects. A 429 in
+   arbitrary provider text must not count. A quota body can change the
+   provider's failure class without changing its received HTTP status. *)
+let test_failed_search_receipts () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let quota = Atomic.make false in
+  let missing _ = `OK, F.openai_response (`Assoc ["searches", `List []]) in
+  let unavailable _ =
+    if Atomic.get quota then
+      `Too_many_requests, {|{"error":{"message":"usage exhausted","code":"1308"}}|}
+    else
+      `Internal_server_error, {|{"error":{"message":"429","type":"server_error"}}|}
+  in
+  let reports = Atomic.make [] in
+  let pilot = "Harbor depth yesterday" in
+  let classify claims body =
+    let status = operator_status base_path in
+    let coverage = status |> member "activity" |> member "visit" |> member "coverage" in
+    let prior = status |> member "last_pass" |> member "coverage" in
+    if Atomic.get quota then check_search_problems prior 1 ["invalid_plan"; "busy"]
+    else check_search_problems prior 0 [];
+    let rows = classification_input (user_content body) |> member "new_facts" |> Yojson.Safe.Util.to_list in
+    List.iter (fun row ->
+      check bool "only the coverage flag enters the model input" true
+        (member "search_problems" row = `Null && member "expansion_unavailable" row = `Bool true)) rows;
+    Atomic.set reports ((claims, coverage) :: Atomic.get reports);
+    answered body
+  in
+  let start search =
+    let server, _ = scene_server ~sw ~net ~clock ~search (fun claims body ->
+      if claims = [pilot] then answered body else classify claims body) in
+    server.base_url
+  in
+  let first = "Harbor depth today" and second = "Harbor depth tomorrow" in
+  publish_lane base_path [start missing; start missing; start unavailable];
+  commit_facts ~base_path ~keeper_id:"pilot" [pilot];
+  run_scene ~sw ~clock ~base_path ~config @@ fun () ->
+  let add claims expected cause =
+    Atomic.set reports [];
+    after_pass ~clock base_path (fun () -> commit_facts ~base_path ~keeper_id:"harbor" claims);
+    let current = match Atomic.get reports with
+      | [selected, coverage] ->
+        check (list string) "only the new subject reached the classifier" [expected] selected;
+        coverage
+      | [] | _ :: _ :: _ -> fail "expected one classification for the new subject"
+    in
+    List.iter (fun coverage -> check_search_problems coverage 1 ["invalid_plan"; cause])
+      [current; recorded_coverage base_path]
+  in
+  add [first] first "busy";
+  Atomic.set quota true;
+  add [first; second] second "http_429";
+  check int "search failure does not retract or replay an assignment" 3 (claim_count base_path)
 ;;
 
 let with_readers base_path f =
@@ -677,7 +752,9 @@ let test_withdraw_waiting_requests () =
   run_scene ~sw ~clock ~base_path ~config @@ fun () ->
     after_pass ~clock base_path (fun () ->
       commit_facts ~base_path ~keeper_id:"pilot" ["withdraw this fact"];
-      blocked (Curator.Classifying { other_sources = 0; coverage = { original_only = 0; omitted_neighbors = 0 } });
+      blocked (Curator.Classifying { other_sources = 0;
+        coverage = { original_only = 0; omitted_neighbors = 0;
+                     search_problems = Workspace_memory_search_plan.Problems.empty } });
       commit_facts ~base_path ~keeper_id:"pilot" []);
     check int "removing a subject leaves the queue" 0 (queue ());
     check int "no claim for a withdrawn fact" 0 (claim_count base_path);
@@ -1908,12 +1985,6 @@ let test_vanished_refusal_is_forgotten () =
       check int "the returned fact reached the ledger" 1 (claim_count base_path)))
 ;;
 
-let operator_status base_path =
-  match Curator.Status.read ~base_path with
-  | Ok (Some status) -> Curator.Status.to_json status
-  | Ok None | Error _ -> fail "missing operator status"
-;;
-
 let prior_inventory status = member "last_pass" status |> member "inventory"
 
 let check_cause label expected inventory =
@@ -2319,6 +2390,8 @@ let () =
             (test_evidence_preflight `Revoked)
         ; test_case "search reset, refusal and recovery leave classification independent" `Quick
             test_search_reset_and_retry
+        ; test_case "a fallback carries the planning receipts only for the affected subjects" `Quick
+            test_failed_search_receipts
         ; test_case "a write without a retention proof retires the old search" `Quick
             (test_search_loses_its_subject Keeper_memory_commit_notifications.Ordinary)
         ; test_case "a file-bound write retires the old search with its own reason" `Quick

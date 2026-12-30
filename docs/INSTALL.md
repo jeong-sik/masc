@@ -686,8 +686,10 @@ below; run it after setup, once a Keeper needs the tool.
   `[browser.live.masc]` with a Space of its own, so nothing else is to be declared.
   The browser has its own profile. Sign in to a site once with
   `tools/browser/cli.ts login <url>`, which opens that profile in an ordinary
-  window, and close the window afterwards. A Keeper is given ego lite while that has a
-  connection, and this browser otherwise.
+  window, and close the window afterwards. A profile is open in one browser at a
+  time: while the Keepers' browser runs, close it with `tools/browser/cli.ts quit`
+  first. The next browser command starts it again with its pages. A Keeper is given
+  ego lite while that has a connection, and this browser otherwise.
 
 ```bash
 # ego lite: a task space in your ego lite

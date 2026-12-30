@@ -79,7 +79,7 @@ let backend ~store ~artifact_store ~base_path () = match !override with
                     (Browser_ego_installation.table backend) in
                   let* target=Browser_ego_installation.target binding in
                   let* served=Browser_ego_installation.resolve ~backend ~default target in
-                  Browser_addon_socket.context ~instance_id ~source:(Browser_addon_socket.source_of_backend backend)
+                  Browser_addon_socket.context ~instance_id ~source:backend
                   |> Result.map (fun context -> Some context,Some served))
                   |> Result.map_error (fun detail -> Lifecycle.Worker_failed detail) in
             let* admission = Lane_addon_native_claim.prepare_native ~store ~installation_id ~instance_id ~cleanup_context ~is_live_instance in

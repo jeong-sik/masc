@@ -1,16 +1,5 @@
 open Result.Syntax
 module Requirement = Resource_requirement
-(* The one browser source an allocation's worker serves. Ego's settings ride
-   the worker's arguments. *)
-type source =
-  | Ego
-  | Masc
-let source_backend = function
-  | Ego -> Browser_lane.Backend.Ego
-  | Masc -> Browser_lane.Backend.Masc
-let source_of_backend = function
-  | Browser_lane.Backend.Ego -> Ego
-  | Browser_lane.Backend.Masc -> Masc
 type t = {path:string;incarnation:string;backend:Browser_lane.Backend.t;device:int;inode:int}
 type acquisition = Missing | Acquired of int * int | Cleaning of int * int | Retained of int * int | Released
 type settlement = Allocation_released | Allocation_retained
@@ -28,10 +17,9 @@ let leaf instance_id =
   | Some uuid when Uuidm.to_string uuid=instance_id ->
     Ok ("mb-" ^ Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet (Uuidm.to_binary_string uuid))
   | None | Some _ -> Error "browser resource requires a canonical worker UUID"
-let source_to_json source =
-  let backend=Browser_lane.Backend.to_wire (source_backend source) in
-  `Assoc (("backend",`String backend) :: match source with
-    | Ego | Masc -> [])
+(* The one browser source an allocation's worker serves. Its settings ride the
+   worker's arguments. *)
+let source_to_json source = `Assoc ["backend",`String (Browser_lane.Backend.to_wire source)]
 let source_of_json = function
   | `Assoc fields ->
     let alone source = match List.map fst fields with
@@ -41,7 +29,7 @@ let source_of_json = function
     (match List.assoc_opt "backend" fields with
      | Some (`String wire) ->
        (match Browser_lane.Backend.of_wire wire with
-        | Some backend -> alone (source_of_backend backend)
+        | Some backend -> alone backend
         | None -> Error ("browser source descriptor backend must be one of " ^ Browser_lane.Backend.expected))
      | Some found -> Error ("browser source descriptor backend must be a string; it is " ^ Yojson.Safe.to_string found)
      | None -> Error "browser source descriptor has no backend")
@@ -130,7 +118,7 @@ let acquire ~admission ~directory = protect (fun () ->
   Directory_fsync.run root;Directory_fsync.run (Filename.dirname root);
   let* ()=Fs_compat.save_file_atomic_strict file (Yojson.Safe.to_string (acquired_json admission root info ~state:"acquired")) in
   Ok {path=Filename.concat root "s";incarnation=Native_addon_lease.instance_id admission;
-    backend=source_backend source;
+    backend=source;
     device=info.st_dev;inode=info.st_ino})
 let with_download_snapshot t (descriptor:Browser_addon_downloads.descriptor) consume = protect (fun () ->
   let allocation=Filename.dirname t.path in
@@ -257,8 +245,8 @@ let cleanup_contents ~root ~source ~confirm =
     | None -> only [] "browser socket"
     (* The downloads land in this allocation. The browser and its profile are
        not in it. *)
-    | Some (Ego|Masc as source) ->
-      let* ()=only ["downloads"] (Browser_lane.Backend.to_wire (source_backend source)) in
+    | Some source ->
+      let* ()=only ["downloads"] (Browser_lane.Backend.to_wire source) in
       empty_tree (Filename.concat root "downloads") in
   let* ()=confirm () in
   List.fold_left (fun acc name -> let* ()=acc in

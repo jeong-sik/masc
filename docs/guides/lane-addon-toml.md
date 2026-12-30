@@ -208,12 +208,12 @@ agent Space를 번호로 재개한다. `operator_space_id`는 운영자가 만�
 바꾸지 않는다. Space를 여럿 쓰려면 설치를 여럿 둔다. 실행 파일은 기존 host 설정을 유지한다.
 서로 다른 Space의 연결은 함께 표시되며 정확한 `clientId`로 해당 worker에만 보낸다.
 같은 client 또는 같은 native Space를 여러 controller가 광고하면 입력 전에 거절한다.
-
-`browser-masc` 설치도 같은 `space` 선언을 쓴다. 기본값은 `[browser.live.masc.space]`에서 읽고,
-Profile은 `Default` 하나뿐이다. Space 번호와 충돌은 브라우저마다 따로 본다.
 live publisher 관측이 실패했거나 아직 준비되지 않았으면 다른 Ego controller가
 숨겨져 있을 수 있으므로 명시한 Ego 연결·Goal 경로와 document read도 거절한다.
 Space ID는 이 workspace가 사용하는 단일 Ego native runtime 안의 식별자다.
+
+`browser-masc` 설치도 같은 `space` 선언을 쓴다. 기본값은 `[browser.live.masc.space]`에서 읽고,
+Profile은 `Default` 하나뿐이다. Space 번호와 충돌은 브라우저마다 따로 본다.
 
 선언 예제와 Goal binding·종료 의미는 [Browser 패키지 안내](../../addons/browser/README.md)를
 따른다. `run_id`와 Goal binding은 격리 권한이나 ACL이 아니다. 자신의 새 Space를

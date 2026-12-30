@@ -682,39 +682,46 @@ let client_json info =
   "interactions",`List (List.map interaction_activity_json active);
   "lastActivities",`List (List.map settled_activity_json settled)]
 (* Where an answer came from, as every successful answer states it: a live
-   connection's ID and how its browser is reached. *)
+   connection's ID, its browser, and how that browser is reached. *)
 let client_id_field = "clientId"
 let transport_field = "transport"
 let space_field = "browserSpace"
-let connection_field_names = [client_id_field; transport_field;space_field]
-let live_connection_fields ~client_id ~transport ~space =
+let browser_field = "browser"
+let connection_field_names = [client_id_field; browser_field; transport_field; space_field]
+let live_connection_fields ~client_id ~browser ~transport ~space =
   [client_id_field, `String (client_id_to_string client_id);
+   browser_field, `String (browser_name browser);
    transport_field, `String (live_transport_to_string transport)]
   @ Option.to_list (Option.map (fun space -> space_field,ego_space_to_json space) space)
 let target_connection_fields = function
   | Live_client client ->
-    live_connection_fields ~client_id:client.info.client_id ~transport:client.info.transport ~space:client.info.space
+    live_connection_fields ~client_id:client.info.client_id ~browser:client.info.browser ~transport:client.info.transport ~space:client.info.space
 (* Those fields read back from an answer, for a holder that keeps only what
    it can check. An answer states no connection, or a live connection
-   together with its transport. A client ID without its transport, or a
-   transport without its client, is neither. *)
+   together with its browser and transport. A client ID without them, or
+   either of them without its client, is neither. *)
 let connection_fields_of_json fields =
   let keys=List.filter_map (fun (key,_) -> if List.mem key connection_field_names then Some key else None) fields in
   if List.length keys<>List.length (List.sort_uniq String.compare keys) then Error "duplicate_connection_fields"
   else
-  let space=List.assoc_opt space_field fields in
+  let space=List.assoc_opt space_field fields and browser=List.assoc_opt browser_field fields in
   match List.assoc_opt client_id_field fields, List.assoc_opt transport_field fields,space with
-  | None, None,None -> Ok []
+  | None, None,None when Option.is_none browser -> Ok []
   | Some (`String client_id), Some (`String transport),space ->
     Result.bind (client_id_of_string client_id) (fun client_id ->
       Result.bind (live_transport_of_string transport) (fun transport ->
         let parsed=match transport,space with
           | Ego_task_space,Some value -> Result.map Option.some (ego_space_of_json value)
           | Ego_task_space,None -> Error "ego_connection_without_space" in
-        Result.map (fun space -> live_connection_fields ~client_id ~transport ~space) parsed))
+        Result.bind parsed (fun space ->
+          match browser with
+          | Some (`String raw) -> Result.map (fun browser ->
+              live_connection_fields ~client_id ~browser ~transport ~space) (browser_of_string raw)
+          | Some _ -> Error "invalid_connection_fields"
+          | None -> Error "connection_without_browser")))
   | Some (`String client_id), None,None ->
     Result.bind (client_id_of_string client_id) (fun _ -> Error "client_without_transport")
-  | (Some _, _,_) | (None, Some _,_) | (None,None,Some _) -> Error "invalid_connection_fields"
+  | (Some _, _,_) | (None, _,_) -> Error "invalid_connection_fields"
 (* The route's own values replace anything a page or backend supplied under
    the same names, so a reader that takes the first key and one that takes the
    last see the same connection. *)

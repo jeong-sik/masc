@@ -8,6 +8,10 @@ type error = Binding_required | No_available_browser | Observations_incomplete |
       candidates : (Lane.route * Browser_capabilities.operation list) list }
   | Unsupported_required_actions of { route : Lane.route; missing : Browser_capabilities.operation list }
 type doubt = Settling | Unread
+let doubt_of_unready = function
+  | Lane_addon_unready.Starting | Stopping | Detaching -> Settling
+  | Failed _ -> Unread
+type turn = Nobody | Unsettled | Theirs of Lane.client_info * Lane.client_info list
 type snapshot = { live_activity : Lane.activity; live_clients : Lane.client_info list
   ; live_space_presence : (Lane.client_id * Browser_ego_space_observation.presence) list
   ; doubts : (Lane.browser * doubt) list }
@@ -59,20 +63,17 @@ let enabled = function Lane.Enabled -> true | Lane.Disabled | Lane.Unobserved ->
    none that may be on its way. Every Space that a Keeper opens or ends leaves
    an installation that is not settled for a moment, and the other Keepers
    would be sent to a browser without those sign-ins meanwhile. *)
-let choose_in_turn ~doubts ready =
+let turn ~doubts clients =
   let rec from = function
-    | [] -> Error (match doubts with [] -> No_available_browser | _ :: _ -> Observations_incomplete)
+    | [] -> (match doubts with [] -> Nobody | _ :: _ -> Unsettled)
     | backend :: later ->
       let browser = Lane.browser_of_backend backend in
-      let theirs = List.filter (fun (info : Lane.client_info) -> info.browser = browser) ready in
+      let theirs = List.filter (fun (info : Lane.client_info) -> info.browser = browser) clients in
       let doubted = List.filter_map (fun (about, doubt) -> if about = browser then Some doubt else None) doubts in
       (match theirs, doubted with
        | [], _ when not (List.mem Settling doubted) -> from later
-       (* A connection carries its browser's profile, whose cookies every task
-          space of that browser shares. *)
-       | [info], [] -> Ok {route=route_of_client info;reason=Existing_login}
-       | _ :: _ :: _, [] -> Error (Ambiguous_browsers (List.map route_of_client theirs))
-       | ([] | _ :: _), _ -> Error Observations_incomplete) in
+       | first :: others, [] -> Theirs (first, others)
+       | ([] | _ :: _), _ -> Unsettled) in
   from Lane.Backend.all
 let choose_candidates ~bound ~snapshot preference =
   let ready (info : Lane.client_info) = match info.transport with
@@ -83,11 +84,23 @@ let choose_candidates ~bound ~snapshot preference =
        | None,Some {state=Present;_} -> false) in
   match preference with
   | Exact (Lane.Live_route None) when bound -> Error Binding_required
-  | Exact (Lane.Live_route (Some _ | None) as route) ->
-      Ok {route;reason=Explicit_browser}
+  (* The live lane without a client is the browser whose turn it is as well.
+     With no client at all, [target] says so. *)
+  | Exact (Lane.Live_route None as route) ->
+      (match turn ~doubts:snapshot.doubts snapshot.live_clients, snapshot.live_clients with
+       | Unsettled, _ :: _ -> Error Observations_incomplete
+       | Unsettled, [] | (Nobody | Theirs _), _ -> Ok {route;reason=Explicit_browser})
+  | Exact (Lane.Live_route (Some _) as route) -> Ok {route;reason=Explicit_browser}
   | Automatic when bound -> Error Binding_required
   | Automatic when not (enabled snapshot.live_activity) -> Error No_available_browser
-  | Automatic -> choose_in_turn ~doubts:snapshot.doubts (List.filter ready snapshot.live_clients)
+  | Automatic ->
+      (match turn ~doubts:snapshot.doubts (List.filter ready snapshot.live_clients) with
+       | Nobody -> Error No_available_browser
+       | Unsettled -> Error Observations_incomplete
+       (* A connection carries its browser's profile, whose cookies every task
+          space of that browser shares. *)
+       | Theirs (info, []) -> Ok {route=route_of_client info;reason=Existing_login}
+       | Theirs (first, (_ :: _ as others)) -> Error (Ambiguous_browsers (List.map route_of_client (first :: others))))
 let effective_missing (info : Lane.client_info) required =
   let missing=Browser_capabilities.missing_operations info.transport required in
   List.filter (fun operation -> List.mem operation missing) required

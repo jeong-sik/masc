@@ -5,7 +5,7 @@ type issue =
   | Source_unreadable of {instance_id:string; browser:Browser_lane.browser; message:string}
   | Source_unready of {instance_id:string; browser:Browser_lane.browser; reason:Lane_addon_unready.reason; message:string}
   | Duplicate_client of {client_id:Browser_lane.client_id; instances:string list}
-  | Duplicate_ego_space of {space_id:int; instances:string list}
+  | Duplicate_ego_space of {browser:Browser_lane.browser; space_id:int; instances:string list}
   | Ego_user_owned_space of {instance_id:string; space:string; observed_at:float}
   | Ego_space_missing of {instance_id:string; space:string; space_id:int; observed_at:float}
   | Ego_end_unconfirmed of {instance_id:string; space:string; space_id:int; observed_at:float}
@@ -16,7 +16,6 @@ val breaks_completeness : issue -> bool
     unreadable answer or a duplicate controller does. The server and the
     TUI agree through this one predicate. *)
 val issues_to_json : issue list -> Yojson.Safe.t
-val doubt_of_unready : Lane_addon_unready.reason -> Browser_selection.doubt
 val doubts_of_conflicts : Browser_addon_observation.live_conflict list -> Browser_lane.client_info list ->
   (Browser_lane.browser * Browser_selection.doubt) list
 (** What an installation that does not serve, and a client that has more than

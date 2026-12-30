@@ -259,6 +259,7 @@ let check_space_receipt ~config ?profile ~(expected:B.client_info) ~profile_id ~
   let open Yojson.Safe.Util in
   check string "the returned connection serves the requested Space"
     (B.client_id_to_string expected.client_id) (member "clientId" data |> to_string);
+  check string "the browser that has the Space" (B.browser_name expected.browser) (member "browser" data |> to_string);
   check string "the actual Profile" profile_id (member "profile" data |> to_string);
   check string "how this Profile was selected" source (member "profileSource" data |> to_string);
   check bool "the installation was already there" already_open (member "alreadyOpen" data |> to_bool);

@@ -88,15 +88,19 @@ let ego_key_names keys = String.concat ", " (List.map Ego_setup.key_name keys)
 let print_next ~command : Browser_lane.Backend.t -> unit = function
   | Masc ->
     print_endline "Next, for masc's own browser:";
-    print_endline
-      "  Restart the MASC server to load runtime.toml. The Add-on then starts the browser and \
-       opens the Space. While ego lite serves a connection too, an automatic choice takes ego \
-       lite; this browser is taken when it has none.";
+    let command = Filename.quote command in
     Printf.printf
-      "  Sign in to the sites the Keepers work on: %s login URL\n\
-      \  It opens this browser's own profile in an ordinary window, and the sign-ins stay there. \
-       Close that window before a Keeper uses the browser.\n"
-      (Filename.quote command);
+      "  1. Sign in to the sites the Keepers work on: %s login URL\n\
+      \     It opens this browser's own profile in an ordinary window, and the sign-ins stay \
+       there. Close that window when you are done.\n"
+      command;
+    Printf.printf
+      "  2. Restart the MASC server to load runtime.toml. The Add-on then starts the browser and \
+       opens the Space. To sign in to another site later, close the browser first: %s quit\n"
+      command;
+    print_endline
+      "While ego lite serves a connection too, an automatic choice takes ego lite; this browser \
+       is taken when it has none.";
     print_endline
       "Keepers act with the cookies of that profile: they can read and post as whoever is \
        signed in there."

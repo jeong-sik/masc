@@ -184,7 +184,7 @@ let gather t ~reach =
         | Ok _ -> None
         | Error _ -> Some (Browser_lane.browser_of_backend served.service.backend,Browser_selection.Unread)) answers
       @ List.filter_map (fun (unready:Lane_addon_unready.t) -> match unready.service with
-        | Browser_service backend -> Some (Browser_lane.browser_of_backend backend,Browser_connection_inventory.doubt_of_unready unready.reason)
+        | Browser_service backend -> Some (Browser_lane.browser_of_backend backend,Browser_selection.doubt_of_unready unready.reason)
         | Mcp_tools -> None) current.unready
       @ Browser_connection_inventory.doubts_of_conflicts conflicts listed in
     Ok {published;conflicts;listed;ego_identities;
@@ -546,8 +546,12 @@ let resolve ?goal_space ~required_actions t ~preference verb ~start_time =
         | Automatic|Exact (Browser_lane.Live_route None) -> Ok () in
       let* selected=Browser_selection.choose ~required_actions ~bound:(Browser_selection.bound verb) ~snapshot preference
         |> Result.fold ~ok:Result.ok ~error:(fun error -> match error,gathered.conflicts with
-          | Browser_selection.Observations_incomplete,conflict::_ -> refuse (Browser_addon_observation.conflict_message conflict)
-          | Observations_incomplete,[] -> fail ~data:(selection_detail ~clients:published.clients error)
+          (* A conflict is the reason only where every installation was read. *)
+          | Browser_selection.Observations_incomplete,conflict::_
+            when List.for_all (fun backend -> Browser_addon_observation.identities_known gathered.ego_identities
+              (Browser_lane.browser_of_backend backend)) Browser_lane.Backend.all ->
+              refuse (Browser_addon_observation.conflict_message conflict)
+          | Observations_incomplete,_ -> fail ~data:(selection_detail ~clients:published.clients error)
               ~class_:Tool_result.Dependency_unavailable ~effect_disposition:Tool_result.Proven_pre_effect
               (Browser_selection.error_message error)
           | (Binding_required|No_available_browser|Ambiguous_browsers _|Required_actions_unavailable _|Unsupported_required_actions _),_ ->

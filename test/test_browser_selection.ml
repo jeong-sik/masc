@@ -62,6 +62,17 @@ let test_turns () =
   List.iter (fun doubt -> gives "what becomes of the other browser does not reach ego lite" ego
     (choose [own;ego] (own_is doubt))) [Selection.Settling;Selection.Unread];
   waits "nothing left to choose is not the same as no browser" (choose [] (ego_is Selection.Unread));
+  (* The live lane without a client takes the same turns. *)
+  let unnamed clients doubts=
+    let snapshot={(present clients) with doubts} in
+    Selection.choose ~bound:false ~snapshot (Selection.Exact (Lane.Live_route None))
+    |> Result.map (fun (chosen:Selection.selected) -> Selection.target ~verb:Lane.Tabs_list ~snapshot chosen.route) in
+  check bool "a Space of ego lite that is opening keeps the live lane" true
+    (unnamed [own] (ego_is Selection.Settling)=Error Selection.Observations_incomplete);
+  check bool "an ego lite that failed leaves the live lane to the other browser" true
+    (unnamed [own] (ego_is Selection.Unread)=Ok (Ok own));
+  check bool "with no connection the live lane says so" true
+    (unnamed [] (ego_is Selection.Settling)=Ok (Error Lane.No_live_client));
   check bool "several ego connections are not settled by the other browser" true
     (choose [own;ego;other_ego] []=Error (Selection.Ambiguous_browsers [route ego;route other_ego]))
 let test_explicit_binding () =
@@ -309,7 +320,7 @@ let test_multi_worker_inventory () =
     [Lane.client_id_to_string another.client_id] (ids duplicated);
   check bool "duplicate issue carries the original owners" true
     (member "inventoryIssues" duplicated=I.issues_to_json [I.Duplicate_client {client_id=ego.client_id;instances=["duplicate";"first"]};
-      I.Duplicate_ego_space {space_id=51;instances=["duplicate";"first"]}]);
+      I.Duplicate_ego_space {browser=Lane.Ego_lite;space_id=51;instances=["duplicate";"first"]}]);
   let second_ego={(client "3" Lane.Ego_task_space) with browser=Lane.Ego_lite;space=Some {id=52;name="Second Goal"}} in
   let independent=report [first;observation "second Goal" [second_ego]] in
   check int "distinct Spaces retain both live clients" 2 (List.length (ids independent));
@@ -318,7 +329,7 @@ let test_multi_worker_inventory () =
   let aliased=report [first;observation "alias" [alias]] in
   check (list string) "native Space aliases exclude every conflicting client" [] (ids aliased);
   check bool "native Space conflict carries producer identities" true
-    (member "inventoryIssues" aliased=I.issues_to_json [I.Duplicate_ego_space {space_id=51;instances=["alias";"first"]}])
+    (member "inventoryIssues" aliased=I.issues_to_json [I.Duplicate_ego_space {browser=Lane.Ego_lite;space_id=51;instances=["alias";"first"]}])
 
 let test_ego_user_owned_inventory () =
   let module I=Masc.Browser_connection_inventory in

@@ -138,8 +138,10 @@ in the Profile of the ego Space the operator declared, with the sign-ins you
 already use, and the answer names that Profile. Give it to work with another
 Profile's sign-ins. Where no single Profile can be chosen for you, the refusal
 says so and lists the Profiles the operator declared. The answer
-carries the new connection's `clientId`. One name is one Space: a name that is
-already open answers that connection with `alreadyOpen`. Names are shared
+carries the new connection's `clientId` and its `browser`. While ego lite has no
+live installation the Space opens in masc's own browser: a Space of the same
+name in ego lite is another one, with other tabs and sign-ins. One name is one
+Space: a name that is already open answers that connection with `alreadyOpen`. Names are shared
 between Keepers, so that Space may be one another Keeper opened: put your own
 Keeper name in the name of a Space only you use, and when a Space you were
 answered as `alreadyOpen` is not yours, close only the tabs you opened and do

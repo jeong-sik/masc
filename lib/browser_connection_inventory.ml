@@ -5,7 +5,7 @@ type issue =
   | Source_unreadable of {instance_id:string; browser:B.browser; message:string}
   | Source_unready of {instance_id:string; browser:B.browser; reason:Lane_addon_unready.reason; message:string}
   | Duplicate_client of {client_id:B.client_id; instances:string list}
-  | Duplicate_ego_space of {space_id:int; instances:string list}
+  | Duplicate_ego_space of {browser:B.browser; space_id:int; instances:string list}
   | Ego_user_owned_space of {instance_id:string; space:string; observed_at:float}
   | Ego_space_missing of {instance_id:string; space:string; space_id:int; observed_at:float}
   | Ego_end_unconfirmed of {instance_id:string; space:string; space_id:int; observed_at:float}
@@ -27,19 +27,17 @@ let issue_to_json issue =
   | Duplicate_client {client_id;instances} -> `Assoc ["kind",`String "duplicate_client";
       "clientId",`String (B.client_id_to_string client_id);
       "instances",`List (List.map (fun id -> `String id) instances)]
-  | Duplicate_ego_space {space_id;instances} -> `Assoc ["kind",`String "duplicate_ego_space";
+  | Duplicate_ego_space {browser;space_id;instances} -> `Assoc ["kind",`String "duplicate_ego_space";
+      "browser",`String (B.browser_name browser);
       "spaceId",`Int space_id;"instances",`List (List.map (fun id -> `String id) instances)]
 let issues_to_json issues = `List (List.map issue_to_json issues)
 
-let doubt_of_unready = function
-  | Lane_addon_unready.Starting | Stopping | Detaching -> S.Settling
-  | Failed _ -> S.Unread
 let doubts_of_conflicts conflicts clients =
   List.filter_map (fun (client:B.client_info) ->
     if List.exists (Browser_addon_observation.conflicts_with client) conflicts then Some (client.browser,S.Settling) else None) clients
 let doubt = function
   | Source_unavailable {browser;_} | Source_unreadable {browser;_} -> Some (browser,S.Unread)
-  | Source_unready {browser;reason;_} -> Some (browser,doubt_of_unready reason)
+  | Source_unready {browser;reason;_} -> Some (browser,S.doubt_of_unready reason)
   | Duplicate_client _ | Duplicate_ego_space _ | Ego_user_owned_space _ | Ego_space_missing _ | Ego_end_unconfirmed _ -> None
 
 type observation = {instance_id:string; browser:B.browser; published:Browser_addon_observation.published}
@@ -80,7 +78,7 @@ let build ~observations ~issues =
       Instance_set.empty pairs |> Instance_set.elements in
     match conflict with
     | Browser_addon_observation.Duplicate_client client_id -> Duplicate_client {client_id;instances}
-    | Duplicate_ego_space (_,space_id) -> Duplicate_ego_space {space_id;instances}) conflicts in
+    | Duplicate_ego_space (browser,space_id) -> Duplicate_ego_space {browser;space_id;instances}) conflicts in
   let issues=issues @ duplicate_issues in
   let pairs=List.filter (fun (_,client,_) -> not (List.exists (Browser_addon_observation.conflicts_with client) conflicts)) pairs in
   (* An ego Space that is refused or ended is a lane fact the worker answered completely, not
@@ -90,7 +88,8 @@ let build ~observations ~issues =
   let browse=match decide {S.live_activity=B.Enabled;live_clients=List.map (fun (_,client,_) -> client) pairs;
       live_space_presence=List.concat_map (fun observation -> observation.published.space_presence) observations;doubts},observations with
     | Refused S.No_available_browser,([]|_::_::_) -> Worker_scope_required
-    | ((Selected _|Refused _|Worker_scope_required) as value),_ -> value in
+    | ((Refused (S.No_available_browser|Binding_required|Observations_incomplete|Ambiguous_browsers _
+        |Required_actions_unavailable _|Unsupported_required_actions _)|Selected _|Worker_scope_required) as value),_ -> value in
   {client_rows=List.map (fun (_,_,row) -> row) pairs;issues;browse}
 let scoped_refusal message =
   `Assoc ["ok",`Bool false;"error",`Assoc ["code",`String (B.choice_case_code B.Binding_required_case);

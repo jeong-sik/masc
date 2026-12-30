@@ -8,6 +8,8 @@
 
 ### Changed
 
+- A browser answer names its `browser` beside `clientId`, and so does the answer
+  of `open_space`.
 - A browser installation that cannot be read holds back the commands of its own
   browser only.
 - `masc browser-lane-setup` without a mode prints the table of every browser

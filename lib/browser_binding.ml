@@ -7,7 +7,7 @@ let transport t=t.transport
 let same_connection left right = left.selected.route=right.selected.route
   && left.transport=right.transport && B.same_space_id left.space right.space
 let of_client selected (info:B.client_info) = {selected=Browser_selection.bind selected info;
-  connection_fields=B.live_connection_fields ~client_id:info.client_id ~transport:info.transport ~space:info.space;
+  connection_fields=B.live_connection_fields ~client_id:info.client_id ~browser:info.browser ~transport:info.transport ~space:info.space;
   space=info.space;transport=info.transport}
 (* A lane-level command the lane answers without a client: the live lane
    itself is the browser, and the transport it reports is the ego task

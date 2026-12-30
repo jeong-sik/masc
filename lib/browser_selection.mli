@@ -15,6 +15,16 @@ type doubt =
       (** An installation of it is starting or leaving, or one of its Spaces
           has more than one controller. *)
   | Unread  (** An installation of it failed, or did not answer. *)
+val doubt_of_unready : Lane_addon_unready.reason -> doubt
+type turn =
+  | Nobody  (** No browser has a client, and none is in doubt. *)
+  | Unsettled
+      (** The browser whose turn it is may have clients that were not read, or
+          none has a client and some browser is in doubt. *)
+  | Theirs of Browser_lane.client_info * Browser_lane.client_info list
+val turn : doubts:(Browser_lane.browser * doubt) list -> Browser_lane.client_info list -> turn
+(** The browser that a request without a client goes to, in
+    [Browser_lane.Backend.all]'s order. *)
 type snapshot =
   { live_activity : Browser_lane.activity; live_clients : Browser_lane.client_info list
   ; live_space_presence : (Browser_lane.client_id * Browser_ego_space_observation.presence) list
@@ -29,7 +39,8 @@ val choose : ?required_actions:Browser_capabilities.operation list ->
     The browsers take turns in [Browser_lane.Backend.all]'s order, so masc's
     own browser is chosen only while ego lite has no ready client. A browser
     that is [Settling], or has a ready client and a doubt, keeps its turn and
-    the answer is [Observations_incomplete]. *)
+    the answer is [Observations_incomplete]. The live lane without a client ID
+    follows the same turns among the connected clients. *)
 val bound : Browser_lane.verb -> bool
 (** The verb addresses a tab or document a browser already showed, so an
     automatic choice could land on another browser. *)

@@ -140,29 +140,34 @@ let choose_document_service ~shared_storage ~visibility ~installation_id = funct
    At most one service publishes a route's client: two that list the same
    client are refused as a conflict. *)
 let document_route_services ~services ~unready ~backend ~clients route =
+  let module Selection=Browser_selection in
   let live=List.filter (fun service -> Browser_addon_observation.serves_live (backend service)) services in
   let observed=List.map (fun service -> service,clients service) live in
   let identities=List.map (fun (service,observation) -> backend service,observation) observed
-    @ List.map (fun backend -> backend,Browser_addon_observation.Unobserved_clients) unready in
+    @ List.map (fun (backend,(_:Selection.doubt)) -> backend,Browser_addon_observation.Unobserved_clients) unready in
   let knowledge=Browser_addon_observation.ego_identity_knowledge identities in
   match route with
   | Browser_lane.Live_route None ->
-      (* The unnamed live browser is the one a command without a client goes
-         to ({!Browser_selection.target}): the first that lists a client. *)
-      let first=List.find_opt (fun candidate -> List.exists (function
-        | service,Browser_addon_observation.Observed_clients (_::_) -> backend service=candidate
-        | _,(Observed_clients []|Unobserved_clients) -> false) observed) Browser_lane.Backend.all in
-      let theirs,known=match first with
-        | Some backend' -> List.filter (fun service -> backend service=backend') live,
-            Browser_addon_observation.identities_known knowledge (Browser_lane.browser_of_backend backend')
-        | None -> live,List.for_all (fun candidate ->
-            Browser_addon_observation.identities_known knowledge (Browser_lane.browser_of_backend candidate)) Browser_lane.Backend.all in
-      (match theirs with
-      | _ when not known ->
-          Error "live browser controller identities are incomplete; the document read requires an explicit observed client of another browser"
-      | [] -> Ok None
-      | [service] -> Ok (Some service)
-      | _::_::_ -> Error "a live document read requires an explicit client when multiple workers are visible")
+      (* The unnamed live browser is the one whose turn it is, as for a
+         command without a client. *)
+      let doubts=List.map (fun (backend,doubt) -> Browser_lane.browser_of_backend backend,doubt) unready
+        @ List.filter_map (function
+          | service,Browser_addon_observation.Unobserved_clients ->
+              Some (Browser_lane.browser_of_backend (backend service),Selection.Unread)
+          | _,Observed_clients _ -> None) observed in
+      let listed=List.concat_map (function
+        | _,Browser_addon_observation.Observed_clients clients -> clients
+        | _,Unobserved_clients -> []) observed in
+      let only=function
+        | [] -> Ok None
+        | [service] -> Ok (Some service)
+        | _::_::_ -> Error "a live document read requires an explicit client when multiple workers are visible" in
+      (match Selection.turn ~doubts listed with
+       | Selection.Unsettled ->
+           Error "live browser controller identities are incomplete; the document read requires an explicit observed client of another browser"
+       | Nobody -> only live
+       | Theirs (client,_) ->
+           only (List.filter (fun service -> Browser_lane.browser_of_backend (backend service)=client.browser) live))
   | Live_route (Some client_id) ->
       let listed=List.concat_map (function
         | _,Browser_addon_observation.Observed_clients clients -> clients
@@ -186,7 +191,7 @@ let document_services m (reading : browser_reading) route =
         | Ok published -> Browser_addon_observation.Observed_clients published.clients
         | Error _ -> Browser_addon_observation.Unobserved_clients) in
   let unready=List.filter_map (fun (source:Lane_addon_unready.t) -> match source.service with
-    | Browser_service backend -> Some backend | Mcp_tools -> None) reading.unready in
+    | Browser_service backend -> Some (backend,Browser_selection.doubt_of_unready source.reason) | Mcp_tools -> None) reading.unready in
   document_route_services ~services:reading.services ~unready ~backend:(fun (service : browser_service) -> service.backend)
     ~clients route
 (* Why the named browser installation serves no document on this route: it is

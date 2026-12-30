@@ -76,7 +76,7 @@ const captures = turns.entries.map(({ record }) => {
   const assembled = parts.map(([, body]) => body).join('\n\n')
   const bytes = Buffer.byteLength(assembled)
   const blocks = parts.map(([id, body]) => ({
-    id, destination: 'extra_context', bytes: Buffer.byteLength(body),
+    id, destination: absolute_turn === 2 ? 'unverified' : 'extra_context', bytes: Buffer.byteLength(body),
     sha256: createHash('sha256').update(body).digest('hex'),
   }))
   const cache = readings.get(absolute_turn)
@@ -294,7 +294,26 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   assert.equal(await edge('first', 77_000), 0)
   assert.equal(await edge('last', 77_000), 76_000)
   await capture(page, size + '-keeper-prompt-start')
+  // This capture has no recorded System. A present extra body and known
+  // cache counters cannot establish where each logical block was placed.
+  const unknownPlacement = page.getByTestId('keeper-prompt-filter-unverified')
+  await page.getByTestId('keeper-prompt-flow-unverified').waitFor()
+  await page.getByTestId('keeper-prompt-filter-extra').click()
+  await assembledBlocks.first().waitFor({ state: 'detached' })
+  await unknownPlacement.click()
+  await assembledBlocks.first().waitFor({ state: 'attached' })
+  assert.deepEqual(await assembledBlocks.allTextContents(), ['dynamic_context'])
+  assert.equal(await meter.getAttribute('aria-valuenow'), '76000')
+  assert(await unknownPlacement.evaluate(el => el.parentElement.scrollWidth <= el.parentElement.clientWidth))
+  await page.getByTestId('keeper-prompt-block').locator('summary').click()
+  const inspected = captures.find(item => item.body.absolute_turn === 2)
+  assert.equal(await page.getByTestId('keeper-prompt-block').locator('pre').innerText(), inspected.body.assembled)
+  await unknownPlacement.scrollIntoViewIfNeeded()
+  await capture(page, size + '-keeper-prompt-placement')
   await select(1, 288_000, 400_000)
+  await unknownPlacement.waitFor({ state: 'detached' })
+  await assembledBlocks.nth(2).waitFor({ state: 'attached' })
+  assert.deepEqual(await assembledBlocks.allTextContents(), ['memory_os_recall', 'dynamic_context', 'temporal_summary'])
   assert.equal(await start.count(), 0)
   const delivery = panel.locator('details[data-codex-resume="none"]')
   await delivery.locator('summary').click()

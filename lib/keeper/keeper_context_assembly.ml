@@ -427,8 +427,21 @@ let receipt_to_json (receipt : receipt) =
     ]
 ;;
 
-let system_prompt_receipt_to_json issued =
+let system_partition_to_json partition =
   `Assoc ["carrier", `String "system_prompt";
     "scope", `String "canonical_issued_system_prompt_before_transport_projection";
-    "partition", receipt_to_json issued.partition]
+    "partition", receipt_to_json partition]
+;;
+
+let system_prompt_receipt_to_json issued = system_partition_to_json issued.partition
+
+let verifies_system_blocks ~text ~receipt = function
+  | (id, base_text) :: blocks when Prompt_block_id.equal id Keeper_instructions ->
+    let issued = assemble ~dynamic_context_partition:None
+        ~existing_extra_system_context:(Some base_text) ~blocks in
+    (match issued.extra_system_context, issued.receipt with
+     | Some rendered, Some partition ->
+       String.equal text rendered && Yojson.Safe.equal receipt (system_partition_to_json partition)
+     | Some _, None | None, _ -> false)
+  | [] | _ :: _ -> false
 ;;

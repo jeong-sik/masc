@@ -1003,6 +1003,16 @@ let test_system_observation_has_a_separate_physical_capture () =
       (index_placements () = unknown);
     Alcotest.(check bool) "the exact two rendered carriers can establish placement" true
       (placements (read ()) = expected);
+    let rename position id =
+      write_single_row_fields path
+        (with_blocks (List.mapi (fun i fields ->
+           if i = position then replace_field "id" (`String (Block_id.to_string id)) fields
+           else fields) unstamped));
+      Alcotest.(check bool) "identical bytes under another source do not verify placement"
+        true (placements (read ()) = unknown)
+    in
+    rename 0 Block_id.Dynamic_context;
+    rename 1 Block_id.Direct_input_source;
     write_single_row_fields path (with_blocks (List.rev unstamped));
     Alcotest.(check bool) "matching block identities in a different order are insufficient" true
       (placements (read ()) = unknown);
@@ -1086,13 +1096,17 @@ let test_placement_changes_need_two_sources () =
           Block_id.equal id Block_id.Active_goals) result.pd_blocks
     in
     (match goal older same with
-     | Block_unchanged { destination = Unverified; _ } -> ()
-     | Block_unchanged _ | Block_added _ | Block_removed _ | Block_changed _ ->
+     | Block_unchanged { destination; _ } ->
+       Alcotest.(check bool) "the shared placement is not known" true
+         (destination = Capture.Unverified)
+     | Block_added _ | Block_removed _ | Block_changed _ ->
        Alcotest.fail "an observation gap is not a move");
     match goal same moved with
-    | Block_changed { from_destination = Extra_context; to_destination = System_prompt
-                    ; hunks = []; delta_bytes = 0; _ } -> ()
-    | Block_unchanged _ | Block_added _ | Block_removed _ | Block_changed _ ->
+    | Block_changed { from_destination; to_destination; hunks; delta_bytes; _ } ->
+      Alcotest.(check bool) "only the carrier changed" true
+        (from_destination = Capture.Extra_context && to_destination = Capture.System_prompt
+         && hunks = [] && delta_bytes = 0)
+    | Block_unchanged _ | Block_added _ | Block_removed _ ->
       Alcotest.fail "a verified move must survive identical contents")
 ;;
 

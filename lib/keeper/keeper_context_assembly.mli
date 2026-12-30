@@ -158,6 +158,12 @@ val system_prompt_receipt_to_json : system_prompt -> Yojson.Safe.t
     partition. This is an issuer receipt, not a submitted-packet, remote-retention
     or encoded-wire claim. *)
 
+val verifies_system_blocks :
+  text:string -> receipt:Yojson.Safe.t -> (Prompt_block_id.t * string) list -> bool
+(** Reissue the partition for the proposed instructions and ordered suffix.
+    Check all source names, offsets, lengths, digests and the full text.
+    Equal bytes alone cannot prove the identity of a System observation. *)
+
 val blocks_for_carrier : t -> string -> (Prompt_block_id.t * string) list option
 (** Returns the issuer's blocks only for the exact carrier and when no prefix
     was supplied, including an empty prefix, and block IDs are unique.

@@ -632,9 +632,9 @@ let index_entry_of_row row =
 (* The index and diff deliberately never fetch unchanged blocks. Only a
    detail read already has the full text of both carriers. For an unstamped
    capture, verify the exact ordered rendering (including separators) of
-   both before assigning any block. A missing System, a partial carrier
-   or a redaction that changed the join leaves the layout unverified. *)
-let verify_rendering ~system_prompt ~assembled blocks =
+   both and the complete System receipt before assigning any block.
+   In particular, equal text under a different source id is insufficient. *)
+let verify_rendering ~system_prompt ~system_prompt_partition ~assembled blocks =
   match system_prompt, blocks with
   | Some system, { destination = Unverified; _ } :: _ ->
     let separator = Keeper_context_assembly.block_separator in
@@ -650,7 +650,11 @@ let verify_rendering ~system_prompt ~assembled blocks =
     in
     (match split (String.length system) [] blocks with
      | Some (prefix, extra)
-       when String.equal (render prefix) system
+       when Option.exists
+              (fun receipt ->
+                 Keeper_context_assembly.verifies_system_blocks ~text:system ~receipt
+                   (List.map (fun b -> b.id, b.text) prefix))
+              system_prompt_partition
             && Option.equal String.equal
                  (match extra with [] -> None | _ :: _ -> Some (render extra)) assembled ->
        let place destination block = { block with destination } in
@@ -687,7 +691,8 @@ let hydrate_row ~config row =
     { captured_at = row.row_captured_at
     ; trace_id = row.row_trace_id
     ; absolute_turn = row.row_absolute_turn
-    ; blocks = verify_rendering ~system_prompt ~assembled blocks
+    ; blocks = verify_rendering ~system_prompt ~assembled
+        ~system_prompt_partition:row.row_system_prompt_partition blocks
     ; assembled
     ; system_prompt
     ; system_prompt_partition = row.row_system_prompt_partition

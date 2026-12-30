@@ -34,7 +34,7 @@ type block_destination =
   | System_prompt
   | Extra_context
   | Unverified
-      (** A legacy capture without a verified placement. The lightweight
+      (** A capture without a verified placement. The lightweight
           index never opens a body to recover such a placement. *)
 [@@deriving enumerate]
 

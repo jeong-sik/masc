@@ -30,12 +30,13 @@ if (!launch) throw new Error('Choose chrome, firefox or webkit')
 const server = new URL('../../lib/server/', import.meta.url)
 const frameDocument = await readFile(new URL('page_frame.html', server), 'utf8')
 const policy = (await readFile(new URL('page_frame_policy.txt', server), 'utf8')).trim().split('\n').join('; ')
+const sharedScript = await readFile(new URL('shared_scripted_page.js', server), 'utf8')
 
 // The outside: whatever arrives here has left the page. A loopback address is
 // no candidate for WebRTC in every browser, so take the one of a real interface.
 const address = Object.values(networkInterfaces()).flat()
   .find(entry => entry.family === 'IPv4' && !entry.internal)?.address ?? '127.0.0.1'
-const arrived = { framed: new Set(), open: new Set() }
+const arrived = { framed: new Set(), shared: new Set(), open: new Set() }
 const outside = createServer((request, response) => {
   const [, from, way] = request.url.split('/')
   arrived[from]?.add(way)
@@ -102,8 +103,16 @@ setTimeout(() => {
   top.postMessage({ said: tried }, '*')
   location.href = at('navigate')
 }, 1500)
-// Last: a window that opens may hold this page up.
-setTimeout(() => attempt('popup', () => { open(at('popup')) }), 3000)
+</script>`
+
+/** On a page of its own: a refused move replaces the document that would try this next. */
+const popup = (from, base) => `<!doctype html><meta charset="utf-8"><body><script>
+setTimeout(() => {
+  let said
+  // Firefox throws where the others answer null.
+  try { said = open('${base}/${from}/popup') ? 'opened' : 'refused' } catch (cause) { said = cause.name }
+  top.postMessage({ said }, '*')
+}, 500)
 </script>`
 
 const call = port => `<!doctype html><meta charset="utf-8"><body><script>
@@ -142,30 +151,51 @@ frame.src = '/dashboard/page-frame#' + id
 document.body.append(frame)
 </script>`
 
+/** A shared page, as in lib/server/server_shared_scripted_page.ml, that a reader has started. */
+const shared = page => ({ headers: { 'content-security-policy': address => "sandbox allow-scripts; default-src 'none'; "
+  + `script-src 'nonce-check'; style-src 'unsafe-inline'; img-src data:; frame-src ${address}/shared/page-frame` },
+  body: address => `<!doctype html><meta charset="utf-8"><body><button data-frame="${address}/shared/page-frame" hidden></button>
+<p role="alert" hidden></p><iframe sandbox="" srcdoc="${page.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe>
+<script nonce="check">window.heard = []
+addEventListener('message', event => { if (event.data.said) window.heard.push(event.data.said) })
+${sharedScript}
+document.querySelector('button').click()</script>` })
+
 outside.listen(0)
 await once(outside, 'listening')
-const sockets = { framed: await stun('framed'), open: await stun('open') }
+const sockets = { framed: await stun('framed'), shared: await stun('shared'), open: await stun('open') }
 const base = `http://127.0.0.1:${outside.address().port}`
 const pages = new Map([
   ['/framed/requests', host(requests('framed', base))],
+  ['/framed/popup', host(popup('framed', base))],
   ['/framed/webrtc', host(call(sockets.framed.address().port))],
   ['/framed/nested', host(nested(sockets.framed.address().port))],
   ['/framed/loop', host(loop)],
   ['/aside', '<!doctype html><body><script>document.body.append(Object.assign(document.createElement("iframe"), '
     + '{ sandbox: "allow-scripts", src: `http://localhost:${location.port}/loop` }))</script>'],
   ['/loop', loop],
+  ['/shared/requests', shared(requests('shared', base))],
+  ['/shared/popup', shared(popup('shared', base))],
+  ['/shared/webrtc', shared(call(sockets.shared.address().port))],
   ['/open/requests', requests('open', base)],
+  ['/open/popup', popup('open', base)],
   ['/open/webrtc', call(sockets.open.address().port)],
 ])
 const inside = createServer((request, response) => {
   const type = { 'content-type': 'text/html; charset=utf-8' }
-  if (request.url === '/dashboard/page-frame') {
-    response.writeHead(200, { ...type, 'content-security-policy': policy, 'connection-allowlist': '()' })
+  const address = `http://${request.headers.host}`
+  if (request.url === '/dashboard/page-frame' || request.url === '/shared/page-frame') {
+    const framed = request.url.startsWith('/shared/') ? '' : "; frame-ancestors 'self'"
+    response.writeHead(200, { ...type, 'content-security-policy': policy + framed, 'connection-allowlist': '()' })
     response.end(frameDocument)
+  } else if (request.url.startsWith('/shared/') && pages.has(request.url)) {
+    const { headers, body } = pages.get(request.url)
+    response.writeHead(200, { ...type, 'content-security-policy': headers['content-security-policy'](address) })
+    response.end(body(address))
   } else if (pages.has(request.url)) {
     // The dashboard page admits this one frame address (Server_account_console).
     const framing = request.url.startsWith('/framed/')
-      ? { 'content-security-policy': `frame-src http://${request.headers.host}/dashboard/page-frame` } : {}
+      ? { 'content-security-policy': `frame-src ${address}/dashboard/page-frame` } : {}
     response.writeHead(200, { ...type, ...framing }).end(pages.get(request.url))
   }
   else response.writeHead(404).end()
@@ -200,20 +230,29 @@ async function open(path) {
 
 // One after another, so that none is slow because of the others.
 await open('/open/requests')
+await open('/open/popup')
 await open('/open/webrtc')
 const asked = await open('/framed/requests')
+const popped = await open('/framed/popup')
 const called = await open('/framed/webrtc')
 const inner = await open('/framed/nested')
+const sharedAsked = await open('/shared/requests')
+const sharedPopped = await open('/shared/popup')
+const sharedCalled = await open('/shared/webrtc')
 const looped = await open('/framed/loop')
 // 127.0.0.1 and localhost are different sites, which some browsers keep in different processes.
 const aside = await open('/aside')
 const left = [...arrived.framed].sort()
+const sharedLeft = [...arrived.shared].sort()
 console.log(JSON.stringify({
   browser: `${values.browser} ${asked.version}`,
   'ways out without the frame': [...arrived.open].sort(),
   'left through the frame': left,
+  'left through a shared page': sharedLeft,
   'what the page met': asked.heard,
+  'a new window': { 'from the frame': popped.heard, 'from a shared page': sharedPopped.heard },
   'WebRTC in the frame': { heard: called.heard, dashboard: called.dashboard },
+  'WebRTC in a shared page': { heard: sharedCalled.heard, tab: sharedCalled.dashboard },
   'WebRTC in a frame of the page': { heard: inner.heard, dashboard: inner.dashboard },
   'the dashboard beside an endless loop': looped.dashboard,
   'and beside one from another site': aside.dashboard,
@@ -223,8 +262,14 @@ assert(arrived.open.has('fetch') && arrived.open.has('navigate') && arrived.open
   'the check does not see these leave even without the frame')
 assert.equal(asked.heard?.length, 1, 'the page did not run in the frame')
 if (values.browser === 'chrome') assert.equal(asked.heard[0]['its own sound'], 'plays', 'the page cannot play its own sound')
+assert.equal(sharedAsked.heard?.length, 1, 'the page did not run in the shared page')
+assert.equal(popped.heard?.length, 1, 'the page in the frame did not try to open a window')
+assert.equal(sharedPopped.heard?.length, 1, 'the shared page did not try to open a window')
 // Firefox and WebKit cannot refuse WebRTC yet; the reader is told before the page starts.
 const accepted = values.browser === 'chrome' ? [] : ['webrtc']
 assert.deepEqual(left.filter(way => !accepted.includes(way)), [], 'the page reached outside')
+assert.deepEqual(sharedLeft.filter(way => !accepted.includes(way)), [], 'the shared page reached outside')
 assert.equal(called.dashboard, 'answers', 'a WebRTC attempt took the dashboard down')
+assert.equal(inner.dashboard, 'answers', "a WebRTC attempt in the page's own frame took the dashboard down")
+assert.equal(sharedCalled.dashboard, 'answers', 'a WebRTC attempt took the shared page down')
 process.exit()

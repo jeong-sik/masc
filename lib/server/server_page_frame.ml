@@ -4,6 +4,7 @@
 module Http = Http_server_eio
 
 let path = Dashboard_link.under_root ^ "page-frame"
+let shared_path = "/shared/page-frame"
 
 let policy =
   String.split_on_char '\n' Page_frame_source.policy
@@ -15,7 +16,7 @@ let policy =
    reads it; a browser that does not know the header ignores it. *)
 let connection_allowlist = "connection-allowlist", "()"
 
-let respond reqd =
+let answer ~policy reqd =
   Http.Response.html
     ~headers:
       [ "cache-control", "no-store"
@@ -27,3 +28,6 @@ let respond reqd =
       ]
     Page_frame_source.document reqd
 ;;
+
+let respond = answer ~policy:(policy ^ "; frame-ancestors 'self'")
+let respond_shared = answer ~policy

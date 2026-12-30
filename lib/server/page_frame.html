@@ -9,7 +9,7 @@ if (window.parent !== window && /^#[0-9a-f-]{36}$/.test(location.hash)) {
     document.write(event.data);
     document.close();
   };
-  parent.postMessage({kind:'masc-page-frame-v1', id:location.hash.slice(1)},
-    new URL(location.href).origin, [port2]);
+  // To any origin: a shared page has none to name, and this says nothing.
+  parent.postMessage({kind:'masc-page-frame-v1', id:location.hash.slice(1)}, '*', [port2]);
 }
 </script>

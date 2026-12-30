@@ -214,7 +214,7 @@ class Case:
 
     @classmethod
     def from_replies(cls, client: Operator, work: Path, request: dict) -> Case:
-        replies = tuple(Submission(**row) for row in read(work / "replies.json").values())
+        replies = tuple(Submission.from_archive(row) for row in read(work / "replies.json").values())
         require({s.keeper: s.operation_id for s in replies} == request["operations"], "Reply identity changed")
         spec = request["spec"]
         return cls(client, work, spec, request["route"], replies, packet(spec, replies))
@@ -323,7 +323,7 @@ class Case:
         comment = self.final(post, emitted.proof, decision["comment_id"])
         turn = final_turn(self.client.base, comment, emitted.proof["run_id"])
         return {**detail, "verdict": decision, "measurement": measurement(
-            self.client.base, self.replies, review["usage"], post["createdAtIso"], comment, turn)}
+            self.client.base, self.replies, review["usage"], post.get("createdAtIso"), comment, turn)}
 
     def final(self, post: dict, review: dict, comment_id: str) -> dict:
         reporter = self.wiring[review["outcome"]]

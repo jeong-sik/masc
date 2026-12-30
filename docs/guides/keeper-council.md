@@ -149,9 +149,11 @@ council_request status editor-01 > "$HOME/editor-01-report.json"
 ## 측정 범위
 
 - 심의 근거와 댓글 작성자를 먼저 확인한다. 측정에 실패한 항목은 `null`로 둔다.
-  Fusion 사용량과 좌석 경로의 형식 오류는 각각 `fusion.usage_issue`와
+  Fusion 사용량을 확인할 수 없는 사유와 좌석 경로의 형식 오류는 각각 `fusion.usage_issue`와
   `fusion.routes_issue`에, Keeper 비용 원장의 조회 오류는 `measurement.keeper_usage_issue`에
-  표시한다. 집계 오류 때문에 종결을 다시 요청하지 않는다.
+  표시한다. 확인하지 못한 시각은 `measurement.unavailable_times`에 나열한다.
+  이 시각이 필요한 구간만 비워 둔다. Keeper 사용량을 집계할 때는 첫 요청의 시작과
+  최종 턴의 종료가 모두 필요하다. 집계 오류 때문에 종결을 다시 요청하지 않는다.
 - `first_round_seconds`는 첫 요청 접수부터 마지막 개별 답변 완료까지의 시간이다.
   그 뒤의 시간은 운영자 검토와 게시, Fusion과 결과 전달, 담당자의
   최종 댓글 작성으로 나누어 보여 준다. 전체 시간은 첫 접수부터 권고 댓글까지다.

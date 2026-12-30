@@ -41,14 +41,30 @@ def encode(data: object) -> str:
     return json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False).replace("@", r"\u0040")
 
 
+def unix_time(value: object) -> float | None:
+    """Only a recorded, representable timestamp can delimit a usage query."""
+    if type(value) not in (int, float):
+        return None
+    try:
+        datetime.fromtimestamp(value, timezone.utc)
+        return float(value)
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
 @dataclass(frozen=True, slots=True)
 class Submission:
     keeper: str
     operation_id: str
     turn_ref: str
-    started_at: float
-    completed_at: float
+    started_at: float | None
+    completed_at: float | None
     reply: str
+
+    @classmethod
+    def from_archive(cls, row: dict) -> Submission:
+        return cls(**{**row, "started_at": unix_time(row.get("started_at")),
+                      "completed_at": unix_time(row.get("completed_at"))})
 
 
 def operation(exchange: Callable[[str], tuple[int, dict]], keeper: str,
@@ -103,8 +119,8 @@ def read_submission(get: Callable[[str], dict], keeper: str, op: dict) -> Submis
         params = {**params, "since_seq": str(after[0]), "since_offset": str(after[1])}
     require(len(replies) == 1 and replies[0]["turn_ref"] == turn
             and replies[0]["turn_outcome"] == "visible_reply", f"{keeper} has no unique visible reply")
-    return Submission(keeper, operation_id, turn, float(op["created_at"]),
-                      float(op["completed_at"]), nonempty(replies[0]["reply"]))
+    return Submission(keeper, operation_id, turn, unix_time(op.get("created_at")),
+                      unix_time(op.get("completed_at")), nonempty(replies[0]["reply"]))
 
 
 def packet(spec: dict, replies: tuple[Submission, ...]) -> str:
@@ -259,6 +275,10 @@ class FusionResult:
         report = dict(self.proof)
         try:
             report["usage"] = fusion_usage(self.version, self.evidence)
+            if report["usage"] is None:
+                report["usage_issue"] = "Fusion evidence v1 has no per-attempt usage"
+            elif None in report["usage"]:
+                report["usage_issue"] = "Not all Fusion usage totals could be verified against the attempts"
         except (KeyError, TypeError, ValueError):
             report.update(usage=None, usage_issue="Invalid Fusion usage records")
         try:
@@ -590,19 +610,42 @@ def usage_by_turn(root: Path, turns: tuple[tuple[str, str], ...], dates: Iterabl
     return [entry(*turn, deltas) for turn, deltas in records.items()]
 
 
+def board_time(value: str | None) -> float | None:
+    try:
+        stamp = datetime.fromisoformat(value)
+        return stamp.timestamp() if stamp.tzinfo is not None else None
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def elapsed(start: float | None, end: float | None) -> float | None:
+    # Board timestamps have second precision. Do not invent a duration
+    # if either endpoint or their ordering is unconfirmed.
+    return end - start if start is not None and end is not None and end >= start else None
+
+
 def measurement(base: Path, submissions: tuple[Submission, ...], fusion_counts: list[dict | None] | None,
-                published_iso: str, comment: dict, final: FinalTurn) -> dict:
-    start = min(r.started_at for r in submissions)
-    received = max(r.completed_at for r in submissions)
-    published = datetime.fromisoformat(published_iso).timestamp()
-    end = datetime.fromisoformat(comment["createdAtIso"]).timestamp()
+                published_iso: str | None, comment: dict, final: FinalTurn) -> dict:
+    starts = {r.keeper + ".started_at": r.started_at for r in submissions}
+    ends = {r.keeper + ".completed_at": r.completed_at for r in submissions}
+    start = min(starts.values()) if None not in starts.values() else None
+    received = max(ends.values()) if None not in ends.values() else None
+    published = board_time(published_iso)
+    end = board_time(comment.get("createdAtIso"))
     turns = tuple((r.keeper, r.turn_ref) for r in submissions) + ((comment["author"], final.ref),)
     issues = {}
-    try:
-        keepers = usage_by_turn(base / ".masc", turns, days(start, final.closed_at or end))
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        keepers = None
-        issues["keeper_usage_issue"] = "Could not read Keeper usage for these turns"
+    times = {**starts, **ends, "post.createdAtIso": published, "comment.createdAtIso": end}
+    missing = [field for field, value in times.items() if value is None]
+    if missing:
+        issues["unavailable_times"] = missing
+    keepers = None
+    if start is None or final.closed_at is None or final.closed_at < start:
+        issues["keeper_usage_issue"] = "No complete time range for these turns"
+    else:
+        try:
+            keepers = usage_by_turn(base / ".masc", turns, days(start, final.closed_at))
+        except (OSError, ValueError, OverflowError, TypeError, KeyError, AttributeError):
+            issues["keeper_usage_issue"] = "Could not read Keeper usage for these turns"
     reported = None
     if keepers is not None and not final.shared and final.outcome == "completed":
         components = [entry["usage"] for entry in keepers] + (fusion_counts or [None])
@@ -612,11 +655,9 @@ def measurement(base: Path, submissions: tuple[Submission, ...], fusion_counts: 
         "keepers": keepers, "final_turn": final.ref, "fusion_usage": fusion_counts,
         "final_closed_at": final.closed_at, "final_outcome": final.outcome, "shared_final_turn": final.shared,
         "reported_tokens": reported,
-        "first_round_seconds": received - start,
-        # Board timestamps have second precision. Preserve an unmeasurable
-        # boundary rather than inventing zero or reporting a negative duration.
-        "handoff_seconds": published - received if published >= received else None,
-        "fusion_and_delivery_seconds": final.opened_at - published if final.opened_at >= published else None,
-        "report_seconds": end - final.opened_at if end >= final.opened_at else None,
-        "seconds_to_comment": end - start if end >= start else None, "cost_usd": None,
+        "first_round_seconds": elapsed(start, received),
+        "handoff_seconds": elapsed(received, published),
+        "fusion_and_delivery_seconds": elapsed(published, final.opened_at),
+        "report_seconds": elapsed(final.opened_at, end),
+        "seconds_to_comment": elapsed(start, end), "cost_usd": None,
     }

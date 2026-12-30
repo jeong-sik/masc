@@ -550,6 +550,37 @@ class CouncilTest(unittest.TestCase):
         self.assertEqual(result["measurement"]["keepers"][0]["usage"]["input_tokens"], 9)
         self.assertEqual(self.server.closures, ["Hold writes"])
 
+    def test_missing_round_times_leave_only_dependent_measurements_unconfirmed(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        self.server.finish(usage={"panel_usage": "invalid"})
+        path = case.work / "replies.json"
+        saved = path.read_bytes()
+        replies = json.loads(saved)
+        replies["tester"]["started_at"] = None
+        fixture(path, replies)
+        result = council.Case.load(self.server, "C-1").close(verdict())
+        self.assertEqual(result["closed"]["summary"], "Hold writes")
+        self.assertTrue(result["fusion"]["usage_issue"])
+        meter = result["measurement"]
+        self.assertIsNone(meter["first_round_seconds"])
+        self.assertIsNone(meter["seconds_to_comment"])
+        self.assertIsNone(meter["keepers"])
+        self.assertIsNone(meter["reported_tokens"])
+        self.assertEqual((meter["handoff_seconds"], meter["report_seconds"]), (5, 20))
+        self.assertIn("tester.started_at", meter["unavailable_times"])
+        replies = json.loads(saved)
+        del replies["planner"]["completed_at"]
+        fixture(path, replies)
+        self.server.published[0]["createdAtIso"] = "unknown"
+        meter = council.Case.load(self.server, "C-1").status()["measurement"]
+        self.assertIsNone(meter["first_round_seconds"])
+        self.assertIsNone(meter["handoff_seconds"])
+        self.assertIsNone(meter["fusion_and_delivery_seconds"])
+        self.assertEqual(meter["seconds_to_comment"], 60)
+        self.assertEqual(meter["keepers"][0]["usage"]["input_tokens"], 9)
+        self.assertEqual(self.server.closures, ["Hold writes"])
+
     def test_a_cost_read_failure_after_close_never_masks_a_comment_conflict(self) -> None:
         case = self.prepare()
         case.publish(case.digest)

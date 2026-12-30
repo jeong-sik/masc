@@ -42,7 +42,7 @@ let scoped_answers_need_their_match_count () =
       let rec registered () = if B.connected_clients () = [] then (Eio.Fiber.yield (); registered ()) in
       registered ();
       let invoke verb =
-        Tool.invoke ~owner ~principal:(Lane_addon_call_context.Host_actor "scoped-elements-test")
+        Tool.invoke ~owner ~max_reply_bytes:max_int ~principal:(Lane_addon_call_context.Host_actor "scoped-elements-test")
           (`Assoc ["lane", `String "live"; "clientId", `String (B.client_id_to_string client_id);
             "command", B.verb_json verb]) in
       let every_control = `Assoc ["tabId", `Int 7; "total", `Int 744; "truncated", `Bool true;

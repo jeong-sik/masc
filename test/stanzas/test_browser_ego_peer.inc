@@ -4,12 +4,14 @@
    test_browser_ego_peer
    test_browser_ego_peer_fixture
    test_browser_ego_peer_input
+   test_browser_ego_peer_looks
    test_browser_ego_peer_navigation
    test_browser_ego_peer_reads
    test_browser_ego_peer_spaces
    test_browser_ego_peer_transfers)
  (libraries masc masc.agent_core.digest masc.browser_lane masc.browser_configuration masc.browser_outcome_laws masc.string_util alcotest yojson base64 unix masc.fs_compat)
  (deps test_browser_ego_raw_type.cjs browser_ego_page_events_source.cjs
+       browser_ego_page_stand_in.js
        ../assets/browser/ego-page-events.js ../assets/browser/ego-type-window.js
        ../assets/browser/ego-native-error.js ../assets/browser/interact.js
        ../assets/browser/pointer-target.js))

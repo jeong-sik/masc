@@ -52,7 +52,7 @@ let policy_at_the_actual_tool_boundary () =
       let rec registered () = if B.connected_clients () = [] then (Eio.Fiber.yield (); registered ()) in
       registered ();
       let invoke verb =
-        Tool.invoke ~owner
+        Tool.invoke ~owner ~max_reply_bytes:max_int
           ~principal:(Lane_addon_call_context.Host_actor "reply-policy-test")
           (`Assoc ["lane", `String "live"; "clientId", `String (B.client_id_to_string client_id);
             "command", B.verb_json verb])

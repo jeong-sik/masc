@@ -16,11 +16,16 @@ type url_matcher = Glob of string | Regexp of { source : string; flags : string 
 type native_options
 type popup_wait_options
 (** Native waitForEvent options. Omission preserves the SDK default. *)
+type region = { x : float; y : float; width : float; height : float }
+(** A part of the viewport in CSS pixels from its top left, the coordinates
+    [mouse.click] takes. *)
 type action =
   | Click of string | Double_click of string | Hover of string
   | Click_and_wait_for_popup of { selector : string; popup_options : popup_wait_options option }
   | Drag_and_drop of { selector : string; destination : string }
-  | Mouse_click of { x : float; y : float }
+  | Mouse_click of { x : float; y : float; viewport : Browser_pointer.viewport option }
+      (** [viewport] is the one a picture was taken in. When the page is no
+          longer in it, nothing is pressed. *)
   | Mouse_move of { x : float; y : float }
   | Mouse_wheel of { x : float; y : float }
   | Fill of { selector : string; text : string }
@@ -37,8 +42,14 @@ type action =
   | Fetch of string
   | Cancel_download of string
   | Url | Title | Info | Snapshot
+  | Screenshot of { region : region option; zoom : float option }
+      (** The viewport, or a [region] of it. [zoom] is picture pixels per CSS
+          pixel; without it a picture pixel is a CSS pixel. *)
   | Events
   | Wait_for_timeout of float
+  | Wait_for_quiet of float
+      (** Until nothing on the page has moved for [still_ms], for at most this
+          many milliseconds. Not an SDK method. *)
 type step = { action : action; options : native_options option }
 type snapshot_scope = Viewport | Full_page
 type t = private { tab_id : int; expected_url : string; steps : step list;
@@ -79,15 +90,34 @@ type t = private { tab_id : int; expected_url : string; steps : step list;
     final snapshot. [url], [title], [info] and [snapshot] return their native
     values as step receipts. [events] reads and clears this SDK process's Page
     event buffer, so it is an effect and a lost result must not be replayed.
-    It is not a cross-process event history. [waitForTimeout] takes finite,
+    It is not a cross-process event history. [screenshot] takes no [options]:
+    [region] and [zoom] are its own. It observes the page and changes nothing.
+    A region that passes an edge of the viewport is cut there when it is taken,
+    and one that lies outside the viewport stops the workflow at that step.
+    [waitForTimeout] takes finite,
     nonnegative milliseconds; elapsed time is not evidence of page readiness.
+    [waitForQuiet] takes [milliseconds] of at least [still_ms]. A page that is
+    still moving when they are over does not stop the workflow: the receipt
+    says what moved. [mouse.click] takes an optional [viewport], as a picture
+    of the page reports it.
     There is no MASC step-count or cumulative execution-time limit. *)
 val of_json : Yojson.Safe.t -> (t, string) result
 val to_json : t -> Yojson.Safe.t
+val region_of_json : Yojson.Safe.t -> (region, string) result
+val region_to_json : region -> Yojson.Safe.t
 val fetch_save_name : step -> string option
 (** Requested artifact filename for a saving Fetch; [None] for every other
     step. This is display metadata and never a caller-selected host path. *)
 val is_effect : action -> bool
+val takes_picture : action -> bool
+(** Whether the step leaves a picture of the page. *)
+
+val watches_page : action -> bool
+(** Whether the step asks the page what moved on it or what took a click. *)
+
+val still_ms : int
+(** How long nothing may move before a page counts as still. *)
+
 val input_contract : action -> Browser_native_input_contract.t
 (** The typed native input contract. [Keyboard_insert_text] is [No_hold]: it
     invokes native Input.insertText without key-down/up. It never provides a

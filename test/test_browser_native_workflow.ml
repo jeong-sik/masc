@@ -11,6 +11,9 @@ let step method_ fields = obj (("method",str method_)::fields)
 let click = step "click" ["selector",str "@12"]
 let wait = step "waitForURL" ["url",str "**/done"]
 let request steps = ok (W.of_json (obj (base steps)))
+let press_at fields = step "mouse.click" (["x",`Int 10;"y",`Int 20] @ fields)
+let viewport = obj ["documentId",str "d1";"width",`Float 800.;"height",`Float 600.;"scrollX",`Float 0.;"scrollY",`Float 40.]
+let region = obj ["x",`Float 10.;"y",`Float 20.;"width",`Float 300.;"height",`Float 200.]
 let entry ?(receipt=`Null) index method_ = obj ["index",`Int index;"method",str method_;"receipt",receipt]
 let clicked index = entry ~receipt:(obj []) index "click"
 let result ~started ~completed_effect ~completed ~failure = [
@@ -116,9 +119,13 @@ let roundtrip () =
       "sourcePosition",obj ["x",`Int 2;"y",`Float 3.5];"targetPosition",obj ["x",`Int 6;"y",`Int 9];"force",`Bool false]];
     step "mouse.click" ["x",`Float 0.5;"y",`Int 42;"options",obj ["button",str "left";"delay",`Int 0]];
     step "mouse.move" ["x",`Int 3;"y",`Int 4;"options",obj ["steps",`Int 2;"label",str "Point at editor"]];
-    step "mouse.wheel" ["x",`Int 0;"y",`Int 120;"options",obj ["label",str "Read next rows"]]]
+    step "mouse.wheel" ["x",`Int 0;"y",`Int 120;"options",obj ["label",str "Read next rows"]];
+    press_at ["viewport",viewport]]
     @ [step "url" [];step "title" [];step "info" [];step "events" [];
       step "waitForTimeout" ["milliseconds",`Float 0.5];
+      step "waitForQuiet" ["milliseconds",`Int W.still_ms];
+      step "screenshot" [];
+      step "screenshot" ["region",region;"zoom",`Float 1.5];
       step "snapshot" [];
       step "snapshot" ["options",obj ["includeActionMarks",`Bool false;"includeStableLocator",`Bool true]];
       step "snapshot" ["options",obj ["scope",str "subtree";"root",str "@21"]]]
@@ -195,6 +202,14 @@ let strict_inputs () =
      obj (base [step "waitForTimeout" ["milliseconds",`Int (-1)]]);
      obj (base [step "waitForTimeout" ["milliseconds",`Float Float.infinity]]);
      obj (base [step "waitForTimeout" ["milliseconds",`Int 0;"options",obj []]]);
+     (* It could never see the page still for long enough. *)
+     obj (base [step "waitForQuiet" ["milliseconds",`Int (W.still_ms - 1)]]);
+     obj (base [step "screenshot" ["options",obj ["fullPage",`Bool true]]]);
+     obj (base [step "screenshot" ["zoom",`Int 0]]);
+     obj (base [step "screenshot" ["region",obj ["x",`Int 0;"y",`Int 0;"width",`Int 0;"height",`Int 10]]]);
+     obj (base [step "screenshot" ["region",obj ["x",`Int (-1);"y",`Int 0;"width",`Int 10;"height",`Int 10]]]);
+     obj (base [press_at ["viewport",obj ["width",`Int 800;"height",`Int 600;"scrollX",`Int 0;"scrollY",`Int 0]]]);
+     obj (base [step "mouse.move" ["x",`Int 10;"y",`Int 20;"viewport",viewport]]);
      obj (base [step "snapshot" ["options",obj ["scope",str "viewport"]]]);
      obj (base [step "snapshot" ["options",obj ["scope",str "subtree"]]]);
      obj (base [step "snapshot" ["options",obj ["root",str "@21"]]]);
@@ -313,13 +328,21 @@ let progress_and_uncertainty () =
      "events",[]];
   assert_stopped (request [step "keyboard.insertText" ["text",str "x"];click])
     (result ~started:true ~completed_effect:true ~completed:[entry 0 "keyboard.insertText"] ~failure:(failure 1 "observation"))
-    ~started:true ~completed_effect:true
+    ~started:true ~completed_effect:true;
+  assert_stopped (request [click;press_at ["viewport",viewport]])
+    (result ~started:true ~completed_effect:true ~completed:[clicked 0] ~failure:(failure 1 "viewportPreflight"))
+    ~started:true ~completed_effect:true;
+  refused "a click that named no viewport was not refused for one"
+    (R.decode ~windows:None (request [press_at []]) (obj (result ~started:false ~completed_effect:false ~completed:[]
+      ~failure:(failure 0 "viewportPreflight"))))
 let observations () =
   let methods=["url",[],str "https://example.test/start";
     "title",[],str "Title";"info",[],obj ["url",str "https://example.test/start"];
     "snapshot",["options",obj ["scope",str "subtree";"root",str "@21"]],str "subtree";
     "events",[],`List [obj ["method",str "Page.loadEventFired"]];
-    "waitForTimeout",["milliseconds",`Int 0],`Null] in
+    "waitForTimeout",["milliseconds",`Int 0],`Null;
+    "waitForQuiet",["milliseconds",`Int 5000],obj ["quiet",`Bool true;"waitedMs",`Int 620];
+    "waitForQuiet",["milliseconds",`Int 5000],obj ["quiet",`Bool false;"waitedMs",`Int 5000;"still",`List [str "log changed"]]] in
   List.iter (fun (method_,arguments,receipt) ->
     let expected=request [step method_ arguments] in
     check bool "an observation cannot claim a press selector preflight" true
@@ -335,6 +358,82 @@ let observations () =
     check bool "native observation receipt shape is checked" true
       (Result.is_error (R.decode ~windows:None expected (obj (snapshot @ result ~started:consumes_events ~completed_effect:consumes_events
         ~completed:[row] ~failure:`Null))))) methods
+let screenshots () =
+  let wanted=request [step "screenshot" [];click;step "screenshot" ["region",region]] in
+  let shot ?(region=[]) index = obj (["before",obj [];"after",obj [];"path",str (Printf.sprintf "/private/%d.png" index)] @ region) in
+  let taken=[entry ~receipt:(shot 0) 0 "screenshot";clicked 1] in
+  let files shots=List.map (fun (shot : R.shot) -> shot.index,shot.path) shots in
+  let whole last=R.decode ~windows:None wanted (obj (snapshot @ result ~started:true ~completed_effect:true
+    ~completed:(taken @ [entry ~receipt:last 2 "screenshot"]) ~failure:`Null)) in
+  (match ok (whole (shot ~region:["region",region] 2)) with
+   | R.Completed {reply;shots;_} ->
+     check (list (pair int string)) "every picture is known by the step that took it"
+       [0,"/private/0.png";2,"/private/2.png"] (files shots);
+     check bool "the caller is not told where the worker keeps its files" true
+       (Yojson.Safe.Util.(reply |> member "completed" |> to_list |> List.map (member "receipt"))=[`Null;obj [];`Null])
+   | R.Stopped _ -> fail "a run that took its pictures was stopped");
+  List.iter (fun last -> refused "a picture must answer the region that was asked for" (whole last))
+    [`Null;shot 2;shot ~region:["region",obj ["x",`Int 0]] 2];
+  match ok (R.decode ~windows:None wanted (obj (result ~started:true ~completed_effect:true ~completed:taken
+    ~failure:(failure 2 "screenshot")))) with
+  | R.Stopped {shots;_} ->
+    check (list (pair int string)) "a run that stops keeps the pictures it took" [0,"/private/0.png"] (files shots)
+  | R.Completed _ -> fail "a run without its last picture was called complete"
+let landings () =
+  let decode ?(asked=press_at []) ?(method_="mouse.click") landed=R.decode ~windows:None (request [asked])
+    (obj (snapshot @ result ~started:true ~completed_effect:true ~completed:[obj ["index",`Int 0;"method",str method_;
+      "receipt",obj [];"landed",landed]] ~failure:`Null)) in
+  let outcome name fields=obj (("outcome",str name)::fields) in
+  let element=["element",str "button \"Save\""] and reason=["reason",str "the page was gone"] in
+  let place=["x",`Int 246;"y",`Int 148] and seen_in=["viewport",viewport] in
+  let told landed=match ok landed with
+    | R.Completed {reply;_} -> Yojson.Safe.Util.(reply |> member "completed" |> index 0 |> member "landed")
+    | R.Stopped _ -> fail "a confirmed click was stopped" in
+  let reads (asked,method_) ~sent ~read=
+    check bool "the caller reads what the page showed of its click, without the viewport kept for the pictures" true
+      (told (decode ~asked ~method_ sent)=read) in
+  let at_point=press_at [],"mouse.click" in
+  let chosen=[click,"click";step "dblclick" ["selector",str "@12"],"dblclick"] in
+  List.iter (fun asked ->
+    reads asked ~sent:(outcome "unknown" reason) ~read:(outcome "unknown" reason);
+    List.iter (fun name ->
+      reads asked ~sent:(outcome name (element @ place @ seen_in)) ~read:(outcome name (element @ place)))
+      ["clicked";"pressed"]) (at_point::chosen);
+  (* The page saw no click. A point is known without it, what a selector found is not. *)
+  List.iter (fun name ->
+    List.iter (fun asked -> reads asked ~sent:(outcome name []) ~read:(outcome name [])) chosen;
+    List.iter (fun under ->
+      reads at_point ~sent:(outcome name (under @ place @ seen_in)) ~read:(outcome name (under @ place)))
+      [element;[]]) ["unseen";"left"];
+  (* The click is confirmed whatever the page says of it. *)
+  let unread (asked,method_) landed=
+    let landed=told (decode ~asked ~method_ landed) in
+    check (list string) "a landing that does not say what it claims is unknown" ["unknown"]
+      Yojson.Safe.Util.(filter_string [member "outcome" landed]);
+    check (list string) "and says no more than why" ["outcome";"reason"] (Yojson.Safe.Util.keys landed) in
+  List.iter (unread at_point)
+    [`Null;obj [];outcome "clicked" [];outcome "clicked" (element @ place);outcome "clicked" (place @ seen_in);
+     outcome "clicked" (element @ ["x",str "246";"y",`Int 148] @ seen_in);
+     outcome "unseen" element;outcome "left" (element @ place);
+     outcome "unknown" [];outcome "unseen" reason;outcome "sent" element];
+  List.iter (fun asked -> unread asked (outcome "left" (element @ place @ seen_in))) chosen;
+  refused "a step that does not click has no landing"
+    (decode ~asked:(step "hover" ["selector",str "@12"]) ~method_:"hover" (outcome "unseen" []))
+let clicks_of_a_run () =
+  let wanted=request [click;press_at [];step "screenshot" [];press_at [];click;step "screenshot" []] in
+  let row index method_ landed=obj ["index",`Int index;"method",str method_;"receipt",obj [];"landed",landed] in
+  let seen outcome x y=obj ["outcome",str outcome;"element",str "button";"x",`Int x;"y",`Int y;"viewport",viewport] in
+  let shot index=entry ~receipt:(obj ["before",obj [];"after",obj [];"path",str "/private/shot.png"]) index "screenshot" in
+  match ok (R.decode ~windows:None wanted (obj (snapshot @ result ~started:true ~completed_effect:true
+    ~completed:[row 0 "click" (seen "clicked" 10 20);row 1 "mouse.click" (seen "pressed" 30 40);shot 2;
+      row 3 "mouse.click" (seen "left" 50 60);row 4 "click" (obj ["outcome",str "clicked"]);shot 5] ~failure:`Null))) with
+  | R.Completed {shots;clicks;_} ->
+    check (list (pair int (pair (float 0.) (float 0.)))) "every click whose place is known, in step order"
+      [0,(10.,20.);1,(30.,40.);3,(50.,60.)]
+      (List.map (fun (click : R.click) -> click.index,(click.x,click.y)) clicks);
+    check (list int) "a click without evidence takes no picture with it" [2;5]
+      (List.map (fun (shot : R.shot) -> shot.index) shots)
+  | R.Stopped _ -> fail "a run that took its pictures was stopped"
 let fetch_save_inputs () =
   List.iter (fun name ->
     let parsed=request [step "fetch" ["url",str "/binary";"options",obj ["saveAs",str name]]] in
@@ -935,6 +1034,9 @@ let () = if Array.length Sys.argv=2 && Sys.argv.(1)="--receipt-contract" then
   test_case "snapshot completes the exact requested sequence" `Quick complete;
   test_case "failed waits and uncertain effects retain progress" `Quick progress_and_uncertainty;
   test_case "native observations retain values and event-drain effects" `Quick observations;
+  test_case "pictures stay with the steps that took them" `Quick screenshots;
+  test_case "a click says what took it" `Quick landings;
+  test_case "a run keeps the clicks whose place is known" `Quick clicks_of_a_run;
   test_case "fetch save names are safe artifact metadata" `Quick fetch_save_inputs;
   test_case "saved fetch receipts bind exact artifact provenance" `Quick fetch_save_receipts;
   test_case "native evaluation timeout preserves diagnostics and uncertain effects" `Quick evaluation_timeouts;

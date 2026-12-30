@@ -8,11 +8,12 @@ type page_code = Expression of string | Call of { source : string; argument : Yo
 type url_matcher = Glob of string | Regexp of { source : string; flags : string option }
 type native_options = Yojson.Safe.t
 type popup_wait_options = Yojson.Safe.t
+type region = { x : float; y : float; width : float; height : float }
 type action =
   | Click of string | Double_click of string | Hover of string
   | Click_and_wait_for_popup of { selector : string; popup_options : popup_wait_options option }
   | Drag_and_drop of { selector : string; destination : string }
-  | Mouse_click of { x : float; y : float }
+  | Mouse_click of { x : float; y : float; viewport : Browser_pointer.viewport option }
   | Mouse_move of { x : float; y : float }
   | Mouse_wheel of { x : float; y : float }
   | Fill of { selector : string; text : string }
@@ -29,8 +30,10 @@ type action =
   | Fetch of string
   | Cancel_download of string
   | Url | Title | Info | Snapshot
+  | Screenshot of { region : region option; zoom : float option }
   | Events
   | Wait_for_timeout of float
+  | Wait_for_quiet of float
 type step = { action : action; options : native_options option }
 type snapshot_scope = Viewport | Full_page
 type t = { tab_id : int; expected_url : string; steps : step list;
@@ -141,6 +144,17 @@ let selection_of_json = function
     decode [] values
   | (`String _|`Assoc _ as value) -> Result.map (fun value -> One value) (option_choice value)
   | `Bool _|`Int _|`Intlit _|`Float _ -> Error "invalid native selectOption selection"
+let region_of_json value =
+  let* fields=Json_decode_fields.object_fields ~context:"region" ~required:["x";"y";"width";"height"] value in
+  let* x=number "x" fields in let* y=number "y" fields in
+  let* width=number "width" fields in let* height=number "height" fields in
+  if x>=0. && y>=0. && width>0. && height>0. then Ok {x;y;width;height}
+  else Error "region starts inside the viewport and has a positive width and height"
+let region_to_json {x;y;width;height} =
+  `Assoc ["x",`Float x;"y",`Float y;"width",`Float width;"height",`Float height]
+(* ego waits this long without a change before it gives up on a missing target,
+   and its "networkidle" is this long too. *)
+let still_ms = 500
 let options_of_json action raw =
   let allowed=match action with
     | Click _|Click_and_wait_for_popup _ -> Some ["button";"clickCount";"delay";"position";"force";"timeout";"label"]
@@ -159,7 +173,7 @@ let options_of_json action raw =
     | Fetch _ -> Some ["timeout";"saveAs";"method";"headers";"body";"cache";"credentials";"integrity";
         "keepalive";"mode";"redirect";"referrer";"referrerPolicy"]
     | Snapshot -> Some ["scope";"root";"includeActionMarks";"includeStableLocator"]
-    | Keyboard_insert_text _|Keyboard_paste _|Evaluate _|Cancel_download _|Url|Title|Info|Events|Wait_for_timeout _ -> None in
+    | Keyboard_insert_text _|Keyboard_paste _|Evaluate _|Cancel_download _|Url|Title|Info|Screenshot _|Events|Wait_for_timeout _|Wait_for_quiet _ -> None in
   let* allowed=Option.to_result ~none:"this SDK method accepts no options" allowed in
   let* fields=Json_decode_fields.object_fields ~context:"options" ~required:[] ~optional:allowed raw in
   let strings values=List.for_all (function _,`String _ -> true | _,_ -> false) values in
@@ -200,19 +214,21 @@ let options_of_json action raw =
   | (Click _|Click_and_wait_for_popup _|Double_click _|Hover _|Drag_and_drop _|Mouse_click _|Mouse_move _|Mouse_wheel _
     |Fill _|Press _|Focus _|Reload|Keyboard_type _|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
     |Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
-    |Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Events|Wait_for_timeout _),_,_ -> Ok raw
+    |Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Screenshot _|Events|Wait_for_timeout _
+    |Wait_for_quiet _),_,_ -> Ok raw
 let fetch_save_name step = match step.action,step.options with
   | Fetch _,Some (`Assoc fields) ->
       (match List.assoc_opt "saveAs" fields with Some (`String value) -> Some value | None|Some _ -> None)
   | (Click _|Click_and_wait_for_popup _|Double_click _|Hover _|Drag_and_drop _|Mouse_click _|Mouse_move _|Mouse_wheel _
     |Fill _|Press _|Focus _|Reload|Keyboard_type _|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
     |Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
-    |Evaluate _|Wait_for_function _|Cancel_download _|Url|Title|Info|Snapshot|Events|Wait_for_timeout _),_
+    |Evaluate _|Wait_for_function _|Cancel_download _|Url|Title|Info|Snapshot|Screenshot _|Events|Wait_for_timeout _
+    |Wait_for_quiet _),_
   | Fetch _,(None|Some (`Null|`Bool _|`Int _|`Intlit _|`Float _|`String _|`List _)) -> None
 let step_of_json value =
   let* fields = Json_decode_fields.object_fields ~context:"step" ~required:["method"]
     ~optional:["selector";"destination";"x";"y";"text";"html";"key";"url";"selectionJson";"state";"source";
-      "argumentJson";"milliseconds";"options";"urlRegex";"downloadId";"popupOptions"] value in
+      "argumentJson";"milliseconds";"options";"urlRegex";"downloadId";"popupOptions";"region";"zoom";"viewport"] value in
   let* method_ = text "method" fields in
   let arguments ?(optional=[]) required =
     Json_decode_fields.object_members ~context:"step" ~required:("method" :: required)
@@ -242,10 +258,16 @@ let step_of_json value =
       let* ()=arguments ["selector";"destination"] in
       let* selector=selector () in let* destination=text "destination" fields in
       Ok (Drag_and_drop {selector;destination})
-    | "mouse.click"|"mouse.move"|"mouse.wheel" ->
+    | "mouse.click" ->
+      let* ()=arguments ~optional:["viewport"] ["x";"y"] in
+      let* x=number "x" fields in let* y=number "y" fields in
+      let* viewport=match List.assoc_opt "viewport" fields with None -> Ok None
+        | Some value -> Result.map Option.some (Browser_pointer.viewport_of_json value) in
+      Ok (Mouse_click {x;y;viewport})
+    | "mouse.move"|"mouse.wheel" ->
       let* ()=arguments ["x";"y"] in let* x=number "x" fields in let* y=number "y" fields in
       (match method_ with
-       | "mouse.click" -> Ok (Mouse_click {x;y}) | "mouse.move" -> Ok (Mouse_move {x;y})
+       | "mouse.move" -> Ok (Mouse_move {x;y})
        | "mouse.wheel" -> Ok (Mouse_wheel {x;y}) | _ -> Error "unknown native mouse method")
     | "fill" ->
       let* () = arguments ["selector";"text"] in let* selector = selector () in
@@ -320,10 +342,23 @@ let step_of_json value =
        | "url" -> Ok Url | "title" -> Ok Title | "info" -> Ok Info
        | "snapshot" -> Ok Snapshot | "events" -> Ok Events
        | _ -> Error "unknown native Page observation method")
+    | "screenshot" ->
+      let* ()=arguments ~optional:["region";"zoom"] [] in
+      let* region=match List.assoc_opt "region" fields with None -> Ok None
+        | Some value -> Result.map Option.some (region_of_json value) in
+      let* zoom=match List.assoc_opt "zoom" fields with None -> Ok None
+        | Some _ -> let* zoom=number "zoom" fields in
+          if zoom>0. then Ok (Some zoom) else Error "zoom must be above 0" in
+      Ok (Screenshot {region;zoom})
     | "waitForTimeout" ->
       let* ()=arguments ["milliseconds"] in let* milliseconds=number "milliseconds" fields in
       if milliseconds>=0. then Ok (Wait_for_timeout milliseconds)
       else Error "waitForTimeout milliseconds must be nonnegative"
+    | "waitForQuiet" ->
+      let* ()=arguments ["milliseconds"] in let* milliseconds=number "milliseconds" fields in
+      if milliseconds>=float_of_int still_ms then Ok (Wait_for_quiet milliseconds)
+      else Error (Printf.sprintf "waitForQuiet looks for %d ms without movement, so milliseconds must be at least that"
+        still_ms)
     | _ -> Error "unsupported native Page method" in
   let* options=match List.assoc_opt "options" fields with None -> Ok None
     | Some value -> Result.map Option.some (options_of_json action value) in
@@ -357,7 +392,24 @@ let is_effect = function
   | Fill _ | Press _ | Focus _ | Reload
   | Keyboard_type _ | Keyboard_insert_text _ | Keyboard_paste _ | Keyboard_press _
   | Select_option _ | Goto _ | Evaluate _ | Wait_for_function _ | Fetch _ | Cancel_download _ | Events -> true
-  | Wait_for_url _ | Wait_for_selector _ | Wait_for_load_state _|Url|Title|Info|Snapshot|Wait_for_timeout _ -> false
+  | Wait_for_url _ | Wait_for_selector _ | Wait_for_load_state _|Url|Title|Info|Snapshot|Screenshot _|Wait_for_timeout _
+  | Wait_for_quiet _ -> false
+let takes_picture = function
+  | Screenshot _ -> true
+  | Click _ | Click_and_wait_for_popup _ | Double_click _ | Hover _ | Drag_and_drop _ | Mouse_click _ | Mouse_move _ | Mouse_wheel _
+  | Fill _ | Press _ | Focus _ | Reload
+  | Keyboard_type _ | Keyboard_insert_text _ | Keyboard_paste _ | Keyboard_press _
+  | Select_option _ | Goto _ | Wait_for_url _ | Wait_for_selector _ | Wait_for_load_state _
+  | Evaluate _ | Wait_for_function _ | Fetch _ | Cancel_download _
+  | Url | Title | Info | Snapshot | Events | Wait_for_timeout _ | Wait_for_quiet _ -> false
+let watches_page = function
+  | Click _ | Double_click _ | Mouse_click _ | Wait_for_quiet _ -> true
+  | Click_and_wait_for_popup _ | Hover _ | Drag_and_drop _ | Mouse_move _ | Mouse_wheel _
+  | Fill _ | Press _ | Focus _ | Reload
+  | Keyboard_type _ | Keyboard_insert_text _ | Keyboard_paste _ | Keyboard_press _
+  | Select_option _ | Goto _ | Wait_for_url _ | Wait_for_selector _ | Wait_for_load_state _
+  | Evaluate _ | Wait_for_function _ | Fetch _ | Cancel_download _
+  | Url | Title | Info | Snapshot | Screenshot _ | Events | Wait_for_timeout _ -> false
 module Input_contract = Browser_native_input_contract
 let input_contract = function
   | Click _ | Click_and_wait_for_popup _ -> Input_contract.contract Input_contract.Click
@@ -372,7 +424,7 @@ let input_contract = function
   | Hover _|Mouse_move _|Mouse_wheel _|Fill _|Focus _|Reload
   | Select_option _|Goto _
   | Wait_for_url _|Wait_for_selector _|Wait_for_load_state _|Evaluate _|Wait_for_function _|Fetch _|Cancel_download _
-  | Url|Title|Info|Snapshot|Events|Wait_for_timeout _ -> Input_contract.No_hold
+  | Url|Title|Info|Snapshot|Screenshot _|Events|Wait_for_timeout _|Wait_for_quiet _ -> Input_contract.No_hold
 let holds_input action = Input_contract.holds (input_contract action)
 let method_name = function
   | Click_and_wait_for_popup _ -> "clickAndWaitForPopup"
@@ -386,7 +438,9 @@ let method_name = function
   | Drag_and_drop _ -> "dragAndDrop"
   | Mouse_click _ -> "mouse.click" | Mouse_move _ -> "mouse.move" | Mouse_wheel _ -> "mouse.wheel"
   | Url -> "url" | Title -> "title" | Info -> "info" | Snapshot -> "snapshot" | Events -> "events"
+  | Screenshot _ -> "screenshot"
   | Wait_for_timeout _ -> "waitForTimeout"
+  | Wait_for_quiet _ -> "waitForQuiet"
   | Cancel_download _ -> "download.cancel"
 let string value = `String value
 let code_fields = function
@@ -407,12 +461,17 @@ let step_to_json {action;options} =
     | Click_and_wait_for_popup {selector=s;popup_options} -> selector s
       @ Option.to_list (Option.map (fun options -> "popupOptions",options) popup_options)
     | Drag_and_drop {selector=s;destination} -> selector s @ ["destination",string destination]
-    | Mouse_click {x;y}|Mouse_move {x;y}|Mouse_wheel {x;y} -> ["x",`Float x;"y",`Float y]
+    | Mouse_click {x;y;viewport} -> ["x",`Float x;"y",`Float y]
+      @ Option.to_list (Option.map (fun viewport -> "viewport",Browser_pointer.viewport_to_json viewport) viewport)
+    | Mouse_move {x;y}|Mouse_wheel {x;y} -> ["x",`Float x;"y",`Float y]
     | Fill {selector=s;text} -> selector s @ ["text",string text]
     | Press {selector=s;key} -> selector s @ ["key",string key]
     | Cancel_download id -> ["downloadId",string id]
     | Reload|Url|Title|Info|Snapshot|Events -> []
-    | Wait_for_timeout milliseconds -> ["milliseconds",`Float milliseconds]
+    | Screenshot {region;zoom} ->
+      Option.to_list (Option.map (fun region -> "region",region_to_json region) region)
+      @ Option.to_list (Option.map (fun zoom -> "zoom",`Float zoom) zoom)
+    | Wait_for_timeout milliseconds|Wait_for_quiet milliseconds -> ["milliseconds",`Float milliseconds]
     | Keyboard_type text | Keyboard_insert_text text -> ["text",string text]
     | Keyboard_paste {text;html} -> ["text",string text]
         @ Option.to_list (Option.map (fun html -> "html",string html) html)

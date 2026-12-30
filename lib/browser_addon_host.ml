@@ -353,6 +353,7 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
         "ego Space %s did not open within %.0f seconds, the window a take_over is answered in. What this call attached, if anything, is being detached. An ego installation that has not answered its start holds the others back; BrowserTabs mode=connections lists it"
         (quoted name) window))
 type receipt = {binding:Browser_binding.t;data:Yojson.Safe.t;
+  pictures:Llm_provider.Types.content_block list;
   raw_result:Mcp_protocol.Mcp_types.tool_result}
 let goal_space t ~goal_id = Browser_goal_space.find t.config ~goal_id
 let goal_space_service t installation =
@@ -392,13 +393,17 @@ let route_arguments = function
   | Browser_lane.Live_route client -> ["lane",`String "live"] @
       (match client with None -> []|Some id -> ["clientId",`String (Browser_lane.client_id_to_string id)])
 (* The worker states no browser identity; the receipt names the browser the
-   host chose, in success and failure alike. *)
+   host chose, in success and failure alike. The pictures after its text keep
+   their places. *)
 let stamp binding (result : Mcp_protocol.Mcp_types.tool_result) =
   match result.structured_content,Browser_binding.to_json binding with
   | Some (`Assoc fields),`Assoc identity ->
       let data=`Assoc (fields @ identity) in
+      let images=List.filter (fun (content:Mcp_protocol.Mcp_types.tool_content) -> match content with
+        | ImageContent _ -> true
+        | TextContent _|AudioContent _|ResourceContent _|ResourceLinkContent _ -> false) result.content in
       {result with structured_content=Some data;
-        content=[Mcp_protocol.Mcp_types.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}]}
+        content=Mcp_protocol.Mcp_types.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}::images}
   | (None|Some _),_ -> result
 let selection_detail ~clients error = `Assoc ["error",Browser_selection.error_to_json error;
   "clients",`List (List.map Browser_lane.client_json clients)]
@@ -590,7 +595,20 @@ let command t ~arguments =
       ~class_:Tool_result.Workflow_rejection ~effect_disposition:Tool_result.Proven_pre_effect detail)
   | Ok (preference,verb,required_actions,upload_id) ->
       dispatch ?upload_id ~required_actions t ~preference verb ~start_time |> Result.map snd
-let issue ?goal_space ?upload_paths ?(required_actions=[]) t ~preference verb =
+(* What a failed reply says went wrong. *)
+let reply_error = function
+  | Browser_addon_wire.Issue_result (Ok (Browser_lane.Answered (`Assoc payload))) ->
+      (match List.assoc_opt "error" payload with
+       | Some (`String error) -> error
+       | Some _|None -> "The browser did not say why.")
+  | Issue_result (Ok (Answered _)) -> "The browser's answer is not an object."
+  | Issue_result (Ok (Refused detail|Rejected_before_effect detail)) | Service_refusal {message=detail;_} -> detail
+  | Issue_result (Ok Lane_absent) -> "The browser is not here."
+  | Issue_result (Ok Timed_out) -> "The browser did not answer in time."
+  | Issue_result (Error selection) -> Browser_lane.selection_error_message selection
+  | Receipt|Snapshot_result _|Download_reply _|Poll_result _ -> "The browser worker answered another request."
+let issue ?goal_space ?upload_paths ?(required_actions=[])
+    ?(store_picture=fun _ -> Error "this caller has no Keeper to keep it for") t ~preference verb =
   let start_time=Tool_timing.start () in
   let fail ?metadata ?(data=`Null) ~class_ ~effect_disposition message =
     Error (Tool_result.make_err ~tool_name:Browser_addon_tool.definition.name ~start_time
@@ -645,26 +663,36 @@ let issue ?goal_space ?upload_paths ?(required_actions=[]) t ~preference verb =
       | Error error -> fail ~class_:Tool_result.Dependency_unavailable ~effect_disposition:Tool_result.Proven_pre_effect
           (match error with Browser_addon_client.Unavailable detail|Outcome_unknown detail -> detail) in
   let* binding,result=invoke ?upload_id:(Option.map fst upload_id) t served binding verb ~start_time in
+  let result,pictures=match verb with
+    | Browser_lane.Page_native_workflow _ -> Browser_workflow_pictures.receive ~store:store_picture result
+    | Tabs_list|Page_read _|Page_document _|Page_downloads _|Page_cookies _|Page_network _|Page_console _|Page_capture _
+    | Page_scene _|Page_snapshot _|Page_interact _|Page_goto _|Page_elements _|Page_act _|Page_context _ -> result,[] in
   let raw=Mcp_protocol.Mcp_types.tool_result_to_yojson result in
+  let reply=
+    let* value=Option.to_result ~none:"browser command lacks structured content" result.structured_content in
+    let* _=Lane_addon_action.canonical value in
+    let* fields=match value with `Assoc fields -> Ok fields|_ -> Error "browser command receipt must be an object" in
+    let identity_keys=["browserSelection";"browserConnection"] in
+    Browser_addon_wire.reply_of_json (`Assoc (List.filter (fun (key,_) -> not (List.mem key identity_keys)) fields)) in
   if result.is_error=Some true then
     let class_,effect_disposition=Lane_addon_tool_result.failure result in
     let lead=match effect_disposition with
       | Tool_result.Proven_pre_effect -> "Browser command was refused before any effect. "
       | Tool_result.Proven_post_effect -> "Browser command failed after part of its effect; inspect its receipt before further input. "
       | Tool_result.Effect_outcome_unknown -> "Browser command failed and its effect is unknown; inspect its receipt before further input. " in
-    fail ?metadata:result._meta ~data:raw ~class_ ~effect_disposition
-      (lead ^ Agent_core.Mcp.text_of_tool_result result)
+    (* The reply holds its receipt twice, as text and as a value. The failure
+       holds it once, as its data, so that the model reads it once. *)
+    let detail,data=match reply,result.structured_content with
+      | Ok reply,Some receipt -> reply_error reply,receipt
+      | Ok _,None|Error _,_ -> Agent_core.Mcp.text_of_tool_result result,raw in
+    fail ?metadata:result._meta ~data ~class_ ~effect_disposition (lead ^ detail)
   else
   let decode ()=
-    let* value=Option.to_result ~none:"browser command lacks structured content" result.structured_content in
-    let* _=Lane_addon_action.canonical value in
-    let* fields=match value with `Assoc fields -> Ok fields|_ -> Error "browser command receipt must be an object" in
-    let identity_keys=["browserSelection";"browserConnection"] in
-    let* reply=Browser_addon_wire.reply_of_json (`Assoc (List.filter (fun (key,_) -> not (List.mem key identity_keys)) fields)) in
+    let* reply=reply in
     match reply with
     | Browser_addon_wire.Issue_result (Ok (Browser_lane.Answered (`Assoc payload))) ->
         (match List.assoc_opt "ok" payload,List.assoc_opt "data" payload with
-         | Some (`Bool true),Some data -> Ok {binding;data;raw_result=result}
+         | Some (`Bool true),Some data -> Ok {binding;data;pictures;raw_result=result}
          | (None|Some _),(None|Some _) -> Error "browser success receipt lacks ok/data")
     | Issue_result (Ok (Answered _|Lane_absent|Timed_out|Refused _|Rejected_before_effect _)|Error _)
     | Service_refusal _|Receipt|Snapshot_result _|Download_reply _|Poll_result _ -> Error "unexpected successful browser command receipt" in

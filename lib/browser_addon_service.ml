@@ -129,13 +129,14 @@ module For_testing = struct
   let handle_dispatch = handle_dispatch
   let serve_with_dispatch = serve_with_dispatch
 end
-let mcp owner =
+let mcp ~max_reply_bytes owner =
+  let invoke=Browser_addon_tool.invoke ~owner ~max_reply_bytes in
   let schema = `Assoc ["type",`String "object";"properties",`Assoc [
     "binding",`Assoc ["type",`String "object"];
     "sources",`Assoc ["type",`String "array"]]] in
   Server.create ~name:"masc-browser-addon" ~version:Build_version.current ()
   |> Server.add_tool Browser_addon_tool.definition (fun _context _name arguments ->
-    Ok (Browser_addon_tool.invoke ~owner ~principal:Lane_addon_call_context.Anonymous
+    Ok (invoke ~principal:Lane_addon_call_context.Anonymous
       (Option.value ~default:(`Assoc []) arguments)))
   |> Server.tool Lane_addon_call_context.tool_name
     ~description:"Private host caller-context port; never export it to a model."
@@ -144,8 +145,8 @@ let mcp owner =
         | Some arguments -> Lane_addon_call_context.of_json arguments in
       match call with
       | Ok call when call.tool=Browser_addon_tool.definition.name && Option.is_none call.controller ->
-          Ok (Browser_addon_tool.invoke ~owner ~principal:call.principal call.arguments)
-      | Ok _|Error _ -> Ok (Browser_addon_tool.invoke ~owner ~principal:Lane_addon_call_context.Anonymous (`Assoc [])))
+          Ok (invoke ~principal:call.principal call.arguments)
+      | Ok _|Error _ -> Ok (invoke ~principal:Lane_addon_call_context.Anonymous (`Assoc [])))
   |> Server.tool "lane_observe" ~description:"Read the browser worker's connection and input activity snapshot."
     ~input_schema:schema (fun _context _name _arguments ->
       match Browser_addon_observation.of_snapshot ~observed_at:(Time_compat.now ()) (Owner.snapshot owner) with

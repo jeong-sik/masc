@@ -255,6 +255,97 @@ let test_native_browser_screenshot_artifact_scope () =
         assert ((capture options).disposition <> Tool_result.Completed ());
         assert (list_meta_files () = stored))))
 
+(* What a workflow's screenshot steps took, from the browser worker to the model
+   that asked for them and to the files it can open again. *)
+let test_workflow_pictures_reach_the_model () =
+  with_temp_base (fun base_path ->
+    let module Pictures = Masc.Browser_workflow_pictures in
+    let config = Masc.Workspace.default_config base_path in
+    let meta = make_meta "workflow-pictures" in
+    let png ~width ~height =
+      Result.get_ok (Rgb_png.encode ~width ~height ~rgb:(String.make (3 * width * height) 'x')) in
+    let first = png ~width:3 ~height:2 and second = png ~width:5 ~height:4 in
+    let client_id = Result.get_ok (Browser_lane.client_id_of_string "30000000-0000-4000-8000-000000000052") in
+    let client : Browser_lane.client_info = {client_id;browser=Ego_lite;version="fixture";
+      transport=Ego_task_space;engine_version="155.0.1";space=Some {id=52;name="fixture Space"}} in
+    let place : Pictures.place = {url="https://example.org/form";title="Form";
+      viewport={document_id="d1";width=800.;height=600.;scroll_x=0.;scroll_y=120.};
+      region={x=40.;y=80.;width=3.;height=2.};clicks=[0]} in
+    let taken = [Pictures.taken ~index:1 (Ok place) (Ok first);
+      Pictures.taken ~index:2 (Ok place) (Error "ego wrote no screenshot file");
+      Pictures.taken ~index:4 (Error "the page moved while the picture was taken") (Ok second)] in
+    let outcome = ref [] in
+    let respond ~route:_ = function
+      | Browser_lane.Page_native_workflow _ ->
+        Browser_lane.Answered (`Assoc (!outcome @ ["data",
+          `Assoc (("tabId",`Int 73)::("action",`String "workflow")::Pictures.fields taken)]))
+      | _ -> failwith "unexpected browser command" in
+    let request = `Assoc ["clientId",`String (Browser_lane.client_id_to_string client_id);
+      "tabId",`Int 73;"expectedUrl",`String "https://example.org/form";"action",`String "workflow";
+      "steps",`List (List.map (fun method_ -> `Assoc ["method",`String method_])
+        ["title";"screenshot";"screenshot";"url";"screenshot"])] in
+    let pictures receipt = Yojson.Safe.Util.(receipt |> member "pictures" |> to_list) in
+    (* Every entry keeps its place. The two that hold a picture name its file. *)
+    let kept receipt = match pictures receipt with
+      | [one;absent;two] ->
+        assert (List.map (Yojson.Safe.Util.member "index") [one;absent;two] = [`Int 1;`Int 2;`Int 4]);
+        assert (Yojson.Safe.Util.member "artifact" absent = `Null);
+        assert (Yojson.Safe.Util.member "unavailable" absent = `String "ego wrote no screenshot file");
+        [one;two]
+      | _ -> failwith "a screenshot step lost its entry" in
+    let hides_pixels text = List.for_all (fun bytes ->
+      not (String_util.contains_substring text (Base64.encode_string bytes))) [first;second] in
+    Eio_main.run (fun env ->
+      Time_compat.set_clock (Eio.Stdenv.clock env);
+      Browser_addon_fixture.with_workers ~env ~config
+        ~workers:[{serves=Browser_lane.Backend.Ego;clients=[client];exports=true}]
+        ~respond:(fun ~serves:_ ~route verb -> respond ~route verb) (fun _workers ->
+        reinit_vision_runtime_from_stack ();
+        let run () = Masc.Keeper_tool_in_process_runtime.handle_browser_interact_with_outcome ~config ~meta ~args:request in
+        let opens_again entry bytes =
+          let read = Masc.Keeper_image_read.handle ~config ~meta
+            ~args:(`Assoc ["artifact",Yojson.Safe.Util.member "artifact" entry]) () in
+          match read.content_blocks with
+          | Some [Llm_provider.Types.Text _;Llm_provider.Types.Image {source=Base64 data;_}] ->
+            assert (Base64.decode_exn data = bytes)
+          | _ -> failwith "a workflow's picture cannot be opened again" in
+        outcome := ["ok",`Bool true];
+        let done_ = run () in
+        assert (done_.disposition = Tool_result.Completed ());
+        assert (hides_pixels done_.raw_output);
+        let entries = kept (Option.get done_.data) in
+        (* A reply to Slack posts the files a call made. The Keeper only looked at these. *)
+        assert (done_.made_attachments = []);
+        assert (List.map (fun entry -> Yojson.Safe.Util.(member "width" entry,member "height" entry)) entries
+                = [(`Int 3,`Int 2);(`Int 5,`Int 4)]);
+        List.iter2 opens_again entries [first;second];
+        (* The model reads the receipt, then each picture under the line that
+           names the file its entry names. *)
+        (match done_.content_blocks with
+         | Some [Text receipt;Text one;Image {source=Base64 image_one;_};Text two;Image {source=Base64 image_two;_}] ->
+           assert (Some (Yojson.Safe.from_string receipt) = done_.data);
+           assert (List.map Base64.decode_exn [image_one;image_two] = [first;second]);
+           List.iter2 (fun line entry ->
+             assert (String_util.contains_substring line (assoc_string "attachment_id" entry))) [one;two] entries
+         | _ -> failwith "the model was not shown the workflow's pictures in step order");
+        (* A caller with no Keeper sees them too, and is told that none was kept. *)
+        (match Masc.Browser_addon_tools.handle ~config ~access:Masc.Lane_addon_sources.Operator_configuration
+            ~principal:Lane_addon_call_context.Operator ~reserved:[] ~keeper_name:None
+            ~tool:Masc.Browser_capabilities.Interact ~tool_name:"masc_browser_interact" ~start_time:(Tool_timing.start ())
+            request with
+         | Tool_result.Completed {content_blocks=Some [Text _;Text _;Image _;Text _;Image _];data;_},[] ->
+           assert (List.for_all (fun entry -> Yojson.Safe.Util.member "notStored" entry <> `Null) (kept data))
+         | (Tool_result.Completed _|Deferred _|Failed _),_ -> failwith "a caller without a Keeper lost the pictures");
+        (* A failure shows the model no media, so its receipt names the files. *)
+        outcome := ["ok",`Bool false;"error",`String "the last step failed"];
+        let stopped = run () in
+        assert (stopped.disposition = Tool_result.Failed Tool_result.Workflow_rejection);
+        let data = Option.get stopped.data in
+        assert (hides_pixels (Yojson.Safe.to_string data));
+        let entries = kept Yojson.Safe.Util.(data |> member "answer" |> member "payload" |> member "data") in
+        assert (stopped.made_attachments = []);
+        List.iter2 opens_again entries [first;second])))
+
 let test_browser_screenshot_preserves_space () =
   with_temp_base (fun base_path ->
     let space : Browser_lane.ego_space = {id=51;name="SDK Space"} in
@@ -314,6 +405,7 @@ let suites =
     , [ Alcotest.test_case "browser screenshot reaches vision reader" `Quick test_browser_screenshot_reaches_vision_reader
       ; Alcotest.test_case "browser screenshot preserves space" `Quick test_browser_screenshot_preserves_space
       ; Alcotest.test_case "native browser screenshot artifact scope" `Quick test_native_browser_screenshot_artifact_scope
+      ; Alcotest.test_case "workflow pictures reach the model" `Quick test_workflow_pictures_reach_the_model
       ; Alcotest.test_case "browser screenshot rejects invalid client" `Quick test_browser_screenshot_rejects_invalid_client
       ; Alcotest.test_case "browser screenshot rejects invalid observation" `Quick test_browser_screenshot_rejects_invalid_observation
       ; Alcotest.test_case "browser screenshot rejects bad pixels" `Quick test_browser_screenshot_rejects_bad_pixels

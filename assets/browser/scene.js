@@ -56,7 +56,7 @@ function browserScene(args) {
       ids:new WeakMap(), nodes:new Map(), links:new Map(), labels:new Map()};
     window[key] = state;
   }
-  if (args.mode === 'viewport') return {documentId:state.id,width:innerWidth,height:innerHeight,scrollX,scrollY};
+  if (args.mode === 'viewport') return {documentId:state.id,width:window.innerWidth,height:window.innerHeight,scrollX:window.scrollX,scrollY:window.scrollY};
   // Weak references preserve identity through reordering without retaining
   // detached page nodes for the lifetime of a single-page application.
   for (const [id, ref] of state.nodes) if (!ref.deref()?.isConnected) {
@@ -137,7 +137,7 @@ function browserScene(args) {
   const view = args.view === undefined ? 'content' : args.view;
   if (view !== 'content' && view !== 'regions') throw new Error('unknown_scene_view');
   const scene = {schema:'masc.browser.scene.v1',documentId:state.id,url:location.href,title:document.title,
-    viewport:{width:innerWidth,height:innerHeight,scrollX,scrollY},nodes,chars:0,truncated:false,
+    viewport:{width:window.innerWidth,height:window.innerHeight,scrollX:window.scrollX,scrollY:window.scrollY},nodes,chars:0,truncated:false,
     scope:args.scope || null,view,
     coverage:'top-document DOM geometry; no paint-order, occlusion, pseudo-element or shadow-tree completeness'};
   const encoder = new TextEncoder();
@@ -159,7 +159,7 @@ function browserScene(args) {
   };
   const visible = element => rendered(element) && css(element).visibility === 'visible';
   const boxes = (rects, element) => {
-    let left=0,top=0,right=innerWidth,bottom=innerHeight;
+    let left=0,top=0,right=window.innerWidth,bottom=window.innerHeight;
     for (let ancestor=element; ancestor; ancestor=ancestor.parentElement) {
       const style=css(ancestor);
       const clipsX=['auto','scroll','hidden','clip'].includes(style.overflowX);

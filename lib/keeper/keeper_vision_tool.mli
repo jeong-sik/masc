@@ -128,8 +128,8 @@ val store_frame
   -> string
   -> (Attachment_store.meta, string) result
 (** Store a transient lane/browser frame in {!Attachment_store}, as an
-    [Ephemeral] attachment of this Keeper. A tool that stored the bytes names
-    the attachment among those it made. *)
+    [Ephemeral] attachment of this Keeper. A tool whose frame the reply should
+    carry names the attachment among those it made. *)
 
 val store_kept
   :  ?base_path:string

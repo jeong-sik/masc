@@ -153,7 +153,9 @@ For example, its JSON body can be:
 {"command":{"verb":"tabs.list","args":{}}}
 ```
 
-The HTTP response's `data` is the original MCP tool result. Check its `isError`,
+The HTTP response's `data` is the original MCP tool result. The pictures of a
+workflow are image blocks after its text, and each entry of `pictures` names its
+block by position (`content`). Check the result's `isError`,
 `structuredContent` and `_meta` before further input; an accepted HTTP request
 does not mean the browser operation succeeded. This endpoint accesses shared
 installations only and uses their selected input/output hooks. A workflow that

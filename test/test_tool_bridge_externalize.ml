@@ -100,6 +100,35 @@ let test_keeper_execution_retains_multimodal_producer_output () =
   Alcotest.(check bool) "plain text remains plain text" true
     ((Masc.Keeper_tool_execution.success "text").content_blocks = None)
 
+(* A model given blocks reads those and not [content], so the ceiling has to
+   hold for the text among them. *)
+let test_media_result_keeps_to_the_text_ceiling () =
+  with_temp_base_path (fun base_path ->
+    let data = `Assoc [ "rows", `String (String.make 1_024 'r') ] in
+    let text = Yojson.Safe.to_string data in
+    let image = Llm_provider.Types.(Image { media_type = "image/png"; source = Base64 "c2NyZWVu" }) in
+    let result = Tool_result.make_ok ~tool_name:"machine_screen"
+        ~start_time:(Tool_timing.start ()) ~data
+        ~content_blocks:[ Llm_provider.Types.Text text; image ] () in
+    let shown threshold_bytes =
+      match B.to_agent_core_typed_result ~base_path
+              ~model_projection:(O.Store_above { threshold_bytes }) result with
+      | Ok { content_blocks = Some [ Llm_provider.Types.Text shown; media ]; _ } ->
+        Alcotest.(check bool) "the media is untouched" true (media = image);
+        shown
+      | Ok _ -> Alcotest.fail "the result lost its text or its media"
+      | Error { message; _ } -> Alcotest.fail message
+    in
+    Alcotest.(check string) "text at the ceiling is shown whole" text
+      (shown (String.length text));
+    match O.decode_from_agent_core (shown (String.length text - 1)) with
+    | O.Not_marker | O.Invalid_marker _ -> Alcotest.fail "text over the ceiling reached the model"
+    | O.Decoded reference ->
+      (match Tool_blob_store.fetch (Tool_blob_store.create ~base_path) ~sha256:reference.sha256 with
+       | Ok (Some stored) -> Alcotest.(check string) "the whole text can still be read" text stored
+       | Ok None -> Alcotest.fail "the stored text is absent"
+       | Error error -> Alcotest.fail (Tool_blob_store.fetch_error_to_string error)))
+
 let test_to_agent_core_typed_small_inlined () =
   let small = "small ok" in
   match B.to_agent_core_typed_result (tool_ok ~tool_name:"test" small) with
@@ -968,6 +997,8 @@ let () =
             test_to_agent_core_dependency_failure_carries_no_replay_hint;
           Alcotest.test_case "failure class reaches the model" `Quick
             test_failure_class_reaches_the_model;
+          Alcotest.test_case "a result with media keeps to the text ceiling" `Quick
+            test_media_result_keeps_to_the_text_ceiling;
           Alcotest.test_case "Keeper execution retains multimodal output" `Quick
             test_keeper_execution_retains_multimodal_producer_output;
           Alcotest.test_case "round-trip through AGENT_CORE" `Quick

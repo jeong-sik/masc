@@ -183,13 +183,15 @@ let answer_result ~lane ~tool_name ~start_time answer =
   | B.Lane_absent -> failed (Printf.sprintf "the %s browser lane is absent" (B.Lane_name.to_wire lane))
   | B.Timed_out -> failed "the browser lane did not answer in time; the dispatched outcome is unknown"
   | B.Rejected_before_effect reason | B.Refused reason -> failed reason
-(* A worker states no browser identity; the host adds the one it chose. *)
+(* A worker states no browser identity; the host adds the one it chose. A
+   workflow's pictures leave it as image blocks after the receipt. *)
 let response ~route verb answer =
-  let data=W.reply_to_json (W.Issue_result (Ok answer)) in
+  let data,images=Browser_workflow_pictures.send ~room:max_int (W.reply_to_json (W.Issue_result (Ok answer))) in
   let typed=answer_result ~lane:(B.route_lane_name route)
     ~tool_name:(B.verb_to_string verb) ~start_time:(Tool_timing.start ()) answer in
   Mcp_protocol.Mcp_types.tool_result_to_yojson {
-    content=[];is_error=Some (Tool_result.is_failed typed);structured_content=Some data;
+    content=Mcp_protocol.Mcp_types.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}::images;
+    is_error=Some (Tool_result.is_failed typed);structured_content=Some data;
     _meta=Lane_addon_tool_result.metadata typed}
 (* The PATH that finds the native launcher, the Eio test context and the
    workspace for every worker of one run. [root] is removed only once every

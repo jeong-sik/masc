@@ -71,7 +71,8 @@ function mascRecordNetwork(state, event) {
         }
       } else if (open !== undefined) return malformed('a second start without a redirect');
       const row = {id: params.requestId, method: request.method, url: url.url, urlCut: url.cut,
-        timestamp: Math.floor(params.wallTime * 1000), requestHeaders, state: 'pending'};
+        timestamp: Math.floor(params.wallTime * 1000), requestHeaders, state: 'pending',
+        type: params.type, frame: params.frameId, loader: params.loaderId, lost: false};
       state.rows.push(row);
       state.open.set(params.requestId, row);
       if (state.rows.length > mascNetworkRules.requests) {
@@ -111,15 +112,38 @@ function mascRecordNetwork(state, event) {
     }
   }
 }
+// Chromium may never say how a request ended once its document was replaced.
+// A new main document replaces every document that was in the old one.
+function mascReplaceDocument(state, frame) {
+  if (frame === null || typeof frame !== 'object') return;
+  for (const row of state.open.values())
+    if (row.loader !== frame.loaderId && (frame.parentId === undefined || row.frame === frame.id)) row.lost = true;
+}
+// The requests that the page draws from: the newest, and those not finished.
+// The browser takes a script or a picture to its end by itself. A page may read
+// the answer to its own request for ever, or never, so for that one the answer
+// is the end. It is for a document as well: from then on the document says how
+// far it is, and one from another site ends where this page is not told.
+function mascPageRequests(state) {
+  const answered = ['Document', 'XHR', 'Fetch'], parts = ['Stylesheet', 'Script', 'Image', 'Font', ...answered];
+  const rows = state.rows.filter(row => parts.includes(row.type));
+  return {newest: rows[rows.length - 1], open: rows.filter(row => state.open.get(row.id) === row && !row.lost
+    && !(answered.includes(row.type) && row.response !== undefined))};
+}
 // A console read passes capture: the events of the methods it names are the
 // ones its own Runtime.enable caused, so they go to it and not to the rest.
 async function mascDrainPage(page, capture) {
   const state = mascPageEventState(page);
   const drained = await page.events();
   if (!Array.isArray(drained)) throw new Error('ego returned a non-array event buffer');
-  if (drained.length >= mascNetworkRules.egoBuffer) state.fullBufferReads++;
+  if (drained.length >= mascNetworkRules.egoBuffer) {
+    state.fullBufferReads++;
+    // The end of a request that was already open may be among the dropped events.
+    for (const row of state.open.values()) row.lost = true;
+  }
   for (const event of drained) {
     const method = event !== null && typeof event === 'object' && typeof event.method === 'string' ? event.method : '';
+    if (method === 'Page.frameNavigated') mascReplaceDocument(state, event.params?.frame);
     if (method.startsWith('Network.')) mascRecordNetwork(state, event);
     else if (capture !== undefined && capture.methods.includes(method)) capture.events.push(event);
     else state.pending.push(event);

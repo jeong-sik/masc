@@ -1,6 +1,6 @@
 /** A draft beside its parent or another version of the same design. */
 
-import { useEffect, useLayoutEffect, useState, type ChangeEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
 import './design-draft.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
@@ -23,7 +23,7 @@ import { DesignWord } from './design-pinning'
 import { ReferenceEditor, referenceOf, type Reference, type ReferenceImage } from './design-reference'
 import { RevisionRequest } from './design-revision'
 import { useSheets } from './design-sheets'
-import { DesignStage, selectableSheets } from './design-stage'
+import { besideDrafts, DesignStage, selectableSheets } from './design-stage'
 import { troubleIn, type Design } from './design-store'
 
 /** In the order in which they stand there. */
@@ -98,9 +98,15 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
     if (next !== view.scrollTop) view.scrollTop = next
   }, [open, stage, displayed, height, pane, zoom])
 
-  /** The studio made another draft of one that is on display. */
+  const onDisplay = useRef<number | null>(null)
+  useEffect(() => {
+    onDisplay.current = draft.n
+    return () => { onDisplay.current = null }
+  }, [draft.n])
+  /** The studio made another draft of one that was on display. A person who went elsewhere since then stays there. */
   const goTo = async (made: number, from: number) => {
     await board.store.readDesign(design.design)
+    if (onDisplay.current !== draft.n) return
     setOpen(null)
     pinning.point(null)
     navigate(designDraftLink(installationId, design.design, made, { compare: from, frame }))
@@ -149,7 +155,7 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
         ${image && html`<span>참고 원본 ${image.width} × ${image.height}px</span>`}
       </p>
     <//>
-    <footer className="db-beam">
+    <footer className="db-beam" ...${besideDrafts(stand, pinning)}>
       <${DesignWord} pinning=${pinning} />
       ${!pinning.pointed && inspecting && html`
         <${ElementPicker} pinning=${pinning} choices=${choices} onClose=${() => setOpen(null)} />`}

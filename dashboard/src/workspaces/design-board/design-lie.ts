@@ -37,6 +37,16 @@ export function seatsFor(width: number, page: number, count: number): number {
 /** The width of one place. Drafts beside each other touch; a draft alone has the whole width. */
 export const paneFor = (width: number, page: number, seats: number) => (seats === 1 ? width : Math.min(width / seats, page))
 
+/** So wide is the panel about an element, where it stands beside the drafts. */
+export const PANEL = 320
+
+/** Where the middle of the drafts is that stand on a stage, and whether that panel has room at their right. They lie there from the start
+ *  as if it was open, so that it moves nothing when it comes. */
+export function groundFor(stage: number, across: number, hasPanel: boolean): { readonly middle: number; readonly hasSide: boolean } {
+  const hasSide = hasPanel && stage - across >= PANEL
+  return { hasSide, middle: hasSide ? Math.min(stage / 2, stage - PANEL - across / 2) : Math.max(stage, across) / 2 }
+}
+
 /** How large the pages are drawn: as their panes allow, or at so many screen pixels to one of the page. */
 export type ZoomMode = 'fit' | number
 

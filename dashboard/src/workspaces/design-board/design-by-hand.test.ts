@@ -7,8 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import answers from '../../api/fixtures/design-studio-answers.json'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
-import { designDraftLink } from '../../routes/paths'
-import { currentRoute, resetRouterForTests } from '../../routes/router'
+import { designDraftLink, designStoryLink } from '../../routes/paths'
+import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, designStudio, type Between } from '../../test-support/design-worker'
 import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
@@ -113,8 +113,8 @@ function gates() {
 }
 
 /** Draft 4 is on display, and the studio has told what is in it. */
-async function openDraft() {
-  resetRouterForTests(designDraftLink(board, 'slow-bread', 4, { frame: '390' }))
+async function openDraft(frame = '390') {
+  resetRouterForTests(designDraftLink(board, 'slow-bread', 4, { frame }))
   render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${board} />`)
   const drawing = await screen.findByAltText('시안 4 시안')
   fireEvent.pointerEnter(drawing)
@@ -198,6 +198,33 @@ it('gives an element what the panel says, and takes that back step by step witho
   fireEvent.keyDown(field('폭'), { key: 'Escape' })
   expect(field('폭').value).toBe('200')
   expect(asked).toHaveLength(2)
+})
+
+it('leaves a person where they went while their draft was made', async () => {
+  studioDraws()
+  const draws = between, gate = gates()
+  between = async (path, body) => {
+    const { action } = body.arguments as { readonly action: { readonly kind?: string } }
+    if (action.kind === 'hand_apply') await gate.wait()
+    return draws(path, body)
+  }
+  drag(await openDraft(), [100, 50], [120, 62])
+  await waitFor(() => expect(shown()).toBe(FIRST_TRY))
+  await press('새 시안으로 만들기')
+  await screen.findByRole('button', { name: '만드는 중' })
+  act(() => { navigate(designStoryLink(board, 'slow-bread')) })
+  await gate.next()
+  await screen.findByRole('heading', { name: '시안 5' })
+  expect(currentRoute.peek().query).not.toHaveProperty('draft')
+})
+
+it('asks for nothing larger than what the studio draws', async () => {
+  const asked = studioDraws()
+  fireEvent.click(await openDraft(), mouse(100, 50))
+  await press('직접 고치기')
+  type('폭', '900000')
+  type('X', '-900000')
+  await waitFor(() => expect(asked.at(-1)).toEqual([given('e2', { width: 100_000, moved: { x: -100_000, y: 0 } })]))
 })
 
 it('counts from the box around an element when the person chooses that', async () => {
@@ -339,6 +366,16 @@ it('shows the draft as it is while the person leaves a word about it', async () 
   // The changes are still there.
   await press('직접 고치기')
   expect(shown()).toBe(FIRST_TRY)
+})
+
+it.each([['390', true], ['1440', false]] as const)('has the panel beside a page of %s only if that leaves room for it', async (frame, isBeside) => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1232)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1232)
+  studioDraws()
+  fireEvent.click(await openDraft(frame), mouse(100, 50))
+  await press('직접 고치기')
+  const panel = screen.getByRole('group', { name: '요소 고치기' })
+  expect(panel.closest('[data-beside]') !== null).toBe(isBeside)
 })
 
 it('has a draft of an older studio measured again before it offers what an element can be given', async () => {

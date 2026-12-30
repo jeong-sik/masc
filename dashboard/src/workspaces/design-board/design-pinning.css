@@ -282,6 +282,44 @@
   transform: scale(0.94);
 }
 
+/* Where the drafts leave room for it, the panel about an element stands at their right, and they stay in sight as they are. */
+.db-beam[data-beside] {
+  position: static;
+  padding-inline-end: var(--db-panel);
+}
+
+.db-room .db-beam[data-beside] > :is(.db-by-hand, .db-pin-editor, .db-said) {
+  position: absolute;
+  z-index: 3;
+  inset: 0 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: var(--db-panel);
+  max-height: none;
+  align-content: start;
+  align-items: start;
+  padding-bottom: var(--sp-4);
+  background: var(--db-beam);
+  box-shadow: -1px 0 0 rgb(0 0 0 / 0.14);
+  animation: none;
+}
+
+.db-beam[data-beside] .db-say {
+  flex-wrap: wrap;
+}
+
+.db-beam[data-beside] .db-say > .db-words {
+  flex-basis: 100%;
+}
+
+.db-beam[data-beside] .db-say > .db-key {
+  flex: 1;
+}
+
+.db-view[data-beside] :is(.db-cushion, .db-help-popover) {
+  right: calc(var(--db-panel) + 14px);
+}
+
 @container db-room (width >= 720px) {
   .db-ready-word {
     flex: 0 1 auto;

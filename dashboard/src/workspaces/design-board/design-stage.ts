@@ -6,7 +6,7 @@ import { html } from '../../lib/html'
 import type { Shot } from './design-answers'
 import { useBench } from './design-by-hand-stage'
 import { received } from './design-leaf'
-import { scaleFor } from './design-lie'
+import { PANEL, scaleFor } from './design-lie'
 import { Near } from './design-near'
 import { usePinch } from './design-pinch'
 import type { DraftPage, Shelf } from './design-pictures'
@@ -235,7 +235,7 @@ function Seam({ stand, place, names }: { stand: Stand; place: number; names: str
   return html`
     <button
       type="button" className="db-seam" aria-label=${`누르고 있는 동안 ${names} 자리 바꾸기`} title="누르고 있으면 서로 바뀝니다 (스페이스)"
-      style=${{ left: (stand.width - stand.seats * stand.pane) / 2 + (place + 1) * stand.pane }}
+      style=${{ left: stand.middle + (place + 1 - stand.seats / 2) * stand.pane }}
       ...${holding(() => stand.trade(place), stand.letGo)}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5h14m0 0-4-4m4 4-4 4M20 15.5H6m0 0 4-4m-4 4 4 4" /></svg>
@@ -260,6 +260,10 @@ function Cushion({ stand, sheet, pinning }: { stand: Stand; sheet: DraftSheet; p
     </button>`
 }
 
+/** Says to the styles that the panel about an element is open beside the drafts now, and how wide it is. */
+export const besideDrafts = ({ hasSide }: Stand, { pointed }: Pinning) =>
+  hasSide && pointed !== null ? { 'data-beside': true, style: { '--db-panel': `${PANEL}px` } } : {}
+
 /** The comparison behind the curtain is visible but cannot take a pin. */
 export const selectableSheets = ({ overlayPair, standing }: Stand) => overlayPair ? [overlayPair[1]] : standing
 
@@ -275,7 +279,7 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
   /** What stands above the drafts. */
   children: ReactNode
 }) {
-  const { view, seats, width, pane, slot, scale, panning, overlayPair } = stand
+  const { view, seats, width, pane, slot, middle, hasSide, scale, panning, overlayPair } = stand
   usePinch(stand)
   const isOverlay = overlayPair !== null
   const compareSheet = overlayPair !== null ? sheets[overlayPair[0]] : undefined
@@ -317,7 +321,7 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
   const activeSingleIndex = stand.standing[0]
 
   return html`
-    <div className="db-view" data-pins-hidden=${stand.pinsHidden ? 'true' : undefined}>
+    <div className="db-view" data-pins-hidden=${stand.pinsHidden ? 'true' : undefined} ...${besideDrafts(stand, pinning)}>
       ${isOverlay && compareSheet !== undefined && primarySheet !== undefined && html`
         <${OverlayControls} stand=${stand} compare=${compareSheet} primary=${primarySheet} />`}
       <div
@@ -329,14 +333,14 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
         role="region" aria-label="시안" tabIndex=${0}
       >
         <div className="db-ground" style=${{ width: groundWidth }}>
-          <header className="db-asked" style=${{ width }}>${children}</header>
+          <header className="db-asked" style=${{ width: hasSide ? width - PANEL : width }}>${children}</header>
           <div className="db-lying" style=${{ height: tall * scale + UNDER_THE_END }}>
             ${stops.map(place => html`<i key=${`stop-${place}`} className="db-stop" style=${{ width, left: place * width }} />`)}
             ${isOverlay && primarySheet !== undefined && primaryIndex !== undefined
               ? html`
                 <${Pane}
                   key=${primarySheet.draft ?? 'reference'} shelf=${shelf} sheet=${primarySheet}
-                  paneWidth=${slot} left=${Math.max(0, (groundWidth - slot) / 2)} inert=${false}
+                  paneWidth=${2 * middle} left=${0} inert=${false}
                   stand=${stand} pinning=${pinning} overlay=${compareSheet}
                 >${foot(primaryIndex)}<//>`
               : sheets.map((sheet, index) => {
@@ -351,7 +355,7 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
                     left = isActive ? Math.max(0, (groundWidth - slot) / 2) : groundWidth + (place + 1) * slot
                     inert = !isActive
                   } else {
-                    paneWidth = pane
+                    paneWidth = 2 * middle
                     left = place * pane
                     inert = false
                   }
@@ -359,7 +363,7 @@ export function DesignStage({ shelf, sheets, tall, stand, pinning, foot, childre
                   paneWidth = slot
                   // The drafts that do not stand lie beyond the right edge: decoded, and there in the next frame when one is brought.
                   left = place < seats
-                    ? (groundWidth - seats * slot) / 2 + place * slot
+                    ? middle + (place - seats / 2) * slot
                     : groundWidth + (place - seats) * slot
                   inert = place >= seats
                 }

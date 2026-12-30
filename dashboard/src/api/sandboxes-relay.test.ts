@@ -148,7 +148,7 @@ describe('fetchKeeperSandbox & decodeKeeperSandboxResult', () => {
     const res = await fetchKeeperSandbox('alpha', {
       fetchImpl: async () => jsonResponse(keeperSandboxFoundGqlBody({ keeper: 'alpha', ...sandbox })),
     })
-    expect(res).toMatchObject({ ok: true, value: { internet, measuredAt: 1_700_000_000 } })
+    expect(res).toMatchObject({ ok: true, value: { internet } })
   })
 
   it('handles Found (all 4 backends), Pending, NotFound, InvalidName, Unavailable, FORBIDDEN, and %other', async () => {

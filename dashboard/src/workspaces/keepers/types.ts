@@ -736,8 +736,6 @@ export interface KeeperSandboxData {
   readonly toolMetrics: SandboxToolObservation
   readonly keeper: string
   readonly probe_kind: string
-  /** Unix seconds. */
-  readonly measuredAt: number | null
   readonly backend: string
   /** Null while no environment is known. */
   readonly internet: SandboxInternet | null

@@ -290,6 +290,43 @@ let test_a_role_edit_does_not_break_boot () =
     check_role_at_boot ~config name replacement)
 ;;
 
+(* The sandbox screens answer from the Keeper's file, so everyone who has one
+   open hears that it was saved. A preview saves nothing. *)
+let test_a_saved_file_is_told_to_the_sandbox_screens () =
+  with_fixture (fun ~config fx ->
+    let name = "told" in
+    let caller = Some (admin_caller fx) in
+    let heard = Atomic.make 0 in
+    let id = "keeper-file-saved" in
+    Sse.subscribe_external ~may_read:(fun _ -> true) ~id
+      ~callback:(fun (event : Sse.external_event) ->
+        match Json_util.assoc_string_opt "dataset" event.ext_payload with
+        | Some "infra_sandboxes" -> Atomic.incr heard
+        | Some _ | None -> ())
+      ();
+    Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) @@ fun () ->
+    let hears label expected status =
+      Alcotest.(check int) label 200 status;
+      Alcotest.(check int) (label ^ " is told") expected (Atomic.exchange heard 0)
+    in
+    hears "a new Keeper" 1 (status_of (create ~config ~caller ~dry_run:false name));
+    let edit ~dry_run =
+      let written = Fs_compat.load_file (definition_path ~config name) in
+      Patch.config_patch_json ~config ~actor:"dashboard-test" ~caller
+        ~body_str:(Yojson.Safe.to_string
+          (`Assoc
+             [ "target", `String ("keeper:" ^ name)
+             ; "expected_sha256", `String (Server_dashboard_http_v2_envelope.sha256_hex written)
+             ; "dry_run", `Bool dry_run
+             ; "changes", `List [ set_keeper "network_mode" "inherit" ]
+             ]))
+        ()
+      |> status_of
+    in
+    hears "a preview" 0 (edit ~dry_run:true);
+    hears "a change" 1 (edit ~dry_run:false))
+;;
+
 (* The settings editor and boot answer alike about a file someone wrote by
    hand: a declaration may leave [name] to its file, and one whose name is not
    the file's is no Keeper. *)
@@ -1071,6 +1108,10 @@ let () =
             "only a usable role can replace the saved instructions"
             `Quick
             test_a_role_edit_does_not_break_boot
+        ; Alcotest.test_case
+            "a saved file is told to the sandbox screens"
+            `Quick
+            test_a_saved_file_is_told_to_the_sandbox_screens
         ; Alcotest.test_case
             "a hand-written file is judged as boot judges it"
             `Quick

@@ -17,10 +17,13 @@ vi.mock(import('../../api/config-schema'), async (importOriginal) => ({
 import { setUpKeeperScreens } from './keeper-screens.test-fixture'
 import { KeeperWorkSandboxTab } from './keeper-work-sandbox-tab'
 
+type SandboxAnswer = { -readonly [K in keyof SandboxBody]?: SandboxBody[K] }
+type SandboxBody = Parameters<typeof keeperSandboxFoundGqlBody>[0]
+
 describe("internet access on the Keeper's own page", () => {
   setUpKeeperScreens()
 
-  const open = (sandbox: Partial<Parameters<typeof keeperSandboxFoundGqlBody>[0]>) => {
+  const open = (sandbox: SandboxAnswer) => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => Response.json(
       isKeeperSandboxGqlUrl(String(input), 'alpha')
         ? keeperSandboxFoundGqlBody({ keeper: 'alpha', ...sandbox })
@@ -43,14 +46,20 @@ describe("internet access on the Keeper's own page", () => {
         }],
       }],
     } satisfies ConfigSchemaData))
-    postPatch.mockResolvedValue(ok({}))
-    const view = open({ backend: 'microvm', guestBackend: 'apple_container' })
+    const sandbox: SandboxAnswer = { backend: 'microvm', guestBackend: 'apple_container', networkMode: 'NONE' }
+    postPatch.mockImplementation(async () => {
+      sandbox.networkMode = 'INHERIT'
+      return ok({})
+    })
+    const view = open(sandbox)
     const toggle = await view.findByRole('switch', { name: /alpha/ })
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(toggle)
     await waitFor(() => expect(postPatch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       target: 'keeper:alpha', expectedSha256: 'sha-alpha', changes: [expect.objectContaining({ value: 'inherit' })],
     })))
+    // It is read back from the file.
+    await waitFor(() => expect(toggle.getAttribute('aria-busy')).toBe('false'))
     expect(toggle.getAttribute('aria-checked')).toBe('true')
   })
 

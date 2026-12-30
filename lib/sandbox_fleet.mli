@@ -53,8 +53,9 @@ val build_fallback_snapshot : now:float -> base_path:string -> fleet_snapshot
 
 val host_storage : base_path:string -> Yojson.Safe.t
 
-val with_host_storage : base_path:string -> fleet_snapshot -> fleet_snapshot
-(** Measure the disk for this answer. Keep the cached inventory independent
-    of the lifetime of a storage measurement. *)
+val current : base_path:string -> fleet_snapshot -> fleet_snapshot
+(** The held inventory with what every answer reads anew: the disk, and the
+    internet access that each Keeper's file declares, so a saved change shows
+    without a probe. A Firecracker row keeps the access of its running guest. *)
 
 val find_keeper_sandbox : keeper:string -> fleet_snapshot -> keeper_sandbox_detail option

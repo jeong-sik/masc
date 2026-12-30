@@ -118,7 +118,7 @@ let read_fleet_internal ~base_path : fleet_result =
                   Hashtbl.replace fallback_cache base_path (now, computed));
                 computed
           in
-          Fleet_ready (Sandbox_fleet.with_host_storage ~base_path base_snap))
+          Fleet_ready (Sandbox_fleet.current ~base_path base_snap))
 
 let create_request ~base_path : fleet_request =
   lazy (read_fleet_internal ~base_path)

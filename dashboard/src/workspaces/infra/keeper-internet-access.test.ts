@@ -23,15 +23,10 @@ import { InfraWorkspace } from './index'
 
 describe('internet access changed from the list of sandboxes', () => {
   const originalFetch = globalThis.fetch
-  /** What each Keeper's file says. */
+  /** What each Keeper's file says, which is what the server answers. */
   let files: Record<string, string>
-  /** What the last measurement read, and when. */
-  let measured: { readonly at: number; readonly modes: Record<string, string> }
-  /** Whether a measurement is running already when one is asked for. */
-  let busy: boolean
-  /** How many measurements the server was asked for, and how many it began. */
-  let asked: number
-  let begun: number
+  /** What the list that is read next waits for. */
+  let late: Promise<void> | undefined
 
   beforeEach(() => {
     bumpSessionEpoch()
@@ -40,11 +35,8 @@ describe('internet access changed from the list of sandboxes', () => {
     resetRelayEnvironmentForTest()
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
+    late = undefined
     files = { apple: 'none', listed: 'policy', micro: 'none', fire: 'inherit', dock: 'inherit' }
-    measured = { at: 1_760_000_000, modes: { ...files } }
-    busy = false
-    asked = 0
-    begun = 0
     fetchSchema.mockReset().mockImplementation(async (target: string) => {
       const keeper = target.replace('keeper:', '')
       return ok({
@@ -69,16 +61,12 @@ describe('internet access changed from the list of sandboxes', () => {
       const answer = (body: unknown) =>
         new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
       const url = String(input)
-      if (url === '/api/v1/infra/sandboxes/probe') {
-        asked += 1
-        if (!busy) begun += 1
-        return answer({ schema_version: 2, data: { accepted: true, refresh_started: !busy, scope: 'all' } })
-      }
       if (!isSandboxesFleetGqlUrl(url)) return answer({})
+      const said = (keeper: string) => files[keeper]!.trim().toLowerCase()
       const guest = (keeper: string, backend: string) =>
-        ({ keeper, backend, guest_name: `vm-${keeper}`, presence: 'running', network_mode: measured.modes[keeper] })
-      return answer(sandboxesFleetFromLegacy({
-        probe_state: { kind: 'fresh', measured_at_unix: measured.at },
+        ({ keeper, backend, guest_name: `vm-${keeper}`, presence: 'running', network_mode: said(keeper) })
+      const list = sandboxesFleetFromLegacy({
+        probe_state: { kind: 'fresh', measured_at_unix: 1_760_000_000 },
         summary: { ssh_keepers: 0 },
         shim_parity: { status: 'matched' },
         microvm_guests: [
@@ -86,8 +74,10 @@ describe('internet access changed from the list of sandboxes', () => {
           // The server tells what the running guest has, whatever the file says by now.
           { ...guest('fire', 'firecracker'), network_mode: 'none' },
         ],
-        docker_keepers: [{ keeper: 'dock', network_mode: measured.modes.dock }],
-      }))
+        docker_keepers: [{ keeper: 'dock', network_mode: said('dock') }],
+      })
+      await late
+      return answer(list)
     }) as typeof fetch
   })
 
@@ -103,54 +93,31 @@ describe('internet access changed from the list of sandboxes', () => {
     const toggle = (keeper: string) => view.findByRole('switch', { name: new RegExp(keeper) })
     const isOpen = async (keeper: string) => (await toggle(keeper)).getAttribute('aria-checked') === 'true'
     const press = async (keeper: string) => { fireEvent.click(await toggle(keeper)) }
-    const readAgain = async () => {
-      await act(async () => { fireEvent.click(view.container.querySelector('.refresh-btn')!) })
-    }
-    return { view, toggle, isOpen, press, readAgain }
+    return { view, toggle, isOpen, press }
   }
 
-  it('opens the internet with one press and keeps showing it over a measurement from before the save', async () => {
-    const { isOpen, press, readAgain } = open()
-    busy = true
+  it('opens the internet with one press, and takes the next one only when that is saved', async () => {
+    let save = () => {}
+    const write = postPatch.getMockImplementation()!
+    postPatch.mockImplementationOnce(async (patch) => {
+      await new Promise<void>((resolve) => { save = resolve })
+      return write(patch)
+    })
+    const { toggle, isOpen, press } = open()
     await press('apple')
-    // Asked for after the save, while the other one still runs.
-    await vi.waitFor(() => expect(asked).toBe(1))
-    expect(files.apple).toBe('inherit')
-    expect(postPatch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    await vi.waitFor(() => expect(postPatch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       target: 'keeper:apple', expectedSha256: 'sha-apple', dryRun: false,
-    }))
+    })))
+    expect(await isOpen('apple')).toBe(true)
+    await press('apple')
+    expect(postPatch).toHaveBeenCalledOnce()
 
-    // The measurement that was running read the file before the save.
-    measured = { ...measured, at: measured.at + 1 }
-    busy = false
-    await readAgain()
-    // The button asked for one. The row asks for another once it has seen the one from before the save.
-    await vi.waitFor(() => expect(begun).toBe(2))
-    await act(async () => {})
+    await act(async () => save())
+    await vi.waitFor(async () => expect((await toggle('apple')).getAttribute('aria-busy')).toBe('false'))
+    expect(files.apple).toBe('inherit')
     expect(await isOpen('apple')).toBe(true)
 
-    // One that began later is what the row shows, whoever changed the file since.
-    measured = { at: measured.at + 1, modes: { ...files, apple: 'none' } }
-    await readAgain()
-    await vi.waitFor(async () => expect(await isOpen('apple')).toBe(false))
-  })
-
-  it('keeps the choice for the next screen, which asks for the measurement that is still missing', async () => {
-    const first = open()
-    busy = true
-    await first.press('apple')
-    await vi.waitFor(() => expect(asked).toBe(1))
-    first.view.unmount()
-
-    // This one reads what was measured before the save.
-    busy = false
-    const next = open()
-    expect(await next.isOpen('apple')).toBe(true)
-    await vi.waitFor(() => expect(begun).toBe(1))
-    expect(await next.isOpen('apple')).toBe(true)
-
-    // Taking it back from here writes over the value that was saved there.
-    await next.press('apple')
+    await press('apple')
     await vi.waitFor(() => expect(files.apple).toBe('none'))
   })
 
@@ -186,9 +153,40 @@ describe('internet access changed from the list of sandboxes', () => {
     act(() => first.action!.run())
     await vi.waitFor(() => expect(files.apple).toBe('none'))
     // The new notice takes the place of the one that was answered.
-    await vi.waitFor(() => expect(shellToasts.value[0]?.id).not.toBe(first.id))
-    expect(shellToasts.value).toHaveLength(1)
+    await vi.waitFor(() => expect(shellToasts.value).toHaveLength(1))
+    expect(shellToasts.value[0]!.id).not.toBe(first.id)
     expect(await isOpen('apple')).toBe(false)
+  })
+
+  it('offers no way back while the next press is being saved', async () => {
+    const { press } = open()
+    await press('apple')
+    await vi.waitFor(() => expect(shellToasts.value).toHaveLength(1))
+    postPatch.mockImplementationOnce(() => new Promise(() => {}))
+    await press('apple')
+    expect(shellToasts.value).toHaveLength(0)
+  })
+
+  it('keeps showing each of several changes made in a row', async () => {
+    const { toggle, isOpen, press } = open()
+    await toggle('apple')
+    let arrive = () => {}
+    late = new Promise((resolve) => { arrive = resolve })
+    await press('apple')
+    await vi.waitFor(() => expect(files.apple).toBe('inherit'))
+    await press('dock')
+    await vi.waitFor(() => expect(files.dock).toBe('none'))
+    // Neither list has come yet: the one that was read for the first change is not given up for the second.
+    await act(async () => {})
+    expect(await isOpen('apple')).toBe(true)
+    expect(await isOpen('dock')).toBe(false)
+
+    await act(async () => arrive())
+    for (const keeper of ['apple', 'dock']) {
+      await vi.waitFor(async () => expect((await toggle(keeper)).getAttribute('aria-busy')).toBe('false'))
+    }
+    expect(await isOpen('apple')).toBe(true)
+    expect(await isOpen('dock')).toBe(false)
   })
 
   it('writes over nothing that changed since the row was read, and shows what the file says', async () => {

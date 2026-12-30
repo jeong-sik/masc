@@ -202,7 +202,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
   }
   const usesMicroVm = fleet !== null && fleet.guests.length > 0
   const measuredAt = fleet?.probe.measuredAt ?? null
-  const internet = useInternetAccess(measuredAt)
+  const internet = useInternetAccess(reading.afterChange)
   const probeFailed = fleet !== null && fleet.probe.kind.kind === 'known' && fleet.probe.kind.code === 'error'
 
   const noneFound = filterActive ? '검색 결과 없음' : undefined

@@ -312,7 +312,7 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
   }
   for (const [keeper, sandbox] of Object.entries(own)) {
     await page.route(url => isKeeperSandboxGqlUrl(url.href, keeper), route =>
-      route.fulfill({ json: keeperSandboxFoundGqlBody({ keeper, measuredAtUnix: now, ...sandbox }) }))
+      route.fulfill({ json: keeperSandboxFoundGqlBody({ keeper, ...sandbox }) }))
     await restOfWorkTab(page, keeper, now)
     await page.evaluate(path => { location.hash = path }, keeperPath(keeper, 'work-sandbox'))
     const box = page.getByTestId('keeper-internet')

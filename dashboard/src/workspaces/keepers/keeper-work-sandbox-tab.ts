@@ -38,6 +38,7 @@ import { SandboxToolUsage } from './sandbox-tool-usage'
 import { KeeperSandboxTerminal } from './keeper-sandbox-terminal'
 import { KeeperToolCallInspector, toolDurationLabel } from './keeper-tool-call-inspector'
 import { fetchKeeperSandbox } from '../../api/sandboxes-relay'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { sshInternetWord } from '../../lib/config-choice-words'
 import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
 import { fetchKeeperLinkedTasksApi } from './keeper-linked-tasks-api'
@@ -100,7 +101,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
     canReadMember,
   )
   const sandboxRead = useKeeperRead(
-    useCallback((signal: AbortSignal) => fetchKeeperSandbox(keeperName, { signal }), [keeperName]),
+    useCallback((signal: AbortSignal) => fetchKeeperSandbox(keeperName, { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS }), [keeperName]),
     false,
     canSandbox,
   )
@@ -116,7 +117,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
     const resync = subscribeObserverResync(refresh)
     return () => { frames(); reconnect(); resync() }
   }, [canSandbox, refreshSandbox])
-  const internet = useInternetAccess(sandbox && sandbox !== 'pending' ? sandbox.measuredAt : null)
+  const internet = useInternetAccess(refreshSandbox)
   const scope = tasks?.workspaceScope
   const sampled = scope != null && scope.shown < scope.total
   const limited = sampled || tasks?.retained != null

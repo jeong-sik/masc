@@ -270,7 +270,6 @@ export function keeperSandboxFoundGqlBody(opts: {
   readonly networkMode?: 'NONE' | 'INHERIT' | 'POLICY'
   /** How the machine of an `ssh_bound` is reached. */
   readonly channel?: 'SHELL' | 'FIRECRACKER_DEFAULT' | 'FIRECRACKER_POOL'
-  readonly measuredAtUnix?: number
 }): { readonly data: { readonly keeperSandbox: Record<string, unknown> } } {
   const kind = opts.backend ?? 'microvm'
   let sandbox: Record<string, unknown>
@@ -338,7 +337,7 @@ export function keeperSandboxFoundGqlBody(opts: {
         keeper: opts.keeper,
         probeState: {
           kind: opts.probeKind ?? 'FRESH',
-          measuredAtUnix: opts.measuredAtUnix ?? 1_700_000_000,
+          measuredAtUnix: 1_700_000_000,
           error: null,
         },
         sandbox,

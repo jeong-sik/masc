@@ -6,6 +6,12 @@ val command : Yojson.Safe.t -> (Browser_lane.route * Browser_lane.verb, string) 
 (** Decode the route the host chose and the original command. No dispatch
     takes place. Shared with mandatory host artifact finalization, which runs
     before the host names the browser in the receipt. *)
+val selection_failure : Browser_lane.selection_error ->
+  Tool_result.tool_failure_class * Tool_result.failure_effect_disposition
+(** A host lookup and a worker refusing the same target must agree. No
+    selected browser received a command. [Ambiguous_clients] requires
+    a choice, whereas a missing connection requires fresh discovery. *)
+
 val failure_of_reply : Browser_addon_wire.reply ->
   (Tool_result.tool_failure_class * Tool_result.failure_effect_disposition) option
 (** The failure class and effect disposition a worker reply carries, or [None]

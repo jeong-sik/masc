@@ -144,6 +144,35 @@ describe('Add-ons browser connections', () => {
     expect(inspect.mock.calls[0]?.[0].data).toEqual([tab])
   })
 
+  it.each(['host', 'worker'])('drops only tabs from a connection the %s confirmed was lost', async (source) => {
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Tabs 읽기' }))
+    await screen.findByText(tab.title)
+    const refuse = async (clientId: string) => {
+      const selection = { error: 'selected_client_disconnected', clientId }
+      const data = source === 'host' ? selection : {
+        reply: 'issue', browserSelection: { lane: 'live', clientId: blue.clientId },
+        answer: { status: 'selection_error', error: selection },
+      }
+      readTabs = () => Response.json({ ok: false, error: 'connection unavailable', data }, { status: 503 })
+      await act(async () => { fireEvent.click(button()) })
+    }
+    readTabs = () => Response.json({
+      ok: false, error: 'connection unavailable', data: { clientId: blue.clientId, inventoryComplete: false },
+    }, { status: 503 })
+    await act(async () => { fireEvent.click(button()) })
+    expect(panel().getByText(tab.title)).toBeTruthy()
+    await refuse(green.clientId)
+    expect(panel().getByText(tab.title)).toBeTruthy()
+    expect(panel().getByRole('button', { name: '탭 상세 보기' })).toBeTruthy()
+    await refuse(blue.clientId)
+    expect(panel().queryByText(tab.title)).toBeNull()
+    expect(panel().queryByRole('button', { name: '탭 상세 보기' })).toBeNull()
+    expect(panel().getByRole('button', { name: '연결 새로고침' }).hasAttribute('disabled')).toBe(false)
+    expect(reads).toEqual(Array(4).fill({ lane: 'live', clientId: blue.clientId }))
+    expect(count(clientsPath)).toBe(1)
+  })
+
   it('keeps refresh busy until the one replacement inventory answers, without asking for another refresh', async () => {
     open()
     await screen.findByRole('button', { name: 'Open Tabs 읽기' })

@@ -90,6 +90,34 @@ let mascs_own_browser_stands_in_for_ego () =
       ego_worker.F.set_snapshot (F.Snapshot_clients []);
       unnamed "masc's own browser is chosen when ego lite has no connection" own_worker own;
       ego_worker.F.set_snapshot F.Snapshot_unavailable;
+      (* The other worker is still live. Its inventory cannot establish
+         that the connection on the unread worker has gone away. *)
+      let before = ledger attached in
+      (match Browser_addon_view.read host
+          (`Assoc ["lane", `String "live"; "clientId", `String (B.client_id_to_string ego.client_id)]) with
+       | Tool_result.Failed failure as result ->
+         check bool "the exact route is unconfirmed before dispatch" true
+           (failure.class_ = Tool_result.Dependency_unavailable
+            && failure.effect_disposition = Tool_result.Proven_pre_effect);
+         let data = Tool_result.data result in
+         let open Yojson.Safe.Util in
+         check bool "a partial snapshot cannot retire this client" true
+           (member "inventoryComplete" data = `Bool false
+            && member "clientId" data = `String (B.client_id_to_string ego.client_id)
+            && Result.is_error (Browser_addon_wire.selection_error_of_json data))
+       | Completed _ | Deferred _ -> fail "a missing observation must not authorize a command");
+      let observed = ref None in
+      let selection_message problem =
+        observed := Some problem;
+        "selection unavailable"
+      in
+      refuses_before_dispatch "the caller receives an unconfirmed connection" attached
+        Tool_result.Dependency_unavailable (fun () ->
+          Browser_addon_host.issue ~selection_message host
+            ~preference:(Browser_selection.Exact (live ego)) B.Tabs_list);
+      check bool "the caller can distinguish the requested client from a disconnect" true
+        (!observed = Some (Browser_addon_host.Unconfirmed_client ego.client_id));
+      check bool "no command reached either service" true (ledger attached = before);
       unnamed "masc's own browser is chosen when ego lite cannot be read" own_worker own;
       reaches "and is reached by its name" ~issue (live own) B.Backend.Masc)
 
@@ -193,6 +221,56 @@ let unreadable_live_controller_never_authorizes_ego_input () =
    by one more installation of the ego package that already runs. *)
 let opened_client n name={(client n B.Ego_lite B.Ego_task_space) with space=Some {B.id=70+n;name}}
 let host_actor=Lane_addon_call_context.Host_actor "backend-routes"
+
+let a_stale_client_requires_fresh_discovery () =
+  run_with [one Ego [ego]] (fun ~config ~host ~issue:_ ~attached ->
+    let worker = List.hd attached in
+    let call tool tool_name fields =
+      Browser_addon_tools.handle ~config ~access:Lane_addon_sources.Operator_configuration
+        ~principal:host_actor ~reserved:[] ~keeper_name:None ~tool ~tool_name
+        ~start_time:(Tool_timing.start ()) (`Assoc fields)
+      |> fst
+    in
+    let rejected expected class_ call =
+      let before = ledger attached in
+      (match call () with
+       | Tool_result.Failed failure as result ->
+         let refused = require (Browser_addon_wire.selection_error_of_json (Tool_result.data result)) in
+         check bool "the refusal identifies the original target" true (refused = expected);
+         let reported = failure.class_, failure.effect_disposition in
+         check bool "the browser received no command" true
+           (reported = (class_, Tool_result.Proven_pre_effect));
+         check bool "the worker and host agree" true
+           (Browser_addon_tool.failure_of_reply (Browser_addon_wire.Issue_result (Error refused))
+            = Some reported)
+       | Tool_result.Completed _ | Tool_result.Deferred _ -> fail "expected a selection refusal");
+      check bool "no fallback to another client" true (ledger attached = before)
+    in
+    (* The same named Space reappears with a new connection. *)
+    let replacement = { ego with client_id = (client 3 B.Ego_lite B.Ego_task_space).client_id } in
+    worker.set_snapshot (F.Snapshot_clients [replacement]);
+    rejected (B.Selected_client_disconnected ego.client_id) Tool_result.Dependency_unavailable
+      (fun () -> call Browser_capabilities.Act "BrowserAct"
+        ["action", `String "space_status"; "clientId", `String (B.client_id_to_string ego.client_id)]);
+    let inventory = call Browser_capabilities.Tabs "BrowserTabs" ["mode", `String "connections"] in
+    let open Yojson.Safe.Util in
+    let observed = match Tool_result.data inventory |> member "clients" |> to_list with
+      | [row] -> require (B.client_id_of_string (row |> member "clientId" |> to_string))
+      | _ -> fail "the connection inventory must identify the replacement"
+    in
+    check bool "discovery does not issue a browser command" true (worker.commands () = []);
+    reaches_instance "an explicit fresh route reaches the replacement" attached worker
+      (live replacement) B.Tabs_list (fun () ->
+        Browser_addon_host.issue host
+          ~preference:(Browser_selection.Exact (B.Live_route (Some observed))) B.Tabs_list);
+    let live_tabs () = call Browser_capabilities.Tabs "BrowserTabs" ["lane", `String "live"] in
+    worker.set_snapshot (F.Snapshot_clients []);
+    rejected B.No_live_client Tool_result.Dependency_unavailable live_tabs;
+    let other = client 4 B.Ego_lite B.Ego_task_space in
+    worker.set_snapshot (F.Snapshot_clients [other; replacement]);
+    rejected (B.Ambiguous_clients [replacement.client_id;other.client_id])
+      Tool_result.Workflow_rejection live_tabs)
+
 let open_space ~config ~name ~profile=Browser_addon_host.open_space ~config
   ~access:(Lane_addon_sources.Keeper "space-opener") ~principal:host_actor ~reserved:[] ~name ~profile:(Some profile)
 (* As a Keeper that names no Profile asks. *)
@@ -693,6 +771,7 @@ let a_space_that_cannot_be_confirmed_is_not_kept () =
 let () = run "browser backend routes" ["one worker per source",[
   test_case "every source reaches its own worker" `Slow every_source_reaches_its_own_worker;
   test_case "masc's own browser stands in for ego lite" `Slow mascs_own_browser_stands_in_for_ego;
+  test_case "a stale client requires fresh discovery" `Slow a_stale_client_requires_fresh_discovery;
   test_case "a user-owned refusal routes its reclaim" `Slow a_user_owned_refusal_routes_its_reclaim;
   test_case "independent Ego Spaces route exact clients and reject duplicate controllers" `Slow independent_ego_spaces_route_exact_clients;
   test_case "unknown live controllers refuse Ego input and reads before dispatch" `Slow unreadable_live_controller_never_authorizes_ego_input];

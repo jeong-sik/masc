@@ -82,9 +82,12 @@ let refused ~start_time ~class_ detail = result ~start_time ~failure:(Some (clas
   (W.reply_to_json (W.Service_refusal {message=detail;disposition=W.Not_started})) detail
 (* The browser the caller named or the lane it asked for is not here; a
    choice between browsers is the caller's to make. *)
-let selection_failure_class = function
-  | B.Activity_rejected _ | No_live_client | Selected_client_disconnected _ -> Tool_result.Dependency_unavailable
-  | Ambiguous_clients _ -> Tool_result.Workflow_rejection
+let selection_failure error =
+  let class_ = match error with
+    | B.Activity_rejected _ | No_live_client | Selected_client_disconnected _ -> Tool_result.Dependency_unavailable
+    | Ambiguous_clients _ -> Tool_result.Workflow_rejection
+  in
+  class_, Tool_result.Proven_pre_effect
 (* What the reply says happened. The class comes only from the reply's
    variant. A failure whose cause is only in words, which the model reads,
    stays Workflow_rejection with the effect its phase states: an answer from
@@ -101,7 +104,7 @@ let failure_of_reply = function
            | Some (`String "partial") -> Tool_result.Proven_post_effect
            | Some _|None -> Tool_result.Effect_outcome_unknown)
        | Some _|None -> Some (Tool_result.Runtime_failure,Tool_result.Effect_outcome_unknown))
-  | Issue_result (Error selection) -> Some (selection_failure_class selection,Tool_result.Proven_pre_effect)
+  | Issue_result (Error selection) -> Some (selection_failure selection)
   | Service_refusal {disposition=W.Not_started;_} | Issue_result (Ok (B.Rejected_before_effect _)) ->
       Some (Tool_result.Workflow_rejection,Tool_result.Proven_pre_effect)
   | Issue_result (Ok (B.Refused _)) -> Some (Tool_result.Workflow_rejection,Tool_result.Effect_outcome_unknown)

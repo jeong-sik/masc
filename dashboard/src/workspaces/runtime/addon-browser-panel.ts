@@ -95,6 +95,23 @@ function decodeTabs(raw: unknown, status: number, target: BrowserConnection): Ta
   return { tabs, complete, readAt: Date.now() }
 }
 
+// The host can lose the connection before dispatch. A worker can also
+// refuse it after the host selected it. Only a refusal for this exact
+// connection invalidates its previous tab read.
+function confirmsDisconnect(error: ApiError, clientId: string): boolean {
+  const body = error.body
+  if (error.status !== 503 || !isRecord(body) || body.ok !== false || !isRecord(body.data)) return false
+  const data = body.data
+  let refusal = data
+  if ('reply' in data) {
+    const { answer, browserSelection } = data
+    if (data.reply !== 'issue' || !isRecord(answer) || answer.status !== 'selection_error'
+      || !isRecord(browserSelection) || browserSelection.clientId !== clientId || !isRecord(answer.error)) return false
+    refusal = answer.error
+  }
+  return refusal.error === 'selected_client_disconnected' && refusal.clientId === clientId
+}
+
 type Inspect = WorkspaceViewProps['onInspect']
 
 const OUTCOME_LABEL = { returned: '응답', refused: '거절', partial: '일부 처리', unknown: '결과 미확인' } as const
@@ -129,7 +146,8 @@ function BrowserClient({ target, client, observedAt, epoch, stale, onRead, onIns
     setReading(false)
     if (answer.ok) setResult(answer.value)
     else {
-      if (answer.error.status === 401 || answer.error.status === 403) setResult(null)
+      if (answer.error.status === 401 || answer.error.status === 403
+        || confirmsDisconnect(answer.error, client.clientId)) setResult(null)
       setError(answer.error.message)
     }
   }

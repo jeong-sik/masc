@@ -105,11 +105,23 @@ val bind_goal_space : t -> goal_id:string -> client_id:Browser_lane.client_id ->
     retains its typed installation identity across worker reattachment; a manual
     installation retains its instance. No browser command, claim, takeover or
     Page read is issued. *)
-val issue : ?goal_space:Browser_goal_space.t -> ?upload_paths:string list -> ?required_actions:Browser_capabilities.operation list ->
+
+type selection_problem =
+  | Unconfirmed_client of Browser_lane.client_id
+  | Refused_selection of Browser_lane.selection_error
+(** An incomplete inventory cannot establish that a named client disconnected.
+    Only [Refused_selection] carries a definite host or worker refusal. *)
+
+val issue : ?selection_message:(selection_problem -> string) ->
+  ?goal_space:Browser_goal_space.t -> ?upload_paths:string list -> ?required_actions:Browser_capabilities.operation list ->
   ?store_picture:(string -> (Attachment_store.meta, string) result) ->
   t -> preference:Browser_selection.preference -> Browser_lane.verb ->
   (receipt, Tool_result.result) result
-(** [goal_space] applies only to initial automatic discovery/open. Its original
+(** [selection_message] lets the tool surface name the calls available to it.
+    Views use the operator's connection list. Both receive the same typed
+    selection failure, before dispatch or in a refusal from the worker.
+
+    [goal_space] applies only to initial automatic discovery/open. Its original
     installation and numeric Space ID must resolve in the dispatch snapshot;
     missing or duplicate installation publishers never fall back. Its current
     instance and export owner still authorize dispatch. It cannot redirect an explicit route
@@ -127,7 +139,9 @@ val issue : ?goal_space:Browser_goal_space.t -> ?upload_paths:string list -> ?re
     of one browser does not hold back another. Incomplete observations of a
     browser never authorize a route to it (including an exact or Goal-bound
     route), because an unreadable live publisher may still control the same
-    native Space. Explicit non-Ego
+    native Space. A missing client ID only proves a disconnect when every
+    publisher could be observed. Otherwise the refusal carries the requested
+    ID and [inventoryComplete=false]. Explicit non-Ego
     clients remain usable; unrelated owned backend failures do not block Ego.
     An explicit owned
     route without [required_actions] needs no snapshot. The receipt names the

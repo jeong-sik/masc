@@ -7,14 +7,17 @@ async function review(engine,browser,name,width,height){
   const ctx=await browser.newContext({locale:"ko-KR",viewport:{width,height},offline:engine!=="webkit",serviceWorkers:"block"});
   const folder=path.join(out,name)
   const data=JSON.parse(await fs.readFile(path.join(folder,"captions.json"),"utf8"));
-  const row={engine,version:browser.version(),name,width,height,network:[],errors:[],jumps:[],tests:[]};
+  const row={engine,version:browser.version(),name,width,height,network:[],localMedia:[],errors:[],jumps:[],tests:[]};
   log.push(row);
   try {
     ctx.setDefaultTimeout(7000)
     const page=await ctx.newPage();
     await ctx.route(/^https?:\/\//,route=>route.abort());
     page.on("pageerror",e=>row.errors.push(e.message));
-    page.on("request",r=>{if(!r.url().startsWith("file:"))row.network.push(r.url())});
+    page.on("request",r=>{
+      if(/^blob:null\/[0-9a-f-]{36}$/.test(r.url()))row.localMedia.push({url:r.url(),method:r.method(),resource:r.resourceType()})
+      else if(!r.url().startsWith("file:"))row.network.push(r.url())
+    });
     page.on("websocket",s=>row.network.push(s.url()));
     await page.goto(pathToFileURL(path.join(folder,"index.html")).href);
     await page.waitForFunction(n=>document.querySelectorAll("li button").length===n&&
@@ -51,7 +54,9 @@ async function review(engine,browser,name,width,height){
       }
     }
     row.tracks=await page.evaluate(()=>[...document.getElementById("tv").textTracks].map(t=>({kind:t.kind,lang:t.language,count:t.cues?.length})));
-    assert(row.tracks.length);
+    assert(row.tracks.some(t=>t.lang==="ko"));
+    row.transcriptLanguage=await page.locator("ol").getAttribute("lang");
+    assert.equal(row.transcriptLanguage,"ko")
     const offset=data.radio_offset_ms/1000
     const move=async(button,medium,at,playing)=>{
       await page.locator(button).click()

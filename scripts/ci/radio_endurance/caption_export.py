@@ -71,6 +71,10 @@ for key,value in [("capture_verified",False),("publisher_check","unavailable"),(
     doc[key]=value
     (bad/"measurement.json").write_text(json.dumps(doc))
     call(key,bad,test,out/"no",1)
+doc=read(late/"measurement.json")
+doc["programme_check"]={}
+(bad/"measurement.json").write_text(json.dumps(doc))
+call("incomplete",bad,test,out/"no",1)
 shutil.copyfile(late/"measurement.json",bad/"measurement.json")
 for filename in ("radio.m4a","tv.mp4"):
     with (bad/filename).open("ab") as f:f.write(b"additional")

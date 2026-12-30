@@ -726,7 +726,10 @@ module Token_usage = struct
   let prefill_cache_hit observed response =
     match Types.cache_hit response with
     | Some _ as hit -> hit
-    | None when Option.is_none response.usage && observed.cache.read = Absent ->
+    | None
+      when Option.is_none response.usage && observed.cache.read = Absent
+           && observed.input = Absent
+           && Option.is_none (Types.reported_tokens response).reported_input_tokens ->
       (* Native timing-only frames describe actual prefill activity even
          when no prompt count exists to attribute tokens to billing. *)
       Option.map (fun n -> n > 0) (value observed.timing)

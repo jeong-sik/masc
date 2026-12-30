@@ -285,13 +285,13 @@ let test_clear_provider () =
 
 (* --- AGENT_CORE response projection --- *)
 
-let observed_sample ?usage ?cache_read ?timings input output =
+let observed_sample ?usage ?cache_read ?cache_write ?timings input output =
   let telemetry : Agent_core.Types.inference_telemetry =
     { (make_telemetry ?timings ()) with
       reported_token_usage = Some
         { reported_input_tokens = input; reported_output_tokens = output }
     ; reported_cache_usage = Some
-        { cache_creation_input_tokens = None; cache_read_input_tokens = cache_read }
+        { cache_creation_input_tokens = cache_write; cache_read_input_tokens = cache_read }
     }
   in
   DOB.sample_of_response ~provider_id:"provider" ~model_id:"model" ~status:DOB.Success
@@ -340,6 +340,27 @@ let test_cache_precedence () =
     observed_sample ~usage ?cache_read ~timings:(timing n) (Some 10) (Some 5)
   in
   let check = Alcotest.(check (option bool)) in
+  let with_counts input read write =
+    observed_sample ~usage ~cache_read:read ~cache_write:write ~timings:(timing 5)
+      (Some input) (Some 5)
+  in
+  check "wire read exceeds input, valid timing cannot repair it" None (sample ~cache_read:11 6).cache_hit;
+  check "read and write overlap" None (with_counts 10 7 4).cache_hit;
+  check "write alone exceeds input, no observed miss" None (with_counts 10 0 11).cache_hit;
+  check "negative write cannot yield a hit" None (with_counts 10 1 (-1)).cache_hit;
+  check "no overflow while checking the split" None (with_counts max_int max_int 1).cache_hit;
+  check "exact full partition" (Some true) (with_counts 10 7 3).cache_hit;
+  check "explicit zero at empty input" (Some false) (with_counts 0 0 0).cache_hit;
+  check "positive read at empty input" None (with_counts 0 1 0).cache_hit;
+  check "an invalid denominator is not a cache-only report" None (with_counts (-1) 1 0).cache_hit;
+  setup ();
+  List.iter DOB.record
+    [ with_counts 10 7 4; with_counts 10 0 1; with_counts 10 7 3; sample ~cache_read:11 6 ];
+  let summary = DOB.summary () in
+  Alcotest.(check int) "all responses are retained" 4 summary.sample_count;
+  Alcotest.(check int) "only consistent hits and misses are measured" 2 summary.cache_count;
+  Alcotest.(check (option (float 0.))) "one hit among the two measurements"
+    (Some 0.5) summary.cache_hit_ratio;
   check "wire miss outranks timing" (Some false) (sample ~cache_read:0 7).cache_hit;
   check "unreported cannot be recovered" None (sample 7).cache_hit;
   check "rejected timing cannot be recovered" None (sample 11).cache_hit;

@@ -50,7 +50,7 @@ async function withRecords(page, origin) {
         truncated: false, scan_exhausted: false },
     }],
     ['/api/v1/connector-inputs', { pending: [] }],
-    ['/api/v1/keepers/oauth/attached-tools', { providers: [] }],
+    ['/api/v1/keepers/oauth/attached-tools', { keeper: 'dawn', providers: [] }],
     ['/api/v1/keepers/dawn/tool-calls', { keeper: 'dawn', health: 'ok', entries: Array.from({ length: 38 }, (_, i) => 40 + i).map(age => ({
       record_kind: 'tool_call', keeper: 'dawn', tool: 'github_get_pr_info', ts: at - age,
       keeper_turn_id: 42, execution_id: 'example-' + age, duration_ms: 80, outcome: 'succeeded', output: null,

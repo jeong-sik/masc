@@ -11,7 +11,7 @@ import { isRecord } from '../../lib/type-guards'
 import { asNonEmptyString } from '../../lib/json-coerce'
 
 export interface KeeperAttachedToolsSnapshot {
-  readonly keeper?: string
+  readonly keeper: string
   readonly providers: readonly KeeperAttachedProvider[]
   readonly callbackUrl: string | null
 }
@@ -46,10 +46,14 @@ function decodeSharedLogins(raw: unknown): readonly SharedLogin[] {
   })
 }
 
-function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedProvider[] {
-  const list = isRecord(raw) && Array.isArray(raw.providers) ? raw.providers : []
+function decodeKeeperAttachedProviders(list: readonly unknown[]): readonly KeeperAttachedProvider[] {
   return list.filter(isRecord).map((p): KeeperAttachedProvider => {
     const cb = isRecord(p.callback) ? p.callback : null
+    const accounts = decodeKeeperAttachedAccounts(p.accounts)
+    const enabled = typeof p.enabled === 'boolean' ? p.enabled : undefined
+    const switchProblem = asNonEmptyString(p.switch_problem)
+      ?? (enabled === undefined && (p.attached === true || accounts.length > 0)
+        ? '서비스가 켜져 있는지 확인할 수 없습니다.' : undefined)
     return {
       provider: asNonEmptyString(p.provider) ?? '',
       provider_label: asNonEmptyString(p.provider_label) ?? asNonEmptyString(p.provider) ?? '',
@@ -58,14 +62,14 @@ function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedPro
         : undefined,
       category: serviceCategoryOf(p.category),
       attached: p.attached === true,
-      enabled: typeof p.enabled === 'boolean' ? p.enabled : undefined,
+      enabled: switchProblem ? undefined : enabled,
       tools: Array.isArray(p.tools)
         ? p.tools.filter((x): x is string => typeof x === 'string')
         : undefined,
-      accounts: decodeKeeperAttachedAccounts(p.accounts),
+      accounts,
       accounts_problem: asNonEmptyString(p.accounts_problem) ?? undefined,
       problem: asNonEmptyString(p.problem) ?? undefined,
-      switch_problem: asNonEmptyString(p.switch_problem) ?? undefined,
+      switch_problem: switchProblem,
       callback_url: cb ? (asNonEmptyString(cb.url) ?? undefined) : undefined,
       callback_problem: cb ? (asNonEmptyString(cb.problem) ?? undefined) : undefined,
       mcp_url: asNonEmptyString(p.mcp_url) ?? undefined,
@@ -96,10 +100,16 @@ export function fetchKeeperOAuthAttachedToolsApi(
       cache: 'no-store',
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,
       decode: (raw) => {
-        const callback = isRecord(raw) && isRecord(raw.callback) ? raw.callback : null
+        if (!isRecord(raw) || raw.keeper !== keeper) {
+          throw new Error('응답의 Keeper가 요청한 Keeper와 일치하지 않습니다.')
+        }
+        if (!Array.isArray(raw.providers)) {
+          throw new Error('응답에 연결 목록이 없습니다.')
+        }
+        const callback = isRecord(raw.callback) ? raw.callback : null
         return {
-          keeper: isRecord(raw) && typeof raw.keeper === 'string' ? raw.keeper : undefined,
-          providers: decodeKeeperAttachedProviders(raw),
+          keeper,
+          providers: decodeKeeperAttachedProviders(raw.providers),
           callbackUrl: callback ? asNonEmptyString(callback.url) : null,
         }
       },

@@ -181,13 +181,19 @@ let oauth_mutation ~now ~keeper ~(label : Say.t)
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
+          let context = Say.make ~ko:"OAuth 연결 변경" ~en:"Change OAuth attachment" in
           let next, cmds =
             Update_incident.record_http_incident ~now ~source:Health.Source_client_http
-              ~context:label err m
+              ~context err m
           in
-          ( Model.with_toast ~now ~level:Model.Toast_error
-              (Msg.http_error_summary err) next
-          , cmds ))
+          match Msg.write_outcome err with
+          | Msg.Write_refused ->
+              Model.with_toast ~now ~level:Model.Toast_error (Msg.http_error_summary err) next, cmds
+          | Msg.Write_unknown ->
+              let message = Say.make ~ko:"OAuth 변경 미확인 · 연결 목록을 다시 확인하세요."
+                  ~en:"OAuth change unconfirmed. Check the attached services." in
+              Model.with_toast ~now ~level:Model.Toast_warning message next,
+              cmds @ [ Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_oauth_attached_tools { keeper } } ])
 
 let oauth_login ~now ~keeper
     (result : (Wire_keeper_oauth.oauth_login_result, Msg.http_error) result) (m : Model.t) =

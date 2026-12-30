@@ -39,13 +39,16 @@ describe('the settings that a link opens', () => {
       }
       if (url.includes('/api/v1/keepers/oauth/attached-tools')) {
         return json({
+          keeper: new URL(url, 'http://localhost').searchParams.get('keeper'),
           providers: [
             { provider: 'github', provider_label: 'GitHub', attached: true, enabled: true, tools: ['gh_pr'] },
             { provider: 'slack', provider_label: 'Slack', attached: false, login_kept_here: true },
           ],
         })
       }
-      if (url.includes('/identity-switch')) return json({ ok: true })
+      if (url.includes('/identity-switch')) return json({
+        ok: true, keeper: 'code-reviewer-sister', provider: 'github', enabled: false,
+      })
       if (url.includes('/oauth-login')) return json({ authorize_url: 'https://slack.com/oauth/v2/authorize?client_id=123' })
       // The Config tab's schedules, webhooks, and messenger cards: this Keeper has none.
       if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
@@ -187,7 +190,7 @@ describe('the settings that a link opens', () => {
         })
       }
       if (url.includes('/api/v1/keepers/oauth/attached-tools')) {
-        return json({ providers: [] })
+        return json({ keeper: new URL(url, 'http://localhost').searchParams.get('keeper'), providers: [] })
       }
       return json({})
     }))

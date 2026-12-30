@@ -1229,7 +1229,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
         const keeper = new URL(url, window.location.origin).searchParams.get('keeper')!
         if (keeper === 'beta') return new Promise<Response>((resolve) => { finishBeta = resolve })
-        return jsonResponse({ providers: [provider(`provider-${keeper}`)] })
+        return jsonResponse({ keeper, providers: [provider(`provider-${keeper}`)] })
       }
       if (url === '/api/v1/keepers/alpha/oauth-login') {
         return jsonResponse({ authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-alpha' })
@@ -1253,7 +1253,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     rerender(screen('gamma'))
     await openService(container, 'provider-gamma')
     await ui.findByRole('button', { name: 'provider-gamma 연결' })
-    await act(async () => { finishBeta!(jsonResponse({ providers: [provider('late-provider-beta')] })) })
+    await act(async () => { finishBeta!(jsonResponse({ keeper: 'beta', providers: [provider('late-provider-beta')] })) })
     expect(ui.queryByRole('button', { name: 'provider-gamma 연결' })).not.toBeNull()
     expect(container.textContent).not.toContain('late-provider-beta')
   })

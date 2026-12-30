@@ -42,6 +42,43 @@ let run_next () =
       answer ~extra:["incident_id", `String incident_id] false;
       answer ~extra:["ok", `Bool false] false ]
 
+let identity () =
+  Test_app_writes.with_writes @@ fun post ->
+  let model = Model.initial ~auth_session:Rbac.admin_session () in
+  let keeper = "chosen" and provider = "slack" in
+  let toggle = Cmd.Post_oauth_identity_switch { keeper; provider; enabled = false } in
+  let refresh account = Cmd.Post_oauth_identity_refresh { keeper; provider; account } in
+  let check req response expected =
+    let reply, after, commands = post model req response in
+    let level = if expected then Model.Toast_success else Model.Toast_warning in
+    Alcotest.(check bool) "acknowledge the exact identity, read again without reissuing" true
+      ((match reply, after.toast with
+        | Msg.Reply_oauth_mutation { keeper = target; result; _ }, Some toast ->
+            target = keeper && Bool.equal (Result.is_ok result) expected && toast.level = level
+        | _ -> false)
+       && Cmd.reads (Cmd.Get_oauth_attached_tools { keeper }) commands
+       && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) commands))
+  in
+  let base = [ "keeper", `String keeper; "provider", `String provider ] in
+  let switch = [ "ok", `Bool true; "enabled", `Bool false ] @ base in
+  let catalog =
+    [ "account", `String "work"; "provider_label", `String "Slack";
+      "discovered_at", `Float 1.; "tools", `List [ `String "search" ] ] @ base in
+  let replace key value fields = (key, value) :: List.remove_assoc key fields in
+  check toggle (`Assoc switch) true;
+  List.iter (fun row -> check toggle (`Assoc row) false)
+    [ [ "ok", `Bool true ]; replace "enabled" (`Bool true) switch;
+      replace "provider" (`String "other") switch; replace "ok" (`Bool false) switch;
+      ("error", `String "refused") :: switch; catalog ];
+  check (refresh "work") (`Assoc catalog) true;
+  check (refresh Wire_keeper_oauth.default_account)
+    (`Assoc (catalog |> replace "account" (`String "default") |> replace "tools" (`List []))) true;
+  List.iter (fun row -> check (refresh "work") (`Assoc row) false)
+    [ switch; List.remove_assoc "tools" catalog; replace "keeper" (`String "other") catalog;
+      replace "account" (`String "default") catalog; replace "tools" (`List [ `String " " ]) catalog;
+      replace "discovered_at" (`Int (-1)) catalog; ("error", `String "stale") :: catalog ]
+
 let suites =
   [ "keeper_controls",
-    [ Alcotest.test_case "queue priority and interruption results" `Quick run_next ] ]
+    [ Alcotest.test_case "queue priority and interruption results" `Quick run_next;
+      Alcotest.test_case "OAuth attachment switch and account catalog" `Quick identity ] ]

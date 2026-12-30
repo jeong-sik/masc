@@ -589,7 +589,10 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   | Get_oauth_providers ->
       reply (Reply_oauth_providers (read Wire_keeper_oauth.decode_oauth_providers))
   | Get_oauth_attached_tools { keeper } ->
-      let result = read Wire_keeper_oauth.decode_oauth_attached_tools in
+      let result = read
+        (about (fun (snap : Wire_keeper_oauth.oauth_attached_tools_snapshot) ->
+            String.equal snap.keeper keeper) ~otherwise:"OAuth tools belong to a different Keeper"
+           Wire_keeper_oauth.decode_oauth_attached_tools) in
       reply (Reply_oauth_attached_tools { keeper; result })
   | Get_oauth_attempt_status { keeper; provider; attempt_id } ->
       let result = read Wire_keeper_oauth.decode_oauth_attempt_status in

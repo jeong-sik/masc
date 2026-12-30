@@ -319,9 +319,35 @@ let decode_oauth_attached_provider json =
 let decode_oauth_attached_tools json =
   let* _, body = unwrap_v2_or_raw json in
   let* keeper = required_nonblank_string body "keeper" in
-  let* items = optional_list_field body "providers" in
+  let* items = required_list_field body "providers" in
   let* providers = decode_list "providers" decode_oauth_attached_provider items in
   Ok { keeper; providers }
+
+let identity_receipt ~keeper ~provider extra json =
+  let* () = require_string_value json "keeper" keeper in
+  let* () = require_string_value json "provider" provider in
+  match json with
+  | `Assoc fields ->
+      object_members ~context:"Keeper identity"
+        ~required:("keeper" :: "provider" :: extra) fields
+  | _ -> Error "Expected a Keeper identity receipt"
+
+let decode_identity_switch ~keeper ~provider ~enabled json =
+  let* () = identity_receipt ~keeper ~provider [ "ok"; "enabled" ] json in
+  let* () = require_write_ok json in
+  let* actual = required_bool_field json "enabled" in
+  if Bool.equal actual enabled then Ok ()
+  else Error "The provider switch did not match the requested state"
+
+let decode_identity_refresh ~keeper ~provider ~account json =
+  let* () = identity_receipt ~keeper ~provider
+    [ "account"; "provider_label"; "discovered_at"; "tools" ] json in
+  let* () = require_string_value json "account" account in
+  let* _ = required_nonblank_string json "provider_label" in
+  let* _ = required_nonnegative_float json "discovered_at" in
+  let* tools = required_string_list json "tools" in
+  if List.for_all (fun tool -> not (String.equal (String.trim tool) "")) tools then Ok ()
+  else Error "The refreshed catalog contains a blank tool name"
 
 type oauth_disconnected =
   | Login_left_at_service

@@ -13,10 +13,19 @@ type delivered_source_invalidations =
   ; invalidations : Keeper_memory_source_current.delivered_invalidation list
   }
 
+type request_capture =
+  | Prepared of
+      { runtime_attempt : string * string * int
+      ; turn : int
+      ; wire : Llm_provider.Request_wire_observer.observation
+      }
+  | Answered of Keeper_provider_input_snapshot.reservation
+
 type hook_accumulator =
   { mutable meta : Keeper_meta_contract.keeper_meta
   ; mutable tool_calls : tool_call_detail list
   ; mutable current_turn : int
+  ; mutable request_capture : request_capture option
   ; mutable tool_surface : tool_surface_metrics
   ; mutable requested_tool_names : string list
   ; mutable prompt_blocks : Turn_record.prompt_block list
@@ -45,6 +54,7 @@ let create ~meta ~tool_surface ~turn_started =
   { meta
   ; tool_calls = []
   ; current_turn = 0
+  ; request_capture = None
   ; tool_surface
   ; requested_tool_names = []
   ; prompt_blocks = []
@@ -68,7 +78,34 @@ let set_delivered_source_invalidations (acc : hook_accumulator) ~keepers_dir inv
     | _ :: _ -> Some { keepers_dir; invalidations }
 ;;
 
+let clear_request_capture acc = acc.request_capture <- None
+
+let prepare_request_capture acc ~runtime_attempt wire =
+  acc.request_capture <- Some (Prepared { runtime_attempt; turn = acc.current_turn; wire })
+;;
+
+let reserve_response_capture acc ~runtime_attempt ~turn =
+  let pending = acc.request_capture in
+  clear_request_capture acc;
+  match pending with
+  | Some (Prepared request)
+    when request.turn = turn && runtime_attempt = Some request.runtime_attempt ->
+    let id, reservation = Keeper_provider_input_snapshot.reserve request.wire in
+    acc.request_capture <- Some (Answered reservation);
+    Some id
+  | Some (Prepared _ | Answered _) | None -> None
+;;
+
+let take_response_capture acc =
+  let pending = acc.request_capture in
+  clear_request_capture acc;
+  match pending with
+  | Some (Answered reservation) -> Some reservation
+  | Some (Prepared _) | None -> None
+;;
+
 let record_assembly acc ~prompt_blocks assembly =
+  clear_request_capture acc;
   acc.prompt_blocks <- prompt_blocks;
   acc.extra_system_context_assembly <- Some assembly;
   acc.injected_context_bytes <- None

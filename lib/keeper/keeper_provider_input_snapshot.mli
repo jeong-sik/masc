@@ -144,7 +144,15 @@ type read_error =
 
 val read_error_to_string : read_error -> string
 
-val write_best_effort :
+type reservation
+
+val reserve :
+  Llm_provider.Request_wire_observer.observation -> Keeper_reply_capture.id * reservation
+(** Allocate the name a raw response can record. A reservation can be claimed
+    once, only for a bound reply with this exact serialization observation.
+    It does not establish that anything will be saved. *)
+
+type writer =
   config:Workspace.config ->
   keeper:string ->
   trace_id:string ->
@@ -157,6 +165,12 @@ val write_best_effort :
   messages:Agent_core.Types.message list ->
   tools:Agent_core.Tool.t list ->
   Keeper_reply_capture.id option
+
+val write_with_reservation : reservation option -> writer
+(** [None] or an unrelated or already claimed reservation gives a bound
+    reply a fresh identity. The archive cannot replace an earlier one. *)
+
+val write_best_effort : writer
 (** Persist one immutable snapshot. Returns its identity only when the native
     reply request was bound and the archive append succeeded. Payload preparation uses the shared CPU
     pool; each artifact reuse miss uses the shared IO pool for its content

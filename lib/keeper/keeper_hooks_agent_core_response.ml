@@ -143,6 +143,8 @@ type t =
   ; trajectory : Trajectory.accumulator option
   ; current_runtime_attempt : unit -> (string * string * int) option
   ; current_attempt_usage : unit -> attempt_usage option
+  ; reserve_response_capture :
+      runtime_attempt:(string * string * int) option -> turn:int -> Keeper_reply_capture.id option
   ; on_usage :
       task_id:string option ->
       response_id:string ->
@@ -306,6 +308,8 @@ let write_raw_row
       ~model
       ~usage
       ~spend_observation
+      ~runtime_attempt
+      ~request_capture_id
       (response : Agent_core.Types.api_response)
       scope
   =
@@ -322,7 +326,8 @@ let write_raw_row
        ~usage_projection:(Cost_ledger.Raw_observation scope)
        ~response_id:response.id
        ?spend_observation
-       ?runtime_attempt:(t.current_runtime_attempt ())
+       ?runtime_attempt
+       ?request_capture_id
        ~usage
        ?telemetry:response.telemetry
        ()
@@ -386,6 +391,12 @@ let record t ~turn ~tool_calls_made (response : Agent_core.Types.api_response) =
   record_usage_anomaly_metrics ~keeper_name usage_trust;
   let usage = usage_of_response response report in
   let attempt = t.current_attempt_usage () in
+  let runtime_attempt = t.current_runtime_attempt () in
+  let request_capture_id =
+    match attempt with
+    | Some Agent_core_attempt -> t.reserve_response_capture ~runtime_attempt ~turn
+    | Some (Client_stream_attempt _) | None -> None
+  in
   let spend_observation =
     observe_spend t ~attempt ~task_id ~turn ~model ~usage response.id
   in
@@ -407,6 +418,8 @@ let record t ~turn ~tool_calls_made (response : Agent_core.Types.api_response) =
             ~model
             ~usage
             ~spend_observation
+            ~runtime_attempt
+            ~request_capture_id
             response)
          (raw_row_scope ~usage attempt);
        (* Every response's reasoning: a capture after the run saw only the

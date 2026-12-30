@@ -54,7 +54,9 @@ val reads_before : walk -> float -> bool
 
 (** The parts of a snapshot the comparison reads. *)
 type snapshot_view =
-  { runtime_profile : string
+  { turn_ref : Ids.Turn_ref.t
+  ; runtime_profile : string
+  ; reply_capture_id : Keeper_reply_capture.id option
   ; parts : Keeper_provider_input_snapshot.part list
   }
 
@@ -70,21 +72,14 @@ val idle :
 (** [provider_default_s runtime_id] is the default lifetime the catalog
     declares for the provider that answers [runtime_id]. *)
 
-val compare_prefix :
-  earlier:Keeper_cache_outcome_reading.request ->
-  earlier_snapshot:(snapshot_view, string) result ->
-  current:Keeper_cache_outcome_reading.request ->
-  current_snapshot:(snapshot_view, string) result ->
-  Keeper_cache_outcome_reading.prefix
-
 val reading_of_walk :
   walk ->
   provider_default_s:(string -> (float, Keeper_cache_outcome_reading.default_unknown) result) ->
-  current_snapshot:(snapshot_view, string) result ->
-  earlier_snapshot:(Ids.Turn_ref.t -> (snapshot_view, string) result) ->
+  snapshot:(Ids.Turn_ref.t -> (snapshot_view, string) result) ->
   Keeper_cache_outcome_reading.reading
-(** Ends the walk where it stands and builds the outcome. [earlier_snapshot]
-    is read only when an earlier request was found in a settled turn. *)
+(** A comparison requires two request-scope rows, a settled earlier turn
+    and two archives bound by turn, runtime and capture id. A turn's most
+    recent snapshot alone does not identify its first request. *)
 
 (** {1 Reading} *)
 
@@ -99,6 +94,5 @@ val read :
   born_at:float ->
   provider_default_s:(string -> (float, Keeper_cache_outcome_reading.default_unknown) result) ->
   (Keeper_cache_outcome_reading.reading, read_error) result
-(** Walks the cost ledger from the day the turn's snapshot was written, or
-    from today when it has none, back at most to the day the Keeper was
-    created ([born_at]). *)
+(** Walks the cost ledger from today back at most to the day the Keeper was
+    created ([born_at]). A snapshot cannot bound later retries of its turn. *)

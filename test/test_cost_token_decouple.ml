@@ -640,10 +640,11 @@ let test_request_cache_fields_read_back_as_written () =
     ; request_latency_ms = Some 1_250
     }
   in
+  let reserved = Masc.Keeper_reply_capture.mint_id () in
   let row usage_projection =
     (Cost_events.assemble_cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
       ~keeper_turn_id:1 ~agent_core_turn_ordinal:0 ~model:"model"
-      ~usage_projection ~runtime_attempt:("routing-run", "runtime-a", 0)
+      ~usage_projection ~request_capture_id:reserved ~runtime_attempt:("routing-run", "runtime-a", 0)
       ~input_tokens:100 ~output_tokens:1 ~cost_usd:None
       ~cache_creation_input_tokens:30 ~cache_read_input_tokens:60 ~telemetry ()).Cost_events.payload
   in
@@ -664,6 +665,51 @@ let test_request_cache_fields_read_back_as_written () =
     | other -> other
   in
   let request = read (request_row ()) in
+  check bool "only a request count can carry an archive reservation" true
+    (Option.exists (Masc.Keeper_reply_capture.equal_id reserved) request.E.request_capture_id);
+  List.iter
+    (fun projection ->
+       check bool "an aggregate cannot name a request" true
+         (Option.is_none (read (row projection)).E.request_capture_id))
+    [ Cost_ledger.Resolved_delta; Raw_observation Turn_total; Raw_observation Conversation_cumulative
+    ; Raw_observation Usage_scope_unavailable ];
+  let altered ?(duplicate = false) key value =
+    match request_row () with
+    | `Assoc fields ->
+      `Assoc ((key, value) :: (if duplicate then fields else List.remove_assoc key fields))
+    | _ -> fail "a row must be an object"
+  in
+  let suppressed key value =
+    let fields = read (altered key value) in
+    check (pair (option int) (option int)) key (None, None)
+      (fields.E.cache_read_tokens, fields.E.cache_creation_tokens);
+    check (option int) "a counter issue does not erase latency" (Some 1_250)
+      fields.E.request_latency_ms
+  in
+  suppressed "usage_trust" (`String "untrusted");
+  suppressed "usage_trust" `Null;
+  let legacy = match request_row () with
+    | `Assoc fields -> read (`Assoc (List.remove_assoc "usage_trust" fields))
+    | _ -> fail "a row must be an object"
+  in
+  check (option int) "an unassessed partition stays unknown" None legacy.E.cache_read_tokens;
+  suppressed "usage_anomaly" (`Bool true);
+  suppressed "usage_missing" (`Bool true);
+  suppressed "cache_read_tokens" (`Int 71);
+  suppressed "cache_creation_tokens" (`Int max_int);
+  check (option int) "a real zero read survives" (Some 0)
+    (read (altered "cache_read_tokens" (`Int 0))).E.cache_read_tokens;
+  List.iter
+    (fun (name, value) ->
+       check bool ("a repeated " ^ name) true
+         (Result.is_error (E.request_cache_fields_of_json (altered ~duplicate:true name value))))
+    [ "usage_scope", `String "per_request"; "usage_projection", `String "raw_observation"
+    ; "runtime_id", `String "runtime-a"; "cache_read_tokens", `Int 60
+    ; "cache_creation_tokens", `Null; "request_latency_ms", `Int 10
+    ; "request_capture_id", Masc.Keeper_reply_capture.id_to_json reserved
+    ; "cache_write_lifetime", `Null ];
+  check bool "an arbitrary string cannot identify a capture" true
+    (Result.is_error (E.request_cache_fields_of_json (altered "request_capture_id" (`String "bad"))));
   check (option string) "the runtime that answered" (Some "runtime-a")
     request.E.runtime_id;
   check (option int) "the measured latency" (Some 1_250) request.E.request_latency_ms;

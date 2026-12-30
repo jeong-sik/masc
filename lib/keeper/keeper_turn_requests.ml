@@ -1,4 +1,5 @@
 module Evidence = Keeper_attempt_request_evidence
+module Acc = Keeper_run_tools_hook_accumulator
 
 type reply =
   { runtime_id : string
@@ -74,6 +75,7 @@ let begin_attempt t attempt =
   t.reply <- None;
   (* A fallback can need the previous assembly to project the admitted
      source again. Its new handoff cannot inherit the previous one's bytes. *)
+  Acc.clear_request_capture t.accumulator;
   t.accumulator.injected_context_bytes <- None;
   t.accumulator.issued_ordinary_digest <- None
 ;;
@@ -141,6 +143,7 @@ let without_repeated_fleet_list t messages =
 ;;
 
 let project t (source : Keeper_history_projection.t) messages =
+  Acc.clear_request_capture t.accumulator;
   t.accumulator.injected_context_bytes <- None;
   match source messages with
   | Error _ as error ->
@@ -211,7 +214,9 @@ let attribute_sent t ~runtime_id ~tools projected_messages =
 ;;
 
 (* A request that carried a connector person's memory is not kept whole. *)
-let keep_body t ~runtime_id ~body_bytes ~serialized ~tools projected_messages =
+let keep_body t ~runtime_id ~body_bytes
+      ~(serialized : Llm_provider.Request_wire_observer.observation option)
+      ~tools projected_messages =
   let accumulator = t.accumulator in
   let assembly = accumulator.extra_system_context_assembly in
   let messages =
@@ -219,6 +224,14 @@ let keep_body t ~runtime_id ~body_bytes ~serialized ~tools projected_messages =
     then None
     else projected_messages
   in
+  (match t.runtime_attempt, serialized, messages with
+   | Some { checkpoint_owner = Masc_agent_core; usage_report = Each_agent_core_response;
+            routing_run_id; runtime_id = active; lane_attempt_index; _ },
+     Some wire, Some _
+     when String.equal active runtime_id && wire.body_bytes = body_bytes ->
+     Acc.prepare_request_capture accumulator
+       ~runtime_attempt:(routing_run_id, active, lane_attempt_index) wire
+   | (Some _ | None), (Some _ | None), (Some _ | None) -> ());
   let bound issued bind =
     match issued, messages with
     | Some issued, Some messages -> bind issued messages
@@ -271,6 +284,7 @@ let compare_with_previous t ~runtime_id ~tools =
 ;;
 
 let note_sent t ~runtime_id ~body_bytes ~serialized ~projected_messages =
+  Acc.clear_request_capture t.accumulator;
   t.accumulator.injected_context_bytes <- None;
   Keeper_request_wire_observation.record ~keeper_name:t.keeper_name ~runtime_id ~body_bytes;
   let tools =
@@ -282,6 +296,7 @@ let note_sent t ~runtime_id ~body_bytes ~serialized ~projected_messages =
 ;;
 
 let note_handed_to_client t ~runtime_id ~tools ~transmitted =
+  Acc.clear_request_capture t.accumulator;
   t.accumulator.injected_context_bytes <- None;
   t.previous <- Keeper_projection_change.Request_not_digested;
   attribute
@@ -445,9 +460,10 @@ let save_input t visible_reply =
       ; wire_tools
       } ->
     let reply_request_node_id = node_of_reply t visible_reply wire in
+    let reservation = Acc.take_response_capture t.accumulator in
     let saved =
       in_scope wire_schema_observation_scope (fun () ->
-        Keeper_provider_input_snapshot.write_best_effort
+        Keeper_provider_input_snapshot.write_with_reservation reservation
           ~config:t.config
           ~keeper:t.keeper_name
           ~trace_id:(Keeper_id.Trace_id.to_string t.trace_id)

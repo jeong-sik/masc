@@ -61,7 +61,7 @@ type lifetime =
 
 type idle =
   | Start_unrecorded
-      (** One of the two rows has no latency, so its start is unknown. *)
+      (** One of the rows lacks a request-scope latency. *)
   | Idle of
       { idle_s : float
           (** From the earlier request's start to this one's, each taken as
@@ -90,9 +90,8 @@ type prefix =
       ; tools_changed : bool
       ; messages : Message_list_change.t
       }
-      (** The two turns' snapshots compared. A snapshot holds its turn's last
-          request, so a change inside this turn shows here as well. Only an
-          [Appended] pair with neither flag set says the prefix stayed. *)
+      (** Both snapshots belong to the specific requests being compared.
+          Only an [Appended] pair with neither flag set says the prefix stayed. *)
   | Not_compared of not_compared
 
 type earlier =

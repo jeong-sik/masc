@@ -44,6 +44,7 @@ let cache_miss_input_tokens ~input_tokens ~cache_creation_input_tokens
 (* The fields a request row's cache facts are written under and read back
    from by [request_cache_fields_of_json]. *)
 let runtime_id_field = "runtime_id"
+let request_capture_field = "request_capture_id"
 let request_latency_ms_field = "request_latency_ms"
 let cache_creation_tokens_field = "cache_creation_tokens"
 let cache_read_tokens_field = "cache_read_tokens"
@@ -87,6 +88,7 @@ let assemble ~partial_usage
     ~(usage_projection : Cost_ledger.usage_projection)
     ?operation_id
     ?response_id
+    ?request_capture_id
     ?runtime_attempt
     ?conversation
     ?spend_observation
@@ -204,6 +206,12 @@ let assemble ~partial_usage
     | (Cost_ledger.Raw_observation _ | Cost_ledger.Resolved_attempt_delta _), None
     | Cost_ledger.Resolved_delta, _ ->
         [ "routing_run_id", `Null; runtime_id_field, `Null; "lane_attempt_index", `Null ]
+  in
+  let capture_fields =
+    match usage_projection, runtime_attempt, request_capture_id with
+    | Cost_ledger.Raw_observation Runtime_usage_scope.Per_request, Some _, Some id ->
+      [ request_capture_field, Keeper_reply_capture.id_to_json id ]
+    | (Cost_ledger.Raw_observation _ | Resolved_attempt_delta _ | Resolved_delta), _, _ -> []
   in
   let response_id =
     match usage_projection, response_id with
@@ -407,6 +415,7 @@ let assemble ~partial_usage
          @ pricing_fields
          @ operation_fields
          @ attempt_fields
+         @ capture_fields
          @ conversation_fields
          @ spend_observation_fields
          @ vendor_total_fields
@@ -451,6 +460,7 @@ let emit_cost_event
     ~(usage_projection : Cost_ledger.usage_projection)
     ?operation_id
     ?response_id
+    ?request_capture_id
     ?runtime_attempt
     ?conversation
     ?spend_observation
@@ -486,6 +496,7 @@ let emit_cost_event
       ~usage_projection
       ?operation_id
       ?response_id
+      ?request_capture_id
       ?runtime_attempt
       ?conversation
       ?spend_observation
@@ -550,6 +561,7 @@ let emit_cost_event
    fields the writer reads by the same names. *)
 type request_cache_fields =
   { runtime_id : string option
+  ; request_capture_id : Keeper_reply_capture.id option
   ; request_latency_ms : int option
   ; cache_creation_tokens : int option
   ; cache_read_tokens : int option
@@ -563,9 +575,16 @@ let request_cache_fields_of_json (json : Yojson.Safe.t) =
     let invalid name expected =
       Error (Printf.sprintf "cost row field %s must be %s" name expected)
     in
+    let optional name =
+      match String_assoc.find name fields with
+      | String_assoc.Missing -> Ok None
+      | One value -> Ok (Some value)
+      | Duplicate -> invalid name "unique"
+    in
     (* Fields every row of [assemble_cost_event_payload] carries, null or not. *)
     let written name =
-      match List.assoc_opt name fields with
+      let* value = optional name in
+      match value with
       | Some value -> Ok value
       | None -> Error (Printf.sprintf "cost row has no %s field" name)
     in
@@ -576,26 +595,47 @@ let request_cache_fields_of_json (json : Yojson.Safe.t) =
       | `Int count when count >= 0 -> Ok (Some count)
       | _ -> invalid name "a non-negative integer or null"
     in
+    let* _ = optional "usage_projection" in
+    let* _ = optional "usage_scope" in
     let* runtime_id =
       let* value = written runtime_id_field in
       match value with
-      | `String runtime_id -> Ok (Some runtime_id)
+      | `String runtime_id when String.trim runtime_id <> "" -> Ok (Some runtime_id)
       | `Null -> Ok None
       | _ -> invalid runtime_id_field "a string or null"
     in
+    let* request_capture_id =
+      let* value = optional request_capture_field in
+      match value with
+      | None | Some `Null -> Ok None
+      | Some value ->
+        (match Keeper_reply_capture.id_of_json value with
+         | Ok id -> Ok (Some id)
+         | Error _ -> invalid request_capture_field "a capture identity")
+    in
     (* Written only when the transport measured a positive latency. *)
     let* request_latency_ms =
-      match List.assoc_opt request_latency_ms_field fields with
+      let* value = optional request_latency_ms_field in
+      match value with
       | None -> Ok None
       | Some (`Int latency_ms) when latency_ms > 0 -> Ok (Some latency_ms)
       | Some _ -> invalid request_latency_ms_field "a positive integer"
     in
     let* cache_creation_tokens = token_count cache_creation_tokens_field in
     let* cache_read_tokens = token_count cache_read_tokens_field in
+    (* Keep the raw ledger intact for diagnostics. Only interpret a cache
+       partition attested by this response, independently of timing. *)
+    let* missing = written "usage_missing" in
+    let cache_read_tokens, cache_creation_tokens =
+      match missing, Usage_counter_evidence.read ~reported:(missing = `Bool false) fields with
+      | `Bool false, Trusted -> cache_read_tokens, cache_creation_tokens
+      | _, (Trusted | Not_assessed | Missing | Partial | Untrusted _) -> None, None
+    in
     (* A row written before rows recorded the lifetime has no such field; it
        says nothing more than null does. *)
     let* cache_write_lifetime =
-      match List.assoc_opt cache_write_lifetime_field fields with
+      let* value = optional cache_write_lifetime_field in
+      match value with
       | None | Some `Null -> Ok None
       | Some (`String label) ->
         (match Agent_core.Types.cache_write_lifetime_of_string label with
@@ -605,6 +645,7 @@ let request_cache_fields_of_json (json : Yojson.Safe.t) =
     in
     Ok
       { runtime_id
+      ; request_capture_id
       ; request_latency_ms
       ; cache_creation_tokens
       ; cache_read_tokens

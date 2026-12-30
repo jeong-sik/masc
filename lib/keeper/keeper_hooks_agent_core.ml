@@ -119,6 +119,7 @@ let make_hooks
     ?(on_tool_stream_observation : tool_stream_observation -> unit = fun _ -> ())
     ?(current_runtime_attempt = fun () -> None)
     ?(current_attempt_usage = fun () -> None)
+    ?(reserve_response_capture = fun ~runtime_attempt:_ ~turn:_ -> None)
     ?(on_after_turn_response :
         response:Agent_core.Types.api_response -> unit =
         fun ~response:_ -> ())
@@ -143,6 +144,7 @@ let make_hooks
     ; trajectory = trajectory_acc
     ; current_runtime_attempt
     ; current_attempt_usage
+    ; reserve_response_capture
     ; on_usage = on_agent_core_response_usage
     }
   in

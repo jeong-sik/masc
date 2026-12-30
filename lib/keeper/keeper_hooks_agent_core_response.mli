@@ -41,6 +41,8 @@ type t =
   ; trajectory : Trajectory.accumulator option
   ; current_runtime_attempt : unit -> (string * string * int) option
   ; current_attempt_usage : unit -> attempt_usage option
+  ; reserve_response_capture :
+      runtime_attempt:(string * string * int) option -> turn:int -> Keeper_reply_capture.id option
   ; on_usage :
       task_id:string option ->
       response_id:string ->

@@ -16,10 +16,12 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 import xml.etree.ElementTree as ET
-import xml.sax.saxutils as xml_sax
 import zipfile
+
+if TYPE_CHECKING:
+    import workbook
 
 RENDER_DPI = 110
 FONT_PATH = "/usr/share/fonts"
@@ -51,6 +53,8 @@ PAGE_EXPORT_EXT = {**EXPORT_EXT, "markdown": ".md", "html": ".html"}
 HWPUNIT_PER_PIXEL = 75  # 7,200 to the inch, and a CSS pixel is 1/96 inch.
 # The page's own containers say nothing that a document can hold.
 PAGE_READER = "html-native_divs-native_spans"
+# word_reference.py made it while the image was built.
+WORD_STYLES = "--reference-doc=" + os.path.join(os.path.dirname(os.path.abspath(__file__)), "reference.docx")
 
 
 def fail_refusal(kind: str, detail: str) -> NoReturn:
@@ -429,71 +433,6 @@ def extract_export_input_tar(payload: bytes, workdir: str) -> dict[str, str]:
     return extracted
 
 
-def sanitize_sheet_name(raw: str, idx: int, used: set[str]) -> str:
-    cleaned = re.sub(r"[\\/?*\[\]:]", " ", raw).strip()[:31]
-    base = cleaned if cleaned else f"Sheet {idx}"
-    candidate = base
-    suffix = 2
-    while candidate.lower() in used:
-        tag = f" ({suffix})"
-        candidate = base[: 31 - len(tag)] + tag
-        suffix += 1
-    used.add(candidate.lower())
-    return candidate
-
-
-def build_ods_from_tables(tables: list[dict], ods_path: str) -> None:
-    used_names: set[str] = set()
-    table_chunks: list[str] = []
-    for idx, tbl in enumerate(tables, start=1):
-        name = sanitize_sheet_name(str(tbl.get("name", f"Sheet {idx}")), idx, used_names)
-        rows = tbl.get("rows", [])
-        row_chunks: list[str] = []
-        for row in rows:
-            cell_chunks: list[str] = []
-            for cell in row:
-                text = xml_sax.escape(str(cell))
-                cell_chunks.append(
-                    f'<table:table-cell office:value-type="string"><text:p>{text}</text:p></table:table-cell>'
-                )
-            row_chunks.append("<table:table-row>" + "".join(cell_chunks) + "</table:table-row>")
-        table_chunks.append(
-            f"<table:table table:name={xml_sax.quoteattr(name)}>"
-            + "".join(row_chunks)
-            + "</table:table>"
-        )
-    content_xml = (
-        '<?xml version="1.0" encoding="UTF-8"?>'
-        '<office:document-content'
-        ' xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"'
-        ' xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"'
-        ' xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"'
-        ' office:version="1.2">'
-        "<office:body><office:spreadsheet>"
-        + "".join(table_chunks)
-        + "</office:spreadsheet></office:body></office:document-content>"
-    ).encode("utf-8")
-    manifest_xml = (
-        '<?xml version="1.0" encoding="UTF-8"?>'
-        '<manifest:manifest'
-        ' xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"'
-        ' manifest:version="1.2">'
-        '<manifest:file-entry manifest:full-path="/"'
-        ' manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>'
-        '<manifest:file-entry manifest:full-path="content.xml"'
-        ' manifest:media-type="text/xml"/>'
-        "</manifest:manifest>"
-    ).encode("utf-8")
-    with zipfile.ZipFile(ods_path, "w") as zf:
-        zf.writestr(
-            "mimetype",
-            "application/vnd.oasis.opendocument.spreadsheet",
-            compress_type=zipfile.ZIP_STORED,
-        )
-        zf.writestr("META-INF/manifest.xml", manifest_xml, compress_type=zipfile.ZIP_DEFLATED)
-        zf.writestr("content.xml", content_xml, compress_type=zipfile.ZIP_DEFLATED)
-
-
 HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 
 
@@ -569,17 +508,15 @@ def hwpx_text_width(hwpx_path: str) -> int:
         fail_refusal("corrupt", f"failed to read the page size of scaffolded hwpx: {exc}")
 
 
-def write_xlsx(tables: object, workdir: str) -> str:
-    if not isinstance(tables, list) or len(tables) == 0:
+def write_xlsx(sheets: "list[workbook.Sheet]", out_path: str) -> None:
+    import workbook
+
+    if not sheets:
         fail_refusal("empty_document", "xlsx export requires at least one table")
-    ods_path = os.path.join(workdir, "tables.ods")
-    build_ods_from_tables(tables, ods_path)
-    xlsx_out = os.path.join(workdir, "xlsx-out")
-    profile_dir = os.path.join(workdir, "lo-profile")
-    os.makedirs(xlsx_out, exist_ok=True)
-    os.makedirs(profile_dir, exist_ok=True)
-    soffice_convert(ods_path, "xlsx", xlsx_out, profile_dir)
-    return os.path.join(xlsx_out, "tables.xlsx")
+    try:
+        workbook.write(sheets, out_path)
+    except ValueError as exc:
+        fail_refusal("corrupt", str(exc))
 
 
 def write_hwpx(spec: object, files: dict[str, str], workdir: str) -> str:
@@ -739,6 +676,7 @@ def handle_export(fmt: str, payload: bytes) -> None:
                 [
                     "pandoc",
                     "--from=gfm",
+                    WORD_STYLES,
                     "--resource-path=" + workdir,
                     "-o",
                     out_path,
@@ -763,6 +701,7 @@ def handle_export(fmt: str, payload: bytes) -> None:
                 [
                     "pandoc",
                     "--from=gfm",
+                    WORD_STYLES,
                     "--resource-path=" + workdir,
                     "-o",
                     tmp_docx,
@@ -780,7 +719,9 @@ def handle_export(fmt: str, payload: bytes) -> None:
             tables_path = files.get("tables.json")
             if tables_path is None:
                 fail_refusal("corrupt", "xlsx export tar missing tables.json")
-            out_path = write_xlsx(read_json(tables_path, "tables.json"), workdir)
+            import workbook
+
+            write_xlsx(workbook.draft_sheets(read_json(tables_path, "tables.json")), out_path)
         elif fmt in ("hwpx", "hwp"):
             spec_path = files.get("hwpx.json")
             if spec_path is None:
@@ -816,7 +757,7 @@ def convert_page(fmt: str, files: dict[str, str], workdir: str) -> str:
     page, pictures = page_export.readable_page(files, workdir)
     tree = pandoc_tree(page, PAGE_READER, workdir)
     if fmt == "docx":
-        write_from_tree(tree, [], out_path, workdir)
+        write_from_tree(page_blocks.figures_in_a_column(tree), [WORD_STYLES], out_path, workdir)
         return out_path
     if fmt == "pptx":
         # A page is one title with sections under it; each section is a slide.
@@ -828,7 +769,8 @@ def convert_page(fmt: str, files: dict[str, str], workdir: str) -> str:
         write_from_tree(embedded, ["--to=gfm", "--wrap=none"], out_path, workdir)
         return out_path
     if fmt == "xlsx":
-        return write_xlsx(page_blocks.tables(tree), workdir)
+        write_xlsx(page_blocks.tables(tree), out_path)
+        return out_path
     spec = page_blocks.hwpx_spec(tree, can_follow)
     if spec is None:
         fail_refusal("empty_document", "the page has no text, table or picture")

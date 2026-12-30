@@ -1,6 +1,8 @@
 """What the document renderer's worker does without its container."""
 
 import contextlib
+from datetime import date
+from decimal import Decimal
 import io
 from pathlib import Path
 import runpy
@@ -19,8 +21,10 @@ sys.path.append(str(PROGRAM.parent))
 
 import page_blocks  # noqa: E402
 import page_export  # noqa: E402
+import word_reference  # noqa: E402
+import workbook  # noqa: E402
 
-TABLE = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+WORD = "{" + word_reference.W + "}"
 HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 
 
@@ -169,28 +173,85 @@ class WorkerTests(unittest.TestCase):
             ["| name | note |", "| --- | --- |", "| a\\|b | two lines |", "| short |  |"],
         )
 
-    def test_a_workbook_keeps_its_text_and_gives_each_sheet_a_name(self) -> None:
+    def test_each_sheet_gets_a_name_that_excel_takes(self) -> None:
+        used: set[str] = set()
         long_name = "가" * 40
-        path = self.root / "tables.ods"
-        WORKER["build_ods_from_tables"](
-            [
-                {"name": "Sales", "rows": [["<b>&", 7]]},
-                {"name": "sales", "rows": []},
-                {"name": "a/b", "rows": []},
-                {"name": long_name, "rows": []},
-                {"name": long_name, "rows": []},
-            ],
-            str(path),
-        )
-        with zipfile.ZipFile(path) as book:
-            content = ET.fromstring(book.read("content.xml"))
-        sheets = list(content.iter(TABLE + "table"))
-        names = [sheet.attrib[TABLE + "name"] for sheet in sheets]
-        self.assertEqual(
-            names, ["Sales", "sales (2)", "a b", "가" * 31, "가" * 27 + " (2)"]
-        )
-        cells = ["".join(cell.itertext()) for cell in sheets[0].iter(TABLE + "table-cell")]
-        self.assertEqual(cells, ["<b>&", "7"])
+        names = [
+            workbook.sheet_name(name, index, used)
+            for index, name in enumerate(["Sales", "sales", "a/b", long_name, long_name, "'인용'", "???"], start=1)
+        ]
+        self.assertEqual(names, ["Sales", "sales (2)", "a b", "가" * 31, "가" * 27 + " (2)", "인용", "Sheet 7"])
+
+    def test_a_cell_becomes_a_number_only_when_it_reads_back_the_same(self) -> None:
+        for text, value, shape in (
+            ("742", "742", "0"), ("1,331", "1331", "#,##0"), ("-0.50", "-0.50", "0.00"),
+            ("57.8%", "0.578", "0.0%"), ("1,284.5", "1284.5", "#,##0.0"), ("0", "0", "0"),
+            ("+5", "5", "+0;-0"), ("+3.2%", "0.032", "+0.0%;-0.0%"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(workbook.read(text), workbook.Number(Decimal(value), shape))
+        for text in ("0215771234", "1,33", "12건", "=1+1", "-0", "1e5", "٣", "1234567890123456", "", "-", "2026-02-30", "1900-01-01"):
+            with self.subTest(text):
+                self.assertEqual(workbook.read(text), text)
+        self.assertEqual(workbook.read("2026-10-12"), date(2026, 10, 12))
+
+    def test_a_column_of_codes_stays_text_as_a_whole(self) -> None:
+        sheet = workbook.Sheet("지점", [["1", "우편번호", "건수"], ["2025", "06236", "7"], ["2026", "13529"]], head=1)
+        self.assertEqual(workbook.read_cells(sheet), [
+            ["1", "우편번호", "건수"],
+            [workbook.Number(Decimal(2025), "0"), "06236", workbook.Number(Decimal(7), "0")],
+            [workbook.Number(Decimal(2026), "0"), "13529", ""],
+        ])
+
+    def test_a_total_is_a_formula_only_when_it_is_the_exact_sum(self) -> None:
+        def total(*body: str) -> Decimal | None:
+            sheet = workbook.Sheet("합계", [["이름", "값"], *(["가", cell] for cell in body), ["합", "?"]], head=1, foot=1)
+            return workbook.total(sheet, [[workbook.read(cell) for cell in row] for row in sheet.rows], 1)
+
+        self.assertEqual(total("0.1", "0.2"), Decimal("0.3"))
+        self.assertEqual(total("1,000", "", "24"), Decimal(1024))
+        self.assertIsNone(total("1", "모름"))
+        self.assertIsNone(total("", ""))
+
+    def test_a_draft_table_has_one_header_row(self) -> None:
+        sheet, = workbook.draft_sheets([{"name": "Sheet 1", "rows": [["이름", "값"], ["가", "1"]]}])
+        self.assertEqual((sheet.head, list(sheet.body)), (1, [1]))
+        for broken in ({}, [{"rows": []}], [[]]):
+            with self.subTest(broken), self.assertRaises(ValueError):
+                workbook.draft_sheets(broken)
+
+    def test_word_styles_keep_the_other_parts_of_the_reference(self) -> None:
+        parts = {
+            "[Content_Types].xml": "<Types></Types>", "word/document.xml": "<old/>", "word/styles.xml": "<old/>",
+            "word/settings.xml": "<w:settings><m:mathPr></m:mathPr></w:settings>",
+            "word/_rels/document.xml.rels": "<Relationships></Relationships>", "word/theme/theme1.xml": "<theme/>",
+        }
+
+        def packed(entries: dict[str, str]) -> bytes:
+            made = io.BytesIO()
+            with zipfile.ZipFile(made, "w") as archive:
+                for name, text in entries.items():
+                    archive.writestr(name, text)
+            return made.getvalue()
+
+        with zipfile.ZipFile(io.BytesIO(word_reference.reference(packed(parts)))) as made:
+            self.assertEqual(made.read("word/theme/theme1.xml"), b"<theme/>")
+            links = ET.fromstring(made.read("word/_rels/document.xml.rels"))
+            document = ET.fromstring(made.read("word/document.xml"))
+            footer, = document.iter(WORD + "footerReference")
+            self.assertEqual(
+                {link.get("Id"): link.get("Target") for link in links}[footer.get(f"{{{word_reference.R}}}id")], "footer1.xml"
+            )
+            fields = [field.text.strip() for field in ET.fromstring(made.read("word/footer1.xml")).iter(WORD + "instrText")]
+            self.assertEqual(fields, ["PAGE", "NUMPAGES"])
+            styles = ET.fromstring(made.read("word/styles.xml"))
+            known = {style.get(WORD + "styleId") for style in styles.iter(WORD + "style")}
+            for style in styles.iter(WORD + "style"):
+                for link in ("basedOn", "next"):
+                    for named in style.iter(WORD + link):
+                        self.assertIn(named.get(WORD + "val"), known)
+        with self.assertRaises(ValueError):
+            word_reference.reference(packed({**parts, "word/settings.xml": "<w:settings/>"}))
 
     def test_formatted_draft_keeps_the_unformatted_scaffold_and_controls(self) -> None:
         def bold(text: str) -> dict[str, object]:
@@ -363,7 +424,75 @@ class PageTests(unittest.TestCase):
         document = {"meta": {}, "blocks": [
             table(row), heading, {"t": "Div", "c": [["", [], []], [table(row)]]}, table(row, caption="요약"),
         ]}
-        self.assertEqual([sheet["name"] for sheet in page_blocks.tables(document)], ["Sheet 1", "지점별", "요약"])
+        self.assertEqual([sheet.name for sheet in page_blocks.tables(document)], ["Sheet 1", "지점별", "요약"])
+
+    def test_a_sheet_keeps_what_the_table_says_about_its_rows(self) -> None:
+        shaped = table([(1, 1, "서울"), (1, 1, "3")])
+        shaped["c"][3] = [["", [], []], table([(1, 2, "지점별 건수")])["c"][4][0][3]]
+        shaped["c"][4][0][1] = 1
+        shaped["c"][5] = [["", [], []], table([(1, 1, "합계"), (1, 1, "3")])["c"][4][0][3]]
+        sheet, = page_blocks.tables({"meta": {}, "blocks": [shaped]})
+        self.assertEqual((sheet.head, sheet.foot, sheet.labels, sheet.merged), (1, 1, 1, ((0, 0, 1, 2),)))
+        self.assertEqual(sheet.rows, [["지점별 건수", ""], ["서울", "3"], ["합계", "3"]])
+
+    def test_spans_that_cross_are_not_merged_twice(self) -> None:
+        crossed = table([(1, 1, "a"), (2, 1, "b"), (1, 1, "c")], [(1, 3, "d")])
+        sheet, = page_blocks.tables({"meta": {}, "blocks": [crossed]})
+        self.assertEqual(sheet.merged, ((0, 1, 2, 1),))
+
+    def test_a_sheet_has_the_chart_that_the_page_drew(self) -> None:
+        def figure(*inside: dict[str, object], kind: str = "line") -> dict[str, object]:
+            said = [None, [para("월별 건수")]]
+            return {"t": "Figure", "c": [["", [], [["masc-chart", kind]]], said, list(inside)]}
+
+        drawing = {"t": "Plain", "c": [{"t": "Image", "c": [["", [], []], [], ["media/drawing-0.png", ""]]}]}
+        plain = table([(1, 1, "10월"), (1, 1, "4")])
+        drawn, refused = page_blocks.tables({"meta": {}, "blocks": [figure(drawing, plain), figure(plain)]})
+        self.assertEqual((drawn.name, drawn.chart), ("월별 건수", "line"))
+        self.assertEqual((refused.name, refused.chart), ("월별 건수", None))
+        # The table marks no head, and the chart took its first row for one.
+        self.assertEqual((drawn.head, refused.head), (1, 0))
+        # The Dashboard reads the kind without its case and outer spaces. A page
+        # may hold its own drawing under a kind that the Dashboard does not know.
+        for kind, chart in (("Bar", "bar"), (" bar ", "bar"), ("donut", None), ("", None)):
+            with self.subTest(kind=kind):
+                sheet, = page_blocks.tables({"meta": {}, "blocks": [figure(drawing, plain, kind=kind)]})
+                self.assertEqual((sheet.chart, sheet.rows), (chart, [["10월", "4"]]))
+
+    def test_word_gets_the_parts_of_a_figure_one_below_the_other(self) -> None:
+        def picture(name: str) -> dict[str, object]:
+            return {"t": "Plain", "c": [{"t": "Image", "c": [["", [], []], [], [f"media/{name}.png", ""]]}]}
+
+        def figure(*inner: dict[str, object], caption: str = "건수") -> dict[str, object]:
+            return {"t": "Figure", "c": [["", [], []], [None, [para(caption)] if caption else []], list(inner)]}
+
+        def styled(style: str, block: dict[str, object]) -> dict[str, object]:
+            return {"t": "Div", "c": [["", [], [["custom-style", style]]], [block]]}
+
+        def captioned(shown: dict[str, object]) -> list[dict[str, object]]:
+            return [styled("Captioned Figure", shown), styled("Image Caption", para("건수"))]
+
+        def parts(block: dict[str, object]) -> list[dict[str, object]]:
+            match page_blocks.figures_in_a_column({"meta": {}, "blocks": [block]}):
+                case {"blocks": [{"t": "Div", "c": [_, list(inner)]}]}:
+                    return inner
+                case other:
+                    self.fail(f"unexpected {other}")
+
+        held = table([(1, 1, "값")])
+        above = styled("Table Caption", para("건수"))
+        linked = {"t": "Plain", "c": [{"t": "Link", "c": [["", [], []], picture("a")["c"], ["https://example.org", ""]]}]}
+        for name, block, expected in (
+            ("chart and its table", figure(picture("chart"), para("원본"), held), [*captioned(picture("chart")), para("원본"), held]),
+            ("two pictures", figure(picture("a"), picture("b")), [picture("a"), *captioned(picture("b"))]),
+            ("picture with an address", figure(linked), captioned(linked)),
+            ("table", figure(held), [above, held]),
+            ("no caption", figure(picture("a"), held, caption=""), [picture("a"), held]),
+            ("in a quotation", {"t": "Div", "c": [["", [], []], [{"t": "BlockQuote", "c": [figure(held)]}]]},
+             [{"t": "BlockQuote", "c": [{"t": "Div", "c": [["", [], []], [above, held]]}]}]),
+        ):
+            with self.subTest(name):
+                self.assertEqual(parts(block), expected)
 
     def test_a_slide_gets_each_table_and_picture_as_its_own_block(self) -> None:
         def picture(name: str, alt: str = "") -> dict[str, object]:

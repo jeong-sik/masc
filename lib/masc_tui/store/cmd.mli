@@ -493,7 +493,7 @@ type post_request =
       expected_execution_revision : string option;
       run_id : string;
       binding : Yojson.Safe.t;
-      from_modal : bool;
+      submission_id : int option;
     }
   | Post_lane_addon_detach of Nav.addon_removal
   | Post_lane_addon_action of {

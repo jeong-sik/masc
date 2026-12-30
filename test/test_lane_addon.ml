@@ -315,7 +315,13 @@ let test_attach_uses_the_previewed_package () = with_fixture (fun _ _ config dir
       check bool "no instance started" true (Yojson.Safe.equal before (instances ())))
     [preview { package with id = "changed" }; preview { package with revision = "old" };
      preview { package with command = ["other"] }; `Null; `String ""];
-  let id = unwrap (attach_expected (preview package)) |> text "instance_id" in
+  let attached = unwrap (attach_expected (preview package)) in
+  let id = text "instance_id" attached in
+  check bool "receipt belongs to the active instance and the preview used at attach" true
+    (text "incarnation" attached = id && text "manifest_path" attached = path
+     && text "run_id" attached = "world"
+     && Yojson.Safe.equal (member "execution_revision" attached) (preview package)
+     && Yojson.Safe.equal (member "binding" attached) (`Assoc ["sources", `List []]));
   detach config id)
 
 let addon_entries_since since_seq =

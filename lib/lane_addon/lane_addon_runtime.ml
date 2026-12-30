@@ -325,9 +325,15 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
         | Lane_addon_visibility.Keeper_only keeper -> Lane_addon_sources.Keeper keeper
         | Lane_addon_visibility.Shared | Lane_addon_visibility.Operator_only -> source_access in
       let* () = Lane_addon_operation.request_result (Lane_addon_sources.authorize ~workspace:config.Workspace.base_path ~access:source_access binding) in
-      (* A manual Attach has no declaration to name a count. *)
-      Lane_addon_operation.runtime_result (Lane_addon_attach.attach_entry ~sw m ~run_id ~package ~binding ~configuration:None ~webhook_actions:[] ~webhook_outputs:[] ~source_access ~visibility
-        ~max_exact_in_flight:Lane_addon_config.one_exact_at_a_time)) in
+      (* Name the package actually used to start the worker. A later catalog
+         read may already point at another revision of the same path. *)
+      let revision = Lane_addon_types.execution_package_revision package |> Agent_core_sha256.to_hex in
+      let* entry = Lane_addon_operation.runtime_result
+          (Lane_addon_attach.attach_entry ~sw m ~run_id ~package ~binding ~configuration:None
+             ~webhook_actions:[] ~webhook_outputs:[] ~source_access ~visibility
+             ~max_exact_in_flight:Lane_addon_config.one_exact_at_a_time) in
+      let* fields = Lane_addon_operation.runtime_result (Lane_addon_json.object_ entry) in
+      Ok (`Assoc (("manifest_path", `String path) :: ("execution_revision", `String revision) :: fields))) in
       let attached = attempt () in
       (match attached with
        | Ok _ -> ()

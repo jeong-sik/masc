@@ -93,9 +93,8 @@ val lane_addon_slice :
 
 val lane_addon_mutation :
   now:Clock.Mono.t ->
-  label:Say.t ->
-  refresh_addons:bool ->
-  (unit, Msg.http_error) result ->
+  submission_id:int option ->
+  (Wire_addon_mutation.receipt, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

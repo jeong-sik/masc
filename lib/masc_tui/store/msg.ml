@@ -1067,9 +1067,8 @@ type http_reply =
   | Reply_lane_addon_slice of
       (Wire_lane_addons.addon_slice_snapshot, http_error) result
   | Reply_lane_addon_mutation of {
-      label : Say.t;
-      refresh_addons : bool;
-      result : (unit, http_error) result;
+      submission_id : int option;
+      result : (Wire_addon_mutation.receipt, http_error) result;
     }
   | Reply_lane_addon_operator of {
       instance_id : string;

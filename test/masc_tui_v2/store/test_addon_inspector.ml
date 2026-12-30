@@ -546,11 +546,28 @@ let test_reviewed_attach () =
     Yojson.Safe.Util.(body |> member "expected_execution_revision" |> to_string);
   Alcotest.(check bool) "the server requires a sources array even for a package with no inputs" true
     (Yojson.Safe.Util.member "binding" body = `Assoc ["sources", `List []]);
-  let attached, commands = reply submitted (Reply_action_ack {
-      ack_scope = Ack_close_modal_and_refresh; for_modal = Some Nav.Addon_attach_form;
-      label = Say.make ~ko:"연결" ~en:"Attached"; result = Ok () }) in
+  let id = (modal submitted).submission_id in
+  let answer m owner result =
+    reply m (Reply_lane_addon_mutation { submission_id = owner; result })
+  in
+  let failed, reads = answer submitted (Some id) (Error (Msg.Decode_error "wrong package")) in
+  Alcotest.(check bool) "an unconfirmed attach leaves the form editable without a second write" true
+    (not (modal failed).submitting && Option.is_some (modal failed).error
+     && (modal failed).fields = (modal submitted).fields && has failed Get_lane_addons reads
+     && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) reads));
+  let later, _ = Update_nav_submit.submit_inline_modal ~now failed in
+  let next = (modal later).submission_id in
+  let confirmed = Ok (Wire_addon_mutation.Attached "new-instance") in
+  List.iter (fun owner ->
+      let stale, _ = answer later owner confirmed in
+      Alcotest.(check bool) "the newer form and its view survive unrelated replies" true
+        (id <> next && (modal stale).submitting && (modal stale).submission_id = next
+         && stale.runtime.addon_view = later.runtime.addon_view))
+    [ None; Some id ];
+  let attached, commands = answer later (Some next) confirmed in
   Alcotest.(check bool) "refresh the current inventory without waiting for SSE" true
-    (attached.runtime.addon_view = Installations && has attached Get_lane_addons commands);
+    (Option.is_none attached.inline_modal && attached.runtime.addon_view = Installations
+     && has attached Get_lane_addons commands);
   let edited = Modal_form.modal_update_active_field (fun _ -> "/another") (modal opened) in
   let blocked, cmds = Update_nav_submit.submit_inline_modal ~now {opened with inline_modal = Some edited} in
   Alcotest.(check bool) "changing the path requires a new preview" true

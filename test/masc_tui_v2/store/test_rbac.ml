@@ -528,7 +528,7 @@ let test_streams_and_d4_elevations () =
           expected_execution_revision = None;
           run_id = "run-1";
           binding = `Assoc [];
-          from_modal = false;
+          submission_id = None;
         };
       Cmd.Post_lane_addon_detach (Nav.Detach_worker "web-1");
       Cmd.Post_lane_addon_detach (Nav.Remove_inactive

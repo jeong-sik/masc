@@ -15,14 +15,14 @@ let attach (form : Form.t) =
   let* binding =
     Form.json_object form "addon_binding_json" ~called:"binding"
   in
-  Form.post form
-    (Cmd.Post_lane_addon_attach
+  Form.post_numbered form (fun id ->
+     Cmd.Post_lane_addon_attach
        {
          manifest_path;
          expected_execution_revision;
          run_id = Form.text form "addon_run_id";
          binding = `Assoc binding;
-         from_modal = true;
+         submission_id = Some id;
        })
 
 let detach (form : Form.t) ~target =

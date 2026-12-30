@@ -8,7 +8,7 @@ timer ticks and waiting_for_key -- the program found the keyboard empty, not \
 that it is done; settled also does not prove a game's final prompt. frame_ascii maps \
 the whole frame's luminance in 8x16 cells: where a graphics mode drew, not \
 what it says. frame_nonblack counts lit cells. Unless include_frame is false, \
-the frame also comes as a PNG stored in the unified attachment store (with \
+the frame comes instead of frame_ascii as a PNG stored in the unified attachment store (with \
 attachment_id and url) plus an inline image block when the active runtime \
 supports vision. Use keeper_image_read to re-read an attachment directly, or \
 keeper_analyze_image when the active runtime lacks native vision input."""

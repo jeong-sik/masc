@@ -70,6 +70,11 @@ let trim_text_page page =
   |> String.concat "\n"
 ;;
 
+let frame_ascii_key = "frame_ascii"
+
+(* What every answer about the machine says. The mounted files are not here:
+   they change when a machine is installed, so the load and the restore that
+   install one say them ([files_field]). Each key press repeated them before. *)
 let observation_fields (o : Dos_lane.observation) =
   [ ("steps", `Int o.steps)
   ; ("video_mode", `String (Printf.sprintf "%02xh" o.video_mode))
@@ -83,12 +88,29 @@ let observation_fields (o : Dos_lane.observation) =
   ; ("ticks", `Int o.ticks)
   ; ("screen_text", `String (trim_text_page o.screen_text))
   ; ("frame_nonblack", `Int o.frame_nonblack)
-  ; ("frame_ascii", `String o.frame_ascii)
+  ; (frame_ascii_key, `String o.frame_ascii)
   ; ("program", match o.program with Some p -> `String p | None -> `Null)
   ; ("controller", match o.controller with Some c -> `String c | None -> `Null)
   ; ("saves_name", match o.saves_name with Some name -> `String name | None -> `Null)
-  ; ("files", `List (List.map (fun f -> `String f) o.files))
   ]
+;;
+
+let files_field (o : Dos_lane.observation) =
+  ("files", `List (List.map (fun f -> `String f) o.files))
+;;
+
+(* [frame_ascii] shows where something is drawn. The frame as a picture shows
+   that and what it says, so an answer that carries the picture leaves the grid
+   out: 2.4 KB of each answer on 2026-12-30, twice over in a kept result. *)
+let without_frame_ascii fields = List.remove_assoc frame_ascii_key fields
+
+(* The answer of an input call whose frame was captured after it ran. *)
+let beside_picture (result : Tool_result.result) : Tool_result.result =
+  match result with
+  | Tool_result.Completed ({ Tool_result.data = `Assoc fields; _ } as payload) ->
+    Tool_result.Completed
+      { payload with Tool_result.data = `Assoc (without_frame_ascii fields) }
+  | Tool_result.Completed _ | Tool_result.Deferred _ | Tool_result.Failed _ -> result
 ;;
 
 (* What the autosave at the end of a call did. A program that has exited
@@ -490,13 +512,15 @@ let of_lane_error ~tool_name ~start_time error =
 ;;
 
 (* [png] adds the frame for a model that reads images: the observation's text,
-   then the PNG. A caller that shows only text still has the whole observation
-   in [data]. *)
-let of_lane ?(extra = []) ?png ~base_path ~tool_name ~start_time
+   then the PNG. [with_picture] says the answer carries the frame, here or as
+   content its caller adds, and leaves [frame_ascii] out. *)
+let of_lane ?(extra = []) ?png ?(with_picture = Option.is_some png) ~base_path ~tool_name
+    ~start_time
     (result : (Dos_lane.observation, Dos_lane.error) result) =
   match result with
   | Ok o ->
-    let data = `Assoc (observation_fields o @ extra) in
+    let fields = observation_fields o in
+    let data = `Assoc ((if with_picture then without_frame_ascii fields else fields) @ extra) in
     let content_blocks =
       Option.map
         (fun png ->
@@ -551,9 +575,11 @@ let of_lane_load ?(extra = []) ~base_path ~tool_name ~start_time
     (result : (Dos_lane.observation * Dos_lane.boot, Dos_lane.error) result) =
   match result with
   | Ok (o, (Dos_lane.Booted ran as boot)) ->
-    of_lane_run ~base_path ~tool_name ~start_time ~extra:(boot_fields boot @ extra) (Ok (o, ran))
+    of_lane_run ~base_path ~tool_name ~start_time
+      ~extra:(files_field o :: boot_fields boot @ extra) (Ok (o, ran))
   | Ok (o, (Dos_lane.Boot_faulted _ as boot)) ->
-    of_lane ~base_path ~tool_name ~start_time ~extra:(boot_fields boot @ extra) (Ok o)
+    of_lane ~base_path ~tool_name ~start_time
+      ~extra:(files_field o :: boot_fields boot @ extra) (Ok o)
   | Error e -> of_lane ~base_path ~tool_name ~start_time (Error e)
 ;;
 
@@ -1424,8 +1450,14 @@ let handle_restore ~tool_name ~start_time ~base_path ~agent_name args =
             ~previous_autosave ~ledger_dir:(dos_dir ~base_path)
             ~saves_dir_of:(saves_dir ~base_path) ~announce:ignore)
       in
+      let mounted =
+        match restored with
+        | Ok observation -> [ files_field observation ]
+        | Error _ -> []
+      in
       after_announcing
-        (of_lane ~base_path ~extra:[ slot_field slot; core_field ] ~tool_name ~start_time restored)
+        (of_lane ~base_path ~extra:(mounted @ [ slot_field slot; core_field ]) ~tool_name
+           ~start_time restored)
 ;;
 
 (* A worker's first act: the machine the autosave holds, back where the last

@@ -194,6 +194,9 @@ let test_stdio_controller () =
                 (`Assoc ["include_frame", `Bool false]) in
               check bool "a state-only read carries no image" false
                 (List.exists (function S.ImageContent _ -> true | _ -> false) state_only.content);
+              check bool "and draws the screen as text" true (member "frame_ascii" state_only <> `Null);
+              check bool "which the read with a picture leaves out" true
+                (member "frame_ascii" screen = `Null);
               check bool "and keeps the seat facts" true
                 (member "saves_name" state_only = `String "hello.com"
                  && member "controller" state_only = `String "fixture");
@@ -676,8 +679,8 @@ let key_loop_com = "\xb4\x00\xcd\x16\xeb\xfa"
 
 (* An input call returns the screen it leaves when asked with include_frame,
    and only then: the same call without it, or with it false, answers as it
-   did before. The structured answer is the same either way, so a caller that
-   reads only the data is not affected by the frame. *)
+   did before. The structured answer differs in one field: the picture takes the
+   place of frame_ascii. Only the load names the mounted files. *)
 let test_an_input_call_returns_the_screen_only_when_asked () =
   let base_path = Filename.temp_dir "dos-addon-worker-frame-" "" in
   let setup () =
@@ -688,6 +691,8 @@ let test_an_input_call_returns_the_screen_only_when_asked () =
     let call, _snapshot = worker_call client in
     let loaded = call ~controller:free "masc_dos_load" (`Assoc ["program", `String "keys.com"]) in
     check bool "the key loop boots" false (loaded.is_error = Some true);
+    check bool "the load names the mounted files" true
+      (Yojson.Safe.Util.member "files" (data loaded) <> `Null);
     let holder = {C.observed_holder = Some "fixture"; release = None; handoff_target = None} in
     let inputs = [
       "masc_dos_step", ["steps", `Int 1000];
@@ -712,8 +717,17 @@ let test_an_input_call_returns_the_screen_only_when_asked () =
            name (List.length other)));
       let keys answer = List.sort String.compare (List.map fst
         (Yojson.Safe.Util.to_assoc (data answer))) in
-      check (list string) (name ^ " structured answer has the same fields with the frame")
-        (keys plain) (keys on)) inputs;
+      check bool (name ^ " draws the screen as text without the frame") true
+        (List.mem "frame_ascii" (keys plain));
+      check (list string) (name ^ " structured answer has the picture in place of frame_ascii")
+        (List.filter (fun key -> not (String.equal key "frame_ascii")) (keys plain)) (keys on);
+      check bool (name ^ " text leaves frame_ascii out beside the frame") false
+        (List.exists (function
+          | S.TextContent {text; _} -> String_util.contains_substring text "frame_ascii"
+          | S.ImageContent _ | S.AudioContent _ | S.ResourceContent _ | S.ResourceLinkContent _ -> false)
+          on.content);
+      check bool (name ^ " does not repeat the mounted files") false (List.mem "files" (keys plain)))
+      inputs;
     let refused = call ~controller:holder "masc_dos_press"
       (`Assoc ["keys", `List [`String "no-such-key"]; "include_frame", `Bool true]) in
     check bool "an unknown key is refused" true (refused.is_error = Some true);

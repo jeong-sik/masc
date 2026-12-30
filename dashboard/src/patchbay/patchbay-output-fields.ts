@@ -2,8 +2,7 @@
  * its inputs, so its fields follow the current draft, including unsaved edits. */
 import {
   parseFilterExpr, parseInJack, parseOutJack, parseSwitchBranches,
-  type LocalOutput, type ParsedOutJack, type PatchbayCable, type PatchbaySnapshot,
-  type PatchbayUtility, type SignalFields,
+  type LocalOutput, type ParsedOutJack, type PatchbayPatch, type PatchbaySnapshot, type SignalFields,
 } from './patchbay-model'
 
 type Inventory = Pick<PatchbaySnapshot, 'outJacks' | 'localSignals'>
@@ -26,10 +25,6 @@ function through(fields: SignalFields, filter: string): SignalFields | null {
   const { kind, value } = parseFilterExpr(filter)
   if (kind === 'any') return fields
   if (kind === 'custom' || !fields.filters.includes(kind)) return null
-  if (kind === 'verdict_approved' || kind === 'verdict_rejected') {
-    const opposite = kind === 'verdict_approved' ? 'verdict_rejected' : 'verdict_approved'
-    return { ...fields, filters: fields.filters.filter(f => f !== opposite) }
-  }
   if (kind === 'tool') {
     if (fields.tools && !fields.tools.includes(value)) return null
     return { ...fields, tools: [value] }
@@ -39,15 +34,19 @@ function through(fields: SignalFields, filter: string): SignalFields | null {
   return fields
 }
 
-function combine(inputs: readonly SignalFields[]): SignalFields | null {
+function combine(inputs: readonly SignalFields[], selected: string): SignalFields | null {
   if (!inputs.length) return null
+  // Keep all alternatives in the picker. Exclusion concerns only the
+  // Keepers on events that would actually reach the selected recipient.
+  const canNameActor = inputs.some(input => input.canNameActor && through(input, selected) !== null)
+  if (inputs.length === 1) return { ...inputs[0]!, canNameActor }
   const choices = (filter: 'tool' | 'goal', field: 'tools' | 'goals') => {
     const carrying = inputs.filter(input => input.filters.includes(filter))
     if (carrying.some(input => !input[field])) return undefined
     return [...new Set(carrying.flatMap(input => input[field] ?? []))]
   }
   return {
-    canNameActor: inputs.some(input => input.canNameActor),
+    canNameActor,
     filters: [...new Set(inputs.flatMap(input => input.filters))],
     tools: choices('tool', 'tools'),
     goals: choices('goal', 'goals'),
@@ -55,11 +54,14 @@ function combine(inputs: readonly SignalFields[]): SignalFields | null {
 }
 
 export function signalReader(inventory: Inventory | null) {
-  const offered = new Map(inventory?.outJacks.map(entry => [entry.jack, entry.signalFields]))
-  return (jack: string, cables: readonly PatchbayCable[] = [], utilities: readonly PatchbayUtility[] = []): SignalFields | null => {
+  const offered = new Map(inventory?.outJacks.map(entry => [entry.jack, entry.signalCases]))
+  return (jack: string, draft?: Pick<PatchbayPatch, 'cables' | 'utilities'>, selected = 'any'): SignalFields | null => {
     const path = new Set<string>()
-    const resolved = new Map<string, SignalFields | null>()
-    const visit = (address: string): SignalFields | null => {
+    // Keep each event's fields together until every upstream filter ran.
+    // E.g. a group's "all" can carry an author and a verdict, never together.
+    type Cases = readonly SignalFields[] | null
+    const resolved = new Map<string, Cases>()
+    const visit = (address: string): Cases => {
       if (path.has(address)) return null
       if (resolved.has(address)) return resolved.get(address) ?? null
       const source = parseOutJack(address)
@@ -68,20 +70,21 @@ export function signalReader(inventory: Inventory | null) {
       if (owner.kind !== 'utility') {
         const local = localOutput(source)
         if (local) return inventory?.localSignals?.get(local) ?? null
-        const fields = offered.get(address)
-        if (!fields) return null
-        if (owner.kind === 'tool') return { ...fields, tools: [owner.name] }
-        if (owner.kind === 'goal') return { ...fields, goals: [owner.id] }
-        return fields
+        const cases = offered.get(address)
+        if (!cases) return null
+        if (owner.kind === 'tool') return cases.map(fields => ({ ...fields, tools: [owner.name] }))
+        if (owner.kind === 'goal') return cases.map(fields => ({ ...fields, goals: [owner.id] }))
+        return cases
       }
-      const utility = utilities.find(u => u.id === owner.id)
+      if (!draft) return null
+      const utility = draft.utilities.find(u => u.id === owner.id)
       const branch = utility?.kind === 'SWITCH' && port.kind === 'switch_branch'
         ? parseSwitchBranches(utility).find(b => b.name === port.branch)?.filter
         : utility?.kind === 'GATE' && port.kind === 'utility_fire' ? 'any' : null
       if (!branch) return null
       path.add(address)
-      const inputs: SignalFields[] = []
-      for (const cable of cables) {
+      const inputs = new Set<SignalFields>()
+      for (const cable of draft.cables) {
         const inlet = parseInJack(cable.toJack)
         if (inlet?.target.kind !== 'utility' || inlet.target.id !== owner.id || inlet.port.kind !== 'utility_trigger') continue
         const upstream = visit(cable.fromJack)
@@ -89,16 +92,19 @@ export function signalReader(inventory: Inventory | null) {
           path.delete(address)
           return null
         }
-        const incoming = through(upstream, cable.whenFilter)
-        const passing = incoming && through(incoming, branch)
-        if (passing) inputs.push(passing)
+        for (const event of upstream) {
+          const incoming = through(event, cable.whenFilter)
+          const passing = incoming && through(incoming, branch)
+          if (passing) inputs.add(passing)
+        }
       }
       path.delete(address)
-      const result = combine(inputs)
+      const result = [...inputs]
       resolved.set(address, result)
       return result
     }
-    return visit(jack)
+    const cases = visit(jack)
+    return cases && combine(cases, selected)
   }
 }
 

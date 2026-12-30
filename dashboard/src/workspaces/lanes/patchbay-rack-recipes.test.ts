@@ -1,3 +1,4 @@
+import { exampleSignals as events } from './patchbay-example-signals'
 import { act, fireEvent, waitFor, within } from '@testing-library/react'
 import { parse } from 'smol-toml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -27,9 +28,12 @@ function available(withReview = true): PatchbaySnapshot {
   return {
     ...storedWithCable(), templates: shippedPatchTemplates, configuredKeeperNames: ['coordinator', 'auditor'],
     outJacks: [
-      { jack: submit, produced: true }, { jack: board, produced: true }, { jack: outJack('goal:pilot', 'executing'), produced: true },
-      { jack: change, produced: withReview }, { jack: outJack('tool:masc_lane_act', 'failed'), produced: true },
-      { jack: outJack('board:requests', 'comment_published'), produced: true },
+      { jack: submit, produced: true, signalCases: [events.submission] },
+      { jack: board, produced: true, signalCases: [events.board] },
+      { jack: outJack('goal:pilot', 'executing'), produced: true, signalCases: [events.goal] },
+      { jack: change, produced: withReview, signalCases: [events.publication] },
+      { jack: outJack('tool:masc_lane_act', 'failed'), produced: true, signalCases: [events.tool] },
+      { jack: outJack('board:requests', 'comment_published'), produced: true, signalCases: [events.board] },
     ],
   }
 }
@@ -251,6 +255,32 @@ describe('choosing work recipes in the rack', () => {
     ])
   })
 
+  it('does not silently broaden a contract review when a refresh removes goal support', async () => {
+    const first = available()
+    const next = { current: first }
+    const savePatch = makeMockTransport([]).savePatch
+    const rack = await mountListening(first, next, undefined, { savePatch })
+    await configure('01')
+    click('recipe-include-1')
+    click('recipe-include-2')
+    select('recipe-goal', 'pilot')
+    select('recipe-to-0', 'group:builders')
+    expect(q('recipe-apply')).toHaveProperty('disabled', false)
+    next.current = { ...first, outJacks: first.outJacks.map(entry => entry.jack === submit
+      ? { ...entry, signalCases: [{ canNameActor: false, filters: ['has_ref_task'] }] } : entry) }
+    await rack.send(patchbayChanged())
+    await waitFor(() => expect(q('recipe-apply')).toHaveProperty('disabled', true))
+    expect(q('recipe-goal')).toHaveProperty('value', 'pilot')
+    select('recipe-goal', '')
+    expect(q('recipe-apply')).toHaveProperty('disabled', false)
+    click('recipe-apply')
+    expect(savePatch).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(saveButton()) })
+    await waitFor(() => expect(savePatch).toHaveBeenCalledOnce())
+    const packet = parse(vi.mocked(savePatch).mock.calls[0]![1])
+    expect(packet.cables).toMatchObject([{ from: submit, when: 'any', exclude_actor: false }])
+  })
+
   it('applies actor exclusion only to events that can name one, including after a source change', async () => {
     const transport = makeMockTransport([])
     await mountRack(available(), { transport })
@@ -342,7 +372,7 @@ describe('choosing work recipes in the rack', () => {
     })
     const transport = { ...makeMockTransport([]), rehearse }
     const initial = available()
-    await mountRack({ ...initial, outJacks: [...initial.outJacks, { jack: stalled, produced: true }] }, { transport })
+    await mountRack({ ...initial, outJacks: [...initial.outJacks, { jack: stalled, produced: true, signalCases: [events.rejected] }] }, { transport })
     const sheet = await configure('55')
     select('recipe-to-0', 'keeper:auditor')
     click('recipe-include-2')
@@ -385,9 +415,9 @@ describe('choosing work recipes in the rack', () => {
     const general = outJack('addon:knowledge/notes', 'received')
     const north = outJack('addon:knowledge/north', 'lineage_state')
     const south = outJack('addon:knowledge/south', 'lineage_state')
-    const other = [...base.outJacks, { jack: general, produced: true }]
-    const initial = { ...base, outJacks: [...other, { jack: north, produced: false }] }
-    const next = { current: { ...base, outJacks: [...other, { jack: north, produced: true }, { jack: south, produced: true }] } }
+    const other = [...base.outJacks, { jack: general, produced: true, signalCases: [events.publication] }]
+    const initial = { ...base, outJacks: [...other, { jack: north, produced: false, signalCases: [events.publication] }] }
+    const next = { current: { ...base, outJacks: [...other, { jack: north, produced: true, signalCases: [events.publication] }, { jack: south, produced: true, signalCases: [events.publication] }] } }
     const rack = await mountListening(initial, next)
     const sheet = await configure('83')
     click('recipe-include-1')
@@ -415,7 +445,7 @@ describe('choosing work recipes in the rack', () => {
     const verifying = outJack('goal:pilot', 'verifying')
     const transport = makeMockTransport([])
     await mountRack({ ...inventory, outJacks: [...inventory.outJacks,
-      { jack: team, produced: true }, { jack: verifying, produced: true },
+      { jack: team, produced: true, signalCases: [events.submission] }, { jack: verifying, produced: true, signalCases: [events.goal] },
       { jack: outJack('keeper:auditor', 'task_submitted'), produced: false }] }, { transport })
     const sheet = await configure('46')
     select('recipe-from-1', submit)
@@ -678,7 +708,7 @@ describe('choosing work recipes in the rack', () => {
     authSession.value = makeSignedInSession()
     const first = available()
     const verdict = outJack('domain:verifier', 'verdict_approved')
-    const initial = { ...first, outJacks: [...first.outJacks, { jack: verdict, produced: true }] }
+    const initial = { ...first, outJacks: [...first.outJacks, { jack: verdict, produced: true, signalCases: [events.accepted] }] }
     const next: { current: PatchbaySnapshot } = { current: initial }
     let finish!: (value: Awaited<ReturnType<Rehearse>>) => void
     const rehearse = vi.fn<Rehearse>().mockImplementation(() => new Promise<Awaited<ReturnType<Rehearse>>>(resolve => { finish = resolve }))
@@ -717,8 +747,12 @@ describe('choosing work recipes in the rack', () => {
   it('wires the actual verdict Switch and keeps stalled rejections visible on both paths', async () => {
     const first = available()
     const verifier = (event: string) => outJack('domain:verifier', event)
-    const verdicts = ['all', 'verdict_approved', 'verdict_rejected', 'verdict_stopped']
-      .map(event => ({ jack: verifier(event), produced: true }))
+    const verdicts = [
+      { jack: verifier('all'), produced: true, signalCases: [events.accepted, events.rejected] },
+      { jack: verifier('verdict_approved'), produced: true, signalCases: [events.accepted] },
+      { jack: verifier('verdict_rejected'), produced: true, signalCases: [events.rejected] },
+      { jack: verifier('verdict_stopped'), produced: true, signalCases: [events.rejected] },
+    ]
     const transport = makeMockTransport([])
     await mountRack({ ...first, outJacks: [...first.outJacks, ...verdicts] }, { transport })
     await configure('55')
@@ -740,7 +774,7 @@ describe('choosing work recipes in the rack', () => {
     expect(packet.cables).toEqual(expect.arrayContaining([
       expect.objectContaining({ from: verifier('all'), when: 'goal:pilot', to: inJack(address, 'trigger') }),
       expect.objectContaining({ from: verifier('verdict_stopped'), when: 'goal:pilot', to: inJack('keeper:coordinator', 'inbox') }),
-      expect.objectContaining({ from: outJack(address, 'branch:ok'), when: 'any', to: inJack('group:builders', 'dispatch_one') }),
+      expect.objectContaining({ from: outJack(address, 'branch:ok'), when: 'any', exclude_actor: false, to: inJack('group:builders', 'dispatch_one') }),
       expect.objectContaining({ from: outJack(address, 'branch:fix'), when: 'any', to: inJack('keeper:auditor', 'inbox') }),
     ]))
     expect(packet.cables).not.toContainEqual(expect.objectContaining({ from: verifier('verdict_approved') }))
@@ -900,6 +934,7 @@ it('can wire and trace every suggested route with a populated inventory', () => 
   const ports = recipePorts(['coordinator', 'auditor'])
   const withoutActor = new Set([
     exampleOutput.output, exampleOutput.acted, exampleOutput.reviews, exampleOutput.lineage, exampleOutput.idle,
+    exampleOutput.pass, exampleOutput.reject, exampleOutput.stalled, exampleOutput.criteria,
   ])
   for (const recipe of recipes) {
     const routes = recipe.wires.map(([signal, role], key) => ({

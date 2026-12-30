@@ -579,7 +579,7 @@ export type LocalOutput =
 export interface PatchbayOutJack {
   readonly jack: string
   readonly produced: boolean
-  readonly signalFields?: SignalFields
+  readonly signalCases?: readonly SignalFields[]
 }
 
 export interface PatchbayGoalThroughput {
@@ -653,7 +653,7 @@ export interface PatchbaySnapshot {
   readonly availableAddons: readonly PatchbayAddonPort[]
   /** Every out jack the server offers on this rack, with whether something rings it. */
   readonly outJacks: readonly PatchbayOutJack[]
-  readonly localSignals?: ReadonlyMap<LocalOutput, SignalFields>
+  readonly localSignals?: ReadonlyMap<LocalOutput, readonly SignalFields[]>
   readonly configuredKeeperNames?: readonly string[]
   readonly outsideTextPolicy?: {
     readonly readable: boolean

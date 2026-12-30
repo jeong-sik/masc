@@ -311,8 +311,16 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                 },
               ],
               outJacks: [
-                { jack: 'domain:tasks.out.task_submitted', produced: true },
-                { jack: 'group:reviewers.out.turn_closed', produced: false },
+                { jack: 'domain:tasks.out.task_submitted', produced: true, signalCases: [{
+                  canNameActor: true, filters: ['GOAL_ID'], references: ['TASK', 'GOAL', 'VERIFICATION'],
+                }] },
+                { jack: 'group:reviewers.out.turn_closed', produced: false, signalCases: [{
+                  canNameActor: true, filters: [], references: [],
+                }] },
+              ],
+              localSignals: [
+                { output: 'PANEL_SETTLED', signalCases: [{ canNameActor: false, filters: [], references: ['PANEL_RUN'] }] },
+                { output: 'WALK_BLOCKED', signalCases: [{ canNameActor: false, filters: [], references: [] }] },
               ],
               goalThroughput: {
                 linkedGoalIds: ['g-1'],
@@ -402,9 +410,13 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
       { jack: 'addon:run1/wkbl.out.action_completed:publish_card', produced: false },
     ])
     expect(res.value.outJacks).toEqual([
-      { jack: 'domain:tasks.out.task_submitted', produced: true },
-      { jack: 'group:reviewers.out.turn_closed', produced: false },
+      { jack: 'domain:tasks.out.task_submitted', produced: true, signalCases: [{
+        canNameActor: true, filters: ['goal', 'has_ref_task', 'has_ref_goal', 'has_ref_verification'],
+      }] },
+      { jack: 'group:reviewers.out.turn_closed', produced: false, signalCases: [{ canNameActor: true, filters: [] }] },
     ])
+    expect(res.value.localSignals?.get('PANEL_SETTLED')).toEqual([{ canNameActor: false, filters: ['has_ref_panel_run'] }])
+    expect(res.value.localSignals?.get('WALK_BLOCKED')).toEqual([{ canNameActor: false, filters: [] }])
     expect(res.value.unresolvedKeepers[0]?.groupRef).toBe('ghost')
     expect(res.value.groups[0]?.checks).toEqual([{
       name: 'page',

@@ -149,7 +149,7 @@ import { PatchbayStageView } from './patchbay-stage-view'
 import type { WizardPatchActionTarget } from './patchbay-wizard-wire'
 import { UnsavedAsk } from './patchbay-unsaved-ask'
 import { PatchbayManualButton } from './patchbay-manual'
-import { practiceTrack, walkthroughSource } from './patchbay-walkthrough'
+import { practiceTrack, walkthroughSignals, walkthroughSource } from './patchbay-walkthrough'
 import { WalkthroughCoach } from './patchbay-walkthrough-coach'
 import { useWalkthroughRun } from './patchbay-walkthrough-run'
 import { useWebhookInventory } from './patchbay-webhook-inventory'
@@ -684,7 +684,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     edit,
     closeWalkForm: forms.closeWalk,
   })
-  const readSignal = useMemo(() => signalReader(snapshot), [snapshot])
+  const readSignal = useMemo(() => signalReader(inWalkthrough ? walkthroughSignals : snapshot), [inWalkthrough, snapshot])
   const connection = useCableConnection({
     readSignal,
     desk,
@@ -1432,7 +1432,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       return html`
         <${CableStrip}
           cable=${selectedCable}
-          fields=${readSignal(selectedCable.fromJack, cables, utilities)}
+          fields=${readSignal(selectedCable.fromJack, { cables, utilities }, selectedCable.whenFilter)}
           settingsRef=${cableSettingsRef}
           otherPatches=${!onLivePatch || !draft || store.lastRead.epoch !== epoch ? undefined
             : loadError !== null ? { kind: 'failed' }

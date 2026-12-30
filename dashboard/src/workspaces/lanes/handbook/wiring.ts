@@ -1,3 +1,4 @@
+import { exampleSignals } from '../patchbay-example-signals'
 import { useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
 import { html } from '../../../lib/html'
 import { inJack, moduleAddrKey, outJack } from '../../../lib/patchbay-address'
@@ -67,7 +68,7 @@ export function Wiring() {
   useLayoutEffect(() => {
     if (wave) outcome.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
   }, [wave])
-  const cables = team ? [{ ...newCable([], source, team.jack), gate: condition(gate, team.id) }] : []
+  const cables = team ? [{ ...newCable([], source, team.jack, { fields: exampleSignals.submission }), gate: condition(gate, team.id) }] : []
   const groups = teams.map(({ id, name }): PatchbayGroup => ({
     id, name, description: '', instructions: '', goals: [], requiredIdentities: [], outJacks: [], checks: [], checkRuns: null,
     members: [{ name: id + '-reviewer', status: busy ? 'BUSY' : 'IDLE' }],

@@ -358,7 +358,8 @@ export function CableStrip(props: CableStripProps) {
         data-walkthrough-target=${targetAttr('pb-cable-excl')}
         disabled=${locked}
         aria-pressed=${cable.excludeActor}
-        title="작업을 일으킨 Keeper 본인은 대상에서 제외합니다"
+        title=${fields?.canNameActor ? '사건을 일으킨 Keeper를 받는 대상에서 제외합니다'
+          : '기존 제외 설정을 해제합니다. 필터나 입력이 바뀌면 다시 설정할 수 있습니다.'}
         onClick=${(event: SyntheticEvent<HTMLButtonElement>) => {
           // Removing a legacy exclusion also removes this button. Keep
           // keyboard navigation at the next action in the same settings.
@@ -366,7 +367,7 @@ export function CableStrip(props: CableStripProps) {
           onChange({ excludeActor: !cable.excludeActor })
         }}
       >
-        작성자 본인 제외
+        ${fields?.canNameActor ? '작성자 본인 제외' : '작성자 제외 해제'}
       </button>`}
       ${inspector && html`
         <h4>${inspector.kind === 'edit' ? '확인 및 저장' : '경로 확인'}</h4>

@@ -9,6 +9,7 @@
  * pre-existing server groups/tools.
  */
 
+import { exampleSignals } from './patchbay-example-signals'
 import type { PatchbayPractice } from '../../routes/paths'
 import type { BuiltInCoverSlug } from './lane-identity'
 import { inJack, moduleAddrKey, outJack } from '../../lib/patchbay-address'
@@ -397,6 +398,14 @@ const successToChronicle: TaughtCable = {
   excludeActor: false,
 }
 
+export const walkthroughSignals = {
+  outJacks: [
+    { jack: toBuilders.fromJack, produced: true, signalCases: [exampleSignals.task] },
+    { jack: toReviewers.fromJack, produced: true, signalCases: [exampleSignals.submission] },
+    { jack: failureToRescue.fromJack, produced: true, signalCases: [exampleSignals.tool] },
+    { jack: successToChronicle.fromJack, produced: true, signalCases: [exampleSignals.tool] },
+  ],
+}
 export const HANDOFF_SOURCE = toBuilders.fromJack
 
 export function walkthroughSource(track: WalkthroughTrack): string {

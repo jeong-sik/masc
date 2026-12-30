@@ -197,7 +197,7 @@ export function useWizardWiring(input: {
       peerEnabledPatches: rack.peerEnabledPatches,
     })
     if (!check.ok) return { state: 'failed', message: rejectReasonCode(check.reason) }
-    const added = newCable(cables, fromJack, toJack, { fields: signalReader(snapshot)(fromJack, cables, utilities) })
+    const added = newCable(cables, fromJack, toJack, { fields: signalReader(snapshot)(fromJack, { cables, utilities }) })
 
     // Never silently save unrelated unsaved edits.
     if (draft !== null && (rack.dirty || rack.isNew || rack.hasFormInput)) {

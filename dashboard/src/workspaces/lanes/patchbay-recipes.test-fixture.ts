@@ -1,3 +1,4 @@
+import { exampleSignals as events } from './patchbay-example-signals'
 import { outJack } from '../../lib/patchbay-address'
 import { parseOutJack } from '../../patchbay/patchbay-model'
 import type { Signal } from './recipes/catalog'
@@ -30,7 +31,24 @@ export const exampleOutput: Readonly<Record<Signal, string>> = {
 }
 
 export function recipePorts(keepers: readonly string[]) {
-  const outJacks = [...Object.values(exampleOutput), verdict('all')].map(jack => ({ jack, produced: true }))
+  const offer = (type: keyof typeof events, ...jacks: string[]) =>
+    jacks.map(jack => ({ jack, produced: true, signalCases: [events[type]] }))
+  const e = exampleOutput
+  const outJacks = [
+    ...offer('task', e.create, e.claim, e.start, e.done, e.cancel),
+    ...offer('submission', e.submit),
+    { jack: verdict('all'), produced: true, signalCases: [events.accepted, events.rejected] },
+    ...offer('accepted', e.pass),
+    ...offer('rejected', e.reject, e.stalled),
+    ...offer('goal', e.executing, e.verifying, e.confirm, e.block, e.complete, e.paused, e.dropped),
+    ...offer('criterion', e.criteria),
+    ...offer('board', e.post, e.comment, e.vote),
+    ...offer('approval', e.ask, e.allow, e.deny),
+    ...offer('check', e.checked, e.failed, e.stopped, e.invalid),
+    ...offer('idle', e.idle), ...offer('turn', e.turn),
+    ...offer('tool', e.success, e.error),
+    ...offer('publication', e.reviews, e.lineage, e.output, e.acted),
+  ]
   return indexPorts({
     templates: [], configuredKeeperNames: ['sender', 'ready', 'busy', ...keepers],
     groups: [{

@@ -1,4 +1,4 @@
-import type { SyntheticEvent } from 'react'
+import { useId, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import {
   encodeFilterExpr, humanFilterLabel, humanToolName, parseFilterExpr, referenceLabels, type SignalFields,
@@ -23,6 +23,7 @@ interface FilterProps {
 }
 
 export function FilterField({ source, fields, whenFilter, locked, tools, gateChoices, onChange }: FilterProps) {
+  const hintId = useId()
   const { goalFilterIds, goalTitleById } = gateChoices
   const { kind, value, raw: current } = parseFilterExpr(whenFilter)
   // Each option names one complete filter. Choosing a kind can never pick the
@@ -63,11 +64,17 @@ export function FilterField({ source, fields, whenFilter, locked, tools, gateCho
     }
     if (incompatible) return '이 출력의 신호는 현재 필터를 통과할 수 없습니다. 필터 조건을 바꿔 주세요.'
     if (existing) return '현재 조건은 선택 목록에 없습니다. 직접 바꾸기 전까지 유지됩니다.'
+    if (kind === 'verdict_approved' || kind === 'verdict_rejected'
+        || source?.port.kind === 'verdict_approved' || source?.port.kind === 'verdict_rejected'
+        || source?.port.kind === 'verdict_stopped'
+        || (source?.owner.kind === 'domain' && source.owner.source === 'verifier')) {
+      return '판정은 운영자나 검증 실행이 내립니다. 작업 제출자는 작성자 제외 대상이 아닙니다.'
+    }
     if (available.length === 0) return '이 신호는 내용으로 거를 수 없습니다. 전달 시점의 조건은 아래에서 정하세요.'
     if (available.includes('goal') && (kind === 'goal' || kind === 'has_ref_goal')) {
       return '신호에 연결된 목표를 확인합니다. 목표의 현재 단계는 통과 조건에서 정하세요.'
     }
-    if (available.includes('has_ref_addon_output') && !available.includes('goal')) {
+    if (available.includes('has_ref_addon_output') && available.length === 1) {
       return 'Add-on 출력에 목표는 실리지 않습니다. 목표의 현재 단계는 통과 조건에서 정하세요.'
     }
     return null
@@ -85,6 +92,7 @@ export function FilterField({ source, fields, whenFilter, locked, tools, gateCho
   return html`<label className="pb-field pb-field--explained">
     <span>필터 조건</span>
     <select className="pb-dsl-select" data-testid="pb-cable-when-kind" aria-label="필터 조건"
+      aria-describedby=${hint ? hintId : undefined}
       disabled=${locked || source === null || (!existing && available.length === 0)}
       value=${current}
       onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
@@ -96,6 +104,6 @@ export function FilterField({ source, fields, whenFilter, locked, tools, gateCho
       ${targets('goal')}
       ${targets('tool')}
     </select>
-    ${hint && html`<span role="note" className="pb-cable-hint">${hint}</span>`}
+    ${hint && html`<span id=${hintId} role="note" className="pb-cable-hint">${hint}</span>`}
   </label>`
 }

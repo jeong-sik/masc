@@ -858,6 +858,7 @@ function patchbayResponse(patches: readonly ReturnType<typeof relayPatch>[], ove
         availableTools: [],
         availableAddons: [],
         outJacks: [],
+        localSignals: [],
         goalThroughput: { linkedGoalIds: [] },
         passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
         configuredKeeperNames: over.configuredKeeperNames ?? [],

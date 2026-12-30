@@ -117,7 +117,7 @@ export function useCableConnection(input: CableConnectionInput) {
       )
       return false
     }
-    const wire = newCable(cables, fromJack, toJack, { fields: input.readSignal(fromJack, cables, utilities) })
+    const wire = newCable(cables, fromJack, toJack, { fields: input.readSignal(fromJack, { cables, utilities }) })
     const { added, append } = review ? toolBranch(wire, review)
       : { added: wire, append: (lines: readonly PatchbayCable[]) => [...lines, wire] }
     const patchId = draft?.id ?? nextUniqueSlug('patch', takenPatchIds)

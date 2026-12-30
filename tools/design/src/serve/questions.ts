@@ -4,8 +4,8 @@ import { isAbsolute } from 'node:path'
 import { NAME, VERSION } from '../carry/carry.ts'
 import { FACETS, type Sort } from '../foundation.ts'
 import type {
-  Ask, Beside, Carry, Case, CustomFont, Differ, Draft, DrawDraft, EditSheet, FetchFonts, Foundation, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
-  Measured, Named, ReadChanges, ReadElement, ReadFoundation, ReadFrames, SheetEdit, State, Stress,
+  Ask, Beside, Carry, Case, CustomFont, Differ, Draft, DrawDraft, EditSheet, Extent, FetchFonts, Foundation, Given, Hello, Lift, Line, Look, Picture, Piece, Place, Question,
+  Measured, Named, ReadChanges, ReadElement, ReadFoundation, ReadFrames, SheetEdit, Sides, State, Stress, Try, Widths,
 } from '../protocol.ts'
 import { isSha } from '../store.ts'
 import { refuse } from './refused.ts'
@@ -21,6 +21,7 @@ const such = (is: (text: string) => boolean, what: string): Read<string> => (val
 /** A name that a person or a Keeper wrote. */
 const written = (pattern: RegExp, how: string): Read<string> => (value, at) => (pattern.test(text(value, at)) ? text(value, at) : refuse('unreadable', `"${text(value, at)}" ${how}`))
 const whole = (least: number): Read<number> => (value, at) => (typeof value === 'number' && Number.isSafeInteger(value) && value >= least ? value : wrong(at, `has to be a whole number from ${least}`))
+const between = (least: number, most: number): Read<number> => (value, at) => (typeof value === 'number' && value >= least && value <= most ? value : wrong(at, `has to be a number from ${least} to ${most}`))
 const one = <T extends string | number>(...all: readonly T[]): Read<T> => (value, at) => all.find(a => a === value) ?? wrong(at, `has to be ${all.map(a => JSON.stringify(a)).join(' or ')}`)
 const list = <T>(each: Read<T>, least = 0, most = Infinity): Read<readonly T[]> => (value, at) =>
   !Array.isArray(value) ? wrong(at, 'has to be a list') : value.length < least ? wrong(at, `is empty`) : value.length > most ? wrong(at, `has more than ${most}`) : value.map((v, i) => each(v, `${at}[${i}]`))
@@ -92,12 +93,29 @@ const draft = record<Draft>({
   fonts: maybe(distinctFonts(list(customFont, 0, MOST_FONTS))),
 })
 
+/** Nothing on a page is larger, and Chromium takes no larger number. */
+const MOST_PX = 100_000
 const where = one('before', 'after', 'first', 'last')
 const swap = record<Extract<SheetEdit, { old: string }>>({ in: maybe(text), old: text, new: text })
 const put = record<Extract<SheetEdit, { put: string }>>({ put: text, where, of: text })
 const move = record<Extract<SheetEdit, { move: string }>>({ move: text, where, of: text })
 const remove = record<Extract<SheetEdit, { remove: string }>>({ remove: text })
-const edit: Read<SheetEdit> = (value, at) => (has(value, 'put') ? put : has(value, 'move') ? move : has(value, 'remove') ? remove : swap)(value, at)
+
+const px = between(0, MOST_PX), extent: Read<Extent> = (value, at) => (typeof value === 'number' ? px : one('hug', 'fill'))(value, at)
+const sides: Read<Sides> = (value, at) => {
+  const [top, right, bottom, left, ...more] = list(px)(value, at)
+  return top !== undefined && right !== undefined && bottom !== undefined && left !== undefined && !more.length ? [top, right, bottom, left] : wrong(at, 'has to be four numbers: top, right, bottom and left')
+}
+const some = <T extends object>(read: Read<T>): Read<T> => (value, at) => { const found = read(value, at); return Object.keys(found).length ? found : wrong(at, 'is empty') }
+const given = some(record<Given>({
+  moved: maybe(record<NonNullable<Given['moved']>>({ x: between(-MOST_PX, MOST_PX), y: between(-MOST_PX, MOST_PX) })),
+  width: maybe(extent), height: maybe(extent), pads: maybe(sides), gap: maybe(px), radius: maybe(px), opacity: maybe(between(0, 1)),
+  ground: maybe(text), ink: maybe(text), size: maybe((value, at) => (typeof value === 'string' ? value : between(1, MOST_PX)(value, at))),
+  weight: maybe(between(1, 1000)), lead: maybe(between(0, 10)), tracking: maybe(between(-1, 10)), align: maybe(one('start', 'center', 'end')),
+}))
+const always: Read<true> = (value, at) => value === true || wrong(at, 'has to be true, or not there')
+const give = record<Extract<SheetEdit, { give: Given }>>({ give: given, of: text, every: maybe(always), only: maybe(some(record<Widths>({ from: maybe(px), below: maybe(px) }))) })
+const edit: Read<SheetEdit> = (value, at) => (has(value, 'put') ? put : has(value, 'move') ? move : has(value, 'remove') ? remove : has(value, 'give') ? give : swap)(value, at)
 const edits = list(edit)
 export const readEdits = (value: unknown): readonly SheetEdit[] => edits(value, 'edits')
 const pair: Read<readonly [string, string]> = (value, at) => {
@@ -130,7 +148,10 @@ const questions: { readonly [A in Ask]: Read<Extract<Question, { readonly ask: A
   changes: record<ReadChanges>({ ask: one('changes'), text, known: list(record<ReadChanges['known'][number]>({ key: text, sort })) }),
   frames: record<ReadFrames>({ ask: one('frames'), frames: list(text, 1) }),
   element: record<ReadElement>({ ask: one('element'), sheet: sha, parts: distinct(list(piece)), mark: text }),
-  edit: record<EditSheet>({ ask: one('edit'), sheet: sha, parts: distinct(list(piece)), edits, decided: maybe(record<NonNullable<EditSheet['decided']>>({ foundation, order: list(text) })) }),
+  edit: record<EditSheet>({
+    ask: one('edit'), sheet: sha, parts: distinct(list(piece)), edits, decided: maybe(record<NonNullable<EditSheet['decided']>>({ foundation, order: list(text) })), facts: maybe(sha),
+  }),
+  try: record<Try>({ ask: one('try'), draft, frame: text, facts: sha, edits }),
   fonts: record<FetchFonts>({ ask: one('fonts'), draft }),
   draw: record<DrawDraft>({ ask: one('draw'), draft, frames: list(text, 1), brief: text }),
   differ: record<Differ>({ ask: one('differ'), before: list(sha, 1), after: list(sha, 1), marks: maybe(list(pair)) }),

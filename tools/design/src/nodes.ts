@@ -3,9 +3,12 @@
 // Nothing is written into the sheet for this, so what its author remembers of
 // it stays true. A change touches the letters it names and no others.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { given } from './by-hand/hook.ts'
+import { type Drawn, saidOf } from './by-hand/said.ts'
 import { PAGE, partKey, STYLES } from './difference/keys.ts'
 import { matched } from './difference/match.ts'
 import { listed } from './difference/say.ts'
+import { readFrame } from './frames.ts'
 import { nearest, places, said } from './near.ts'
 import type { Answers, SheetEdit } from './protocol.ts'
 import { nodesOf, pageOf, partOf } from './tree.ts'
@@ -105,7 +108,10 @@ const within = (inner: Span, outer: Span) => inner.from >= outer.from && inner.t
 /** A piece of a text that becomes another. `moved` is the element whose letters came here. */
 interface Change extends Span { readonly text: string; readonly moved?: Element }
 
-function changesOf(texts: Texts, edit: SheetEdit, values: Values | undefined): { readonly text: string; readonly changes: readonly Change[] } {
+/** Who says how the texts look, for those who have it. */
+interface Seen { readonly values: Values | undefined; readonly drawn: Drawn | undefined }
+
+function changesOf(texts: Texts, edit: SheetEdit, { values, drawn }: Seen): readonly { readonly text: string; readonly changes: readonly Change[] }[] {
   const element = (name: string) => {
     const { text, e = refuse(`${name} is a whole text; name an element of it, such as ${name}/e1`) } = find(texts, name)
     // The parser closes a form in a table where it opens, so there is no telling what a change of it would touch.
@@ -122,13 +128,20 @@ function changesOf(texts: Texts, edit: SheetEdit, values: Values | undefined): {
       default: return refuse(`"${String(where satisfies never)}" is not a place; write before, after, first or last`)
     }
   }
-  if ('put' in edit) { const of = element(edit.of), at = place(edit.where, of); return { text: of.text, changes: [{ from: at, to: at, text: edit.put }] } }
-  if ('remove' in edit) { const { text, e } = element(edit.remove); return { text, changes: [{ from: e.from, to: e.to, text: '' }] } }
+  if ('put' in edit) { const of = element(edit.of), at = place(edit.where, of); return [{ text: of.text, changes: [{ from: at, to: at, text: edit.put }] }] }
+  if ('remove' in edit) { const { text, e } = element(edit.remove); return [{ text, changes: [{ from: e.from, to: e.to, text: '' }] }] }
   if ('move' in edit) {
     const { text, e } = element(edit.move), of = element(edit.of), at = place(edit.where, of)
     if (of.text !== text) refuse(`${edit.move} stands in ${called(text)} and ${edit.of} in ${called(of.text)}; remove it there and put it here`)
     if (at > e.from && at < e.to) refuse(`${edit.move} cannot go inside itself`)
-    return { text, changes: [{ from: e.from, to: e.to, text: '' }, { from: at, to: at, text: texts.get(text)!.source.slice(e.from, e.to), moved: e }].sort((a, b) => a.from - b.from || a.to - b.to) }
+    return [{ text, changes: [{ from: e.from, to: e.to, text: '' }, { from: at, to: at, text: texts.get(text)!.source.slice(e.from, e.to), moved: e }].sort((a, b) => a.from - b.from || a.to - b.to) }]
+  }
+  if ('give' in edit) {
+    const { text, e } = element(edit.of), how = drawn ? saidOf(edit.give, edit.of, drawn) : refuse('how a thing is moved or widened depends on how it lies; send the facts of its drawing along')
+    if (edit.every && !texts.has(e.tag)) refuse(`${edit.of} is a ${e.tag}, which is not a part; leave "every" out`)
+    const pieces = 'why' in how ? refuse(how.why) : given(texts, text, e, { edit, said: how.said, width: readFrame(drawn!.frame)!.width })
+    if ('why' in pieces) return refuse(pieces.why)
+    return [...pieces].map(([text, all]) => ({ text, changes: all.toSorted((a, b) => a.from - b.from) }))
   }
   const { in: name = SHEET } = edit, { text, e } = find(texts, name), version = texts.get(text)!, from = e?.from ?? 0, scope = version.source.slice(from, e?.to), where = e ? name : called(text)
   if (!edit.old) refuse('the old text is empty; use put to add something')
@@ -140,7 +153,7 @@ function changesOf(texts: Texts, edit: SheetEdit, values: Values | undefined): {
     refuse(near ? `${near.asks} is not in ${where}; nearest is ${near.has}${places(version, near.text, e)}` : `${said(edit.old)} is not in ${where}`)
   }
   if (scope.includes(edit.old, at + 1)) refuse(`${said(edit.old)} is in ${where} more than once${places(version, edit.old, e)}; name a smaller element or give more of the text`)
-  return { text, changes: [{ from: from + at, to: from + at + edit.old.length, text: edit.new }] }
+  return [{ text, changes: [{ from: from + at, to: from + at + edit.old.length, text: edit.new }] }]
 }
 
 /** Everything that somebody wrote, with the mark of the element that holds it. What is in none of them is the page's, under ''. */
@@ -280,16 +293,18 @@ export type Edited = { readonly ok: true; readonly value: Answers['edit'] } | { 
  * style sheets of the sheet, `<day-row>` for a part, and `<page>` for the page's
  * own markup, such as its body tag.
  *
- * `values` are those of the names in these texts, for what a refusal tells.
+ * `values` are those of the names in these texts, for what a refusal tells, and
+ * `drawn` is the drawing in which somebody was given something by hand.
  */
-export function edit(sheet: string, parts: readonly { readonly name: string; readonly text: string }[], edits: readonly SheetEdit[], values?: Values): Edited {
+export function edit(sheet: string, parts: readonly { readonly name: string; readonly text: string }[], edits: readonly SheetEdit[], values?: Values, drawn?: Drawn): Edited {
   const begin = (part: string | undefined, source: string): Version => { const text = textOf(source, part); return { ...text, part, left: elementsIn(text.tree, part) } }
   const begun = new Map([[SHEET, begin(undefined, sheet)], ...parts.map(({ name, text }) => [name, begin(name, text)] as const)]), texts = new Map(begun), moved = new Set<string>()
   for (const [i, one] of edits.entries()) {
     try {
-      const { text, changes } = changesOf(texts, one, values)
-      texts.set(text, applied(texts.get(text)!, changes))
-      for (const c of changes) if (c.moved) moved.add(c.moved.mark)
+      for (const { text, changes } of changesOf(texts, one, { values, drawn })) {
+        texts.set(text, applied(texts.get(text)!, changes))
+        for (const c of changes) if (c.moved) moved.add(c.moved.mark)
+      }
     } catch (problem) {
       if (!(problem instanceof Refusal)) throw problem
       return { ok: false, edit: i, why: problem.message }

@@ -3,6 +3,7 @@ import { AT_TWICE, fold, side } from '../board.ts'
 import { carry } from '../carry/carry.ts'
 import { tar } from '../carry/tar.ts'
 import { differ } from '../difference/differ.ts'
+import { paired } from '../difference/laid.ts'
 import { MARK, TooMuch } from '../expand.ts'
 import type { Eyes } from './browser.ts'
 import type { Bytes } from './bytes.ts'
@@ -13,7 +14,7 @@ import { besides, type FontFolder, withCustomWhole } from '../fonts.ts'
 import { nameOf } from '../frames.ts'
 import { lift } from '../lift/lift.ts'
 import { outline } from '../outline.ts'
-import type { Answers, Ask, Piece, Question, Shown } from '../protocol.ts'
+import type { Answers, Ask, Draft, Piece, Question, Shown } from '../protocol.ts'
 import { remember, type Remembered } from '../remember.ts'
 import { type Hand, type Job, openHand } from '../studio.ts'
 import { lackingIn, notesOn, pageless } from '../tell.ts'
@@ -27,7 +28,7 @@ import { edited } from './edits.ts'
 import { elementAt } from './element.ts'
 import { within } from './limits.ts'
 import { readChanges, readLines, valuesIn } from './lines.ts'
-import { measuredIn, named, placeAt } from './place.ts'
+import { calledBefore, measuredIn, named, placeAt } from './place.ts'
 import { refuse, Refused } from './refused.ts'
 
 export interface Kit { readonly bytes: Bytes; readonly eyes: Eyes; readonly fonts: FontFolder; readonly fetcher: Fetcher; readonly ending: AbortSignal }
@@ -73,9 +74,18 @@ export function openAnswers({ bytes, eyes, fonts, fetcher, ending }: Kit): Answe
       const held = await texts(sheet, parts)
       return elementAt(held.sheet, held.parts, mark)
     },
-    async edit({ sheet, parts, edits, decided }) {
+    async edit({ sheet, parts, edits, decided, facts: drawn }) {
       const held = await texts(sheet, parts)
-      return edited(held.sheet, held.parts, edits, decided && valuesIn(decided.foundation, decided.order))
+      return edited(held.sheet, held.parts, edits, decided && valuesIn(decided.foundation, decided.order), drawn === undefined ? undefined : await facts(drawn))
+    },
+    async try({ draft, frame, facts: drawn, edits }) {
+      const { sheet, parts, foundation, order } = draft, [held, was] = await Promise.all([texts(sheet, parts), facts(drawn)])
+      const { marks, ...made } = edited(held.sheet, held.parts, edits, foundation && valuesIn(foundation, order), was)
+      const changed: Draft = { ...draft, sheet: await bytes.put(made.sheet), parts: await Promise.all(made.parts.map(async ({ name, text }) => ({ name, text: await bytes.put(text) }))) }
+      return inTurn(async hand => {
+        const { facts: is, picture } = await hand.see(await jobOf(changed, [], bytes), frameOf(frame)), before = new Map([...paired([was], [is], marks).to].map(([before, after]) => [after, before]))
+        return { picture: await bytes.put(picture), width: is.width, height: is.height, elements: calledBefore(measuredIn(is).elements, before) }
+      })
     },
     async fonts({ draft }) {
       const { html, parts, foundation, fonts: customFonts = [] } = await jobOf(draft, [], bytes)

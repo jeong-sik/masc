@@ -20,6 +20,7 @@ type login = {
   sequence : int;
   delivery : delivery;
   attempt : int;
+  target : Wire_model_login.into;
   started : Wire_setup_login.setup_login_receipt option;
   address : External_url.t option;
   code : string option;
@@ -38,23 +39,46 @@ type t = { into : into; way : way }
 let key ~page into = { into; way = Key { text = ""; page; attempt = None } }
 let command command into = { into; way = Command command }
 
-let login ~attempt into =
-  {
-    into;
-    way =
-      Login
-        {
-          attempt;
-          sequence = 0;
-          delivery = Ready_for_input;
-          started = None;
-          address = None;
-          code = None;
-          written = "";
-          text = "";
-          failed = None;
-        };
-  }
+let account_target settings name : Wire_model_login.into option =
+  let open Option.Syntax in
+  let* (shown : Wire_models.t) = settings in
+  let* _, account = Models_words.account_named shown name in
+  match shown.file with
+  | Wire_models.Unread _ | Rejected _ -> None
+  | Running | No_model_yet ->
+      if String.trim shown.revision = "" then None
+      else Some (Wire_model_login.Account { account = name; scope_id = account.scope_id; revision = shown.revision })
+
+let still_selected settings login =
+  match login.target with
+  | Wire_model_login.New_account _ -> true
+  | Account { account; _ } -> account_target settings account = Some login.target
+
+let login ~settings ~attempt into =
+  let target =
+    match into with
+    | New { service; _ } -> Some (Wire_model_login.New_account service)
+    | Again name -> account_target settings name
+  in
+  Option.map
+    (fun target ->
+      let way =
+        Login
+          {
+            attempt;
+            target;
+            sequence = 0;
+            delivery = Ready_for_input;
+            started = None;
+            address = None;
+            code = None;
+            written = "";
+            text = "";
+            failed = None;
+          }
+      in
+      ({ into; way }, target))
+    target
 
 let joining { service; label; call; suggested } way_in : Models_save.joining =
   { connection = { target = Of_service { service; way_in }; call }; label; suggested }

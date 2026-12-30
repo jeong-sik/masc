@@ -63,13 +63,22 @@ let put (into, login, behind) =
 
 (* What is opened again when it cannot be connected is the list as it is by then,
    with this login on it. *)
-let signed_in into id : step =
+let signed_in into login id : step =
   match into with
   | Models_entry.New fresh ->
       Models_store.ask_from
         (Some (Connect (Reading None)))
         (Connect (Models_entry.joining fresh (Finished_login id)))
-  | Again account -> try_again account
+  | Again account ->
+      fun t ->
+        (* The check also carries the same revision to the server. *)
+        if Models_entry.still_selected (Observed.to_option t.settings) login then try_again account t
+        else
+          let changed =
+            Say.make ~ko:"로그인 중 계정 설정이 바뀌어 모델을 호출하지 않았습니다."
+              ~en:"Account settings changed during sign-in. No model was called."
+          in
+          (Models_store.tell changed (Models_store.close t), [ Models_request.Settings Read ])
 
 let nobody_in why login =
   let nobody = Say.make ~ko:"로그인하지 못했습니다." ~en:"Could not sign in." in
@@ -101,7 +110,7 @@ let login_told ~attempt told : step =
           | None, None | Some _, (Some _ | None) -> (t, []))
       | Input_taken -> now { login with delivery = Ready_for_input }
       | Signed_in { login = id } ->
-          if for_login id login then signed_in into id t
+          if for_login id login then signed_in into login id t
           else t, []
       | Not_signed_in why -> now (nobody_in (Say.literal why) login))
 
@@ -137,7 +146,7 @@ let login_known ~attempt ~login:id (state : (Wire_model_login.state, Say.t) resu
   | None, (Ok _ | Error _) -> (t, [])
   | Some (_, active, _), (Ok _ | Error _) when not (for_login id active) ->
       t, []
-  | Some (into, _, _), Ok Somebody_got_in -> signed_in into id t
+  | Some (into, login, _), Ok Somebody_got_in -> signed_in into login id t
   | Some (into, login, behind), Ok Nobody_got_in ->
       put (into, nobody_in hung_up login, behind) t
   | Some (into, login, behind), Ok Still_runs ->

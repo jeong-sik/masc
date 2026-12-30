@@ -243,18 +243,15 @@ let try_out since about t =
 
 let sign_in into ~behind t =
   let attempt, t = number t in
-  let entry = Models_entry.login ~attempt into in
-  let into : Wire_model_login.into =
-    match into with
-    | New { service; _ } -> New_account service
-    | Again account ->
-        let scope_id =
-          Option.bind (Observed.to_option t.settings) (fun settings ->
-              Models_words.scope_of settings account)
-        in
-        Account { account; scope_id }
-  in
-  (show (Get_in { entry; behind }) t, [ Models_request.Sign_in { attempt; into } ])
+  match Models_entry.login ~settings:(Observed.to_option t.settings) ~attempt into with
+  | None ->
+      let changed =
+        Say.make ~ko:"계정 설정을 확인할 수 없어 로그인을 시작하지 않았습니다."
+          ~en:"Could not confirm the account settings. Sign-in did not start."
+      in
+      (tell changed (close t), [ Models_request.Settings Read ])
+  | Some (entry, into) ->
+      (show (Get_in { entry; behind }) t, [ Models_request.Sign_in { attempt; into } ])
 
 (* {1 Reading} *)
 

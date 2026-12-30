@@ -38,6 +38,14 @@ class Programme:
     until: float | None
     cue: Cue | None = None  # Server-only. Never part of the picture protocol.
 
+    @property
+    def start(self) -> float | None:
+        if self.cue is not None:
+            return self.cue.start
+        # Stage cards and provider tracks can have a title but no local audio.
+        start = self.fields.get("start")
+        return start if isinstance(start, (int, float)) else None
+
 
 @dataclass(frozen=True, slots=True)
 class Frame:

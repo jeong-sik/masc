@@ -765,6 +765,9 @@ class LocalStudio(receiver.StationCase):
         second = Cue("second", Speech("second.mp3"), self.at, self.at + 10)
 
         async def exercise(following: Cue, delay: float) -> None:
+            # Both cues already cover the delayed slot. This test changes
+            # the picture during the read, independently of the cut time.
+            self.at = first.start + delay + 0.5
             initial = Programme({}, first.end, first)
             room = Transmission(lambda: initial, self.air.clock)
             room.programme = initial
@@ -801,6 +804,44 @@ class LocalStudio(receiver.StationCase):
         for following, delay in ((second, 0), (first, 0), (second, CUT_WAIT + 0.25)):
             with self.subTest(following=following.segment, delay=delay):
                 await exercise(following, delay)
+
+    async def test_delayed_slots_do_not_reveal_the_next_title_before_its_sound(self) -> None:
+        output, permit = self.grant(b"other", "full-hd")
+        file = self.store.audio_dir / "test_delayed.mp3"
+        file.write_bytes(b"ID3" + bytes(512))
+        cue = Cue("new", Speech(file.name), self.at - 2, self.at + 10)
+        clock = asyncio.get_running_loop().time
+        for programme in (Programme({}, cue.end, cue), Programme({"start": cue.start}, cue.end)):
+            with self.subTest(audio=programme.cue is not None):
+                room = Transmission(lambda show=programme: show, self.air.clock)
+                room.programme = programme
+                room.picture = Frame(programme, SECOND, 2, clock())
+                stream = Simulcast(output, permit, "main", room.identity, room.latest, room.next_frame,
+                                   room.clock, PICTURE_TIMEOUT)
+                with patch("studio_sound.asyncio.create_subprocess_exec") as decoder:
+                    for lag in (4.017, 2.1):
+                        frame, block = await stream._sample(clock() - lag, 1, False)
+                        self.assertIsNone(frame)
+                        self.assertEqual(block, stream.sound.silence)
+                        self.assertIsNone(stream.sound.cue)
+                        stream._delivered(None, 1, block, lag)
+                    self.assertEqual(stream.report()["slate_frames"], 2)
+                    frame, block = await stream._sample(clock() - 1.9, None, True)
+                    self.assertIs(frame, room.picture)
+                    self.assertEqual(block, stream.sound.silence)
+                    self.assertEqual(stream.sound.state, Sound.UNAPPROVED if programme.cue else Sound.NONE)
+                    decoder.assert_not_called()
+
+    async def test_picture_changed_at_the_write_deadline_waits_for_a_checked_slot(self) -> None:
+        output, permit = self.grant(b"local")
+        old = Frame(Programme({}, None), FIRST, 1, 0)
+        cue = Cue("late", Speech("late.mp3"), self.at - 1, self.at + 2)
+        new = Frame(Programme({}, cue.end, cue), SECOND, 2, 0)
+        latest = Mock(side_effect=[old, new])
+        stream = Simulcast(output, permit, "main", "cut", latest, AsyncMock(), self.air.clock, PICTURE_TIMEOUT)
+        due = asyncio.get_running_loop().time() - PICTURE_TIMEOUT
+        self.assertEqual(await stream._sample(due, None, False), (None, stream.sound.silence))
+        self.assertEqual(latest.call_count, 2)
 
     async def test_cut_keeps_aligned_samples_when_a_recording_ends_early(self) -> None:
         audio = b"ID3" + bytes(512)
@@ -883,7 +924,8 @@ class LocalStudio(receiver.StationCase):
                            room.clock, PICTURE_TIMEOUT)
         with patch("studio_sound.asyncio.create_subprocess_exec") as start:
             with patch.object(Output, "permission", return_value=permit):
-                _, block = await stream._sample(asyncio.get_running_loop().time() - .047, None, False)
+                frame, block = await stream._sample(asyncio.get_running_loop().time() - .047, None, False)
+                self.assertIs(frame, room.picture)
                 self.assertEqual(block, stream.sound.silence)
                 self.assertEqual(stream.sound.state, Sound.UNAPPROVED)
             start.assert_not_called()

@@ -1038,7 +1038,11 @@ HLS starts the approved recording at sample zero with the first picture.
 The console displays this adjustment in milliseconds. It stays fixed
 until the cue changes, including when the picture is repeated. A file
 that finishes before the next cue leaves silence at its end. A longer
-delay keeps the station timeline and leaves the earlier slots silent.
+delay keeps the station timeline. If only the next picture is available,
+HLS sends colour bars and silence for each whole block before it starts.
+The console counts these blocks as slate. This also covers timed stage
+cards and tracks with no local audio. The first block containing the cut
+can show the title while the sound is padded up to its first sample.
 The correction never moves the station clock or extends an approval.
 
 Joining an existing voice, station spot or MP3 track uses the current offset.

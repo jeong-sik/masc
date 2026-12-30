@@ -9,21 +9,13 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { RefreshButton } from '../../components/primitives'
-import { apiMutate, currentSessionEpoch, isEpochCurrent, type ApiError } from '../../core'
-import { apiReadOnce } from '../../core/transport'
+import { currentSessionEpoch, isEpochCurrent, type ApiError } from '../../core'
 import { canRestoreFocus, deepestActiveElement } from '../../lib/focus-scope'
 import { html } from '../../lib/html'
 import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
-import {
-  DECLARATION_PATH,
-  decodeDeclarationDocument,
-  decodeDeclarationReceipt,
-  declarationWriteMessage,
-  type DeclarationDocument,
-  type DeclarationReceipt,
-} from './addon-declaration'
-import { failureOutcome } from './write-outcome'
+import type { DeclarationDocument } from './addon-declaration'
+import { readDeclaration, writeDeclaration } from './addon-declaration-api'
 import type { ImpactTarget } from './addon-impact'
 import { ImpactChanges, useInstallationImpact } from './addon-impact-view'
 
@@ -49,14 +41,7 @@ const OWN_LINE = { width: '100%' } as const
 
 function failureText(error: ApiError): string {
   if (error.kind === 'conflict_cas') return '파일이 그사이 바뀌어서 지우지 않았습니다. 바뀐 내용을 확인하고 다시 눌러 주세요.'
-  return failureOutcome(error.kind) === 'refused'
-    ? `파일을 지우지 않았습니다: ${error.message}`
-    : `파일이 지워졌는지 확인하지 못했습니다(${error.message}). 모듈 목록을 새로고침하세요.`
-}
-
-function removedText(receipt: DeclarationReceipt): string {
-  const removed = `${receipt.document.fileName} 등록을 해제했습니다.`
-  return declarationWriteMessage(receipt, removed)
+  return `파일을 지우지 않았습니다: ${error.message}`
 }
 
 // Wiring changes independently of the declaration. Refresh the consequences,
@@ -99,13 +84,7 @@ export function AddonDeclarationRemoval(props: AddonDeclarationRemovalProps) {
     const controller = new AbortController()
     reading.current = controller
     const { signal } = controller
-    const res = await apiReadOnce<DeclarationDocument>({
-      method: 'GET', cache: 'no-store',
-      path: `${DECLARATION_PATH}?source_path=${encodeURIComponent(props.sourcePath)}`,
-    }, {
-      signal,
-      decode: (raw) => decodeDeclarationDocument(raw, `GET ${DECLARATION_PATH}`),
-    })
+    const res = await readDeclaration(props.sourcePath, signal)
     if (!isEpochCurrent(startEpoch) || signal.aborted) return { kind: 'idle' }
     if (!res.ok) {
       return { kind: 'stopped', reason: res.error.kind === 'not_found'
@@ -113,7 +92,6 @@ export function AddonDeclarationRemoval(props: AddonDeclarationRemovalProps) {
         : `선언 읽기 실패: ${res.error.message}` }
     }
     const file = res.value
-    if (file.sourcePath !== props.sourcePath) return { kind: 'stopped', reason: '선택한 파일과 읽은 파일이 다릅니다.' }
     const named = file.installationId ?? null
     if (props.installationId !== null && named !== null && named !== props.installationId) {
       return { kind: 'stopped', reason: `이 파일은 이제 ${named} 설치의 선언이라 지우지 않았습니다. 모듈 목록을 새로고침하세요.` }
@@ -128,12 +106,12 @@ export function AddonDeclarationRemoval(props: AddonDeclarationRemovalProps) {
 
   const remove = async (file: DeclarationDocument): Promise<Step> => {
     const startEpoch = currentSessionEpoch()
-    const res = await apiMutate<DeclarationReceipt>('POST', DECLARATION_PATH, {
-      mode: 'remove', file_name: file.fileName, expected_source_revision: file.sourceRevision,
-    }, { decode: decodeDeclarationReceipt })
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return { kind: 'idle' }
-    if (!res.ok) return { kind: 'stopped', reason: failureText(res.error) }
-    pushShellToast(removedText(res.value), 'success')
+    const result = await writeDeclaration({ mode: 'remove', from: file })
+    if (!mountedRef.current || !isEpochCurrent(startEpoch) || result.kind === 'stale') return { kind: 'idle' }
+    if (result.kind === 'refused') return { kind: 'stopped', reason: failureText(result.error) }
+    if (result.kind === 'unknown') return { kind: 'stopped', reason: result.message }
+    if (result.kind === 'recheck') pushShellToast(result.message, 'info')
+    else pushShellToast(`${result.document.fileName} 등록을 해제했습니다.`, 'success')
     props.onRemoved()
     return { kind: 'idle' }
   }

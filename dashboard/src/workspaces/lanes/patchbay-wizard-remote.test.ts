@@ -3,13 +3,14 @@ import { act, fireEvent, render } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
-import { jsonResponse, multiPortWebhookDecl, setUpWebhooks } from './patchbay-webhooks.test-fixture'
+import { jsonResponse, multiPortWebhookDecl, setUpWebhooks, triggerEditor } from './patchbay-webhooks.test-fixture'
 
 describe('the sending service, set up from the wizard', () => {
   setUpWebhooks()
 
   it('starts and stops the scoped HTTPS tunnel in Step 3 and upgrades the displayed endpoint URL and curl snippet', async () => {
     const installationId = 'kitchen:radio'
+    const editor = triggerEditor()
     const baseDoc = {
       file_name: 'webhook.toml',
       source_path: '/cfg/lane-addons/webhook.toml',
@@ -56,12 +57,13 @@ describe('the sending service, set up from the wizard', () => {
       const method = (init?.method ?? 'GET').toUpperCase()
       if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) return jsonResponse(baseDoc)
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
-        return jsonResponse({ source_text: baseDoc.source_text + '\n[[webhooks]]\n' })
+        return editor.edit(init)
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/declaration')) {
         return jsonResponse({
-          document: { ...baseDoc, source_revision: 'rev-2' },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          document: { ...baseDoc, source_text: JSON.parse(String(init?.body)).source_text, webhook_ports: editor.ports, source_revision: 'rev-2' },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-credentials')) {
@@ -134,6 +136,7 @@ describe('the sending service, set up from the wizard', () => {
   })
 
   function renderRemoteWizard(active = true, unconfirmedOn?: number) {
+    const editor = triggerEditor()
     const baseDoc = {
       file_name: 'webhook.toml',
       source_path: '/cfg/lane-addons/webhook.toml',
@@ -153,12 +156,13 @@ describe('the sending service, set up from the wizard', () => {
       const method = (init?.method ?? 'GET').toUpperCase()
       if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) return jsonResponse(baseDoc)
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
-        return jsonResponse({ source_text: baseDoc.source_text + '\n[[webhooks]]\n' })
+        return editor.edit(init)
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/declaration')) {
         return jsonResponse({
-          document: { ...baseDoc, source_revision: 'rev-remote-1' },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          document: { ...baseDoc, source_text: JSON.parse(String(init?.body)).source_text, webhook_ports: editor.ports, source_revision: 'rev-remote-1' },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-credentials')) {

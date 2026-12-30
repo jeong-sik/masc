@@ -69,7 +69,8 @@ describe('the cable that the wizard plugs in', () => {
             webhook_ports: [{ id: 'udp-in', direction: 'inbound', port: 'udp' }],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
@@ -274,7 +275,8 @@ describe('the cable that the wizard plugs in', () => {
             webhook_ports: [{ id: 'udp-in', direction: 'inbound', port: 'udp' }],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
@@ -446,7 +448,8 @@ describe('the cable that the wizard plugs in', () => {
             webhook_ports: [{ id: 'udp-in', direction: 'inbound', port: 'udp' }],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {

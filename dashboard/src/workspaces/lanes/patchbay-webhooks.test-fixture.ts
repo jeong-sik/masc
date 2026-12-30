@@ -31,6 +31,22 @@ export function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+/** Echo the text and port actually edited by this wizard, like the declaration service. */
+export function triggerEditor() {
+  const ports: { id: string; direction: string; port: string }[] = []
+  return {
+    ports,
+    edit(init?: RequestInit) {
+      const { source_text, change } = JSON.parse(String(init?.body))
+      if (change.kind === 'add_webhook') {
+        const { direction, output_id, action_id } = change.fields
+        ports.push({ id: change.webhook_id, direction, port: output_id ?? action_id })
+      }
+      return jsonResponse({ source_text: source_text + '\n[[webhooks]]\n' })
+    },
+  }
+}
+
 export const multiPortWebhookDecl: WebhookDeclarationInventory = {
   installationId: 'webhook',
   runId: 'ops',

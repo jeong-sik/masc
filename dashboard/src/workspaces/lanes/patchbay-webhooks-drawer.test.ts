@@ -32,7 +32,8 @@ describe('the webhook drawer', () => {
             webhook_ports: [],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'created', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'created', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       return jsonResponse({}, 404)
@@ -175,7 +176,8 @@ describe('the webhook drawer', () => {
             ],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
@@ -280,7 +282,8 @@ describe('the webhook drawer', () => {
             webhook_ports: [],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'created', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'created', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       return jsonResponse({}, 404)
@@ -511,9 +514,10 @@ describe('the webhook drawer', () => {
       if (path.startsWith('/api/v1/lane-addons/declaration?')) return jsonResponse(document)
       if (path.endsWith('/declaration/edit')) return jsonResponse({ source_text: document.source_text + '\n[webhooks.git-watch]' })
       if (path.endsWith('/declaration') && init?.method === 'POST') return jsonResponse({
-        document: { ...document, source_revision: 'b'.repeat(64),
+        document: { ...document, source_text: JSON.parse(String(init.body)).source_text, source_revision: 'b'.repeat(64),
           webhook_ports: [{ id: git.id, direction: 'inbound', port: git.port }] },
-        write: { state: 'saved', durability: 'durable', detail: null },
+        application: 'pending_reconciliation',
+        write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
       })
       if (path.endsWith('/webhook-credentials')) return jsonResponse({ state: 'provisioned', installation_id: 'webhook', binding_id: git.id })
       return jsonResponse({}, 404)
@@ -557,9 +561,10 @@ describe('the webhook drawer', () => {
       if (path.endsWith('/declaration/edit')) return jsonResponse({ source_text: document.source_text + '\n[webhooks.git-watch-2]' })
       if (path.endsWith('/declaration') && init?.method === 'POST') {
         return jsonResponse({
-          document: { ...document, source_revision: 'b'.repeat(64),
+          document: { ...document, source_text: JSON.parse(String(init.body)).source_text, source_revision: 'b'.repeat(64),
             webhook_ports: [...document.webhook_ports, { id: 'git-watch-2', direction: 'inbound', port: 'git_watch' }] },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (path.endsWith('/webhook-credentials')) return jsonResponse({ state: 'provisioned', installation_id: 'webhook', binding_id: 'git-watch-2' })

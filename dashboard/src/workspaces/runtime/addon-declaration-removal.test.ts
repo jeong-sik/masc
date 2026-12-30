@@ -268,6 +268,24 @@ describe('removing a declaration', () => {
     expect(sent.map((body) => body.expected_source_revision)).toEqual(['quiz-1', 'quiz-2'])
   })
 
+  it('does not confirm a removal with a receipt for another revision', async () => {
+    const removed = vi.fn()
+    const fetch = globalThis.fetch
+    globalThis.fetch = async (input, init) => {
+      const response = await fetch(input, init)
+      if (String(input) !== declarationUrl || init?.method !== 'POST') return response
+      const receipt = await response.json()
+      return Response.json({ ...receipt, document: { ...receipt.document, source_revision: 'other-revision' } })
+    }
+    const place = render(html`<${AddonDeclarationRemoval} sourcePath=${off} installationId="quiz"
+      disabled=${false} onRemoved=${removed} />`)
+    fireEvent.click(place.getByTestId('addon-declaration-remove'))
+    fireEvent.click(await place.findByTestId('addon-declaration-remove-go'))
+    await place.findByRole('alert')
+    expect(removed).not.toHaveBeenCalled()
+    expect(sent).toEqual([{ mode: 'remove', file_name: 'quiz.toml', expected_source_revision: 'quiz-1' }])
+  })
+
   it('asks for nothing when the file now holds another installation', async () => {
     open()
     const place = await shown(places['a module that is off'].find)

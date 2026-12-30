@@ -5,14 +5,9 @@
  * when the key is refused or the cable cannot be drawn.
  */
 
-import { apiGet, apiMutate, type ApiError } from '../../core'
-import type { Result } from '../../lib/result'
-import {
-  decodeDeclarationDocument,
-  decodeDeclarationReceipt,
-  type DeclarationDocument,
-  type DeclarationReceipt,
-} from '../runtime/addon-declaration'
+import type { ApiError } from '../../core'
+import type { DeclarationDocument, DeclarationWrite } from '../runtime/addon-declaration'
+import { readDeclaration, writeDeclaration } from '../runtime/addon-declaration-api'
 import {
   requestEditedText,
   type DeclarationEditChange,
@@ -52,8 +47,6 @@ import {
   type WizardTarget,
 } from './patchbay-wizard-draft'
 import { sameWiringTarget, type WizardPatchTarget, type WizardWireOutcome } from './patchbay-wizard-wire'
-
-const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 
 export const BINDING_CHANGED = '연결 설정이나 권한이 바뀌었습니다. 저장된 모듈을 확인하고 다시 선택해 주세요.'
 
@@ -151,14 +144,6 @@ export function provisionWebhookKey(
   return identity.kind === 'keeper'
     ? provisionKeeperWebhookKey(identity.keeper, request)
     : provisionInstallationWebhookKey(request)
-}
-
-/** The declaration file as it is on the server now. */
-export function readDeclaration(sourcePath: string): Promise<Result<DeclarationDocument, ApiError>> {
-  return apiGet<DeclarationDocument>(
-    `${DECLARATION_PATH}?source_path=${encodeURIComponent(sourcePath)}`,
-    { decode: (raw) => decodeDeclarationDocument(raw, `GET ${DECLARATION_PATH}`) },
-  )
 }
 
 // A read started before the save can still report the old revision. Once
@@ -280,11 +265,16 @@ async function edited(
   return result.error.stale ? dropped(false) : refused(`${what} 실패: ${result.error.message}`)
 }
 
-async function writeDeclaration(body: Readonly<Record<string, unknown>>, what: string, wanted: () => boolean) {
-  const result = await apiMutate<DeclarationReceipt>('POST', DECLARATION_PATH, body, { decode: decodeDeclarationReceipt })
-  if (!wanted()) return dropped(result.ok)
-  if (result.ok) return { kind: 'written' as const, document: result.value.document }
-  return failed(what, result.error, result.error.kind === 'conflict_cas' || result.error.status === 409)
+async function saveTrigger(change: DeclarationWrite, what: string, wanted: () => boolean) {
+  const result = await writeDeclaration(change)
+  if (!wanted() || result.kind === 'stale') return dropped(result.kind !== 'refused' && result.kind !== 'stale')
+  if (result.kind === 'refused') {
+    return failed(what, result.error, result.error.kind === 'conflict_cas' || result.error.status === 409)
+  }
+  // The server may already have published the change. Stop before installing
+  // a key or attaching a cable to an unverified declaration.
+  if (result.kind !== 'confirmed') return { kind: 'start_over' as const, notice: result.message }
+  return { kind: 'written' as const, document: result.document }
 }
 
 /** One write makes the module with its trigger in it, so a failure leaves no empty module behind. */
@@ -304,8 +294,8 @@ async function createModule(
     '연결 구성', wanted,
   )
   if (text.kind !== 'text') return text
-  const written = await writeDeclaration(
-    { mode: 'create', file_name: `${installationId}.toml`, source_text: text.text },
+  const written = await saveTrigger(
+    { mode: 'create', fileName: `${installationId}.toml`, sourceText: text.text },
     '트리거 모듈 생성', wanted,
   )
   return written.kind === 'written' ? { kind: 'saved', document: written.document, installationId, runId } : written
@@ -341,12 +331,7 @@ async function addToModule(
     text, { kind: 'add_webhook', webhookId: checked.webhookId, webhook: checked.spec }, '연결 추가', wanted,
   )
   if (added.kind !== 'text') return added
-  const written = await writeDeclaration({
-    mode: 'save',
-    file_name: current.fileName,
-    source_text: added.text,
-    expected_source_revision: current.sourceRevision,
-  }, '선언 저장', wanted)
+  const written = await saveTrigger({ mode: 'save', from: current, sourceText: added.text }, '선언 저장', wanted)
   return written.kind === 'written'
     ? { kind: 'saved', document: written.document, installationId: installation.installationId, runId: installation.runId }
     : written
@@ -391,7 +376,14 @@ export async function connectTrigger(
   const previousKey = installation && webhookSelectionKey(installation)
   const startOver = (notice = BINDING_CHANGED): ConnectResult => ({ kind: 'start_over', notice })
   const replaced = () => replacedBinding(around().inventory, source, previousKey)
-  if ((document.installationId !== undefined && document.installationId !== installationId)
+  const port = spec.direction === 'inbound' ? spec.outputId : spec.actionId
+  const runId = saved.runId
+  // Provision only the target named by the saved declaration. An older
+  // server may omit the port projection, but a supplied one must agree.
+  if (document.enabled !== true || document.runId !== runId
+    || (document.installationId !== undefined && document.installationId !== installationId)
+    || (document.webhookPorts !== null && !document.webhookPorts.some(binding =>
+      binding.id === webhookId && binding.direction === spec.direction && binding.port === port))
     || (installation && document.sourcePath !== installation.sourcePath) || replaced()) return startOver()
 
   say('3/4 서명 키 등록 중...')
@@ -409,8 +401,6 @@ export async function connectTrigger(
     }
   }
 
-  const port = spec.direction === 'inbound' ? spec.outputId : spec.actionId
-  const runId = document.runId ?? saved.runId
   const jacks = plannedJacks(draft, target, { runId, installationId, port })
   let wireOutcome: WizardWireOutcome = { state: 'skipped', reason: '직접 연결 선택' }
   const now = around()

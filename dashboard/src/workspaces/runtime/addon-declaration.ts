@@ -73,35 +73,51 @@ function nullable<T>(record: Record<string, unknown>, field: string, context: st
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean'
 const isString = (value: unknown): value is string => typeof value === 'string'
 
-const WRITE_STATES = ['created', 'saved', 'unchanged', 'removed'] as const
+/** A save or a removal is always made from the same document that supplied the file name. */
+export type DeclarationWrite =
+  | { readonly mode: 'create'; readonly fileName: string; readonly sourceText: string }
+  | { readonly mode: 'save'; readonly from: DeclarationDocument; readonly sourceText: string }
+  | { readonly mode: 'remove'; readonly from: DeclarationDocument }
 
-export interface DeclarationReceipt {
-  readonly document: DeclarationDocument
-  readonly state: (typeof WRITE_STATES)[number]
-  /** null when the write is durable; otherwise why the server could not confirm it. */
-  readonly unconfirmed: string | null
-  readonly ownerRecheckRequired: boolean
+export function declarationRequest(change: DeclarationWrite) {
+  if (change.mode === 'create') {
+    return { mode: change.mode, file_name: change.fileName, source_text: change.sourceText }
+  }
+  const target = { file_name: change.from.fileName, expected_source_revision: change.from.sourceRevision }
+  return change.mode === 'remove'
+    ? { mode: change.mode, ...target }
+    : { mode: change.mode, ...target, source_text: change.sourceText }
 }
 
-export function declarationWriteMessage(receipt: DeclarationReceipt, text: string): string {
-  const disk = receipt.unconfirmed === null ? '' : ` 디스크 반영은 확인하지 못했습니다. ${receipt.unconfirmed}`
-  const owner = receipt.ownerRecheckRequired ? ' 현재 파일과 소유자 기록을 다시 확인하세요.' : ''
-  return text + disk + owner
-}
+type DeclarationState = 'created' | 'saved' | 'unchanged' | 'removed'
 
-export function decodeDeclarationDocument(raw: unknown, context: string): DeclarationDocument {
+export type DeclarationReceipt =
+  | { readonly kind: 'confirmed'; readonly document: DeclarationDocument; readonly state: DeclarationState }
+  | { readonly kind: 'recheck'; readonly message: string }
+
+export function decodeDeclarationDocument(raw: unknown, context: string, expectedPath?: string): DeclarationDocument {
   const record = expectWireRecord(raw, context)
   const validation = expectRequiredRecordField(record, 'validation', context)
+  const fileName = expectRequiredStringField(record, 'file_name', context)
+  const sourcePath = expectRequiredStringField(record, 'source_path', context)
+  const sourceRevision = expectRequiredStringField(record, 'source_revision', context)
+  if (!fileName.endsWith('.toml') || fileName.includes('\\') || sourcePath.includes('\0')
+    || fileName !== sourcePath.slice(sourcePath.lastIndexOf('/') + 1)
+    || (expectedPath !== undefined && sourcePath !== expectedPath)) {
+    throw new Error('선택한 선언 파일과 응답의 파일 경로가 다릅니다.')
+  }
+  if (!sourceRevision.trim()) throw new Error('선언 파일의 버전을 확인할 수 없습니다.')
+  const messages = expectStringElements(
+    expectRequiredArrayField(validation, 'messages', `${context} validation`), 'messages', `${context} validation`,
+  )
+  if (validation.valid !== undefined && validation.valid !== (messages.length === 0)) {
+    throw new Error('선언 검증 결과와 오류 목록이 서로 다릅니다.')
+  }
   return {
-    fileName: expectRequiredStringField(record, 'file_name', context),
-    sourcePath: expectRequiredStringField(record, 'source_path', context),
+    fileName, sourcePath, sourceRevision, messages,
     sourceText: expectRequiredStringField(record, 'source_text', context),
-    sourceRevision: expectRequiredStringField(record, 'source_revision', context),
     installationId: record.installation_id === undefined ? undefined
       : nullable(record, 'installation_id', context, isString, '문자열'),
-    messages: expectStringElements(
-      expectRequiredArrayField(validation, 'messages', `${context} validation`), 'messages', `${context} validation`,
-    ),
     enabled: nullable(record, 'enabled', context, isBoolean, '불리언'),
     runId: nullable(record, 'run_id', context, isString, '문자열'),
     binding: nullable(record, 'binding', context, isRecord, '객체'),
@@ -109,25 +125,57 @@ export function decodeDeclarationDocument(raw: unknown, context: string): Declar
   }
 }
 
-export function decodeDeclarationReceipt(raw: unknown): DeclarationReceipt {
+function expectedState(change: DeclarationWrite): DeclarationState {
+  switch (change.mode) {
+    case 'create': return 'created'
+    case 'remove': return 'removed'
+    case 'save': return change.sourceText === change.from.sourceText ? 'unchanged' : 'saved'
+  }
+}
+
+export function decodeDeclarationReceipt(raw: unknown, change: DeclarationWrite): DeclarationReceipt {
   const context = `POST ${DECLARATION_PATH}`
   const record = expectWireRecord(raw, context)
   const write = expectRequiredRecordField(record, 'write', context)
-  const state = WRITE_STATES.find((known) => known === write.state)
-  if (state === undefined) throw new Error(`${context}: write.state ${JSON.stringify(write.state)}은(는) 모르는 값입니다.`)
-  const durability = write.durability
-  if (durability !== 'durable' && durability !== 'unconfirmed') {
-    throw new Error(`${context}: write.durability ${JSON.stringify(durability)}은(는) 모르는 값입니다.`)
+  const state = expectedState(change)
+  if (write.state !== state || record.application !== 'pending_reconciliation' || 'error' in record) {
+    throw new Error('선언 변경 요청과 서버의 처리 결과가 다릅니다.')
   }
   if (write.owner_recheck_required !== undefined && !isBoolean(write.owner_recheck_required)) {
     throw new Error('등록 파일 소유자 확인 여부가 올바르지 않습니다.')
   }
-  return {
-    document: decodeDeclarationDocument(record.document, `${context} document`),
-    ownerRecheckRequired: write.owner_recheck_required === true,
-    state,
-    unconfirmed: durability === 'durable' ? null : typeof write.detail === 'string' ? write.detail : '',
+  const owner = write.owner_recheck_required === true
+  const { durability, detail } = write
+  if (durability !== 'durable' && durability !== 'unconfirmed') {
+    throw new Error('선언 변경의 디스크 반영 여부를 확인할 수 없습니다.')
   }
+  // A restricted caller receives neither the file nor the private filesystem error.
+  if (record.document === null && owner && detail === null) {
+    return { kind: 'recheck', message: '서버가 선언 변경을 처리했지만 소유자를 확인하지 못했습니다. 현재 파일과 소유자 기록을 다시 확인하세요.' }
+  }
+  if (durability === 'durable' ? detail != null : typeof detail !== 'string' || !detail.trim()) {
+    throw new Error('선언 변경의 디스크 반영 결과와 설명이 서로 다릅니다.')
+  }
+  const document = decodeDeclarationDocument(record.document, `${context} document`,
+    change.mode === 'create' ? undefined : change.from.sourcePath)
+  const fileName = change.mode === 'create' ? change.fileName : change.from.fileName
+  const sourceText = change.mode === 'remove' ? change.from.sourceText : change.sourceText
+  if (document.fileName !== fileName || document.sourceText !== sourceText) {
+    throw new Error('처리한 선언 파일이나 본문이 요청과 다릅니다.')
+  }
+  // Revisions are issued by the server. Only a changed file can acquire a new one.
+  if (change.mode !== 'create' && (state === 'saved') !== (document.sourceRevision !== change.from.sourceRevision)) {
+    throw new Error('처리한 선언 파일의 버전이 요청과 맞지 않습니다.')
+  }
+  if (change.mode !== 'remove' && document.messages.length !== 0) {
+    throw new Error('검증을 통과하지 못한 선언에 저장 응답이 왔습니다.')
+  }
+  if (owner || durability === 'unconfirmed') {
+    const disk = durability === 'unconfirmed' ? ` 디스크 반영을 확인하지 못했습니다. ${detail}` : ''
+    const check = owner ? ' 현재 파일과 소유자 기록을 다시 확인하세요.' : ' 현재 파일을 다시 확인하세요.'
+    return { kind: 'recheck', message: `서버가 ${fileName} 변경을 처리했습니다.${disk}${check}` }
+  }
+  return { kind: 'confirmed', document, state }
 }
 
 /**

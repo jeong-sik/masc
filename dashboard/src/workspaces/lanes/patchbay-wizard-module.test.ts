@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
 import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
-import { jsonResponse, multiPortWebhookDecl, setUpWebhooks } from './patchbay-webhooks.test-fixture'
+import { jsonResponse, multiPortWebhookDecl, setUpWebhooks, triggerEditor } from './patchbay-webhooks.test-fixture'
 
 describe('the module that the wizard writes to', () => {
   setUpWebhooks()
@@ -49,7 +49,8 @@ describe('the module that the wizard writes to', () => {
             webhook_ports: [{ id: 'udp-in', direction: 'inbound', port: 'udp' }],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'created', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
@@ -81,6 +82,49 @@ describe('the module that the wizard writes to', () => {
     expect(createdTexts[0]).toContain('package = "signal-triggers"\n')
     expect(requestedUrls).not.toContain('/api/v1/lane-addons/package-catalog')
   })
+
+  it.each(['wrong operation', 'other source', 'other run', 'other port', 'disk', 'owner', 'withheld'])(
+    'stops before credentials and wiring when creation needs verification (%s)', async issue => {
+      const edited = triggerEditor()
+      const writes: string[] = []
+      const refresh = vi.fn()
+      const wire = vi.fn()
+      const select = vi.fn()
+      globalThis.fetch = async (input, init) => {
+        const url = String(input)
+        if (init?.method !== 'POST') return jsonResponse({}, 404)
+        writes.push(url)
+        if (url.endsWith('/declaration/edit')) return edited.edit(init)
+        if (!url.endsWith('/declaration')) return jsonResponse({}, 400)
+        const body = JSON.parse(String(init.body))
+        return jsonResponse({
+          document: issue === 'withheld' ? null : {
+            file_name: body.file_name, source_path: `/cfg/lane-addons/${body.file_name}`,
+            source_text: issue === 'other source' ? 'id="other"' : body.source_text,
+            source_revision: 'b'.repeat(64), enabled: true, run_id: issue === 'other run' ? 'elsewhere' : 'default',
+            installation_id: body.file_name.slice(0, -5), binding: { sources: [] },
+            webhook_ports: issue === 'other port' ? [] : edited.ports, validation: { valid: true, messages: [] },
+          },
+          write: {
+            state: issue === 'wrong operation' ? 'saved' : 'created',
+            owner_recheck_required: issue === 'owner' || issue === 'withheld',
+            durability: issue === 'disk' ? 'unconfirmed' : 'durable',
+            detail: issue === 'disk' ? 'storage unavailable' : null,
+          },
+          application: 'pending_reconciliation',
+        })
+      }
+      const view = render(html`<${PatchbayTriggerWizard} declarations=${[]} keepers=${['maker']} groups=${[]}
+        onSelectInstallation=${select} onRefreshAll=${refresh} onWireCable=${wire} />`)
+      await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp')) })
+      await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+      expect(writes).toEqual(['/api/v1/lane-addons/declaration/edit', '/api/v1/lane-addons/declaration'])
+      expect(wire).not.toHaveBeenCalled()
+      expect(select).not.toHaveBeenCalled()
+      expect(refresh).toHaveBeenCalled()
+      expect(view.queryByTestId('pb-trigger-wizard-step2')).toBeNull()
+    },
+  )
 
   it('shows the server refusing a new module whose package is not installed', async () => {
     const refusal = 'lane addon declaration package signal-triggers is not installed; masc carried-addon-setup writes it'

@@ -16,17 +16,10 @@
 import { html } from '../../lib/html'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { Webhook } from 'lucide-react'
-import { apiGet, apiMutate, currentSessionEpoch, isEpochCurrent } from '../../core'
+import { currentSessionEpoch, isEpochCurrent } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
-import {
-  DECLARATION_PATH,
-  decodeDeclarationDocument,
-  decodeDeclarationReceipt,
-  declarationWriteMessage,
-  enabledToGoBy,
-  type DeclarationDocument,
-  type DeclarationReceipt,
-} from './addon-declaration'
+import { enabledToGoBy, type DeclarationDocument } from './addon-declaration'
+import { readDeclaration, writeDeclaration } from './addon-declaration-api'
 import { AddonDeclarationRemoval } from './addon-declaration-removal'
 import type { ImpactTarget } from './addon-impact'
 import {
@@ -106,13 +99,6 @@ interface Notice {
 
 const wrongInstallation: Notice = { tone: 'err', text: '선택한 설치의 파일인지 확인할 수 없습니다. 모듈 목록을 새로고침하세요.' }
 
-function savedText(receipt: DeclarationReceipt): string {
-  const written = receipt.state === 'unchanged'
-    ? '파일이 이미 같은 내용입니다.'
-    : '저장했습니다. 서버가 설정을 다시 읽으면 반영됩니다.'
-  return declarationWriteMessage(receipt, written)
-}
-
 function WiringOptions({ guided, children }: { readonly guided: boolean; readonly children: ReactNode }) {
   if (!guided) return children
   return html`
@@ -142,7 +128,15 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   }
   /** Whether this card is still drawn when a save it made is answered. */
   const drawn = useRef(true)
-  useEffect(() => () => { drawn.current = false }, [])
+  const background = useRef<AbortController | null>(null)
+  const editing = useRef(false)
+  useLayoutEffect(() => {
+    drawn.current = true
+    return () => {
+      drawn.current = false
+      background.current?.abort()
+    }
+  }, [])
   const [draft, setDraft] = useState('')
   const [open, setOpen] = useState(false)
   const card = useRef<HTMLElement>(null)
@@ -191,12 +185,11 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     return file.installationId === undefined && file.sourceRevision === props.listedRevision
   }
 
-  const fetchDocument = async (reason: 'refresh' | 'open' | 'edit'): Promise<DeclarationDocument | null> => {
+  const fetchDocument = async (reason: 'refresh' | 'open' | 'edit', signal?: AbortSignal): Promise<DeclarationDocument | null> => {
+    if (!drawn.current) return null
     const startEpoch = currentSessionEpoch()
-    const res = await apiGet<DeclarationDocument>(`${DECLARATION_PATH}?source_path=${encodeURIComponent(props.sourcePath)}`, {
-      decode: (raw) => decodeDeclarationDocument(raw, `GET ${DECLARATION_PATH}`),
-    })
-    if (!isEpochCurrent(startEpoch)) return null
+    const res = await readDeclaration(props.sourcePath, signal)
+    if (!drawn.current || signal?.aborted || !isEpochCurrent(startEpoch)) return null
     if (res.ok) {
       const file = res.value
       if (!matchesSelection(file, reason === 'edit')) {
@@ -217,11 +210,12 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   // fails nothing is held, so the list speaks until something moves again.
   useEffect(() => {
     if (seen !== null && seen.lateSaves === props.lateSaves && seen.document.sourceRevision === props.listedRevision) return undefined
-    let wanted = true
-    void fetchDocument('refresh').then((document) => {
-      if (wanted) see(document)
+    const controller = new AbortController()
+    background.current = controller
+    void fetchDocument('refresh', controller.signal).then((document) => {
+      if (!controller.signal.aborted) see(document)
     })
-    return () => { wanted = false }
+    return () => controller.abort()
   }, [props.sourcePath, props.listedRevision, props.lateSaves])
 
   const show = (document: DeclarationDocument) => {
@@ -245,34 +239,49 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     from: DeclarationDocument, sourceText: string,
     afterConflict = ' 파일이 그사이 바뀌었습니다. 다시 읽으면 여기서 고친 글은 사라집니다.',
   ): Promise<boolean> => {
+    if (!drawn.current) return false
     const startEpoch = currentSessionEpoch()
-    const res = await apiMutate<DeclarationReceipt>('POST', DECLARATION_PATH, {
-      mode: 'save', file_name: from.fileName, source_text: sourceText, expected_source_revision: from.sourceRevision,
-    }, { decode: decodeDeclarationReceipt })
-    if (!isEpochCurrent(startEpoch)) return false
-    if (!res.ok) {
-      const changedElsewhere = res.error.kind === 'conflict_cas' ? afterConflict : ''
-      setNotice({ tone: 'err', text: `선언 저장 실패: ${res.error.message}${changedElsewhere}` })
+    const result = await writeDeclaration({ mode: 'save', from, sourceText })
+    if (!isEpochCurrent(startEpoch) || result.kind === 'stale') return false
+    if (result.kind === 'refused') {
+      const conflict = result.error.kind === 'conflict_cas' ? afterConflict : ''
+      setNotice({ tone: 'err', text: `선언 저장 실패: ${result.error.message}${conflict}` })
       return false
     }
-    const saved = matchesSelection(res.value.document) ? res.value.document : null
-    if (saved === null) setOpen(false)
-    setRead(saved)
-    setDraft(saved?.sourceText ?? '')
-    see(saved)
-    const next = saved === null ? ' 목록에서 설치를 다시 확인하세요.' : ''
-    setNotice({ tone: 'ok', text: savedText(res.value) + next })
-    pushShellToast(`${res.value.document.fileName} ${res.value.state === 'unchanged' ? '변경 없음' : '저장'}`, 'success')
+    // A list refresh started before the receipt may still carry the previous run.
+    background.current?.abort()
+    if (result.kind !== 'confirmed') {
+      setNotice({ tone: 'err', text: result.message })
+      pushShellToast(result.message, 'info')
+      props.onSaved(!drawn.current)
+      return false
+    }
+    const unchanged = result.state === 'unchanged'
+    const written = unchanged ? '파일이 이미 같은 내용입니다.' : '저장했습니다. 서버가 설정을 다시 읽으면 반영됩니다.'
+    if (drawn.current) {
+      // A manual edit may intentionally have changed the installation ID.
+      const saved = matchesSelection(result.document) ? result.document : null
+      if (saved === null) setOpen(false)
+      setRead(saved)
+      setDraft(saved?.sourceText ?? '')
+      see(saved)
+      setNotice({ tone: 'ok', text: written + (saved === null ? ' 목록에서 설치를 다시 확인하세요.' : '') })
+    }
+    pushShellToast(`${result.document.fileName} ${unchanged ? '변경 없음' : '저장'}`, 'success')
     props.onSaved(!drawn.current)
     return true
   }
 
   const during = async (work: () => Promise<void>) => {
+    if (editing.current) return
+    editing.current = true
+    background.current?.abort()
     setBusy(true)
     setNotice(null)
     try {
       await work()
     } finally {
+      editing.current = false
       setBusy(false)
     }
   }

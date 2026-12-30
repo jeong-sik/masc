@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
 import type { WizardWireOutcome } from './patchbay-wizard-wire'
-import { jsonResponse, multiPortWebhookDecl, setUpWebhooks } from './patchbay-webhooks.test-fixture'
+import { jsonResponse, multiPortWebhookDecl, setUpWebhooks, triggerEditor } from './patchbay-webhooks.test-fixture'
 
 describe('keys and tokens in the wizard', () => {
   setUpWebhooks()
@@ -12,6 +12,7 @@ describe('keys and tokens in the wizard', () => {
   it.each([200, 409, 413, 'removed'])('auto-creates an outbound Discord connection and checks the revision on key retry (%s)', async retryStatus => {
     const calls: string[] = []
     const editedBaseTexts: string[] = []
+    const editor = triggerEditor()
     const createdTexts: string[] = []
     let keyAttempts = 0
 
@@ -32,16 +33,17 @@ describe('keys and tokens in the wizard', () => {
             enabled: true,
             run_id: 'default',
             binding: { sources: [] },
-            webhook_ports: [],
+            webhook_ports: editor.ports,
             validation: { valid: true, messages: [] },
           },
-          write: { state: body.mode === 'create' ? 'created' : 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: body.mode === 'create' ? 'created' : 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         editedBaseTexts.push(String(body.source_text))
-        return jsonResponse({ source_text: `${String(body.source_text)}\n[[webhooks]]\n` })
+        return editor.edit(init)
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
         keyAttempts += 1
@@ -182,7 +184,8 @@ describe('keys and tokens in the wizard', () => {
             webhook_ports: [{ id: 'udp-in', direction: 'inbound', port: 'udp' }],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         }))
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
@@ -287,7 +290,8 @@ describe('keys and tokens in the wizard', () => {
             webhook_ports: [{ id: 'udp-in', direction: 'inbound', port: 'udp' }],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
@@ -361,7 +365,8 @@ describe('keys and tokens in the wizard', () => {
             webhook_ports: [{ id: 'ws-in', direction: 'inbound', port: 'websocket' }],
             validation: { valid: true, messages: [] },
           },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
@@ -452,6 +457,7 @@ describe('keys and tokens in the wizard', () => {
   it.each(['success', 'first', 'activate', 'replace', 'signal', 'too-large', 'correct-key'])('checks the selected declaration through the wizard (%s)', async conflict => {
     const provisionedKeys: string[] = []
     const submittedPorts: string[] = []
+    const editor = triggerEditor()
     const baseDoc = {
       file_name: 'webhook.toml',
       source_path: multiPortWebhookDecl.sourcePath,
@@ -474,12 +480,13 @@ describe('keys and tokens in the wizard', () => {
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
         const { change } = JSON.parse(String(init?.body))
         if (change.kind === 'add_webhook') submittedPorts.push(change.fields.output_id)
-        return jsonResponse({ source_text: baseDoc.source_text + '\n[[webhooks]]\n' })
+        return editor.edit(init)
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/declaration')) {
         return jsonResponse({
-          document: { ...baseDoc, source_revision: 'rev-2' },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          document: { ...baseDoc, source_text: JSON.parse(String(init?.body)).source_text, webhook_ports: editor.ports, source_revision: 'rev-2' },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-credentials')) {
@@ -598,6 +605,7 @@ describe('keys and tokens in the wizard', () => {
     { choice: 'wh-google-calendar', bindingId: 'google-calendar', handler: 'installCalendarEvents' },
   ])('ends a quick $choice connection with its own code to paste, holding the new token only when asked', async ({ choice, bindingId, handler }) => {
     const provisionedKeys: string[] = []
+    const editor = triggerEditor()
     const baseDoc = {
       file_name: 'webhook.toml',
       source_path: multiPortWebhookDecl.sourcePath,
@@ -615,12 +623,13 @@ describe('keys and tokens in the wizard', () => {
       const method = (init?.method ?? 'GET').toUpperCase()
       if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) return jsonResponse(baseDoc)
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
-        return jsonResponse({ source_text: baseDoc.source_text + '\n[[webhooks]]\n' })
+        return editor.edit(init)
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/declaration')) {
         return jsonResponse({
-          document: { ...baseDoc, source_revision: 'rev-2' },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          document: { ...baseDoc, source_text: JSON.parse(String(init?.body)).source_text, webhook_ports: editor.ports, source_revision: 'rev-2' },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-credentials')) {
@@ -688,6 +697,7 @@ describe('keys and tokens in the wizard', () => {
   })
 
   it('hides redundant signing-key input for URL-token outbound webhooks (Discord) and auto-opens secret replace for Stripe inbound', async () => {
+    const editor = triggerEditor()
     const baseDoc = {
       file_name: 'webhook.toml',
       source_path: multiPortWebhookDecl.sourcePath,
@@ -707,12 +717,13 @@ describe('keys and tokens in the wizard', () => {
         return jsonResponse(baseDoc)
       }
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
-        return jsonResponse({ source_text: baseDoc.source_text + '\n[[webhooks]]\n' })
+        return editor.edit(init)
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/declaration')) {
         return jsonResponse({
-          document: { ...baseDoc, source_revision: 'rev-2' },
-          write: { state: 'saved', durability: 'durable', detail: null },
+          document: { ...baseDoc, source_text: JSON.parse(String(init?.body)).source_text, webhook_ports: editor.ports, source_revision: 'rev-2' },
+          application: 'pending_reconciliation',
+          write: { state: 'saved', owner_recheck_required: false, durability: 'durable', detail: null },
         })
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-credentials')) {

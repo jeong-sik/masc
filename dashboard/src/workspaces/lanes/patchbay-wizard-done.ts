@@ -23,6 +23,7 @@ import {
   type PokeWebhookReceipt,
   type WebhookKey,
 } from '../runtime/addon-webhooks'
+import { readDeclaration } from '../runtime/addon-declaration-api'
 import { splitInJack, splitOutJack } from '../../lib/patchbay-address'
 import { buildAppsScriptExample } from './patchbay-apps-script'
 import { buildCalendarExample, calendarManifest } from './patchbay-google-calendar'
@@ -31,7 +32,6 @@ import type { SenderRecipe } from '../runtime/addon-trigger-choices'
 import {
   BINDING_CHANGED,
   NO_KEYS,
-  readDeclaration,
   replacedBinding,
   type HeldKeys,
   type WizardCompletion,

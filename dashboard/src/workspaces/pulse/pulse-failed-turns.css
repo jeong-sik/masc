@@ -23,7 +23,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-2);
   padding: var(--sp-2) 0;
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
 }
 
 .pulse-failed-turns-causes {
@@ -111,7 +111,7 @@
 /* The turns of a repeated failure, set in under the line that counts them. */
 .pulse-failed-turn-repeats {
   padding-left: var(--sp-3);
-  border-left: 1px solid var(--line-1);
+  border-left: 1px solid var(--line-quiet);
 }
 
 /* A runtime id or a Keeper name can be wider than a phone's row; it is cut,
@@ -144,7 +144,7 @@
   gap: var(--sp-3);
   padding: var(--card-pad);
   border-radius: var(--radius-xl);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
   min-width: 0;
 }
@@ -173,7 +173,7 @@
 .pulse-failed-turn-trace .kp-empty {
   padding: var(--sp-3);
   border-radius: var(--radius-sm);
-  border: 1px dashed var(--line-1);
+  border: 1px dashed var(--line-quiet);
   color: var(--fg-3);
   font-size: var(--fs-12);
   text-align: center;

@@ -16,7 +16,7 @@
   max-width: 100%;
   min-height: 40px;
   padding-inline: var(--sp-2);
-  border: 1px solid var(--input-border);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-md);
   color: var(--fg-1);
   background: var(--input-bg);
@@ -32,7 +32,7 @@
   padding: 0 var(--sp-3);
   background: var(--input-bg);
   color: var(--fg-2);
-  border: 1px solid var(--input-border);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-md);
   font-size: var(--fs-13);
 }
@@ -84,7 +84,7 @@
   overflow: hidden;
   overflow-wrap: anywhere;
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--dialog-panel-border);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-3);
   color: var(--fg-1);
@@ -117,7 +117,7 @@
   display: grid;
   gap: var(--sp-3);
   padding: var(--sp-4) var(--catalog-pad);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
 }
 
 .catalog-panel :is(h2, a, label),
@@ -138,7 +138,7 @@
   min-height: 36px;
   padding: 0 var(--sp-2);
   background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-md);
   color: var(--fg-1);
   font: inherit;
@@ -168,14 +168,14 @@
 .catalog-details ul,
 .catalog-history {
   margin-top: var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   padding: 0;
   list-style: none;
 }
 .catalog-account,
 .catalog-history > div { padding: var(--sp-3); }
-.catalog-account + .catalog-account { border-top: 1px solid var(--line-1); }
+.catalog-account + .catalog-account { border-top: 1px solid var(--line-quiet); }
 .catalog-test {
   flex: none;
   white-space: nowrap;
@@ -185,7 +185,7 @@
   font-size: var(--fs-13);
   font-weight: 580;
   background: var(--bg-2);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   cursor: pointer;
 }
@@ -203,7 +203,7 @@
 }
 .catalog-result svg { margin-top: var(--sp-0); }
 .catalog-history { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); background: var(--bg-2); }
-.catalog-history > div + div { border-inline-start: 1px solid var(--line-1); }
+.catalog-history > div + div { border-inline-start: 1px solid var(--line-quiet); }
 .catalog-label { color: var(--fg-2); font-size: var(--fs-12); margin-bottom: var(--sp-1); }
 
 @media (max-width: 460px) {
@@ -220,7 +220,7 @@
 
 @media (max-width: 380px) {
   .catalog-history { grid-template-columns: minmax(0, 1fr); }
-  .catalog-history > div + div { border-inline-start: 0; border-block-start: 1px solid var(--line-1); }
+  .catalog-history > div + div { border-inline-start: 0; border-block-start: 1px solid var(--line-quiet); }
 }
 
 @media (max-width: 359px) {

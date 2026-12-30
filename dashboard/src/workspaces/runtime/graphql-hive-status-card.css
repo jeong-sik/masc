@@ -3,7 +3,7 @@
   grid-template-columns: 9rem minmax(0, 1fr);
   gap: var(--sp-1) var(--sp-4);
   padding: var(--sp-3) var(--sp-4);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   font-size: var(--fs-12);
 }
 .hive-step h4 { margin: 0; color: var(--fg-1); font-size: var(--fs-13); font-weight: 600; }
@@ -14,7 +14,7 @@
 .hive-facts > div { display: inline-flex; gap: var(--sp-1); min-width: 0; }
 .hive-facts dt { flex-shrink: 0; color: var(--fg-3); }
 .hive-facts dd { margin: 0; color: var(--fg-2); overflow-wrap: anywhere; }
-.hive-rest { margin: 0; padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--line-1); color: var(--fg-2); font-size: var(--fs-12); }
+.hive-rest { margin: 0; padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--line-quiet); color: var(--fg-2); font-size: var(--fs-12); }
 .hive .set-section-note a { color: var(--info-fg); text-decoration: underline; text-underline-offset: 2px; }
 .hive [data-failed="true"] { color: var(--err-fg); }
 

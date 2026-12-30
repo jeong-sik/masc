@@ -3,11 +3,9 @@
   min-width: 0;
   gap: var(--sp-2);
   padding: var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-1);
-  background-image: var(--look-panel, none);
-  box-shadow: var(--look-shadow, none);
   color: var(--fg-1);
   font-size: var(--fs-13);
   overflow-wrap: anywhere;
@@ -62,7 +60,7 @@
 }
 .addon-feedback {
   margin-top: var(--sp-1);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   padding-top: var(--sp-3);
 }
 .addon-mail {
@@ -84,6 +82,6 @@
   padding: var(--sp-2);
   color: var(--fg-1);
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-md);
 }

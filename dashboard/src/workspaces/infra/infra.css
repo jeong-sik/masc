@@ -22,9 +22,9 @@
   align-items: center;
   gap: var(--sp-1);
   padding: var(--sp-0) var(--sp-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-pill);
-  background: var(--bg-2);
+  background: var(--chip-bg);
   color: var(--fg-2);
   font-family: inherit;
   font-size: var(--fs-11);
@@ -167,7 +167,7 @@
    area, and a clipped ancestor would pin it to the card instead. */
 .rp-detail {
   min-width: 0;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-xl);
   background: var(--bg-1);
   background-image: var(--look-panel, none);
@@ -185,10 +185,10 @@
   gap: var(--sp-2) var(--sp-3);
   min-width: 0;
   padding: var(--sp-3) var(--sp-4);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   background: var(--bg-2);
-  box-shadow: 0 1px 0 var(--line-1);
+  box-shadow: 0 1px 0 var(--line-quiet);
 }
 
 /* Narrow enough a basis that the sync button stays beside the name on a phone. */
@@ -282,7 +282,7 @@
   flex-direction: column;
   gap: var(--sp-4);
   min-width: 0;
-  padding: var(--sp-4);
+  padding: var(--card-pad);
 }
 
 .rp-body :is(h3, h4, summary, button, a, input, select) {
@@ -329,7 +329,7 @@
 
 .rp-empty {
   padding: var(--sp-3);
-  border: 1px dashed var(--line-1);
+  border: 1px dashed var(--line-quiet);
   border-radius: var(--radius-md);
   color: var(--fg-3);
   font-size: var(--fs-12);
@@ -342,7 +342,7 @@
   justify-content: space-between;
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-2);
   color: var(--fg-1);
@@ -365,7 +365,7 @@
 .rp-fact {
   min-width: 0;
   padding: 0 var(--sp-4);
-  border-left: 1px solid var(--line-1);
+  border-left: 1px solid var(--line-quiet);
 }
 
 .rp-fact:first-child {
@@ -443,7 +443,7 @@
   gap: var(--sp-2) var(--sp-3);
   align-items: end;
   padding: var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-1);
 }
@@ -460,7 +460,7 @@
 .rp-field input {
   min-width: 0;
   padding: var(--sp-2);
-  border: 1px solid var(--input-border);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-sm);
   background: var(--input-bg);
   color: var(--input-fg);
@@ -487,8 +487,8 @@
   flex-direction: column;
   gap: var(--sp-3);
   min-width: 0;
-  padding: var(--sp-4);
-  border: 1px solid var(--line-1);
+  padding: var(--card-pad);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-xl);
   background: var(--bg-1);
   background-image: var(--look-panel, none);
@@ -538,8 +538,8 @@
   align-items: center;
   padding: 0 var(--sp-2);
   border-radius: var(--radius-pill);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
+  border: 1px solid var(--line-quiet);
+  background: var(--chip-bg);
   color: var(--fg-2);
   font-size: var(--fs-11);
   font-weight: 600;
@@ -638,7 +638,7 @@
 
 .hst-stores {
   container: storage / inline-size;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-sm);
   background: var(--bg-2);
   min-width: 0;
@@ -661,7 +661,7 @@
 
 .hst-stores-body {
   padding: var(--sp-2) var(--sp-3);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
 }
 
 .hst-store-table {
@@ -672,7 +672,7 @@
 
 .hst-store-table :is(th, td) {
   padding: var(--sp-2);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   text-align: start;
   color: var(--fg-2);
 }
@@ -747,7 +747,7 @@
     gap: var(--sp-1) var(--sp-2);
     align-items: baseline;
     padding-block: var(--sp-2);
-    border-bottom: 1px solid var(--line-1);
+    border-bottom: 1px solid var(--line-quiet);
   }
 
   .hst-store-table tbody tr:last-child { border-bottom: 0; }
@@ -807,8 +807,8 @@
   gap: var(--sp-1);
   padding: 0 var(--sp-2);
   border-radius: var(--radius-pill);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
+  border: 1px solid var(--line-quiet);
+  background: var(--chip-bg);
   color: var(--fg-2);
   font-size: var(--fs-11);
   font-weight: 600;
@@ -835,8 +835,8 @@
   align-items: center;
   padding: 0 var(--sp-2);
   border-radius: var(--radius-pill);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
+  border: 1px solid var(--line-quiet);
+  background: var(--chip-bg);
   color: var(--fg-2);
   font-size: var(--fs-11);
 }
@@ -871,7 +871,7 @@
   gap: var(--sp-2);
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-2);
   font-size: var(--fs-11);
   min-width: 0;
@@ -911,7 +911,7 @@
 
 .kst-seg {
   display: inline-flex;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-sm);
   background: var(--bg-2);
   overflow: hidden;
@@ -969,7 +969,7 @@
   overflow: auto;
   resize: vertical;
   padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-sm);
   background: var(--bg-0);
   color: var(--fg-1);
@@ -1041,8 +1041,8 @@
   align-items: center;
   padding: 0 var(--sp-2);
   border-radius: var(--radius-pill);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
+  border: 1px solid var(--line-quiet);
+  background: var(--chip-bg);
   color: var(--fg-2);
   font-size: var(--fs-10);
   font-weight: 600;
@@ -1056,7 +1056,7 @@
   right: var(--sp-3);
   bottom: var(--sp-3);
   padding: var(--sp-1) var(--sp-2);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-pill);
   background: var(--bg-2);
   box-shadow: var(--shadow-2);
@@ -1069,7 +1069,7 @@
 
 .kst-jump-bottom:hover {
   background: var(--bg-3);
-  border-color: var(--line-3);
+  border-color: var(--line-2);
   box-shadow: var(--shadow-3);
 }
 
@@ -1109,7 +1109,7 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-sm);
   background: var(--bg-1);
 }
@@ -1178,6 +1178,27 @@
 }
 
 @media (forced-colors: active) {
+  .rp-chip,
+  .hst-badge,
+  .kst-status-pill,
+  .kst-badge,
+  .kst-exit-pill {
+    border-color: CanvasText;
+  }
+
+  .rp-chip-btn {
+    border-color: ButtonBorder;
+  }
+
+  .rp-chip-btn[aria-pressed="true"] {
+    border-color: Highlight;
+  }
+
+  .kst-seg-btn[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
   .hst-bar-track,
   .hst-store-bar-track {
     border: 1px solid CanvasText;

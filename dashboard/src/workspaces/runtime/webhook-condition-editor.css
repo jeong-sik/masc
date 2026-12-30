@@ -4,13 +4,13 @@
   gap: var(--sp-2);
   min-width: 0;
   padding-block-start: var(--sp-2);
-  border-block-start: 1px solid var(--line-2);
+  border-block-start: 1px solid var(--line-quiet);
 }
 
 .rack-wh-form-grid.rack-wh-condition {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr) auto;
   align-items: end;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-sm);
   margin: 0;
   padding: var(--sp-2);

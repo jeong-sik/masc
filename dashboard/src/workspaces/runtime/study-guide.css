@@ -91,7 +91,6 @@
   min-width: 0;
   padding: var(--sp-3);
   background-color: var(--bg-1);
-  background-image: var(--look-panel, none);
   color: var(--fg-1);
   border: 1px solid var(--speech-edge);
   border-radius: var(--card-radius, var(--radius-lg));

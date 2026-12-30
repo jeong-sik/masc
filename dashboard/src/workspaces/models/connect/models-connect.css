@@ -12,8 +12,8 @@
 
 .mdl-connect-part { display: flex; flex-direction: column; gap: var(--sp-1); }
 .mdl-connect-part h3 { color: var(--fg-3); font-size: var(--fs-12); font-weight: 400; }
-.mdl-ways { border: 1px solid var(--line-1); border-radius: var(--card-inset-radius); background: var(--card-inset-bg); overflow: clip; }
-.mdl-way + .mdl-way { border-block-start: 1px solid var(--line-1); }
+.mdl-ways { border: 1px solid var(--line-quiet); border-radius: var(--card-inset-radius); background: var(--card-inset-bg); overflow: clip; }
+.mdl-way + .mdl-way { border-block-start: 1px solid var(--line-quiet); }
 
 /* ── A service, folded: one button as wide as the list ── */
 .mdl-way-head {
@@ -100,7 +100,7 @@
 .mdl-waiting { display: flex; flex-direction: column; gap: var(--sp-3); }
 .mdl-waiting > li { display: flex; flex-direction: column; gap: var(--sp-2); }
 .mdl-waiting .mdl-result { padding: 0; }
-.mdl-way-body > h4 { margin: 0; padding-block-start: var(--sp-3); border-block-start: 1px solid var(--line-1); font-size: var(--fs-13); font-weight: 600; }
+.mdl-way-body > h4 { margin: 0; padding-block-start: var(--sp-3); border-block-start: 1px solid var(--line-quiet); font-size: var(--fs-13); font-weight: 600; }
 
 :where(:root[data-mobile="true"]) .mdl-connect-window { block-size: 100%; }
 :where(:root[data-mobile="true"]) .mdl-plan { --mdl-touch: var(--mobile-touch-target-min); }
@@ -113,7 +113,7 @@
 
 :root[data-contrast="high"] .mdl-ways { border-color: var(--card-border); }
 @media (prefers-contrast: more) {
-  .mdl-ways { border-color: var(--card-border); }
+  :root:not([data-contrast="normal"]) .mdl-ways { border-color: var(--card-border); }
 }
 
 @media (prefers-reduced-motion: reduce) {

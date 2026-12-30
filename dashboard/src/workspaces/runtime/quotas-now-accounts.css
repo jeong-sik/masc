@@ -33,7 +33,7 @@
 }
 
 .qo-now-group { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
-.qo-now-group + .qo-now-group { padding-top: var(--sp-2); border-top: 1px solid var(--line-1); }
+.qo-now-group + .qo-now-group { padding-top: var(--sp-2); border-top: 1px solid var(--line-quiet); }
 /* The group's state in its colour, as a dot before its word: the word says
    it, the dot lets the eye find the group. */
 .qo-now-group-head { margin: 0; font-size: var(--fs-12); font-weight: 600; color: var(--fg-1); }

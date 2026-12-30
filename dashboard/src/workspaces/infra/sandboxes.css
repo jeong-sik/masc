@@ -29,8 +29,8 @@
   overflow-wrap: anywhere;
 }
 .sbx-fc {
-  padding: var(--sp-4);
-  border: 1px solid var(--line-1);
+  padding: var(--card-pad);
+  border: 1px solid var(--line-quiet);
   border-inline-start: 3px solid var(--info-border);
   border-radius: var(--radius-lg);
   background: var(--bg-1);
@@ -48,7 +48,7 @@
   gap: var(--sp-2) var(--sp-4);
   margin-block: var(--sp-2);
   padding-block: var(--sp-2);
-  border-block-start: 1px solid var(--line-1);
+  border-block-start: 1px solid var(--line-quiet);
   font-variant-numeric: tabular-nums;
 }
 .sbx-fc-row > :first-child { margin-inline-end: auto; }
@@ -77,7 +77,7 @@
 .sbx-fc-guide code {
   display: block;
   background: var(--bg-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-sm);
   padding: var(--sp-2) var(--sp-3);
   margin-block: var(--sp-2);
@@ -100,8 +100,8 @@
   align-items: center;
   padding: 0 var(--sp-2);
   border-radius: var(--radius-pill);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
+  border: 1px solid var(--line-quiet);
+  background: var(--chip-bg);
   color: var(--fg-2);
   font-size: var(--fs-11);
   font-weight: 600;
@@ -272,7 +272,7 @@
   min-width: var(--sp-4);
   height: var(--chip-h);
   padding: 0 var(--sp-1);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-xs);
   background: var(--bg-2);
   color: var(--fg-3);

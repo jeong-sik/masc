@@ -7,7 +7,7 @@ export type ChipTone = 'neutral' | 'info' | 'ok' | 'warn' | 'bad' | 'brass'
 function toneStyle(tone: ChipTone): Record<string, string> {
   switch (tone) {
     case 'neutral':
-      return { background: 'var(--bg-2)', borderColor: 'var(--line-2)', color: 'var(--fg-2)' }
+      return { background: 'var(--chip-bg)', borderColor: 'var(--line-quiet)', color: 'var(--fg-2)' }
     case 'info':
       return { background: 'var(--info-soft)', borderColor: 'var(--info-border)', color: 'var(--info-fg)' }
     case 'ok':

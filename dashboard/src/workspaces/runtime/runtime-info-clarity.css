@@ -135,7 +135,7 @@
   gap: var(--chip-gap);
   height: var(--chip-h);
   padding: 0 var(--chip-pad-x);
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--chip-radius);
   background: var(--chip-bg);
   color: var(--chip-fg);
@@ -202,7 +202,31 @@
   line-height: 1.6;
 }
 
+:where(:root[data-contrast="high"]) .rt-meta-chip { border-color: var(--line-1); }
+:where(:root[data-contrast="high"]) .rt-meta-chip[data-tone="ok"] { border-color: var(--ok-border); }
+:where(:root[data-contrast="high"]) .rt-meta-chip[data-tone="warn"] { border-color: var(--warn-border); }
+:where(:root[data-contrast="high"]) .rt-meta-chip[data-tone="bad"] { border-color: var(--err-border); }
+:where(:root[data-contrast="high"]) .rt-meta-chip[data-tone="info"] { border-color: var(--info-border); }
+:where(:root[data-contrast="high"]) .rt-meta-chip[data-tone="idle"] { border-color: var(--idle-border); }
+
+@media (prefers-contrast: more) {
+  :where(:root:not([data-contrast="normal"])) .rt-meta-chip { border-color: var(--line-1); }
+  :where(:root:not([data-contrast="normal"])) .rt-meta-chip[data-tone="ok"] { border-color: var(--ok-border); }
+  :where(:root:not([data-contrast="normal"])) .rt-meta-chip[data-tone="warn"] { border-color: var(--warn-border); }
+  :where(:root:not([data-contrast="normal"])) .rt-meta-chip[data-tone="bad"] { border-color: var(--err-border); }
+  :where(:root:not([data-contrast="normal"])) .rt-meta-chip[data-tone="info"] { border-color: var(--info-border); }
+  :where(:root:not([data-contrast="normal"])) .rt-meta-chip[data-tone="idle"] { border-color: var(--idle-border); }
+}
+
 @media (forced-colors: active) {
+  .rt-meta-chip {
+    border-color: CanvasText;
+  }
+
+  .rt-status-label {
+    border: 1px solid CanvasText;
+  }
+
   .rt-status-label::before {
     forced-color-adjust: none;
     background: CanvasText;

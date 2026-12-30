@@ -43,10 +43,9 @@
 .storage-folder,
 .storage-example {
   padding: var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   background: var(--bg-2);
-  background-image: var(--look-panel, none);
 }
 
 .storage-row h2 span,
@@ -71,7 +70,7 @@
 .storage-members {
   margin-top: var(--sp-3);
   padding: var(--sp-2) 0 0;
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
 }
 
 .storage-folder ul {
@@ -90,10 +89,9 @@
   gap: var(--sp-3);
   margin-top: var(--sp-3);
   padding: var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-1);
-  background-image: var(--look-panel, none);
 }
 
 .storage-editor select {
@@ -118,7 +116,7 @@
   min-width: 0;
   max-width: 100%;
   padding: var(--sp-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-sm);
   cursor: pointer;
   transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
@@ -134,14 +132,14 @@
   background: var(--bg-2);
 }
 
-.storage-editor label:not(.storage-field, .storage-s3-checkbox):focus-within {
+.storage-editor label:not(.storage-field, .storage-s3-checkbox):has(:focus-visible) {
   border-color: var(--input-border-focus);
   box-shadow: var(--focus-ring);
 }
 
 .storage-editor label:has(:checked) {
-  border-color: var(--input-border-focus);
-  background: var(--bg-2);
+  border-color: var(--selection-border);
+  background: var(--selection-bg);
 }
 
 .storage-editor small {
@@ -178,7 +176,7 @@
 
 .storage-place {
   padding-block: var(--sp-3);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
 }
 
 .storage-place:first-child {
@@ -321,6 +319,11 @@
 }
 
 @media (forced-colors: active) {
+  .storage-row h2 span,
+  .storage-permission {
+    border: 1px solid CanvasText;
+  }
+
   .storage-editor label:has(:checked) {
     border-color: Highlight;
     outline: 1px solid Highlight;

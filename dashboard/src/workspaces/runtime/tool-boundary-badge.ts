@@ -30,7 +30,7 @@ export function toolBoundaryLabel(boundary: ToolBoundary): string {
 function boundaryColors(boundary: ToolBoundary): { fg: string; bg: string; border: string } {
   switch (boundary) {
     case 'INTERNAL_CORE':
-      return { fg: 'var(--fg-2)', bg: 'var(--bg-2)', border: 'var(--line-2)' }
+      return { fg: 'var(--fg-2)', bg: 'var(--chip-bg)', border: 'var(--line-quiet)' }
     case 'PUBLIC_MCP':
       return { fg: 'var(--info-fg)', bg: 'var(--info-soft)', border: 'var(--info-border, var(--line-2))' }
     case 'SPAWNED_AGENT_MCP':

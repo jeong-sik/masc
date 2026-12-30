@@ -386,7 +386,7 @@ function ToolObservation({ name, backend }: Pick<DashboardToolRow, 'name' | 'bac
       <dl className="ap-kv-grid" style=${{
         gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
         paddingBlock: 'var(--sp-3)',
-        borderBlock: '1px solid var(--line-2)',
+        borderBlock: '1px solid var(--line-quiet)',
       }}>
         <div><dt>누적 호출</dt><dd>${row.calls ?? '미보고'}</dd></div>
         <div><dt>결과 유보</dt><dd>${row.deferred_count ?? '미보고'}</dd></div>
@@ -703,7 +703,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                 padding: 'var(--sp-1) var(--sp-2)',
                 fontSize: 'var(--fs-12)',
                 background: 'var(--input-bg)',
-                border: '1px solid var(--input-border)',
+                border: '1px solid var(--input-edge-border)',
                 borderRadius: 'var(--field-radius, var(--radius-md))',
               }}
             />

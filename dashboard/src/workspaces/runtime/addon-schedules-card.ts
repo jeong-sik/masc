@@ -156,7 +156,7 @@ export type AddonSchedulesCardProps = {
 const INPUT_STYLE = {
   padding: 'var(--sp-1) var(--sp-2)',
   background: 'var(--input-bg)',
-  border: '1px solid var(--input-border)',
+  border: '1px solid var(--input-edge-border)',
   borderRadius: 'var(--radius-sm)',
 } as const
 
@@ -501,7 +501,7 @@ export function AddonSchedulesCard({ installationId, canAdmin, studySchedule, pa
                 event.preventDefault()
                 submitForm()
               }}
-              style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--line-1)' }}
+              style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--line-quiet)' }}
             >
               <div className="wka-h">
                 <span style=${{ fontSize: 'var(--fs-12)', fontWeight: 600, overflowWrap: 'anywhere' }}>

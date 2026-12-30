@@ -12,7 +12,7 @@
 }
 .la-impact {
   padding: var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   background: var(--bg-1);
 }
@@ -50,7 +50,7 @@
   gap: var(--sp-2);
   padding-block: var(--sp-1);
 }
-.la-changes dl > div + div { border-top: 1px solid var(--line-1); }
+.la-changes dl > div + div { border-top: 1px solid var(--line-quiet); }
 .la-changes dt,
 .la-changes small { color: var(--fg-2); font-size: var(--fs-12); }
 .la-changes dd {

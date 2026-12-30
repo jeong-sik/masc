@@ -75,7 +75,7 @@
 .mdl-usage[data-level="high"] .mdl-bar > span { background: var(--warn); }
 .mdl-usage-part, .mdl-usage-back { text-align: end; font-variant-numeric: tabular-nums; }
 
-.mdl-aside { display: flex; flex-direction: column; gap: var(--sp-1); padding-block-start: var(--sp-2); border-block-start: 1px solid var(--line-1); }
+.mdl-aside { display: flex; flex-direction: column; gap: var(--sp-1); padding-block-start: var(--sp-2); border-block-start: 1px solid var(--line-quiet); }
 .mdl-aside h4 { color: var(--fg-3); font-size: var(--fs-12); font-weight: 400; }
 
 /* ── Internal jobs ── */
@@ -83,7 +83,7 @@
 .mdl-job:hover { background: color-mix(in oklch, var(--bg-2) 55%, transparent); }
 .mdl-job:focus-visible { outline: 2px solid transparent; outline-offset: -2px; box-shadow: inset 0 0 0 2px var(--focus); }
 .mdl-job[hidden] { display: none; }
-.mdl-job:not([hidden]) ~ .mdl-job { border-block-start: 1px solid var(--line-1); }
+.mdl-job:not([hidden]) ~ .mdl-job { border-block-start: 1px solid var(--line-quiet); }
 /* With an editor or a note under the steps, the name stays next to the steps. */
 .mdl-job:has(.mdl-job-body > * + *) { align-items: start; }
 .mdl-job h3 { font-size: var(--fs-13); font-weight: 600; }

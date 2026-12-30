@@ -6,7 +6,7 @@
 }
 .fc-ops, .fc-compact {
   padding: var(--sp-3) var(--sp-4);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
 }
 .fc-ops, .fc-budget, .fc-headroom { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -35,7 +35,7 @@
 .fc-budget-bar i:nth-child(2) { background: var(--warn-fg); }
 .fc-budget-bar i:last-child { background: var(--line-1); }
 .fc-states {
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   padding-top: var(--sp-2);
   column-gap: var(--sp-4);
 }
@@ -56,7 +56,7 @@
   padding: var(--sp-1) var(--sp-3);
   color: var(--fg-2);
   background: transparent;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   min-height: 32px;
   font-size: inherit;
@@ -105,7 +105,7 @@
 .fc-versions {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   padding: var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   margin: var(--sp-2) 0;
 }
@@ -130,6 +130,11 @@
   .fc-versions { grid-template-columns: minmax(0, 1fr); }
 }
 @media (forced-colors: active) {
+  .fc-period button[aria-pressed="true"] {
+    border-color: Highlight;
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
   .fc-bars i, .fc-totals i, .fc-budget-bar i { forced-color-adjust: none; }
   .fc-usage [data-series="busy"], .fc-budget-bar i:first-child { background: Highlight; }
   .fc-usage [data-series="idle"], .fc-budget-bar i:nth-child(2) { background: CanvasText; }

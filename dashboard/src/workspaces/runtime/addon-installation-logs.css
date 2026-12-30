@@ -26,13 +26,13 @@
   cursor: pointer;
   padding: var(--sp-2) 0;
   color: var(--fg-2);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
 }
 .la-log-run[open] > summary { color: var(--info-fg); }
 .la-log-run > ol { margin: 0; padding: 0; list-style: none; }
 .la-log-rows li {
   padding: var(--sp-2) 0;
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
 }
 .la-log-rows bdi { white-space: pre-wrap; }
 .la-log-cut { color: var(--warn-fg); }

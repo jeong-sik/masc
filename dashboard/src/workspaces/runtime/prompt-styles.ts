@@ -4,7 +4,7 @@
 export const fieldStyle = {
   padding: 'var(--sp-1) var(--sp-2)',
   background: 'var(--input-bg)',
-  border: '1px solid var(--input-border)',
+  border: '1px solid var(--input-edge-border)',
   borderRadius: 'var(--radius-sm)',
 } as const
 

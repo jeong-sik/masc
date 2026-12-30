@@ -299,7 +299,7 @@ const preStyle = {
   margin: 0,
   padding: 'var(--sp-2)',
   background: 'var(--bg-0)',
-  border: '1px solid var(--line-1)',
+  border: '1px solid var(--line-quiet)',
   borderRadius: 'var(--radius-sm)',
   fontSize: 'var(--fs-12)',
   whiteSpace: 'pre-wrap',

@@ -1,7 +1,7 @@
 .fc-console {
   margin-block: var(--sp-3);
   padding-block-start: var(--sp-3);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   font-variant-numeric: tabular-nums;
   container-type: inline-size;
   overflow-wrap: anywhere;
@@ -44,7 +44,7 @@
 .fc-review li + li { margin-block-start: var(--sp-1); }
 .fc-review .fc-actions { margin-block-start: var(--sp-3); justify-content: flex-end; }
 .fc-heading { margin: 0; font-size: var(--fs-16); }
-.fc-evidence-log { border-block-start: 1px solid var(--line-1); }
+.fc-evidence-log { border-block-start: 1px solid var(--line-quiet); }
 .fc-evidence-log > summary {
   cursor: pointer;
   padding-block: var(--sp-2);

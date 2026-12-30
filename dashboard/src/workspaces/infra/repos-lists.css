@@ -9,7 +9,7 @@
   max-height: 320px;
   padding: var(--sp-3);
   overflow-y: auto;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-0);
 }
@@ -137,13 +137,13 @@
   flex-direction: column;
   margin: 0;
   padding: 0;
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   list-style: none;
 }
 
 .rp-file {
   min-width: 0;
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
 }
 
 .rp-file-h {
@@ -288,7 +288,7 @@
   margin: 0;
   padding: var(--sp-2) var(--sp-3);
   overflow-x: auto;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-0);
   font-family: var(--font-mono);

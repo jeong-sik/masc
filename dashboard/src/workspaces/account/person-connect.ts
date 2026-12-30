@@ -98,7 +98,7 @@ export function PersonConnectList({
             <div
               key=${row.integrationId}
               data-testid="person-connect-row"
-              style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', flexWrap: 'wrap' }}
+              style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-quiet)', borderRadius: 'var(--radius-sm)', flexWrap: 'wrap' }}
             >
               <div>
                 <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }} title=${row.integrationId}>${row.displayName}</div>

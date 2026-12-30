@@ -8,7 +8,7 @@
   gap: var(--sp-2);
   min-width: 0;
   padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-2);
   color: var(--fg-1);
@@ -66,7 +66,7 @@
 }
 
 .pulse-raw-diag {
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-sm);
   background: var(--bg-1);
   min-width: 0;
@@ -98,7 +98,7 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding: 0 var(--sp-3) var(--sp-2);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   min-width: 0;
 }
 

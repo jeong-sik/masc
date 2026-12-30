@@ -80,7 +80,7 @@ export function LoginPanel({ login, receipt, onFailure, onVerify }: LoginPanelPr
       <span role="status" ref=${status} tabIndex=${-1}>${loginStatus(receipt, login.cancelPending, inputBusy)}</span>
 
       ${(receipt.authUrl || receipt.deviceCode) && html`
-        <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-1)', border: '1px solid var(--line-2)' }}>
+        <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-1)', border: '1px solid var(--line-quiet)' }}>
           ${receipt.authUrl && html`
             <a
               href=${receipt.authUrl}
@@ -136,7 +136,7 @@ export function LoginPanel({ login, receipt, onFailure, onVerify }: LoginPanelPr
             value=${login.inputText}
             onInput=${(e: SyntheticEvent) => login.setInputText((e.target as HTMLInputElement).value)}
             className="mono"
-            style=${{ flex: '1 1 220px', minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+            style=${{ flex: '1 1 220px', minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-edge-border)', borderRadius: 'var(--radius-sm)' }}
           />
           <button type="submit" className="btn-primary" disabled=${inputBusy || !login.inputText.trim()}>
             응답 전송
@@ -161,7 +161,7 @@ export function LoginPanel({ login, receipt, onFailure, onVerify }: LoginPanelPr
       ${receipt.outputTail && html`
         <details>
           <summary style=${{ cursor: 'pointer', fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>CLI 로그인 출력 로그</summary>
-          <pre className="mono" style=${{ margin: 'var(--sp-1) 0 0', padding: 'var(--sp-2)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-11)', maxHeight: '180px', overflow: 'auto', whiteSpace: 'pre-wrap' }}>
+          <pre className="mono" style=${{ margin: 'var(--sp-1) 0 0', padding: 'var(--sp-2)', background: 'var(--bg-0)', border: '1px solid var(--line-quiet)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-11)', maxHeight: '180px', overflow: 'auto', whiteSpace: 'pre-wrap' }}>
             ${receipt.outputTail}
           </pre>
         </details>

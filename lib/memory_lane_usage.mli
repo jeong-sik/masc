@@ -9,6 +9,13 @@ type operation =
   | Plan_search
   | Classify
 
+type status_group = Too_many_requests | Other_status
+
+val http_refusal : Exact_lane_slot_observation.live -> status_group option
+(** The HTTP refusal that this visit contributes to usage. Requires a
+    failed, dispatched generation and its own non-success response.
+    Pure projection. Reading it does not record or repeat the visit. *)
+
 val observe : operation -> (unit -> 'a) -> 'a
 (** Scope to one producer's walk. Include earlier visits even when a later
     slot answers. A launched CLI is an invocation of a local client and
@@ -26,5 +33,9 @@ val current_labels : unit -> (string * string) list
 val health_json : unit -> Yojson.Safe.t
 (** Process-wide counters for the full operator health read. Only series
     with the closed label vocabulary of these producers are visible.
-    Unlabelled startup cells and missing samples supply no rows. Both
-    families read the same store the OTLP exporter reads. *)
+    Unlabelled startup cells and missing samples supply no rows.
+    [http_refusals] breaks down a subset of failed HTTP visits by status
+    group and usage coverage. Only a non-2xx generation response counts.
+    A status assigned while decoding the body cannot supply this evidence.
+    This subset never increases the number of visits.
+    All families read the same store the OTLP exporter reads. *)

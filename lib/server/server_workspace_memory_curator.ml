@@ -710,24 +710,16 @@ let finish_walk replies =
   Unanswered (List.map said replies, Exact_lane_walk.standing ~rests:Slots.rests passed)
 ;;
 
-(* Busy covers quotas and server failures too. Even a provider-specific
-   quota error can have arrived with 429. Only this generation's own
-   receipt can attest to the HTTP status. *)
+(* An HTTP slot's flow is for this candidate only. Use the same receipt
+   projection as usage, never account standing or a counter delta. *)
 let search_http_429 (failure : (_, _) Slots.failure) =
   match failure with
-  | Http_failed { error = Flow_execution_terminal { cause; _ }; _ } ->
-    (match cause with
-     | Exact.Flow_exact_execution_failed { candidate; _ } ->
-       let receipt = Exact.receipt_snapshot candidate.receipt in
-       Exact.generation_receipt_snapshot_generation_dispatched receipt
-       && Exact.generation_receipt_snapshot_http_status receipt =
-          Some (Httpun.Status.to_code `Too_many_requests)
-     | Flow_candidates_exhausted _ | Flow_attempt_already_started _
-     | Flow_attempt_start_failed _ | Flow_measurement_start_failed _
-     | Flow_before_measurement_dispatch_callback_failed _
-     | Flow_measurement_terminal_callback_failed _ | Flow_before_dispatch_callback_failed _
-     | Flow_before_advance_callback_failed _ -> false)
-  | Http_failed { error = Flow_semantic_candidates_exhausted _; _ }
+  | Http_failed { error; _ } ->
+    Exact_lane_slot_observation.of_result (Error error)
+    |> List.exists (fun receipt ->
+      match Memory_lane_usage.http_refusal receipt with
+      | Some Too_many_requests -> true
+      | Some Other_status | None -> false)
   | Cli_failed _ | Cli_rejected _ | Cli_unfit _ | Cli_seats_unpublished _ | Http_unfit _ -> false
 ;;
 

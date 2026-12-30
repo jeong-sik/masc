@@ -19,6 +19,11 @@ PDF, 한글, Word 로 내보낼 때와 내려받은 파일에서는 스크립트
 | `data:` 로 담은 그림, 글꼴, 소리 | `localStorage`, `sessionStorage`, 쿠키. 읽기만 해도 오류가 나서 그 줄에서 스크립트가 멈춘다 |
 | 단추, 슬라이더, 입력 칸 | 폼 제출, 새 창, 내려받기, `alert` |
 
+**밖으로 나가는 길이 모두 막힌 것은 아니다.** Firefox, Safari, 152 보다 낮은 Chromium 에서는 스크립트가 WebRTC 로 밖에 연결할 수 있다. 페이지 내용, 읽는 사람이 입력한 글, IP 주소가 그 길로 나갈 수 있어서 「움직이기」 옆에도 그렇게 적혀 있다. 그래서 이 형식에는 다음을 넣지 않는다.
+
+- 비공개이거나 민감한 내용. 그런 내용을 입력하게 하는 칸도 두지 않는다.
+- 어디서 왔는지, 무엇을 하는지 확인하지 않은 스크립트와 라이브러리.
+
 ## 잘 되는 모양
 
 - **결론과 숫자는 HTML 에 있다.** 처음 값으로 그린 그림과 글을 HTML 에 두고, 스크립트는 그것을 고치기만 한다. 아래 예시가 이 모양이다.
@@ -31,7 +36,7 @@ PDF, 한글, Word 로 내보낼 때와 내려받은 파일에서는 스크립트
 
 라이브러리는 파일 안에 들어 있어야 한다. 모델이 글로 옮겨 쓰지 않고 파일로 합친다. 한 장은 32MiB 까지다.
 
-1. 샌드박스에서 브라우저용 파일 하나로 된 판을 받는다(Chart.js 의 `dist/chart.umd.js` 등). 모듈로만 나오는 라이브러리(three.js 등)는 쓰는 부분만 `import` 한 파일을 `esbuild entry.js --bundle --minify --format=iife` 로 묶는다. `esbuild` 는 npm 의 `@esbuild/linux-arm64`(또는 `linux-x64`) 묶음에 든 실행 파일 하나라 Node.js 없이 돈다.
+1. 샌드박스에서 만든 곳이 직접 배포하는 브라우저용 파일 하나로 된 판을 받는다(Chart.js 의 `dist/chart.umd.js` 등). 모듈로만 나오는 라이브러리(three.js 등)는 쓰는 부분만 `import` 한 파일을 `esbuild entry.js --bundle --minify --format=iife` 로 묶는다. `esbuild` 는 npm 의 `@esbuild/linux-arm64`(또는 `linux-x64`) 묶음에 든 실행 파일 하나라 Node.js 없이 돈다.
 2. 페이지의 자리에 끼워 넣는다. 라이브러리 안의 `</script` 는 `<\/script` 로 바꾼다.
 
    ```python

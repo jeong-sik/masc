@@ -25,8 +25,10 @@ iframe (inline CSS, CSS variables, Grid/Flexbox, <details>/<summary>, pure-CSS \
 rendering, and same-origin dashboard credentials are blocked by sandbox=""). \
 A page that the reader operates (a calculator, a simulation, a 3D model, a game) carries its scripts \
 and is published with format html_with_scripts: it opens still, in the dashboard and on a shared link, \
-and its scripts run once the reader presses the start button. There they reach no address, storage or \
-cookie, and a library has to be inside the file. Exports and downloads show the still page, so its text \
+and its scripts run once the reader presses the start button. There they get no storage or cookie, and \
+fetch and outside files are blocked, so a library has to be inside the file. Some browsers still let a \
+script send the page, what the reader types and the reader's IP address out over WebRTC: keep private or \
+sensitive content, and any script or library you have not checked, out of this format. Exports and downloads show the still page, so its text \
 and figures are in the HTML itself (see references/pages-with-scripts.md of the html-artifact-design skill). \
 Do not use intra-document <a href="#..."> anchor links because srcdoc iframes \
 resolve fragment URLs against the parent dashboard URL and clear the preview \

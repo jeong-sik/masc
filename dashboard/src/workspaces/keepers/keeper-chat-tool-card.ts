@@ -3,8 +3,6 @@ import type { ChatMark } from './use-chat-landmark'
 import { AttachmentGallery } from '../../components/attachments'
 import { authSession, currentSessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
-import { browserRun, mayBeBrowserRun } from './browser-run'
-import { BrowserRunSummary, BrowserRunView, useWholeAnswer } from './browser-run-view'
 import {
   extractDelegateCardInfo,
   formatElapsedCompact,
@@ -23,7 +21,9 @@ import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { TranscriptExpansion } from './keeper-chat-expansion'
 import type { ToolResults } from './keeper-chat-tool-results'
 import { ToolPayloadSection, ToolResultStatus } from './keeper-chat-tool-section'
+import { StepRunSummary, StepRunView, useWholeAnswer } from './step-run-view'
 import { formatToolResultProgress, storedResultLabel } from './tool-result-state'
+import { mayBeToolRun, toolRun } from './tool-run'
 import type { ChatToolBlock, KeeperRosterItem } from './types'
 
 const DELEGATE_SOURCE_CHARS = 512
@@ -172,9 +172,9 @@ function ToolCard({ tool, index, messageId, isGroupOpen, cards }: {
   const statusMeta = toolStatusMeta(status, tool)
   const delegate = extractDelegateCardInfo({ ...tool, result: result ?? tool.result })
   const answer = loaded ? (loaded.eof && !loaded.isBinary ? loaded.rawContent : undefined) : tool.result
-  const run = useMemo(() => tool.inferredName ? null : browserRun(tool.name, tool.args, answer),
+  const run = useMemo(() => tool.inferredName ? null : toolRun(tool.name, tool.args, answer),
     [tool.inferredName, tool.name, tool.args, answer])
-  const mayBeRun = useMemo(() => !tool.inferredName && mayBeBrowserRun(tool.name, tool.args),
+  const mayBeRun = useMemo(() => !tool.inferredName && mayBeToolRun(tool.name, tool.args),
     [tool.inferredName, tool.name, tool.args])
   const isReadingOn = useWholeAnswer(state, isOpen && mayBeRun, (maxPages) => {
     if (executionId) void results.loadMore(executionId, maxPages)
@@ -280,13 +280,13 @@ function ToolCard({ tool, index, messageId, isGroupOpen, cards }: {
       <${KeptDetails}
         detailsKey=${cardKey} open=${isOpen} expansion=${expansion} onToggled=${onToggled}
         className="kp-block-card kp-block-card--tool"
-        testId="chat-browser-run"
+        testId="chat-step-run"
       >
-        <${BrowserRunSummary}
+        <${StepRunSummary}
           run=${run} tone=${statusMeta.tone} status=${tool.progressLabel ?? statusMeta.label} duration=${tool.duration}
         />
         <div className="kp-block-content">
-          ${isOpen && isGroupOpen && html`<${BrowserRunView} run=${run} workspaceEpoch=${currentSessionEpoch()} />`}
+          ${isOpen && isGroupOpen && html`<${StepRunView} run=${run} workspaceEpoch=${currentSessionEpoch()} />`}
           ${statusLines('실행 결과 불러오는 중…', run.answered || (loaded !== null && !!result), true)}
           ${isReadingOn && html`<div className="kp-block-status">실행 결과를 이어서 읽는 중… ${formatToolResultProgress(state)}</div>`}
           ${(args || result) && html`

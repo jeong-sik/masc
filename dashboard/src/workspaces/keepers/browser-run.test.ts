@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { browserRun, mayBeBrowserRun, type BrowserRun, type StepPicture } from './browser-run'
+import { browserRun, mayBeBrowserRun } from './browser-run'
 import { failedAnswer, pictureRow, signInAnswer, signInButton, signInCall } from './browser-run.test-fixture'
+import type { StepPicture, StepRun } from './step-run'
 
-const read = (input: unknown, answer: unknown): BrowserRun => {
+const read = (input: unknown, answer: unknown): StepRun => {
   const run = browserRun('BrowserInteract', input, answer)
   if (!run) throw new Error('expected a run')
   return run
 }
-const standings = (run: BrowserRun) => run.steps.map((step) => step.standing)
+const standings = (run: StepRun) => run.steps.map((step) => step.standing)
 const stored = (picture: StepPicture | null | undefined) => {
   if (picture?.kind !== 'stored') throw new Error('expected a stored picture')
   return picture
@@ -19,12 +20,15 @@ describe('browserRun', () => {
     expect(standings(run)).toEqual(['done', 'done', 'done', 'done', 'done'])
     expect(run.steps.flatMap(({ number, picture }) => picture ? [number] : [])).toEqual([2, 5])
     // The first picture shows a 400×200 part of the page from (200, 100).
-    expect(stored(run.steps[1]?.picture).clicks).toEqual([
+    expect(stored(run.steps[1]?.picture).marks).toEqual([
       { steps: [3], element: signInButton.element, xPercent: 25, yPercent: 25 },
     ])
-    expect(stored(run.steps[4]?.picture).clicks).toEqual([])
+    expect(stored(run.steps[4]?.picture).marks).toEqual([])
     expect(run.stop).toBeNull()
-    expect(run.page).toEqual({ url: signInAnswer.url, title: signInAnswer.title })
+    // The last picture already shows the page that it ended on.
+    expect(run.place).toBe(signInAnswer.title)
+    expect(run.end).toBeNull()
+    expect(read(signInCall, { ...signInAnswer, title: '로그인' }).end?.title).toBe('로그인')
   })
 
   it('marks a place that several steps clicked once', () => {
@@ -35,7 +39,7 @@ describe('browserRun', () => {
         completed: [...signInAnswer.completed.slice(0, 3), second, ...signInAnswer.completed.slice(4)],
         pictures: [{ ...pictureRow(4, 'b', '목록'), clicks: [2, 3] }],
       })
-      return stored(run.steps[4]?.picture).clicks.map((click) => click.steps)
+      return stored(run.steps[4]?.picture).marks.map((mark) => mark.steps)
     }
     expect(clicksOf(again)).toEqual([[3, 4]])
     expect(clicksOf(beside)).toEqual([[3], [4]])
@@ -64,11 +68,12 @@ describe('browserRun', () => {
     const click = stoppedAt(2, 'mouse.click')
     expect(standings(click)).toEqual(['done', 'done', 'stopped', 'skipped', 'skipped'])
     expect(click.stop).toEqual({ at: 3, message: 'no element took the press', dialog: null })
-    expect(stored(click.steps[1]?.picture).title).toBe('로그인')
+    expect(stored(click.steps[1]?.picture).attachment.url).toBe(signInAnswer.pictures[0]?.attachment_url)
     // Reading the page after the last step is not a step of the call.
     const last = stoppedAt(5, 'snapshot')
     expect(standings(last)).toEqual(['done', 'done', 'done', 'done', 'done'])
     expect(last.stop?.at).toBe('after')
+    expect(last.end).not.toBeNull()
   })
 
   it('blames trouble right after a step on that step, and trouble before the first one on none', () => {
@@ -97,7 +102,7 @@ describe('browserRun', () => {
   it('reads a run whose call was not recorded, and leaves other calls alone', () => {
     const run = read(undefined, signInAnswer)
     expect(run.steps.map((step) => step.target)).toEqual([null, null, null, null, null])
-    expect(stored(run.steps[1]?.picture).clicks).toHaveLength(1)
+    expect(stored(run.steps[1]?.picture).marks).toHaveLength(1)
     expect(browserRun('BrowserInteract', undefined, undefined)).toBeNull()
     expect(browserRun('BrowserInteract', { action: 'click', selector: 'button' }, { ok: true })).toBeNull()
     expect(browserRun('BrowserRead', signInCall, signInAnswer)).toBeNull()

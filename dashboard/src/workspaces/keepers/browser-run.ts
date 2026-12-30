@@ -1,99 +1,23 @@
-/**
- * Reads the record of one BrowserInteract workflow as its steps: what each one
- * did, what its click hit, the picture it took and where the run stopped.
- *
- * Either half of a record can be missing. A call that still runs has no answer
- * yet, and a turn that a Keeper took on its own is recorded without its calls.
- */
+/** Reads the record of one BrowserInteract workflow as the steps of a run. */
 
-import type { AttachmentRef } from '../../api/attachments'
-import { redactJsonValue } from '../../components/primitives/structured-payload'
 import { formatMs } from '../../lib/format-metrics'
-import {
-  asCount, asFiniteNumber, asNonBlankStrings, asNonEmptyString, asRecord, asRecordArray, parseJsonOrNull,
-} from '../../lib/json-coerce'
-import { summarizeCompact } from './chat-blocks'
+import { asCount, asFiniteNumber, asNonBlankStrings, asNonEmptyString, asRecord, asRecordArray } from '../../lib/json-coerce'
 import { browserAttachment } from './connector-media'
 import type { Row } from './connector-model'
+import {
+  byIndex, digits, joined, marksOn, oneLine, planOf, point, quoted, readRecord, readSteps, refusalOf, regionOf,
+  type RunStop, type StepNote, type StepPicture, type StepRun, type StepWords,
+} from './step-run'
 
 /** The name a model calls and the one the server registers. */
 const TOOL_NAMES: ReadonlySet<string> = new Set(['BrowserInteract', 'masc_browser_interact'])
-const LINE_CHARS = 160
 
-/** `planned`: nothing is recorded of it. `skipped`: the run stopped before it. */
-export type StepStanding = 'planned' | 'done' | 'stopped' | 'skipped'
-
-export interface StepNote {
-  readonly tone: 'plain' | 'warn'
-  readonly text: string
-}
-
-/** The place of a click on the picture that the server marks it on. */
-export interface PictureClick {
-  /** The numbers of the steps that clicked there. */
-  readonly steps: readonly number[]
-  readonly element: string | null
-  readonly xPercent: number
-  readonly yPercent: number
-}
-
-export type StepPicture =
-  | {
-      readonly kind: 'stored'
-      readonly attachment: AttachmentRef
-      readonly title: string | null
-      readonly url: string | null
-      readonly clicks: readonly PictureClick[]
-    }
-  | { readonly kind: 'missing'; readonly reason: string | null }
-
-export interface BrowserStep {
-  readonly number: number
-  readonly action: string
-  /** What it was aimed at, as the call wrote it. */
-  readonly target: string | null
-  readonly standing: StepStanding
-  readonly notes: readonly StepNote[]
-  readonly picture: StepPicture | null
-}
-
-export interface BrowserStop {
-  /** The step it stopped at. `before`: it is of no step, as when the call was refused.
-   *  `after`: every step ran, and reading the last page failed. */
-  readonly at: number | 'before' | 'after'
-  readonly message: string | null
-  readonly dialog: string | null
-}
-
-export interface BrowserRun {
-  readonly steps: readonly BrowserStep[]
-  /** Whether the answer was read, and not the call alone. */
-  readonly answered: boolean
-  readonly stop: BrowserStop | null
-  /** The page it ended on. A run that stopped does not say. */
-  readonly page: { readonly url: string; readonly title: string | null } | null
-}
-
-interface Method {
-  readonly action: string
-  readonly target?: (step: Row) => string | null
+interface Method extends StepWords {
   /** The receipt is what the step was for, and one line can say it. */
   readonly answers?: true
 }
 
-function joined(separator: string, ...parts: readonly (string | null)[]): string | null {
-  const said = parts.filter((part) => part !== null)
-  return said.length > 0 ? said.join(separator) : null
-}
-
-function digits(value: unknown): string | null {
-  const number = asFiniteNumber(value)
-  return number === null ? null : String(number)
-}
-
 const field = (name: string) => (step: Row) => asNonEmptyString(step[name])
-const quoted = (value: unknown) => (typeof value === 'string' ? `"${value}"` : null)
-const point = (step: Row) => joined(', ', digits(step.x), digits(step.y))
 const waiting = (step: Row) => {
   const limit = asFiniteNumber(step.milliseconds)
   return limit === null ? null : formatMs(limit)
@@ -103,11 +27,8 @@ const urlPattern = (step: Row) => {
   return typeof pattern?.source === 'string' ? `/${pattern.source}/${asNonEmptyString(pattern.flags) ?? ''}` : null
 }
 const partOfPage = (step: Row) => {
-  const region = asRecord(step.region)
   const zoom = digits(step.zoom)
-  return joined(' · ',
-    region && joined(' · ', point(region), joined('×', digits(region.width), digits(region.height))),
-    zoom && `${zoom}배`)
+  return joined(' · ', regionOf(step), zoom && `${zoom}배`)
 }
 
 const METHODS: ReadonlyMap<string, Method> = new Map<string, Method>([
@@ -164,35 +85,21 @@ const METHODS: ReadonlyMap<string, Method> = new Map<string, Method>([
   ['download.cancel', { action: '다운로드 취소', target: field('downloadId') }],
 ])
 
-function record(value: unknown): Row | null {
-  return asRecord(redactJsonValue(typeof value === 'string' ? parseJsonOrNull(value) : value))
-}
-
-function byIndex(value: unknown): ReadonlyMap<number, Row> {
-  return new Map(asRecordArray(value).flatMap((row) => {
-    const index = asCount(row.index)
-    return index === null ? [] : [[index, row] as const]
-  }))
-}
-
 /** The steps a call asked for, when it was a run. */
-function planOf(call: Row | null): readonly Row[] | null {
-  return call?.action === 'workflow' && Array.isArray(call.steps)
-    ? call.steps.map((step): Row => asRecord(step) ?? {})
-    : null
+function workflowOf(call: Row | null): readonly Row[] | null {
+  return call?.action === 'workflow' ? planOf(call) : null
 }
 
 /** Whether a call was a run, or what it asked for is missing or cut, so that only
  *  its answer tells. */
 export function mayBeBrowserRun(name: string, input: unknown): boolean {
   if (!TOOL_NAMES.has(name)) return false
-  const call = record(input)
-  return call === null || planOf(call) !== null
+  const call = readRecord(input)
+  return call === null || workflowOf(call) !== null
 }
 
-/** One line of a text that may be a page's address or a whole script. */
-export function oneLine(value: unknown): string {
-  return summarizeCompact(value, LINE_CHARS)
+function pageName(url: string): string {
+  return oneLine(url.replace(/^https?:\/\//, ''))
 }
 
 /** A finished run is the answer itself. One that stopped is inside the failure
@@ -202,11 +109,6 @@ function outcomeOf(answer: Row | null): Row | null {
   const payload = asRecord(asRecord(asRecord(answer?.data)?.answer)?.payload)
   const stopped = asRecord(payload?.data)
   return Array.isArray(stopped?.completed) ? stopped : null
-}
-
-function refusalOf(answer: Row | null): BrowserStop | null {
-  if (answer?.['masc.tool_disposition'] !== 'failed') return null
-  return { at: 'before', message: asNonEmptyString(answer.message), dialog: null }
 }
 
 function landingNote(landed: Row | null): StepNote | null {
@@ -241,41 +143,10 @@ function answerNote(row: Row): StepNote | null {
   return answer === '' ? null : { tone: 'plain', text: answer }
 }
 
-function notesOf(row: Row | undefined): readonly StepNote[] {
-  if (!row) return []
+function notesOf(row: Row): readonly StepNote[] {
   const receipt = asRecord(row.receipt)
   return [landingNote(asRecord(row.landed)), quietNote(receipt), popupNote(receipt), answerNote(row)]
     .filter((note) => note !== null)
-}
-
-/** Where the clicks that this picture is marked with fell on it. */
-function clicksOn(entry: Row, rows: ReadonlyMap<number, Row>): readonly PictureClick[] {
-  const region = asRecord(entry.region)
-  const left = asFiniteNumber(region?.x)
-  const top = asFiniteNumber(region?.y)
-  const width = asFiniteNumber(region?.width)
-  const height = asFiniteNumber(region?.height)
-  if (left === null || top === null || !width || !height || !Array.isArray(entry.clicks)) return []
-  // A place clicked again, such as a button to the next page, is one place.
-  const places = new Map<string, { steps: number[]; element: string | null; xPercent: number; yPercent: number }>()
-  for (const value of entry.clicks) {
-    const index = asCount(value)
-    const landed = index === null ? null : asRecord(rows.get(index)?.landed)
-    const x = asFiniteNumber(landed?.x)
-    const y = asFiniteNumber(landed?.y)
-    if (index === null || x === null || y === null) continue
-    const place = places.get(`${x},${y}`)
-    if (place) place.steps.push(index + 1)
-    else {
-      places.set(`${x},${y}`, {
-        steps: [index + 1],
-        element: asNonEmptyString(landed?.element),
-        xPercent: ((x - left) / width) * 100,
-        yPercent: ((y - top) / height) * 100,
-      })
-    }
-  }
-  return [...places.values()]
 }
 
 function pictureOf(entry: Row | undefined, rows: ReadonlyMap<number, Row>): StepPicture | null {
@@ -284,10 +155,11 @@ function pictureOf(entry: Row | undefined, rows: ReadonlyMap<number, Row>): Step
   if (!attachment) {
     return { kind: 'missing', reason: asNonEmptyString(entry.notStored) ?? asNonEmptyString(entry.unavailable) }
   }
+  const url = asNonEmptyString(entry.url)
   return {
     kind: 'stored', attachment,
-    title: asNonEmptyString(entry.title), url: asNonEmptyString(entry.url),
-    clicks: clicksOn(entry, rows),
+    place: joined(' · ', asNonEmptyString(entry.title), url && pageName(url)),
+    marks: marksOn(entry, rows),
   }
 }
 
@@ -304,7 +176,7 @@ function failedStep({ index, method }: Row): number | null {
   }
 }
 
-function stopOf(failure: Row, failedAt: number | null, steps: number): BrowserStop {
+function stopOf(failure: Row, failedAt: number | null, steps: number): RunStop {
   return {
     at: failedAt === null ? 'before' : failedAt < steps ? failedAt + 1 : 'after',
     message: asNonEmptyString(failure.message),
@@ -314,11 +186,11 @@ function stopOf(failure: Row, failedAt: number | null, steps: number): BrowserSt
 
 /** The run that a call and its answer record, each as JSON text or as the value it
  *  holds. Null for another tool or another action of this one. */
-export function browserRun(name: string, input: unknown, answer: unknown): BrowserRun | null {
+export function browserRun(name: string, input: unknown, answer: unknown): StepRun | null {
   if (!TOOL_NAMES.has(name)) return null
-  const call = record(input)
-  const plan = planOf(call)
-  const reply = record(answer)
+  const call = readRecord(input)
+  const plan = workflowOf(call)
+  const reply = readRecord(answer)
   const outcome = outcomeOf(reply)
   if (plan === null && (call !== null || outcome === null)) return null
 
@@ -326,34 +198,30 @@ export function browserRun(name: string, input: unknown, answer: unknown): Brows
   const pictures = byIndex(outcome?.pictures)
   const failure = asRecord(outcome?.failure)
   const failedAt = failure ? failedStep(failure) : null
-  const count = plan?.length ?? 1 + Math.max(-1, ...rows.keys(), failedAt ?? -1)
-  const standing = (index: number): StepStanding => {
-    if (outcome === null) return 'planned'
-    if (index === failedAt) return 'stopped'
-    return rows.has(index) ? 'done' : 'skipped'
-  }
-
-  const steps = Array.from({ length: count }, (_, index): BrowserStep => {
-    const asked = plan?.[index]
-    const row = rows.get(index)
-    const method = asNonEmptyString((asked ?? row ?? (index === failedAt ? failure : null))?.method) ?? ''
-    const known = METHODS.get(method)
-    const target = (asked && known?.target?.(asked)) ?? null
-    return {
-      number: index + 1,
-      action: known?.action ?? method,
-      target: target === null ? null : oneLine(target),
-      standing: standing(index),
-      notes: notesOf(row),
-      picture: pictureOf(pictures.get(index), rows),
-    }
+  const steps = readSteps({
+    plan, rows: outcome && rows, failure, failedAt, words: METHODS,
+    kindOf: (row) => asNonEmptyString(row.method),
+    notesOf: (_, row) => notesOf(row),
+    pictureOf: (index) => pictureOf(pictures.get(index), rows),
   })
+  const stop = failure ? stopOf(failure, failedAt, steps.length) : outcome === null ? refusalOf(reply) : null
+
+  // A run that stopped does not say what page it ended on.
   const url = asNonEmptyString(outcome?.url)
-  const stop = failure ? stopOf(failure, failedAt, count) : outcome === null ? refusalOf(reply) : null
+  const title = asNonEmptyString(outcome?.title)
+  const address = url && pageName(url)
+  const lastPicture = pictures.get(steps.length - 1)
+  const isInLastPicture = steps.at(-1)?.picture?.kind === 'stored'
+    && asNonEmptyString(lastPicture?.url) === url && asNonEmptyString(lastPicture?.title) === title
+  const isUnread = stop?.at === 'after'
   return {
+    name: '브라우저 실행',
     steps,
     answered: outcome !== null || stop !== null,
     stop,
-    page: url === null ? null : { url, title: asNonEmptyString(outcome?.title) },
+    place: url && (title ?? address),
+    end: isUnread || (url !== null && !isInLastPicture)
+      ? { title: isUnread ? '마지막 페이지 읽기' : title ?? '마지막 페이지', detail: address, picture: null }
+      : null,
   }
 }

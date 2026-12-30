@@ -123,6 +123,12 @@ export function browserAttachment(raw: unknown): AttachmentRef | null {
   return attachment(raw, true, false)
 }
 
+/** The stored picture that stands for an image block in a Lane Add-on's answer. */
+export function addonPicture(raw: unknown): AttachmentRef | null {
+  const block = asRecord(raw)
+  return block?.type === 'image' ? attachment({ ...block, mime_type: block.mimeType }, false, false) : null
+}
+
 function localMedia(source: 'image' | 'generated' | 'music' | 'browser') {
   return (_: unknown, row: Row | null): AttachmentResult | null => {
     if (!row) return null

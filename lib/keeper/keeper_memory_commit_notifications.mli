@@ -5,7 +5,7 @@
     arrive out of order after concurrent writers release their store locks.
     Ordinary Memory publication recovery may dispatch the same revision again.
     A plain subscriber can coalesce identical (keepers_dir, keeper_id, store,
-    revision) wakes. A retention subscriber must also compare the proof.
+    revision) wakes. A rewrite subscriber must also compare the proof.
     A completed dispatch is not durable subscriber delivery. *)
 
 type store = Ordinary | Source_bound
@@ -20,9 +20,10 @@ type event =
   }
 
 type snapshot = int * Agent_core.Checkpoint_objects.digest
-type retained = private { before : snapshot; after : snapshot }
-(** One ordinary commit the writer confirmed removed no facts. Both
-    revisions and exact file digests are needed for continuity. *)
+type rewrite = private { before : snapshot; after : snapshot; affected : string list }
+(** One installed ordinary rewrite. [affected] is the set of ordinary
+    memory ids added, removed or named as successors, in lexical order.
+    The revisions and exact file digests establish continuity. *)
 
 val subscribe : (event -> unit) -> (unit -> unit)
 (** Register a callback and return an idempotent unsubscribe function. Callbacks
@@ -33,18 +34,20 @@ val subscribe : (event -> unit) -> (unit -> unit)
     An unsubscribe racing an already-started dispatch may leave one in-flight
     callback. A lifecycle owner must also disregard wakes after shutdown. *)
 
-val subscribe_with_retention : (event -> retained option -> unit) -> (unit -> unit)
+val subscribe_with_rewrites : (event -> rewrite option -> unit) -> (unit -> unit)
 (** Same wake, delivery and callback restrictions as [subscribe].
     A consumer may retain an already captured ordinary input only when
-    [before] matches it exactly. No input can be inferred from a wake.
+    [before] matches its last snapshot exactly and none of its dependencies
+    changed. No input can be inferred from a wake.
     [None] requires invalidating a dependent in-flight request even for
     a revision previously announced with a proof. *)
 
-val notify_retained :
-  keepers_dir:string -> keeper_id:string -> before:snapshot -> after:snapshot -> unit
-(** Only the ordinary writer can attest that the installed rewrite kept
-    all prior facts. Adjacent versions with different digests are required.
-    Opening and recovery use [notify_committed]. *)
+val notify_rewrite :
+  keepers_dir:string -> keeper_id:string -> before:snapshot -> after:snapshot ->
+  effects:Librarian_effects.t -> unit
+(** Only the ordinary writer supplies the effects of the installed line.
+    Adjacent versions with different digests are required. Opening and
+    recovery use [notify_committed]. *)
 
 val notify_committed : event -> unit
 (** Called by snapshot persistence owners only, after a successful authoritative

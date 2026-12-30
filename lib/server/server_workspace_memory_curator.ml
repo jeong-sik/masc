@@ -3,6 +3,7 @@ module Commits = Keeper_memory_commit_notifications
 module Operator = Workspace_memory_operator
 module Ledger = Workspace_memory_ledger
 module Request = Workspace_memory_request
+module Inputs = Workspace_memory_inputs
 module Search = Workspace_memory_search_plan
 module Decision = Workspace_memory_decision
 module Log_store = Workspace_memory_log
@@ -523,23 +524,6 @@ let observation_retry = function
         | Ended step -> awaits_tick step))
 ;;
 
-module Stores = Set.Make (struct
-    type t = string * Commits.store
-    let compare = Stdlib.compare
-  end)
-
-let inputs (batch : Request.batch) =
-  let add stores (source : Ledger.pending_fact) =
-    let kind = match source.fact with
-      | Ledger.Ordinary _ -> Commits.Ordinary
-      | Ledger.Source_bound _ -> Commits.Source_bound
-    in
-    Stores.add (Ledger.fact_keeper_id source.fact, kind) stores
-  in
-  List.fold_left (fun stores (row : Request.row) ->
-    List.fold_left add (add stores row.fact) row.neighbors) Stores.empty batch.rows
-;;
-
 (* [pending] is why the next pass runs; two wakes before one pass combine.
    [memory] is the classification's narrowing memory: what it narrowed, which
    slots refused a fact alone, which facts wait for the tick, and the kept
@@ -563,26 +547,25 @@ type owner =
   ; mutable current_inventory : inventory option
   ; mutable last_pass : pass option
   ; mutable recorded : coverage
-  ; in_flight_revisions : (string * Commits.store, int * Commits.retained option) Hashtbl.t
-  ; mutable ordinary_bases : Commits.snapshot Set_util.StringMap.t
-  ; mutable changed_during_read : Stores.t
+  ; in_flight_revisions : (string * Commits.store, int * Commits.rewrite option) Hashtbl.t
+  ; mutable inputs : Inputs.t
   ; mutable lane_changed : bool
   }
 
 (* Under the owner's mutex. Only stores that can no longer vouch for
    their previous inputs invalidate a request. Ignore unrelated stores. *)
-let invalidation (owner : owner) pass stores =
+let invalidation (owner : owner) pass required =
   if not (Narrowing.live ~stopped:owner.stopped owner.memory pass) then Some Pass_retired
   else if owner.lane_changed then Some Lane_changed
-  else if not (Stores.disjoint stores owner.changed_during_read) then Some Input_committed
+  else if not (Inputs.current owner.inputs required) then Some Input_committed
   else None
 ;;
 
 (* Report the check that stopped the request. Several changes may already
    have occurred by the time a waiting fiber gets to run. *)
-let withdrawal owner pass stores = function
+let withdrawal owner pass required = function
   | Operator.Changed -> Some Read_scope_changed
-  | Operator.Unchanged -> invalidation owner pass stores
+  | Operator.Unchanged -> invalidation owner pass required
 ;;
 
 let set_activity (owner : owner) activity =
@@ -648,7 +631,7 @@ let record_answer ~base_path plan =
 (* Keep the first refusal across the seat race, dispatch and return. A
    later grant cannot revive an obsolete request, and an unavailable
    authority cannot turn into an ordinary search fallback. *)
-let request_check ~owner ~pass ~stores ~scope =
+let request_check ~owner ~pass ~required ~scope =
   let stopped = Atomic.make None in
   let refuse why = ignore (Atomic.compare_and_set stopped None (Some why)) in
   fun () ->
@@ -657,19 +640,19 @@ let request_check ~owner ~pass ~stores ~scope =
       | Error detail -> refuse (Reader_unavailable detail)
       | Ok readers ->
         Stdlib.Mutex.protect owner.mutex (fun () ->
-          Option.iter (fun why -> refuse (Superseded why)) (withdrawal owner pass stores readers)));
+          Option.iter (fun why -> refuse (Superseded why)) (withdrawal owner pass required readers)));
     match Atomic.get stopped with None -> Ok () | Some why -> Error why
 ;;
 
 (* Validate the exact prefix and the issued revision before preparing
    even the first log record. Admission is atomic with respect to a prompt
    reset. Install the new memory only after durable publication succeeds. *)
-let record_current_answer ~base_path ~(owner : owner) ~scope ~pass ~stores ~sent ~batch plan =
+let record_current_answer ~base_path ~(owner : owner) ~scope ~pass ~required ~sent ~batch plan =
   Cross_context_mutex.with_durable_lock owner.publication (fun () ->
     let* readers = Operator.confirm scope |> Result.map_error (fun detail -> Reading, detail) in
     let* proposed =
       Stdlib.Mutex.protect owner.mutex (fun () ->
-        match withdrawal owner pass stores readers with
+        match withdrawal owner pass required readers with
         | Some why -> Ok (Either.Left why)
         | None ->
           Narrowing.answered owner.memory pass ~sent
@@ -766,17 +749,19 @@ let run_step ~base_path ~owner ~check ~render ~ledger ~candidates batch step =
    memory names none. A failure of masc's own ends the pass: what the memory
    took so far stays, and the requests the pass had not asked are made again
    by the next pass. *)
-let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
+let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable ~bases
     ~(reconciliation : Ledger.reconciliation) (lane : resolved_lane_execution) =
   let slots = Slots.of_resolved_lane lane.resolved in
-  let pending_of =
-    List.fold_left
-      (fun map (fact : Ledger.pending_fact) -> Ledger.Fact_map.add fact.fact fact map)
-      Ledger.Fact_map.empty
-      reconciliation.new_facts
+  let pending_of, captured =
+    compute (fun () ->
+      let pending = List.fold_left
+          (fun map (fact : Ledger.pending_fact) -> Ledger.Fact_map.add fact.fact fact map)
+          Ledger.Fact_map.empty reconciliation.new_facts in
+      pending, Inputs.capture ~bases reconciliation)
   in
   let pass =
     Stdlib.Mutex.protect owner.mutex (fun () ->
+      owner.inputs <- Inputs.install ~during_read:owner.inputs captured;
       let memory, pass =
         Narrowing.start
           ~unavailable
@@ -818,7 +803,7 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
      Read the revision and its remaining work under one lock. *)
   let next pass =
     Stdlib.Mutex.protect owner.mutex (fun () ->
-      match invalidation owner pass Stores.empty with
+      match invalidation owner pass Inputs.none with
       | Some why -> Either.Left (Withdrawn why)
       | None ->
         (match Narrowing.next owner.memory pass with
@@ -867,8 +852,8 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
              Withdrawn Input_committed
            | (Read_scope_changed | Lane_changed | Pass_retired) as why -> Ok (Withdrawn why)
          in
-         let stores = inputs batch in
-         let check = request_check ~owner ~pass ~stores ~scope in
+         let required = compute (fun () -> Inputs.required ~ledger batch) in
+         let check = request_check ~owner ~pass ~required ~scope in
          let* result =
            run_step ~base_path ~owner ~check ~render ~ledger ~candidates batch step
          in
@@ -880,7 +865,7 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
          | Classified (batch, plan) ->
            set_activity owner
              (Recording_answer { since = Time_compat.now (); facts = List.length sent });
-           let* result = record_current_answer ~base_path ~owner ~scope ~pass ~stores ~sent ~batch plan in
+           let* result = record_current_answer ~base_path ~owner ~scope ~pass ~required ~sent ~batch plan in
            (match result with
             | Either.Left why -> withdraw why
             | Either.Right (ledger, continuation) ->
@@ -948,7 +933,7 @@ let unreadable_stores keepers =
   unavailable, inventory
 ;;
 
-let run_classification ~base_path ~(owner : owner) ~woken_by ~unavailable keepers =
+let run_classification ~base_path ~(owner : owner) ~woken_by ~unavailable ~bases keepers =
   let capture () =
     let* raw = run_reconciliation ~base_path keepers in
     compute (fun () -> Operator.capture raw)
@@ -970,7 +955,7 @@ let run_classification ~base_path ~(owner : owner) ~woken_by ~unavailable keeper
        (match resolve_lane_execution () with
         | Lane_unready standing -> without_walk (Not_asked standing)
         | Lane_ready lane ->
-          classify ~base_path ~owner ~scope ~woken_by ~unavailable ~reconciliation lane))
+          classify ~base_path ~owner ~scope ~woken_by ~unavailable ~bases ~reconciliation lane))
 ;;
 
 (* Keep the observation even if the subsequent ledger read, authorization
@@ -984,11 +969,10 @@ let run_pass ~base_path ~(owner : owner) ~woken_by =
     | Ok context ->
       let keepers = Context.keepers context in
       let unavailable, observed = unreadable_stores keepers in
-      Stdlib.Mutex.protect owner.mutex (fun () ->
-        owner.current_inventory <- Some observed;
-        owner.ordinary_bases <- Context.ordinary_bases context);
+      Stdlib.Mutex.protect owner.mutex (fun () -> owner.current_inventory <- Some observed);
       owner.status_changed ();
-      run_classification ~base_path ~owner ~woken_by ~unavailable keepers
+      run_classification ~base_path ~owner ~woken_by ~unavailable
+        ~bases:(Context.ordinary_bases context) keepers
   in
   let finish outcome =
     Stdlib.Mutex.protect owner.mutex (fun () ->
@@ -1080,25 +1064,11 @@ let wake ?(lane_changed = false) owner reason =
   signal_wake owner queued
 ;;
 
-(* Under the owner's mutex. Follow an unbroken sequence of ordinary
-   commits that kept the whole input. A gap, even one followed by a
-   matching digest, remains in [changed_during_read] until the pass ends.
-   Never consult the filesystem or accept new input in a wake callback. *)
-let observe_commit owner ((keeper_id, store) as key) (retained : Commits.retained option) =
-  let module Map = Set_util.StringMap in
-  match store, retained with
-  | Commits.Ordinary, Some { before; after }
-    when Map.find_opt keeper_id owner.ordinary_bases = Some before ->
-    owner.ordinary_bases <- Map.add keeper_id after owner.ordinary_bases
-  | Ordinary, (None | Some _) | Source_bound, (None | Some _) ->
-    owner.changed_during_read <- Stores.add key owner.changed_during_read
-;;
-
 (* Recovery can repeat a revision. Only identical notices are redundant
    in the current pass. A bare recovery wake cannot certify continuity. *)
-let wake_for_commit owner (event : Commits.event) retained =
+let wake_for_commit owner (event : Commits.event) rewrite =
   let key = event.keeper_id, event.store in
-  let notice = event.revision, retained in
+  let notice = event.revision, rewrite in
   let queued =
     Stdlib.Mutex.protect owner.mutex (fun () ->
       if owner.stopped then None
@@ -1106,8 +1076,9 @@ let wake_for_commit owner (event : Commits.event) retained =
               && Hashtbl.find_opt owner.in_flight_revisions key = Some notice
       then None
       else (
-        Hashtbl.replace owner.in_flight_revisions key notice;
-        if owner.in_flight then observe_commit owner key retained;
+        if owner.in_flight then (
+          Hashtbl.replace owner.in_flight_revisions key notice;
+          owner.inputs <- Inputs.observe event rewrite owner.inputs);
         queue owner Narrowing.Commit))
   in
   signal_wake owner queued
@@ -1439,8 +1410,7 @@ let start ~sw ~config =
     ; last_pass = None
     ; recorded = complete
     ; in_flight_revisions = Hashtbl.create 8
-    ; ordinary_bases = Set_util.StringMap.empty
-    ; changed_during_read = Stores.empty
+    ; inputs = Inputs.empty
     ; lane_changed = false
     }
   in
@@ -1454,8 +1424,8 @@ let start ~sw ~config =
   if admitted then (
     listen_for_readers ~sw owner;
     let unsubscribe_commits =
-      Commits.subscribe_with_retention (fun event retained ->
-        if String.equal event.keepers_dir keepers_dir then ignore (wake_for_commit owner event retained))
+      Commits.subscribe_with_rewrites (fun event rewrite ->
+        if String.equal event.keepers_dir keepers_dir then ignore (wake_for_commit owner event rewrite))
     in
     let unsubscribe_lane =
       Registry.subscribe_lane_changes ~lane_id (fun () ->
@@ -1512,8 +1482,7 @@ let start ~sw ~config =
               owner.in_flight <- false;
               owner.activity <- Waiting;
               Hashtbl.clear owner.in_flight_revisions;
-              owner.ordinary_bases <- Set_util.StringMap.empty;
-              owner.changed_during_read <- Stores.empty;
+              owner.inputs <- Inputs.empty;
               owner.lane_changed <- false;
               if Option.is_none owner.pending then owner.idle_checkpoint <- ref ();
               take_idle_waiters owner)

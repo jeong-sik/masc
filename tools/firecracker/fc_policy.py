@@ -13,7 +13,8 @@ from typing import TypeAlias
 PORT = 1022
 _ENV = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY")
 _PROXY = re.compile(rf"http://masc:[0-9a-f]{{48}}@127\.0\.0\.1:{PORT}")
-_SOCKET_NAME = re.compile(r"fc-[0-9a-f]{32}")
+# The name Keeper_egress_lane gives its listener.
+_SOCKET_NAME = re.compile(r"eg-[0-9a-f]{16}")
 # Flags, Type and St from Linux /proc/net/unix.
 _LISTENING_STREAM = (b"00010000", b"0001")
 _UNCONNECTED = b"01"

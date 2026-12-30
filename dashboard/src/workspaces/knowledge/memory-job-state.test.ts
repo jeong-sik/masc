@@ -72,7 +72,7 @@ it('asks for what an act has to name, and sends that for the Keeper of the row',
 })
 
 it('keeps the form and says why when the server refuses', async () => {
-  sent.mockImplementation(() => Response.json({ ok: false, code: 'not_the_faulted_line' }, { status: 409 }))
+  sent.mockImplementation(() => Response.json({ ok: false, keeper: 'stuck', action: 'skip_line', code: 'not_the_faulted_line' }, { status: 409 }))
   const [row] = show(keeper('stuck', { state: 'resting', availableActs: ['skip_line'] }))
   fireEvent.click(row!.querySelector('.kn-actions button')!)
   const form = document.querySelector('form')!

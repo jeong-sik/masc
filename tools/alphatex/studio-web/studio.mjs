@@ -1019,7 +1019,7 @@ export function mountStudio(host, bridge) {
       try {
         const prior = draft
         addNote({ tick: note.tick, pitch: note.pitch, duration: step(), velocity: insertionPoint().velocity }, false, note.string)
-        if (prior !== draft) placeEntry(note.tick + step(), note.pitch, lead()?.velocity ?? 96, note.string)
+        if (prior !== draft) placeEntry(note.tick + step(), note.pitch, lead()?.velocity ?? 96, note.string, true)
       } catch (error) { fail(error) }
     },
     move(ids, by) {
@@ -1382,10 +1382,12 @@ export function mountStudio(host, bridge) {
     message('이 마디는 악보에서 가리킬 수 없습니다. 피아노 롤에서 편집하세요.')
     return false
   }
-  function placeEntry(at, pitch, velocity, string) {
+  // After a note was written the cursor stands behind it. What the keys do next is about that
+  // note, also when another one is already waiting at the cursor.
+  function placeEntry(at, pitch, velocity, string, isBehind = false) {
     if (!addressable(at)) return
     picked = []
-    entry = { tick: at, pitch, velocity, ...(string !== undefined && { string }) }
+    entry = { tick: at, pitch, velocity, isBehind, ...(string !== undefined && { string }) }
     if (!range || at < range.startTick || at >= range.endTick) markRange(selectedTrack, at, at)
     show(at, pitch)
     drawRoll()
@@ -1433,7 +1435,7 @@ export function mountStudio(host, bridge) {
     let made
     try { made = resizeNotes((ticks, note) => until - note.tick) === 'draft_changed' }
     finally { if (!made) picked = [] }
-    if (made) placeEntry(until, here.pitch, here.velocity, here.string)
+    if (made) placeEntry(until, here.pitch, here.velocity, here.string, true)
   }
   function repeatsAtEnd(t, n) {
     const end = n.tick + n.duration
@@ -1454,7 +1456,7 @@ export function mountStudio(host, bridge) {
     const positions = notes.flatMap(({ string }, i) => string ? [{ string, id: added[i].id }] : [])
     setNotes([...t.notes, ...added], { positions })
     const last = notes.at(-1)
-    placeEntry(tick + duration, last.pitch, last.velocity, last.string)
+    placeEntry(tick + duration, last.pitch, last.velocity, last.string, true)
     return true
   }
   function addNote(n, advance = false, string) {
@@ -1469,7 +1471,7 @@ export function mountStudio(host, bridge) {
     if (space.kind === 'occupied') {
       if (advance) {
         message(notices())
-        placeEntry(space.end, n.pitch, n.velocity, onSelection ? notation.stringOf(selectedNote.id) : string)
+        placeEntry(space.end, n.pitch, n.velocity, onSelection ? notation.stringOf(selectedNote.id) : string, true)
       } else message('이 위치에서 같은 음이 이미 재생됩니다.')
       return
     }
@@ -1489,7 +1491,7 @@ export function mountStudio(host, bridge) {
     picked = [added.id]
     try { setNotes(notes, { positions: finger ? [finger] : [] }) }
     catch (error) { picked = previous; throw error }
-    if (advance) placeEntry(n.tick + n.duration, n.pitch, n.velocity, string)
+    if (advance) placeEntry(n.tick + n.duration, n.pitch, n.velocity, string, true)
     else entry = null
     previewNote(n)
   }
@@ -1632,7 +1634,7 @@ export function mountStudio(host, bridge) {
   function repeatBeat() {
     if (busy || !track() || sourceOnly()) return
     const t = track(), here = cursor(), chosen = pickedNotes()
-    const under = chosen.length ? chosen : struckAt(t.notes, here.tick)
+    const under = chosen.length ? chosen : here.isBehind ? [] : struckAt(t.notes, here.tick)
     const notes = under.length ? under : struckBefore(t.notes, here.tick)
     if (!notes.length) return message('되풀이할 음이 앞에 없습니다. 음을 먼저 넣으세요.')
     const { startTick, endTick } = spanOf(notes), at = under.length ? endTick : here.tick, until = at + endTick - startTick
@@ -1649,7 +1651,7 @@ export function mountStudio(host, bridge) {
       entry = null
       show(at, added[0].pitch)
       drawRoll()
-    } else placeEntry(until, here.pitch, here.velocity, here.string)
+    } else placeEntry(until, here.pitch, here.velocity, here.string, true)
     previewNote(added.at(-1))
   }
   // The cursor on the first picked note, for an edit that leaves it there.

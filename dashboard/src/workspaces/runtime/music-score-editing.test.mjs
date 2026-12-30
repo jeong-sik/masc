@@ -1008,3 +1008,13 @@ it('takes out a beat and closes up its bar with Shift, and leaves a rest without
   type(field, 'Shift+Backspace', 'Backspace', 'c')
   expect((await saved()).notes).toEqual({ Lead: [[480, 71, 480], [1440, 71, 480]] })
 })
+
+it('strikes a note just written again with C, also when another one waits right behind it', async () => {
+  const { host, field, saved } = await studio([lead([note('a', 0, 64), note('b', 480, 71)])])
+  field('snap').value = '4'
+  field('snap').dispatchEvent(new Event('change'))
+  press(host, 'a')
+  type(field, 'Delete', '5', 'c')
+  const { notes: { Lead } } = await saved(), [[, pitch]] = Lead
+  expect(Lead).toEqual([[0, pitch, 480], [480, pitch, 480]])
+})

@@ -267,7 +267,7 @@ export function SharedLogins(props: SharedLoginsProps): ReactElement | null {
               event.preventDefault()
               event.stopPropagation()
               event.nativeEvent.stopPropagation()
-              if (busyRef.current || busy) return
+              if (busy) return
               setOpen(null)
             }}
           >

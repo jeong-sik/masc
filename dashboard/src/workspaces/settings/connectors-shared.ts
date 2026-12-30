@@ -95,6 +95,7 @@ export interface ConnectorSectionProps {
   readonly preselectedKeeper?: string
   readonly refreshNonce: number
   readonly onMutated: () => void
+  readonly onBindingCommitted?: (change: import('./connector-binding-write').CommittedBinding) => void
 }
 
 export async function fetchGateConnectorsApi(

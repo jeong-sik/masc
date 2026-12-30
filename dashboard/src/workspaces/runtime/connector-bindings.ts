@@ -5,7 +5,7 @@
 
 import { isRecord } from '../../lib/type-guards'
 import { isDiscordSnowflake } from '../../lib/discord-wire'
-import type { GateConnectorBinding, GateConnectorTarget } from '../../api/schemas/gate-connectors'
+import type { GateConnectorBinding, GateConnectorRow, GateConnectorTarget } from '../../api/schemas/gate-connectors'
 
 // Discord's kinds.
 export type TargetKind = GateConnectorTarget['target_kind']
@@ -97,9 +97,24 @@ const hasText = (value: unknown): value is string => typeof value === 'string' &
 function latest(raw: Record<string, unknown>, connector: string, action: BindingAction, sent: BindingBody): BindingObservation {
   if (raw.channel !== connector || raw.binding_source !== 'persisted'
     || raw.binding_store_read_ok !== true || raw.binding_store_error !== '') return 'unavailable'
-  const discord = connector === 'discord'
-  const rows = discord ? raw.configured_targets : raw.configured_bindings
+  const rows = connector === 'discord' ? raw.configured_targets : raw.configured_bindings
+  return compareBindingRows(rows, connector, action, sent)
+}
+
+export function bindingListObservation(
+  row: GateConnectorRow | undefined, connector: string, action: BindingAction, sent: BindingBody,
+): BindingObservation {
+  if (row?.bindings?.kind !== 'read') return 'unavailable'
+  return compareBindingRows(
+    connector === 'discord' ? row.targets : row.bindings.rows, connector, action, sent,
+  )
+}
+
+function compareBindingRows(
+  rows: unknown, connector: string, action: BindingAction, sent: BindingBody,
+): BindingObservation {
   if (!Array.isArray(rows)) return 'unavailable'
+  const discord = connector === 'discord'
   let current: Record<string, unknown> | undefined
   for (const row of rows) {
     if (!isRecord(row) || !hasText(row.keeper_name)) return 'unavailable'

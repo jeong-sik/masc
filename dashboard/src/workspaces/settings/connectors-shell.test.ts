@@ -1222,6 +1222,55 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(imessageTab.textContent).toContain('응답 지연')
   })
 
+  it.each(['different', 'failed'] as const)('uses the panel list after a committed unbind (%s)', async (outcome) => {
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-admin' })
+    const unbind = vi.fn(() => jsonResponse(
+      bindingReply('telegram', 'unbind', { target_id: '-1001', keeper_name: 'sangsu' }),
+    ))
+    let committed = false
+    let allowRetry = false
+    const list = (keeper: string | null) => jsonResponse(gqlGateConnectorsEnvelope([{
+      connector_id: 'telegram', display_name: 'Telegram', channel: 'telegram',
+      status: 'connected', connected: true, error: '', enabled: true,
+      binding_store_read_ok: true,
+      configured_bindings: keeper === null ? [] : [{ channel_id: '-1001', keeper_name: keeper }],
+    }]))
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isGateConnectorsRead(url)) {
+        if (!committed) return list('sangsu')
+        if (outcome === 'different') return list('sol')
+        if (!allowRetry) return jsonResponse({ error: 'list unavailable' }, 503)
+        return list(null)
+      }
+      if (url.startsWith('/api/v1/gate/connector/unbind')) {
+        committed = true
+        return unbind()
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    const view = render(html`<${ConnectorsPanel} connector="telegram" />`)
+    fireEvent.click(await view.findByTestId('simple-unbind-btn'))
+    const message = outcome === 'different'
+      ? '다시 읽은 설정은 다릅니다.'
+      : '최신 연결 목록은 확인하지 못했습니다.'
+    await waitFor(() => {
+      const toasts = JSON.stringify(shellToasts.peek())
+      expect(toasts).toContain('연결을 해제했습니다.')
+      expect(toasts).toContain(message)
+    })
+    if (outcome === 'different') {
+      expect(view.getByTestId('simple-binding-row').textContent).toContain('sol')
+    } else {
+      expect(view.getByTestId('simple-binding-row').textContent).toContain('sangsu')
+      allowRetry = true
+      fireEvent.click(view.getByRole('button', { name: '다시 시도' }))
+      await waitFor(() => expect(view.queryByTestId('simple-binding-row')).toBeNull())
+    }
+    expect(unbind).toHaveBeenCalledTimes(1)
+  })
+
   it('keys SimpleConnectorSection across switches, flags Connected_unavailable tiles as warn, and invalidates resourceCache on mutation', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-admin' })
     resetRouterForTests('/settings/connectors?connector=telegram')

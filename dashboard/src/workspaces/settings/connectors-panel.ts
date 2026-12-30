@@ -30,6 +30,8 @@ import { useStreamRefresh } from '../provider-credentials/stream-refresh'
 import { channels, isChannel, providers } from '../keepers/external-activity'
 import { summarizeConnectorTile, type ConnectorTileMeta } from './connector-status'
 import { ConnectorActivity, useLatestActivity } from './connector-activity'
+import { bindingListObservation } from '../runtime/connector-bindings'
+import { showBindingChange, type CommittedBinding } from './connector-binding-write'
 import { ConnectorCheck } from './connector-check'
 import { DiscordConnectorSection } from './connector-discord-section'
 import { SimpleConnectorSection } from './connector-simple-section'
@@ -112,6 +114,7 @@ function ScopedConnectorPanel({
 
   const mountedRef = useRef(true)
   const connectorsReqRef = useRef<AbortController | null>(null)
+  const pendingBindings = useRef<CommittedBinding[]>([])
   const keepersReqRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
@@ -157,6 +160,12 @@ function ScopedConnectorPanel({
         error: res.error.message,
         rows: prev.rows,
       }))
+    }
+
+    const committed = pendingBindings.current.splice(0)
+    for (const change of committed) {
+      const row = res.ok ? res.value.find(row => row.connector_id === change.connector) : undefined
+      showBindingChange(change.saved, bindingListObservation(row, change.connector, change.action, change.body))
     }
   }, [])
 
@@ -244,6 +253,11 @@ function ScopedConnectorPanel({
     resourceCache.invalidateTopics(CONNECTOR_TOPICS)
     if (mountedRef.current) void loadConnectors({ bumpNonce: true })
   }, [loadConnectors])
+
+  const handleBindingCommitted = useCallback((change: CommittedBinding) => {
+    pendingBindings.current.push(change)
+    handleMutated()
+  }, [handleMutated])
 
   const connectedCount = tiles.filter((tile) => tile.tone === 'ok').length
 
@@ -384,6 +398,7 @@ function ScopedConnectorPanel({
                 preselectedKeeper,
                 refreshNonce,
                 onMutated: handleMutated,
+                onBindingCommitted: handleBindingCommitted,
               })
             : html`
                 <div className="conn-block" data-testid=${`connector-unregistered-${activeTile.id}`}>

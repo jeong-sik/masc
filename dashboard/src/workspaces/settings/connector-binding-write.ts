@@ -22,6 +22,25 @@ export async function changeBinding(connector: string, action: BindingAction, se
   return { ok: false, refresh: true, message: '저장 여부를 확인하지 못했습니다. 다시 요청하기 전에 연결 목록을 확인하세요.' }
 }
 
+export interface CommittedBinding {
+  readonly connector: string
+  readonly action: BindingAction
+  readonly body: BindingBody
+  readonly saved: string
+}
+
+export function reportBindingChange(
+  change: CommittedBinding, observed: BindingObservation,
+  onBindingCommitted: ((change: CommittedBinding) => void) | undefined,
+  onMutated: () => void,
+): void {
+  if (onBindingCommitted) onBindingCommitted(change)
+  else {
+    onMutated()
+    showBindingChange(change.saved, observed)
+  }
+}
+
 export function showBindingChange(saved: string, observed: BindingObservation): void {
   switch (observed) {
     case 'as-written': pushShellToast(saved, 'success'); break

@@ -12,7 +12,7 @@ import type { GateConnectorBinding, GateConnectorRow, ImessageConfig } from '../
 import { useCopyFeedback } from '../../components/common/use-copy-feedback'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
-import { changeBinding, showBindingChange } from './connector-binding-write'
+import { changeBinding, reportBindingChange } from './connector-binding-write'
 import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
@@ -259,6 +259,7 @@ export function SimpleConnectorSection({
   preselectedKeeper,
   refreshNonce,
   onMutated,
+  onBindingCommitted,
 }: ConnectorSectionProps): ReactElement {
   const epoch = sessionEpoch.value
   const mountedRef = useRef(true)
@@ -583,23 +584,23 @@ export function SimpleConnectorSection({
     try {
       const res = await changeBinding(startConnectorId, 'bind', body)
       if (!isEpochCurrent(startEpoch)) return
-      if (res.refresh) onMutated()
       if (
         !mountedRef.current
         || activeConnectorRef.current !== startConnectorId
         || mutationSeqRef.current !== reqSeq
       ) {
+        if (res.refresh) onMutated()
         return
       }
       if (!res.ok) {
+        if (res.refresh) onMutated()
         setMutationError(`${startDisplayName} 대화방 연결 · ${res.message}`)
         return
       }
       setChannelId('')
-      showBindingChange(
-        `${startDisplayName} 대화방 ${submittedChannel} → ${submittedKeeper} 연결 설정을 저장했습니다.`,
-        res.observed,
-      )
+      reportBindingChange({ connector: startConnectorId, action: 'bind', body,
+        saved: `${startDisplayName} 대화방 ${submittedChannel} → ${submittedKeeper} 연결 설정을 저장했습니다.`,
+      }, res.observed, onBindingCommitted, onMutated)
     } finally {
       if (
         mountedRef.current
@@ -624,21 +625,25 @@ export function SimpleConnectorSection({
     setUnbindingKey(rowKey)
     setMutationError(null)
     try {
-      const res = await changeBinding(startConnectorId, 'unbind', unbindRequestBody(binding))
+      const body = unbindRequestBody(binding)
+      const res = await changeBinding(startConnectorId, 'unbind', body)
       if (!isEpochCurrent(startEpoch)) return
-      if (res.refresh) onMutated()
       if (
         !mountedRef.current
         || activeConnectorRef.current !== startConnectorId
         || mutationSeqRef.current !== reqSeq
       ) {
+        if (res.refresh) onMutated()
         return
       }
       if (!res.ok) {
+        if (res.refresh) onMutated()
         setMutationError(`${startDisplayName} 대화방 연결 해제 · ${res.message}`)
         return
       }
-      showBindingChange(`${startDisplayName} 대화방 ${binding.channel_id} 연결을 해제했습니다.`, res.observed)
+      reportBindingChange({ connector: startConnectorId, action: 'unbind', body,
+        saved: `${startDisplayName} 대화방 ${binding.channel_id} 연결을 해제했습니다.`,
+      }, res.observed, onBindingCommitted, onMutated)
     } finally {
       if (
         mountedRef.current

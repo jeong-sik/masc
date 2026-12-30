@@ -52,15 +52,21 @@ let configuration_notices_changed previous (current : Lane_addon_instance.config
    across a change of authority, binding, or execution contract. *)
 let retirement_for_update (e : Lane_addon_instance.entry)
     (d : Lane_addon_config.declaration) ~visibility ~reads_as =
+  (* If publication was rolled back before the worker answered, admission
+     stays closed. Keep the original deadline and finish the reply. *)
+  let already_waiting = match e.export_activity with
+    | Finishing_calls _ -> true
+    | Taking_calls _ | Calls_closed -> false in
   match e.configuration, e.package.execution, e.package.worker_service with
   | Some owner, Host_process _, Mcp_tools
-    when owner.revision <> d.revision && owner.source_path = d.source_path
+    when owner.source_path = d.source_path
+      && (if owner.revision = d.revision then already_waiting
+          else e.package.directory <> d.package.directory)
       && e.running && e.started && Option.is_none e.restart_request
       && e.run_id = d.run_id && e.visibility = visibility
       && Lane_addon_operator_authority.same_access e.source_access reads_as
       && e.webhook_outputs = [] && e.webhook_actions = [] && d.webhooks = []
       && not e.package.shared_storage && Yojson.Safe.equal e.binding d.binding
-      && e.package.directory <> d.package.directory
       && same_execution_package { e.package with directory = d.package.directory } d.package ->
       Lane_addon_instance.Package_refresh
   | (Some _ | None), (Host_process _ | Container _), (Mcp_tools | Browser_service _) ->

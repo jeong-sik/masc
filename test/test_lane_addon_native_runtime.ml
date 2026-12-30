@@ -133,19 +133,36 @@ sources = []
   let old_pid = List.hd (writes ()) |> int_of_string in
   let queued = Eio.Fiber.fork_promise ~sw (fun () -> call old) in
   wait clock (fun () -> entry.active_tool_calls = 2);
-  configure ~enabled:true next; reconcile (); reconcile ();
+  (* Keep the real fixture deadline and process clock. Only the cleanup
+     about to start needs a controllable clock for its grace period. *)
+  let timer = Eio_mock.Clock.make () in
+  Eio_mock.Clock.set_time timer 0.;
+  configure ~enabled:true next;
+  if outcome = `Timeout then
+    Eio_context.set_clock (timer :> float Eio.Time.clock_ty Eio.Resource.t);
+  Fun.protect ~finally:(fun () -> Eio_context.set_clock clock) (fun () ->
+    reconcile ();
+    if outcome = `Roll_back then configure ~enabled:true first;
+    if outcome = `Timeout then Eio_mock.Clock.set_time timer 29.;
+    reconcile ());
   check bool "the old instance takes no new work" true (exports () = []);
   check bool "a stale handle is refused" true
     (match call old with Error (Lane_addon_exports.Unavailable _) -> true | _ -> false);
   (match outcome with
-  | `Disable | `Revoke ->
-    configure ~enabled:(outcome = `Revoke) ~authorized:(outcome <> `Revoke) next;
-    reconcile ();
+  | (`Disable | `Revoke | `Timeout | `Exit) as interruption ->
+    (match interruption with
+     | `Disable | `Revoke ->
+         configure ~enabled:(outcome = `Revoke) ~authorized:(outcome <> `Revoke) next;
+         reconcile ()
+     | `Exit -> Unix.kill old_pid Sys.sigkill
+     | `Timeout ->
+         check bool "still waiting before deadline" false (Eio.Promise.is_resolved running);
+         Eio_mock.Clock.set_time timer 30.);
     wait clock (fun () -> not (Hashtbl.mem entries old.instance_id));
-    check bool "withdrawal interrupts the outstanding call without an answer" true
+    check bool "the unanswered call has an unknown outcome" true
       (match Eio.Promise.await_exn running with
        | Error (Lane_addon_exports.Outcome_unknown _) -> true | _ -> false)
-  | `Finish ->
+  | `Finish | `Roll_back ->
     write (path "answer") "";
     check int "original worker delivered its reply" old_pid (pid (Eio.Promise.await_exn running));
     wait clock (fun () -> not (Hashtbl.mem entries old.instance_id)));
@@ -153,8 +170,10 @@ sources = []
    | Error (Lane_addon_exports.Host_refusal (Lane_addon_call_context.Unavailable _)) -> ()
    | _ -> fail "queued write was not refused before dispatch");
   check (list string) "only the original request was sent" [string_of_int old_pid] (writes ());
+  write (path "answer") "";
   reconcile ();
-  if outcome <> `Finish then check bool "withdrawal prevents replacement" true (exports () = [])
+  if outcome = `Disable || outcome = `Revoke then
+    check bool "withdrawal prevents replacement" true (exports () = [])
   else (
     wait clock (fun () -> exports () <> []);
     let current = List.hd (exports ()) in
@@ -819,6 +838,12 @@ let () =
   run ~argv:[|Sys.argv.(0)|] "lane_addon_native_runtime" ["installation",[
     test_case "a package refresh finishes the sent call and refuses the queued write" `Quick
       (replace_during_export `Finish);
+    test_case "returning to the original package during cleanup keeps the reply" `Quick
+      (replace_during_export `Roll_back);
+    test_case "a silent worker loses its slot at the first refresh deadline" `Quick
+      (replace_during_export `Timeout);
+    test_case "an exiting worker releases the slot before the grace expires" `Quick
+      (replace_during_export `Exit);
     test_case "switching Off interrupts a package refresh waiting on a call" `Quick
       (replace_during_export `Disable);
     test_case "revoking operator authority overrides a pending package refresh" `Quick

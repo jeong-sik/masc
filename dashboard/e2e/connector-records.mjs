@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { connectorTimelinePath } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+import { chatFrame, runFinished, runStarted } from '../src/test-support/keeper-run-frames.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
 
 // Conversations, turns, decisions and receipts share the selection gutter.
@@ -55,6 +56,12 @@ async function withRecords(page, origin) {
   ])
   await page.route(url => url.origin === origin && responses.has(url.pathname), route =>
     route.fulfill({ json: responses.get(new URL(route.request().url()).pathname) }))
+  await page.route(url => url.origin === origin && url.pathname === '/api/v1/external-activity'
+    && url.searchParams.has('message_for'), route => {
+    const id = new URL(route.request().url()).searchParams.get('message_for')
+    return route.fulfill({ json: { schema: 'masc.external_activity.v1', next: null,
+      entries: entries.filter(row => row.id === id) } })
+  })
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/external-activity'
     && url.searchParams.get('webhooks') === 'problems', route =>
     route.fulfill({ json: { schema: 'masc.external_activity.v1', next: null,
@@ -175,6 +182,15 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await press(current)
   await press(panel.getByRole('button', { name: '이전 기록' }))
   assert(await linkedReply.getByRole('checkbox').isChecked())
+  // From an open result only the checked reply enters the question.
+  const ask = page.getByRole('dialog', { name: 'Keeper에게 묻기' })
+  await press(panel.getByRole('button', { name: '선택한 기록으로 묻기' }))
+  await press(ask.getByRole('button', { name: '내용 선택' }))
+  await press(ask.getByRole('button', { name: '기록 1 메시지 본문 확인' }))
+  await ask.getByRole('checkbox', { name: '기록 1 메시지 본문 포함' }).waitFor()
+  assert.deepEqual(await ask.locator('.ct-quote-text pre').allTextContents(), ['새 버전이 올라왔습니다.'])
+  await press(ask.getByRole('button', { name: '질문 패널 닫기' }))
+  assert(await linkedReply.getByRole('checkbox').isChecked())
   await press(panel.getByRole('button', { name: '기록 상세 닫기' }))
   await panel.waitFor({ state: 'detached' })
   await press(panels.getByRole('button', { name: '상세', exact: true }))
@@ -272,7 +288,58 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await press(page.getByRole('button', { name: 'Keeper에게 묻기', exact: true }))
   const attachments = page.locator('.ct-attachments')
   await press(attachments.locator('summary'))
-  await press(attachments.getByRole('button', { name: /Slack/ }))
+  const statusOnly = ask.getByRole('button', { name: '상태만' })
+  const input = ask.getByRole('textbox', { name: 'Keeper에게 할 질문' })
+  const preview = async () => JSON.parse(await ask.locator('.ct-ask-preview pre').textContent())
+  const question = '다음 회의에서 어떤 화면을 확인하면 돼?'
+  await input.fill(question)
+  assert.equal(await statusOnly.getAttribute('aria-pressed'), 'true')
+  await press(ask.getByRole('button', { name: '내용 선택' }))
+  await press(attachments.getByRole('button', { name: '기록 1 메시지 본문 확인' }))
+  const include = attachments.getByRole('checkbox', { name: '기록 1 메시지 본문 포함' })
+  await include.waitFor()
+  assert.equal((await preview()).message, question, 'Reading a message granted permission to send it')
+  await press(include)
+  const request = await preview()
+  const quote = JSON.parse(request.message.split('\n').at(-1))
+  assert.deepEqual(quote, [{ record: 1, kind: '메시지 본문', text: '다음 회의에서 검색 결과 화면을 같이 봐요.' }])
+  assert(!JSON.stringify(request.surface_context).includes(quote[0].text))
+  await capture(page, size + '-connector-quote')
+  if (size === 'desktop') {
+    const viewport = page.viewportSize()
+    await resizeDashboard(page, { width: 920, height: viewport.height })
+    await page.locator('.ct-ask-dialog[aria-modal="true"]').waitFor()
+    assert(await include.isVisible() && await include.isChecked(), 'A resize hid the granted text')
+    await resizeDashboard(page, viewport)
+    await page.locator('.ct-ask-side').waitFor()
+    assert.deepEqual(await preview(), request)
+  }
+  await press(statusOnly)
+  assert.equal((await preview()).message, question, 'Switching back retained a quotation')
+  // Exercise the real chat client against an intercepted SSE response.
+  const posts = []
+  await page.route('**/api/v1/keepers/chat/stream', route => {
+    const body = route.request().postDataJSON()
+    posts.push(body)
+    const events = [runStarted({ operationId: body.request_id, state: 'Running', queuedCount: 0 }),
+      { type: 'TEXT_MESSAGE_CONTENT', delta: '다음 회의에서 함께 볼 화면은 **검색 결과 화면**입니다. [기록 1](#ct-record-1)' },
+      runFinished()]
+    return route.fulfill({ contentType: 'text/event-stream',
+      body: events.map(event => new TextDecoder().decode(chatFrame(event))).join('') })
+  })
+  await press(ask.getByRole('button', { name: '내용 선택' }))
+  await press(attachments.getByRole('button', { name: '기록 1 메시지 본문 확인' }))
+  await press(include)
+  await press(ask.getByRole('button', { name: '보내기', exact: true }))
+  const link = ask.getByRole('link', { name: '기록 1', exact: true })
+  await link.waitFor()
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0].name, 'dawn')
+  assert.equal(posts[0].message, request.message)
+  assert.deepEqual(posts[0].surface_context, request.surface_context)
+  assert.equal((await preview()).message, '', 'A second question retained the quotation')
+  await capture(page, size + '-connector-answer')
+  await press(link)
   const source = page.locator('.ct-cited-outside [data-cited]')
   await source.locator('.ct-message').waitFor()
   const cited = await checkTargetColumns(page)

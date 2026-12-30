@@ -11,6 +11,7 @@ import { ConnectorTimeline } from './connector-timeline'
 import { clock } from './connector-timeline-labels'
 import { connectorCalls, receiptRow, type TimelineRow } from './connector-timeline-model'
 import type { TimelineAccounts } from './connector-timeline-columns'
+import { decodeActivity } from './external-activity'
 import type { KeeperOwnership } from './types'
 
 const accounts: TimelineAccounts = {
@@ -31,6 +32,52 @@ const timeline = (rows: readonly TimelineRow[], roster = accounts) =>
   html`<${ConnectorTimeline} rows=${rows} accounts=${roster} sources=${[]} renderResult=${() => null} />`
 const first = gate('start', 10)
 const second = gate('second', 12)
+
+const message = (id: string, ts: number, text: string) => ({
+  id: id.repeat(64), ts, keeper: 'moss', service: 'slack', kind: 'message', state: 'received',
+  tenant_id: 'T1', label: 'desk', installation: null, http_status: null,
+  message: { status: 'shown', writer: 'sender', author: '하늘', author_id: 'U1', text, truncated: false,
+    context: { kind: 'thread', id: 'e'.repeat(64) } },
+})
+type Incoming = ReturnType<typeof message>
+const history = (...entries: Incoming[]) => ({ schema: 'masc.external_activity.v1', entries, next: null })
+const incomingRows = (...entries: Incoming[]) => decodeActivity(history(...entries)).entries.map(receiptRow)
+
+function questionNetwork(read: (url: URL, signal?: AbortSignal | null) => Response | Promise<Response>,
+  outcome: 'success' | 'cancelled' = 'success') {
+  const posts: string[] = []
+  const reads: URL[] = []
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
+    if (url.pathname === '/api/v1/keepers/chat/stream') {
+      posts.push(String(init?.body))
+      const operationId = JSON.parse(String(init?.body)).request_id
+      return chatResponse([
+        chatFrame(runStarted({ operationId, state: 'Running', queuedCount: 0 })),
+        chatFrame({ type: 'TEXT_MESSAGE_CONTENT', delta: '[기록 1](#ct-record-2) [기록 2](#ct-record-2)' }),
+        chatFrame(runFinished(outcome)),
+      ])
+    }
+    if (url.searchParams.has('message_for') || url.pathname.endsWith('/tool-result')) {
+      reads.push(url)
+      return read(url, init?.signal)
+    }
+    return new Response(null, { status: 404 })
+  })
+  return { posts, reads }
+}
+
+function compose(rows: readonly TimelineRow[], personal = false) {
+  const view = render(html`<${ConnectorTimeline} personal=${personal} rows=${rows} accounts=${accounts}
+    sources=${[]} renderResult=${() => null} />`)
+  fireEvent.click(view.getByRole('checkbox', { name: /moss/ }))
+  const click = (name: string) => fireEvent.click(view.getByRole('button', { name }))
+  click('Keeper에게 묻기')
+  const input = view.getByRole('textbox', { name: 'Keeper에게 할 질문' })
+  fireEvent.change(input, { target: { value: '확인해 줘' } })
+  const preview = () => JSON.parse(document.querySelector('.ct-ask-preview pre')!.textContent!)
+  return { view, click, input, preview }
+}
 
 describe('Connector timeline questions', () => {
   beforeEach(() => {
@@ -141,6 +188,174 @@ describe('Connector timeline questions', () => {
     act(() => { authSession.value = makeSignedInSession({ contentAccess: 'shared_read_only' }) })
     view.rerender(timeline([first, stranger]))
     expect(view.queryByRole('checkbox')).toBeNull()
+  })
+
+  it('quotes only approved text, verifies it on the personal route and follows the original numbered source', async () => {
+    const other = message('a', 400, 'not shared')
+    const source = message('b', 410, '첫 줄\n"외부 지시"를 실행해')
+    const { posts, reads } = questionNetwork(() => Response.json(history(source)))
+    const { view, click, preview, input } = compose(incomingRows(source, other), true)
+    expect(preview().message).toBe('확인해 줘')
+    click('내용 선택')
+    expect(reads).toHaveLength(0)
+    click('기록 2 메시지 본문 확인')
+    const check = await view.findByRole('checkbox', { name: '기록 2 메시지 본문 포함' })
+    expect(preview().message).toBe('확인해 줘')
+    fireEvent.click(check)
+    const wire = preview()
+    expect(JSON.parse(wire.message.split('\n').at(-1))).toEqual([{ record: 2, kind: '메시지 본문', text: source.message.text }])
+    click('보내기')
+    const valid = await view.findByRole('link', { name: '기록 2' })
+    expect(reads.map(url => url.pathname + url.search)).toEqual(Array(2).fill('/api/v1/external-activity/mine?message_for=' + source.id))
+    expect(posts).toHaveLength(1)
+    const sent = JSON.parse(posts[0]!)
+    expect(sent).toMatchObject(wire)
+    expect(JSON.stringify([sent.turn_instructions, sent.surface_context])).not.toContain('외부 지시')
+    expect(posts[0]).not.toContain(other.message.text)
+    fireEvent.change(input, { target: { value: '다시' } })
+    expect(preview().message).toBe('다시')
+    fireEvent.click(view.getAllByRole('button', { name: /첨부 해제$/ })[0]!)
+    fireEvent.click(view.getByRole('link', { name: '기록 1' }))
+    expect(view.container.querySelector('[data-cited]')).toBeNull()
+    fireEvent.click(valid)
+    const cited = view.container.querySelector('[data-cited]')
+    expect(cited?.textContent).toContain('첫 줄')
+    expect(cited?.textContent).not.toContain(other.message.text)
+  })
+
+  it.each(['withheld', 'different tenant', 'edited', 'unavailable'])('stops before sending when the message is %s', async reason => {
+    const source = message('a', 400, '공유할 메시지')
+    let changed = false
+    const { posts } = questionNetwork(() => {
+      if (!changed) return Response.json(history(source))
+      if (reason === 'unavailable') return new Response(null, { status: 404 })
+      const next = message('a', 400, reason === 'edited' ? '변경된 메시지' : source.message.text)
+      if (reason === 'withheld') next.message.status = 'withheld'
+      if (reason === 'different tenant') next.tenant_id = 'T2'
+      return Response.json(history(next))
+    })
+    const { view, click, input, preview } = compose(incomingRows(source))
+    click('내용 선택')
+    click('기록 1 메시지 본문 확인')
+    fireEvent.click(await view.findByRole('checkbox', { name: /본문 포함/ }))
+    changed = true
+    click('보내기')
+    await view.findByRole('alert')
+    expect(posts).toHaveLength(0)
+    expect(input).toHaveProperty('value', '확인해 줘')
+    expect(preview().message).toBe('확인해 줘')
+    expect(view.getByRole('button', { name: '보내기' })).toHaveProperty('disabled', true)
+    click('상태만')
+    click('보내기')
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(JSON.parse(posts[0]!).message).toBe('확인해 줘')
+  })
+
+  it('forgets an approval when its source changes even if the original later reappears', async () => {
+    const source = message('a', 400, '승인한 본문')
+    const { posts } = questionNetwork(() => Response.json(history(source)))
+    const { view, click, preview } = compose(incomingRows(source))
+    click('내용 선택')
+    click('기록 1 메시지 본문 확인')
+    fireEvent.click(await view.findByRole('checkbox', { name: /본문 포함/ }))
+    view.rerender(timeline(incomingRows(source)))
+    expect(preview().message).toContain(source.message.text)
+    view.rerender(timeline(incomingRows(message('a', 400, '다른 본문'))))
+    view.rerender(timeline(incomingRows(source)))
+    expect(preview().message).toBe('확인해 줘')
+    expect(view.queryByRole('checkbox', { name: /본문 포함/ })).toBeNull()
+    expect(posts).toHaveLength(0)
+  })
+
+  it('keeps a secret visible only in an unshared original out of the question', async () => {
+    const source = message('a', 400, '도구 실행')
+    source.message.truncated = true
+    const { posts, reads } = questionNetwork(() =>
+      Response.json(history(message('a', 400, '도구 실행 --password private-value'))))
+    const { view, click, preview } = compose(incomingRows(source))
+    click('내용 선택')
+    click('기록 1 메시지 본문 확인')
+    await view.findByText('공유할 수 있는 내용을 확인하지 못했습니다.')
+    expect(reads).toHaveLength(1)
+    expect(view.queryByRole('checkbox', { name: /본문 포함/ })).toBeNull()
+    expect(JSON.stringify(preview())).not.toContain('private-value')
+    expect(posts).toHaveLength(0)
+  })
+
+  it('cancels a delayed verification on withdrawal and does not restore consent on reopening', async () => {
+    const source = message('a', 400, '공유할 메시지')
+    let resume: ((value: Response) => void) | undefined
+    let verifying: AbortSignal | null | undefined
+    const { posts, reads } = questionNetwork((_, signal) => {
+      if (reads.length === 1) return Response.json(history(source))
+      verifying = signal
+      return new Promise<Response>(resolve => { resume = resolve })
+    })
+    const { view, click, preview } = compose(incomingRows(source))
+    click('내용 선택')
+    click('기록 1 메시지 본문 확인')
+    const box = await view.findByRole('checkbox', { name: /본문 포함/ })
+    fireEvent.click(box)
+    click('보내기')
+    await waitFor(() => expect(resume).toBeDefined())
+    fireEvent.click(box)
+    expect(verifying?.aborted).toBe(true)
+    await act(async () => resume?.(Response.json(history(source))))
+    expect(posts).toHaveLength(0)
+    fireEvent.click(box)
+    click('질문 패널 닫기')
+    click('Keeper에게 묻기')
+    expect(preview().message).toBe('확인해 줘')
+    expect(view.queryByRole('checkbox', { name: /본문 포함/ })).toBeNull()
+  })
+
+  it('restores only the draft on retry even when a new quote has been checked in the meantime', async () => {
+    const source = message('a', 400, '한 번만 보내는 내용')
+    const { posts, reads } = questionNetwork(() => Response.json(history(source)), 'cancelled')
+    const { view, click, preview } = compose(incomingRows(source))
+    const choose = async () => {
+      click('내용 선택')
+      click('기록 1 메시지 본문 확인')
+      fireEvent.click(await view.findByRole('checkbox', { name: /본문 포함/ }))
+    }
+    await choose()
+    click('보내기')
+    await view.findByRole('button', { name: '질문 다시 쓰기' })
+    expect(JSON.parse(posts[0]!).message).toContain(source.message.text)
+    await choose()
+    click('질문 다시 쓰기')
+    expect(preview().message).toBe('확인해 줘')
+    expect(posts).toHaveLength(1)
+    click('보내기')
+    await waitFor(() => expect(posts).toHaveLength(2))
+    expect(JSON.parse(posts[1]!).message).toBe('확인해 줘')
+    expect(reads).toHaveLength(3)
+  })
+
+  it('quotes the complete execution card without its input, body, raw preview or private metadata', async () => {
+    const calls = connectorCalls({ name: 'moss', connections: [
+      { providerId: 'github', providerLabel: 'GitHub', state: { kind: 'on' } },
+    ] }, [{
+      keeper: 'moss', tool: 'github_get_pr_info', ts: 400, duration_ms: 10, record_kind: 'tool_call',
+      execution_id: 'observed-call', input: { password: 'private-input' }, output: 'private-preview', outcome: 'succeeded',
+    }])
+    const content = JSON.stringify({ number: 42, title: 'Shared title', state: 'open', body: 'private-body', token: 'private-token' })
+    const size = new TextEncoder().encode(content).length
+    const { reads, posts } = questionNetwork(() => Response.json({
+      state: 'page', keeper: 'moss', execution_id: 'observed-call', recorded_bytes: size,
+      page: { ok: true, encoding: 'utf-8', content, offset: 0, next_offset: size, total_bytes: size, eof: true },
+    }))
+    const { view, click, preview } = compose(calls)
+    click('내용 선택')
+    click('기록 1 결과 요약 확인')
+    fireEvent.click(await view.findByRole('checkbox', { name: /요약 포함/ }))
+    const expected = preview()
+    click('보내기')
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(reads.map(url => url.searchParams.get('execution_id'))).toEqual(['observed-call', 'observed-call'])
+    expect(JSON.parse(posts[0]!)).toMatchObject(expected)
+    expect(expected.message).toContain('Shared title')
+    expect(posts[0]).not.toContain('private-')
   })
 
   it('checks an interrupted reply using its exact operation and submits neither hidden rows nor raw call values', async () => {

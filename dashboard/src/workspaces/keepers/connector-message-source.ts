@@ -14,6 +14,13 @@ type Read =
   | { kind: 'closed' | 'reading' | 'missing' | 'failed' }
   | { kind: 'loaded'; text: string }
 
+export function readReceiptText(receipt: Props['receipt'], personal: boolean, signal: AbortSignal) {
+  const query = new URLSearchParams({ message_for: receipt.id })
+  return apiGet<string | null>(activityPath(personal) + '?' + query, {
+    cache: 'no-store', signal, decode: value => decodeFullMessage(value, receipt),
+  })
+}
+
 /** Expansion is a fresh read for this exact session, message and disclosure.
  * A replaced preview may reflect new masking or another conversation. */
 export function MessageSource({ personal, receipt }: Props) {
@@ -43,10 +50,7 @@ function SourcePanel({ personal, receipt }: Props) {
     active.current = request
     const epoch = currentSessionEpoch()
     setRead({ kind: 'reading' })
-    const query = new URLSearchParams({ message_for: receipt.id })
-    const result = await apiGet<string | null>(activityPath(personal) + '?' + query, {
-      cache: 'no-store', signal: request.signal, decode: value => decodeFullMessage(value, receipt),
-    })
+    const result = await readReceiptText(receipt, personal, request.signal)
     if (request.signal.aborted || active.current !== request || !isEpochCurrent(epoch)) return
     active.current = null
     if (!result.ok) {

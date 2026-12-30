@@ -332,6 +332,7 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
 }
 
 export async function fetchToolResultContinuation(params: {
+  readonly read?: ToolResultRead
   readonly keeperName: string
   readonly executionId: string
   readonly initialState: ToolResultState
@@ -340,7 +341,7 @@ export async function fetchToolResultContinuation(params: {
   readonly isCurrent: () => boolean
   readonly onUpdate: (next: ToolResultState) => void
 }): Promise<ToolResultState> {
-  const { keeperName, executionId, maxPages, signal, isCurrent, onUpdate } = params
+  const { keeperName, executionId, maxPages, signal, isCurrent, onUpdate, read = fetchKeeperToolResultApi } = params
   let state: ToolResultState = params.initialState
   if (state.status !== 'loaded' || state.eof || state.isBinary) return state
 
@@ -368,7 +369,7 @@ export async function fetchToolResultContinuation(params: {
   for (let pageIdx = 0; pageIdx < cappedMaxPages; pageIdx += 1) {
     if (signal.aborted || !isCurrent()) return state
     const nextOffset = state.nextOffset ?? 0
-    const res = await fetchKeeperToolResultApi(
+    const res = await read(
       keeperName,
       executionId,
       TOOL_RESULT_PAGE_BYTES,

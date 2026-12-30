@@ -1,5 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from 'react'
-import { createPortal } from 'react-dom'
+import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent, type RefObject } from 'react'
 import { ArrowLeft, FileText, MessageCircleQuestion, Send, X } from 'lucide-react'
 import { DialogOverlay } from '../../components/common/dialog'
 import { copyToClipboard } from '../../components/common/copyable-code'
@@ -9,7 +8,7 @@ import { html } from '../../lib/html'
 import { isSubmitEnter } from '../../lib/keyboard'
 import { isMobileViewport } from '../../shell/shell-state'
 import { rowKeeper, type TimelineRow } from './connector-timeline-model'
-import { contextFor, TimelinePick, type Evidence, type TimelineSelection } from './connector-timeline-selection'
+import { TimelinePick, type Evidence, type TimelineSelection } from './connector-timeline-selection'
 import { useTimelineThread } from './connector-timeline-thread'
 import './connector-timeline-questions.css'
 
@@ -68,26 +67,77 @@ export function useTimelineDock(view: RefObject<HTMLElement | null>, open: boole
   return mobile ? null : height
 }
 
-function Preview({ records, draft }: { records: readonly Evidence[]; draft: string }) {
-  const [copyResult, setCopyResult] = useState<{ value: string; ok: boolean } | null>(null)
-  const value = JSON.stringify({ message: draft.trim(), surface_context: contextFor(records) }, null, 2)
+type Quotes = ReturnType<typeof useTimelineThread>['quotes']
+
+function Preview({ payload }: { payload: Quotes['payload'] }) {
+  const [copied, setCopied] = useState<boolean | null>(null)
+  const value = JSON.stringify(payload, null, 2)
+  const version = useRef(0)
+  useLayoutEffect(() => { version.current++; setCopied(null) }, [value])
   return html`<details className="ct-ask-preview"><summary>질문과 첨부 내용 미리보기</summary>
     <pre>${value}</pre>
     <button type="button" onClick=${async (e: { currentTarget: HTMLButtonElement }) => {
+      const current = version.current
       const ok = await copyToClipboard(value, e.currentTarget.parentElement ?? undefined)
-      setCopyResult({ value, ok })
+      if (version.current === current) setCopied(ok)
     }}>내용 복사</button>
-    ${copyResult?.value === value && html`<span role="status">${copyResult.ok ? '복사했습니다.' : '복사하지 못했습니다.'}</span>`}
+    ${copied !== null && html`<span role="status">${copied ? '복사했습니다.' : '복사하지 못했습니다.'}</span>`}
   </details>`
 }
 
-export function TimelineQuestions({ selection, view, reveal, loaded }: {
+function QuoteRow({ quotes, index, record }: { quotes: Quotes; index: number; record: Evidence }) {
+  const source = quotes.sources[index]
+  const item = quotes.choices?.get(record.id)
+  if (!source) return html`<small>이 기록은 상태만 첨부할 수 있습니다.</small>`
+  const title = '기록 ' + (index + 1) + ' ' + source.label
+  if (!item) return html`<div className="ct-quote-load">
+    <button type="button" disabled=${!!quotes.busy} aria-label=${title + ' 확인'}
+      onClick=${() => void quotes.load(index)}>
+      ${quotes.busy?.id === record.id ? '읽는 중…' : source.label + ' 확인'}
+    </button>
+    ${item === null && html`<small role="status">공유할 수 있는 내용을 확인하지 못했습니다.</small>`}
+  </div>`
+  return html`<div className="ct-quote-text" data-included=${item.include}>
+    <pre tabIndex=${0} dir="auto" aria-label=${title}>${item.text}</pre>
+    <label><input type="checkbox" checked=${item.include} aria-label=${title + ' 포함'}
+      onChange=${(e: ChangeEvent<HTMLInputElement>) => quotes.include(record.id, e.currentTarget.checked)} />
+      이 ${source.label} 포함</label>
+  </div>`
+}
+
+// Fragment numbers belong to the original question. Ignore arbitrary text,
+// guessed receipt IDs and contradictory link labels in the reply.
+function Answer({ text, streaming, records, loaded, visit }: {
+  text: string; streaming: boolean; records: readonly Evidence[]; loaded: ReadonlySet<string>; visit: (id: string) => void
+}) {
+  const [problem, setProblem] = useState('')
+  const follow = (e: MouseEvent<HTMLDivElement>) => {
+    const link = e.target instanceof Element ? e.target.closest('a[href^="#ct-record-"]') : null
+    if (!link) return
+    e.preventDefault()
+    const record = records.find((_, i) => link.getAttribute('href') === '#ct-record-' + (i + 1)
+      && link.textContent?.trim() === '기록 ' + (i + 1))
+    if (!record || !loaded.has(record.id)) {
+      setProblem(record ? '현재 조회 범위에 없는 기록입니다.' : '이 질문의 첨부 번호와 맞지 않습니다.')
+      return
+    }
+    setProblem('')
+    visit(record.id)
+  }
+  return html`<div className="ct-answer" onClickCapture=${follow}>
+    <${MarkdownContent} text=${text} streaming=${streaming} />
+    ${problem && html`<span role="status">${problem}</span>`}
+  </div>`
+}
+
+export function TimelineQuestions({ selection, view, reveal, loaded, personal = false }: {
   selection: TimelineSelection; view: RefObject<HTMLElement | null>; reveal: (id: string) => void
-  loaded: ReadonlySet<string>
+  loaded: ReadonlySet<string>; personal?: boolean
 }) {
   const { keeper, label, open, setOpen, records, outside, missing, remove, keepShown } = selection
-  const thread = useTimelineThread(selection)
-  const { draft, edit, questions, pending, send } = thread
+  const thread = useTimelineThread(selection, personal)
+  const { draft, edit, questions, pending, send, quotes } = thread
+  const attachments = useRef<HTMLDetailsElement>(null)
   const title = useId()
   const input = useRef<HTMLTextAreaElement>(null)
   const body = useRef<HTMLDivElement>(null)
@@ -123,7 +173,8 @@ export function TimelineQuestions({ selection, view, reveal, loaded }: {
     if (modal) close()
     reveal(id)
   }
-  const panel = html`<${DialogOverlay} modal=${modal} labelledBy=${title} onClose=${close}
+  // Keep the checked text visible when the same panel changes its layout.
+  return html`<${DialogOverlay} modal=${modal} labelledBy=${title} onClose=${close}
     overlayClass=${modal ? 'ct-ask-overlay' : 'ct-ask-side'} panelClass="ct-ask-dialog"
     initialFocusRef=${modal ? undefined : input}>
     <div className="ct-ask-content" style=${height === null ? undefined : { height }}>
@@ -144,37 +195,55 @@ export function TimelineQuestions({ selection, view, reveal, loaded }: {
             ${q.records.map((record, i) => html`<button key=${record.id} type="button" disabled=${!loaded.has(record.id)}
               title=${loaded.has(record.id) ? record.label : '현재 조회 범위에 없는 기록입니다.'}
               aria-label=${'기록 ' + (i + 1) + ' · ' + record.time + ' · ' + record.label + ' 원본 보기'}
-              onClick=${() => visit(record.id)}><${FileText} size=${12} aria-hidden="true" />${record.time}</button>`)}
+              onClick=${() => visit(record.id)}><${FileText} size=${12} aria-hidden="true" />
+              기록 ${i + 1} · ${record.time}${q.included.includes(i + 1) && ' · 내용 포함'}</button>`)}
           </div>
-          ${q.reply && html`<${MarkdownContent} text=${q.reply} streaming=${q.status === 'streaming'} />`}
+          ${q.reply && html`<${Answer} text=${q.reply} streaming=${q.status === 'streaming'}
+            records=${q.records} loaded=${loaded} visit=${visit} />`}
           ${q.status === 'sending' && html`<span role="status">질문 전송 중…</span>`}
           ${q.status === 'streaming' && html`<span role="status">답변 받는 중…</span>`}
           ${q.status === 'done' && !q.reply && html`<span role="status">답변 본문 없이 완료됐습니다.</span>`}
           ${q.problem && html`<p role="alert">${q.problem}</p>`}
-          ${q.status === 'unknown' && html`<button type="button" disabled=${!!pending} aria-busy=${!!pending}
+          ${q.status === 'unknown' && html`<button type="button" disabled=${!!pending || !!quotes.busy} aria-busy=${!!pending}
             onClick=${() => thread.recover(q)}>답변 다시 확인</button>`}
-          ${q.status === 'failed' && html`<button type="button" disabled=${!!draft}
-            onClick=${() => { edit(q.prompt); input.current?.focus() }}>질문 다시 쓰기</button>`}
+          ${q.status === 'failed' && html`<div className="ct-ask-retry">
+            <button type="button" disabled=${!!draft}
+              onClick=${() => { quotes.reset(false); edit(q.prompt); input.current?.focus() }}>질문 다시 쓰기</button>
+            ${(q.included.length > 0 || quotes.choices) && html`<small>
+              질문만 복원합니다. 함께 보낼 내용은 다시 선택하세요.
+            </small>`}
+          </div>`}
         </article>`)}
       </div>
       <div className="ct-ask-compose">
-        ${records.length > 0 ? html`<details className="ct-attachments">
+        ${quotes.sources.some(Boolean) && html`<div className="ct-quote-mode" role="group" aria-label="기록 첨부 범위">
+          <button type="button" aria-pressed=${!quotes.choices} onClick=${() => quotes.reset(false)}>상태만</button>
+          <button type="button" aria-pressed=${!!quotes.choices} onClick=${() => {
+            if (!quotes.choices) quotes.reset(true)
+            if (attachments.current) attachments.current.open = true
+          }}>내용 선택</button>
+          ${quotes.choices && html`<small>이번 질문에 ${quotes.included.length}건 포함</small>`}
+        </div>`}
+        ${records.length > 0 ? html`<details className="ct-attachments" ref=${attachments}>
           <summary>선택한 기록 ${records.length}건 · 시간순</summary>
-          ${records.map((r, idx) => html`<div key=${r.id}>
-            <button type="button" onClick=${() => visit(r.id)}><span>${r.time}</span> ${r.label}</button>
-            <button
-              ref=${(el: HTMLButtonElement | null) => {
-                if (el) removeBtnRefs.current.set(r.id, el)
-                else removeBtnRefs.current.delete(r.id)
-              }}
-              type="button"
-              aria-label=${r.time + ' 첨부 해제'}
-              onClick=${() => {
-                pendingRemoveFocusRef.current = records[idx + 1]?.id ?? records[idx - 1]?.id ?? 'input'
-                remove([r.id])
-              }}
-            ><${X} size=${14} /></button>
-          </div>`)}
+          ${records.map((r, idx) => html`<section key=${r.id}>
+            <div className="ct-attachment-heading">
+              <button type="button" onClick=${() => visit(r.id)}><span>${idx + 1} · ${r.time}</span> ${r.label}</button>
+              <button
+                ref=${(el: HTMLButtonElement | null) => {
+                  if (el) removeBtnRefs.current.set(r.id, el)
+                  else removeBtnRefs.current.delete(r.id)
+                }}
+                type="button"
+                aria-label=${r.time + ' 첨부 해제'}
+                onClick=${() => {
+                  pendingRemoveFocusRef.current = records[idx + 1]?.id ?? records[idx - 1]?.id ?? 'input'
+                  remove([r.id])
+                }}
+              ><${X} size=${14} /></button>
+            </div>
+            ${quotes.choices && html`<${QuoteRow} quotes=${quotes} index=${idx} record=${r} />`}
+          </section>`)}
         </details>` : html`<p>질문할 기록을 선택하세요.</p>`}
         ${(outside.length > 0 || missing > 0) && html`<div className="ct-ask-warning" role="status">
           ${outside.length > 0 && '현재 목록 밖 ' + outside.length + '건 포함 '}
@@ -197,15 +266,19 @@ export function TimelineQuestions({ selection, view, reveal, loaded }: {
             e.preventDefault()
             if (!e.repeat && thread.canSend) submit()
           }} />
-        <${Preview} records=${records} draft=${draft} />
+        <${Preview} payload=${quotes.payload} />
+        ${quotes.problem && html`<div role="alert" className="ct-ask-warning">${quotes.problem}</div>`}
         <div className="ct-ask-send">
-          <small>${pending && pending.keeper !== keeper ? '다른 Keeper의 응답을 기다리는 중입니다.' : '기록의 시각·작업·상태·ID만 첨부합니다.'}</small>
+          <small role="status">${pending && pending.keeper !== keeper ? '다른 Keeper의 응답을 기다리는 중입니다.'
+            : quotes.busy?.id === null ? '선택한 내용을 다시 확인하는 중…'
+            : !quotes.choices ? '기록의 시각·작업·상태·ID만 첨부합니다.'
+            : quotes.included.length ? '기록 정보와 체크한 내용 ' + quotes.included.length + '건을 보냅니다.'
+            : '내용을 확인한 뒤 포함할 기록을 체크하세요.'}</small>
           <button className="btn-primary" type="button" disabled=${!thread.canSend}
-            aria-busy=${pending?.keeper === keeper ? 'true' : undefined}
+            aria-busy=${pending?.keeper === keeper || quotes.busy?.id === null ? 'true' : undefined}
             onClick=${submit} title="질문 보내기 (⌘/Ctrl + Enter)"><${Send} size=${15} aria-hidden="true" />보내기</button>
         </div>
       </div>
     </div>
   <//>`
-  return modal ? createPortal(panel, document.body) : panel
 }

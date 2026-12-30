@@ -16,8 +16,8 @@ phone() {
   echo no | "$bin/avdmanager" create avd -n phone -k "$image" -d pixel_7 > "$out/avd.txt" 2>&1; log "phone made: $?"
   nohup "$sdk/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 -change-locale ko-KR > "$out/emulator.txt" 2>&1 &
   # Once it is up it takes the language, for which it starts over: it is ready when it has been for a while.
-  adb wait-for-device; local well=0
-  until [ $well -ge 6 ]; do
+  adb wait-for-device; local well=0 since=$SECONDS
+  until [ $well -ge 6 ] || [ $((SECONDS - since)) -gt 420 ]; do
     if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && [ "$(adb shell getprop persist.sys.locale 2>/dev/null | tr -d '\r')" = ko-KR ] && adb shell pm path android > /dev/null 2>&1; then well=$((well + 1)); else well=0; fi
     sleep 2
   done
@@ -36,7 +36,7 @@ cp -R run/app/. $app/
 within 900 phone & up=$!
 wait $written $tool $platform
 cat "$out/written.txt" | tail -20
-for page in $PAGES; do mkdir -p "$out/$page"; ( cd $app/pages/$page 2>/dev/null && cp -R compose build.gradle.kts was.json words.json was.390.webp lost.txt "$out/$page/" ); done
+for page in $PAGES; do mkdir -p "$out/$page"; ( cd $app/pages/$page 2>/dev/null && cp -R compose build.gradle.kts screen.json was.json words.json was.390.webp lost.txt "$out/$page/" ); done
 gradle() { /tmp/gradle-9.9.4/bin/gradle --console=plain --warning-mode=all -p $app "$@"; }
 # All of them first, so that one that does not compile tells of itself alone.
 : > $app/shown.txt; mkdir -p $app/app/src/main/kotlin; printf 'package design.check.app\nval pages = emptyMap<String, Page>()\n' > $app/app/src/main/kotlin/Pages.kt
@@ -59,7 +59,8 @@ for page in $GOOD; do
   node run/compare.mjs "$out/$page" > "$out/$page/compared.txt" 2>&1
   for one in "$out/$page"/*.png; do [ -f "$one" ] && command -v convert > /dev/null && convert "$one" -quality 85 "${one%.png}.jpg" && rm "$one"; done
 done
-adb logcat -d 2>/dev/null | grep -E "AndroidRuntime|design.check|StrictMode" | tail -300 > "$out/phone.log"
+adb logcat -b crash -d 2>/dev/null | head -400 > "$out/crash.log"
+adb logcat -d 2>/dev/null | grep -E "design.check|StrictMode" | tail -300 > "$out/phone.log"
 # An app that goes out is built with more checks than one that is tried.
 [ -f run/release ] && { within 900 gradle :app:assembleRelease > "$out/release.txt" 2>&1; log "app that goes out: $?"; }
 log "ended"

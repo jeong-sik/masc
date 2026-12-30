@@ -18,6 +18,7 @@ import type { Pixels } from '../src/eyes/png.ts'
 import type { Family } from '../src/faces.ts'
 import { withCustomFound } from '../src/fonts.ts'
 import { around } from '../src/native/areas.ts'
+import { gradientOf } from '../src/native/grounds.ts'
 import { ownFont } from '../src/native/own-font.ts'
 import { ungridded } from '../src/native/plain.ts'
 import { type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
@@ -175,9 +176,10 @@ test('a control keeps its name and its state, and words that nobody sees are sai
 test('what goes with the width of the screen, where no row or column says so, is told', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390'), marks: string[] = []
   t.after(() => eyes.close())
-  const job = jobOf(`<style>* { box-sizing: border-box; margin: 0 } h1 { font-size: clamp(20px, 10vw, 60px) } section { padding: 5vw } ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); padding: 0 } p { width: 50%; margin: 0 auto }</style>
-    <h1>느린 빵</h1><section>오늘은 쉽니다</section><ul><li>식빵</li><li>바게트</li></ul><p>목요일에 엽니다</p>`)
-  const [read, ...others] = await Promise.all([frame.width, ...OTHER_WIDTHS].map(width => hand.layout(job, { ...frame, width }))), walk = (box: LayoutBox): void => { if (/^(h1|section|ul)$/.test(box.tag)) marks.push(box.mark!); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
+  const job = jobOf(`<style>* { box-sizing: border-box; margin: 0 } h1 { font-size: clamp(20px, 10vw, 60px) } section { padding: 5vw } ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); padding: 0 } p { width: 50%; margin: 0 auto; background: linear-gradient(90deg, #dca 40%, #fff 0) }
+    hr { height: 8px; border: 0; background: linear-gradient(90deg, #b06c34 calc(100% - 20px), #2b1a10 0) }</style>
+    <h1>느린 빵</h1><section>오늘은 쉽니다</section><ul><li>식빵</li><li>바게트</li></ul><p>목요일에 엽니다</p><hr>`)
+  const [read, ...others] = await Promise.all([frame.width, ...OTHER_WIDTHS].map(width => hand.layout(job, { ...frame, width }))), walk = (box: LayoutBox): void => { if (/^(h1|section|ul|hr)$/.test(box.tag)) marks.push(box.mark!); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
   walk(read!)
   assert.deepEqual(screenOf(read!, { frame, pictureAt: () => undefined, others }).lost.map(({ what }) => what.split(':')[0]).toSorted(), marks.toSorted())
 })
@@ -197,12 +199,24 @@ test('something between two sides goes on every phone where its margins send it,
   }
 })
 
-/** What lies behind things: a band at one end, lines and points that come again, a light that begins somewhere, and bars that are filled as far as something is. */
+test('the colours of a gradient stand where the page has them, and its box ends them', () => {
+  const at = (image: string) => { const paint = gradientOf(image, { w: 400, h: 100 }); return paint && 'stops' in paint ? paint.stops.map(stop => [stop.at, stop.colour]) : paint }
+  assert.deepEqual(at('linear-gradient(90deg, #00000000 14px, #b06c34 14px 20px, #00000000 20px calc(100% - 20px), #b06c34 calc(100% - 20px))'), [[0.035, '#00000000'], [0.035, '#b06c34'], [0.05, '#b06c34'], [0.05, '#00000000'], [0.95, '#00000000'], [0.95, '#b06c34']])
+  // None stands before the one ahead of it.
+  assert.deepEqual(at('linear-gradient(90deg, #b06c34 30%, #2b1a10 0px)'), [[0.3, '#b06c34'], [0.3, '#2b1a10']])
+  assert.deepEqual(at('linear-gradient(90deg, #000000 -50%, #ffffff 150%)'), [[0, '#404040'], [1, '#bfbfbf']])
+  assert.deepEqual(at('linear-gradient(90deg, #ffffff00, #000000 200%)'), [[0, '#ffffff00'], [1, '#00000080']])
+  // All of the box lies before the first one.
+  assert.deepEqual(at('linear-gradient(90deg, #b06c34 500px, #2b1a10 600px)'), [[0, '#b06c34'], [1, '#b06c34']])
+})
+
+/** What lies behind things: a band at one end, a cloth with lines along its sides, lines and points that come again, a light that begins somewhere, and bars that are filled as far as something is. */
 const GROUNDS = `<style>
   * { box-sizing: border-box; margin: 0 }
   main { display: grid; gap: 12px; padding: 20px }
   i { height: 72px }
   .band { border: 2px solid #b06c34; border-radius: 18px; background: linear-gradient(90deg, #b06c34, #2b1a10) 100% 0 / 40% 8px no-repeat, #faf3e6 }
+  .cloth { width: 300px; background: linear-gradient(90deg, #0000 14px, #b06c34 14px 24px, #0000 24px calc(100% - 24px), #b06c34 calc(100% - 24px) calc(100% - 14px), #0000 calc(100% - 14px)), #faf3e6 }
   .paper { background: linear-gradient(#0000 23px, #b06c34 23px) 0 5px / 100% 24px, #faf3e6 }
   .dots { border: 3px solid #2b1a10; background: radial-gradient(circle at 3px 3px, #b06c34 2px, #0000 2px) 5px 7px / 16px 16px }
   .marks { background: linear-gradient(90deg, #2b1a10 1px, #0000 1px) 0 0 / 25% 100% }
@@ -212,12 +226,12 @@ const GROUNDS = `<style>
   .own { appearance: none; border: 2px solid #2b1a10; border-radius: 20px; overflow: hidden }
   .own::-webkit-progress-bar { background: #dca }
   .own::-webkit-progress-value { border-radius: 0 20px 20px 0; background: linear-gradient(90deg, #b06c34, #2b1a10) }
-</style><main>${'band paper dots marks light strip'.replace(/\w+/g, '<i class="$&"></i>')}<progress class="own" max="50" value="31"></progress><progress class="own"></progress><progress max="50" value="31"></progress><progress style="color-scheme: dark" value=".4"></progress></main>`
+</style><main>${'band cloth paper dots marks light strip'.replace(/\w+/g, '<i class="$&"></i>')}<progress class="own" max="50" value="31"></progress><progress class="own"></progress><progress max="50" value="31"></progress><progress style="color-scheme: dark" value=".4"></progress></main>`
 
 test('what lies behind things is laid on every phone as the page has it there', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390'), job = jobOf(GROUNDS)
   t.after(() => eyes.close())
-  const { screen, lost } = screenOf(await hand.layout(job, frame), { frame, pictureAt: () => undefined }), THINGS = 10, TOP = 20, HIGH = 72, EVERY = 84, SEEN = 32
+  const { screen, lost } = screenOf(await hand.layout(job, frame), { frame, pictureAt: () => undefined }), THINGS = 11, TOP = 20, HIGH = 72, EVERY = 84, SEEN = 32
   assert.deepEqual(lost, [])
   const pointsOf = async (html: string, width: number): Promise<Pixels> => {
     const drawn = await draw(eyes, html)

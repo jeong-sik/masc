@@ -84,7 +84,7 @@ private fun Check() {
         for (one in listOf(360, 440, 390)) {
             width = one
             settled()
-            all.put("$one", JSONObject().also { page -> for ((mark, at) in Told.boxes) page.put(mark, JSONArray(at.map { it.toDouble() / density.density })) })
+            all.put("$one", JSONObject().also { page -> for ((mark, at) in Told.boxes) page.put(mark, JSONArray(at.map { it.toDouble() / density.density } + (Told.unseen[mark] ?: 0))) })
         }
         ask("boxes", all)
         val step = with(density) { STEP.dp.roundToPx() }

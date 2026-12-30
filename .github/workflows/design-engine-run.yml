@@ -25,6 +25,7 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, what: compose-phones }
+          - { os: ubuntu-24.04, what: compose-phones-old }
           - { os: ubuntu-24.04, what: native-tests }
     defaults:
       run:

@@ -4,12 +4,12 @@ import { call, fine } from '../code.ts'
 import { type Across, isBare, NARROWEST, type Node, type Part, type Sides, type Size, type Stack, type Words } from '../screen.ts'
 import { dp, type Links } from './code.ts'
 
-/** The width and the height that there is for something, as far as this frame says. */
-export interface Room { readonly w: number; readonly h?: number }
+/** The width and the height that there is for something on this frame, and the width on the narrowest phone. */
+export interface Room { readonly w: number; readonly least: number; readonly h?: number }
 /** Where something stands. `hugs` is a column or a box that has no height to give away. */
-export interface Place { readonly in: 'column' | 'row' | 'flex' | 'grid' | 'box' | 'free'; readonly across: Across; readonly hugs: boolean; readonly room?: Room }
-/** What there is inside of something. */
-export const roomIn = ({ at, pad, height }: Node): Pick<Place, 'room'> => (at ? { room: { w: at.w - pad.left - pad.right, ...(height.is === 'fixed' ? { h: at.h - pad.top - pad.bottom } : {}) } } : {})
+export interface Place { readonly in: 'column' | 'flex column' | 'row' | 'flex' | 'grid' | 'box' | 'free'; readonly across: Across; readonly hugs: boolean; readonly room?: Room }
+/** What there is inside of something. The narrowest phone is as wide as this frame times `narrow`. */
+export const roomIn = ({ at, pad, width, height }: Node, narrow: number): Pick<Place, 'room'> => (at ? { room: { w: at.w - pad.left - pad.right, least: at.w * (width.is === 'fixed' ? 1 : narrow) - pad.left - pad.right, ...(height.is === 'fixed' ? { h: at.h - pad.top - pad.bottom } : {}) } } : {})
 
 export const isFill = (size: Size): size is Extract<Size, { is: 'fill' }> => size.is === 'fill'
 export const kidsOf = (node: Node): readonly Node[] => (node.is === 'row' || node.is === 'column' ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : [])
@@ -43,6 +43,9 @@ const isHugging = (node: Node): boolean => node.width.is === 'hug' && !(node.is 
 const isReached = (node: Node): boolean => node.height.is === 'hug' && (node.is === 'row' ? node.kids.length > 1 && !isShared(node) && node.kids.some(kid => isFill(kid.height) && isHighSeen(kid))
   : node.is === 'column' ? node.least.height !== undefined && node.kids.some(kid => isFill(kid.height) && (node.kids.length > 1 || isHighSeen(kid)))
   : node.is === 'grid' && node.least.height !== undefined)
+
+/** Things above each other that share what is left of a height, some of them on top of what they need. In a Column they would all be as high as each other. */
+export const isHeaped = ({ is, kids }: Stack): boolean => { const all = kids.flatMap(kid => (isFill(kid.height) ? [kid.height.from] : [])); return is === 'column' && all.length > 1 && all.includes('content') }
 
 /** What it has before the room is shared. */
 export const baseOf = ({ width, pad, apart }: Node): 'content' | number | Part => { const from = isFill(width) ? width.from ?? 0 : 0, beside = apart.left + apart.right; return typeof from === 'number' ? Math.max(from, pad.left + pad.right) + beside : from }
@@ -83,11 +86,11 @@ export function sizesOf(node: Node, place: Place): Links {
   // A field has no width of its own that anybody would want.
   const across = width.is === 'fixed' && !(way === 'flex' && width.gives) ? heldTo(node, 'width', width.px) : width.is === 'hug' && node.is === 'field' && at ? at.w : undefined, down = height.is === 'fixed' ? heldTo(node, 'height', height.px) : undefined
   const isWide = isFill(width) && way !== 'row' && way !== 'flex' && !isFree && !isLoose(node, place)
-  const isHigh = isFill(height) && way !== 'flex' && !isFree && (way === 'column' ? false : way === 'box' ? !hugs : isHighSeen(node))
+  const isHigh = isFill(height) && way !== 'flex' && !isFree && (way === 'column' || way === 'flex column' ? false : way === 'box' ? !hugs : isHighSeen(node))
   const w: Links = across !== undefined ? [`.width(${dp(across)})`] : [...bounds('width'), ...(isWide ? ['.fillMaxWidth()'] : width.is === 'part' && way !== 'flex' && !isFree ? [shareOf('Width', width, apart.left + apart.right)] : isHugging(node) ? ['.width(IntrinsicSize.Max)'] : [])]
   const h: Links = down !== undefined ? [`.height(${dp(down)})`] : [...bounds('height'), ...(isHigh ? ['.fillMaxHeight()'] : height.is === 'part' && !isFree ? [shareOf('Height', height, apart.top + apart.bottom)] : isReached(node) ? ['.height(IntrinsicSize.Min)'] : [])]
-  // Compose makes something smaller where there is less room than it asks for, and a browser lets it stick out.
-  const isOver = way !== 'flex' && room && ((across !== undefined && across > room.w - apart.left - apart.right + 0.5) || (down !== undefined && room.h !== undefined && down > room.h - apart.top - apart.bottom + 0.5))
+  // Compose makes something smaller where there is less room than it asks for, and a browser lets it stick out. What its margins send out of its room does so on every phone.
+  const isOver = way !== 'flex' && room && ((across !== undefined && across > (apart.left < 0 || apart.right < 0 ? room.least : room.w) - apart.left - apart.right + 0.5) || (down !== undefined && room.h !== undefined && down > room.h - apart.top - apart.bottom + 0.5))
   const both = isOver ? [`.${call('whole', [across !== undefined && `width = ${dp(across)}`, down !== undefined && `height = ${dp(down)}`])}`, ...(across === undefined ? w : []), ...(down === undefined ? h : [])] : across !== undefined && down !== undefined ? [`.size(${across === down ? dp(across) : `${dp(across)}, ${dp(down)}`})`] : isWide && isHigh && w.length === 1 && h.length === 1 ? ['.fillMaxSize()'] : [...w, ...h]
   return [...both, ...(ratio === undefined ? [] : [`.aspectRatio(${fine(ratio)}f)`])]
 }

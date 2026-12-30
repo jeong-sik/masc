@@ -38,9 +38,10 @@ for (const name of names) {
   for (const [file, data] of files) if (/^(?:compose|fonts|pictures)\/|^build\.gradle\.kts$/.test(file)) await put(join(to, file), data)
   // What every view says of where it is goes to one place, which no release has.
   const pack = /^package (.+)$/m.exec(String(files.get('compose/DesignViews.kt')))![1]!
-  await put(join(to, 'compose', 'Tells.kt'), `package ${pack}\n\nimport androidx.compose.ui.Modifier\nimport design.check.told\n\ninternal fun Modifier.tells(mark: String): Modifier = told(mark)\n`)
+  await put(join(to, 'compose', 'Tells.kt'), `package ${pack}\n\nimport androidx.compose.ui.Modifier\nimport design.check.told\n\ninternal fun Modifier.tells(mark: String, wide: Boolean = true, high: Boolean = true): Modifier = told(mark, wide, high)\n`)
   await appendFile(join(to, 'build.gradle.kts'), '\ndependencies { implementation(project(":check")) }\n')
   await put(join(to, 'was.json'), JSON.stringify(was))
+  await put(join(to, 'screen.json'), files.get(SCREEN_JSON)!)
   await put(join(to, 'words.json'), JSON.stringify(nodesOf(JSON.parse(String(files.get(SCREEN_JSON))) as Screen).flatMap(node => (node.is === 'words' && node.mark ? [node.mark] : []))))
   await put(join(to, 'lost.txt'), lost.filter(one => !/^(?:swift|react-native)\//.test(one.in)).map(({ in: file, what, outcome, say }) => `${file}: ${what}: ${outcome}. ${say}\n`).join(''))
   await put(join(to, 'was.390.webp'), (await hand.make({ ...job, frames: [PHONE] })).shown[0]!.picture)

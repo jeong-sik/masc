@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
@@ -369,6 +370,8 @@ fun BoxScope.Pinned(
   content: @Composable () -> Unit,
 ) {
   Layout(content, modifier.matchParentSize()) { measurables, constraints ->
+    // Whoever asks how large it would like to be hears that it needs nothing.
+    if (!constraints.hasBoundedWidth || !constraints.hasBoundedHeight) return@Layout layout(0, 0) {}
     val across = constraints.maxWidth
     val down = constraints.maxHeight
     fun told(fixed: Dp, part: Float, whole: Int): Int? =
@@ -431,6 +434,12 @@ fun Modifier.partHeight(of: Float, and: Dp = 0.dp): Modifier = layout { measurab
   val down = if (constraints.hasBoundedHeight) max(0, (constraints.maxHeight * of + and.toPx()).roundToInt()) else null
   val placeable = measurable.measure(if (down == null) constraints else constraints.copy(minHeight = down, maxHeight = down))
   layout(constraints.constrainWidth(placeable.width), constraints.constrainHeight(placeable.height)) { placeable.placeRelative(0, 0) }
+}
+
+/** A picture that gets as narrow as a FlexBox makes it, where it would keep the width of its file at least. */
+fun Modifier.gives(): Modifier = layout { measurable, constraints ->
+  val placeable = measurable.measure(constraints)
+  layout(if (constraints.hasBoundedWidth) placeable.width else 0, placeable.height) { placeable.placeRelative(0, 0) }
 }
 
 /** Turned, larger or smaller, and moved from where it stands. */
@@ -540,7 +549,7 @@ fun Modifier.tiles(
   shape: Shape = RectangleShape,
 ): Modifier = drawBehind {
   val own = picture.intrinsicSize.takeIf { it.isSpecified } ?: size
-  within(shape) { tiled(sized(width, wide, size.width, own.width), sized(height, high, size.height, own.height), x.toPx(), y.toPx(), across, down) { with(picture) { draw(it) } } }
+  within(shape) { tiled(sized(width, wide, size.width, own.width), sized(height, high, size.height, own.height), x.toPx(), y.toPx(), across, down) { with(picture) { draw(size) } } }
 }
 
 fun Modifier.tiles(
@@ -555,19 +564,24 @@ fun Modifier.tiles(
   down: Boolean = true,
   shape: Shape = RectangleShape,
 ): Modifier = drawBehind {
-  within(shape) { tiled(sized(width, wide, size.width, size.width), sized(height, high, size.height, size.height), x.toPx(), y.toPx(), across, down) { drawRect(brush, size = it) } }
+  within(shape) { tiled(sized(width, wide, size.width, size.width), sized(height, high, size.height, size.height), x.toPx(), y.toPx(), across, down) { drawRect(brush) } }
 }
 
 private fun DrawScope.sized(fixed: Dp, part: Float, whole: Float, own: Float): Float = if (fixed.isSpecified) fixed.toPx() else if (part > 0) part * whole else own
 
-private fun DrawScope.tiled(width: Float, height: Float, x: Float, y: Float, across: Boolean, down: Boolean, one: DrawScope.(Size) -> Unit) {
+private fun DrawScope.tiled(width: Float, height: Float, x: Float, y: Float, across: Boolean, down: Boolean, one: DrawScope.() -> Unit) {
   if (width < 0.5f || height < 0.5f) return
+  val whole = size
   // The first of them begins at or before the edge.
   val left = if (across) x - ceil(x / width) * width else x
   val top = if (down) y - ceil(y / height) * height else y
-  val columns = if (across) ceil((size.width - left) / width).toInt() else 1
-  val rows = if (down) ceil((size.height - top) / height).toInt() else 1
-  for (i in 0 until columns) for (j in 0 until rows) translate(left + i * width, top + j * height) { one(Size(width, height)) }
+  val columns = if (across) ceil((whole.width - left) / width).toInt() else 1
+  val rows = if (down) ceil((whole.height - top) / height).toInt() else 1
+  for (i in 0 until columns) for (j in 0 until rows) {
+    val from = Offset(left + i * width, top + j * height)
+    // A gradient goes from one end of what is drawn on to the other, so that has to be as large as one piece.
+    inset(from.x, from.y, whole.width - from.x - width, whole.height - from.y - height) { one() }
+  }
 }
 
 // -- Pictures --

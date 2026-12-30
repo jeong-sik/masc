@@ -483,7 +483,9 @@ succeeded and no breakdown of room requests.
 - `masc_keeper_memory_model_visits_total` adds `coverage`. For the observed
   dispatches, compare `reported` to the sum of `reported` and `unreported`.
   Track `not_dispatched` separately. A CLI dispatch means the local client
-  was invoked. Its remote usage is unknown. Slots filtered before a walk
+  was invoked. A complete usage report can accompany a failed invocation.
+  A local invocation alone cannot establish a remote charge.
+  Slots filtered before a walk
   contribute no observation. Even within a walk, the capture records a
   full HTTP slot and a held CLI slot, but omits held HTTP slots, full CLI
   slots, clients with unpublished seats and invalid HTTP declarations that
@@ -494,8 +496,19 @@ succeeded and no breakdown of room requests.
   can include cached tokens in input. Missing reports contribute no sample.
   Exact needs both input and output counts for a subtotal. An incomplete
   report contributes to `unreported` even if it names one count. An absent
-  cache field in a decoded report can normalize to zero. Reusing a remembered
-  refusal without dispatch contributes no new token usage.
+  cache field in a decoded HTTP report can normalize to zero. Reusing a
+  remembered refusal without dispatch contributes no new token usage.
+
+For an official CLI, the report belongs to one invocation. The latest
+snapshot replaces earlier snapshots. Only a complete single-attempt
+report from `Official_client_oneshot` contributes `input` and `output`.
+Claude includes both cache counts in input. A partial Codex snapshot
+after counter replacement remains unreported even when it has both
+numbers. ACP uses the driver's normalized counts. The client does not
+supply separate cache fields to this counter. Do not turn their absence
+into a measured zero. Injected text-only runners and older servers have
+no such observations. The report stays in the live capture and adds
+nothing to stored Exact run records.
 
 `http_refusals` exposes `masc_keeper_memory_model_http_refusals_total`.
 It counts the subset of dispatched `http` visits with `outcome=failed`

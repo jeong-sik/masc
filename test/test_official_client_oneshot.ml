@@ -709,11 +709,17 @@ if mode == "claude":
     send({"type":"control_response", "response":{"subtype":"success",
         "request_id":initialize["request_id"], "response":{}}})
     sys.stdin.readline()
+    success = os.path.exists(os.path.join(os.path.dirname(__file__), "success"))
+    text = '{"ok":true}' if success else "paid partial"
     send({"type":"assistant","parent_tool_use_id":None, "session_id":sid, "uuid":"assistant-1", "message":{
-        "role":"assistant", "model":"paid-fixture", "content":[{"type":"text", "text":"paid partial"}]}})
-    send({"type":"result", "subtype":"error_during_execution", "is_error":True,
-        "session_id":sid, "uuid":"turn-1", "errors":["paid failure"], "result":"paid failure",
-        "usage":{"input_tokens":11,"output_tokens":7,"cache_creation_input_tokens":2,"cache_read_input_tokens":3}})
+        "role":"assistant", "model":"paid-fixture", "content":[{"type":"text", "text":text}]}})
+    result = {"type":"result", "session_id":sid, "uuid":"turn-1",
+        "usage":{"input_tokens":11,"output_tokens":7,"cache_creation_input_tokens":2,"cache_read_input_tokens":3}}
+    if success:
+        result.update(subtype="success", is_error=False, result=text, structured_output={"ok":True})
+    else:
+        result.update(subtype="error_during_execution", is_error=True, errors=["paid failure"], result="paid failure")
+    send(result)
 else:
     admitted_effort = False
     def counts(i,o): return {"inputTokens":i,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":o,"reasoningOutputTokens":0,"totalTokens":i+o}
@@ -752,6 +758,54 @@ else:
                 "turn":{"id":"turn-1","items":[],"status":"failed","error":{"message":"paid failure"}}}})
 for line in sys.stdin: pass
 |}
+;;
+
+(* This is the same official host as the panel cases. Exercise the point
+   where a text-only CLI result used to lose the spend before validation. *)
+let check_memory_cli ~root ~runtime_id ~accept ~complete =
+  let module Capture = Masc.Exact_lane_slot_capture in
+  let module Memory = Masc.Memory_lane_usage in
+  let module Exact = Agent_core.Exact_output in
+  let runtime =
+    match Runtime.get_runtime_by_id runtime_id with
+    | Some value -> value
+    | None -> fail "no client for the memory fixture"
+  in
+  let operation = "read_range" and outcome = if accept then "accepted" else "failed" in
+  let read group field name =
+    let open Yojson.Safe.Util in
+    let wants k value row = member k row = `String value in
+    Memory.health_json () |> member group |> to_list
+    |> List.find_opt (fun row ->
+      wants "lane" "librarian_memory" row && wants "operation" operation row
+      && wants "transport" "cli" row && wants "outcome" outcome row && wants field name row)
+    |> Option.map (fun row -> member "count" row |> to_number |> int_of_float)
+  in
+  let visits key = Option.value ~default:0 (read "visits" "coverage" key) in
+  let tokens key = read "tokens" "field" key in
+  let snapshot () = visits "reported", visits "unreported", tokens "input", tokens "output" in
+  let reported, missing, input, output = snapshot () in
+  let schema = `Assoc [ "type", `String "object" ] in
+  let requirement = Exact.make_output_requirement ~schema ~minimum_guarantee:Json_syntax in
+  in_eio_context (fun () ->
+    Memory.observe Read_range (fun () ->
+      match Capture.run_selected_cli ~base_dir:root ~runtime ~system_prompt:"" ~requirement
+              ~prompt:"Return a decision" () with
+      | Ok (`Assoc [ "ok", `Bool true ]) when accept ->
+        Capture.cli_outcome ~slot_id:runtime_id Accepted
+      | Ok _ -> fail "unexpected client answer"
+      | Error _ when not accept -> ()
+      | Error _ -> fail "the fixture client failed to answer"));
+  let reported', missing', input', output' = snapshot () in
+  check int "one CLI invocation" 1 (reported' - reported + missing' - missing);
+  check int "only a complete client report counts" (Bool.to_int complete) (reported' - reported);
+  let expect field before after spend =
+    let value = if complete then Some (Option.value ~default:0 before + spend) else before in
+    check (option int) field value after
+  in
+  expect "prompt includes the measured Claude cache" input input' 16;
+  expect "terminal output is counted once" output output' 7;
+  check (option int) "no cache attribution invented" None (tokens "cache_read")
 ;;
 
 let test_all_official_client_failed_usage () =
@@ -795,6 +849,12 @@ command = %S
          ~panel:sample_panel ~web_tools:false ()) with
        | Error (_, usage) -> check_usage usage
        | Ok _ -> fail "paid judge failure unexpectedly succeeded");
+      if mode = "claude" then (
+        check_memory_cli ~root ~runtime_id ~accept:false ~complete:true;
+        write_file ~path:(Filename.concat root "success") ~perm:0o600 "";
+        check_memory_cli ~root ~runtime_id ~accept:true ~complete:true);
+      if mode = "codex-fill" then
+        check_memory_cli ~root ~runtime_id ~accept:false ~complete:false;
       (* This client starts ordinary threads but never confirms isolation.
          An excerpt-only turn must stop before it submits the prompt. *)
       if mode = "codex" then (

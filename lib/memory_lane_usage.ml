@@ -65,7 +65,7 @@ let status_label group =
   "status_group", (match group with Too_many_requests -> "429" | Other_status -> "other")
 ;;
 
-let record labels ({ visit; http_status } : Slot.live) =
+let record labels ({ visit; receipt } : Slot.live) =
   let transport =
     match visit.binding with
     | Http _ | Http_unobserved -> Http_model
@@ -96,18 +96,23 @@ let record labels ({ visit; http_status } : Slot.live) =
     (* A quota response can lose its status during classification. Conversely
        an error in a successful body can receive a synthetic status. The
        generation receipt belongs to the same attempt as the usage above. *)
-    match transport, http_status with
-    | Http_model, Some status
+    match transport, receipt with
+    | Http_model, Some (Slot.Http_status status)
       when outcome = Failed && not (Llm_provider.Http_client.is_success_status status) ->
       let group = if status = 429 then Too_many_requests else Other_status in
       let labels = labels @ [ snd (counter coverage); status_label group ] in
       Otel_metric_store.inc_counter Keeper_metrics.(to_string MemoryModelHttpRefusals) ~labels ()
     | (Http_model | Cli_model), (Some _ | None) -> ()
   in
-  match visit.generation_dispatched, visit.usage with
-  | false, _ -> add Not_dispatched 1
-  | true, None -> dispatched Unreported
-  | true, Some usage ->
+  match visit.generation_dispatched, transport, visit.usage, receipt with
+  | false, _, _, _ -> add Not_dispatched 1
+  | true, Cli_model, _, Some (Slot.Client_total { input; output }) ->
+    dispatched Reported;
+    add Input input;
+    add Output output
+  | true, Cli_model, _, (None | Some (Slot.Http_status _))
+  | true, Http_model, None, _ -> dispatched Unreported
+  | true, Http_model, Some usage, _ ->
     dispatched Reported;
     add Input usage.input_tokens;
     add Output usage.output_tokens;

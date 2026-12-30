@@ -7,8 +7,8 @@ val with_capture : t -> (unit -> 'a) -> 'a
 val observations : t -> Exact_lane_slot_observation.t list option
 
 val live_observations : t -> Exact_lane_slot_observation.live list option
-(** The same ordered visits, with the status from the generation receipt
-    while the walk is in memory. No status for a CLI or an unsent request. *)
+(** The same ordered visits, with any HTTP status or complete client
+    total from the same invocation, while the walk is in memory. *)
 
 val flow : Agent_core.Exact_output.flow_attempt ->
   (unit -> (('a,'b) Agent_core.Exact_output.validated_flow_success,
@@ -19,6 +19,7 @@ val flow : Agent_core.Exact_output.flow_attempt ->
     the last published evidence and propagate unchanged. *)
 val run_selected_cli :
   ?runner:Keeper_lane_cli_oneshot.runner ->
+  ?codex_tools:[ `Default | `None ] -> ?images:Official_client_oneshot.image_input list ->
   base_dir:string -> runtime:Runtime_instance.t -> system_prompt:string ->
   requirement:Agent_core.Exact_output.output_requirement -> prompt:string -> unit ->
   (Yojson.Safe.t, Keeper_lane_cli_oneshot.failure) result

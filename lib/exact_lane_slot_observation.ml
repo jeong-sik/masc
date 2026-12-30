@@ -84,7 +84,11 @@ let failed_candidate = function
 let semantic (rejection:'a Exact.semantic_rejection_receipt) =
   (Exact.flow_success_candidate rejection.Exact.transport_success).visit.ordinal,Semantic_rejected
 
-type live = { visit : t; http_status : int option }
+type receipt =
+  | Http_status of int
+  | Client_total of { input : int; output : int }
+
+type live = { visit : t; receipt : receipt option }
 
 let capture (evidence:Exact.flow_evidence) outcomes =
   let outcomes = outcomes @ List.map (fun (advance:Exact.flow_advance_receipt) ->
@@ -128,8 +132,11 @@ let capture (evidence:Exact.flow_evidence) outcomes =
         phase; generation_dispatched; started_at; finished_at; outcome;
         usage=from_receipt Exact.generation_receipt_snapshot_usage }
     in
-    { visit = observation;
-      http_status = from_receipt Exact.generation_receipt_snapshot_http_status }) evidence.admissions
+    let receipt =
+      from_receipt Exact.generation_receipt_snapshot_http_status
+      |> Option.map (fun status -> Http_status status)
+    in
+    { visit = observation; receipt }) evidence.admissions
 
 let of_evidence evidence = capture evidence []
 let terminal_evidence = function

@@ -81,7 +81,7 @@ let with_transport ~protocol ~clock ~router use =
           status, Eio.Buf_read.take length reader) in
         use send)
 
-let wire protocol ~key ~delivery_id ~body ~timestamp =
+let wire ?(github_event="release") protocol ~key ~delivery_id ~body ~timestamp =
   match protocol with
   | Config.Masc_v1 -> ["X-MASC-Signature","sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key body))]
   | Standard_v1 ->
@@ -90,7 +90,7 @@ let wire protocol ~key ~delivery_id ~body ~timestamp =
       let signature = Digestif.SHA256.(to_raw_string (hmac_string ~key signed)) |> Base64.encode_string in
       ["webhook-id",delivery_id;"webhook-timestamp",time;"webhook-signature","v1," ^ signature]
   | Github_v1 ->
-      ["X-GitHub-Delivery",delivery_id;"X-GitHub-Event","release";
+      ["X-GitHub-Delivery",delivery_id;"X-GitHub-Event",github_event;
        "X-Hub-Signature-256","sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key body))]
   | Stripe_v1 ->
       let time = string_of_int timestamp in
@@ -646,6 +646,47 @@ let check_mention_visibility ~base_path ~operator ~person ~workspace ~admin ~wor
   Channels.close app;
   check bool "closing the app removes the report" true (reports (get "" admin) = `Null)
 
+let check_github_reviews ~send ~url ~key ~admin ~await ~queued =
+  let open Yojson.Safe.Util in
+  let post ?(github_event="pull_request") delivery_id body =
+    let headers = wire ~github_event Config.Github_v1 ~key ~delivery_id ~body ~timestamp:0 in
+    let status, bytes = send ~meth:"POST" ~path:url ~headers ~body in
+    check int "retain signed GitHub delivery" 202 status;
+    let receipt = Yojson.Safe.from_string bytes in
+    member "event_id" receipt |> to_string, member "state" receipt |> to_string in
+  let payload ?(repo="team/project") ?(state="open") ?(draft=`Bool false) action =
+    Yojson.Safe.to_string (`Assoc [
+      "action", `String action;
+      "repository", `Assoc ["full_name", `String "team/project"];
+      "pull_request", `Assoc [
+        "number", `Int 8; "draft", draft; "state", `String state;
+        "head", `Assoc ["repo", `Assoc ["full_name", `String repo]]]]) in
+  let kept = [
+    "edited", payload "edited";
+    "draft", payload ~draft:(`Bool true) "review_requested";
+    "string", payload ~draft:(`String "false") "opened";
+    "missing", {|{"action":"opened","repository":{"full_name":"team/project"},"pull_request":{"state":"open","head":{"repo":{"full_name":"team/project"}}}}|};
+    "closed", payload ~state:"closed" "synchronize";
+    "fork", payload ~repo:"fork/project" "ready_for_review"] in
+  ignore (post ~github_event:"ping" "ping" {|{"zen":"ping"}|});
+  List.iter (fun (id, body) ->
+    let event, _ = post id body in
+    let status, bytes = send ~meth:"GET" ~path:("/api/v1/lane-webhook-receipts/" ^ event ^ "/body")
+        ~headers:admin ~body:"" in
+    check int "operator can read a filtered delivery" 200 status;
+    check string "kept signed body" body bytes) kept;
+  let eligible = ["opened"; "reopened"; "ready_for_review"; "synchronize"; "review_requested"] in
+  let expected = List.map (fun action ->
+    let body = payload action in
+    let event, _ = post action body in
+    check (pair string string) "GitHub redelivery keeps the same receipt"
+      (event, "already_retained") (post action body);
+    event) eligible in
+  await (fun () -> List.length (queued ()) >= List.length expected);
+  check (list string) "only matching signed events reach the Keeper, once each"
+    (List.sort String.compare expected)
+    (List.map (fun (event, _, _) -> event) (queued ()) |> List.sort String.compare)
+
 let check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path =
   let installation,port,protocol_id = match protocol with
     | Config.Masc_v1 -> "relay-fixture","received","masc_v1"
@@ -684,7 +725,10 @@ all_lanes=true
     let optional = match protocol with
       | Config.Standard_v1 | Stripe_v1 | Slack_v1 -> "timestamp_tolerance_seconds=300\n"
       | Hmac_sha256_v1 -> "event_key=[\"/orderId\",\"/status\"]\n"
-      | Masc_v1 | Github_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Bearer_v1 -> "" in
+      | Github_v1 ->
+          {|deliver_when = { "/repository/full_name" = "team/project", "/pull_request/head/repo/full_name" = "team/project", "/pull_request/state" = "open", "/pull_request/draft" = false, "/action" = ["opened", "reopened", "ready_for_review", "synchronize", "review_requested"] }
+|}
+      | Masc_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Bearer_v1 -> "" in
     let declaration condition = Printf.sprintf {|id=%S
 run_id="webhook-world"
 manifest_path=%S
@@ -736,7 +780,10 @@ sources=[]
     let id = "stable-provider-id" in
     let body = body_for protocol id payload in
     let now = int_of_float (Time_compat.now ()) in
-    if protocol = Config.Cloudevents_v1 then
+    if protocol = Config.Github_v1 then
+      check_github_reviews ~send ~url ~key ~admin:(Masc_test_rbac_fixture.admin_headers fx)
+        ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
+    else if protocol = Config.Cloudevents_v1 then
       check_cloud ~config ~send ~url ~key ~admin:(Masc_test_rbac_fixture.admin_headers fx)
         ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
         ~keeper_name:target

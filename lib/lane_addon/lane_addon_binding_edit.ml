@@ -94,6 +94,8 @@ let delivery_condition value =
   in
   Ok (Editor.Inline_table
         (Lane_webhook_condition.fields ~exact:(fun text -> Editor.String text)
+           ~one_of:(fun values -> Editor.String_list values)
+           ~boolean:(fun value -> Editor.Bool value)
            ~integer:(fun op n -> Editor.Inline_table [op, Editor.Int n]) condition))
 
 let inline_table ~name pairs =

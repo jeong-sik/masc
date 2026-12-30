@@ -555,7 +555,10 @@ let test_webhooks_are_added_replaced_and_removed () =
       (Edit.Add_webhook { webhook_id = "incoming"; fields = inbound_fields }) in
   check_json "added webhook entry" (`List [ inbound_json ]) (`List (webhooks added));
   check_lines_kept "unrelated lines stay" base added;
-  let condition = `Assoc ["/amount", `Assoc ["gte", `Int 50_000]; "/status", `String "paid"] in
+  let condition = `Assoc [
+    "/amount", `Assoc ["gte", `Int 50_000]; "/draft", `Bool false;
+    "/source", `List [`String "portal"; `String "desk, north"; `String "a\"b"];
+    "/status", `String "paid"] in
   let request = `Assoc [
     "source_text", `String added;
     "change", `Assoc [
@@ -570,7 +573,7 @@ let test_webhooks_are_added_replaced_and_removed () =
     | Error refusal -> fail (Edit.refusal_code refusal) in
   (match webhooks changed with
    | [entry] ->
-       check bool "the saved conditions keep the integer and the exact string" true
+       check bool "the saved conditions preserve types and each complete alternative" true
          (Option.equal Yojson.Safe.equal (member "deliver_when" entry) (Some condition));
        check bool "the other edit also reached the declaration" true
          (member "output_id" entry = Some (`String "renamed"))

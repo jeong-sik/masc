@@ -280,8 +280,11 @@ deliver_when = { "/action" = "submitted", "/review/state" = "changes_requested" 
 ```
 
 - Each key is a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) into the
-  payload that `masc_lane_evidence` shows. Each condition must match. A string
-  requires an exact string match. A missing field or a different type fails the match.
+  payload that `masc_lane_evidence` shows. Every pointer must match. A missing
+  field or a different type fails the match.
+- A string requires an exact string match. An array of distinct strings
+  accepts a single string equal to any entry. Empty arrays, duplicate entries
+  and mixed types are rejected. A boolean compares only with JSON booleans.
 - A delivery that does not meet the condition still gets HTTP 202 and keeps its
   receipt. It rings no cable. The server log names its event ID, and the cable
   has no passage record for it.
@@ -289,6 +292,14 @@ deliver_when = { "/action" = "submitted", "/review/state" = "changes_requested" 
 - The Dashboard checks a test signal the same way. A matching test signal
   can reach a connected Keeper. Its reply says when the signal was not offered.
 - Without `deliver_when`, every delivery is offered.
+
+For example, a connection can accept two actions only when the work is
+ready. A string `"false"` or a missing `draft` field will keep the receipt
+without offering it to a cable.
+
+```toml
+deliver_when = { "/action" = ["opened", "reopened"], "/pull_request/draft" = false }
+```
 
 To offer only paid orders of at least 50,000 won, use this condition on an
 inbound connection whose sender reports the amount in whole won.

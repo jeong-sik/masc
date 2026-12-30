@@ -64,6 +64,10 @@ it('only offers binding recovery for the live failed worker that can accept it',
   fireEvent.click(screen.getByRole('button', { name: '관측 다시 요청' }))
   expect(retry).toHaveBeenCalledOnce()
   expect(refresh).not.toHaveBeenCalled()
+  view.rerender(panel({ ...failed, runtime_presence: 'retained', host_requests: blocked }, retry))
+  expect(screen.getByRole('status').textContent).toContain('종료')
+  expect(screen.queryByRole('button')).toBeNull()
+  expect(retry).toHaveBeenCalledOnce()
 })
 
 it('identifies a failed worker separately from the last known queue without leaking diagnostics', () => {

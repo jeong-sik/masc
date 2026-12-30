@@ -190,7 +190,7 @@ describe('AddonsTab per-addon detach & observe busy scoping', () => {
     fireEvent.click(moduleBtn()!)
 
     const observeBtn = () => screen.getByRole<HTMLButtonElement>('button', {
-      name: phase === 'attached' ? /상태 갱신|갱신하는 중…/ : '관측 다시 요청',
+      name: phase === 'attached' ? /상태 갱신|갱신하는 중…/ : /관측 다시 요청|관측 요청 중…/,
     })
     await waitFor(() => expect(observeBtn()).toBeTruthy())
     if (phase === 'failed') {
@@ -205,12 +205,14 @@ describe('AddonsTab per-addon detach & observe busy scoping', () => {
     expect(observePosts).toEqual(['worker-a'])
     expect(observeBtn().disabled).toBe(true)
     expect(observeBtn().getAttribute('aria-busy')).toBe('true')
+    if (phase === 'failed') expect(observeBtn().textContent).toContain('관측 요청 중')
 
     await act(async () => {
       finishObserve!(json({ error: 'observe timeout' }, 503))
     })
     await waitFor(() => expect(observeBtn().disabled).toBe(false))
     expect(observeBtn().getAttribute('aria-busy')).toBe('false')
+    if (phase === 'failed') expect(observeBtn().textContent).toContain('관측 다시 요청')
     expect(observePosts).toEqual(['worker-a'])
   })
 })

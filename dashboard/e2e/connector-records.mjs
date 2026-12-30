@@ -166,7 +166,7 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await press(readAgain)
   const recovered = mention.getByText('Slack 멘션 · 재접수 확인', { exact: true })
   await recovered.waitFor()
-  if (!await mention.evaluate(element => element.open)) await press(recovered)
+  assert(await mention.evaluate(element => element.open), 'Refreshing should keep the Slack receipt details open')
   await mention.getByText(/같은 멘션 접수/).waitFor()
   assert.equal(await settings.count(), 0)
   await capture(page, size + '-connector-mention-received')

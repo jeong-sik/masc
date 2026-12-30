@@ -1133,7 +1133,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               returnToStart()
             }}
             onReject=${() => patch({ outcome: filters.outcome === 'rejected' ? undefined : 'rejected' })} />`}
-        ${slackMentionChecks?.length && !linked && !directWebhook
+        ${!personal && !linked && !directWebhook
           ? html`<${SlackMentionChecks} checks=${slackMentionChecks} filters=${filters} refresh=${refreshReceipts} />` : null}
         ${notice}
         ${preferences?.saveFailed && html`<span role="status" className="ct-partial">이 기기에 보기 설정을 저장할 수 없습니다.</span>`}

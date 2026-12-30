@@ -1,5 +1,5 @@
 import type { SshPool } from './sandboxes-model'
-import type { LinkedWorker, PoolView, RunningWorker, WorkspaceGuest } from './workspace-pool'
+import type { LinkedWorker, PoolView, RunningWorker, WorkspaceGuest, WorkspaceReceipt } from './workspace-pool'
 
 type Worker = RunningWorker | LinkedWorker
 type Binding = { keeper: string; pool: SshPool }
@@ -92,6 +92,14 @@ export type Filter = 'all' | 'running' | 'unmatched'
 export type Order = 'state' | 'cpu_cores' | 'rss_bytes' | 'age_sec'
 export type Query = { filter: Filter; text: string; order: Order }
 
+// A linked account can be shared by different MASC installations. Only the
+// managed worker can join a grant to a channel sent by this server.
+export function routeReceipts(managed: boolean, row: Route): readonly WorkspaceReceipt[] {
+  const guest = row.guest
+  if (!managed || row.kind === 'check' || guest?.state !== 'running' || !guest.generation) return []
+  return guest.requests?.length ? guest.requests : guest.last_request ? [guest.last_request] : []
+}
+
 function accepts(row: Route, filter: Filter): boolean {
   return filter === 'all' || (row.guest?.state === 'running' && (filter === 'running' || row.kind === 'label'))
 }
@@ -111,7 +119,9 @@ export function selectGroups(groups: readonly WorkerGroup[], { filter, text, ord
   return groups.flatMap(g => {
     const workerMatch = !term || matches(g.host.name) || g.endpoints.some(matches)
     const routes = g.routes.filter(r => accepts(r, filter)
-      && (workerMatch || matches(r.keeper) || matches(r.guest?.id) || matches(r.guest?.generation)))
+      && (workerMatch || matches(r.keeper) || matches(r.guest?.id) || matches(r.guest?.generation)
+        || routeReceipts(g.managed, r).some(call =>
+          matches(call.task_id ?? undefined) || matches(call.tool ?? undefined) || call.goal_ids?.some(matches))))
       .sort(compare)
     if (!routes.length && (filter !== 'all' || !workerMatch)) return []
     return [{ ...g, routes }]

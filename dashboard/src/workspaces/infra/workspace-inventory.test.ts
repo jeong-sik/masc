@@ -8,7 +8,9 @@ import type { SshPool } from './sandboxes-model'
 import { FirecrackerWorkspaces } from './firecracker-workspaces'
 import { WorkspaceConsole } from './workspace-console'
 import { addPoint, inventory, selectGroups } from './workspace-inventory'
-import type { LinkedWorker, PoolView, RunningWorker, WorkspaceGuest } from './workspace-pool'
+import { additionalGuests } from './workspace-capacity'
+import { bucketHistory } from './workspace-history'
+import type { LinkedWorker, PoolView, RunningWorker, WorkspaceCapacity, WorkspaceGuest, WorkspaceHistory } from './workspace-pool'
 
 const host = { cpus: 2, memory: 3072 * 2 ** 20, disk: 32 * 2 ** 30 } as const
 const metrics = {
@@ -47,7 +49,42 @@ const pools = [
   pool('lab', 'SHELL', ['beta']), pool('alias', 'SHELL', []), pool('different', 'SHELL', ['archive']),
 ]
 
+const capacity: WorkspaceCapacity = {
+  max_cpus: 2, max_memory_mib: 1024, guest_cpus: 1, guest_memory_mib: 512,
+  available_cpus: 0, available_memory_mib: 0, reserved_cpus: 1, reserved_memory_mib: 512,
+  busy: 1, starting: 0, releasing: 0, unconfirmed: 0, idle: 0, stopping: false,
+  queued_jobs: 1, running_jobs: 0, releasing_jobs: 0,
+}
+const hour = 3600
+const at = hour * 500000
+const history: WorkspaceHistory = {
+  since: at - 30 * hour + 100, interrupted: at - 25 * hour, as_of: at + 200,
+  hours: [
+    { at: at - 24 * hour, boots: 3, requests: 1, probes: 9, wait_ms: 710, busy_ms: 10000, idle_ms: 30000 },
+    { at: at - 23 * hour, boots: 2, requests: 2, probes: 1, wait_ms: 20, busy_ms: 1500, idle_ms: 3000 },
+    { at, boots: 1, requests: 1, probes: 0, wait_ms: 70, busy_ms: 1500, idle_ms: 0 },
+  ],
+}
+
 describe('Firecracker VM accounting', () => {
+  it('fits the configured VM size to both free resources after priority reservations', () => {
+    expect(additionalGuests(capacity)).toBe(0)
+    expect(additionalGuests({ ...capacity, available_cpus: 2, available_memory_mib: 511 })).toBe(0)
+    expect(additionalGuests({ ...capacity, available_cpus: 2, available_memory_mib: 768 })).toBe(1)
+    expect(additionalGuests({ ...capacity, guest_cpus: 2, available_cpus: 1, available_memory_mib: 1024 })).toBe(0)
+  })
+
+  it('uses the worker clock and distinguishes unrecorded, quiet and partial hours', () => {
+    const day = bucketHistory(history, 24)
+    expect(day).toMatchObject({ totals: { boots: 3, requests: 3, wait_ms: 90, probes: 1 }, interrupted: false })
+    expect(day.groups[1]).toMatchObject({ recorded: true, values: { boots: 0, requests: 0 } })
+    expect(day.groups.at(-1)).toMatchObject({ from: at, until: at + 200, values: { requests: 1 } })
+    const week = bucketHistory(history, 168)
+    expect(week).toMatchObject({ totals: { boots: 6, requests: 4, wait_ms: 800 }, interrupted: true, incomplete: true })
+    expect(week.groups[0]?.recorded).toBe(false)
+    expect(week.groups.at(-2)).toMatchObject({ recorded: true, from: history.since, values: { boots: 3 } })
+  })
+
   it('counts each running guest once and leaves a nonmatching name unassigned', () => {
     const data = inventory(base, pools, true)
     expect(data).toMatchObject({ total: 2, linked: 1, unmatched: 1, partial: false })
@@ -114,6 +151,59 @@ describe('VM inventory on the administrator screen', () => {
     }))
   })
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetAuthStateForTests() })
+
+  it('only links exact managed requests and makes the matching Task, Goal and tool searchable', async () => {
+    const call = { tool: 'Read', task_id: 'task-9', goal_ids: ['goal-1', 'goal-2'], turn_kind: 'direct', at } as const
+    const usage = { ...managed.usage, guests: [{ ...alpha, requests: [call] }] }
+    const foreign = { ...linked, usage: { ...linked.usage, guests: [{ ...other, users: 1,
+      requests: [{ ...call, task_id: 'another-task' }] }] } }
+    snapshot = { ...base, worker: { ...managed, linked: [foreign], usage } }
+    const ui = render(renderView(0))
+    const task = await screen.findByRole('link', { name: 'task-9' })
+    expect(task.getAttribute('href')).toBe('#/work/tasks/task-9')
+    expect(screen.getByRole('link', { name: 'goal-2' }).getAttribute('href')).toBe('#/work/goals/goal-2')
+    expect(screen.queryByRole('link', { name: 'another-task' })).toBeNull()
+    for (const value of ['TASK-9', 'goal-2', 'READ']) {
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value } })
+      expect(screen.queryByRole('button', { name: 'archive VM 상세' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'alpha VM 상세' })).toBeTruthy()
+    }
+    snapshot = { ...base, worker: { ...managed, usage: { ...usage,
+      guests: [{ ...alpha, users: 0, idle_left_sec: 25, requests: [], last_request: call }] } } }
+    ui.rerender(renderView(1))
+    await screen.findByText('마지막 실행 연결')
+    snapshot = base
+    ui.rerender(renderView(2))
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'task-9' })).toBeNull())
+    expect(calls).toEqual(['GET', 'GET', 'GET'])
+  })
+
+  it('keeps admission and hourly usage independent of VM counts, even if the list becomes unavailable', async () => {
+    snapshot = { ...base, worker: { ...managed, usage: { ...managed.usage, scheduler: { capacity, history } } } }
+    const ui = render(renderView(0))
+    const admission = await screen.findByRole('region', { name: '관리 풀 예약과 가용 자원' })
+    expect(within(admission).getByText('0대')).toBeTruthy()
+    const usage = screen.getByRole('region', { name: '관리 워커 사용 기록' })
+    expect(within(usage).getByText('30 ms')).toBeTruthy()
+    const slider = within(usage).getByRole('slider') as HTMLInputElement
+    fireEvent.change(slider, { target: { value: '0' } })
+    expect(slider.getAttribute('aria-valuetext')).toContain('기동 2회')
+    await click('7일')
+    expect(slider.max).toBe('6')
+    expect(slider.value).toBe('6')
+    expect(within(usage).getByText('200 ms')).toBeTruthy()
+    fireEvent.change(slider, { target: { value: '0' } })
+    expect(slider.getAttribute('aria-valuetext')).toContain('기록 시작 전')
+    expect(calls).toEqual(['GET'])
+    const free = { ...capacity, queued_jobs: 0, available_cpus: 1, available_memory_mib: 512 }
+    snapshot = { ...base, worker: { ...managed, usage: { ...managed.usage,
+      guests: null, scheduler: { capacity: free, history: null } } } }
+    ui.rerender(renderView(1))
+    await within(admission).findByText('1대')
+    expect(screen.queryByRole('slider')).toBeNull()
+    expect(screen.queryByRole('meter', { name: '실행 중인 VM' })).toBeNull()
+    expect(calls).toEqual(['GET', 'GET'])
+  })
 
   it('filters and opens real bindings locally without contacting a VM or changing fleet totals', async () => {
     render(renderView(0))

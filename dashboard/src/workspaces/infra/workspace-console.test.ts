@@ -144,6 +144,43 @@ describe('Firecracker setup in the workspace', () => {
     expect(writes).toEqual([])
   })
 
+  it('retires reviewed service upgrades across package changes and submits one explicit intent', async () => {
+    if (installed.worker?.state !== 'running') throw new Error('fixture')
+    const w = installed.worker
+    const idle = { ...w, usage: { ...w.usage, guests: [], worker_current: false, worker_hash: 'a'.repeat(64) } }
+    const update = '워커 서비스와 게스트 업데이트'
+    const confirm = '워커와 게스트 업데이트 후 점검'
+    view = { ...installed, server_started_at: 1788504000, server_pid: 700,
+      worker: { ...idle, usage: { ...idle.usage, guests: w.usage.guests } } }
+    const ui = render(surface(0))
+    await button('실행 점검')
+    expect(screen.queryByRole('button', { name: update })).toBeNull()
+    view = { ...view, worker: idle }
+    ui.rerender(surface(1))
+    await click(update)
+    await button(confirm)
+    expect(writes).toEqual([])
+    view = { ...view, worker: { ...idle, usage: { ...idle.usage, worker_hash: 'b'.repeat(64) } } }
+    ui.rerender(surface(2))
+    await waitFor(() => expect(screen.queryByRole('button', { name: confirm })).toBeNull())
+    await click(update)
+    await button(confirm)
+    view = { ...view, server_pid: 777 }
+    ui.rerender(surface(3))
+    await waitFor(() => expect(screen.queryByRole('button', { name: confirm })).toBeNull())
+    expect(writes).toEqual([])
+    await click(update)
+    await click(confirm)
+    await screen.findByRole('progressbar')
+    expect(writes).toEqual([{ action: 'update_worker', revision: 'installed' }])
+    view = { ...view, worker: idle, operation: { ...accepted, action: 'update_worker',
+      id: 'installed', phase: 'failed', finished_at: 1788504030, progress: { step: 'replaced' } } }
+    ui.rerender(surface(4))
+    await screen.findByRole('alert')
+    expect(screen.queryByRole('button', { name: confirm })).toBeNull()
+    expect(writes).toHaveLength(1)
+  })
+
   it('only offers an explicit shim update when the managed worker is idle and the matching binary is present', async () => {
     if (installed.worker?.state !== 'running') throw new Error('fixture')
     const w = installed.worker

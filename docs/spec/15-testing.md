@@ -301,8 +301,7 @@ insufficient to authorize empty history without revoking retained chat rows.
 Public 503 bodies use static refusal text; parser/provider fragments and host
 paths remain internal diagnostics.
 `test_keeper_autonomous_turn_source` covers a failed exact-run read, rejection
-of cache publication, and recovery after repair; the best-effort activity
-reader keeps its separate skip behavior.
+of cache publication, and recovery after repair.
 
 The strict transcript reader reuses the existing descriptor-bound 4 MiB physical
 reader; TurnRecord selection retains the existing retention window. Freshness

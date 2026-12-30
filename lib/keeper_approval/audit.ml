@@ -41,11 +41,8 @@ let audit_io_mutex = Cross_context_mutex.create ()
 
 let recent_resolved_history_limit = 20
 (* Resolved-history bounds. The wall-clock window is what an operator reasons
-   about ("the last day"); the row cap is what keeps one dashboard read from
-   parsing the whole audit store. The two are independent because the store
-   interleaves [resolved] rows with far more numerous [summary_updated] and
-   [pending] rows, so a row cap alone silently returns fewer decisions as
-   non-resolved traffic grows. Both bounds are reported to the caller. *)
+   about ("the last day"); the row limit is the size of one page. Both are
+   reported to the caller. *)
 let recent_resolved_max_limit = 200
 let recent_resolved_default_window_minutes = 1440
 let recent_resolved_min_window_minutes = 5
@@ -57,11 +54,12 @@ let recent_resolved_max_window_minutes = 10_080
    record exists to remove. *)
 type resolved_history =
   { resolved_rows : Yojson.Safe.t list (* newest first, at most [resolved_limit] *)
-  ; resolved_matched : int (* resolved decisions inside the window that were scanned *)
+  ; resolved_matched : int (* resolved decisions of the index inside the window *)
   ; resolved_limit : int
   ; resolved_window_minutes : int
   ; resolved_scan_exhausted : bool
-      (* the row cap stopped the scan before it reached the window start *)
+      (* the index keeps a Keeper's newest decisions only, and one it left out
+         is inside the window *)
   }
 
 (* The vocabulary of the [event] field in the approval audit log. Every writer

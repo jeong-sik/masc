@@ -70,3 +70,22 @@ type fake_pool_entry =
   }
 
 let with_xdg_data_home dir f = with_variable "XDG_DATA_HOME" dir f
+
+(* A permission request that names a tool by its title and kind alone. *)
+let allows_titled_call ~driver ~policy ~title ~kind =
+  let fields =
+    ("title", `String title)
+    :: Option.to_list
+         (Option.map
+            (fun kind -> "kind", `String (Runtime_acp_protocol.tool_kind_to_string kind))
+            kind)
+  in
+  let mcp_server_name =
+    match (policy : Runtime_acp_permission.permission_policy) with
+    | Allow_masc_mcp_only { mcp_server_name; _ }
+    | Allow_read_and_masc_mcp { mcp_server_name; _ } -> Some mcp_server_name
+    | Allow_all | Allow_host_image_generation | Deny_all -> None
+  in
+  Runtime_acp_permission.should_allow_tool_call ~policy
+    (Runtime_acp_tool_call.classify_tool_call_json ~driver ?mcp_server_name (`Assoc fields))
+;;

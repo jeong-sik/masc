@@ -1172,9 +1172,14 @@ let test_startup_recovery_keeps_settled_receipts_when_candidates_are_unreadable 
     Sys.mkdir ledger_path 0o700)
 ;;
 
-(* A Keeper that never restarts reaches the same gate on a drain. The prune
-   drops the consumed candidate's receipt, keeps the non-terminal one's, and
-   leaves a Running root running: only a restart cuts a run. *)
+(* No candidate row is behind this cursor, so only receipts can go. *)
+let prune_receipts ~base_path =
+  P.prune_settled_and_consumed_behind_cursor ~base_path ~keeper_name:"alpha" (0.0, None)
+;;
+
+(* A Keeper that never restarts prunes on a drain. The prune drops the consumed
+   candidate's receipt, releases the pending one's so that candidate can be
+   judged again, and leaves a Running root running: only a restart cuts a run. *)
 let test_drain_prune_drops_settled_receipts_and_keeps_running_roots () =
   with_temp_base "board-attention-partition-drain-settled-prune" @@ fun base_path ->
   ignore (settle_root ~base_path ~id:"candidate-consumed" ~recorded_at:1.0 ~consume_candidate:true : string);
@@ -1189,10 +1194,10 @@ let test_drain_prune_drops_settled_receipts_and_keeps_running_roots () =
   let running =
     claim ~base_path ~worker_epoch:(P.Worker_epoch.generate ()) ~now:5.0
   in
-  Alcotest.(check int)
-    "one receipt is dropped"
-    1
-    (ok "prune on a drain" (P.prune_settled_receipts ~base_path ~keeper_name:"alpha"));
+  Alcotest.(check (pair int (result int string)))
+    "both receipts are dropped and no candidate row is"
+    (2, Ok 0)
+    (ok "prune on a drain" (prune_receipts ~base_path));
   let remaining = ok "load after prune" (P.load ~base_path ~keeper_name:"alpha") in
   let state_of candidate_id =
     List.find_map
@@ -1201,18 +1206,18 @@ let test_drain_prune_drops_settled_receipts_and_keeps_running_roots () =
       remaining
   in
   (match state_of pending_id with
-   | Some (P.Settled _) -> ()
-   | Some (P.Ready | P.Running _ | P.Completed _ | P.Failed _ | P.Blocked _) | None ->
-     Alcotest.fail "the non-terminal candidate lost its settled receipt");
+   | None -> ()
+   | Some (P.Ready | P.Running _ | P.Settled _ | P.Completed _ | P.Failed _ | P.Blocked _) ->
+     Alcotest.fail "a pending candidate stayed pinned behind its settled receipt");
   (match state_of running.P.candidate_id with
    | Some (P.Running _) -> ()
    | Some (P.Ready | P.Settled _ | P.Completed _ | P.Failed _ | P.Blocked _) | None ->
      Alcotest.fail "a drain prune released or dropped a Running root");
-  Alcotest.(check int) "two partitions remain" 2 (List.length remaining);
-  Alcotest.(check int)
+  Alcotest.(check int) "one partition remains" 1 (List.length remaining);
+  Alcotest.(check (pair int (result int string)))
     "a second prune has nothing to drop"
-    0
-    (ok "prune again" (P.prune_settled_receipts ~base_path ~keeper_name:"alpha"))
+    (0, Ok 0)
+    (ok "prune again" (prune_receipts ~base_path))
 ;;
 
 let test_drain_prune_keeps_settled_receipts_when_candidates_are_unreadable () =
@@ -1225,7 +1230,7 @@ let test_drain_prune_keeps_settled_receipts_when_candidates_are_unreadable () =
     Alcotest.(check int)
       (name ^ ": nothing is dropped")
       0
-      (ok ("prune with " ^ name) (P.prune_settled_receipts ~base_path ~keeper_name:"alpha"));
+      (fst (ok ("prune with " ^ name) (prune_receipts ~base_path)));
     match ok "load after prune" (P.load ~base_path ~keeper_name:"alpha") with
     | [ ({ P.state = P.Settled _; _ } as kept) ] ->
       Alcotest.(check string) (name ^ ": the settled receipt stays") candidate_id kept.P.candidate_id

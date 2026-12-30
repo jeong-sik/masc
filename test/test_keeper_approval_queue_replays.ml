@@ -28,35 +28,20 @@ let test_boot_replay_does_not_record_the_decision_again () =
        (match aq_resolve ~base_path ~id ~decision:Rule_types.Decision.Approve with
         | Ok () -> ()
         | Error error -> Alcotest.fail (AQ.resolve_error_to_string error));
-       let resolved_rows_for_id () =
-         let history =
-           Keeper_approval.Audit.list_recent_resolved
-             ~base_path
-             ~now_ts:(Unix.gettimeofday ())
-             ~window_minutes:60
-             ()
-           |> resolved_history_exn
-         in
-         let open Yojson.Safe.Util in
-         List.length
-           (List.filter
-              (fun row -> String.equal (row |> member "id" |> to_string) id)
-              history.resolved_rows)
-       in
        Alcotest.(check int) "the decision is on the ledger once" 1
-         (resolved_rows_for_id ());
+         (resolved_rows_for_approval ~base_path id);
        AQ.For_testing.reset_runtime_state ();
        let report = install_exn ~base_path in
        Alcotest.(check int) "the boot replayed the delivery" 1
          report.replayed_deliveries;
        Alcotest.(check int) "the replay did not record a second decision" 1
-         (resolved_rows_for_id ());
+         (resolved_rows_for_approval ~base_path id);
        AQ.For_testing.reset_runtime_state ();
        let report = install_exn ~base_path in
        Alcotest.(check int) "a second boot replays it again" 1
          report.replayed_deliveries;
        Alcotest.(check int) "and still records nothing new" 1
-         (resolved_rows_for_id ()))
+         (resolved_rows_for_approval ~base_path id))
 ;;
 
 (* A keeper meta file that is not JSON makes the durable wake enqueue fail

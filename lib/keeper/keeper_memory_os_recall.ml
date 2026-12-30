@@ -449,21 +449,6 @@ let render_if_enabled_for_workspace_with_delivered
        ())
 ;;
 
-let render_if_enabled ?artifact_reader_available ?memory_search_route
-    ~config ~meta ~keepers_dir ~keeper_id ~now () =
-  Option.map
-    (fun rendered -> rendered.text)
-    (render_if_enabled_with_delivered
-       ?artifact_reader_available
-       ?memory_search_route
-       ~config
-       ~meta
-       ~keepers_dir
-       ~keeper_id
-       ~now
-       ())
-;;
-
 let retire_after_turn_settlement ?clock ~keepers_dir ~keeper_id ~settlement ~delivered () =
   match settlement with
   | Turn_not_committed -> Ok 0

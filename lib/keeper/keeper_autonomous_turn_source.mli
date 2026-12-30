@@ -27,20 +27,7 @@ val snapshot_has_records : snapshot -> bool
 val project_snapshot_result :
   config:Workspace.config -> keeper_name:string -> snapshot ->
   (turn list, string) result
-(** Project a previously read snapshot using the same optional exact-run and
-    execution-link evidence rules as {!load_recent}. Missing/retired run
-    evidence remains absent. Actual trace inspection/read/parse failures, store
-    reads and invalid TurnRecords cannot become an empty successful history. *)
-
-val load_recent :
-  config:Workspace.config ->
-  keeper_name:string ->
-  ?limit:int ->
-  ?since:float ->
-  unit ->
-  turn list
-(** Returns exact-run autonomous turns oldest-first. [Autonomous] records with
-    no exact run are a typed absence and are skipped without a warning.
-    Strictly incompatible records, unexpectedly missing/non-regular referenced
-    traces, and failed run summaries are logged and skipped. There is no legacy
-    decoder or fallback classifier. *)
+(** The exact-run autonomous turns of a previously read snapshot, oldest first.
+    A record with no exact run, a trace outside the Keeper's store, a missing
+    or retired trace and a trace of another run are absent. A trace that cannot
+    be inspected, read or parsed is an [Error], never a shorter history. *)

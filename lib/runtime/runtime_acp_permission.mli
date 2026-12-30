@@ -56,8 +56,4 @@ val should_allow_tool_call
     calls unless the caller proves {!Runtime_acp_driver.Single_pinned_server} isolation from a
     live client handle via {!Runtime_acp_connection.mcp_server_isolation}. *)
 
-val should_allow_permission :
-  driver:Runtime_acp_driver.driver -> policy:permission_policy -> title:string ->
-  kind:Runtime_acp_protocol.tool_kind option -> bool
-
 val choose_permission_option : allow:bool -> Yojson.Safe.t list -> string option

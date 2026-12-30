@@ -505,7 +505,7 @@ let turn_of_record ~config ~keeper_name ~execution_rows ~previous ~used
 
 type projection = { turns : turn list; unavailable : string option }
 
-let project_records ~config ~keeper_name ?since records =
+let project_records ~config ~keeper_name records =
     let execution_ids = records
       |> List.filter (fun (record : Turn_record.t) ->
         String.equal record.keeper keeper_name && record.turn_kind = Turn_record.Autonomous)
@@ -551,10 +551,7 @@ let project_records ~config ~keeper_name ?since records =
         ([], None) records
     in
     with_run_tables (fun () -> Hashtbl.replace run_readings dir used);
-    let turns = List.rev turns_rev |> List.filter (fun turn ->
-      match since with
-      | Some cutoff -> Float.compare turn.started_at cutoff > 0
-      | None -> true)
+    let turns = List.rev turns_rev
       |> List.stable_sort (fun left right -> Float.compare left.started_at right.started_at) in
     { turns; unavailable }
 ;;
@@ -597,29 +594,4 @@ let project_snapshot_result ~config ~keeper_name snapshot =
   match projection.unavailable with
   | None -> Ok projection.turns
   | Some detail -> Error detail
-;;
-
-let load_recent ~config ~keeper_name ?(limit = default_limit) ?since () =
-  match Dated_jsonl.Reader.read_recent_result (read_store config keeper_name) (max 1 limit) with
-  | Error error ->
-    Log.Keeper.warn ~keeper_name
-      "autonomous turn source: cannot read current turn-record store: %s"
-      (Dated_jsonl.read_error_to_string error);
-    []
-  | Ok entries ->
-    let records = entries |> List.filter_map (function
-      | Dated_jsonl.Malformed_json { path; line_number; detail } ->
-        Log.Keeper.warn ~keeper_name
-          "autonomous turn source: malformed current turn record path=%s line=%s: %s"
-          path
-          (Option.fold ~none:"unknown" ~some:string_of_int line_number) detail;
-        None
-      | Dated_jsonl.Parsed json ->
-        (match Turn_record.of_json json with
-         | Ok record -> Some record
-         | Error error ->
-           Log.Keeper.warn ~keeper_name
-             "autonomous turn source: incompatible current turn record skipped: %s" error;
-           None)) in
-    (project_records ~config ~keeper_name ?since records).turns
 ;;

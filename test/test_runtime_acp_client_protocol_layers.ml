@@ -1658,14 +1658,14 @@ let test_implicit_mcp_kind_multi_server_isolation () =
        { name = Some "keeper_skill"; kind = Some Runtime_acp_protocol.Tool_vendor_mcp; _ } -> ()
    | _ -> fail "expected Mistral_vibe bare keeper_skill + kind=mcp to classify as Native_tool");
   check bool "unqualified Tool_vendor_mcp denied on Mistral_vibe (Shared_or_multi_server)" false
-    (Runtime_acp_permission.should_allow_permission
+    (allows_titled_call
        ~driver:Mistral_vibe
        ~policy
        ~title:"keeper_skill"
        ~kind:(Some Tool_vendor_mcp));
   check bool "unqualified Tool_vendor_mcp fails closed on Antigravity without live Single_pinned_server proof"
     false
-    (Runtime_acp_permission.should_allow_permission
+    (allows_titled_call
        ~driver:Antigravity
        ~policy
        ~title:"keeper_skill"

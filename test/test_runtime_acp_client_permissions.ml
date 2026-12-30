@@ -230,7 +230,7 @@ let test_muse_permission_grammar () =
   List.iter
     (fun title ->
        check bool ("another driver's grammar " ^ title ^ " is rejected") false
-         (Runtime_acp_permission.should_allow_permission
+         (allows_titled_call
             ~driver:Runtime_acp_driver.Muse_code
             ~policy:mcp_only
             ~title
@@ -454,7 +454,7 @@ let test_build_argv_and_strict_permission_posture () =
     Runtime_acp_permission.Allow_read_and_masc_mcp
       { mcp_server_name = "masc"; allowed_tool_names; read_roots = [] }
   in
-  let allow = Runtime_acp_permission.should_allow_permission in
+  let allow = allows_titled_call in
   (* Driver-scoped explicit-server positive MASC MCP identities *)
   List.iter
     (fun (driver, title, kind) ->
@@ -623,7 +623,7 @@ let test_antigravity_acp_mcp_permission_and_call_mcp_tool () =
       ; allowed_tool_names = [ "keeper_memory_search"; "masc_probe_ping" ]
       }
   in
-  let allow = Runtime_acp_permission.should_allow_permission ~driver:Antigravity in
+  let allow = allows_titled_call ~driver:Antigravity in
   let classify =
     Runtime_acp_tool_call.classify_tool_call_json
       ~driver:Antigravity

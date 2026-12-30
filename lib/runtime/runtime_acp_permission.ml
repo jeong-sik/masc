@@ -148,29 +148,6 @@ let should_allow_tool_call
      | Runtime_acp_protocol.Mcp_tool _ | Runtime_acp_protocol.Managed_mcp_schema_read _ | Runtime_acp_protocol.Host_session_tool _ -> false)
 ;;
 
-let should_allow_permission ~driver ~policy ~title ~kind =
-  let mcp_server_name =
-    match policy with
-    | Allow_masc_mcp_only { mcp_server_name; _ }
-    | Allow_read_and_masc_mcp { mcp_server_name; _ } -> Some mcp_server_name
-    | Allow_all | Allow_host_image_generation | Deny_all -> None
-  in
-  let wire =
-    { Runtime_acp_tool_frame.tool_call_id = ""
-    ; title = String_util.option_trim (Some title)
-    ; name = None
-    ; kind
-    ; meta_server_name = None
-    ; meta_tool_name = None
-    ; checkpoint = None
-    ; raw_input = None
-    ; locations = []
-    }
-  in
-  let identity = Runtime_acp_tool_call.classify_tool_call ~driver ?mcp_server_name wire in
-  should_allow_tool_call ~policy identity
-;;
-
 (* ── Permission policy evaluation for session/request_permission ──────────── *)
 
 type permission_option_kind =

@@ -1089,7 +1089,6 @@ let recover_for_process_start ~now ~base_path ~keeper_name =
    and the candidate id of every partition row that remains on disk (including
    any unpruned [Settled] receipt). *)
 let prune_settled_receipts_locked
-      ~release_pending_mutual_pin
       ~entry
       ~ledger_path
       ~base_path
@@ -1128,7 +1127,7 @@ let prune_settled_receipts_locked
       let view = view_partitions current in
       let gate =
         settled_receipt_gate
-          ~release_pending_mutual_pin
+          ~release_pending_mutual_pin:true
           ~base_path
           ~keeper_name
           view
@@ -1189,25 +1188,6 @@ let prune_settled_receipts_locked
           Ok (removed, surviving_ids))
 ;;
 
-(* Startup recovery is not the only place a settled receipt can go: a Keeper
-   that stays up drains for its whole run, and each judgment it settles would
-   otherwise leave one row until the next restart. This applies the same gate
-   on a drain, without releasing [Running] roots, which only a restart cuts. *)
-let prune_settled_receipts ~base_path ~keeper_name =
-  let ledger_path = path ~base_path ~keeper_name in
-  run_blocking "board-attention-partition-settled-prune" (fun () ->
-    let entry = cache_entry ledger_path in
-    Stdlib.Mutex.protect entry.mutation_mutex (fun () ->
-      Result.map
-        fst
-        (prune_settled_receipts_locked
-           ~release_pending_mutual_pin:false
-           ~entry
-           ~ledger_path
-           ~base_path
-           ~keeper_name)))
-;;
-
 (* Hold [entry.mutation_mutex] across both prunes (lock order: partition then
    candidate, matching [ensure_current_roots]). Dropping [Settled] receipts
    first while retaining every surviving partition row's candidate ensures a
@@ -1220,7 +1200,6 @@ let prune_settled_and_consumed_behind_cursor ~base_path ~keeper_name cursor =
     Stdlib.Mutex.protect entry.mutation_mutex (fun () ->
       let* receipts_removed, surviving_candidate_ids =
         prune_settled_receipts_locked
-          ~release_pending_mutual_pin:true
           ~entry
           ~ledger_path
           ~base_path

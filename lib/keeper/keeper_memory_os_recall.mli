@@ -11,7 +11,8 @@
     superseded current artifact pin, preserving dated history. *)
 
 (** Render only the ordinary snapshot. Kept as the focused ordinary-store
-    projection; production prompt assembly calls [render_if_enabled]. *)
+    projection; prompt assembly calls
+    {!render_if_enabled_for_workspace_with_delivered}. *)
 val render_context
   :  keepers_dir:string
   -> keeper_id:string
@@ -101,17 +102,6 @@ val render_if_enabled_for_workspace_with_delivered
   -> now:float
   -> unit
   -> (string * rendered_recall) option
-
-val render_if_enabled
-  :  ?artifact_reader_available:bool
-  -> ?memory_search_route:Keeper_request_tool_access.route
-  -> config:Workspace.config
-  -> meta:Keeper_meta_contract.keeper_meta
-  -> keepers_dir:string
-  -> keeper_id:string
-  -> now:float
-  -> unit
-  -> string option
 
 (** Post-commit retirement gate. Retires
     [delivered] invalidations via

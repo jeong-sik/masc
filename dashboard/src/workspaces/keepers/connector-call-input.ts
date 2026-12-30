@@ -2,6 +2,7 @@ import { html } from '../../lib/html'
 import { Tag } from 'lucide-react'
 import { asRecord } from '../../lib/json-coerce'
 import { redactJsonValue } from '../../components/primitives/structured-payload'
+import { gmailThreadLabel } from './connector-mail'
 
 // A call that changes something, such as labelling a mail thread, often
 // answers a success with `{}`. Then what it sent is the only record of what
@@ -21,11 +22,11 @@ export function callInputFields(input: unknown): readonly (readonly [string, unk
 }
 
 export function CallInput({ fields, tool }: { readonly fields: readonly (readonly [string, unknown])[]; tool: string }) {
-  const labels = tool === 'gmail_label_thread' || tool === 'gmail_unlabel_thread'
+  const labels = gmailThreadLabel(tool)
   return html`<div>
     ${labels && html`<p className="ct-label-request">
       <${Tag} size=${15} aria-hidden="true" />
-      <strong>${tool === 'gmail_label_thread' ? '라벨 추가 요청' : '라벨 제거 요청'}</strong>
+      <strong>${labels.request}</strong>
       변경 후 라벨 목록은 응답에 없습니다.
     </p>`}
     <dl className="ct-call-input" aria-label="보낸 값">

@@ -1,5 +1,4 @@
 import { useId, type ReactNode, type RefObject } from 'react'
-import { createPortal } from 'react-dom'
 import { ChevronDown, ChevronRight, ChevronUp, MessageCircleQuestion, X } from 'lucide-react'
 import { DialogOverlay } from '../../components/common/dialog'
 import { html } from '../../lib/html'
@@ -8,7 +7,7 @@ import { eventStatus, ServiceMark } from './connector-timeline-event'
 import { rowKeeper } from './connector-timeline-model'
 import { useTimelineDock } from './connector-timeline-questions'
 import { TimelineStamp, type TimelineSelection } from './connector-timeline-selection'
-import { leadingRow, streamItemId, type StreamItem } from './connector-timeline-turns'
+import { leadingRow, type StreamItem } from './connector-timeline-turns'
 import './connector-timeline-reader.css'
 
 function members(item: StreamItem) {
@@ -91,8 +90,8 @@ export function OutputLine({ item, current, onOpen, names }: {
   </div>`
 }
 
-export function OutputPanel({ view, item, previous, next, close, selection, children }: {
-  view: RefObject<HTMLElement | null>; item: StreamItem; previous?: () => void; next?: () => void
+export function OutputPanel({ view, item, readingId, previous, next, close, selection, children }: {
+  view: RefObject<HTMLElement | null>; item: StreamItem; readingId: string; previous?: () => void; next?: () => void
   close: () => void; selection: TimelineSelection; children: ReactNode
 }) {
   const title = useId()
@@ -105,7 +104,8 @@ export function OutputPanel({ view, item, previous, next, close, selection, chil
     if (!count && keeper) selection.change(keeper, members(item), true)
     selection.setOpen(true)
   }
-  const panel = html`<${DialogOverlay} modal=${modal} labelledBy=${title} onClose=${close}
+  // Keep the same subtree when resizing between a side panel and a sheet.
+  return html`<${DialogOverlay} modal=${modal} labelledBy=${title} onClose=${close}
     overlayClass=${modal ? 'ct-output-overlay' : 'ct-output-side'} panelClass="ct-output-dialog">
     <div className="ct-output-shell" style=${height === null ? undefined : { height }}>
       <header>
@@ -114,7 +114,7 @@ export function OutputPanel({ view, item, previous, next, close, selection, chil
         <button type="button" disabled=${!next} onClick=${next} aria-label="다음 기록"><${ChevronDown} size=${17} aria-hidden="true" /></button>
         <button type="button" onClick=${close} aria-label="기록 상세 닫기"><${X} size=${17} aria-hidden="true" /></button>
       </header>
-      <div className="ct-view ct-output-body" key=${streamItemId(item)}>
+      <div className="ct-view ct-output-body" key=${readingId}>
         <div className="ct-list">${children}</div>
       </div>
       ${canAsk && html`<footer>
@@ -125,5 +125,4 @@ export function OutputPanel({ view, item, previous, next, close, selection, chil
       </footer>`}
     </div>
   <//>`
-  return modal ? createPortal(panel, document.body) : panel
 }

@@ -475,6 +475,21 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     if (reader?.id && readerIndex < 0) setReader({ id: null })
   }, [reader, readerIndex])
   const readingId = reading && reader?.id
+  const returnToRow = useRef<HTMLButtonElement | null>(null)
+  const closeReader = () => {
+    returnToRow.current = start.current?.querySelector<HTMLButtonElement>('.ct-output-line [aria-current]') ?? null
+    setReader({ id: null })
+  }
+  useEffect(() => {
+    // DialogOverlay restores its original opener on unmount. An explicit
+    // close after navigating should instead return to the last record read.
+    const target = returnToRow.current
+    returnToRow.current = null
+    if (!readingId && target?.isConnected) {
+      target.focus({ preventScroll: true })
+      target.scrollIntoView?.({ block: 'nearest' })
+    }
+  }, [readingId])
   useLayoutEffect(() => {
     if (readingId) start.current?.querySelector('.ct-output-line [aria-current]')?.scrollIntoView?.({ block: 'nearest' })
   }, [readingId])
@@ -744,7 +759,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     cited=${row.id === origin} open=${rowOpen(row)} toggle=${() => toggleDetail(row)} />`
   const renderItem = (item: StreamItem, open: boolean) => {
     if (item.kind === 'row') return renderEvent(item.row)
-    const toggle = () => browsing ? setReader({ id: null }) : toggleGroup(item)
+    const toggle = () => browsing ? closeReader() : toggleGroup(item)
     if (item.kind === 'chat') return html`<${ConversationCard}
       group=${item} services=${services} names=${accounts?.personal} personal=${personal}
       compact=${compact && !browsing} byOccurrence=${timeBasis === 'occurred'} newestFirst=${!filters.oldest}
@@ -1150,10 +1165,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       } : undefined} />
     </div>
     <${TimelineQuestions} selection=${selection} view=${start} reveal=${reveal} loaded=${loadedIds} />
-    ${reading && html`<${OutputPanel} view=${start} item=${reading} selection=${selection}
+    ${reading && readingId && html`<${OutputPanel} view=${start} item=${reading} readingId=${readingId} selection=${selection}
       previous=${readerIndex > 0 ? () => readItem(ordered[readerIndex - 1]!) : undefined}
       next=${readerIndex + 1 < ordered.length ? () => readItem(ordered[readerIndex + 1]!) : undefined}
-      close=${() => setReader({ id: null })}>${renderItem(reading, true)}<//>`}
+      close=${closeReader}>${renderItem(reading, true)}<//>`}
     <//>
   `
 }

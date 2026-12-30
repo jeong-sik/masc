@@ -399,7 +399,7 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
         ${result.page?.more && html`<p>다음 페이지가 있습니다.</p>`}
         ${result.items.length > 0 && html`
           <${ConnectorItemViews} items=${result.items} service=${service} selection=${selection} inTimeline=${inTimeline}>
-            ${inTimeline && (service === 'railway' || service === 'datadog') && result.items.every(item => item.kind === 'log')
+            ${inTimeline && result.items.every(item => item.kind === 'log')
               ? html`<${LogOutput} items=${result.items} pageSize=${PREVIEW_ROWS} />`
               : html`<${Cards} items=${result.items} service=${service} />`}
           <//>

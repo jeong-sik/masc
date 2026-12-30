@@ -95,7 +95,7 @@ describe('Timeline output provenance', () => {
       resultType: 'rows', warnings: ['partial window'], environment: { name: 'staging' },
       rows: { columns: [{ name: 'message' }, { name: 'level' }, { name: 'timestamp' }],
         rows: [['no error found', 'info', '12:10:04.3'], ['upstream timeout', 'ERROR', '12:10:04.4'],
-          ['fatal', null, '12:10:04.5']], hasMore: { newer: false, older: true } },
+          ['fatal', null, '12:10:04.5'], ['service offline', 'emergency', '12:10:04.6']], hasMore: { newer: false, older: true } },
     }
     const content = JSON.stringify({ resultType: 'complete', content: [], structuredContent: result })
     vi.stubGlobal('fetch', async () => page(content))
@@ -103,6 +103,7 @@ describe('Timeline output provenance', () => {
     const filter = await view.findByRole('button', { name: /오류만/ })
     fireEvent.click(filter)
     expect(view.getByText('upstream timeout')).toBeTruthy()
+    expect(view.getByText('service offline')).toBeTruthy()
     expect(view.getByText('12:10:04.4')).toBeTruthy()
     expect(view.queryByText('no error found')).toBeNull()
     expect(view.queryByText('fatal')).toBeNull()

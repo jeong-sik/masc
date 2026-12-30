@@ -137,11 +137,21 @@ let make spec =
       ~qualifiers:[ base_path_segment base_path ]
   | Docker_persistent { keeper_name; network_mode; base_path; launch; user_identity_dir } ->
     let key = Keeper_sandbox_docker_launch.configuration_key launch in
+    (* The Docker network and not the mode: a container keeps the network it
+       was created on, so one that an earlier version put on another network
+       under the same mode must have another name. *)
+    let network =
+      match Keeper_sandbox_runtime_setup.docker_network_args network_mode with
+      | Ok ((_ : string list), network) -> network
+      (* A refused mode starts no container. The mode still tells the name
+         apart from the others. *)
+      | Error (_ : string) -> Keeper_types_profile_sandbox.network_mode_to_string network_mode
+    in
     spell
       ~prefix:"masc-keeper-docker"
       ~keeper_segment:(Workspace_utils.safe_filename keeper_name)
       ~qualifiers:
-        [ Keeper_types_profile_sandbox.network_mode_to_string network_mode
+        [ network
         ; base_path_segment base_path
         ; Agent_core_sha256.hex (key ^ "\000" ^ user_identity_dir)
         ]

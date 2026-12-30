@@ -132,9 +132,9 @@ let image t =
    one point that knows the keeper is gone for good rather than between
    turns.
 
-   The network mode is part of the name because it is part of [docker run]:
-   a keeper whose network config changed must not adopt a container wired to
-   the old network. The resolved image reference is also part of the
+   The Docker network is part of the name because it is part of [docker run]:
+   a keeper whose network changed must not adopt a container wired to the old
+   one. The resolved image reference is also part of the
    coordinate: a newly promoted build must not adopt the old image. This
    distinguishes references, not mutations behind the same tag. The resource
    arguments belong to the same coordinate because starting a stopped guest

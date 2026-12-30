@@ -2717,9 +2717,9 @@ let test_docker_network_args_follow_masc_policy () =
   let args_inherit, label_inherit =
     docker_network_args_exn Keeper_types_profile_sandbox.Network_inherit
   in
-  Alcotest.(check (list string)) "network inherit uses host network (#10431)"
-    [ "--network"; "host" ] args_inherit;
-  Alcotest.(check string) "network inherit label" "inherit" label_inherit
+  Alcotest.(check (list string)) "network inherit is Docker's bridge"
+    [ "--network"; "bridge" ] args_inherit;
+  Alcotest.(check string) "network inherit label" "bridge" label_inherit
 
 (* The listing is parsed by column, not by substring: a network whose name
    contains the policy network's must not read as it already existing, or a

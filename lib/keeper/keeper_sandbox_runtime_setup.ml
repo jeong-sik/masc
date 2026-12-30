@@ -273,11 +273,12 @@ let docker_label_args
 let docker_network_args = function
   | Keeper_types_profile_sandbox.Network_none -> Ok ([ "--network"; "none" ], "none")
   | Keeper_types_profile_sandbox.Network_inherit ->
-    (* Host network — matches the variant name and the docstring on
-         [keeper_types_profile.ml:20-24]. Empty args
-         (docker default) gives bridge mode rather than the requested host
-         network namespace. *)
-    Ok ([ "--network"; "host" ], "inherit")
+    (* Docker's own bridge, the counterpart of the NAT that [inherit] is on
+       Apple Container. Measured 2026-12-30 on Docker 29.9.2 with the flags of
+       a Keeper's container: [git ls-remote] against github.com answers on
+       [bridge] as on [host], and a listener on the 127.0.0.1 of the Docker
+       host is reached from [host] and refused from [bridge]. *)
+    Ok ([ "--network"; "bridge" ], "bridge")
   | Keeper_types_profile_sandbox.Network_policy ->
     (* Docker can create an [--internal] network, so the shape is plausible
        here. It has not been measured whether the guest can still reach a

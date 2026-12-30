@@ -125,8 +125,8 @@ let network_mode_behaviour = function
     "the guest has no network. A web search, a git push, or any HTTP call \
      inside it fails."
   | Keeper_types_profile_sandbox.Network_inherit ->
-    "the guest uses the network supplied by its host. A Docker container on Linux \
-     shares the host's own network and reaches what listens on its 127.0.0.1. \
+    "the guest uses the network supplied by its host. A Docker container is on \
+     Docker's bridge network and does not reach what listens only on the host's 127.0.0.1. \
      Firecracker needs a dedicated TAP and guest address."
   | Keeper_types_profile_sandbox.Network_policy ->
     "Apple Container and Firecracker use the Keeper's CONNECT proxy. \

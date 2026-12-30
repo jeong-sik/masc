@@ -504,11 +504,10 @@ let test_container_removal_reclaims_anonymous_volumes () =
     tail
 ;;
 
-(* An earlier version mounted the account files from the tree that the Keeper
-   writes, and Docker looks a mount up again, by its name, at each start. The
-   container that it made has another name: this version's without the folder of
-   those files. It stays as it was, and the Keeper gets a new one. *)
-let test_a_container_of_an_earlier_version_is_not_used ~earlier_runs () =
+(* A container [earlier_of name] that an earlier version made under the same
+   settings stays as it was, and the Keeper gets a new one, [name]. Answers the
+   arguments of the [docker run] that made it. *)
+let check_an_earlier_container_is_not_used ~earlier_runs ~network_mode ~earlier_of =
   let script = {|#!/bin/sh
 state_dir="$(dirname "$0")"
 printf '%s\n' "$*" >> "$MASC_KEEPER_TEST_DOCKER_LOG"
@@ -541,11 +540,12 @@ esac
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "false" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_CLEANUP_ENABLED" "false" @@ fun () ->
   let image = "fixture:earlier-version" in
-  let runtime = Keeper_turn_sandbox_runtime.create ~config ~meta ~image:(Ok image) () in
-  let name = Keeper_turn_sandbox_runtime.For_testing.keeper_docker_container_name runtime in
-  let earlier =
-    String.sub name 0 (String.rindex name '-' + 1) ^ Agent_core_sha256.hex image
+  let runtime =
+    Keeper_turn_sandbox_runtime.create ~config ~meta ~image:(Ok image) ~network_mode ()
   in
+  let name = Keeper_turn_sandbox_runtime.For_testing.keeper_docker_container_name runtime in
+  let earlier = earlier_of ~image name in
+  Alcotest.(check bool) "the two have different names" false (String.equal earlier name);
   let earlier_container =
     Filename.concat (Filename.dirname (Sys.getenv "MASC_TEST_FAKE_DOCKER_PATH")) earlier
   in
@@ -563,7 +563,49 @@ esac
     (docker_calls (String.split_on_char '\n' log) "run");
   Alcotest.(check bool) "no command names the earlier one" false
     (String_util.contains_substring log earlier);
-  Alcotest.(check string) "it is as it was" earlier_state (read_file earlier_container)
+  Alcotest.(check string) "it is as it was" earlier_state (read_file earlier_container);
+  List.find_map
+    (fun line ->
+      match String.split_on_char ' ' line with
+      | "run" :: arguments -> Some arguments
+      | _ -> None)
+    (String.split_on_char '\n' log)
+  |> Option.value ~default:[]
+;;
+
+(* An earlier version mounted the account files from the tree that the Keeper
+   writes, and Docker looks a mount up again, by its name, at each start. Its
+   container has this version's name without the folder of those files. *)
+let test_a_container_of_an_earlier_version_is_not_used ~earlier_runs () =
+  let (_ : string list) =
+    check_an_earlier_container_is_not_used ~earlier_runs
+      ~network_mode:Keeper_types_profile_sandbox.Network_none
+      ~earlier_of:(fun ~image name ->
+        String.sub name 0 (String.rindex name '-' + 1) ^ Agent_core_sha256.hex image)
+  in
+  ()
+;;
+
+(* An earlier version put [inherit] on the network of the host and named the
+   container by the mode. A container keeps the network it was created on, so
+   using that one would leave the Keeper on the network of the host. *)
+let test_a_container_on_the_host_network_is_not_used ~earlier_runs () =
+  let arguments =
+    check_an_earlier_container_is_not_used ~earlier_runs
+      ~network_mode:Keeper_types_profile_sandbox.Network_inherit
+      ~earlier_of:(fun ~image:_ name ->
+        String.concat "-"
+          (List.map
+             (function "bridge" -> "inherit" | segment -> segment)
+             (String.split_on_char '-' name)))
+  in
+  let rec network = function
+    | "--network" :: value :: _ -> Some value
+    | _ :: rest -> network rest
+    | [] -> None
+  in
+  Alcotest.(check (option string)) "the new one is on Docker's bridge" (Some "bridge")
+    (network arguments)
 ;;
 
 let suites =
@@ -617,6 +659,12 @@ let suites =
       ; Alcotest.test_case
             "a running container of an earlier version is not adopted"
             `Quick (test_a_container_of_an_earlier_version_is_not_used ~earlier_runs:true)
+      ; Alcotest.test_case
+            "a stopped container on the host network is not used"
+            `Quick (test_a_container_on_the_host_network_is_not_used ~earlier_runs:false)
+      ; Alcotest.test_case
+            "a running container on the host network is not used"
+            `Quick (test_a_container_on_the_host_network_is_not_used ~earlier_runs:true)
       ; Alcotest.test_case
             "container removal reclaims anonymous volumes"
             `Quick

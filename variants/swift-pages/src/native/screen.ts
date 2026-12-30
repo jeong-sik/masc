@@ -185,7 +185,7 @@ export const isStack = (node: Node): node is Stack => node.is === 'row' || node.
 const kidsOf = (node: Node): readonly Node[] => (isStack(node) ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : [])
 const heldBy = (node: Node): readonly Node[] => [...kidsOf(node), ...node.under.map(one => one.node), ...node.over.map(one => one.node)]
 /** A node with all that it holds, and all that stands on it. */
-export const nodesIn = (node: Node): readonly Node[] => [node, ...heldBy(node).flatMap(nodesIn)]
+const nodesIn = (node: Node): readonly Node[] => [node, ...heldBy(node).flatMap(nodesIn)]
 export const nodesOf = ({ body, under, over }: Screen): readonly Node[] => [body, ...[...under, ...over].map(one => one.node)].flatMap(nodesIn)
 const freed = (all: readonly Free[], turn: (node: Node) => Node): readonly Free[] => all.map(one => ({ ...one, node: turn(one.node) }))
 /** The node with each that it holds turned into another. */

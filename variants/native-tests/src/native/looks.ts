@@ -17,7 +17,7 @@ export function edgesOf(style: Style): Edges {
 
 const CORNERS = ['top-left', 'top-right', 'bottom-right', 'bottom-left'] as const
 /** Two that meet on a side share it, as a browser has them do. */
-export function cornersOf(style: Style, { w, h }: Pick<Area, 'w' | 'h'>): Corners {
+function cornersOf(style: Style, { w, h }: Pick<Area, 'w' | 'h'>): Corners {
   const [a = 0, b = 0, c = 0, d = 0] = CORNERS.map(corner => {
     const [x = '0px', y = x] = (style[`border-${corner}-radius`] ?? '0px').split(' '), of = (value: string, side: number) => (value.endsWith('%') ? (px(value) / 100) * side : px(value))
     return Math.min(of(x, w), of(y, h))
@@ -26,7 +26,7 @@ export function cornersOf(style: Style, { w, h }: Pick<Area, 'w' | 'h'>): Corner
   return [fit(a), fit(b), fit(c), fit(d)]
 }
 
-export const shadesOf = (style: Style): Shade[] => listed(style['box-shadow'] ?? 'none').flatMap(one => {
+const shadesOf = (style: Style): Shade[] => listed(style['box-shadow'] ?? 'none').flatMap(one => {
   const colour = colourOf(/#[\da-f]{6,8}/.exec(one)?.[0]), [x = 0, y = 0, blur = 0, spread = 0] = [...one.replace(/#[\da-f]+/, '').matchAll(/-?[\d.]+(?=px)/g)].map(m => Number(m[0]))
   return colour ? [{ x, y, blur, spread, colour, inside: /\binset\b/.test(one) }] : []
 })

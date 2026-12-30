@@ -30,7 +30,7 @@ export function framed(node: Node, box: LayoutBox): Node {
 /** It has its place in a line of words, and none of its own above or below others. */
 export const isInline = (kid: LayoutBox | Said): boolean => isWords(kid) || /^(inline|contents|ruby)/.test(displayOf(kid)) || (isSized(kid) && displayOf(kid) === 'inline')
 
-export const familiesOf = (style: Style): string[] => listed(style['font-family'] ?? '').map(name => name.replace(/^["']|["']$/g, ''))
+const familiesOf = (style: Style): string[] => listed(style['font-family'] ?? '').map(name => name.replace(/^["']|["']$/g, ''))
 /** The first colour of what shows through letters that are cut out of it. */
 const behind = (style: Style): Hex | undefined => (style['background-clip'] === 'text' ? /#[0-9a-f]{6}(?:[0-9a-f]{2})?/i.exec(style['background-image'] ?? '')?.[0] as Hex | undefined : undefined)
 /** One of a colour that shows nothing is there for whoever points at the words. */
@@ -110,8 +110,8 @@ export function tidied(runs: readonly Run[]): Run[] {
     if (last && text.startsWith('\n')) all[all.length - 1] = { ...last, text: last.text.replace(/ +$/, '') }
     if (!text) continue
     const end = all.at(-1)
-    // A space or a break looks the same in any type.
-    if (end && (alike(end, run) || !text.trim())) all[all.length - 1] = { ...end, text: end.text + text }
+    // A space or a break looks the same in any type, but for what is drawn along it.
+    if (end && (alike(end, run) || (!text.trim() && !end.type.lined && !end.ground))) all[all.length - 1] = { ...end, text: end.text + text }
     else all.push({ ...run, text })
   }
   const last = all.at(-1)

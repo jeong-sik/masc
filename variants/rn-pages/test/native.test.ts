@@ -121,6 +121,15 @@ test('a title is told of that changes when its part opens, and no other', { ...d
   assert.deepEqual([parts, lost.map(({ what }) => what.split(':')[0])], [['open', 'closed'], [titles[1]]])
 })
 
+test('a line goes along the words that have it, and along no space beside them', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390')
+  t.after(() => eyes.close())
+  const read = await openHand(eyes, noFonts).layout(jobOf('<p><a href="#">빵 목록</a> <s style="text-decoration-color: #b06c34">4,500원</s> 4,000원</p>'), frame), runs: unknown[] = []
+  const see = (node: Node): Node => { if (node.is === 'words') for (const { text, type } of node.runs) runs.push([text, type.lined?.is, type.lined?.ink]); return withEach(node, see) }
+  turned(screenOf(read, { frame, pictureAt: () => undefined }).screen, see)
+  assert.deepEqual(runs, [['빵 목록', 'under', undefined], [' ', undefined, undefined], ['4,500원', 'through', '#b06c34'], [' 4,000원', undefined, undefined]])
+})
+
 /** What lies behind things: a band at one end, lines and points that come again, and a light that begins somewhere. */
 const GROUNDS = `<style>
   * { box-sizing: border-box; margin: 0 }

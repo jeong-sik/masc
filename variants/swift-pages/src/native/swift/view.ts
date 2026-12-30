@@ -44,7 +44,7 @@ const isBroken = (node: Node): boolean => (node.is === 'words' ? node.rows > 1 &
 const hasBreak = (node: Words): boolean => /\s/.test(node.runs.map(run => run.text).join('').trim())
 const hasWords = (node: Node): boolean => node.is === 'words' || kidsOf(node).some(hasWords)
 
-export function paddingOf(sides: Sides): string[] {
+function paddingOf(sides: Sides): string[] {
   const { top, right, bottom, left } = sides, one = (side: string, n: number) => (n ? [`.padding(.${side}, ${number(n)})`] : [])
   if (top === bottom && left === right) return top === left ? (top ? [`.padding(${number(top)})`] : []) : [...one('horizontal', left), ...one('vertical', top)]
   return [...(left === right ? one('horizontal', left) : [...one('leading', left), ...one('trailing', right)]), ...(top === bottom ? one('vertical', top) : [...one('top', top), ...one('bottom', bottom)])]

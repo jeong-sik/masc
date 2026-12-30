@@ -46,7 +46,7 @@ const letters = ({ ink: colour, tracking, lined, even, italic }: Type, ink: Ink)
 /** What a style has that the one around it does not have, for words among others. */
 const apartFrom = (own: Style, around: Style): Style => ({
   ...Object.fromEntries(Object.entries(own).filter(([key, value]) => around[key] === undefined || valued(around[key]) !== valued(value))),
-  ...(around['textDecorationLine'] !== undefined && own['textDecorationLine'] === undefined ? { textDecorationLine: 'none' } : {}), ...(around['letterSpacing'] !== undefined && own['letterSpacing'] === undefined ? { letterSpacing: 0 } : {}),
+  ...(around['letterSpacing'] !== undefined && own['letterSpacing'] === undefined ? { letterSpacing: 0 } : {}),
 })
 const hasRoom = (pad: Sides): boolean => PLACES.some(side => pad[side] !== 0)
 
@@ -82,7 +82,9 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
     return font === undefined ? { style: { fontSize: type.size, fontWeight: String(type.weight), ...line } } : { set: lead === undefined ? `run(${font}, ${size})` : `set(${font}, ${size}, ${number(lead)})`, style: {} }
   }
   const textOf = (node: Words, room: Style, called: string, given: Given): Code => {
-    const { runs, align, straight, mostRows, byWord } = node, main = runs.reduce((a, b) => (b.text.length > a.text.length ? b : a)), around = letters(main.type, ink)
+    const { runs, align, straight, mostRows, byWord } = node, main = runs.reduce((a, b) => (b.text.length > a.text.length ? b : a)), isLined = runs.every(run => JSON.stringify(run.type.lined) === JSON.stringify(main.type.lined))
+    // A line with some of the words is not taken back for the others.
+    const around = letters(isLined ? main.type : { ...main.type, lined: undefined }, ink)
     const inside = (run: Run): Code => {
       const { type, to, ground, raised, text } = run, isSet = faceOf(type) === faceOf(main.type) && type.size === main.type.size, by = isSet ? { style: {} } : setBy(type), style: Style = { ...by.style, ...apartFrom(letters(type, ink), around), ...(ground === undefined ? {} : { backgroundColor: ink(ground) }) }
       if (raised) missAt(node)('words above or below the line of the others', 'They stand on the same line.', 'approximated')

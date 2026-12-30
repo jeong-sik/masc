@@ -1,7 +1,8 @@
 // How words are set, and what of an element stands in its lines.
 import type { Hex } from '../colour.ts'
 import type { Area, LayoutBox, Style, Words as Said } from '../eyes/layout.ts'
-import type { End, Run, Type } from './screen.ts'
+import { tenth } from './areas.ts'
+import { type End, leadOf, type Node, type Run, type Type } from './screen.ts'
 import { colourOf, edgeWidths, listed, type Miss, px } from './styles.ts'
 
 export const isWords = (kid: LayoutBox | Said): kid is Said => 'text' in kid
@@ -19,6 +20,12 @@ export function isWhole(box: LayoutBox, goesOn: boolean): boolean {
   if (goesOn && box.kids.every(isInline)) return false
   if (/^inline-/.test(displayOf(box))) return true
   return at !== undefined && displayOf(box) === 'inline' && (spaceIn(style) > 0 || edges.top + edges.left > 0 || Number(style['opacity'] ?? 1) < 1)
+}
+/** A frame around words in a line is as high as their letters and what it keeps free around them. It takes no more of the line than the words alone. */
+export function framed(node: Node, box: LayoutBox): Node {
+  if (node.is !== 'words' || !box.at || isSized(box) || displayOf(box) !== 'inline') return node
+  const { pad, apart, runs } = node, high = box.at.h - pad.top - pad.bottom, beside = (leadOf(runs) - high) / 2
+  return { ...node, runs: runs.map(run => ({ ...run, type: { ...run.type, lead: high } })), apart: { ...apart, top: tenth(beside - pad.top), bottom: tenth(beside - pad.bottom) } }
 }
 /** It has its place in a line of words, and none of its own above or below others. */
 export const isInline = (kid: LayoutBox | Said): boolean => isWords(kid) || /^(inline|contents|ruby)/.test(displayOf(kid)) || (isSized(kid) && displayOf(kid) === 'inline')

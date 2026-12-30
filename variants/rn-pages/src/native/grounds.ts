@@ -3,6 +3,7 @@
 // and again, or is there once, as a thing that stands behind the others.
 import type { Hex } from '../colour.ts'
 import type { Area, LayoutBox } from '../eyes/layout.ts'
+import { tenth } from './areas.ts'
 import { BARE, type Corners, type End, FILLS, type Free, type Node, NOWHERE, type Paint, type Part, PLAINLY, type Size, type Stop } from './screen.ts'
 import { colourOf, edgeWidths, isHex, isPx, listed, type Miss, partIn, px } from './styles.ts'
 
@@ -81,7 +82,6 @@ const START: Part = { is: 'part', of: 0 }, MIDDLE: Part = { is: 'part', of: 0.5 
 /** So much of a side, and so many px more. None for `auto`. */
 const lengthOf = (value: string | undefined): Part | undefined => (value === undefined ? undefined : isPx(value) ? { is: 'part', of: 0, and: px(value) } : partIn(value))
 const inPx = ({ of, and = 0 }: Part, side: number): number => of * side + and
-const tenth = (n: number) => Math.round(n * 10) / 10
 const sizeOf = ({ of, and = 0 }: Part): Size => (of === 1 && !and ? FILLS : of ? { is: 'part', of, ...(and ? { and } : {}) } : { is: 'fixed', px: tenth(and) })
 
 /** How far from the left and from the top, as a share of the room that is left there. */

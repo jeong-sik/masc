@@ -45,7 +45,8 @@ function sized(node: Node, way: Way, across: Across): string[] {
       case 'part': return [`${side}:${share(size)}`]
       case 'hug': return along || way === 'free' ? [] : [`${way === 'grid' && side === 'width' ? 'justify' : 'align'}-self:${said((self ?? across) === 'stretch' ? 'start' : self ?? across)}`]
       case 'fill': return along ? [`flex:${size.share} 1 ${size.from === undefined ? '0px' : size.from === 'content' ? 'auto' : typeof size.from === 'number' ? px(size.from) : share(size.from)}`]
-        : way === 'grid' || way === 'free' ? [] : side === 'width' ? [`width:calc(100% - ${px(apart.left + apart.right)})`] : ['align-self:stretch']
+        // A cell that fills its room is no wider than that, whatever stands in it.
+        : way === 'free' ? [] : way === 'grid' ? (side === 'width' ? ['min-width:0'] : []) : side === 'width' ? [`width:calc(100% - ${px(apart.left + apart.right)})`] : ['align-self:stretch']
     }
   }
   const margin = (side: keyof Sides) => (pushes[side] ? 'auto' : px(apart[side]))

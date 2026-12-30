@@ -2,12 +2,12 @@
 // at every line that runs all the way through it and through none of its cells.
 // Columns that are as wide as what stands in them stay as wide as they came out,
 // because rows of their own would not know of each other.
+import { tenth } from './areas.ts'
 import { type Along, type Cell, type End, FILLS, type Free, type Grid, type Node, NOWHERE, PLAINLY, type Placed, type Size, type Stack, type Track } from './screen.ts'
 
 /** Something that comes out a little different from the page. */
 export type Say = (what: string, say: string) => void
 
-const tenth = (n: number) => Math.round(n * 10) / 10
 const sum = (all: readonly number[]) => all.reduce((a, b) => a + b, 0)
 const isShare = (track: Track): boolean => track.is === 'fill' && track.share > 0
 const FILLS_FROM_CONTENT: Size = { is: 'fill', share: 1, from: 'content' }

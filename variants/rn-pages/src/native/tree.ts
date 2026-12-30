@@ -3,6 +3,7 @@ import type { Hex } from '../colour.ts'
 import type { Area, LayoutBox, Words as Said } from '../eyes/layout.ts'
 import type { Frame } from '../eyes/look.ts'
 import type { Loss } from '../loss.ts'
+import { around, lined, middle, taken, tenth, within } from './areas.ts'
 import { folded } from './fold.ts'
 import { liesIn, tracksOf } from './grid.ts'
 import type { PictureAt } from './grounds.ts'
@@ -10,7 +11,7 @@ import { edgesOf, fitOf, lookOf, UNSAID_OF_WORDS } from './looks.ts'
 import { type Along, type Cell, type Edge, type End, type Field, type FieldKind, FILLS, type Free, HUGS, leadOf, type Means, NARROWEST, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Stack } from './screen.ts'
 import { acrossOf, alongOf, boundsOf, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf } from './sizes.ts'
 import { colourOf, edgeWidths, type Miss, px } from './styles.ts'
-import { alignOf, displayOf, isFree, isInline, isSized, isWords, type Piece, piecesOf, tidied, typeOf } from './words.ts'
+import { alignOf, displayOf, framed, isFree, isInline, isSized, isWords, type Piece, piecesOf, tidied, typeOf } from './words.ts'
 
 export const SCREEN_JSON = 'screen.json'
 export interface Given { readonly frame: Frame; readonly pictureAt: PictureAt }
@@ -26,15 +27,7 @@ const EMPTY: Own<Stack> = { is: 'column', gap: 0, along: 'start', across: 'stret
 
 /** What a node has beside what all of them have. */
 const ownOf = (node: Node): Inner => { const { mark, called, at, width, height, least, most, ratio, apart, pushes, self, look, pad, means, over, under, ...own } = node; return own }
-const tenth = (n: number) => Math.round(n * 10) / 10
 const isBlank = (kid: Kid): boolean => isWords(kid) && !kid.text.trim()
-const middle = ({ y, h }: Area) => y + h / 2
-const around = (all: readonly Area[]): Area | undefined => {
-  if (!all.length) return undefined
-  const x = Math.min(...all.map(a => a.x)), y = Math.min(...all.map(a => a.y))
-  return { x, y, w: Math.max(...all.map(a => a.x + a.w)) - x, h: Math.max(...all.map(a => a.y + a.h)) - y }
-}
-const within = ({ x, y, w, h }: Area, { top, right, bottom, left }: Sides): Area => ({ x: tenth(x + left), y: tenth(y + top), w: tenth(w - left - right), h: tenth(h - top - bottom) })
 const flipped = (along: Along): Along => (along === 'start' ? 'end' : along === 'end' ? 'start' : along)
 /** The room that a block keeps below itself. That of the last one in it goes through its end, where nothing stands between them. */
 function roomBelow({ style, asked, kids }: LayoutBox): number {
@@ -111,11 +104,11 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
       last = at ?? last
     }
     const say = () => {
-      const runs = tidied(some.flatMap(p => ('run' in p ? [p.run] : []))), at = around(some.flatMap(p => ('run' in p && p.at ? [p.at] : [])))
-      if (runs.length) put({ ...PLAINLY, ...(at ? { at } : {}), width: HUGS, height: HUGS, ...wordsFrom(runs, box, rowsIn(some, leadOf(runs)), at?.w ?? 0) })
+      const runs = tidied(some.flatMap(p => ('run' in p ? [p.run] : []))), at = around(some.flatMap(p => ('run' in p && p.at ? [p.at] : []))), rows = rowsIn(some, leadOf(runs))
+      if (runs.length) put({ ...PLAINLY, ...(at ? { at: lined(at, rows * leadOf(runs)) } : {}), width: HUGS, height: HUGS, ...wordsFrom(runs, box, rows, at?.w ?? 0) })
       some = []
     }
-    for (const piece of pieces) if ('run' in piece) some.push(piece); else { say(); put(nodeOf(piece.whole, LINE), piece.raised) }
+    for (const piece of pieces) if ('run' in piece) some.push(piece); else { say(); put(framed(nodeOf(piece.whole, LINE), piece.whole), piece.raised) }
     say()
     const placed = nodes.flatMap(n => (n.at ? [n.at] : [])), worded = nodes.filter(n => n.is === 'words'), rows = placed.reduce((n, at, i) => (i && at.y >= placed[i - 1]!.y + placed[i - 1]!.h - 1 ? n + 1 : n), 1)
     if (goesOn && nodes.length > 1) miss('words that go around something', 'What stands in their line stands beside all of them here.', 'approximated')
@@ -149,9 +142,8 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
         below = node.at ? node.at.y + node.at.h : below + gap + px(group.style['height'])
         return [{ ...node, apart: { ...node.apart, top: tenth(gap) } }]
       }
-      // A browser puts the letters of a line in the middle of it, on a whole px above that.
-      const inner = lineOf(group, box, { ...inside, y: below }), seen = around(group.flatMap(k => (k.at ? [k.at] : []))), lead = inner.is === 'words' ? leadOf(inner.runs) : 0, h = inner.is === 'words' ? inner.rows * lead : seen?.h ?? 0
-      const y = !seen ? below : inner.is === 'words' ? seen.y - Math.floor((h - seen.h) / 2) : seen.y, gap = y - below
+      const seen = around(group.flatMap(k => (k.at ? [k.at] : []))), inner = lineOf(group, box, { ...inside, y: seen?.y ?? below, h: seen?.h ?? 0 })
+      const { y, h } = (inner.is === 'words' ? seen && lined(seen, inner.rows * leadOf(inner.runs)) : inner.is === 'row' ? around(inner.kids.flatMap(({ at, apart }) => (at ? [taken(at, apart)] : []))) : seen) ?? { y: below, h: 0 }, gap = y - below
       below = y + h
       return [{ ...PLAINLY, at: { x: inside.x, y: tenth(y), w: inside.w, h: tenth(h) }, width: FILLS, height: HUGS, ...inner, apart: { ...NOWHERE, top: tenth(gap) } }]
     })

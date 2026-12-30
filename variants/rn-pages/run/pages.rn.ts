@@ -36,10 +36,11 @@ for (const name of pages) {
   const { screen, faces, lost: unset } = await dressed(read, withCustomFound(fonts, [])), made = reactNativeFiles({ name, screen, faces, named: new Map(), svgs, tells: true })
   const put = async (file: string, data: string | Buffer) => { await mkdir(dirname(join(out, name, file)), { recursive: true }); await writeFile(join(out, name, file), data) }
   for (const [file, data] of made.files) await put(file, data)
-  for (const face of made.fonts) await put(`../fonts/${face.file}`, face.font.bytes)
+  // A file is made for one design: two of them have other spaces and lines under the same name.
+  for (const face of made.fonts) { await put(`../fonts/${face.file}`, face.font.bytes); await put(`fonts/${face.file}`, face.font.bytes) }
   for (const file of made.pictures) await put(`../pictures/${file}`, assets.get(file)!.data)
   await put('entry.tsx', `import { AppRegistry } from 'react-native'\nimport { ${typeFor(name)}Screen } from './${typeFor(name)}Screen'\n\nAppRegistry.registerComponent('Screen', () => ${typeFor(name)}Screen)\nAppRegistry.runApplication('Screen', { rootTag: document.getElementById('root')! as never })\n`)
-  await put('faces.css', made.fonts.map(face => `@font-face { font-family: '${face.postscript}'; src: url('../fonts/${face.file}') }`).join('\n'))
+  await put('faces.css', made.fonts.map(face => `@font-face { font-family: '${face.postscript}'; src: url('./fonts/${face.file}') }`).join('\n'))
   const was: Record<string, Record<string, Area>> = {}
   for (const width of WIDTHS) was[width] = areas(await hand.layout(job, readFrame(`${width}`)!))
   await put('was.json', JSON.stringify(was))

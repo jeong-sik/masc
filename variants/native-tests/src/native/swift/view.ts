@@ -152,7 +152,7 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
   }
 
   // -- What stands freely --
-  const far = (inset: Inset | undefined): string | undefined => inset && ('px' in inset ? `.points(${number(inset.px)})` : `.part(${number(inset.part)})`)
+  const far = (inset: Inset | undefined): string | undefined => inset && ('px' in inset ? `.points(${number(inset.px)})` : `.part(${fine(inset.part)})`)
   const freeOf = ({ from, node }: Free, where: 'overlay' | 'background', edges: Edges = {}): Code => {
     const { top, right, bottom, left } = from, { width, height, apart } = node, px = (at: Inset | undefined) => (at && 'px' in at ? at.px : 0)
     // A part of a side is one of the room inside its edges.

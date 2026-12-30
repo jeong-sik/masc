@@ -48,6 +48,8 @@ const PAGE = `<style>
   .ends { display: flex; justify-content: space-between; align-items: baseline }
   .ends big { font-size: 28px }
   .film { aspect-ratio: 16 / 9; background: #2b1a10 }
+  .loaf { padding: 14px; background: #fff }
+  mark { padding: 6px 10px; border-radius: 99px; background: #dca }
   .late { width: 120px; margin-left: auto; text-align: right }
   pre { overflow-x: auto; padding: 16px; font: 13px/1.6 monospace; background: #2b1a10; color: #faf3e6 }
   table { width: 100%; border-collapse: collapse }
@@ -66,6 +68,8 @@ const PAGE = `<style>
   <div class="bars">${'<i></i>'.repeat(8)}</div>
   <div class="ends"><big>4,500원</big><small>한 개에</small></div>
   <div class="film"></div>
+  <p class="left">오늘 남은 빵 <mark>12개</mark></p>
+  <div class="loaf"><svg width="48" height="32" viewBox="0 0 48 32"><path d="M0 0h48v32H0z"/></svg><p>느린 화덕에서 구웠습니다</p>내일도 <mark>두 번</mark> 굽습니다<p>모레는 쉽니다</p></div>
   <p class="late">오전 여덟 시부터</p>
   <pre>{
   "bread": "a loaf that takes the whole night to rise", "left": 12

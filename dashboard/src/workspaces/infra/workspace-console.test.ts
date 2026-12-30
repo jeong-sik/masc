@@ -116,6 +116,14 @@ describe('Firecracker setup in the workspace', () => {
     await waitFor(() => expect(writes).toEqual([{ action: 'disable', revision: 'installed' }]))
   })
 
+  it('offers the run check when the managed worker service is stopped', async () => {
+    view = { ...installed, worker: { state: 'unavailable', reason: 'service' } }
+    render(surface(0))
+    await click('실행 점검')
+    expect(writes).toEqual([])
+    expect(screen.getByRole('group', { name: '적용 내용 확인' })).toBeTruthy()
+  })
+
   it('offers a declared worker size through the run check and leaves an undeclared one alone', async () => {
     if (installed.worker?.state !== 'running') throw new Error('fixture')
     const running = installed.worker

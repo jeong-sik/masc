@@ -89,7 +89,8 @@ function enabledActions(view: PoolView): PoolAction[] {
   if (view.selection !== 'default' && (ready || ((w?.state === 'empty' || w?.state === 'incomplete') && w.local_shim))) {
     options.push('enable')
   }
-  if (exists && ready) options.push('verify')
+  const serviceStopped = w?.state === 'unavailable' && w.reason === 'service'
+  if (exists && (ready || serviceStopped)) options.push('verify')
   if (exists && w?.state === 'running' && w.local_shim && view.source && w.usage.guests?.length === 0) {
     if (w.usage.worker_current === false && w.usage.worker_hash) options.push('update_worker')
     else if (w.usage.shim_source !== view.source) options.push('update_shim')

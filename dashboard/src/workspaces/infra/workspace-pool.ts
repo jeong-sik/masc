@@ -56,7 +56,7 @@ const usage = Schema.Struct({
 }).pipe(Schema.filter(row => fits(row)
   && row.guest_cpus <= row.max_cpus && row.guest_memory_mib <= row.max_memory_mib))
 const host = { name, cpus: positive, memory: positive, disk: positive }
-const failure = Schema.Literal('catalog', 'address', 'power', 'login', 'pin', 'identity', 'timeout', 'ssh', 'sample')
+const failure = Schema.Literal('catalog', 'address', 'power', 'login', 'pin', 'identity', 'timeout', 'ssh', 'sample', 'service')
 const reason = Schema.optional(failure)
 const endpoints = Schema.Array(name).pipe(Schema.filter(names => names.length > 0))
 const linkedWorker = Schema.Union(

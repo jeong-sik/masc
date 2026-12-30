@@ -125,7 +125,7 @@ class Installation(unittest.TestCase):
                              ([("--close", 4096), "stop", "edit", "edit"], "Stopped", 3072))
             broken = ""
             done.clear()
-            self.assertEqual(follow(False, declared=False), (["start", ("--keep", 3072)], 3072))
+            self.assertEqual(follow(True, declared=False), (["start", ("--keep", 3072)], 3072))
 
     def test_worker_files_stay_bound_to_their_base_and_supplied_locations(self):
         layout = self.host["worker_files"]
@@ -169,10 +169,13 @@ class Installation(unittest.TestCase):
             Path(".masc/ssh/firecracker") / path.name for path in self.files
         ])
         native_capture = inspect.__globals__["capture"]
+        service_state = b"LoadState=loaded\nActiveState=active\n"
 
         def capture(*argv, **options):
             if argv == ("limactl", "--version"):
                 return b"limactl version 2.0.3\n"
+            if argv[4:6] == ("systemctl", "show"):
+                return service_state
             return native_capture(*argv, **options)
 
         with patch.dict(inspect.__globals__, supports_nested=lambda: True, capture=capture), \
@@ -188,6 +191,13 @@ class Installation(unittest.TestCase):
             with patch.dict(inspect.__globals__, sample_worker=Mock(return_value=sample)) as patched:
                 self.assertEqual(inspect(self.base, files, "", self.port)["usage"], sample)
                 patched["sample_worker"].assert_called_once_with(self.name)
+                for state in (b"inactive", b"failed"):
+                    service_state = b"LoadState=loaded\nActiveState=" + state + b"\n"
+                    unavailable = inspect(self.base, files, "", self.port)
+                    self.assertEqual((unavailable["state"], unavailable["reason"]),
+                                     ("unavailable", "service"))
+                service_state = b"LoadState=not-found\nActiveState=inactive\n"
+                self.assertEqual(inspect(self.base, files, "", self.port)["reason"], "sample")
                 with self.assertRaises(ValueError):
                     inspect(self.base, files, "", self.port + 1)
                 (home / "ssh/firecracker/known_hosts").write_text("wrong key\n")

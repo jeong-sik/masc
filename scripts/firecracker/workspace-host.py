@@ -644,7 +644,7 @@ def prepare(base, files, source, expected_port, resume, *, memory_mib, declared)
         report("identity")
         with phase("[3/4] Checking the worker identity and service", silent=resume):
             host_key(name, port, files.pin, installed)
-            if installed and (follows or not resume):
+            if installed and (follows or not resume or was_stopped):
                 manage(name, files, "--fit" if follows else "--keep", live["memory"] >> 20)
             capture("limactl", "shell", name, "--", "systemctl", "is-active", "--quiet", "masc-pool.service")
         if not resume:
@@ -728,9 +728,15 @@ def inspect_worker(base, files, source, expected_port, *, listing=None):
         return dict(result, state="transition")
     require(row["sshLocalPort"] == port and row["sshAddress"] == HOST, "unexpected Lima SSH address")
     host_key(name, port, files.pin, installed=True, timeout=4)
-    capture("limactl", "shell", name, "--", "systemctl", "is-active", "--quiet", "masc-pool.service",
-            quiet=True, timeout=4)
-    return dict(result, state="running", usage=sample_worker(name))
+    service = capture("limactl", "shell", name, "--", "systemctl", "show",
+                      "--property=LoadState", "--property=ActiveState", "masc-pool.service",
+                      quiet=True, timeout=4).splitlines()
+    if b"LoadState=loaded" in service:
+        if b"ActiveState=active" in service:
+            return dict(result, state="running", usage=sample_worker(name))
+        if b"ActiveState=inactive" in service or b"ActiveState=failed" in service:
+            return dict(result, state="unavailable", reason="service")
+    return dict(result, state="unavailable", reason="sample")
 
 
 def inspect_fleet(base, files, source, expected_port, request):

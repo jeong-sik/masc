@@ -220,21 +220,19 @@ test('a dialog that a script left open is there for the next one', async t => {
   assert.equal(opened.receipt.dialog.message, 'Your name?')
   const next = await browser.script(async ({ taskSpace }, { name, label, own }) => {
     const task = await taskSpace(name), page = task.page(label), at = performance.now()
-    const refused = (work: Promise<unknown>) => work.then(() => 'done', (error: { code?: string }) => error.code)
-    // ego lite waits for a page that does not answer here, and its press is refused after 15 seconds.
-    const info = own ? await page.info() as { dialog?: { message?: string } } : null
-    const presses = own ? [await refused(page.click('#ask')), await refused(page.press('#ask', 'a')), await refused(page.mouse.click(5, 5)), await refused(page.keyboard.press('a'))] : []
+    const told = async (work: Promise<unknown>) => (await work as { dialog?: { message?: string } } | undefined)?.dialog?.message
+    // ego lite waits here for a page that does not answer, and refuses the press after 15 seconds.
+    const steps = own ? [await told(page.info()), await told(page.click('#ask')), await told(page.press('#ask', 'a'))] : []
     const took = performance.now() - at
-    const answered = await page.acceptDialog('Lee'), title = await page.title(), after = await refused(page.click('#ask'))
+    const answered = await page.acceptDialog('Lee'), title = await page.title(), after = await told(page.click('#ask'))
     await page.dismissDialog()
     await task.finish({ keep: [] })
-    return { message: info?.dialog?.message, presses, took, answered, title, after }
+    return { steps, took, answered, title, after }
   }, { name, label: opened.label, own: browser.own })
-  assert.deepEqual([next.answered, next.title, next.after], [true, 'Lee', 'done'])
+  assert.deepEqual([next.answered, next.title, next.after], [true, 'Lee', 'Your name?'])
   if (!browser.own) { t.diagnostic('only the answer: ego lite does not tell the next script of the dialog'); return }
-  assert.equal(next.message, 'Your name?')
-  assert.deepEqual(next.presses, Array(4).fill('EGO_PAGE_DIALOG_OPENED'))
-  assert.ok(next.took < 5_000, `a page with a dialog kept the script for ${Math.round(next.took)}ms`)
+  assert.deepEqual(next.steps, Array(3).fill('Your name?'))
+  assert.ok(next.took < 2_000, `a page with a dialog kept the script for ${Math.round(next.took)}ms`)
 })
 
 test('files go into a page and come out of it', async () => {

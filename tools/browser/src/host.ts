@@ -343,11 +343,6 @@ export class Host {
   async #beside(channel: Channel, message: Message, tab: Tab, dialog: Fields): Promise<boolean> {
     const { method, params = {}, sessionId } = message
     switch (method) {
-      case 'Page.enable':
-        // A script that came after the dialog opened hears of it here, and then sends nothing that would wait.
-        channel.send(message)
-        channel.happened(tab.targetId, { method: 'Page.javascriptDialogOpening', params: dialog })
-        return true
       case 'Page.handleJavaScriptDialog': {
         // Chromium takes the answer in a session that was there as the dialog opened.
         const watched = await tab.watched
@@ -355,9 +350,11 @@ export class Host {
         this.#protocol.ask({ method, params, sessionId: watched }, ({ result, error }) => { channel.answer(message, error ? { error } : { result: result ?? {} }) })
         return true
       }
-      case 'Page.setInterceptFileChooserDialog':
-        // The SDK sends this before a press and waits for it. After it comes what tells the script of the dialog.
+      case 'Page.enable': case 'Network.enable': case 'Target.setAutoAttach': case 'Page.setInterceptFileChooserDialog':
+        // The SDK switches these on before each step, and waits for every one that is not answered. What it sends
+        // next comes after them in the page too, so it can go on: to the dialog, which the script is told of here.
         this.#protocol.ask({ method, params, ...(sessionId === undefined ? {} : { sessionId }) }, () => undefined)
+        if (method === 'Page.enable') channel.happened(tab.targetId, { method: 'Page.javascriptDialogOpening', params: dialog })
         channel.answer(message, { result: {} })
         return true
       default: return false

@@ -323,20 +323,40 @@ let ready_to_ask ~base_path =
 let no_network = "The command has no network to ask over."
 
 (* The answers of the running server, each given to [say] as it comes. *)
-let ask_server ~clock server steps ~say =
+let ask_server ~clock ?(guard = Check.Unpinned) server steps ~say =
+  let selection, belongs =
+    match guard with
+    | Check.Unpinned -> [], (fun _ -> true)
+    | Check.Pinned { check_id; expected_revision } ->
+      let revision = Runtime_config_projection.config_source_revision_to_string expected_revision in
+      ( [ "check_id", `String check_id; "expected_revision", `String revision ]
+      , fun answer ->
+          Json_util.get_string answer "check_id" = Some check_id
+          && Json_util.get_string answer "source_revision" = Some revision )
+  in
   let answers = ref [] in
+  let pending = Array.make (List.length steps) true in
   let* () =
     Remote.post_json_events
       ~clock
       server
       ~path:Routes.check_path
-      (`Assoc [ "steps", `List (List.map Wire.step_to_yojson steps) ])
+      (`Assoc (("steps", `List (List.map Wire.step_to_yojson steps)) :: selection))
       ~emit:(fun answer ->
-        answers := answer :: !answers;
-        say answer)
+        match answer with
+        | `Assoc fields when belongs answer ->
+          let keys = List.map fst fields in
+          (match List.assoc_opt "step" fields with
+           | Some (`Int i) when i >= 0 && i < Array.length pending && pending.(i)
+               && List.compare_lengths keys (List.sort_uniq String.compare keys) = 0 ->
+             pending.(i) <- false;
+             answers := answer :: !answers;
+             say answer
+           | _ -> ())
+        | _ -> ())
   in
   (* The stream of a server that stops ends like one that said it all. *)
-  if List.compare_lengths !answers steps < 0
+  if Array.exists Fun.id pending
   then Error "The workspace server stopped before every account had answered."
   else Ok !answers
 ;;
@@ -344,13 +364,18 @@ let ask_server ~clock server steps ~say =
 let check base_path port =
   exit_code
     (let* body = private_request () in
-     let* steps = or_unread (Check.steps_of_body body) in
+     let* request = or_unread (Check.request_of_body body) in
      with_workspace ~base_path ~port (fun ~clock ~base_path target ->
        match target with
        | Remote.Running_server server ->
-         ask_server ~clock server steps ~say:print |> Result.map ignore |> or_unavailable
+         ask_server ~clock ~guard:request.guard server request.steps ~say:print |> Result.map ignore |> or_unavailable
        | No_server ->
          let* settings = or_unavailable (Check.settings ~base_path) in
+         let* prepared =
+           match Check.prepare settings request with
+           | Some prepared -> Ok prepared
+           | None -> refused Answer.revision_conflict
+         in
          let* () =
            ready_to_ask ~base_path
            |> Result.map_error (String.concat "; ")
@@ -359,7 +384,7 @@ let check base_path port =
          let+ env =
            Eio_context.get_env_opt () |> Option.to_result ~none:no_network |> or_unavailable
          in
-         Check.run ~env ~say:print settings steps))
+         Check.run ~env ~say:print prepared))
 ;;
 
 (* --- The last check of setup --- *)

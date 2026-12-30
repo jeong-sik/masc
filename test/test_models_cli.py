@@ -283,6 +283,22 @@ steps = [{ service = "own", model = "tiny" }]
         self.assertEqual(self.settings.read_text(), SETTINGS,
                          'the command wrote the file under a running server')
 
+    def test_check_holds_the_selected_file_locally_and_through_a_server(self):
+        check_id = '019ae144-abc1-7012-9012-abcdef987654'
+        revision = 'a' * 64
+        request = dict(check_id=check_id, expected_revision=revision, steps=[OPUS, OPUS])
+        [refusal] = self.models('check', request, status=1)
+        self.assertEqual(refusal['code'], 'revision_conflict')
+        reply = dict(step=0, check_id=check_id, source_revision=revision,
+                     account='claude-code', answered=True, usable=True, model=None, seconds=1)
+        late = [dict(reply, step=1, check_id='other'), dict(reply, step=1, source_revision='b' * 64)]
+        sent, port = self.running_server([reply, reply, *late], [dict(reply, step=1), reply])
+        heard, refusal = self.models('check', request, port, status=1)
+        self.assertEqual(heard, reply)
+        self.assertIn('error', refusal)
+        self.assertEqual(self.models('check', request, port), [dict(reply, step=1), reply])
+        self.assertEqual(sent, [('/api/v1/runtime/models/check', request)] * 2)
+
     def test_a_server_that_stops_while_it_asks_has_not_asked_everybody(self):
         # Its stream ends like one that said everything.
         said = {'step': 1, 'answered': True}

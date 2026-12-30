@@ -9,6 +9,13 @@ type operation =
   | Plan_search
   | Classify
 
+type status_group = Too_many_requests | Other_status
+
+val http_refusal : Exact_lane_slot_observation.live -> status_group option
+(** The HTTP refusal that this visit contributes to usage. Requires a
+    failed, dispatched generation and its own non-success response.
+    Pure projection. Reading it does not record or repeat the visit. *)
+
 val observe : operation -> (unit -> 'a) -> 'a
 (** Scope to one producer's walk. Include earlier visits even when a later
     slot answers. A CLI dispatch invokes a local client. Only a complete

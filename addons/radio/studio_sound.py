@@ -34,9 +34,70 @@ def pcm_samples(block: bytes) -> array:
     return samples
 
 
-def peak_dbfs(samples: array) -> float | None:
-    peak = max(max(samples), -min(samples))
+def _level(peak: float) -> float | None:
     return round(20 * math.log10(peak / 32768), 1) if peak else None
+
+
+def _peak(samples: array) -> int:
+    return max(max(samples), -min(samples))
+
+
+def peak_dbfs(samples: array) -> float | None:
+    return _level(_peak(samples))
+
+
+class StereoMeter:
+    """Sample peaks in consecutive half-seconds of delivered stereo input."""
+
+    def __init__(self, fps: int):
+        self.window = fps // 2
+        self.left = self.right = self.summed = self.count = 0
+        self.last_low: dict[str, object] | None = None
+        self.latest: dict[str, object] | None = None
+
+    def add(self, block: bytes | None, end_frame: int) -> float | None:
+        # None is one complete block of digital silence. Compute the mono
+        # sum in Python integers, retaining the half sample until display.
+        peak = 0
+        if block is not None:
+            samples = pcm_samples(block)
+            left, right = samples[::2], samples[1::2]
+            a, b = _peak(left), _peak(right)
+            peak = max(a, b)
+            if not a or not b:
+                summed = peak
+            elif left == right:
+                summed = 2 * a
+            else:
+                summed = max(abs(x + y) for x, y in zip(left, right, strict=True))
+            self.left = max(self.left, a)
+            self.right = max(self.right, b)
+            self.summed = max(self.summed, summed)
+        if end_frame % self.window == 0:
+            self._finish(end_frame)
+        return _level(peak)
+
+    def _finish(self, end_frame: int) -> None:
+        # Compare before rounding. Both sides quiet belongs to the
+        # ordinary input meter. A low mono peak alone cannot prove a fault.
+        floor = 32768 / 1000  # -60 dBFS
+        low = None
+        if max(self.left, self.right) >= floor:
+            if self.left < floor:
+                low = "left"
+            elif self.right < floor:
+                low = "right"
+            elif self.summed < 2 * floor:
+                low = "mono"
+        if low:
+            self.count += 1
+            self.last_low = {"input": low, "end_frame": end_frame}
+        self.latest = {
+            "end_frame": end_frame,
+            "peak_dbfs": [_level(self.left), _level(self.right), _level(self.summed / 2)],
+            "low": low, "low_windows": self.count, "last_low": self.last_low,
+        }
+        self.left = self.right = self.summed = 0
 
 
 class Sound(StrEnum):

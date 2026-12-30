@@ -543,6 +543,19 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       }
     }
     await desk.waitForSelector("#hls-interval:visible");
+    const stereo = ready.output.channels === 2;
+    const inputPanel = desk.locator("#stereo-input");
+    if (stereo) {
+      await inputPanel.waitFor();
+      const both = ready.output.stereo_input;
+      assert.equal(both.low, null);
+      assert(both.peak_dbfs.every(v => Number.isFinite(v) && Math.abs(v - expectedDbfs) < 1.5));
+      assert.equal(both.end_frame % (ready.output.fps / 2), 0);
+      report.centred = both;
+    } else {
+      assert.equal(ready.output.stereo_input, undefined);
+      assert(await inputPanel.isHidden());
+    }
     // The fixture can close during a failed browser assertion. Preserve
     // that failure instead of losing it to an unhandled read rejection.
     const recording = command("record").catch(error => error);
@@ -553,8 +566,27 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await capture(desk, "simulcast-muted");
     // Observe the independent listener and the short-lived private
     // warning in parallel. The following speech is not the test tone.
+    async function singleChannel() {
+      if (!stereo) return;
+      await desk.waitForFunction(() => document.getElementById("peak-left").value > -30
+        && document.getElementById("peak-right").value < -60 && document.getElementById("low-input").textContent);
+      const value = await inputPanel.evaluate(el => ({
+        levels: Array.from(el.querySelectorAll("meter"), m => m.value),
+        warning: el.querySelector("#low-input").textContent,
+        history: el.querySelector("#low-history").textContent,
+      }));
+      const [left, right, mono] = value.levels;
+      assert(left > -30 && right < -60 && Math.abs(left - mono - 6) < .3);
+      assert(value.warning && value.history);
+      const live = (await readStatus()).transmission.output.stereo_input;
+      assert.equal(live.last_low.input, "right");
+      assert(live.low_windows > 0);
+      report.rightLow = { ...value, live };
+      await inputPanel.screenshot({ path: path.join(screens, "right-low.png") });
+    }
     [report.master] = await Promise.all([
       expectTone(publicPage, 1000),
+      singleChannel(),
       desk.waitForSelector("#hls-sound[data-sound=air]")
         .then(() => desk.waitForSelector("#hls-sound[data-sound=unreadable]")),
     ]);
@@ -576,6 +608,17 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     const log = JSON.parse(await fs.readFile(file, "utf8"));
     const atSave = (await readStatus()).transmission.output;
     assert.equal(log.fps, atSave.fps);
+    if (stereo) {
+      report.afterLow = atSave.stereo_input;
+      assert.equal(report.afterLow.low, null);
+      assert(report.afterLow.low_windows >= report.rightLow.live.low_windows);
+      assert.equal(report.afterLow.last_low.input, "right");
+      assert(await desk.isHidden("#low-input"));
+      assert(await desk.isVisible("#low-history"));
+      assert(await inputPanel.evaluate(el => el.scrollWidth <= el.clientWidth));
+    } else {
+      assert(await inputPanel.isHidden());
+    }
     const observed = atSave.silence_history;
     // New events may have closed during the browser's file download.
     const since = observed.completed - log.completed;
@@ -624,6 +667,9 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     assert.equal((await desk.request.get(origin + links.radio)).status(), 404);
     await desk.waitForSelector("#hls-state[data-state=revoked]");
     assert(await desk.isHidden("#hls-interval"));
+    assert(await inputPanel.isHidden());
+    assert(await inputPanel.evaluate(el => [...el.querySelectorAll("meter")].every(m => m.value === m.min)
+      && !el.querySelector("#low-history").textContent && !el.querySelector("#low-input").textContent));
     assert(await desk.isHidden("#return-feed"));
     await released(watching);
     assert(await monitor.isVisible("#studio-screen"));
@@ -637,6 +683,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     report.acksAfterRevoke = postRevoke.painted - steady.painted;
     assert(report.acksAfterRevoke > 0);
     assert.equal(postRevoke.output.state, "revoked");
+    assert.equal(postRevoke.output.stereo_input, undefined);
     await stopOnFirstPicture();
     report.joins = joins.length;
     assert.equal(report.joins, 2);

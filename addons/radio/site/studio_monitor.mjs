@@ -196,11 +196,38 @@ export function outputMonitor(t) {
     save.href = "data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(record, null, 2));
   }
 
+  let lastWindow;
+  function stereoInput(output) {
+    const panel = $("stereo-input");
+    const reading = output?.playlists ? output.stereo_input : undefined;
+    const key = reading ? output.playlists.radio + "#" + reading.end_frame : undefined;
+    if (lastWindow === key) return;
+    lastWindow = key;
+    panel.hidden = !reading;
+    const channels = { left: t("Left", "왼쪽"), right: t("Right", "오른쪽"), mono: t("Mono", "모노") };
+    Object.keys(channels).forEach((id, i) => {
+      const level = reading?.peak_dbfs[i];
+      $("peak-" + id).value = level ?? -96;
+      $("level-" + id).textContent = !reading ? "" : level === null ? t("Silent", "무음") : level.toFixed(1);
+    });
+    const low = reading?.low;
+    const message = low ? channels[low] + t(" below −60 dBFS", " −60 dBFS 미만") : "";
+    const banner = $("low-input");
+    if (banner.textContent !== message) banner.textContent = message;
+    const last = reading?.last_low;
+    $("low-history").textContent = last
+      ? t("Low input · ", "낮은 입력 · ") + reading.low_windows + t(" windows · last ", "구간 · 최근 ")
+        + channels[last.input] + " " + (last.end_frame / output.fps - .5).toFixed(1)
+        + "–" + (last.end_frame / output.fps).toFixed(1) + " s"
+      : "";
+  }
+
   function show(data) {
     monitor(data?.output?.playlists);
     $("delivery").hidden = !data;
     const output = data?.output;
     history(output);
+    stereoInput(output);
     $("hls").hidden = !output;
     const links = output?.playlists;
     $("hls-links").hidden = !links;

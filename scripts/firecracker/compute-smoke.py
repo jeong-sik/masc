@@ -20,6 +20,9 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 from uuid import uuid4
+from zipfile import ZipFile
+
+import workspace_monitor
 
 
 @contextmanager
@@ -79,6 +82,14 @@ remote_root = "/masc-work"
             runtime.write('workspace_pool = "firecracker"\ndefault_for_new_keepers = true\n')
 
     workspace = md5(os.fsencode(state / "workspaces"), usedforsecurity=False).hexdigest()
+    archive = temp / "observer.pyz"
+    subprocess.run([sys.executable, root / "scripts/firecracker/package-workspace.py", archive], check=True)
+    with ZipFile(archive) as package:
+        monitor = package.read("monitor.pyz")
+
+    def measured():
+        data = subprocess.check_output(workspace_monitor.command("linked", user), input=monitor, timeout=8)
+        return workspace_monitor.project(data, managed=False)["guests"]
 
     def inventory():
         return json.loads(subprocess.check_output([launcher, "list", "--workspace", workspace]))
@@ -92,12 +103,16 @@ remote_root = "/masc-work"
         machines = inventory()
         assert len(machines) == 1 and machines[0]["status"]["state"] == "running", machines
         assert machines[0]["id"] == "firecracker-proof", machines
+        observed = [row for row in measured() if row["generation"] == machines[0]["generation"]]
+        assert len(observed) == 1 and observed[0]["keeper"] == "firecracker-proof", observed
+        assert observed[0]["rss_bytes"] > 0 and observed[0]["cpu_cores"] >= 0, observed
         free = capacity()
         assert (free["available_cpus"], free["available_memory_mib"]) == (1, 512), free
         # The launcher rejects an inventory snapshot that overlaps removal.
         # The worker returns capacity only once that removal has completed.
         await_result(lambda: capacity() == before)
         assert not inventory(), "returned capacity still has an allocated workspace"
+        assert not any(row["generation"] == machines[0]["generation"] for row in measured())
         print(f"Workspace {stage} tools {elapsed:.3f}s, returned by {time.monotonic()-started:.3f}s")
         return machines[0]["generation"]
 

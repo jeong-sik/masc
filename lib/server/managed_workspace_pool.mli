@@ -1,9 +1,19 @@
 (** The CLI and the web console both change the managed pool through this
     selection. A successful worker check alone does not publish a default. *)
 
+type local_endpoint = private
+  { name : string
+  ; user : string
+  ; port : int
+  ; pin : string
+  }
+(** A loopback SSH declaration. Only the host helper can establish that
+    it belongs to a running local Lima instance and check the pinned key. *)
+
 type selection = private
   { pool : Runtime_config_text.workspace_pool
   ; marker : Fs_compat.owned_regular_file_snapshot option
+  ; local_endpoints : local_endpoint list
   }
 
 val read : base_path:string -> (selection, string) result

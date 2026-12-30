@@ -18,6 +18,7 @@ type operation =
 
 type sample =
   { revision : string
+  ; local_endpoints : Pool.local_endpoint list
   ; at : float
   ; result : (Yojson.Safe.t, string) result
   }
@@ -25,7 +26,7 @@ type sample =
 type t =
   { sw : Eio.Switch.t
   ; base_path : string
-  ; inspect : base_path:string -> expected_port:int -> (Yojson.Safe.t, string) result
+  ; inspect : base_path:string -> selection:Pool.selection -> (Yojson.Safe.t, string) result
   ; prepare : task:Pool.web_task -> base_path:string -> expected_port:int ->
       update:(Worker.progress -> unit) -> (int, string) result
   ; lock : Stdlib.Mutex.t
@@ -139,7 +140,8 @@ let observe ?(refresh = false) t =
       let version = revision t choice in
       let sample =
         match t.sample with
-        | Some row when String.equal row.revision version -> Some row
+        | Some row when String.equal row.revision version
+                        && row.local_endpoints = choice.local_endpoints -> Some row
         | Some _ | None -> None
       in
       let due =
@@ -147,8 +149,12 @@ let observe ?(refresh = false) t =
         | None -> true
         | Some row -> refresh || now < row.at || now -. row.at >= sample_interval
       in
-      let owned = match choice.pool with Config.Operator_pool _ -> false | No_pool | Managed_pool _ -> true in
-      let start = owned && due && not t.probing && not (running t.operation) in
+      let observable =
+        match choice.pool with
+        | Config.Operator_pool _ -> choice.local_endpoints <> []
+        | No_pool | Managed_pool _ -> true
+      in
+      let start = observable && due && not t.probing && not (running t.operation) in
       if start then t.probing <- true;
       let at, worker =
         match sample with
@@ -173,8 +179,10 @@ let observe ?(refresh = false) t =
     let finish () = locked t (fun () -> t.probing <- false) in
     ignore (background t ~finish (fun () ->
       let result = protect (fun () ->
-        t.inspect ~base_path:t.base_path ~expected_port:(Pool.expected_port choice)) in
-      let measured = { revision = version; at = Time_compat.now (); result } in
+        t.inspect ~base_path:t.base_path ~selection:choice) in
+      let measured =
+        { revision = version; local_endpoints = choice.local_endpoints; at = Time_compat.now (); result }
+      in
       let new_failure = locked t (fun () ->
         let previous = t.sample in
         t.sample <- Some measured;

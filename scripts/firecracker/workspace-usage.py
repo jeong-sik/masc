@@ -1,12 +1,17 @@
-"""Read the managed Linux worker as its service user. Never open a workspace channel."""
+"""Sample a Linux worker as its login user. Never open a workspace channel."""
 
 from hashlib import md5
 import json
 import os
 from pathlib import Path
-import subprocess
+import pwd
+import signal
+import socket
+import sys
 import time
 import tomllib
+
+import fc_monitor
 
 
 def ticks():
@@ -18,40 +23,71 @@ def ticks():
     return sum(counters), counters[3] + counters[4]
 
 
-def inventory(state):
-    scope = md5(os.fsencode(state / "workspaces"), usedforsecurity=False).hexdigest()
-    records = json.loads(subprocess.check_output([
-        "/usr/bin/python3", "-I", "-B", "/opt/masc-pool/worker.pyz", "list", "--workspace", scope,
-    ], timeout=5))
-    rows = []
-    for entry in records:
-        resources = entry["configuration"]["resources"]
-        rows.append(dict(keeper=entry["id"], state=entry["status"]["state"],
-                         cpus=resources["cpus"], memory=resources["memoryInBytes"]))
-    return rows
+def annotate_activity(state, guests, idle_sec):
+    # Old workers do not implement this operator request. Neither a live
+    # process nor its CPU usage provides evidence of a borrowed workspace.
+    try:
+        with socket.socket(socket.AF_UNIX) as peer:
+            peer.settimeout(0.5)
+            peer.connect(str(state / "operator.sock"))
+            peer.sendall(b'{"worker":"masc-workspace","operation":"workspace_activity","arguments":{}}\n')
+            with peer.makefile("rb") as stream:
+                reply = json.loads(stream.readline(65537))
+        if reply.get("ok") is not True or not isinstance(reply.get("result"), dict):
+            return
+        for guest in guests:
+            lease = reply["result"].get(guest["generation"])
+            if not isinstance(lease, dict) or guest["state"] != "running":
+                continue
+            users, idle = lease.get("users"), lease.get("idle_for_sec")
+            if type(users) is int and users > 0 and idle is None:
+                guest.update(users=users)
+            elif type(users) is int and users == 0 and type(idle) is int and idle >= 0:
+                guest.update(users=0, idle_left_sec=max(0, idle_sec - idle))
+    except (OSError, ValueError, AttributeError, RecursionError):
+        pass
 
 
-def measure():
+def managed_profile(state):
     cfg = tomllib.loads(Path("/opt/masc-pool/compute.toml").read_text())
-    state = Path.home() / "state"
     if (cfg["worker_id"] != "masc-workspace" or cfg["state_dir"] != str(state)
             or not (state / "pool.sock").is_socket()):
         raise ValueError("not a managed workspace service")
     profile = cfg["profiles"][cfg["workspace_pool"]["profile"]]
+    return dict(max_cpus=cfg["max_cpus"], max_memory_mib=cfg["max_memory_mib"],
+                guest_cpus=profile["cpus"], guest_memory_mib=profile["memory_mib"],
+                idle_sec=cfg["workspace_pool"]["idle_sec"], shim_source=cfg["shim_source"])
+
+
+def expired(*_):
+    raise TimeoutError("inventory busy")
+
+
+def measure(*, managed):
+    state = Path.home() / "state" if managed else Path.home()
+    profile = managed_profile(state) if managed else {}
+    scope = md5(os.fsencode(state / "workspaces"), usedforsecurity=False).hexdigest() if managed else None
+    signal.signal(signal.SIGALRM, expired)
+    signal.alarm(4)
     try:
-        guests = inventory(state)
-    except subprocess.TimeoutExpired:
-        # A launch may hold the inventory lock. The worker metrics are
-        # independent of the inventory; an unknown count cannot authorize
-        # any operation that requires an idle worker.
-        guests = None
-    # Start after the inventory helper exits so that its Python startup
-    # cost does not dominate an otherwise idle worker's short CPU sample.
+        samples = fc_monitor.begin(scope)
+    except (OSError, ValueError, OverflowError, RecursionError):
+        # Unknown is never equivalent to an empty pool, including during an update.
+        samples = None
+    finally:
+        signal.alarm(0)
+    # Host and VMM counters share one interval, independent of fleet size.
     before, idle = ticks()
     time.sleep(0.25)
     after, idle_end = ticks()
     elapsed = after - before
     busy = elapsed - (idle_end - idle)
+    try:
+        guests = [sample.finish() for sample in samples] if samples is not None else None
+    except (OSError, ValueError, OverflowError):
+        guests = None
+    if managed and guests:
+        annotate_activity(state, guests, profile["idle_sec"])
     ram = {k.rstrip(":"): int(v) * 1024 for k, v, unit in (
         line.split() for line in Path("/proc/meminfo").read_text().splitlines()
         if line.startswith(("MemTotal:", "MemAvailable:"))) if unit == "kB"}
@@ -60,12 +96,11 @@ def measure():
         cpu_percent=round(100 * busy / elapsed, 1) if elapsed > 0 and 0 <= busy <= elapsed else None,
         memory_total=ram["MemTotal"], memory_available=ram["MemAvailable"],
         disk_total=disk.f_blocks * disk.f_frsize, disk_available=disk.f_bavail * disk.f_frsize,
-        max_cpus=cfg["max_cpus"], max_memory_mib=cfg["max_memory_mib"],
-        guest_cpus=profile["cpus"], guest_memory_mib=profile["memory_mib"],
-        idle_sec=cfg["workspace_pool"]["idle_sec"], shim_source=cfg["shim_source"],
-        guests=guests,
+        guests=guests, **profile,
     )
 
 
 if __name__ == "__main__":
-    print(json.dumps(measure()))
+    if sys.argv[2] != pwd.getpwuid(os.geteuid()).pw_name or sys.argv[1] not in ("managed", "linked"):
+        raise ValueError("unexpected Linux worker account")
+    print(json.dumps(measure(managed=sys.argv[1] == "managed")))

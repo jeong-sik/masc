@@ -127,7 +127,7 @@ let opt_out_current () = fixture @@ fun ~sw:_ ~base_path ~file ->
 
 let update_shim () = fixture @@ fun ~sw ~base_path ~file ->
   let tasks = ref [] in
-  let inspect ~base_path:_ ~expected_port:_ = Error "worker is busy" in
+  let inspect ~base_path:_ ~selection:_ = Error "worker is busy" in
   let prepare ~task ~base_path:_ ~expected_port ~update =
     tasks := (task, expected_port) :: !tasks;
     match task with
@@ -161,7 +161,7 @@ let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->
   let inspect_started, inspected = Eio.Promise.create () in
   let release, release_probe = Eio.Promise.create () in
   let inspections = ref 0 in
-  let inspect ~base_path:_ ~expected_port:_ =
+  let inspect ~base_path:_ ~selection:_ =
     incr inspections;
     if !inspections = 1 then Eio.Promise.resolve inspected ();
     Eio.Promise.await release;
@@ -217,8 +217,46 @@ let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->
   check bool "verify is not opt-in" true ((checked (Selection.read ~base_path)).pool = choice.pool)
 ;;
 
+let catalog_change () = fixture @@ fun ~sw ~base_path ~file ->
+  let original = In_channel.with_open_bin file In_channel.input_all in
+  let register port =
+    Out_channel.with_open_bin file (fun out ->
+      Printf.fprintf out {|%s
+[exec.ssh.endpoints.lab]
+host = "127.0.0.1"
+user = "worker"
+port = %d
+remote_root = "/masc-work"
+[exec.ssh.endpoints.external]
+host = "elsewhere.example"
+user = "other"
+remote_root = "/masc-work"
+|} original port)
+  in
+  let measured, resolve = Eio.Promise.create () in
+  let inspect ~base_path:_ ~(selection : Selection.selection) =
+    let local (ep : Selection.local_endpoint) = ep.name, ep.user, ep.port, ep.pin in
+    let entries = List.map local selection.local_endpoints in
+    if not (Eio.Promise.is_resolved measured) then Eio.Promise.resolve resolve entries;
+    Ok (`Assoc ["state", `String "empty"; "local_shim", `Bool true; "linked", `List []])
+  in
+  let prepare ~task:_ ~base_path:_ ~expected_port:_ ~update:_ = fail "observation must not install" in
+  register 54001;
+  let c = Pool.create ~sw ~base_path ~inspect ~prepare in
+  ignore (read c);
+  check bool "only registered loopback endpoints and their pins reach the observer" true
+    (Eio.Promise.await measured = ["lab", "worker", 54001, ".masc/ssh/known_hosts.d/lab"]);
+  let first = read c in
+  check bool "a cached measurement is available" true (field "worker" first <> `Null);
+  register 54002;
+  let second = read c in
+  check bool "a port change invalidates the sample" true (field "worker" second = `Null);
+  check bool "registration changes do not change the install preference" true
+    (field "revision" first = field "revision" second)
+;;
+
 let concurrent_choice () = fixture @@ fun ~sw ~base_path ~file ->
-  let inspect ~base_path:_ ~expected_port:_ = Error "unavailable" in
+  let inspect ~base_path:_ ~selection:_ = Error "unavailable" in
   let prepare ~task:_ ~base_path:_ ~expected_port:_ ~update:_ =
     checked (Selection.disable_current ~base_path ~publish:(fun ~edit:_ -> fail "no managed endpoint"));
     Ok 23456
@@ -234,6 +272,7 @@ let concurrent_choice () = fixture @@ fun ~sw ~base_path ~file ->
 let () =
   run "managed workspace console"
     [ "workspace", [ test_case "read, prepare, inspect progress, opt out and verify" `Quick lifecycle
+                   ; test_case "loopback inventory follows changes to the SSH catalog" `Quick catalog_change
                    ; test_case "worker records and opt-outs are workspace-local" `Quick separate_workspaces
                    ; test_case "explicit CLI opt-out after a concurrent installation" `Quick opt_out_current
                    ; test_case "explicit update and concurrent lease" `Quick update_shim

@@ -79,7 +79,7 @@ let failure_detail stderr =
     else fallback
 ;;
 
-let invoke ~base_path ~expected_port purpose ?timeout_sec ~line () =
+let invoke ~base_path ~expected_port purpose ?(stdin_content = "") ?timeout_sec ~line () =
   (* Read the event stream, not the bounded preview or human stderr. *)
   let pending = Buffer.create 256 in
   let on_stdout_chunk chunk =
@@ -103,7 +103,7 @@ let invoke ~base_path ~expected_port purpose ?timeout_sec ~line () =
       | None -> env
       | Some dir -> Array.append [| "LIMA_HOME=" ^ dir |] env
     in
-    match Process_eio.run_argv_observed ~env ~stdin_content:"" ~fallback_policy:Eio_only
+    match Process_eio.run_argv_observed ~env ~stdin_content ~fallback_policy:Eio_only
             ~on_stdout_chunk ?timeout_sec argv with
     | Ok (Child_status (Unix.WEXITED 0), _, _) when Buffer.length pending = 0 -> Ok ()
     | Ok (Child_status (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, stderr) ->
@@ -112,11 +112,25 @@ let invoke ~base_path ~expected_port purpose ?timeout_sec ~line () =
     | Ok (Runner_failed, _, _) | Error _ -> Error "worker helper could not run")
 ;;
 
-let inspect ~base_path ~expected_port =
+let inspect ~base_path ~(selection : Pool.selection) =
+  let expected_port = Pool.expected_port selection in
+  let local (ep : Pool.local_endpoint) =
+    `Assoc [ "endpoint", `String ep.name; "user", `String ep.user
+           ; "port", `Int ep.port; "pin", `String ep.pin ]
+  in
+  let managed =
+    match selection.pool with
+    | Runtime_config_text.Operator_pool _ -> false
+    | No_pool | Managed_pool _ -> true
+  in
+  let stdin_content =
+    Yojson.Safe.to_string
+      (`Assoc [ "managed", `Bool managed; "local", `List (List.map local selection.local_endpoints) ])
+  in
   let view = ref None in
   let line text = view := Some text in
   (* A non-mutating SSH inspection has no reason to wait on a wedged limactl. *)
-  let* () = invoke ~base_path ~expected_port Inspect ~timeout_sec:30. ~line () in
+  let* () = invoke ~base_path ~expected_port Inspect ~stdin_content ~timeout_sec:30. ~line () in
   match !view with
   | None -> Error "worker inspection returned no data"
   | Some text ->

@@ -460,8 +460,8 @@ def prepare_disk(row, cache, name, port):
     return row
 
 
-def host_key(name, port, pin, installed):
-    raw = capture("limactl", "shell", name, "--", "cat", "/etc/ssh/ssh_host_ed25519_key.pub")
+def host_key(name, port, pin, installed, *, timeout=60):
+    raw = capture("limactl", "shell", name, "--", "cat", "/etc/ssh/ssh_host_ed25519_key.pub", timeout=timeout)
     public = b" ".join(raw.split()[:2])
     require(re.fullmatch(rb"ssh-ed25519 [A-Za-z0-9+/=]+", public), "invalid worker host key")
     expected = f"[{HOST}]:{port} ".encode() + public + b"\n"
@@ -603,46 +603,19 @@ def prepare(base, files, source, expected_port, resume):
         raise
 
 
-def sample_worker(name):
+def monitor_bundle():
     with ZipFile(sys.argv[0]) as files:
-        program = files.read("workspace-usage.py").decode()
+        return files.read("monitor.pyz")
+
+
+def sample_worker(name):
+    from workspace_monitor import command, project
     raw = capture("limactl", "shell", name, "--", "sudo", "-n", "-H", "-u", "masc-pool",
-                  "/usr/bin/python3", "-I", "-B", "-c", program, quiet=True, timeout=12)
-    data = json.loads(raw)
-
-    # Only project the typed counters and identifiers. Do not relay arbitrary worker output.
-    def number(row, key, *, minimum=1):
-        n = row[key]
-        require(type(n) is int and minimum <= n <= 2**53 - 1, "invalid worker counter")
-        return n
-
-    result = {key: number(data, key) for key in (
-        "max_cpus", "max_memory_mib", "guest_cpus", "guest_memory_mib", "idle_sec",
-        "memory_total", "disk_total")}
-    require(result["guest_cpus"] <= result["max_cpus"] and result["guest_memory_mib"] <= result["max_memory_mib"],
-            "invalid guest budget")
-    for kind in ("memory", "disk"):
-        key = kind + "_available"
-        result[key] = number(data, key, minimum=0)
-        require(result[key] <= result[kind + "_total"], "invalid worker capacity")
-    cpu, identity = data["cpu_percent"], data["shim_source"]
-    require(cpu is None or (type(cpu) in (float, int) and 0 <= cpu <= 100), "invalid CPU load")
-    require(re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})/clean", identity), "invalid worker identity")
-    if data["guests"] is None:
-        return dict(**result, cpu_percent=cpu, shim_source=identity, guests=None)
-    guests = []
-    names = set()
-    require(type(data["guests"]) is list, "invalid worker inventory")
-    for guest in data["guests"]:
-        keeper, state = guest["keeper"], guest["state"]
-        require(re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", keeper) and keeper not in names
-                and state in ("running", "stopped"), "invalid guest record")
-        names.add(keeper)
-        guests.append(dict(keeper=keeper, state=state, cpus=number(guest, "cpus"), memory=number(guest, "memory")))
-    return dict(**result, cpu_percent=cpu, shim_source=identity, guests=guests)
+                  *command("managed", "masc-pool"), data=monitor_bundle(), quiet=True, timeout=12)
+    return project(raw, managed=True)
 
 
-def inspect_worker(base, files, source, expected_port):
+def inspect_worker(base, files, source, expected_port, *, listing=None):
     """Inspect only. No key enrollment, setup, service start or guest connection here."""
     if not supports_nested():
         return dict(state="linux" if sys.platform == "linux" else "unsupported")
@@ -669,7 +642,7 @@ def inspect_worker(base, files, source, expected_port):
     result.update(name=name)
     if not saved["installed"]:
         return dict(result, state="missing" if expected_port else "incomplete")
-    row = instance(name)
+    row = instance(name) if listing is None else next((v for v in listing if v["name"] == name), None)
     if row is None:
         return dict(result, state="missing")
     check_instance(row, port)
@@ -681,10 +654,33 @@ def inspect_worker(base, files, source, expected_port):
     if row["status"] != "Running":
         return dict(result, state="transition")
     require(row["sshLocalPort"] == port and row["sshAddress"] == HOST, "unexpected Lima SSH address")
-    host_key(name, port, files.pin, installed=True)
+    host_key(name, port, files.pin, installed=True, timeout=4)
     capture("limactl", "shell", name, "--", "systemctl", "is-active", "--quiet", "masc-pool.service",
-            quiet=True, timeout=8)
+            quiet=True, timeout=4)
     return dict(result, state="running", usage=sample_worker(name))
+
+
+def inspect_fleet(base, files, source, expected_port, request):
+    # Only --inspect receives this server-owned catalog. Mutations still
+    # require an independent reading of the single managed service.
+    from workspace_monitor import linked
+    managed = request.get("managed", True)
+    endpoints = [ep for ep in request.get("local", []) if ep["port"] != expected_port]
+    if not endpoints or not supports_nested() or not shutil.which("limactl"):
+        return inspect_worker(base, files, source, expected_port) if managed else dict(state="operator")
+    deadline = time.monotonic() + 25
+    try:
+        listing = [json.loads(line) for line in capture("limactl", "list", "--format", "json",
+                                                       quiet=True, timeout=5).splitlines()]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return dict(state="unavailable" if managed else "operator", linked=None)
+    try:
+        view = (inspect_worker(base, files, source, expected_port, listing=listing)
+                if managed else dict(state="operator"))
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        view = dict(state="unavailable")
+    view["linked"] = linked(base, endpoints, listing, view.get("name"), monitor_bundle(), deadline=deadline)
+    return view
 
 
 def update_shim(base, files, source, expected_port):
@@ -738,7 +734,8 @@ def main():
     base = args.base_path.resolve(strict=True)
     files = worker_files(base, args.worker_files)
     if args.inspect:
-        print(json.dumps(inspect_worker(base, files, args.source, args.expected_port)))
+        raw = "" if sys.stdin.isatty() else sys.stdin.read()
+        print(json.dumps(inspect_fleet(base, files, args.source, args.expected_port, json.loads(raw or "{}"))))
         return
     events = args.events or args.update_shim
     report("preflight")

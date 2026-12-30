@@ -135,6 +135,19 @@ class Workspaces:
         return (sum(a.cpus for a in self.allocations.values()),
                 sum(a.memory_mib for a in self.allocations.values()))
 
+    def activity(self) -> dict[str, dict]:
+        """Only READY leases have a known channel count or a live idle timer."""
+        with self.changed:
+            now = time.monotonic()
+            return {
+                entry.guest["generation"]: {
+                    "users": entry.users,
+                    "idle_for_sec": int(now - entry.idle.since) if entry.idle else None,
+                }
+                for entry in self.allocations.values()
+                if entry.phase == Phase.READY and entry.guest is not None
+            }
+
     def reclaimable(self) -> tuple[int, int]:
         entries = [a for a in self.allocations.values()
                    if a.phase == Phase.RELEASING or (a.phase == Phase.READY and a.idle is not None)]

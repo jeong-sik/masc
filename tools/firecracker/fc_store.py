@@ -33,7 +33,7 @@ def private(path: Path) -> Path:
     return directory(path)
 
 
-def open_store() -> Path:
+def open_store(*, create: bool = True) -> Path:
     # HOME and XDG settings can differ between an operator and a MASC server.
     try:
         home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
@@ -44,9 +44,10 @@ def open_store() -> Path:
     parent = directory(home, shared_parent=True)
     for component in (".local", "share", "masc"):
         parent = parent / component
-        parent.mkdir(mode=0o700, exist_ok=True)
+        if create:
+            parent.mkdir(mode=0o700, exist_ok=True)
         directory(parent, shared_parent=True)
-    return private(parent / "firecracker")
+    return (private if create else directory)(parent / "firecracker")
 
 
 def owned_file(path: Path, *, immutable: bool = False) -> Path:

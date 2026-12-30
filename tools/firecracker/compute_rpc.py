@@ -77,6 +77,9 @@ def operator_dispatch(jobs: Jobs, worker_id: str, keepers: frozenset[str], reque
         raise Refusal("compute operator requested a different worker")
     args = call["arguments"]
     match call["operation"]:
+        case "workspace_activity":
+            fields(args, set())
+            return jobs.workspaces.activity()
         case "jobs":
             fields(args, set(), {"before"})
             return jobs.list_jobs(positive(args, "before") if "before" in args else None)

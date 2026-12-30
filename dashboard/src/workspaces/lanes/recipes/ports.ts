@@ -14,6 +14,10 @@ export interface Choice {
   readonly label: string
 }
 
+export interface Output extends Choice {
+  readonly family: 'workspace' | 'keeper' | 'group' | 'module'
+}
+
 export interface Target extends Choice {
   readonly name: string
   readonly group?: PatchbayGroup
@@ -69,7 +73,7 @@ function signal(port: ParsedOutPort): Signal | null {
 }
 
 export function indexPorts({ outJacks, groups, configuredKeeperNames, availableAddons }: Inventory) {
-  const from = new Map<Signal, Choice[]>()
+  const from = new Map<Signal, Output[]>()
   const goals = new Set<string>()
   const targets = new Map<string, Target>()
   const names = new Map(groups.map(g => [g.id, g.name]))
@@ -102,12 +106,14 @@ export function indexPorts({ outJacks, groups, configuredKeeperNames, availableA
     const owner = moduleAddrKey(out.owner)
     if ((kind === 'checked' || kind === 'failed' || kind === 'stopped' || kind === 'invalid')
         && !checks.has(owner)) continue
-    const source = out.owner.kind === 'domain' && !(out.owner.source === 'board' && out.owner.subBoard)
+    const workspace = out.owner.kind === 'domain' && !(out.owner.source === 'board' && out.owner.subBoard)
+    const family = workspace ? 'workspace' : out.owner.kind === 'keeper' || out.owner.kind === 'group' ? out.owner.kind : 'module'
+    const source = workspace
       ? `전체 · ${humanModuleTitle(out.owner)}`
       : targets.get(owner)?.label ?? addonLabels.get(owner) ?? (out.owner.kind === 'addon' || out.owner.kind === 'tool'
         ? owner : humanModuleTitle(out.owner, names))
     const bucket = from.get(kind) ?? []
-    bucket.push({ value: jack, label: `${source} · ${outEventLabel(out)}` })
+    bucket.push({ value: jack, family, label: `${source} · ${outEventLabel(out)}` })
     from.set(kind, bucket)
   }
   return { from, targets, names, goals, groups, keepers: configuredKeeperNames ?? [], verdictSource }

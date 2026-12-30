@@ -1,9 +1,9 @@
-import { useState, type ChangeEvent } from 'react'
+import type { ChangeEvent } from 'react'
 import { html } from '../../../lib/html'
 import { DEFAULT_GOAL_PHASE, GOAL_PHASE_OPTIONS, parseOutJack, skipsActorAtFirst, WAKE_OPTIONS } from '../../../patchbay/patchbay-model'
-import type { KeeperNowIndex } from '../patchbay-keeper-card'
 import { events, type Signal } from './catalog'
-import type { Choice, Ports, Target } from './ports'
+import { audiences, Endpoint, origins, type Guidance } from './endpoint'
+import type { Ports, Target } from './ports'
 import { destination, type Route } from './wiring'
 
 type Change = ChangeEvent<HTMLSelectElement>
@@ -20,39 +20,6 @@ export function deliveryLabel(row: Route) {
   const delivery = deliveries.find(d => d.key === row.delivery)?.name
   return row.delivery === 'quorum' && Number.isSafeInteger(Number(row.count)) && Number(row.count) > 0
     ? `${Number(row.count)}명에게 배정` : delivery
-}
-
-export function Endpoint({ label, id, choices, value, onPick, empty }: {
-  readonly label: string
-  readonly empty?: string
-  readonly id: string
-  readonly choices: readonly Choice[]
-  readonly value: string
-  readonly onPick: (value: string) => void
-}) {
-  const [query, setQuery] = useState('')
-  const term = query.trim().normalize().toLowerCase()
-  const visible = !term ? choices : choices.filter(item => item.value === value
-    || [item.label, item.value].some(text => text.normalize().toLowerCase().includes(term)))
-  const lost = !!value && !choices.some(option => option.value === value)
-  return html`
-    <div className="pb-recipe-field">
-      <label>
-        <span>${label}</span>
-        <select value=${value} name=${id} data-testid=${id} disabled=${!choices.length && !empty}
-          aria-invalid=${lost} onChange=${(e: Change) => { onPick(e.currentTarget.value); setQuery('') }}>
-          <option value="">${empty ?? (choices.length ? '선택하세요' : '사용 가능한 항목 없음')}</option>
-          ${lost && html`<option value=${value} disabled>목록에서 사라짐 · 다시 선택</option>`}
-          ${visible.map(item => html`<option key=${item.value} value=${item.value}>${item.label}</option>`)}
-        </select>
-      </label>
-      ${(choices.length > 8 || query !== '') && html`
-        <input type="search" aria-label=${`${label} 목록 좁히기`} placeholder="이름이나 ID로 목록 좁히기"
-          value=${query} onChange=${(e: Input) => setQuery(e.currentTarget.value)} />
-        ${term && !visible.some(item => item.value !== value) && html`<small role="status">다른 일치 항목 없음</small>`}
-      `}
-    </div>
-  `
 }
 
 function groupSettings(row: Route, target: Target, change: (fields: Partial<Route>) => void) {
@@ -109,27 +76,6 @@ function SourceNote({ row, ports }: { readonly row: Route; readonly ports: Ports
   `
 }
 
-type Audience = 'any' | 'available' | 'goal' | 'keeper' | 'group' | 'quiet'
-
-interface Guidance {
-  readonly scope: string
-  readonly now?: KeeperNowIndex | null
-}
-
-function audiences(recipients: readonly Target[], { scope, now }: Guidance) {
-  const kinds: { key: Audience; name: string; items: readonly Target[] }[] = [
-    { key: 'any', name: '전체', items: recipients },
-    { key: 'group', name: '그룹', items: recipients.filter(r => r.group) },
-    { key: 'available', name: '대기 인원 있는 그룹',
-      items: recipients.filter(r => r.group?.members.some(m => m.status === 'IDLE')) },
-    { key: 'keeper', name: 'Keeper', items: recipients.filter(r => !r.group) },
-    // Only a completed read with no activity card qualifies. Unknown is not idle.
-    { key: 'quiet', name: '진행 중인 일 없는 Keeper', items: recipients.filter(r => !r.group && now?.get(r.name) === null) },
-  ]
-  if (scope) kinds.push({ key: 'goal', name: '이 목표의 그룹', items: recipients.filter(r => r.group?.goals.includes(scope)) })
-  return kinds
-}
-
 export function RouteEditor({ row, ports, recipients, change, fillMissing, panel, setup, isAdmin, guidance }: {
   readonly row: Route
   readonly ports: Ports
@@ -142,71 +88,62 @@ export function RouteEditor({ row, ports, recipients, change, fillMissing, panel
   /** Present only for a guided step. The filter never changes the draft. */
   readonly guidance?: Guidance
 }) {
-  const [filter, narrow] = useState<Audience>('any')
-  const options = guidance ? audiences(recipients, guidance) : []
-  const visible = options.find(option => option.key === filter) ?? options[0]
-  // Preserve an active filter across reads, even if its last member just became busy.
-  const filters = options.filter(option => option === visible || option.key === 'any'
-    || (option.items.length > 0 && option.items.length < recipients.length))
-  const matches = visible?.items ?? recipients
-  const picked = recipients.find(option => option.value === row.target)
-  const keep = picked && !matches.includes(picked)
   const target = ports.targets.get(row.target)
   const guard = row.guard
   const gated = guard !== null || row.idleOnly
   const to = destination(row, ports)
   const excludeActor = row.excludeActor ?? (to !== null && skipsActorAtFirst(to))
   const sources = ports.from.get(row.signal) ?? []
+  const recipient = html`
+    <${Endpoint} label="받는 곳" id=${`recipe-to-${row.key}`} choices=${recipients}
+      filters=${guidance ? audiences(recipients, guidance) : undefined}
+      value=${row.target} onPick=${(value: string) => change({
+        target: value, idleOnly: false, delivery: 'dispatch_one',
+        otherwise: guard && row.otherwise !== value ? row.otherwise : null,
+      })} />
+  `
+  const event = html`
+    <label>보낼 사건
+      <select value=${row.signal} data-testid=${`recipe-event-${row.key}`}
+        name=${guidance ? `recipe-include-${row.key}` : undefined}
+        onChange=${(e: Change) => {
+          const signal = signals.find(key => key === e.currentTarget.value)
+          if (signal) {
+            const choices = ports.from.get(signal)
+            change({ signal, source: choices?.length === 1 ? choices[0]!.value : '' })
+          }
+        }}>
+        ${signals.map(key => html`<option key=${key} value=${key}>
+          ${events[key]}${ports.from.has(key) ? '' : ' · 출력 없음'}
+        </option>`)}
+      </select>
+    </label>
+  `
+  const source = html`
+    <${Endpoint} key=${row.signal} label="출력" id=${`recipe-from-${row.key}`} choices=${sources}
+      filters=${guidance ? origins(sources) : undefined}
+      value=${row.source} onPick=${(source: string) => change({ source })} />
+  `
+  const fill = fillMissing && html`<button type="button" className="pb-btn" onClick=${fillMissing}>
+    같은 사건의 비어 있는 출력 채우기
+  </button>`
   return html`
     <section className="pb-recipe-route" aria-label=${row.role} data-included=${row.included}>
-      ${!guidance ? html`<label className="pb-recipe-check">
+      ${!guidance && html`<label className="pb-recipe-check">
         <input type="checkbox" checked=${row.included} name=${`recipe-include-${row.key}`} data-testid=${`recipe-include-${row.key}`}
           onChange=${(e: Input) => change({ included: e.currentTarget.checked })} />
         <strong>${row.role}</strong>
         <span>${events[row.signal]}${panel ? ' → Fusion' : ''}</span>
-      </label>` : html`
-        ${filters.length > 1 && html`<div className="pb-setup-filters" role="group" aria-label="받는 곳 좁히기">
-          ${filters.map(option => html`<button type="button" key=${option.key} className="pb-btn"
-            aria-pressed=${visible === option}
-            data-testid=${`setup-filter-${option.key}`} onClick=${() => narrow(option.key)}>
-            ${option.name} ${option.items.length}
-          </button>`)}
-        </div>`}
-        ${visible?.key === 'quiet' && html`<p>최근 확인한 턴과 작업이 없는 Keeper입니다. 지금 신호를 받을 수 있는지는 별도로 확인하세요.</p>`}
-        ${visible?.key === 'available' && html`<p>
-          이 목록은 지금 대기 중인 그룹을 보여 줍니다. 전달할 때도 확인하려면 ‘전달 설정’에서 ‘쉬는 멤버가 있을 때만’을 켜세요.
-        </p>`}
-        ${keep && html`<p>현재 선택은 필터 밖에 있어도 유지합니다.</p>`}
-        ${!matches.length && !!recipients.length && html`<p role="status">조건에 맞는 받는 곳이 없습니다. 전체에서 다시 고르세요.</p>`}
-      `}
+      </label>`}
       ${row.included && html`
-        <div className="pb-recipe-controls">
-          <${Endpoint} key=${visible?.key} label="받는 곳" id=${`recipe-to-${row.key}`} choices=${keep ? [picked, ...matches] : matches}
-            value=${row.target} onPick=${(value: string) => change({
-              target: value, idleOnly: false, delivery: 'dispatch_one',
-              otherwise: guard && row.otherwise !== value ? row.otherwise : null,
-            })} />
-          <label>보낼 사건
-            <select value=${row.signal} data-testid=${`recipe-event-${row.key}`}
-              name=${guidance ? `recipe-include-${row.key}` : undefined}
-              onChange=${(e: Change) => {
-                const signal = signals.find(key => key === e.currentTarget.value)
-                if (signal) {
-                  const choices = ports.from.get(signal)
-                  change({ signal, source: choices?.length === 1 ? choices[0]!.value : '' })
-                }
-              }}>
-              ${signals.map(key => html`<option key=${key} value=${key}>
-                ${events[key]}${ports.from.has(key) ? '' : ' · 출력 없음'}
-              </option>`)}
-            </select>
-          </label>
-          <${Endpoint} key=${row.signal} label="출력" id=${`recipe-from-${row.key}`} choices=${sources}
-            value=${row.source} onPick=${(source: string) => change({ source })} />
-          ${fillMissing && html`<button type="button" className="pb-btn" onClick=${fillMissing}>
-            같은 사건의 비어 있는 출력 채우기
-          </button>`}
-        </div>
+        ${guidance ? html`
+          <div className="pb-setup-endpoints">
+            <div>${event}${source}${fill}</div>
+            <div>${recipient}</div>
+          </div>
+        ` : html`<div className="pb-recipe-controls">
+          ${recipient}${event}${source}${fill}
+        </div>`}
         ${sources.some(option => option.value === row.source) && html`<${SourceNote} row=${row} ports=${ports} />`}
         ${!sources.length && html`
           <p className="pb-recipe-warn" role="status">

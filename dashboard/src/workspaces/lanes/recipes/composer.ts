@@ -7,7 +7,8 @@ import type { KeeperNowIndex } from '../patchbay-keeper-card'
 import { type Recipe } from './catalog'
 import { CopyText, Guide } from './guide'
 import type { Ports } from './ports'
-import { Endpoint, RouteEditor } from './route-editor'
+import { Endpoint } from './endpoint'
+import { RouteEditor } from './route-editor'
 import { Trial, type TrialContext, type TrialInputs } from './trial'
 import { TrialRoute } from './trial-results'
 import { canSplit, compose, newRoute, scopedSignals, type Field, type Panel, type PanelChoice, type RecipientField, type Route } from './wiring'
@@ -41,7 +42,9 @@ function focusControl(fields: HTMLDivElement | null, field: Field) {
   const control = fields?.querySelector<HTMLElement>(`[name="recipe-${field}"]`)
   const more = control?.closest('details')
   if (more) more.open = true
-  ;(control ?? fields)?.focus()
+  const focusable = control?.matches(':disabled')
+    ? control.closest('.pb-recipe-field')?.querySelector('button') : control
+  ;(focusable ?? fields)?.focus()
 }
 
 export function Composer(props: DraftOptions & {

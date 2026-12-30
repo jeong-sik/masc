@@ -489,6 +489,7 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
     json.data.patchbay.patches = [patch, office].map(p => ({ ...p, toml: renderPatchToml(p) }))
     json.data.patchbay.outJacks = [
       patch.cables[0].fromJack, outJack('goal:review-chain', 'executing'),
+      ...json.data.patchbay.configuredKeeperNames.map(name => outJack(keeper(name), 'task_submitted')),
       ...['all', 'verdict_approved', 'verdict_rejected', 'verdict_stopped'].map(port => outJack('domain:verifier', port)),
     ].map(jack => ({ jack, produced: true }))
     json.data.patchbay.goalThroughput.linkedGoalIds = ['office-ledger', 'office-documents', 'review-chain']

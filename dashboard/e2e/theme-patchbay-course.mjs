@@ -104,14 +104,19 @@ export async function checkCourse({ page, size, capture }) {
   await pick(lab.getByTestId('recipe-switch'))
   await pick(lab.getByTestId('setup-next'))
   assert.equal(await lab.getByTestId('recipe-to-0').inputValue(), 'group:legal')
+  await pick(lab.getByTestId('setup-source-group'))
+  assert.equal(await lab.getByTestId('recipe-from-0').inputValue(), 'domain:tasks.out.task_submitted')
+  await lab.getByTestId('recipe-from-0').selectOption('group:ops.out.task_submitted')
   await pick(lab.getByTestId('setup-next'))
+  assert.equal(await lab.getByTestId('recipe-from-1').inputValue(), 'domain:tasks.out.task_submitted')
   assert.equal(await lab.getByTestId('recipe-to-1').inputValue(), 'keeper:desk-2')
   await show('wizard')
   await pick(lab.getByTestId('setup-step-3'))
   await pick(lab.getByTestId('recipe-apply'))
   const draft = parse(await course.getByTestId('course-draft').innerText())
   assert.equal(draft.patch.enabled, false)
-  assert(draft.cables.some(cable => cable.to === 'keeper:desk-2.in.inbox'))
+  assert(draft.cables.some(cable => cable.from === 'group:ops.out.task_submitted' && cable.to === 'group:legal.in.dispatch_one'))
+  assert(draft.cables.some(cable => cable.from === 'domain:tasks.out.task_submitted' && cable.to === 'keeper:desk-2.in.inbox'))
   const [live] = await Promise.all([
     page.context().waitForEvent('page'),
     pick(course.getByRole('link', { name: /작업공간에서 조합 01 보기/ })),

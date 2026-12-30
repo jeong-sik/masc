@@ -72,8 +72,6 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   let acknowledge ack_scope for_modal label =
     say (Reply_action_ack { label; ack_scope; for_modal; result = ack () })
   in
-  let from_screen = acknowledge Ack_refresh_view None in
-  let from_modal modal = acknowledge Ack_close_modal_and_refresh (Some modal) in
   let mcp_from_modal tool_name modal label =
     let acknowledged result =
       say
@@ -269,10 +267,14 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       in
       let result = read_refusals decode ~refusal in
       say (Reply_schedule_create { schedule_id = request.schedule_id; modal_submission_id; result })
-  | Post_connector_bind _ ->
-      from_modal Nav.Connector_form (Say.make ~ko:"커넥터 연결 완료" ~en:"Connector bound")
-  | Post_connector_unbind _ ->
-      from_screen (Say.make ~ko:"커넥터 바인딩 해제됨" ~en:"Connector unbound")
+  | Post_connector_bind { connector; target; keeper_name; stance; modal_submission_id } ->
+      let result = read (Wire_connectors.decode_binding_change ~connector ~target
+                           ~keeper_name ~change:(Bind stance)) in
+      say (Reply_binding_change { modal_submission_id = Some modal_submission_id; result })
+  | Post_connector_unbind { connector; target; keeper_name } ->
+      let result = read (Wire_connectors.decode_binding_change ~connector ~target
+                           ~keeper_name ~change:Unbind) in
+      say (Reply_binding_change { modal_submission_id = None; result })
   | Post_repo_add { url; branch; modal_submission_id } ->
       let result = read (Wire_infra.decode_repo_add ~url ~branch) in
       say (Reply_repo_add { modal_submission_id; result })

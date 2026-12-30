@@ -564,12 +564,10 @@ let reread_gate (m : Model.t) =
   ({ m with work }, [ get_cmd e Cmd.Get_gate_pending ])
 
 let reread_connectors (m : Model.t) =
-  let runtime =
-    { m.runtime with connectors = Observed.invalidate m.runtime.connectors }
-  in
+  let runtime = Runtime_connectors_store.invalidate m.runtime in
   let cmds =
     match m.nav.workspace with
-    | Nav.Runtime -> [ get_cmd m.epoch Cmd.Get_connectors ]
+    | Nav.Runtime -> [ get_cmd m.epoch (Cmd.Get_connectors runtime.connector_generation) ]
     | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
   in
   ({ m with runtime }, cmds)

@@ -136,6 +136,19 @@ type bind_stance = {
 
 val no_bind_stance : bind_stance
 
+type binding_change = Bind of bind_stance | Unbind
+
+type binding_observation =
+  | Binding_as_written
+  | Binding_now_different
+  | Binding_read_unconfirmed
+
+val decode_binding_change :
+  connector:string -> target:binding_target -> keeper_name:string -> change:binding_change ->
+  Yojson.Safe.t -> (binding_observation, string) result
+(** A successful result identifies the committed operation. Its value
+    describes the independent read of the persisted bindings afterwards. *)
+
 val encode_connector_bind :
   target:binding_target ->
   keeper_name:string ->

@@ -325,6 +325,7 @@ let set_filter filter_query t =
   }
 
 let mark_stale_all ~now t =
+  let t = Runtime_connectors_store.invalidate t in
   {
     t with
     Runtime_state.usage_windows = Observed.invalidate t.Runtime_state.usage_windows;
@@ -370,7 +371,6 @@ let mark_stale_all ~now t =
     presets_absent = false;
     presets_auth_denied = false;
     preset_detail = Observed.invalidate t.Runtime_state.preset_detail;
-    connectors = Observed.invalidate t.Runtime_state.connectors;
     browser_lane = Observed.invalidate t.Runtime_state.browser_lane;
     browser_tabs = Runtime_state.String_map.map Observed.invalidate t.Runtime_state.browser_tabs;
     lane_addons = Observed.invalidate t.Runtime_state.lane_addons;

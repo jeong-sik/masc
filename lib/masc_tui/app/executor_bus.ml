@@ -72,6 +72,8 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
      swallow a foreground lookup of the same worker and request. *)
   | Cmd.Get_lane_addon_action_status { submission_id; _ } ->
       scoped (Printf.sprintf "#addon-action=%d" submission_id)
+  | Cmd.Get_connectors generation ->
+      scoped (Printf.sprintf "#connectors=%d" generation)
   | Cmd.Get_shop_receipts { generation; _ } -> scoped (Printf.sprintf "#receipts=%d" generation)
   | Cmd.Get_study request -> scoped (Printf.sprintf "#study=%d" request.generation)
   | Cmd.Get_memory_scene request | Cmd.Get_memory_scene_image (request, _) ->
@@ -162,7 +164,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_exact_lane_runs _
   | Cmd.Get_tools_catalog _
   | Cmd.Get_skills
-  | Cmd.Get_connectors
   | Cmd.Get_browser_lane
   | Cmd.Get_lane_addons
   | Cmd.Get_addon_history

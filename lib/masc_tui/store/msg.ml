@@ -749,7 +749,14 @@ type http_reply =
       result : (Wire_tool_catalog.tools_dashboard_snapshot, http_error) result;
     }
   | Reply_skills of (Wire_skills.skills_snapshot, http_error) result
-  | Reply_connectors of (Wire_connectors.connector_row list, http_error) result
+  | Reply_binding_change of {
+      modal_submission_id : int option;
+      result : (Wire_connectors.binding_observation, http_error) result;
+    }
+  | Reply_connectors of {
+      generation : int;
+      result : (Wire_connectors.connector_row list, http_error) result;
+    }
   | Reply_browser_lane of
       (Wire_browser_lane.browser_lane_status, http_error) result
   | Reply_browser_tabs of {

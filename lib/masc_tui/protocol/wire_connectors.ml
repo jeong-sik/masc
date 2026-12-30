@@ -255,6 +255,99 @@ type bind_stance = {
 
 let no_bind_stance = { requested_trigger = None; requested_unmentioned = None }
 
+type binding_change = Bind of bind_stance | Unbind
+
+type binding_observation =
+  | Binding_as_written
+  | Binding_now_different
+  | Binding_read_unconfirmed
+
+let decode_stance json =
+  let open Json_decode_fields in
+  let* trigger = required_nullable_string_field json "trigger" in
+  let* raw = required_string_field json "unmentioned" in
+  let* unmentioned =
+    match raw with
+    | "ignore" -> Ok Unmentioned_ignore
+    | "passive" -> Ok Unmentioned_passive
+    | "wake" -> Ok Unmentioned_wake
+    | _ -> Error "Unknown unmentioned policy"
+  in
+  if Option.fold ~none:false ~some:(fun name -> String.trim name = "") trigger
+  then Error "Invalid trigger policy"
+  else Ok { trigger; unmentioned }
+
+let binding_observation ~connector ~target ~keeper_name ~stance ~change json =
+  let open Json_decode_fields in
+  let discord = String.equal connector "discord" in
+  let* () = require_string_value json "channel" connector in
+  let* () = require_string_value json "binding_source" "persisted" in
+  let* readable = required_bool_field json "binding_store_read_ok" in
+  let* error = required_string_field json "binding_store_error" in
+  if not readable || error <> "" then Error "Binding read unavailable"
+  else
+    let* rows = required_list_field json (if discord then "configured_targets" else "configured_bindings") in
+    let row item =
+      let* kind = if discord then required_string_field item "target_kind" else Ok "channel" in
+      let* id = required_string_field item (if discord then "target_id" else "channel_id") in
+      let* owner = required_string_field item "keeper_name" in
+      let* scope =
+        match kind with
+        | "channel" -> Ok (Channel_target id)
+        | "server" when discord -> Ok (Server_target id)
+        | _ -> Error "Unknown binding scope"
+      in
+      let* stance = if discord then Result.map Option.some (decode_stance item) else Ok None in
+      if String.trim id = "" || String.trim owner = "" then Error "Incomplete binding"
+      else Ok { target = scope; keeper_name = owner; stance }
+    in
+    let* bindings = map_result row rows in
+    match List.filter (fun binding -> equal_binding_target target binding.target) bindings with
+    | _ :: _ :: _ -> Error "Multiple owners in the binding read"
+    | [] -> Ok (match change with Unbind -> Binding_as_written | Bind _ -> Binding_now_different)
+    | [ current ] ->
+        match change with
+        | Unbind -> Ok Binding_now_different
+        | Bind _ when String.equal current.keeper_name keeper_name && current.stance = stance ->
+            Ok Binding_as_written
+        | Bind _ -> Ok Binding_now_different
+
+let decode_binding_change ~connector ~target ~keeper_name ~change json =
+  let open Json_decode_fields in
+  let connector = String.trim connector in
+  let kind = match target with Channel_target _ -> "channel" | Server_target _ -> "server" in
+  let action = match change with Bind _ -> "bind" | Unbind -> "unbind" in
+  let* receipt = required_object_field json "binding_change" in
+  let* () = require_string_value receipt "state" "committed" in
+  let* () = require_string_value receipt "action" action in
+  let* () = require_string_value receipt "connector" connector in
+  let* () = require_string_value receipt "target_kind" kind in
+  let* () = require_string_value receipt "target_id" (binding_target_id target) in
+  let* () = require_string_value receipt "keeper_name" keeper_name in
+  let* stance =
+    match change with
+    | Bind requested when String.equal connector "discord" ->
+        let* stored = decode_stance receipt in
+        if requested.requested_trigger = stored.trigger
+           && Option.fold ~none:true ~some:(fun value -> value = stored.unmentioned)
+                requested.requested_unmentioned
+        then Ok (Some stored) else Error "Different binding stance"
+    | Bind requested when requested <> no_bind_stance ->
+        Error "Binding stance is unsupported"
+    | Bind _ | Unbind ->
+        if has_field receipt "trigger" || has_field receipt "unmentioned"
+        then Error "Unexpected binding stance" else Ok None
+  in
+  (* The status also reports a connector's own [error] even on a successful
+     store write. Its transport health cannot acknowledge or undo that write. *)
+  if List.exists (fun name -> has_field json name && required_bool_field json name <> Ok true)
+       [ "ok"; "success" ] || has_field json "error_code" then
+    Error "Binding confirmation contradicts a refusal"
+  else
+    match binding_observation ~connector ~target ~keeper_name ~stance ~change json with
+    | Ok observed -> Ok observed
+    | Error _ -> Ok Binding_read_unconfirmed
+
 (* [handle_gate_connector_bind] takes [channel_id], or on Discord
    [target_kind] with [target_id]; Discord also reads [trigger] and
    [unmentioned]. A plain channel with no stance keeps the [channel_id] body

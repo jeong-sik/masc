@@ -127,7 +127,7 @@ type get_request =
   | Get_tool_series of Tool_usage.request
   | Get_tools_catalog of { keeper : string option }
   | Get_skills
-  | Get_connectors
+  | Get_connectors of int
   | Get_browser_lane
   | Get_lane_addons
   | Get_addon_history
@@ -392,6 +392,7 @@ type post_request =
       modal_submission_id : int;
     }
   | Post_connector_bind of {
+      modal_submission_id : int;
       connector : string;
       target : Wire_connectors.binding_target;
       keeper_name : string;

@@ -3,6 +3,9 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+val invalidate : Runtime_state.t -> Runtime_state.t
+(** Reads started before the change can no longer refresh the list. *)
+
 val apply_connectors :
   observed_at:Clock.Mono.t -> Wire_connectors.connector_row list -> Runtime_state.t -> Runtime_state.t
 

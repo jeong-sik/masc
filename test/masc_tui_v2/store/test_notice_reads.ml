@@ -1101,6 +1101,72 @@ let test_clients_notice_on_another_tab_waits () =
   Alcotest.(check bool) "opening the Connectors tab reads the clients" true
     (get_count is_mcp_clients (View_fetches.fetches_for_current_view opened) > 0)
 
+let test_binding_ack_outside_connectors () =
+  let reads_connectors cmds =
+    List.exists (function Cmd.Http_get { req = Cmd.Get_connectors _; _ } -> true | _ -> false) cmds
+  in
+  let reply generation result = Msg.Reply_connectors { generation; result } in
+  let open Wire_connectors in
+  let connector =
+    { connector_id = "telegram"; display_name = "Telegram";
+      connection = Connector_connected; enabled = true;
+      config_state = Config_enabled; error = None;
+      configured_bindings = Some (Bindings_read []); gateway = None }
+  in
+  let old_rows = [ connector ] in
+  let new_rows =
+    [ { connector with configured_bindings =
+          Some (Bindings_read
+            [ { target = Channel_target "C01"; keeper_name = "alpha"; stance = None } ]) } ]
+  in
+  let shown = with_runtime_tab Nav.Runtime_connectors (on_workspace Nav.Runtime) in
+  let initial = shown.runtime.connector_generation in
+  let cached, _ = receive shown (reply initial (Ok old_rows)) in
+  let switch m ws = Update.execute_action ~now:t0 m (Keymap.Switch_workspace ws) in
+  let away, _ = switch cached Nav.Work in
+  let refused = Msg.Http_error { status = 403; body = ""; api_error = None } in
+  let unknown = Msg.Decode_error "missing binding receipt" in
+  let ack m result =
+    receive m (Msg.Reply_binding_change { modal_submission_id = Some 1; result })
+  in
+  List.iter
+    (fun result ->
+      let stale, cmds = ack away result in
+      Alcotest.(check bool) "the hidden list waits until it is opened" false
+        (reads_connectors cmds);
+      Alcotest.(check bool) "the hidden list is stale" true
+        (Observed.is_stale stale.runtime.connectors);
+      let stale, _ = receive stale (reply initial (Ok old_rows)) in
+      Alcotest.(check bool) "a pre-save answer cannot make the hidden list fresh" true
+        (Observed.is_stale stale.runtime.connectors);
+      let opened, cmds = switch stale Nav.Runtime in
+      let generation = List.find_map (function
+        | Cmd.Http_get { req = Cmd.Get_connectors generation; _ } -> Some generation
+        | _ -> None) cmds |> Option.get in
+      Alcotest.(check bool) "opening Connectors requests the new list" true
+        (generation <> initial && generation = opened.runtime.connector_generation);
+      Alcotest.(check bool) "a delayed read leaves the prior list visible and stale" true
+        (Observed.is_stale opened.runtime.connectors
+         && Observed.to_option opened.runtime.connectors = Some old_rows);
+      let failed, _ = receive opened (reply generation (Error unknown)) in
+      Alcotest.(check bool) "a failed read retains stale rows with an error" true
+        (Observed.is_stale failed.runtime.connectors
+         && Observed.to_option failed.runtime.connectors = Some old_rows
+         && Option.is_some (Observed.read_failure failed.runtime.connectors));
+      let away, _ = switch failed Nav.Work in
+      let reopened, cmds = switch away Nav.Runtime in
+      Alcotest.(check bool) "reopening retries the read" true (reads_connectors cmds);
+      let updated, _ = receive reopened (reply generation (Ok new_rows)) in
+      let updated, _ = receive updated (reply initial (Ok old_rows)) in
+      let updated, _ = receive updated (reply initial (Error unknown)) in
+      Alcotest.(check bool) "neither stale success nor stale failure can replace the new list" true
+        (not (Observed.is_stale updated.runtime.connectors)
+         && Observed.to_option updated.runtime.connectors = Some new_rows))
+    [ Ok Binding_as_written; Error refused; Error unknown ];
+  let stale, cmds = ack cached (Ok Binding_as_written) in
+  Alcotest.(check bool) "an open list is marked stale and refreshed immediately" true
+    (Observed.is_stale stale.runtime.connectors && reads_connectors cmds)
+
 let empty_setup_inventory : Wire_setup_inventory.setup_inventory =
   { integrations = []; account_emails = [] }
 
@@ -1751,7 +1817,7 @@ let test_gate_notices_read_by_name () =
   let runtime = on_workspace Nav.Runtime in
   let after topic m = observe topic m |> snd |> paths in
   Alcotest.(check (list string)) "a connector notice reads the connectors"
-    [ Cmd.get_request_path Cmd.Get_connectors ] (after `Gate_connector runtime);
+    [ Cmd.get_request_path (Cmd.Get_connectors 0) ] (after `Gate_connector runtime);
   Alcotest.(check (list string)) "a presence notice reads the MCP clients"
     [ Cmd.get_request_path Cmd.Get_mcp_clients ]
     (after `Ide_presence
@@ -1927,7 +1993,7 @@ let test_dropped_notices_reread_every_screen () =
       ("the disks", Cmd.Get_sandboxes);
     ];
   Alcotest.(check bool) "a screen that is not shown reads nothing yet" false
-    (Cmd.reads Cmd.Get_connectors cmds);
+    (Cmd.reads (Cmd.Get_connectors 0) cmds);
   Alcotest.(check bool) "and reads again when it opens" true
     (Observed.is_stale after.runtime.connectors);
   Alcotest.(check bool) "the fleet's reading, which no read asks for, still stands"
@@ -2362,6 +2428,8 @@ let () =
             test_clients_notice_rereads_the_open_tab;
           Alcotest.test_case "clients on another tab wait for the tab" `Quick
             test_clients_notice_on_another_tab_waits;
+          Alcotest.test_case "late binding replies refresh Connectors on return" `Quick
+            test_binding_ack_outside_connectors;
           Alcotest.test_case
             "mcp_clients filter preserves underlying clients and read_failures"
             `Quick test_mcp_clients_filter_preserves_snapshot_and_read_failures;

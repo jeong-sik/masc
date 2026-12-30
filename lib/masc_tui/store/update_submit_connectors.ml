@@ -52,9 +52,10 @@ let bind (form : Form.t) =
        let* unmentioned = unmentioned_stance form in
        Ok (target, unmentioned))
   in
-  Form.post form
-    (Cmd.Post_connector_bind
+  Form.post_numbered form (fun modal_submission_id ->
+    Cmd.Post_connector_bind
        {
+         modal_submission_id;
          connector = Form.text form "connector";
          target;
          keeper_name = Form.text form "keeper";

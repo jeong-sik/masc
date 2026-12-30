@@ -486,7 +486,9 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       let result = read (Wire_tool_catalog.decode_tools_dashboard ~observed_at) in
       reply (Reply_tools_dashboard { keeper; started_at = requested_at; result })
   | Get_skills -> reply (Reply_skills (read Wire_skills.decode_skills_snapshot))
-  | Get_connectors -> reply (Reply_connectors (read Wire_connectors.decode_connectors))
+  | Get_connectors generation ->
+      let result = read Wire_connectors.decode_connectors in
+      reply (Reply_connectors { generation; result })
   | Get_browser_lane -> reply (Reply_browser_lane (read Wire_browser_lane.decode_browser_lane))
   | Get_lane_addons -> reply (Reply_lane_addons (read Wire_lane_addons.decode_lane_addons))
   | Get_addon_history -> reply (Reply_addon_history (read Wire_lane_addons.decode_lane_addons))

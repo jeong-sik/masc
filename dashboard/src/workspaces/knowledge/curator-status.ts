@@ -345,18 +345,20 @@ function inventoryRow(pass: 'current' | 'previous', inventory: Owner['current_in
   return html`<div key=${pass}>
     <dt>${when}</dt>
     <dd>
-      <span role="status" className="kn-curator-gaps">
-        <strong>미확인 자료</strong>
-        ${ordinary > 0 && html`<span>일반 기억 · Keeper ${count(ordinary)}명</span>`}
-        ${source_bound > 0 && html`<span>파일에 연결된 기억 · Keeper ${count(source_bound)}명</span>`}
-        ${departures > 0 && html`<span>보관·병합 등 변경 이력 · Keeper ${count(departures)}명</span>`}
+      <span role="status" className="kn-curator-limits">
+        <span className="kn-curator-gaps">
+          <strong>미확인 자료</strong>
+          ${ordinary > 0 && html`<span>일반 기억 · Keeper ${count(ordinary)}명</span>`}
+          ${source_bound > 0 && html`<span>파일에 연결된 기억 · Keeper ${count(source_bound)}명</span>`}
+          ${departures > 0 && html`<span>보관·병합 등 변경 이력 · Keeper ${count(departures)}명</span>`}
+        </span>
+        ${departures > 0 && html`<span>이력을 확인하지 못했다는 이유만으로 이전 근거를 철회하지 않습니다.</span>`}
       </span>
       ${causes && causes.length > 0 && html`<div className="kn-curator-limits">
         <strong>사유별 Keeper 수 · 중복 가능</strong>
         ${causes.map(({ kind, keepers }, i) => html`<span key=${i}>
           ${causeWords.get(kind) ?? '기타 사유'} · ${count(keepers)}명
         </span>`)}
-        ${departures > 0 && html`<span>이력을 확인하지 못했다는 이유만으로 이전 근거를 철회하지 않습니다.</span>`}
       </div>`}
     </dd>
   </div>`

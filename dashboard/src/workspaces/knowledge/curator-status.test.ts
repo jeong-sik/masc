@@ -134,12 +134,21 @@ it('keeps gaps with their pass through a retry, recovery and reader change', asy
   const counts = () => Array.from(view.container.querySelectorAll('data'), n => Number(n.value))
   const refresh = () => fireEvent.click(view.getByRole('button'))
   const warning = () => view.container.querySelector('.kn-notice--warn')
+  const retention = () => view.queryByText(/이전 근거를 철회하지 않습니다/)
   await waitFor(() => expect(counts()).toEqual([2, 1, 3]))
   expect(warning()).not.toBeNull()
-  answer = observed({ kind: 'nothing_pending' }, { ...gaps, ordinary: 0, source_bound: 0 })
+  expect(view.getByRole('status').contains(retention())).toBe(true)
+  answer = observed({ kind: 'nothing_pending' }, { ...gaps, ordinary: 0, source_bound: 0, causes: [] })
   refresh()
   await waitFor(() => expect(counts()).toEqual([3]))
   expect(warning()).not.toBeNull()
+  expect(view.getByRole('status').contains(retention())).toBe(true)
+  answer = observed({ kind: 'nothing_pending' }, {
+    ...gaps, departures: 0, causes: [{ kind: 'snapshot_read_failed', keepers: 2 }],
+  })
+  refresh()
+  await waitFor(() => expect(counts()).toEqual([2, 1, 2]))
+  expect(retention()).toBeNull()
   answer = observed({ kind: 'host_failed', detail: 'fixture' }, { kind: 'not_collected' })
   refresh()
   await view.findByRole('status')
@@ -161,11 +170,13 @@ it('keeps gaps with their pass through a retry, recovery and reader change', asy
   refresh()
   await view.findByRole('note')
   expect(counts()).toEqual([progress.subjects, progress.confirmed, 2, 1, 3])
+  expect(view.getByRole('status').contains(retention())).toBe(true)
   expect(warning()).not.toBeNull()
   answer = { owner: { ...disabled, observation_retry: false,
     last_pass: { ...disabled.last_pass, inventory: { kind: 'collected' } } } }
   refresh()
   await waitFor(() => expect(counts()).toEqual([progress.subjects, progress.confirmed]))
+  expect(retention()).toBeNull()
   expect(view.queryByRole('note')).toBeNull()
   expect(warning()).toBeNull()
   answer = { owner: { phase: 'idle' } }

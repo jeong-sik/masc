@@ -631,7 +631,7 @@ let read_captured_world ~config ~keeper ~turn_ref ~index ~manifest ~can_read_sou
     else read_evidence fact evidence
   | World_recall, Evidence { fact_id; evidence } ->
     let* facts = read_world_recall ~config ~keeper ~turn_ref ~index ~manifest in
-    match List.find_opt (fun (fact : Keeper_workspace_memory_host_recall.delivered_fact) ->
+    match List.find_opt (fun (fact : Snapshot.captured_world_fact) ->
       String.equal fact_id fact.fact_id) facts with
     | None -> Error Not_found
     | Some { fact_id; claim; revision; updated_seq; selection_use = _ } ->

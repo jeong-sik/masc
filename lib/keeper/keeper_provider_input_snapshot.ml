@@ -54,41 +54,24 @@ type ordinary_digest =
   ; facts : Keeper_memory_os_recall.ordinary_fact list
   }
 
-type automatic_world_recall =
-  { world_message_index : int
-  ; world_facts : Keeper_workspace_memory_host_recall.delivered_fact list
+type world_use = For_current_decision | For_comparison [@@deriving enumerate]
+
+type captured_world_fact =
+  { fact_id : string
+  ; revision : int
+  ; updated_seq : int
+  ; claim : string
+  ; selection_use : world_use option
   }
 
-type pending_world_recall = automatic_world_recall
+type automatic_world_recall =
+  { world_message_index : int
+  ; world_facts : captured_world_fact list
+  }
 
-let bind_world_recall ~system_text world_facts messages =
-  let expected = Agent_core.Agent_turn.make_system_context_message system_text in
-  let rec find index found = function
-    | [] -> found
-    | (message : Agent_core.Types.message) :: rest ->
-      let next = index + 1 in
-      (match message.origin with
-       | System_context when message = expected ->
-         (match found with None -> find next (Some index) rest | Some _ -> None)
-       | Outside_context | System_context | Recovery_instruction -> find next found rest
-       | Conversation | Historical_system_context | Tool_result_followup | Agent_instruction ->
-         find next None rest)
-  in
-  match world_facts with
-  | [] -> None
-  | _ :: _ when not (String.is_valid_utf_8 system_text)
-                || List.exists (fun (fact : Keeper_workspace_memory_host_recall.delivered_fact) ->
-                     not (String.is_valid_utf_8 fact.claim)) world_facts -> None
-  | _ :: _ ->
-    Option.bind (find 0 None messages) (fun world_message_index ->
-      (* The snapshot keeps the last canonical projection, before native
-         lowering. A trailing Recovery_instruction is another native user
-         span in turn-scoped mode and spends an earlier System context. *)
-      let module Lowering = Llm_provider.Message_origin_lowering in
-      let placed = Lowering.drop_expired_turn_scoped_contexts Lowering.Turn_scoped_system_context messages in
-      if List.mem world_message_index placed.source_indices
-      then Some { world_message_index; world_facts }
-      else None)
+let world_use_token = function
+  | For_current_decision -> "current_decision"
+  | For_comparison -> "comparison"
 ;;
 
 type t =
@@ -218,14 +201,14 @@ let ordinary_digest_to_json digest =
 ;;
 
 let world_recall_fact_to_json ~include_details
-      (fact : Keeper_workspace_memory_host_recall.delivered_fact) =
+      (fact : captured_world_fact) =
   let details =
     if include_details then
       ("claim", `String fact.claim)
       :: (match fact.selection_use with
           | None -> []
           | Some use ->
-            [ "selection_use", `String (Keeper_workspace_memory_selection.use_to_string use) ])
+            [ "selection_use", `String (world_use_token use) ])
     else []
   in
   `Assoc
@@ -494,7 +477,9 @@ let world_recall_of_json json =
   let decode_selection_use = function
     | None -> Ok None
     | Some (`String value) ->
-      (match Keeper_workspace_memory_selection.use_of_string value with
+      (match List.find_opt
+               (fun use -> String.equal (world_use_token use) value)
+               all_of_world_use with
        | Some _ as use -> Ok use
        | None -> Error "invalid World recall selection use")
     | Some _ -> Error "invalid World recall selection use"
@@ -519,7 +504,7 @@ let world_recall_of_json json =
        | `String fact_id, `String claim, `Int revision, `Int updated_seq
          when World_memory_types.is_world_fact_id fact_id
               && String.trim claim <> "" && revision > 0 && updated_seq > 0 ->
-         let fact : Keeper_workspace_memory_host_recall.delivered_fact =
+         let fact : captured_world_fact =
            { fact_id; claim; revision; updated_seq; selection_use }
          in
          decode_facts (fact :: parsed) rest
@@ -529,7 +514,7 @@ let world_recall_of_json json =
   match fact_values with
   | `List (_ :: _ as values) ->
     let* world_facts = decode_facts [] values in
-    let ids = List.map (fun (fact : Keeper_workspace_memory_host_recall.delivered_fact) -> fact.fact_id) world_facts in
+    let ids = List.map (fun (fact : captured_world_fact) -> fact.fact_id) world_facts in
     if List.length (List.sort_uniq String.compare ids) <> List.length ids
     then Error "World recall repeats a fact ID"
     else Ok { world_message_index; world_facts }
@@ -769,15 +754,11 @@ let write_best_effort
       ~wire
       ~reply_request_node_id
       ~automatic_memory_digest
-      ~automatic_world_recall
       ~system_prompt
       ~messages
       ~tools
   =
   let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn in
-  let automatic_world_recall =
-    match reply_request_node_id with Some _ -> automatic_world_recall | None -> None
-  in
   let committed_reply = ref None in
   let write () =
     (* Serialising and hashing every message and tool schema is pure, so the
@@ -884,7 +865,7 @@ let write_best_effort
       ; reply_request_node_id
       ; reply_capture_id
       ; automatic_memory_digest
-      ; automatic_world_recall
+      ; automatic_world_recall = None
       ; system_prompt
       ; messages
       ; tool_schemas

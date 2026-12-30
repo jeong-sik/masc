@@ -678,23 +678,31 @@ printf '%s\\n' '{"port":22565}'
         return result.stderr
 
     def test_restart_preserves_the_owner_when_the_replacement_refuses_decision_settings(self):
-        # Unknown tables can hold exclusions. Never drop one during restart.
+        # Both v0.93.1 and v0.94.0 shipped this switch even without a key.
+        # An unread table may also hold exclusions. None of these errors
+        # may stop the owner or edit the operator's settings.
         with tempfile.TemporaryDirectory(prefix='masc-restart-decisions-') as tmp:
             workspace, env = self.stop_scratch(tmp)
             runtime = workspace / '.masc/config/runtime.toml'
             runtime.parent.mkdir(parents=True)
-            previous = _swap_fixture(
-                (ROOT / 'config/runtime.toml').read_text(), '[system_one]', '[decision_service]',
-                what='the default decision table')
-            runtime.write_text(previous)
-            with Recorder() as standin, Announcement(workspace, standin.port, 'account', env) as holder:
-                said = self.restart_refused(workspace, standin.port, env)
-                self.assertTrue(holder.alive())
-                self.assertEqual([(method, path) for method, path, _ in standin.requests],
-                                 [('GET', '/health')])
-                self.assertEqual(runtime.read_text(), previous)
-                self.assertIn('decision_service', said)
-                self.assertIn('[system_one]', said)
+            current = (ROOT / 'config/runtime.toml').read_text()
+            disabled = '\nworkspace_memory_selection_enabled = false'
+            for header, extra in (('decision_service', ''), ('typesafeai', disabled),
+                                  ('system_one', disabled)):
+                with self.subTest(header=header):
+                    previous = _swap_fixture(
+                        current, '[system_one]', f'[{header}]' + extra,
+                        what='the default decision table')
+                    runtime.write_text(previous)
+                    with Recorder() as standin, Announcement(workspace, standin.port, 'account', env) as holder:
+                        said = self.restart_refused(workspace, standin.port, env)
+                        self.assertTrue(holder.alive())
+                        self.assertEqual([(method, path) for method, path, _ in standin.requests],
+                                         [('GET', '/health')])
+                        self.assertEqual(runtime.read_text(), previous)
+                        if header != 'system_one':
+                            self.assertIn(header, said)
+                            self.assertIn('[system_one]', said)
 
     def test_restart_leaves_a_workspace_it_cannot_stop_alone(self):
         # Restart stops only the lease owner that announces the port, and

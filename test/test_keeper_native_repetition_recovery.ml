@@ -117,22 +117,16 @@ let test_stored_answer_recovery_requires_original_evidence () =
   Sys.remove base_path;
   Unix.mkdir base_path 0o700;
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
-  let module Memory = Keeper_memory_os_types in
-  let claim = String.make (Tool_output.inline_ceiling_bytes Tool_output.default_model_projection + 1) 'x' in
-  let fact = Memory.observed ~claim ~category:Memory.Fact ~now:100.
-      ~origin:{kind=Memory.Authored; trace_id="native-recovery-fixture"} in
-  let id = Memory.memory_id fact in
-  let value = `Assoc ["status",`String "completed";"purpose",`String "current release policy";
-      "selection_id",`String "retained-audit-receipt";
-      "selected",`List [`Assoc ["id",`String id;"use",`String "current_decision";
-        "current",`Assoc ["store",`String "current_memory_snapshot";"memory_id",`String id;
-          "current_fact",Memory.fact_to_json fact;"direct_admission_witness_count",`Int 1;
-          "successor_witness_count",`Int 0]]];
-      "deferred",`List [];"unavailable",`List [];"assessed_count",`Int 1;
-      "selected_count",`Int 1;"not_needed_count",`Int 0;"truncated_count",`Int 0;
-      "incomplete",`Bool false;"snapshot_revision",`Int 7;"guidance",`String "Current evidence"] in
+  let ceiling = Tool_output.inline_ceiling_bytes Tool_output.default_model_projection in
+  let removed =
+    List.init (ceiling / 64 + 1) (fun i -> `String (Printf.sprintf "sha256:%064d" i)) in
+  let value =
+    `Assoc [ "ok", `Bool true; "identity_disposition", `String "reobserved"
+           ; "outcome", `String "persisted_current_snapshot"; "store", `String "current_memory_snapshot"
+           ; "memory_id", `String ("sha256:" ^ String.make 64 'a'); "revision", `Int 7
+           ; "removed_memory_ids", `List removed ] in
   let raw = Yojson.Safe.to_string value in
-  let tool_name = "keeper_memory_select" in
+  let tool_name = "keeper_memory_write" in
   let result = Tool_result.make_ok ~tool_name ~start_time:(Tool_timing.start ()) ~data:value () in
   let content = match Tool_bridge.to_agent_core_typed_result ~base_path
       ~answer_reader:(fun output_text -> Keeper_tool_answer.answer ~tool_name ~output_text) result with
@@ -145,7 +139,7 @@ let test_stored_answer_recovery_requires_original_evidence () =
   check (option string) "exact audit receipt remains in owned store" (Some raw)
     (Tool_blob_store.fetch store ~sha256:reference.sha256 |> require Tool_blob_store.fetch_error_to_string);
   let call = { (settled ~sequence:1 content) with Projection.tool_name;
-      input=`Assoc ["purpose",`String "current release policy"] } in
+      input=`Assoc ["content",`String "current release policy"] } in
   let checkpoint = Snapshot.record empty ~scope:current_scope
       (observation ~base_path call) |> frame in
   let restore () = Recovery.reconcile ~base_path ~scope:current_scope

@@ -1680,28 +1680,25 @@ the Keeper's history or retiring the Keeper.
 
 ## Retrieve memory for a purpose
 
-When available in the Keeper's tool surface, `keeper_memory_select` accepts a
-`purpose`, such as “Which approval applies to E17 production now?” It evaluates
-current ordinary and source-bound memories with their provenance. `keeper_memory_search`
-remains the text-search tool, including explicit historical lookup.
+With recall enabled, a Keeper can see a digest of its ordinary memories,
+including each displayed claim and its exact `memory_id`. The digest has a
+byte budget. Omitted facts may still be in the store. An artifact-only
+request can instead receive a reference to a paged snapshot.
 
-The personal memory notice guides the Keeper to purpose selection only when
-policy permits it and the tool is offered directly or loadable through an
-offered discovery tool with a live loader. Rendering this notice does not call
-selection or inject stored claims. Otherwise, the notice keeps the existing
-search, artifact-only or unavailable route according to the tools actually offered.
+Use `keeper_memory_search` for missing facts. It can look up current claims,
+check matching files and search history. For a correction, use the full ID
+of the current claim from the digest, a current result or its write receipt.
+A historical match may describe another event or a rule that has changed.
 
-Selection requires `system_one.workspace_memory_selection_enabled`, an enabled
-System One lane and an available [model order or decision server](RUNTIME-TOML-REFERENCE.md#61-choosing-decision-models-with-system_one). Keeper exclusions apply. Selected
-memories are labeled `current_decision` or `comparison`. A comparison retains
-its original event and environment; it does not establish the current event's
-state. The answer contains current claims and provenance references or counts,
-while full historical witnesses remain in the private evaluation journal.
+The shared memory notice reports what the Keeper can look up. Use
+`keeper_workspace_memory_read` to search for a decision. Open a World
+result by its `target_id` and check scope, revision, source states and
+conflicts. For example, an earlier release approval can help locate the
+review, but the Keeper needs the decision for the revision being released.
 
-Changed or unavailable evidence stays unresolved. An empty selection is not
-proof that no relevant policy exists. An optional positive `limit` applies after
-assessment and reports truncated selections separately. Calling the tool retrieves
-memory for that request; it does not turn on automatic prompt injection.
+A live `keeper_tool_search` can load a deferred reader. When retrieval
+is unavailable, the Keeper should describe the gap if it matters to the
+answer. See [the recall contract](spec/12-memory-systems.md#recall-contract).
 
 ### Correct a memory
 
@@ -1709,7 +1706,10 @@ In **Keepers → Memory**, open a fact and choose **고치기**, or choose it in
 
 Memories that the Keeper derived from the old text leave together with it. The form names them before you save. A corrected memory that the Keeper derived from a Board post that is not public stays as private as it was, and leaves when the memory it was derived from leaves. A memory that follows a source file is corrected in the file. The Librarian may later reword or retire a corrected memory, as it may any other.
 
-Shared memory drops the old wording unless another Keeper still remembers it. The corrected wording joins when the Workspace Memory Curator sorts it, which needs `[runtime.exact_output_lanes.workspace_memory_curator]` to be on.
+The correction updates this Keeper's memory. A World fact may still carry
+the earlier wording. Check its sources before acting. The Workspace Memory
+Curator processes newly eligible facts when
+`[runtime.exact_output_lanes.workspace_memory_curator]` is enabled.
 
 ### Illustrate a memory
 

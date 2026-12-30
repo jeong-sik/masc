@@ -3024,7 +3024,6 @@
 
 (include stanzas/test_keeper_fs_edit_containment.inc)
 
-(include stanzas/test_keeper_workspace_memory_selection.inc)
 (include stanzas/test_keeper_workspace_ops.inc)
 
 (include stanzas/test_keeper_identity_drift_counter.inc)
@@ -5419,7 +5418,7 @@
 (library
  (name native_tool_outcome_fixture)
  (wrapped false)
- (modules native_tool_outcome_fixture)
+ (modules native_tool_outcome_fixture fork_history_retry_fixture)
  (libraries alcotest astring yojson masc masc.runtime masc.agent_core masc.server masc.ag_ui masc.sse_wire))
 
 (test
@@ -5455,8 +5454,6 @@
  (name test_machine_input_history)
  (modules test_machine_input_history)
  (libraries masc_test_deps masc.machine_input_history mcp_protocol eio_main yojson alcotest unix))
-
-(include stanzas/test_keeper_memory_select.inc)
 
 (include stanzas/test_provider_connection_cache_wiring.inc)
 (include stanzas/test_keeper_provider_connection_recovery.inc)

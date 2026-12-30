@@ -266,7 +266,6 @@ endpoint = "http://127.0.0.1:1/v1"
 [system_one]
 destinations = [{ endpoint = %S, model = "shared", api_key_env = "TEST_SHARED_KEY" }]
 context_review = true
-workspace_memory_selection_enabled = true
 excluded_keepers = ["excluded"]
 
 [system_one.routes]
@@ -274,12 +273,11 @@ context_review = [
   { endpoint = %S, model = "internal", api_key_env = "TEST_INTERNAL_KEY" },
   { endpoint = %S, model = "private", api_key_env = "TEST_RESERVE_KEY" },
 ]
-skill_applicability = [{ endpoint = %S, model = "skill", api_key_env = "TEST_SHARED_KEY" }]
-[[system_one.routes.workspace_memory_selection]]
+[[system_one.routes.skill_applicability]]
 endpoint = %S
-model = "memory"
-api_key_env = "TEST_MEMORY_KEY"
-|} shared.uri primary.uri reserve.uri shared.uri primary.uri in
+model = "skill"
+api_key_env = "TEST_SHARED_KEY"
+|} shared.uri primary.uri reserve.uri shared.uri in
   let policy = match Runtime_toml.parse_string text with
     | Ok config -> config.Runtime_schema.system_one
     | Error errors -> Alcotest.fail (String.concat ", " (List.map Runtime_toml.show_parse_error errors))
@@ -287,7 +285,6 @@ api_key_env = "TEST_MEMORY_KEY"
   Masc_test_deps.with_process_env "TEST_SHARED_KEY" (Some "shared-key") @@ fun () ->
   Masc_test_deps.with_process_env "TEST_INTERNAL_KEY" (Some "internal-key") @@ fun () ->
   Masc_test_deps.with_process_env "TEST_RESERVE_KEY" (Some "private-key") @@ fun () ->
-  Masc_test_deps.with_process_env "TEST_MEMORY_KEY" None @@ fun () ->
   Masc_test_deps.with_system_one_policy policy @@ fun () ->
   let route ?(keeper_id = "polisher") job = Config.for_keeper (Config.current ()) job ~keeper_id in
   let evaluate ~clock destinations = Client.evaluate ~clock ~destinations ~state ~questions () in
@@ -307,8 +304,10 @@ api_key_env = "TEST_MEMORY_KEY"
     (route Skill_applicability = Error Config.Skill_applicability_disabled);
   Alcotest.(check bool) "even an explicit route honors exclusions" true
     (route ~keeper_id:"excluded" Context_review = Error Config.Keeper_excluded);
-  Alcotest.(check bool) "the shared credential cannot arm a private route" true
-    (route Workspace_memory_selection = Error Config.No_armed_destination);
+  Masc_test_deps.with_process_env "TEST_INTERNAL_KEY" None (fun () ->
+    Masc_test_deps.with_process_env "TEST_RESERVE_KEY" None (fun () ->
+      Alcotest.(check bool) "the shared credential cannot arm a private route" true
+        (route Context_review = Error Config.No_armed_destination)));
   let result = ask Context_review in
   check_requests "the review went to its own first choice"
     [ "internal", Some "Bearer internal-key" ] (requests primary);

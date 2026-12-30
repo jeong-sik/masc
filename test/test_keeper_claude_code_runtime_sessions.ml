@@ -1219,29 +1219,12 @@ context_review = true
   | _ -> fail "the label returned by the official client was not the decision"
 ;;
 
-(* A context-limit refusal and an empty history leave no smaller view to try,
-   so the attempt ends on the overflow. No answer or tool activity was
-   observed, so the attempt must report no effect: that is what lets
-   the lane move to its next runtime instead of fencing the turn. *)
-let test_memory_capacity_reprojection_reaches_cli_input () =
+(* After a size refusal the previous proposal can give way to its reference.
+   Observe both actual requests on the CLI. *)
+let test_fork_capacity_reprojection_reaches_cli_input () =
   let base_path = temp_workspace () in
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
-    let module Host = Keeper_workspace_memory_host_recall in
-    let module IO = Keeper_workspace_memory_selection_io in
-    let config = Workspace.default_config base_path in
-    let destination : System_one_client.destination =
-      {endpoint="https://fixture.invalid/evaluate";model="fixture";api_key="fixture"} in
-    let adapter = IO.create ~config ~keeper_id:"claude-pre-dispatch" ~destinations:(Masc_test_deps.direct_decision_servers (destination, [])) in
-    let row id = `Assoc ["id",`String id;"use",`String "comparison";
-      "sources",`String ("MEMORY-" ^ id ^ "-" ^ String.make 2000 'x')] in
-    let payload = `Assoc ["selection_id",`String (IO.selection_id adapter);
-      "status",`String "selected";"selected",`List (List.map row ["A";"B";"C";"D"])] in
-    let prepared = Host.For_testing.prepare_projection ~payload
-      ~validate:(fun _ -> Ok ()) ~retain:(IO.retain_projection adapter) in
-    let hooks = {Agent_core.Hooks.empty with before_turn_params=Some (function
-      | Agent_core.Hooks.BeforeTurnParams {current_params;_} ->
-        AdjustParams {current_params with extra_system_context=Some (Host.render_prepared prepared)}
-      | _ -> Continue)} in
+    let hooks, on_memory_capacity_refusal = Fork_history_retry_fixture.create () in
     let first_system_marker = Filename.concat base_path "memory-first-system" in
     let second_system_marker = Filename.concat base_path "memory-second-system" in
     let first_prompt_marker = Filename.concat base_path "memory-first-input" in
@@ -1253,7 +1236,7 @@ let test_memory_capacity_reprojection_reaches_cli_input () =
        Emit (result ~turn_id:"memory-recovered" "RECOVERED")]
       (fun cli_path ->
         let attempt = run_direct_attempt ~hooks
-            ~on_memory_capacity_refusal:(Host.defer_for_capacity prepared)
+            ~on_memory_capacity_refusal
             ~base_path ~cli_path ~goal:"MEMORY_CAPACITY_GOAL" ~tools:[] () in
         match attempt.result with
         | Ok _ -> () | Error error -> fail (Agent_core.Error.to_string error));
@@ -1263,21 +1246,14 @@ let test_memory_capacity_reprojection_reaches_cli_input () =
     let first = read first_system_marker and second = read second_system_marker in
     let second_input = read second_prompt_marker in
     check bool "the CLI received a strictly smaller system context" true (String.length second < String.length first);
-    List.iter (fun id -> check bool (id ^ " originally transmitted") true
-      (String_util.contains_substring first ("MEMORY-" ^ id ^ "-"))) ["A";"B";"C";"D"];
-    List.iter (fun id -> check bool (id ^ " retained whole on the wire") true
-      (String_util.contains_substring second ("MEMORY-" ^ id ^ "-" ^ String.make 2000 'x'))) ["A";"B"];
-    List.iter (fun id -> check bool (id ^ " deferred from the wire") false
-      (String_util.contains_substring second ("MEMORY-" ^ id ^ "-"))) ["C";"D"];
-    check bool "the retry tells the model evidence is incomplete" true
-      (String_util.contains_substring second "capacity_deferred_count");
-    check bool "the user's goal survives memory reduction" true
-      (String_util.contains_substring second_input "MEMORY_CAPACITY_GOAL");
-    let receipts = read (IO.journal_path adapter) |> String.split_on_char '\n'
-      |> List.filter (fun row -> row<>"") |> List.map Yojson.Safe.from_string in
-    check (list string) "one retained memory projection, no new selection"
-      ["delivery_projection_prepared"]
-      (List.map (fun row -> Yojson.Safe.Util.(row |> member "status" |> to_string)) receipts))
+    check bool "the first CLI request carries the previous proposal" true
+      (String_util.contains_substring first Fork_history_retry_fixture.original);
+    check bool "only the reference survives alongside the current proposal" true
+      (String_util.contains_substring second Fork_history_retry_fixture.reduced);
+    check bool "the retired text does not survive on retry" false
+      (String_util.contains_substring second Fork_history_retry_fixture.previous);
+    check bool "the user's goal survives the reduction" true
+      (String_util.contains_substring second_input "MEMORY_CAPACITY_GOAL"))
 ;;
 
 let test_provider_terminal_after_repeated_reads_keeps_root_context () =
@@ -1974,8 +1950,8 @@ let suites =
             test_operator_interrupt_preserves_previous_native_settlement
       ; test_case "a decision order asks an official client without a decision key" `Quick
             test_decision_order_asks_the_official_client
-      ; test_case "memory reprojection reaches the real CLI fixture input" `Quick
-            test_memory_capacity_reprojection_reaches_cli_input
+      ; test_case "fork reprojection reaches the real CLI fixture input" `Quick
+            test_fork_capacity_reprojection_reaches_cli_input
       ; test_case
             "explicit provider terminal follows repeated reads"
             `Quick

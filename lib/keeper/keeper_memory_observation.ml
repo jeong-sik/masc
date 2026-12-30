@@ -33,7 +33,7 @@ let confirms watch journal =
   not verdict.incomplete
 ;;
 
-let capture ~(config : Workspace.config) ~keepers_dir ~keeper_id =
+let read ~(config : Workspace.config) ~keepers_dir ~keeper_id =
   let watch = watch ~base_path:config.base_path ~keeper_id in
   let result =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
@@ -47,12 +47,7 @@ let capture ~(config : Workspace.config) ~keepers_dir ~keeper_id =
          value, (fun () -> Lazy.force digest)))
       result
   in
-  { watch; snapshot = Result.value snapshot ~default:None }, snapshot
-;;
-
-let read ~config ~keepers_dir ~keeper_id =
-  let captured, result = capture ~config ~keepers_dir ~keeper_id in
-  Result.map (fun _ -> captured) result
+  Result.map (fun snapshot -> { watch; snapshot }) snapshot
 ;;
 
 let snapshot t = t.snapshot
@@ -103,25 +98,6 @@ let finish ?journal t =
       | Published held -> sees scan held
     in
     Laws.with_history verdict valid
-;;
-
-type sample =
-  { verdict : assessment
-  ; file : (int * Digest.digest) option
-  ; read_ok : bool
-  }
-
-let sample ~config ~keepers_dir ~keeper_id =
-  let t, result = capture ~config ~keepers_dir ~keeper_id in
-  let verdict = finish t in
-  Result.map (Option.map fst) result,
-  { verdict; file = identity t; read_ok = Result.is_ok result }
-;;
-
-let admit t ~ordinary = Laws.admission t.verdict t.read_ok ordinary
-
-let reconcile first last =
-  Laws.reconcile first.verdict last.verdict (first.file = last.file)
 ;;
 
 let fields ({ warning; _ } : assessment) =

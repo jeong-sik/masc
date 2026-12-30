@@ -18,8 +18,6 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_observation_laws.ml"
   decide checked
-  reconcile
-  admission
   covers exact_tail with_history
   may_fold
   inventory_read

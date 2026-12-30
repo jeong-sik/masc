@@ -17,13 +17,6 @@ Print Assumptions Window.end_of_boot.
 Print Assumptions Window.same_bytes_new_writer.
 Print Assumptions Window.booting_read_flagged.
 Print Assumptions Window.missing_writer_marked.
-Print Assumptions two_reads_required.
-Print Assumptions both_checked.
-Print Assumptions restored_after_mismatch.
-Print Assumptions no_unchecked_evaluation.
-Print Assumptions independent_source.
-Print Assumptions checked_for_delivery.
-Print Assumptions stop_survives_error.
 Print Assumptions whole_suffix.
 Print Assumptions no_missing_change.
 Print Assumptions same_line_and_end.

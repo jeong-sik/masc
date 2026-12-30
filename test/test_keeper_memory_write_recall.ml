@@ -78,93 +78,9 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
   Fs_compat.save_file cache_path (Yojson.Safe.to_string previous_format);
   Alcotest.(check string) "an old digest cache is rebuilt for the same snapshot" prompt
     (render ~search:true ~reader:true ~now:400.);
-  (* Construct request access from the offered surface: a deferred name alone
-     cannot promise that selection can be loaded. None of these notice requests
-     should inspect the changed source or materialize its stored claim. *)
-  let tool name = Agent_core.Tool.create ~name ~description:"notice fixture"
-      ~parameters:[] (fun _ -> Alcotest.fail "notice must not execute a tool") in
-  let select = tool "keeper_memory_select" in
-  let loader = tool "keeper_tool_search" in
-  let key = "MASC_TEST_MEMORY_NOTICE_KEY" in
-  let with_policy ?(available = true) ~enabled ~excluded f =
-    let selection_key = "MASC_TEST_MEMORY_SELECTION_KEY" in
-    Masc_test_deps.with_process_env key (Some "synthetic-notice-key") @@ fun () ->
-    Masc_test_deps.with_process_env selection_key
-      (if available then Some "synthetic-selection-key" else None) @@ fun () ->
-    Masc_test_deps.with_system_one_policy
-      {(Masc_test_deps.shipped_system_one ()) with
-       lane_enabled=true; workspace_memory_selection_enabled=enabled;
-       excluded_keepers=(if excluded then [meta.name] else []);
-       routes=[Workspace_memory_selection, Decision_servers
-         ({Runtime_schema.endpoint="http://127.0.0.1:1";
-           model="memory-only"; api_key_env=selection_key},[])];
-       default_route=Some (Decision_servers
-         ({Runtime_schema.endpoint="http://127.0.0.1:1";
-           model="notice-only"; api_key_env=key},[]))} f in
-  let offers_selection () =
-    let authority =
-      Masc.Keeper_turn_tool_authority.capture_with_exports
-        ~config ~keeper_name:meta.name ~exports:[]
-    in
-    List.exists
-      (fun (descriptor : Masc.Keeper_tool_descriptor.t) ->
-        descriptor.runtime_handler = Masc.Keeper_tool_descriptor.Tool_memory_select)
-      authority.descriptors
-  in
-  let notice ~offered ~loader_alive ~search ~reader =
-    let access = Masc.Keeper_request_tool_access.create ~offered
-        ~deferred_names:["keeper_memory_select"] ~loader_alive in
-    Masc.Keeper_memory_os_recall.render_if_enabled
-      ~memory_select_route:(Masc.Keeper_request_tool_access.route access
-        ~name:"keeper_memory_select")
-      ~memory_search_route:(if search then Direct else Unavailable) ~artifact_reader_available:reader
-      ~config ~meta ~keepers_dir ~keeper_id:meta.name ~now:300. () |> Option.get in
-  with_policy ~enabled:true ~excluded:false (fun () ->
-    Alcotest.(check bool) "an admitted selector is callable on this turn" true (offers_selection ());
-    let direct = notice ~offered:[select] ~loader_alive:false ~search:false ~reader:true in
-    Alcotest.(check bool) "select-only request offers purpose-scoped selection" true
-      (contains ~needle:"Use keeper_memory_select" direct
-       && contains ~needle:"current_decision versus comparison" direct);
-    Alcotest.(check bool) "select-only request does not invent lexical access" false
-      (contains ~needle:"keeper_memory_search" direct);
-    let both = notice ~offered:[select] ~loader_alive:false ~search:true ~reader:false in
-    Alcotest.(check bool) "selection also describes available lexical history" true
-      (contains ~needle:"keeper_memory_search" both);
-    let discoverable = notice ~offered:[loader] ~loader_alive:true ~search:false ~reader:true in
-    Alcotest.(check bool) "live offered loader gives truthful discovery instruction" true
-      (contains ~needle:"load keeper_memory_select, then call it" discoverable);
-    List.iter (fun (offered, loader_alive) ->
-      Alcotest.(check string) "unloadable selection preserves lexical notice" prompt
-        (notice ~offered ~loader_alive ~search:true ~reader:true);
-      Alcotest.(check string) "unloadable selection preserves no-tool notice" no_tools
-        (notice ~offered ~loader_alive ~search:false ~reader:false))
-      [([loader],false); ([],true); ([],false)];
-    List.iter (fun body ->
-      Alcotest.(check bool) "selection notice injects frozen-epoch Tier-1 ordinary digest" true
-        (contains ~needle:"Current ordinary memory digest (epoch revision=1; 1 stored facts;" body
-         && contains ~needle:claim body
-         && not (contains ~needle:"bodies omitted" body));
-      List.iter (fun text ->
-        Alcotest.(check bool) "selection notice omits deferred source bodies and paths" false
-          (contains ~needle:text body)) [source_claim; source_path])
-      [direct; both; discoverable]);
-  with_policy ~available:false ~enabled:true ~excluded:false (fun () ->
-    Alcotest.(check bool) "a common key cannot offer the unavailable private selector"
-      false (offers_selection ()));
-  List.iter (fun (enabled, excluded) ->
-    with_policy ~enabled ~excluded (fun () ->
-      Alcotest.(check bool) "a disabled or excluded selector is absent from turn authority"
-        false (offers_selection ());
-      let module Recall = Masc.Keeper_workspace_memory_host_recall in
-      let prepared = Recall.prepare ~config ~keeper_id:meta.name ~purpose:`Null in
-      let projection = Recall.render_prepared_with_evidence prepared in
-      Alcotest.(check bool) "host recall supplies no evidence for denied selection"
-        true (List.is_empty projection.world_facts);
-      Alcotest.(check string) "policy denial preserves lexical fallback" prompt
-        (notice ~offered:[select] ~loader_alive:false ~search:true ~reader:true);
-      Alcotest.(check string) "policy denial cannot advertise selection without other tools" no_tools
-        (notice ~offered:[loader] ~loader_alive:true ~search:false ~reader:false)))
-    [(false,false);(true,true)];
+  let loader =
+    Agent_core.Tool.create ~name:"keeper_tool_search" ~description:"notice fixture" ~parameters:[]
+      (fun _ -> Alcotest.fail "notice must not execute a tool") in
   let discovery = Masc.Keeper_request_tool_access.create ~offered:[loader]
       ~deferred_names:["keeper_memory_search"] ~loader_alive:true in
   let deferred = Masc.Keeper_memory_os_recall.render_if_enabled_with_delivered
@@ -174,12 +90,11 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
       |> Option.get in
   Alcotest.(check (list string)) "loadable search takes the digest path without publishing an artifact"
     [memory_id] deferred.inline_memory_ids;
-  Alcotest.(check string) "all selection notices leave changed-source state untouched"
+  Alcotest.(check string) "search and inline notices leave changed-source state untouched"
     before (Fs_compat.load_file source_file);
-  List.iter (fun path -> Alcotest.(check bool) "notice creates no artifact or evaluation journal"
+  List.iter (fun path -> Alcotest.(check bool) "notice creates no artifact"
       false (Sys.file_exists path))
     [Filename.concat keeper_dir "memory-recall-current.json";
-     Filename.concat keeper_dir "memory-selection-evaluations.jsonl";
      Tool_blob_store.root_dir (Tool_blob_store.create ~base_path)];
   let ctx_work = Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"" in
   let query = "query", `String "deployment" in
@@ -201,24 +116,20 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
     [claim] (match_texts search);
   Alcotest.(check bool) "lookup revalidates and updates the changed source" false
     (String.equal before (Fs_compat.load_file source_file));
-  with_policy ~enabled:false ~excluded:false (fun () ->
-    let artifact_notice = notice ~offered:[select] ~loader_alive:false
-        ~search:false ~reader:true in
-    Alcotest.(check bool) "denied selection retains the offered artifact fallback" true
-      (contains ~needle:"Use keeper_artifact_read" artifact_notice);
-    let reference = List.hd (List.rev (String.split_on_char '\n' artifact_notice))
-        |> Yojson.Safe.from_string |> Tool_output.normalized_artifact_ref_of_json in
-    match reference with
-    | Tool_output.Decoded_normalized_artifact_ref artifact ->
-      let _, page = Masc.Keeper_artifact_read.handle_with_page
-        ~base_path ~args:(`Assoc ["sha256", `String (Agent_core_sha256.to_hex artifact.sha256)]) in
-      let body = match page with
-        | Some page -> page.Masc.Keeper_artifact_read.content
-        | None -> Alcotest.fail "expected readable memory recall artifact"
-      in
-      Alcotest.(check bool) "artifact shows the same ordinary identity" true
-        (contains ~needle:("memory_id=" ^ memory_id) body)
-    | _ -> Alcotest.fail "artifact-only fallback must publish a real artifact reference")
+  let artifact_notice = render ~search:false ~reader:true ~now:300. in
+  let reference = List.hd (List.rev (String.split_on_char '\n' artifact_notice))
+      |> Yojson.Safe.from_string |> Tool_output.normalized_artifact_ref_of_json in
+  match reference with
+  | Tool_output.Decoded_normalized_artifact_ref artifact ->
+    let _, page = Masc.Keeper_artifact_read.handle_with_page
+      ~base_path ~args:(`Assoc ["sha256", `String (Agent_core_sha256.to_hex artifact.sha256)]) in
+    let body = match page with
+      | Some page -> page.Masc.Keeper_artifact_read.content
+      | None -> Alcotest.fail "expected readable memory recall artifact"
+    in
+    Alcotest.(check bool) "artifact shows the same ordinary identity" true
+      (contains ~needle:("memory_id=" ^ memory_id) body)
+  | _ -> Alcotest.fail "artifact-only fallback must publish a real artifact reference"
 ;;
 
 let test_same_count_replacement_updates_notice_and_demand_search () =
@@ -636,7 +547,7 @@ let test_automatic_recall_versions_only_the_ordinary_facts_that_fit () =
   in
   let render () =
     let observed = Masc.Keeper_recall_artifact.observe_current ~config ~keeper_id ~kind:Memory_os in
-    Recall.render_demand_notice ~memory_select_route:Unavailable ~memory_search_route:Direct
+    Recall.render_demand_notice ~memory_search_route:Direct
       ~config ~keepers_dir ~keeper_id ~observed
   in
   let proof_for (rendered : Recall.rendered_recall) =

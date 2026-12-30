@@ -41,8 +41,8 @@ function roomBelow({ style, asked, kids }: LayoutBox): number {
 }
 /** One that has no box of its own gives its place to what it holds. */
 const lifted = (kids: readonly Kid[]): readonly Kid[] => kids.flatMap(kid => (isWords(kid) || displayOf(kid) !== 'contents' ? [kid] : lifted(kid.kids)))
-/** It holds what is taken out of the row or the column inside it. */
-const isHolder = ({ style }: LayoutBox): boolean => ['position', 'transform', 'rotate', 'scale', 'translate', 'filter', 'backdrop-filter'].some(p => style[p] !== undefined)
+/** It holds what is taken out of the row or the column inside it. The point before a thing of a list hangs at that thing. */
+const isHolder = ({ style, kids }: LayoutBox): boolean => ['position', 'transform', 'rotate', 'scale', 'translate', 'filter', 'backdrop-filter'].some(p => style[p] !== undefined) || kids.some(kid => !isWords(kid) && kid.tag === '::marker')
 /** It is there for those who do not see the page, or for the page to know something. */
 const isUnseen = ({ style, at }: LayoutBox): boolean => isFree({ style } as LayoutBox) && ((at !== undefined && at.w <= 1 && at.h <= 1) || Number(style['opacity'] ?? 1) === 0 || style['visibility'] !== undefined)
 
@@ -223,6 +223,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
     const ratio = ratioOf(box) ?? (isPicture && width.is !== 'fixed' && asked['height'] === undefined && area.h ? area.w / area.h : undefined), sits = among === 'row' ? sitsIn(box, 'height', place) : among === 'column' ? sitsIn(box, 'width', place) : undefined
     const margin = (side: keyof Sides) => (among === 'free' || (among === 'flow' && (side === 'top' || side === 'bottom')) ? 0 : asked[`margin-${side}`] === 'auto' ? 0 : px(style[`margin-${side}`]))
     const called = attributes['id'] ?? attributes['class']?.trim().split(/\s+/)[0], look = lookOf(style, area, pictureAt, miss)
+    if (tag.startsWith('::') && attributes['content'] !== undefined) miss('what the styles write there', `It is ${attributes['content']}, and nothing here says it.`)
     if (style['position'] === 'sticky') miss('a place that it holds while the page moves', 'It moves with the page.')
     return {
       ...(mark === undefined ? {} : { mark }), ...(called ? { called } : {}), ...(box.at ? { at: box.at } : {}), width, height: ratio !== undefined && isPicture ? HUGS : height, least: boundsOf(box, 'min', miss), most: boundsOf(box, 'max', miss),

@@ -2,6 +2,7 @@
 import type { Hex } from '../../colour.ts'
 import type { Area } from '../../eyes/layout.ts'
 import { block, call, type Code, number, thousandth } from '../code.ts'
+import type { Miss } from '../looks.ts'
 import type { Corners, Edge, Look, Paint, Shade } from '../screen.ts'
 
 /** The name or the value of a colour in Swift. */
@@ -39,9 +40,10 @@ export interface Worn {
   readonly above: Code
   readonly whole: Code
 }
-export function wornBy(look: Look, at: Area | undefined, ink: Ink, pictureOf: (name: string) => string): Worn {
+export function wornBy(look: Look, at: Area | undefined, ink: Ink, pictureOf: (name: string) => string, miss: Miss): Worn {
   const { ground, edges, corners, shades, opacity, cuts, turn } = look, shape = shapeOf(corners, at), isPlain = shape === 'Rectangle()', [first] = ground, inner = shades.filter(s => s.inside), outer = shades.filter(s => !s.inside)
   const behind: string[] = [], above: string[] = [], whole: string[] = []
+  if (inner.length && first?.is !== 'colour') miss('a shadow inside it', 'SwiftUI draws one only on a colour, and here is none or something else.')
   if (inner.length && first?.is === 'colour') behind.push(`.background(${ink(first.colour)}${inner.map(s => `.shadow(.inner${shadeOf(s, ink)})`).join('')}, in: ${shape})`)
   else if (ground.length === 1 && first?.is === 'colour') behind.push(isPlain ? `.background(${ink(first.colour)})` : `.background(${ink(first.colour)}, in: ${shape})`)
   else if (ground.length) behind.push(...block('.background', [...(ground.length > 1 ? block('ZStack', ground.toReversed().flatMap(one => paintOf(one, ink, pictureOf))) : paintOf(first!, ink, pictureOf)), ...(isPlain ? [] : [`${'  '.repeat(ground.length > 1 ? 0 : 1)}.clipShape(${shape})`])]))

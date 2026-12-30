@@ -33,8 +33,8 @@ export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap
     '}',
     '/** Some of them that are set in another way. */',
     'export const run = ({ family, scale }: Face, size: number): TextStyle => ({ fontFamily: family, fontSize: size * scale })', '',
-    '/** Korean words stay whole at the end of a line. Only iOS can be asked for that. */',
-    'export const Words = (given: TextProps) => <Text lineBreakStrategyIOS="hangul-word" {...given} />',
+    '/** Korean words stay whole at the end of a line. On Android they do from 14 on, where Korean is a language of the phone. */',
+    'export const Words = (given: TextProps) => <Text lineBreakStrategyIOS="hangul-word" wordBreak="auto-phrase" {...given} />',
   ]
   return { ink, face, code, worn: () => [...used.values()].map(({ face: one }) => one) }
 }

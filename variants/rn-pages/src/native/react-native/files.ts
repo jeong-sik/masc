@@ -35,7 +35,7 @@ export function reactNativeFiles({ name, screen, faces, named, tells = false }: 
   const returned = (code: Code): Code => (code.length === 1 ? [`return ${code[0]}`] : ['return (', ...indented(code), ')'])
   const isKorean = uses.includes('Words'), views = [...new Set([...uses.filter(one => one !== 'Words'), 'ScrollView', 'StyleSheet', 'View'])].toSorted(), sheet = [`screen: { flex: 1, backgroundColor: ${valued(ground)} },`, ...styles]
   const themed = [...THEMED.filter(([, says]) => sheet.some(line => says.test(line))).map(([word]) => word), ...(isKorean ? ['Words'] : [])]
-  if (isKorean) lost.set('Words', { in: file, what: 'Korean words that stay whole at the end of a line', outcome: 'approximated', say: 'They do on iOS. On Android a line can end inside a word.' })
+  if (isKorean) lost.set('Words', { in: file, what: 'Korean words that stay whole at the end of a line', outcome: 'approximated', say: 'They do on iOS, and on Android from 14 on where Korean is a language of the phone. Elsewhere a line can end inside a word.' })
   const files = new Map<string, string>([
     [file, written([
       `import { ${views.join(', ')} } from 'react-native'`, ...(drawings.size ? [`import { SvgXml } from '${SVG}'`, "import { drawings } from './drawings'"] : []), ...(themed.length ? [`import { ${themed.join(', ')} } from './theme'`] : []), '',

@@ -27,7 +27,7 @@ for (const name of pages) {
   const put = async (file: string, data: string | Buffer) => { await mkdir(dirname(join(out, name, file)), { recursive: true }); await writeFile(join(out, name, file), data) }
   for (const [file, data] of made.files) await put(file, data)
   for (const face of made.fonts) await put(`../fonts/${face.file}`, face.font.bytes)
-  await put('entry.tsx', `import { AppRegistry } from 'react-native'\nimport { ${typeFor(name)}Screen } from './${typeFor(name)}Screen'\n\nAppRegistry.registerComponent('Screen', () => ${typeFor(name)}Screen)\nAppRegistry.runApplication('Screen', { rootTag: document.getElementById('root') })\n`)
+  await put('entry.tsx', `import { AppRegistry } from 'react-native'\nimport { ${typeFor(name)}Screen } from './${typeFor(name)}Screen'\n\nAppRegistry.registerComponent('Screen', () => ${typeFor(name)}Screen)\nAppRegistry.runApplication('Screen', { rootTag: document.getElementById('root')! as never })\n`)
   await put('faces.css', made.fonts.map(face => `@font-face { font-family: '${face.postscript}'; src: url('../fonts/${face.file}') }`).join('\n'))
   const was: Record<string, Record<string, Area>> = {}
   for (const width of WIDTHS) was[width] = areas(await hand.layout(job, readFrame(`${width}`)!))

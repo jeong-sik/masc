@@ -85,7 +85,7 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
     const { set, style } = setBy(main.type, leadOf(runs)), all: Style = { ...style, ...around, ...(align === 'start' ? {} : { textAlign: align === 'center' ? 'center' : 'right' }), ...room }
     const rows = mostRows ?? (straight ? 1 : undefined), isKorean = byWord && !straight && runs.some(run => HANGUL.test(run.text))
     return element(use(isKorean ? 'Words' : 'Text'), [
-      styled(called, all, set), node.means.heading && 'role="heading"', ...given, rows !== undefined && `numberOfLines={${rows}}`, rows !== undefined && mostRows === undefined && 'ellipsizeMode="clip"',
+      styled(called, all, set), node.means.heading !== undefined && 'role="heading"', ...given, rows !== undefined && `numberOfLines={${rows}}`, rows !== undefined && mostRows === undefined && 'ellipsizeMode="clip"',
     ], runs.length === 1 ? [worded(runs[0]!.text)] : runs.flatMap(inside))
   }
   const faceOf = (type: Type): string => face(type) ?? `${type.weight}`

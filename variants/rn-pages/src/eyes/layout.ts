@@ -3,6 +3,7 @@
 // them lie there, so that somebody who has no browser can lay them out again.
 // Runs inside the laid-out page, so it holds everything it uses.
 import type { Area } from './boxes.ts'
+import { openNumbers } from './numbers.ts'
 import { readRules } from './rules.ts'
 
 export type { Area } from './boxes.ts'
@@ -20,11 +21,11 @@ export interface Words {
 }
 
 export interface LayoutBox {
-  /** None for what the browser added, such as `tbody`, and for what the styles draw before and after an element. */
+  /** None for what the browser added, such as `tbody`, and for what the styles write beside an element. */
   readonly mark?: string
-  /** `::before` and `::after` for these. */
+  /** `::before`, `::after` and `::marker` for these. */
   readonly tag: string
-  /** Where it lies without what turns it. None for one that has no box of its own, and for `::before` and `::after`, which nobody can ask for theirs. */
+  /** Where it lies without what turns it. None for one that has no box of its own, and for what the styles write, which nobody can ask for its place. */
   readonly at?: Area
   /** What its styles come to, where that is not what every element begins with. Every colour is in hex. */
   readonly style: Style
@@ -221,13 +222,24 @@ export function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE: Style
     }
     return Object.fromEntries([...said].flatMap(([p, is]) => (is === 'auto' ? [] : [[p, s.getPropertyValue(p)]])))
   }
+  const numbers = openNumbers()
   const beside = (e: Element, side: '::before' | '::after'): readonly LayoutBox[] => {
     const s = getComputedStyle(e, side)
     if (s.content === 'none' || s.content === 'normal' || s.display === 'none') return []
-    const said = [...s.content.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(m => m[1]!.replace(/\\(.)/g, '$1')).join('')
-    return [{ tag: side, style: wears(s), asked: asksBeside(e, side, s), attributes: {}, kids: said ? [{ text: said, rows: 1 }] : [] }]
+    numbers.meet(s)
+    const { text, left } = numbers.written(e, s.content)
+    return [{ tag: side, style: wears(s), asked: asksBeside(e, side, s), attributes: left ? { content: left } : {}, kids: text ? [{ text, rows: 1 }] : [] }]
+  }
+  /** Before a thing of a list. It hangs beside it, so far away as a browser has it. */
+  const pointOf = (e: Element, s: CSSStyleDeclaration): readonly LayoutBox[] => {
+    if (!s.display.includes('list-item') || (s.listStyleType === 'none' && s.listStyleImage === 'none')) return []
+    const point = getComputedStyle(e, '::marker'), { text, left } = point.content === 'normal' ? s.listStyleImage === 'none' ? numbers.point(e, s.listStyleType) : { text: '', left: s.listStyleImage } : numbers.written(e, point.content)
+    const apart = `${hundredth(parseFloat(s.fontSize) * (/\d/.test(text) ? 0.25 : 0.5))}px`, hangs = s.listStylePosition !== 'inside'
+    const style = { ...wears(point), 'line-height': s.lineHeight, ...(hangs ? { 'position': 'absolute', 'padding-right': apart, 'text-wrap-mode': 'nowrap' } : { 'display': 'inline-block', 'margin-right': apart }) }
+    return [{ tag: '::marker', style, asked: hangs ? { right: '100%', top: s.paddingTop } : {}, attributes: left ? { content: left } : {}, kids: text ? [{ text, rows: 1 }] : [] }]
   }
   const heldIn = (e: Element, s: CSSStyleDeclaration): readonly (LayoutBox | Words)[] => [
+    ...pointOf(e, s),
     ...beside(e, '::before'),
     ...[...e.childNodes].flatMap((n): readonly (LayoutBox | Words)[] => (n instanceof Text ? wordsOf(n, s) : !(n instanceof Element) || n.localName === 'wbr' ? [] : n.localName === 'br' ? [BREAK] : boxOf(n))),
     ...beside(e, '::after'),
@@ -235,6 +247,7 @@ export function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE: Style
   const boxOf = (e: Element): readonly LayoutBox[] => {
     const s = getComputedStyle(e)
     if (UNSEEN.test(e.localName) || s.display === 'none') return []
+    numbers.meet(s)
     const mark = e.getAttribute(MARK), svg = e instanceof SVGSVGElement, attributes = Object.fromEntries(e.getAttributeNames().filter(name => !name.startsWith(OURS) && !NOWHERE.test(name)).map(name => [name, e.getAttribute(name) ?? '']))
     if (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) attributes['value'] = e.value
     if (e instanceof HTMLInputElement && e.checked) attributes['checked'] = ''
@@ -243,11 +256,11 @@ export function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE: Style
     const isWhole = svg || !/^(inline|contents|ruby)$/.test(s.display) || e.getClientRects().length === 1
     return [{
       ...(mark === null ? {} : { mark }), tag: e.localName, ...(isWhole ? { at: areaOf(e.getBoundingClientRect()) } : {}), style: wears(s, moves.get(e)), asked: asks(e), attributes,
-      ...(svg ? { drawing: drawingOf(e) } : {}), kids: svg || WHOLE.test(e.localName) ? [] : heldIn(e, s),
+      ...(svg ? { drawing: drawingOf(e) } : {}), kids: svg || WHOLE.test(e.localName) ? [] : numbers.inside(() => heldIn(e, s)),
     }]
   }
   const root = document.documentElement, page = boxOf(document.body)
   for (const { e, before } of turned) if (before === null) e.removeAttribute('style'); else e.setAttribute('style', before)
   return { tag: 'html', at: { x: 0, y: 0, w: innerWidth, h: root.scrollHeight }, style: wears(getComputedStyle(root)), asked: {}, attributes: { lang: root.lang }, kids: page }
 }
-readLayout.uses = [readRules]
+readLayout.uses = [readRules, openNumbers]

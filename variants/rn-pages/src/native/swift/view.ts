@@ -1,5 +1,6 @@
 // Writes the code of a screen in SwiftUI from its tree.
 import { block, call, type Code, fine, indented, naming, number } from '../code.ts'
+import type { Miss } from '../looks.ts'
 import { type Across, type Drawing, type End, type Field, type Free, type Grid, type Inset, isBare, leadOf, type Node, type Part, type Run, type Screen, type Sides, type Size, type Stack, type Track, type Type, type Words } from '../screen.ts'
 import { changed, nameFor, quoted } from './code.ts'
 import { type Ink, wornBy } from './looks.ts'
@@ -50,14 +51,15 @@ export function paddingOf(sides: Sides): string[] {
 const partOf = ({ of, and }: Part): string => (and === undefined ? fine(of) : `Share(${fine(of)}, and: ${number(and)})`)
 const trackOf = (track: Track): string => (track.is === 'fixed' ? `.fixed(${number(track.px)})` : track.is === 'part' ? `.part(${fine(track.of)})` : track.is === 'hug' ? '.content' : track.share ? `.share(${number(track.share)})` : '.auto')
 
-export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing, picture, tells }: Names): Written {
+export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing, picture, tells }: Names, missAt: (node: Node) => Miss): Written {
   const views: Views[] = [], states: string[] = [], free = naming()
 
   // -- Words --
   const styled = ({ type }: Run): string[] => [`${face(type)}, ${number(type.size)}`, ...(type.tracking ? [`tracking: ${number(type.tracking)}`] : []), `ink: ${ink(type.ink)}`, ...(type.lined ? [`lined: .${type.lined}`] : []), ...(type.even ? ['even: true'] : []), ...(type.italic ? ['italic: true'] : [])]
   const runOf = (run: Run): string => `Text(${quoted(run.text)}).run(${[...styled(run), ...(run.raised ? [`raised: ${number(run.raised)}`] : [])].join(', ')})`
-  const wordsOf = ({ runs, align, straight, mostRows, rows }: Words): Code => {
-    const first = runs[0]!, line = `line: ${number(leadOf(runs))}`
+  const wordsOf = (node: Words): Code => {
+    const { runs, align, straight, mostRows, rows } = node, first = runs[0]!, line = `line: ${number(leadOf(runs))}`
+    if (runs.some(run => run.ground)) missAt(node)('a colour behind a few words', 'They stand on the same ground as the others.')
     const set = runs.length === 1 && !first.raised ? changed([`Text(${quoted(first.text)})`], [`.set(${[...styled(first), line].join(', ')})`]) : [...['Text(of:', ...indented(runs.map((run, i) => runOf(run) + (i < runs.length - 1 ? ',' : ''))), ')'], `.set(${face(first.type)}, ${number(first.type.size)}, ${line})`]
     return changed(set, [...(align !== 'start' && !(straight && rows === 1) ? [`.multilineTextAlignment(.${align === 'center' ? 'center' : 'trailing'})`] : []), ...(mostRows ? [`.lineLimit(${mostRows})`] : straight ? ['.fixedSize(horizontal: true, vertical: false)'] : [])])
   }
@@ -108,8 +110,10 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
   // -- Fields --
   const fieldOf = (field: Field): Code => {
     const { kind, value, hint, type, on, means, called } = field, name = free(nameFor(means.label ?? called ?? '') ?? 'field'), set = `.set(${face(type)}, ${number(type.size)}, line: ${number(type.lead)}, ink: ${ink(type.ink)})`, says = quoted(means.label ?? hint)
-    if (kind === 'check' || kind === 'one of') { states.push(`@State private var ${name} = ${on}`); return [`Toggle(${says}, isOn: $${name}).labelsHidden()`] }
-    if (kind === 'range') { states.push(`@State private var ${name} = ${number(Number(value) || 0)}`); return [`Slider(value: $${name})`] }
+    const change = (what: string, say: string) => missAt(field)(what, say, 'approximated')
+    if (kind === 'check' || kind === 'one of') { change('a box to tick', 'It is the switch of the system.'); states.push(`@State private var ${name} = ${on}`); return [`Toggle(${says}, isOn: $${name}).labelsHidden()`] }
+    if (kind === 'range') { change('a slider', 'It is the one of the system.'); states.push(`@State private var ${name} = ${number(Number(value) || 0)}`); return [`Slider(value: $${name})`] }
+    if (kind === 'choice' || kind === 'other') change('a field with a list or a picker', 'It is a field to write in. A Menu or a DatePicker can take its place.')
     states.push(`@State private var ${name} = ${quoted(value)}`)
     return changed([`TextField(${says}, text: $${name}${kind === 'long text' ? ', axis: .vertical' : ''})`], [set, '.textFieldStyle(.plain)'])
   }
@@ -167,7 +171,7 @@ export function writeScreen({ frame, body, over }: Screen, { ink, face, drawing,
     if (isHugging) code = block(call('Fit', [most.width !== undefined && `most: ${number(most.width)}`]).replace('()', ''), code)
     // What it holds does not make it as large as that by itself.
     if (ratio !== undefined) code = changed(code, [...(node.is === 'drawing' || node.is === 'picture' || isEmpty(node) ? [] : [`.frame(maxWidth: .infinity, maxHeight: .infinity${holdsAt(node) === '.center' ? '' : `, alignment: ${holdsAt(node)}`})`]), `.aspectRatio(${fine(ratio)}, contentMode: .fit)`])
-    const worn = wornBy(look, at, ink, picture)
+    const worn = wornBy(look, at, ink, picture, missAt(node))
     code = changed(code, [...framesOf(node, way, across), ...under.flatMap(one => freeOf(one, 'background')), ...worn.behind, ...worn.above, ...over.flatMap(one => freeOf(one, 'overlay')), ...worn.whole])
     if (means.button || means.link !== undefined) code = changed(block(`Button {} label:`, look.ground.length ? code : changed(code, ['.contentShape(Rectangle())'])), ['.buttonStyle(.plain)'])
     if (means.silent) code = changed(code, ['.accessibilityHidden(true)'])

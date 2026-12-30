@@ -32,10 +32,20 @@ type facts =
   ; next : link option
   }
 
+type review_issue =
+  | Store_unavailable
+  | Record_invalid
+  | Task_read_failed
+  | Commit_intended
+  | Commit_unknown
+  | Commit_conflict
+  | Publication_unconfirmed
+
 type observation =
   | Not_observed
   | Indeterminate
   | Correction_only of string
+  | Unconfirmed of { submission : submission option; next : link option; issue : review_issue }
   | Observed of facts
 
 type t =
@@ -46,7 +56,7 @@ type t =
 
 type retained =
   | No_commit
-  | Unverifiable
+  | Unverifiable of review_issue
   | Approved_by of string
   | Rejected_by of { authority_actor : string; reason : string }
 
@@ -180,7 +190,7 @@ let supplement (read : reader) config t =
     in
     match read config ~task_id:t.task_id ~verification_id:t.verification_id with
     | No_commit -> None
-    | Unverifiable -> Some { t with observation = Indeterminate }
+    | Unverifiable issue -> Some { t with observation = Unconfirmed { submission; next; issue } }
     | Approved_by actor -> confirmed Verdict.Approved actor None
     | Rejected_by { authority_actor; reason } ->
         confirmed Verdict.Rejected authority_actor (Some reason)
@@ -190,9 +200,35 @@ let supplement (read : reader) config t =
   | Correction_only id -> ask None (Some (Correction id))
   | Observed { submission; decision = None; next = ((None | Some (Correction _)) as next) } ->
       ask submission next
-  | Indeterminate
+  | Indeterminate | Unconfirmed _
   | Observed { decision = Some _; _ }
   | Observed { decision = None; next = Some (Replacement _); _ } -> None
+;;
+
+let issue_name = function
+  | Store_unavailable -> "store_unavailable"
+  | Record_invalid -> "record_invalid"
+  | Task_read_failed -> "task_read_failed"
+  | Commit_intended -> "commit_intended"
+  | Commit_unknown -> "commit_unknown"
+  | Commit_conflict -> "commit_conflict"
+  | Publication_unconfirmed -> "publication_unconfirmed"
+;;
+
+let submission_fields = function
+  | None -> []
+  | Some s ->
+      ("submitted_at", `String s.submitted_at) ::
+      (match s.previous with
+       | None -> []
+       | Some (Replacement id) -> [ replaces, `String id ]
+       | Some (Correction id) -> [ answers, `String id ])
+;;
+
+let successor_fields = function
+  | None -> []
+  | Some (Replacement id) -> [ "superseded_by_verification_id", `String id ]
+  | Some (Correction id) -> [ "followed_by_verification_id", `String id ]
 ;;
 
 let to_yojson ~include_reason t =
@@ -200,22 +236,12 @@ let to_yojson ~include_reason t =
     match t.observation with
     | Not_observed -> "not_observed", []
     | Indeterminate -> "indeterminate", []
-    | Correction_only id -> "indeterminate", [ "followed_by_verification_id", `String id ]
+    | Correction_only id -> "indeterminate", successor_fields (Some (Correction id))
+    | Unconfirmed { submission; next; issue } ->
+        "indeterminate",
+        submission_fields submission @ [ "review_issue", `String (issue_name issue) ]
+        @ successor_fields next
     | Observed { submission; decision; next } ->
-        let submitted = match submission with
-          | None -> []
-          | Some s ->
-              ("submitted_at", `String s.submitted_at) ::
-              (match s.previous with
-               | None -> []
-               | Some (Replacement id) -> [ replaces, `String id ]
-               | Some (Correction id) -> [ answers, `String id ])
-        in
-        let linked = match next with
-          | None -> []
-          | Some (Replacement id) -> [ "superseded_by_verification_id", `String id ]
-          | Some (Correction id) -> [ "followed_by_verification_id", `String id ]
-        in
         let state, reviewed = match decision, next with
           | None, Some (Replacement _) -> "superseded", []
           | None, (None | Some (Correction _)) -> "submission_only", []
@@ -234,7 +260,7 @@ let to_yojson ~include_reason t =
               [ "authority_kind", `String (Authority.to_string d.authority_kind)
               ; "authority_actor", `String d.authority_actor ]
         in
-        state, submitted @ reviewed @ linked
+        state, submission_fields submission @ reviewed @ successor_fields next
   in
   `Assoc (("task_id", `String t.task_id) :: ("verification_id", `String t.verification_id)
           :: ("state", `String state) :: fields)

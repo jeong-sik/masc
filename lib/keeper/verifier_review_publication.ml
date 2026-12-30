@@ -161,10 +161,11 @@ module Summary = Masc_task_handlers.Task_verification_summary
    therefore insufficient, even if its observer row still exists. *)
 let finished_decision retained : Summary.retained =
   match (P.observer (O.progress retained)).registration with
-  | Receipt.Unobserved | Pending _ -> Unverifiable
+  | Receipt.Unobserved | Pending _ -> Unverifiable Publication_unconfirmed
   | Acknowledged _ ->
     match acknowledged_completion retained with
-    | Error _ | Ok None -> Unverifiable
+    | Error _ -> Unverifiable Record_invalid
+    | Ok None -> Unverifiable Publication_unconfirmed
     | Ok (Some row) ->
       match row.status with
       | R.Completed { outcome = Approved _; _ } -> Approved_by row.authority_actor
@@ -176,14 +177,15 @@ let finished_decision retained : Summary.retained =
       | Running
       | Completed { outcome = (Infrastructure_unavailable _ | Not_reviewed _
            | Commit_failed _ | Execution_pending _ | Execution_repair_required _
-           | Raised _ | Review_cancelled _ | Superseded_by _); _ } -> Unverifiable
+           | Raised _ | Review_cancelled _ | Superseded_by _); _ } -> Unverifiable Record_invalid
 
 let read_confirmed config ~task_id ~verification_id : Summary.retained =
   let store = Lane_addon_store.of_config config in
   match O.frontier_retained ~store ~verification_id
           ~installation_id:host_installation_id ~package_id:host_package_id with
   | Ok None | Error O.Not_found -> No_commit
-  | Error (Load_store_unavailable _ | Corrupt_original _) -> Unverifiable
+  | Error (Load_store_unavailable _) -> Unverifiable Store_unavailable
+  | Error (Corrupt_original _) -> Unverifiable Record_invalid
   | Ok (Some retained) ->
     let request = V.review_request (O.original retained) in
     if not (String.equal request.task_id task_id) then No_commit
@@ -191,14 +193,16 @@ let read_confirmed config ~task_id ~verification_id : Summary.retained =
       match P.phase (O.progress retained) with
       | Captured | Admission_wait _ | Dispatch_pending _ | Judged _
       | Rejected _ | Subdividing _ | Subdivided _ -> No_commit
-      | Committing _ | Commit_unknown _ | Conflicted _ -> Unverifiable
+      | Committing _ -> Unverifiable Commit_intended
+      | Commit_unknown _ -> Unverifiable Commit_unknown
+      | Conflicted _ -> Unverifiable Commit_conflict
       | Finished _ ->
         (* Do not re-expose a deleted Task through a retained reviewer.
            The current Task's state never supplies the historical verdict. *)
         match Workspace.read_task_inspection_r config ~task_id with
         | Ok (Inspected_task _) -> finished_decision retained
         | Ok (Task_unobserved | Task_deletion_recorded _) -> No_commit
-        | Error _ -> Unverifiable
+        | Error _ -> Unverifiable Task_read_failed
 
 let ack ~store retained stage (receipt:Receipt.receipt) =
   let observer=P.observer (O.progress retained) in

@@ -278,7 +278,12 @@ let approval_handoff ~config ~reads_keeper view =
     match request.request_state, request.handed_over, request.approval_ids with
     | Succeeded _, true, (_ :: _ as ids) -> receiving_turns ~config ~keeper_name ~turn_ref ids
     | (Queued | Running _), false, _ -> Some { turns = []; pending = true }
-    | (Succeeded _ | Cancelled _ | Failed _), false, _ -> Some { turns = []; pending = false }
+    (* Intake treats failures other than explicit cancellation as ended
+       requests. Their retained decisions can belong to a later turn. *)
+    | Failed { failure = { kind = Turn_cancelled; _ }; _ }, false, _
+    | Failed _, false, []
+    | (Succeeded _ | Cancelled _), false, _ -> Some { turns = []; pending = false }
+    | Failed _, false, (_ :: _ as ids) -> receiving_turns ~config ~keeper_name ~turn_ref ids
     | Succeeded _, true, [] | (Queued | Running _ | Cancelled _ | Failed _), true, _ -> None
 
 type reply = Text of string | Missing | Ambiguous | Unreadable

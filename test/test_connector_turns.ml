@@ -1205,7 +1205,7 @@ let test_approval_continuations () =
      |> List.map (fun row -> member "turnRef" row |> Yojson.Safe.Util.to_string))
 ;;
 
-let test_approval_handoff () =
+let test_approval_handoff ~failure () =
   with_workspace @@ fun ws ->
   let module O = Keeper_chat_operation in
   let module Db = Keeper_chat_operation_store in
@@ -1278,8 +1278,18 @@ let test_approval_handoff () =
     let resolution = { Sem.obligation = first; decision = Sem.Gate_approved } in
     Gate.resolve_direct_gate store ~operation_id ~now:4. ~resolution |> stored |> ignore;
     ignore (run 5.);
-    Keeper_chat_operation_settlement.hand_over_running store ~operation_id ~now:6.
-      ~outcome_ref:"unlogged" |> stored |> ignore);
+    (match failure with
+     | None ->
+       Keeper_chat_operation_settlement.hand_over_running store ~operation_id ~now:6.
+         ~outcome_ref:"unlogged"
+     | Some kind ->
+       Keeper_chat_operation_settlement.fail_running store ~operation_id ~now:6.
+         ~kind ~detail:"test settlement" ~outcome_ref:None)
+    |> stored |> ignore);
+  let cancelled = failure = Some O.Turn_cancelled in
+  let check label pending refs =
+    check label (pending && not cancelled) (if cancelled then [] else refs)
+  in
   append 3 [Turn_log.Connector { attention = a }; intake "unrelated"];
   append ~outcome:Turn_log.Cancelled 4 [intake a];
   append ~keeper:"beta" 5 [intake b];
@@ -2428,7 +2438,11 @@ let () =
         ; case "recognise delivery gaps and reversed clocks across pages" test_wait_coverage
         ; case "legacy receipts share the tool ledger's kind decoder" test_legacy_delegate_receipts
         ; case "a decision can wake a later turn" test_approval_continuations
-        ; case "a waiting reply follows only handed-over decisions" test_approval_handoff
+        ; case "a waiting reply follows handed-over decisions" (test_approval_handoff ~failure:None)
+        ; case "a failed request follows retained decisions"
+            (test_approval_handoff ~failure:(Some Keeper_chat_operation.Delivery_failed))
+        ; case "a cancelled request does not follow retained decisions"
+            (test_approval_handoff ~failure:(Some Keeper_chat_operation.Turn_cancelled))
         ; case "the page and the node answer one turn" test_the_page_and_the_node_answer_one_turn
         ; case "a worker answers the page" test_a_worker_answers_the_page
         ; case "a cursor goes on where the page stopped"

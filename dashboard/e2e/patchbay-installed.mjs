@@ -277,6 +277,23 @@ async function checkCourse(baseline, readback) {
   await page.locator('.ap-toast--info').first().waitFor({ state: 'hidden' })
   await course.locator('form').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await capture('course-branches')
+  check = 'course-comparison'
+  await course.getByRole('button', { name: /배선도에서 조건 비교/ }).click()
+  const preview = course.getByRole('region', { name: '조건 비교' })
+  await preview.getByTestId('course-goal').selectOption('unread')
+  const entry = await preview.getByTestId('course-diagram-switch').getAttribute('data-verdict')
+  const held = await preview.locator('.pc-wire-card[data-verdict=upstream]').count()
+  const opens = await preview.locator('.pc-wire-card[data-verdict=open]').count()
+  await preview.evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
+  await capture('course-comparison')
+  await preview.getByRole('button', { name: /내 답으로 돌아가기/ }).click()
+  const restored = await course.locator('.pc-wire-card[data-verdict=open]').count()
+  verify(check, () => {
+    assert.equal(entry, 'dynamic')
+    assert.equal(held, 1)
+    assert.equal(opens, 0)
+    assert.equal(restored, count)
+  })
   check = 'course-draft'
   await course.getByRole('button', { name: '이 배선으로 실습하기' }).click()
   await course.getByTestId('recipe-apply').click()

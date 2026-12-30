@@ -193,15 +193,53 @@
 }
 .pc-course .pc-editor .pb-recipe-actions { padding: var(--sp-2); }
 .pc-course .pb-recipe-section a { text-decoration: underline; }
-.pc-course .pc-compare { grid-column: 1 / -1; }
-.pc-course .pc-compare .pb-trial-pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr)); }
+.pc-compare { overflow-wrap: anywhere; }
+.pc-compare h3 { margin-inline-end: auto; }
+.pc-compare .pc-controls,
+.pc-deltas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: var(--sp-2);
+}
+.pc-controls label {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.pc-changes {
+  padding-inline-start: var(--sp-3);
+  border-inline-start: 3px solid var(--pb-blue);
+}
+.pc-deltas { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+.pc-delta {
+  display: flex;
+  flex-flow: column wrap;
+  align-items: start;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--pb-surface-subtle);
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: var(--radius-md);
+  text-align: start;
+  font-size: var(--fs-13);
+  color: var(--pb-ink);
+}
+.pc-delta > span { color: var(--pb-ink-soft); }
+.pc-delta[data-after="open"] b { color: var(--pb-green); }
+.pc-delta:is([data-after="closed"], [data-after="outside"], [data-after="dynamic"], [data-after="upstream"]) b {
+  color: var(--pb-ochre);
+}
+.pc-delta:is(:hover, [data-highlighted="true"], [aria-pressed="true"]) {
+  background: var(--pb-in-tint);
+  border-color: var(--pb-blue);
+}
+.pc-delta[aria-pressed="true"] { box-shadow: inset 3px 0 0 var(--pb-blue); }
 @container pb-recipes (width >= 45rem) {
   .pc-course .pc-intro { grid-template-columns: minmax(0, 2fr) minmax(15rem, 1fr); }
   .pc-course :is(.pc-lessons, .pc-categories, .pc-columns) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pc-course .pc-columns { align-items: start; }
   .pc-course .pc-browser { grid-template-columns: minmax(18rem, 36%) minmax(0, 1fr); }
   .pc-course .pc-browser .pb-recipe-filters { position: sticky; top: var(--sp-3); }
-  .pc-course .pc-compare .pb-trial-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
   .pc-course .pc-shortcuts { display: none; }
 }
 @container pb-recipes (width < 30rem) {
@@ -213,6 +251,8 @@
   .pc-course .pc-browser .pb-recipe-pair { grid-template-columns: minmax(0, 1fr); }
   .pc-course .pc-box { padding: var(--sp-3); }
   .pc-course .pc-editor .pb-recipe-scroll { padding: var(--sp-2); }
+  .pc-deltas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pc-delta { padding-inline: var(--sp-2); }
 }
 :where(:root[data-mobile="true"]) .pc-part > label {
   min-height: var(--mobile-touch-target-min);
@@ -221,7 +261,7 @@
   min-height: var(--mobile-touch-target-min);
 }
 @media (forced-colors: active) {
-  .pc-choice:has(:checked) {
+  .pc-choice:has(:checked), .pc-delta[aria-pressed="true"] {
     border-color: Highlight;
     outline: 2px solid Highlight;
     outline-offset: -2px;

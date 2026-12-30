@@ -1,12 +1,13 @@
 import { moduleAddrKey, outJack } from '../../../lib/patchbay-address'
-import type { PatchbayCable } from '../../../patchbay/patchbay-model'
+import { gateLeaves } from '../../../patchbay/patchbay-gate'
 import { recipes, type Recipe, type Signal } from '../recipes/catalog'
 import type { Selections } from '../recipes/composer'
 import { exampleInventory } from '../recipes/example-inventory'
-import { examplePaths, type Availability, type ExampleState } from '../recipes/example-paths'
+import type { Availability } from '../recipes/example-paths'
 import { indexPorts } from '../recipes/ports'
 import { canSplit, compose, newRoute, scopedSignals } from '../recipes/wiring'
 import { lessons } from './syllabus'
+import { courseEvents, traceEvent } from './trace'
 
 // Each role gets its own fictional desk. Case 01 uses two
 // named departments to illustrate the difference between false and unknown.
@@ -16,12 +17,6 @@ export const ports = indexPorts({
   configuredKeeperNames: [...(exampleInventory.configuredKeeperNames ?? []), ...desks],
 })
 const contract = ['group:legal', 'group:finance', 'keeper:coordinator']
-
-interface Answer {
-  readonly cable: PatchbayCable
-  readonly role: string
-  readonly state: ExampleState | 'other'
-}
 
 export function activity(recipe: Recipe) {
   const lesson = lessons.find(item => item.id === recipe.id)
@@ -47,18 +42,11 @@ export function activity(recipe: Recipe) {
   if (!from) return { ok: false as const, reason: '이 예제의 시작 신호를 찾을 수 없습니다.' }
   const goal = recipe.id === '82' ? '' : scope
   const availability: Availability = recipe.id === '01' ? 'busy' : 'current'
-  const paths = examplePaths(built, ports, from)
-  const decide = paths.decide(availability, new Map())
-  // The Switch trigger is internal. Count each end of a wire, including
-  // multiple matches of the same event and any complementary Gate.
-  const outgoing = built.added.filter(cable => cable.id !== built.verdictSplit?.input.id)
-  const rows = outgoing.map<Answer>(cable => ({
-    cable, role: built.labels.get(cable.id)!,
-    state: paths.input.includes(cable) ? decide(cable, goal) : 'other',
-  }))
+  const idleGroups = new Set(built.added.flatMap(cable => gateLeaves(cable.gate)
+    .flatMap(gate => gate.kind === 'group_has_idle' ? [gate.groupId] : [])))
   return {
-    ok: true as const, recipe, lesson, selections, built, rows, signal, goal, availability,
-    linked: paths.linked, from,
+    ok: true as const, recipe, lesson, selections, built, idleGroups, events: courseEvents(routes, ports),
+    ...traceEvent(built, ports, { signal, from }, goal, availability),
   }
 }
 

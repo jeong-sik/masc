@@ -35,13 +35,16 @@ export function examplePaths(composition: Composition, ports: Ports, from: strin
   const decide = (availability: Availability, phases: ReadonlyMap<string, string>) => {
     const groups = availability === 'unknown' ? [] : availability === 'current' ? ports.groups
       : ports.groups.map(group => ({ ...group, members: group.members.map(m => ({ ...m, status: 'BUSY' as const })) }))
-    const check = (cable: PatchbayCable, id: string): ExampleState => {
+    // An empty id is a known absence. With unread links (null), the engine
+    // withholds a scoped cable before asking its Gate.
+    const check = (cable: PatchbayCable, id: string | null): ExampleState => {
       const filter = parseFilterExpr(cable.whenFilter)
+      if (filter.kind === 'goal' && id === null) return 'dynamic'
       return filter.kind === 'goal' && filter.value !== id ? 'outside'
         : filter.kind !== 'goal' && filter.kind !== 'any' ? 'dynamic'
         : evaluateGateState(cable.gate, { groups, goalPhases: phases, approvalClear: 'dynamic' })
     }
-    return (cable: PatchbayCable, id: string): ExampleState => {
+    return (cable: PatchbayCable, id: string | null): ExampleState => {
       // The editor scopes the Switch input and puts recipient conditions on
       // its outputs. Evaluate both ends in order even if that layout changes.
       const entry = parent.get(cable.id)
@@ -49,5 +52,5 @@ export function examplePaths(composition: Composition, ports: Ports, from: strin
       return first === 'open' ? check(cable, id) : first
     }
   }
-  return { input, linked, idle, watch, decide }
+  return { input, parent, linked, idle, watch, decide }
 }

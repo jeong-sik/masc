@@ -443,6 +443,7 @@
 
 .pc-course .pc-wire-card[data-verdict="closed"],
 .pc-course .pc-wire-card[data-verdict="outside"],
+.pc-course .pc-wire-card[data-verdict="upstream"],
 .pc-course .pc-wire-card[data-verdict="dynamic"] {
   border-color: var(--pb-ochre);
   border-style: dashed;
@@ -541,6 +542,7 @@
 
 .pc-verdict-tag[data-verdict="closed"],
 .pc-verdict-tag[data-verdict="outside"],
+.pc-verdict-tag[data-verdict="upstream"],
 .pc-verdict-tag[data-verdict="dynamic"] {
   color: var(--pb-ochre);
   background: color-mix(in oklab, var(--pb-ochre) 14%, var(--pb-surface));
@@ -627,6 +629,7 @@
 
 .pc-svg-wire[data-verdict="closed"],
 .pc-svg-wire[data-verdict="outside"],
+.pc-svg-wire[data-verdict="upstream"],
 .pc-svg-wire[data-verdict="dynamic"] {
   --wire-color: var(--pb-ochre);
 }
@@ -683,6 +686,7 @@
   stroke-dasharray: 6 4;
 }
 
+.pc-svg-wire[data-verdict="upstream"] .pc-svg-core,
 .pc-svg-wire[data-verdict="dynamic"] .pc-svg-core {
   stroke-dasharray: 2 4;
 }
@@ -741,6 +745,7 @@
 
 .pc-flow-item[data-verdict="closed"],
 .pc-flow-item[data-verdict="outside"],
+.pc-flow-item[data-verdict="upstream"],
 .pc-flow-item[data-verdict="dynamic"] {
   border-color: var(--pb-ochre);
   border-style: dashed;

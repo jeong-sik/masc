@@ -1,10 +1,8 @@
-import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { html } from '../../../lib/html'
-import { shortJackLabel } from '../../../patchbay/patchbay-model'
-import { events, type Signal } from '../recipes/catalog'
-import { ExampleEvent } from '../recipes/example-event'
 import { TrialRoute } from '../recipes/trial-results'
 import { grade, ports, signalNote, type Activity } from './activity'
+import { signalLabel } from './trace'
 
 const reason = {
   open: '열림 · 신호와 조건이 맞습니다.',
@@ -12,29 +10,7 @@ const reason = {
   dynamic: '보류 · 조건을 확인할 수 없습니다.',
   outside: '제외 · 이 사건에는 지정한 목표가 없습니다.',
   other: '제외 · 이 선이 받는 신호가 다릅니다.',
-}
-
-function signalLabel(from: string, signal: Signal) {
-  const label = shortJackLabel(from, ports.names)
-  return signal === 'reviews' || signal === 'output' || signal === 'acted' ? `${events[signal]} · ${label}` : label
-}
-
-function Compare({ task }: { readonly task: Activity }) {
-  const [source, setSource] = useState(task.from)
-  const signals = new Map(task.selections.routes.map(row => [row.source, row.signal]))
-  return html`
-    <section className="pc-box pc-stack pc-compare" aria-label="조건 비교">
-      <h3>같은 배선에 다른 사건을 넣어 보세요</h3>
-      <p>조건을 바꿔도 위 문제의 답과 진도는 바뀌지 않습니다.</p>
-      <label>신호
-        <select value=${source} onChange=${(e: ChangeEvent<HTMLSelectElement>) => setSource(e.currentTarget.value)}>
-          ${[...signals].map(([id, signal]) => html`<option key=${id} value=${id}>${signalLabel(id, signal)}</option>`)}
-        </select>
-      </label>
-      <${ExampleEvent} key=${source} composition=${task.built} ports=${ports} from=${source}
-        scope=${source === task.from ? task.goal : task.selections.scope} initialAvailability=${task.availability} />
-    </section>
-  `
+  upstream: '분기 입구에서 멈춰 이 선까지 오지 않았습니다.',
 }
 
 export function Exercise({
@@ -47,6 +23,7 @@ export function Exercise({
   onToggleNone,
   onHoverCable,
   onCheckedChange,
+  compare,
   complete,
 }: {
   readonly task: Activity
@@ -58,6 +35,7 @@ export function Exercise({
   readonly onToggleNone: () => void
   readonly onHoverCable: (cableId: string | null) => void
   readonly onCheckedChange: (checked: boolean) => void
+  readonly compare: () => void
   readonly complete: () => void
 }) {
   const { lesson } = task
@@ -81,7 +59,7 @@ export function Exercise({
       onSubmit=${submit} onChange=${() => onCheckedChange(false)}>
       <div className="pc-signal">
         <span>들어온 신호</span>
-        <strong>${signalLabel(task.from, task.signal)}</strong>
+        <strong>${signalLabel(task, ports)}</strong>
         ${task.linked && html`<small>${task.goal ? '연결된 목표 · ' + task.goal : '목표 연결 없음'}</small>`}
         ${task.availability === 'busy' && html`<small>모든 그룹 구성원이 작업 중</small>`}
       </div>
@@ -124,7 +102,7 @@ export function Exercise({
       <button type="submit" className="pb-btn pb-btn--primary" disabled=${!ready || checked}>정답과 해설 확인</button>
       ${!ready && html`<small>${lesson ? '경로와 판단을 모두 선택하세요.' : '열리는 선이 없을 때도 선택해 주세요.'}</small>`}
       ${checked && html`
-        <div ref=${report} className="pc-answer pc-stack" role="status" tabIndex=${-1} data-passed=${result.passed}>
+        <div ref=${report} className="pc-answer pc-stack" role="status" tabIndex=${-1} data-part="result" data-passed=${result.passed}>
           <strong>${result.passed ? '정답입니다.' : '아래 해설을 읽고 선택을 바꿔 다시 풀어 보세요.'}</strong>
           <p><b>${result.match ? '경로 정답' : '경로 다시 보기'}</b> ·
             ${task.rows.filter(r => r.state === 'open').map(row => row.role).join(' · ') || '열리는 경로 없음'}
@@ -133,7 +111,7 @@ export function Exercise({
           ${lesson && html`<p><b>${result.judgment ? '판단 정답' : '판단 다시 보기'}</b> · ${lesson.why}</p>`}
         </div>
       `}
+      ${checked && html`<button type="button" className="pb-btn" onClick=${compare}>배선도에서 조건 비교 ↑</button>`}
     </form>
-    ${checked && html`<${Compare} task=${task} />`}
   `
 }

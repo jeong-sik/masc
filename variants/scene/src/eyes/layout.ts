@@ -2,11 +2,11 @@
 // wears. Where the elements came to lie is in nodes.ts; this keeps what made
 // them lie there, so that somebody who has no browser can lay them out again.
 // Runs inside the laid-out page, so it holds everything it uses.
+import type { Area } from './boxes.ts'
 import { readRules } from './rules.ts'
 
+export type { Area } from './boxes.ts'
 export type Style = Readonly<Record<string, string>>
-/** Page coordinates in CSS pixels. */
-export interface Area { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
 
 /** Words that follow each other in one element, as somebody reads them. A break that the author made is a line feed. */
 export interface Words {
@@ -19,7 +19,7 @@ export interface Words {
   readonly tall?: number
 }
 
-export interface Box {
+export interface Laid {
   /** None for what the browser added, such as `tbody`, and for what the styles draw before and after an element. */
   readonly mark?: string
   /** `::before` and `::after` for these. */
@@ -33,7 +33,7 @@ export interface Box {
   readonly attributes: Style
   /** A drawing as a file that stands alone. */
   readonly drawing?: string
-  readonly kids: readonly (Box | Words)[]
+  readonly kids: readonly (Laid | Words)[]
 }
 
 /** What is read of every element, and what each is where nothing sets it. Those without such a value are always read. */
@@ -61,7 +61,7 @@ export const FREE: Style = {
 }
 
 /** `MARK` is the attribute that holds the mark of an element, and the names of all that the engine writes begin with `OURS`. */
-export function readBoxes(MARK: string, OURS: string, PLAIN: Style, FREE: Style): Box {
+export function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE: Style): Laid {
   const UNSEEN = /^(style|script|template|head|noscript|datalist)$/, WHOLE = /^(input|textarea|select|progress|meter|img|video|canvas|iframe|audio)$/
   const MOVES = ['transform', 'rotate', 'scale', 'translate', 'transform-origin'], NOWHERE = /^(style|slot|data-eyes|srcset|sizes|on\w+)$/
   const hundredth = (n: number) => Math.round(n * 100) / 100
@@ -118,7 +118,7 @@ export function readBoxes(MARK: string, OURS: string, PLAIN: Style, FREE: Style)
       for (const p of PAINTS) {
         const is = s.getPropertyValue(p)
         // What a stroke has from the group around it is written on that.
-        if (!is || (e.parentElement !== svg && around.getPropertyValue(p) === is)) o.removeAttribute(p)
+        if (!is || (e.parentNode !== svg && around.getPropertyValue(p) === is)) o.removeAttribute(p)
         else o.setAttribute(p, inHex(is).replace(/(?<=\d)px\b/g, ''))
       }
       if (s.opacity !== '1') o.setAttribute('opacity', s.opacity)
@@ -159,18 +159,18 @@ export function readBoxes(MARK: string, OURS: string, PLAIN: Style, FREE: Style)
     }
     return Object.fromEntries([...said].flatMap(([p, is]) => (is === 'auto' ? [] : [[p, s.getPropertyValue(p)]])))
   }
-  const beside = (e: Element, side: '::before' | '::after'): readonly Box[] => {
+  const beside = (e: Element, side: '::before' | '::after'): readonly Laid[] => {
     const s = getComputedStyle(e, side)
     if (s.content === 'none' || s.content === 'normal' || s.display === 'none') return []
     const said = [...s.content.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(m => m[1]!.replace(/\\(.)/g, '$1')).join('')
     return [{ tag: side, style: wears(s), asked: asksBeside(e, side, s), attributes: {}, kids: said ? [{ text: said, rows: 1 }] : [] }]
   }
-  const heldIn = (e: Element, s: CSSStyleDeclaration): readonly (Box | Words)[] => [
+  const heldIn = (e: Element, s: CSSStyleDeclaration): readonly (Laid | Words)[] => [
     ...beside(e, '::before'),
-    ...[...e.childNodes].flatMap((n): readonly (Box | Words)[] => (n instanceof Text ? wordsOf(n, s) : !(n instanceof Element) || n.localName === 'wbr' ? [] : n.localName === 'br' ? [BREAK] : boxOf(n))),
+    ...[...e.childNodes].flatMap((n): readonly (Laid | Words)[] => (n instanceof Text ? wordsOf(n, s) : !(n instanceof Element) || n.localName === 'wbr' ? [] : n.localName === 'br' ? [BREAK] : boxOf(n))),
     ...beside(e, '::after'),
   ]
-  const boxOf = (e: Element): readonly Box[] => {
+  const boxOf = (e: Element): readonly Laid[] => {
     const s = getComputedStyle(e)
     if (UNSEEN.test(e.localName) || s.display === 'none') return []
     const mark = e.getAttribute(MARK), svg = e instanceof SVGSVGElement, attributes = Object.fromEntries(e.getAttributeNames().filter(name => !name.startsWith(OURS) && !NOWHERE.test(name)).map(name => [name, e.getAttribute(name) ?? '']))
@@ -188,4 +188,4 @@ export function readBoxes(MARK: string, OURS: string, PLAIN: Style, FREE: Style)
   for (const { e, before } of turned) if (before === null) e.removeAttribute('style'); else e.setAttribute('style', before)
   return { tag: 'html', at: { x: 0, y: 0, w: innerWidth, h: root.scrollHeight }, style: wears(getComputedStyle(root)), asked: {}, attributes: { lang: root.lang }, kids: page }
 }
-readBoxes.uses = [readRules]
+readLayout.uses = [readRules]

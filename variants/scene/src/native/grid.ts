@@ -1,5 +1,5 @@
 // The columns of a grid, and the cell that each thing in it came to lie in.
-import type { Area, Box } from '../eyes/boxes.ts'
+import type { Area, Laid } from '../eyes/layout.ts'
 import { listed, px } from './looks.ts'
 import type { Size, Track } from './screen.ts'
 
@@ -13,7 +13,7 @@ const trackOf = (value: string, came: number): Track => {
 }
 const NAMES = /\[[^\]]*\]/g
 /** The columns as they were asked for. A grid that makes as many as there is room for has as many as it came to. */
-export function tracksOf({ style, asked }: Box): readonly Size[] {
+export function tracksOf({ style, asked }: Laid): readonly Size[] {
   const came = (style['grid-template-columns'] ?? '').replace(NAMES, ' ').match(/[\d.]+(?=px)/g)?.map(Number) ?? []
   const said = listed((asked['grid-template-columns'] ?? '').replace(NAMES, ' ').replace(/\s+/g, ' ').trim(), ' ').flatMap(one => {
     const [, times, of = ''] = /^repeat\(\s*([^,]+),(.*)\)$/s.exec(one) ?? []
@@ -32,7 +32,7 @@ function linesOf(tracks: string | undefined, gap: number, from: number): readonl
 }
 export interface Lies { readonly column: number; readonly row: number; readonly across: number; readonly down: number }
 /** The cells that something lies in, by where it lies. It can be smaller than its cell, but never begins before it or ends after it. */
-export function liesIn(at: Area, box: Box, inside: { readonly x: number; readonly y: number }, gaps: { readonly x: number; readonly y: number }): Lies {
+export function liesIn(at: Area, box: Laid, inside: { readonly x: number; readonly y: number }, gaps: { readonly x: number; readonly y: number }): Lies {
   const SLACK = 1, one = (lines: readonly (readonly [number, number])[], from: number, to: number) => {
     const first = Math.max(0, lines.findLastIndex(([start]) => start <= from + SLACK)), last = lines.findIndex(([, end], i) => i >= first && end >= to - SLACK)
     return { first, many: Math.max(1, (last < 0 ? first : last) - first + 1) }

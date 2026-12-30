@@ -1,25 +1,25 @@
 // How words are set, and what of an element stands in its lines.
 import type { Hex } from '../colour.ts'
-import type { Area, Box, Style, Words as Said } from '../eyes/boxes.ts'
+import type { Area, Laid, Style, Words as Said } from '../eyes/layout.ts'
 import { colourOf, edgeWidths, listed, type Miss, px } from './looks.ts'
 import type { End, Run, Type } from './screen.ts'
 
-export const isWords = (kid: Box | Said): kid is Said => 'text' in kid
-export const displayOf = (box: Box): string => box.style['display'] ?? 'block'
-export const isFree = ({ style }: Box): boolean => /^(absolute|fixed)$/.test(style['position'] ?? '')
+export const isWords = (kid: Laid | Said): kid is Said => 'text' in kid
+export const displayOf = (box: Laid): string => box.style['display'] ?? 'block'
+export const isFree = ({ style }: Laid): boolean => /^(absolute|fixed)$/.test(style['position'] ?? '')
 
 /** They have a size of their own, also in a line of words. */
 const SIZED = /^(img|svg|video|audio|canvas|iframe|object|embed|input|button|select|textarea|progress|meter)$/
-export const isSized = ({ tag }: Pick<Box, 'tag'>): boolean => SIZED.test(tag)
+export const isSized = ({ tag }: Pick<Laid, 'tag'>): boolean => SIZED.test(tag)
 const spaceIn = (style: Style): number => ['padding-left', 'padding-right', 'margin-left', 'margin-right'].reduce((sum, p) => sum + Math.abs(px(style[p])), 0)
 /** It stands in a line as one thing, and not as words of that line: a picture, a button, or a word with a frame around it. */
-export function isWhole(box: Box): boolean {
+export function isWhole(box: Laid): boolean {
   const { style, at } = box, edges = edgeWidths(style)
   if (isSized(box) || /^inline-/.test(displayOf(box))) return true
   return at !== undefined && displayOf(box) === 'inline' && (spaceIn(style) > 0 || edges.top + edges.left > 0 || Number(style['opacity'] ?? 1) < 1)
 }
 /** It has its place in a line of words, and none of its own above or below others. */
-export const isInline = (kid: Box | Said): boolean => isWords(kid) || /^(inline|contents|ruby)/.test(displayOf(kid)) || (isSized(kid) && displayOf(kid) === 'inline')
+export const isInline = (kid: Laid | Said): boolean => isWords(kid) || /^(inline|contents|ruby)/.test(displayOf(kid)) || (isSized(kid) && displayOf(kid) === 'inline')
 
 export const familiesOf = (style: Style): string[] => listed(style['font-family'] ?? '').map(name => name.replace(/^["']|["']$/g, ''))
 /** `tall` is how far its lines are apart where no style says it. */
@@ -40,11 +40,11 @@ const cased = (text: string, how: string | undefined): string =>
   (how === 'uppercase' ? text.toUpperCase() : how === 'lowercase' ? text.toLowerCase() : how === 'capitalize' ? text.replace(/(^|[\s"'(])(\p{L})/gu, (_, before: string, letter: string) => before + letter.toUpperCase()) : text)
 
 /** A piece of a line: words, or something that stands in it as a whole. */
-export type Piece = { readonly run: Run; readonly at: Area | undefined; readonly rows: number } | { readonly whole: Box }
+export type Piece = { readonly run: Run; readonly at: Area | undefined; readonly rows: number } | { readonly whole: Laid }
 interface Around { readonly style: Style; readonly to: string | undefined; readonly ground: Hex | undefined; readonly lined: Type['lined'] }
 
 /** What stands in the lines of an element, one after the other, with the words of the elements inside it. */
-export function piecesOf(kids: readonly (Box | Said)[], around: Around, miss: Miss): Piece[] {
+export function piecesOf(kids: readonly (Laid | Said)[], around: Around, miss: Miss): Piece[] {
   return kids.flatMap((kid): readonly Piece[] => {
     if (isWords(kid)) {
       const type = typeOf(around.style, kid.tall), text = cased(kid.text, around.style['text-transform'])

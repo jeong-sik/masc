@@ -1,6 +1,6 @@
 // What an element looks like, read from what its styles come to.
 import type { Hex } from '../colour.ts'
-import type { Area, Style } from '../eyes/boxes.ts'
+import type { Area, Style } from '../eyes/layout.ts'
 import type { Outcome } from '../loss.ts'
 import type { Corners, Edge, Edges, Fit, Look, Paint, Shade, Sides, Stop, Turn } from './screen.ts'
 

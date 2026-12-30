@@ -1,18 +1,18 @@
 // Reads the boxes of a page as a tree of rows, columns and grids.
 import type { Hex } from '../colour.ts'
-import type { Area, Box, Words as Said } from '../eyes/boxes.ts'
+import type { Area, Laid, Words as Said } from '../eyes/layout.ts'
 import type { Frame } from '../eyes/look.ts'
 import type { Loss } from '../loss.ts'
 import { liesIn, tracksOf } from './grid.ts'
 import { colourOf, edgeWidths, fitOf, lookOf, type Miss, px } from './looks.ts'
-import { type Across, type Along, BARE, type Field, type FieldKind, type Free, type Means, type Node, NOWHERE, type Placed, type Run, type Screen, type Sides, type Size } from './screen.ts'
+import { type Across, type Along, BARE, type Field, type FieldKind, type Free, type Means, type Node, NOWHERE, type Placed, type Run, type Screen, type Sides, type Size, type Stack } from './screen.ts'
 import { acrossOf, alongOf, boundsOf, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf } from './sizes.ts'
 import { alignOf, displayOf, isFree, isInline, isSized, isWords, type Piece, piecesOf, tidied, typeOf } from './words.ts'
 
 export const SCREEN_JSON = 'screen.json'
 export interface Given { readonly frame: Frame; /** The name of a picture by its address. */ readonly pictureAt: (address: string) => string | undefined }
 
-type Kid = Box | Said
+type Kid = Laid | Said
 type Own<N> = N extends Node ? Omit<N, keyof Placed> : never
 /** What a kind of node has beside what all of them have. */
 type Inner = Own<Node>
@@ -21,7 +21,7 @@ interface Holder { readonly at: Area; readonly edges: Sides; readonly hung: { re
 const HUGS: Size = { is: 'hug' }, FILLS: Size = { is: 'fill', share: 1 }
 const FLOW: Place = { among: 'flow', x: 'stretch', y: 'start' }, LINE: Place = { among: 'line', x: 'start', y: 'baseline' }, FREE: Place = { among: 'free', x: 'start', y: 'start' }
 const PLAINLY = { least: {}, most: {}, apart: NOWHERE, pushes: {}, look: BARE, pad: NOWHERE, means: {}, over: [], under: [] } as const
-const EMPTY: Inner = { is: 'column', gap: 0, along: 'start', across: 'stretch', scrolls: false, kids: [] }
+const EMPTY: Own<Stack> = { is: 'column', gap: 0, along: 'start', across: 'stretch', scrolls: false, kids: [] }
 
 const tenth = (n: number) => Math.round(n * 10) / 10
 const isBlank = (kid: Kid): boolean => isWords(kid) && !kid.text.trim()
@@ -35,11 +35,11 @@ const flipped = (along: Along): Along => (along === 'start' ? 'end' : along === 
 /** One that has no box of its own gives its place to what it holds. */
 const lifted = (kids: readonly Kid[]): readonly Kid[] => kids.flatMap(kid => (isWords(kid) || displayOf(kid) !== 'contents' ? [kid] : lifted(kid.kids)))
 /** It holds what is taken out of the row or the column inside it. */
-const isHolder = ({ style }: Box): boolean => ['position', 'transform', 'rotate', 'scale', 'translate', 'filter', 'backdrop-filter'].some(p => style[p] !== undefined)
+const isHolder = ({ style }: Laid): boolean => ['position', 'transform', 'rotate', 'scale', 'translate', 'filter', 'backdrop-filter'].some(p => style[p] !== undefined)
 /** It is there for those who do not see the page, or for the page to know something. */
-const isUnseen = ({ style, at }: Box): boolean => isFree({ style } as Box) && ((at !== undefined && at.w <= 1 && at.h <= 1) || Number(style['opacity'] ?? 1) === 0 || style['visibility'] !== undefined)
+const isUnseen = ({ style, at }: Laid): boolean => isFree({ style } as Laid) && ((at !== undefined && at.w <= 1 && at.h <= 1) || Number(style['opacity'] ?? 1) === 0 || style['visibility'] !== undefined)
 
-function meansOf({ tag, attributes, drawing }: Box): Means {
+function meansOf({ tag, attributes, drawing }: Laid): Means {
   const role = attributes['role'], level = role === 'heading' ? Number(attributes['aria-level'] ?? 2) : Number(/^h([1-6])$/.exec(tag)?.[1] ?? 0), title = drawing && /<title[^>]*>([^<]*)</.exec(drawing)?.[1]
   const label = attributes['aria-label'] ?? (attributes['alt'] || undefined) ?? title, isButton = tag === 'button' || role === 'button' || (tag === 'input' && /^(submit|button|reset)$/.test(attributes['type'] ?? ''))
   return {
@@ -50,14 +50,14 @@ function meansOf({ tag, attributes, drawing }: Box): Means {
 
 const KINDS: Readonly<Record<string, FieldKind>> = { checkbox: 'check', radio: 'one of', range: 'range', color: 'other', file: 'other', date: 'other', time: 'other' }
 
-export function screenOf(root: Box, { frame, pictureAt }: Given): { readonly screen: Screen; readonly lost: readonly Loss[] } {
-  const lost = new Map<string, Loss>(), order = new Map<Box, number>()
-  const count = (box: Box): void => { order.set(box, order.size); for (const kid of box.kids) if (!isWords(kid)) count(kid) }
+export function screenOf(root: Laid, { frame, pictureAt }: Given): { readonly screen: Screen; readonly lost: readonly Loss[] } {
+  const lost = new Map<string, Loss>(), order = new Map<Laid, number>()
+  const count = (box: Laid): void => { order.set(box, order.size); for (const kid of box.kids) if (!isWords(kid)) count(kid) }
   count(root)
-  const missAt = ({ mark, tag }: Pick<Box, 'mark' | 'tag'>): Miss => (what, say, outcome = 'dropped') => { const one = { in: SCREEN_JSON, what: `${mark ?? tag}: ${what}`, outcome, say }; lost.set(JSON.stringify(one), one) }
+  const missAt = ({ mark, tag }: Pick<Laid, 'mark' | 'tag'>): Miss => (what, say, outcome = 'dropped') => { const one = { in: SCREEN_JSON, what: `${mark ?? tag}: ${what}`, outcome, say }; lost.set(JSON.stringify(one), one) }
   const page: Holder = { at: { x: 0, y: 0, w: frame.width, h: frame.height }, edges: NOWHERE, hung: [] }, holders: Holder[] = [page]
 
-  const hang = (box: Box): void => {
+  const hang = (box: Laid): void => {
     if (isUnseen(box)) { if (isSized(box)) missAt(box)('a control that nobody sees', 'The page hides it and shows its state by its styles. Only the state of this drawing is here.'); return }
     const held = box.style['position'] === 'fixed', holder = held ? page : holders.at(-1)!
     holder.hung.push({ z: Number(box.style['z-index'] ?? 0) || 0, order: order.get(box) ?? 0, free: { from: insetsOf(box, holder), held, node: nodeOf(box, FREE) } })
@@ -70,7 +70,7 @@ export function screenOf(root: Box, { frame, pictureAt }: Given): { readonly scr
   }
 
   // -- Words, and what stands in a line with them. --
-  const wordsFrom = (runs: readonly Run[], { style }: Box, rows: number): Inner => {
+  const wordsFrom = (runs: readonly Run[], { style }: Laid, rows: number): Inner => {
     const clamp = Number(style['-webkit-line-clamp']), dots = style['text-overflow'] === 'ellipsis', straight = style['text-wrap-mode'] === 'nowrap'
     return { is: 'words', runs, align: alignOf(style), rows, straight, byWord: style['word-break'] === 'keep-all', ...(clamp ? { mostRows: clamp } : straight && dots ? { mostRows: 1 } : {}) }
   }
@@ -79,7 +79,7 @@ export function screenOf(root: Box, { frame, pictureAt }: Given): { readonly scr
     return said.length === 1 ? said[0]!.rows : area && lead ? Math.max(1, Math.round((area.h - one) / lead) + 1) : 1
   }
   /** `inside` is the room that the line has. */
-  const lineOf = (kids: readonly Kid[], box: Box, inside: Area): Inner => {
+  const lineOf = (kids: readonly Kid[], box: Laid, inside: Area): Inner => {
     const { style } = box, miss = missAt(box), pieces = piecesOf(kids, { style, to: undefined, ground: undefined, lined: undefined }, miss), align = alignOf(style)
     if (style['text-indent'] !== undefined) miss('a first line that begins further in', 'All of its lines begin at the same place.')
     if (!pieces.some(p => 'whole' in p)) {
@@ -109,10 +109,10 @@ export function screenOf(root: Box, { frame, pictureAt }: Given): { readonly scr
   }
 
   // -- Blocks above each other. --
-  const flowOf = (box: Box, inside: Area): Inner => {
+  const flowOf = (box: Laid, inside: Area): Inner => {
     const kids = lifted(box.kids).filter(kid => isWords(kid) || !isFree(kid))
     if (kids.every(isInline)) return lineOf(kids, box, inside)
-    const groups: (Box | Kid[])[] = []
+    const groups: (Laid | Kid[])[] = []
     for (const kid of kids) {
       const last = groups.at(-1)
       if (!isWords(kid) && !isInline(kid)) groups.push(kid)
@@ -139,34 +139,34 @@ export function screenOf(root: Box, { frame, pictureAt }: Given): { readonly scr
 
   // -- Rows and columns, grids, and tables. --
   /** What stands in a row, a column or a grid: every element, and every piece of words between them. */
-  const thingsIn = (box: Box): readonly (Box | readonly Said[])[] => {
-    const things: (Box | Said[])[] = []
+  const thingsIn = (box: Laid): readonly (Laid | readonly Said[])[] => {
+    const things: (Laid | Said[])[] = []
     for (const kid of lifted(box.kids)) {
       const last = things.at(-1)
       if (!isWords(kid)) { if (!isFree(kid)) things.push(kid) }
       else if (Array.isArray(last)) last.push(kid)
       else things.push([kid])
     }
-    const orderOf = (thing: Box | Said[]) => (Array.isArray(thing) ? 0 : px(thing.style['order']))
+    const orderOf = (thing: Laid | Said[]) => (Array.isArray(thing) ? 0 : px(thing.style['order']))
     return things.filter(thing => !Array.isArray(thing) || !thing.every(isBlank)).toSorted((a, b) => orderOf(a) - orderOf(b))
   }
-  const thingOf = (thing: Box | readonly Said[], box: Box, place: Place): Node => {
-    if (!Array.isArray(thing)) return nodeOf(thing as Box, place)
+  const thingOf = (thing: Laid | readonly Said[], box: Laid, place: Place): Node => {
+    if (!Array.isArray(thing)) return nodeOf(thing as Laid, place)
     const at = around((thing as readonly Said[]).flatMap(w => (w.at ? [w.at] : [])))
     return { ...PLAINLY, ...(at ? { at } : {}), width: HUGS, height: HUGS, ...lineOf(thing as readonly Said[], box, at ?? page.at) }
   }
-  const scrollsIn = ({ style }: Box): boolean => /auto|scroll/.test(style['overflow-x'] ?? '')
-  const flexOf = (box: Box): Inner => {
+  const scrollsIn = ({ style }: Laid): boolean => /auto|scroll/.test(style['overflow-x'] ?? '')
+  const flexOf = (box: Laid): Inner => {
     const { style } = box, direction = style['flex-direction'] ?? 'row', is = direction.startsWith('column') ? 'column' : 'row', across = acrossOf(style['align-items'], 'stretch'), along = alongOf(style['justify-content'])
     const place: Place = is === 'row' ? { among: 'row', x: 'start', y: across } : { among: 'column', x: across, y: 'start' }, kids = thingsIn(box).map(thing => thingOf(thing, box, place)), back = direction.endsWith('reverse')
     const [gap, lines] = is === 'row' ? ['column-gap', 'row-gap'] as const : ['row-gap', 'column-gap'] as const
     if (is === 'column' && style['flex-wrap'] !== undefined) missAt(box)('a column that goes on beside itself', 'All of it stands in one column.')
     return { is, gap: px(style[gap]), along: back ? flipped(along) : along, across, ...(style['flex-wrap'] !== undefined && is === 'row' ? { wraps: px(style[lines]) } : {}), scrolls: scrollsIn(box), kids: back ? kids.toReversed() : kids }
   }
-  const gridOf = (box: Box, inside: Area): Inner => {
+  const gridOf = (box: Laid, inside: Area): Inner => {
     const { style } = box, gapX = px(style['column-gap']), gapY = px(style['row-gap']), place: Place = { among: 'grid', x: acrossOf(style['justify-items'], 'stretch'), y: acrossOf(style['align-items'], 'stretch') }
     const cells = thingsIn(box).map((thing, i) => {
-      const node = thingOf(thing, box, place), { apart, at } = node, own = Array.isArray(thing) ? place : { x: sitsIn(thing as Box, 'width', place), y: sitsIn(thing as Box, 'height', place) }
+      const node = thingOf(thing, box, place), { apart, at } = node, own = Array.isArray(thing) ? place : { x: sitsIn(thing as Laid, 'width', place), y: sitsIn(thing as Laid, 'height', place) }
       const lies = at ? liesIn({ x: at.x - apart.left, y: at.y - apart.top, w: at.w + apart.left + apart.right, h: at.h + apart.top + apart.bottom }, box, inside, { x: gapX, y: gapY }) : { column: 0, row: i, across: 1, down: 1 }
       return { ...lies, x: own.x, y: own.y, node }
     })
@@ -174,10 +174,10 @@ export function screenOf(root: Box, { frame, pictureAt }: Given): { readonly scr
   }
   const SITS: Readonly<Record<string, Across>> = { top: 'start', bottom: 'end', baseline: 'start' }
   /** The columns of a table are as wide as what stands in all its rows makes them, so they are told by the shares that they came to. */
-  const tableOf = (box: Box): Inner => {
-    const rowsOf = (kids: readonly Kid[]): Box[] => kids.flatMap(kid => (isWords(kid) ? [] : displayOf(kid) === 'table-row' ? [kid] : /^table-.*group$/.test(displayOf(kid)) ? rowsOf(kid.kids) : []))
+  const tableOf = (box: Laid): Inner => {
+    const rowsOf = (kids: readonly Kid[]): Laid[] => kids.flatMap(kid => (isWords(kid) ? [] : displayOf(kid) === 'table-row' ? [kid] : /^table-.*group$/.test(displayOf(kid)) ? rowsOf(kid.kids) : []))
     const rows = rowsOf(box.kids).map((row): Node => {
-      const cells = row.kids.filter((kid): kid is Box => !isWords(kid) && displayOf(kid) === 'table-cell'), first = cells[0]?.at, next = cells[1]?.at
+      const cells = row.kids.filter((kid): kid is Laid => !isWords(kid) && displayOf(kid) === 'table-cell'), first = cells[0]?.at, next = cells[1]?.at
       if (cells.some(c => (c.attributes['rowspan'] ?? '1') !== '1')) missAt(row)('a cell over several rows', 'It stands in the first of them alone.', 'approximated')
       const kids = cells.map((cell): Node => ({ ...nodeOf(cell, { among: 'row', x: 'start', y: SITS[cell.style['vertical-align'] ?? ''] ?? 'center' }), width: { is: 'fill', share: cell.at?.w ?? 1 } }))
       return { ...placedOf(row, FLOW, row.at ?? page.at), ...PLAINLY, look: lookOf(row.style, row.at ?? page.at, pictureAt, missAt(row)), width: FILLS, height: HUGS, is: 'row', gap: first && next ? Math.max(0, tenth(next.x - first.x - first.w)) : 0, along: 'start', across: 'center', scrolls: false, kids }
@@ -185,13 +185,13 @@ export function screenOf(root: Box, { frame, pictureAt }: Given): { readonly scr
     let below = box.at ? box.at.y + padOf(box.style).top : 0
     return { ...EMPTY, kids: rows.map(row => { const gap = row.at ? row.at.y - below : 0; below = row.at ? row.at.y + row.at.h : below; return { ...row, apart: { ...NOWHERE, top: Math.max(0, tenth(gap)) } } }) }
   }
-  const fieldOf = ({ tag, attributes, style }: Box): Inner => {
+  const fieldOf = ({ tag, attributes, style }: Laid): Inner => {
     const type = attributes['type'] ?? 'text', kind: FieldKind = tag === 'textarea' ? 'long text' : tag === 'select' ? 'choice' : tag === 'input' ? KINDS[type] ?? 'text' : 'other'
     return { is: 'field', kind, type: typeOf(style, undefined), value: attributes['value'] ?? '', hint: attributes['placeholder'] ?? '', on: attributes['checked'] !== undefined } satisfies Own<Field>
   }
 
   // -- Any of them. --
-  const placedOf = (box: Box, place: Place, area: Area): Omit<Placed, 'over' | 'under'> => {
+  const placedOf = (box: Laid, place: Place, area: Area): Omit<Placed, 'over' | 'under'> => {
     const { style, asked, mark, attributes, tag } = box, miss = missAt(box), width = sizeOf(box, 'width', place, miss), height = sizeOf(box, 'height', place, miss), { among } = place, isPicture = /^(img|svg|video|canvas)$/.test(tag)
     const ratio = ratioOf(box) ?? (isPicture && width.is !== 'fixed' && asked['height'] === undefined && area.h ? area.w / area.h : undefined), sits = among === 'row' ? sitsIn(box, 'height', place) : among === 'column' ? sitsIn(box, 'width', place) : undefined
     const margin = (side: keyof Sides) => (among === 'free' || (among === 'flow' && (side === 'top' || side === 'bottom')) ? 0 : asked[`margin-${side}`] === 'auto' ? 0 : px(style[`margin-${side}`]))
@@ -204,7 +204,7 @@ export function screenOf(root: Box, { frame, pictureAt }: Given): { readonly scr
       ...(sits !== undefined && sits !== (among === 'row' ? place.y : place.x) ? { self: sits } : {}), look: style['visibility'] === undefined ? look : { ...look, opacity: 0 }, pad: padOf(style), means: meansOf(box),
     }
   }
-  function innerOf(box: Box, inside: Area): Inner {
+  function innerOf(box: Laid, inside: Area): Inner {
     const { tag, drawing, style, attributes } = box, display = displayOf(box)
     if (drawing !== undefined) return { is: 'drawing', svg: drawing }
     if (tag === 'img') return { is: 'picture', picture: pictureAt(attributes['src'] ?? ''), fit: fitOf(style['object-fit']) }
@@ -212,7 +212,7 @@ export function screenOf(root: Box, { frame, pictureAt }: Given): { readonly scr
     if (isSized(box) && tag !== 'button') return fieldOf(box)
     return /flex$/.test(display) ? flexOf(box) : /grid$/.test(display) ? gridOf(box, inside) : /^(inline-)?table$/.test(display) ? tableOf(box) : flowOf(box, inside)
   }
-  function nodeOf(box: Box, place: Place): Node {
+  function nodeOf(box: Laid, place: Place): Node {
     const { style } = box, area = box.at ?? { x: 0, y: 0, w: px(style['width']), h: px(style['height']) }, pad = padOf(style), placed = placedOf(box, place, area)
     const holder: Holder | undefined = isHolder(box) ? { at: area, edges: edgeWidths(style), hung: [] } : undefined
     if (holder) holders.push(holder)

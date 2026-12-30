@@ -1,5 +1,5 @@
 // How something takes its room, in the words that toolkits share.
-import type { Area, Box, Style } from '../eyes/boxes.ts'
+import type { Area, Laid, Style } from '../eyes/layout.ts'
 import { edgeWidths, type Miss, px } from './looks.ts'
 import type { Across, Along, Bounds, Inset, Sides, Size } from './screen.ts'
 import { displayOf, isSized } from './words.ts'
@@ -10,7 +10,7 @@ export type Among = 'flow' | 'row' | 'column' | 'grid' | 'line' | 'free'
 export interface Place { readonly among: Among; /** How what is around it sets it across, where it does not say so itself. */ readonly x: Across; readonly y: Across }
 
 const ENDS = { width: ['left', 'right'], height: ['top', 'bottom'] } as const
-const isPx = (value: string | undefined): value is string => value !== undefined && /^-?[\d.]+px$/.test(value)
+const isPx = (value: string | undefined): boolean => value !== undefined && /^-?[\d.]+px$/.test(value)
 const HUGS: Size = { is: 'hug' }, FILLS: Size = { is: 'fill', share: 1 }
 
 export const acrossOf = (value: string | undefined, usual: Across): Across => {
@@ -22,7 +22,7 @@ export const alongOf = (value: string | undefined): Along => {
   return is === 'space-between' ? 'between' : is === 'space-around' ? 'around' : is === 'space-evenly' ? 'evenly' : is === 'center' ? 'center' : /^(flex-end|end|right)$/.test(is) ? 'end' : 'start'
 }
 /** By what it sits in what holds it. */
-export const sitsIn = ({ style }: Pick<Box, 'style'>, side: Side, { among, x, y }: Place): Across =>
+export const sitsIn = ({ style }: Pick<Laid, 'style'>, side: Side, { among, x, y }: Place): Across =>
   (side === 'width' ? (among === 'grid' ? acrossOf(style['justify-self'], x) : among === 'column' ? acrossOf(style['align-self'], x) : x) : among === 'grid' || among === 'row' ? acrossOf(style['align-self'], y) : y)
 
 export function padOf(style: Style): Sides {
@@ -33,7 +33,7 @@ export function padOf(style: Style): Sides {
 const besideIn = (style: Style, side: Side): number => { const pad = padOf(style); return style['box-sizing'] === undefined ? 0 : side === 'width' ? pad.left + pad.right : pad.top + pad.bottom }
 
 /** `came` is how large it came out, for what cannot be said otherwise. */
-export function sizeOf(box: Box, side: Side, place: Place, miss: Miss): Size {
+export function sizeOf(box: Laid, side: Side, place: Place, miss: Miss): Size {
   const { style, asked, at, tag } = box, { among } = place, along = among === (side === 'width' ? 'row' : 'column'), came = (side === 'width' ? at?.w : at?.h) ?? px(style[side])
   const read = (value: string): Size => {
     if (isPx(value)) return { is: 'fixed', px: px(value) + besideIn(style, side) }
@@ -61,7 +61,7 @@ export function sizeOf(box: Box, side: Side, place: Place, miss: Miss): Size {
 }
 
 /** The sizes that it does not go below, or above. What is a share of something else is left out where it holds back nothing. */
-export function boundsOf(box: Box, which: 'min' | 'max', miss: Miss): Bounds {
+export function boundsOf(box: Laid, which: 'min' | 'max', miss: Miss): Bounds {
   const one = (side: Side): number | undefined => {
     const said = box.asked[`${which}-${side}`]
     if (said === undefined || /^(100%|auto|none)$|content/.test(said)) return undefined
@@ -73,13 +73,13 @@ export function boundsOf(box: Box, which: 'min' | 'max', miss: Miss): Bounds {
   return { ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) }
 }
 
-export function ratioOf({ style }: Box): number | undefined {
+export function ratioOf({ style }: Laid): number | undefined {
   const [, w, h = '1'] = /([\d.]+)(?:\s*\/\s*([\d.]+))?$/.exec(style['aspect-ratio'] ?? '') ?? []
   return w && Number(h) ? Number(w) / Number(h) : undefined
 }
 
 /** How far it stands from the edges of what it is placed in. Where nothing says it, it stands where the page came to it. */
-export function insetsOf(box: Box, holder: { readonly at: Area; readonly edges: Sides }): Partial<Record<keyof Sides, Inset>> {
+export function insetsOf(box: Laid, holder: { readonly at: Area; readonly edges: Sides }): Partial<Record<keyof Sides, Inset>> {
   const { asked, at } = box, { edges } = holder, from: Partial<Record<keyof Sides, Inset>> = {}
   const inside = { x: holder.at.x + edges.left, y: holder.at.y + edges.top, right: holder.at.x + holder.at.w - edges.right, bottom: holder.at.y + holder.at.h - edges.bottom }
   const came = at && { left: at.x - inside.x, top: at.y - inside.y, right: inside.right - at.x - at.w, bottom: inside.bottom - at.y - at.h }

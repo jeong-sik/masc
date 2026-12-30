@@ -3,7 +3,7 @@
 // what fills. It is what the code for each of them is written from, and goes out
 // as screen.json for whoever writes for one that is not among them.
 import type { Hex } from '../colour.ts'
-import type { Area } from '../eyes/boxes.ts'
+import type { Area } from '../eyes/layout.ts'
 
 /** How much of a side something takes. */
 export type Size =

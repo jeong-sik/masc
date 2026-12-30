@@ -111,7 +111,7 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
     say (Reply_gate_mutation { label; reread; result = read decode })
   in
   let oauth_changed keeper decode label =
-    say (Reply_oauth_mutation { keeper; label; result = read decode })
+    say (Reply_oauth_mutation { keeper; label; result = Result.map (fun () -> []) (read decode) })
   in
   let preset_changed ~submission_id name ~ko ~en decode =
     let label = Say.make ~ko:(ko ^ ": " ^ name) ~en:(en ^ ": " ^ name) in
@@ -309,22 +309,25 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       oauth_changed keeper (Wire_keeper_oauth.decode_identity_switch ~keeper ~provider ~enabled)
         (Say.make ~ko:"OAuth 제공자 상태 전환됨" ~en:"OAuth provider toggled")
   | Post_oauth_disconnect { keeper; provider; account } ->
-      let answer = read Wire_keeper_oauth.decode_oauth_disconnected in
+      let answer = read (Wire_keeper_oauth.decode_oauth_disconnected ~keeper ~provider ~account) in
       let target = Wire_keeper_oauth.account_scoped ~provider ~account in
       let left_ko, left_en =
         match answer with
-        | Ok Login_left_at_service ->
-            (". 서비스에는 로그인이 남습니다", ". The service still has the login")
-        | Ok Shared_login_stays ->
+        | Ok { login = Login_left_at_service; warnings } ->
+            if List.mem Wire_keeper_oauth.Revocation_unconfirmed warnings then ("", "")
+            else (". 서비스에 폐기를 요청하지 않았습니다", ". Revocation was not requested")
+        | Ok { login = Shared_login_stays; _ } ->
             (". 같이 쓰는 로그인은 지우지 않았습니다", ". The shared login was not deleted")
-        | Ok (No_login_of_masc | Not_said) | Error _ -> ("", "")
+        | Ok { login = No_login_of_masc; _ } | Error _ -> ("", "")
       in
       let label =
         Say.make
           ~ko:("OAuth 연결 해제됨: " ^ target ^ left_ko)
           ~en:("OAuth disconnected: " ^ target ^ left_en)
       in
-      say (Reply_oauth_mutation { keeper; label; result = Result.map ignore answer })
+      let result = Result.map (fun (receipt : Wire_keeper_oauth.oauth_disconnected) ->
+        receipt.warnings) answer in
+      say (Reply_oauth_mutation { keeper; label; result })
   | Post_memory_scene (request, _) ->
       say (Reply_memory_scene (request, read Wire_wardrobe.decode_scene))
   | Post_keeper_personal_memory_retraction request ->

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { detachment } from '../../core/keeper-disconnect.test-fixture'
 import { html } from '../../lib/html'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
@@ -716,7 +717,11 @@ describe('Keeper connections', () => {
         const { account = 'default' } = JSON.parse(String(init?.body))
         return json(refreshed(account))
       }
-      if (path.endsWith('/oauth/disconnect')) return json({ revocation, deleted: { use_of_shared_login: false } })
+      if (path.endsWith('/oauth/disconnect')) {
+        const { keeper, provider, account, revoke } = JSON.parse(String(init?.body))
+        const receipt = detachment(keeper, provider, account)
+        return json(revoke ? { ...receipt, revocation } : receipt)
+      }
       return json({ ok: true })
     })
     return { view: renderAlpha().view, writes }
@@ -805,6 +810,20 @@ describe('Keeper connections', () => {
       { keeper: 'alpha', provider: 'slack' },
       { keeper: 'alpha', provider: 'slack', revoke: true },
     ])
+  })
+
+  it.each([
+    ['receipt_status', '해제 기록 저장'],
+    ['registration_reset', '서비스 등록 정보 초기화'],
+  ])('reports a completed local detach with an unconfirmed %s without repeating it', async (key, notice) => {
+    const request = vi.fn(() => json({ ...detachment('alpha', 'github'), [key]: 'unconfirmed' }))
+    const view = setup(url => url.endsWith('/oauth/disconnect')
+      ? request()
+      : json({ keeper: 'alpha', providers: [{ ...github, tools: ['issues'] }] }))
+    fireEvent.click(await view.findByRole('button', { name: 'GitHub 연결 해제' }))
+    const alert = await view.findByText(text => text.includes('연결은 해제했습니다') && text.includes(notice))
+    expect(alert.closest('[role=alert]')).not.toBeNull()
+    expect(request).toHaveBeenCalledTimes(1)
   })
 
   it.each([
@@ -1764,7 +1783,7 @@ describe('Keeper connections', () => {
     ].map(control => control.getAttribute('aria-busy'))
     expect(busy()).toEqual(['true', 'true'])
     await act(async () => {
-      resolveDisconnect(json({ deleted: { use_of_shared_login: false } }))
+      resolveDisconnect(json(detachment('alpha', 'github')))
     })
     await waitFor(() => expect(busy()).toEqual(['false', 'false']))
   })

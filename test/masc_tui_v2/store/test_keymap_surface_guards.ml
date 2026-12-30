@@ -784,7 +784,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
                {
                  keeper = "alpha";
                  label = Say.literal "OAuth refreshed";
-                 result = Ok ();
+                 result = Ok [];
                };
          })
   in

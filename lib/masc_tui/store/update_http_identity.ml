@@ -159,10 +159,22 @@ let oauth_attempt_status ~now ~keeper ~provider ~attempt_id
             ~ko:"OAuth 로그인 상태 확인" ~en:"OAuth attempt status" err m))
 
 let oauth_mutation ~now ~keeper ~(label : Say.t)
-    (result : (unit, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_keeper_oauth.detach_warning list, Msg.http_error) result) (m : Model.t) =
   match result with
-  | Ok () ->
-      ( Model.with_toast ~now ~level:Model.Toast_success label m
+  | Ok warnings ->
+      let describe = function
+        | Wire_keeper_oauth.Disconnect_record_unconfirmed ->
+            Say.make ~ko:"해제 기록 저장 미확인" ~en:"Disconnect record unconfirmed"
+        | Registration_reset_unconfirmed ->
+            Say.make ~ko:"서비스 등록 정보 초기화 미확인" ~en:"Registration reset unconfirmed"
+        | Revocation_unconfirmed ->
+            Say.make ~ko:"서비스 폐기 응답 확인 필요" ~en:"Check the provider revocation status"
+      in
+      let level, label = match warnings with
+        | [] -> Model.Toast_success, label
+        | _ :: _ -> Model.Toast_warning, Say.concat ~sep:" · " (label :: List.map describe warnings)
+      in
+      ( Model.with_toast ~now ~level label m
       , [
           Cmd.Http_get
             { epoch = m.epoch; req = Cmd.Get_oauth_attached_tools { keeper } };

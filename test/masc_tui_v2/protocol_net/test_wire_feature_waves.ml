@@ -1887,25 +1887,37 @@ let test_wave3_live_wire_codecs () =
   in
   Alcotest.(check (list string)) "each account is read with its state"
     [ "default:2"; "home:1:ended:shared by 2"; "work:unreadable" ] (accounts_of oa_accounts);
+  let decode_detach = Wire_keeper_oauth.decode_oauth_disconnected
+    ~keeper:"alpha" ~provider:"google" ~account:"work" in
+  let detached ~kept_here ~shared =
+    `Assoc [ "keeper", `String "alpha"; "provider", `String "google";
+      "provider_label", `String "Google"; "account", `String "work"; "at", `Float 1.;
+      "login_kept_here", `Bool kept_here;
+      "deleted", `Assoc [ "use_of_shared_login", `Bool shared; "tool_catalog", `Bool true;
+                           "refresh_token", `Bool false ];
+      "cleared_env", `List [ `String "EXPIRES_AT" ];
+      "revocation", `Assoc [ "kind", `String "not_asked" ] ]
+  in
   let disconnected ~kept_here ~shared =
-    expect_ok "decode_oauth_disconnected"
-      (Wire_keeper_oauth.decode_oauth_disconnected
-         (`Assoc
-           [
-             ("login_kept_here", `Bool kept_here);
-             ("deleted", `Assoc [ ("use_of_shared_login", `Bool shared) ]);
-           ]))
+    expect_ok "decode_oauth_disconnected" (decode_detach (detached ~kept_here ~shared))
   in
   Alcotest.(check bool) "a detach says which login is left, and where" true
-    (disconnected ~kept_here:true ~shared:false = Wire_keeper_oauth.Login_left_at_service
-    && disconnected ~kept_here:true ~shared:true = Wire_keeper_oauth.Shared_login_stays
-    && disconnected ~kept_here:false ~shared:false = Wire_keeper_oauth.No_login_of_masc);
-  Alcotest.(check bool) "a server that does not say it has still detached" true
-    (List.for_all
-       (fun answer ->
-         Wire_keeper_oauth.decode_oauth_disconnected (parse_json answer)
-         = Ok Wire_keeper_oauth.Not_said)
-       [ {|{ "deleted": { "access_token": true } }|}; {|{ "keeper": "alpha" }|} ]);
+    ((disconnected ~kept_here:true ~shared:false).login = Wire_keeper_oauth.Login_left_at_service
+     && (disconnected ~kept_here:true ~shared:true).login = Wire_keeper_oauth.Shared_login_stays
+     && (disconnected ~kept_here:false ~shared:false).login = Wire_keeper_oauth.No_login_of_masc);
+  let older = disconnected ~kept_here:true ~shared:false in
+  Alcotest.(check bool) "an earlier server did not confirm receipt storage or registration reset" true
+    (older.warnings = [ Wire_keeper_oauth.Disconnect_record_unconfirmed; Registration_reset_unconfirmed ]);
+  let fields = Yojson.Safe.Util.to_assoc (detached ~kept_here:true ~shared:false) in
+  let changed key value = `Assoc ((key, value) :: List.remove_assoc key fields) in
+  List.iter (fun invalid ->
+    Alcotest.(check bool) "missing local result or wrong target cannot confirm a detach" true
+      (Result.is_error (decode_detach invalid)))
+    [ `Assoc []; parse_json {|{ "deleted": { "access_token": true } }|};
+      changed "keeper" (`String "other"); changed "account" (`String "default");
+      changed "provider" (`String "github"); changed "at" (`Int (-1));
+      changed "deleted" (`Assoc [ "use_of_shared_login", `Bool false ]);
+      changed "cleared_env" (`List []); changed "error" (`String "failed") ];
   let oa_unlisted =
     expect_ok "decode_oauth_attached_tools (accounts_problem)"
       (Wire_keeper_oauth.decode_oauth_attached_tools

@@ -151,6 +151,7 @@ function Pages({
   const exact = sequence !== undefined
   const searchRef = useRef<HTMLInputElement>(null)
   const back = useRef<HTMLButtonElement>(null)
+  const pages = useRef<HTMLDivElement>(null)
   const [reading, showPaper] = useState(false)
   const [asking, ask] = useState(!!draft?.words.trim() && !draft?.answered)
   const requested = useRef<'paper' | 'list' | 'question' | 'resume' | null>(null)
@@ -185,8 +186,10 @@ function Pages({
     const move = requested.current
     if (!move) return
     if (move === 'resume') {
-      // A user who started another action while waiting owns the focus.
-      if (document.activeElement !== document.body) { requested.current = null; return }
+      // A user who started another action while waiting owns the focus. An
+      // element around these pages is no action: Safari does not focus a
+      // clicked link, and gives the focus to the <main> that holds it.
+      if (!document.activeElement?.contains(pages.current)) { requested.current = null; return }
       if (district.state === 'loading' || district.state === 'stale') return
     }
     requested.current = null
@@ -204,7 +207,7 @@ function Pages({
       : pick.key && !focus ? '선택한 기록은 지금 이 범위에서 확인할 수 없습니다.'
         : section === 'conflicts' ? '지금 확인할 수 있는 충돌 연결이 없습니다.'
           : history ? '이 기간에 확인할 수 있는 변경이 없습니다.' : '현재 표시할 기억이 없습니다.'
-  return html`<div className="wl-reading wr-pages">
+  return html`<div ref=${pages} className="wl-reading wr-pages">
     <section className="wl-archive" aria-label="기억 읽기">
       <div className="wl-browser" data-open=${exact || reading} data-single=${exact}>
         ${!exact && html`<${RecordQueue} district=${district} focus=${focus} memory=${true} history=${history}

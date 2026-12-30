@@ -15,6 +15,8 @@ import { checkLongRead, checkReadingTools, checkScaledRead } from './theme-world
 
 // Aim once. Neither a pending network request nor its answer should move
 // the active control away from the pointer or replace the focused node.
+// Press the control with the keyboard: WebKit on macOS takes the focus off a
+// button that is clicked.
 async function aim(control) {
   await control.evaluate(el => {
     el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
@@ -314,7 +316,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   const stableLater = await aim(keepLater)
   heldDecision = Promise.withResolvers()
   try {
-    await keepLater.click()
+    await keepLater.press('Enter')
     await personal.getByText('내 표시 저장 중…').waitFor()
     assert.equal(await keepLater.getAttribute('aria-pressed'), 'false')
     await stableLater(size + ' pending personal mark')
@@ -376,7 +378,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   await currentPier.click()
   const confirmRecord = personal.getByRole('button', { name: '이 판 확인' })
   const sameCheck = await aim(confirmRecord)
-  await confirmRecord.click()
+  await confirmRecord.press('Enter')
   await personal.getByRole('button', { name: '이 판 확인', pressed: true }).waitFor()
   await desk.getByText('필터 밖', { exact: true }).waitFor()
   await sameCheck(size + ' personal mark left the filter')

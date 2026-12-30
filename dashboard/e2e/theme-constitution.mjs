@@ -301,6 +301,7 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
     await finishTurn()
   } else assert.equal(forward, null)
   const gate = Promise.withResolvers()
+  const replies = []
   const graphql = url => url.origin === origin && url.pathname === '/graphql'
   const delayDebate = async route => {
     const req = route.request()
@@ -310,8 +311,9 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
     // A short reply can fit on the facing page without stretching the spread.
     data.node.content = Array.from({ length: 12 }, (_, i) =>
       `${i + 1}번 등불도 교대 때 다시 확인했습니다. ${data.node.content}`).join(' ')
-    await gate.promise
-    await route.fulfill({ json: { data } })
+    const reply = gate.promise.then(() => route.fulfill({ json: { data } }))
+    replies.push(reply)
+    await reply
   }
   await page.route(graphql, delayDebate)
   const textTop = () => paper.evaluate(el => el.getBoundingClientRect().top)
@@ -331,6 +333,9 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
     } else assert.equal(returning, null)
   } finally {
     gate.resolve()
+    // unroute passes on a request that has no answer yet, and answering it
+    // after that throws.
+    await Promise.all(replies)
     await page.unroute(graphql, delayDebate)
   }
   await cited.waitFor()

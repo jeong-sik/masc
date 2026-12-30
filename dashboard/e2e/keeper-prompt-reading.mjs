@@ -197,11 +197,21 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   assert(await follow.isChecked())
   const selectionFits = () => timeline.getByRole('option', { selected: true }).evaluate(option =>
     option.offsetWidth <= option.parentElement.clientWidth && option.scrollWidth <= option.clientWidth)
-  const selectionInView = () => timeline.getByRole('option', { selected: true }).evaluate(option => {
-    const viewport = option.parentElement.getBoundingClientRect()
-    const bounds = option.getBoundingClientRect()
-    return Math.round(bounds.left) >= Math.floor(viewport.left) && Math.round(bounds.right) <= Math.ceil(viewport.right)
-  })
+  const selectionInView = async () => {
+    const { inView, ...edges } = await timeline.getByRole('option', { selected: true }).evaluate(option => {
+      const viewport = option.parentElement.getBoundingClientRect()
+      const bounds = option.getBoundingClientRect()
+      return {
+        inView: Math.round(bounds.left) >= Math.floor(viewport.left) && Math.round(bounds.right) <= Math.ceil(viewport.right),
+        turn: option.dataset.turnRef,
+        left: bounds.left - viewport.left,
+        right: viewport.right - bounds.right,
+        scrollLeft: option.parentElement.scrollLeft,
+      }
+    })
+    console.info(size, 'selected turn', edges)
+    return inView
+  }
   assert(await selectionFits())
   await panel.scrollIntoViewIfNeeded()
   const geometry = await meter.evaluate(el => ({

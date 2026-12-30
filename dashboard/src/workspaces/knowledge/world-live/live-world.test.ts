@@ -588,6 +588,15 @@ it('follows the exact writing of a current claim and restores its own filtered l
   expect(view.getByRole('searchbox')).toHaveProperty('value', 'tide')
   expect(view.getByRole('textbox')).toHaveProperty('value', words)
   expect(view.getByRole('button', { name: '물어보기' })).toHaveProperty('disabled', false)
+  // Safari leaves the focus on the element around the page after a click.
+  act(() => { navigate(address.slice(1)) })
+  await view.findByRole('link', { name: '← 현재 기억으로' })
+  view.container.tabIndex = -1
+  view.container.focus()
+  expect(document.activeElement).toBe(view.container)
+  act(() => { navigate(back.slice(1)) })
+  await view.findByRole('heading', { name: '부두 개방' })
+  expect(document.activeElement).toBe(index().getByRole('button', { name: /tide/, pressed: true }))
   expect(host.requests).toEqual([])
 })
 

@@ -376,8 +376,9 @@ function TurnTimeline({
     if (!list || !selected) return
     const viewport = list.getBoundingClientRect()
     const item = selected.getBoundingClientRect()
-    if (item.left < viewport.left) list.scrollLeft += item.left - viewport.left
-    else if (item.right > viewport.right) list.scrollLeft += item.right - viewport.right
+    // WebKit scrolls by whole pixels and drops the rest of the distance.
+    if (item.left < viewport.left) list.scrollLeft += Math.floor(item.left - viewport.left)
+    else if (item.right > viewport.right) list.scrollLeft += Math.ceil(item.right - viewport.right)
   }, [newest, selectedTurnRef, following])
   const known = indexStatus === 'value' || indexStatus === 'absent'
   const count = known ? `${capturedTurns.length}건` : indexStatus === 'loading' ? '확인 중' : '미상'

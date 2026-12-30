@@ -26,8 +26,9 @@ val cacheable : t -> bool
 val to_json : t -> Yojson.Safe.t
 (** Carries a reason when unresolved. When measured, conveys the scope,
     counts, optional first reported request and excluded attempts. Session
-    increases carry [turn_boundary] separately. An increase alone does
-    not identify this turn's requests. Older receipts are unverified. A new
+    increases expose [first_request] only when [turn_boundary] is aligned.
+    Older receipts give no counter boundary, even if they contain a candidate
+    first request. Their separately settled session delta remains visible. A new
     Codex session can include its start reason, a resume its host decisions.
     A Claude Code turn total can include its input mode, the User blocks
     of a resume and whether the client reported compaction during the turn.

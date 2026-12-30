@@ -1,10 +1,21 @@
 module Resolution = Keeper_usage_resolution
 module Window = Keeper_prompt_cache_window
 
+(* A conversation opening is evidence inside an aligned counter boundary.
+   It cannot be carried independently alongside an unverified boundary. *)
 type basis =
-  | Client_turn of Runtime_observation.client_session option
-  | Conversation of Resolution.cumulative_position * Runtime_observation.client_session option
-  | Request_series of int
+  | Client_turn of
+      { session : Runtime_observation.client_session option
+      ; first : Window.counts option
+      }
+  | Conversation of
+      { position : Resolution.cumulative_position
+      ; session : Runtime_observation.client_session option
+      ; boundary : Window.counter_boundary
+      }
+  | Request_series of { count : int; first : Window.counts }
+
+type exclusions = { attempts : int; readings : int }
 
 type t =
   | Unreported
@@ -16,16 +27,27 @@ type t =
       { basis : basis
       ; runtime_id : string
       ; counts : Window.counts
-      ; first : Window.counts option
-      ; window : Window.t option
+      ; exclusions : exclusions option
       }
 
 (* A single resolved request is not a total over tool rounds. Only the
    writer, which saw every reading and the winning attempt, can give that
    total. The last request must fit in it even when a row is damaged. *)
 let paired ~basis ~runtime_id ~client_session ~window (sample : Resolution.sample) =
-  let measured basis counts first =
-    Measured { basis; runtime_id; counts; first; window }
+  let measured basis counts =
+    let exclusions =
+      Option.map (fun (w : Window.t) ->
+        { attempts = w.excluded_attempts; readings = w.excluded_readings }) window
+    in
+    Measured { basis; runtime_id; counts; exclusions }
+  in
+  let conversation owner position boundary total =
+    if not (String.equal runtime_id owner) then Unreadable
+    else
+      match boundary with
+      | Window.Aligned first when not (Window.contains total first) -> Unreadable
+      | Aligned _ | Discontinuous | Unverified ->
+        measured (Conversation { position; session = client_session; boundary }) total
   in
   let detail = Option.map (fun (w : Window.t) -> w.source) window in
   match basis, detail, Window.of_sample sample with
@@ -34,23 +56,21 @@ let paired ~basis ~runtime_id ~client_session ~window (sample : Resolution.sampl
     if Option.is_none sample.cache_read_input_tokens then Unreported else Unreadable
   | Per_request, Some (Requests { first; total; count }), Some last ->
     if Window.valid_series ~count ~first ~last ~total
-    then measured (Request_series count) total (Some first)
+    then measured (Request_series { count; first }) total
     else Unreadable
   | Per_request, None, _ | Unavailable, _, _ -> Unreported
-  | (Turn_total | Conversation_counter _), (None | Some (Client _)), Some total
-  | Conversation_counter _, Some (Counter _), Some total ->
-    let first = match detail with
-      | Some (Window.Client first) -> first
-      | Some (Counter (Aligned first)) -> Some first
-      | None | Some (Counter (Discontinuous | Unverified) | Requests _ | Incomplete) -> None
-    in
-    if not (Option.for_all (Window.contains total) first) then Unreadable
-    else
-      (match basis with
-       | Turn_total -> measured (Client_turn client_session) total first
-       | Conversation_counter counter when String.equal runtime_id counter.runtime_id ->
-         measured (Conversation (counter.position, client_session)) total first
-       | Conversation_counter _ | Per_request | Unavailable -> Unreadable)
+  | Turn_total, None, Some total ->
+    measured (Client_turn { session = client_session; first = None }) total
+  | Turn_total, Some (Client first), Some total ->
+    if Option.for_all (Window.contains total) first
+    then measured (Client_turn { session = client_session; first }) total
+    else Unreadable
+  | Conversation_counter counter, Some (Counter boundary), Some total ->
+    conversation counter.runtime_id counter.position boundary total
+  | Conversation_counter counter, (None | Some (Client _)), Some total ->
+    (* An older client receipt contains no counter at the opening. Fitting
+       inside the session increase does not bind its candidate to this turn. *)
+    conversation counter.runtime_id counter.position Window.Unverified total
   | Per_request, Some (Client _ | Counter _), _
   | Turn_total, Some (Counter _), _
   | (Turn_total | Conversation_counter _), Some (Requests _ | Incomplete), _ -> Unreadable
@@ -238,30 +258,30 @@ let to_json = function
     `Assoc [ "state", `String "unresolved"; "reason", `String (Resolution.status_to_string status) ]
   | Incomplete_series ->
     `Assoc [ "state", `String "unresolved"; "reason", `String "incomplete_requests" ]
-  | Measured { basis; runtime_id; counts; first; window } ->
+  | Measured { basis; runtime_id; counts; exclusions } ->
     let fields_of_session receipt =
       Option.to_list (Option.map Runtime_observation.client_session_field receipt)
     in
-    let scope, fields =
+    let scope, first, fields =
       match basis with
-      | Client_turn receipt -> "client_turn", fields_of_session receipt
-      | Conversation (position, receipt) ->
-        let boundary = match window with
-          | Some { source = Counter boundary; _ } -> boundary
-          | Some { source = Client _ | Requests _ | Incomplete; _ } | None -> Window.Unverified
+      | Client_turn { session; first } -> "client_turn", first, fields_of_session session
+      | Conversation { position; session; boundary } ->
+        let first = match boundary with
+          | Window.Aligned counts -> Some counts
+          | Discontinuous | Unverified -> None
         in
-        "conversation_delta",
+        "conversation_delta", first,
         ("position", `String (Resolution.position_to_string position))
         :: ("turn_boundary", `String (Window.boundary_to_string boundary))
-        :: fields_of_session receipt
-      | Request_series count -> "request_series", [ "request_count", `Int count ]
+        :: fields_of_session session
+      | Request_series { count; first } ->
+        "request_series", Some first, [ "request_count", `Int count ]
     in
     let exclusions =
-      match window with
+      match exclusions with
       | None -> []
-      | Some w ->
-        [ "excluded_attempts", `Int w.excluded_attempts
-        ; "excluded_readings", `Int w.excluded_readings ]
+      | Some { attempts; readings } ->
+        [ "excluded_attempts", `Int attempts; "excluded_readings", `Int readings ]
     in
     `Assoc
       ([ "state", `String "measured"

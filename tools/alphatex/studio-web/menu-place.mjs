@@ -1,0 +1,23 @@
+// Room between a menu and the edge of the Studio.
+const besideEdge = 8
+
+// A menu opens under its button. Where its button stands depends on the width of
+// the page and of the letters, so one that would leave the Studio keeps to its edge.
+function place(menu, root) {
+  const panel = menu.querySelector(':scope > div')
+  panel.style.left = panel.style.right = ''
+  const page = root.getBoundingClientRect()
+  if (!page.width) return
+  const box = panel.getBoundingClientRect(), left = page.left + besideEdge, right = page.right - besideEdge
+  if (box.left >= left && box.right <= right) return
+  const frame = panel.offsetParent.getBoundingClientRect(), over = box.right > right
+  panel.style.left = over ? 'auto' : left - frame.left + 'px'
+  panel.style.right = over ? frame.right - right + 'px' : 'auto'
+}
+
+// Called once every menu has its own handler for opening, which fills it and so
+// decides how wide it is.
+export function keepMenusInside(root) {
+  for (const menu of root.querySelectorAll('.ms-popover'))
+    menu.addEventListener('toggle', () => { if (menu.open) place(menu, root) })
+}

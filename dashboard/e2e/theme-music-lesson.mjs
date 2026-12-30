@@ -134,7 +134,9 @@ export async function checkLesson(page, app, directory) {
   await shot('scale-practice')
   await app.locator('[data-scale=run]').click()
   await app.locator('[data-el=scalePractice] .is-sounding').waitFor({ state: 'detached' })
-  for (const width of [1440, 1024, 390]) {
+  // The menu that asks a Keeper is the last of its row and as wide as any.
+  assert(await edit('varyMenu').isVisible())
+  for (const width of [1440, 1180, 1024, 860, 390]) {
     await page.setViewportSize({ width, height: 844 })
     await checkBars(app, width)
     await checkMenus(app, width)

@@ -59,16 +59,24 @@ function blankGuitar(title) {
     parts: [{ id: 'guitar', name: 'Clean Guitar', channel: 0, program: 27, notes: [] }] }
 }
 
+// The buttons for Keepers appear once a song can be shared with one.
+const bare = studio => 'export * from ' + studio
+const withKeepers = studio => `export * from ${studio}
+  import { mountStudio as mount } from ${studio}
+  export const mountStudio = (host, bridge) => mount(host, { ...bridge,
+    arrangements: { action: async () => ({ items: [], next_offset: null }), notify: async () => {} },
+    keeperAccess: { list: async () => ({ items: ['music-sensei'], next_offset: null }), set: async () => {} } })`
+
 // Only the library, metadata and the workspace SoundFont response are local
 // fixtures. Load the actual Dashboard bridge and its audio worker, WASM and
 // bundled SoundFont in an isolated browser context, without a live workspace.
 export async function checkStudioPage(parent, options) {
   await studioSession(parent, options)
   await studioSession(parent, options, checkInteraction)
-  await studioSession(parent, options, checkLesson)
+  await studioSession(parent, { ...options, keepers: true }, checkLesson)
 }
 
-async function studioSession(parent, { prefix, url, serveScore, directory }, exercise) {
+async function studioSession(parent, { prefix, url, serveScore, directory, keepers = false }, exercise) {
   const context = await parent.context().browser().newContext({
     viewport: { width: 1440, height: 900 }, acceptDownloads: true,
   })
@@ -100,7 +108,7 @@ async function studioSession(parent, { prefix, url, serveScore, directory }, exe
         protocol: 1, installed: true, revision, lanes: [lane],
       } })
       if (path === 'assets/' + revision + '/studio.mjs')
-        return route.fulfill({ contentType: 'text/javascript', body: 'export * from ' + JSON.stringify(url + 'studio-web/studio.mjs') })
+        return route.fulfill({ contentType: 'text/javascript', body: (keepers ? withKeepers : bare)(JSON.stringify(url + 'studio-web/studio.mjs')) })
       if (path === 'assets/' + revision + '/studio.css')
         return route.fulfill({ contentType: 'text/css', body: '@import "' + url + 'studio-web/studio.css";' })
       if (path.startsWith('instruments/')) {

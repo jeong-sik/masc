@@ -317,6 +317,10 @@
   .ms-appbar::after {content:'';order:1;flex-basis:100%;margin-top:-6px}
   .ms-appbar > :is(button,details) {order:2;flex:1 1 auto}
   .ms-appbar h3 {flex:0 1 auto;max-width:70%}
+  /* With the Keepers' button the row is full, and the last two go beside the title. */
+  .ms-appbar:has([data-el=keeperMenu]:not([hidden])) h3 {max-width:40%}
+  .ms-appbar:has([data-el=keeperMenu]:not([hidden])) > :is(.ms-files,.ms-manual) {order:0;flex:none}
+  .ms-appbar:has([data-el=keeperMenu]:not([hidden])) > .ms-files {margin-inline-start:auto}
   .ms-appbar .ms-popover {position:static}
   .ms-appbar .ms-popover > div {left:8px;right:8px;top:calc(100% - 4px);width:auto;max-width:none;box-sizing:border-box}
   .music-studio :where(.ms-appbar,.ms-transport,.ms-editor-bar,.ms-score-tools,.ms-edit-row,.ms-inspector) :is(button,summary) {min-width:var(--ms-control)}

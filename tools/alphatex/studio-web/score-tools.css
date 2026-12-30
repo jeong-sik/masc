@@ -107,6 +107,9 @@
 .ms-edit-bar [data-edit=scope] { color: var(--brass-1); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap }
 .ms-edit-bar summary { gap: 5px }
 .ms-edit-bar .ms-popover > div { left: 0; right: auto; width: max-content; max-width: min(22rem, 82cqi); line-height: 1.55; z-index: 4 }
+/* The hint in it changes once the Keepers are known. The menu must not grow then. */
+.ms-edit-bar [data-edit=varyMenu] > div { width: 22rem; box-sizing: border-box }
+.ms-edit-bar .ms-popover .ms-group { flex-wrap: wrap }
 .ms-edit-bar form { display: flex; align-items: center; flex-wrap: wrap; gap: 5px }
 .ms-edit-bar textarea { width: 100%; box-sizing: border-box; font: inherit }
 .ms-edit-bar input[type=number] { width: 4.5rem; font-variant-numeric: tabular-nums }

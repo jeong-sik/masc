@@ -45,6 +45,37 @@ Downloading first lets you inspect the script and ensures a failed download
 does not execute a partial installer. Keep the script out of `/tmp`: commands of
 a Keeper may write there, also between your reading the script and running it.
 
+### Check where a release came from
+
+The installer compares each file with the release's `SHA256SUMS`. That finds a
+damaged download. It does not find a release whose files and sums were both
+replaced. The release workflow signs a record for each asset that names the
+workflow, tag and commit it was published from.
+
+To check the script and the sums before anything runs, use these commands in
+place of the ones above. They need the [GitHub CLI](https://cli.github.com),
+signed in. Set `TAG` to a tag listed on
+[GitHub Releases](https://github.com/jeong-sik/masc/releases):
+
+```bash
+TAG=vX.Y.Z
+release="https://github.com/jeong-sik/masc/releases/download/$TAG"
+came_from_release() {
+  gh attestation verify "$1" --repo jeong-sik/masc \
+    --signer-workflow jeong-sik/masc/.github/workflows/release.yml \
+    --source-ref "refs/tags/$TAG"
+}
+curl -fsSL "$release/install.sh" -o ~/masc-install.sh &&
+curl -fsSL "$release/SHA256SUMS" -o ~/masc-SHA256SUMS &&
+came_from_release ~/masc-install.sh &&
+came_from_release ~/masc-SHA256SUMS &&
+bash ~/masc-install.sh --version "$TAG"
+```
+
+A failed check stops before the installer runs. The installer downloads
+`SHA256SUMS` of the same tag again and does not check its record itself.
+Older releases have no such record, and the check fails for them.
+
 The rest of this document is reference material: what is installed, how to choose
 a model, how the sandboxes differ, and how to upgrade or uninstall. Check tag
 and asset availability on

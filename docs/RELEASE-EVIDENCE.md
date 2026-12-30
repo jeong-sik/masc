@@ -110,7 +110,7 @@ gh workflow run release-candidate.yml --ref release/vX.Y.Z
 
 - [`Release build and installation`](../.github/workflows/release-build.yml)는 macOS ARM64 (macOS 26+)와 Linux x86_64/ARM64를 모두 빌드합니다. 각 job은 `release-evidence-<arch>.md`와 raw captures를 `masc-<arch>` Actions artifact에 업로드합니다.
 - 같은 job은 `scripts/install-smoke.sh dist <arch>`로 checksum 기반 설치, 설정 seed, 설치된 서버의 health와 대시보드를 검증합니다. Linux는 새 Ubuntu 24.04 container에서도 반복합니다.
-- [`Release`](../.github/workflows/release.yml)는 기존 `v*` 태그에서 `rc_run_id`와 `publish=true`를 받아 검증된 RC 자산과 `SHA256SUMS`를 게시합니다. `publish=false`는 같은 검증과 다운로드만 수행합니다. 태그 push 자체는 자동 게시를 시작하지 않습니다.
+- [`Release`](../.github/workflows/release.yml)는 기존 `v*` 태그에서 `rc_run_id`와 `publish=true`를 받아 검증된 RC 자산과 `SHA256SUMS`를 게시합니다. `publish=false`는 같은 검증과 다운로드만 수행합니다. 태그 push 자체는 자동 게시를 시작하지 않습니다. 게시 직전에 자산마다 워크플로·태그·커밋을 적은 출처 기록에 서명해 GitHub에 남깁니다. 기록을 남기지 못하면 게시하지 않습니다. 확인하는 명령은 [설치 문서](INSTALL.md#check-where-a-release-came-from)에 있습니다.
 - 실패한 RC, 다른 커밋, 더 최신 RC가 있는 경우, 만료 또는 누락된 artifact, 체크섬 불일치는 게시를 거부합니다. 배포 묶음이 만료됐다면 같은 커밋의 RC를 다시 검증해야 합니다.
 - 실제 발행은 출시 담당이 현재 운영자 결정, workflow 활성 상태와 고정 SHA의 검증을 확인한 뒤 실행합니다. 이 문서의 후보 검증 명령은 활성화·태그·발행을 요청하거나 승인하지 않습니다.
 - 일반 `CI`의 main push에서 release evidence artifact가 생성된다고 가정하지 않습니다. 증거는 검증할 커밋의 `Release Candidate Verification` 실행에서 가져옵니다.

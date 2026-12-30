@@ -1270,10 +1270,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/52822763676" --jq .conclusion)" = success
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18270292791" --jq .digest)" = "sha256:b4ea0bdcd072e89725a07cf7539f364be309bc048558f0cd04ea5799f73bd86f"
-          gh run download 52822763676 --repo "$GITHUB_REPOSITORY" --name "opening-e619b81a42af53e47c3bbb8cd9d466280f95fc46" --dir "$RUNNER_TEMP/desk"
-          test "$(head -1 "$RUNNER_TEMP/desk/source.txt")" = "e619b81a42af53e47c3bbb8cd9d466280f95fc46"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52839940179" > "$RUNNER_TEMP/desk-meta.json"
+          test "$(jq -r .conclusion "$RUNNER_TEMP/desk-meta.json")" = success
+          test "$(jq -r .display_title "$RUNNER_TEMP/desk-meta.json")" = "radio-comment · 583548139db951bf63b52f46c76135dc15c79357"
+          test "$(jq -r .head_sha "$RUNNER_TEMP/desk-meta.json")" = "fc28c24af1db15d56c5a2161000aef6a2f598561"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18276029662/zip" > "$RUNNER_TEMP/desk.zip"
+          cd "$RUNNER_TEMP"
+          echo '26f1bbac760dcfb9e6d8ebec28d82f6223b62adcb492b57fa2e400120fb50717  desk.zip' | sha256sum -c -
+          unzip -q desk.zip 'candidate.json' 'candidate-spoken_*.mp3' 'source.txt' 'model.txt' -d desk
+          test "$(head -1 desk/source.txt)" = "583548139db951bf63b52f46c76135dc15c79357"
+          cd "$GITHUB_WORKSPACE"
           "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --only-binary=:all: numpy==2.3.5
           "$RUNNER_TEMP/radio/bin/python" -m pip freeze >> "$RUNNER_TEMP/proof/environment.txt"
       - name: Prepare the station's speech model in the disposable runner

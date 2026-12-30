@@ -369,6 +369,32 @@ let test_interrupted_quiet_tick () =
   check_batches "an unstarted walk does not spend a tick" [ [ 3 ] ] sent
 ;;
 
+(* The owner cannot force a timer wake, an unavailable reader or a
+   replacement generation to coincide with the same cancellation. *)
+let test_withdrawal_keeps_waiting_evidence () =
+  let memory, pass = start (fresh ()) [1; 2] in
+  let memory, _ = run memory pass ~reply:(fun _ _ -> Heard []) in
+  let memory, tick = start ~wake:N.Tick memory [1; 2; 3; 4] in
+  let memory, _ = accepted (N.input_changed memory tick ~sent:(facts [1; 2; 3])) in
+  Alcotest.(check bool) "the former selection cannot publish" false (N.live memory tick);
+  let drive expected label (memory, pass) =
+    let _, sent = run memory pass ~reply:(fun _ _ -> Answered) in
+    check_batches label expected sent
+  in
+  drive [[3]; [5; 4]] "a commit does not spend a waiting fact or promote the unsent tail"
+    (start memory [5; 1; 3; 4]);
+  drive [[1; 3]; [5; 4]] "a tick may recover the waiting survivor"
+    (start ~wake:N.Tick memory [5; 1; 3; 4]);
+  drive [[5; 1; 3; 4]] "an unreadable store does not prove a replacement"
+    (N.start memory ~generation:first_lane ~slots:["a"] ~wake:N.Tick
+       ~unavailable:(fun f -> Ledger.compare_fact_ref f (fact 2) = 0) ~pending:(facts [5; 1; 3; 4]));
+  drive [[5; 1; 3; 4]] "a new generation does not inherit the withdrawn grouping"
+    (start ~generation:{ first_lane with requests = 1 } memory [5; 1; 3; 4]);
+  let observed, _ = start memory [1; 2; 3; 4] in
+  drive [[5; 1; 3; 4]] "the grouping applies only to the next observation"
+    (start ~wake:N.Tick observed [5; 1; 3; 4])
+;;
+
 let test_response_is_single_use () =
   let memory, stale = start (fresh ()) [ 1; 2 ] in
   let memory, current =
@@ -490,6 +516,8 @@ let () =
         ; Alcotest.test_case "interrupted prefix" `Quick test_interrupted_prefix
         ; Alcotest.test_case "unsent suffix and quiet sibling" `Quick test_unsent_suffix_and_quiet_sibling
         ; Alcotest.test_case "interrupted quiet tick" `Quick test_interrupted_quiet_tick
+        ; Alcotest.test_case "an input withdrawal preserves eligibility and generation boundaries" `Quick
+            test_withdrawal_keeps_waiting_evidence
         ; Alcotest.test_case "response is single use" `Quick test_response_is_single_use
         ; Alcotest.test_case "sent cannot exceed size" `Quick test_sent_cannot_exceed_size
         ; Alcotest.test_case "unique pending" `Quick test_unique_pending

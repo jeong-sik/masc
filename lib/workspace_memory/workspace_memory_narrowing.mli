@@ -120,13 +120,15 @@ val start
     An [unavailable] fact retains its evidence separately and is never
     dispatched until the next positive observation.
 
-    [Commit]: one batch of the facts that are in no place and do not wait.
-    [Tick]: one batch of those facts and the waiting ones together, then each
+    [Commit]: the fresh pool is the facts that are in no place and do not wait.
+    [Tick]: those facts and the waiting ones together, then each
     place that is not set aside, oldest first. A quiet place is retried as it
     is. An unsent suffix or newer half still uses the kept size. Waiting facts are
     retained until each request consumes them, so a tick interrupted before
     its first walk does not make them eligible for a commit. Each identity
-    occurs once, at its first position in [pending]. *)
+    occurs once. The pool forms one batch except after {!input_changed},
+    which can separate previously selected subjects from new ones. Within
+    each batch the order is that of first occurrences in [pending]. *)
 
 (** The next request of a pass. [facts] in pending order; prepare at most
     [size] of them. [slots] are the slots to walk: for one fact, those that
@@ -150,6 +152,15 @@ type error =
       request, or exceed the request's size. *)
 
 val error_to_string : error -> string
+
+val input_changed : memory -> pass -> sent:fact list -> (memory * pass, error) result
+(** Retire a pass whose input changed, including before dispatch. [sent]
+    names the prepared subjects. Keep only their identities for the next
+    observation in this generation. If any left the pending set, ask the
+    still eligible subjects together before mixing in new ones. An
+    unreadable store does not establish departure. No refusal, kept size,
+    place, waiting status or ledger decision is learned from a withdrawal.
+    Narrowed requests already occupy their own places. *)
 
 val answered : memory -> pass -> sent:fact list -> (memory * pass, error) result
 (** Model [Commit]. A slot answered the batch of [sent], and the ledger took

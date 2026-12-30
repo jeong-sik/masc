@@ -58,6 +58,7 @@ type memory =
   ; places : item Fact_map.t
   ; refused : Slot_set.t Fact_map.t
   ; quiet : Fact_set.t
+  ; interrupted : Fact_set.t
   ; kept_size : Request.size
   }
 
@@ -89,6 +90,7 @@ let empty generation ~slots =
   ; places = Fact_map.empty
   ; refused = Fact_map.empty
   ; quiet = Fact_set.empty
+  ; interrupted = Fact_set.empty
   ; kept_size = Request.Fill_frame
   }
 ;;
@@ -187,6 +189,20 @@ let fresh_item = function
   | _ :: _ as members -> [ { group = { members; chain = Fresh }; as_is = false } ]
 ;;
 
+(* A replacement can sort before the other subjects it interrupted. If
+   the next read no longer includes one of them, give those still eligible
+   their own request before adding replacements. Partition only the fresh
+   pool, in its current order. This neither revives a waiting fact nor
+   removes any source from the inventory used for retrieval. *)
+let fresh_items ~interrupted ~pending ~unavailable pool =
+  let missing fact = not (Fact_set.mem fact pending || unavailable fact) in
+  if Fact_set.exists missing interrupted
+  then (
+    let prior, later = List.partition (fun fact -> Fact_set.mem fact interrupted) pool in
+    fresh_item prior @ fresh_item later)
+  else fresh_item pool
+;;
+
 let retain memory pending_set ~unavailable =
   let ready fact = Fact_set.mem fact pending_set in
   let still fact = ready fact || unavailable fact in
@@ -206,6 +222,7 @@ let retain memory pending_set ~unavailable =
     places
   ; refused = Fact_map.filter (fun fact _ -> still fact) memory.refused
   ; quiet = Fact_set.filter still memory.quiet
+  ; interrupted = Fact_set.empty
   }
 ;;
 
@@ -216,6 +233,7 @@ let reconcile_pending ?(unavailable = fun _ -> false) memory ~pending =
 
 let start ?(unavailable = fun _ -> false) memory ~generation ~slots ~wake ~pending =
   let memory = if holds memory ~generation ~slots then memory else empty generation ~slots in
+  let interrupted = memory.interrupted in
   let pending_set, pending =
     unique_pending (List.filter (fun f -> not (unavailable f)) pending)
   in
@@ -244,7 +262,7 @@ let start ?(unavailable = fun _ -> false) memory ~generation ~slots ~wake ~pendi
            | Some _ | None -> None)
         pending
   in
-  issue memory (fresh_item pool @ back)
+  issue memory (fresh_items ~interrupted ~pending:pending_set ~unavailable pool @ back)
 ;;
 
 let cap_for memory item =
@@ -295,6 +313,19 @@ let take memory pass ~sent =
 ;;
 
 let ended pass = { pass with todo = [] }
+
+(* Validate the issued prefix without consuming it. In particular, do
+   not keep [take]'s changes to the quiet set or to any narrowed place. *)
+let input_changed memory pass ~sent =
+  if not (live memory pass)
+  then Ok (memory, ended pass)
+  else
+    Result.map
+      (fun (_, asked, _, fixed) ->
+         let interrupted = if fixed then Fact_set.empty else Fact_set.of_list asked.members in
+         issue { memory with interrupted } [])
+      (take memory pass ~sent)
+;;
 
 let answered memory pass ~sent =
   if not (live memory pass)

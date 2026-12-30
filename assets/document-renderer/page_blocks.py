@@ -516,15 +516,17 @@ def is_picture(block: object) -> bool:
             return False
 
 
+def styled(style: str, blocks: list[object]) -> dict[str, object]:
+    """[blocks] in the paragraph style of that name in word_reference.py."""
+    return {"t": "Div", "c": [["", [], [["custom-style", style]]], blocks]}
+
+
 def figures_in_a_column(node: object) -> object:
     """The same document with the parts of each figure one below the other.
 
     pandoc writes them side by side into a Word table, where a cell cuts off
     what is wider than itself.
     """
-    def styled(style: str, blocks: list[object]) -> dict[str, object]:
-        return {"t": "Div", "c": [["", [], [["custom-style", style]]], blocks]}
-
     match node:
         case {"t": "Figure", "c": [_, [_, list(caption)], list(inner)]}:
             parts = [figures_in_a_column(part) for part in inner]
@@ -541,6 +543,48 @@ def figures_in_a_column(node: object) -> object:
             return [figures_in_a_column(value) for value in node]
         case _:
             return node
+
+
+def apart_from_tables(
+    blocks: list[object], after_table: bool = False, plain_style: str = "After Table"
+) -> tuple[list[object], bool]:
+    """[blocks] with space above each text that comes right after a table.
+
+    Also whether they end with a table: what holds a table can end with it, and
+    the text that follows is then outside. Headings, code, quotations and
+    captions have space above them already. pandoc sets a Plain in a list as
+    Compact, whatever style is asked for it, so the text goes on as a Para.
+    """
+    spaced: list[object] = []
+    for block in blocks:
+        match block:
+            case {"t": "Div", "c": [[_, _, list(attributes)] as shape, list(inner)]} if (
+                "custom-style" not in dict(attributes)
+            ):
+                inner, after_table = apart_from_tables(inner, after_table, plain_style)
+                spaced.append({"t": "Div", "c": [shape, inner]})
+            case {"t": "BulletList" | "OrderedList" as kind, "c": content}:
+                items = []
+                for item in content if kind == "BulletList" else content[1]:
+                    item, after_table = apart_from_tables(item, after_table, "Compact After Table")
+                    items.append(item)
+                spaced.append({"t": kind, "c": items if kind == "BulletList" else [content[0], items]})
+            case {"t": "Para" | "Plain" as kind, "c": inlines} if after_table:
+                spaced.append(styled(plain_style if kind == "Plain" else "After Table", [{"t": "Para", "c": inlines}]))
+                after_table = False
+            case _:
+                spaced.append(block)
+                after_table = isinstance(block, dict) and block.get("t") == "Table"
+    return spaced, after_table
+
+
+def word_document(document: dict[str, object]) -> dict[str, object]:
+    """The same document in the shapes that pandoc writes well into Word."""
+    match figures_in_a_column(document):
+        case {"blocks": list(blocks)} as prepared:
+            return {**prepared, "blocks": apart_from_tables(blocks)[0]}
+        case _:
+            raise ValueError("expected a pandoc document")
 
 
 def with_embedded_pictures(node: object, pictures: dict[str, str]) -> object:

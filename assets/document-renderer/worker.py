@@ -301,7 +301,10 @@ def handle_render(fmt: str, payload: bytes) -> None:
         if fmt in ("doc", "docx"):
             txt_out = os.path.join(workdir, "txt-out")
             os.makedirs(txt_out, exist_ok=True)
-            soffice_convert(in_path, "txt:Text (encoded):UTF8", txt_out, profile_dir)
+            # LibreOffice never ends the text of a docx whose last block is a
+            # table, as pandoc writes one. As ODT the same document has an end.
+            soffice_convert(in_path, "odt", txt_out, profile_dir)
+            soffice_convert(os.path.join(txt_out, "input.odt"), "txt:Text (encoded):UTF8", txt_out, profile_dir)
             txt_path = os.path.join(txt_out, "input.txt")
             raw_txt = read_expected_file(txt_path, "text.md")
             if raw_txt.startswith(b"\xef\xbb\xbf"):
@@ -656,6 +659,12 @@ def write_from_tree(tree: object, options: list[str], out_path: str, workdir: st
     )
 
 
+def write_word(tree: dict[str, object], out_path: str, workdir: str) -> None:
+    import page_blocks
+
+    write_from_tree(page_blocks.word_document(tree), [WORD_STYLES], out_path, workdir)
+
+
 def handle_export(fmt: str, payload: bytes) -> None:
     ext = EXPORT_EXT.get(fmt)
     if ext is None:
@@ -672,18 +681,7 @@ def handle_export(fmt: str, payload: bytes) -> None:
             md_path = files.get("document.md")
             if md_path is None:
                 fail_refusal("corrupt", "docx export tar missing document.md")
-            run_cmd(
-                [
-                    "pandoc",
-                    "--from=gfm",
-                    WORD_STYLES,
-                    "--resource-path=" + workdir,
-                    "-o",
-                    out_path,
-                    md_path,
-                ],
-                cwd=workdir,
-            )
+            write_word(pandoc_tree(md_path, "gfm", workdir), out_path, workdir)
         elif fmt == "pptx":
             md_path = files.get("document.md")
             if md_path is None:
@@ -697,18 +695,7 @@ def handle_export(fmt: str, payload: bytes) -> None:
             if md_path is None:
                 fail_refusal("corrupt", "pdf export tar missing document.md")
             tmp_docx = os.path.join(workdir, "intermediate.docx")
-            run_cmd(
-                [
-                    "pandoc",
-                    "--from=gfm",
-                    WORD_STYLES,
-                    "--resource-path=" + workdir,
-                    "-o",
-                    tmp_docx,
-                    md_path,
-                ],
-                cwd=workdir,
-            )
+            write_word(pandoc_tree(md_path, "gfm", workdir), tmp_docx, workdir)
             pdf_out = os.path.join(workdir, "pdf-out")
             profile_dir = os.path.join(workdir, "lo-profile")
             os.makedirs(pdf_out, exist_ok=True)
@@ -757,7 +744,7 @@ def convert_page(fmt: str, files: dict[str, str], workdir: str) -> str:
     page, pictures = page_export.readable_page(files, workdir)
     tree = pandoc_tree(page, PAGE_READER, workdir)
     if fmt == "docx":
-        write_from_tree(page_blocks.figures_in_a_column(tree), [WORD_STYLES], out_path, workdir)
+        write_word(tree, out_path, workdir)
         return out_path
     if fmt == "pptx":
         # A page is one title with sections under it; each section is a slide.

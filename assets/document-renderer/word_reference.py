@@ -105,6 +105,9 @@ STYLES = "".join((
     paragraph("Caption", "caption", space(60, 160), f"{ink(MUTED)}{size(NOTE_SIZE)}"),
     paragraph("TableCaption", "Table Caption", f"{KEEP}{space(200, 80)}", "<w:b/><w:bCs/>", base="Caption"),
     paragraph("ImageCaption", "Image Caption", base="Caption"),
+    # A Word table has no space of its own below it.
+    paragraph("AfterTable", "After Table", space(200, 140), base="BodyText", then="BodyText"),
+    paragraph("CompactAfterTable", "Compact After Table", space(200, 40, 300), base="Compact", then="Compact"),
     paragraph("Figure", "Figure", space(120, 60)),
     paragraph("CaptionedFigure", "Captioned Figure", KEEP, base="Figure"),
     paragraph("Footer", "footer", f'{space(0, 0)}<w:jc w:val="center"/>', f"{ink(MUTED)}{size(NOTE_SIZE)}"),

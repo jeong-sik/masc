@@ -160,6 +160,21 @@ let export_page_in_every_format ~base_path ~picture ~save =
            (reopened ~base_path ~format:(Export_format.to_document_format format) bytes))
     Page_export_format.all
 
+(* A Word file whose last block is a table has no paragraph after it. *)
+let export_page_that_ends_with_a_table ~base_path ~save =
+  let page =
+    {|<!doctype html><html lang="ko"><body><h1>점검</h1>
+<table><tr><th>지점</th><th>건수</th></tr><tr><td>서울</td><td>3</td></tr></table><p>표 다음 글</p>
+<table><tr><th>달</th></tr><tr><td>12월</td></tr></table><ul><li>표 다음 목록</li><li>둘째</li></ul>
+<table><tr><th>담당</th><th>날짜</th></tr><tr><td>부산</td><td>끝 칸</td></tr></table></body></html>|}
+  in
+  let bytes =
+    export_page ~base_path ~name:"page that ends with a table" page
+      (Page_export_format.Document Export_format.Docx)
+  in
+  save "ended.docx" bytes;
+  save "ended.md" (reopened ~base_path ~format:Document_format.Docx bytes)
+
 let run base_path =
   let path = Filename.concat base_path in
   let save name bytes =
@@ -201,6 +216,7 @@ let run base_path =
   save "page.png" (first_page ~base_path ~format:Document_format.Hwpx source_bytes);
   save "reopened.md" (reopened ~base_path ~format:Document_format.Hwpx source_bytes);
   export_page_in_every_format ~base_path ~picture:(picture_id "first.png") ~save;
+  export_page_that_ends_with_a_table ~base_path ~save;
   export_long_page ~base_path ~save
 
 let () =

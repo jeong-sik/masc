@@ -59,8 +59,9 @@ export function routeQuery(request) {
     case 'GoalsTabGoalsQuery':
       return data({ goals: { __typename: 'GoalsSnapshot', goals: [] } })
     case 'GoalsTabReadsVerificationRequestsQuery':
+    case 'TaskVerificationsReadQuery':
       return data({ verificationRequests: {
-        truncated: false, backlogError: null, backlogRecovery: null, awaitingUnresolvedTotal: 0,
+        total: 0, truncated: false, backlogError: null, backlogRecovery: null, awaitingUnresolvedTotal: 0,
         unreadableTotal: 0, requests: [],
       } })
     case 'DashboardShellPathsQuery':

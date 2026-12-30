@@ -307,28 +307,22 @@ it('aborts before startup and during instrument loading without transferring a l
   expect(arithmeticOf).not.toHaveBeenCalled()
 })
 
-it('cancels only the export request while live playback is also loading an instrument', async () => {
+it('gives up an instrument that live playback also waits for without cancelling it', async () => {
   const controller = new AbortController()
-  const respond: Array<(answer: Response) => void> = []
-  const request = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((resolve, reject) => {
-    respond.push(resolve)
-    init.signal?.addEventListener('abort', () => reject(new DOMException('cancelled', 'AbortError')), { once: true })
-  }))
+  let respond = (_answer: Response): void => undefined
+  const request = vi.fn((_url: string, _init: RequestInit) => new Promise<Response>(resolve => { respond = resolve }))
   vi.stubGlobal('fetch', request)
-  const playing = workspaceFont({ bank: 0, program: 7 })
+  const playing = workspaceFont({ bank: 0, program: 0 })
   const job = exportWave(source(), workspaceFont, controller.signal)
-  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
-  const [url, init] = request.mock.calls[1]!
-  expect(url).toBe('/api/v1/music/instruments/0/0')
-  expect(init.signal?.aborted).toBe(false)
+  await vi.waitFor(() => expect(LocalWorker.jobs[0]?.commands.map(({ kind }) => kind)).toEqual(['score']))
   controller.abort()
   await expect(job).rejects.toMatchObject({ name: 'AbortError' })
-  expect(init.signal?.aborted).toBe(true)
   expect(LocalWorker.jobs[0]!.terminated).toBe(1)
+  expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/v1/music/instruments/0/0'])
   expect(request.mock.calls[0]![1].signal?.aborted).toBe(false)
-  const cached = file().bytes
-  respond[0]!(new Response(new Uint8Array(cached)))
-  await expect(playing).resolves.toEqual({ id: '0:7', bytes: cached })
+  const { bytes } = file()
+  respond(new Response(new Uint8Array(bytes)))
+  await expect(playing).resolves.toEqual({ id: '0:0', bytes })
 })
 
 it('ignores queued progress and the finished file after cancellation', async () => {

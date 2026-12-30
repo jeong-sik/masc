@@ -110,6 +110,14 @@ async function studio(parts, bridge = {}) {
 const lead = notes => ({ id: 'lead', name: 'Lead', channel: 0, program: 27, notes })
 const second = notes => ({ id: 'second', name: 'Second', channel: 1, program: 27, notes })
 
+it('asks for the instruments of a song when it opens, also for a part that has no note yet', async () => {
+  const bringInstruments = vi.fn(), play = vi.fn()
+  await studio([lead([]), { id: 'kit', name: 'Kit', channel: 9, program: 8, notes: [note('a', 0, 36)] }],
+    { bringInstruments, createPlayer: () => ({ play, change() {}, move() {}, stop() {}, close() {} }) })
+  expect(bringInstruments.mock.calls.flat(2)).toEqual(expect.arrayContaining([{ bank: 0, program: 27 }, { bank: 128, program: 8 }]))
+  expect(play).not.toHaveBeenCalled()
+})
+
 it('copies a bar of one track over a bar of another track, and undoes that in one step', async () => {
   const { field, bar, choose, saved } = await studio([
     lead([note('a', 0, 64), note('b', 960, 67)]), second([note('x', 1920, 50, 1920), note('y', 0, 52)]),

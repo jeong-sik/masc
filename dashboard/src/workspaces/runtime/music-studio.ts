@@ -21,7 +21,7 @@ import { resourceCache, type Observed } from '../../core/resource-cache'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from './types'
 import { lastMusicProject, recallMusicDraft, rememberMusicDraft } from './music-drafts'
-import { fontWith } from '../../lib/music-player/instruments'
+import { bringInstruments, fontWith } from '../../lib/music-player/instruments'
 import { exportWave, type WaveOptions } from '../../lib/music-player/export-wave'
 import { encodeAudio } from '../../lib/music-player/encode-audio'
 import { MusicPlayer, type Listener } from '../../lib/music-player/player'
@@ -162,6 +162,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
           score: (bytes: Uint8Array) => engine.importer.ScoreLoader.loadScoreFromBytes(bytes),
           drawScore: studioScoreRenderer(engine, abort.signal),
           createPlayer: (listener: Listener) => new MusicPlayer(listener, fontWith),
+          bringInstruments,
         })
       })
       .catch((reason) => {

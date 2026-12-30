@@ -493,6 +493,12 @@ export function mountStudio(host, bridge) {
       if (view === 'roll') drawRoll()
     } else roll.position(tick)
   }
+  // The instruments that a new part can have, with the name of the part.
+  const newParts = { bass: ['Bass', 33], drums: ['Drums', 0], piano: ['Piano', 0], guitar: ['Guitar', 29] }
+  // A SoundFont keeps its drum kits in a bank of their own.
+  const soundWith = (drums, program) => ({ bank: drums ? 128 : 0, program })
+  // An instrument is up to ten megabytes, so it is asked for before the first note is.
+  const bringSounds = (sounds) => bridge.bringInstruments?.(sounds)
   const notePlayer = bridge.createPlayer({ began() {}, place() {}, ended() {}, loading() {}, failed: fail })
   function previewNote(n) {
     stopTake()
@@ -2490,6 +2496,7 @@ export function mountStudio(host, bridge) {
     if (propertyInput && Object.values(propertyInput.changes).includes(null))
       message(notices('숫자로 읽을 수 없던 속성은 다시 입력하세요.'))
     remember()
+    if (song.kind !== 'audio') bringSounds(all().map(t => soundWith(t.channel === 9, soundAt(t, t, 0).program)))
     if (command.op !== 'open' || reload) void library()
     // Unsaved edits are kept with the song they were made on, which can have been saved elsewhere since.
     if (prior?.song || missed) void catchUp()
@@ -2905,14 +2912,8 @@ export function mountStudio(host, bridge) {
     }
   listen(ui.addTrack, () => {
     ui.addMenu.open = false
-    const instruments = {
-      bass: ['Bass', 33],
-      drums: ['Drums', 0],
-      piano: ['Piano', 0],
-      guitar: ['Guitar', 29],
-    }
     const kind = ui.instrument.value,
-      [name, program] = instruments[kind]
+      [name, program] = newParts[kind]
     const part = { id: crypto.randomUUID(), name, ...newPartSound(draft, kind === 'drums', program), notes: [] }
     if (lacksChannel(song, draft.parts, part))
       throw new Error(kind === 'drums' ? '이 파일에는 드럼 파트가 이미 있습니다. 그 파트에 음을 넣으세요.' : '새 파트에 쓸 MIDI 채널이 없습니다.')
@@ -3196,13 +3197,17 @@ export function mountStudio(host, bridge) {
   void library()
   const unfollow = bridge.follow?.(() => void catchUp())
   const project = bridge.project ?? bridge.lastProject
+  const bringNewParts = () => bringSounds(Object.entries(newParts).map(([kind, [, program]]) => soundWith(kind === 'drums', program)))
   if (project) {
     const request = new AbortController()
     initialOpen = request
     void open({ op: 'open', id: project }, { signal: request.signal })
       .catch(error => { if (active() && !request.signal.aborted) fail(error) })
-      .finally(() => { if (initialOpen === request) initialOpen = null })
-  }
+      .finally(() => {
+        if (initialOpen === request) initialOpen = null
+        if (active()) bringNewParts()
+      })
+  } else bringNewParts()
   const releaseMenus = keepMenusInside(host.querySelector('.music-studio'))
   return () => {
     remember()

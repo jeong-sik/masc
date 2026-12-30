@@ -315,6 +315,11 @@ type task =
   ; predecessor_task_id : string option
         (** write-once lineage pointer to the terminal task this
             one re-runs. Set only at creation; transitions carry it through. *)
+  ; released_rejection_verification_id : string option
+        (** The rejection whose delivery ended on release of this Task.
+            Claims, starts and further releases keep the ID for the next
+            submission. Submitting or cancelling clears it. It grants no
+            delivery rights and carries no previous owner's evidence. *)
   ; contract : task_contract option
   ; execution_links : task_execution_links
         (** Runtime identifiers attached after creation by whichever execution
@@ -334,8 +339,11 @@ val task_last_transition_at : task -> string
 
 val task_to_yojson : task -> Yojson.Safe.t
 
-(** Listing row without the task body: [id], [title], [priority], [created_at]
-    and the status fields ([status], [assignee], timestamps). Completion
+val released_rejection_fields : string option -> (string * Yojson.Safe.t) list
+(** Shared by Task listings and claim receipts. [None] omits the key. *)
+
+(** Listing row without the task body: [id], [title], [priority], [created_at],
+    any released rejection ID and the status fields ([status], [assignee], timestamps). Completion
     [notes] are omitted; [task_to_yojson] preserves the full record. *)
 val task_compact_to_yojson : task -> Yojson.Safe.t
 
@@ -550,7 +558,8 @@ type claim_next_result =
       ; priority : int
       ; description : string
       ; contract : task_contract option
-          (** Both come from the selected row at claim time. *)
+      ; released_rejection_verification_id : string option
+          (** Captured with the contract from the selected Task under the claim lock. *)
       ; message : string
       }
   | Claim_next_no_unclaimed

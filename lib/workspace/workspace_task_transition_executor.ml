@@ -82,32 +82,29 @@ let handoff_context_authored_by ~action ~argument =
   | Masc_domain.Claim | Masc_domain.Start -> None
 ;;
 
-let release_cycle_count ~action task =
-  match action with
-  | Masc_domain.Release -> task.cycle_count + 1
-  | Masc_domain.Cancel
-  | Masc_domain.Claim
-  | Masc_domain.Start
-  | Masc_domain.Done_action
-  | Masc_domain.Submit_for_verification ->
-    task.cycle_count
-;;
-
-let update_task_for_transition ~action ~new_status ~handoff_context task =
-  { task with
-    task_status = new_status
-  ; handoff_context =
-      handoff_context_after
-        ~action
-        ~previous:task.handoff_context
-        ~argument:handoff_context
-  ; cycle_count = release_cycle_count ~action task
-  }
+let prepare_release backlog task =
+  let open Result.Syntax in
+  let+ released_rejection_verification_id =
+    Workspace_task_rejection_outbox.submission_predecessor backlog task
+  in
+  { task with released_rejection_verification_id; cycle_count = task.cycle_count + 1 }
 ;;
 
 let build_backlog_update ~backlog ~task ~action ~new_status ~handoff_context =
+  let open Result.Syntax in
+  let+ prepared =
+    match (action : Masc_domain.task_action) with
+    | Release -> prepare_release backlog task
+    | Claim | Start -> Ok task
+    | Submit_for_verification | Done_action | Cancel ->
+      Ok { task with released_rejection_verification_id = None }
+  in
   let transitioned_task =
-    update_task_for_transition ~action ~new_status ~handoff_context task
+    { prepared with
+      task_status = new_status
+    ; handoff_context =
+        handoff_context_after ~action ~previous:task.handoff_context ~argument:handoff_context
+    }
   in
   let tasks = Workspace_task_lifecycle.replace_task transitioned_task backlog.tasks in
   let persisted_handoff_context =

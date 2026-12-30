@@ -66,6 +66,7 @@ let make_task ~id ~title ?(description = "") ?(priority = 2) ?contract ~created_
     contract;
     handoff_context = None;
     cycle_count = 0;
+    released_rejection_verification_id = None;
     flaw_rejections = [];
     execution_links = Masc_domain.no_execution_links;
   }

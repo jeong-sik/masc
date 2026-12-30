@@ -264,10 +264,10 @@ let transition_log_event
         | AwaitingVerification { verification_id = previous; _ }
           when not (String.equal previous verification_id) ->
           [ "supersedes_verification_id", `String previous ]
-        | InProgress _ ->
+        | Claimed _ | InProgress _ ->
           optional_field "follows_rejected_verification_id"
             (Option.map (fun id -> `String id) follows_rejected_verification_id)
-        | AwaitingVerification _ | Todo | Claimed _ | Done _ | Cancelled _ -> []
+        | AwaitingVerification _ | Todo | Done _ | Cancelled _ -> []
       in
       ("verification_id", `String verification_id) :: predecessor
     | Todo | Claimed _ | InProgress _ | Done _ | Cancelled _ -> []

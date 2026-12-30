@@ -121,7 +121,7 @@ let test_task_row_key_refuses_other_names () =
 let test_task_row_key_wire_names () =
   check (list string) "the names, in the order of the type"
     [ "id"; "title"; "description"; "status"; "priority"; "files"
-    ; "created_at"; "created_by"; "predecessor_task_id"; "contract"
+    ; "created_at"; "created_by"; "predecessor_task_id"; "released_rejection_verification_id"; "contract"
     ; "execution_links"; "handoff_context"; "cycle_count"; "flaw_rejections"; "assignee"
     ; "claimed_at"; "started_at"; "submitted_at"; "verification_id"
     ; "completed_at"; "notes"; "cancelled_by"; "cancelled_at"; "reason"

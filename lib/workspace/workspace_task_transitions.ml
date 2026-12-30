@@ -33,6 +33,9 @@ let same_obligation a b =
   let (Masc_domain.Completion_evidence { evidence_refs = refs_a }) = a.claim in
   let (Masc_domain.Completion_evidence { evidence_refs = refs_b }) = b.claim in
   Masc_domain.equal_task_status a.seen.task_status b.seen.task_status
+  (* A release and reclaim in the same clock tick can preserve the public
+     status and the predecessor ID while changing who saw the rejection. *)
+  && Int.equal a.seen.cycle_count b.seen.cycle_count
   && Option.equal
        Masc_domain.equal_stored_handoff_context
        a.seen.handoff_context
@@ -468,7 +471,7 @@ let perform_task_transition
         in
         let new_status = decision.Workspace_task_lifecycle.new_status in
         let set_current = decision.set_current in
-        let backlog_update =
+        let* backlog_update =
           Workspace_task_transition_executor.build_backlog_update
             ~backlog ~task ~action ~new_status ~handoff_context
         in
@@ -517,9 +520,7 @@ let perform_task_transition
                        describing the deliverable and evidence references"))
             else
               let* follows_rejected_verification_id =
-                Workspace_task_rejection_outbox.unanswered_verification backlog ~task_id
-                |> Result.map_error (fun detail ->
-                  Masc_domain.Task (Masc_domain.Task_error.InvalidState detail))
+                Workspace_task_rejection_outbox.submission_predecessor backlog task
               in
               Ok
                 (Some
@@ -587,21 +588,8 @@ let perform_task_transition
             if not (Workspace_task_lifecycle.retires_rejection action)
             then backlog_update
             else
-              let backlog = backlog_update.backlog in
               { backlog_update with
-                backlog =
-                  { backlog with
-                    pending_completion_rejections =
-                      List.filter
-                        (fun (pending : Masc_domain.pending_completion_rejection) ->
-                          not (String.equal pending.task_id task_id))
-                        backlog.pending_completion_rejections;
-                    delivered_completion_rejections =
-                      List.filter
-                        (fun (delivered : Masc_domain.pending_completion_rejection) ->
-                          not (String.equal delivered.task_id task_id))
-                        backlog.delivered_completion_rejections
-                  }
+                backlog = Workspace_task_rejection_outbox.retire backlog_update.backlog ~task_id
               }
           in
           (* Completion side effects key off the RESULT (Done), not

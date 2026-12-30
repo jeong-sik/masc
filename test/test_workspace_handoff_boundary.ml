@@ -47,6 +47,7 @@ let task ?handoff_context ?stored ~status id : Domain.task =
   ; execution_links = Domain.no_execution_links
   ; handoff_context
   ; cycle_count = 0
+  ; released_rejection_verification_id = None
   ; flaw_rejections = []
   }
 ;;
@@ -54,6 +55,10 @@ let task ?handoff_context ?stored ~status id : Domain.task =
 let backlog_of tasks : Domain.backlog =
   { tasks; patchbay_task_inputs = Masc_domain.empty_patchbay_task_inputs; task_creation_receipts = []; task_deletion_receipts = []; pending_completion_approvals = []; pending_completion_rejections = []; delivered_completion_rejections = []; last_updated = "2026-08-06T00:00:00Z"; version = 1 }
 ;;
+
+let committed = function
+  | Ok update -> update
+  | Error error -> Alcotest.fail (Domain.masc_error_to_string error)
 
 let apply ~action ~new_status ~handoff_context task =
   let update =
@@ -63,6 +68,7 @@ let apply ~action ~new_status ~handoff_context task =
       ~action
       ~new_status
       ~handoff_context
+    |> committed
   in
   match update.Executor.backlog.tasks with
   | [ updated ] -> updated
@@ -251,6 +257,7 @@ let exit_records_the_replaced_unreadable_note () =
       ~action
       ~new_status:Domain.Todo
       ~handoff_context
+    |> committed
   in
   List.iter (fun (label, action, handoff_context) ->
     let result = update ~action ~handoff_context in
@@ -274,6 +281,7 @@ let exit_records_the_replaced_unreadable_note () =
       ~action:Domain.Claim
       ~new_status:(claimed "keeper-b")
       ~handoff_context:None
+    |> committed
   in
   Alcotest.(check bool) "a claim keeps the note and replaces nothing" true
     (Option.is_none claim.Executor.replaced_unreadable_handoff);
@@ -285,6 +293,7 @@ let exit_records_the_replaced_unreadable_note () =
       ~action:Domain.Release
       ~new_status:Domain.Todo
       ~handoff_context:None
+    |> committed
   in
   Alcotest.(check bool) "replacing a readable note records nothing" true
     (Option.is_none release.Executor.replaced_unreadable_handoff)

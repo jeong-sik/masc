@@ -156,6 +156,7 @@ let claim_next_r
                 ; priority = task.priority
                 ; description = task.description
                 ; contract = task.contract
+                ; released_rejection_verification_id = task.released_rejection_verification_id
                 ; message
                 }))
     with

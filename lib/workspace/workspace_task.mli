@@ -233,8 +233,8 @@ val release_unroutable_rejected_task_r :
     caller: recording the vanished assignee would leave the ledger claiming
     that agent released its own task.
 
-    The verdict's [reason] and [verification_id] are written onto the task's
-    handoff context, so whoever claims it next reads why it came back. *)
+    The verdict's [reason] is in the handoff. The Task separately keeps
+    [released_rejection_verification_id] for the next owner and submission. *)
 
 (** {1 Task cancellation} *)
 
@@ -253,6 +253,7 @@ type claim_next_result = Masc_domain.claim_next_result =
       priority : int;
       description : string;
       contract : Masc_domain.task_contract option;
+      released_rejection_verification_id : string option;
       message : string;
     }
   | Claim_next_no_unclaimed

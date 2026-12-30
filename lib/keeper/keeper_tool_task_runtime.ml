@@ -235,7 +235,7 @@ let sync_keeper_meta_current_task
 ;;
 
 (* Row shape of a [Tasks_list] page. [Compact] is the default: identity,
-   ordering and claim state only ([Masc_domain.task_compact_to_yojson]).
+   ordering, claim state and any released rejection ID ([Masc_domain.task_compact_to_yojson]).
    [Full] is the whole record, for the task(s) a keeper is about to work on.
    The argument is decoded once here; an unknown value is a validation error,
    not a silent fallback to either shape. *)
@@ -778,6 +778,7 @@ let handle_keeper_task_tool_with_outcome
           ; priority = task.priority
           ; description = task.description
           ; contract = task.contract
+          ; released_rejection_verification_id = task.released_rejection_verification_id
           ; message
           }
       | Error e when Masc_domain.is_task_not_found e ->
@@ -810,17 +811,19 @@ let handle_keeper_task_tool_with_outcome
        Keeper_tool_execution.success
          (outcome "No unclaimed tasks."
             (Keeper_tool_outcome.No_progress { reason = Keeper_tool_outcome.No_work_available }))
-     | Workspace.Claim_next_claimed { task_id; title; priority; description; contract; message } ->
+     | Workspace.Claim_next_claimed
+         { task_id; title; priority; description; contract; released_rejection_verification_id; message } ->
        sync_keeper_meta_current_task ~config ~meta ~task_id;
        let observation =
          Task.Tool.build_claim_observation_payload
            ~now:(Time_compat.now ()) ~agent_name:meta.name ~task_id
        in
        let goals = claimed_task_goal_fields config task_id in
+       let predecessor = Masc_domain.released_rejection_fields released_rejection_verification_id in
        let claimed message title_fields details =
          let fields =
            ("task_id", `String task_id)
-           :: (title_fields @ [ "priority", `Int priority ] @ goals @ details)
+           :: (title_fields @ [ "priority", `Int priority ] @ predecessor @ goals @ details)
          in
          response message
            [ "claim_observation", observation; "claimed_task", `Assoc fields ]

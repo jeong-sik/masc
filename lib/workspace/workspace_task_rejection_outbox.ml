@@ -49,7 +49,9 @@ let standing_of_relation (backlog : Masc_domain.backlog) selected
       | Error error -> Lifecycle.Err_out (Masc_domain.masc_error_to_string error)
       | Ok target ->
         let running = match target with
-          | Some {task_status = D.InProgress {assignee; _}; _} -> Some assignee
+          | Some {task_status = D.InProgress {assignee; _};
+                  released_rejection_verification_id = None; _} -> Some assignee
+          | Some {task_status = D.InProgress _; released_rejection_verification_id = Some _; _}
           | Some {task_status = (D.Todo | D.Claimed _ | D.AwaitingVerification _
                                 | D.Done _ | D.Cancelled _); _} | None -> None in
         let deleted, approved = competing backlog task_id in
@@ -68,17 +70,26 @@ let standing_in_backlog backlog ~task_id ~verification_id ~producer ~reason ~aut
   standing_of_relation backlog (relation backlog task_id)
     ~task_id ~verification_id ~producer ~reason ~authority
 
-let unanswered_verification backlog ~task_id =
+let submission_predecessor backlog (task : D.task) =
+  let task_id = task.id in
+  let invalid why = D.Task (D.Task_error.InvalidState why) in
   match relation backlog task_id with
-  | Lifecycle.Missing -> Ok None
-  | Lifecycle.Ambiguous -> Error (undecided_to_string Rejection.Several_relations)
+  | Lifecycle.Missing -> Ok task.released_rejection_verification_id
+  | Lifecycle.Ambiguous -> Error (invalid (undecided_to_string Rejection.Several_relations))
   | Lifecycle.Unique item as selected ->
     let* state = standing_of_relation backlog selected ~task_id
         ~verification_id:item.verification_id ~producer:item.producer
-        ~reason:item.reason ~authority:item.authority in
+        ~reason:item.reason ~authority:item.authority
+      |> Result.map_error invalid in
     match state with
     | Current -> Ok (Some item.verification_id)
-    | Obsolete -> Error "the selected Task rejection is no longer current"
+    | Obsolete -> Error (invalid "the selected Task rejection is no longer current")
+
+let retire (backlog : D.backlog) ~task_id =
+  let keep (item : D.pending_completion_rejection) = not (String.equal item.task_id task_id) in
+  { backlog with
+    pending_completion_rejections = List.filter keep backlog.pending_completion_rejections;
+    delivered_completion_rejections = List.filter keep backlog.delivered_completion_rejections }
 
 let standing config ~task_id ~verification_id ~producer ~reason ~authority =
   Result.bind (Workspace_backlog.read_backlog_r config)

@@ -31,11 +31,16 @@ val standing_in_backlog :
     Conflicting payloads or an inconsistent Task are errors, so the intake
     keeps its source. *)
 
-val unanswered_verification :
-  Masc_domain.backlog -> task_id:string -> (string option, string) result
-(** The verification a new submission would answer, still current in this
-    backlog whether or not its delivery was acknowledged. An ambiguous
-    relation or inconsistent Task is an error. *)
+val submission_predecessor :
+  Masc_domain.backlog -> Masc_domain.task -> string option Masc_domain.masc_result
+(** For the Task selected under the backlog lock, identify the rejection
+    preceding its next submission. A current delivery relation and an ID
+    kept across a release are mutually exclusive. Neither a release note
+    nor the producer's identity establishes a predecessor. *)
+
+val retire : Masc_domain.backlog -> task_id:string -> Masc_domain.backlog
+(** Remove both delivery records for this Task. A retained predecessor can
+    never authorize delivery, acknowledgement or automatic release. *)
 
 val standing :
   Workspace_utils_backend_setup.config ->

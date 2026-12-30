@@ -1752,6 +1752,55 @@ let test_release_without_summary_hands_the_task_back () =
       true
       (accepted (call "keeper_task_release" (`Assoc [ "task_id", `String "task-001" ]))))
 
+let test_claim_after_rejection () =
+  with_verification_persistence @@ fun () ->
+  with_release_fixture (fun config call ->
+    let claim args = call "keeper_task_claim" (`Assoc args) |> U.member "claimed_task" in
+    let parent row = U.(member "released_rejection_verification_id" row |> to_string_option) in
+    let task_id = "task-001" in
+    let target = ["task_id", `String task_id] in
+    check (option string) "first assignment has no predecessor" None (parent (claim target));
+    let submit () =
+      let result = call "keeper_task_done"
+          (`Assoc (target @ ["result", `String "figures"; "evidence_refs", `List [`String "note:table"]])) in
+      if refused result then fail (Yojson.Safe.to_string result);
+      match List.find (fun (t : Masc_domain.task) -> t.id = task_id)
+              (Masc.Workspace.get_tasks_raw config) with
+      | { task_status = Masc_domain.AwaitingVerification {verification_id;_}; _ } -> verification_id
+      | _ -> fail "missing submission" in
+    let first = submit () in
+    (match Masc.Workspace.commit_verdict_r config ~task_id ~verification_id:first
+       ~authority:(Masc_domain.Human_operator {operator_id="reviewer"})
+       ~verdict:(Masc_domain.Verdict_rejected {reason="check the sources";flaws=None}) () with
+     | Ok _ -> ()
+     | Error e -> fail (Masc_domain.masc_error_to_string e));
+    let release () =
+      let result = call "keeper_task_release"
+          (`Assoc (target @ ["summary", `String "verification_id vrf-unrelated"])) in
+      check bool "release" true (accepted result) in
+    release ();
+    check (option string) "the other Task remains independent" None
+      (parent (claim ["task_id",`String "task-002"]));
+    let listed projection =
+      let listing = call "keeper_tasks_list"
+          (`Assoc ["task_ids",`List [`String task_id];"projection",`String projection]) in
+      U.(listing |> member "snapshot" |> index 0) |> parent in
+    List.iter (fun view -> check (option string) view (Some first) (listed view))
+      ["compact";"full"];
+    let auto = claim [] in
+    check string "scheduler chose the released work" task_id U.(member "task_id" auto |> to_string);
+    check (option string) "automatic claim carries the exact version" (Some first) (parent auto);
+    release ();
+    check (option string) "explicit claim keeps it across another release" (Some first)
+      (parent (claim target));
+    let second = submit () in
+    check (option string) "submitted work no longer offers a pending repair" None (listed "compact");
+    match Masc.Task.History.read ~verification_id:second config ~task_id with
+    | Ok {changes=[submission]; unreadable_rows=0} ->
+      check (option string) "the handoff text cannot select another version" (Some first)
+        U.(member "follows_rejected_verification_id" submission |> to_string_option)
+    | Ok _ | Error _ -> fail "missing history for the second submission")
+
 let test_release_sources_reach_the_next_owner () =
   let base_path = temp_dir () in
   Fun.protect
@@ -2015,6 +2064,8 @@ let () =
             `Quick test_release_without_summary_hands_the_task_back
         ; test_case "release sources reach the next owner" `Quick
             test_release_sources_reach_the_next_owner
+        ; test_case "claim and listing expose the released rejection until resubmission" `Quick
+            test_claim_after_rejection
         ; test_case
             "done passes the declared notes parameter to the transition (task-1426)"
             `Quick test_done_passes_declared_notes_to_transition

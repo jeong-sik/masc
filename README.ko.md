@@ -322,9 +322,19 @@ Goal 필터는 통과 조건과 분기를 지나 신호를 받는 곳까지 따�
 </p>
 
 실제로 연결하려면 **Patchbay**에서 두 단자를 고르고 경로를 미리 본 뒤 저장하세요.
-Keeper 받은함에 연결할 때 `now`는 즉시 턴을 요청하고 `at_tick`은 다음 주기까지 기다립니다.
-`carry`는 새 턴을 예약하지 않고 다음 턴에서 읽을 맥락만 남깁니다.
 케이블 통과 기록을 열면 어떤 이벤트가 전달됐고 왜 보류됐는지 알 수 있습니다.
+
+**Keeper는 언제 깨어나나요?** 케이블의 [`wake` 설정](docs/guides/patchbay-walkthrough.md#keeper에게-전달하는-시점)으로
+이벤트가 받은함에 들어온 뒤 언제 턴을 요청할지 정합니다.
+`now`는 즉시, `at_tick`은 다음 틱에 요청합니다. 틱을 끄면 두 방식 모두 즉시 요청합니다.
+`carry`는 다음 턴에서 읽도록 이벤트만 남깁니다.
+Add-on의 특정 출력을 Keeper 한 명의 받은함에 직접 연결하면 `steer`로 즉시 턴을 요청하고
+진행 중인 턴에도 다음 MASC 도구 응답에서 우선 알릴 수 있습니다.
+
+이 저장소에서는 GitHub Actions가 서명한 Webhook으로 PR 검토 요청을 보냅니다.
+운영자는 Patchbay에서 요청을 받을 Keeper와 깨울 시점을 정합니다.
+[PR 검토 요청 추적 안내](docs/guides/keeper-review-wake.md)에서는 요청을 받은 턴과
+GitHub에 게시된 검토를 각각 확인하는 방법을 설명합니다.
 
 <details>
 <summary>IT 템플릿에서 승인과 수정 요청이 어디로 가는지 보기</summary>
@@ -620,6 +630,7 @@ MASC 도구와 API로 변경하세요.
 | 아키텍처 명세 살펴보기 | [명세 목록](docs/spec/SPEC-INDEX.md) |
 | 조사·증거·보고서 저장 위치 확인 | [저장 위치 안내(영문)](docs/guides/WORKSPACE-STORAGE.md) |
 | 리뷰와 CI 규칙 확인 | [소스 리뷰 및 CI](docs/CI-REVIEW-WORKFLOW.md) · [에이전트 지침](AGENTS.md) |
+| 이 저장소의 GitHub PR 검토 요청 추적 | [요청부터 수신 턴과 검토 기록까지](docs/guides/keeper-review-wake.md) |
 
 ## 라이선스
 

@@ -356,10 +356,21 @@ no Keepers.
 </p>
 
 For a live workflow, open **Patchbay**, pick the two ports, preview the route
-and save. For a Keeper’s inbox, `now` requests a turn immediately, `at_tick`
-waits for the next tick and `carry` leaves context for the next turn without
-scheduling one. Inspect a cable’s history to see which events passed and why
-others were held.
+and save. Inspect a cable’s history to see which events passed and why others
+were held.
+
+**When does a Keeper wake up?** The cable’s [`wake` setting (Korean)](docs/guides/patchbay-walkthrough.md#keeper에게-전달하는-시점)
+controls when to request a turn after queuing an event. `now` requests one
+immediately. `at_tick` waits for the next tick, or requests a turn immediately
+if ticks are off. `carry` leaves the event for the next turn. A named Add-on
+output wired directly to one Keeper’s inbox also supports `steer`. It requests
+a turn immediately and gives the event preview priority in the next MASC
+tool result of a running turn.
+
+In this repository, GitHub Actions sends PR review requests through a signed
+webhook. The operator chooses the receiving Keeper and wake mode in Patchbay.
+[Trace a PR review request (Korean)](docs/guides/keeper-review-wake.md) to
+check which turn received it and which reviews GitHub recorded for the commit.
 
 <details>
 <summary>Follow an approval or a request for changes through the IT template</summary>
@@ -677,6 +688,7 @@ persistent server with `masc_keeper_down`.
 | Explore architecture specs | [Specifications](docs/spec/SPEC-INDEX.md) |
 | Organize research, evidence, and reports | [Workspace storage guide](docs/guides/WORKSPACE-STORAGE.md) |
 | Follow repository review and CI rules | [Source review & CI](docs/CI-REVIEW-WORKFLOW.md) · [Agent instructions](AGENTS.md) |
+| Trace a GitHub PR review request in this repository | [Receiving turns and review records (Korean)](docs/guides/keeper-review-wake.md) |
 
 ## License
 

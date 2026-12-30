@@ -122,7 +122,8 @@ test('an element comes out as a person gave it, whatever its author wrote', PATI
 
   // What was tried is what comes of it.
   const made = await told({ ask: 'edit', sheet: page.sheet, parts: [], edits })
-  assert.deepEqual((await told({ ask: 'measured', facts: await look({ ...page, ...await draft(made.sheet) }) })).elements, tried.elements)
+  const savedSheet = (await draft(made.sheet)).sheet
+  assert.deepEqual((await told({ ask: 'measured', facts: await look({ ...page, sheet: savedSheet }) })).elements, tried.elements)
   assert.ok(await drawn.get(tried.picture))
 
   // An element keeps its mark while something is tried, also behind something new.

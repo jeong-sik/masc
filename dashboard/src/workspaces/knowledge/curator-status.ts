@@ -1,4 +1,4 @@
-import { Children, type ReactNode } from 'react'
+import { Children, useId, useState, type ReactNode } from 'react'
 import { TimeAgo, toIsoDatetime } from '../../components/common/time-ago'
 import { useFollowedReads } from '../../core/followed-reads'
 import type { ServerRead } from '../../core/observer-notice'
@@ -260,16 +260,16 @@ function assignmentHistory({ since, confirmed, batches, latest }: AssignmentHist
 
 const outcomeWords = {
   claim_created: '새 주장',
-  claim_joined: '기존 주장에 합류',
+  claim_joined: '주장에 합류',
   conflict_created: '새 충돌',
-  conflict_joined: '기존 충돌에 합류',
+  conflict_joined: '충돌에 합류',
   fact_excluded: '분류에서 제외',
 } satisfies Record<AssignmentOutcome['kind'], string>
-const supportWords = {
-  observed: '한 Keeper',
-  consolidated: '여러 Keeper',
-  crystallized: '여러 Keeper와 파일 근거',
-} satisfies Record<Extract<AssignmentOutcome, { stage: string }>['stage'], string>
+const support = {
+  observed: { words: '한 Keeper', multiple: false },
+  consolidated: { words: '여러 Keeper', multiple: true },
+  crystallized: { words: '여러 Keeper와 파일 근거', multiple: true },
+} satisfies Record<Extract<AssignmentOutcome, { stage: string }>['stage'], { words: string; multiple: boolean }>
 
 function outcomeKey(row: AssignmentOutcome) {
   return 'stage' in row ? `${row.kind}:${row.stage}` : row.kind
@@ -277,22 +277,44 @@ function outcomeKey(row: AssignmentOutcome) {
 
 // Each confirmed assignment must appear in exactly one count. Reject an
 // inconsistent breakdown independently of the receipt and the current pass.
-function outcomeRows({ confirmed, outcomes }: AssignmentHistory) {
+function outcomeRows(
+  { confirmed, outcomes }: AssignmentHistory,
+  id: string,
+  expanded: boolean,
+  toggle: () => void,
+) {
   if (outcomes === undefined || confirmed === 0) return null
   const rows = decodeOutcomes(outcomes)
-  const unavailable = html`<div><dt>분류 내역</dt><dd>분류별 건수를 확인할 수 없습니다.</dd></div>`
+  const unavailable = html`<div><dt>누적 내역</dt><dd>분류별 건수를 확인할 수 없습니다.</dd></div>`
   if (!rows.ok || !Number.isSafeInteger(confirmed)) return unavailable
   const unique = new Set(rows.value.map(outcomeKey))
   if (unique.size !== rows.value.length
     || rows.value.reduce((total, row) => total + row.confirmed, 0) !== confirmed) return unavailable
-  return html`<div><dt>분류 내역</dt><dd>
-    <ul className="kn-curator-outcomes" aria-label="확정 당시 분류 내역">
-      ${rows.value.map(row => html`<li key=${outcomeKey(row)}>
-        <span>${outcomeWords[row.kind]}${'stage' in row && ` · ${supportWords[row.stage]}`}</span>
-        <strong>${count(row.confirmed)}건</strong>
-      </li>`)}
-    </ul>
-    <span>묶음을 기록할 때의 근거입니다. 같은 주장에 속한 기억도 각각 셉니다.</span>
+  let claims = 0
+  let multiple = 0
+  for (const row of rows.value) {
+    if ('stage' in row) {
+      claims += row.confirmed
+      if (support[row.stage].multiple) multiple += row.confirmed
+    }
+  }
+  return html`<div><dt>누적 내역</dt><dd>
+    <button type="button" className="btn-ghost kn-btn-compact kn-curator-toggle"
+      aria-expanded=${expanded} aria-controls=${expanded ? id : undefined} onClick=${toggle}>
+      <span aria-hidden="true">${expanded ? '▾' : '▸'}</span>
+      <span>${claims > 0
+        ? html`주장 분류 ${count(claims)}건 중 여러 Keeper 근거 ${count(multiple)}건`
+        : html`충돌·제외 ${count(confirmed)}건`}</span>
+    </button>
+    ${expanded && html`<div id=${id}>
+      <ul className="kn-curator-outcomes" aria-label="확정 당시 분류 내역">
+        ${rows.value.map(row => html`<li key=${outcomeKey(row)}>
+          <span>${outcomeWords[row.kind]}${'stage' in row && ` · ${support[row.stage].words}`}</span>
+          <strong>${count(row.confirmed)}건</strong>
+        </li>`)}
+      </ul>
+      <span>묶음을 기록할 때의 근거입니다. 같은 주장에 속한 기억도 각각 셉니다.</span>
+    </div>`}
   </dd></div>`
 }
 
@@ -511,6 +533,10 @@ function readStatus(signal: AbortSignal) {
 // directly, even on reconnect when the map may fail to load. A diagnostic
 // may no longer belong to this reader, so clear it for every fresh read.
 export function CuratorStatus() {
+  // Preserve only the disclosure choice across fresh reads. The rows and
+  // their counts always come from the currently authorized response.
+  const [expanded, setExpanded] = useState(false)
+  const outcomesId = useId()
   const [reading, refresh] = useSnapshot(readStatus)
   useFollowedReads(CURATOR_READS, refresh)
   const busy = reading.kind === 'loading'
@@ -572,12 +598,12 @@ export function CuratorStatus() {
       <dl aria-label="공유 기억 분류 기록">
         ${currentProgress && html`<div><dt>이번 정리</dt><dd>${currentProgress}</dd></div>`}
         ${history.ok && assignmentHistory(history.value)}
+        ${history.ok && outcomeRows(history.value, outcomesId, expanded, () => setExpanded(value => !value))}
         <div><dt>직전 정리</dt><dd>${last && end
           ? html`${previousProgress}
               <${TimeAgo} timestamp=${last.ended_at} /> 종료${elapsed(last)} · ${end.words}
               ${limits(last.coverage, '직전 정리에서 원문만 검색한 이유')}`
           : '아직 끝난 정리가 없습니다.'}</dd></div>
-        ${history.ok && outcomeRows(history.value)}
       </dl>
       ${details.length > 0 && html`<dl aria-label="공유 기억 정리 상세">${details}</dl>`}
     </div>

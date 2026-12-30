@@ -675,9 +675,18 @@
   align-items: baseline;
 }
 .kn-curator-counts strong { font-size: var(--fs-13); color: var(--fg-1); }
+.btn-ghost.kn-curator-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  max-width: 100%;
+  text-align: start;
+  white-space: normal;
+  font-size: var(--fs-12);
+}
 .kn-curator-outcomes {
   list-style: none;
-  margin: 0 0 var(--sp-1);
+  margin: var(--sp-1) 0;
   padding: 0;
 }
 .kn-curator-outcomes li {

@@ -113,8 +113,15 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert(await revisit.isVisible())
   const recorded = snapshot => [snapshot.confirmed, snapshot.batches, snapshot.latest.confirmed]
   const breakdown = region.getByRole('list', { name: '확정 당시 분류 내역' })
+  const toggle = row('누적 내역').getByRole('button')
+  const checkSummary = async (claims, multiple, expanded) => {
+    assert.deepEqual(await toggle.locator('data').evaluateAll(nodes => nodes.map(n => Number(n.value))),
+      [claims, multiple])
+    assert.equal(await toggle.getAttribute('aria-expanded'), String(expanded))
+    assert.equal(await breakdown.count(), expanded ? 1 : 0)
+  }
   const checkOutcomes = async snapshot => {
-    const observed = await values('분류 내역')
+    const observed = await breakdown.locator('data').evaluateAll(nodes => nodes.map(n => Number(n.value)))
     assert.deepEqual(observed, snapshot.outcomes.map(item => item.confirmed))
     assert.equal(observed.reduce((a, b) => a + b, 0), snapshot.confirmed)
     assert.equal(await breakdown.getByRole('listitem').count(), observed.length)
@@ -122,7 +129,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   const recordTimes = () => row('누적 분류').locator('time')
     .evaluateAll(nodes => nodes.map(node => node.dateTime))
   assert.deepEqual(await values('누적 분류'), recorded(history))
-  await checkOutcomes(history)
+  await checkSummary(27, 1, false)
   assert.deepEqual(await values('직전 정리'), [disabled.subjects, disabled.confirmed])
   assert.deepEqual(await values('직전 수집'), previous)
   const retention = pass => row(pass).getByRole('status').getByText(/이전 근거를 철회하지 않습니다/)
@@ -130,6 +137,10 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.deepEqual(await recordTimes(), [history.since, history.latest.committed_at])
   assert(await fits())
   await capture(page, size + '-memory-jobs-partial')
+  await toggle.evaluate(node => node.focus({ preventScroll: true }))
+  await page.keyboard.press('Enter')
+  await breakdown.waitFor()
+  await checkOutcomes(history)
 
   const pending = Promise.withResolvers()
   const lastPass = owner.last_pass
@@ -180,6 +191,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.equal(await searchProblems.getByRole('listitem').count(), 2)
   assert.deepEqual(await values('이번 정리'), [progress.subjects, progress.confirmed])
   assert.deepEqual(await values('누적 분류'), recorded(updated))
+  await checkSummary(32, 3, true)
   await checkOutcomes(updated)
   assert.deepEqual(await values('직전 정리'), [disabled.subjects, disabled.confirmed])
   assert.deepEqual(await values('비교 자료'), [7, 1])
@@ -191,6 +203,10 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert(await onTarget(point))
   assert(await fits())
   await capture(page, size + '-memory-jobs-active')
+  await toggle.evaluate(node => node.focus({ preventScroll: true }))
+  await page.keyboard.press('Space')
+  await breakdown.waitFor({ state: 'detached' })
+  await checkSummary(32, 3, false)
   await showIds([slot], true)
 
   // A stage notice asks the status again, without a map or writer read.
@@ -226,7 +242,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.equal(await continuity.getByRole('listitem').count(), 1)
   assert.deepEqual(await values('이번 정리'), [next.subjects, next.confirmed])
   assert.deepEqual(await values('누적 분류'), recorded(updated))
-  await checkOutcomes(updated)
+  await checkSummary(32, 3, false)
   assert.deepEqual(await values('직전 정리'), [progress.subjects, progress.confirmed])
   assert.deepEqual(await values('대기 직전'), [3, 3, 12, 5, 2, 1])
   assert.deepEqual(await values('직전 수집'), [1, 1, 1])

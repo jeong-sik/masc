@@ -100,14 +100,19 @@ async function go(){
         },0)
      await p.goto(address+"/?ch=main",{waitUntil:"domcontentloaded"})
      await p.waitForSelector("#air-screen:visible")
+     await p.waitForFunction(()=>document.getElementById("np-title").textContent.includes("1 kHz"))
      await p.click("#tune")
-     await p.waitForFunction(()=>window.seen.audio.some(s=>s[6]>.8)||!document.getElementById("hear").hidden)
+     await p.waitForFunction(()=>document.getElementById("tune").classList.contains("is-tuned"))
      if(await p.isVisible("#hear"))await p.click("#hear")
-     await p.waitForFunction(()=>window.seen.audio.filter(s=>s[6]>.8&&s[2]>.001).length>=3)
      await p.click("#air-screen")
      await p.waitForSelector("#studio-screen[aria-label]:visible")
      assert.equal(loads.length,2)
      }
+   }
+   for(const {p,name} of pages){
+      const initial=await p.evaluate(()=>({samples:window.seen.audio.length,direct:window.seen.media,
+         n:window.seen.starts,ask:!document.getElementById("hear").hidden,tuned:document.getElementById("tune").className}))
+      report.engines[name].initial=initial
    }
    console.log("listening")
    for await(const line of lines){

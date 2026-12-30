@@ -155,8 +155,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       decided Decision_goal_confirmed ~attention_id:("goal:" ^ goal_id) ~target_id:goal_id
         ~send:(fun () -> read Wire_goal_confirmation.decode_confirmed)
         (Say.make ~ko:"목표 완료 확정됨" ~en:"Goal confirmed")
-  | Post_verification_verdict { verification_id; verdict; _ } -> (
-      let decided = decided ~target_id:verification_id in
+  | Post_verification_verdict { task_id; verification_id; verdict; _ } -> (
+      let send () = read (Wire_verification.decode_verification_verdict ~task_id ~verification_id ~verdict) in
+      let decided = decided ~target_id:verification_id ~send in
       match verdict with
       | Verdict_approve ->
           decided Decision_verification_approved
@@ -266,7 +267,16 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   | Post_repo_add _ ->
       from_modal Nav.Repo_add_form (Say.make ~ko:"저장소 추가 완료" ~en:"Repository added")
   | Post_task_cancel { task_id; _ } ->
-      from_modal (Nav.Task_cancel task_id) (Say.make ~ko:"작업 취소 완료" ~en:"Task cancelled")
+      let receipt = read (Wire_tasks.decode_task_cancel ~task_id) in
+      let label =
+        match receipt with
+        | Ok Wire_tasks.Cancellation_committed -> Say.make ~ko:"작업 취소 완료" ~en:"Task cancelled"
+        | Ok Previously_cancelled -> Say.make ~ko:"이미 취소된 작업입니다" ~en:"Task already cancelled"
+        | Error _ -> Say.make ~ko:"작업 취소 확인" ~en:"Check cancellation"
+      in
+      say (Reply_action_ack { label; ack_scope = Ack_close_modal_and_refresh;
+                              for_modal = Some (Nav.Task_cancel task_id);
+                              result = Result.map ignore receipt })
   | Post_harness_overrule { notes_hash; _ } ->
       from_modal
         (Nav.Harness_overrule notes_hash)
@@ -323,10 +333,15 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       mcp_from_modal "masc_transition"
         (Nav.Task_transition_form { task_id })
         (Say.make ~ko:"작업 상태 전환 완료" ~en:"Task transitioned")
-  | Post_task_link_goal { task_id; _ } ->
-      from_modal
-        (Nav.Task_link_goal { task_id })
-        (Say.make ~ko:"작업-목표 연결 완료" ~en:"Task linked to goal")
+  | Post_task_link_goal { task_id; goal_id; _ } ->
+      let result = read (Wire_tasks.decode_task_link_goal ~task_id ~goal_id) in
+      let label =
+        match result with
+        | Ok () -> Say.make ~ko:"작업-목표 연결 완료" ~en:"Task linked to goal"
+        | Error _ -> Say.make ~ko:"작업-목표 연결 확인" ~en:"Check Task link"
+      in
+      say (Reply_action_ack { label; ack_scope = Ack_close_modal_and_refresh;
+                              for_modal = Some (Nav.Task_link_goal { task_id }); result })
   | Post_goal_measure { request; modal_submission_id } ->
       let result =
         read_mcp ~method_:"tools/call" ~tool_name:(Some Wire_goal_record.tool_name)

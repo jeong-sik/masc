@@ -90,6 +90,15 @@ let operator_evidence_json ~config ~operator_id ~task_id ~verification_id =
   operator_evidence_projection ~item_index:None ~config ~operator_id ~task_id ~verification_id
 ;;
 
+let transition_receipt ~task_id fields (outcome : Workspace.transition_outcome) =
+  `Assoc
+    ([ "ok", `Bool true
+     ; "task_id", `String task_id
+     ; "message", `String outcome.message
+     ; "noop", `Bool outcome.noop
+     ] @ fields)
+;;
+
 let commit_operator_verdict ~config ~operator_id request =
   let authority = Masc_domain.Human_operator { operator_id } in
   (* The shared verdict commit writes the repair obligation atomically and
@@ -99,6 +108,15 @@ let commit_operator_verdict ~config ~operator_id request =
   Workspace.commit_verdict_r config ~authority ~verdict:request.verdict
     ~task_id:request.task_id ~verification_id:request.verification_id
     ~notes:request.notes ()
+  |> Result.map (fun outcome ->
+    let verdict =
+      match request.verdict with
+      | Masc_domain.Verdict_approved -> "approve"
+      | Masc_domain.Verdict_rejected _ -> "reject"
+    in
+    transition_receipt ~task_id:request.task_id
+      [ "verification_id", `String request.verification_id; "verdict", `String verdict ]
+      outcome)
 ;;
 
 let error_json message =
@@ -143,6 +161,7 @@ let commit_operator_cancel_json ~config ~operator_id json =
         | Error message -> invalid message
       in
       Workspace.cancel_task_as_operator_r config ~operator_id ~task_id ~reason ()
+      |> Result.map (transition_receipt ~task_id [ "action", `String "cancel" ])
   | _ -> invalid "request body must be a JSON object"
 ;;
 
@@ -332,11 +351,8 @@ let add_routes router =
                respond_json_value_with_cors
                  ~status:(Server_auth.http_status_of_auth_error error)
                  request reqd (error_json (Masc_domain.masc_error_to_string error))
-             | Ok outcome ->
-               respond_json_value_with_cors request reqd
-                 (`Assoc [ "ok", `Bool true
-                         ; "message", `String outcome.Workspace.message
-                         ; "noop", `Bool outcome.noop ])))
+             | Ok receipt ->
+               respond_json_value_with_cors request reqd receipt))
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/verification/verdict" (fun state operator_id request reqd ->
             Http.Request.read_body_async reqd (fun body ->
               let parsed =
@@ -367,15 +383,8 @@ let add_routes router =
                      request
                      reqd
                      (error_json (Masc_domain.masc_error_to_string error))
-                 | Ok outcome ->
-                   respond_json_value_with_cors
-                     request
-                     reqd
-                     (`Assoc
-                       [ "ok", `Bool true
-                       ; "message", `String outcome.Workspace.message
-                       ; "noop", `Bool outcome.noop
-                       ]))))
+                 | Ok receipt ->
+                   respond_json_value_with_cors request reqd receipt)))
 
 module For_testing = struct
   let commit_operator_cancel_json = commit_operator_cancel_json

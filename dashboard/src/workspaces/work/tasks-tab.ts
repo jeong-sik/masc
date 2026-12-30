@@ -32,7 +32,7 @@ import type { TasksTabVerificationEvidenceQuery } from '../../__generated__/Task
 import { routedTaskFilter } from '../../routes/work-tasks-view'
 import { useLateRead } from '../../core/late-read'
 import { resourceCache } from '../../core/resource-cache'
-import { apiMutate } from '../../core/transport'
+import { cancelTask, linkGoal, submitVerdict, taskWriteFailure } from './task-operation'
 import { VerificationEvidenceFiles } from './verification-evidence-files'
 import { HarnessCorrections } from './harness-corrections'
 import { TaskCriteria, VerificationSubmission } from './verification-submission'
@@ -666,15 +666,9 @@ export function TasksTab(props: TasksTabProps) {
     actionBusyRef.current = true
     setBusyAction(`verif:${req.requestId}`)
     setFeedback(null)
-    const body: Record<string, unknown> = {
-      task_id: req.taskId,
-      verification_id: req.requestId,
-      verdict,
-    }
-    if (verdict === 'reject') body.reason = reason
-    let res: Awaited<ReturnType<typeof apiMutate<unknown>>>
+    let res: Awaited<ReturnType<typeof submitVerdict>>
     try {
-      res = await apiMutate<unknown>('POST', '/api/v1/verification/verdict', body)
+      res = await submitVerdict(req.taskId, req.requestId, verdict, reason)
     } finally {
       if (isEpochCurrent(startEpoch)) {
         actionBusyRef.current = false
@@ -683,7 +677,13 @@ export function TasksTab(props: TasksTabProps) {
     }
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
-      setFeedback({ kind: 'err', message: `검증 판정 실패: ${res.error.message}` })
+      const { message, reread } = taskWriteFailure('검증 판정', res.error)
+      setFeedback({ kind: 'err', message })
+      if (reread) {
+        resourceCache.invalidateTopic('verification')
+        setVerifRefreshTick((n) => n + 1)
+        void loadTaskSources('manual')
+      }
       return
     }
     setVerdictReasonByReq(({ [req.requestId]: _done, ...rest }) => rest)
@@ -797,7 +797,7 @@ export function TasksTab(props: TasksTabProps) {
     setBusyAction('link-goal')
     setFeedback(null)
     let wsRes: Awaited<ReturnType<typeof readWorkspacePrecondition>>
-    let res: Awaited<ReturnType<typeof apiMutate<unknown>>> | null = null
+    let res: Awaited<ReturnType<typeof linkGoal>> | null = null
     try {
       wsRes = await readWorkspacePrecondition()
       if (!isEpochCurrent(startEpoch)) return
@@ -805,11 +805,7 @@ export function TasksTab(props: TasksTabProps) {
         if (mountedRef.current) setFeedback({ kind: 'err', message: wsRes.error.message })
         return
       }
-      res = await apiMutate<unknown>(
-        'POST',
-        `/api/v1/tasks/${encodeURIComponent(task.id)}/link-goal`,
-        { goal_id: targetGoalId, expected_workspace: wsRes.value },
-      )
+      res = await linkGoal(task.id, targetGoalId, wsRes.value)
     } finally {
       if (isEpochCurrent(startEpoch)) {
         actionBusyRef.current = false
@@ -818,7 +814,9 @@ export function TasksTab(props: TasksTabProps) {
     }
     if (!isEpochCurrent(startEpoch) || res === null) return
     if (!res.ok) {
-      if (mountedRef.current) setFeedback({ kind: 'err', message: `Goal 연결 실패: ${res.error.message}` })
+      const { message, reread } = taskWriteFailure('Goal 연결', res.error)
+      if (mountedRef.current) setFeedback({ kind: 'err', message })
+      if (reread) void loadTaskSources('manual')
       return
     }
     if (mountedRef.current) {
@@ -837,7 +835,7 @@ export function TasksTab(props: TasksTabProps) {
     setBusyAction('cancel')
     setFeedback(null)
     let wsRes: Awaited<ReturnType<typeof readWorkspacePrecondition>>
-    let res: Awaited<ReturnType<typeof apiMutate<unknown>>> | null = null
+    let res: Awaited<ReturnType<typeof cancelTask>> | null = null
     try {
       wsRes = await readWorkspacePrecondition()
       if (!isEpochCurrent(startEpoch)) return
@@ -845,12 +843,7 @@ export function TasksTab(props: TasksTabProps) {
         if (mountedRef.current) setFeedback({ kind: 'err', message: wsRes.error.message })
         return
       }
-      const body: Record<string, unknown> = {
-        task_id: task.id,
-        expected_workspace: wsRes.value,
-      }
-      if (cancelReason.trim()) body.reason = cancelReason.trim()
-      res = await apiMutate<unknown>('POST', '/api/v1/dashboard/tasks/cancel', body)
+      res = await cancelTask(task.id, cancelReason.trim(), wsRes.value)
     } finally {
       if (isEpochCurrent(startEpoch)) {
         actionBusyRef.current = false
@@ -859,14 +852,17 @@ export function TasksTab(props: TasksTabProps) {
     }
     if (!isEpochCurrent(startEpoch) || res === null) return
     if (!res.ok) {
-      if (mountedRef.current) setFeedback({ kind: 'err', message: `Task 취소 실패: ${res.error.message}` })
+      const { message, reread } = taskWriteFailure('Task 취소', res.error)
+      if (mountedRef.current) setFeedback({ kind: 'err', message })
+      if (reread) void loadTaskSources('manual')
       return
     }
     if (mountedRef.current) {
       setCancelReason('')
       setFeedback(null)
     }
-    pushShellToast(`Task ${task.id} 취소 완료`, 'success')
+    if (res.value === 'already_cancelled') pushShellToast(`Task ${task.id}은 이미 취소됐습니다.`, 'info')
+    else pushShellToast(`Task ${task.id} 취소 완료`, 'success')
     resourceCache.invalidateTopic('tasks')
     await loadTaskSources('manual')
   }

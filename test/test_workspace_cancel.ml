@@ -137,7 +137,10 @@ let test_operator_cancel_clears_owner_and_is_idempotent () =
       commit in
     Alcotest.(check (list string)) "worker cleanup targets the former owner"
       [test_agent_a] !cancelled_workers;
-    Alcotest.(check bool) "cancellation committed" false outcome.Workspace.noop;
+    let open Yojson.Safe.Util in
+    Alcotest.(check bool) "cancellation committed" false (outcome |> member "noop" |> to_bool);
+    Alcotest.(check string) "receipt identifies the Task" "task-001" (outcome |> member "task_id" |> to_string);
+    Alcotest.(check string) "receipt identifies cancellation" "cancel" (outcome |> member "action" |> to_string);
     (match find_task config "task-001" with
      | Some { task_status = Masc_domain.Cancelled { cancelled_by; reason; _ }; _ } ->
        Alcotest.(check string) "actual operator" "operator-test" cancelled_by;
@@ -150,7 +153,7 @@ let test_operator_cancel_clears_owner_and_is_idempotent () =
      | Error message -> Alcotest.fail message);
     let committed = Workspace.read_backlog config in
     let retry = commit () in
-    Alcotest.(check bool) "retry is a no-op" true retry.Workspace.noop;
+    Alcotest.(check bool) "retry is a no-op" true (retry |> member "noop" |> to_bool);
     Alcotest.(check int) "retry does not write" committed.version
       (Workspace.read_backlog config).version)
 

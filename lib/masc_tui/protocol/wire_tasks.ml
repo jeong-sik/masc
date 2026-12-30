@@ -110,6 +110,23 @@ let encode_task_cancel ~task_id ~reason ~expected_workspace =
     @ reason_field
     @ [ ("expected_workspace", encode_expected_workspace expected_workspace) ])
 
+type cancellation = Cancellation_committed | Previously_cancelled
+
+let check_task_receipt ~task_id json =
+  let* ok = required_bool_field json "ok" in
+  let* received = required_string_field json "task_id" in
+  if ok && String.equal received (String.trim task_id)
+     && not (has_field json "error" || has_field json "error_code")
+  then Ok ()
+  else Error "The Task receipt does not confirm this submission."
+
+let decode_task_cancel ~task_id json =
+  let* () = check_task_receipt ~task_id json in
+  let* action = required_string_field json "action" in
+  let* noop = required_bool_field json "noop" in
+  if not (String.equal action "cancel") then Error "Expected a cancellation receipt."
+  else Ok (if noop then Previously_cancelled else Cancellation_committed)
+
 type task_transition_action =
   | Task_claim
   | Task_start
@@ -188,6 +205,12 @@ let encode_task_link_goal ~goal_id ~expected_workspace =
       ("goal_id", `String (String.trim goal_id));
       ("expected_workspace", encode_expected_workspace expected_workspace);
     ]
+
+let decode_task_link_goal ~task_id ~goal_id json =
+  let* () = check_task_receipt ~task_id json in
+  let* received = required_string_field json "goal_id" in
+  if String.equal received (String.trim goal_id) then Ok ()
+  else Error "The Task link names a different Goal."
 
 let require_task_nonblank field s =
   let trimmed = String.trim s in

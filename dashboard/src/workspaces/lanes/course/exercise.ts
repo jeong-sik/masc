@@ -8,6 +8,7 @@ const reason = {
   open: '열림 · 신호와 조건이 맞습니다.',
   closed: '닫힘 · 대기 인원 조건에 맞지 않습니다.',
   dynamic: '보류 · 조건을 확인할 수 없습니다.',
+  'links-unread': '보류 · 목표 연결을 읽지 못했습니다.',
   outside: '제외 · 이 사건에는 지정한 목표가 없습니다.',
   other: '제외 · 이 선이 받는 신호가 다릅니다.',
   upstream: '분기 입구에서 멈춰 이 선까지 오지 않았습니다.',
@@ -111,7 +112,10 @@ export function Exercise({
           ${lesson && html`<p><b>${result.judgment ? '판단 정답' : '판단 다시 보기'}</b> · ${lesson.why}</p>`}
         </div>
       `}
-      ${checked && html`<button type="button" className="pb-btn" onClick=${compare}>배선도에서 조건 비교 ↑</button>`}
+      ${checked && html`<div className="pc-actions">
+        <button type="button" className="pb-btn" onClick=${compare}>배선도에서 조건 비교 ↑</button>
+        <small>비교해도 내 답과 진도는 그대로입니다.</small>
+      </div>`}
     </form>
   `
 }

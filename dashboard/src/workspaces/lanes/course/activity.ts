@@ -37,16 +37,15 @@ export function activity(recipe: Recipe) {
   }
   const built = compose({ recipe, ports, ...selections, base: null, taken: [], goal: scope, panels: [], isAdmin: false })
   if (!built.ok) return built
-  const signal = lesson?.signal ?? routes[0]!.signal
-  const from = routes.find(row => row.signal === signal)?.source
-  if (!from) return { ok: false as const, reason: '이 예제의 시작 신호를 찾을 수 없습니다.' }
+  const start = lesson ? routes.find(row => row.signal === lesson.signal) : routes[0]
+  if (!start?.source) return { ok: false as const, reason: '이 예제의 시작 신호를 찾을 수 없습니다.' }
   const goal = recipe.id === '82' ? '' : scope
   const availability: Availability = recipe.id === '01' ? 'busy' : 'current'
   const idleGroups = new Set(built.added.flatMap(cable => gateLeaves(cable.gate)
     .flatMap(gate => gate.kind === 'group_has_idle' ? [gate.groupId] : [])))
   return {
     ok: true as const, recipe, lesson, selections, built, idleGroups, events: courseEvents(routes, ports),
-    ...traceEvent(built, ports, { signal, from }, goal, availability),
+    ...traceEvent(built, ports, { signal: start.signal, from: start.source }, goal, availability),
   }
 }
 

@@ -7,7 +7,7 @@ import { TrialRoute } from './trial-results'
 import type { Composition } from './wiring'
 
 type Change = ChangeEvent<HTMLSelectElement>
-const labels = { open: '열림', closed: '닫힘', dynamic: '판정 보류', outside: '목표 범위 밖' }
+const labels = { open: '열림', closed: '닫힘', dynamic: '판정 보류', outside: '목표 범위 밖', 'links-unread': '목표 연결 미확인' }
 
 export function ExampleEvent({ composition, ports, from, scope }: {
   readonly composition: Composition; readonly ports: Ports; readonly from: string; readonly scope: string

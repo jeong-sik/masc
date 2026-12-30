@@ -194,6 +194,7 @@
 .pc-course .pc-editor .pb-recipe-actions { padding: var(--sp-2); }
 .pc-course .pb-recipe-section a { text-decoration: underline; }
 .pc-compare { overflow-wrap: anywhere; }
+.pc-compare p { word-break: keep-all; }
 .pc-compare h3 { margin-inline-end: auto; }
 .pc-compare .pc-controls,
 .pc-deltas {
@@ -226,7 +227,7 @@
 }
 .pc-delta > span { color: var(--pb-ink-soft); }
 .pc-delta[data-after="open"] b { color: var(--pb-green); }
-.pc-delta:is([data-after="closed"], [data-after="outside"], [data-after="dynamic"], [data-after="upstream"]) b {
+.pc-delta:is([data-after="closed"], [data-after="outside"], [data-after="dynamic"], [data-after="links-unread"], [data-after="upstream"]) b {
   color: var(--pb-ochre);
 }
 .pc-delta:is(:hover, [data-highlighted="true"], [aria-pressed="true"]) {
@@ -251,6 +252,17 @@
   .pc-course .pc-browser .pb-recipe-pair { grid-template-columns: minmax(0, 1fr); }
   .pc-course .pc-box { padding: var(--sp-3); }
   .pc-course .pc-editor .pb-recipe-scroll { padding: var(--sp-2); }
+  .pc-compare .pc-wide { display: none; }
+  .pc-course .pc-compare .pc-stack { gap: var(--sp-2); }
+  .pc-course .pc-compare-bar .pb-btn {
+    flex: 0 1 auto;
+    font-size: var(--fs-13);
+    padding-inline: var(--sp-2);
+  }
+  .pc-controls label {
+    grid-template-columns: 4.4em minmax(0, 1fr);
+    align-items: center;
+  }
   .pc-deltas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pc-delta { padding-inline: var(--sp-2); }
 }

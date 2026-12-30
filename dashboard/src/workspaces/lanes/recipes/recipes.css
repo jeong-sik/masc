@@ -56,13 +56,15 @@
   max-width: 100%;
   border: 1px solid var(--pb-hairline-strong);
   border-radius: var(--radius-sm);
-  background: var(--pb-chassis-bg);
-  padding: var(--sp-2);
+  /* Keep the shared picker chevron and the space reserved for it. */
+  background-color: var(--pb-chassis-bg);
+  padding-block: var(--sp-2);
   font: inherit;
   font-size: var(--fs-14);
   color: var(--pb-ink);
   text-overflow: ellipsis;
 }
+.pb-recipes input:not([type="checkbox"]) { padding-inline: var(--sp-2); }
 .pb-recipes :is(button, summary, select):not(:disabled), .pb-recipe-check { cursor: pointer; }
 .pb-recipes :is(a, select, input, button, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--focus);

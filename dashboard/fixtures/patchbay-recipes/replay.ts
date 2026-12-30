@@ -161,7 +161,8 @@ const exercises = [...course, ...comparisons].map(({ task, input }, i) => {
         const id = cable.id + '/'
         switch (state) {
           case 'open': return [id + (cable === switchInput?.cable ? 'forward' : 'wake')]
-          case 'dynamic': return [id + (goal === null ? 'links_unread' : 'unread')]
+          case 'dynamic': return [id + 'unread']
+          case 'links-unread': return [id + 'links_unread']
           case 'closed': return [id + 'closed']
           case 'upstream':
           case 'outside':

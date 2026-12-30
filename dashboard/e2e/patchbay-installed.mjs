@@ -289,7 +289,7 @@ async function checkCourse(baseline, readback) {
   await preview.getByRole('button', { name: /내 답으로 돌아가기/ }).click()
   const restored = await course.locator('.pc-wire-card[data-verdict=open]').count()
   verify(check, () => {
-    assert.equal(entry, 'dynamic')
+    assert.equal(entry, 'links-unread')
     assert.equal(held, 1)
     assert.equal(opens, 0)
     assert.equal(restored, count)

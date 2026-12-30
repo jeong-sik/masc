@@ -45,6 +45,7 @@ export const verdictMeta: Readonly<Record<WireVerdict, { readonly mark: string; 
   open: { mark: '✓', label: '열림' },
   closed: { mark: '×', label: '닫힘' },
   dynamic: { mark: '?', label: '보류' },
+  'links-unread': { mark: '?', label: '목표 미확인' },
   outside: { mark: '⊘', label: '목표 제외' },
   other: { mark: '—', label: '다른 신호' },
   upstream: { mark: '↥', label: '입구에서 멈춤' },

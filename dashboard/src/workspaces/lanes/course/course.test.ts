@@ -138,6 +138,12 @@ describe('Patchbay course', () => {
     expect(wire('법무 검토').dataset.verdict).toBe('closed')
     expect(wire('법무 검토 · 대체').dataset.verdict).toBe('open')
     expect(wire('법무 검토').getAttribute('aria-pressed')).toBe('false')
+    fireEvent.change(page.getByTestId('course-goal'), { target: { value: 'unread' } })
+    expect(wire('법무 검토').dataset.verdict).toBe('closed')
+    expect(wire('법무 검토 · 대체').dataset.verdict).toBe('links-unread')
+    roster('current')
+    expect(wire('법무 검토').dataset.verdict).toBe('links-unread')
+    expect(wire('법무 검토 · 대체').dataset.verdict).toBe('closed')
     fireEvent.click(page.getByRole('button', { name: /내 답으로 돌아가기/ }))
     expect(document.activeElement).toBe(page.getByRole('status'))
     expect(page.getByRole('status').dataset.passed).toBe('true')
@@ -155,6 +161,13 @@ describe('Patchbay course', () => {
     fireEvent.click(lab.getByTestId('recipe-back'))
     fireEvent.click(lab.getByRole('button', { name: '이어서 실습하기' }))
     expect((lab.getByTestId('recipe-to-1') as HTMLSelectElement).value).toBe('keeper:desk-2')
+    fireEvent.change(lab.getByTestId('recipe-from-0'), { target: { value: 'group:ops.out.task_submitted' } })
+    fireEvent.change(lab.getByTestId('recipe-from-1'), { target: { value: 'keeper:ops-desk.out.task_submitted' } })
+    fireEvent.click(lab.getByTestId('recipe-trial'))
+    const active = () => lab.getByTestId('recipe-conditions').querySelectorAll('[data-effect="open"]').length
+    expect(active()).toBe(1)
+    fireEvent.change(lab.getByTestId('recipe-trial-from'), { target: { value: 'keeper:ops-desk.out.task_submitted' } })
+    expect(active()).toBe(2)
     expect(unsavedPatch()?.patch).toEqual(prior)
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -193,9 +206,9 @@ describe('Patchbay course', () => {
     const verdict = (role: string) => wireFor(page, role).dataset.verdict
     const entry = () => page.getByTestId('course-diagram-switch').dataset.verdict
     change('course-goal', 'unread')
-    expect(entry()).toBe('dynamic')
+    expect(entry()).toBe('links-unread')
     expect(verdict('수정 조정')).toBe('upstream')
-    expect(verdict('기술 책임')).toBe('dynamic')
+    expect(verdict('기술 책임')).toBe('links-unread')
     expect(verdict('통합 담당')).toBe('other')
     change('course-goal', 'elsewhere')
     expect(entry()).toBe('outside')
@@ -228,6 +241,21 @@ describe('Patchbay course', () => {
     act(() => { navigate(patchbayCoursePath('01')) })
     expect(page.queryByTestId('course-event')).toBeNull()
     expect(page.getByTestId('course-diagram').querySelector('[data-verdict]')).toBeNull()
+  })
+
+  it('hears a submission by a QA member on the workspace cable, without ringing the QA failure cable', () => {
+    const page = mount('25')
+    fireEvent.click(page.getByLabelText('정책 비교'))
+    fireEvent.click(page.getByRole('button', { name: '정답과 해설 확인' }))
+    fireEvent.click(page.getByRole('button', { name: /배선도에서 조건 비교/ }))
+    const signal = page.getByTestId('course-event') as HTMLSelectElement
+    fireEvent.change(signal, { target: { value: 'group:qa.out.task_submitted' } })
+    expect(signal.value).toBe('group:qa.out.task_submitted')
+    expect(wireFor(page, '정책 비교').dataset.verdict).toBe('open')
+    expect(wireFor(page, '예외 조사').dataset.verdict).toBe('other')
+    fireEvent.change(page.getByTestId('course-goal'), { target: { value: 'unread' } })
+    expect(wireFor(page, '정책 비교').dataset.verdict).toBe('links-unread')
+    expect(wireFor(page, '예외 조사').dataset.verdict).toBe('other')
   })
 
   it('recovers from an invalid lesson and keeps the exercise usable if storage is blocked', () => {

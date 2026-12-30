@@ -4527,7 +4527,9 @@ jobs:
           umask 077
           OUT="$RUNNER_TEMP/proof"
           PY="$RUNNER_TEMP/radio/bin/python"
-          "$PY" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_news_handoff.py addons/tests/test_radio_news_corrections.py addons/tests/test_radio_headlines.py 2>&1 | tee "$OUT/desk.log"
+          for suite in news_handoff news_corrections headlines; do
+            "$PY" -I scripts/ci/run_tests_without_skips.py "addons/tests/test_radio_${suite}.py" 2>&1 | tee -a "$OUT/desk.log"
+          done
           "$PY" -B -m unittest discover -v -s addons/tests -p 'test_radio_desk_*.py' 2>&1 | tee "$OUT/independent.log"
           grep -qx 'OK' "$OUT/independent.log"
           "$PY" -B -m unittest discover -v -s addons/tests -p 'test_radio_web.py' -k test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm 2>&1 | tee "$OUT/ffmpeg.log"

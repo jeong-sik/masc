@@ -158,7 +158,16 @@ class Desk(ScriptDeskCase):
         meta["air_seconds"]=current["duration"]
         meta["is_newsroom"]=now["is_newsroom"]
         if tag=="candidate":
-            self.assertEqual(voices[0]["samples"]/48000,current["duration"])
+            # The event clock stores two Unix timestamps. Check both the exact
+            # station length and every decoded PCM sample at the media clock.
+            nominal=voices[0]["samples"]/48000
+            meta["nominal"]=nominal
+            meta["epoch_error_s"]=current["duration"]-nominal
+            meta["actual_samples"]=round(current["duration"]*48000)
+            self.assertEqual(current["duration"],current["ends_at"]-current["started_at"])
+            self.assertEqual(current["ends_at"],current["started_at"]+nominal)
+            self.assertEqual(meta["actual_samples"],voices[0]["samples"])
+            self.assertLessEqual(abs(meta["epoch_error_s"]),math.ulp(current["started_at"]))
             self.assertEqual(hashlib.sha256((self.store.audio_dir/current["audio_file"]).read_bytes()).hexdigest(),voices[0]["sha256"])
             await deny("already_aired",**read)
         self.now=current["ends_at"]

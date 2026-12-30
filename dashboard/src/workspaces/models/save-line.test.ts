@@ -7,7 +7,7 @@ import { removeOrder, renameOrder, setContextCap } from './order-edits'
 import { replaceModel } from './replace-edit'
 import type { SaveAnswer } from './save'
 import { createSaveLine, isUnheard, withOut, type SaveLine, type Way } from './save-line'
-import { draftOf, withModel } from './step-draft'
+import { draftOf, withAdded, withModel } from './step-draft'
 import { useAsSpare } from './who-uses-edits'
 
 const MAIN = { kind: 'order', name: 'main' } as const
@@ -71,6 +71,21 @@ it('never retries a model listing on a different file even when the order itself
   expect((await line.save(add)).kind).toBe('gone')
   expect(server.sent.map(({ revision }) => revision)).toEqual(['r1'])
   expect(line.told.value).toBeNull()
+})
+
+it('retires a copied listing even after restoring its revision and removing its original step', async () => {
+  const settings = makeExample({ services: [...first.services, makeService('router', [makeAccount('desk', 0)], { kind: 'API' })] })
+  const { server, line } = begin(settings)
+  const source = new AbortController()
+  const listed = { model: 'nova', window: 32768, takesTools: true, takesImages: null, efforts: null, thinkingSwitch: false }
+  const ref = { service: 'router', model: 'nova' }
+  const picked = withModel(settings, null, { ...ref, listed, listedOn: { revision: settings.revision, changed: source.signal } })
+  const steps = withAdded(settings, [picked], ref, { effort: null, window: null, limit: null })
+  const copied = addSteps(MAIN, steps.slice(1))
+  expect(copied.draw(settings)).not.toBeNull()
+  source.abort()
+  expect((await line.save(copied)).kind).toBe('gone')
+  expect(server.sent).toHaveLength(0)
 })
 
 it('asks before it removes an order whose models somebody has changed meanwhile', async () => {

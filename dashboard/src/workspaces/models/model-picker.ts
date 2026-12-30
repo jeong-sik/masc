@@ -78,7 +78,7 @@ export function ModelPicker({ uses, calls, takesLimit = false, isPicked, onPick 
   const listId = useId()
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  const { listings, askForModels } = useListings(isBlocked ? null : stored.revision)
+  const { listings, changed, askForModels } = useListings(isBlocked ? null : stored.revision)
   const services = useMemo(() => indexModels(stored.services, listings), [stored.services, listings])
   const typed = readTyped(services, query)
   const groups = groupsFor(stored, now, services, { typed, uses, takesLimit }, calls)
@@ -108,7 +108,16 @@ export function ModelPicker({ uses, calls, takesLimit = false, isPicked, onPick 
   const press = (row: Row) => {
     setActive(row.id)
     if (row.kind === 'more') askForModels(row.account)
-    else onPick({ service: row.service, model: row.model, listed: row.listed ?? null, foundOn: row.foundOn ?? [] }, row.wanted)
+    else {
+      const listed = row.listed ?? null
+      const foundOn = row.foundOn ?? []
+      const fromListing = listed !== null || foundOn.length > 0
+      if (fromListing && changed.aborted) return
+      onPick({
+        service: row.service, model: row.model, listed, foundOn,
+        ...(fromListing && { listedOn: { revision: stored.revision, changed } }),
+      }, row.wanted)
+    }
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (!isUnmodifiedKeyDown(event)) return

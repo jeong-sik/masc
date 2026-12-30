@@ -38,7 +38,7 @@ export interface ModelRef {
   /** The accounts that have said they have it, for a model nobody else lists. */
   readonly foundOn?: readonly string[]
   /** The settings the account listing came from, including a description copied from a sibling step. */
-  readonly listedOn?: string
+  readonly listedOn?: { readonly revision: string; readonly changed?: AbortSignal }
 }
 
 export interface StepDraft extends ModelRef {
@@ -114,7 +114,7 @@ export function withModel(settings: ModelSettings, before: StepDraft | null, ref
     listed,
     foundOn,
     ...(ref.listedOn !== undefined || listed !== null || foundOn.length > 0
-      ? { listedOn: ref.listedOn ?? settings.revision } : {}),
+      ? { listedOn: ref.listedOn ?? { revision: settings.revision } } : {}),
     effort: before !== null && before.effort !== null && takesEffort(thinks, before.effort) ? before.effort : null,
     thinking: thinks.thinkingSwitch ? before?.thinking ?? null : null,
     accounts: isSameService ? before.accounts : null,
@@ -177,7 +177,8 @@ export function withKnownTools(settings: ModelSettings, draft: StepDraft): StepD
 
 /** A model name on an account is only evidence for the file used to ask it. */
 export const needsListing = (settings: ModelSettings, draft: StepDraft): boolean =>
-  draft.listedOn !== undefined && (draft.listedOn !== settings.revision || typeof settings.changedRevision === 'string')
+  draft.listedOn !== undefined && (draft.listedOn.changed?.aborted === true ||
+    draft.listedOn.revision !== settings.revision || typeof settings.changedRevision === 'string')
 
 /** A saved declaration or a person's explicit answer can satisfy a requirement.
  * A negative answer stays negative when a job is changed to a Keeper order. */
@@ -192,7 +193,8 @@ const callsOf = ({ service, model }: ModelRef) => (step: ModelRef): boolean => s
 
 /** Keep the source of a shared description even after its original step is removed. */
 function sharing(draft: StepDraft, from: StepDraft): StepDraft {
-  if (draft.listedOn !== undefined && from.listedOn !== undefined && draft.listedOn !== from.listedOn) return draft
+  if (draft.listedOn?.changed?.aborted || from.listedOn?.changed?.aborted) return draft
+  if (draft.listedOn && from.listedOn && draft.listedOn.revision !== from.listedOn.revision) return draft
   return { ...draft, described: from.described, ...(from.listedOn !== undefined && { listedOn: from.listedOn }) }
 }
 

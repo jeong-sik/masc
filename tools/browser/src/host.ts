@@ -5,6 +5,7 @@
 // carries the script's protocol messages. Its own session in a page only hears
 // of dialogs: one can stay open after the script that caused it has ended.
 import { createHash } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import { chmod, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { type Server, type Socket, createServer } from 'node:net'
 import { platform } from 'node:os'
@@ -13,7 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { type Running, startChromium } from './chromium.ts'
 import { type Fields, type Json, SdkError, reason, toWire } from './errors.ts'
 import { type Home, findChromium, hasScreen } from './place.ts'
-import { type Point, OUTSIDE, STEP_MS, between, entry } from './pointer.ts'
+import { type Point, approach } from './pointer.ts'
 import type { Channel, Message } from './protocol.ts'
 import { type Options, snapshot } from './snapshot.ts'
 import { PROFILE, Space, type Stored, type Tab, stored } from './space.ts'
@@ -29,8 +30,8 @@ const FIRST_FRAME_MS = 10_000
 const SNAPSHOT_MS = 14_000
 /** How long a page may take to say whether it is shown. One that a dialog stops does not say it. */
 const SHOWN_MS = 500
-/** How long a page may take to say what lies at a point, or to take a step of the mouse. */
-const POINTED_MS = 500
+/** The protocol's number for a message that was not carried out. */
+const REFUSED = -32000
 const BLANK = 'about:blank'
 
 const within = <T>(limit: number, work: Promise<T>, late: () => T): Promise<T> => Promise.race([work, delay(limit, undefined, { ref: false }).then(late)])
@@ -54,6 +55,8 @@ export class Host {
   readonly #callers = new Set<Caller>()
   /** Where the mouse was last, by the page or the frame of another site that it was in. */
   readonly #mouse = new Map<string, Point>()
+  /** Says the page in which a dialog opens. */
+  readonly #dialogs = new EventEmitter()
   /** The page that a download of another tab belongs to. */
   readonly #downloads = new Map<string, string>()
   readonly #program: Program
@@ -130,7 +133,7 @@ export class Host {
 
   async #watch(tab: Tab): Promise<string> {
     const sessionId = await this.#protocol.watch(tab.targetId, ({ method, params }) => {
-      if (method === 'Page.javascriptDialogOpening') tab.dialog = params ?? {}
+      if (method === 'Page.javascriptDialogOpening') { tab.dialog = params ?? {}; this.#dialogs.emit(tab.targetId) }
       if (method === 'Page.javascriptDialogClosed') tab.dialog = undefined
     })
     // In force once the browser has read it, which is before anything that is sent later.
@@ -342,61 +345,28 @@ export class Host {
         const covered = [...space.tabs].some(other => !other.alone) && await within(SHOWN_MS, this.#ask(tab, 'document.visibilityState').catch(() => undefined), () => undefined) === 'hidden'
         if (!covered) { channel.answer(message, { result: {} }); return }
       }
-      if (method === 'Input.dispatchMouseEvent' && page !== undefined) {
-        const target = await this.#approach(page, channel, message)
-        channel.send(message, target === undefined ? undefined : () => this.#mouse.set(page.targetId, target))
-      } else channel.send(message)
+      if (method === 'Input.dispatchMouseEvent' && inside !== undefined && !page?.dialog) await this.#point(caller, channel, message, inside, page)
+      else channel.send(message)
     } catch (error) { caller.tell({ refused: toWire(error) }) }
   }
-  /** Brings the mouse near to where a script puts it, past what lies between. */
-  async #approach(page: Tab, channel: Channel, { params = {}, sessionId }: Message): Promise<Point | undefined> {
-    const { type, x, y, buttons } = params
-    if (typeof x !== 'number' || typeof y !== 'number' || sessionId === undefined) return undefined
-    const { targetId } = page
-    const refuse = () => new SdkError('The page or pointer target changed during the move', 'EGO_WEB_CONTENTS_UNAVAILABLE')
-    const live = () => {
-      if (page.dialog) throw new SdkError('Answer the JavaScript dialog before continuing', 'EGO_PAGE_DIALOG_OPENED')
-      if (this.#tabs.get(targetId) !== page || !this.#protocol.owns(channel, sessionId)) throw refuse()
+  /** Brings the mouse to where a script puts it, past what lies between. */
+  async #point(caller: Caller, channel: Channel, message: Message, targetId: string, tab: Tab | undefined): Promise<void> {
+    const { params = {}, sessionId } = message, { type, x, y, buttons } = params
+    if (typeof x !== 'number' || typeof y !== 'number') { channel.send(message); return }
+    const reached = (point: Point | undefined) => { if (point) this.#mouse.set(targetId, point); else this.#mouse.delete(targetId) }
+    // A drag goes the way that the script gave it: what it passes can take what it carries.
+    if (type === 'mouseMoved' && !buttons) {
+      const dialog = new AbortController(), stop = () => { dialog.abort() }
+      if (tab) this.#dialogs.once(tab.targetId, stop)
+      const refusal = await approach(params, { x, y }, { ask: (method, asked) => this.#protocol.send(method, asked, sessionId), from: this.#mouse.get(targetId), reached, dialog: dialog.signal })
+      if (tab) this.#dialogs.off(tab.targetId, stop)
+      // The script hears of the dialog in its own session, which has to come before the refusal. This answer comes after it.
+      if (dialog.signal.aborted) await this.#protocol.send('Browser.getVersion').catch(() => undefined)
+      if (refusal !== undefined) { channel.answer(message, { error: { code: REFUSED, message: refusal } }); return }
+      // A person can have taken the space meanwhile.
+      this.#controlled(caller)
     }
-    live()
-    const to = { x, y }, way = between(this.#mouse.get(targetId) ?? entry(to), to)
-    // Preserve the script's path when it holds a button down.
-    if (type !== 'mouseMoved' || buttons || way.length === 0) return to
-    const send = (method: string, args: Fields = {}) =>
-      within(POINTED_MS, this.#protocol.send(method, args, sessionId), () => { live(); throw refuse() })
-    const loader = async () => {
-      const tree = (await send('Page.getFrameTree'))['frameTree'] as { frame?: { loaderId?: string } } | undefined
-      return tree?.frame?.loaderId
-    }
-    const location = async () =>
-      (await send('DOM.getNodeForLocation', { x: Math.round(x), y: Math.round(y) }))['backendNodeId']
-    const document = await loader()
-    if (!document) throw refuse()
-    const before = await location()
-    if (typeof before !== 'number') throw refuse()
-    const verify = async () => {
-      live()
-      if (await loader() !== document) throw refuse()
-      live()
-    }
-    const move = async (point: Point) => {
-      await verify()
-      await send('Input.dispatchMouseEvent', { ...params, ...point })
-      this.#mouse.set(targetId, point)
-    }
-    for (const point of way) {
-      await move(point)
-      await delay(STEP_MS)
-    }
-    await verify()
-    // Leaving the page closes a temporary menu. The original node must be
-    // under the target again before the script gets to send its final move.
-    if (await location() !== before) {
-      await move(OUTSIDE)
-      if (await location() !== before) throw refuse()
-    }
-    await verify()
-    return to
+    channel.send(message, () => { reached({ x, y }) })
   }
   /** Does what a dialog keeps a page from doing, and says whether it did. The page answers nothing until the dialog is gone. */
   async #beside(channel: Channel, message: Message, tab: Tab, dialog: Fields): Promise<boolean> {

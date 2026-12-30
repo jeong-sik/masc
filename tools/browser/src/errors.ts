@@ -5,7 +5,7 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 export type Fields = { [key: string]: Json | undefined }
 
 export type Code = 'EGO_BROWSER_UNAVAILABLE' | 'EGO_INVALID_ARGUMENT' | 'EGO_OPERATION_FAILED' | 'EGO_PROFILE_NOT_FOUND' | 'EGO_SNAPSHOT_FAILED'
-  | 'EGO_PAGE_DIALOG_OPENED' | 'EGO_TASK_SPACE_INACTIVE' | 'EGO_TASK_SPACE_NOT_FOUND' | 'EGO_TASK_SPACE_NOT_SELECTED' | 'EGO_TASK_SPACE_USER_IN_CONTROL' | 'EGO_WEB_CONTENTS_UNAVAILABLE'
+  | 'EGO_TASK_SPACE_INACTIVE' | 'EGO_TASK_SPACE_NOT_FOUND' | 'EGO_TASK_SPACE_NOT_SELECTED' | 'EGO_TASK_SPACE_USER_IN_CONTROL' | 'EGO_WEB_CONTENTS_UNAVAILABLE'
 
 export class SdkError extends Error {
   readonly code: Code

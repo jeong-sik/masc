@@ -151,13 +151,11 @@ export class Channel {
   }
   /** Answers a message without asking the browser. */
   answer({ id, sessionId }: Message, answer: Message): void { this.#heard({ ...answer, ...(id === undefined ? {} : { id }), ...(sessionId === undefined ? {} : { sessionId }) }) }
-  send(message: Message, onSuccess?: () => void): void {
+  /** Sends a message of the script, and says when the browser has carried it out. */
+  send(message: Message, done: () => void = () => undefined): void {
     const { method, params, sessionId = this.root } = message
     if (!this.#protocol.owns(this, sessionId)) { this.answer(message, { error: NO_SESSION }); return }
-    const answered = ({ result, error }: Message) => {
-      if (!error) onSuccess?.()
-      this.answer(message, error ? { error } : { result: result ?? {} })
-    }
+    const answered = ({ result, error }: Message) => { if (!error) done(); this.answer(message, error ? { error } : { result: result ?? {} }) }
     if (method === 'egoAutomated.enable') { this.#hide(sessionId, () => { answered({}) }); return }
     if (method === 'egoAutomated.disable') { this.#show(sessionId, () => { answered({}) }); return }
     const hidden = this.#hidden.has(sessionId)

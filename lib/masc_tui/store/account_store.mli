@@ -28,6 +28,9 @@ type verification_request = private {
   request_id : int;
 }
 
+val verification_target : verification_request -> Wire_account.Verification.request
+(** The body to send and compare with the reply. The local attempt stays local. *)
+
 type verification
 
 type t = {

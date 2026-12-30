@@ -7,14 +7,16 @@ module Receipt = Account.Verification
 
 let model = "requested.v2"
 let runtime_id = "mine.requested.v2"
-let decode = Account.decode_account_verify_response
+let expected : Receipt.request =
+  { provider_account_id = "mine"; model; effort = Some "high"; thinking = Some false }
+let decode = Account.decode_account_verify_response ~expected
 
 let measure run =
   Verify.For_testing.measure ~runtime_id ~selected_model:"selected"
     ~challenge:"loopback-challenge" ~run
 ;;
 
-let body verification runtime = `Assoc ["verification", verification; "runtime", runtime]
+let body verification runtime = Receipt.answer_json expected ~verification ~runtime
 
 let read json =
   match decode json with
@@ -66,7 +68,16 @@ let test_record () =
   refuse (body (replace verification "observed_model" `Null) runtime);
   refuse (body (replace verification "model" `Null) runtime);
   refuse (body verification (replace runtime "record" (`String "unknown")));
-  refuse (`Assoc ["verification", verification; "runtime", runtime; "runtime", `Null])
+  refuse (`Assoc ["verification", verification; "runtime", runtime]);
+  refuse (`Assoc ["request", Receipt.request_json expected; "verification", verification;
+                   "runtime", runtime; "runtime", `Null]);
+  List.iter (fun other ->
+    refuse (Receipt.answer_json other ~verification ~runtime))
+    [ { expected with provider_account_id = "theirs" }; { expected with model = "different" };
+      { expected with thinking = None }; { expected with thinking = Some true };
+      { expected with effort = Some "low" }; { expected with effort = None } ];
+  let repeated = `Assoc (("model", `String model) :: Yojson.Safe.Util.to_assoc (Receipt.request_json expected)) in
+  refuse (replace (body verification runtime) "request" repeated)
 ;;
 
 let test_failure () =
@@ -75,6 +86,7 @@ let test_failure () =
     Error (Verify.Provider_rejected "private account path")) in
   let verification = Verify.to_member_json measured in
   let failed = read (body verification `Null) in
+  refuse (Receipt.answer_json { expected with provider_account_id = "theirs" } ~verification ~runtime:`Null);
   check bool "tool ran before refusal" true failed.tool_called;
   (match failed.outcome with
    | Receipt.Refused { code; _ } -> check string "typed refusal" "provider_rejected" (Receipt.code_name code)

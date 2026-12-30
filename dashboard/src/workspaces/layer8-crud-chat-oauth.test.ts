@@ -431,6 +431,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       if (url === '/api/v1/setup/accounts/verify' && init?.method === 'POST') {
         verifyBodies.push(JSON.parse(String(init.body)))
         return jsonResponse({
+          request: { provider_account_id: 'login-77', model: 'gpt-5-codex', effort: null, thinking: null },
           verification: {
             schema: 'masc.runtime_verification.v1',
             runtime_id: 'login-77.gpt-5-codex',

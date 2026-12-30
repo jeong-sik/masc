@@ -859,7 +859,14 @@ let verify ~person ~base_path ~body request reqd =
             | Some recorded -> Ok recorded
             | None -> make_runtime person ~asked prepared |> uncoded in
           Ok (Verification.recorded_json ~runtime_id:(Authz_types.Runtime_id.to_string prepared.runtime_id) recorded) in
-      Ok (`Assoc [ "verification", Runtime_verification.to_member_json result; "runtime", runtime ])) in
+      let checked : Verification.request =
+        { provider_account_id = Authz_types.Provider_account_id.to_string prepared.provider_account_id
+        ; model = asked.model
+        ; effort = Option.map Effort.to_string asked.effort
+        ; thinking = asked.thinking
+        }
+      in
+      Ok (Verification.answer_json checked ~verification:(Runtime_verification.to_member_json result) ~runtime)) in
   match answer with
   | Error (status, message, code) -> respond ?code ~status ~request reqd message
   | Ok json -> Http.Response.json_value ~request ~extra_headers:["cache-control", "no-store"] json reqd

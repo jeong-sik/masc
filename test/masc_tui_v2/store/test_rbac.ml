@@ -1469,18 +1469,21 @@ let test_provider_verification_lifetime () =
     | None -> fail "no verification request"
     | Some (request, body) ->
         check bool "local generation stays off the wire" true
-          (body = Wire_account.encode_account_verify ~provider_account_id:"mine" ~model:"model"
-             ~effort:None ~thinking:None);
+          (body = Wire_account.Verification.request_json
+             { provider_account_id = "mine"; model = "model"; effort = None; thinking = None });
         request, sent
   in
   let answer record =
     let json = Yojson.Safe.from_string (Printf.sprintf {|
-      {"verification":{"schema":"masc.runtime_verification.v1","runtime_id":"mine.model",
+      {"request":{"provider_account_id":"mine","model":"model","effort":null,"thinking":null},
+       "verification":{"schema":"masc.runtime_verification.v1","runtime_id":"mine.model",
        "model":"model","observed_model":"served","status":"verified",
        "checks":{"response":true,"tool_called":true,"tool_roundtrip":true},"failure":null},
        "runtime":{"runtime_id":"mine.model","record":%S}}
     |} record) in
-    match Wire_account.decode_account_verify_response json with
+    let expected : Wire_account.Verification.request =
+      { provider_account_id = "mine"; model = "model"; effort = None; thinking = None } in
+    match Wire_account.decode_account_verify_response ~expected json with
     | Ok answer -> answer
     | Error detail -> fail detail
   in

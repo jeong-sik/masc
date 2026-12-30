@@ -22,6 +22,10 @@ type verification_request = {
   request_id : int;
 }
 
+let verification_target { subject; model; effort; thinking; request_id = _ } : Wire_account.Verification.request =
+  { provider_account_id = String.trim subject.provider_account_id;
+    model = String.trim model; effort; thinking }
+
 module Pending = Map.Make (Int)
 
 type verification =

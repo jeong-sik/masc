@@ -72,9 +72,23 @@ let request_of_json json =
   Ok { provider_account_id; model; effort; thinking }
 ;;
 
-let of_json json =
+let answer_json request ~verification ~runtime =
+  `Assoc ["request", request_json request; "verification", verification; "runtime", runtime]
+;;
+
+let of_json ~expected json =
   let open Json_decode_fields in
-  let* _ = object_fields ~context:"account check" ~required:["verification"; "runtime"] json in
+  let* _ = object_fields ~context:"account check" ~required:["request"; "verification"; "runtime"] json in
+  let* checked = required_member json "request" in
+  let* checked = request_of_json checked in
+  let* () =
+    if String.equal checked.provider_account_id expected.provider_account_id
+       && String.equal checked.model expected.model
+       && Option.equal String.equal checked.effort expected.effort
+       && Option.equal Bool.equal checked.thinking expected.thinking
+    then Ok ()
+    else Error "account check was for a different account or model selection"
+  in
   let* verification = required_member json "verification" in
   let* report = Wire.member_of_json verification in
   let* runtime = required_member json "runtime" in

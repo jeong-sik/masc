@@ -1,6 +1,9 @@
 // What the server's answer to the check of a model reads as.
 import { describe, expect, it } from 'vitest'
-import { readChecked } from './account-check'
+import { readChecked as decode } from './account-check'
+
+const request = { provider_account_id: 'acct_1', model: 'claude-sonnet-5', effort: 'high', thinking: false }
+const readChecked = (json: unknown) => decode(json, request)
 
 const schema = 'masc.runtime_verification.v1'
 const verification = (status: string, failure: unknown) => ({
@@ -8,6 +11,7 @@ const verification = (status: string, failure: unknown) => ({
   checks: { response: false, tool_called: false, tool_roundtrip: false }, failure,
 })
 const passedBody = (record = 'made') => ({
+  request,
   verification: {
     ...verification('verified', null),
     model: 'configured-alias',
@@ -19,6 +23,7 @@ const passedBody = (record = 'made') => ({
 const failedBody = (code = 'rate_limited', status = 'failed', message: unknown = 'The provider is rate limiting this account.') => {
   const report = verification(status, { code, message, detail: null })
   return {
+    request,
     verification: code === 'tool_result_not_consumed'
       ? { ...report, observed_model: 'served', checks: { response: true, tool_called: true, tool_roundtrip: false } }
       : report,
@@ -27,6 +32,22 @@ const failedBody = (code = 'rate_limited', status = 'failed', message: unknown =
 }
 
 describe('reading the answer of a check', () => {
+  it.each([
+    undefined,
+    { ...request, provider_account_id: 'acct_2' },
+    { ...request, model: 'configured-alias' },
+    { ...request, effort: null },
+    { ...request, effort: 'low' },
+    { ...request, thinking: true },
+    { ...request, thinking: null },
+    { ...request, thinking: undefined },
+    { ...request, unsupported: true },
+  ])('does not credit another request with the result of this check %#', checked => {
+    for (const body of [passedBody(), failedBody()]) {
+      expect(readChecked({ ...body, request: checked })).toBeNull()
+    }
+  })
+
   it('reads a call that passed, and whether it made the Runtime', () => {
     expect([readChecked(passedBody('made')), readChecked(passedBody('existing'))]).toEqual([
       { kind: 'passed', made: true, selectedModel: 'configured-alias', observedModel: 'served-model' },
@@ -76,6 +97,9 @@ describe('reading the answer of a check', () => {
 
   it.each([
     ['no object', 'verified'],
+    ['a contradiction outside the report', { ...passedBody(), ok: false }],
+    ['a contradiction inside the report', { ...passedBody(), verification: { ...passedBody().verification, error: 'refused' } }],
+    ['a failed record', { ...passedBody(), runtime: { ...passedBody().runtime, recorded: false } }],
     ['no verification', { runtime: null }],
     ['another schema', { ...passedBody(), verification: { ...verification('verified', null), schema: 'masc.runtime_verification.v2' } }],
     ['a pass with a failure', { ...passedBody(), verification: verification('verified', { code: 'timed_out', message: 'late' }) }],

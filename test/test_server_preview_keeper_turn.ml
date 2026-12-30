@@ -2607,7 +2607,15 @@ tools-support = false
             Yojson.Safe.Util.(answer |> member "verification" |> member "failure" |> member "code")
             = `String "tools_not_declared");
           let verify_body = asks "anthropic/claude-sonnet-5" (`String "high") in
+          let check_request answer =
+            let module Verification = Runtime_verification_account in
+            let expected = Verification.request_of_json (Yojson.Safe.from_string verify_body) in
+            let actual = Verification.request_of_json (Yojson.Safe.Util.member "request" answer) in
+            Alcotest.(check bool) "the check identifies the account and all model choices" true
+              (Result.is_ok expected && expected = actual)
+          in
           let v401 = run_verify verify_body in
+          check_request v401;
           (match v401 with
            | `Assoc fields ->
              (match List.assoc_opt "verification" fields, List.assoc_opt "runtime" fields with
@@ -2636,6 +2644,7 @@ tools-support = false
           reply_status := 200;
           observed_requests := [];
           let v200 = run_verify verify_body in
+          check_request v200;
           (match v200 with
            | `Assoc fields ->
              (match List.assoc_opt "verification" fields, List.assoc_opt "runtime" fields with
@@ -2669,6 +2678,7 @@ tools-support = false
           Alcotest.(check int) ("rotate HTTP key: " ^ rep_reply.R.body) 200 (R.status_code rep_reply.R.status);
           observed_requests := [];
           let v200_rot = run_verify verify_body in
+          check_request v200_rot;
           (match v200_rot with
            | `Assoc fields ->
              (match List.assoc_opt "verification" fields, List.assoc_opt "runtime" fields with

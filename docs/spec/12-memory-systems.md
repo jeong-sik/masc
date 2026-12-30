@@ -386,6 +386,62 @@ identity. A recorded support gain or loss counts as a change to an existing
 claim. An initial creation appears under recent activity. Dive opens the
 existing relationship views.
 
+## Background model usage
+
+`Memory_lane_usage` counts the Exact slot observations made inside each
+memory producer's walk. The server publishes these process counters through
+its existing OpenTelemetry metric source. Export requires a configured
+collector. The full operator read `GET /health?full=1` also returns the
+same counters in `memory_model_usage`, even with export disabled. The
+public and short health responses omit this section.
+
+`visits` and `tokens` are arrays of labelled rows with a numeric `count`.
+Only known label keys and values for the two counters appear. An absent
+series or a startup zero without labels says nothing about usage. Compare
+deltas for the same process lifetime. Restarts reset the counters. Each
+family is read separately. A read may cross a visit or token update. The
+section is diagnostic and does not change the health grade.
+
+| Lane | Operation |
+| --- | --- |
+| `librarian_memory` | `read_range`, `read_item_alone`, `make_room`, `molt` |
+| `workspace_memory_curator` | `plan_search`, `classify` |
+
+Both counters use `lane`, `operation`, `transport` (`http` or `cli`) and
+`outcome`. A narrower batch or a second candidate can incur its own cost.
+
+| Outcome | Evidence |
+| --- | --- |
+| `accepted` | The response passed domain validation. A later commit can still lose a race. |
+| `rejected` | The lane declined a parsed answer, including a CLI response. |
+| `output_limit` | The HTTP provider reported an output stop, including when it returned no visible content. Count only the usage it reported. |
+| `held` | The walk passed a CLI candidate until a provider-stated time. This visit contributes to `not_dispatched` only. |
+| `not_admitted` | The HTTP candidate was declined before dispatch. |
+| `failed` | Another failure occurred, such as invalid JSON or a missing client. |
+| `unresolved` | The capture lacks a terminal verdict. |
+
+- `masc_keeper_memory_model_visits_total` adds `coverage`. For the observed
+  dispatches, compare `reported` to the sum of `reported` and `unreported`.
+  Track `not_dispatched` separately. A CLI dispatch means the local client
+  was invoked. Its remote usage is unknown. Slots filtered before a walk
+  contribute no observation. Even within a walk, the capture records a
+  full HTTP slot and a held CLI slot, but omits held HTTP slots, full CLI
+  slots, clients with unpublished seats and invalid HTTP declarations that
+  never enter a flow. Do not compare `not_dispatched` rates across transports.
+- `masc_keeper_memory_model_tokens_total` adds `field`. It counts only
+  decoded usage, including usage from semantically rejected answers. Read
+  `input`, `output`, `cache_read` and `cache_creation` separately. Providers
+  can include cached tokens in input. Missing reports contribute no sample.
+  Exact needs both input and output counts for a subtotal. An incomplete
+  report contributes to `unreported` even if it names one count. An absent
+  cache field in a decoded report can normalize to zero. Reusing a remembered
+  refusal without dispatch contributes no new token usage.
+
+These best-effort counters measure neither the Keeper turn prompt nor the
+separate working-context Librarian. They carry no prompt, query, identity
+of a Keeper or account, route, or price. They cannot attribute spend to a
+Task or establish that an agent made a better decision.
+
 ## Shared Wiki System
 
 MASC provides a workspace-shared Wiki under `<base-path>/.masc/wiki/` (`lib/tool_wiki.ml`, `lib/wiki_page.ml`, and `lib/wiki_lint.ml`,

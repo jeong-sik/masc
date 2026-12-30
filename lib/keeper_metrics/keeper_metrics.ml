@@ -167,6 +167,8 @@ type t =
   | WorkingStateNotCarried      (* counter: an official client left the Librarian working state out, because carried in front of the range it would have displaced atoms it does not cover *)
   | WorkspaceMemoryBriefingBytes (* gauge: World Memory digest bytes observed at the keeper turn boundary *)
   | WorkspaceMemoryLedgerClaims  (* gauge: classified ledger claim count observed at the keeper turn boundary *)
+  | MemoryModelVisits  (* Slot visits for memory writing and shared classification, by usage coverage. *)
+  | MemoryModelTokens  (* Reported token fields from those visits, including rejected answers. *)
   | LibrarianLateAnswers        (* counter: Librarian answers that arrived after their ask had stopped being the writer's current one, by keeper; none is committed *)
   | LibrarianRoomOutcomes       (* counter: how each Librarian question that makes room ended, by keeper and outcome; only an answer that changes Memory or the working state writes a line *)
 [@@deriving enumerate]
@@ -347,6 +349,8 @@ let to_string = function
   | WorkingStateNotCarried -> "masc_keeper_librarian_working_state_not_carried_total"
   | WorkspaceMemoryBriefingBytes -> "masc_keeper_workspace_memory_briefing_bytes"
   | WorkspaceMemoryLedgerClaims -> "masc_keeper_workspace_memory_ledger_claims"
+  | MemoryModelVisits -> "masc_keeper_memory_model_visits_total"
+  | MemoryModelTokens -> "masc_keeper_memory_model_tokens_total"
   | LibrarianLateAnswers -> "masc_keeper_librarian_late_answers_total"
   | LibrarianRoomOutcomes -> "masc_keeper_librarian_room_outcomes_total"
 ;;
@@ -402,7 +406,7 @@ let collection = function
   | WireCaptureWriteFailures | WireCaptureRecordSkipped | TurnBoundaryFailures
   | TurnLogAppendFailures | TurnLogOpenCloseFailures
   | HistoryFragmentFailures | WorkingStateNotCarried | WorkspaceMemoryBriefingBytes
-  | WorkspaceMemoryLedgerClaims
+  | WorkspaceMemoryLedgerClaims | MemoryModelVisits | MemoryModelTokens
   | LibrarianLateAnswers | LibrarianRoomOutcomes -> Metric_store
 ;;
 

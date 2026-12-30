@@ -18,6 +18,40 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
 | `stopped` | 저장소가 멈춤 | 멈춘 이유를 확인하고 `available_acts`에 있는 조치를 고른다. |
 | `retired` | writer가 끝남 | 이 writer는 더 받지 않는다. |
 
+### 읽지 않은 턴이 있고 `asking`이 이어질 때
+
+`/health?full=1`의 `librarian.keepers[].row`에서 `asking.since`는 현재 질문을
+시작한 시각이다. 자리를 기다리는 시간도 포함하므로 모델이 그만큼 실행됐다고
+볼 수 없다. `last_read`는 이전 읽기의 결과다. `last_read.slots`에 남은 결과와
+지금 묻고 있는 질문을 구별한다. `request.kind`가 `behind`이면
+[마지막 요청에서 빠진 구간](#요청의-시작-위치를-비교할-수-없는-경우)이
+있다. 해당 결정을 이어 가기 전에 원래 대화를 확인한다.
+
+- `not_called`인 후보는 당시 호출되지 않았다. 모델 화면에서 해당 후보의 사용
+  한도와 재개 시각, 공유하는 실행 자리와 대기열을 확인한다. 현재 상태만으로
+  지난 호출이 보류된 이유를 확정할 수 없다.
+- `last_read.ended`가 `lane`이면 `one_item`이 한 항목을 물었는지 나타낸다.
+  `true`일 때는 기억을 함께 보냈을 수도 있다. `refused_not_all_sized`는
+  항상 한 항목을 물은 결과이며 `one_item`과 `silent` 필드가 없다.
+  거절이 확인된 후보 중 하나 이상이 크기를 밝히지 않았다.
+- `output_over_reserve`는 제공자가 출력 한도로 답변을 끝냈다는 뜻이다.
+  `input_too_large`와 구별한다. 여러 항목을 읽던 중에는 범위를 좁혀 다시
+  물을 수 있다. 한 항목까지 좁혔다면 같은 질문과 후보에 대해 이미 확인한
+  크기 거절을 다시 표시할 수 있다. 표시 횟수로 새 호출 수를 세지 않는다.
+  한도에 닿았다는 이유로 항목을 건너뛰거나 기억을 지우지 않는다.
+- `lost`에는 전송 실패와 요청을 보내기 전의 시간 초과, 원인을 분류하지 못한
+  실패 등이 포함된다. 제공자가 요청을 받았는지는 이 값만으로 확인할 수 없다.
+- [모델 호출 집계](../spec/12-memory-systems.md#background-model-usage)에서 같은
+  프로세스의 `output_limit` 증가량과 보고된 입력·출력을 함께 본다. 보고하지 않은
+  토큰을 `max_output_tokens`로 대신하지 않는다. 대기 중인 질문에는 실행이
+  끝난 뒤에야 관측이 추가된다.
+- 관리자 세션으로 `/health?full=1`의 `memory_model_usage`를 읽는다.
+  외부 수집기가 없어도 `visits`와 `tokens`에 같은 프로세스 누계가 나온다.
+  각 배열에서 `lane`, `operation`, `transport`, `outcome`과 각각의 `coverage`
+  또는 `field`가 같은 행의 `count`를 비교한다. 프로세스가 재시작되면 새로
+  측정한다. 두 배열과 개별 수치는 따로 갱신되므로 한 번에 읽은 차이를
+  한 질문의 비용이나 청구액으로 해석하지 않는다.
+
 ### 읽지 않은 턴이 있고 모델에 묻지 않을 때
 
 1. `runtime.toml`의 `[memory_os]`에서 `librarian`을 확인한다.

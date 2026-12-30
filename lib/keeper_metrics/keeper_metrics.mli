@@ -159,6 +159,8 @@ type t =
   | WorkingStateNotCarried
   | WorkspaceMemoryBriefingBytes (* gauge: World Memory digest bytes observed at the keeper turn boundary *)
   | WorkspaceMemoryLedgerClaims  (* gauge: classified ledger claim count observed at the keeper turn boundary *)
+  | MemoryModelVisits  (* Slot visits for memory writing and shared classification, by usage coverage. *)
+  | MemoryModelTokens  (* Reported token fields from those visits, including rejected answers. *)
   | LibrarianLateAnswers        (* counter: Librarian answers that arrived after their ask had stopped being the writer's current one, by keeper; none is committed *)
   | LibrarianRoomOutcomes       (* counter: how each Librarian question that makes room ended, by keeper and outcome; only an answer that changes Memory or the working state writes a line *)
 

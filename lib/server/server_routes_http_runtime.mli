@@ -94,7 +94,7 @@ val make_health_json :
     [operator_action_reasons] /
     [keeper_fibers] / [fd_observation] / [fd_accountant] / [disk_observation] /
     [keeper_fleet_safety] / [publication_recovery_activation] /
-    [keeper_reaction_ledger] / [paused_keepers] /
+    [keeper_reaction_ledger] / [librarian] / [memory_model_usage] / [paused_keepers] /
     [keeper_config_error_count] / [keeper_config_errors] /
     [keeper_config_schema_status] / [keeper_config_schema_blocking] /
     [keeper_config_schema_terminal_reason] /
@@ -104,6 +104,10 @@ val make_health_json :
     [section_timings] lists how many milliseconds each measured section of this
     response took. A section that raised carries [status = "error"] and its
     [error]; the others still answer.
+
+    [memory_model_usage] reads the two process-local memory model counters
+    for the operator, including when no external collector is configured.
+    It does not contribute to the overall status.
 
     The Rocq section reports native watch coverage without watched paths.
     Read the verification query for source results.

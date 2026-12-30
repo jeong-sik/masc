@@ -112,10 +112,6 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   let gate_changed reread decode label =
     say (Reply_gate_mutation { label; reread; result = read decode })
   in
-  let keeper_controlled keeper ~ko ~en =
-    let label = Say.make ~ko:(ko ^ ": " ^ keeper) ~en:(en ^ ": " ^ keeper) in
-    say (Reply_keeper_control { keeper; label; result = ack () })
-  in
   let oauth_changed keeper label =
     say (Reply_oauth_mutation { keeper; label; result = ack () })
   in
@@ -379,7 +375,13 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       let result = read (Wire_board_mutation.delete ~post_id) in
       say (Reply_board_delete { post_id; modal_submission_id; result })
   | Post_keeper_lifecycle { keeper; op; req_seq; modal_submission_id; _ } ->
-      let result = read Wire_keeper_lifecycle.decode_keeper_lifecycle_reply in
+      let refusal status =
+        if status = 400 && op = Wire_keeper_lifecycle.Keeper_up
+        then Some (Wire_keeper_lifecycle.decode_up_failure ~keeper)
+        else None
+      in
+      let result = read_refusals (Wire_keeper_lifecycle.decode_keeper_lifecycle_reply ~keeper ~op)
+          ~refusal in
       say (Reply_keeper_lifecycle { keeper; op; req_seq; modal_submission_id; result })
   | Post_keeper_purge { keeper; submission_id; _ } ->
       let result = read (Wire_keeper_lifecycle.decode_keeper_purge ~keeper) in
@@ -421,21 +423,6 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   | Post_lane_addon_ask_answer { declaration_id; ask_id; _ } ->
       let result = read Wire_lane_addons.decode_lane_addon_ask_answer in
       say (Reply_lane_addon_ask_answer { declaration_id; ask_id; result })
-  | Post_keeper_control_lifecycle { keeper; action; _ } -> (
-      let controlled = keeper_controlled keeper in
-      match action with
-      | `Boot -> controlled ~ko:"Keeper 부팅 요청 완료" ~en:"Keeper boot applied"
-      | `Up -> controlled ~ko:"Keeper 시작(up) 완료" ~en:"Keeper up applied"
-      | `Shutdown -> controlled ~ko:"Keeper 종료 완료" ~en:"Keeper shutdown applied"
-      | `Reset -> controlled ~ko:"Keeper 리셋 완료" ~en:"Keeper reset applied")
-  | Post_keeper_clear { keeper; _ } ->
-      keeper_controlled keeper ~ko:"Keeper 대화 이력 초기화 완료" ~en:"Keeper history cleared"
-  | Post_keeper_directive { keeper; directive; _ } -> (
-      let controlled = keeper_controlled keeper in
-      match directive with
-      | Directive_pause -> controlled ~ko:"Keeper 일시정지됨" ~en:"Keeper paused"
-      | Directive_wakeup -> controlled ~ko:"Keeper 깨우기 전송됨" ~en:"Keeper wakeup sent"
-      | Directive_resume _ -> controlled ~ko:"Keeper 재개 완료" ~en:"Keeper resumed")
   | Post_keeper_checkpoints { keeper; action = `Preview_purge | `Apply_purge } ->
       let result = read Wire_keeper_checkpoints.decode_checkpoint_purge_result in
       say (Reply_keeper_checkpoint_purge { keeper; result })

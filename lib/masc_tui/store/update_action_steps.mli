@@ -102,6 +102,12 @@ val request_keeper_interrupt :
 val dispatch_keeper_boot :
   now:Clock.Mono.t -> name:string -> Model.t -> Model.t * Cmd.t list
 
+val dispatch_keeper_ctl_up :
+  now:Clock.Mono.t -> name:string -> Model.t -> Model.t * Cmd.t list
+
+val dispatch_keeper_wakeup :
+  now:Clock.Mono.t -> name:string -> Model.t -> Model.t * Cmd.t list
+
 val dispatch_keeper_pause :
   now:Clock.Mono.t -> name:string -> Model.t -> Model.t * Cmd.t list
 

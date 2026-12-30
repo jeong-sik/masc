@@ -16,6 +16,13 @@ let name_typed form ~key ~keeper ~before =
     (String.equal (Form.text form key) keeper)
     (Printf.sprintf "Type exact keeper name '%s' to confirm %s" keeper before)
 
+let post_lifecycle (form : Form.t) ~keeper op =
+  let req_seq, m = Model.next_keeper_lifecycle_seq form.m in
+  Form.post_numbered { form with m } (fun modal_submission_id ->
+    Cmd.Post_keeper_lifecycle
+      { keeper; op; expected_workspace = Option.map path_and_root (Model.expected_workspace_of m);
+        req_seq; modal_submission_id = Some modal_submission_id })
+
 let change_lifecycle (form : Form.t) ~keeper =
   let confirmed ~before op =
     let* () = name_typed form ~key:"confirm_keeper" ~keeper ~before in
@@ -36,17 +43,7 @@ let change_lifecycle (form : Form.t) ~keeper =
     | _ ->
         Error "Action must be one of: boot, pause, resume, shutdown, reset"
   in
-  let req_seq, m = Model.next_keeper_lifecycle_seq m in
-  Form.post_numbered { form with m } (fun modal_submission_id ->
-      Cmd.Post_keeper_lifecycle
-        {
-          keeper;
-          op;
-          expected_workspace =
-            Option.map path_and_root (Model.expected_workspace_of m);
-          req_seq;
-          modal_submission_id = Some modal_submission_id;
-        })
+  post_lifecycle { form with m } ~keeper op
 
 let purge form ~keeper =
   let* () =
@@ -69,14 +66,9 @@ let control form ~keeper action =
     | Nav.Keeper_act_delete_history -> "deleting its history"
   in
   let* () = name_typed form ~key:"confirm" ~keeper ~before in
-  let lifecycle action =
-    Form.post form
-      (Cmd.Post_keeper_control_lifecycle
-         { keeper; action; expected_workspace = None })
-  in
   match action with
-  | Nav.Keeper_act_shutdown -> lifecycle `Shutdown
-  | Nav.Keeper_act_reset -> lifecycle `Reset
+  | Nav.Keeper_act_shutdown -> post_lifecycle form ~keeper Keeper_shutdown
+  | Nav.Keeper_act_reset -> post_lifecycle form ~keeper Keeper_reset
   | Nav.Keeper_act_apply_purge ->
       Form.post form
         (Cmd.Post_keeper_checkpoints { keeper; action = `Apply_purge })
@@ -103,9 +95,7 @@ let clear_conversation form ~keeper =
     |> Option.to_result
          ~none:"preserve_system_prompt must be 'true' or 'false'"
   in
-  Form.post form
-    (Cmd.Post_keeper_clear
-       { keeper; reason = Form.text form "reason"; preserve_system_prompt })
+  post_lifecycle form ~keeper (Keeper_clear { reason = Form.text form "reason"; preserve_system_prompt })
 
 let write_operator_note (form : Form.t) ~keeper =
   let text = Form.text form "text" in

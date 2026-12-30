@@ -510,21 +510,6 @@ type post_request =
       answers : (string * Wire_approvals.ask_response) list;
     }
   (* Wave 4 Layer 1: Keeper Lifecycle, Checkpoints, Operator Note & Run-Next *)
-  | Post_keeper_control_lifecycle of {
-      keeper : string;
-      action : [ `Boot | `Up | `Shutdown | `Reset ];
-      expected_workspace : Wire_common.expected_workspace option;
-    }
-  | Post_keeper_clear of {
-      keeper : string;
-      reason : string;
-      preserve_system_prompt : bool;
-    }
-  | Post_keeper_directive of {
-      keeper : string;
-      directive : Wire_keeper_control.keeper_directive;
-      expected_workspace : Wire_common.expected_workspace;
-    }
   | Post_keeper_checkpoints of {
       keeper : string;
       action : [ `Preview_purge | `Apply_purge | `Delete_history of string list ];

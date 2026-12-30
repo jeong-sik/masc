@@ -125,50 +125,6 @@ let checkpoint_delete ~now ~keeper result (m : Model.t) =
       checkpoint_replied ~keeper ~inventory:res.inventory ~matches ~tell
         { m with keeper_context }
 
-let control ~now ~keeper ~label result (m : Model.t) =
-  (* The control reply names the Keeper and carries no action identifier.
-     These three forms share it. Checkpoints have their own replies. *)
-  let matches (modal : Model.inline_modal_state) =
-    confirmation ~keeper Nav.Keeper_act_shutdown modal
-    || confirmation ~keeper Nav.Keeper_act_reset modal
-    || Nav.equal_inline_action_kind modal.kind (Nav.Keeper_clear_form keeper)
-  in
-  match result with
-  | Error err -> fail ~now ~keeper ~context:label matches err m
-  | Ok () ->
-      let m = close matches m in
-      let keeper_context =
-        Keeper_context_store.mark_keeper_context_stale ~keeper m.keeper_context
-      in
-      let next =
-        { m with keeper_context }
-        |> Model.with_toast ~now ~level:Model.Toast_success label
-      in
-      let ks_cur = Keeper_context_store.get_keeper ~keeper keeper_context in
-      let cmds =
-        [
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keepers_roster };
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_dashboard_shell };
-          Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keeper_turns };
-        ]
-        @ (if ks_cur.checkpoints_auth_denied then []
-           else
-             [
-               Cmd.Http_get
-                 { epoch = m.epoch; req = Cmd.Get_keeper_checkpoints { keeper } };
-             ])
-        @ [
-            Cmd.Http_get
-              {
-                epoch = m.epoch;
-                req =
-                  Cmd.Get_keeper_context_turn_records
-                    { keeper; limit = Some 50; turn_ref = None };
-              };
-          ]
-      in
-      (next, cmds)
-
 let purge ~now ~keeper ~submission_id
     (result : (Wire_keeper_lifecycle.purge_receipt, Msg.http_error) result) (m : Model.t) =
   let matches (modal : Model.inline_modal_state) =

@@ -572,51 +572,80 @@ let test_keeper_lifecycle_wire_codecs () =
     (match Yojson.Safe.Util.member "operator_operation_id" resume_ws with
     | `String s -> s
     | _ -> "");
-  (* Lifecycle reply decoding: 200 ok, already_live, already_absent, 202 partial, ok=false error, invalid *)
-  let r_live =
-    expect_ok "decode already_live"
-      (Wire_keeper_lifecycle.decode_keeper_lifecycle_reply
-         (parse_json
-            {|{"ok":true,"action":"boot","name":"alpha","already_live":true}|}))
+  let open Wire_keeper_lifecycle in
+  let decode op body = decode_keeper_lifecycle_reply ~keeper:"alpha" ~op body in
+  let receipt ?(name = "alpha") ?(ok = true) op fields =
+    `Assoc (["ok", `Bool ok; "name", `String name; "action", `String (action_name op)] @ fields)
   in
-  Alcotest.(check bool) "already_live ok" true r_live.ok;
-  Alcotest.(check bool) "already_live true" true r_live.already_live;
-  Alcotest.(check bool) "already_absent false" false r_live.already_absent;
-  let r_absent =
-    expect_ok "decode already_absent"
-      (Wire_keeper_lifecycle.decode_keeper_lifecycle_reply
-         (parse_json
-            {|{"ok":true,"action":"shutdown","name":"alpha","already_absent":true}|}))
+  let confirmed op expected fields =
+    Alcotest.(check bool) (action_name op ^ " confirms the server disposition") true
+      (decode op (receipt op fields) = Ok expected)
   in
-  Alcotest.(check bool) "already_absent true" true r_absent.already_absent;
-  let r_202 =
-    expect_ok "decode 202 partial resume"
-      (Wire_keeper_lifecycle.decode_keeper_lifecycle_reply
-         (parse_json
-            {|{"ok":false,"action":"resume","operation":"resume_owner","name":"alpha","committed":true,"error":"projection timeout"}|}))
+  let rejects op json = Alcotest.(check bool) (action_name op ^ " rejects an unmatched receipt")
+      true (Result.is_error (decode op json)) in
+  let live = ["already_live", `Bool true; "signalled", `Bool true] in
+  confirmed Keeper_boot Already_live live;
+  confirmed Keeper_boot Applied ["detail", `String "booted"];
+  confirmed Keeper_up Applied ["detail", `Assoc []];
+  confirmed (Keeper_clear { reason = "new"; preserve_system_prompt = true })
+    Applied ["detail", `String "cleared"];
+  confirmed Keeper_reset Applied [];
+  confirmed Keeper_wakeup Applied ["signalled", `Bool true];
+  confirmed Keeper_shutdown Already_absent ["already_absent", `Bool true];
+  let shutdown status = ["operation_id", `String "op-1"; "shutdown_status", `String status] in
+  confirmed Keeper_shutdown (Shutdown_submitted "op-1") (shutdown "submitted");
+  confirmed Keeper_shutdown (Shutdown_pending "op-1") (shutdown "already_pending");
+  let projection phase = ["committed", `Bool true; "projection", `String phase] in
+  confirmed Keeper_pause (Pause_committed None) (projection "unregistered");
+  Alcotest.(check bool) "an observed pause can coincide with a draining lane" true
+    (match decode Keeper_pause (receipt Keeper_pause (projection "draining")) with
+     | Ok (Pause_committed (Some _)) -> true
+     | _ -> false);
+  let resume = Keeper_resume { operator_operation_id = "r-1" } in
+  let commit id name =
+    [ "operation", `String "resume_owner"; "commit_status", `String "already_committed"
+    ; "receipt", `Assoc [ "keeper_name", `String name; "operation", `String "resume_owner"
+                        ; "operator_operation_id", `String id; "expected_trace_id", `String "tr-1"
+                        ; "requested_at", `Float 4. ] ]
   in
-  Alcotest.(check bool) "202 ok=false" false r_202.ok;
-  Alcotest.(check bool) "202 committed=true" true r_202.committed;
-  Alcotest.(check (option string)) "202 error preserved"
-    (Some "projection timeout") r_202.error;
-  let r_err =
-    expect_ok "decode ok=false error"
-      (Wire_keeper_lifecycle.decode_keeper_lifecycle_reply
-         (parse_json {|{"ok":false,"error":"keeper is operator-paused"}|}))
-  in
-  Alcotest.(check bool) "err ok=false" false r_err.ok;
-  Alcotest.(check bool) "err committed=false" false r_err.committed;
-  Alcotest.(check (option string)) "err reason"
-    (Some "keeper is operator-paused") r_err.error;
-  Alcotest.(check bool) "rejects payload without ok" true
-    (Result.is_error
-       (Wire_keeper_lifecycle.decode_keeper_lifecycle_reply
-          (parse_json {|{"action":"boot","name":"alpha"}|})));
+  let partial = ("error", `String "lane offline") :: projection "committed_followup_failed" in
+  let body = receipt ~ok:false resume (commit "r-1" "alpha" @ partial) in
+  Alcotest.(check bool) "a failed projection still identifies the committed operation"
+    true (decode resume body = Ok (Projection_failed "lane offline"));
+  Alcotest.(check bool) "a pause can also commit before projection fails"
+    true (decode Keeper_pause (receipt ~ok:false Keeper_pause partial)
+           = Ok (Projection_failed "lane offline"));
+  Alcotest.(check bool) "a confirmed refusal differs from a lost response" true
+    (decode Keeper_pause (receipt ~ok:false Keeper_pause
+       ["committed", `Bool false; "error", `String "busy"]) = Ok (Rejected "busy"));
+  Alcotest.(check bool) "resumed while restarting" true
+    (match decode resume (receipt resume (commit "r-1" "alpha" @ projection "restarting")) with
+     | Ok (Resume_committed _) -> true | _ -> false);
+  List.iter (rejects Keeper_boot)
+    [ `Assoc ["ok", `Bool true]; receipt ~name:"beta" Keeper_boot live
+    ; receipt Keeper_shutdown live; receipt Keeper_boot ["already_live", `Bool true]
+    ; receipt Keeper_boot ["signalled", `Bool true]
+    ; receipt Keeper_boot (("error", `String "refused") :: live) ];
+  List.iter (fun fields -> rejects Keeper_shutdown (receipt Keeper_shutdown fields))
+    [ []; ["already_absent", `Bool false]; ["operation_id", `String "op-1"]
+    ; ["shutdown_status", `String "submitted"]; shutdown "gone"
+    ; ("already_absent", `Bool true) :: shutdown "submitted" ];
+  List.iter (fun op ->
+    rejects op (receipt ~ok:false op ["committed", `Bool false; "error", `String "busy"]))
+    [Keeper_boot; Keeper_shutdown; Keeper_reset; Keeper_up; Keeper_wakeup;
+     Keeper_clear { reason = "new"; preserve_system_prompt = true }; resume];
+  rejects Keeper_wakeup (receipt Keeper_wakeup ["signalled", `Bool false]);
+  rejects Keeper_pause (receipt Keeper_pause []);
+  rejects Keeper_pause (receipt Keeper_pause (projection "running"));
+  rejects Keeper_pause (receipt Keeper_pause (projection "unknown"));
+  rejects Keeper_pause (receipt ~ok:false Keeper_pause (projection "committed_followup_failed"));
+  rejects resume (receipt ~ok:false resume partial);
+  rejects resume (receipt ~ok:false resume (commit "r-2" "alpha" @ partial));
+  rejects resume (receipt resume (commit "r-1" "beta" @ projection "running"));
+  rejects resume (receipt resume (commit "r-1" "alpha" @ projection "paused"));
   (* HTTP 202 Accepted is classified as Ok body (never dropped as HTTP error) *)
   let ep = Http_client.make_endpoint ~host:Host_address.(url_host_of_string loopback_peer) ~port:8935 () in
-  let body_202 =
-    {|{"ok":false,"action":"resume","name":"alpha","committed":true,"error":"lane offline"}|}
-  in
+  let body_202 = Yojson.Safe.to_string body in
   match Http_client.classify_response ep ~status:202 ~body:body_202 with
   | Ok raw -> Alcotest.(check string) "202 body preserved verbatim" body_202 raw
   | Error err ->

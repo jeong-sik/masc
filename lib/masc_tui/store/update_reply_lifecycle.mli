@@ -1,5 +1,5 @@
-(** Settle the submitting form. A late committed resume may initiate a boot
-    only while the same operation is still pending for this Keeper. *)
+(** Settle only the submitting form. A committed pause or resume with
+    pending projection refreshes the observed state without another write. *)
 
 open Masc_tui_core
 open Masc_tui_protocol

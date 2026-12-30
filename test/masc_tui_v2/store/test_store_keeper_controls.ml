@@ -138,6 +138,14 @@ let test_keeper_lifecycle_controls_and_guards () =
       Alcotest.(check string) "[a] retry reuses exact same operator_operation_id"
         op_id_1 operator_operation_id
   | _ -> Alcotest.fail "[a] on paused keeper must emit Keeper_resume");
+  let _, ctl_retry = Update.execute_slash ~now:t1 m_w1_fail
+      (Slash.Ctl { action = Slash.Ctl_resume; target = Some "alpha" }) in
+  (match find_post ctl_retry with
+   | Some (Cmd.Post_keeper_lifecycle
+             { op = Wire_keeper_lifecycle.Keeper_resume { operator_operation_id }; _ }) ->
+       Alcotest.(check string) "switching to /ctl reuses the unconfirmed operation"
+         op_id_1 operator_operation_id
+   | _ -> Alcotest.fail "missing /ctl resume retry");
   let m_w1_retry, cmds_w1_retry =
     Update.step ~now:t1 m_w1_fail (Msg.Key_event (char_key ~shift:true "W"))
   in
@@ -157,7 +165,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         req_seq
     | _ -> Alcotest.fail "retry W must emit Keeper_resume"
   in
-  (* 202 partial resume (committed=true, ok=false) clears pending op_id, auto-boots, refreshes roster, & records error incident *)
+  (* A committed change leaves runtime recovery to the server. *)
   let incidents_before_202 = Incidents.count m_w1_retry.incidents in
   let m_w1_202, cmds_w1_202 =
     Update.step ~now:t1 m_w1_retry
@@ -173,34 +181,16 @@ let test_keeper_lifecycle_controls_and_guards () =
                  req_seq = req_seq_retry;
                  modal_submission_id = None;
                  result =
-                   Ok
-                     {
-                       ok = false;
-                       action = Some "resume";
-                       name = Some "alpha";
-                       already_live = false;
-                       already_absent = false;
-                       committed = true;
-                       error = Some "lane offline";
-                     };
+                   Ok (Wire_keeper_lifecycle.Projection_failed "lane offline");
                };
          })
   in
   Alcotest.(check (option string)) "202 committed clears pending op_id" None
     (Resume_ops.resume_op_id_for ~keeper:"alpha" m_w1_202);
-  Alcotest.(check bool) "202 committed dispatches Keeper_boot follow-up" true
-    (match find_post cmds_w1_202 with
-    | Some
-        (Cmd.Post_keeper_lifecycle
-           {
-             keeper = "alpha";
-             op = Wire_keeper_lifecycle.Keeper_boot;
-             req_seq;
-             modal_submission_id = None;
-             _;
-           }) ->
-        req_seq > req_seq_retry
-    | _ -> false);
+  Alcotest.(check bool) "a committed resume never issues another write" true
+    (Option.is_none (find_post cmds_w1_202) && m_w1_202.keeper_lifecycle_seq = m_w1_retry.keeper_lifecycle_seq);
+  Alcotest.(check bool) "a failed projection is a warning, not an online report" true
+    (match m_w1_202.toast with Some toast -> toast.level = Model.Toast_warning | None -> false);
   Alcotest.(check bool) "202 committed also refreshes Get_keepers_roster" true
     (List.exists
        (function
@@ -213,7 +203,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     match m_w1_202.incidents.entries with
     | inc :: _ ->
         String.equal inc.detail "lane offline"
-        && Health.equal_incident_status inc.status Health.Retried
+        && Health.equal_incident_status inc.status Health.Resolved
     | [] -> false);
   (* 1b. offline unpaused (beta) -> Keeper_boot *)
   let m_beta = { m0 with fleet = Fleet_roster.select_keeper "beta" m0.fleet } in
@@ -434,6 +424,12 @@ let test_keeper_lifecycle_controls_and_guards () =
     | Ok p -> Update.execute_slash ~now:t0 m p
     | Error _ -> Alcotest.fail ("slash parse failed: " ^ s)
   in
+  let _, cmds_ctl_up = Update.execute_slash ~now:t0 m0
+      (Slash.Ctl { action = Slash.Ctl_up; target = Some "alpha" }) in
+  (match find_post cmds_ctl_up with
+   | Some (Cmd.Post_keeper_lifecycle { op = Wire_keeper_lifecycle.Keeper_up; expected_workspace; _ }) ->
+       expect_expected_ws expected_workspace
+   | _ -> Alcotest.fail "explicit /ctl up must retain its own up endpoint");
   let _, cmds_up_paused = run_slash m0 "/up alpha" in
   Alcotest.(check bool) "/up on paused keeper dispatches Keeper_resume (avoids 409)" true
     (match find_post cmds_up_paused with
@@ -547,16 +543,7 @@ let test_keeper_lifecycle_controls_and_guards () =
                  req_seq = 1;
                  modal_submission_id = None;
                  result =
-                   Ok
-                     {
-                       ok = true;
-                       action = Some "boot";
-                       name = Some "gamma";
-                       already_live = false;
-                       already_absent = false;
-                       committed = false;
-                       error = None;
-                     };
+                   Ok Wire_keeper_lifecycle.Applied;
                };
          })
   in
@@ -615,7 +602,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     (Option.is_none m_rehandshake.keeper_stop_armed
     && m_rehandshake.keeper_resume_op_ids = []);
 
-  (* 6. Wire P2 #1: HTTP 202 (not ok && committed) auto-boot ONLY fires for Keeper_resume *)
+  (* 6. Wire P2 #1: Conflicting commitments never trigger automatic recovery *)
   let m_boot_202, cmds_boot_202 =
     Update.step ~now:t1 m0
       (Msg.Http_reply
@@ -629,16 +616,7 @@ let test_keeper_lifecycle_controls_and_guards () =
                  req_seq = 1;
                  modal_submission_id = None;
                  result =
-                   Ok
-                     {
-                       ok = false;
-                       action = Some "boot";
-                       name = Some "beta";
-                       already_live = false;
-                       already_absent = false;
-                       committed = true;
-                       error = Some "boot followup failed";
-                     };
+                   Error (Msg.Decode_error "conflicting commitment");
                };
          })
   in
@@ -646,9 +624,9 @@ let test_keeper_lifecycle_controls_and_guards () =
     "Keeper_boot with ok=false, committed=true NEVER loops Keeper_boot"
     true
     (Option.is_none (find_post cmds_boot_202));
-  Alcotest.(check bool) "Keeper_boot failure surfaces Toast_error" true
+  Alcotest.(check bool) "Unconfirmed Keeper_boot surfaces a warning" true
     (match m_boot_202.toast with
-    | Some { level = Model.Toast_error; _ } -> true
+    | Some { level = Model.Toast_warning; _ } -> true
     | _ -> false);
   Alcotest.(check bool) "Keeper_boot ok=false emits Get_keepers_roster refresh" true
     (has_get
@@ -667,16 +645,7 @@ let test_keeper_lifecycle_controls_and_guards () =
                  req_seq = 2;
                  modal_submission_id = None;
                  result =
-                   Ok
-                     {
-                       ok = false;
-                       action = Some "shutdown";
-                       name = Some "gamma";
-                       already_live = false;
-                       already_absent = false;
-                       committed = true;
-                       error = Some "drain failed";
-                     };
+                   Error (Msg.Decode_error "conflicting commitment");
                };
          })
   in
@@ -734,16 +703,7 @@ let test_keeper_lifecycle_controls_and_guards () =
                  req_seq = m_res_timeout.keeper_lifecycle_seq;
                  modal_submission_id = None;
                  result =
-                   Ok
-                     {
-                       ok = true;
-                       action = Some "pause";
-                       name = Some "alpha";
-                       already_live = false;
-                       already_absent = false;
-                       committed = false;
-                       error = None;
-                     };
+                   Ok (Wire_keeper_lifecycle.Pause_committed None);
                };
          })
   in
@@ -1065,7 +1025,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     (Option.is_none m_resized_micro.keeper_stop_armed
     && Option.is_none m_resized_micro.toast);
 
-  (* 11. Unified Keeper_lifecycle_form modal (modal_submission_id=Some id): close-on-ok, preserve-on-error, 202 auto-boot *)
+  (* 11. Unified Keeper_lifecycle_form modal (modal_submission_id=Some id): close-on-ok, preserve-on-error, committed projection failure *)
   let m_modal_open, _ =
     Update.step ~now:t0 m_gamma (Msg.Key_event (char_key "x"))
   in
@@ -1115,16 +1075,7 @@ let test_keeper_lifecycle_controls_and_guards () =
                  req_seq = modal_req_seq;
                  modal_submission_id = Some modal_sub_id;
                  result =
-                   Ok
-                     {
-                       ok = true;
-                       action = Some "pause";
-                       name = Some "gamma";
-                       already_live = false;
-                       already_absent = false;
-                       committed = false;
-                       error = None;
-                     };
+                   Ok (Wire_keeper_lifecycle.Pause_committed None);
                };
          })
   in
@@ -1144,16 +1095,7 @@ let test_keeper_lifecycle_controls_and_guards () =
                  req_seq = modal_req_seq;
                  modal_submission_id = Some modal_sub_id;
                  result =
-                   Ok
-                     {
-                       ok = false;
-                       action = Some "pause";
-                       name = Some "gamma";
-                       already_live = false;
-                       already_absent = false;
-                       committed = false;
-                       error = Some "keeper busy";
-                     };
+                   Ok (Wire_keeper_lifecycle.Rejected "keeper busy");
                };
          })
   in
@@ -1217,7 +1159,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     (has_get
        (function Cmd.Get_keepers_roster -> true | _ -> false)
        cmds_modal_err_http);
-  (* Keeper_lifecycle_form resume uses Resume_ops.get_or_create_resume_op_id & preserves modal_submission_id across 202 boot follow-up *)
+  (* Keeper_lifecycle_form resume uses Resume_ops.get_or_create_resume_op_id and settles only the matching committed submission *)
   let m_modal_alpha0, _ =
     Update.step ~now:t0 m0 (Msg.Key_event (char_key "x"))
   in
@@ -1272,73 +1214,18 @@ let test_keeper_lifecycle_controls_and_guards () =
                  req_seq = modal_res_seq;
                  modal_submission_id = Some modal_res_sub_id;
                  result =
-                   Ok
-                     {
-                       ok = false;
-                       action = Some "resume";
-                       name = Some "alpha";
-                       already_live = false;
-                       already_absent = false;
-                       committed = true;
-                       error = Some "lane offline";
-                     };
+                   Ok (Wire_keeper_lifecycle.Projection_failed "lane offline");
                };
          })
   in
-  let modal_boot_seq =
-    match find_post cmds_modal_202 with
-    | Some
-        (Cmd.Post_keeper_lifecycle
-           {
-             keeper = "alpha";
-             op = Wire_keeper_lifecycle.Keeper_boot;
-             req_seq;
-             modal_submission_id = Some sid;
-             _;
-           })
-      when sid = modal_res_sub_id ->
-        req_seq
-    | _ ->
-        Alcotest.fail
-          "modal 202 partial resume must propagate exact modal_submission_id to follow-up Keeper_boot"
-  in
   Alcotest.(check bool)
-    "modal 202 partial resume keeps modal open, emits follow-up boot AND Get_keepers_roster"
+    "a committed resume settles the form with a warning and reads the roster, without another write"
     true
-    (Option.is_some m_modal_202.inline_modal
-    && has_get
-         (function Cmd.Get_keepers_roster -> true | _ -> false)
-         cmds_modal_202);
-  let m_modal_boot_done, _ =
-    Update.step ~now:t1 m_modal_202
-      (Msg.Http_reply
-         {
-           epoch = m_modal_202.epoch;
-           reply =
-             Msg.Reply_keeper_lifecycle
-               {
-                 keeper = "alpha";
-                 op = Wire_keeper_lifecycle.Keeper_boot;
-                 req_seq = modal_boot_seq;
-                 modal_submission_id = Some modal_res_sub_id;
-                 result =
-                   Ok
-                     {
-                       ok = true;
-                       action = Some "boot";
-                       name = Some "alpha";
-                       already_live = false;
-                       already_absent = false;
-                       committed = false;
-                       error = None;
-                     };
-               };
-         })
-  in
-  Alcotest.(check bool)
-    "modal 202 follow-up boot Ok with matching modal_submission_id closes modal cleanly" true
-    (Option.is_none m_modal_boot_done.inline_modal
-    && Option.is_none m_modal_boot_done.nav.overlay);
+    (Option.is_none m_modal_202.inline_modal
+     && Option.is_none m_modal_202.nav.overlay
+     && Option.is_none (find_post cmds_modal_202)
+     && has_get (function Cmd.Get_keepers_roster -> true | _ -> false) cmds_modal_202
+     && match m_modal_202.toast with Some toast -> toast.level = Model.Toast_warning | None -> false);
 
   (* 12. Review R2 regression tests: out-of-order req_seq race & modal submission identity *)
   (* 12a. Out-of-order seq race: delayed R1 (req_seq = 1) arriving AFTER R2 Keeper_resume (minted_seq = 2)
@@ -1385,16 +1272,7 @@ let test_keeper_lifecycle_controls_and_guards () =
                  req_seq = r1_seq;
                  modal_submission_id = None;
                  result =
-                   Ok
-                     {
-                       ok = true;
-                       action = Some "pause";
-                       name = Some "alpha";
-                       already_live = false;
-                       already_absent = false;
-                       committed = false;
-                       error = None;
-                     };
+                   Ok (Wire_keeper_lifecycle.Pause_committed None);
                };
          })
   in
@@ -1425,16 +1303,7 @@ let test_keeper_lifecycle_controls_and_guards () =
                  req_seq = r3_seq;
                  modal_submission_id = None;
                  result =
-                   Ok
-                     {
-                       ok = true;
-                       action = Some "pause";
-                       name = Some "alpha";
-                       already_live = false;
-                       already_absent = false;
-                       committed = false;
-                       error = None;
-                     };
+                   Ok (Wire_keeper_lifecycle.Pause_committed None);
                };
          })
   in
@@ -1450,9 +1319,7 @@ let test_keeper_lifecycle_controls_and_guards () =
            reply = Msg.Reply_keeper_lifecycle
              { keeper = "alpha"; op = Wire_keeper_lifecycle.Keeper_resume { operator_operation_id = r2_op_id };
                req_seq; modal_submission_id;
-               result = Ok { ok = false; action = Some "resume"; name = Some "alpha";
-                             already_live = false; already_absent = false; committed = true;
-                             error = Some "lane offline" } } })
+               result = Ok (Wire_keeper_lifecycle.Projection_failed "lane offline") } })
   in
   let _, after_pause = late_partial m_after_r3 in
   Alcotest.(check bool) "a late committed resume cannot reboot after a newer pause" true
@@ -1540,16 +1407,7 @@ let test_keeper_lifecycle_controls_and_guards () =
                  req_seq = sub1_req_seq;
                  modal_submission_id = Some sub1_id;
                  result =
-                   Ok
-                     {
-                       ok = true;
-                       action = Some "pause";
-                       name = Some "gamma";
-                       already_live = false;
-                       already_absent = false;
-                       committed = false;
-                       error = None;
-                     };
+                   Ok (Wire_keeper_lifecycle.Pause_committed None);
                };
          })
   in
@@ -1651,16 +1509,7 @@ let test_keeper_lifecycle_controls_and_guards () =
                  req_seq = sub2_req_seq;
                  modal_submission_id = Some sub2_id;
                  result =
-                   Ok
-                     {
-                       ok = true;
-                       action = Some "pause";
-                       name = Some "gamma";
-                       already_live = false;
-                       already_absent = false;
-                       committed = false;
-                       error = None;
-                     };
+                   Ok (Wire_keeper_lifecycle.Pause_committed None);
                };
          })
   in
@@ -1672,7 +1521,7 @@ let test_keeper_lifecycle_controls_and_guards () =
 let suites =
   [ ( "keeper_controls"
     , [ Alcotest.test_case
-            "Keeper lifecycle controls ([W]/[D], 2-press arm, 202 follow-up, slash & Ctrl+K)"
+            "Keeper lifecycle controls ([W]/[D], 2-press arm, 202 recovery, slash & Ctrl+K)"
             `Quick test_keeper_lifecycle_controls_and_guards
       ] )
   ]

@@ -8,8 +8,11 @@ type keeper_lifecycle_op =
   | Keeper_pause
   | Keeper_resume of { operator_operation_id : string }
   | Keeper_shutdown
+  | Keeper_up
+  | Keeper_clear of { reason : string; preserve_system_prompt : bool }
   | Keeper_reset
 
+val action_name : keeper_lifecycle_op -> string
 val keeper_lifecycle_path : keeper:string -> keeper_lifecycle_op -> string
 
 val encode_keeper_lifecycle_body :
@@ -28,17 +31,23 @@ val decode_keeper_purge :
 
 (** {1 Keeper Lifecycle Reply ([/boot], [/shutdown], [/directive], [/reset])} *)
 
-type keeper_lifecycle_reply = {
-  ok : bool;
-  action : string option;
-  name : string option;
-  already_live : bool;
-  already_absent : bool;
-  committed : bool;
-  error : string option;
-}
+type keeper_lifecycle_reply =
+  | Applied
+  | Already_live
+  | Already_absent
+  | Shutdown_submitted of string
+  | Shutdown_pending of string
+  | Pause_committed of Keeper_state_machine_phase.phase option
+  | Resume_committed of Keeper_state_machine_phase.phase
+  | Projection_failed of string
+  | Rejected of string
+
+(** An up failure can follow a successful configuration write. *)
+val decode_up_failure :
+  keeper:string -> Yojson.Safe.t -> (keeper_lifecycle_reply, string) result
 
 val decode_keeper_lifecycle_reply :
+  keeper:string -> op:keeper_lifecycle_op ->
   Yojson.Safe.t -> (keeper_lifecycle_reply, string) result
-(** Decode JSON reply from [POST /api/v1/keepers/:name/{boot,shutdown,directive,reset}]
-    (including HTTP 202 [committed = true, ok = false] partial resume replies). *)
+(** Confirm the action, Keeper and disposition. A committed resume also
+    requires the operation id supplied by this client. *)

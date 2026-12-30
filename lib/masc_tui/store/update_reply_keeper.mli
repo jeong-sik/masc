@@ -16,13 +16,6 @@ val checkpoint_delete :
   (Wire_keeper_checkpoints.checkpoint_delete_result, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
-val control :
-  now:Clock.Mono.t ->
-  keeper:string ->
-  label:Say.t ->
-  (unit, Msg.http_error) result ->
-  Model.t -> Model.t * Cmd.t list
-
 val purge :
   now:Clock.Mono.t ->
   keeper:string ->

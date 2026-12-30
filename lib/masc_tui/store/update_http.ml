@@ -176,8 +176,6 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_keeper_context.keeper_operator_note_saved ~now ~keeper ~modal_submission_id result m
   | Msg.Reply_keeper_run_next { keeper; result; request_id = _ } ->
       Update_http_fleet.keeper_run_next ~now ~keeper result m
-  | Msg.Reply_keeper_control { keeper; label; result } ->
-      Update_reply_keeper.control ~now ~keeper ~label result m
   | Msg.Reply_keeper_tool_result { keeper; execution_id; result } ->
       Update_http_keeper_context.keeper_tool_result ~now ~keeper ~execution_id result m
   | Msg.Reply_runtime_accounts result ->

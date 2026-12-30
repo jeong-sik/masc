@@ -663,14 +663,12 @@ let expected_ws_pair (m : Model.t) =
     (fun (ws : Wire_common.expected_workspace) -> (ws.base_path, ws.masc_root))
     (Model.expected_workspace_of m)
 
-let dispatch_keeper_lifecycle ~now ~op ~toast ~include_expected_workspace
+let dispatch_keeper_lifecycle ~now ~op ~toast
     (m : Model.t) keeper =
   match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason -> Notice.denied ~now reason m
   | Rbac.Allowed ->
-  let expected_workspace =
-    if include_expected_workspace then expected_ws_pair m else None
-  in
+  let expected_workspace = expected_ws_pair m in
   let req_seq, m1 = Model.next_keeper_lifecycle_seq m in
   ( Model.with_toast ~now ~level:Model.Toast_info toast m1
   , [
@@ -695,7 +693,12 @@ let dispatch_keeper_boot ~now ~name (m : Model.t) =
       (Say.make
          ~ko:(Printf.sprintf "%s 온라인 부팅 요청 전송..." name)
          ~en:(Printf.sprintf "Booting %s online..." name))
-    ~include_expected_workspace:true m name
+    m name
+
+let dispatch_keeper_ctl_up ~now ~name (m : Model.t) =
+  dispatch_keeper_lifecycle ~now ~op:Wire_keeper_lifecycle.Keeper_up
+    ~toast:(Say.make ~ko:("Keeper 시작(up) 요청 중 · " ^ name)
+      ~en:("Starting keeper (up) · " ^ name)) m name
 
 let dispatch_keeper_wakeup ~now ~name (m : Model.t) =
   dispatch_keeper_lifecycle ~now ~op:Wire_keeper_lifecycle.Keeper_wakeup
@@ -703,7 +706,7 @@ let dispatch_keeper_wakeup ~now ~name (m : Model.t) =
       (Say.make
          ~ko:(Printf.sprintf "%s 깨우기 요청 전송..." name)
          ~en:(Printf.sprintf "Waking %s..." name))
-    ~include_expected_workspace:true m name
+    m name
 
 let dispatch_keeper_pause ~now ~name (m : Model.t) =
   dispatch_keeper_lifecycle ~now ~op:Wire_keeper_lifecycle.Keeper_pause
@@ -711,7 +714,7 @@ let dispatch_keeper_pause ~now ~name (m : Model.t) =
       (Say.make
          ~ko:(Printf.sprintf "%s 일시정지 요청 전송..." name)
          ~en:(Printf.sprintf "Pausing %s..." name))
-    ~include_expected_workspace:true m name
+    m name
 
 let dispatch_keeper_resume ~now ~name (m : Model.t) =
   let operator_operation_id, m1 =
@@ -721,9 +724,9 @@ let dispatch_keeper_resume ~now ~name (m : Model.t) =
     ~op:(Wire_keeper_lifecycle.Keeper_resume { operator_operation_id })
     ~toast:
       (Say.make
-         ~ko:(Printf.sprintf "%s 재개(온라인) 요청 전송..." name)
-         ~en:(Printf.sprintf "Resuming %s online..." name))
-    ~include_expected_workspace:true m1 name
+         ~ko:(Printf.sprintf "%s 일시정지 해제 요청 중..." name)
+         ~en:(Printf.sprintf "Resuming %s..." name))
+    m1 name
 
 let dispatch_keeper_shutdown ~now ~name (m : Model.t) =
   let m_cleared = { m with keeper_stop_armed = None } in
@@ -732,7 +735,7 @@ let dispatch_keeper_shutdown ~now ~name (m : Model.t) =
       (Say.make
          ~ko:(Printf.sprintf "%s 중지(오프라인) 요청 전송..." name)
          ~en:(Printf.sprintf "Shutting down %s..." name))
-    ~include_expected_workspace:true m_cleared name
+    m_cleared name
 
 (* [U] cuts a connection. One press only asks; the request goes out on a second
    press on the same target while the window is open. *)

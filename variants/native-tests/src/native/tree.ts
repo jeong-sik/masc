@@ -8,7 +8,7 @@ import { folded } from './fold.ts'
 import { liesIn, tracksOf } from './grid.ts'
 import type { PictureAt } from './grounds.ts'
 import { edgesOf, fitOf, lookOf, UNSAID_OF_WORDS } from './looks.ts'
-import { type Along, type Cell, type Edge, type End, type Field, type FieldKind, FILLS, type Free, HUGS, leadOf, type Means, NARROWEST, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Stack } from './screen.ts'
+import { type Along, type Cell, type Edge, type End, endOf, type Field, type FieldKind, FILLS, type Free, HUGS, leadOf, type Means, NARROWEST, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Stack } from './screen.ts'
 import { acrossOf, alongOf, boundsOf, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf } from './sizes.ts'
 import { colourOf, edgeWidths, type Miss, px } from './styles.ts'
 import { alignOf, displayOf, framed, isFree, isInline, isSized, isWords, type Piece, piecesOf, tidied, typeOf } from './words.ts'
@@ -286,9 +286,11 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
   // The canvas takes the colour of html, or else of body.
   const ground = colourOf(root.style['background-color']) ?? colourOf(body.style['background-color']) ?? WHITE
   const look = { ...top.look, ground: top.look.ground.filter(paint => paint.is !== 'colour' || paint.colour !== ground) }
+  // What stays on the screen behind the page shows through it, down to its end.
+  const hung = hungOf(page), whole = around([root, body].flatMap(({ at }) => (at ? [at] : []))), ends = whole && !hung.under.length ? endOf(top, whole) : undefined
   for (const [what, marks] of unsaid) {
     const all = [...new Set(marks)], more = all.length - FEW
     lost.set(what, { in: SCREEN_JSON, what: `${all.slice(0, FEW).join(', ')}${more > 0 ? ` and ${more} more` : ''}: ${what}`, outcome: what === BALANCED ? 'approximated' : 'dropped', say: what === BALANCED ? 'A line of theirs ends where there is no more room.' : 'Nothing here says it.' })
   }
-  return { screen: folded({ frame: { width: frame.width, height: frame.height, dark: frame.dark }, lang: root.attributes['lang'] ?? '', ground, body: { ...top, look, apart: { ...top.apart, top: tenth(body.at?.y ?? 0) } }, ...hungOf(page) }), lost: [...lost.values()] }
+  return { screen: folded({ frame: { width: frame.width, height: frame.height, dark: frame.dark }, lang: root.attributes['lang'] ?? '', ground, ...(ends && ends !== ground ? { ends } : {}), body: { ...top, look, apart: { ...top.apart, top: tenth(body.at?.y ?? 0) } }, ...hung }), lost: [...lost.values()] }
 }

@@ -58,6 +58,7 @@ const PAGE = `<style>
   details { padding: 12px 0; border-top: 1px solid #dca }
   summary { display: flex; justify-content: space-between; font-weight: 700 }
   details p { margin-top: 8px; padding-left: 12px; border-left: 3px solid #b06c34 }
+  footer { padding: 20px; background: #2b1a10; color: #faf3e6 }
 </style>
 <main>
   <header><h1>밤새 부푼 빵을 아침 여덟 시에 엽니다</h1><p>오늘은 식빵 마흔 개와 바게트 스무 개를 구웠습니다. 남은 빵은 저녁에 반값으로 팝니다.</p></header>
@@ -79,7 +80,7 @@ const PAGE = `<style>
     <details open><summary>몇 시에 여나요?<b>−</b></summary><p>아침 여덟 시에 엽니다.</p></details>
     <details><summary>맡아 두나요?<b>+</b></summary><p>오후 두 시까지 맡아 둡니다. 그 뒤에는 저녁 손님에게 반값으로 팝니다.</p><p>단체는 사흘 전에 알려 주세요.</p></details>
   </section>
-</main>`
+</main><footer><p>화요일은 쉽니다</p></footer>`
 
 /** Where every element lies, by the name that `named` reads off it. */
 function areas(box: LayoutBox, named: (box: LayoutBox) => string | undefined, all = new Map<string, Area>()): ReadonlyMap<string, Area> {
@@ -98,6 +99,7 @@ test('what was read on one phone lies on every other as the page does there', { 
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
   t.after(() => eyes.close())
   const { screen } = screenOf(await hand.layout(jobOf(PAGE), frame), { frame, pictureAt: () => undefined })
+  assert.deepEqual([screen.ground, screen.ends], ['#faf3e6', '#2b1a10'])
   for (const [what, tree] of [['with grids', screen], ['of rows and columns alone', withoutGrids(screen)]] as const) for (const width of ['360', '390', '430']) {
     const was = areas(await hand.layout(jobOf(PAGE), frameOf(width)), box => box.mark), is = areas(await hand.layout(jobOf(laidAgain(tree, false)), frameOf(width)), box => box.attributes[AT])
     assert.ok(is.size > 30, `only ${is.size} elements of the page are in the tree`)

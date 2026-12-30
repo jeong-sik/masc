@@ -27,16 +27,19 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
     if (/\.avif$/.test(file)) lost.set(file, { in: `pictures/${file}`, what: 'AVIF', outcome: 'approximated', say: "Metro takes it once 'avif' is among its assetExts, and phones show it from iOS 16 and Android 12 on." })
     return svg === undefined ? { is: 'file', source: `require(${quoted(`../pictures/${file}`)})` } : { is: 'drawing', xml: drawing({ svg, called: file.replace(/\.\w+$/, ''), means: {} }) }
   }
-  const { page, held, parts, styles, uses } = writeScreen(screen, { ink: theme.ink, face: theme.face, drawing, picture, tells }, missAt), ground = theme.ink(screen.ground)
+  const { page, held, parts, styles, uses } = writeScreen(screen, { ink: theme.ink, face: theme.face, drawing, picture, tells }, missAt), ground = theme.ink(screen.ground), ends = screen.ends && theme.ink(screen.ends)
   const returned = (code: Code): Code => (code.length === 1 ? [`return ${code[0]}`] : ['return (', ...indented(code), ')'])
-  const drawings = all.all(), isKorean = uses.includes('Words'), isFolding = uses.includes('Folds'), views = [...new Set([...uses.filter(one => one !== 'Words' && one !== 'Folds'), 'ScrollView', 'StatusBar', 'StyleSheet', 'View'])].toSorted(), sheet = [`screen: { flex: 1, backgroundColor: ${valued(ground)} },`, ...styles]
+  const drawings = all.all(), isKorean = uses.includes('Words'), isFolding = uses.includes('Folds'), views = [...new Set([...uses.filter(one => one !== 'Words' && one !== 'Folds'), 'ScrollView', 'StatusBar', 'StyleSheet', 'View'])].toSorted(), own = [
+    `screen: { flex: 1, backgroundColor: ${valued(ground)} },`,
+    ...(ends ? [`canvas: { backgroundColor: ${valued(ground)} },`, '// The room below the page goes on in the colour that the page ends in.', `below: { position: 'absolute', right: 0, bottom: 0, left: 0, height: '50%', backgroundColor: ${valued(ends)} },`] : []),
+  ], sheet = [...own, ...styles]
   const themed = [...THEMED.filter(([, says]) => sheet.some(line => says.test(line))).map(([word]) => word), ...(isKorean ? ['Words'] : [])]
   if (isKorean) lost.set('Words', { in: file, what: 'Korean words that stay whole at the end of a line', outcome: 'approximated', say: 'They do on iOS, and on Android from 14 on where Korean is a language of the phone. Elsewhere a line can end inside a word.' })
   const files = new Map<string, string>([
     [file, written([
       `import { ${views.join(', ')} } from 'react-native'`, ...(drawings.length ? [`import { SvgXml } from '${SVG}'`, "import { drawings } from './drawings'"] : []), ...(isFolding ? ["import { Folds } from './folds'"] : []), ...(themed.length ? [`import { ${themed.join(', ')} } from './theme'`] : []), '',
       `export function ${type}Screen() {`, ...indented(returned([
-        '<View style={styles.screen}>', ...indented([`<StatusBar barStyle="${isDark(screen.ground) ? 'light' : 'dark'}-content" />`, '<ScrollView contentInsetAdjustmentBehavior="automatic">', ...indented(page), '</ScrollView>', ...held]), '</View>',
+        '<View style={styles.screen}>', ...indented([`<StatusBar barStyle="${isDark(screen.ground) ? 'light' : 'dark'}-content" />`, ...(ends ? ['<View style={styles.below} />'] : []), `<ScrollView contentInsetAdjustmentBehavior="automatic"${ends ? ' contentContainerStyle={styles.canvas}' : ''}>`, ...indented(page), '</ScrollView>', ...held]), '</View>',
       ])), '}',
       ...parts.flatMap(part => ['', `function ${part.name}() {`, ...indented(returned(part.code)), '}']), '',
       'const styles = StyleSheet.create({', ...indented(sheet), '})',

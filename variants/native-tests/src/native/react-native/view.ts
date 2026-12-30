@@ -55,8 +55,8 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
   /** The whole of it needs no name of its own either. */
   const page = isStack(body) && body.kids.length === 1 ? body.kids[0] : body
   for (const name of TAKEN) oncePart(name)
-  // The one around all of them.
-  once('screen')
+  // Those around all of them.
+  for (const name of ['screen', 'canvas', 'below']) once(name)
   const use = (name: string): string => { uses.add(name); return name }
 
   /** `style={styles.title}`. Views that wear the same share it. */

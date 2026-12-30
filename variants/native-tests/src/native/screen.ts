@@ -161,6 +161,8 @@ export interface Screen {
   readonly lang: string
   /** What shows where the page has nothing. */
   readonly ground: Hex
+  /** The colour that the page ends in, where that is another. A phone has room below the end. */
+  readonly ends?: Hex
   readonly body: Node
   /** What stands at the edges of the screen itself. */
   readonly over: readonly Free[]
@@ -179,7 +181,8 @@ export const isBare = ({ ground, edges, corners, shades, opacity, cuts, turn }: 
 export const PLAINLY = { least: {}, most: {}, apart: NOWHERE, pushes: {}, look: BARE, pad: NOWHERE, means: {}, over: [], under: [] } as const
 export const isStack = (node: Node): node is Stack => node.is === 'row' || node.is === 'column'
 
-const heldBy = (node: Node): readonly Node[] => [...(isStack(node) ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : []), ...node.under.map(one => one.node), ...node.over.map(one => one.node)]
+const kidsOf = (node: Node): readonly Node[] => (isStack(node) ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : [])
+const heldBy = (node: Node): readonly Node[] => [...kidsOf(node), ...node.under.map(one => one.node), ...node.over.map(one => one.node)]
 /** A node with all that it holds, and all that stands on it. */
 export const nodesIn = (node: Node): readonly Node[] => [node, ...heldBy(node).flatMap(nodesIn)]
 export const nodesOf = ({ body, under, over }: Screen): readonly Node[] => [body, ...[...under, ...over].map(one => one.node)].flatMap(nodesIn)
@@ -190,3 +193,13 @@ export const withEach = (node: Node, turn: (node: Node) => Node): Node => ({
   ...(node.is === 'row' || node.is === 'column' ? { kids: node.kids.map(turn) } : node.is === 'grid' ? { cells: node.cells.map(cell => ({ ...cell, node: turn(cell.node) })) } : {}),
 } as Node)
 export const turned = (screen: Screen, turn: (node: Node) => Node): Screen => ({ ...screen, body: turn(screen.body), over: freed(screen.over, turn), under: freed(screen.under, turn) })
+
+const NEARLY = 0.5
+const OPAQUE = /^#[\da-f]{6}$/
+/** The colour that a page ends in, from one side to the other. */
+export function endOf(node: Node, page: Area): Hex | undefined {
+  const { at, look: { ground: [top], corners: [, , right, left] } } = node
+  if (!at || at.x > page.x + NEARLY || at.x + at.w < page.x + page.w - NEARLY || at.y + at.h < page.y + page.h - NEARLY) return undefined
+  for (const kid of kidsOf(node).toReversed()) { const found = endOf(kid, page); if (found) return found }
+  return top?.is === 'colour' && OPAQUE.test(top.colour) && !right && !left ? top.colour : undefined
+}

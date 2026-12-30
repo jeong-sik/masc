@@ -32,12 +32,14 @@ export function swiftFiles({ name, screen, faces, named, svgs = new Map(), tells
     pictures.add(file)
     return `Image(file: ${quoted(file)})`
   }
-  const { body, views, states, held } = writeScreen(screen, { ink: theme.ink, face: theme.face, drawing: drawings.nameOf, picture, tells }, missAt), ground = theme.ink(screen.ground)
+  const { body, views, states, held } = writeScreen(screen, { ink: theme.ink, face: theme.face, drawing: drawings.nameOf, picture, tells }, missAt), ground = theme.ink(screen.ground), ends = screen.ends && theme.ink(screen.ends)
+  const page = ends ? block('ScrollView', [`${type}Content()`, `  .background(${ground})`]) : [`ScrollView { ${type}Content() }`]
+  const behind = ends ? block('.background', ['// The room below the page goes on in the colour that the page ends in.', ...block('VStack(spacing: 0)', [ground, ends]), '.ignoresSafeArea()']) : [`.background(${ground})`]
   files.set(file, written([
     'import SwiftUI', '',
     ...block(`public struct ${type}Screen: View`, [
       theme.worn().length ? 'public init() { Faces.load() }' : 'public init() {}', '',
-      ...block('public var body: some View', changed([`ScrollView { ${type}Content() }`], [...held.under, `.background(${ground})`, ...held.over, `.preferredColorScheme(${isDark(screen.ground) ? '.dark' : '.light'})`])),
+      ...block('public var body: some View', changed(page, [...held.under, ...behind, ...held.over, `.preferredColorScheme(${isDark(screen.ground) ? '.dark' : '.light'})`])),
     ]), '',
     ...block(`struct ${type}Content: View`, [
       ...states, ...(states.length ? [''] : []),

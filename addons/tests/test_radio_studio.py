@@ -77,6 +77,8 @@ class CaptionExport(unittest.TestCase):
             align({**report, "publisher_check": "changed"}, rows)
         with self.assertRaises(ValueError):
             align({**report, "capture_verified": False}, rows)
+        with self.assertRaises(ValueError):
+            align({**report, "programme_check": {}}, rows)
         for bad in ("00:00.000 --> 00:00.500", "00:03.750 --> 00:04.000"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 align(report, parse(f"WEBVTT\n\n{bad}\n소리\n"))

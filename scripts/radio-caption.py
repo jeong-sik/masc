@@ -67,6 +67,8 @@ def align(measurement: dict, cues: list[Cue]) -> tuple[int, list[Cue]]:
     if (measurement["capture_verified"] is not True or measurement["publisher_check"] != "confirmed"
             or check["match"] is not True or measurement["audio_match"] is not True):
         raise ValueError("An aircheck with confirmed publisher and matching audio is required")
+    if "programme_check" in measurement and type(measurement["programme_check"].get("within_limits")) is not bool:
+        raise ValueError("Missing programme check result")
     streams = [[s for s in measurement[k]["streams"] if s["codec_type"] == "audio"] for k in ("tv", "radio")]
     [tv], [radio] = streams
     if any(track["sample_rate"] != "48000" for track in (tv, radio)):

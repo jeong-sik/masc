@@ -88,7 +88,10 @@
   document.title = data.title + " · MASC Radio";
   get("limits").hidden = data.within_limits !== false;
   get("count").textContent = cues.length + "개";
-  get("reading").lang = list.lang = data.language;
+  // MP4 stores three-letter language codes. Label both the transcript
+  // and the browser caption track with the canonical HTML language tag.
+  const [language] = Intl.getCanonicalLocales(data.language);
+  get("reading").lang = list.lang = language;
 
   const shift = () => active === tv ? 0 : offset;
   const now = () => active.currentTime * 1000 - shift();
@@ -175,7 +178,7 @@
   // the transcript visible and also offer native captions where possible.
   function captions() {
     if (tv.textTracks.length || !window.VTTCue) return;
-    const track = tv.addTextTrack("captions", data.title, data.language);
+    const track = tv.addTextTrack("captions", data.title, language);
     track.mode = "hidden";
     for (const cue of cues) {
       const text = cue.text.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");

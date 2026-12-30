@@ -73,6 +73,11 @@ type usage =
           predating provenance. *)
   }
 
+val usable_counts : usage -> usage
+(** Ignore negative token counts independently. A negative cache component
+    invalidates the split, so it cannot become an apparent read-only hit.
+    The source and scope are never inferred from the remaining counts. *)
+
 val usage_unavailable : usage
 (** Nothing was reported. *)
 
@@ -341,7 +346,9 @@ val turn_kind_to_string : turn_kind -> string
 val to_json : t -> Yojson.Safe.t
 
 val of_json : Yojson.Safe.t -> (t, string) result
-(** Fails loudly on malformed rows instead of repairing them.
+(** Structural errors reject a row. Legacy negative token metrics are
+    unavailable as described by {!usable_counts}. The rest of the turn is
+    still needed for history and raw trace retention.
     [turn_ref] and provider-input observation fields are required. Unknown or
     duplicate fields, prompt blocks, or input-component ids, negative byte
     counts, partial request-runtime/request-bytes pairs, and a [turn_ref]

@@ -140,7 +140,8 @@ let recorded_usage (result : run_result) : Turn_record.usage * int option =
       | Turn_input_provenance.Measured_request -> request.output_tokens, request.cache
       | Context_estimate | Agent_held_context -> None, None
     in
-    ( { Turn_record.input_tokens = Some request.input_tokens
+    ( Turn_record.usable_counts
+      { Turn_record.input_tokens = Some request.input_tokens
       ; output_tokens
       ; cache_creation_input_tokens = Option.bind cache (fun c -> c.cache_creation_input_tokens)
       ; cache_read_input_tokens = Option.bind cache (fun c -> c.cache_read_input_tokens)

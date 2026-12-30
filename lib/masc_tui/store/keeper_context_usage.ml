@@ -42,9 +42,11 @@ let gauge (record : Turn_record.t) =
       { used = Observed.unreported; limit = Observed.unreported; hint = None; estimated = false }
 
 let request_input (usage : Turn_record.usage) =
-  match usage.scope, usage.input_provenance, usage.input_tokens with
-  | Per_request, Some Measured_request, Some n when n >= 0 -> Some n
-  | (Per_request | Turn_total | Conversation_cumulative | Usage_scope_unavailable), _, _ -> None
+  match usage.scope, usage.input_provenance with
+  | Per_request, Some Measured_request ->
+      (match usage.input_tokens with Some n when n >= 0 -> Some n | Some _ | None -> None)
+  | Per_request, (None | Some (Context_estimate | Agent_held_context))
+  | (Turn_total | Conversation_cumulative | Usage_scope_unavailable), _ -> None
 
 let cache_hit_ratio (usage : Turn_record.usage) =
   let denominator =

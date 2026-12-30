@@ -2,6 +2,7 @@
 // The gallery owns the browser, the isolated contexts and the example world.
 import assert from 'node:assert/strict'
 import { PICTURE_IDS } from '../src/lib/picture-names.ts'
+import { contrastRatio } from '../src/lib/srgb-contrast.ts'
 import { ROUTE } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 
@@ -77,6 +78,46 @@ async function pauseTurn(reader, side) {
     motion.currentTime = motion.effect.getComputedTiming().endTime * .25
     return new DOMMatrixReadOnly(getComputedStyle(leaf).transform).m13
   }, side)
+}
+
+// The leaf deliberately ignores pointer events. A hit test would still
+// find the paragraph through a completely opaque sheet. Measure the ink
+// in the browser's painted first line on both sides of the spine.
+async function checkTurningText({ page, reader, capture, direction }) {
+  const article = reader.locator('.cb-article')
+  const heading = reader.locator('.cb-right > h2')
+  const sides = direction === 'next' ? [heading, article] : [article, heading]
+  for (const [index, progress] of [0.1, 0.75].entries()) {
+    await reader.locator('.cb-leaf').evaluate((leaf, fraction) => {
+      const motion = leaf.getAnimations().find(a => a instanceof CSSAnimation)
+      motion.currentTime = motion.effect.getComputedTiming().endTime * fraction
+    }, progress)
+    const frame = await capture(page, `desktop-constitution-${direction}-${index}`, { keepMotion: true })
+    const pixels = await sides[index].evaluate(async (element, png) => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      const rect = range.getClientRects()[0]
+      const image = new Image()
+      image.src = 'data:image/png;base64,' + png
+      await image.decode()
+      const scale = image.naturalWidth / innerWidth
+      const canvas = document.createElement('canvas')
+      canvas.width = rect.width * scale
+      canvas.height = rect.height * scale
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(image, -rect.left * scale, -rect.top * scale)
+      return Array.from(ctx.getImageData(0, 0, canvas.width, canvas.height).data)
+    }, frame.toString('base64'))
+    let lightest = 0, darkest = Infinity
+    for (let i = 0; i < pixels.length; i += 4) {
+      const light = contrastRatio([0, 0, 0], [pixels[i] / 255, pixels[i + 1] / 255, pixels[i + 2] / 255])
+      lightest = Math.max(lightest, light)
+      darkest = Math.min(darkest, light)
+    }
+    const ratio = lightest / darkest
+    console.info('Constitution text contrast during turn', direction, progress, ratio)
+    assert(ratio >= 4.5, `The ${direction} turn covered the text at ${progress}`)
+  }
 }
 
 // The authenticated observer can replace any Board event with this opaque
@@ -248,16 +289,53 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
     return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
   }), 'Opening a seat should reveal its current Candle record')
   await capture(page, size + '-constitution-seats')
+  const landscape = await reader.locator('.cb-landscape').elementHandle()
   await hit('다음 조항')
   await paper.filter({ hasText: last.article.text }).waitFor()
   assert.equal(new URL(page.url()).hash, `#${ROUTE.knowledgeConstitution}/${last.article.articleId}?record=3`)
-  await reader.getByRole('article').press('ArrowLeft')
-  await cited.waitFor()
-  const returning = await pauseTurn(reader, '.cb-left')
+  assert(await landscape.evaluate(el => el.isConnected), 'Turning replaced the painted illustration')
+  const forward = await pauseTurn(reader, '.cb-right')
   if (size === 'desktop') {
-    assert(returning * opening < 0, 'The previous page must turn the other way')
+    assert(forward * opening > 0, 'The next page must turn from the right')
+    await checkTurningText({ page, reader, capture, direction: 'next' })
     await finishTurn()
-  } else assert.equal(returning, null)
+  } else assert.equal(forward, null)
+  const gate = Promise.withResolvers()
+  const graphql = url => url.origin === origin && url.pathname === '/graphql'
+  const delayDebate = async route => {
+    const req = route.request()
+    const request = parseGraphqlRequest(req.url(), { body: req.postData() })
+    if (request?.op !== 'WorldConstitutionDebateQuery') return route.fallback()
+    const data = constitutionFixture(request)
+    // A short reply can fit on the facing page without stretching the spread.
+    data.node.content = Array.from({ length: 12 }, (_, i) =>
+      `${i + 1}번 등불도 교대 때 다시 확인했습니다. ${data.node.content}`).join(' ')
+    await gate.promise
+    await route.fulfill({ json: { data } })
+  }
+  await page.route(graphql, delayDebate)
+  const textTop = () => paper.evaluate(el => el.getBoundingClientRect().top)
+  const debateHeight = () => reader.locator('.cb-right').evaluate(el => el.getBoundingClientRect().height)
+  let waitingTop, waitingHeight
+  try {
+    await reader.getByRole('article').press('ArrowLeft')
+    await reader.locator('.cb-right [role=status]').waitFor()
+    assert(await landscape.evaluate(el => el.isConnected))
+    waitingTop = await textTop()
+    waitingHeight = await debateHeight()
+    const returning = await pauseTurn(reader, '.cb-left')
+    if (size === 'desktop') {
+      assert(returning * opening < 0, 'The previous page must turn the other way')
+      await checkTurningText({ page, reader, capture, direction: 'back' })
+      await finishTurn()
+    } else assert.equal(returning, null)
+  } finally {
+    gate.resolve()
+    await page.unroute(graphql, delayDebate)
+  }
+  await cited.waitFor()
+  assert(await debateHeight() > waitingHeight, 'The delayed discussion did not stretch its page')
+  assert(Math.abs(await textTop() - waitingTop) <= 1, 'A late discussion moved the article')
   await reader.locator('.cb-changes summary').click()
   await reader.getByRole('link', { name: /mist/ }).click()
   await paper.filter({ hasText: first.article.text }).waitFor()

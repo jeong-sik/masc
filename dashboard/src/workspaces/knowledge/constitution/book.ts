@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import { BookOpen, BookText, ChevronLeft, ChevronRight, Flame, List, RotateCw } from 'lucide-react'
 import { sessionEpoch } from '../../../core/auth'
 import { subscribeObserverResync } from '../../../core/observer'
@@ -21,7 +21,7 @@ import './reading.css'
 
 type Navigation = Pick<WorkspaceViewProps, 'route' | 'onNavigate'>
 
-// Shared by the front board, the running head and the leaf turning over.
+// Shared by the front board and the running head.
 function Imprint() {
   return html`<svg className="cb-imprint" viewBox="0 0 160 52" aria-hidden="true" fill="none"
     stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -37,10 +37,10 @@ function ArticleText({ page, label }: { page: Edition; label: string }) {
     <div className="cb-landscape" aria-hidden="true"></div>
     <${Imprint} />
     <h2>${label}</h2>
-    <p className="cb-article"><${Passage} text=${article.text} /></p>
+    <p className="cb-article"><${Passage} key=${page.sequence} text=${article.text} /></p>
     <footer>
       <div className="cb-signature"><b>${article.author}</b> · <time>${formatDateTimeKo(article.writtenAt)}</time></div>
-      <${LedgerNotes} page=${page} />
+      <${LedgerNotes} key=${page.sequence} page=${page} />
     </footer>
   </section>`
 }
@@ -110,7 +110,8 @@ function Reader({ book, route, onNavigate, artwork }: Navigation & { book: Book;
   const { requested, pages, page, index, past } = locationIn(book, route)
   const { ledger } = book
   const [closed, fold] = useState(false)
-  const [turn, setTurn] = useState<'next' | 'back' | 'open'>('open')
+  const position = useRef({ index, past, closed })
+  const leaf = useRef<HTMLDivElement>(null)
   const ribbon = useRef<HTMLDivElement>(null)
   const cover = useRef<HTMLButtonElement>(null)
   const chamber = useRef<HTMLElement>(null)
@@ -118,19 +119,26 @@ function Reader({ book, route, onNavigate, artwork }: Navigation & { book: Book;
   const next = page ? pages[index + 1] : undefined
   const label = past ? '지난 문안' : '현행 조항'
   const folio = `${label} · ${index + 1} / ${pages.length}`
-  // Links from a previous edition or a seat can be several screens below
-  // the heading. Keep the new text within reach when following those too.
-  useEffect(() => {
+  // Animate only a committed move. History links and the arrow buttons can
+  // both change pages, and the router may publish the same address twice.
+  useLayoutEffect(() => {
+    const from = position.current
+    position.current = { index, past, closed }
+    if (leaf.current && from.index >= 0) {
+      if (from.closed) leaf.current.dataset.turn = 'open'
+      else if (from.past !== past) leaf.current.dataset.turn = past ? 'back' : 'next'
+      else if (from.index !== index) leaf.current.dataset.turn = index < from.index ? 'back' : 'next'
+    }
+    // A link at the foot of a long discussion must land at the new text
+    // before the first paint, without first showing the bottom of that page.
     const target = closed ? cover.current : ribbon.current
     target?.scrollIntoView?.({ block: 'nearest' })
-  }, [page?.sequence, closed])
+  }, [index, past, closed])
   function open(row: Edition) {
-    setTurn(!pages.includes(row) ? 'open' : pages.indexOf(row) < index ? 'back' : 'next')
     fold(false)
     onNavigate(book.pathTo(row))
   }
   function shelf(archive: boolean) {
-    setTurn('open')
     fold(false)
     onNavigate(book.pathTo(archive ? 'past' : 'current'))
   }
@@ -164,7 +172,7 @@ function Reader({ book, route, onNavigate, artwork }: Navigation & { book: Book;
           <${ChevronRight} size=${19} aria-hidden="true" /></button>
       </nav>`}
       ${pages.length > 0 && html`<${Contents} book=${book} pages=${pages} page=${page} open=${open} />`}
-      ${page && html`<button type="button" className="cb-fold" onClick=${() => { setTurn('open'); fold(!closed) }}>
+      ${page && html`<button type="button" className="cb-fold" onClick=${() => fold(!closed)}>
         <${closed ? BookOpen : BookText} size=${16} aria-hidden="true" />${closed ? '펼치기' : '표지 보기'}
       </button>`}
       ${page && !closed && html`<button type="button" className="cb-seats-link" aria-label="촛불 의석" onClick=${() => {
@@ -181,11 +189,11 @@ function Reader({ book, route, onNavigate, artwork }: Navigation & { book: Book;
         <${Imprint} />
         <span>${folio} 펼치기</span>
       </button>` : html`
-      <article className="cb-spread" data-turn=${turn} tabIndex="0"
+      <article className="cb-spread" tabIndex="0"
         aria-label=${folio} aria-keyshortcuts="ArrowLeft ArrowRight">
-        <${ArticleText} key=${`text-${page.sequence}`} page=${page} label=${folio} />
+        <${ArticleText} page=${page} label=${folio} />
         <${Proceedings} key=${`evidence-${page.sequence}`} book=${book} page=${page} chamber=${chamber} />
-        <div key=${`leaf-${page.sequence}`} className="cb-leaf" aria-hidden="true"><${Imprint} /></div>
+        <div key=${`leaf-${page.sequence}`} ref=${leaf} className="cb-leaf" aria-hidden="true"><${Imprint} /></div>
       </article>`}
   </section>`
 }

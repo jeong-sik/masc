@@ -135,11 +135,11 @@ gate = "not(goal_phase:launch=executing)"|}
     status "cannot request a model turn" 400 (run ~extra:["runtime_id", `String Plan.runtime] task request).status;
     status "unwired event" 400 (run "domain:tasks.out.task_done" request).status;
     status "unavailable goal" 400 (run ~goal_id:(`String "unknown") task request).status;
-    let linked, plain = results (run ~goal_id:(`String goal) task request) in
+    let linked_submission, plain = results (run ~goal_id:(`String goal) task request) in
     check_paths "one path opens, its complement shuts"
-      ["gate_shut", ["fallback"]; "wake", ["route"]] (paths linked);
+      ["gate_shut", ["fallback"]; "wake", ["route"]] (paths linked_submission);
     check_paths "removing only the Goal removes both paths" [] (paths plain);
-    compare_paths task request ~before:[] ~after:(paths linked);
+    compare_paths task request ~before:[] ~after:(paths linked_submission);
     let approval_routes =
       cable ~extra:{|gate = "approval_clear"|} "yes" task ^
       cable ~extra:{|gate = "not(approval_clear)"|} "no" task in
@@ -220,10 +220,10 @@ when = "goal:launch"
       ^ cable "launch" approval ~extra:{|when = "goal:launch"|}
       ^ cable "work" approval ~extra:{|when = "has_ref:task"|}
     in
-    let linked, control = results (run ~tool ~goal_id:(`String goal) approval approval_draft) in
-    Alcotest.(check string) "reports the requested tool" tool (U.member "tool_name" linked |> U.to_string);
+    let linked_approval, control = results (run ~tool ~goal_id:(`String goal) approval approval_draft) in
+    Alcotest.(check string) "reports the requested tool" tool (U.member "tool_name" linked_approval |> U.to_string);
     check_paths "routing the request for launch coalesces three deliveries"
-      ["wake", ["audit"; "launch"; "work"]] (paths linked);
+      ["wake", ["audit"; "launch"; "work"]] (paths linked_approval);
     check_paths "removing the goal preserves the very same tool and task"
       ["wake", ["audit"; "work"]] (paths control);
     check_paths "a named request without a task only reaches the tool auditor"
@@ -305,12 +305,12 @@ exclude_actor = false
     status "an intervening save takes precedence" 409 (run task request).status;
     let checked, _ = results (run ~revision:(U.member "revision" saved)
       ~goal_id:(`String goal) task (document true)) in
-    check_paths "rehearsing an existing revision" (paths linked) (paths checked);
+    check_paths "rehearsing an existing revision" (paths linked_submission) (paths checked);
     let revision = U.member "revision" saved in
     (* Keep the cable id and change its source. A removed source is still
        selectable; no wire may leak into the other version's decision. *)
     let rewired = Plan.draft ^ cable "route" rejected in
-    compare_paths ~revision task rewired ~before:(paths linked) ~after:[];
+    compare_paths ~revision task rewired ~before:(paths linked_submission) ~after:[];
     compare_paths ~revision rejected rewired ~before:[] ~after:["wake", ["route"]];
     status "the old source is only available for comparison" 400
       (run ~revision task rewired).status;

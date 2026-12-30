@@ -993,8 +993,9 @@ class CouncilTest(unittest.TestCase):
         graph = {"judges": [compared(reported(9, 2), text="", decision=decision)]}
         self.server.finish(observations={**graph, "output": collected(
             ["Judge_seat", ["Comparison", "analysis"]])})
-        self.assertEqual(case.status()["panel"]["responses"], [
-            {"id": "analysis", "answer": "", "decision": decision}])
+        panel = case.status()["panel"]
+        self.assertEqual(panel["responses"], [{"id": "analysis", "answer": "", "decision": decision}])
+        self.assertEqual(panel["missing_count"], 0)
         self.server.finish(observations=graph)
         report = case.close(verdict())["panel"]
         self.assertEqual((report["outcome"], report["answer"], report["decision"]),

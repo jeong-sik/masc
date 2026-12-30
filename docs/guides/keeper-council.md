@@ -120,15 +120,18 @@ Board가 쓰기 전 거부를 확인한 경우에만 원인을 해소하고 직�
 |---|---|
 | `model` | `panel.answer`에 모델 응답 원문이 담긴다. |
 | `compare` | `panel.answer`에 비교 결과의 `resolved_answer`가 담긴다. 판정은 `panel.decision`에서 읽는다. |
-| `collect` | `panel.responses`에 각 응답의 `id`와 `answer`가 배선 순서로 담긴다. 비교 결과에는 `decision`도 담긴다. 응답이 하나여도 배열로 표시한다. |
+| `collect` | `panel.responses`는 배선 순서대로 각 응답의 `id`와 `answer`를 담은 배열이다. 비교 결과에는 `decision`도 담긴다. `panel.missing_count`는 이 수집에 직접 연결한 호출 중 응답이 없는 건수다. |
 
-예를 들어 아래 `panel` 발췌에서 `reader`는 답했고 `check`는 판단을 보류했다.
+모델 세 개 중 두 개만 응답해도 되도록 수집을 설정했다고 하자.
+아래에서 `reader`는 답했고 `check`는 판단을 보류했다. 둘 다 응답했다.
+세 번째 호출은 답을 보내지 못해 `missing_count`가 1이다. 원문은 세지 않는다.
 보류의 근거는 `missing_for_decision`에 있다. 빈 `answer`도 원문 그대로 표시한다.
 `Recommend` 판정에는 권하는 조치와 그 이유가 각각 `action`, `rationale`로 남는다.
 
 ```json
 {
   "outcome": "settled",
+  "missing_count": 1,
   "responses": [
     {"id": "reader", "answer": "설정이 다른 두 탭에서 충돌했다."},
     {"id": "check", "answer": "", "decision": ["Insufficient", {"missing_for_decision": ["저장 후 재조회 기록"]}]}

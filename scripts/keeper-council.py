@@ -373,9 +373,10 @@ def main() -> None:
     for verb, summary in (("status", "Read the case and any emitted panel result"),
                           ("receipt", "Read the verified handoff to the designated Keeper")):
         cmd = commands.add_parser(verb, help=summary, description=(
-            f"{summary}. A settled panel returns panel.answer for a single output or "
-            "panel.responses for a collection, in the order wired by the patch. "
-            "Failed calls must match the recorded utility ID and kind. A degraded panel returns "
+            f"{summary}. A single result has panel.answer and, for a comparison, panel.decision. "
+            "A collection has panel.responses in cable order and panel.missing_count for direct "
+            "inputs that produced no response. A comparison that defers a decision still counts "
+            "as a response. Failed calls must match the recorded utility ID and kind. A degraded panel returns "
             "a public panel.reason. Status includes usage from failed calls."))
         cmd.add_argument("case_id")
     for verb, extra in (("publish", "sha256"), ("adopt", "post_id"), ("close", "verdict")):

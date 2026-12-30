@@ -31,7 +31,7 @@ let error_to_string = function
   | Binding error -> Binding.error_to_string error
   | Panel_evidence detail -> "panel result unavailable: " ^ detail
 
-(* The decision leaves the workspace only for an event the panel host itself
+(* The selected output leaves the workspace only for an event the panel host itself
    published: the event names one run, its id is that run's, and the run's
    receipt holds the same preset, subject, ending and evidence. *)
 let verified_result ~config (req : Patchbay_addon_driver.request) terminal =
@@ -46,28 +46,18 @@ let verified_result ~config (req : Patchbay_addon_driver.request) terminal =
     | [r] when FC.equal_payload_ref_kind r.kind FC.Panel_run_ref -> Ok r
     | [] | [_] | _ :: _ :: _ -> Error "the terminal must name exactly its panel run" in
   let masc_dir = Workspace.masc_dir config in
-  let* event_id = R.finished_event_id ~request_id:pointer.id in
-  if source.event_id <> event_id || req.source_event_id <> source.event_id
-     || req.subject_key <> source.subject_key || req.refs <> source.refs
-     || req.input_revision_digest <> S.envelope_revision_digest source
+  if req.source_event_id <> source.event_id || req.subject_key <> source.subject_key
+     || req.refs <> source.refs || req.input_revision_digest <> S.envelope_revision_digest source
   then Error "the admitted action and terminal occurrence do not agree"
   else
-    let* receipt = R.read_receipt ~masc_dir ~request_id:pointer.id in
-    match receipt with
-    | None -> Error "the producing panel receipt is missing"
-    | Some row ->
-        if row.preset_slug <> preset || row.subject_key <> source.subject_key
-        then Error "the producing panel receipt names a different source"
-        else match row.phase with
-          | R.Dispatched -> Error "the producing panel run has no terminal result"
-          | R.Terminal_pending_emit {port;evidence_revision_digest;ended_at = _}
-          | R.Emitted {port;evidence_revision_digest} ->
-              if not (R.equal_emit_port port terminal.port) || evidence_revision_digest <> pointer.revision_digest
-              then Error "the producing panel receipt names a different result"
-              else
-                (try Panel_evidence_store.read_delivery_result ~masc_dir ~run_id:pointer.id
-                       ~expected_digest:evidence_revision_digest
-                 with Sys_error _ | Unix.Unix_error _ -> Error "cannot read the terminal evidence")
+    try
+      let* receipt = R.read_receipt ~masc_dir ~request_id:pointer.id in
+      let* receipt = Option.to_result ~none:"the producing panel receipt is missing" receipt in
+      let* body = R.delivery_body ~masc_dir ~receipt ~event_id:source.event_id
+          ~preset_slug:preset ~subject_key:source.subject_key ~port:terminal.port
+          ~expected_digest:pointer.revision_digest in
+      Panel_evidence_store.selected_json body
+    with Sys_error _ | Unix.Unix_error _ -> Error "cannot read the terminal evidence"
 
 type transport = {
   resolve : Uri.t -> (Eio.Net.Ipaddr.v4v6 list, Outbound_address.host_refusal) result;
@@ -203,7 +193,7 @@ let prepare_bound ~config ?terminal (req : Patchbay_addon_driver.request) select
           (Result.map (fun result -> `Assoc (("panel_result", result) :: fields))
              (verified_result ~config req terminal)) in
   (* Status readers keep the pointer and its immutable digest. Only the selected
-     external recipient gets the decision. *)
+     external recipient gets the selected result. *)
   let retained_input = `Assoc [
     "delivery_id", `String delivery_id; "authority_revision", `String admitted.authority_revision;
     "payload", public ] in

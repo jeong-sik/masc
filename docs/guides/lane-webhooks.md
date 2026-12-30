@@ -168,7 +168,10 @@ and the originating patch and cable.
 Wire `panel:review.out.settled` or `panel:review.out.degraded` to the
 installed send action to deliver the final result. The receiver reads
 `payload.panel_result` from the signed request. A settled result contains
-`outcome`, the final judge's structured `decision`, and `resolved_answer`.
+`outcome` and either `resolved_answer` for one response or `responses` for a
+collection. A comparison also includes its structured `decision`. Each item
+in a collection contains the contributing utility's `id` and `answer`, with
+a `decision` only for a comparison. Items retain incoming cable order.
 A degraded result contains `outcome` and a `reason` object with its public
 `kind`. For example, a settled recommendation can look like this.
 
@@ -181,8 +184,8 @@ A degraded result contains `outcome` and a `reason` object with its public
 ```
 
 `refs` identifies the panel run and evidence revision checked by the host.
-A Gate or Switch can forward that same terminal occurrence. Panel answers,
-prompts and internal diagnostics stay in the panel evidence store.
+A Gate or Switch can forward that same terminal occurrence. Only the connected output is sent. Other answers, the original prompt and
+private diagnostics stay in the evidence store.
 
 ## Receive and read an event
 

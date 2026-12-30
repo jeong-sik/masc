@@ -14,7 +14,7 @@ import secrets
 import sqlite3
 import subprocess
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, Literal
 from urllib.parse import urlsplit
 
 import airplay
@@ -136,6 +136,8 @@ def _submitted_copy(version: dict) -> dict:
     submitted.pop("repeat_of_ask_id", None)
     # A retry with a different private observation must not queue another take.
     submitted.pop("self_review", None)
+    # Compare the spoken proposal first, then check its private source for a conflict.
+    submitted.pop("script_source", None)
     # Attribution can change without changing what the author submitted.
     submitted.pop("music_offer", None)
     # Older versions omitted false. Normalize only for retry comparison.
@@ -154,19 +156,19 @@ def _without_track(copy: dict) -> dict:
     return story
 
 
-def panel_report(value: dict, today: date) -> dict:
+def checked_reference(value: dict, today: date, stamp_key: Literal["published_on", "checked_on"]) -> dict:
     """A private citation for editorial review. The station never fetches this URL."""
-    row = fields(value, ("publisher", "published_on", "url", "fact"))
-    stamp = plain(row["published_on"], 10)
-    published = date.fromisoformat(stamp)
-    if published.isoformat() != stamp or published > today:
-        raise ValueError("Use a publication date through today in YYYY-MM-DD station time")
+    row = fields(value, ("publisher", stamp_key, "url", "fact"))
+    stamp = plain(row[stamp_key], 10)
+    day = date.fromisoformat(stamp)
+    if day.isoformat() != stamp or day > today:
+        raise ValueError(f"Use {stamp_key} through today in YYYY-MM-DD station time")
     url = plain(row["url"], 400)
     link = urlsplit(url)
     if (link.scheme != "https" or not link.hostname or link.username is not None or link.port == 0
             or any(c.isspace() or c in '<>\\' for c in url)):
         raise ValueError("Use the public HTTPS address of the original report")
-    return {"publisher": plain(row["publisher"], 80), "published_on": stamp,
+    return {"publisher": plain(row["publisher"], 80), stamp_key: stamp,
             "url": url, "fact": plain(row["fact"], 240)}
 
 
@@ -887,9 +889,10 @@ class ScriptDesk:
                         brief = self.air.briefs.for_show(actor, station, ch, start, at=now)
                         if sources := brief.get("preparation", {}).get("music_research"):
                             detail["music_research"] = sources
-                if copy.get("panel_report") and row["state"] == State.REVIEW:
+                if row["state"] == State.REVIEW and ("panel_report" in copy or "script_source" in copy):
                     detail["source_check"] = (
-                        "Verify the linked report and date against the spoken claim. For approval send "
+                        "Read the original. Check its date, who did what, the scope of any advice and exceptions "
+                        "against this revision. A date of access is not a publication date. For approval send "
                         "verified_source=true and feedback. If unsupported, return revise with a specific correction."
                     )
                 if answer := self._prepared_answer(row, copy, station):
@@ -1167,14 +1170,15 @@ class ScriptDesk:
             return None
         # Preserve reservation checks on ordinary picks. On a retry the
         # optional observation may appear or disappear in either direction.
-        compare = story or "panel_reply_id" in version or "repeat_of_ask_id" in version or "self_review" in version
+        compare = (story or "panel_reply_id" in version or "repeat_of_ask_id" in version
+                   or "self_review" in version or "script_source" in version)
         submission = _submitted_copy(version)
         awaiting_song_rewrite = False
         for pending in self._host_copies(channel, programme=programme, host=author):
             if pending["script_id"] == revising:
                 continue
             saved = json.loads(pending["copy_json"])
-            if not compare and "self_review" not in saved:
+            if not compare and "self_review" not in saved and "script_source" not in saved:
                 continue
             # An ordinary reconnect can retry the same question without
             # carrying a suggestion. Keep the original draft's reply binding.
@@ -1186,6 +1190,9 @@ class ScriptDesk:
                 # a separate story. Compare only. Never rebind either draft.
                 candidate.setdefault("panel_reply_id", version["panel_reply_id"])
             if candidate == submission and not self._stale_reason(pending, saved, now):
+                if saved.get("script_source") != version.get("script_source"):
+                    raise ValueError("These words already have a pending script with different source details. "
+                                     "Read radio_scripts. Revise after feedback or cancel before replacing it.")
                 return dict(pending)
             # A new copy cannot reach its editor while the author waits
             # behind their own earlier song rewrite.
@@ -1307,7 +1314,7 @@ class ScriptDesk:
                listen_for: str | None, *, break_note: str | None = None, drop_invitation: bool = False,
                drop_listen_for: bool = False, drop_track: bool = False, replacement_track_id: str | None = None,
                allow_station_music: bool | None = None, self_review: dict | None = None,
-               report: dict | None = None) -> dict:
+               report: dict | None = None, script_source: dict | None = None) -> dict:
         if consent is not True:
             raise ValueError("Consent is required for the revised wording")
         now = float(self.air.clock())
@@ -1390,7 +1397,13 @@ class ScriptDesk:
                 if not prior_report:
                     raise ValueError("Only a sourced opening can revise its panel_report")
                 today = datetime.fromtimestamp(now, self.air.config.station.tz()).date()
-                copy["panel_report"] = panel_report(report, today)
+                copy["panel_report"] = checked_reference(report, today, "published_on")
+            prior_source = copy.get("script_source")
+            if script_source is not None:
+                if reply or "newsroom" in copy or copy.get("ask_guest") or prior_report:
+                    raise ValueError("Only a presenter draft without a guest invitation can take script_source")
+                today = datetime.fromtimestamp(now, self.air.config.station.tz()).date()
+                copy["script_source"] = checked_reference(script_source, today, "checked_on")
             if drop_invitation:
                 if not copy.get("ask_guest"):
                     raise ValueError("This draft has no guest invitation to remove")
@@ -1398,6 +1411,7 @@ class ScriptDesk:
                 # covers the changed intent even when the closing words fit.
                 copy["ask_guest"] = copy["question"] = None
             elif (not drop_track and not review_changed and prior_report == copy.get("panel_report")
+                  and prior_source == copy.get("script_source")
                   and (words, cue, note, fallback) == (
                       copy["text"], copy["listen_for"], copy.get("break_note"), prior,
                   )):
@@ -1997,12 +2011,12 @@ class ScriptDesk:
                 excerpt = self.air.briefs.current_excerpt(row["channel"], row["author"], expected, now)
                 if not excerpt or actor == excerpt["prepared_by"]:
                     raise ValueError("The excerpt needs a reviewer independent of its producer")
-            if submitted.get("panel_report") and verdict == Verdict.APPROVE:
+            if verdict == Verdict.APPROVE and ("panel_report" in submitted or "script_source" in submitted):
                 if verified_source is not True or not note:
-                    raise ValueError("Check the panel_report first. Approve with verified_source=true and feedback "
-                                     "or request a revision if the source does not support the opening.")
+                    raise ValueError("Check the cited source first. Approve with verified_source=true and feedback "
+                                     "or request a revision if the source does not support the words.")
             elif verified_source:
-                raise ValueError("Use verified_source only to approve a cited panel opening")
+                raise ValueError("Use verified_source only to approve a cited presenter draft")
             if verdict == Verdict.RESELECT and (
                     not submitted.get("recording") or submitted.get("request_id") or source or reply):
                 raise ValueError("Only a presenter song without a listener request can be reselected")
@@ -2052,6 +2066,7 @@ class ScriptDesk:
         copy.pop("self_review", None)
         copy.pop("excerpt_id", None)  # Verified separately. Never passed to the speech engine.
         copy.pop("panel_report", None)  # Kept with this revision for the invited panel.
+        copy.pop("script_source", None)  # Available only in the private script history.
         copy.pop("music_offer", None)
         copy.pop("previous_segment_id", None)
         copy.pop("repeat_of_ask_id", None)

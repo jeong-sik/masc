@@ -48,7 +48,7 @@ from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, valid
 from radio_mcp import after_send, closed, requests, tool_description, tool_result
 from radio_tools import (
     CALL, CONFIGURE_ACTIONS, NAME, OPERATOR, OPERATOR_ONLY_TOOLS, PANEL_REPORT, READ_TOOLS,
-    RECIPIENT_TOOLS, SELF_REVIEW, TOOL_SPECS, export_tool,
+    RECIPIENT_TOOLS, SCRIPT_SOURCE, SELF_REVIEW, TOOL_SPECS, export_tool,
 )
 from receiver_version import ReceiverWatch
 import reserve_desk
@@ -379,6 +379,8 @@ class RadioWorker:
         schema = TOOL_SPECS[tool][1]
         fields(args, schema.get("required", ()), schema.get("properties", {}).keys())
         report = fields(args["panel_report"], PANEL_REPORT["required"]) if "panel_report" in args else None
+        script_source = (fields(args["script_source"], SCRIPT_SOURCE["required"])
+                         if "script_source" in args else None)
         break_note = (require_str(args["break_note"], "break_note", max_len=PRIVATE_NOTE_MAX)
                       if "break_note" in args else None)
         self_review = None
@@ -432,7 +434,7 @@ class RadioWorker:
                     actor, sid, revision, require_str(args["text"], "text", max_len=600),
                     require_bool(args["consent"], "consent"),
                     require_str(args["listen_for"], "listen_for", max_len=180) if "listen_for" in args else None,
-                    break_note=break_note, report=report,
+                    break_note=break_note, report=report, script_source=script_source,
                     self_review=self_review,
                     allow_station_music=allow_station_music,
                     drop_invitation=require_bool(args.get("drop_invitation", False), "drop_invitation"),
@@ -540,7 +542,8 @@ class RadioWorker:
                     question=question, thread_id=thread_id, request_id=request_id,
                     panel_reply_id=token(args["panel_reply_id"]) if "panel_reply_id" in args else None,
                     self_review=self_review,
-                    break_note=break_note, report=report, allow_station_music=allow_station_music,
+                    break_note=break_note, report=report, script_source=script_source,
+                    allow_station_music=allow_station_music,
                     queue_revision=revision,
                     mark_effect=mark_effect,
                 )

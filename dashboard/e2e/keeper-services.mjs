@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
+import { THEME_PRESETS } from '../src/lib/appearance-names.ts'
 import { keeperPath } from '../src/routes/paths.ts'
-import { resizeDashboard } from './theme-inspection.mjs'
+import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+import { resizeDashboard, waitForColours } from './theme-inspection.mjs'
+import { contrastOn } from './theme-legibility.mjs'
 
 const keeper = 'dawn'
 
@@ -63,6 +66,42 @@ const otherReads = {
   },
 }
 
+/** The marks beside the Keeper's name in the roster. Of all services the first two have the colours closest to a
+    light and to a dark row. */
+const marked = [
+  { providerId: 'algolia', providerLabel: 'Algolia', state: 'ON', detail: null },
+  { providerId: 'braze', providerLabel: 'Braze', state: 'ON', detail: null },
+  { providerId: 'gmail', providerLabel: 'Gmail', state: 'UNREADABLE', detail: 'switch list: not json' },
+]
+const rosterReads = {
+  KeeperIdentityConnectionsQuery: ({ keepers }) => ({ keeperIdentityConnections: keepers.map(name =>
+    ({ keeper: name, connections: name === keeper ? marked : [] })) }),
+  KeeperChannelBindingsQuery: () => ({ gateConnectors: [{
+    connectorId: 'slack', displayName: 'Slack', connection: 'CONNECTED', bindings: null,
+    gateway: { slackApps: { apps: [{ keeperName: keeper, phase: 'OPEN', connected: true }], folderError: null } },
+  }] }),
+}
+
+/** Every theme leaves the coloured marks readable on the picked row, where they stand out least. */
+async function checkMarks(page, size, capture, choose) {
+  const row = page.locator(`.kp-roster-row[data-keeper="${keeper}"][data-selected=true]`)
+  const mark = provider => `.kp-identity-mark[data-provider="${provider}"]`
+  const rings = await row.locator('.kp-identity-mark').evaluateAll(marks => marks.map(node => getComputedStyle(node).outlineStyle))
+  assert.deepEqual(rings, ['none', 'none', 'solid'], 'Only the mark that warns has a ring')
+  for (const theme of THEME_PRESETS) {
+    await choose(theme)
+    // The list that has the focus tints its picked row the most.
+    await row.focus()
+    await waitForColours(row)
+    for (const { providerId } of marked) {
+      const { opaque, ratio } = await contrastOn(row, { selector: mark(providerId) + ' .identity-mark', property: 'color' })
+      assert(opaque, 'The picked row has its own fill in ' + theme)
+      assert(ratio >= 3, `${providerId} has contrast ${ratio} in ${theme}`)
+    }
+    await capture(page, `${size}-keeper-marks-${theme}`)
+  }
+}
+
 /** What a pane or a row cuts off sideways, and the names that end in an ellipsis are not that. */
 const cutOff = pane => pane.evaluate(node => [node, ...node.querySelectorAll('button, a, summary, h4, p, li')]
   .filter(el => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline')
@@ -83,13 +122,19 @@ async function checkSlackPeople(page, phone) {
 }
 
 /** The services of a Keeper: a list beside the one that is picked, each scrolling in the window's own height. */
-export async function checkKeeperServices({ page, origin, size, capture }) {
+export async function checkKeeperServices({ page, origin, size, capture, choose }) {
   const phone = size === 'phone'
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/keepers/oauth/attached-tools',
     route => route.fulfill({ json: { keeper, providers } }))
   for (const [path, json] of Object.entries(otherReads)) {
     await page.route(url => url.origin === origin && url.pathname === path, route => route.fulfill({ json }))
   }
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
+    const request = route.request()
+    const query = parseGraphqlRequest(request.url(), { body: request.postData() })
+    const read = rosterReads[query?.op]
+    return read ? route.fulfill({ json: { data: read(query.vars) } }) : route.fallback()
+  })
   await page.goto(`${origin}/dashboard/#${keeperPath(keeper, 'config')}?section=services`)
   const list = page.getByRole('region', { name: '서비스 목록' })
   const detail = page.getByRole('region', { name: '서비스 설정' })
@@ -155,6 +200,7 @@ export async function checkKeeperServices({ page, origin, size, capture }) {
   await page.getByRole('alert').filter({ hasText: 'Linear is busy' }).waitFor()
   await capture(page, size + '-keeper-services-refused')
   if (phone) return
+  await checkMarks(page, size, capture, choose)
   // A smaller window, where the list and the service may take turns.
   await resizeDashboard(page, { width: 1180, height: 760 })
   await page.evaluate(path => { location.hash = path }, `${keeperPath(keeper, 'config')}?section=oauth&provider=github`)

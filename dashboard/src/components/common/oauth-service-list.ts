@@ -150,7 +150,7 @@ export function OAuthServiceList<T extends Service>(props: Props<T>) {
         <button type="button" className="ap-service-item" data-opens-detail data-standing=${kind}
           aria-current=${service === shown ? 'true' : undefined}
           onClick=${() => pick(service.provider)}>
-          <${IdentityMark} brand providerId=${service.provider} providerLabel=${labelOf(service)} />
+          <${IdentityMark} brand="tile" providerId=${service.provider} providerLabel=${labelOf(service)} />
           <span className="ap-service-name">${labelOf(service)}</span>
           <span className="ap-service-brief">${brief}</span>
         </button>
@@ -206,7 +206,7 @@ export function OAuthServiceList<T extends Service>(props: Props<T>) {
             ${services.map(service => html`
               <li key=${service.provider}>
                 <button type="button" className="ap-service-item" onClick=${() => pick(service.provider)}>
-                  <${IdentityMark} brand providerId=${service.provider} providerLabel=${labelOf(service)} />
+                  <${IdentityMark} brand="tile" providerId=${service.provider} providerLabel=${labelOf(service)} />
                   <span className="ap-service-name">${labelOf(service)}</span>
                 </button>
               </li>
@@ -226,7 +226,7 @@ export function OAuthServiceList<T extends Service>(props: Props<T>) {
           <button type="button" className="btn-subtle btn-sm ap-service-back" onClick=${() => setPicked(ADD)}>‹ 다른 서비스</button>
         `}
         <div className="ap-service-head">
-          <${IdentityMark} brand providerId=${service.provider} providerLabel=${labelOf(service)} />
+          <${IdentityMark} brand="tile" providerId=${service.provider} providerLabel=${labelOf(service)} />
           <h4>${labelOf(service)}</h4>
           <span className="ap-service-note" data-standing=${kind}>${text}</span>
           ${props.renderSwitch?.(service)}

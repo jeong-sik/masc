@@ -30,8 +30,10 @@
   opacity: 0.4;
 }
 
-.kp-channel-mark[data-connection="unavailable"],
-.kp-channel-mark[data-connection="disconnected"],
-.kp-channel-mark[data-connection="stale"] {
+.kp-channel-mark[data-warns="true"] {
   color: var(--warn-fg);
+  /* Beside coloured marks the tone alone does not stand out. */
+  border-radius: var(--radius-xs);
+  outline: 1px solid currentColor;
+  outline-offset: 1px;
 }

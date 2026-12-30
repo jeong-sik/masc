@@ -49,4 +49,8 @@ a.kp-identity:focus-visible {
 .kp-identity-mark[data-state="unreadable"],
 .kp-identity-more[data-unreadable="true"] {
   color: var(--warn-fg);
+  /* Beside coloured marks the tone alone does not stand out. */
+  border-radius: var(--radius-xs);
+  outline: 1px solid currentColor;
+  outline-offset: 1px;
 }

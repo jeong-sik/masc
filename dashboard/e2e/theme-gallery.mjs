@@ -217,7 +217,6 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       })
     }
     if (journey === 'keeper-prompt') return await checkKeeperPrompt({ page, origin, size, capture, notify: fixtures.notifyDataset })
-    if (journey === 'keeper-services') return await checkKeeperServices({ page, origin, size, capture })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'design') return await checkDesignBoard({ page, origin, size, capture })
@@ -238,6 +237,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       await dialog.waitFor({ state: 'detached' })
       assert(await trigger.evaluate(button => document.activeElement === button), 'Restore focus')
     }
+    if (journey === 'keeper-services') return await checkKeeperServices({ page, origin, size, capture, choose })
     const visit = async (path, selector, follow) => {
       if (follow) await follow(page, path)
       else await page.evaluate(address => { location.hash = address }, path)

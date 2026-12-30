@@ -28,7 +28,7 @@
   line-height: 1;
 }
 
-.identity-mark-brand {
+.identity-mark-tile {
   --identity-tile: calc(var(--identity-mark-size, 14px) + var(--sp-2));
   width: var(--identity-tile);
   height: var(--identity-tile);
@@ -39,14 +39,19 @@
 }
 
 /* The tile is the letter's frame. */
-.identity-mark-brand > .identity-mark-monogram {
+.identity-mark-tile > .identity-mark-monogram {
   border: 0;
   font-size: var(--fs-12);
   font-weight: 700;
 }
 
-.identity-mark-brand[data-provider="slack"] {
+.identity-mark-tile[data-provider="slack"] {
   padding: 0;
+}
+
+/* Every service colour keeps 3:1 this way on the rows of every theme: keeper-services.mjs measures the closest. */
+.identity-mark-ink {
+  color: color-mix(in oklab, var(--identity-ink, var(--fg-2)) 75%, var(--fg-3));
 }
 
 /* A service's name with its mark in front, in a list of services. */

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from http.client import HTTPException
 import logging
@@ -14,6 +14,7 @@ from typing import Protocol
 
 from boot_plan import Refusal
 from compute_guest import GuestTransportError, Profile, WorkspaceSyncFailed
+from workspace_history import History
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,9 @@ class Allocation:
     # Each return supersedes the previous idle waiter, even if a call
     # connected and left before that waiter was scheduled again.
     idle: Idle | None = None
+    busy_since: float | None = None
+    tickets: set[str] = field(default_factory=set)
+    last_ticket: str | None = None
 
 
 class Workspaces:
@@ -97,8 +101,9 @@ class Workspaces:
     for idle, so no timer or lifecycle thread is needed per configured Keeper.
     """
 
-    def __init__(self, changed: Condition):
+    def __init__(self, changed: Condition, history: History):
         self.changed = changed
+        self.history = history
         self.allocations: dict[str, Allocation] = {}
         self.stopping = False
         self.recoveries: set[Thread] = set()
@@ -135,7 +140,7 @@ class Workspaces:
         return (sum(a.cpus for a in self.allocations.values()),
                 sum(a.memory_mib for a in self.allocations.values()))
 
-    def activity(self) -> dict[str, dict]:
+    def activity(self, *, include_tickets: bool = False) -> dict[str, dict]:
         """Only READY leases have a known channel count or a live idle timer."""
         with self.changed:
             now = time.monotonic()
@@ -143,10 +148,44 @@ class Workspaces:
                 entry.guest["generation"]: {
                     "users": entry.users,
                     "idle_for_sec": int(now - entry.idle.since) if entry.idle else None,
+                    **({"tickets": sorted(entry.tickets), "last_ticket": entry.last_ticket}
+                       if include_tickets else {}),
                 }
                 for entry in self.allocations.values()
                 if entry.phase == Phase.READY and entry.guest is not None
             }
+
+    @contextmanager
+    def granted(self, name: str, *, delay: float, probe: bool, ticket: str | None) -> Iterator[None]:
+        """Only after a descriptor handoff. A lease pins the allocation until return."""
+        with self.changed:
+            entry = self.allocations[name]
+            if not probe:
+                entry.last_ticket = ticket
+                if ticket is not None:
+                    entry.tickets.add(ticket)
+            self.history.handoff(delay, probe=probe)
+        try:
+            yield
+        finally:
+            if ticket is not None:
+                with self.changed:
+                    entry.tickets.discard(ticket)
+
+    def history_view(self) -> dict | None:
+        now = time.monotonic()
+        return self.history.snapshot(
+            (now - since, entry.idle is not None) for entry in self.allocations.values()
+            if entry.phase == Phase.READY
+            and (since := entry.idle.since if entry.idle else entry.busy_since) is not None
+        )
+
+    def _release_ready(self, entry: Allocation):
+        if entry.phase == Phase.READY:
+            start = entry.idle.since if entry.idle else entry.busy_since
+            if start is not None:
+                self.history.span(time.monotonic() - start, idle=entry.idle is not None)
+        entry.phase = Phase.RELEASING
 
     def reclaimable(self) -> tuple[int, int]:
         entries = [a for a in self.allocations.values()
@@ -172,7 +211,7 @@ class Workspaces:
         if cpus > 0 or memory > 0:
             return False
         for entry in victims:
-            entry.phase = Phase.RELEASING
+            self._release_ready(entry)
         if victims:
             self.changed.notify_all()
         return True
@@ -185,6 +224,9 @@ class Workspaces:
                     if entry.phase == Phase.UNCONFIRMED:
                         raise Refusal("the previous workspace has not confirmed release")
                     if entry.phase == Phase.READY:
+                        if entry.idle is not None:
+                            entry.busy_since = time.monotonic()
+                            self.history.span(entry.busy_since - entry.idle.since, idle=True)
                         entry.users += 1
                         entry.idle = None
                         self.changed.notify_all()
@@ -238,6 +280,9 @@ class Workspaces:
                 self._recover_async(name, entry, backend, flush=flush)
                 return
             stamp = entry.idle = Idle(time.monotonic())
+            if entry.busy_since is not None:
+                self.history.span(stamp.since - entry.busy_since, idle=False)
+                entry.busy_since = None
             self.changed.notify_all()
             self.changed.wait_for(
                 lambda: entry.idle is not stamp or entry.phase == Phase.RELEASING or self.stopping,
@@ -245,7 +290,7 @@ class Workspaces:
             )
             if entry.idle is not stamp:
                 return
-            entry.phase = Phase.RELEASING
+            self._release_ready(entry)
         self._release(name, entry, backend, flush=True)
 
     @contextmanager
@@ -259,6 +304,8 @@ class Workspaces:
                 backend.sync_guest(guest, starting=True)
                 with self.changed:
                     entry.phase = Phase.READY
+                    entry.busy_since = time.monotonic()
+                    self.history.booted()
                     self.changed.notify_all()
                 logging.info("Workspace %s started generation %s", name, guest["generation"])
             if entry.guest is None:
@@ -269,7 +316,7 @@ class Workspaces:
             # A later SSH channel can boot again. Never replay this request.
             with self.changed:
                 if entry.phase == Phase.READY:
-                    entry.phase = Phase.RELEASING
+                    self._release_ready(entry)
             raise
         finally:
             self._return(name, spec, entry, backend)

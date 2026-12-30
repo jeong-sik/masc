@@ -23,7 +23,8 @@ from compute_guest import (
     Cancellation, Cancelled, GuestTransportError, MAX_FILES, MAX_FILE_BYTES,
     Profile, encode, guest_path,
 )
-from compute_workspaces import PriorGuest, Workspaces
+from compute_workspaces import Phase as WorkspacePhase, PriorGuest, Workspaces
+from workspace_history import History
 
 
 class Phase(StrEnum):
@@ -161,7 +162,6 @@ class Jobs:
         self.max_queued = max_queued
         self.ceilings = scheduling(profiles, max_cpus, max_memory_mib, max_queued)
         self.changed = Condition()
-        self.workspaces = Workspaces(self.changed)
         self.active: dict[str, Cancellation] = {}
         self.stopping = False
         self.db = sqlite3.connect(state / "jobs.sqlite3", check_same_thread=False)
@@ -242,6 +242,7 @@ class Jobs:
             """, (Phase.RELEASING, Result.UNKNOWN,
                   canonical({"detail": "Linux worker restarted before recording the result"}),
                   Phase.RUNNING))
+        self.workspaces = Workspaces(self.changed, History(state))
         if prior:
             self.workspaces.recover(prior)
         self.scheduler = Thread(target=self.schedule, name="compute-scheduler")
@@ -261,6 +262,7 @@ class Jobs:
             self.changed.wait_for(lambda: not self.active)
         self.scheduler.join()
         self.workspaces.wait_for_recovery()
+        self.workspaces.history.close()
         self.db.close()
 
     @contextmanager
@@ -331,6 +333,36 @@ class Jobs:
                     cpus -= row[0]
                     memory -= row[1]
             return cpus, memory
+
+    def workspace_overview(self, profile: str) -> dict:
+        """One scheduler observation. Queued work can have priority over a new workspace."""
+        with self.changed:
+            size = self.profiles.get(profile)
+            if size is None:
+                raise Refusal("unknown workspace profile")
+            free_cpu, free_ram = self.free_resources()
+            head_cpu, head_ram = self.workspace_headroom()
+            entries = self.workspaces.allocations.values()
+            jobs = {phase: n for phase, n in self.db.execute(
+                "SELECT phase, COUNT(*) FROM jobs WHERE phase!=? GROUP BY phase", (Phase.FINISHED,))}
+            return {
+                "capacity": {
+                    "max_cpus": self.max_cpus, "max_memory_mib": self.max_memory_mib,
+                    "guest_cpus": size.cpus, "guest_memory_mib": size.memory_mib,
+                    "reserved_cpus": self.max_cpus - free_cpu, "reserved_memory_mib": self.max_memory_mib - free_ram,
+                    "available_cpus": 0 if self.stopping else max(0, head_cpu),
+                    "available_memory_mib": 0 if self.stopping else max(0, head_ram),
+                    "starting": sum(e.phase == WorkspacePhase.STARTING for e in entries),
+                    "busy": sum(e.phase == WorkspacePhase.READY and e.users > 0 for e in entries),
+                    "idle": sum(e.phase == WorkspacePhase.READY and e.idle is not None for e in entries),
+                    "releasing": sum(e.phase == WorkspacePhase.RELEASING for e in entries),
+                    "unconfirmed": sum(e.phase == WorkspacePhase.UNCONFIRMED for e in entries),
+                    "queued_jobs": jobs.get(Phase.QUEUED, 0), "running_jobs": jobs.get(Phase.RUNNING, 0),
+                    "releasing_jobs": jobs.get(Phase.RELEASING, 0), "stopping": self.stopping,
+                },
+                "activity": self.workspaces.activity(include_tickets=True),
+                "history": self.workspaces.history_view(),
+            }
 
     def available_profiles(self) -> dict:
         with self.changed:

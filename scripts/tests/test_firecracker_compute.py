@@ -738,7 +738,7 @@ class WorkspaceTest(unittest.TestCase):
         channel = self.enterContext(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
         channel.settimeout(6)
         channel.connect(str(self.address))
-        channel.sendall(keeper.encode() + b"\n")
+        channel.sendall(keeper.encode() + b" run\n")
         return channel
 
     def borrow(self, channel):
@@ -756,6 +756,11 @@ class WorkspaceTest(unittest.TestCase):
 
         self.enterContext(mock.patch.object(workspace_ssh, "with_guest", grant))
 
+    def report(self):
+        return operator_dispatch(self.jobs, "test", OWNERS, {
+            "worker": "test", "operation": "workspace_overview", "arguments": {"profile": "small"},
+        })
+
     def test_concurrent_workspace_channels_hold_one_slot_until_the_last_returns(self):
         self.guest()
         call = {"worker": "test", "operation": "workspace_activity", "arguments": {}}
@@ -766,10 +771,15 @@ class WorkspaceTest(unittest.TestCase):
         with self.assertRaises(Refusal):
             dispatch(self.jobs, "test", OWNERS, {**call, "keeper": "keeper-a"})
         with self.assertRaises(Refusal):
+            dispatch(self.jobs, "test", OWNERS, {**call, "keeper": "keeper-a",
+                                                 "operation": "workspace_overview", "arguments": {"profile": "small"}})
+        with self.assertRaises(Refusal):
             operator_dispatch(self.jobs, "test", OWNERS, {**call, "arguments": {"keeper": "alpha"}})
         a = self.request("alpha")
         self.assertTrue(self.backend.starting.wait(3))
         self.assertEqual(activity(), {})
+        starting = self.report()["capacity"]
+        self.assertEqual((starting["starting"], starting["busy"], starting["available_cpus"]), (1, 0, 1))
         b = self.request("alpha")
         self.assertEqual(self.capacity(), (1, 512))
         self.backend.can_start.set()
@@ -777,6 +787,8 @@ class WorkspaceTest(unittest.TestCase):
         self.borrow(b)
         self.assertEqual(self.backend.generations, [("alpha", "2g")])
         self.assertEqual(activity(), {"1": {"users": 2, "idle_for_sec": None}})
+        busy = self.report()["capacity"]
+        self.assertEqual((busy["busy"], busy["reserved_memory_mib"], busy["available_memory_mib"]), (1, 512, 512))
         beta = self.request("beta")
         self.borrow(beta)
         self.assertEqual(self.capacity(), (0, 0))
@@ -795,6 +807,8 @@ class WorkspaceTest(unittest.TestCase):
         b.close()
         self.assertTrue(self.backend.flush_started.wait(3))
         self.assertNotIn("1", activity())
+        pending = self.report()["capacity"]
+        self.assertEqual((pending["queued_jobs"], pending["releasing"], pending["available_cpus"]), (1, 1, 0))
         self.assertNotIn("alpha", self.backend.attempts)
         self.assertEqual(self.capacity(), (0, 0))
         # This slot is being released for the queued job. A later cold
@@ -915,6 +929,7 @@ class WorkspaceTest(unittest.TestCase):
             first.close()
             until(lambda: self.jobs.workspaces.allocations["alpha"].idle is not None)
             self.assertEqual(self.request("gamma").recv(1), b"")
+        until(lambda: self.report()["capacity"]["unconfirmed"] == 1)
         self.assertEqual(self.capacity(), (0, 0))
         self.assertEqual(self.request("alpha").recv(1), b"")
         until(lambda: self.capacity() == (1, 512))
@@ -1034,10 +1049,57 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(self.backend.generations, [("new-one", "2g"), ("new-two", "2g")])
         self.assertEqual(self.capacity(), (0, 0))
 
+    def test_pool_history_counts_overlapping_leases_once_and_tickets_only_after_handoff(self):
+        self.guest()
+        self.backend.can_start.set()
+        spec = workspace_ssh.specification({"profile": "small", "work_size": "2g", "idle_sec": 30},
+                                            self.jobs.profiles)
+        pool = self.enterContext(workspace_ssh.Server(self.state / "pool.sock", self.jobs, self.backend, spec))
+        self.enterContext(serving(pool, "test-pool"))
+        self.address = self.state / "pool.sock"
+        one, two = "a" * 32, "b" * 32
+        with mock.patch("compute_workspaces.time") as clock:
+            clock.monotonic.return_value = 50.0
+            def open_request(ticket):
+                channel = self.enterContext(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+                channel.settimeout(5)
+                channel.connect(str(self.address))
+                channel.sendall(f"alpha run {ticket}\n".encode())
+                self.borrow(channel)
+                until(lambda: ticket in self.report()["activity"]["1"]["tickets"])
+                return channel
+
+            first = open_request(one)
+            clock.monotonic.return_value = 55.0
+            second = open_request(two)
+            self.assertEqual(self.report()["activity"]["1"]["tickets"], [one, two])
+            first.close()
+            until(lambda: self.report()["activity"]["1"]["tickets"] == [two])
+            clock.monotonic.return_value = 61.0
+            second.close()
+            until(lambda: self.report()["capacity"]["idle"] == 1)
+            clock.monotonic.return_value = 65.0
+            for _ in range(2):
+                report = self.report()
+                self.assertEqual(report["activity"]["1"]["last_ticket"], two)
+                hours = report["history"]["hours"]
+                totals = [sum(row[key] for row in hours) for key in ("boots", "requests", "busy_ms", "idle_ms")]
+                self.assertEqual(totals, [1, 2, 11000, 4000])
+            with mock.patch.object(workspace_ssh, "relay", return_value=0), \
+                    mock.patch.dict(os.environ, SSH_ORIGINAL_COMMAND="masc-workspace alpha probe"):
+                self.assertEqual(workspace_ssh.forward_pool(self.state), 0)
+            until(lambda: self.report()["capacity"]["idle"] == 1)
+            self.assertEqual(sum(h["probes"] for h in self.report()["history"]["hours"]), 1)
+            self.assertEqual(self.report()["activity"]["1"]["last_ticket"], two)
+            self.jobs.workspaces.close()
+            until(lambda: self.capacity() == (2, 1024))
+
     def test_pool_accepts_only_the_server_channel_grammar(self):
         for text in ("", "echo ready && exec masc-exec-shim", "masc-workspace alpha shell",
                      "masc-workspace ../alpha run", "masc-workspace . open", "masc-workspace a  run",
                      "masc-workspace a run extra", "masc-workspace a run\n", "masc-workspace a;id probe",
+                     "masc-workspace a probe " + "1" * 32, "masc-workspace a run " + "z" * 32,
+                     "masc-workspace a run " + "a" * 32 + " extra",
                      "masc-workspace " + "k" * 129 + " run"):
             with self.subTest(text=text), mock.patch.dict(os.environ, SSH_ORIGINAL_COMMAND=text):
                 with self.assertRaises(Refusal):

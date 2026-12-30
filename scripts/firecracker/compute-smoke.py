@@ -94,6 +94,14 @@ remote_root = "/masc-work"
     def inventory():
         return json.loads(subprocess.check_output([launcher, "list", "--workspace", workspace]))
 
+    def overview():
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
+            channel.settimeout(5)
+            channel.connect(str(state / "operator.sock"))
+            channel.sendall(b'{"worker":"smoke","operation":"workspace_overview","arguments":{"profile":"linux"}}\n')
+            with channel.makefile("rb") as stream:
+                return json.loads(stream.readline())["result"]
+
     def visit(stage):
         (base / ".firecracker-smoke").write_text(str(base.resolve()) + "\n")
         started = time.monotonic()
@@ -108,6 +116,9 @@ remote_root = "/masc-work"
         assert observed[0]["rss_bytes"] > 0 and observed[0]["cpu_cores"] >= 0, observed
         free = capacity()
         assert (free["available_cpus"], free["available_memory_mib"]) == (1, 512), free
+        report = overview()
+        assert report["capacity"]["available_cpus"] == 1, report
+        assert machines[0]["generation"] in report["activity"], report
         # The launcher rejects an inventory snapshot that overlaps removal.
         # The worker returns capacity only once that removal has completed.
         await_result(lambda: capacity() == before)
@@ -121,6 +132,12 @@ remote_root = "/masc-work"
     first = visit("workspace-write")
     second = visit("workspace-resume")
     assert first != second
+    summary = overview()
+    assert summary["capacity"]["available_cpus"] == 2 and not summary["activity"], summary
+    hours = summary["history"]["hours"]
+    assert sum(h["boots"] for h in hours) == 2, hours
+    assert sum(h["requests"] for h in hours) > 0 and sum(h["idle_ms"] for h in hours) > 0, hours
+    print("Workspace history PASS: two boots, channel grants and idle time persisted after both releases.")
     print("Workspace PASS: Keeper Write, idle release, Edit on another boot, Read and Execute, full capacity.")
 
 

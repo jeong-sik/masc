@@ -178,10 +178,11 @@ class DraftRoundtrip(unittest.TestCase):
                         ["convert", str(picture), "-alpha", "remove", "-depth", "8", "rgb:-"],
                         check=True, stdout=subprocess.PIPE,
                     ).stdout
-                    self.assertEqual(pixels[:3], bar, f"the bar is not at the top of screen {number}")
+                    colors = Counter(pixels[at:at + 3] for at in range(0, len(pixels), 3))
+                    shows = f"screen {number} shows {[(color.hex(), count) for color, count in colors.most_common(3)]}"
+                    self.assertEqual(pixels[:3], bar, f"the bar is not at the top; {shows}")
                     # A veil, a script or another scene would leave less of this color.
-                    held = sum(pixels[at:at + 3] == scene for at in range(0, len(pixels), 3))
-                    self.assertGreater(held, len(pixels) // 3 // 2, f"screen {number} does not show its scene")
+                    self.assertGreater(colors[scene], len(pixels) // 3 // 2, shows)
                     self.assertEqual(CHARTS[0][1] * 8 in pixels, number == 2, "the stored picture is on screen 2")
         for name, order in (("slides-laptop", scenes), ("turned-phone", (*scenes, bar)), ("turned-laptop", (*scenes, bar))):
             answer = told(name)

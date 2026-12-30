@@ -122,7 +122,8 @@ let counter_boundary (winner : Spend.resolved) opening =
            && String.trim response_id <> "" && String.trim conversation_id <> ""
            && output >= 0 ->
       Some (opening_boundary ~base ~output ~total ~outputs:delta.output_tokens first next_distinct)
-    | (Conversation_counter _ | Per_request | Turn_total | Unavailable), _ -> None
+    | (Conversation_counter _ | Per_request | Turn_total | Unavailable),
+      (None | Some (Client_request _ | Counter_request _)) -> None
   in
   Option.value evidence ~default:Unverified
 ;;

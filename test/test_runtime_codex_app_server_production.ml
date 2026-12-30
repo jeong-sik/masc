@@ -927,6 +927,9 @@ let test_production_keeper_reports_codex_token_usage () =
    that the request-context branch keeps the newest request's counts and
    its output rather than the running total. *)
 let test_production_keeper_records_newest_codex_request_context () =
+  let replayed_usage =
+    {|{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"turn-1","tokenUsage":{"total":{"inputTokens":7800,"cachedInputTokens":7000,"cacheWriteInputTokens":0,"outputTokens":620,"reasoningOutputTokens":270,"totalTokens":8420},"last":{"inputTokens":800,"cachedInputTokens":600,"cacheWriteInputTokens":0,"outputTokens":40,"reasoningOutputTokens":10,"totalTokens":840},"modelContextWindow":272000}}}|}
+  in
   let base_path = temp_workspace "masc-codex-production-two-requests-" in
   Fun.protect
     ~finally:(fun () -> cleanup_tree base_path)
@@ -936,8 +939,10 @@ let test_production_keeper_records_newest_codex_request_context () =
          ; account_chatgpt
          ; thread_result
          ; turn_result
-         ; token_usage_updated
+         ; replayed_usage
          ; item_completed
+         ; replayed_usage
+         ; token_usage_updated
          ; second_token_usage_updated
          ; turn_completed
          ]

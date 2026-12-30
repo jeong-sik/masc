@@ -122,7 +122,7 @@ export function promptCacheReading(record: TurnRecordEntry | null, reading: Prom
     || (count !== null && (!isCount(count) || count === 0 || !first
       || (count === 1 ? first.inputTokens !== main.inputTokens || first.cacheCreate !== main.cacheCreate
         : main.inputTokens - first.inputTokens < count - 1)))) {
-    return { ...requestOnly('집계 범위와 입력 수치를 확인할 수 없습니다.'), ...session }
+    return requestOnly('집계 범위와 입력 수치를 확인할 수 없습니다.')
   }
   const exclusions = [
     attempts > 0 && `이전 시도 ${attempts}건`,

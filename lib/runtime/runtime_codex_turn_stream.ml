@@ -21,6 +21,7 @@ type t =
   ; unnamed_images : int
   ; usage : Runtime_codex_turn.turn_usage option
   ; context_window : int option
+  ; model_output_seen : bool
   }
 
 let start =
@@ -31,6 +32,7 @@ let start =
   ; unnamed_images = 0
   ; usage = None
   ; context_window = None
+  ; model_output_seen = false
   }
 ;;
 
@@ -55,14 +57,14 @@ let with_image host t (image : Runtime_codex_turn.media_output) =
 let message_piece host t ~item_id delta =
   let+ messages = Messages.piece ~item_id delta t.messages in
   host.emit (Runtime_codex_turn.Text_delta { item_id; delta });
-  { t with messages }
+  { t with messages; model_output_seen = t.model_output_seen || delta <> "" }
 ;;
 
 let reasoning_piece host t ~item_id ~part delta =
   let+ reasoning = Reasoning.piece ~item_id ~part delta t.reasoning in
   if not (String.equal delta "")
   then host.emit (Runtime_codex_turn.Thinking_delta { item_id; part; delta });
-  { t with reasoning }
+  { t with reasoning; model_output_seen = t.model_output_seen || delta <> "" }
 ;;
 
 (* Progress is shown on a running tool of the kind that reports it. *)
@@ -107,11 +109,11 @@ let item_content host t (content : Notification.content) =
   | Reasoning { item_id; parts } ->
     let+ reasoning, events = Reasoning.completed ~item_id parts t.reasoning in
     List.iter host.emit events;
-    { t with reasoning }
+    { t with reasoning; model_output_seen = t.model_output_seen || events <> [] }
   | Message message ->
     let+ messages, events = Messages.completed message t.messages in
     List.iter host.emit events;
-    { t with messages }
+    { t with messages; model_output_seen = t.model_output_seen || events <> [] }
 ;;
 
 (* A frame is not one response. Codex core sends it after a response and
@@ -136,7 +138,11 @@ let usage host (turn : Notification.turn) t (frame : Runtime_codex_token_usage.t
     | Some _ as newest -> newest
     | None -> t.context_window
   in
-  { t with usage = Some (Runtime_codex_turn.fold_turn_usage t.usage frame.counted); context_window }
+  (* A frame before model output can replay spend from an interrupted turn.
+     Record its counters, but require output before using a frame as an opening. *)
+  let usage = Runtime_codex_turn.fold_turn_usage
+      ~after_model_output:t.model_output_seen t.usage frame.counted in
+  { t with usage = Some usage; context_window }
 ;;
 
 (* An update this client cannot read is logged and does not fail the turn. *)

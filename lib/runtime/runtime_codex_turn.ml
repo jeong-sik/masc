@@ -71,6 +71,13 @@ let frame_usage_of_breakdowns ~last ~thread_total =
     Counted { last; thread_total }
 ;;
 
+let same_counter (a : token_usage) (b : token_usage) =
+  a.input_tokens = b.input_tokens
+  && a.cached_input_tokens = b.cached_input_tokens
+  && a.output_tokens = b.output_tokens
+  && a.cache_write_input_tokens = b.cache_write_input_tokens
+;;
+
 (* The first measured frame can be the previous turn's usage replayed
    before the first response. Keep just the first change after that possible
    cursor. The resolved starting count is known only at settlement. *)
@@ -81,24 +88,28 @@ let observe_opening prior last cumulative =
   | None, Request_usage request ->
     Some { first = { request; cumulative }; next_distinct = None }
   | Some ({ first; next_distinct = None } as opening), Request_usage request ->
-    if cumulative.input_tokens = first.cumulative.input_tokens
-       && cumulative.cached_input_tokens = first.cumulative.cached_input_tokens
-       && cumulative.output_tokens = first.cumulative.output_tokens
-       && cumulative.cache_write_input_tokens = first.cumulative.cache_write_input_tokens
+    if same_counter cumulative first.cumulative
     then prior
     else Some { opening with next_distinct = Some { request; cumulative } }
 ;;
 
 (* A fill replaces the running count for the rest of the turn: a count read
    after it starts from zero again, so it cannot stand for the turn. *)
-let fold_turn_usage seen frame =
+let fold_turn_usage ?(after_model_output = true) seen frame =
+  let opening_after_output opening last thread_total =
+    if after_model_output then observe_opening opening last thread_total else opening
+  in
   match seen, frame with
   | Some Thread_count_replaced, (Counted _ | Context_window_filled _)
   | (None | Some (Thread_count _)), Context_window_filled _ -> Thread_count_replaced
-  | Some (Thread_count { opening; _ }), Counted { last; thread_total } ->
-    Thread_count { last; thread_total; opening = observe_opening opening last thread_total }
+  | Some (Thread_count { opening; thread_total = previous; _ }), Counted { last; thread_total } ->
+    let opening =
+      if same_counter previous thread_total then opening
+      else opening_after_output opening last thread_total
+    in
+    Thread_count { last; thread_total; opening }
   | None, Counted { last; thread_total } ->
-    Thread_count { last; thread_total; opening = observe_opening None last thread_total }
+    Thread_count { last; thread_total; opening = opening_after_output None last thread_total }
 ;;
 
 type media_output =

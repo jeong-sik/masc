@@ -247,6 +247,6 @@ val prompt_char_count : string -> (int, string) result
     input character unit. Reject malformed UTF-8; do not normalize text or count
     JSON escaping. The caller supplies the final prompt including any suffix. *)
 
-val fold_turn_usage : turn_usage option -> frame_usage -> turn_usage
+val fold_turn_usage : ?after_model_output:bool -> turn_usage option -> frame_usage -> turn_usage
 
 val emit_stream_event : ('a -> unit) option -> 'a -> unit

@@ -98,6 +98,15 @@ jobs:
           mkdir -p "$HOME/.local/share/fonts"
           cp noto/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$HOME/.local/share/fonts/"
           fc-cache "$HOME/.local/share/fonts"
+      # Hosted runners have no sound output, and Firefox's audio clock stays at
+      # zero without one.
+      - name: Give Firefox a sound output
+        if: inputs.dashboard_browser == 'firefox'
+        run: |
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1 --log-target=stderr
+          pactl load-module module-null-sink sink_name=dashboard rate=48000
+          pactl set-default-sink dashboard
       - name: Switch themes on desktop and phone with local fixtures
         working-directory: dashboard
         run: |

@@ -135,7 +135,7 @@ type get_request =
       limit : int option;
       level : Wire_infra.log_level option;
     }
-  | Get_tui_preferences
+  | Get_tui_preferences of int
   | Get_config_schema of Wire_config.config_target
   | Get_harness_health
   | Get_harness_correction of { notes_hash : string; submission_id : int }
@@ -320,7 +320,7 @@ type post_request =
     }
   | Post_sandbox_probe of Wire_sandbox_probe.request
   | Post_config_patch of config_submission
-  | Post_tui_preference of Wire_config.tui_preference_change
+  | Post_tui_preference of Preference_writes.submission
   | Post_keeper_turn_interrupt of {
       keeper : string;
       target : keeper_turn_interrupt_target;
@@ -900,7 +900,7 @@ let get_request_path = function
   | Get_system_logs { limit; level } ->
       let level = Option.map Wire_infra.log_level_to_string level in
       Wire_infra.system_logs_path ?limit ?level ()
-  | Get_tui_preferences -> Wire_config.tui_preferences_read_path
+  | Get_tui_preferences _ -> Wire_config.tui_preferences_read_path
   | Get_config_schema target -> Wire_config.config_schema_path target
   | Get_harness_health -> Wire_verification.harness_health_path
   | Get_harness_correction _ -> Wire_verification.harness_correction_path
@@ -1138,8 +1138,8 @@ let post_request_body = function
       Wire_personal_keepers.encode_turn ~keeper_id ~message ~expected_conversation_id
   | Post_sandbox_probe request -> Wire_sandbox_probe.encode request
   | Post_config_patch { patch; _ } -> Wire_config.encode_patch_request patch
-  | Post_tui_preference change ->
-      Wire_config.encode_tui_preference_change change
+  | Post_tui_preference submission ->
+      Wire_config.encode_tui_preference_change submission.change
   | Post_keeper_turn_interrupt { keeper; target; expected_control_token } ->
       Wire_turn_interrupt.encode ~keeper ~target ~expected_control_token
   | Post_board_direct { request; _ } -> Wire_board.Direct.post_body request
@@ -1397,7 +1397,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_setup_login_status _
   | Get_connectors
   | Get_mcp_clients
-  | Get_tui_preferences
+  | Get_tui_preferences _
   | Get_workspace_children _
   | Get_oauth_providers
   | Get_oauth_attached_tools _

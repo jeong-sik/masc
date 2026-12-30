@@ -535,6 +535,8 @@ let cycle_sort_or_speak ~now (m : Model.t) =
           when Nav.equal_knowledge_tab m.knowledge.active_tab
                  Nav.Knowledge_board ->
             let knowledge = Knowledge_board_store.cycle_board_sort m.knowledge in
+            let preference_writes = Preference_writes.choose_local_sort m.config.preference_writes in
+            let m = { m with config = { m.config with preference_writes } } in
             let sort_s =
               Wire_board.board_sort_to_string knowledge.board_sort_by
             in

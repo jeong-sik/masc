@@ -1454,7 +1454,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
       ("Get_gate_pending", Cmd.Get_gate_pending);
       ("Get_board_hearths", Cmd.Get_board_hearths);
       ("Get_wiki_page", Cmd.Get_wiki_page { page = "home" });
-      ("Get_tui_preferences", Cmd.Get_tui_preferences);
+      ("Get_tui_preferences", Cmd.Get_tui_preferences 0);
       ("Get_chat_queue", Cmd.Get_chat_queue { keeper = "alpha" });
       ( "Get_chat_status"
       , Cmd.Get_chat_status { keeper = "alpha"; operation_id = "op-1" } );

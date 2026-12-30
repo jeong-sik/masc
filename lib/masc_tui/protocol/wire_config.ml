@@ -99,6 +99,46 @@ let encode_tui_preference_change = function
       (* [lib/tui_preference.ml] reads key ["sort"] for ["change": "board_sort"]. *)
       `Assoc [ ("change", `String "board_sort"); ("sort", `String sort) ]
 
+type tui_preference_receipt =
+  | Preference_committed of Runtime_commit_wire.Commit.t
+  | Preference_unchanged of {
+      revision : Runtime_commit_wire.config_source_revision;
+      warnings : Runtime_commit_wire.config_lock_warning list;
+    }
+
+let decode_tui_preference_receipt change json =
+  let open Runtime_commit_wire in
+  let* () = require_write_ok json in
+  let* actual = required_object_field json "change" in
+  let* state = required_string_field json "state" in
+  let fields extra =
+    match json with
+    | `Assoc pairs ->
+        object_members ~context:"TUI preference"
+          ~required:("ok" :: "state" :: "change" :: extra)
+          ~optional:[ "success"; "error"; "error_code" ] pairs
+    | _ -> Error "Expected a TUI preference receipt"
+  in
+  if not (Yojson.Safe.equal actual (encode_tui_preference_change change)) then
+    Error "The server reported a different TUI preference"
+  else
+    match state with
+    | "committed" ->
+        let* () = fields [ "commit" ] in
+        let* commit = Commit.of_yojson (member "commit" json) in
+        Ok (Preference_committed commit)
+    | "unchanged" ->
+        let* () = fields [ "source_revision"; "warnings" ] in
+        let* hex = required_string_field json "source_revision" in
+        let* revision =
+          config_source_revision_of_hex hex
+          |> Result.map_error (fun _ -> "Invalid TUI preference source revision")
+        in
+        let* raw = required_list_field json "warnings" in
+        let* warnings = decode_list "warnings" config_lock_warning_of_yojson raw in
+        Ok (Preference_unchanged { revision; warnings })
+    | _ -> Error "Unknown TUI preference outcome"
+
 type config_category =
   | Cat_general_ui
   | Cat_keepers_companies

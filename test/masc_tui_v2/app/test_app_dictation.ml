@@ -50,7 +50,7 @@ let dictate ~send_on_stop steps =
             (Msg.Http_reply
                {
                  epoch = initial.epoch;
-                 reply = Msg.Reply_tui_preferences (Ok preferences);
+                 reply = Msg.Reply_tui_preferences { generation = 0; result = Ok preferences };
                })))
   in
   let sent = ref [] in

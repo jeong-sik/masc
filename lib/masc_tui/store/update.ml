@@ -999,7 +999,12 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
       |> Update_models.lost
     in
     let interrupted =
-      (if outcome_unknown then
+      (if Preference_writes.busy before.config.preference_writes then
+         [ Say.make
+             ~ko:"연결이 바뀌어 TUI 설정 저장을 확인하지 못했습니다. 대기하던 변경은 전송하지 않았습니다."
+             ~en:"Session changed. Preference save unconfirmed. Queued changes were not sent." ]
+       else [])
+      @ (if outcome_unknown then
          [ Say.make
              ~ko:"개인 Keeper 요청의 결과를 확인하지 못했습니다. 세션을 다시 확인한 뒤 대화를 확인하세요."
              ~en:"A Personal Keeper request has an unconfirmed outcome. Check the conversation after reconnecting." ]

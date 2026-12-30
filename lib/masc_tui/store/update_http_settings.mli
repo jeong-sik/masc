@@ -7,8 +7,12 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+val tui_preference :
+  now:Clock.Mono.t -> submission:Preference_writes.submission ->
+  (Wire_config.tui_preference_receipt, Msg.http_error) result -> Model.t -> Model.t * Cmd.t list
+
 val tui_preferences :
-  now:Clock.Mono.t ->
+  now:Clock.Mono.t -> generation:int ->
   (Wire_config.tui_preferences, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

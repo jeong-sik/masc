@@ -20,8 +20,9 @@ def checksum(file):return hashlib.sha256(file.read_bytes()).hexdigest()
 def make_inputs():
     speech="한쪽 이어폰을 빼고 걸을 때가 있어요. 반대쪽 귀로는 건널목 소리도 좀 들어야 하니까요. 그런데 그쪽에만 목소리가 담겨 있었다면, 저는 건널목을 건너는 동안 이야기의 반을 놓치는 거죠. 두 쪽을 합치면 다 들릴 줄 알았거든요. 방금 해 보니까 그게 또 아니었어요. 양쪽에서 분명히 소리가 나는데, 모노로 바꾸자마자 뚝 끊겼어요. 다시 왼쪽을 누르니까 어느새 다음 말이 나오고 있어요. 그 사이 지나간 말을 하나만 더 해 볼게요. 두 쪽의 파형이 정확히 반대라면, 더하는 순간 사라져요."
     (out/"speech.txt").write_text(speech)
-    wav=subprocess.check_output(["espeak-ng","-v","ko","-s","155","--stdout",speech])
-    subprocess.run([*FF,"-i","pipe:0","-ac","1","-ar","48000","-c:a","libmp3lame","-b:a","128k",out/"panel.mp3"],input=wav,check=True)
+    wav=out/"panel.wav"
+    subprocess.run(["espeak-ng","-v","ko","-s","155","-w",wav,speech],check=True)
+    subprocess.run([*FF,"-i",wav,"-ac","1","-ar","48000","-c:a","libmp3lame","-b:a","128k",out/"panel.mp3"],check=True)
 def slides():
     data=subprocess.check_output([*FF,"-f","lavfi","-i","testsrc2=size=480x270:rate=12:duration=5","-frames:v","60",
        "-threads","1","-c:v","mjpeg","-q:v","4","-f","image2pipe","pipe:1"])

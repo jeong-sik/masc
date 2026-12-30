@@ -5186,7 +5186,10 @@ jobs:
           mkdir -p "$OUT"
           git rev-parse HEAD "$BASE" | tee "$OUT/source.txt"
           git worktree add --detach "$RUNNER_TEMP/before" "$BASE"
-          python3 scripts/changelog-fragments.py check-files changelog.d/radio-aircheck.md
+          # Old fragments move into the release log. Validate every new or
+          # changed radio fragment in this comparison and run the media tests
+          # independently of the publication date of those files.
+          git diff --name-only -z --diff-filter=ACMR "$BASE" HEAD -- 'changelog.d/*radio*.md' | xargs -0 -r python3 scripts/changelog-fragments.py check-files
           python3 -m venv "$RUNNER_TEMP/radio"
           "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
           echo "PY=$RUNNER_TEMP/radio/bin/python" >> "$GITHUB_ENV"
@@ -5204,12 +5207,10 @@ jobs:
           set -euo pipefail
           "$PY" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_studio.py 2>&1 | tee "$OUT/http.txt"
           node --test --test-concurrency=1 addons/tests/radio_player/studio_scenes.test.cjs | tee "$OUT/clock.txt"
-          if test -f changelog.d/radio-monitor-playback.md; then
-            python3 scripts/changelog-fragments.py check-files changelog.d/radio-monitor-playback.md
+          if test -f addons/tests/radio_player/studio_fragments.test.cjs; then
             node --test --test-concurrency=1 addons/tests/radio_player/studio_fragments.test.cjs | tee "$OUT/fragments.txt"
           fi
-          if test -f changelog.d/radio-full-hd-encoder.md; then
-            python3 scripts/changelog-fragments.py check-files changelog.d/radio-full-hd-encoder.md
+          if test -f addons/tests/radio_player/studio_encoder.test.cjs; then
             node --test --test-concurrency=1 addons/tests/radio_player/studio_encoder.test.cjs | tee "$OUT/encoder.txt"
           fi
           if test -f changelog.d/radio-align-live-cut.md; then
@@ -5228,10 +5229,9 @@ jobs:
           git -C driver rev-parse HEAD >> "$OUT/source.txt"
           "$PY" -B driver/scripts/ci/radio_endurance/audio.py "$OUT/spot" 2>&1 | tee "$OUT/spot/log.txt"
       - name: Sample untransmitted left, right, silent, replaced and rejected inputs
-        if: ${{ !cancelled() && env.PY != '' && hashFiles('changelog.d/radio-studio-input.md') != '' }}
+        if: ${{ !cancelled() && env.PY != '' && hashFiles('addons/radio/studio_sound.py') != '' }}
         run: |
           set -euo pipefail
-          python3 scripts/changelog-fragments.py check-files changelog.d/radio-studio-input.md
           if test -f changelog.d/radio-input-feedback.md; then python3 scripts/changelog-fragments.py check-files changelog.d/radio-input-feedback.md; fi
           mkdir -p "$OUT/inputs"
           "$PY" -B driver/scripts/ci/radio_endurance/signal_check.py "$OUT/inputs" 2>&1 | tee "$OUT/inputs/log.txt"
@@ -5273,7 +5273,6 @@ jobs:
         if: ${{ !cancelled() && env.PY != '' && inputs.radio_compare }}
         run: |
           set -euo pipefail
-          python3 scripts/changelog-fragments.py check-files changelog.d/radio-aircheck-pcm.md
           "$PY" -B driver/scripts/ci/radio_endurance/audio_compare.py "$RUNNER_TEMP/before/scripts/radio-aircheck.py" "$PWD/scripts/radio-aircheck.py" "$OUT/pairs" 2>&1 | tee "$OUT/pairs.log"
       - name: Compare Python diagnostics in the changed paths
         if: ${{ !cancelled() && env.PY != '' }}

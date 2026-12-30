@@ -635,7 +635,9 @@ class LocalStudio(receiver.StationCase):
                     with self.subTest(late_samples=late_samples):
                         await stream._audio(None, first)
                         block = await stream._audio(cue, cue.start + late_samples / 48_000)
-                        args = start.await_args.args
+                        call = start.await_args
+                        assert call is not None, "No decoder started for the requested sample"
+                        args = call.args
                         self.assertEqual(args[args.index("-ss") + 1], seek)
                         self.assertEqual(block, pcm[2 * late_samples:2 * (late_samples + samples)])
         finally:

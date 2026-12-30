@@ -75,16 +75,22 @@ let needs_note ~prepared copy = match copy with
   | Copy.Answers _ -> Laws.needs_note true false prepared
   | Copy.Reads _ -> false
 
+let source_checked copy ~decision ~verified ~feedback =
+  let cited = match copy with
+    | Copy.Presents { about; _ } -> Option.is_some about.report
+    | Copy.Reads { story = { origin = Of_the_desk { edition; _ }; _ }; _ } -> Option.is_some edition
+    | Copy.Reads { story = { origin = Private _; _ }; _ } | Copy.Answers _ -> false in
+  Laws.source_checked decision cited verified (Option.is_some feedback)
+
 let explain desk (kept : Script.kept) request =
   let copy = kept.version.copy in
   let required = needs_note ~prepared:desk.prepared copy in
   let fresh = Option.is_some request.feedback in
   let saved = Option.bind kept.version.review (fun (r : Script.review) -> r.feedback) in
-  let report = Option.is_some (Copy.report copy) in
   if not (Laws.explained required fresh (Option.is_some saved)) then
     Command.refused "missing_feedback" "Explain what the question opens or what the answer adds"
-  else if not (Laws.source_checked request.decision report request.source fresh) then
-    Command.refused "source_check" "Only approval of a panel report needs verified_source=true and fresh feedback"
+  else if not (source_checked copy ~decision:request.decision ~verified:request.source ~feedback:request.feedback) then
+    Command.refused "source_check" "Approve a cited script with verified_source=true and fresh feedback"
   else Ok ()
 
 let excerpt desk (kept : Script.kept) ~editor request =

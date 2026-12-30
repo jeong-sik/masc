@@ -91,6 +91,60 @@ class DeadlineTests(NewsDeskCase):
         self.assertFalse(result.get("isError"), result)
         return result["structuredContent"]
 
+    async def test_wire_lookup_is_local_channel_scoped_and_never_confirms_the_source(self):
+        article = self.store.get_newsroom_item(self.item)
+        url = article["source"]["url"]
+        lookup = {"action": "lookup", "channel": "main", "source_url": url}
+        with patch("news_wire._publisher_bytes") as fetch:
+            for role in ("guest-c", "host-b"):
+                self.assertTrue((await self.call(role, args=lookup))["isError"])
+            for bad in ({"source_url": url + "?another"}, {"channel": "lounge"}, {"item_id": self.item},
+                        {"air_now": True}, {"action": "list"}, {"source_url": 1}):
+                self.assertTrue((await self.call(args={**lookup, **bad}))["isError"], bad)
+            self.cross_post()
+            for role in ("host-a", "news-ed"):
+                saved = (await self.call(role, args=lookup))["structuredContent"]
+                self.assertEqual((saved["item_id"], saved["source"]["url"]), (self.item, url))
+                self.assertEqual(saved["source"]["expires_at"], self.clock() + 900)
+                self.assertIsNone(saved["source"]["verified_at"])
+            self.feeds.write_text('{"version":1,"channels":{"main":["seoul"]}}')
+            remaining = (await self.call(args=lookup))["structuredContent"]
+            self.assertEqual(remaining["edition"], saved["edition"])
+            self.assertEqual(remaining["source"]["expires_at"], self.clock() + 600)
+            self.feeds.unlink()
+            self.assertTrue((await self.call(args=lookup))["isError"])
+            fetch.assert_not_called()
+        self.assertEqual(self.store.get_newsroom_item(self.item)["status"], "pending")
+        self.assertFalse(self.voice.calls)
+
+    async def test_wrong_bulletin_cannot_receive_checked_copy_or_its_credit(self):
+        story = self.store.get_newsroom_item(self.item)
+        selection = (await self.call("host-a", args={
+            "action": "lookup", "channel": "main", "source_url": story["source"]["url"],
+        }))["structuredContent"]
+        wrong = self.add_lead(2)
+        other = self.store.create_newsroom_item(
+            channel="main", kind=NewsroomKind.BULLETIN, author="news-ed", title="Studio note",
+            body="An unrelated bulletin.", priority=5, now=self.clock(),
+        )
+        air = {"action": "resolve", "channel": "main", "item_id": selection["item_id"],
+               "edition": selection["edition"], "verified_source": True, "air_now": True, "consent": True,
+               "spoken_text": "The city has confirmed a new concert date."}
+        missing = {k: v for k, v in air.items() if k != "edition"}
+        for bad in ({**air, "item_id": wrong}, {**air, "item_id": other["id"]},
+                    {**missing, "item_id": other["id"]}, {**missing, "channel": "lounge"},
+                    {**air, "verified_source": False}, {**air, "consent": False},
+                    {**air, "air_now": False, "status": "approved"}):
+            self.assertTrue((await self.call("host-a", args=bad))["isError"], bad)
+        self.assertFalse(self.voice.calls)
+        self.assertFalse(self.store.queued_segments())
+        self.assertFalse((await self.call("host-a", args=air))["isError"])
+        playing = self.air.public_on_air("main")["playing"]
+        self.assertEqual(playing["source"]["url"], story["source"]["url"])
+        self.assertEqual(self.store.get_newsroom_item(self.item)["status"], "aired")
+        for item_id in (wrong, other["id"]):
+            self.assertEqual(self.store.get_newsroom_item(item_id)["status"], "pending")
+
     async def test_deadlines_cover_old_stories_and_refuse_mismatched_pages(self):
         later = self.store.accept_lead("main", {
             "title": "Later deadline", "url": "https://mediahub.seoul.go.kr/archives/5",

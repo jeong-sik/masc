@@ -203,7 +203,16 @@ let wire db =
   same 100. May_read;
   same ~feeds:(Some []) now Retired_copy;
   same 150. Retired_copy;
-  let station = approve db ~author:"rin" (Copy.Reads { words = "Morning bulletin"; story }) in
+  let programme = require "no programme" (context db).programme in
+  let copy = Copy.Reads { words = "Morning bulletin"; story } in
+  let notice = Draft.submit db ~programme ~author:"rin" copy in
+  Radio_author_cases.received db notice;
+  let station = Retakes.create db in
+  let feedback = "Checked this morning's publication" in
+  refused "source_check" (Retake.decide ~feedback station notice 108.);
+  refused "source_check" (Retake.decide ~verified_source:true station notice 109.);
+  Retake.empty "no recording before both checks" station 109.;
+  let _ = accepted (Retake.decide ~verified_source:true ~feedback station notice 110.) in
   (* A headline alone cannot identify the edition. First move just the
      source date. Then restore it and change just the title after approval. *)
   let change sql = Draft.change db sql [Addon_database.text id] in

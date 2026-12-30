@@ -48,6 +48,11 @@ type Copy = dict[str, object]
 sql = panel.sql
 
 
+def cited(copy: Copy) -> bool:
+    item = copy.get("newsroom")
+    return bool(copy.get("panel_report") or (isinstance(item, dict) and item.get("edition")))
+
+
 def plain(copy: Copy) -> Copy:
     """Without what is null in one of the two and missing in the other, which mean the same to both."""
     kept = {key: value for key, value in copy.items() if not (key == "music_offer" and value is None)}
@@ -206,15 +211,16 @@ class Station(news.Station, panel.Station):
         desk = self.desk
         desk.now = at
         match said:
-            case ["accepts", feedback]:
+            case ["accepts", feedback, bool() as checked]:
                 verdict, suggestion, copy = Verdict.APPROVE, None, json.loads(desk._get(name)["copy_json"])
             case [_, bool() as other_song, feedback, suggestion]:
                 verdict, copy = Verdict.RESELECT if other_song else Verdict.REVISE, {}
+                checked = False
             case _:
                 raise AssertionError(said)
         asyncio.run(desk.review(
             by, name, revision, verdict, panel.optional(feedback), panel.optional(suggestion), event, lambda: None,
-            verified_excerpt_id=copy.get("excerpt_id"), verified_source=bool(copy.get("panel_report"))))
+            verified_excerpt_id=copy.get("excerpt_id"), verified_source=checked))
 
     def recorded(self, name: str, revision: int, voice: str, song: str | None, offered: object, at: float) -> None:
         store, desk = self.store, self.desk
@@ -584,7 +590,8 @@ class Work(panel.Work):
             by = copy["newsroom"]["author"] if "newsroom" in copy else row["author"]
         if rng.random() < 0.05:
             event = "webhook:none"
-        said: list[object] = ["accepts", "좋아요" if copy.get("panel_report") else rng.choice((None, "좋아요"))]
+        checked = cited(copy)
+        said: list[object] = ["accepts", "근거 확인" if checked else rng.choice((None, "좋아요")), checked]
         if rng.random() < 0.45:
             said = ["wants", rng.random() < 0.4, "더 짧게", rng.choice((None, "짧은 말"))]
         return [["verdict", name, revision - int(rng.random() < 0.05), said, by, event, self.now()]]
@@ -706,11 +713,17 @@ class Work(panel.Work):
             requests += [["verdict", name, 1, ["wants", other, "더 짧게", rng.choice((None, "짧은 말"))], editor,
                           self.event(name, 1), self.now()],
                          ["rewrite", name, 1, copy, self.now()], ["to the editor", name, INSTALLATION, None, self.now()]]
-        note = "좋아요" if copy.get("panel_report") else rng.choice((None, "좋아요"))
-        requests.append(["verdict", name, revision, ["accepts", note], editor, self.event(name, revision), self.now()])
+        checked = cited(copy)
+        note = "근거 확인" if checked else rng.choice((None, "좋아요"))
+        event = self.event(name, revision)
+        if checked:
+            # Neither attempt may consume the grant or queue the recording.
+            requests += [["verdict", name, revision, ["accepts", note, False], editor, event, self.now()],
+                         ["verdict", name, revision, ["accepts", None, True], editor, event, self.now()]]
+        requests.append(["verdict", name, revision, ["accepts", note, checked], editor, event, self.now()])
         if rng.random() < 0.3:
-            requests.append(["verdict", name, revision, ["accepts", rng.choice((note, "더 좋아요"))], rng.choice(EDITORS)
-                             if not news else "ed", self.event(name, revision), self.now()])
+            requests.append(["verdict", name, revision, ["accepts", rng.choice((note, "더 좋아요")), checked],
+                             rng.choice(EDITORS) if not news else "ed", event, self.now()])
         if rng.random() < 0.3:
             for stand_in in (False, True):
                 requests += [["requests kept", channel, copy["request_id"], False, None, stand_in],
@@ -813,7 +826,7 @@ class Work(panel.Work):
         return [["script", name, channel, "ann", f"{channel}-{name[:8]}", {}, self.presents(), self.now()],
                 ["to the editor", name, INSTALLATION, None, self.now()], end, ["script now", name],
                 ["again to the editor", name, INSTALLATION, 1, first, self.now()], ["script now", name],
-                *(["verdict", name, 1, ["accepts", None], "ed", event, self.now()] for event in events)]
+                *(["verdict", name, 1, ["accepts", None, False], "ed", event, self.now()] for event in events)]
 
     def only_news(self) -> list[Request]:
         """Everything is taken off the queue, and then only news waits."""

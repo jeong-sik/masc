@@ -57,9 +57,12 @@ let context = function
   | `Assoc fields -> Ok fields
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> Error "a programme is an object"
 
-let verdict : Yojson.Safe.t list -> (Script.verdict, string) result = function
-  | [ `String "accepts"; feedback ] ->
-    Result.map (fun feedback -> Script.Accepts { feedback }) (or_nothing feedback)
+let verdict copy : Yojson.Safe.t list -> (Script.verdict, string) result = function
+  | [ `String "accepts"; feedback; `Bool verified ] ->
+    let* feedback = or_nothing feedback in
+    if Radio_store.Script_review.source_checked copy ~decision:Laws.Approve ~verified ~feedback
+    then Ok (Script.Accepts { feedback })
+    else Error "missing or misplaced source check"
   | [ `String "wants"; `Bool other_song; `String feedback; suggestion ] ->
     Result.map (fun suggestion -> Script.Wants_changes { other_song; feedback; suggestion }) (or_nothing suggestion)
   | _ -> Error "not a verdict"
@@ -127,8 +130,10 @@ let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
     let* copy = Copy.of_json copy in
     Result.map script (change db (fun db -> Script.revise db id ~revision copy ~at))
   | `List [ `String "verdict"; `String id; `Int revision; `List said; `String by; `String event; `Float at ] ->
-    let* verdict = verdict said in
-    nothing (change db (fun db -> decided db id ~revision verdict ~by ~event ~at))
+    nothing (change db (fun db ->
+      let* kept = known (Database.reading db) id in
+      let* verdict = verdict kept.version.copy said in
+      decided db id ~revision verdict ~by ~event ~at))
   | `List [ `String "recorded"; `String id; `Int revision; `String voice; song; offered; `Float at ] ->
     let* song = or_nothing song in
     nothing (change db (fun db -> recorded db id ~revision ~voice ~song ~offered ~at))

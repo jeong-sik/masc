@@ -132,6 +132,20 @@ def _headlines(air: AirEngine, actor: str | None, args: dict) -> dict:
     }
 
 
+def _lookup(air: AirEngine, actor: str | None, args: dict) -> dict:
+    """Identify the article the presenter read, without fetching a caller-supplied URL."""
+    fields(args, ("action", "channel", "source_url"))
+    ch, now, selected = _press_selection(air, actor, args)
+    item_id = air.store.wire_item_id(ch.id, require_str(args["source_url"], "source_url"))
+    if item_id is None:
+        raise Refusal("not_found", "Use the exact URL of an active wire lead on this channel")
+    item = _readable_lead_at(air, actor, item_id, ch.id, now, {ch.id: selected})
+    return {
+        "channel": ch.id, "item_id": item_id, "edition": air.store.wire_edition(item),
+        "title": item["title"], "source": item["source"], "untrusted_content": True,
+    }
+
+
 def _lead_deadlines(air: AirEngine, actor: str | None, args: dict) -> dict:
     fields(args, ("action", "channel"), ("status", "offset", "limit", "edition"))
     ch, now, selected = _press_selection(air, actor, args)
@@ -152,6 +166,10 @@ def _lead_deadlines(air: AirEngine, actor: str | None, args: dict) -> dict:
 
 async def handle_newsroom(air: AirEngine, actor: str | None, args: dict, mark_effect) -> dict:
     action = require_enum(args["action"], "action", NEWSROOM_ACTIONS)
+    if action == "lookup":
+        return _lookup(air, actor, args)
+    if "source_url" in args:
+        raise Refusal("invalid_fields", "Use source_url only with lookup, then resolve its item_id and edition")
     if action == "offer_music":
         return offer_music(air, actor, args, mark_effect)
     if action == show_songs.ACTION:
@@ -175,18 +193,21 @@ async def handle_newsroom(air: AirEngine, actor: str | None, args: dict, mark_ef
         return _headlines(air, actor, args)
     if action == "leads":
         return _lead_deadlines(air, actor, args)
+    if action == "resolve" and "spoken_text" in args and args.get("air_now") is not True:
+        raise Refusal("invalid_fields", "For a bulletin use resolve with air_now=true, consent=true and "
+                      "delivery=scripted. Do not submit spoken_text as an editor recommendation.")
     recommend = (action == "resolve" and not args.get("air_now", False)
                  and args.get("status") == "approved"
                  and require_bool(args.get("verified_source", False), "verified_source"))
     if recommend:
         fields(args, ("action", "item_id", "status", "verified_source"),
-               ("channel", "air_now", "recommend_from", "recommend_until"))
+               ("channel", "air_now", "recommend_from", "recommend_until", "edition"))
     elif {"recommend_from", "recommend_until"}.intersection(args):
         raise Refusal("invalid_fields", "Only a checked wire approval can specify a recommendation window")
     if action == "calendar":
         return _calendar_materials(air, actor, args)
-    if {"month", "edition", "offset"}.intersection(args):
-        raise Refusal("invalid_fields", "month is for calendar reads and only calendar and leads accept pages")
+    if {"month", "offset"}.intersection(args) or ("edition" in args and action != "resolve"):
+        raise Refusal("invalid_fields", "Only calendar and leads accept pages. Use a lookup edition with resolve.")
     delivery = None
     if "delivery" in args:
         if action in ("list", "read_source") or args.get("air_now") is not True:
@@ -324,16 +345,27 @@ async def handle_newsroom(air: AirEngine, actor: str | None, args: dict, mark_ef
 
     if action == "resolve":
         item_id = token(require_str(args.get("item_id"), "item_id", max_len=64))
+        air_now = require_bool(args.get("air_now", False), "air_now")
+        checked = require_bool(args.get("verified_source", False), "verified_source")
+        channel = slug(args["channel"], "channel") if "channel" in args else None
+        if "edition" in args:
+            if channel is None or not checked or not (air_now or recommend):
+                raise Refusal("invalid_fields", "Resolve a checked edition on its channel for broadcast or recommendation")
+            edition = token(require_str(args["edition"], "edition", max_len=64))
+            lead = _readable_lead(air, actor, item_id, channel)
+            if edition != air.store.wire_edition(lead):
+                raise Refusal("edition_changed", "Look up the article again and recheck its source before resolving")
         retire_news(air, now)
         existing = air.store.get_newsroom_item(item_id)
-        if existing is None:
+        if existing is None or (channel is not None and channel != existing["channel"]):
             raise Refusal("not_found", "Newsroom item not found")
+        if checked and not existing.get("source"):
+            raise Refusal("not_found", "Use lookup with channel and source_url to select an active wire article")
         if existing["status"] not in (NewsroomStatus.PENDING.value, NewsroomStatus.APPROVED.value):
             raise Refusal("invalid_state", f"Newsroom item is already '{existing['status']}'")
         ch = st.channel(existing["channel"])
         if actor is not None and not st.is_newsroom(actor):
             air._check_host_authority(st, ch, actor, now)
-        air_now = require_bool(args.get("air_now", False), "air_now")
         consent = require_bool(args["consent"], "consent") if "consent" in args else False
         spoken_text = require_str(args["spoken_text"], "spoken_text", max_len=480) if "spoken_text" in args else None
         if air_now:
@@ -341,7 +373,7 @@ async def handle_newsroom(air: AirEngine, actor: str | None, args: dict, mark_ef
                 raise Refusal("invalid_kind", f"Only bulletin or spot items can be aired live (got '{existing['kind']}')")
             return await air.air_newsroom_item(
                 item=existing,
-                verified_source=require_bool(args.get("verified_source", False), "verified_source"),
+                verified_source=checked,
                 actor=actor,
                 consent=consent,
                 spoken_text=spoken_text, delivery=delivery,

@@ -455,6 +455,13 @@ class NewsroomSignalsStoreMixin(StoreSession):
         row = self.db.execute(self._NEWS_QUERY + " WHERE n.id = ?", (item_id,)).fetchone()
         return self._news_detail(row) if row else None
 
+    def wire_item_id(self, channel: str, url: str) -> str | None:
+        """Only news_sources owns the current (channel, URL) pair after a correction."""
+        row = self.db.execute(
+            "SELECT item_id FROM news_sources WHERE channel=? AND url=?", (channel, url),
+        ).fetchone()
+        return row[0] if row else None
+
     _NEWS_QUERY = """SELECT n.*, s.source_id, s.publisher, s.url, s.published_at, s.expires_at, s.verified_at,
                              c.source_json, c.superseded_by, prior.item_id AS replaces
                       FROM newsroom_items n LEFT JOIN news_sources s ON n.id=s.item_id

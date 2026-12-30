@@ -21,10 +21,11 @@ let desk ?(usable = true) ?(prepared = false)
 }
 
 let decide ?(actor = Some "editor") ?usable ?origin ?(revision = 1)
-    ?feedback ?(decision = "approve") ?(fits = Fun.const true) station notice at =
+    ?feedback ?(verified_source = false) ?(decision = "approve") ?(fits = Fun.const true) station notice at =
   let event = Draft.event notice in
   let fields = ("decision", `String decision) :: ("webhook_event_id", `String event)
     :: Radio_author_cases.fields revision in
+  let fields = if verified_source then ("verified_source", `Bool true) :: fields else fields in
   let args = `Assoc (match feedback with
     | None -> fields
     | Some words -> ("feedback", `String words) :: fields) in

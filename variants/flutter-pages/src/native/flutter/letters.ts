@@ -17,7 +17,6 @@ function languageOf(lang: string): string {
 export const lettersFor = (pack: string, lang: string): string => `// The words of the design, set as a browser sets them. This file goes with every screen of it.
 import 'dart:math' as math;
 
-import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import 'design_views.dart';
@@ -28,13 +27,33 @@ ${languageOf(lang)}
 /// The package that the fonts of the design are in.
 const _package = ${quoted(pack)};
 
-/// One font of the design, or that of the phone where it has no file. [others] are asked for the letters that it does not have.
+/// One font of the design, or that of the phone where it has no file. [above] and [below] are how far its lines reach
+/// from the feet of letters of one px, and [others] are asked for the letters that it does not have.
 class Face {
-  const Face(this.family, {this.weight = 400, this.others = const []});
+  const Face(
+    this.family, {
+    this.weight = 400,
+    this.above = 0,
+    this.below = 0,
+    this.others = const [],
+  });
 
   final String? family;
   final int weight;
+  final double above;
+  final double below;
   final List<String> others;
+
+  /// How much higher a browser draws letters of this size in a line of that height. Both draw them at a whole px.
+  /// Flutter takes the one that is next, for a line that is [whole] px high, and a browser has whole px above and below
+  /// them before it shares out the rest.
+  double lift(double size, double line, double whole) {
+    if (family == null) return 0;
+    final up = (above * size).roundToDouble();
+    final down = (below * size).roundToDouble();
+    final here = ((whole + (above - below) * size) / 2).roundToDouble();
+    return here - up - ((line - up - down) / 2).floorToDouble();
+  }
 }
 
 /// A number that a text shows, without a point where it needs none.
@@ -207,11 +226,15 @@ class Words extends StatelessWidget {
         : const <int>{};
     // The largest letters say where the line is that all of them stand on.
     var tallest = _styleOf(runs.first);
+    var leads = runs.first.face ?? face;
     var from = 0;
     final spans = <InlineSpan>[];
     for (final run in runs) {
       final style = _styleOf(run);
-      if (style.fontSize! > tallest.fontSize!) tallest = style;
+      if (style.fontSize! > tallest.fontSize!) {
+        tallest = style;
+        leads = run.face ?? face;
+      }
       final cuts = [
         for (var i = 0; i < run.text.length; i++)
           if (joints.contains(from + i)) i,
@@ -265,12 +288,13 @@ class Words extends StatelessWidget {
     final high = scaler.scale(size) / size * line;
     // Flutter gives a line no height with a fraction.
     final whole = math.max(1.0, high.roundToDouble());
+    final large = scaler.scale(tallest.fontSize!);
     Widget shown = Text.rich(
       TextSpan(children: spans),
       style: lettering(face, size, line, ink),
       strutStyle: StrutStyle.fromTextStyle(
         tallest,
-        height: whole / scaler.scale(tallest.fontSize!),
+        height: whole / large,
         forceStrutHeight: true,
       ),
       textAlign: align,
@@ -279,27 +303,16 @@ class Words extends StatelessWidget {
       maxLines: rows,
       semanticsLabel: joints.isEmpty ? null : all,
     );
-    if (straight) shown = _Straight(child: shown);
-    if (!straight || whole != high) {
-      shown = _Kept(align: align, share: high / whole, child: shown);
-    }
+    final how = (
+      align: align,
+      share: high / whole,
+      lift: leads.lift(large, high, whole),
+      straight: straight,
+    );
+    shown = _Kept(how, child: shown);
     if (balanced) shown = _Balanced(align: align, line: high, child: shown);
     return heading ? Semantics(header: true, child: shown) : shown;
   }
-}
-
-/// One line needs all of its width, also where somebody asks for the least.
-class _Straight extends SingleChildRenderObjectWidget {
-  const _Straight({super.child});
-
-  @override
-  RenderObject createRenderObject(BuildContext context) => _RenderStraight();
-}
-
-class _RenderStraight extends RenderProxyBox {
-  @override
-  double computeMinIntrinsicWidth(double height) =>
-      computeMaxIntrinsicWidth(height);
 }
 
 /// Where lines stand in more room than they need.
@@ -309,27 +322,27 @@ double _placed(TextAlign align, double room) => switch (align) {
   _ => 0,
 };
 
-/// Keeps words to the lines and to the height that they have in the design. Flutter makes their letters a hair wider
-/// than a browser does, and has a height of its own for their lines.
+/// How words are kept: [share] is how high they are in the design for what they are here, and [lift] how much higher
+/// their letters stand there.
+typedef _Keep = ({TextAlign align, double share, double lift, bool straight});
+
+/// Keeps words to the lines and to the places that they have in the design. Flutter makes their letters a hair wider
+/// than a browser does, and has a height of its own for their lines and a place of its own for them in those.
 class _Kept extends SingleChildRenderObjectWidget {
-  const _Kept({required this.align, required this.share, super.child});
+  const _Kept(this.how, {super.child});
 
-  final TextAlign align;
-
-  /// How high they are in the design for what they are here.
-  final double share;
+  final _Keep how;
 
   @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderKept((align: align, share: share));
+  RenderObject createRenderObject(BuildContext context) => _RenderKept(how);
 
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) {
-    (renderObject as _RenderKept).how = (align: align, share: share);
+    (renderObject as _RenderKept).how = how;
   }
 }
 
-class _RenderKept extends RenderFitted<({TextAlign align, double share})> {
+class _RenderKept extends RenderFitted<_Keep> {
   _RenderKept(super.how);
 
   /// More than a line of a phone is ever wider here.
@@ -348,8 +361,18 @@ class _RenderKept extends RenderFitted<({TextAlign align, double share})> {
   @override
   Offset placeOf(Size held, Size size) => Offset(
     _placed(how.align, size.width - held.width),
-    held.height * (how.share - 1) / 2,
+    held.height * (how.share - 1) / 2 - how.lift,
   );
+
+  /// Flutter tells where they would stand, and draws them at the whole px next to that.
+  @override
+  double drawnAt(double line) => line.roundToDouble();
+
+  /// One line needs all of its width, also where somebody asks for the least.
+  @override
+  double computeMinIntrinsicWidth(double height) => how.straight
+      ? computeMaxIntrinsicWidth(height)
+      : super.computeMinIntrinsicWidth(height);
 
   @override
   double computeMinIntrinsicHeight(double width) =>

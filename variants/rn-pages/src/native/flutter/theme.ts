@@ -2,7 +2,7 @@
 import type { Hex } from '../../colour.ts'
 import { type Code, indented, naming } from '../code.ts'
 import type { Type } from '../screen.ts'
-import { faceKey, type Typeface } from '../typeface.ts'
+import { faceKey, roomOf, type Typeface } from '../typeface.ts'
 import { type Dart, listed, made, nameFor, quoted, written } from './code.ts'
 
 /** The name or the value of a colour in Dart. */
@@ -12,6 +12,8 @@ const literal = (hex: Hex): Dart => made('Color', {}, [`0x${((hex.length > 7 ? h
 
 export interface Theme { readonly ink: Ink; /** `also` are the fonts that are asked for a letter that this one does not have. */ readonly face: (type: Type, also?: readonly Type[]) => Dart; readonly code: () => Code; readonly worn: () => readonly Typeface[] }
 const holder = (about: string, name: string, all: Code): Code => [`/// ${about}`, `abstract final class ${name} {`, ...indented(all), '}']
+/** Large letters show the fourth digit of it. */
+const reach = (n: number): Dart => String(Math.round(n * 1e4) / 1e4)
 const constant = (name: string, value: Dart): Code => written(value, { before: `static const ${name} = `, after: ';', isConst: true, deep: 2 })
 /** What the fonts of a design are called in its package: each file by its own name. */
 export const familyOf = (face: Typeface): string => face.file.replace(/\.\w+$/, '')
@@ -31,8 +33,8 @@ export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap
     if (!first) return made('Face', { weight: String(type.weight) }, ['null'])
     const key = [first, ...more].map(one => one.file).join('|'), before = known.get(key)
     if (before) return `Faces.${before.name}`
-    const name = faceOnce([first, ...more].map(nameOf).map((one, i) => (i ? one[0]!.toUpperCase() + one.slice(1) : one)).join('Or'))
-    known.set(key, { name, value: made('Face', { others: more.length > 0 && listed(more.map(one => quoted(familyOf(one)))) }, [quoted(familyOf(first))]) })
+    const { above, below } = roomOf(first.font) ?? { above: first.tall, below: 0 }, name = faceOnce([first, ...more].map(nameOf).map((one, i) => (i ? one[0]!.toUpperCase() + one.slice(1) : one)).join('Or'))
+    known.set(key, { name, value: made('Face', { above: reach(above), below: reach(below), others: more.length > 0 && listed(more.map(one => quoted(familyOf(one)))) }, [quoted(familyOf(first))]) })
     return `Faces.${name}`
   }
   const code = (): Code => [

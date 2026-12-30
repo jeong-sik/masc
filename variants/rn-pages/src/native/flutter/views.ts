@@ -298,6 +298,9 @@ abstract class RenderFitted<T> extends RenderShiftedBox {
       constraints.constrain(held);
   Offset placeOf(Size held, Size size) => Offset.zero;
 
+  /// Where the letters stand that it says stand at [line].
+  double drawnAt(double line) => line;
+
   @override
   Size computeDryLayout(covariant BoxConstraints constraints) => sizeOf(
     child?.getDryLayout(roomIn(constraints)) ?? Size.zero,
@@ -315,7 +318,15 @@ abstract class RenderFitted<T> extends RenderShiftedBox {
     final line = child.getDryBaseline(room, baseline);
     if (line == null) return null;
     final held = child.getDryLayout(room);
-    return line + placeOf(held, sizeOf(held, constraints)).dy;
+    return drawnAt(line) + placeOf(held, sizeOf(held, constraints)).dy;
+  }
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) {
+    final child = this.child;
+    final line = child?.getDistanceToActualBaseline(baseline);
+    if (child == null || line == null) return null;
+    return drawnAt(line) + (child.parentData! as BoxParentData).offset.dy;
   }
 
   @override

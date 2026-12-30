@@ -14,7 +14,7 @@ import { heldFont, toWoff2 } from '../src/cut.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
 import type { Area, LayoutBox, Style, Words } from '../src/eyes/layout.ts'
 import { draw } from '../src/eyes/look.ts'
-import type { Pixels } from '../src/eyes/png.ts'
+import { type Pixels, readPng } from '../src/eyes/png.ts'
 import type { Family } from '../src/faces.ts'
 import { withCustomFound } from '../src/fonts.ts'
 import { gradientOf } from '../src/native/grounds.ts'
@@ -163,6 +163,20 @@ test('how much one sees of a colour of a drawing is said beside it', { ...drawin
   const drawn = (box: LayoutBox): readonly string[] => [...(box.drawing === undefined ? [] : [box.drawing]), ...box.kids.flatMap(kid => (isWords(kid) ? [] : drawn(kid)))]
   // A stroke has from its group what it does not say itself.
   assert.deepEqual(drawn(read).flatMap(svg => [...svg.matchAll(/\s((?:fill|stroke)(?:-opacity)?)="([^"]+)"/g)].map(([, what, is]) => `${what}: ${is}`)), ['fill: #b06c34', 'fill-opacity: 0.4', 'fill-opacity: 0.2', 'stroke: #2b1a10', 'stroke-opacity: 0.6'])
+})
+
+test('a drawing that a filter changes is a picture of what the browser shows, also where a style sheet asks for the filter', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390'), pictures: Pixels[] = []
+  t.after(() => eyes.close())
+  // Each of the two strokes would be black without it.
+  const read = await openHand(eyes, noFonts).layout(jobOf(`<style>.fired { filter: url(#clay) }</style>
+    <svg viewBox="0 0 40 20" width="80" height="40"><filter id="clay" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feFlood flood-color="#b06c34"/></filter><path filter="url(#clay)" d="M0 0H10V20H0z"/><path class="fired" d="M30 0H40V20H30z"/></svg>
+    <svg viewBox="0 0 9 9" width="24" height="24"><path d="M1 1h7"/></svg>`), frame)
+  const { screen, lost } = screenOf(read, { frame, pictureAt: address => { pictures.push(readPng(Buffer.from(address.split(',')[1]!, 'base64'))); return 'clay.png' } })
+  assert.deepEqual(nodesOf(screen).flatMap(node => (node.is === 'picture' ? [node.picture] : node.is === 'drawing' ? ['drawing'] : [])), ['clay.png', 'drawing'])
+  const [{ width, height, channels, data }] = pictures as [Pixels], at = (x: number, y: number) => [...data.subarray((y * width + x) * channels, (y * width + x + 1) * channels)]
+  assert.deepEqual([width, height, at(30, 60), at(120, 60), at(210, 60)], [240, 120, [176, 108, 52, 255], [0, 0, 0, 0], [176, 108, 52, 255]])
+  assert.deepEqual(lost.map(({ what }) => what.replace(/^\w+: /, '')), ['a drawing with a filter'])
 })
 
 test('a control keeps its name and its state, and words that nobody sees are said by what they are for or told of', { ...drawing, timeout: 60_000 }, async t => {

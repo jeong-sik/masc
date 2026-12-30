@@ -11,6 +11,7 @@ import { composeFiles } from '../native/compose/files.ts'
 import { GRADLE, gradleFile } from '../native/compose/package.ts'
 import { flutterFiles } from '../native/flutter/files.ts'
 import { PUBSPEC, pubspecFile } from '../native/flutter/package.ts'
+import type { PictureAt } from '../native/grounds.ts'
 import { reactNativeFiles } from '../native/react-native/files.ts'
 import type { Screen } from '../native/screen.ts'
 import { swiftFiles } from '../native/swift/files.ts'
@@ -91,12 +92,12 @@ const asksOf = ({ fonts, pictures }: Made): readonly string[] => [...new Set([..
 export interface Native { readonly files: ReadonlyMap<string, string | Buffer>; readonly asks: readonly string[]; readonly lost: readonly Loss[] }
 export async function nativeOf({ name, phone: { frame, layout, others, fonts }, source, values, pictures, svgs: own, tells = false }: Given): Promise<Native> {
   const known = new Map(pictures), svgs = new Map(own), files = new Map<string, string | Buffer>(), found: Loss[] = []
-  const pictureAt = (address: string): string | undefined => {
+  const pictureAt: PictureAt = (address, called = 'styles') => {
     const before = known.get(address), [, type, how = '', text = ''] = INLINE.exec(address) ?? []
     if (before !== undefined || type === undefined) return before
     const taken = new Set(known.values())
     let file = '', n = 1
-    do file = `styles-${n++}.${endingsOf(type)[0]}`; while (taken.has(file))
+    do file = `${called}-${n++}.${endingsOf(type)[0]}`; while (taken.has(file))
     const { data, lost } = handed(`pictures/${file}`, { type, data: how.includes('base64') ? Buffer.from(text, 'base64') : bytesIn(text) })
     if (type === SVG) svgs.set(file, data.toString())
     files.set(`pictures/${file}`, data)

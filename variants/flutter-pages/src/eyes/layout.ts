@@ -4,6 +4,7 @@
 // Runs inside the laid-out page, so it holds everything it uses.
 import type { Area } from './boxes.ts'
 import { barIn, hintOf, seenOf, stateOf } from './controls.ts'
+import { filteredOf } from './filtered.ts'
 import { openNumbers } from './numbers.ts'
 import { pointOf } from './points.ts'
 import { readRules } from './rules.ts'
@@ -39,6 +40,8 @@ export interface LayoutBox {
   readonly attributes: Style
   /** A drawing as a file that stands alone. */
   readonly drawing?: string
+  /** The address of a picture of it, where a filter changes it. */
+  readonly still?: string
   /** How large the pictures in its ground are as files, in the order of its styles. */
   readonly files?: readonly Pick<Area, 'w' | 'h'>[]
   /** The title of a part that opens and closes, where it looks another way with the part the other way. */
@@ -166,7 +169,7 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     }
     for (const use of svg.querySelectorAll('use')) use.remove()
     // A colour or a mask can be kept in another drawing of the page.
-    const asked = new Set([...svg.querySelectorAll('*')].flatMap(e => { const s = getComputedStyle(e); return ['fill', 'stroke', 'clip-path', 'filter'].map(p => s.getPropertyValue(p)).concat(e.getAttribute('mask') ?? '').flatMap(value => [...value.matchAll(NAMED)].map(m => m[1]!)) }))
+    const asked = new Set([...svg.querySelectorAll('*')].flatMap(e => { const s = getComputedStyle(e); return ['fill', 'stroke', 'clip-path', 'filter', 'mask-image'].map(p => s.getPropertyValue(p)).concat(e.getAttribute('mask') ?? '').flatMap(value => [...value.matchAll(NAMED)].map(m => m[1]!)) }))
     const away = [...asked].flatMap(id => (isIn(svg, id) ? [] : [document.getElementById(id)?.cloneNode(true) ?? []].flat()))
     if (away.length) { const defs = document.createElementNS(SVG, 'defs'); defs.append(...away); svg.prepend(defs) }
   }
@@ -210,11 +213,13 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
       if (s.display === 'none') { o.remove(); continue }
       const around = e.parentNode === twin ? undefined : getComputedStyle(e.parentElement!)
       paint(o, s, around)
+      // A style sheet can ask for these as well, and does not go along.
+      for (const [name, is] of Object.entries({ 'filter': s.filter, 'clip-path': s.clipPath, 'mask': s.maskImage })) if (is !== 'none') o.setAttribute(name, inHex(is).replace(NAMED, 'url(#$1)'))
       if (s.opacity !== '1') o.setAttribute('opacity', s.opacity)
       if (s.transform !== 'none' && !e.hasAttribute('transform')) o.setAttribute('transform', s.transform)
       if (/^stop$/.test(e.localName)) { const [ink, share] = inkOf(s.stopColor, s.stopOpacity); o.setAttribute('stop-color', ink); o.setAttribute('stop-opacity', share) }
       if (e instanceof SVGTextElement) {
-        const own = Object.fromEntries(['transform', 'opacity', 'clip-path'].flatMap(name => (o.hasAttribute(name) ? [[name, o.getAttribute(name)!]] : [])))
+        const own = Object.fromEntries(['transform', 'opacity', 'clip-path', 'filter', 'mask'].flatMap(name => (o.hasAttribute(name) ? [[name, o.getAttribute(name)!]] : [])))
         within(o, lettersIn(e).map(({ from: holder, text, x, y }) => {
           const one = document.createElementNS(SVG, 'text'), style = getComputedStyle(holder)
           one.textContent = text
@@ -263,7 +268,7 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     }
     return Object.fromEntries([...said].flatMap(([p, is]) => (is === 'auto' ? [] : [[p, s.getPropertyValue(p)]])))
   }
-  const numbers = openNumbers()
+  const numbers = openNumbers(), drawings: LayoutBox[] = []
   const beside = (e: Element, side: '::before' | '::after'): readonly LayoutBox[] => {
     const s = getComputedStyle(e, side)
     if (s.content === 'none' || s.content === 'normal' || s.display === 'none') return []
@@ -290,15 +295,18 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     const mark = e.getAttribute(MARK), svg = e instanceof SVGSVGElement, attributes = { ...Object.fromEntries(e.getAttributeNames().filter(name => !name.startsWith(OURS) && !NOWHERE.test(name)).map(name => [name, e.getAttribute(name) ?? ''])), ...stateOf(e), ...inked(e, s) }
     // An element in a text has a piece in each of its lines.
     const isWhole = svg || !/^(inline|contents|ruby)$/.test(s.display) || e.getClientRects().length === 1, style = seenOf(e, wears(s, moves.get(e)))
-    return [{
+    const box: LayoutBox = {
       ...(mark === null ? {} : { mark }), tag: e.localName, ...(isWhole ? { at: areaOf(e.getBoundingClientRect()) } : {}), style, asked: asks(e), attributes,
       ...(svg ? { drawing: drawingOf(e) } : {}), ...behind(style), ...(changing.has(e) ? { changes: true as const } : {}), kids: e instanceof HTMLProgressElement ? barOf(e) : svg || WHOLE.test(e.localName) ? [] : numbers.inside(() => heldIn(e, s)),
-    }]
+    }
+    if (svg) drawings.push(box)
+    return [box]
   }
   const root = document.documentElement, page = boxOf(document.body)
   for (const { e, before } of turned) if (before === null) e.removeAttribute('style'); else e.setAttribute('style', before)
   document.adoptedStyleSheets.pop()
   await Promise.all([...pictures].map(async ([address, size]) => { const file = new Image(); file.src = address; await file.decode().catch(() => undefined); Object.assign(size, { w: file.naturalWidth, h: file.naturalHeight }) }))
+  await Promise.all(drawings.map(async box => Object.assign(box, await filteredOf(box))))
   return { tag: 'html', at: { x: 0, y: 0, w: innerWidth, h: root.scrollHeight }, style: wears(getComputedStyle(root)), asked: {}, attributes: { lang: root.lang }, kids: page }
 }
-readLayout.uses = [readRules, openNumbers, pointOf, stateOf, seenOf, hintOf, barIn]
+readLayout.uses = [readRules, openNumbers, pointOf, stateOf, seenOf, hintOf, barIn, filteredOf]

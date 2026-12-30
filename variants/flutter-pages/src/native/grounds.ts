@@ -9,7 +9,8 @@ import { colourOf, edgeWidths, isHex, isPx, listed, type Miss, partIn, px } from
 
 type Room = Pick<Area, 'w' | 'h'>
 /** The name of a picture by its address. */
-export type PictureAt = (address: string) => string | undefined
+/** `called` is the name for one that no file has yet. */
+export type PictureAt = (address: string, called?: string) => string | undefined
 export interface Ground {
   /** The first one lies on top. */
   readonly ground: readonly Paint[]

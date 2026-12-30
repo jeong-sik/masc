@@ -125,7 +125,7 @@ export function drawnFrom(svg: string): Drawn {
     const own = saidBy(e), tag = e.tagName
     if (NOT_SEEN.test(tag) || own.get('display') === 'none' || deep > 64) return
     const says: Said = new Map([...around.says, ...HANDED_ON.flatMap(name => { const value = own.get(name); return value === undefined || value === 'inherit' ? [] : [[name, value] as const] })]), to = by(around.to, turnIn(own.get('transform'))), opacity = around.opacity * shares(own, 'opacity'), path = shapeOf(tag, own)
-    for (const what of ['mask', 'filter']) if (named(own.get(what)) !== undefined) lost.add(`a ${what}`)
+    for (const what of ['mask', 'filter']) if ((own.get(what) ?? 'none') !== 'none') lost.add(`a ${what}`)
     const steps = path === undefined ? [] : stepsOf(path), clip = named(own.get('clip-path')), cut = clip === undefined ? undefined : clipAt(clip, to, steps), clips = cut === undefined ? around.clips : [...around.clips, cut]
     if (path === undefined) {
       if (tag === 'use') { const of = byId.get((own.get('href') ?? own.get('xlink:href') ?? '').slice(1)); if (of && of !== e) go(of, { says, to: by(to, [1, 0, 0, 1, numberIn(own, 'x'), numberIn(own, 'y')]), opacity, clips }, deep + 1); return }

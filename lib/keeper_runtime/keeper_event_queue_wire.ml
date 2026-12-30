@@ -128,6 +128,39 @@ let board_stimulus_fields board =
   | Reaction_changed reaction -> board_reaction_change_fields reaction
   | Vote_cast vote -> board_vote_change_fields vote
 
+let work_outcome_to_yojson = function
+  | Outcome_text text -> `String text
+  | Deliberation { subject; status; text } ->
+    `Assoc
+      [ "deliberation_subject", `String subject
+      ; "deliberation_status", `String (deliberation_status_name status)
+      ; "text", Json_encode.option (fun value -> `String value) text
+      ]
+
+let work_outcome_of_yojson ~context = function
+  | `Null -> Ok None
+  | `String text -> Ok (Some (Outcome_text text))
+  | json ->
+    let* fields =
+      Json_decode_fields.object_fields ~context
+        ~required:[ "deliberation_subject"; "deliberation_status"; "text" ] json
+    in
+    let* subject = string_field ~context "deliberation_subject" fields in
+    let* () =
+      if String.trim subject = ""
+      then Error (context ^ ".deliberation_subject must not be empty")
+      else Ok ()
+    in
+    let* encoded = string_field ~context "deliberation_status" fields in
+    let* status =
+      match encoded with
+      | "settled" -> Ok Settled
+      | "degraded" -> Ok Degraded
+      | _ -> Error (context ^ ": unknown deliberation status")
+    in
+    let* text = optional_string_field ~context "text" fields in
+    Ok (Some (Deliberation { subject; status; text }))
+
 let payload_to_yojson = function
   | Board_signal board ->
     `Assoc
@@ -266,7 +299,7 @@ let payload_to_yojson = function
       [ "kind", `String "patchbay_event"
       ; "event_id", `String event.pe_event_id
       ; "sentence", `String event.pe_sentence
-      ; "outcome", Json_encode.option (fun value -> `String value) event.pe_outcome
+      ; "outcome", Json_encode.option work_outcome_to_yojson event.pe_outcome
       ; "operator_authority", `Bool event.pe_receiver_admitted
       ; ( "cue"
         , Json_encode.option
@@ -676,7 +709,8 @@ let payload_of_yojson json =
     let* operator_summary = optional_string_field ~context "operator_summary" fields in
     let* event_id = string_field ~context "event_id" fields in
     let* sentence = string_field ~context "sentence" fields in
-    let* outcome = optional_string_field ~context "outcome" fields in
+    let* raw_outcome = required_field ~context "outcome" fields in
+    let* outcome = work_outcome_of_yojson ~context:(context ^ ".outcome") raw_outcome in
     let* operator_authority = bool_field ~context "operator_authority" fields in
     let* cue =
       match optional_field "cue" fields with

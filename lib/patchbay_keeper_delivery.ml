@@ -43,6 +43,26 @@ let keeper_wake_policy = function
   | Patchbay_first_class.Wake_at_tick -> Keeper_keepalive_signal.At_tick
   | Patchbay_first_class.Wake_carry -> Keeper_keepalive_signal.Carry
 
+(* Use the host's terminal fact even when no text accompanied it. A subject
+   is not necessarily a Board post. Preserve the exact key the host supplied. *)
+let work_outcome (envelope : Patchbay_signal.trigger_envelope) text =
+  let module Q = Keeper_event_queue in
+  let deliberation status =
+    Some (Q.Deliberation { subject = envelope.subject_key; status; text })
+  in
+  let open Patchbay_signal in
+  match envelope.fact with
+  | Fusion_settled -> deliberation Q.Settled
+  | Fusion_degraded -> deliberation Q.Degraded
+  | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed
+  | Approval _ | Task_submitted | Task_created | Task_transitioned _
+  | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _
+  | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
+  | Group_all_idle | Board_post_published | Board_comment_published
+  | Board_upvoted | Walk_ended _ | Check_ended _ | Connector_message _
+  | Connector_answer _ | Owner_mentioned _ | Tool_input _ ->
+      Option.map (fun words -> Q.Outcome_text words) text
+
 (* One routed event as a row of a Keeper's queue. The row's id comes from the
    event alone, so the same event delivered to that Keeper again, by another
    cable or a later pass, names the row already there. The urgency records
@@ -59,7 +79,7 @@ let keeper_event_stimulus ~now ~wake ~operator_authority ~outcome
       pe_event_id = envelope.event_id;
       pe_sentence = Patchbay_event_words.keeper_note_sentence (Patchbay_event_words.envelope_note envelope);
       pe_operator_summary = Some (Patchbay_event_words.operator_note_sentence_ko envelope);
-      pe_outcome = outcome;
+      pe_outcome = work_outcome envelope outcome;
       pe_receiver_admitted = operator_authority;
       pe_cue =
         Option.map

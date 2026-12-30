@@ -264,7 +264,7 @@ let rows ~base_path keeper_name =
           Option.map
             (fun (event : Keeper_event_queue.patchbay_event) ->
               ( Keeper_event_queue.urgency_to_string stimulus.urgency
-              , event.pe_outcome ))
+              , Option.bind event.pe_outcome Keeper_event_queue.work_outcome_text ))
             (Keeper_event_queue.patchbay_event stimulus))
         (Keeper_event_queue.to_list queue)
 

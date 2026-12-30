@@ -1357,7 +1357,7 @@ let format_work_event_observations ~retries
            let outcome =
              match outcome with
              | None -> []
-             | Some outcome -> [ "outcome", outcome ]
+             | Some outcome -> work_outcome_fields outcome
            in
            let history = Keeper_work_event_retries.for_post retries ~post_id:event.post_id in
            let prior = Option.fold ~none:[] ~some:work_retry_fields history in

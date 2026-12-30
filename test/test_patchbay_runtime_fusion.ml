@@ -480,15 +480,18 @@ let test_a_deliberation_end_tells_the_keeper_its_outcome () =
   tell ~event_id:"ev-settled" S.Fusion_settled ~outcome:"ship it";
   tell ~event_id:"ev-degraded" S.Fusion_degraded
     ~outcome:"Degraded: interrupted_unknown_outcome";
-  let look = " Check whether there is work for you." in
-  check_told "each row carries the outcome beside its sentence"
-    [ ( "ev-degraded"
-      , ( "A deliberation about task-42 ended without an answer." ^ look
-        , Some "Degraded: interrupted_unknown_outcome" ) )
-    ; ( "ev-settled"
-      , ("A deliberation about task-42 settled." ^ look, Some "ship it") )
-    ]
-    ~base_path "gamma"
+  let module Q = Keeper_event_queue in
+  let events = told_events ~base_path "gamma" in
+  let check event_id status text =
+    match List.filter (fun (e : Q.patchbay_event) -> String.equal e.pe_event_id event_id) events with
+    | [ { pe_outcome = Some (Q.Deliberation result); _ } ] ->
+        Alcotest.(check string) "subject" "task-42" result.subject;
+        Alcotest.(check bool) "status" true (result.status = status);
+        Alcotest.(check (option string)) "outcome" (Some text) result.text
+    | _ -> Alcotest.failf "no unique deliberation for %s" event_id
+  in
+  check "ev-degraded" Q.Degraded "Degraded: interrupted_unknown_outcome";
+  check "ev-settled" Q.Settled "ship it"
 
 (* A Fusion deliberation refusal is recorded on the passage record and does not
    hold the Task outbox head, so a later Task row for an unrelated Keeper still

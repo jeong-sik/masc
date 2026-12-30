@@ -512,7 +512,7 @@ let test_patchbay_event_wire_and_identity () =
     { pe_event_id = "event-1"
     ; pe_sentence = "Task task-1 was approved by owner."
     ; pe_operator_summary = Some "작업 task-1 검증 승인됨 (owner)."
-    ; pe_outcome = Some "ship it"
+    ; pe_outcome = Some (Keeper_event_queue.Outcome_text "ship it")
     ; pe_receiver_admitted = true
     ; pe_cue = Some { cue_installation_id = "live"; cue_output_id = "return" }
     }
@@ -581,6 +581,15 @@ let test_patchbay_event_wire_and_identity () =
       | Error _ -> ()
       | Ok _ -> Alcotest.fail ("patchbay event accepted " ^ label))
       [ "a missing event id", List.remove_assoc "event_id"
+      ; "a deliberation with no subject",
+        (fun fields ->
+           ("outcome", `Assoc [ "deliberation_status", `String "settled"; "text", `Null ])
+           :: List.remove_assoc "outcome" fields)
+      ; "a deliberation with a fabricated status",
+        (fun fields ->
+           ("outcome", `Assoc [ "deliberation_status", `String "approved"
+                              ; "deliberation_subject", `String "task-1"; "text", `Null ])
+           :: List.remove_assoc "outcome" fields)
       ; "a missing sentence", List.remove_assoc "sentence"
       ; "a missing operator authority", List.remove_assoc "operator_authority"
       ; "a missing cue", List.remove_assoc "cue"

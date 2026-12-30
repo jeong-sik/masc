@@ -61,16 +61,16 @@ type pending_board_event_kind =
   | Task_cancelled of Keeper_event_queue.task_cancellation
   | Work_event of {
       sentence : string;
-      outcome : string option;
+      outcome : Keeper_event_queue.work_outcome option;
       received : quoted_webhook option;
       wake : Keeper_stimulus_wake_policy.stimulus_wake_policy;
     }
       (** A patchbay cable delivered an event to this Keeper
           ({!Keeper_event_queue.Patchbay_event}), or a group check it started
           ended ({!Keeper_event_queue.Check_run_finished}). The row is the one
-          sentence about the Work. [outcome] is what a deliberation
-          concluded, or the reason a check ended with, when a cable delivered
-          that end. The row of a check this Keeper started has none: its
+          sentence about the Work. [outcome] carries the subject, status and
+          optional text of a deliberation or the reason a check ended.
+          The row of a check this Keeper started has none: its
           sentence ends with the reason. [received] is the signed webhook the
           sentence names, when this Keeper may read it and it is short. [wake] is the cable's wake, read
           back from the queued row's urgency, and [Now] for a check. *)

@@ -13,7 +13,7 @@ import type { RackSnapshot } from './patchbay-rack-snapshot'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 
 /** What a read was asked for: by the reader, for a free patch id, or to take an edit back. Null when no one asked. */
-type RequestedRead = 'refresh' | { readonly takenId: string } | { readonly discard: PatchbayPatch }
+type RequestedRead = 'refresh' | { readonly takenId: string } | { readonly discard: PatchbayPatch } | { readonly compare: true }
 
 export interface RackSync {
   /** Reads now. A read in flight is dropped. Stable. */
@@ -22,6 +22,8 @@ export interface RackSync {
   readonly refresh: () => void
   /** Reads the stored patches in place of `edited`, if that is still the draft on the rack. */
   readonly readToDiscard: (edited: PatchbayPatch) => void
+  /** Refresh the listing after a rejected revision, without discarding the draft or changing the selection. */
+  readonly readForComparison: () => void
   readonly readForFreeId: (takenId: string) => void
   /** Reads once the write in progress has ended. */
   readonly readAfterWrite: () => void
@@ -92,7 +94,8 @@ export function useRackSync(input: RackSyncInput): RackSync {
       setLoading(false)
       if (request !== 'refresh' && 'takenId' in request) input.onTakenId(request.takenId, res.ok ? res.value : null)
       else if (!res.ok) setLoadError(res.error.message)
-      else if (input.holdsInput || writeInFlightRef.current || (request !== 'refresh' && request.discard !== input.draft)) {
+      else if (input.holdsInput || writeInFlightRef.current
+        || (request !== 'refresh' && ('compare' in request || request.discard !== input.draft))) {
         input.onAnnounced(res.value)
       } else input.onRefreshed(res.value, request === 'refresh' ? undefined : request.discard)
       return
@@ -126,6 +129,11 @@ export function useRackSync(input: RackSyncInput): RackSync {
   const readNow = useCallback(() => rereads.restart(0), [rereads])
   return useMemo(() => ({
     readNow, refresh,
+    readForComparison: () => {
+      requestedRef.current = { compare: true }
+      setLoading(true)
+      readNow()
+    },
     readToDiscard: (edited) => {
       requestedRef.current = { discard: edited }
       setLoading(true)

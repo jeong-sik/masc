@@ -44,6 +44,8 @@ function channelProblem(cable: PatchbayCable, enabled: boolean): string | null {
 }
 
 export interface PatchSaves {
+  /** A write against this edit base was rejected by the store. */
+  readonly conflict: 'save' | 'delete' | null
   /** Saves the draft. True permits leaving it for `move`: the same draft and
    *  the reader's original choice to move are both still current. */
   readonly save: (move?: PendingMove) => Promise<boolean>
@@ -78,6 +80,27 @@ export function usePatchSaves(input: {
   const { transport, mountedRef, latestRef, store, desk, focus, forms, writes, sync, exits, canChange } = input
   const { draft, isNew } = desk
   const { saving, setSaving, setNotice, inFlightRef } = writes
+  const [rejected, setRejected] = useState<{
+    readonly operation: 'save' | 'delete'
+    readonly source: NonNullable<PatchbayPatch['editBase']>
+    readonly id: string
+    readonly revision: string
+    readonly epoch: number
+  } | null>(null)
+  // All edits of a document share its write base. A new document, even
+  // under the same id, must never inherit this refusal or its actions.
+  const conflict = rejected && isEpochCurrent(rejected.epoch) && draft?.id === rejected.id
+    && draft.editBase === rejected.source && draft.editBase.current?.revision === rejected.revision
+    ? rejected.operation : null
+  const afterConflict = (operation: 'save' | 'delete', id: string, sent: string | undefined, epoch: number) => {
+    const source = draft?.editBase
+    if (!sent || !source || source.current?.id !== id || draft?.id !== id
+      || source.current.revision !== sent || latestRef.current.draft?.editBase !== source) return false
+    setRejected({ operation, source, id, revision: sent, epoch })
+    desk.dropDelete()
+    sync.readForComparison()
+    return true
+  }
   const [refused, setRefused] = useState<{
     readonly draft: PatchbayPatch
     readonly refusals: readonly WalkRefusal[]
@@ -115,7 +138,7 @@ export function usePatchSaves(input: {
   }
 
   const save = async (move?: PendingMove): Promise<boolean> => {
-    if (draft === null || !canChange || input.inWalkthrough || saving || inFlightRef.current || forms.keepBeforeMove()) return false
+    if (draft === null || conflict || !canChange || input.inWalkthrough || saving || inFlightRef.current || forms.keepBeforeMove()) return false
     const previous = latestRef.current.patches.find((patch) => patch.id === draft.id)
     for (const cable of draft.cables) {
       const reason = channelProblem(cable, draft.enabled)
@@ -160,6 +183,11 @@ export function usePatchSaves(input: {
         setRefused({ draft, refusals: res.value.refusals })
         return fail(saveRefusalMessage(res.value))
       case 'revision_conflict':
+        if (afterConflict('save', res.value.id, replaced, startEpoch)) {
+          exits.dropMoveIf(move)
+          return false
+        }
+        return fail(saveRefusalMessage(res.value))
       case 'validation_failure':
       case 'authority_denied':
       case 'storage_failure':
@@ -190,7 +218,7 @@ export function usePatchSaves(input: {
   }
 
   const remove = async () => {
-    if (draft === null || !input.canDelete || saving || forms.keepEntry()) return
+    if (draft === null || conflict || !input.canDelete || saving || inFlightRef.current || forms.keepEntry()) return
     if (input.inPreset) {
       exits.exitPreset()
       return
@@ -230,7 +258,11 @@ export function usePatchSaves(input: {
         settleDeleted(res.value.id)
         return
       case 'revision_conflict':
-        setNotice('저장본이 변경되어 삭제하지 않았습니다. 새로고침 후 다시 확인하세요.')
+        if (!afterConflict('delete', res.value.id, base.revision, startEpoch)) {
+          setNotice('저장본이 변경되어 삭제하지 않았습니다. 새로고침 후 다시 확인하세요.')
+        } else {
+          pushShellToast('저장본이 변경되어 삭제하지 않았습니다. 최신 목록을 확인합니다.', 'error')
+        }
         return
       case 'not_found':
         setNotice(`찾을 수 없음: ${res.value.id}`)
@@ -245,5 +277,5 @@ export function usePatchSaves(input: {
     }
   }
 
-  return { save, remove, walkRefusals: refused !== null && refused.draft === draft ? refused.refusals : [] }
+  return { save, remove, conflict, walkRefusals: refused !== null && refused.draft === draft ? refused.refusals : [] }
 }

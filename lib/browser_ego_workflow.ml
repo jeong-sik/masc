@@ -200,23 +200,31 @@ let pixel key fields = let* value=get key fields in match value with
 let landed_row (step:W.step) ~index row = match step.action,List.assoc_opt "landed" row with
   | _,None -> Ok ([],None)
   | (Click _|Double_click _|Mouse_click _),Some value ->
-    let context="click landing" in
-    let* outcome=match value with `Assoc fields -> text "outcome" fields
-      | _ -> Error "click landing is not an object" in
-    let* required,optional=match outcome with
-      | "clicked"|"pressed" -> Ok (["element";"x";"y";"viewport"],[])
-      | "unseen"|"left" -> Ok ([],["element"])
-      | "unknown" -> Ok (["reason"],[])
-      | _ -> Error ("unsupported click landing " ^ outcome) in
-    let* fields=Json_decode_fields.object_fields ~context ~required:("outcome"::required) ~optional value in
-    let* _=optional_text "element" fields in let* _=optional_text "reason" fields in
-    let+ click=match List.assoc_opt "viewport" fields with
-      | None -> Ok None
-      | Some viewport ->
-        let* viewport=Browser_lane.Pointer.viewport_of_json viewport in
-        let* x=pixel "x" fields in let* y=pixel "y" fields in
-        Ok (Some {index;x;y;viewport}) in
-    ["landed",`Assoc (List.remove_assoc "viewport" fields)],click
+    let decoded =
+      let context="click landing" in
+      let* outcome=match value with `Assoc fields -> text "outcome" fields
+        | _ -> Error "click landing is not an object" in
+      let* required,optional=match outcome with
+        | "clicked"|"pressed" -> Ok (["element";"x";"y";"viewport"],[])
+        | "unseen"|"left" -> Ok ([],["element"])
+        | "unknown" -> Ok (["reason"],[])
+        | _ -> Error ("unsupported click landing " ^ outcome) in
+      let* fields=Json_decode_fields.object_fields ~context ~required:("outcome"::required) ~optional value in
+      let* _=optional_text "element" fields in let* _=optional_text "reason" fields in
+      let+ click=match List.assoc_opt "viewport" fields with
+        | None -> Ok None
+        | Some viewport ->
+          let* viewport=Browser_lane.Pointer.viewport_of_json viewport in
+          let* x=pixel "x" fields in let* y=pixel "y" fields in
+          Ok (Some {index;x;y;viewport}) in
+      ["landed",`Assoc (List.remove_assoc "viewport" fields)],click
+    in
+    (* The SDK already confirmed the click. Page evidence cannot undo it. *)
+    (match decoded with
+     | Ok _ as parsed -> parsed
+     | Error _ ->
+       Ok (["landed", `Assoc ["outcome", `String "unknown";
+                              "reason", `String "invalid click evidence"]], None))
   | (Click_and_wait_for_popup _|Hover _|Drag_and_drop _|Mouse_move _|Mouse_wheel _
     |Fill _|Press _|Focus _|Reload|Keyboard_type _|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
     |Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _

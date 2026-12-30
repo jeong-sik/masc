@@ -492,9 +492,9 @@ let blocks_within_ceiling ~model_projection ~text ~content blocks =
   then blocks
   else
     List.map
-      (fun (block : Llm_provider.Types.content_block) ->
+      (fun (block : _ Agent_core.Types.content_block_with) ->
          match block with
-         | Text shown when String.equal shown text -> Llm_provider.Types.Text content
+         | Text shown when String.equal shown text -> Agent_core.Types.Text content
          | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolResult _
          | ToolReference _ | Image _ | Document _ | Audio _ -> block)
       blocks

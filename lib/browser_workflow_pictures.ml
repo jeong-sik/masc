@@ -178,7 +178,7 @@ let receive ~store (result : S.tool_result) =
             let caption =
               Printf.sprintf "steps[%d] screenshot, %dx%d px%s. %s" index width height name coordinates
             in
-            ( Llm_provider.Types.Image { media_type = mime_type; source = Base64 data }
+            ( Llm_provider.Types.Image { media_type = mime_type; source = Llm_provider.Types.Base64 data }
               :: Llm_provider.Types.Text caption
               :: blocks
             , `Assoc

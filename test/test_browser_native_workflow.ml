@@ -397,7 +397,9 @@ let landings () =
       (told (decode ~asked ~method_ (outcome name (element @ place @ seen_in)))=outcome name (element @ place)))
       ["clicked";"pressed"])
     [press_at [],"mouse.click";click,"click";step "dblclick" ["selector",str "@12"],"dblclick"];
-  List.iter (fun landed -> refused "a landing that does not say what it claims" (decode landed))
+  List.iter (fun landed ->
+    check bool "invalid landing evidence does not invalidate the click" true
+      (told (decode landed) = outcome "unknown" ["reason",str "invalid click evidence"]))
     [`Null;obj [];outcome "clicked" [];outcome "clicked" (element @ place);outcome "clicked" (place @ seen_in);
      outcome "clicked" (element @ ["x",str "246";"y",`Int 148] @ seen_in);outcome "unseen" (element @ place @ seen_in);
      outcome "unknown" [];outcome "unseen" reason;outcome "sent" element];
@@ -410,7 +412,7 @@ let clicks_before_pictures () =
   let shot index=entry ~receipt:(obj ["before",obj [];"after",obj [];"path",str "/private/shot.png"]) index "screenshot" in
   match ok (R.decode ~windows:None wanted (obj (snapshot @ result ~started:true ~completed_effect:true
     ~completed:[row 0 "click" (seen "clicked" 10 20);row 1 "mouse.click" (seen "pressed" 30 40);shot 2;
-      row 3 "click" (obj ["outcome",str "left"]);row 4 "click" (seen "clicked" 50 60);shot 5;shot 6] ~failure:`Null))) with
+      row 3 "click" (obj ["outcome",str "clicked"]);row 4 "click" (seen "clicked" 50 60);shot 5;shot 6] ~failure:`Null))) with
   | R.Completed {shots;_} ->
     check (list (list (pair int (pair (float 0.) (float 0.))))) "a picture has the clicks since the one before it"
       [[0,(10.,20.);1,(30.,40.)];[4,(50.,60.)];[]]

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, CircleAlert } from 'lucide-react'
 import { html } from '../../lib/html'
 import { authSession, isEpochCurrent } from '../../core'
@@ -53,12 +53,11 @@ export function SkillMarketplaces({ epoch, refreshSkills }: MarketplaceProps) {
   const error = readError || (work.kind === 'failed' ? work.message
     : stale ? '편집 중에 설정이 바뀌었습니다. 다시 불러온 뒤 선택을 확인하세요.' : '')
 
-  // A save disables the control that started it, and reading the sources
-  // again removes it. Without this the focus would fall to the page.
+  // Keep focus before disabling the editor or removing the retry button.
+  // After a slow request, respect any move outside the marketplace.
   const holdFocus = useCallback(() => {
     if (section.current?.contains(document.activeElement)) section.current.focus({ preventScroll: true })
   }, [])
-  useLayoutEffect(() => { if (busy) holdFocus() }, [busy, holdFocus])
 
   useEffect(() => {
     // A save may finish while another workspace is open. Consume its receipt
@@ -90,6 +89,7 @@ export function SkillMarketplaces({ epoch, refreshSkills }: MarketplaceProps) {
   }, [completed, current, holdFocus, request])
 
   function navigate(next: Move) {
+    if (next.kind === 'refresh') holdFocus()
     marketWork.value = { kind: 'idle' }
     setNotice(null)
     setMove(null)
@@ -115,6 +115,7 @@ export function SkillMarketplaces({ epoch, refreshSkills }: MarketplaceProps) {
 
   async function save(change: Change) {
     if (!source || !inventory || !current() || marketWork.peek().kind === 'saving') return
+    holdFocus()
     const pending = { kind: 'saving', source, draft } as const
     marketWork.value = pending
     setNotice(null)

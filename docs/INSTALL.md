@@ -50,19 +50,31 @@ a Keeper may write there, also between your reading the script and running it.
 The installer compares each file with the release's `SHA256SUMS`. That finds a
 damaged download. It does not find a release whose files and sums were both
 replaced. The release workflow signs a record for each asset that names the
-workflow, tag and commit it was published from. With the [GitHub CLI](https://cli.github.com)
-signed in, check the script and the sums before you run the script:
+workflow, tag and commit it was published from.
+
+To check the script and the sums before anything runs, use these commands in
+place of the ones above. They need the [GitHub CLI](https://cli.github.com),
+signed in. Set `TAG` to a tag listed on
+[GitHub Releases](https://github.com/jeong-sik/masc/releases):
 
 ```bash
-curl -fsSL https://github.com/jeong-sik/masc/releases/latest/download/SHA256SUMS \
-  -o ~/masc-SHA256SUMS &&
-for file in ~/masc-install.sh ~/masc-SHA256SUMS; do
-  gh attestation verify "$file" --repo jeong-sik/masc \
-    --signer-workflow jeong-sik/masc/.github/workflows/release.yml || break
-done
+TAG=vX.Y.Z
+release="https://github.com/jeong-sik/masc/releases/download/$TAG"
+came_from_release() {
+  gh attestation verify "$1" --repo jeong-sik/masc \
+    --signer-workflow jeong-sik/masc/.github/workflows/release.yml \
+    --source-ref "refs/tags/$TAG"
+}
+curl -fsSL "$release/install.sh" -o ~/masc-install.sh &&
+curl -fsSL "$release/SHA256SUMS" -o ~/masc-SHA256SUMS &&
+came_from_release ~/masc-install.sh &&
+came_from_release ~/masc-SHA256SUMS &&
+bash ~/masc-install.sh --version "$TAG"
 ```
 
-Older releases have no such record, and the command fails for them.
+A failed check stops before the installer runs. The installer downloads
+`SHA256SUMS` of the same tag again and does not check its record itself.
+Older releases have no such record, and the check fails for them.
 
 The rest of this document is reference material: what is installed, how to choose
 a model, how the sandboxes differ, and how to upgrade or uninstall. Check tag

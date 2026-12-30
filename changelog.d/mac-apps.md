@@ -7,5 +7,7 @@
   app stays behind whatever is in front. It needs macOS 26, and the Accessibility
   and Screen & System Audio Recording permissions for the app that masc was
   started in. See `docs/guides/mac-apps.md`.
+- An Add-on tool can say that a picture is for the Keeper alone, with MCP's
+  `annotations.audience`. The call still shows it, and the reply does not attach it.
 - An argument that is wrong inside a list is named with its place in the list,
   as in `steps #3 text`, in the refusals of Add-on workers that masc carries.

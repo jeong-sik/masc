@@ -1082,9 +1082,11 @@
   }
 
   function renderOnAir(data, syncOptions, handoffDrift) {
-    if (data === latestSnapshot?.data) scheduleHandover(data, handoffDrift);
+    const current = data === latestSnapshot?.data;
+    const drift = handoffDrift ?? (current ? latestSnapshot.wait : 0);
+    if (current) scheduleHandover(data, drift);
     if (handoffDrift === undefined && window.RadioPlayer
-        && window.RadioPlayer.sync(data, 0, syncOptions) === "deferred") return;
+        && window.RadioPlayer.sync(data, drift, syncOptions) === "deferred") return;
     const firstObservation = lastOnAir === null;
     if (report) {
       const cue = data.report_excerpt;
@@ -1113,7 +1115,7 @@
     }, pictureReads.get(data));
     // Keep the selected dial on the same snapshot as the audible segment.
     if (activeDial?.id === data.channel.id) activeDial.showState(data.state);
-    lastOnAirReceivedAt = Date.now() - (handoffDrift || 0) * 1000;
+    lastOnAirReceivedAt = Date.now() - drift * 1000;
 
     const pill = $("live-pill");
     const stateEl = $("live-state");
@@ -1360,6 +1362,7 @@
       // A receiver that has kept no schedule cannot say the station has none.
       if (!data.continuity || data.schedule?.length) schedule = Array.isArray(data.schedule) ? data.schedule : [];
       updateCabinet();
+      if (!data.continuity) return selectedObj;
     } catch (err) {
       if (mySeq !== channelSeq || myStationSeq !== stationSeq) return;
       if (err && err.name === "AbortError") return;
@@ -1420,7 +1423,17 @@
     return id && [...onAirReads].find(read => read.cut?.from === id)?.cut;
   }
 
-  async function readOnAir({ scheduled = false, cue = false, segmentCue = false } = {}) {
+  function matchesOpening(channel, data, age) {
+    // A stage and the relay's fallback each own a different clock.
+    // Ask for them after configuration, as on a normal channel change.
+    if (!channel || channel.id !== activeChannel || data.channel?.id !== activeChannel
+        || data.continuity || data.stage || data.state !== channel.state
+        || (channel.playing_id ?? null) !== (data.playing?.id ?? null)) return false;
+    if (Number.isFinite(data.show?.end) && data.show.end <= data.now + age) return false;
+    return !data.playing || (Number.isFinite(data.playing.remaining) && data.playing.remaining > age);
+  }
+
+  async function readOnAir({ scheduled = false, cue = false, segmentCue = false, opening } = {}) {
     if (pageSuspended) return;
     // A poll can overtake a stalled read. Starting another timer tick
     // cannot cancel both answers on a link slower than the poll interval.
@@ -1443,8 +1456,24 @@
     try {
       const requestedAt = window.performance?.now?.();
       const data = await readAir(read);
+      const receivedAt = Date.now();
+      const observed = window.performance?.now?.() ?? receivedAt;
       fetching = false;
       if (mySeq !== channelSeq || !onAirReads.has(read)) return;
+      let wait = 0;
+      if (opening) {
+        const selected = await opening;
+        if (mySeq !== channelSeq || !onAirReads.has(read)) return;
+        // Count the whole request when deciding whether the cue could
+        // have expired. Apply only the additional wait to playback.
+        const now = window.performance?.now?.() ?? Date.now();
+        wait = Math.max(0, now - observed) / 1000;
+        const age = Math.max(wait, (now - (requestedAt ?? observed)) / 1000);
+        if (!matchesOpening(selected, data, age)) {
+          if (read.seq === onAirSeq) return refreshOnAir();
+          return;
+        }
+      }
       // Seeing the outgoing voice again cannot supersede a response that
       // might contain the next one or put the finished voice back on air.
       if (cut && speechId(data) === cut.from
@@ -1463,7 +1492,7 @@
       if (window.RadioPlayer?.isTuned?.()) window.RadioWeather?.tune(data);
       const previousReport = latestSnapshot?.data.report_excerpt;
       pictureReads.set(data, requestedAt);
-      latestSnapshot = { data, receivedAt: Date.now() };
+      latestSnapshot = { data, receivedAt, wait };
       report?.update(data.report_excerpt, data);
       if (report && previousReport?.segment_id !== data.report_excerpt?.segment_id && scriptItems.length) {
         renderScripts();
@@ -1473,8 +1502,13 @@
       if (read.seq > refusedThrough) closeRequestsForReading(data.show?.format === "reading");
       renderOnAir(data, recovery);
     } catch (err) {
+      if (opening && fetching) await opening;
       if (mySeq !== channelSeq || !onAirReads.has(read)) return;
       if (err && err.name === "AbortError") return;
+      if (opening && fetching) {
+        if (read.seq === onAirSeq) return refreshOnAir();
+        return;
+      }
       if (activeChannel && (err.status === 400 || err.status === 404)) {
         if (read.seq !== onAirSeq) {
           // Let the newer lookup settle. Otherwise every slow 404 from
@@ -1615,12 +1649,17 @@
     }
   }
 
-  async function refreshAll() {
+  async function refreshAll({ initial = false } = {}) {
     const mySeq = channelSeq;
-    await refreshStation();
+    const station = refreshStation();
+    // A link names its channel up front. Prepare its first programme
+    // while loading the station, but configure the receiver before use.
+    const opening = initial && activeChannel && !isMiniPopup && !window.RadioPlayer?.isTuned?.()
+      ? refreshOnAir({ opening: station }) : null;
+    await station;
     if (mySeq !== channelSeq || pageSuspended) return;
     connectEvents();
-    await Promise.all([refreshOnAir(), refreshPlaylist(null), refreshScripts(null)]);
+    await Promise.all([opening || refreshOnAir(), refreshPlaylist(null), refreshScripts(null)]);
   }
 
   // Live YouTube t= offset computed at click time
@@ -2377,7 +2416,7 @@
   }
   window.RadioPlayer?.setOnHandoff?.((data, extra) => renderOnAir(data, undefined, extra));
   window.RadioPlayer?.setOnToggleTune?.(() => toggleListening());
-  refreshAll();
+  refreshAll({ initial: true });
   if (isMiniPopup && window.RadioPlayer && !window.RadioPlayer.isTuned?.()) {
     try {
       const maybePromise = toggleListening();

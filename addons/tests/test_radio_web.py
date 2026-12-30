@@ -1303,6 +1303,59 @@ async function runAppTest() {
   unavailable = 503;
   await onAirIntervalFn();
   assert.strictEqual(interruptions.at(-1), true);
+
+  // A channel link can receive its first programme before the station
+  // configuration. Hold the latter independently of both clocks.
+  for (const step of ["same", "expired", "cut", "retired", "interrupted", "fallback", "different"]) {
+    let release, polls = 0, tick = 0, configured = false, hide;
+    const station = new Promise(resolve => { release = resolve; });
+    const synced = [], shown = [], timeouts = [];
+    const opening = {
+      ...ctx, location: { search: "?ch=main", href: "http://127.0.0.1/?ch=main" },
+      performance: { now: () => tick }, setInterval() {},
+      setTimeout(fn, ms) { timeouts.push(ms); return timeouts.length; }, clearTimeout() {},
+      addEventListener(name, fn) { if (name === "pagehide") hide = fn; },
+      RadioPlayer: { isTuned: () => false, stop() {},
+        sync(data, delay) { synced.push([data.playing.id, delay, configured]); } },
+      RadioStudioWatch: {
+        configure(channel) { configured = channel === "main"; },
+        observe(data) { if (data) shown.push(data.title); },
+      },
+      async fetch(path) {
+        let value = { items: [] };
+        if (path.startsWith("/station")) {
+          await station;
+          value = { selected_channel: "main", station: { name: "Test FM" }, schedule: [],
+            channels: [{ id: "main", name: "Main", state: "live", playing_id: step === "cut" ? "B" : "A" }] };
+        } else if (path.startsWith("/on-air")) {
+          polls++;
+          if (polls === 1 && step === "interrupted") throw new TypeError("First read lost");
+          value = polls === 1 ? makeOnAir("A", "Opening") : makeOnAir("B", "New");
+          value.playing.remaining = step === "expired" && polls === 1 ? 0.3 : 9;
+          if (polls === 1 && step === "fallback") value.continuity = true;
+          if (polls === 1 && step === "different") value.channel.id = "other";
+        }
+        return { ok: true, status: 200, json: async () => value };
+      },
+    };
+    opening.window = opening;
+    vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), opening);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(polls, 1);
+    assert.deepStrictEqual([synced, shown], [[], []]);
+    if (step === "retired") hide();
+    tick = 350;
+    release();
+    await new Promise(resolve => setImmediate(resolve));
+    if (step === "retired") {
+      assert.deepStrictEqual([polls, synced, shown], [1, [], []]);
+    } else if (step === "same") {
+      assert.deepStrictEqual([polls, synced, shown], [1, [["A", 0.35, true]], ["Opening"]]);
+      assert.ok(timeouts.includes(8830), "waiting for the station cannot move the handover");
+    } else {
+      assert.deepStrictEqual([polls, synced, shown], [2, [["B", 0, true]], ["New"]], step);
+    }
+  }
 }
 
 runAppTest().then(() => console.log("APP_JS_OK")).catch((e) => { console.error(e); process.exit(1); });

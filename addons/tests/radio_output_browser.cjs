@@ -205,7 +205,14 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     await page.route("**/art.js", async route => { await art; await route.continue(); });
     try {
       const drawing = page.waitForRequest("**/art.js");
+      const opening = page.waitForResponse(publicOrigin + "/on-air?ch=main");
       await page.goto(publicOrigin + "/?ch=main&video=auto", { waitUntil: "domcontentloaded" });
+      const first = await (await opening).json();
+      assert.equal(first.channel.id, "main");
+      assert(first.playing.id);
+      assert(await page.isHidden("#air-screen"));
+      assert(await page.isHidden("#studio-screen"));
+      assert.equal(await page.evaluate(() => window.starts), 0);
       const supported = await page.evaluate(() =>
         Boolean(document.createElement("link").relList.supports?.("modulepreload")));
       if (!supported) configure();
@@ -232,7 +239,7 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
       await toggle.click();
       await page.waitForSelector("#studio-screen[aria-label]:visible");
       assert.deepEqual(early.sort(), modules);
-      report.automatic = { supported, modules, starts: await page.evaluate(() => window.starts) };
+      report.automatic = { supported, modules, earlySegment: first.playing.id, starts: await page.evaluate(() => window.starts) };
       assert.equal(report.automatic.starts, 0);
     } finally {
       configure();

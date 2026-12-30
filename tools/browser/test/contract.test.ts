@@ -44,6 +44,10 @@ before(async () => {
       ${button('start', '', 'style="left:300px;top:40px"')}<div id="menu" style="left:250px;top:200px;width:300px;height:30px">menu<div id="list"></div></div>
       ${button('end', "document.title = 'pressed'", 'style="left:350px;top:330px"')}<script>
       window.trail = []; addEventListener('pointermove', event => { for (const { clientX: x, clientY: y } of event.getCoalescedEvents()) trail.push({ x, y, open: getComputedStyle(document.querySelector('#list')).display === 'block' }) }, true)</script>`,
+    '/interrupted-way': `<title>untouched</title>
+      ${button('start', '', 'style="position:absolute;left:300px;top:40px"')}
+      <div style="position:absolute;left:240px;top:190px;width:360px;height:130px" onmouseenter="alert('on the way')"></div>
+      ${button('end', "document.title = 'pressed'", 'style="position:absolute;left:350px;top:450px"')}`,
     '/popup': `${button('open', "window.open('/next')")}<a id="blank" target="_blank" href="/file">file</a>`,
     '/dialog': `<title>before</title>${button('ask', "document.title = String(prompt('Your name?', 'nobody'))")}`,
     '/files': `<input id="one" type="file" onchange="document.title = this.files[0].name"><button id="pick" onclick="document.querySelector('#one').click()">pick</button><a id="get" href="/file">get</a>`,
@@ -196,6 +200,19 @@ test('the mouse passes what lies between, and what opens on its way does not kee
   assert.equal(seen.title, 'pressed', told)
   assert.ok(down.length > 2 && down.every(({ y }, place) => place === 0 || y > (down[place - 1]?.y ?? 0)), `not a way down from one to the other: ${told}`)
   assert.ok(down.some(({ open }) => open), `the menu on the way did not open: ${told}`)
+})
+
+test('a hover dialog interrupts synthesized movement and the original press', async t => {
+  if (!browser.own) { t.skip('ego lite sets the mouse down on the target'); return }
+  const seen = await visit('/interrupted-way', async page => {
+    await page.click('#start')
+    const halted = await page.click('#end').then(
+      receipt => Boolean(receipt && typeof receipt === 'object' && 'dialog' in receipt && receipt.dialog),
+      () => true)
+    await page.dismissDialog()
+    return { halted, title: await page.title() }
+  }, null)
+  assert.deepEqual(seen, { halted: true, title: 'untouched' })
 })
 
 test('a press names the popup that it opened', async () => {

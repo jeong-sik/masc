@@ -342,29 +342,61 @@ export class Host {
         const covered = [...space.tabs].some(other => !other.alone) && await within(SHOWN_MS, this.#ask(tab, 'document.visibilityState').catch(() => undefined), () => undefined) === 'hidden'
         if (!covered) { channel.answer(message, { result: {} }); return }
       }
-      if (method === 'Input.dispatchMouseEvent' && inside !== undefined) await this.#approach(inside, message)
-      channel.send(message)
+      if (method === 'Input.dispatchMouseEvent' && page !== undefined) {
+        const target = await this.#approach(page, channel, message)
+        channel.send(message, target === undefined ? undefined : () => this.#mouse.set(page.targetId, target))
+      } else channel.send(message)
     } catch (error) { caller.tell({ refused: toWire(error) }) }
   }
   /** Brings the mouse near to where a script puts it, past what lies between. */
-  async #approach(targetId: string, { params = {}, sessionId }: Message): Promise<void> {
+  async #approach(page: Tab, channel: Channel, { params = {}, sessionId }: Message): Promise<Point | undefined> {
     const { type, x, y, buttons } = params
-    if (typeof x !== 'number' || typeof y !== 'number') return
+    if (typeof x !== 'number' || typeof y !== 'number' || sessionId === undefined) return undefined
+    const { targetId } = page
+    const refuse = () => new SdkError('The page or pointer target changed during the move', 'EGO_WEB_CONTENTS_UNAVAILABLE')
+    const live = () => {
+      if (page.dialog) throw new SdkError('Answer the JavaScript dialog before continuing', 'EGO_PAGE_DIALOG_OPENED')
+      if (this.#tabs.get(targetId) !== page || !this.#protocol.owns(channel, sessionId)) throw refuse()
+    }
+    live()
     const to = { x, y }, way = between(this.#mouse.get(targetId) ?? entry(to), to)
-    this.#mouse.set(targetId, to)
-    // A drag goes the way that the script gave it: what it passes can take what it carries.
-    if (type !== 'mouseMoved' || buttons || way.length === 0) return
-    const soon = <T>(work: Promise<T>) => within(POINTED_MS, work.catch(() => undefined), () => undefined)
-    const there = () => soon(this.#protocol.send('DOM.getNodeForLocation', { x: Math.round(x), y: Math.round(y) }, sessionId).then(found => found['backendNodeId']))
-    const move = (point: Point) => soon(this.#protocol.send('Input.dispatchMouseEvent', { ...params, ...point }, sessionId))
-    const before = await there()
-    if (before === undefined) return
-    let moved: Promise<unknown> = Promise.resolve()
-    for (const point of way) { moved = move(point); await delay(STEP_MS) }
-    await moved
-    // A menu that opened on the way stays open while the mouse is in it, and can lie over the target.
-    // It closes as the mouse leaves the page. The script then sets it down on the target.
-    if (await there() !== before) await move(OUTSIDE)
+    // Preserve the script's path when it holds a button down.
+    if (type !== 'mouseMoved' || buttons || way.length === 0) return to
+    const send = (method: string, args: Fields = {}) =>
+      within(POINTED_MS, this.#protocol.send(method, args, sessionId), () => { live(); throw refuse() })
+    const loader = async () => {
+      const tree = (await send('Page.getFrameTree'))['frameTree'] as { frame?: { loaderId?: string } } | undefined
+      return tree?.frame?.loaderId
+    }
+    const location = async () =>
+      (await send('DOM.getNodeForLocation', { x: Math.round(x), y: Math.round(y) }))['backendNodeId']
+    const document = await loader()
+    if (!document) throw refuse()
+    const before = await location()
+    if (typeof before !== 'number') throw refuse()
+    const verify = async () => {
+      live()
+      if (await loader() !== document) throw refuse()
+      live()
+    }
+    const move = async (point: Point) => {
+      await verify()
+      await send('Input.dispatchMouseEvent', { ...params, ...point })
+      this.#mouse.set(targetId, point)
+    }
+    for (const point of way) {
+      await move(point)
+      await delay(STEP_MS)
+    }
+    await verify()
+    // Leaving the page closes a temporary menu. The original node must be
+    // under the target again before the script gets to send its final move.
+    if (await location() !== before) {
+      await move(OUTSIDE)
+      if (await location() !== before) throw refuse()
+    }
+    await verify()
+    return to
   }
   /** Does what a dialog keeps a page from doing, and says whether it did. The page answers nothing until the dialog is gone. */
   async #beside(channel: Channel, message: Message, tab: Tab, dialog: Fields): Promise<boolean> {

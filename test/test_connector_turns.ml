@@ -1274,13 +1274,19 @@ let test_approval_handoff ending () =
         |> ok "approval wait" in
     Gate.defer_direct_gate store ~operation_id ~now:3.
       ~execution_digest:operation.execution_digest ~waiting |> stored |> ignore;
-    check "queued decisions have no successor" true [];
+    append 3 [Turn_log.Connector { attention = a }; intake "unrelated"];
+    append ~outcome:Turn_log.Cancelled 4 [intake a];
+    append ~keeper:"beta" 5 [intake b];
+    (* The same log must give different answers on either side of handover.
+       Without a completed recipient an early lookup also yields [], true. *)
+    append 6 [intake a; intake b];
+    check "the queued request still owns its decisions despite a matching turn" true [];
     let module Settle = Keeper_chat_operation_settlement in
     let resume () =
       let resolution = { Sem.obligation = first; decision = Sem.Gate_approved } in
       Gate.resolve_direct_gate store ~operation_id ~now:4. ~resolution |> stored |> ignore;
       ignore (run 5.);
-      check "the resumed request still owns its decisions" true []
+      check "the running request still owns its decisions despite a matching turn" true []
     in
     (match ending with
      | `Queued_cancel -> Settle.cancel_queued store ~operation_id ~now:4.
@@ -1296,12 +1302,8 @@ let test_approval_handoff ending () =
   let check label pending refs =
     check label (pending && not cancelled) (if cancelled then [] else refs)
   in
-  append 3 [Turn_log.Connector { attention = a }; intake "unrelated"];
-  append ~outcome:Turn_log.Cancelled 4 [intake a];
-  append ~keeper:"beta" 5 [intake b];
-  check "same text, wrong owner, older intake and cancellation do not count" true [];
-  append 6 [intake a; intake b];
-  check "two decisions in a single completed turn" true ["trace-alpha#6"];
+  check "only the completed recipient of both approvals is visible after handover"
+    true ["trace-alpha#6"];
   append_page ws keeper_name (fun write ->
     for number = 7 to 6 + Keeper_turn_log_finished.page_size do
       let opened = open_turn ws keeper_name ~write number in

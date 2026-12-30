@@ -99,8 +99,14 @@ export function scoreSurface(host, actions, inspector) {
     return seen.readable
   }
   const documentPane = inspector?.closest('[data-el=document]')
+  // A later resize should keep a visible fret in reach, but must not
+  // bring back a fret the musician has already scrolled out of sight.
+  function rememberEdge() {
+    if (view && state && !drag && (state.picked.size || state.entry)) readableHeight(view)
+  }
   documentPane?.addEventListener('scroll', () => {
     if (view) view.readable = undefined
+    rememberEdge()
   }, { signal: lifetime.signal, passive: true })
   function scrollTo(top) {
     look()
@@ -169,8 +175,14 @@ export function scoreSurface(host, actions, inspector) {
     return score.visible(top / state.scale, (top + height) / state.scale)
   }
   function scroll() {
+    const before = view
     view = undefined
     showPages()
+    // Only the notes moved. The edge belongs to the pane around the paper.
+    if (view && inspector) {
+      if (before && view.height === before.height && view.width === before.width) view.readable = before.readable
+      rememberEdge()
+    }
   }
   function showPages() {
     if (!score || host.hidden) return

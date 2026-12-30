@@ -97,7 +97,7 @@ it('keeps a picked fret above the controls after the window shrinks and follows 
   pane.append(inspector)
   let edge = 320
   const box = vi.spyOn(inspector, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, edge, 390, 55))
-  const { host, hit, click, center, surface } = editor(undefined, 390, inspector)
+  const { host, hit, click, center, surface, scroll } = editor(undefined, 390, inspector)
   pane.prepend(host)
   document.body.append(pane)
   onTestFinished(() => pane.remove())
@@ -115,6 +115,17 @@ it('keeps a picked fret above the controls after the window shrinks and follows 
   host.clientHeight = edge + 40
   notify(host)
   expect(fret()).toBe(shown)
+  // Deliberately scroll the selected fret behind the controls, then make
+  // the pane a little shorter. This time it must stay where it was left.
+  scroll(0)
+  expect(fret()).toBeGreaterThan(edge)
+  host.clientHeight -= 5
+  notify(host)
+  expect(host.scrollTop).toBe(0)
+  edge -= 5
+  pane.dispatchEvent(new Event('scroll'))
+  notify(pane)
+  expect(host.scrollTop).toBe(0)
   // Following playback across several rows uses the same measured edge.
   box.mockClear()
   for (let i = 1; i < 6; i++) {
@@ -362,12 +373,20 @@ it('puts a typed fret in as the musician moves on, however that is, and drops it
   expect(actions.insert).toHaveBeenLastCalledWith({ tick: 480, pitch: 66, string: 2 })
   expect(actions.place).toHaveBeenLastCalledWith(expect.objectContaining({ tick: 960, string: 3 }))
   press('2')
-  host.dispatchEvent(new Event('blur'))
+  // A blur that leaves the paper active means the window lost focus.
+  // Finish the fret by moving focus to a control on the same page.
+  const button = document.createElement('button')
+  document.body.append(button)
+  onTestFinished(() => button.remove())
+  expect(document.activeElement).toBe(host)
+  button.focus()
+  expect(document.activeElement).toBe(button)
   expect(actions.insert).toHaveBeenLastCalledWith({ tick: 960, pitch: 57, string: 3 })
   for (const drop of ['Escape', 'Backspace']) {
+    host.focus()
     press('4')
     press(drop)
-    host.dispatchEvent(new Event('blur'))
+    button.focus()
   }
   expect(actions.insert).toHaveBeenCalledTimes(4)
   expect(actions.command).not.toHaveBeenCalled()

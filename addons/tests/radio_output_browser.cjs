@@ -451,9 +451,17 @@ module.exports = async function aircheck({ browser, origin, capture, screens }) 
     }
     await desk.selectOption("#channel", "cinema");
     await desk.waitForSelector("#hls-help:visible");
+    await desk.click("#hls-help summary");
+    await desk.waitForSelector("#hls-disabled:visible");
+    assert(await desk.isVisible("#panel-approval"));
     assert(await desk.isHidden("#sample-result"));
     await desk.selectOption("#channel", "main");
     await desk.waitForSelector("#sample:visible");
+    assert(await desk.isHidden("#hls-disabled"));
+    assert(await desk.isVisible("#panel-approval"));
+    assert(await desk.locator("#hls-help").evaluate(el => el.scrollWidth <= el.clientWidth));
+    await capture(desk, "panel-approval");
+    await desk.click("#hls-help summary");
     assert(await desk.isHidden("#sample-result"));
     await desk.setViewportSize({ width: 1440, height: 960 });
     const after = await readStatus();

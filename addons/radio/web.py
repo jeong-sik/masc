@@ -534,11 +534,18 @@ def build_app(
     broadcaster = EventBroadcaster(max_subscribers=MAX_SSE_SUBSCRIBERS, max_per_client=MAX_SSE_PER_IP)
     studios: studio.Studios | None = None
 
+    def reply_current(segment: str) -> bool:
+        return store.reply_origin_current(segment, float(air.clock()), starting=True)
+
     def _on_air_change(ch_id: str | None, reason: str, category: str = "playback", data: dict | None = None) -> None:
         # Listener reactions update counters only. Invalidating the scene
         # here could starve a slow publisher of every frame during a show.
         if studios is not None and category != "reaction":
             studios.changed(ch_id)
+            if reason == "panel_withdraw" and ch_id:
+                room = studios.active.get(ch_id)
+                if room and room.output:
+                    room.output.check_replies(reply_current)
         broadcaster.publish(ch_id, reason, category=category, data=data, now=float(air.clock()))
 
     air.add_change_listener(_on_air_change)
@@ -637,14 +644,14 @@ def build_app(
         # airs. Require a current, answered invitation whose host has spoken.
         reply = None
         if (permit and playing and playing.get("is_panel") is True and playing["kind"] == SegmentKind.VOICE
-                and not config.last_error and store.reply_origin_current(playing["id"], snapshot["now"], starting=True)):
+                and not config.last_error and reply_current(playing["id"])):
             reply = playing["id"]
         return studio.programme(config.station.name, cid, snapshot, _public_stage_cue(cid), recording,
                                 panel_reply_id=reply)
 
     if local_live and studio_enabled:
         studios = studio.install(
-            app, origin=origin_norm, direct=studio_receiver, read=studio_programme,
+            app, origin=origin_norm, direct=studio_receiver, read=studio_programme, reply_current=reply_current,
             file=_read_static_safe, resolve=lambda raw: resolve_channel_id(raw, require_enabled=True),
             clock=lambda: float(air.clock()),
             output=Output(config.data_dir, store.audio_dir, air.voice.ffmpeg),

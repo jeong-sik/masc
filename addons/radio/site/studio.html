@@ -192,8 +192,10 @@
         </div>
       </section>
       <details id="hls-help" class="note" hidden>
-        <summary data-en="How to enable local HLS">로컬 HLS 설정 방법</summary>
+        <summary data-en="HLS setup and panel approvals">HLS 설정과 패널 답변 승인</summary>
         <p id="hls-disabled"></p>
+        <p data-en="In studio-output.toml, list approved MP3 hashes under approved_sha256. Panel answers need separate approval.">studio-output.toml의 approved_sha256에 송출할 MP3의 SHA-256을 등록하세요. 패널 답변은 따로 승인합니다.</p>
+        <p id="panel-approval" data-en="For a cleared panel recording, map the answer’s segment ID to its MP3 SHA-256 in approved_panel_replies. Set this up before going live. Editing the grant stops this transmission.">송출에 동의한 패널 녹음은 approved_panel_replies에 답변 구간 ID와 MP3의 SHA-256을 짝지어 등록하세요. 송출 전에 설정하세요. 도중에 승인을 바꾸면 송출이 멈춥니다.</p>
       </details>
     </section>
     <section class="lineup" aria-labelledby="show-heading">

@@ -3824,7 +3824,8 @@ The optional `question` is a private prompt. Repeat `ask_guest` alongside the
 returned `thread_id` whenever you want another reply. If the guest asks
 you a question, your answer can stand on its own. After the reply airs,
 `panel_comment` can offer a reviewed response with `no_reply=true` and no
-song. Automatic music may resume after that line. Each guest still
+song, even on shows that do not review music breaks. Automatic music may
+resume after that line. Each guest still
 decides whether to reply. A reply ready by the invitation's end
 can follow it directly even when the host has already cued the song.
 
@@ -4308,9 +4309,10 @@ uses just the queue revision for ordinary speech. Supply the
 
 For `basis=prepared`, read the matching `reply_segment_id` in `queued`. The
 answer has yet to air. You can submit the next question for review now.
-After the guest finishes in a show that reviews music breaks, the host
-may simply react. Use `channel.next_break.panel_comment.suggested_call`
-with the host's own words and consent. Keep `delivery=scripted`. This submits a script with
+After the guest finishes, a scheduled show with the script reviewer and
+presenter return wired can offer `channel.next_break.panel_comment.suggested_call`.
+The assigned editor can read the finished exchange in `aired_dialogue`.
+Supply the host's own words and consent. Keep `delivery=scripted`. This submits a script with
 `no_reply=true` for independent review. It leaves the guest free and the
 music schedule unchanged. An ordinary solo line without `panel_reply_id`
 can still use `ad_lib`. An invitation for another turn belongs in

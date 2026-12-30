@@ -263,8 +263,8 @@ class ScriptDesk:
     def _first_host_copy(self, channel: str, *, programme: str | None = None, host: str | None = None) -> Row | None:
         return self._host_copies(channel, programme=programme, host=host).fetchone()
 
-    def can_offer_panel_intro(self, ch: ChannelConfig, host: str, exchange: dict, now: float) -> bool:
-        """A host may attach a song while the guest is awaiting a response."""
+    def can_offer_panel_return(self, ch: ChannelConfig, host: str, exchange: dict, now: float) -> bool:
+        """The desk can take a presenter script responding to this finished answer."""
         if not self.air.wired_outputs:
             return False
         try:
@@ -728,7 +728,8 @@ class ScriptDesk:
         ch = station.channel(row["channel"])
         now = float(self.air.clock())
         show, start, end = ch.current_show(now, station.tz())
-        if (show and (show.review_music_breaks or "panel_reply" in copy)
+        comment = copy.get("panel_reply_id") and not copy.get("ask_guest") and not copy.get("track_id")
+        if (show and (show.review_music_breaks or "panel_reply" in copy or comment)
                 and (key := self.air._programme_key(ch, now))):
             return aired_dialogue(self.store, ch.id, start, end, key, host, copy.get("thread_id"), now)
         return None

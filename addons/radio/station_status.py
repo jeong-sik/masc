@@ -305,16 +305,9 @@ def status_payload(
         and channel_break["state"] in (BreakState.AT_MIC, BreakState.LISTENER_REQUEST)
         and (not ch.shows or (show and slot_end - now > st.handover_seconds))
         and not (air.stage_active_fn and air.stage_active_fn(ch.id, now))
-        and air.scripts.can_offer_panel_intro(ch, actor, exchange, now)
+        and air.scripts.can_offer_panel_return(ch, actor, exchange, now)
     )
-    if (panel_return and show and show.review_music_breaks
-            and (answered := air.store.get_panel_ask(exchange["ask_id"]))):
-        if (air.followup_route(exchange["guest"])
-                and any(p["handle"] == exchange["guest"] for p in avail_panelists)
-                and not answered["callout_guest"] and not air.store.count_open_panel_asks(ch.id)
-                and (latest := air.store.thread_meta(exchange["thread_id"]))
-                and latest["reply_segment_id"] == answered["reply_segment_id"]):
-            channel_break["panel_followup"] = _followup_call(ch, answered, revision, prepared=False)
+    if panel_return and show and (answered := air.store.get_panel_ask(exchange["ask_id"])):
         solo = {
             "tool": "radio_speak", "channel": ch.id,
             "thread_id": exchange["thread_id"], "no_reply": True,
@@ -327,18 +320,25 @@ def status_payload(
             "guidance": "React in your own words to what you just heard. "
                         "This line invites nobody and schedules no music.",
         }
-        required = ["text", "track_id", "break_note", "consent"]
-        request_hint = "For a listener pick, add request_id."
-        if st.station_music_choice_required:
-            required.append("allow_station_music")
-            request_hint = "For a listener pick, supply request_id instead of allow_station_music."
-        channel_break["panel_song_intro"] = {
-            "suggested_call": dict(solo),
-            "required": required,
-            "guidance": "If you choose music, verify a recording with radio_search first. "
-                        "Answer the guest and introduce the song in the same text. "
-                        f"Only promise it in this paired introduction. {request_hint}",
-        }
+        if show.review_music_breaks:
+            if (air.followup_route(exchange["guest"])
+                    and any(p["handle"] == exchange["guest"] for p in avail_panelists)
+                    and not answered["callout_guest"] and not air.store.count_open_panel_asks(ch.id)
+                    and (latest := air.store.thread_meta(exchange["thread_id"]))
+                    and latest["reply_segment_id"] == answered["reply_segment_id"]):
+                channel_break["panel_followup"] = _followup_call(ch, answered, revision, prepared=False)
+            required = ["text", "track_id", "break_note", "consent"]
+            request_hint = "For a listener pick, add request_id."
+            if st.station_music_choice_required:
+                required.append("allow_station_music")
+                request_hint = "For a listener pick, supply request_id instead of allow_station_music."
+            channel_break["panel_song_intro"] = {
+                "suggested_call": dict(solo),
+                "required": required,
+                "guidance": "If you choose music, verify a recording with radio_search first. "
+                            "Answer the guest and introduce the song in the same text. "
+                            f"Only promise it in this paired introduction. {request_hint}",
+            }
     status = {
         "queue_revision": revision,
         "station": {

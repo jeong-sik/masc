@@ -10,7 +10,8 @@
     plan still permits a disclosed original-only lookup. The owner retrieves actual
     sources before classification. A commit to a participating store
     withdraws its pending answer unless the ordinary writer confirms
-    uninterrupted retention of the inputs. The queued pass always
+    uninterrupted retention of the subjects, retrieved sources and
+    dependencies of the quoted history and conflicts. The queued pass always
     collects current sources again. Only classification writes two-phase
     {!Workspace_memory_log} commits, updates
     {!Workspace_memory_ledger}, folds the World Memory facts the ledger now

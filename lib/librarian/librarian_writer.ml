@@ -235,17 +235,16 @@ let image value =
     (store_of_machine value)
 ;;
 
-(* A rewrite applies exactly the logged effects to its basis. With no
-   removals every ordinary fact survives, and a touch only moves last_seen.
-   Only this writer has both the prior image and the installed line. *)
+(* Only this writer has both the prior image and the installed line.
+   A rewrite applies exactly the logged effects to its basis. *)
 let notify_snapshot ~keepers_dir ~keeper_id ~was store =
   let module Commits = Keeper_memory_commit_notifications in
   let revision = (Store.memory store).revision in
   match was, Store.tail store with
   | Some ((_, digest) as before), Committed c
-    when revision = c.revision && digest = c.basis && List.is_empty c.effects.removed
+    when revision = c.revision && digest = c.basis
          && Option.is_some (Librarian_rewrite.source c.cause c.effects) ->
-    Commits.notify_retained ~keepers_dir ~keeper_id ~before ~after:(revision, c.after)
+    Commits.notify_rewrite ~keepers_dir ~keeper_id ~before ~after:(revision, c.after) ~effects:c.effects
   | None, _ | Some _, (Started _ | Committed _) ->
     Commits.notify_committed { keepers_dir; keeper_id; store = Ordinary; revision }
 ;;

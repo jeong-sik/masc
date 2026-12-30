@@ -860,30 +860,38 @@ let start_queued ~clock ~base_url ~while_waiting start =
 (* The writer answers its caller before publishing its wake. Return a
    model response only after the announced line is visible between events.
    This exercises the actual journal, snapshot and subscriber together. *)
+let settled_writer ~sw ~clock ~base_path ~config keeper_id =
+  Masc_test_deps.ensure_memory_writer ~sw ~config keeper_id;
+  let table = Option.get (Keeper_memory_writers.find ~base_path) in
+  fun action ->
+    match Librarian_writers.write table keeper_id ~by:Keeper ~trace:"writer-step" action with
+    | Written c ->
+      await_owner clock (fun () ->
+        match Librarian_writers.observe table keeper_id with
+        | Published (_, Committed last) -> c.revision = last.revision
+        | Published (_, Started _) | Unchecked _ -> false);
+      c
+    | Recovery_required _ | Already_held | Already_done | Already_absent
+    | Refused _ | Not_a_snapshot _ | Unavailable _ -> fail "expected a durable memory change"
+;;
+
 let test_ordinary_commits scenario () =
   with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
     let keeper_id = "harbor" in
     let initial = "Harbor entrance" and fresh = "Harbor hours" and later = "Harbor tide" in
     let queued = "Harbor map" and peer = "Harbor schedule" in
     seed_peer ~base_path peer;
-    Masc_test_deps.ensure_memory_writer ~sw ~config keeper_id;
-    let table = Option.get (Keeper_memory_writers.find ~base_path) in
-    let write action =
-      match Librarian_writers.write table keeper_id ~by:Keeper ~trace:"writer-step" action with
-      | Written c ->
-        await_owner clock (fun () ->
-          match Librarian_writers.observe table keeper_id with
-          | Published (_, Committed last) -> c.revision = last.revision
-          | Published (_, Started _) | Unchecked _ -> false);
-        c
-      | Recovery_required _ | Already_held | Already_done | Already_absent
-      | Refused _ | Not_a_snapshot _ | Unavailable _ -> fail "expected a durable memory change"
-    in
+    let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
     let add claim =
       write (Remember { claim; category = Types.Fact; basis = Observed Transcript })
     in
+    let correct claim =
+      let draft = claim ^ " (tentative)" in
+      ignore (add draft);
+      write (Supersede { old = Types.memory_id_of_claim draft; claim; category = Types.Fact;
+                         basis = Observed Transcript })
+    in
     let start = add initial in
-    let last = ref start in
     let keepers_dir = Unix.realpath (Config_dir_resolver.keepers_dir_for_base_path ~base_path) in
     let module Commits = Keeper_memory_commit_notifications in
     let searches = Atomic.make [] and offered = Atomic.make false in
@@ -892,12 +900,12 @@ let test_ordinary_commits scenario () =
       let prior = Atomic.get searches in
       Atomic.set searches (List.sort String.compare statements :: prior);
       if prior = [] then (
-        let next = add fresh in
+        let next = if scenario = `Continuous then correct fresh else add fresh in
         match scenario with
-        | `Append ->
+        | `Continuous ->
           (* Receiving an identical notice twice must not break the chain. *)
-          Commits.notify_retained ~keepers_dir ~keeper_id
-            ~before:((!last).revision, (!last).after) ~after:(next.revision, next.after);
+          Commits.notify_rewrite ~keepers_dir ~keeper_id ~effects:next.effects
+            ~before:(next.revision - 1, next.basis) ~after:(next.revision, next.after);
           ignore (add initial)
         | `Restored ->
           ignore (write (Retract { id = Types.memory_id_of_claim initial; reason = "correction" }));
@@ -907,22 +915,22 @@ let test_ordinary_commits scenario () =
           Commits.notify_committed { keepers_dir; keeper_id; store = Ordinary; revision = next.revision }
         | `Gap ->
           (* A delayed notice cannot bridge a missing transition. *)
-          Commits.notify_retained ~keepers_dir ~keeper_id
+          Commits.notify_rewrite ~keepers_dir ~keeper_id ~effects:next.effects
             ~before:(next.revision, start.basis) ~after:(next.revision + 1, next.after))
-      else if scenario <> `Append then
+      else if scenario <> `Continuous then
         check_withdrawal base_path Curator.Input_committed "input_committed";
       search_answer (fun _ -> ["Harbor"]) subjects
     in
     let classify _ body =
-      if scenario = `Append && not (Atomic.exchange offered true) then ignore (add later);
+      if scenario = `Continuous && not (Atomic.exchange offered true) then ignore (correct later);
       answered body
     in
     let server, assigned = scene_server ~sw ~net ~clock ~search classify in
     let around_start begin_pass =
       match scenario with
-      | `Append ->
+      | `Continuous ->
         start_queued ~clock ~base_url:server.base_url begin_pass ~while_waiting:(fun () ->
-          last := add queued;
+          ignore (correct queued);
           check int "no HTTP request before the slot returns" 0 (F.post_count server))
       | `Restored | `Gap | `Recovery ->
         publish_lane base_path [server.base_url];
@@ -931,7 +939,7 @@ let test_ordinary_commits scenario () =
     run_scene ~around_start ~sw ~clock ~base_path ~config @@ fun () ->
       let plans = List.rev (Atomic.get searches) in
       match scenario with
-      | `Append ->
+      | `Continuous ->
         let batches = [[initial]; [fresh; queued; later]] in
         check (list (list string)) "each subject is planned once across the two reads" batches plans;
         check (list (list string)) "writes during the wait, search and classification all get a new pass"
@@ -942,6 +950,100 @@ let test_ordinary_commits scenario () =
           [[initial]; [initial; fresh]] plans;
         check (list (list string)) "no stale generation survives a broken chain" [[initial; fresh]] (assigned ());
         check int "only the new pass writes" 3 (claim_count base_path)
+;;
+
+(* The same two rows belong to the same Keeper. A single BM25 probe
+   selects only the first. The other can still be material if the model
+   was given a conflict whose survival depends on both. *)
+let test_evidence_departure change () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let keeper_id = "peer" and subject = "compass" in
+  let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
+  let keep claim : Ledger.pending_fact =
+    ignore (write (Remember { claim; category = Types.Fact; basis = Observed Transcript }));
+    { fact = Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex claim }; claim }
+  in
+  let shown = keep "marigold" in
+  let other = keep "obsidian" in
+  let first, second = match change with
+    | `Conflict -> Ledger.Create_conflict "incompatible readings", Ledger.Join_new_conflict shown.fact
+    | `Shown | `Unrelated -> Ledger.Create_claim shown.claim, Ledger.Create_claim other.claim
+  in
+  let ledger = Ledger.apply Ledger.empty ~selected:[shown; other]
+      [{ fact = shown.fact; decision = first }; { fact = other.fact; decision = second }]
+      |> Result.map_error Ledger.apply_error_to_string |> get in
+  get (Ledger.save ~base_path ledger);
+  commit_facts ~base_path ~keeper_id:"observer" [subject];
+  let search = search_answer (fun _ -> [shown.claim]) in
+  let attempts = Atomic.make [] in
+  let removed = if change = `Shown then shown else other in
+  let classify claims body =
+    if List.mem subject claims then (
+      let input = classification_input (user_content body) in
+      let sources = Yojson.Safe.Util.(member "facts" input |> to_list |> filter_member "claim" |> filter_string) in
+      let conflicts = Yojson.Safe.Util.(member "conflicts" input |> to_list) in
+      let before = Atomic.get attempts in
+      Atomic.set attempts ((List.sort String.compare sources, List.length conflicts) :: before);
+      if before = [] then
+        ignore (write (Retract { id = Types.memory_id_of_claim removed.claim; reason = "correction" })));
+    answered body
+  in
+  let server, _ = scene_server ~sw ~net ~clock ~search classify in
+  publish_lane base_path [server.base_url];
+  run_scene ~sw ~clock ~base_path ~config @@ fun () ->
+    let sources = [subject; shown.claim] in
+    let expected = match change with
+      | `Unrelated -> [sources, 0]
+      | `Shown -> [sources, 0; [subject], 0]
+      | `Conflict -> [sources, 1; sources, 0]
+    in
+    check (list (pair (list string) int)) "only changed evidence needs another classification"
+      expected (List.rev (Atomic.get attempts));
+    let final = get (Ledger.load ~base_path) in
+    check bool "fresh reconciliation retires the retraction" true
+      (Option.is_none (Ledger.disposition final removed.fact));
+    check int "subject and surviving source classified" 2 (List.length (Ledger.claims final))
+;;
+
+let test_restored_predecessor () =
+  with_fixture @@ fun ~sw ~net:_ ~clock ~base_path ~config ->
+  let module Inputs = Workspace_memory_inputs in
+  let module Request = Workspace_memory_request in
+  let module Context = Workspace_memory_context in
+  let module Commits = Keeper_memory_commit_notifications in
+  let keeper_id = "clock" in
+  let write = settled_writer ~sw ~clock ~base_path ~config keeper_id in
+  let add claim = ignore (write (Remember { claim; category = Types.Fact; basis = Observed Transcript })) in
+  let earlier = Types.observed ~claim:"opens at noon" ~category:Types.Fact ~now:0.
+      ~origin:{ kind = Types.Authored; trace_id = "earlier" } in
+  let current = "opens at noon UTC" in
+  add current;
+  let context = get (Context.collect ~base_path) in
+  (* Supply a past revision in the inventory. The writer then publishes
+     a touch and the return of the earlier version under its own id. *)
+  let fact = Ledger.Ordinary { keeper_id; claim_sha256 = Agent_core_sha256.hex earlier.claim } in
+  let ledger = Ledger.apply Ledger.empty ~selected:[{ fact; claim = earlier.claim }]
+      [{ fact; decision = Create_claim earlier.claim }] |> Result.map_error Ledger.apply_error_to_string |> get in
+  let keeper = List.find (fun (k : Context.keeper) -> k.keeper_id = keeper_id) (Context.keepers context) in
+  let absorbed = [{ Context.earlier; into = Types.memory_id_of_claim current }] in
+  let departures = Context.Available { Context.absorbed; extent = Full; molted = [] } in
+  let read = Ledger.reconcile ledger [{ keeper with departures }] in
+  let batch = match Request.prepare ~search:Request.Selected_only ~render:(fun json -> Ok (Yojson.Safe.to_string json))
+      ~ledger ~current:read.current_facts ~pending:read.new_facts ~previous_claims:read.previous_claims
+      ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0) with
+    | Ok (Some batch) -> batch
+    | Ok None | Error _ -> fail "expected a request for the revision" in
+  check int "earlier claim is shown" 1 (List.length (Request.claim_ids batch));
+  let required = Inputs.required ~ledger batch in
+  let seen = ref (Inputs.capture ~bases:(Context.ordinary_bases context) read) in
+  let unsubscribe = Commits.subscribe_with_rewrites (fun event proof ->
+      if event.keeper_id = keeper_id then seen := Inputs.observe event proof !seen) in
+  Fun.protect ~finally:unsubscribe (fun () ->
+    add current;
+    check bool "last_seen leaves the link in place" true (Inputs.current !seen required);
+    add earlier.claim;
+    check bool "a returning predecessor changes the link without removing the subject" false
+      (Inputs.current !seen required))
 ;;
 
 let count_of claims asked = List.length (List.filter (( = ) claims) asked)
@@ -2183,8 +2285,16 @@ let () =
             (test_replaced_subject `Classification)
         ; test_case "a replacement retrieved as evidence still guards the answer" `Quick
             (test_replaced_subject `Neighbor)
-        ; test_case "append and touch preserve pending inputs and queue a fresh read" `Quick
-            (test_ordinary_commits `Append)
+        ; test_case "append, touch and independent replacements preserve pending inputs" `Quick
+            (test_ordinary_commits `Continuous)
+        ; test_case "retracting another claim of a ranked Keeper keeps the answer" `Quick
+            (test_evidence_departure `Unrelated)
+        ; test_case "retracting the retrieved claim withdraws the answer" `Quick
+            (test_evidence_departure `Shown)
+        ; test_case "losing the other side of a quoted conflict withdraws the answer" `Quick
+            (test_evidence_departure `Conflict)
+        ; test_case "a returning predecessor can change a retained subject's previous claims" `Quick
+            test_restored_predecessor
         ; test_case "a removed then restored fact still withdraws the search" `Quick
             (test_ordinary_commits `Restored)
         ; test_case "a commit with the expected revision but a different basis withdraws" `Quick

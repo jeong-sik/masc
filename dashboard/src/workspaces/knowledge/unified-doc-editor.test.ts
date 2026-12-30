@@ -2,10 +2,10 @@
 
 import { storedUpload } from '../../test-support/attachment-upload'
 import { html } from '../../lib/html'
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateUuidV7 } from '../../api/artifact-drafts'
-import { authSession } from '../../core/auth'
+import { authSession, bumpSessionEpoch } from '../../core/auth'
 import type { ObserverFrame } from '../../core/observer'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { sayYes } from '../../test-support/confirm'
@@ -2850,12 +2850,14 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
   })
 
   it.each(['read failed', 'older block', 'another generation', 'late deletion',
-    'reopen after read failed', 'reopen during deletion'])(
+    'reopen after read failed', 'reopen during deletion',
+    'session switch during read', 'session switch while waiting'])(
     'keeps edits until a read confirms a committed change (%s)', async fault => {
       const target = { artifact_id: ART_ID, generation: generateUuidV7() }
       const id = generateUuidV7()
       const remove = fault === 'late deletion' || fault === 'reopen during deletion'
-      const reopen = fault.startsWith('reopen')
+      const switchSession = fault.startsWith('session switch')
+      const reopen = switchSession || fault.startsWith('reopen')
       let permitConfirmation = !reopen
       const block = (rev: number) => ({
         id, parent: null, rev, edited_by: 'operator', edited_at: '2026-12-01T10:00:00Z',
@@ -2911,6 +2913,29 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
       await waitFor(() => expect(typeof release).toBe('function'))
       expect(box.value).toBe(remove ? '' : 'submitted')
       if (remove) fireEvent.input(box, { target: { value: 'typed after deletion' } })
+      if (switchSession) {
+        const alreadyWaiting = fault === 'session switch while waiting'
+        if (alreadyWaiting) {
+          release()
+          await view.findByTestId('draft-read-saved')
+        }
+        await act(async () => {
+          bumpSessionEpoch()
+          view.unmount()
+          if (!alreadyWaiting) release()
+        })
+        const back = open()
+        const reopened = await back.findByTestId(`draft-block-input-${id}`) as HTMLTextAreaElement
+        expect(reopened.value).toBe('')
+        expect(back.queryByTestId('draft-read-saved')).toBeNull()
+        expect(unsavedArtifactEdits().has(ART_ID)).toBe(false)
+        expect(reads).toHaveLength(1)
+        fireEvent.input(reopened, { target: { value: 'new session text' } })
+        expect((back.getByTestId('artifact-draft-save-btn') as HTMLButtonElement).disabled).toBe(false)
+        back.unmount()
+        forgetArtifactEdits(ART_ID)
+        return
+      }
       if (reopen) {
         if (!remove) {
           release()

@@ -21,6 +21,7 @@
 
 import { html } from '../../lib/html'
 import { tCommon } from '../../lib/copy'
+import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import { useEagerState } from '../../lib/eager-state'
 import {
@@ -726,6 +727,10 @@ export function ArtifactDraftEditor({
   // A committed change must not be submitted again while the editor is
   // waiting for its blocks. Keep the local text until a read can replace it.
   const finishWhenVisible = useCallback((save: SavedRefresh): boolean => {
+    if (!isEpochCurrent(save.receipt.sessionEpoch)) {
+      setAwaitingView(null)
+      return false
+    }
     const current = draftRef.current
     if (current && current.target.generation !== save.receipt.generation) {
       releaseSettledSave(artifactId, save.receipt)
@@ -749,6 +754,7 @@ export function ArtifactDraftEditor({
   }, [draft, awaitingRef, finishWhenVisible])
 
   const takeEarlierSave = useCallback(async (save: SettledDraftSave) => {
+    if (!isEpochCurrent(save.sessionEpoch)) return
     const waiting: SavedRefresh = {
       receipt: save,
       finish() {
@@ -768,7 +774,7 @@ export function ArtifactDraftEditor({
     }
     if (finishWhenVisible(waiting) || awaitingRef.current !== waiting) return
     const refreshed = await fetchArtifactDraft(artifactId)
-    if (!mountedRef.current || awaitingRef.current !== waiting) return
+    if (!mountedRef.current || awaitingRef.current !== waiting || !isEpochCurrent(save.sessionEpoch)) return
     if (refreshed.ok && refreshed.value.mode === 'full' && showsSave(refreshed.value, save)
       && (draftRef.current?.rev ?? -1) <= refreshed.value.rev) {
       applyDraftView(refreshed.value)
@@ -798,6 +804,7 @@ export function ArtifactDraftEditor({
     const cur = draftRef.current
     if (!cur || cur.target.artifact_id !== artifactId || cur.target.generation !== draft?.target.generation
       || ops.length === 0 || awaitingRef.current || artifactSaveInFlight(artifactId)) return 'error'
+    const sessionEpoch = currentSessionEpoch()
     const startedEdits = dirtyRef.current
     const saveAnswered = beginArtifactSave(artifactId)
     setSaveError(null)
@@ -809,9 +816,11 @@ export function ArtifactDraftEditor({
         ops,
         answering: opts?.answering ?? null,
       })
+      if (!isEpochCurrent(sessionEpoch)) return 'error'
       const submittedMap = opts?.submittedDirtyTextByBlock
       const receipt = res.ok ? res.value : null
       const saved: SettledDraftSave | null = receipt?.status === 'saved' ? {
+        sessionEpoch,
         generation: cur.target.generation,
         rev: receipt.rev,
         merged: receipt.merged,
@@ -825,6 +834,7 @@ export function ArtifactDraftEditor({
         receipt.rev <= expectedRev || !opts.confirmsInsertion(receipt.blocks)
       )) return 'error'
       const refreshed = mountedRef.current && saved ? await fetchArtifactDraft(artifactId) : null
+      if (!isEpochCurrent(sessionEpoch)) return 'error'
       if (!mountedRef.current) {
         if (saved) await settleSaveAfterLeaving(artifactId, saved)
         return 'error'

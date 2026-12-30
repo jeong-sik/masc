@@ -1839,6 +1839,45 @@ let test_pulse_company_readings_survive_refresh () =
     [ 40, Layout.Micro, Say.Lang_ko; 54, Layout.Compact, Say.Lang_en;
       68, Layout.Standard, Say.Lang_ko; 100, Layout.Wide, Say.Lang_en ]
 
+let test_pulse_company_metric_selection () =
+  let company = "International Operations and Engineering" in
+  let keepers =
+    [ mk_keeper ~name:"operator" ~company ~health:Wire_keepers_roster.Keeper_failing () ]
+  in
+  let plan ~lang ~width ~company ~reading =
+    let groups = Keeper_companies.group_by_company ~keeper_costs_24h:reading keepers in
+    let groups =
+      List.map (fun (g : Keeper_companies.company_group) ->
+          { g with company; attention_count = 1 }) groups
+    in
+    let inner = Rect.make ~x:0 ~y:0 ~w:width ~h:5 in
+    Pulse_company_columns.plan ~inner ~bp:Layout.Standard ~lang
+      ~done_24h:(lazy (Alcotest.fail "a measured charge never asks for the task count")) groups
+  in
+  let measured amount = obs [ "operator", Keeper_companies.Measured amount ] in
+  let short_name = "Logistics Platform" in
+  let compare_age lang company amount =
+    let reading = measured amount in
+    let held = Observed.invalidate reading in
+    (* Check the choice of visible metrics at either side of each transition,
+       without pinning which column lives at a particular cell. *)
+    for width = 26 to 104 do
+      let fresh, _ = plan ~lang ~width ~company ~reading in
+      let refreshing, _ = plan ~lang ~width ~company ~reading:held in
+      if fresh <> refreshing then
+        Alcotest.failf "refresh changes the metric selection for %s at width %d" company width
+    done
+  in
+  List.iter (fun lang ->
+    List.iter (compare_age lang short_name) [ 0.; 10.23; 0.0001234; Float.max_float ];
+    let selected, rows = plan ~lang ~width:62 ~company ~reading:(measured 10.23) in
+    Alcotest.(check bool) "a long name cannot crowd out a pending question and failure" true
+      (Option.is_some selected.counts
+       && List.exists (fun ((g : Keeper_companies.company_group), text) ->
+            g.attention_count > 0 && g.failing_count > 0
+            && Grapheme.display_width text <= selected.output.w) rows))
+    [ Say.Lang_ko; Say.Lang_en ]
+
 let test_pulse_selection_scroll_and_velocity_units () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
   (* 1. Companies panel follows selected keeper's company when Companies pane is focused *)
@@ -3002,6 +3041,8 @@ let () =
             test_an_unread_list_is_not_called_empty;
           Alcotest.test_case "Pulse company prices during refresh"
             `Quick test_pulse_company_readings_survive_refresh;
+          Alcotest.test_case "Pulse keeps the same metrics across refresh and protects alerts"
+            `Quick test_pulse_company_metric_selection;
           Alcotest.test_case "Pulse selection sync and scroll windows"
             `Quick test_pulse_selection_scroll_and_velocity_units;
           Alcotest.test_case "P1 #3: Pulse highlights collapsed company row correctly"

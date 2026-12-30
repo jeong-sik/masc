@@ -747,6 +747,18 @@ when one snapshot failure also prevented the history read.
 The diagnostic contains no Keeper names, paths or store errors.
 A standalone snapshot can be readable with bounded history.
 
+The operator's `current_progress` follows one pass. Its `subjects` count
+comes from that read's operator-visible facts awaiting classification,
+including those waiting for a tick or set aside. A new wake does not
+change it. Each assignment adds one to `confirmed` when both the ledger
+and log report success. Joining an existing claim and excluding a fact
+each count as a decision. Searches, refusals and withdrawn answers do
+not count. A logging failure can leave the ledger ahead of the count.
+At the end, the pair moves with the inventory to `last_pass.progress`,
+even if a later request in the pass was withdrawn. The pair is null
+until a read establishes its scope. Neither figure measures the live
+backlog, the number of new World claims, or the time left.
+
 `drained` and `nothing_pending` describe the work found in the readable
 inventory. Either can accompany a partial read. The maintenance tick
 retries a partial read even if classification was off. Other reasons

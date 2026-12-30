@@ -79,6 +79,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
 
   const pending = Promise.withResolvers()
   const lastPass = owner.last_pass
+  const progress = { subjects: 17, confirmed: 8 }
   const partial = {
     kind: 'partial', ordinary: 1, source_bound: 0, departures: 1,
     causes: [{ kind: 'writer_changed', keepers: 1 }],
@@ -96,6 +97,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   } finally {
     pending.resolve({
       pending: true, set_aside: 0, last_pass: lastPass,
+      current_progress: progress,
       current_inventory: partial,
       activity: { kind: 'walking_lane', since: new Date().toISOString(), facts: 2,
         stage: { kind: 'http', slot_id: slot }, visit: { kind: 'classify', other_sources: 7,
@@ -107,7 +109,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.equal(await region.locator('code').textContent(), slot)
   const searchProblems = region.getByRole('list', { name: '이번 분류에서 원문만 검색한 이유' })
   assert.equal(await searchProblems.getByRole('listitem').count(), 2)
-  assert.deepEqual(await values(), [2, 7, 1, 1, 1, 1, ...previous])
+  assert.deepEqual(await values(), [2, progress.subjects, progress.confirmed, 7, 1, 1, 1, 1, ...previous])
   assert.equal(await region.getByRole('status').count(), 2)
   assert(await onTarget(point))
   assert(await fits())
@@ -120,9 +122,11 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
       queue_class: 'background', same_class: 5, priority_run_limit: null }],
     held: 2, postponed: 1,
   }
+  const next = { subjects: 11, confirmed: 0 }
   owner = {
     pending: false, set_aside: 0,
-    last_pass: { ...lastPass, inventory: partial, ended_at: new Date().toISOString(),
+    current_progress: next,
+    last_pass: { ...lastPass, progress, inventory: partial, ended_at: new Date().toISOString(),
       outcome: { kind: 'ended', classification: {
         kind: 'withdrawn', reason: 'input_committed', input_checks: ['neighbor', 'conflict'],
       } } },
@@ -138,7 +142,9 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   const reasons = region.getByRole('list', { name: '직전 요청을 거둔 이유' })
   assert.equal(await reasons.getByRole('listitem').count(), 2)
   assert.deepEqual(await queues.locator('code').allTextContents(), ids)
-  assert.deepEqual(await values(), [2, 3, 3, 12, 5, 2, 1, 1, 1, 1])
+  assert.deepEqual(await values(), [
+    2, next.subjects, next.confirmed, 3, 3, 12, 5, 2, 1, progress.subjects, progress.confirmed, 1, 1, 1,
+  ])
   assert.equal(await region.getByRole('status').count(), 1)
   assert.equal(await region.locator('.kn-notice--warn').count(), 0)
   assert(await fits())

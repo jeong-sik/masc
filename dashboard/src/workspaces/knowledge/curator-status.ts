@@ -11,6 +11,15 @@ import { useSnapshot } from './use-snapshot'
 const PATH = '/api/v1/dashboard/workspace-memory-curator'
 const CURATOR_READS: readonly ServerRead[] = ['memory_curator']
 
+const ProgressSchema = Schema.Struct({
+  subjects: Schema.NonNegativeInt,
+  confirmed: Schema.NonNegativeInt,
+})
+type Progress = Schema.Schema.Type<typeof ProgressSchema>
+const decodeProgress = Schema.decodeUnknownResult(ProgressSchema.pipe(
+  Schema.filter<Progress>(p => p.confirmed <= p.subjects),
+))
+
 const CoverageSchema = Schema.Struct({
   original_only: Schema.NonNegativeInt,
   omitted_neighbors: Schema.NonNegativeInt,
@@ -152,10 +161,12 @@ const AnswerSchema = Schema.Struct({
     set_aside: Schema.NonNegativeInt,
     activity: ActivitySchema,
     current_inventory: Schema.optional(Schema.NullOr(InventorySchema)),
+    current_progress: Schema.optional(Schema.Unknown),
     last_pass: Schema.NullOr(Schema.Struct({
       started_at: Schema.optional(Schema.String),
       ended_at: Schema.String,
       inventory: Schema.optional(InventorySchema),
+      progress: Schema.optional(Schema.Unknown),
       coverage: Schema.optional(CoverageSchema),
       outcome: Schema.Union(
         Schema.Struct({ kind: Schema.Literal('ended'), classification: PassEndSchema }),
@@ -173,6 +184,15 @@ type LastPass = NonNullable<Owner['last_pass']>
 const decode = Schema.decodeUnknownSync(AnswerSchema)
 
 const count = (n: number) => html`<data value=${n}>${n}</data>`
+
+// A pass may be withdrawn after earlier assignments were recorded.
+// Its last request size and the next read's subjects cannot prove progress.
+function progress(raw: unknown) {
+  const decoded = decodeProgress(raw)
+  if (!decoded.ok) return null
+  const { subjects, confirmed } = decoded.value
+  return html`<div>분류 대상 ${count(subjects)}건 · 기록 확인 ${count(confirmed)}건</div>`
+}
 
 function observations(label: string, codes: readonly string[], words: ReadonlyMap<string, string>) {
   const reasons = new Set(codes.map(code => words.has(code) ? code : undefined))
@@ -394,18 +414,21 @@ export function CuratorStatus() {
   if ('phase' in owner) return line(html`<span role="status">${phaseWords[owner.phase]}</span>`)
   const last = owner.last_pass
   const gaps = inventoryRow('previous', last?.inventory)
-  if (!gaps && turnedOff(last) && owner.activity.kind === 'waiting' && !owner.pending) {
-    return line('공유 기억 정리가 꺼져 있습니다.')
-  }
+  const previousProgress = progress(last?.progress)
+  const off = turnedOff(last) && owner.activity.kind === 'waiting' && !owner.pending
+  const title = off ? '공유 기억 정리가 꺼져 있습니다.' : doing(owner)
+  if (!gaps && off && !previousProgress) return line(title)
   const end = last && ending(last)
   const walk = owner.activity.kind === 'walking_lane' ? owner.activity : null
   const active = owner.activity.kind === 'waiting' ? null : owner.activity
   const stage = walk?.stage
   const visit = walk?.visit
   const current = active ? owner.current_inventory : null
+  const currentProgress = active && progress(owner.current_progress)
   const well = current ? current.kind === 'collected' : !gaps && (end?.well ?? true)
-  return line(doing(owner), well, html`
+  return line(title, well, html`
     <dl aria-label="공유 기억 정리 상세">
+      ${currentProgress && html`<div><dt>이번 정리</dt><dd>${currentProgress}</dd></div>`}
       ${active?.since && html`<div>
         <dt>단계 시작</dt><dd><${TimeAgo} timestamp=${active.since} mode="both" /></dd>
       </div>`}
@@ -419,7 +442,8 @@ export function CuratorStatus() {
       ${inventoryRow('current', current)}
       ${active && owner.pending && html`<div><dt>다음 정리</dt><dd>대기 중입니다.</dd></div>`}
       <div><dt>직전 정리</dt><dd>${last && end
-        ? html`<${TimeAgo} timestamp=${last.ended_at} /> 종료${elapsed(last)} · ${end.words}${limits(last.coverage, '직전 정리에서 원문만 검색한 이유')}`
+        ? html`<${TimeAgo} timestamp=${last.ended_at} /> 종료${elapsed(last)} · ${end.words}
+            ${previousProgress}${limits(last.coverage, '직전 정리에서 원문만 검색한 이유')}`
         : '아직 끝난 정리가 없습니다.'}</dd></div>
       ${gaps}
       ${owner.set_aside > 0 && html`<div>

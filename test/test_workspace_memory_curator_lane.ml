@@ -370,6 +370,18 @@ let recorded_coverage base_path =
   operator_status base_path |> member "last_pass" |> member "coverage"
 ;;
 
+let check_progress label expected progress =
+  let open Yojson.Safe.Util in
+  check (pair int int) label expected
+    (member "subjects" progress |> to_int, member "confirmed" progress |> to_int)
+;;
+
+let last_progress base_path =
+  let status = operator_status base_path in
+  check bool "finished progress is no longer active" true (member "current_progress" status = `Null);
+  status |> member "last_pass" |> member "progress"
+;;
+
 let check_search_problems coverage subjects expected =
   let open Yojson.Safe.Util in
   check int "subjects, not failed candidates" subjects (member "original_only" coverage |> to_int);
@@ -485,6 +497,8 @@ let test_cross_language_search_before_classification () =
       check_search_problems (recorded_coverage base_path) 0 [];
       let ledger = get (Ledger.load ~base_path) in
       check int "no invented replacement claims" 2 (List.length (Ledger.claims ledger));
+      check_progress "two joins counted once across failed attempts, without new claims"
+        (2, 2) (last_progress base_path);
       let membership keeper claim =
         let id = Types.memory_id_of_claim claim in
         let source (fact, _) = match fact with
@@ -657,6 +671,7 @@ let test_operator_scope_for_both_steps () =
       run_scene ~sw ~clock ~base_path ~config @@ fun () ->
         check bool "no other readable source means no search" true (Atomic.get searches = []);
         check (list (list string)) "only operator-readable subjects" [[published]] (assigned ());
+        check_progress "only the operator's readable subject counts" (1, 1) (last_progress base_path);
         after_pass ~clock base_path (fun () ->
           commit_facts ~base_path ~keeper_id:"harbor" [first]);
         check (list (list string)) "the planner receives no private subjects" [[first]] (Atomic.get searches);
@@ -1540,6 +1555,7 @@ let test_refused_fact_is_set_aside () =
       | Ok (Some status) ->
         check bool "no pass runs, so the owner waits" true (status.activity = Curator.Waiting);
         check int "the status counts the fact set aside" 1 status.set_aside;
+        check_progress "a set-aside subject has no recorded assignment" (3, 2) (last_progress base_path);
         check bool "the status names the pass that drained" true
           (match status.last_pass with
            | Some pass -> pass.outcome = Curator.Ended Curator.Drained
@@ -1613,6 +1629,8 @@ let test_curator_observer () =
     | Waiting | Reading_stores _ | Preparing_request _ | Recording_answer _ -> false) in
   check bool "the live notice precedes publication" true
     (running.in_flight && Option.is_none running.last_pass && claim_count base_path = 0);
+  check_progress "a live search or classification is not a confirmation" (1, 0)
+    (Curator.Status.to_json running |> member "current_progress");
   Change_signal.clear changed;
   Eio.Promise.resolve release ();
   let ended = after_notice (fun state -> state.activity = Curator.Waiting && not state.in_flight) in
@@ -1621,6 +1639,8 @@ let test_curator_observer () =
      | Some pass -> pass.outcome = Curator.Ended Curator.Drained
      | None -> false);
   check int "the decision is visible on notification" 1 (claim_count base_path);
+  check_progress "the final notice moves the confirmation to its pass" (1, 1)
+    (Curator.Status.to_json ended |> member "last_pass" |> member "progress");
   check (list (list string)) "observing progress never reruns the model"
     [["Unpublished observation"]] (asked ())
 ;;
@@ -1978,6 +1998,7 @@ let test_vanished_refusal_is_forgotten () =
       check int "the single fact was refused" 1 (set_aside base_path);
       after_pass ~clock base_path (fun () -> commit []);
       check string "the owner saw the removal" "nothing pending" (classification_end base_path);
+      check_progress "an observed empty scope" (0, 0) (last_progress base_path);
       check int "the refusal no longer applies" 0 (set_aside base_path);
       after_pass ~clock base_path (fun () -> commit [ "Fact one" ]);
       check (list (list string)) "the same identity can return in the same lane"
@@ -2069,6 +2090,7 @@ let test_unreadable_is_not_removed () =
       Fun.protect ~finally:(fun () -> Unix.rename saved keepers_dir) (fun () ->
         tick ~clock base_path;
         check int "losing the whole inventory cannot retire support" 1 (claim_count base_path);
+        check bool "a failed read cannot establish an empty scope" true (last_progress base_path = `Null);
         check_read_failure ~base_path ~inventory:Curator.Not_collected);
       tick ~clock base_path;
       inventory_check "a missing file is a confirmed absence"
@@ -2281,11 +2303,22 @@ let test_reset_mid_split () =
       match claims with
       | [ _ ] ->
         (match Atomic.fetch_and_add singles 1 with
-         | 0 -> answered body
+         | 0 ->
+           check_progress "a failed batch confirmed nothing" (2, 0)
+             (member "current_progress" (operator_status base_path));
+           answered body
          | 1 ->
+           check_progress "only the first half was recorded" (2, 1)
+             (member "current_progress" (operator_status base_path));
            check bool "reset after first commit" true (Curator.request ~base_path = Curator.Queued);
            answered body
-         | _ -> bad_request)
+         | _ ->
+           let status = operator_status base_path in
+           check_progress "a withdrawn pass retains the first half" (2, 1)
+             (status |> member "last_pass" |> member "progress");
+           check_progress "retry reads just the unconfirmed subject" (1, 0)
+             (member "current_progress" status);
+           bad_request)
       | _ -> bad_request)
     in
     publish_lane base_path [ server.base_url ];
@@ -2293,11 +2326,38 @@ let test_reset_mid_split () =
     run_scene ~sw ~clock ~base_path ~config (fun () ->
       check int "only the first answer reached the ledger" 1 (claim_count base_path);
       check int "the new generation recorded the refusal" 1 (set_aside base_path);
+      check_progress "a refusal does not inherit the first confirmation" (1, 0) (last_progress base_path);
       match asked () with
       | [ [ _; _ ]; [ first ]; [ second ]; [ last ] ] ->
         check bool "the first fact never returned" true (first <> second);
         check string "only uncommitted work returned" second last
       | _ -> fail "expected one split and one retry after reset"))
+;;
+
+(* A valid model answer is not yet a durable assignment. Make the log
+   unavailable only after the request has reached the provider. *)
+let test_recording_failure () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let path = Log_store.log_path ~base_path in
+  let block = Atomic.make true in
+  let server, _ = scene_server ~sw ~net ~clock (fun _ body ->
+    if Atomic.exchange block false then Fs_compat.mkdir_p path;
+    answered body)
+  in
+  publish_lane base_path [server.base_url];
+  commit_facts ~base_path ~keeper_id:"writer" ["Accepted but not saved"];
+  run_scene ~sw ~clock ~base_path ~config @@ fun () ->
+  (match (snapshot base_path).classification with
+   | Some (Curator.Host_failed (Recording, _)) -> ()
+   | _ -> fail "expected the log to block publication");
+  check_progress "accepted but not confirmed" (1, 0) (last_progress base_path);
+  check int "no assignment without log preparation" 0 (claim_count base_path);
+  Unix.rmdir path;
+  tick ~clock base_path;
+  check_progress "only the recovered publication counts" (1, 1) (last_progress base_path);
+  check int "the ledger received the retry" 1 (claim_count base_path);
+  let report = Log_store.recover_file ~path |> Result.map_error Log_store.error_to_string |> get in
+  check int "only one logged assignment" 1 (List.length report.committed_changes)
 ;;
 
 (* The Librarian's Memory lane is another reader's table (#53982). With only
@@ -2452,6 +2512,7 @@ let () =
             test_notification_can_request_reset
         ; test_case "late classification" `Quick test_late_classification
         ; test_case "reset during the second half" `Quick test_reset_mid_split
+        ; test_case "a valid answer only counts after publication" `Quick test_recording_failure
         ; test_case
             "the Librarian's Memory lane alone starts no curator request"
             `Quick

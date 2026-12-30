@@ -143,11 +143,19 @@ type inventory =
       (** Numbers of Keepers with unavailable evidence of each kind and
           per reason. The same Keeper counts only once for one reason. *)
 
+type progress =
+  { subjects : int  (** Operator-readable facts awaiting classification at reconciliation. *)
+  ; confirmed : int  (** Assignments confirmed by both ledger and log in this pass. *)
+  }
+(** A single read, including subjects set aside or waiting for a tick.
+    It does not measure the current backlog or the number of World claims. *)
+
 (** The last classification pass that ended, and when it ran. *)
 type pass =
   { started_at : float
   ; ended_at : float
   ; inventory : inventory
+  ; progress : progress option  (** [None] if the scope could not be obtained. *)
   ; coverage : coverage  (** Count only durably recorded assignments. *)
   ; outcome : pass_end
   }
@@ -163,6 +171,9 @@ module Status : sig
     ; current_inventory : inventory option
         (** The ongoing pass's read, from collection until it moves to
             [last_pass] under the same lock. No raw diagnostics or ids. *)
+    ; current_progress : progress option
+        (** From the operator's reconciliation until this pass ends.
+            A queued wake never adds subjects to this observation. *)
     ; last_pass : pass option  (** [None] before the first pass ends. *)
     }
 

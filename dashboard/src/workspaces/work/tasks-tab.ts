@@ -1195,7 +1195,7 @@ export function TasksTab(props: TasksTabProps) {
               `}
               ${unlistedTaskId !== null && !selectedTaskArchived && html`
                 <div className="wk-notice wk-notice--info" role="note" data-testid="task-unlisted-notice">
-                  목록에 없는 Task입니다.
+                  목록에서 확인되지 않아 ID로 따로 조회한 Task입니다.
                 </div>
               `}
 

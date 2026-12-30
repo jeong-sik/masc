@@ -843,6 +843,10 @@ Choose **Visual radio** (보이는 라디오) on the listening page, or open
 sound. **Audio only** removes the picture. **Full screen** appears where
 the browser supports it.
 
+Browsers with module preload can fetch the public drawing code while
+a `video=auto` link waits for the channel. On ordinary listening pages
+the request waits for **Visual radio**. The mini player stays audio-only.
+
 The listener paints a 1920 × 1080 picture from the current programme,
 speaker and item already received by the radio player. For a viewport of
 at most 960 physical pixels across it draws at 960 × 540 until the listener

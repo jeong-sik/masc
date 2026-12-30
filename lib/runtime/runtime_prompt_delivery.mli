@@ -32,3 +32,11 @@ type claude = { mode : claude_mode; compacted : bool }
 val claude_to_json : claude -> Yojson.Safe.t
 val claude_of_json : Yojson.Safe.t -> (claude, string) result
 (** Reject blocks on starts and missing or ambiguous decisions on resumes. *)
+
+type acp = Acp_start | Acp_resume of blocks
+(** An ACP session can start over after an attempted resume. Only the
+    delta that actually went to a resumed session has block decisions. *)
+
+val acp_to_json : acp -> Yojson.Safe.t
+val acp_of_json : Yojson.Safe.t -> (acp, string) result
+(** No block list on a start. Require one on a resume. *)

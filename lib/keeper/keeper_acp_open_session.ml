@@ -19,7 +19,7 @@ type otherwise =
 
 type resume =
   { session_id : string
-  ; prompt : string
+  ; delivery : Host.resume_delivery
   ; otherwise : otherwise
   }
 
@@ -44,12 +44,11 @@ type turn =
   ; compose_start : start_from -> (Keeper_acp_start_range.opening, Agent_core.Error.t) result
   }
 
-type opened =
-  { session : Session.t
-  ; prompt : string
-  ; sent : Host.transmitted_model_input
-  ; on_ledger : Keeper_acp_start_ledger.sent_start option
-  }
+type input =
+  | Opening of Keeper_acp_start_range.opening
+  | Delta of Host.resume_delivery
+
+type opened = { session : Session.t; input : input }
 
 let close (entry : Keeper_acp_host.pool_entry) session_id =
   if (Connection.capabilities entry.client).close_session && Connection.is_alive entry.client
@@ -76,10 +75,8 @@ let refused turn error =
 ;;
 
 let start ({ host = { entry; _ }; settings; before_send; _ } as turn) from =
-  let* { Keeper_acp_start_range.message = { Keeper_acp_prompt.prompt; system_prompt_append; messages }; on_ledger }
-    =
-    turn.compose_start from
-  in
+  let* opening = turn.compose_start from in
+  let system_prompt_append = opening.message.system_prompt_append in
   let+ session =
     Session.start entry.session ~close:(close entry) ~open_session:(fun () ->
       Runtime_acp_session.new_session
@@ -95,7 +92,7 @@ let start ({ host = { entry; _ }; settings; before_send; _ } as turn) from =
         ())
     |> Result.map_error (refused turn)
   in
-  { session; prompt; sent = Whole_input_transmitted messages; on_ledger }
+  { session; input = Opening opening }
 ;;
 
 (* The host answered that it would not resume, and did not break: the session
@@ -149,10 +146,8 @@ let unresumable turn =
   |> Claim.before_dispatch turn.claim
 ;;
 
-let go_on ({ host = { entry; _ }; settings; _ } as turn) { session_id; prompt; otherwise } =
-  let held session =
-    { session; prompt; sent = Held_by_client_session; on_ledger = None }
-  in
+let go_on ({ host = { entry; _ }; settings; _ } as turn) { session_id; delivery; otherwise } =
+  let held session = { session; input = Delta delivery } in
   match Session.current entry.session with
   | Some session when String.equal session_id (Session.info session).session_id ->
     let latest = Connection.latest_session_context entry.client ~session_id in

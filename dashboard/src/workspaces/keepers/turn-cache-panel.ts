@@ -2,7 +2,7 @@ import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { html } from '../../lib/html'
 import { BLOCK_NAMES } from './keeper-prompt-blocks'
-import type { ClaudeDelivery, CodexResume, CodexStart, PromptCacheReading } from './prompt-capture-wire'
+import type { AcpDelivery, ClaudeDelivery, CodexResume, CodexStart, PromptCacheReading } from './prompt-capture-wire'
 import { blockActionLabel, type CachePoint, describeCachePoint, promptCacheReading } from './prompt-cache-reading'
 import { turnCacheHitPromptBadgeTone } from './turn-cache-hit'
 
@@ -76,13 +76,16 @@ const claudeLabel: Record<ClaudeDelivery['mode'], string> = {
   resume: 'Claude Code 재개 시 맥락 전달',
 }
 
-function ClientDelivery({ delivery }: { readonly delivery: CodexResume | ClaudeDelivery }) {
+function ClientDelivery({ delivery }: { readonly delivery: CodexResume | ClaudeDelivery | AcpDelivery }) {
   const refresh = 'system_refresh' in delivery ? delivery.system_refresh : undefined
-  const claude = 'mode' in delivery ? delivery : undefined
+  const claude = 'compacted' in delivery ? delivery : undefined
+  const acp = 'mode' in delivery && !('compacted' in delivery) ? delivery : undefined
+  const title = acp ? (acp.mode === 'start' ? 'ACP 새 대화' : 'ACP 재개 시 맥락 전달')
+    : claude ? claudeLabel[claude.mode] : 'Codex 재개 시 맥락 전달'
   const blocks = 'blocks' in delivery ? delivery.blocks : undefined
   return html`
-    <details className="kpt-resume" data-codex-resume=${refresh} data-claude-mode=${claude?.mode}>
-      <summary>${claude ? claudeLabel[claude.mode] : 'Codex 재개 시 맥락 전달'}</summary>
+    <details className="kpt-resume" data-codex-resume=${refresh} data-claude-mode=${claude?.mode} data-acp-mode=${acp?.mode}>
+      <summary>${title}</summary>
       ${blocks && html`
         <dl>
           ${refresh && html`<div><dt>System</dt><dd>${refreshLabel[refresh]}</dd></div>`}
@@ -96,7 +99,7 @@ function ClientDelivery({ delivery }: { readonly delivery: CodexResume | ClaudeD
         ${refresh && html`<p>System은 별도 Developer 입력으로 보낸 갱신 내역입니다.</p>`}
         <p>블록별 기록은 호스트가 User 입력을 만들 때 내린 결정입니다. 블록별 캐시 적중 여부는 알 수 없습니다.</p>
       `}
-      ${claude && !blocks && html`<p>첫 입력에는 재개할 때의 블록별 전달 기록이 없습니다.</p>`}
+      ${!blocks && html`<p>첫 입력에는 재개할 때의 블록별 전달 기록이 없습니다.</p>`}
       ${claude?.compacted && html`
         <p data-claude-compaction="observed">이번 턴에 클라이언트가 대화를 압축했습니다.
           ${claude.mode !== 'start_unsaved' && '이전 전달 기록은 다음 재개에 사용하지 않습니다.'}

@@ -10,7 +10,7 @@ module Start_list = Keeper_acp_start_list
 module Start_range = Keeper_acp_start_range
 
 (** Unified Keeper projection for persistent ACP v1 official runtimes
-    (Antigravity, Kimi Code, Mistral Vibe, Muse Code). *)
+    (Antigravity, Kimi Code, Mistral Vibe, Muse Code, Grok Build). *)
 module Effect_cell = Keeper_official_client_attempt.Effect_cell
 
 type history_update =
@@ -181,17 +181,21 @@ type local_fit =
   ; mutable released : bool
   }
 
-let position_of_input : Host.transmitted_model_input -> Keeper_usage_resolution.cumulative_position
-  = function
-  | Held_by_client_session -> Resumed
-  | Whole_input_transmitted _ -> Fresh
+let position_of_input : Open_session.input -> Keeper_usage_resolution.cumulative_position = function
+  | Opening _ -> Fresh
+  | Delta _ -> Resumed
+;;
+
+let delivery_of_input : Open_session.input -> Runtime_prompt_delivery.acp = function
+  | Opening _ -> Acp_start
+  | Delta delivery -> Acp_resume delivery.block_actions
 ;;
 
 (* What a prompt leaves for its turn to settle. *)
 type prompted =
   { session_id : string
   ; model : string
-  ; transmitted : Host.transmitted_model_input
+  ; transmitted : Open_session.input
   ; tool_calls : Yojson.Safe.t
   ; ended : ended
   }
@@ -522,7 +526,7 @@ let run_without_lifecycle
   (* A resume carries only its delta. A fresh start cannot declare what it
      holds until the host has selected its system channel and the opening
      message has been fitted. Settlement uses the transmitted input below. *)
-  let* (plan : Open_session.plan), held_context =
+  let* (plan : Open_session.plan) =
     match resumed_session with
     | None ->
       let* range =
@@ -532,7 +536,7 @@ let run_without_lifecycle
                ~force_fresh_retry)
       in
       let+ () = require_task_message (Start_range.messages range) in
-      Open_session.Start range, []
+      Open_session.Start range
     | Some session_id ->
       let* messages = project_source prepared.messages in
       let+ () = require_task_message messages in
@@ -562,8 +566,7 @@ let run_without_lifecycle
                   ~input_limit
             }
       in
-      ( Open_session.Resume { session_id; prompt = delivery.prompt; otherwise }
-      , delivery.held_context )
+      Open_session.Resume { session_id; delivery; otherwise }
   in
   let effective_effort =
     Runtime_acp_driver.resolve_effective_effort
@@ -582,10 +585,13 @@ let run_without_lifecycle
     ; effort = effective_effort
     }
   in
-  let raw_trace_prompt =
+  (* The trace opens before the host selects a session. An opening can fit a
+     shorter range and replace a planned resume. Only the resulting [input]
+     supplies the completed turn's delivery and final holding below. *)
+  let raw_trace_prompt, held_context =
     match plan with
-    | Resume { prompt; _ } -> prompt
-    | Start _ -> goal_text
+    | Resume { delivery; _ } -> delivery.prompt, delivery.held_context
+    | Start _ -> goal_text, []
   in
   let raw_trace_run =
     Host.start_raw_trace
@@ -756,7 +762,7 @@ let run_without_lifecycle
           let* range = Start_range.choose start_turn ~prefer_handoff:false in
           open_with ~use_meta_append range
       in
-      let* { Open_session.session; prompt = active_prompt_text; sent = transmitted; on_ledger } =
+      let* { Open_session.session; input = transmitted } =
         Open_session.open_session
           { host
           ; settings = session_settings
@@ -773,6 +779,12 @@ let run_without_lifecycle
         match session_info.current_model_id with
         | Some m when String.trim m <> "" -> m
         | Some _ | None -> Runtime_acp_driver.model_selection_to_string config.model
+      in
+      let active_prompt_text, model_input, on_ledger =
+        match transmitted with
+        | Opening { message; on_ledger } ->
+          message.prompt, Host.Whole_input_transmitted message.messages, on_ledger
+        | Delta delivery -> delivery.prompt, Host.Held_by_client_session, None
       in
       let prompt_blocks = blocks_of_prompt active_prompt_text in
       (* [Acp.prompt] makes the same check, but only after the session is
@@ -822,8 +834,8 @@ let run_without_lifecycle
         |> Claim.before_dispatch claim
       in
       let record_input () =
-        results.record_delivery transmitted;
-        on_transmitted_model_input transmitted in
+        results.record_delivery model_input;
+        on_transmitted_model_input model_input in
       (* Under Native_full, built-in CLI tools can perform side effects outside
          MASC's host handlers before a crash or timeout, so fence same-turn
          retry immediately prior to dispatch. *)
@@ -961,10 +973,10 @@ let run_without_lifecycle
       then []
       else (
         match transmitted with
-        | Host.Held_by_client_session -> held_context
-        | Host.Whole_input_transmitted messages ->
+        | Open_session.Delta delivery -> delivery.held_context
+        | Open_session.Opening { message; _ } ->
           Host.start_held_context ~turn_observation:prepared.turn_observation
-            ?composed_context messages)
+            ?composed_context message.messages)
     in
     let+ settled = Claim.settle ~holding:held_context claim ~session_id ~turn_id in
     Option.iter on_session_settled settled
@@ -1022,7 +1034,8 @@ let run_without_lifecycle
       on_usage_report;
     let+ result =
       Finish.completed finish
-        ~source:("acp_" ^ Runtime_acp_driver.driver_to_string config.driver)
+        ~client_session:(Runtime_observation.Acp_session (delivery_of_input transmitted))
+        ~source:(Runtime_acp_driver.execution_label config.driver)
         ~settle:
           (settle ~session_id ~turn_id ~transmitted ~clear:(compacted || Option.is_some rollover))
         { id = turn_id

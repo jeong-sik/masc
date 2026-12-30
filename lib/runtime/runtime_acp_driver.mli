@@ -47,6 +47,10 @@ val install_client_of_driver :
 
 val driver_to_string : driver -> string
 
+val execution_label : driver -> string
+(** The canonical execution name used for runtime declarations and
+    [attempt_details_source]. A user-defined runtime id can differ. *)
+
 val driver_label : driver -> string
 (** What the client calls itself. *)
 

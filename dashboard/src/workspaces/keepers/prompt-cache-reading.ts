@@ -102,8 +102,10 @@ export function promptCacheReading(record: TurnRecordEntry | null, reading: Prom
   const session = {
     start: reading.scope === 'conversation_delta' && reading.position === 'fresh'
       ? reading.codex_start : undefined,
-    delivery: reading.scope === 'client_turn' ? reading.claude_code_delivery
-      : reading.scope === 'conversation_delta' && reading.position === 'resumed' ? reading.codex_resume : undefined,
+    delivery: reading.scope === 'client_turn' ? reading.claude_code_delivery ?? reading.acp_delivery
+      : reading.scope === 'conversation_delta' && reading.position === 'resumed'
+        ? reading.codex_resume ?? reading.acp_delivery
+        : reading.scope === 'conversation_delta' && reading.position === 'fresh' ? reading.acp_delivery : undefined,
   }
   // Old deltas predate the fresh/resumed field. A confirmed zero increase
   // rules out a positive request in this turn regardless of that field.

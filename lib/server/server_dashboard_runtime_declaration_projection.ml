@@ -153,7 +153,7 @@ let runtime_request_config_json (rt : Runtime_instance.t) =
   | Runtime_execution.Acp config ->
     `Assoc
       [ "source", `String "official-client-runtime"
-      ; "execution", `String ("acp_" ^ Runtime_acp_driver.driver_to_string config.driver)
+      ; "execution", `String (Runtime_acp_driver.execution_label config.driver)
       ; "driver", `String (Runtime_acp_driver.driver_to_string config.driver)
       ; "model", `String (Runtime_acp_driver.model_selection_to_string config.model)
       ; ( "effort"

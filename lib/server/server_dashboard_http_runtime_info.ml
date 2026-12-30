@@ -73,7 +73,7 @@ let effective_capabilities_json (rt : Runtime_instance.t) =
   | Runtime_execution.Acp config ->
     `Assoc
       ([ "source", `String "unverified"
-       ; "execution", `String ("acp_" ^ Runtime_acp_driver.driver_to_string config.driver)
+       ; "execution", `String (Runtime_acp_driver.execution_label config.driver)
        ; "driver", `String (Runtime_acp_driver.driver_to_string config.driver)
        ; "verified", `Bool false
        ]
@@ -166,7 +166,7 @@ let runtime_parameter_policy_json (rt : Runtime_instance.t) =
   | Runtime_execution.Acp config ->
     `Assoc
       [ "source", `String "official-client-owned"
-      ; "execution", `String ("acp_" ^ Runtime_acp_driver.driver_to_string config.driver)
+      ; "execution", `String (Runtime_acp_driver.execution_label config.driver)
       ; "driver", `String (Runtime_acp_driver.driver_to_string config.driver)
       ]
   | Runtime_execution.Agent_core sealed ->

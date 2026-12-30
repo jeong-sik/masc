@@ -22,7 +22,7 @@ type otherwise =
 
 type resume =
   { session_id : string
-  ; prompt : string  (** Only what that session does not hold yet. *)
+  ; delivery : Keeper_official_client_host.resume_delivery
   ; otherwise : otherwise
   }
 
@@ -48,18 +48,18 @@ type turn =
   ; compose_start : start_from -> (Keeper_acp_start_range.opening, Agent_core.Error.t) result
   }
 
-type opened =
-  { session : Keeper_acp_session.t
-  ; prompt : string
-  ; sent : Keeper_official_client_host.transmitted_model_input
-  ; on_ledger : Keeper_acp_start_ledger.sent_start option
-        (** As in {!Keeper_acp_start_range.opening}. [None] for a session that went
-            on: it was sent no range. *)
-  }
+type input =
+  | Opening of Keeper_acp_start_range.opening
+  | Delta of Keeper_official_client_host.resume_delivery
+(** The input selected after opening the session. A failed resume may
+    produce [Opening]. Only [Delta] carries a resume's block decisions. *)
+
+type opened = { session : Keeper_acp_session.t; input : input }
 
 val open_session : turn -> plan -> (opened, Agent_core.Error.t) result
-(** A [Resume] keeps its session when the host still has it. The error of a refused session has told the claim what the turn
-    failed of; an error of {!turn.compose_start} is returned as it is. *)
+(** A [Resume] can reopen the session, roll over to a new one, or fail.
+    Refusal details go to the claim. An error of {!turn.compose_start}
+    returns directly. *)
 
 val close : Keeper_acp_host.pool_entry -> string -> unit
 (** Tells the host that nobody goes on with this session. A host that cannot,

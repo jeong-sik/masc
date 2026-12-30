@@ -1,0 +1,47 @@
+# Use with the ci-review Patchbay preset. Replace the repository and
+# workflow path in all four bindings before enabling the installation.
+# Each binding takes a different GitHub webhook URL and signing secret.
+id = "ci-runs"
+run_id = "review-pipeline"
+package = "webhook"
+enabled = false
+operator_authority = true
+
+[[webhooks]]
+id = "success"
+direction = "inbound"
+protocol = "github_v1"
+identity = { kind = "installation" }
+output_id = "passed"
+secret_name = "signing"
+deliver_when = { "/repository/full_name" = "example/project", "/workflow/path" = ".github/workflows/verify.yml", "/action" = "completed", "/workflow_run/event" = "pull_request", "/workflow_run/status" = "completed", "/workflow_run/id" = { gt = 0 }, "/workflow_run/run_attempt" = { gt = 0 }, "/workflow_run/conclusion" = "success" }
+
+[[webhooks]]
+id = "failure"
+direction = "inbound"
+protocol = "github_v1"
+identity = { kind = "installation" }
+output_id = "failed"
+secret_name = "signing"
+deliver_when = { "/repository/full_name" = "example/project", "/workflow/path" = ".github/workflows/verify.yml", "/action" = "completed", "/workflow_run/event" = "pull_request", "/workflow_run/status" = "completed", "/workflow_run/id" = { gt = 0 }, "/workflow_run/run_attempt" = { gt = 0 }, "/workflow_run/conclusion" = "failure" }
+
+[[webhooks]]
+id = "timeout"
+direction = "inbound"
+protocol = "github_v1"
+identity = { kind = "installation" }
+output_id = "undecided"
+secret_name = "signing"
+deliver_when = { "/repository/full_name" = "example/project", "/workflow/path" = ".github/workflows/verify.yml", "/action" = "completed", "/workflow_run/event" = "pull_request", "/workflow_run/status" = "completed", "/workflow_run/id" = { gt = 0 }, "/workflow_run/run_attempt" = { gt = 0 }, "/workflow_run/conclusion" = "timed_out" }
+
+[[webhooks]]
+id = "cancelled"
+direction = "inbound"
+protocol = "github_v1"
+identity = { kind = "installation" }
+output_id = "undecided"
+secret_name = "signing"
+deliver_when = { "/repository/full_name" = "example/project", "/workflow/path" = ".github/workflows/verify.yml", "/action" = "completed", "/workflow_run/event" = "pull_request", "/workflow_run/status" = "completed", "/workflow_run/id" = { gt = 0 }, "/workflow_run/run_attempt" = { gt = 0 }, "/workflow_run/conclusion" = "cancelled" }
+
+[binding]
+sources = []

@@ -47,7 +47,6 @@ val validate_destination : host:string -> user:string -> (unit, string) result
 type tenant = private
   { tenant_id : string
   ; remote_home : string
-  ; corporation_id : string option
   ; shim_path : string
   ; shim_config : string
   }
@@ -108,7 +107,6 @@ val make_tenant :
   endpoint_name:string ->
   tenant_id:string ->
   remote_home:string ->
-  corporation_id:string option ->
   (tenant, string) result
 
 val effective_remote_root : t -> string

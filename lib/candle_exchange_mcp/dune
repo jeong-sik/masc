@@ -1,9 +1,0 @@
-(include_subdirs no)
-
-;; Corporate exchange commands and sample measurements.
-
-(library
- (name candle_exchange_mcp)
- (public_name masc.candle_exchange_mcp)
- (wrapped true)
- (libraries yojson zarith masc.candle_exchange))

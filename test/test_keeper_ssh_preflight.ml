@@ -467,7 +467,7 @@ let test_tenants_keep_readiness_and_workspaces_separate () =
     let tenant =
       match
         Exec_ssh_endpoint.make_tenant ~endpoint_name:endpoint.name ~tenant_id
-          ~remote_home:base_path ~corporation_id:(Some "research")
+          ~remote_home:base_path
       with
       | Ok tenant -> tenant
       | Error error -> fail error
@@ -480,7 +480,7 @@ let test_tenants_keep_readiness_and_workspaces_separate () =
   in
   let north = state "north" and south = state "south" in
   let check_tenant id remote =
-    let relative = "tenants/" ^ id ^ "/corps/research/keepers/keeper-a" in
+    let relative = "tenants/" ^ id ^ "/keepers/keeper-a" in
     check string "Keeper workspace" (Filename.concat endpoint.remote_root relative)
       (Keeper_sandbox_remote.workspace_root remote);
     check (result unit string) "tenant is ready" (Ok ())

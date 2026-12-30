@@ -352,7 +352,7 @@ def tables(document: dict[str, object]) -> list[workbook.Sheet]:
     def line(blocks: list[dict[str, object]]) -> str:
         return " ".join(text(blocks).split())
 
-    def visit(blocks: list[dict[str, object]], figure: str = "", chart: str | None = None) -> None:
+    def visit(blocks: list[dict[str, object]], figure: str = "", chart: workbook.ChartKind | None = None) -> None:
         nonlocal heading
         for block in blocks:
             match block:
@@ -371,7 +371,7 @@ def tables(document: dict[str, object]) -> list[workbook.Sheet]:
                 case {"t": "Figure", "c": [[_, _, list(attributes)], [_, list(caption)], list(inner)]}:
                     # The Dashboard leaves a table it cannot plot without a drawing.
                     drawn = any(pictures_and_words(inner))
-                    visit(inner, line(caption), dict(attributes).get("masc-chart") if drawn else None)
+                    visit(inner, line(caption), workbook.chart_kind(dict(attributes).get("masc-chart", "")) if drawn else None)
                 case {"t": "BulletList" | "OrderedList" | "DefinitionList"}:
                     for _, inner in list_items(block):
                         visit(inner, figure, chart)

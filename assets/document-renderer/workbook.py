@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 import re
+from typing import Literal
 import unicodedata
 
 FONT = "맑은 고딕"
@@ -37,6 +38,18 @@ NUMBER = re.compile(r"-?(?P<whole>0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.(?P<pa
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 Merge = tuple[int, int, int, int]  # first row, first column, rows, columns
+ChartKind = Literal["column", "stacked", "bar", "line", "area", "pie", "heatmap"]
+
+
+def chart_kind(said: str) -> ChartKind | None:
+    """The chart that a data-masc-chart asks for, read as the Dashboard reads it.
+
+    None for a name it does not draw: that figure's table goes out on its own."""
+    match said.strip().lower():
+        case "column" | "stacked" | "bar" | "line" | "area" | "pie" | "heatmap" as kind:
+            return kind
+        case _:
+            return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +60,7 @@ class Sheet:
     foot: int = 0  # rows that sum the others up
     labels: int = 0  # columns that name the rows
     merged: tuple[Merge, ...] = ()
-    chart: str | None = None  # the data-masc-chart that the page drew from this table
+    chart: ChartKind | None = None  # the data-masc-chart that the page drew from this table
 
     @property
     def width(self) -> int:
@@ -234,7 +247,7 @@ class Writer:
         if sheet.chart is not None and plottable(sheet, values):
             self.chart(page, sheet, name, sheet.chart)
 
-    def chart(self, page: object, sheet: Sheet, name: str, kind: str) -> None:
+    def chart(self, page: object, sheet: Sheet, name: str, kind: ChartKind) -> None:
         first, last = sheet.body[0], sheet.body[-1]
         match kind:
             case "heatmap":

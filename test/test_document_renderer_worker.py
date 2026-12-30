@@ -432,15 +432,21 @@ class PageTests(unittest.TestCase):
         self.assertEqual(sheet.merged, ((0, 1, 2, 1),))
 
     def test_a_sheet_has_the_chart_that_the_page_drew(self) -> None:
-        def figure(*inside: dict[str, object]) -> dict[str, object]:
+        def figure(*inside: dict[str, object], kind: str = "line") -> dict[str, object]:
             said = [None, [para("월별 건수")]]
-            return {"t": "Figure", "c": [["", [], [["masc-chart", "line"]]], said, list(inside)]}
+            return {"t": "Figure", "c": [["", [], [["masc-chart", kind]]], said, list(inside)]}
 
         drawing = {"t": "Plain", "c": [{"t": "Image", "c": [["", [], []], [], ["media/drawing-0.png", ""]]}]}
         plain = table([(1, 1, "10월"), (1, 1, "4")])
         drawn, refused = page_blocks.tables({"meta": {}, "blocks": [figure(drawing, plain), figure(plain)]})
         self.assertEqual((drawn.name, drawn.chart), ("월별 건수", "line"))
         self.assertEqual((refused.name, refused.chart), ("월별 건수", None))
+        # The Dashboard reads the kind without its case and outer spaces. A page
+        # may hold its own drawing under a kind that the Dashboard does not know.
+        for kind, chart in (("Bar", "bar"), (" bar ", "bar"), ("donut", None), ("", None)):
+            with self.subTest(kind=kind):
+                sheet, = page_blocks.tables({"meta": {}, "blocks": [figure(drawing, plain, kind=kind)]})
+                self.assertEqual((sheet.chart, sheet.rows), (chart, [["10월", "4"]]))
 
     def test_word_gets_the_parts_of_a_figure_one_below_the_other(self) -> None:
         def picture(name: str) -> dict[str, object]:

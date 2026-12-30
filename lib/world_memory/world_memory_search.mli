@@ -46,6 +46,14 @@ type page =
     document counts once even before the next index refresh. [None] means
     the search bound shortened the query, so full coverage is unknown. *)
 
+val compare_find
+  :  indexed:bool
+  -> reads_keeper:(string -> bool)
+  -> base_path:string
+  -> query:string
+  -> limit:int
+  -> (page, World_memory_db.error) result
+
 val find
   :  reads_keeper:(string -> bool)
   -> base_path:string

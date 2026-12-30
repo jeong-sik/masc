@@ -154,10 +154,18 @@ let distinct_words query =
 (* A miss still contributes to the number and average length of the
    documents in FTS5. Include it when establishing the reader's corpus,
    even when every word produced trigrams. *)
-let statement (words : Fts5_query.words) =
+let statement ~indexed (words : Fts5_query.words) =
   match words.matching with
   | None ->
     select_document ^ ", NULL FROM world_memory_fts", []
+  | Some expression when indexed ->
+    let gate = if words.short = [] then "EXISTS (SELECT 1 FROM f) AND " else "" in
+    ( Fts5_query.matched_once ~table:"world_memory_fts" ~match_param:1
+      ^ select_document
+      ^ ", f.score FROM f CROSS JOIN world_memory_fts ON world_memory_fts.rowid = f.rowid"
+      ^ " UNION ALL " ^ select_document ^ ", NULL FROM world_memory_fts WHERE "
+      ^ gate ^ "world_memory_fts.rowid NOT IN (SELECT rowid FROM f)"
+    , [ Sqlite3.Data.TEXT expression ] )
   | Some expression ->
     let needs_rows =
       if words.short = [] then " WHERE EXISTS (SELECT 1 FROM f)" else ""
@@ -209,9 +217,20 @@ let score_of_row stmt =
    row outside a trigram-only query cannot invalidate an unrelated read.
    Short terms need to consider every row. Never include a bad copy in
    the corpus, even if another copy was valid. *)
-let collect ~reads_keeper words db =
+let explained = Hashtbl.create 8
+
+let collect ~indexed ~reads_keeper words db =
   let* visible = visible_subject ~reads_keeper db in
-  let sql, bindings = statement words in
+  let sql, bindings = statement ~indexed words in
+  let* () =
+    if Hashtbl.mem explained sql then Ok ()
+    else (
+      Hashtbl.replace explained sql ();
+      Sql.fold db ~operation:"inspect search" ("EXPLAIN QUERY PLAN " ^ sql) bindings
+        ~init:() (fun () stmt ->
+          Printf.eprintf "Read plan %b %s\n%!" indexed (Sqlite3.column_text stmt 3);
+          Ok ()))
+  in
   let documents = Hashtbl.create default_limit in
   let scores = Hashtbl.create default_limit in
   let* physical =
@@ -296,7 +315,7 @@ type page =
   ; all_terms_count : int option
   }
 
-let find ~reads_keeper ~base_path ~query ~limit =
+let compare_find ~indexed ~reads_keeper ~base_path ~query ~limit =
   let all = distinct_words (sanitized query) in
   let shortened = String.length query > max_query_bytes || List.length all > max_words in
   let terms = List.take max_words all in
@@ -306,7 +325,7 @@ let find ~reads_keeper ~base_path ~query ~limit =
   | Some words ->
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       let started = Sys.time () in
-      let* documents = World_memory_db.read ~base_path (collect ~reads_keeper words) in
+      let* documents = World_memory_db.read ~base_path (collect ~indexed ~reads_keeper words) in
       let read = Sys.time () in
       let+ hits =
         match documents with
@@ -319,6 +338,8 @@ let find ~reads_keeper ~base_path ~query ~limit =
       ; total_matches = List.length hits
       ; all_terms_count = count (List.length complete)
       } in
-      Printf.eprintf "Rank phases ms %.3f %.3f\n%!" ((read -. started) *. 1e3) ((Sys.time () -. read) *. 1e3);
+      Printf.eprintf "Rank phases %b ms %.3f %.3f\n%!" indexed ((read -. started) *. 1e3) ((Sys.time () -. read) *. 1e3);
       page)
 ;;
+
+let find = compare_find ~indexed:true

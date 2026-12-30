@@ -209,15 +209,19 @@ let test_reader_cost () =
   let sample tag reads_keeper ~kind ~query =
     Printf.eprintf "Rank series %s %s\n%!" tag kind;
     let seen = ref None in
-    for _ = 1 to 11 do
-      let start = Unix.gettimeofday () in
-      let result = world (Search.find ~base_path ~reads_keeper ~query ~limit:5) in
-      let elapsed = (Unix.gettimeofday () -. start) *. 1e3 in
-      Printf.eprintf "Rank elapsed ms %.3f hits %d\n%!" elapsed result.total_matches;
-      (match !seen with
-       | None -> seen := Some result
-       | Some old when old = result -> ()
-       | Some _ -> fail "unstable page for the same corpus")
+    for round = 1 to 11 do
+      let run indexed =
+        let start = Unix.gettimeofday () in
+        let result = world (Search.compare_find ~indexed ~base_path ~reads_keeper ~query ~limit:5) in
+        let elapsed = (Unix.gettimeofday () -. start) *. 1e3 in
+        Printf.eprintf "Rank elapsed %b ms %.3f hits %d\n%!" indexed elapsed result.total_matches;
+        (match !seen with
+         | None -> seen := Some result
+         | Some old when old = result -> ()
+         | Some _ -> fail "unstable page for the same corpus")
+      in
+      run (round mod 2 = 0);
+      run (round mod 2 = 1)
     done;
     Option.get !seen
   in

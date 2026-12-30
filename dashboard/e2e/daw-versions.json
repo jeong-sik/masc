@@ -1,0 +1,54 @@
+{
+  "base": "694a4d759030e73b159e380adfe1e4bc837f0161",
+  "head": "fd1512a637d66df6bdab363f8454cd2c216ab733",
+  "files": {
+    "studio-web/studio.css": {
+      "base": "6de6cc2926eae05eee266fef32c410c6065515cd",
+      "change": "e5ab3de4cae371cc90cdf18614730cf8a3da5548",
+      "table": [
+        [
+          45,
+          1,
+          ".music-studio :focus-visible,.music-studio .ms-key-focus:focus {outline:2px solid var(--focus);outline-offset:2px}"
+        ]
+      ]
+    },
+    "studio-web/studio.mjs": {
+      "base": "3b0cebc769a61aef80db3dbf946d7a1ffea0e43f",
+      "change": "d0173f1304e5d3cf88968d47fd663447ce30606f",
+      "table": [
+        [
+          3501,
+          4,
+          "    if (e.code === 'Space' && alone && !(byKeyboard && e.target.matches('button, select, summary'))) {"
+        ],
+        [
+          3396,
+          1,
+          "  const focused = (e) => { byKeyboard = e.target.matches(':focus-visible, .ms-key-focus') }"
+        ]
+      ]
+    },
+    "studio-web/tool-choice.mjs": {
+      "base": "19e5e8cacd088efc69526868c75d47fb97e51daf",
+      "change": "0f4f4a1171012f70467d1df4d23deb72d8bd129a",
+      "table": [
+        [
+          103,
+          1,
+          "  trigger.addEventListener('blur', () => trigger.classList.remove('ms-key-focus'))"
+        ],
+        [
+          100,
+          1,
+          "    if (document.activeElement !== trigger) trigger.classList.remove('ms-key-focus')"
+        ],
+        [
+          96,
+          3,
+          "    trigger.classList.add('ms-key-focus')"
+        ]
+      ]
+    }
+  }
+}

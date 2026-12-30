@@ -260,14 +260,14 @@ let signed_in (entry : Models_entry.t) ~behind : act =
         (Connect (Models_entry.joining fresh Own_login))
   | Again account -> Models_store.try_out Asked_for (Account account)
 
-(* What was written goes to the client, and an empty line is its Enter key. *)
-let answer (entry : Models_entry.t) ~behind ~attempt ~login ~text =
-  let input : Wire_setup_login.setup_login_input =
-    if String.equal text "" then Setup_login_key Login_key_enter else Setup_login_text text
-  in
-  fun t ->
-    ( Models_store.change (Get_in { entry = Models_entry.without_text entry; behind }) t
-    , [ Models_request.Write_to_login { attempt; login; input } ] )
+(* The server accepts one line or key until [input_ready]. Editing the
+   next line is independent of submitting it. *)
+let submit (entry : Models_entry.t) ~behind ~login (active : Models_entry.login) input t =
+  let active = Models_entry.sent_input input active in
+  let entry = { entry with way = Login active } in
+  ( Models_store.change (Get_in { entry; behind }) t
+  , [ Models_request.Write_to_login
+        { attempt = active.attempt; sequence = active.sequence; login; input } ] )
 
 let login (entry : Models_entry.t) ~behind : Models_entry.login -> Models_binding.t list =
   function
@@ -278,10 +278,9 @@ let login (entry : Models_entry.t) ~behind : Models_entry.login -> Models_bindin
       ]
   (* It is stopped as soon as the server says its name. *)
   | { failed = None; id = None; _ } -> [ give_up behind ]
-  | { failed = None; id = Some login; attempt; text; address; code; written = _ } ->
-      let press key =
-        asks (Write_to_login { attempt; login; input = Setup_login_key key })
-      in
+  | ({ failed = None; id = Some login; attempt; text; address; code; delivery; _ } as active) ->
+      let send = submit entry ~behind ~login active in
+      let press key = send (Setup_login_key key) in
       let page =
         match address with
         | None -> []
@@ -293,18 +292,20 @@ let login (entry : Models_entry.t) ~behind : Models_entry.login -> Models_bindin
                 (asks (Copy (page :> string)));
             ]
       in
-      let sends =
-        [
-          (Enter, answer entry ~behind ~attempt ~login ~text);
-          (Up, press Login_key_up);
-          (Down, press Login_key_down);
-        ]
+      let actions =
+        match delivery with
+        | Awaiting_admission _ | Awaiting_delivery | Admission_unknown -> []
+        | Ready_for_input ->
+            let enter =
+              if String.equal text "" then press Login_key_enter
+              else send (Setup_login_text text)
+            in
+            let sends = [ Enter, enter; Up, press Login_key_up; Down, press Login_key_down ] in
+            [ (match code with
+               | None -> pair "↑↓ Enter" ~ko:"보내기" ~en:"Send" sends
+               | Some _ -> { hint = None; keys = sends }) ]
       in
-      (match code with
-       | None -> pair "↑↓ Enter" ~ko:"보내기" ~en:"Send" sends
-       (* It still gets them when it asks below for one. *)
-       | Some _ -> { hint = None; keys = sends })
-      :: page
+      actions @ page
       @ [ give_up ~asks_too:[ Stop_login { attempt; login }; Hang_up ] behind ]
 
 let get_in settings (entry : Models_entry.t) ~behind =

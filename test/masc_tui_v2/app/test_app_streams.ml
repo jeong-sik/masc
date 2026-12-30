@@ -358,6 +358,30 @@ let test_setup_login_stream_error_and_single_delivery () =
   | [ Error (Msg.Decode_error _) ] -> ()
   | _ -> Alcotest.fail "expected single Decode_error on empty login stream")
 
+let test_model_login_control () =
+  let model = Model.initial ~auth_session:Rbac.admin_session () in
+  let attempt = model.runtime.models.numbered in
+  let control request = Cmd.Post_model_login { attempt; login = "one"; request } in
+  let key = control (Write { input = Setup_login_text "a fixture"; sequence = 2 }) in
+  let admit action =
+    `Assoc [ "login_id", `String "one"; "accepted", `Bool true; "action", `String action ]
+  in
+  Test_app_writes.with_writes ~status:202 @@ fun post ->
+  let reply, _, _ = post model key (admit "input") in
+  Alcotest.(check bool) "input reply carries the submission, not the line" true
+    (match reply with
+     | Msg.Reply_model_login_input { login = "one"; sequence = 2; result = Ok (); _ } -> true
+     | _ -> false);
+  let reply, after, _ = post model (control Stop) (admit "input") in
+  Alcotest.(check bool) "input admission cannot acknowledge a cancellation" true
+    (match reply, after.toast with
+     | Msg.Reply_model_login_stop { result = Error (Msg.Decode_error _); _ },
+       Some { level = Model.Toast_warning; _ } -> true
+     | _ -> false);
+  let _, after, _ = post model (control Stop) (admit "cancel") in
+  Alcotest.(check bool) "a stop is only a request" true
+    (match after.toast with Some { level = Model.Toast_info; _ } -> true | _ -> false)
+
 let test_login_control () =
   let open Masc_tui_protocol.Wire_setup_login in
   let accepted = "accepted", `Bool true in
@@ -751,6 +775,7 @@ let suites =
             `Quick test_setup_login_stream_error_and_single_delivery
       ; Alcotest.test_case "setup login EOF closes only the matching input form"
             `Quick test_setup_login_interruption_closes_owned_input
+      ; Alcotest.test_case "host input and stop admissions" `Quick test_model_login_control
       ; Alcotest.test_case "match login control admission" `Quick test_login_control
       ; Alcotest.test_case "setup login stream output/auth_url/device_code/input_ready & OAuth tick gate"
             `Quick test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate

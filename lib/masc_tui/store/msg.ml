@@ -708,9 +708,14 @@ type http_reply =
       revision : string;
       result : (Runtime_commit_wire.Credential.t, http_error) result;
     }
-  | Reply_model_login of {
+  | Reply_model_login_input of {
       attempt : int;
-      request : Wire_model_login.request;
+      login : string;
+      sequence : int;
+      result : (unit, http_error) result;
+    }
+  | Reply_model_login_stop of {
+      attempt : int;
       result : (unit, http_error) result;
     }
   | Reply_model_login_state of {

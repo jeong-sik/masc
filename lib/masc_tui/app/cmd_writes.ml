@@ -58,9 +58,6 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
   let body = Cmd.post_request_body req in
   let wait = Cmd.wait_for_post req in
   let say = publish_reply t ~epoch in
-  (* These send the request. [ack] takes a success as it is; the others read
-     what it says. *)
-  let ack () = Executor_http.post_ack ~wait t ~path ~body in
   let read decode = Executor_http.post_and_decode ~wait t ~path ~body ~decode in
   let read_refusals decode ~refusal =
     Executor_http.post_with_refusals ~wait t ~path ~body ~decode ~refusal
@@ -88,7 +85,7 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
     | Ok (Refused reason) -> say (Reply_mcp_action_refused { modal; reason })
     | Error err -> acknowledged (Error err)
   in
-  let decided ?attention_id ?keeper ?(send = ack) ~target_id decision_kind label =
+  let decided ?attention_id ?keeper ~send ~target_id decision_kind label =
     say
       (Reply_work_mutation
          {
@@ -165,8 +162,13 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       let result = read (Runtime_commit_wire.Credential.of_yojson
         ~provider_id:account ~expected_source_revision:revision) in
       say (Reply_model_account_key { attempt; revision; result })
-  | Post_model_login { attempt; request; _ } ->
-      say (Reply_model_login { attempt; request; result = ack () })
+  | Post_model_login { attempt; login; request } ->
+      let submit = Executor_http.post_login_control ~wait t ~path ~body ~login_id:login in
+      (match request with
+       | Write { sequence; _ } ->
+           let result = submit Input in
+           say (Reply_model_login_input { attempt; login; sequence; result })
+       | Stop -> say (Reply_model_login_stop { attempt; result = submit Cancel }))
   | Post_model_login_removal { attempt; service; login } ->
       let result =
         Executor_http.post_and_decode ~expected_status:200 ~wait t ~path ~body

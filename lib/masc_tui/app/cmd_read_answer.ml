@@ -498,7 +498,7 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   | Get_model_connections ->
       reply (Reply_model_connections (read Wire_model_connections.decode))
   | Get_model_login { attempt; login } ->
-      let result = read Wire_model_login.decode_state in
+      let result = read (Wire_model_login.decode_state ~login) in
       reply (Reply_model_login_state { attempt; login; result })
   | Get_runtime_accounts ->
       let now_unix = Eio.Time.now t.Executor_state.clock in

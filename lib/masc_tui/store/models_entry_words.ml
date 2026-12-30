@@ -20,18 +20,24 @@ let title settings { into; way } =
 
 let calm = Models_sentence.calm
 
-let about_login { id; address; code; failed; _ } =
+let about_login { id; address; code; failed; delivery; _ } =
   match failed, id with
   | Some says, _ -> [ { Models_sentence.urgent = true; says } ]
   | None, None -> [ calm ~ko:"로그인 화면을 여는 중입니다." ~en:"Opening sign-in." ]
+  | None, Some _ when delivery = Admission_unknown ->
+      [ calm ~ko:"입력 접수를 확인하지 못했습니다. 프로그램의 응답을 기다립니다."
+          ~en:"Input unconfirmed. Waiting for the program to respond." ]
+  | None, Some _ when delivery <> Ready_for_input ->
+      [ calm ~ko:"입력이 프로그램에 전달되기를 기다립니다."
+          ~en:"Waiting for the input to reach the program." ]
   | None, Some _ -> (
       let page =
         match address with
         | None -> []
         | Some _ ->
             [
-              calm ~ko:"브라우저에 로그인 페이지를 열었습니다. 브라우저에서 로그인하세요."
-                ~en:"The sign-in page is open in your browser. Sign in there.";
+              calm ~ko:"브라우저에서 로그인하세요. 필요하면 Tab으로 페이지를 여세요."
+                ~en:"Sign in using your browser. Press Tab to open the page if needed.";
             ]
       in
       match code, address with

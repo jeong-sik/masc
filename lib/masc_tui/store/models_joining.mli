@@ -23,9 +23,10 @@ val login_known :
   attempt:int -> login:string -> (Wire_model_login.state, Say.t) result -> step
 (** What the server said when it was asked, or why it could not be. *)
 
-val login_took :
-  attempt:int -> Wire_setup_login.setup_login_input -> (unit, Say.t) result -> step
-(** Whether what was written reached the client. *)
+type admission = Admitted | Declined | Unknown_admission
+
+val login_took : attempt:int -> login:string -> sequence:int -> admission -> step
+(** The answer to a submission is distinct from delivery to the program. *)
 
 val login_removed :
   attempt:int -> (Wire_model_kept_login.removed, Say.t) result -> step

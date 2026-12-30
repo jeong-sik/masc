@@ -16,6 +16,7 @@ type t =
           hangs up on it too. *)
   | Write_to_login of {
       attempt : int;
+      sequence : int;
       login : string;
       input : Wire_setup_login.setup_login_input;
     }

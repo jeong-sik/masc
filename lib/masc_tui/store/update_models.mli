@@ -57,13 +57,17 @@ val key_replaced :
   Model.t * Cmd.t list
 
 val login_took :
-  now:Clock.Mono.t ->
-  attempt:int ->
-  Wire_model_login.request ->
+  attempt:int -> login:string -> sequence:int ->
   (unit, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
-(** What was written to a login reached it, or did not. *)
+
+val login_stopped :
+  now:Clock.Mono.t -> attempt:int ->
+  (unit, Msg.http_error) result ->
+  Model.t ->
+  Model.t * Cmd.t list
+(** Admission of a stop request cannot prove the login ended. *)
 
 val login_known :
   now:Clock.Mono.t ->

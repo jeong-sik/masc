@@ -16,7 +16,7 @@ type told =
   | Not_signed_in of string
 
 type state = Still_runs | Somebody_got_in | Nobody_got_in | Nobody_knows
-type request = Write of Wire_setup_login.setup_login_input | Stop
+type request = Write of { sequence : int; input : Wire_setup_login.setup_login_input } | Stop
 
 open Result.Syntax
 let base_path = "/api/v1/setup/host-accounts/login"
@@ -60,7 +60,10 @@ let decode ~event json =
       let* code = required_nonempty_string_field json "code" in
       let* address = optional_string_field json "verification_uri" in
       Ok (Page { address = Option.bind address External_url.of_string; code = Some code })
-  | "input_ready" -> Ok Input_taken
+  | "input_ready" ->
+      (match json with
+       | `Assoc [] -> Ok Input_taken
+       | _ -> Error "Unexpected login input delivery event")
   | "complete" -> login (fun login -> Signed_in { login })
   | "error" ->
       let* why = required_string_field json "message" in
@@ -69,7 +72,11 @@ let decode ~event json =
 
 let state_path ~login = base_path ^ "/" ^ Wire_common.percent_encode login
 
-let decode_state json =
+let decode_state ~login json =
+  let* id = required_nonempty_string_field json "login_id" in
+  let* () =
+    if String.equal login id then Ok () else Error "Status for a different login"
+  in
   let* status = required_nonempty_string_field json "status" in
   match status with
   | "running" -> Ok Still_runs
@@ -83,5 +90,5 @@ let path ~login = function
   | Stop -> state_path ~login ^ "/cancel"
 
 let body = function
-  | Write input -> Wire_setup_login.encode_setup_login_input input
+  | Write { input; _ } -> Wire_setup_login.encode_setup_login_input input
   | Stop -> `Assoc []

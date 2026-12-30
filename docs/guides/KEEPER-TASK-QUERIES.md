@@ -77,10 +77,10 @@ when a decision arrives. Reading history never starts or retries a review.
 
 | State | What the records establish |
 | --- | --- |
-| `submission_only` | A submission is visible without its decision. Check the current Task if you need to know whether review is still active. |
+| `submission_only` | A submission is visible without its decision. Check the current Task if you need to know whether review is still active. An old decision may have been removed. |
 | `approved` or `rejected` | This verification has a decision. Read `authority_kind` and `authority_actor`. A ledger decision also supplies `decided_at`. |
 | `superseded` | A replacement explicitly names this pending submission. Use `superseded_by_verification_id` to inspect the replacement separately. |
-| `not_observed` | No matching submission, decision or successor link was found. The pair may be wrong or the original may be unavailable. |
+| `not_observed` | No matching submission, decision or successor link was found. The pair may be wrong, or the records may be older than the server keeps them. |
 | `indeterminate` | Records conflict, cannot be verified, lack completion confirmation or contain only a correction link. Inspect the history before relying on the result. |
 
 The Task ledger answers first. When a decision is missing, the system
@@ -90,6 +90,12 @@ agree. In that case `verification.source` is `verifier_commit`. The receipt
 has its own clock, so the decision time stays absent. A reviewer response
 alone cannot settle a submission. If a human decision has left the ledger,
 this lookup cannot recover it from a verifier's earlier opinion.
+
+Both sources have an end. The ledger keeps `jsonl_retention_days`. The verifier
+keeps a finished review for `completion_review_retention_days` under
+`[maintenance]` in `runtime.toml`, 14 by default, and the next server start
+removes it. An older decision is no longer found here, whatever it was. The
+current Task still shows whether the work was accepted.
 
 When the verifier cannot confirm a decision, `indeterminate` keeps any
 unambiguous submission time and links from the Task ledger. It omits the

@@ -548,6 +548,41 @@ let prune_settled_verifier_executions ?now ~base_path ~days () =
             Ok removed)))
 ;;
 
+type review_prune = { removed_reviews : int; left : string list }
+
+(* The records go first ([Verifier_review_owner.remove_over]). A folder that
+   stays behind has no body and no record any more, which is what
+   [prune_settled_verifier_executions] looks for. *)
+let prune_finished_verifier_reviews ?now ~base_path ~days () =
+  (* NDT-OK: a finished review is kept for a number of wall-clock days. *)
+  let now = match now with Some ts -> ts | None -> Unix.gettimeofday () in
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
+  let store = Lane_addon_store.create ~root:(Lane_addon_store.directory ~masc_dir:masc_root) in
+  let written_before = now -. (float_of_int days *. Masc_time_constants.day) in
+  match Verifier_review_owner.remove_over ~store ~written_before with
+  | Error (Load_store_unavailable detail | Corrupt_original detail) -> Error detail
+  | Error Not_found -> Error "the review records are absent"
+  | Ok { removed_digests; left } ->
+    let exec_root = Filename.concat masc_root Verifier_review_execution.dirname in
+    let folders_left =
+      match removed_digests with
+      | [] -> []
+      | _ :: _ ->
+        (match Fs_compat.inspect_owned_directory_chain ~ownership_root:base_path exec_root with
+         | Error rejection -> [ Fs_compat.owned_directory_chain_rejection_to_string rejection ]
+         | Ok Fs_compat.Owned_directory_missing -> []
+         | Ok (Fs_compat.Owned_directory _) ->
+           let expected_uid = Unix.geteuid () in
+           List.filter_map
+             (fun digest ->
+                match remove_owned_tree_nofollow ~expected_uid (Filename.concat exec_root digest) with
+                | Ok () -> None
+                | Error detail -> Some (Printf.sprintf "folder %s: %s" digest detail))
+             removed_digests)
+    in
+    Ok { removed_reviews = List.length removed_digests; left = left @ folders_left }
+;;
+
 let merge_atomic_reports (a : Fs_compat.atomic_orphan_cleanup_report)
     (b : Fs_compat.atomic_orphan_cleanup_report) =
   { Fs_compat.inspected = a.inspected + b.inspected
@@ -1274,7 +1309,8 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
   let config = Mcp_server.workspace_config state in
   let base_path = config.base_path in
   let days = Env_config_runtime_services.Maintenance.jsonl_retention_days () in
-  let atomic, locks, current_tasks, shutdown_res, verifier_res, addon_body_scopes_res, temp =
+  let review_days = File_setting.(read completion_review_retention_days) in
+  let atomic, locks, current_tasks, shutdown_res, reviews_res, verifier_res, addon_body_scopes_res, temp =
     Systhread_host.run ~label:"orphan-hygiene-sweep" (fun () ->
       let atomic = sweep_atomic_orphans ~base_path in
       let locks = sweep_stale_durable_locks ~base_path in
@@ -1285,6 +1321,7 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
           ~older_than_seconds:(float_of_int days *. Masc_time_constants.day)
           ()
       in
+      let reviews_res = prune_finished_verifier_reviews ~base_path ~days:review_days () in
       let verifier_res = prune_settled_verifier_executions ~base_path ~days () in
       let addon_body_scopes_res =
         let masc_dir = Common.masc_dir_from_base_path ~base_path in
@@ -1294,7 +1331,7 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
         Lane_addon_store.prune_empty_tool_request_body_scopes store
       in
       let temp = sweep_stale_temp_orphans () in
-      atomic, locks, current_tasks, shutdown_res, verifier_res, addon_body_scopes_res, temp)
+      atomic, locks, current_tasks, shutdown_res, reviews_res, verifier_res, addon_body_scopes_res, temp)
   in
   let shutdown_ops, shutdown_dirs =
     match shutdown_res with
@@ -1304,6 +1341,23 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
         "startup orphan hygiene: shutdown operation prune skipped: %s"
         (Keeper_shutdown_store.error_to_string err);
       0, 0
+  in
+  let removed_reviews =
+    match reviews_res with
+    | Ok { removed_reviews; left } ->
+      (match left with
+       | [] -> ()
+       | _ :: _ ->
+         Log.Server.warn
+           "startup orphan hygiene: %d thing(s) of old completion reviews left: %s"
+           (List.length left)
+           (String.concat "; " left));
+      removed_reviews
+    | Error detail ->
+      Log.Server.warn
+        "startup orphan hygiene: finished completion review prune skipped: %s"
+        detail;
+      0
   in
   let verifier_dirs =
     match verifier_res with
@@ -1334,7 +1388,7 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
      locks_removed=%d locks_kept_held=%d locks_failed=%d \
      current_tasks_removed=%d current_tasks_kept=%d \
      shutdown_ops=%d shutdown_dirs=%d \
-     verifier_exec_dirs=%d addon_empty_body_scopes=%d temp_dirs=%d temp_skipped_live=%d temp_failed=%d"
+     completion_reviews=%d verifier_exec_dirs=%d addon_empty_body_scopes=%d temp_dirs=%d temp_skipped_live=%d temp_failed=%d"
     atomic.deleted
     atomic.preserved
     (List.length atomic.failures)
@@ -1345,6 +1399,7 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
     current_tasks.kept_active_pointers
     shutdown_ops
     shutdown_dirs
+    removed_reviews
     verifier_dirs
     addon_empty_body_scopes
     temp.removed_dirs

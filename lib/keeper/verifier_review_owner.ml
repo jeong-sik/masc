@@ -174,9 +174,10 @@ let load_for_destination ~store ~verification_id ~attempt ~installation_id ~pack
   |> Result.map original
 
 (* The attempts of one verification, first to last, in one read of the store. A
-   successor takes its parent's number plus one and nothing in this tree
-   removes the record of an attempt, so they are read by name, from 0 up to the
-   first number that has no record. A record that is there and cannot be read
+   successor takes its parent's number plus one and only [remove_over] removes
+   the record of an attempt, with all of a review whose Task has left it, so
+   they are read by name, from 0 up to the first number that has no record. A
+   record that is there and cannot be read
    is an error, never the end. Another verification's record is not read: what
    it holds, or whether it can be read at all, says nothing about this one.
    Should a record be taken out by hand, the review starts again at the missing
@@ -636,6 +637,112 @@ let by_verification_and_attempt left right =
   match String.compare (V.verification_id left.original) (V.verification_id right.original) with
   | 0 -> Int.compare (V.attempt left.original) (V.attempt right.original)
   | order -> order
+
+(* The attempt a record is, by the summary [summary_of] wrote. The body is not
+   read. *)
+let attempt_of_record record =
+  let request_id = Owner.Record.request_id record in
+  let* fields =
+    Json_decode_fields.object_fields ~context:"verifier review summary"
+      ~required:[ "schema"; "verification_id"; "attempt"; "original_digest" ]
+      (Owner.Record.summary record)
+  in
+  match
+    ( List.assoc "schema" fields
+    , List.assoc "verification_id" fields
+    , List.assoc "attempt" fields
+    , List.assoc "original_digest" fields )
+  with
+  | `String schema, `String verification_id, `Int attempt, `String digest
+    when String.equal schema V.schema
+         && String.equal request_id (attempt_key ~verification_id attempt)
+         && String.equal digest (Owner.Record.request_digest record) ->
+    Ok (verification_id, attempt)
+  | _ -> Error (Printf.sprintf "the summary of the record at key %s does not name it" request_id)
+
+(* [Finished] is written when the host saw the Task hold this review's verdict,
+   and an acknowledged completion says that the registry was told. The Task has
+   left the review, so no wake asks for it. [Conflicted] says only that the
+   Task was somewhere else, and the other phases still wait for something. *)
+let committed_and_told progress =
+  match Progress.phase progress, Progress.owes progress with
+  | Finished _, Nothing_owed -> true
+  | Finished _, (The_change | The_report)
+  | ( ( Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
+      | Commit_unknown _ | Conflicted _ | Rejected _ | Subdividing _ | Subdivided _ )
+    , (Nothing_owed | The_change | The_report) ) -> false
+
+type removal = { removed_digests : string list; left : string list }
+
+type listed_attempt =
+  { attempt : int
+  ; request_id : string
+  ; request_digest : string
+  ; committed_and_told : bool
+  }
+
+module By_verification = Map.Make (String)
+
+let remove_over ~store ~written_before =
+  let list_attempt (reviews, unnamed) record =
+    match attempt_of_record record with
+    | Error detail -> reviews, detail :: unnamed
+    | Ok (verification_id, attempt) ->
+      let listed =
+        { attempt
+        ; request_id = Owner.Record.request_id record
+        ; request_digest = Owner.Record.request_digest record
+        ; committed_and_told = committed_and_told (Owner.Record.progress record)
+        }
+      in
+      By_verification.add_to_list verification_id listed reviews, unnamed
+  in
+  let* (reviews, unnamed), issues =
+    as_load_error
+      (Owner.fold_observed ~written_before ~store ~scope ~init:(By_verification.empty, [])
+         ~f:list_attempt ())
+  in
+  let malformed = List.map (fun Owner.Malformed_owner_metadata -> "a record does not decode") issues in
+  (* A review goes whole or stays whole. An attempt that was not listed is
+     gone, or its record is newer or could not be read. First attempt first:
+     what a stop leaves still ends in the attempt that says it is over. *)
+  let whole verification_id attempts =
+    let rec check number = function
+      | [] -> Ok true
+      | listed :: later when listed.attempt = number -> check (number + 1) later
+      | _ :: _ as later ->
+        (match
+           Owner.load_record ~store ~scope ~request_id:(attempt_key ~verification_id number)
+         with
+         | Ok None -> check (number + 1) later
+         | Ok (Some _) -> Ok false
+         | Error error ->
+           Error (Printf.sprintf "attempt %d of %s: %s" number verification_id
+                    (Owner.error_to_string error)))
+    in
+    check 0 attempts
+  in
+  let over, unread =
+    By_verification.fold
+      (fun verification_id attempts ((over, unread) as seen) ->
+         if not (List.exists (fun listed -> listed.committed_and_told) attempts)
+         then seen
+         else (
+           let attempts =
+             List.sort (fun left right -> Int.compare left.attempt right.attempt) attempts
+           in
+           match whole verification_id attempts with
+           | Ok false -> seen
+           | Error detail -> over, detail :: unread
+           | Ok true ->
+             let group = List.map (fun listed -> listed.request_id, listed.request_digest) attempts in
+             group :: over, unread))
+      reviews ([], [])
+  in
+  let+ removal = as_load_error (Owner.remove ~store ~scope over) in
+  { removed_digests = removal.Lane_addon_store.removed_digests
+  ; left = malformed @ List.rev unnamed @ List.rev unread @ removal.not_removed
+  }
 
 (* Nearly every record is of a review that ended and whose publication was
    acknowledged, so a sweep reads the bodies of the few that are left. *)

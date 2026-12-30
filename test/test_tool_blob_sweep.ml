@@ -545,6 +545,26 @@ let test_person_folder_leaves_sweep_classified () =
       Alcotest.(check int) "the stale blob becomes deletable on the second scan" 1
         second.deletable)
 
+let test_review_removal_keeps_sweep_classified () =
+  with_temp_dir (fun base_path ->
+      let masc_dir = Common.masc_dir_from_base_path ~base_path in
+      Fs_compat.mkdir_p masc_dir;
+      let root = Lane_addon_store.directory ~masc_dir in
+      let addons = Lane_addon_store.create ~root in
+      let digest = Agent_core_sha256.hex "already removed review body" in
+      (match Lane_addon_store.remove_tool_requests addons ~scope:"review-test"
+               [[ "finished-review", digest ]] with
+       | Ok { not_removed = []; _ } -> ()
+       | Ok { not_removed; _ } -> Alcotest.fail (String.concat "; " not_removed)
+       | Error detail -> Alcotest.fail detail);
+      Alcotest.(check bool) "the removal directory remains" true
+        (Sys.is_directory
+           (Filename.concat root Lane_addon_store.tool_request_removals_directory));
+      forget_marks ();
+      let observed = observe_ok ~base_path in
+      Alcotest.(check (list string)) "the removal directory is classified" []
+        observed.unclassified)
+
 let test_lane_addon_records_keep_embedded_tool_blobs_live () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
@@ -1506,6 +1526,8 @@ let () =
             test_activity_events_leaves_sweep_classified
         ; Alcotest.test_case "official-clients leaves the sweep classified" `Quick
             test_official_clients_leaves_sweep_classified
+        ; Alcotest.test_case "review removal keeps sweep classified" `Quick
+            test_review_removal_keeps_sweep_classified
         ; Alcotest.test_case "lane-addon records keep embedded tool blobs live" `Quick
             test_lane_addon_records_keep_embedded_tool_blobs_live
         ; Alcotest.test_case "request records keep stored text bodies live" `Quick

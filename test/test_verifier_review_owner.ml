@@ -722,8 +722,9 @@ let test_a_sweep_recovers_what_any_record_left () =
   write (stored_file store "tool-request-owners" (Agent_core_sha256.hex captured)) "{";
   expect_sweep store ["vrf-judged"; "vrf-retried"] 1
 
-(* Nothing in this tree removes the record of an attempt. Were one taken out by
-   hand, the review would start again at the missing number, without the
+(* Only [O.remove_over] removes the record of an attempt, of a review that no
+   Task waits for. Were one taken out by hand while the Task waits, the review
+   would start again at the missing number, without the
    judgment the later attempt holds. That attempt keeps its record, and a sweep
    still finds it. *)
 let test_a_review_starts_again_at_a_missing_record () =
@@ -750,6 +751,222 @@ let test_a_review_starts_again_at_a_missing_record () =
   match Progress.phase (O.progress still) with
   | Progress.Judged _ -> ()
   | _ -> failwith "the attempt that stayed must keep its judgment"
+
+module Receipt = Masc.Lane_addon_request_receipt
+module Startup = Server_runtime_startup_maintenance
+
+type ending =
+  | Committed_and_told  (** The Task was seen to hold the verdict, and the registry was told. *)
+  | Committed
+  | Found_the_task_elsewhere
+
+(* A review as far as [ending]. *)
+let ended ending ~store ~verification_id ~attempt original =
+  judged ~store ~verification_id ~attempt original;
+  let told stage =
+    let receipt = fixture_get (Receipt.make ~observed_at:1.0 ~payload:(`Assoc [ "row", `String verification_id ])) in
+    [ Progress.Observer (Receipt.Intended (stage, receipt))
+    ; Progress.Observer (Receipt.Recorded (stage, receipt.Receipt.digest))
+    ]
+  in
+  let task version = `Assoc [ "version", `Int version ] in
+  let commit = Progress.Commit_intended { before = task 1; after = task 2 } in
+  let last =
+    match ending with
+    | Committed_and_told -> Progress.Commit_observed (task 2) :: told Receipt.Completion
+    | Committed -> [ Progress.Commit_observed (task 2) ]
+    | Found_the_task_elsewhere -> Progress.Commit_conflicted (task 3) :: told Receipt.Completion
+  in
+  let retained = loaded_or_fail
+    (O.load_retained ~store ~verification_id ~attempt ~installation_id:"i" ~package_id:"p") in
+  ignore (loaded_or_fail (O.advance_events ~store retained (told Receipt.Registration @ (commit :: last))))
+
+let ended_first ending ~store ~verification_id =
+  ended ending ~store ~verification_id ~attempt:0 (retained_first ~store ~verification_id)
+
+(* A refused first attempt and a second one as far as [ending]. *)
+let ended_second ending ~store ~verification_id =
+  ignore (refused_first ~store ~verification_id);
+  assert (next_with ~lookup:(fun () -> Ok current_lookup) store verification_id = Ok 1);
+  loaded_or_fail (O.load ~store ~verification_id ~attempt:1)
+  |> ended ending ~store ~verification_id ~attempt:1
+
+let record_file store verification_id attempt =
+  let request_id = fixture_get (O.attempt_request_id ~verification_id ~attempt) in
+  stored_file store "tool-request-owners" (Agent_core_sha256.hex request_id)
+
+let digest_of store verification_id attempt =
+  fixture_get (V.digest (loaded_or_fail (O.load ~store ~verification_id ~attempt)))
+
+(* Every time in these tests is told from [now]; the files say when they were
+   last written. *)
+let now = 1_800_000_000.0
+let days count = float_of_int count *. Masc_time_constants.day
+let written path ~days_ago =
+  let time = now -. days days_ago in
+  Unix.utimes path time time
+
+let test_only_a_review_that_is_over_is_removed () =
+  with_workspace @@ fun base_path ->
+  let store = tmp_store base_path in
+  let remove () = loaded_or_fail (O.remove_over ~store ~written_before:(now -. days 14)) in
+  assert (remove () = { O.removed_digests = []; left = [] });
+  ended_first Committed_and_told ~store ~verification_id:"vrf-over";
+  ended_second Committed_and_told ~store ~verification_id:"vrf-asked-twice";
+  ended_first Committed_and_told ~store ~verification_id:"vrf-recent";
+  let waits =
+    [ "vrf-captured", (fun id -> ignore (retained_first ~store ~verification_id:id))
+    ; "vrf-refused", (fun id -> ignore (refused_first ~store ~verification_id:id))
+    ; "vrf-judged", (fun id -> judged_first ~store ~verification_id:id)
+    ; "vrf-untold", (fun id -> ended_first Committed ~store ~verification_id:id)
+    ; "vrf-elsewhere", (fun id -> ended_first Found_the_task_elsewhere ~store ~verification_id:id)
+    ]
+  in
+  List.iter (fun (id, make) -> make id) waits;
+  let old = [ "vrf-over", 0; "vrf-asked-twice", 0; "vrf-asked-twice", 1 ] in
+  let digests = List.map (fun (id, attempt) -> digest_of store id attempt) old in
+  List.iter (fun (id, attempt) -> written (record_file store id attempt) ~days_ago:15)
+    (old @ List.map (fun (id, _) -> id, 0) waits);
+  written (record_file store "vrf-recent" 0) ~days_ago:13;
+  let removal = remove () in
+  assert (removal.left = []);
+  assert (List.sort String.compare removal.removed_digests = List.sort String.compare digests);
+  List.iter2 (fun (id, attempt) digest ->
+    assert (O.load ~store ~verification_id:id ~attempt = Error O.Not_found);
+    assert (not (Sys.file_exists (stored_file store "tool-request-bodies" digest)))) old digests;
+  List.iter (fun id -> ignore (loaded_or_fail (O.load ~store ~verification_id:id ~attempt:0)))
+    ("vrf-recent" :: List.map fst waits);
+  assert (remove () = { O.removed_digests = []; left = [] })
+
+(* A stop in the middle leaves the attempts from some number on. *)
+let test_what_a_stop_left_of_a_review_goes_next_time () =
+  with_workspace @@ fun base_path ->
+  let store = tmp_store base_path in
+  ended_second Committed_and_told ~store ~verification_id:"vrf-cut";
+  let digest = digest_of store "vrf-cut" 1 in
+  written (record_file store "vrf-cut" 1) ~days_ago:15;
+  Sys.remove (record_file store "vrf-cut" 0);
+  let removal = loaded_or_fail (O.remove_over ~store ~written_before:(now -. days 14)) in
+  assert (removal = { O.removed_digests = [ digest ]; left = [] })
+
+(* One attempt written since holds back the whole review. Without it the ones
+   left would be a chain that does not start or does not end. *)
+let test_a_review_with_a_recent_attempt_stays_whole () =
+  List.iter (fun recent ->
+    with_workspace @@ fun base_path ->
+    let store = tmp_store base_path in
+    ended_second Committed_and_told ~store ~verification_id:"vrf-split";
+    List.iter (fun attempt ->
+      written (record_file store "vrf-split" attempt) ~days_ago:(if attempt = recent then 13 else 15)) [ 0; 1 ];
+    let removal = loaded_or_fail (O.remove_over ~store ~written_before:(now -. days 14)) in
+    assert (removal = { O.removed_digests = []; left = [] });
+    List.iter (fun attempt ->
+      ignore (loaded_or_fail (O.load ~store ~verification_id:"vrf-split" ~attempt))) [ 0; 1 ]) [ 0; 1 ]
+
+(* The record is gone and its original is not: what a stop between the two
+   leaves. No record leads to that original any more. *)
+let test_an_original_left_without_its_record_goes_next_time () =
+  with_workspace @@ fun base_path ->
+  let store = tmp_store base_path in
+  let remove () = loaded_or_fail (O.remove_over ~store ~written_before:(now -. days 14)) in
+  ended_first Committed_and_told ~store ~verification_id:"vrf-over";
+  let digest = digest_of store "vrf-over" 0 in
+  written (record_file store "vrf-over" 0) ~days_ago:15;
+  let body = stored_file store "tool-request-bodies" digest in
+  let aside = Filename.concat base_path "aside" in
+  Unix.rename body aside;
+  Unix.mkdir body 0o700;
+  let stopped = remove () in
+  assert (stopped.removed_digests = []);
+  assert (List.length stopped.left = 1);
+  assert (not (Sys.file_exists (record_file store "vrf-over" 0)));
+  Unix.rmdir body;
+  Unix.rename aside body;
+  assert (remove () = { O.removed_digests = [ digest ]; left = [] });
+  assert (not (Sys.file_exists body));
+  assert (remove () = { O.removed_digests = []; left = [] })
+
+(* A record that cannot be removed keeps the later ones of its group, and no
+   other group. *)
+let test_a_group_stops_at_the_record_it_cannot_remove () =
+  with_workspace @@ fun base_path ->
+  let store = tmp_store base_path in
+  let digest name = Agent_core_sha256.hex name in
+  let record name = stored_file store "tool-request-owners" (digest name) in
+  let body name = stored_file store "tool-request-bodies" (digest name) in
+  List.iter (fun path -> Fs_compat.mkdir_p (Filename.dirname path)) [ record "a"; body "a" ];
+  List.iter (fun name -> write (record name) "{}"; write (body name) "{}") [ "a"; "c"; "d" ];
+  Unix.mkdir (record "b") 0o700;
+  write (body "b") "{}";
+  let group = List.map (fun name -> name, digest name) in
+  let removal =
+    fixture_get (Store.remove_tool_requests store ~scope:fixture_scope [ group [ "a"; "b"; "c" ]; group [ "d" ] ]) in
+  assert (removal.removed_digests = List.sort String.compare [ digest "a"; digest "d" ]);
+  assert (List.length removal.not_removed = 1);
+  List.iter (fun name ->
+    assert (not (Sys.file_exists (record name)));
+    assert (not (Sys.file_exists (body name)))) [ "a"; "d" ];
+  List.iter (fun name ->
+    assert (Sys.file_exists (record name));
+    assert (Sys.file_exists (body name))) [ "b"; "c" ]
+
+(* An old record that cannot be read is named and holds back no other. A recent
+   one is not opened. *)
+let test_an_unreadable_old_record_stays_and_the_others_go () =
+  with_workspace @@ fun base_path ->
+  let store = tmp_store base_path in
+  ended_first Committed_and_told ~store ~verification_id:"vrf-over";
+  let digest = digest_of store "vrf-over" 0 in
+  written (record_file store "vrf-over" 0) ~days_ago:15;
+  let mislabelled, _ =
+    routing_fixture ~supported:true store ~key_id:"mislabelled" ~summary_id:"other" ~body_id:"mislabelled" () in
+  let mislabelled = stored_file store "tool-request-owners" (Agent_core_sha256.hex mislabelled) in
+  written mislabelled ~days_ago:15;
+  let damaged id ~days_ago =
+    ignore (retained_first ~store ~verification_id:id);
+    write (record_file store id 0) "{";
+    written (record_file store id 0) ~days_ago
+  in
+  damaged "vrf-damaged" ~days_ago:15;
+  damaged "vrf-damaged-lately" ~days_ago:13;
+  let removal = loaded_or_fail (O.remove_over ~store ~written_before:(now -. days 14)) in
+  assert (removal.removed_digests = [ digest ]);
+  assert (List.length removal.left = 2);
+  List.iter (fun path -> assert (Sys.file_exists path))
+    [ mislabelled; record_file store "vrf-damaged" 0; record_file store "vrf-damaged-lately" 0 ]
+
+(* The start of the server removes the folder of each review it removes, and
+   says which one it could not. *)
+let test_the_folder_of_a_removed_review_goes_with_it () =
+  with_workspace @@ fun base_path ->
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
+  Fs_compat.mkdir_p masc_root;
+  let store = Store.create ~root:(Store.directory ~masc_dir:masc_root) in
+  let folder id =
+    let path =
+      Filename.concat (Filename.concat masc_root Masc.Verifier_review_execution.dirname) (digest_of store id 0) in
+    Fs_compat.mkdir_p path;
+    write (Filename.concat path "session.json") "{}";
+    path
+  in
+  let reviewed id ~days_ago =
+    ended_first Committed_and_told ~store ~verification_id:id;
+    let path = folder id in
+    written (record_file store id 0) ~days_ago;
+    path
+  in
+  let over = reviewed "vrf-over" ~days_ago:15 in
+  let recent = reviewed "vrf-recent" ~days_ago:13 in
+  let stuck = reviewed "vrf-stuck" ~days_ago:15 in
+  Unix.mkfifo (Filename.concat stuck "pipe") 0o600;
+  match Startup.prune_finished_verifier_reviews ~now ~base_path ~days:14 () with
+  | Error detail -> failwith detail
+  | Ok { removed_reviews; left } ->
+    assert (removed_reviews = 2);
+    assert (List.length left = 1);
+    assert (not (Sys.file_exists over));
+    assert (Sys.file_exists recent);
+    assert (Sys.file_exists stuck)
 
 (* The jobs whose name ends in [name] that pool workers have run. *)
 let jobs_on_the_pool name =
@@ -819,4 +1036,11 @@ let () =
   test_a_sweep_recovers_what_any_record_left ();
   test_a_review_starts_again_at_a_missing_record ();
   test_retained_commits_check_each_record_they_read ();
+  test_only_a_review_that_is_over_is_removed ();
+  test_what_a_stop_left_of_a_review_goes_next_time ();
+  test_a_review_with_a_recent_attempt_stays_whole ();
+  test_an_original_left_without_its_record_goes_next_time ();
+  test_a_group_stops_at_the_record_it_cannot_remove ();
+  test_an_unreadable_old_record_stays_and_the_others_go ();
+  test_the_folder_of_a_removed_review_goes_with_it ();
   print_endline "test_verifier_review_owner: all tests passed"

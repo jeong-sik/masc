@@ -218,7 +218,7 @@ type observation = { records : Record.t list; issues : observation_issue list }
 (* Unlike strict discovery, a verified file's malformed JSON or owner schema is
    reported alongside other records. Filesystem/durability errors and a valid
    claimed scope or key that differs from its physical name remain failures. *)
-let observe ~store ~scope ~keep =
+let fold_observed ?written_before ~store ~scope ~init ~f () =
   let* () = validate_identity ["scope",scope] in
   let field name = function
     | `Assoc fields -> (match List.assoc_opt name fields with
@@ -237,8 +237,8 @@ let observe ~store ~scope ~keep =
         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _ -> false)
         fields
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false in
-  let malformed seen = Ok {seen with issues=Malformed_owner_metadata :: seen.issues} in
-  let collect seen = function
+  let malformed (acc,issues) = Ok (acc,Malformed_owner_metadata :: issues) in
+  let collect ((acc,issues) as seen) = function
     | Lane_addon_store.Malformed_owner_json -> malformed seen
     | Published_owner_metadata (file_name,json) ->
       if identity_conflicts file_name json
@@ -246,12 +246,21 @@ let observe ~store ~scope ~keep =
       else (match field "scope" json, field "request_id" json with
        | Some _, Some request_id ->
          (match decode_record ~scope ~request_id json with
-           | Ok record -> Ok (if keep record then {seen with records=record :: seen.records} else seen)
+           | Ok record -> Ok (f acc record,issues)
            | Error _ -> malformed seen)
        | None, (Some _ | None) | Some _, None -> malformed seen) in
-  Lane_addon_store.fold_observed_tool_request_owner_metadata store ~scope
-    ~init:{records=[];issues=[]} ~f:collect
-  |> Result.map (fun seen -> {records=List.rev seen.records;issues=List.rev seen.issues})
+  Lane_addon_store.fold_observed_tool_request_owner_metadata ?written_before store ~scope
+    ~init:(init,[]) ~f:collect
+  |> Result.map (fun (acc,issues) -> acc,List.rev issues)
+  |> Result.map_error (fun detail -> Store_unavailable detail)
+
+let observe ~store ~scope ~keep =
+  let+ records,issues = fold_observed ~store ~scope ~init:[]
+      ~f:(fun records record -> if keep record then record :: records else records) () in
+  {records=List.rev records;issues}
+
+let remove ~store ~scope requests =
+  Lane_addon_store.remove_tool_requests store ~scope requests
   |> Result.map_error (fun detail -> Store_unavailable detail)
 
 module Published_reader = struct

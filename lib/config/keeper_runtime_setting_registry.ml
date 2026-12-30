@@ -1526,6 +1526,12 @@ let all =
       ~consumers:[ "Keeper_turn_checkpoint"; "Keeper_context_core"; "Keeper_official_client_host" ]
       ~category:Maintenance
       "Past checkpoints of a session kept beside the current one; 0 keeps none"
+  ; file_setting File_setting.completion_review_retention_days (Integer Number_unit.Days) display_int
+      ~range:(int_range ~min:1 ())
+      ~applies:After_restart
+      ~consumers:[ "Server_runtime_startup_maintenance" ]
+      ~category:Maintenance
+      "Days the record of a completion review stays after its verdict reached the Task"
   ; file_setting File_setting.webhook_retention_days (Integer Number_unit.Days) display_int
       ~range:(int_range ~min:1 ())
       ~consumers:[ "Server_retention" ]

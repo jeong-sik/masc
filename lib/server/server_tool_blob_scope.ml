@@ -132,6 +132,7 @@ let lane_addons =
         ; tree Lane_addon_store.exact_requests_directory
         ; tree Lane_addon_store.tool_request_owners_directory
         ; tree Lane_addon_store.tool_request_bodies_directory
+        ; no_reference Lane_addon_store.tool_request_removals_directory
         ; no_reference Lane_addon_store.observations_directory
         ; no_reference Lane_addon_store.preserved_directory
         ; no_reference Lane_addon_store.sequences_directory

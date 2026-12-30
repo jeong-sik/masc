@@ -1254,10 +1254,17 @@ type owner_metadata_observation =
    Only parsing of bytes that passed the same owned/durable read may become an
    individual issue; any filesystem or directory verification error remains
    an error for the entire observation. *)
-let fold_observed_tool_request_owner_metadata_with ~after_listing ~sync_file ~sync_parent t ~scope ~init ~f =
+let fold_observed_tool_request_owner_metadata_with ?written_before ~after_listing ~sync_file ~sync_parent t ~scope
+    ~init ~f =
   let* result = with_tool_request_owner_scope ~sync_parent t ~scope
     (fun ~owner_uid held names ->
-      after_listing (Fs_compat.owned_inventory_root_path held);
+      let directory = Fs_compat.owned_inventory_root_path held in
+      after_listing directory;
+      let asked name =
+        match written_before with
+        | None -> true
+        | Some time -> (Unix.lstat (Filename.concat directory name)).Unix.st_mtime < time
+      in
       let rec read acc = function
         | [] -> Ok acc
         | name :: rest ->
@@ -1268,6 +1275,7 @@ let fold_observed_tool_request_owner_metadata_with ~after_listing ~sync_file ~sy
             let stem = Filename.chop_suffix name ".json" in
             if not (String_util.is_lowercase_sha256_hex stem)
             then Error "observed original metadata filename is not a SHA-256 key"
+            else if not (asked name) then read acc rest
             else
               let* bytes = read_owned_tool_request_bytes ~sync_file ~sync_parent ~owner_uid held name in
               let record = try Published_owner_metadata (name, Yojson.Safe.from_string bytes)
@@ -1276,8 +1284,8 @@ let fold_observed_tool_request_owner_metadata_with ~after_listing ~sync_file ~sy
               read acc rest in
       read init names) in
   Ok (Option.value result ~default:init)
-let fold_observed_tool_request_owner_metadata t ~scope ~init ~f =
-  fold_observed_tool_request_owner_metadata_with ~after_listing:(fun _ -> ()) ~sync_file:Unix.fsync
+let fold_observed_tool_request_owner_metadata ?written_before t ~scope ~init ~f =
+  fold_observed_tool_request_owner_metadata_with ?written_before ~after_listing:(fun _ -> ()) ~sync_file:Unix.fsync
     ~sync_parent:Unix.fsync t ~scope ~init ~f
 
 let fold_tool_request_owner_inventory_all t ~init ~f =
@@ -1340,6 +1348,86 @@ let inventory_blocking ~label work =
   | Fs_compat.Eio_fiber ->
     let result = Systhread_host.run ~label blocking in
     Eio.Fiber.check (); result
+
+type tool_request_removal = { removed_digests : string list; not_removed : string list }
+
+let tool_request_removals_directory = "tool-request-removals"
+
+let tool_request_removal_path ~scope =
+  Filename.concat tool_request_removals_directory (Agent_core_sha256.hex scope ^ ".json")
+
+let removal_to_json groups =
+  `List (List.map (fun group ->
+    `List (List.map (fun (request_id, digest) -> `List [`String request_id; `String digest]) group)) groups)
+
+let removal_of_json json =
+  let each read = function
+    | `List items ->
+      List.fold_right (fun item rest -> let* rest = rest in let+ item = read item in item :: rest) items (Ok [])
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
+      Error "the list of original requests to remove is not a list" in
+  let request = function
+    | `List [`String request_id; `String digest] when String_util.is_lowercase_sha256_hex digest ->
+      Ok (request_id, digest)
+    | _ -> Error "the list of original requests to remove names no request" in
+  each (each request) json
+
+(* Every reader refuses a record whose body is gone, so the records go first,
+   and their removal is on the disk before the first body goes. A body does
+   not say whether a record named it, so what is to go is written down before
+   the first record goes and stays written until all of it is gone. *)
+let remove_tool_requests t ~scope groups =
+  inventory_blocking ~label:"addon-remove-original-requests" (fun () ->
+    with_tool_request_owner_serialization t ~scope (fun () ->
+      let plan = tool_request_removal_path ~scope in
+      let* begun =
+        let* json = load_record_with ~what:"list of original requests to remove" ~sync_file:Unix.fsync
+            ~sync_parent:Unix.fsync t plan in
+        Option.fold json ~none:(Ok []) ~some:removal_of_json in
+      let unlink relative =
+        match Unix.unlink (Filename.concat t.root relative) with
+        | () | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+        | exception Unix.Unix_error (error, _, _) ->
+          Error (relative ^ ": " ^ Unix.error_message error)
+      in
+      let sync namespace =
+        Filename.concat t.root (Filename.concat namespace (Agent_core_sha256.hex scope))
+        |> sync_existing_parent ~sync_parent:Directory_fsync.run
+      in
+      let rec remove_records digests = function
+        | [] -> digests, None
+        | (request_id, digest) :: later ->
+          match unlink (tool_request_owner_path ~scope ~request_id) with
+          | Ok () -> remove_records (digest :: digests) later
+          | Error detail -> digests, Some detail
+      in
+      match begun @ groups with
+      | [] -> Ok { removed_digests = []; not_removed = [] }
+      | _ :: _ as groups ->
+        let* () = save_record_with ~sync_parent:Directory_fsync.run t plan (removal_to_json groups) in
+        let digests, records_left =
+          List.fold_left
+            (fun (digests, left) group ->
+               let digests, stopped = remove_records digests group in
+               digests, Option.fold stopped ~none:left ~some:(fun detail -> detail :: left))
+            ([], []) groups
+        in
+        sync tool_request_owners_directory;
+        let removed_digests, bodies_left =
+          List.sort_uniq String.compare digests
+          |> List.partition_map (fun request_digest ->
+            match unlink (tool_request_body_path ~scope ~request_digest) with
+            | Ok () -> Either.Left request_digest
+            | Error detail -> Either.Right detail)
+        in
+        sync tool_request_bodies_directory;
+        let not_removed = List.rev records_left @ bodies_left in
+        let+ () =
+          match not_removed with
+          | [] -> remove_record_with ~sync_parent:Directory_fsync.run t plan
+          | _ :: _ -> Ok ()
+        in
+        { removed_digests; not_removed }))
 
 let prune_empty_tool_request_body_scopes t =
   inventory_blocking ~label:"addon-prune-empty-body-scopes" (fun () ->

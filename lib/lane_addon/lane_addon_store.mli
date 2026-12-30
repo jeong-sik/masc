@@ -118,6 +118,7 @@ val bindings_directory : string
 val actions_directory : string
 val exact_requests_directory : string
 val tool_request_owners_directory : string
+val tool_request_removals_directory : string
 val tool_request_bodies_directory : string
 (** The directories below {!root} that hold binding, action receipt, Exact
     request and original tool request records, and the request bodies those
@@ -318,7 +319,7 @@ type owner_metadata_observation =
   | Published_owner_metadata of string * Yojson.Safe.t
   | Malformed_owner_json
 val fold_observed_tool_request_owner_metadata :
-  t -> scope:string -> init:'a ->
+  ?written_before:float -> t -> scope:string -> init:'a ->
   f:('a -> owner_metadata_observation -> ('a, string) result) ->
   ('a, string) result
 (** Observe the same scope, one record at a time, through the same owned,
@@ -326,7 +327,9 @@ val fold_observed_tool_request_owner_metadata :
     with the same rules for [f]. Only a JSON parse failure after
     a verified read is represented as an individual [Malformed_owner_json];
     filesystem, sync, ownership, unknown-entry and membership failures reject
-    the whole observation. This partial view grants no execution authority. *)
+    the whole observation. This partial view grants no execution authority.
+    With [written_before], a record whose file was written at or after that
+    time is not read. *)
 val fold_tool_request_owner_inventory_all :
   t ->
   init:'a ->
@@ -341,6 +344,27 @@ val fold_tool_request_owner_inventory_all :
     fold. Scope membership is checked again before return; individual scope
     reads are serialized, not one cross-scope atomic snapshot. No Keeper
     metadata/profile list is needed and no state is created. *)
+type tool_request_removal =
+  { removed_digests : string list
+        (** The digests of the requests whose record and body are gone. *)
+  ; not_removed : string list
+        (** Each file that could not be removed, with why. *)
+  }
+
+val remove_tool_requests : t -> scope:string -> (string * string) list list ->
+  (tool_request_removal, string) result
+(** Remove these requests, each given as its request ID and the digest its
+    record names, in groups: the records of a group in the order given, up to
+    the first that cannot be removed, then the bodies of the ones whose record
+    is gone. No reader finds a record without its body.
+
+    What is to go is written to [tool-request-removals/<scope digest>.json]
+    before the first record goes, and that file goes last. A call finishes what
+    an earlier one began and did not, so call it with no groups too. A file
+    that is already gone counts as removed.
+
+    All of it runs under one hold of the scope's serializer. The caller answers
+    for the requests being over and for no other record naming the same body. *)
 val prune_empty_tool_request_body_scopes : t -> (int, string) result
 (** Remove empty 64-hex scope directories under [tool-request-bodies] using
     [rmdir] (never recursively). Returns [Ok 0] when [tool-request-bodies] is
@@ -477,7 +501,7 @@ module For_testing : sig
     f:('a -> file_name:string -> Yojson.Safe.t -> ('a, string) result) ->
     ('a, string) result
   val fold_observed_tool_request_owner_metadata :
-    after_listing:(string -> unit) -> sync_file:(Unix.file_descr -> unit) ->
+    ?written_before:float -> after_listing:(string -> unit) -> sync_file:(Unix.file_descr -> unit) ->
     sync_parent:(Unix.file_descr -> unit) -> t -> scope:string -> init:'a ->
     f:('a -> owner_metadata_observation -> ('a, string) result) ->
     ('a, string) result

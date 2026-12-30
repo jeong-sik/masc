@@ -460,7 +460,12 @@ not run a provider. Discovery reads a scope as a whole and fails it on one
 record it cannot read, so the `fresh state` line names the scope's owner
 records and request bodies that exist. A completion review reads its own
 attempts by name instead, so a record it cannot read stops that review and no
-other. A scope that no consumer of the build reads
+other. The server start removes a completion review whose verdict reached its
+Task more than `maintenance.completion_review_retention_days` ago, 14 by
+default. It writes what it removes to
+`.masc/lane-addons/tool-request-removals/<scope digest>.json` first, and the
+next start finishes a removal that was cut short. A scope that no consumer of
+the build reads
 (`Server_tool_request_consumer`) is refused the same way.
 
 ### Lane Add-on exact requests

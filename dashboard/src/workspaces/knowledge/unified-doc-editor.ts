@@ -696,7 +696,8 @@ export function ArtifactDraftEditor({
     },
   ): Promise<'saved' | 'conflict' | 'error'> => {
     const cur = draftRef.current
-    if (!cur || ops.length === 0) return 'error'
+    if (!cur || cur.target.artifact_id !== artifactId || cur.target.generation !== draft?.target.generation
+      || ops.length === 0) return 'error'
     const saveAnswered = beginArtifactSave(artifactId)
     setSaveError(null)
     try {
@@ -717,6 +718,8 @@ export function ArtifactDraftEditor({
         }
         return 'error'
       }
+      if (draftRef.current?.target.artifact_id !== artifactId
+        || draftRef.current.target.generation !== cur.target.generation) return 'error'
       if (!res.ok) {
         setSaveError(res.error.message)
         return 'error'
@@ -910,7 +913,7 @@ export function ArtifactDraftEditor({
     } finally {
       saveAnswered()
     }
-  }, [artifactId, applyDraftView, loadOrOpen, syncFromServer])
+  }, [artifactId, draft?.target.generation, applyDraftView, loadOrOpen, syncFromServer])
 
   // Keep the queue across saves, but never append the next file to a new generation.
   const mediaUpload = useWorkspaceMediaComposer({

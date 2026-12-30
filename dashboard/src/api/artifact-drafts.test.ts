@@ -247,6 +247,8 @@ describe('artifact-drafts API helpers & decoders', () => {
     expect(
       decodeDraftSaveResult({
         status: 'saved',
+        target: { artifact_id: ART_ID, generation: generateUuidV7() },
+        expected: 1, request: generateUuidV7(), next_request_id: generateUuidV7(),
         rev: 2,
         blocks: [],
         merged: [123],

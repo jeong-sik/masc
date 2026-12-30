@@ -19,7 +19,8 @@ import {
   type DocumentFormat,
 } from './attachments'
 import { isRecord } from '../lib/type-guards'
-import { asSafeInt } from '../lib/json-coerce'
+import { asCount, asSafeInt } from '../lib/json-coerce'
+import { isCanonicalUuidV7 } from '../lib/uuid'
 
 export interface DraftTarget {
   readonly artifact_id: string
@@ -105,6 +106,9 @@ export interface DraftBlockConflict {
 export type DraftSaveResult =
   | {
       readonly status: 'saved'
+      readonly target: DraftTarget
+      readonly expected: number
+      readonly request: string
       readonly rev: number
       readonly blocks: readonly DraftBlock[]
       readonly merged: readonly string[]
@@ -1115,29 +1119,31 @@ export function decodeDraftSaveResult(raw: unknown): DraftSaveResult | null {
   if (!isRecord(raw)) return null
   switch (raw.status) {
     case 'saved': {
-      const rev = asSafeInt(raw.rev)
-      if (rev === null || !Array.isArray(raw.blocks)) return null
+      const target = decodeTarget(raw.target)
+      const expected = asCount(raw.expected)
+      const rev = asCount(raw.rev)
+      const { request, next_request_id } = raw
+      if (!target || !isCanonicalUuidV7(target.generation)
+        || !isCanonicalUuidV7(request) || !isCanonicalUuidV7(next_request_id)
+        || request === next_request_id
+        || expected === null || rev === null || rev <= expected
+        || !Array.isArray(raw.blocks) || !Array.isArray(raw.merged)
+        || (raw.ok !== undefined && raw.ok !== true) || raw.error !== undefined || raw.errors !== undefined
+        || raw.conflicts !== undefined) return null
+      const seen = new Set<string>()
       const blocks: DraftBlock[] = []
-      for (const b of raw.blocks) {
-        const dec = decodeDraftBlock(b)
-        if (!dec) return null
-        blocks.push(dec)
+      for (const item of raw.blocks) {
+        const block = decodeDraftBlock(item)
+        if (!block || !isCanonicalUuidV7(block.id) || seen.has(block.id) || block.rev !== rev) return null
+        seen.add(block.id)
+        blocks.push(block)
       }
-      const merged: string[] = []
-      if (raw.merged !== undefined) {
-        if (!Array.isArray(raw.merged)) return null
-        for (const item of raw.merged) {
-          if (typeof item !== 'string') return null
-          merged.push(item)
-        }
+      const merged = new Set<string>()
+      for (const id of raw.merged) {
+        if (!isCanonicalUuidV7(id) || !seen.has(id) || merged.has(id)) return null
+        merged.add(id)
       }
-      return {
-        status: 'saved',
-        rev,
-        blocks,
-        merged,
-        next_request_id: asStr(raw.next_request_id) ?? generateUuidV7(),
-      }
+      return { status: 'saved', target, expected, request, rev, blocks, merged: [...merged], next_request_id }
     }
     case 'conflict': {
       const current_rev = asSafeInt(raw.current_rev)
@@ -1148,14 +1154,12 @@ export function decodeDraftSaveResult(raw: unknown): DraftSaveResult | null {
         if (!dec) return null
         conflicts.push(dec)
       }
+      if (!Array.isArray(raw.merged)) return null
       const merged: DraftBlock[] = []
-      if (raw.merged !== undefined) {
-        if (!Array.isArray(raw.merged)) return null
-        for (const m of raw.merged) {
-          const dec = decodeDraftBlock(m)
-          if (!dec) return null
-          merged.push(dec)
-        }
+      for (const m of raw.merged) {
+        const dec = decodeDraftBlock(m)
+        if (!dec) return null
+        merged.push(dec)
       }
       return { status: 'conflict', current_rev, conflicts, merged }
     }
@@ -1268,15 +1272,61 @@ export async function fetchArtifactDraft(
   return ok(view)
 }
 
+interface DraftSaveCommand {
+  readonly target: DraftTarget
+  readonly expected: number
+  readonly request: string
+  readonly ops: readonly DraftAuthorOp[]
+  readonly answering?: string | null
+}
+
+function confirmsSave(
+  artifactId: string,
+  submitted: DraftSaveCommand,
+  receipt: Extract<DraftSaveResult, { status: 'saved' }>,
+): boolean {
+  if (receipt.target.artifact_id !== artifactId || receipt.target.artifact_id !== submitted.target.artifact_id
+    || receipt.target.generation !== submitted.target.generation || receipt.request !== submitted.request
+    || receipt.expected !== submitted.expected || submitted.ops.length === 0) return false
+  // The journal stores each touched block still present after the batch once.
+  // Deleted blocks have no replacement body. Only updates can be auto-merged.
+  const survivors = new Set<string>()
+  const parents = new Map<string, string | null>()
+  const updates = new Set<string>()
+  for (const op of submitted.ops) {
+    if (op.op === 'delete') survivors.delete(op.id)
+    else survivors.add(op.id)
+    if (op.op === 'insert' || op.op === 'move') parents.set(op.id, op.at.parent)
+    if (op.op === 'update') updates.add(op.id)
+  }
+  return receipt.blocks.length === survivors.size
+    && receipt.blocks.every(block => survivors.has(block.id)
+      && (!parents.has(block.id) || block.parent === parents.get(block.id)))
+    && receipt.merged.every(id => updates.has(id))
+}
+
+function matchesRefusal(status: number | null, result: DraftSaveResult, submitted: DraftSaveCommand): boolean {
+  switch (result.status) {
+    case 'saved': return false
+    case 'invalid': return status === 400
+    case 'unavailable':
+    case 'commit_uncertain': return status === 503
+    case 'generation_changed':
+      return status === 409 && result.target.artifact_id === submitted.target.artifact_id
+        && isCanonicalUuidV7(result.target.generation) && result.target.generation !== submitted.target.generation
+    case 'conflict': {
+      const submittedIds = new Set(submitted.ops.map(op => op.id))
+      const updates = new Set(submitted.ops.filter(op => op.op === 'update').map(op => op.id))
+      return status === 409 && result.current_rev >= submitted.expected && result.conflicts.length > 0
+        && result.conflicts.every(c => submittedIds.delete(c.block))
+        && result.merged.every(b => b.rev === result.current_rev && updates.has(b.id) && submittedIds.delete(b.id))
+    }
+  }
+}
+
 export async function saveArtifactDraft(
   artifactId: string,
-  payload: {
-    readonly target: DraftTarget
-    readonly expected: number
-    readonly request: string
-    readonly ops: readonly DraftAuthorOp[]
-    readonly answering?: string | null
-  },
+  payload: DraftSaveCommand,
   signal?: AbortSignal,
 ): Promise<Result<DraftSaveResult, ApiError>> {
   const body = {
@@ -1299,13 +1349,13 @@ export async function saveArtifactDraft(
     },
   )
   if (!res.ok) {
-    const decodedConflict = res.error.body !== undefined ? decodeDraftSaveResult(res.error.body) : null
-    if (decodedConflict && decodedConflict.status !== 'saved') return ok(decodedConflict)
+    const refusal = decodeDraftSaveResult(res.error.body)
+    if (refusal && matchesRefusal(res.error.status, refusal, payload)) return ok(refusal)
     return res
   }
   const decoded = decodeDraftSaveResult(res.value)
-  if (!decoded) {
-    return err(decodeFailed('초안 저장 응답을 해석할 수 없습니다.'))
+  if (!decoded || decoded.status !== 'saved' || !confirmsSave(artifactId, payload, decoded)) {
+    return err(decodeFailed('이 요청의 저장 결과를 확인할 수 없습니다. 최신 초안을 확인하세요.'))
   }
   return ok(decoded)
 }

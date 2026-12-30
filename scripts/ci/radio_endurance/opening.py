@@ -100,9 +100,20 @@ class Demonstration(PanelTurns):
         zero=_kst_ts(2,0)
         self.now=zero
         snapshots=[]
+        # Open the scheduled shift. Raw segment insertions alone cannot put a host on duty.
+        channel=self.cfg_live.station.channel("main")
+        def shift():
+            host,row,_,_=self.air.effective_host(channel,self.now,self.cfg_live.station.tz())
+            return dict(host=host,active=self.air._presenter_on_air(channel,host,row),slot=row["status"] if row else None)
+        before=shift()
+        await self.air.tick()
+        live=shift()
+        print("host before/after the opening tick",before,live)
+        self.assertTrue(live["active"])
+        key=self.air._programme_key(channel,self.now)
         def pick(delta,secs,track):
             part=self.store.enqueue_segment(channel="main",kind=SegmentKind.TRACK,duration=secs,
-                                              speaker="station",track_id=track,now=zero+delta)
+                                              speaker="station",track_id=track,programme_key=key,now=zero+delta)
             self.assertTrue(self.store.start_segment(part["id"],zero+delta,fill=FillSource.STANDBY))
             return part["id"]
         async def snapshot(total,ref):
@@ -142,6 +153,8 @@ class Demonstration(PanelTurns):
         await self.call("guest-c","radio_panel_reply",ask_id=invite["ask_id"],decision="accept",
                         text=lines[1],consent=True)
         choices=await self.panel_choices()
+        if "panel_followup" not in choices:
+            print("desk state",json.dumps((await self.call("host-a","radio_status",channel="main",discussion=True))["channel"],ensure_ascii=False))
         prep=choices["panel_followup"]
         self.assertNotIn("panel_comment",choices)
         self.assertEqual(prep["basis"],"prepared")
@@ -180,7 +193,7 @@ class Demonstration(PanelTurns):
         self.assertEqual([i["text"] for i in voices],lines)
         self.assertEqual(self.store.count_open_panel_asks(),0)
         self.assertFalse(self.store.queued_segments())
-        result={"version":tag,"snapshots":snapshots,"spoken_at":played[0]["started_at"]-zero,
+        result={"version":tag,"shift":[before,live],"snapshots":snapshots,"spoken_at":played[0]["started_at"]-zero,
                 "scenario":"Whole seconds from the submitted, reviewed and aired opening. Two simulated station tracks, no music in the audio. New fictional dialogue.",
                 "source":"https://www.subpop.com/releases/beach_house/depression_cherry","prepared":prep.get("guidance"),"offers":sorted(k for k in options if k.startswith("panel_")),
                 "invited":2,"open":self.store.count_open_panel_asks(),"playing":[p["text"] for p in played],"status":states,

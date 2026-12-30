@@ -460,9 +460,11 @@ let test_a_login () =
   let store = says (Begun { login = "l1" }) store in
   let address = Wire_model_login.Page { address = Some page; code = None } in
   let store, sent = Models_joining.login_told ~attempt:1 address store in
-  Alcotest.check requests "its page is opened" [ Open_page page ] sent;
+  Alcotest.check requests "a page hint opens nothing" [] sent;
   let store, sent = Models_joining.login_told ~attempt:1 address store in
-  Alcotest.check requests "once" [] sent;
+  Alcotest.check requests "repeated hints open nothing either" [] sent;
+  Alcotest.check requests "Tab opens the link on the screen" [ Open_page page ]
+    (snd (press [ plain Tab ] store));
   let write sequence input =
     Models_request.Write_to_login { attempt = 1; sequence; login = "l1"; input }
   in
@@ -498,7 +500,17 @@ let test_a_login_that_shows_a_code () =
   let store = says (Begun { login = "l1" }) (fst (claude_login ())) in
   Alcotest.(check bool) "what the client asks for can be written" true
     (Models_store.types_text store);
-  let store = says (Page { address = Some page; code = Some "WXYZ-12345" }) store in
+  let guide = Option.get (External_url.of_string "https://example.test/help") in
+  let store = says (Page { address = Some guide; code = None }) store in
+  let store, sent = Models_joining.login_told ~attempt:1
+      (Page { address = Some page; code = Some "WXYZ-12345" }) store in
+  Alcotest.check requests "a device hint opens nothing" [] sent;
+  let tab = plain Tab in
+  let back = { tab with mods = { tab.mods with shift = true } } in
+  Alcotest.check requests "copy the page named with the code"
+    [ Copy (page :> string) ] (snd (press [ back ] store));
+  Alcotest.check requests "only Tab opens the page" [ Open_page page ]
+    (snd (press [ plain Tab ] store));
   Alcotest.(check bool) "a code is written on its page, and nothing here" false
     (Models_store.types_text store);
   let _, sent = press [ enter ] store in

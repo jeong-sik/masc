@@ -96,7 +96,7 @@ val page_of : t -> External_url.t option
 (** The page a person needs: where a key is made, or where to sign in. *)
 
 val page : address:External_url.t option -> code:string option -> login -> login
-(** Where to sign in. The first address stays: a client can write it again in
-    part. *)
+(** Remember a link without opening it. The address supplied with a
+    device code takes precedence over an earlier link. *)
 
 val failed : Say.t -> login -> login

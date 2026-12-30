@@ -290,55 +290,18 @@ let test_oauth_auto_open_input_and_event_reads () =
   Alcotest.(check string) "setup login key JSON (exact 2 fields)"
     {|{"kind":"key","key":"enter"}|}
     (Yojson.Safe.to_string (Cmd.post_request_body key_req));
-  (* 2. Setup_login_output auto-opens first https:// URL once & deduplicates subsequent URLs *)
+  (* A page is a hint derived from program output. Only [o] opens it. *)
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
-  let m1, out1_cmds =
-    Update.step ~now:t0 m0
-      (Msg.Setup_login_output
-         {
-           epoch = m0.epoch;
-           attempt = m0.runtime.setup_login_attempt;
-           text = "Visit https://auth.example.com/device Code: WXYZ-4321";
-           auth_url = External_url.of_string "https://auth.example.com/device";
-           device_code = Some "WXYZ-4321";
-         })
-  in
-  Alcotest.(check (option string)) "setup_login_auth_url recorded"
-    (Some "https://auth.example.com/device")
-    (m1.runtime.setup_login_auth_url :> string option);
-  Alcotest.(check (option string)) "setup_login_device_code recorded"
-    (Some "WXYZ-4321") m1.runtime.setup_login_device_code;
-  Alcotest.(check bool) "first Setup_login_output emits Open_external_url" true
-    (List.exists
-       (function
-         | Cmd.Open_external_url url ->
-             String.equal (url :> string) "https://auth.example.com/device"
-         | _ -> false)
-       out1_cmds);
-  let _, out2_cmds =
-    Update.step ~now:t1 m1
-      (Msg.Setup_login_output
-         {
-           epoch = m1.epoch;
-           attempt = m1.runtime.setup_login_attempt;
-           text = "Repeated https://auth.example.com/other";
-           auth_url = External_url.of_string "https://auth.example.com/other";
-           device_code = None;
-         })
-  in
-  Alcotest.(check int) "subsequent Setup_login_output does not re-open browser" 0
-    (List.length out2_cmds);
-  (* 3. Setup_login_input_ready is a post-write ack (no auto-open loop); [e] in the account overlay opens input modal; terminal 'interrupted'/'complete' closes modal *)
   let m_running, _ =
     Update.step ~now:t0
-      { m1 with nav = { m1.nav with overlay = Some Nav.Account } }
+      { m0 with nav = { m0.nav with overlay = Some Nav.Account } }
       (Msg.Http_reply
          {
-           epoch = m1.epoch;
+           epoch = m0.epoch;
            reply =
              Msg.Reply_setup_login_receipt
                {
-                 origin = Msg.Login_stream { attempt = m1.runtime.setup_login_attempt };
+                 origin = Msg.Login_stream { attempt = m0.runtime.setup_login_attempt };
                  result =
                    Ok
                   {
@@ -352,6 +315,37 @@ let test_oauth_auto_open_input_and_event_reads () =
                };
          })
   in
+  let opens cmds =
+    List.filter_map (function Cmd.Open_external_url url -> Some (url :> string) | _ -> None) cmds
+  in
+  let show (m : Model.t) address device_code =
+    Update.step ~now:t1 m
+      (Msg.Setup_login_output {
+          epoch = m.epoch; attempt = m.runtime.setup_login_attempt; text = "hint";
+          auth_url = External_url.of_string address; device_code;
+        })
+  in
+  let open_page m = opens (snd (Update.step ~now:t1 m (Msg.Key_event (char_key "o")))) in
+  let guide = "https://example.test/help" and page = "https://auth.example.com/device" in
+  let informed, cmds = show m_running guide None in
+  Alcotest.(check (list string)) "no automatic guide" [] (opens cmds);
+  let informed, cmds = show informed page (Some "WXYZ-4321") in
+  Alcotest.(check (list string)) "no automatic verification page" [] (opens cmds);
+  Alcotest.(check (option string)) "the code is still shown" (Some "WXYZ-4321")
+    informed.runtime.setup_login_device_code;
+  let informed, cmds = show informed guide None in
+  Alcotest.(check (list string)) "no automatic repeat" [] (opens cmds);
+  Alcotest.(check (list string)) "o opens exactly the page of the code" [ page ] (open_page informed);
+  let runtime = informed.runtime in
+  List.iter
+    (fun runtime ->
+      Alcotest.(check (list string)) "no stale login link" []
+        (open_page { informed with runtime }))
+    [ { runtime with setup_login_stream_lost = true };
+      { runtime with setup_login_cancelling = true };
+      snd (Runtime_accounts_store.begin_setup_login runtime);
+      { runtime with setup_login = None } ];
+  (* Input delivery and completion belong to the active login. *)
   let m_ack_ready, ack_ready_cmds =
     Update.step ~now:t0 m_running
       (Msg.Setup_login_input_ready

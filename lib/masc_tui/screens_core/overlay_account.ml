@@ -122,7 +122,7 @@ let login_keys (runtime : Runtime_state.t) =
   | None -> []
   | Some login_id ->
       let page =
-        if not runtime.setup_login_stream_lost && Option.is_some runtime.setup_login_auth_url then
+        if Option.is_some (Runtime_accounts_store.setup_login_page runtime) then
           [ Say.make ~ko:"[o] 페이지" ~en:"[o] Page" ]
         else []
       in

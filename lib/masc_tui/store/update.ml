@@ -683,27 +683,10 @@ let step_raw ~now (m : Model.t) = function
           && Runtime_accounts_store.is_current_setup_login_attempt ~attempt m.runtime)
       then (m, [])
       else
-        let prev_url = m.runtime.setup_login_auth_url in
         let runtime =
-          Runtime_accounts_store.apply_setup_login_output ~text ~auth_url ~device_code
-            m.runtime
+          Runtime_accounts_store.apply_setup_login_output ~text ~auth_url ~device_code m.runtime
         in
-        let m1 = { m with runtime } in
-        (match (prev_url, runtime.setup_login_auth_url) with
-        | None, Some url ->
-            let toast =
-              match runtime.setup_login_device_code with
-              | Some code ->
-                  Say.make
-                    ~ko:("CLI 인증 URL 브라우저로 열기 (코드: " ^ code ^ ")")
-                    ~en:("Opening CLI login URL in browser (code: " ^ code ^ ")")
-              | None ->
-                  Say.make ~ko:"CLI 인증 URL 브라우저로 여는 중"
-                    ~en:"Opening CLI login URL in browser"
-            in
-            ( Model.with_toast ~now ~level:Model.Toast_info toast m1
-            , [ Cmd.Open_external_url url ] )
-        | Some _, (Some _ | None) | None, None -> (m1, []))
+        ({ m with runtime }, [])
   | Msg.Setup_login_input_ready { epoch; attempt; login_id } ->
       if Epoch.is_current ~current:m.epoch ~reply:epoch
          && Runtime_accounts_store.is_current_setup_login_attempt ~attempt m.runtime

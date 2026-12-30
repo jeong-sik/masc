@@ -53,6 +53,9 @@ val apply_setup_login_output :
   Runtime_state.t ->
   Runtime_state.t
 
+val setup_login_page : Runtime_state.t -> External_url.t option
+(** Offered for an explicit open only while the login is active and connected. *)
+
 val may_send_setup_login_input : login_id:string -> Runtime_state.t -> bool
 
 val mark_setup_login_input_ready : bool -> Runtime_state.t -> Runtime_state.t

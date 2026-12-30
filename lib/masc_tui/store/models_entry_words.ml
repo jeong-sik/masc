@@ -36,8 +36,8 @@ let about_login { id; address; code; failed; delivery; _ } =
         | None -> []
         | Some _ ->
             [
-              calm ~ko:"브라우저에서 로그인하세요. 필요하면 Tab으로 페이지를 여세요."
-                ~en:"Sign in using your browser. Press Tab to open the page if needed.";
+              calm ~ko:"주소를 확인하고 Tab으로 로그인 페이지를 여세요."
+                ~en:"Check the address and press Tab to open the login page.";
             ]
       in
       match code, address with

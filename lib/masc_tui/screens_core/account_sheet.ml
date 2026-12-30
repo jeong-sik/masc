@@ -135,16 +135,19 @@ let login lang session (runtime : Runtime_state.t) =
            | Some _ -> say lang ~ko:"진행 중인 CLI 로그인" ~en:"Active CLI login"
            | None -> say lang ~ko:"CLI 로그인" ~en:"CLI login"
          in
-         let where =
-           match (runtime.setup_login_device_code, runtime.setup_login_auth_url) with
-           | Some code, _ -> " · code=" ^ code
-           | None, Some url -> " · " ^ (url :> string)
-           | None, None -> ""
+         let code =
+           Option.fold ~none:"" ~some:(fun value -> " · code=" ^ value) runtime.setup_login_device_code
          in
-         Text
-           ( Accent
-           , Printf.sprintf "%s: %s [%s] (%s)%s" name receipt.integration_id receipt.status
-               receipt.login_id where ))
+         let state =
+           Text (Accent, Printf.sprintf "%s: %s%s [%s] (%s)" name receipt.integration_id code
+                   receipt.status receipt.login_id)
+         in
+         match Runtime_accounts_store.setup_login_page runtime with
+         | Some page ->
+             let label = say lang ~ko:"[o] 주소 확인 후 열기" ~en:"[o] Review and open" in
+             [ state; Text (Accent, label ^ " · " ^ (page :> string)) ]
+         | None -> [ state ])
+  |> Option.value ~default:[]
 
 (* {1 The accounts of this person} *)
 
@@ -394,7 +397,7 @@ let of_model (model : Model.t) =
     identity lang session store
     @ Option.to_list (auth_error lang session)
     @ token_change lang store
-    @ Option.to_list (login lang session model.runtime)
+    @ login lang session model.runtime
     @ [ Section (say lang ~ko:"내 모델 계정" ~en:"My model accounts") ]
   in
   let list, cursor = own_accounts lang session store in

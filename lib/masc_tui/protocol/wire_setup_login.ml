@@ -10,6 +10,12 @@ let setup_login_status_path ~login_id =
 let setup_login_input_path ~login_id = setup_login_status_path ~login_id ^ "/input"
 let setup_login_cancel_path ~login_id = setup_login_status_path ~login_id ^ "/cancel"
 
+let hint_address ~previous ~address ~code =
+  match previous, address, code with
+  | _, Some page, Some _ -> Some page
+  | None, _, _ -> address
+  | Some _, None, _ | Some _, Some _, None -> previous
+
 type control = Input | Cancel
 
 (* A closed three-field receipt. In particular do not accept contradictory

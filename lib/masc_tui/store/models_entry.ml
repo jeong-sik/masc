@@ -152,7 +152,7 @@ let page_of t =
 let page ~address ~code login =
   {
     login with
-    address = (match login.address with Some _ -> login.address | None -> address);
+    address = Wire_setup_login.hint_address ~previous:login.address ~address ~code;
     code = (match code with Some _ -> code | None -> login.code);
   }
 

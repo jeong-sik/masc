@@ -2462,6 +2462,62 @@ let test_tools_in_one_second () =
     [summary; full]
 ;;
 
+let test_command_results_in_trust () =
+  with_tool_rows @@ fun config name trace _ _ _ ->
+  let module Command = Masc.Keeper_command_result in
+  let open Yojson.Safe.Util in
+  let meta = make_meta name in
+  let command =
+    Alcotest.testable
+      (fun ppf result -> Format.pp_print_string ppf (Yojson.Safe.to_string (Command.to_json result)))
+      ( = )
+  in
+  let check ?(tool_name = "Execute") ?(wire_outcome = Tool_result.Ok)
+      ?(disposition = Tool_result.Completed ()) ?evidence ?fact task_id expected severity =
+    let fields = Option.value evidence
+        ~default:(List.map Command.evidence_field (Option.to_list expected)) in
+    (* Deliberately contradict the producer evidence with a zero exit in the output. *)
+    Masc.Keeper_tool_call_log.log_call ~keeper_name:name ~trace_id:trace ~keeper_turn_id:4
+      ~task_id ~tool_name ~input:(`Assoc [ "command", `String "private-input" ])
+      ~output_text:{|{"status":{"kind":"exit","code":0},"output":"private-output"}|}
+      ~duration_ms:3. ~wire_outcome ~disposition ~execution_evidence:(`Assoc fields)
+      ~on_committed:(fun () -> ()) ();
+    let full = (K.observe_status ~config ~meta).trust in
+    let public = K.summary_json ~words:false ~config ~meta in
+    let latest = member "latest_tool_call" full in
+    Alcotest.(check (option command)) (task_id ^ " retains producer evidence") expected
+      (Command.of_evidence ~tool:tool_name (Some latest));
+    let event = full |> member "causal_timeline" |> to_list
+      |> List.find (fun event -> member "task_id" event = `String task_id) in
+    List.iter (fun event ->
+      Alcotest.(check string) "same recorded operation" task_id (member "task_id" event |> to_string);
+      Alcotest.(check string) task_id severity (member "severity" event |> to_string);
+      Option.iter (fun data ->
+        Alcotest.(check bool) (task_id ^ " reports observed value") true
+          (String_util.contains_substring (member "summary" event |> to_string) data)) fact;
+      Alcotest.(check bool) "no input, output or background receipt address" false
+        (String_util.contains_substring (Yojson.Safe.to_string event) "private-"))
+      [ event; member "latest_causal_event" full; member "latest_causal_event" public ]
+  in
+  let zero = Command.Process (Unix.WEXITED 0) in
+  check "clean-exit" (Some zero) "ok";
+  check ~tool_name:"tool_execute" ~fact:"124" "exit-124" (Some (Process (Unix.WEXITED 124))) "bad";
+  check ~fact:"37.5" "deadline" (Some (Timed_out (Named_by_caller 37.5))) "bad";
+  check ~fact:"SIGTERM" "signal" (Some (Process (Unix.WSIGNALED Sys.sigterm))) "bad";
+  check "pending" (Some (Started "private-receipt")) "warn";
+  check "uncertain" (Some Effect_unknown) "warn";
+  check ~evidence:[] "absent" (Some Unknown) "warn";
+  check ~evidence:[ Command.evidence_field zero; Command.evidence_field Unknown ]
+    "ambiguous" (Some Unknown) "warn";
+  check ~wire_outcome:Tool_result.Error ~fact:(Process_exit_text.of_status (Unix.WEXITED 0))
+    "lost-reply" (Some zero) "bad";
+  check ~wire_outcome:Tool_result.Unknown "unconfirmed-reply" (Some zero) "warn";
+  check ~disposition:(Tool_result.Failed Tool_result.Runtime_failure) "failed-call" (Some zero) "bad";
+  check ~disposition:(Tool_result.Deferred ()) "deferred-call" (Some zero) "warn";
+  check ~tool_name:"Read" ~evidence:[ Command.evidence_field (Process (Unix.WEXITED 1)) ]
+    "unrelated" None "ok"
+;;
+
 let test_latest_outside_global_tail () =
   with_tool_rows @@ fun _ name _ append _ observe ->
   append name "own" 1_700_000_000.;
@@ -4012,6 +4068,8 @@ let () =
         ; Alcotest.test_case "turn boundary at equal timestamps" `Quick (test_calls_tie_across_turns 0.)
         ; Alcotest.test_case "turn boundary at equal subsecond timestamps" `Quick (test_calls_tie_across_turns 0.125)
         ; Alcotest.test_case "same-second tool calls" `Quick test_tools_in_one_second
+        ; Alcotest.test_case "command receipts in detailed status and public trust"
+            `Quick test_command_results_in_trust
         ; Alcotest.test_case "use only Keeper ids for timeline calls" `Quick test_only_keeper_turn_ids
         ; Alcotest.test_case "an out of range timestamp affects one Keeper" `Quick test_tool_time_isolation
         ; Alcotest.test_case "projector failure leaves the index alone" `Quick test_projector_does_not_rebuild

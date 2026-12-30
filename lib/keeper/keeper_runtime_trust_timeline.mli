@@ -34,7 +34,11 @@ val tool_time : Yojson.Safe.t -> float option
 
 val timeline_call : Yojson.Safe.t -> (timeline_call, string) result
 (** Retain only timeline fields and the explicit Keeper and trace identity.
-    Raw inputs, outputs and private envelope references are excluded. *)
+    For completed Execute calls, success requires an observed zero exit
+    and a confirmed reply. A background start or missing evidence leaves
+    the command unsettled. A failed reply preserves the process status.
+    Exclude receipt addresses, raw input and output, and private envelope
+    references from the event. *)
 
 (** The events below keep a row whose recorded time is missing, repeated or
     outside the calendar. A decision's or a receipt's time must also be after

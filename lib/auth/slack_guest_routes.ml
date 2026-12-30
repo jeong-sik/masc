@@ -23,10 +23,15 @@ type guest_asks =
   | Asks of Outside_text_laws.effect_kind list
   | Asks_unread
 
+type mention_list =
+  { channel_ids : string list
+  ; member_ids : string list
+  }
+
 type path_state =
   | Path_open of
       { patch_id : string
-      ; mention_list : bool
+      ; mention_list : mention_list option
       ; asks : guest_asks
       ; reviewed : bool
       }
@@ -43,6 +48,15 @@ type guest =
   ; user_id : string
   }
 
+type profile =
+  { user_id : string
+  ; team_id : string option
+  ; display_name : string option
+  ; real_name : string option
+  ; handle : string option
+  ; bot : bool
+  }
+
 type t =
   { login : Login_routes.t
   ; may_change : Authz_state.t -> Authz_browser_session.signed_in -> Engine_name.t -> bool
@@ -51,11 +65,14 @@ type t =
   ; open_path : author:User_id.t -> Engine_name.t -> (unit, path_refusal) result
   ; path_state : Engine_name.t -> path_state
   ; guest_name : guest -> string option
+  ; channel_name : Engine_name.t -> channel_id:string -> string option
+  ; profiles : Engine_name.t -> user_ids:string list -> profile list
   ; app_name : Engine_name.t -> string option
   }
 
 let path = "/api/v1/auth/keepers/slack-guests"
 let entry_prefix = path ^ "/"
+let profiles_path = "/api/v1/auth/keepers/slack-profiles"
 let code_path = "/api/v1/auth/keepers/slack-guest-codes"
 let code_entry_prefix = code_path ^ "/"
 let keeper_member = "keeper"
@@ -63,6 +80,9 @@ let team_member = "team_id"
 let slack_user_member = "slack_user_id"
 let grant_id_member = "grant_id"
 let revocation_pending_member = "revocation_pending"
+let let_in_at_member = "let_in_at_ms"
+let display_name_member = "display_name"
+let profiles_member = "profiles"
 let code_member = "code"
 let app_name_member = "app_name"
 let expires_at_ms_member = "expires_at_ms"
@@ -288,8 +308,13 @@ let connection_name = function
   | Workspace_changed -> "workspace_changed"
 ;;
 
+let optional name = function
+  | Some text -> [ name, `String text ]
+  | None -> []
+;;
+
 let listed t engine_name status
-    { Authz_slack_guest.grant_id; team_id; slack_user_id; admitted; let_in = (_ : Gs.let_in) } =
+    { Authz_slack_guest.grant_id; team_id; slack_user_id; admitted; let_in } =
   let guest =
     { keeper_name = Engine_name.to_string engine_name; grant_id
     ; sender_team_id = Slack_team_id.to_string team_id
@@ -304,8 +329,8 @@ let listed t engine_name status
     ([ grant_id_member, `String (Slack_guest_grant_id.to_string grant_id)
      ; team_member, `String guest.sender_team_id
      ; slack_user_member, `String guest.user_id ]
-     @ (match name with Some name -> [ "display_name", `String name ] | None -> [])
-     @ [ revocation_pending_member, `Bool (not admitted) ])
+     @ optional display_name_member name
+     @ [ revocation_pending_member, `Bool (not admitted); let_in_at_member, `Int let_in.at_ms ])
 ;;
 
 let same_account (team_id, slack_user_id) (other_team, other_user) =
@@ -345,7 +370,17 @@ let former_guest_fields (grant_id, (team_id, slack_user_id)) =
     ]
 ;;
 
-let path_state_fields state =
+let mention_list_fields t engine { channel_ids; member_ids } =
+  let channel channel_id =
+    `Assoc (("id", `String channel_id) :: optional "name" (t.channel_name engine ~channel_id))
+  in
+  `Assoc
+    [ "channels", `List (List.map channel channel_ids)
+    ; "members", `List (List.map (fun id -> `String id) member_ids)
+    ]
+;;
+
+let path_state_fields t engine state =
   let named name patch_id = [ state_member, `String name; "patch_id", `String patch_id ] in
   `Assoc
     (match state with
@@ -357,7 +392,11 @@ let path_state_fields state =
          | Asks_unread -> `Null
        in
        named "open" patch_id
-       @ [ "mention_list", `Bool mention_list; "asks", asks; "reviewed", `Bool reviewed ]
+       @ [ ( "mention_list"
+           , Option.fold ~none:`Null ~some:(mention_list_fields t engine) mention_list )
+         ; "asks", asks
+         ; "reviewed", `Bool reviewed
+         ]
      | Path_not_wired -> [ state_member, `String "not_wired" ]
      | Path_off { patch_id } -> named "off" patch_id
      | Path_writer_filtered { patch_id } -> named "writer_filtered" patch_id
@@ -393,6 +432,19 @@ let pending_invitations t engine_name ~owner_link ~author =
   | Error error ->
     codes_not_kept engine_name error;
     `Null
+;;
+
+(* The path as the owner reads it. A person's Keeper takes no mention from a
+   list ({!Slack_sender_access}), and whom an operator's patch names is not
+   that person's to read. *)
+let owner_path t state engine =
+  match Authz_keeper_state.engine_owner state.S.keepers (Engine_name.to_string engine) with
+  | Some Authz_keeper_state.Operator -> t.path_state engine
+  | Some (Authz_keeper_state.Person _) | None ->
+    (match t.path_state engine with
+     | Path_open path -> Path_open { path with mention_list = None }
+     | ( Path_not_wired | Path_off _ | Path_writer_filtered _ | Path_not_vouched _
+       | Path_unreadable _ ) as path -> path)
 ;;
 
 let list t request ~query =
@@ -435,11 +487,80 @@ let list t request ~query =
         , pending_invitations t engine ~owner_link:id ~author:session.Bs.user_id
         , counted former
           @ [ former_guests_member, `List (List.map former_guest_fields former)
-            ; guest_path_member, path_state_fields (t.path_state engine) ] )
+            ; guest_path_member, path_state_fields t engine (owner_path t state engine) ] )
     in
     R.json R.Ok_200
       ([ "owner", owner; grants_member, `List grants; invitations_member, invitations ]
        @ more)
+;;
+
+(* Everyone [list] shows the owner by a Slack ID, with the workspace on
+   record. The mention list names its members without one. *)
+let shown_accounts t state engine ~owner_link (link : Authz_slack_link_state.link) =
+  let account team_id slack_user_id =
+    Some (Slack_team_id.to_string team_id), Slack_user_id.to_string slack_user_id
+  in
+  let mentioned =
+    match owner_path t state engine with
+    | Path_open { mention_list = Some { member_ids; channel_ids = _ }; _ } ->
+      List.map (fun user_id -> None, user_id) member_ids
+    | Path_open { mention_list = None; _ }
+    | Path_not_wired | Path_off _ | Path_writer_filtered _ | Path_not_vouched _
+    | Path_unreadable _ -> []
+  in
+  (account link.team_id link.slack_user_id
+   :: List.map
+        (fun (guest : Authz_slack_guest.guest) -> account guest.team_id guest.slack_user_id)
+        (Authz_slack_guest.guests state ~engine_name:engine))
+  @ List.map
+      (fun (_, (team_id, slack_user_id)) -> account team_id slack_user_id)
+      (former_guests state engine ~current:(Some owner_link))
+  @ mentioned
+;;
+
+(* A name of an account in another workspace is another person's name. *)
+let describes accounts (profile : profile) =
+  List.for_all
+    (fun (team_id, user_id) ->
+      (not (String.equal user_id profile.user_id))
+      || Option.is_none team_id
+      || Option.equal String.equal team_id profile.team_id)
+    accounts
+;;
+
+let profile_fields (profile : profile) =
+  `Assoc
+    ((slack_user_member, `String profile.user_id)
+     :: optional team_member profile.team_id
+     @ optional display_name_member profile.display_name
+     @ optional "real_name" profile.real_name
+     @ optional "handle" profile.handle
+     @ [ "bot", `Bool profile.bot ])
+;;
+
+let profiles t request ~query =
+  match
+    acting_on t request ~parse:(fun () ->
+      Result.map (fun engine_name -> engine_name, ()) (keeper_of_query query))
+  with
+  | Error answer -> answer
+  | Ok (session, state, engine, ()) ->
+    (match ownership state session.Bs.user_id engine with
+     | Unregistered | Suspended | Another -> refused R.Forbidden_403 (not_allowed engine)
+     | Owner (binding, link) ->
+       let found =
+         match connection t engine binding link with
+         | Disconnected | App_changed | Workspace_changed -> []
+         | Connected ->
+           let accounts = shown_accounts t state engine ~owner_link:binding.owner_link link in
+           let user_ids = List.sort_uniq String.compare (List.map snd accounts) in
+           let found = List.filter (describes accounts) (t.profiles engine ~user_ids) in
+           (* The names are of the app that answered, which must still be the registered one. *)
+           (match connection t engine binding link with
+            | Connected -> found
+            | Disconnected | App_changed | Workspace_changed -> [])
+       in
+       R.json R.Ok_200 [ profiles_member, `List (List.map profile_fields found) ])
 ;;
 
 let as_owner t request ~parse =

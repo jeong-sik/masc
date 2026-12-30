@@ -13,7 +13,7 @@ import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { SlackGuestsCard } from './slack-guests-card'
-import { decodeSlackGuestCode, decodeSlackGuests, listSlackGuests, SLACK_GUEST_CODES_PATH, SLACK_GUESTS_PATH } from './slack-guests-wire'
+import { decodeSlackGuestCode, decodeSlackGuests, listSlackGuests, SLACK_GUEST_CODES_PATH, SLACK_GUESTS_PATH, SLACK_PROFILES_PATH } from './slack-guests-wire'
 
 const cardRoute = resolveRoute('/keepers/sangsu/config')
 const CSRF = 'csrf-slack-guest-1'
@@ -26,7 +26,8 @@ function jsonResp(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
 
-const PERSON = { grant_id: 'guest-a', team_id: 'T0AAA', slack_user_id: 'U0AAA', revocation_pending: false }
+const PERSON = { grant_id: 'guest-a', team_id: 'T0AAA', slack_user_id: 'U0AAA', let_in_at_ms: Date.UTC(2026, 11, 20, 3), revocation_pending: false }
+const MENTIONS = { channels: [{ id: 'C0CHAT', name: 'general' }], members: ['U0PARTNER'] }
 const OWNER = { state: 'active', team_id: 'T0BBB', slack_user_id: 'U0OWNER' }
 
 interface Sent {
@@ -46,6 +47,8 @@ function guestServer(options: {
   code?: () => Response | Promise<Response>
   register?: () => Response
   ownerCode?: () => Response
+  /** Slack's own answer. It is asked beside the list, so [sent] leaves it out. */
+  profiles?: () => Response
 } = {}) {
   const grants = options.grants ?? []
   const owner = options.owner ?? OWNER
@@ -55,6 +58,7 @@ function guestServer(options: {
     const method = init?.method ?? 'GET'
     const headers = (init?.headers ?? {}) as Record<string, string>
     const rawBody = typeof init?.body === 'string' ? init.body : undefined
+    if (url === `${SLACK_PROFILES_PATH}?keeper=sangsu`) return options.profiles?.() ?? jsonResp({ profiles: [] })
     sent.push({ url, method, csrf: headers['x-masc-csrf-token'], rawBody })
     if (url === LIST && method === 'GET') {
       if (options.list) return options.list()
@@ -130,6 +134,66 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     expect(view.container.querySelectorAll('[data-action="revoke"]')).toHaveLength(2)
   })
 
+  it('says who the owner, the guests and the members of the channel list are, beside their IDs', async () => {
+    const { changed } = watchChanges()
+    const profiles = vi.fn(() => jsonResp({ profiles: [
+      { slack_user_id: 'U0OWNER', team_id: 'T0BBB', display_name: 'mina', real_name: '이주인', handle: 'mina.lee', bot: false },
+      { slack_user_id: 'U0AAA', team_id: 'T0AAA', real_name: '김손님', handle: 'guest.kim', bot: false },
+      { slack_user_id: 'W0BOT', team_id: 'T0BBB', display_name: '알림이', bot: true },
+    ] }))
+    guestServer({ profiles, list: () => jsonResp({
+      owner: OWNER, invitations: [],
+      grants: [{ ...PERSON, display_name: '예전 이름' }],
+      guest_path: {
+        state: 'open', patch_id: 'guests', asks: [], reviewed: true,
+        mention_list: { channels: [{ id: 'C0CHAT', name: 'general' }, { id: 'C0NEW' }], members: ['W0BOT', 'U0PARTNER'] },
+      },
+    }) })
+    const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
+    await waitFor(() => expect(view.getAllByTestId('slack-guest-name').map(name => name.textContent)).toEqual(['mina', '김손님', '알림이']))
+    const owner = view.getByTestId('slack-owner')
+    for (const known of ['이주인', '@mina.lee', 'U0OWNER', 'T0BBB']) expect(owner.textContent).toContain(known)
+    const guest = view.getByText('U0AAA').closest('li')!
+    for (const known of ['@guest.kim', 'T0AAA']) expect(guest.textContent).toContain(known)
+    expect(guest.querySelector('time')?.getAttribute('datetime')).toBe(new Date(PERSON.let_in_at_ms).toISOString())
+    const list = view.getByTestId('slack-guest-mentions')
+    for (const known of ['#general', 'C0NEW', 'W0BOT', 'U0PARTNER']) expect(list.textContent).toContain(known)
+    // One of the four has no name anywhere, so the card says why it is a bare ID.
+    expect(view.getByTestId('slack-names-unread')).toBeTruthy()
+    // A notice that changes nobody rereads the list and leaves Slack alone.
+    act(() => changed())
+    await act(async () => {})
+    expect(profiles).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops the names once the app that gave them is not the registered one', async () => {
+    const { changed } = watchChanges()
+    let state = 'active'
+    guestServer({
+      list: () => jsonResp({ owner: { ...OWNER, state }, grants: [PERSON], invitations: [] }),
+      profiles: () => jsonResp({ profiles: [
+        { slack_user_id: 'U0AAA', team_id: 'T0AAA', real_name: '김손님', bot: false },
+        { slack_user_id: 'U0OWNER', team_id: 'T0ELSE', real_name: '다른 사람', bot: false },
+      ] }),
+    })
+    const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
+    // The name of an account in another workspace is not the owner's.
+    await waitFor(() => expect(view.getAllByTestId('slack-guest-name').map(name => name.textContent)).toEqual(['김손님']))
+    state = 'app_changed'
+    act(() => changed())
+    await waitFor(() => expect(view.queryByTestId('slack-guest-name')).toBeNull())
+    expect(view.getByText('U0AAA')).toBeTruthy()
+  })
+
+  it('keeps the people and their removal when Slack does not answer', async () => {
+    guestServer({ grants: [{ ...PERSON, display_name: '김손님' }], profiles: () => jsonResp({ error: 'down' }, 503) })
+    const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
+    await waitFor(() => expect(view.getByTestId('slack-names-unread')).toBeTruthy())
+    expect(view.getByTestId('slack-guest-name').textContent).toBe('김손님')
+    expect(view.getByTestId('slack-owner').textContent).toContain('U0OWNER')
+    expect(button(view.container, 'revoke')).not.toBeNull()
+  })
+
   it('stays out of the way while the Keeper has no bot, and shows the people an earlier bot left', async () => {
     let former = 0
     const { sent } = guestServer({ list: () => jsonResp({
@@ -163,8 +227,8 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
   })
 
   it.each([
-    { access: 'invitation', grants: [PERSON], mentionList: false },
-    { access: 'mention list only', grants: [], mentionList: true },
+    { access: 'invitation', grants: [PERSON], mentionList: null },
+    { access: 'mention list only', grants: [], mentionList: MENTIONS },
   ])('links to pending approvals and clears the link on decision for $access', async ({ grants, mentionList }) => {
     const wait = (id: string, more: Partial<PendingGateItem> = {}): PendingGateItem => ({
       id, keeper: 'sangsu', toolName: 'outside_text', phase: 'human_required', waitsForPerson: true,
@@ -286,7 +350,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     const { sent } = guestServer({
       list: () => jsonResp({
         owner: OWNER, grants: invited ? [PERSON] : [], invitations: [],
-        guest_path: { state: 'open', patch_id: 'partner-requests', mention_list: true, asks: [], reviewed: true },
+        guest_path: { state: 'open', patch_id: 'partner-requests', mention_list: MENTIONS, asks: [], reviewed: true },
       }),
       revoke: () => {
         invited = false
@@ -1000,7 +1064,7 @@ describe('who sees the card of who a Keeper answers in Slack', () => {
     authSession.value = makeSignedInSession({ role, accountId: 'acct-owner', csrfToken: CSRF })
     const { sent } = guestServer({ list: () => jsonResp({
       owner: OWNER, grants: [PERSON], invitations: [],
-      guest_path: { state: 'open', patch_id: 'my-guests', mention_list: false, asks: [], reviewed: false },
+      guest_path: { state: 'open', patch_id: 'my-guests', mention_list: null, asks: [], reviewed: false },
     }) })
     const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu"
       ownership=${{ kind: 'person', ownerAccountId: 'acct-owner' }} onMutated=${vi.fn()} />`)

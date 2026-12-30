@@ -12,8 +12,29 @@ export interface SlackGuestGrant {
   readonly teamId: string
   readonly slackUserId: string
   readonly displayName: string | null
+  /** When a code let them in. */
+  readonly letInAtMs: number
   readonly revocationPending: boolean
 }
+
+/** Who may mention the Keeper in a channel without an invitation. */
+export interface SlackMentionList {
+  readonly channels: readonly { readonly id: string; readonly name: string | null }[]
+  /** Slack IDs of people and bots. */
+  readonly members: readonly string[]
+}
+
+/** What Slack says about one account now. */
+export interface SlackProfile {
+  readonly teamId: string | null
+  readonly displayName: string | null
+  readonly realName: string | null
+  readonly handle: string | null
+  readonly bot: boolean
+}
+
+/** By Slack user ID. An account Slack did not describe is absent. */
+export type SlackProfiles = ReadonlyMap<string, SlackProfile>
 
 export interface SlackInvitation {
   readonly invitationId: string
@@ -39,7 +60,8 @@ export type SlackGuestPath =
     readonly state: 'open'
     /** Absent on a server predating channel mention lists. */
     readonly patchId?: string
-    readonly mentionList?: boolean
+    /** Null while channels take no mention without an invitation. */
+    readonly mentionList?: SlackMentionList | null
     /** The kinds of call that wait for a person because of a guest. Null when the server could not read the rules. */
     readonly asks: readonly string[] | null
     /** Whether each answer to a guest is reviewed before it goes. */
@@ -73,6 +95,7 @@ export interface SlackGuestCode {
 }
 
 export const SLACK_GUESTS_PATH = '/api/v1/auth/keepers/slack-guests'
+export const SLACK_PROFILES_PATH = '/api/v1/auth/keepers/slack-profiles'
 export const SLACK_GUEST_CODES_PATH = '/api/v1/auth/keepers/slack-guest-codes'
 
 function keeperQuery(keeperName: string): string {
@@ -109,7 +132,7 @@ function decodeOwner(raw: unknown): SlackOwner {
 
 function instant(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || !Number.isFinite(new Date(raw).getTime())) {
-    throw new Error('Invalid invitation time')
+    throw new Error('Invalid Slack guest time')
   }
   return raw
 }
@@ -134,6 +157,25 @@ function decodeAsks(raw: unknown): readonly string[] | null {
   })
 }
 
+function decodeMentionList(raw: unknown): SlackMentionList | null {
+  if (raw === null) return null
+  if (!isRecord(raw) || !Array.isArray(raw.channels) || !Array.isArray(raw.members)) {
+    throw new Error('Invalid Slack mention list')
+  }
+  const present = (v: unknown) => {
+    const id = nonEmptyString(v)
+    if (!id) throw new Error('Invalid Slack ID in the mention list')
+    return id
+  }
+  return {
+    channels: raw.channels.map((channel: unknown) => {
+      const row = isRecord(channel) ? channel : {}
+      return { id: present(row.id), name: nonEmptyString(row.name) }
+    }),
+    members: raw.members.map(present),
+  }
+}
+
 function decodeGuestPath(raw: unknown): SlackGuestPath {
   if (!isRecord(raw)) throw new Error('Invalid guest path')
   switch (raw.state) {
@@ -142,8 +184,8 @@ function decodeGuestPath(raw: unknown): SlackGuestPath {
       const path = { state: 'open' as const, asks: decodeAsks(raw.asks), reviewed: raw.reviewed }
       if (raw.patch_id === undefined && raw.mention_list === undefined) return path
       const patchId = nonEmptyString(raw.patch_id)
-      if (!patchId || typeof raw.mention_list !== 'boolean') throw new Error('Invalid Slack mention list')
-      return { ...path, patchId, mentionList: raw.mention_list }
+      if (!patchId) throw new Error('Missing patch of the guest path')
+      return { ...path, patchId, mentionList: decodeMentionList(raw.mention_list) }
     }
     case 'not_wired':
       return { state: raw.state }
@@ -216,7 +258,7 @@ export function decodeSlackGuests(raw: unknown): SlackGuests {
     const displayName = owner.state === 'active' && typeof row.display_name === 'string'
       ? row.display_name.trim() || null
       : null
-    return { grantId, ...account(row), displayName, revocationPending: row.revocation_pending }
+    return { grantId, ...account(row), displayName, letInAtMs: instant(row.let_in_at_ms), revocationPending: row.revocation_pending }
   })
   const formerGuests = raw.former_guests === undefined ? [] : decodeFormerGuests(raw.former_guests)
   const formerGuestCount = raw.former_guest_count ?? 0
@@ -225,6 +267,21 @@ export function decodeSlackGuests(raw: unknown): SlackGuests {
   }
   const guestPath = raw.guest_path === undefined ? null : decodeGuestPath(raw.guest_path)
   return { owner, guestPath, formerGuests, formerGuestCount, grants, invitations }
+}
+
+export function decodeSlackProfiles(raw: unknown): SlackProfiles {
+  if (!isRecord(raw) || !Array.isArray(raw.profiles)) throw new Error('Invalid Slack profiles payload')
+  return new Map(raw.profiles.map((row: unknown) => {
+    const slackUserId = isRecord(row) ? nonEmptyString(row.slack_user_id) : null
+    if (!isRecord(row) || !slackUserId || typeof row.bot !== 'boolean') throw new Error('Invalid Slack profile')
+    return [slackUserId, {
+      teamId: nonEmptyString(row.team_id),
+      displayName: nonEmptyString(row.display_name),
+      realName: nonEmptyString(row.real_name),
+      handle: nonEmptyString(row.handle),
+      bot: row.bot,
+    }] as const
+  }))
 }
 
 export function decodeSlackGuestCode(raw: unknown): SlackGuestCode {
@@ -265,6 +322,18 @@ export function listSlackGuests(
   return apiReadOnce(
     { method: 'GET', path: `${SLACK_GUESTS_PATH}${keeperQuery(keeperName)}`, cache: 'no-store' },
     { fetchImpl, signal, decode: decodeSlackGuests },
+  )
+}
+
+/** Who the accounts of the list are. Slack answers this one, so the list does not wait for it. */
+export function readSlackProfiles(
+  keeperName: string,
+  signal?: AbortSignal,
+  fetchImpl?: typeof fetch,
+): Promise<Result<SlackProfiles, ApiError>> {
+  return apiReadOnce(
+    { method: 'GET', path: `${SLACK_PROFILES_PATH}${keeperQuery(keeperName)}`, cache: 'no-store' },
+    { fetchImpl, signal, decode: decodeSlackProfiles },
   )
 }
 

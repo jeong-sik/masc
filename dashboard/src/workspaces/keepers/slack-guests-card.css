@@ -28,15 +28,16 @@
 
 .sg-checks {
   display: grid;
-  gap: var(--sp-3);
+  gap: var(--sp-1);
   margin: 0;
+  font-size: var(--fs-12);
 }
 
 .sg-checks > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-1) var(--sp-3);
+  gap: var(--sp-0) var(--sp-2);
 }
 
 .sg-checks dt { font-weight: 600; }
@@ -44,9 +45,56 @@
 .sg-checks dd { margin: 0; }
 
 .sg-check-hint {
-  grid-column: 1 / -1;
   color: var(--color-fg-muted);
+}
+
+.sg-guests section {
+  display: grid;
+  gap: var(--sp-1);
+}
+
+/* One line for each person, and what ends their access at its end. */
+.sg-people {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line-1);
+  list-style: none;
+}
+
+.sg-person {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  padding-block: var(--sp-1);
+  border-bottom: 1px solid var(--line-1);
   font-size: var(--fs-12);
+}
+
+.sg-who {
+  display: flex;
+  flex: 1 1 12rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--sp-2);
+  min-width: 0;
+}
+
+.sg-person > .ap-inline-panel {
+  flex-basis: 100%;
+}
+
+.sg-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1) var(--sp-2);
+}
+
+.sg-guests h4 {
+  font-size: var(--fs-12);
+  font-weight: 600;
 }
 
 .sg-team { color: var(--color-fg-muted); }

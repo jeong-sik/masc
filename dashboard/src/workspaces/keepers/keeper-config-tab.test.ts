@@ -321,7 +321,7 @@ describe('Keeper connections', () => {
         return json({
           owner: { state: 'active', team_id: 'T0TEAM', slack_user_id: 'U0OWNER' },
           grants: [], invitations: [],
-          guest_path: { state: 'open', patch_id: 'partner-requests', mention_list: true, asks: [], reviewed: true },
+          guest_path: { state: 'open', patch_id: 'partner-requests', mention_list: { channels: [{ id: 'C0CHAT' }], members: ['U0PARTNER'] }, asks: [], reviewed: true },
         })
       }
       if (url.endsWith('/composite')) return json({ secret_projection: { error: null, saved_env: [] } })

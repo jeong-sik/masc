@@ -16,6 +16,7 @@ import { canAdminOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './ke
 import type { KeeperOwnership } from './types'
 import {
   listSlackGuests,
+  readSlackProfiles,
   revokeSlackGuest,
   takeSlackGuestCode,
   withdrawSlackInvitation,
@@ -25,6 +26,7 @@ import {
   type SlackGuestGrant,
   type SlackGuestPath,
   type SlackGuests,
+  type SlackProfiles,
 } from './slack-guests-wire'
 import './slack-guests-card.css'
 import { heldGuestStatus, slackGuestStatus } from './slack-guests-status'
@@ -58,10 +60,46 @@ const invitationReference = (id: string) => html`
   <div className="kp-wrap-text">${words.invitationId} <span className="mono">${id}</span></div>
 `
 
-const account = ({ teamId, slackUserId }: { readonly teamId: string; readonly slackUserId: string }) => html`
-  <code className="mono" title=${words.slackUser}>${slackUserId}</code>
-  <code className="mono sg-team" title=${words.workspace}>${teamId}</code>
-`
+interface SlackAccount {
+  /** Null for a member of the channel list, who is named by the user ID alone. */
+  readonly teamId: string | null
+  readonly slackUserId: string
+}
+
+const guestDay = new Intl.DateTimeFormat('ko-KR', { year: '2-digit', month: 'numeric', day: 'numeric' })
+
+/** Every Slack account the owner reads on the card. */
+function accountsOf({ owner, grants, formerGuests, guestPath }: SlackGuests): readonly SlackAccount[] {
+  if (owner.state !== 'active') return []
+  const members = guestPath?.state === 'open' ? guestPath.mentionList?.members ?? [] : []
+  return [owner, ...grants, ...formerGuests, ...members.map(slackUserId => ({ teamId: null, slackUserId }))]
+}
+
+/**
+ * Who Slack says the accounts on the card are. The card shows their IDs until Slack answers. It asks again when the
+ * accounts change or the reader reloads, not on each notice. `null` until the first answer, `undefined` when none came.
+ */
+function useSlackProfiles(keeperName: string, guests: SlackGuests | null): SlackProfiles | null | undefined {
+  const [profiles, setProfiles] = useState<SlackProfiles | null | undefined>(null)
+  /** Null while the list is read again, which keeps the names. */
+  const ids = guests && [...new Set(accountsOf(guests).map(entry => entry.slackUserId))].sort().join(',')
+  useEffect(() => {
+    if (ids === null) return
+    if (ids === '') {
+      setProfiles(null)
+      return
+    }
+    const ctrl = new AbortController()
+    void readSlackProfiles(keeperName, ctrl.signal).then(res => {
+      if (ctrl.signal.aborted) return
+      if (res.ok) setProfiles(res.value)
+      else if (!isMoot(res.error)) setProfiles(undefined)
+    })
+    return () => ctrl.abort()
+  }, [keeperName, ids])
+  // Without the registered app there is nobody to ask, and what an app said before is not its answer.
+  return ids === '' ? null : profiles
+}
 
 /** Its own component, so that the clock redraws this line and not the card. */
 function HeldFor({ since }: { readonly since: number }) {
@@ -86,16 +124,18 @@ function GuestChecks({ path }: { readonly path: Extract<SlackGuestPath, { readon
     ? { tone: 'ok', pill: words.reviewOn, hint: words.reviewOnHint }
     : { tone: undefined, pill: words.reviewOff, hint: words.reviewOffHint }
   return html`
-    <h4>${words.checks}</h4>
-    <dl className="sg-checks">
-      ${[{ key: 'asks', name: words.asks, ...approval }, { key: 'review', name: words.review, ...review }].map(check => html`
-        <div key=${check.key} data-guest-check=${check.key}>
-          <dt>${check.name}</dt>
-          <dd><span className="rack-wh-pill" data-tone=${check.tone}>${check.pill}</span></dd>
-          <dd className="sg-check-hint kp-wrap-text">${check.hint}</dd>
-        </div>
-      `)}
-    </dl>
+    <section>
+      <h4>${words.checks}</h4>
+      <dl className="sg-checks">
+        ${[{ key: 'asks', name: words.asks, ...approval }, { key: 'review', name: words.review, ...review }].map(check => html`
+          <div key=${check.key} data-guest-check=${check.key}>
+            <dt>${check.name}</dt>
+            <dd><span className="rack-wh-pill" data-tone=${check.tone}>${check.pill}</span></dd>
+            <dd className="sg-check-hint kp-wrap-text">${check.hint}</dd>
+          </div>
+        `)}
+      </dl>
+    </section>
   `
 }
 
@@ -124,6 +164,7 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
   const loadAbortRef = useRef<AbortController | null>(null)
   const write = useRef<'idle' | 'writing' | 'refresh-after-write'>('idle')
   const guests = read.kind === 'loaded' ? read.guests : null
+  const profiles = useSlackProfiles(keeperName, guests)
 
   const reload = useCallback(async (mode: 'replace' | 'refresh' = 'replace') => {
     if (write.current !== 'idle') {
@@ -370,32 +411,51 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
         `
   }
 
+  const ownerTeam = owner && 'teamId' in owner ? owner.teamId : null
+  const ownerId = owner && 'slackUserId' in owner ? owner.slackUserId : null
+  /** Everything known of an account on one line: what Slack calls it, then its IDs. A workspace is named once. */
+  const person = ({ teamId, slackUserId }: SlackAccount, keptName: string | null = null) => {
+    const found = profiles?.get(slackUserId)
+    // The names may be from before the account beside this ID became one of another workspace.
+    const profile = teamId === null || found?.teamId === teamId ? found : undefined
+    const name = profile?.displayName ?? profile?.realName ?? keptName
+    const realName = profile?.realName ?? null
+    const team = teamId ?? profile?.teamId ?? null
+    return html`
+      ${name !== null && html`<strong className="kp-wrap-text" data-testid="slack-guest-name"><bdi>${name}</bdi></strong>`}
+      ${realName !== null && realName !== name && html`<span className="kp-wrap-text"><bdi>${realName}</bdi></span>`}
+      ${profile?.handle != null && html`<span className="kp-wrap-text"><bdi>@${profile.handle}</bdi></span>`}
+      ${profile?.bot && html`<span className="rack-wh-pill">${words.bot}</span>`}
+      <code className="mono" title=${words.slackUser}>${slackUserId}</code>
+      ${team !== null && (team !== ownerTeam || slackUserId === ownerId) && html`
+        <code className="mono sg-team" title=${words.workspace}>${team}</code>
+      `}
+    `
+  }
+  // A name on record stands in for one Slack did not give, so only a bare ID is worth a word.
+  const namesMissing = guests !== null && profiles !== null && accountsOf(guests).some(({ slackUserId }) =>
+    !profiles?.has(slackUserId) && !guests.grants.some(grant => grant.slackUserId === slackUserId && grant.displayName !== null))
+
   const row = (grant: SlackGuestGrant) => html`
-    <li key=${grant.grantId} className="ap-acct-row ap-acct-row--col" data-slack-guest-grant-id=${grant.grantId}>
-      <div className="ap-acct-row-split">
-        <div className="ap-acct-row-top">
-          ${grant.displayName !== null && html`<strong className="kp-wrap-text" data-testid="slack-guest-name"><bdi>${grant.displayName}</bdi></strong>`}
-          ${account(grant)}
-          ${grant.revocationPending && html`
-            <span className="rack-wh-pill" data-tone="warn" title=${words.pendingHint} data-testid="slack-guest-pending">
-              ${words.pending}
-            </span>
-          `}
-        </div>
-        ${removal({ kind: 'revoke', id: grant.grantId })}
+    <li key=${grant.grantId} className="sg-person" data-slack-guest-grant-id=${grant.grantId}>
+      <div className="sg-who">
+        ${person(grant, grant.displayName)}
+        <time className="sg-team" dateTime=${new Date(grant.letInAtMs).toISOString()}
+          title=${new Date(grant.letInAtMs).toLocaleString()}>${words.letIn(guestDay.format(grant.letInAtMs))}</time>
+        ${grant.revocationPending && html`
+          <span className="rack-wh-pill" data-tone="warn" title=${words.pendingHint} data-testid="slack-guest-pending">
+            ${words.pending}
+          </span>
+        `}
       </div>
+      ${removal({ kind: 'revoke', id: grant.grantId })}
     </li>
   `
 
   const formerRow = ({ grantId, teamId, slackUserId }: SlackFormerGuest) => html`
-    <li key=${grantId} className="ap-acct-row ap-acct-row--col" data-testid="slack-former-guest">
-      <div className="ap-acct-row-split">
-        <div className="ap-acct-row-top">
-          ${account({ teamId, slackUserId })}
-          <span className="rack-wh-pill" data-tone="warn">${words.formerPill}</span>
-        </div>
-        ${removal({ kind: 'revoke', id: grantId }, words.formerRemove)}
-      </div>
+    <li key=${grantId} className="sg-person" data-testid="slack-former-guest">
+      <div className="sg-who">${person({ teamId, slackUserId })}</div>
+      ${removal({ kind: 'revoke', id: grantId }, words.formerRemove)}
     </li>
   `
 
@@ -432,7 +492,8 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
   const canEditMentions = canAdminOperatorKeeper(ownership, authSession.value)
   const requestPatch = guestPath && 'patchId' in guestPath ? guestPath.patchId
     : canEditMentions ? guests?.editorPatchId : undefined
-  const showMentions = guestPath?.state === 'open' && guestPath.patchId && canEditMentions
+  const mentions = guestPath?.state === 'open' ? guestPath.mentionList ?? null : null
+  const showMentions = guestPath?.state === 'open' && guestPath.patchId !== undefined && canEditMentions
   const patchbayLink = html`
     <a className="btn-ghost btn-sm" href=${`#${patchbayPath(requestPatch)}`} target="_blank" rel="noopener noreferrer">${words.reviewTools}</a>
   `
@@ -470,16 +531,6 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
           ${pathShut && patchbayLink}
         </div>
       `}
-      ${guestPath?.state === 'open' && html`<${GuestChecks} path=${guestPath} />`}
-      ${showMentions && html`
-        <div className="ap-inline-panel ap-inline-panel--col kp-wrap-text" data-testid="slack-guest-mentions">
-          <strong>Slack 멘션 허용 목록 · ${guestPath.mentionList ? '사용 중' : '꺼짐'}</strong>
-          <p className="kp-roster-sub kp-wrap-text">패치에서 「편집 시작」을 누르고 「채널 메시지 → 채널 턴」 케이블의 「채널과 멤버 지정」을 선택하세요. 초대 코드와 별도로 관리하며, 허용 목록으로 들어온 요청에는 도구 없이 답합니다.</p>
-          <p className="kp-roster-sub kp-wrap-text">${words.sharedMemory}</p>
-          ${patchbayLink}
-        </div>
-      `}
-
       ${banner !== null && html`
         <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-guest-banner">${banner.message}</div>
       `}
@@ -521,34 +572,47 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
       ${read.kind === 'loading' && html`<div className="kp-empty" role="status">${words.loading}</div>`}
 
       ${owner && grants && 'teamId' in owner && html`
-        <ul className="ap-acct-list">
-          <li className="ap-acct-row" data-testid="slack-owner">
-            <div className="ap-acct-row-top">
-              <span className="rack-wh-pill" data-tone="ok">${words.ownerPill}</span>
-              ${account(owner)}
-            </div>
-          </li>
-          ${grants.map(row)}
-        </ul>
-        ${grants.length === 0 && html`<p className="kp-roster-sub" data-testid="slack-guest-empty">${words.empty}</p>`}
+        <section>
+          <h4>${words.owner}</h4>
+          <ul className="sg-people">
+            <li className="sg-person" data-testid="slack-owner"><div className="sg-who">${person(owner)}</div></li>
+          </ul>
+        </section>
+        <section>
+          <h4>${words.guests} ${grants.length}</h4>
+          ${grants.length === 0
+            ? html`<p className="kp-roster-sub" data-testid="slack-guest-empty">${words.empty}</p>`
+            : html`<ul className="sg-people">${grants.map(row)}</ul>`}
+        </section>
       `}
+      ${(mentions || showMentions) && html`
+        <section data-testid="slack-guest-mentions">
+          <div className="sg-group-head">
+            <h4>${words.mentionList} ${mentions ? mentions.members.length : words.mentionListOff}</h4>
+            ${showMentions && patchbayLink}
+          </div>
+          ${mentions && html`
+            <p className="kp-roster-sub kp-wrap-text">
+              ${words.mentionListIn(mentions.channels.map(channel => channel.name === null ? channel.id : `#${channel.name}`).join(', '))}
+            </p>
+            <ul className="sg-people">
+              ${mentions.members.map(slackUserId => html`
+                <li key=${slackUserId} className="sg-person"><div className="sg-who">${person({ teamId: null, slackUserId })}</div></li>
+              `)}
+            </ul>
+          `}
+        </section>
+      `}
+      ${namesMissing && html`<p className="kp-roster-sub" data-testid="slack-names-unread">${words.namesUnread}</p>`}
+      ${guestPath?.state === 'open' && html`<${GuestChecks} path=${guestPath} />`}
 
       ${owner?.state === 'active' && html`
-        <div className="kp-roster-sub kp-wrap-text" data-testid="slack-guest-dashboard">
-          손님 코드는 이 Keeper와의 Slack 대화를 엽니다. 대시보드는 별도 MASC 계정으로 로그인합니다.${' '}
-          ${canAccessAdmin(authSession.value) ? html`<div className="ap-acct-actions">
-            <a className="btn-ghost btn-sm" href=${'#' + ROUTE.accountMembers}
-              target="_blank" rel="noopener noreferrer">구성원 권한 확인 (새 탭)</a>
-            <a className="btn-ghost btn-sm" href=${'#' + ROUTE.accountInvites}
-              target="_blank" rel="noopener noreferrer">대시보드 초대 검토 (새 탭)</a>
-          </div>` : '대시보드 접근이 필요하면 관리자에게 계정 초대를 요청하세요.'}
-        </div>
         <div className="ap-acct-actions">
           <button type="button" className="btn-primary" data-action="take-code" disabled=${busy !== null}
             onClick=${() => { void takeCode() }}>
             ${busy?.kind === 'taking-code' ? words.takingCode : code ? words.takeAnotherCode : words.takeCode}
           </button>
-          ${!showMentions && html`<span className="kp-roster-sub kp-wrap-text">${words.sharedMemory}</span>`}
+          <span className="kp-roster-sub kp-wrap-text">${words.sharedMemory}</span>
         </div>
         ${code && html`
           <div className="ap-inline-panel ap-inline-panel--col kp-wrap-text" data-testid="slack-guest-code">
@@ -569,7 +633,7 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
 
       ${guests && guests.formerGuests.length > 0 && html`
         <h4>${words.formerGuests} (${guests.formerGuests.length})</h4>
-        <ul className="ap-acct-list">${guests.formerGuests.map(formerRow)}</ul>
+        <ul className="sg-people">${guests.formerGuests.map(formerRow)}</ul>
       `}
       ${guests && guests.invitations === null && html`
         <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-invitations-unread">${words.invitationsUnread}</div>
@@ -586,6 +650,16 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
           <p className="kp-roster-sub kp-wrap-text">${words.codeLead}</p>
           <p className="kp-roster-sub kp-wrap-text">${words.invitationLead}</p>
           <p className="kp-roster-sub kp-wrap-text">${words.personalRules}</p>
+          ${showMentions && html`<p className="kp-roster-sub kp-wrap-text">${words.mentionListEdit}</p>`}
+          <div className="kp-roster-sub kp-wrap-text" data-testid="slack-guest-dashboard">
+            손님 코드는 이 Keeper와의 Slack 대화를 엽니다. 대시보드는 별도 MASC 계정으로 로그인합니다.${' '}
+            ${canAccessAdmin(authSession.value) ? html`<div className="ap-acct-actions">
+              <a className="btn-ghost btn-sm" href=${'#' + ROUTE.accountMembers}
+                target="_blank" rel="noopener noreferrer">구성원 권한 확인 (새 탭)</a>
+              <a className="btn-ghost btn-sm" href=${'#' + ROUTE.accountInvites}
+                target="_blank" rel="noopener noreferrer">대시보드 초대 검토 (새 탭)</a>
+            </div>` : '대시보드 접근이 필요하면 관리자에게 계정 초대를 요청하세요.'}
+          </div>
           ${!pathShut && !showMentions && patchbayLink}
         </details>
       `}

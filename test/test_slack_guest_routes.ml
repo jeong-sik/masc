@@ -205,19 +205,23 @@ let list_and_revoke () =
       {|{"state":"unreadable","files":[{"patch":"slack-guests","reason":"invalid_schema"}]}|}
       (path_body (G.Path_unreadable [ { patch = "slack-guests"; reason = "invalid_schema" } ])
        |> Yojson.Safe.to_string);
-    let open_path ~mention_list ~asks ~reviewed =
+    let open_path ?mention_list ~asks ~reviewed () =
       let body = path_body (G.Path_open { patch_id = "custom"; mention_list; asks; reviewed }) in
       let open Yojson.Safe.Util in
       Alcotest.(check string) "the owner sees the request patch" "custom" (body |> member "patch_id" |> to_string);
-      Alcotest.(check bool) "mentions" mention_list (body |> member "mention_list" |> to_bool);
+      Alcotest.(check (option (list string))) "who needs no invitation"
+        (Option.map (fun (list : G.mention_list) -> list.member_ids) mention_list)
+        (body |> member "mention_list"
+         |> to_option (fun list -> list |> member "members" |> to_list |> List.map to_string));
       Alcotest.(check bool) "reviewed" reviewed (body |> member "reviewed" |> to_bool);
       body |> member "asks"
     in
     Alcotest.(check (list string)) "the calls that wait for a person are named" [ "hands_off" ]
-      (open_path ~mention_list:true ~asks:(Asks [ Outside_text_laws.Hands_off ]) ~reviewed:true
+      (open_path ~mention_list:{ channel_ids = [ "C0CHAT" ]; member_ids = [ "U0PARTNER"; "W0BOT" ] }
+         ~asks:(Asks [ Outside_text_laws.Hands_off ]) ~reviewed:true ()
        |> Yojson.Safe.Util.to_list |> List.map Yojson.Safe.Util.to_string);
     Alcotest.(check bool) "unread rules are not an empty list" true
-      (open_path ~mention_list:false ~asks:Asks_unread ~reviewed:false = `Null);
+      (open_path ~asks:Asks_unread ~reviewed:false () = `Null);
     Alcotest.(check int) "the owner takes a former guest off" 204
       (G.revoke routes (request (Some t.admin_session))
          ~grant_id:(Slack_guest_grant_id.to_string old_id) ~query |> code);
@@ -278,7 +282,7 @@ let another_admin_sees_and_ends_a_guest () =
       G.list routes (read (Some session)) ~query
     in
     let of_the_keeper = listed (G.Path_open
-        { patch_id = "reviewed"; mention_list = true; asks = G.Asks []; reviewed = true }) in
+        { patch_id = "reviewed"; mention_list = None; asks = G.Asks []; reviewed = true }) in
     let field response name = Yojson.Safe.Util.member name (Yojson.Safe.from_string response.R.body) in
     let other_view = of_the_keeper other in
     Alcotest.check json "another operator can navigate to the request patch"
@@ -289,6 +293,9 @@ let another_admin_sees_and_ends_a_guest () =
       `Null (field (listed (G.Path_off { patch_id = "reviewed" }) other) "editor_patch_id");
     Alcotest.check json "owners navigate using their full guest path"
       `Null (field (of_the_keeper t.admin_session) "editor_patch_id");
+    Alcotest.(check int) "the owner reads since when" let_in_at_ms
+      Yojson.Safe.Util.(field (of_the_keeper t.admin_session) "grants" |> index 0
+                        |> member "let_in_at_ms" |> to_int);
     let answers = [ of_the_keeper t.admin_session; of_the_keeper other; everybodys ] in
     List.iter
       (fun slack_id ->
@@ -513,6 +520,160 @@ let names_follow_only_the_current_invitation () =
     none "a new invitation has no old name")
 ;;
 
+(* The owner reads who each account on the card is. Slack is asked once for an
+   account that stands in two places, and nobody else reads any of it. *)
+let the_owner_reads_who_everyone_on_the_card_is () =
+  with_routes (fun t routes ->
+    let open Authz_types in
+    ignore (registered t);
+    let engine_name = Result.get_ok (Engine_name.of_string operator_keeper) in
+    let team_id = Result.get_ok (Slack_team_id.of_string "TPARTNER") in
+    let user id = Result.get_ok (Slack_user_id.of_string id) in
+    let grant subject label =
+      ignore (Result.get_ok (Authz_slack_guest.grant t.zone ~author:t.admin_user_id ~engine_name
+        ~subject ~draw:(fun () -> label)))
+    in
+    grant (Person { team_id; slack_user_id = user "UFORMER" }) "former";
+    let owner_link = F.slack_owner_link t ~keeper:operator_keeper in
+    grant (By_code { team_id; slack_user_id = user "UGUEST"; owner_link }) "guest";
+    grant (By_code { team_id; slack_user_id = user "UELSEWHERE"; owner_link }) "elsewhere";
+    let asked = ref [] in
+    let profile (user_id, team_id) =
+      { G.user_id; team_id = Some team_id; display_name = Some ("name of " ^ user_id)
+      ; real_name = None; handle = Some "handle"; bot = String.equal user_id "WBOT" }
+    in
+    let routes =
+      { routes with
+        G.path_state = (fun _ ->
+          G.Path_open
+            { patch_id = "guests"; asks = G.Asks []; reviewed = false
+            ; mention_list = Some { channel_ids = [ "C0CHAT" ]; member_ids = [ "UGUEST"; "WBOT" ] } })
+      ; profiles = (fun _ ~user_ids ->
+          asked := user_ids :: !asked;
+          (* Slack knows no former guest here, and calls one id someone else's. *)
+          List.map profile
+            [ "UADMIN", "T0TEAM1"; "UGUEST", "TPARTNER"; "UELSEWHERE", "TOTHER"; "WBOT", "TPARTNER" ])
+      }
+    in
+    let read_by ?(routes = routes) session =
+      G.profiles routes (read (Some session)) ~query:[ "keeper", operator_keeper ]
+    in
+    let named answer =
+      let open Yojson.Safe.Util in
+      Yojson.Safe.from_string answer.R.body |> member "profiles" |> to_list
+      |> List.map (fun row -> member "slack_user_id" row |> to_string, member "bot" row |> to_bool)
+    in
+    Alcotest.(check (list (pair string bool))) "an account of another workspace stays unnamed"
+      [ "UADMIN", false; "UGUEST", false; "WBOT", true ]
+      (named (read_by t.admin_session));
+    Alcotest.(check (list (list string))) "each account once"
+      [ [ "UADMIN"; "UELSEWHERE"; "UFORMER"; "UGUEST"; "WBOT" ] ] !asked;
+    ignore (Result.get_ok (F.grant_worker_admin t));
+    Alcotest.(check int) "another Admin" 403 (code (read_by t.worker_session));
+    let replaced = { routes with G.installation = (fun _ -> app "A2" "T0TEAM1") } in
+    Alcotest.(check (list (pair string bool))) "another app describes nobody" []
+      (named (read_by ~routes:replaced t.admin_session));
+    Alcotest.(check int) "and neither of them asks Slack" 1 (List.length !asked);
+    let installed = ref (app "A1" "T0TEAM1") in
+    let replaced_during_the_calls =
+      { routes with
+        G.installation = (fun _ -> !installed)
+      ; profiles =
+          (fun engine ~user_ids ->
+            installed := app "A2" "T0TEAM1";
+            routes.G.profiles engine ~user_ids)
+      }
+    in
+    Alcotest.(check (list (pair string bool))) "nor does one that came during the calls" []
+      (named (read_by ~routes:replaced_during_the_calls t.admin_session)))
+;;
+
+(* The operator's patch can wire a person's Keeper as well. Its list lets
+   nobody mention that Keeper, and its owner does not read whom it names. *)
+let the_operators_list_is_not_read_through_a_persons_keeper () =
+  with_routes (fun t routes ->
+    let (_ : Authz_types.Slack_link_id.t) =
+      F.register_slack_owner t ~app_id:"A1" ~keeper:person_keeper ~owner:t.worker_user_id
+        ~team:"T0TEAM1" ~user:"UWORKER"
+    in
+    let asked = ref [] in
+    let routes =
+      { routes with
+        G.path_state = (fun _ ->
+          G.Path_open
+            { patch_id = "guests"; asks = G.Asks []; reviewed = false
+            ; mention_list = Some { channel_ids = [ "C0CHAT" ]; member_ids = [ "UCOLLEAGUE" ] } })
+      ; profiles = (fun _ ~user_ids -> asked := user_ids; [])
+      }
+    in
+    let query = [ "keeper", person_keeper ] in
+    let read ask = ask routes (read (Some t.worker_session)) ~query in
+    let open Yojson.Safe.Util in
+    let path = Yojson.Safe.from_string (read G.list).R.body |> member "guest_path" in
+    Alcotest.(check string) "the path is open" "open" (path |> member "state" |> to_string);
+    Alcotest.(check bool) "without the list" true (member "mention_list" path = `Null);
+    Alcotest.(check int) "the owner reads names" 200 (code (read G.profiles));
+    Alcotest.(check (list string)) "of the accounts shown" [ "UWORKER" ] !asked)
+;;
+
+(* A refused account leaves the others named, and a card opened again soon
+   costs Slack no call. *)
+let slack_names_the_accounts_of_the_open_app () =
+  with_routes (fun _ _ ->
+    let previous = Env_config_slack.connector_state () in
+    Fun.protect ~finally:(fun () ->
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Env_config_slack.configure_connector previous) @@ fun () ->
+    Env_config_slack.configure_connector Env_config_slack.Enabled;
+    let install bot_token =
+      Slack_apps.set_keeper_apps ~folder_problems:[]
+        [ operator_keeper, Slack_apps.Starting { bot_token } ];
+      Slack_apps.claim_keeper_hello ~keeper_name:operator_keeper ~app_id:(Some "A1")
+        ~bot:{ Slack_app.bot_user_id = "UBOT"; team_id = "T0TEAM1"; bot_app_id = "A1"
+             ; bot_name = None; team_name = None }
+      |> Result.get_ok
+    in
+    let calls = ref [] in
+    let during = ref ignore in
+    let read =
+      Server_slack_guest_names.profiles ~users_info:(fun ~bot_token ~user_id ->
+        calls := (bot_token, user_id) :: !calls;
+        !during ();
+        if String.equal user_id "UGONE"
+        then Error (Slack_rest_client.refusal_of_code "user_not_found")
+        else if String.equal bot_token "narrow"
+        then Error (Slack_rest_client.refusal_of_code "missing_scope")
+        else
+          Ok { Slack_rest_client.user_id; name = Some "partner"; real_name = Some "Kim Partner"
+             ; display_name = Some "partner\n"; team_id = Some "TPARTNER"; is_bot = None })
+    in
+    let shown user_ids =
+      List.map
+        (fun (p : G.profile) ->
+          p.user_id, List.filter_map Fun.id [ p.display_name; p.real_name; p.handle ])
+        (read ~keeper_name:operator_keeper ~user_ids)
+    in
+    let check_names = Alcotest.(check (list (pair string (list string)))) in
+    let partner = [ "UPARTNER", [ "partner"; "Kim Partner"; "partner" ] ] in
+    check_names "no open app" [] (shown [ "UPARTNER" ]);
+    install "first";
+    check_name_warnings operator_keeper [ "slack_api" ] (fun () ->
+      check_names "the unknown one alone is missing" partner
+        (shown [ "UGONE"; "UPARTNER" ]));
+    check_names "again" partner (shown [ "UGONE"; "UPARTNER" ]);
+    Alcotest.(check int) "both answers were remembered" 2 (List.length !calls);
+    install "narrow";
+    calls := [];
+    check_name_warnings operator_keeper [ "missing_scope" ] (fun () ->
+      check_names "an app that may not read names" [] (shown [ "U0A"; "U0B"; "U0C" ]));
+    Alcotest.(check int) "is refused once, not for each account" 1 (List.length !calls);
+    install "second";
+    during := (fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] []);
+    check_names "the app was removed during the call" [] (shown [ "UPARTNER" ]);
+    Alcotest.(check (pair string string)) "a new token asks for itself" ("second", "UPARTNER")
+      (List.hd !calls))
+;;
+
 let a_code_comes_with_the_name_of_the_open_app () =
   with_routes (fun t routes ->
     ignore (registered t);
@@ -687,11 +848,11 @@ let the_route_table () =
     let entries = Http.Router.routes router in
     Alcotest.(check (list string))
       "the paths"
-      [ G.code_path; G.code_entry_prefix; G.path; G.entry_prefix ]
+      [ G.code_path; G.code_entry_prefix; G.path; G.entry_prefix; G.profiles_path ]
       (List.sort String.compare (List.map (fun route -> route.Http.Router.path) entries));
     Alcotest.(check (list string))
       "the methods"
-      [ "DELETE"; "DELETE"; "GET"; "POST" ]
+      [ "DELETE"; "DELETE"; "GET"; "GET"; "POST" ]
       (List.sort
          String.compare
          (List.concat_map
@@ -718,6 +879,12 @@ let () =
       ; Alcotest.test_case "a half-done removal says so" `Quick a_half_done_removal_says_so
       ; Alcotest.test_case "only the number before registration" `Quick before_registration_only_the_number_is_told
       ; Alcotest.test_case "name belongs to a single invitation" `Quick names_follow_only_the_current_invitation
+      ; Alcotest.test_case "the owner reads who everyone is" `Quick
+          the_owner_reads_who_everyone_on_the_card_is
+      ; Alcotest.test_case "the operator's list is not read through a person's Keeper" `Quick
+          the_operators_list_is_not_read_through_a_persons_keeper
+      ; Alcotest.test_case "Slack names the accounts of the open app" `Quick
+          slack_names_the_accounts_of_the_open_app
       ; Alcotest.test_case "a code names the open app" `Quick a_code_comes_with_the_name_of_the_open_app
       ; Alcotest.test_case "list and withdraw unused codes" `Quick pending_withdrawal
       ; Alcotest.test_case "unreadable codes leave the guests in reach" `Quick

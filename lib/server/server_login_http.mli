@@ -91,7 +91,8 @@ val slack_guest_routes
   -> installation:(Authz_types.Engine_name.t -> Oidc_login_transaction.Slack_link.installation option)
   -> Slack_guest_routes.t
 
-(** Registers [GET] of {!Slack_guest_routes.path}, [DELETE]
+(** Registers [GET] of {!Slack_guest_routes.path} and
+    {!Slack_guest_routes.profiles_path}, [DELETE]
     under {!Slack_guest_routes.entry_prefix} and [POST] of
     {!Slack_guest_routes.code_path}, each as
     [Self_authenticated Browser_session]. *)

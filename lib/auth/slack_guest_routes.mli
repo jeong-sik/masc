@@ -26,11 +26,18 @@ type guest_asks =
       (** The rules could not be read. Every call that leaves the conversation
           is held then ({!Outside_text_laws.decide}). *)
 
+(** Who may mention the Keeper in a channel without an invitation. *)
+type mention_list =
+  { channel_ids : string list
+  ; member_ids : string list  (** People and bot users. *)
+  }
+
 (** Whether a guest's request can reach the Keeper through the patches now. *)
 type path_state =
   | Path_open of
       { patch_id : string  (** The patch that takes the request. *)
-      ; mention_list : bool  (** It also takes allowlisted Slack mentions. *)
+      ; mention_list : mention_list option
+          (** The allowlisted Slack mentions it also takes. *)
       ; asks : guest_asks
       ; reviewed : bool  (** A walk reviews each answer to a guest before it goes. *)
       }
@@ -51,6 +58,16 @@ type guest =
   ; user_id : string
   }
 
+(** What Slack says about one account now. *)
+type profile =
+  { user_id : string
+  ; team_id : string option  (** The account's own workspace. *)
+  ; display_name : string option
+  ; real_name : string option
+  ; handle : string option
+  ; bot : bool
+  }
+
 type t =
   { login : Login_routes.t
   ; may_change :
@@ -63,6 +80,11 @@ type t =
       -> (unit, path_refusal) result
   ; path_state : Authz_types.Engine_name.t -> path_state
   ; guest_name : guest -> string option
+  ; channel_name : Authz_types.Engine_name.t -> channel_id:string -> string option
+      (** The name on record of a channel of the Keeper's app. Never asks Slack. *)
+  ; profiles : Authz_types.Engine_name.t -> user_ids:string list -> profile list
+      (** Asks Slack with the Keeper's own app. An account Slack did not
+          describe is left out. *)
   ; app_name : Authz_types.Engine_name.t -> string option
       (** The name Slack shows for the Keeper's app, which need not be the
           Keeper's. [None] when it was not read. *)
@@ -73,6 +95,9 @@ val path : string
 
 (** {!path} and ["/"]: a grant id follows it. *)
 val entry_prefix : string
+
+(** ["/api/v1/auth/keepers/slack-profiles"]. *)
+val profiles_path : string
 
 (** ["/api/v1/auth/keepers/slack-guest-codes"]. *)
 val code_path : string
@@ -97,13 +122,29 @@ val withdraw :
     Keeper receives only the [editor_patch_id] of an open request path
     for navigation. No guest path details are sent with it.
 
-    The owner also reads [guest_path] ({!path_state}), where an open path says
-    what waits for a person in [asks] ([null] for {!Asks_unread}) and whether
-    answers are [reviewed], and [former_guests]: the
-    accounts let in before this registration, which nothing admits until they
-    are invited again. An unregistered or suspended owner reads their number
+    Each guest carries [let_in_at_ms], when a code let them in. The owner also
+    reads [guest_path] ({!path_state}), where an open path names in
+    [mention_list] the [channels] and [members] that need no invitation
+    ([null] without such a list, and for a person's Keeper, which takes no
+    mention from one), says what waits for a person in [asks] ([null] for
+    {!Asks_unread}) and whether answers are [reviewed], and [former_guests]:
+    the accounts let in before this registration, which nothing admits until
+    they are invited again. An unregistered or suspended owner reads their number
     as [former_guest_count]. *)
 val list
+  :  t
+  -> Authz_browser_request.request
+  -> query:(string * string) list
+  -> Login_routes.answer
+
+(** GET of the Slack profiles of everyone {!list} names to the owner: the
+    owner, the guests, the former guests and the members of the mention list.
+    It is a request of its own because Slack answers it, and {!list} waits for
+    nobody. A 200 [{"profiles": [{"slack_user_id": ..., ...}]}], where an
+    account that Slack did not describe, or placed in another workspace than
+    the one on record, is absent. Without the installation of the registration
+    nobody is described. A 403 for anyone but the registered owner. *)
+val profiles
   :  t
   -> Authz_browser_request.request
   -> query:(string * string) list

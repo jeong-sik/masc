@@ -26,6 +26,9 @@ const providers = [
     .map(([id, label]) => service(id, label)),
 ]
 
+const profile = (slack_user_id, display_name, real_name, handle, rest = {}) =>
+  ({ slack_user_id, team_id: 'T0EXAMPLE', display_name, real_name, handle, bot: false, ...rest })
+
 /** What the messenger and secret screens of the same Keeper read. */
 const otherReads = {
   [`/api/v1/keepers/${keeper}/webhooks`]: { keeper, complete: true, connections: [] },
@@ -33,11 +36,22 @@ const otherReads = {
   '/api/v1/auth/keepers/slack-guests': {
     owner: { state: 'active', team_id: 'T0EXAMPLE', slack_user_id: 'U0OWNER' },
     grants: [
-      { grant_id: 'guest-1', team_id: 'T0EXAMPLE', slack_user_id: 'U0GUEST1', display_name: '김손님', revocation_pending: false },
-      { grant_id: 'guest-2', team_id: 'T0PARTNER', slack_user_id: 'U0GUEST2', display_name: null, revocation_pending: false },
+      { grant_id: 'guest-1', team_id: 'T0EXAMPLE', slack_user_id: 'U0GUEST1', display_name: '김손님', let_in_at_ms: 1_798_000_000_000, revocation_pending: false },
+      { grant_id: 'guest-2', team_id: 'T0PARTNER', slack_user_id: 'U0GUEST2', display_name: null, let_in_at_ms: 1_798_100_000_000, revocation_pending: false },
     ],
     invitations: [],
-    guest_path: { state: 'open', patch_id: 'guests', mention_list: false, asks: [], reviewed: true },
+    guest_path: {
+      state: 'open', patch_id: 'guests', asks: [], reviewed: true,
+      mention_list: { channels: [{ id: 'C0EXAMPLE', name: 'dawn-help' }], members: ['U0MEMBER', 'U0ROBOT'] },
+    },
+  },
+  '/api/v1/auth/keepers/slack-profiles': {
+    profiles: [
+      profile('U0OWNER', 'mina', '이주인', 'mina.lee'),
+      profile('U0GUEST1', '김손님', '김손님', 'guest.kim'),
+      profile('U0GUEST2', 'sam', 'Sam Partner', 'sam', { team_id: 'T0PARTNER' }),
+      profile('U0ROBOT', 'release-bot', 'Release Bot', 'release_bot', { bot: true }),
+    ],
   },
 }
 
@@ -45,6 +59,20 @@ const otherReads = {
 const cutOff = pane => pane.evaluate(node => [node, ...node.querySelectorAll('button, a, summary, h4, p, li')]
   .filter(el => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline')
   .map(el => el.className || el.tagName))
+
+/** Who may talk to the Keeper in Slack: one line each on a desktop, and nothing cut off on a phone. */
+async function checkSlackPeople(page, phone) {
+  const card = page.locator('.sg-guests')
+  await card.getByText('@guest.kim').waitFor()
+  const people = card.locator('.sg-who')
+  assert.deepEqual(await cutOff(card), [])
+  if (phone) return
+  const lines = await people.evaluateAll(all => all.map(who => {
+    const middles = [...who.children].map(part => part.getBoundingClientRect()).map(box => box.top + box.height / 2)
+    return Math.max(...middles) - Math.min(...middles)
+  }))
+  assert(lines.every(spread => spread < 6), 'Each person takes one line: ' + lines)
+}
 
 /** The services of a Keeper: a list beside the one that is picked, each scrolling in the window's own height. */
 export async function checkKeeperServices({ page, origin, size, capture }) {
@@ -97,6 +125,7 @@ export async function checkKeeperServices({ page, origin, size, capture }) {
   for (const section of ['connections', 'secrets']) {
     await page.getByTestId(`keeper-l2-${section}`).filter({ visible: true }).click()
     await page.locator('.kp-config-connections:not(.kp-services) .kp-card').first().waitFor()
+    if (section === 'connections') await checkSlackPeople(page, phone)
     await capture(page, `${size}-keeper-${section}`)
   }
   // A change that the server refuses is told over the list too, where the service is out of sight on a phone.

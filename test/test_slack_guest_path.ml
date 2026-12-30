@@ -1601,6 +1601,13 @@ let the_card_reads_what_holds_a_guest () =
     held "nothing waits, and answers go unread" (Some [], false) (holds keeper);
     save_patch keeper ~name:"guests" ~reviewed:true ();
     held "the walk on the answer cable" (Some [], true) (holds keeper);
+    save_patch keeper ~name:"guests" ~reviewed:true
+      ~message_when:"writer:guest;slack_mention:C0CHAT:U0PARTNER,W0BOT" ();
+    (match read_path_state keeper with
+     | Slack_guest_routes.Path_open { mention_list = Some { channel_ids; member_ids }; _ } ->
+       check (pair (list string) (list string)) "who needs no invitation, and where"
+         ([ "C0CHAT" ], [ "U0PARTNER"; "W0BOT" ]) (channel_ids, member_ids)
+     | _ -> fail "the patch takes channel mentions");
     let rows =
       [ rule "guest" "hands_off"; rule "bot" "runs_code"; rule ~of_keeper:"desk" "guest" "persists" ]
     in

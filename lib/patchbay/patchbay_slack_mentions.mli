@@ -11,6 +11,10 @@ val to_value : t -> string
 val within_id_limit : t -> bool
 (** Check new selections before saving. Older patches remain readable. *)
 
+val channels : t -> string list
+val members : t -> string list
+(** The Slack ids of either set, in order. *)
+
 val allows : t -> channel_id:string -> user_id:string -> bool
 
 val generation : t -> string option

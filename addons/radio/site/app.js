@@ -429,6 +429,10 @@
     words: {
       get onAir() { return requestText("ON AIR", "방송 중"); },
       get away() { return requestText("Has not spoken yet", "아직 말하지 않았습니다"); },
+      get host() { return requestText("Host", "진행"); },
+      get guest() { return requestText("Guest", "출연"); },
+      get speaking() { return requestText("Speaking", "발언 중"); },
+      get waiting() { return requestText("Not yet heard", "발언 전"); },
       get empty() { return requestText("Empty drawer", "빈 서랍"); },
       at: (show) => Number.isInteger(show.start_hour) ? requestText(`${show.start_hour}:00`, `${show.start_hour}시`) : "",
       hours: (show) => formatSlotHours(show),
@@ -508,7 +512,9 @@
     if (line.kind !== "voice" || line.is_newsroom || typeof line.speaker !== "string") return;
     const name = personOf(line);
     // Between hosts the station speaks in its own name. It is not a guest.
-    if (name && name !== stationName) voices.names.add(name);
+    if (!name || name === stationName) return;
+    voices.names.add(name);
+    return name;
   }
 
   // The newest page of scripts can miss a guest who spoke an hour ago, so read
@@ -544,13 +550,14 @@
     // does. Neither says which programme is on air.
     const air = lastOnAir && !lastOnAir.continuity ? lastOnAir : null;
     const { show, playing } = air || {};
+    let speaker;
     if (air) {
       const key = `${air.channel.id}@${show?.start ?? ""}`;
       if (voices.key !== key) {
         voices = { key, names: new Set() };
         if (Number.isFinite(show?.start)) recallVoices(show.start);
       }
-      if (air.state === "live" && playing) hear(playing);
+      if (air.state === "live" && playing) speaker = hear(playing);
     }
     // A channel without a schedule is one programme that never closes.
     const channel = lastOnAir?.channel;
@@ -558,7 +565,7 @@
       : [{ title: channel.name, credit: show?.credit || playing?.speaker || "", concept: channel.description }];
     const now = !air ? -1 : !schedule.length ? 0
       : shows.findIndex((s) => Number.isFinite(show?.start) && s.start === show.start);
-    cabinet.show({ shows, now, live: air?.state === "live", spoken: voices.names });
+    cabinet.show({ shows, now, live: air?.state === "live", spoken: voices.names, speaker });
   }
 
   function formatSlotHours(show) {

@@ -5006,7 +5006,9 @@
    digestif httpun bigstringaf str mcp_protocol)
  ; masc-addon-worker sits beside the test executable, where the carried
  ; webhook package's worker is looked up (rule below).
- (deps ../bin/masc_native_addon_launcher.exe masc-addon-worker)
+ (deps ../bin/masc_native_addon_launcher.exe masc-addon-worker
+       ../addons/protocol.py ../addons/source-lineage/lane.toml
+       ../addons/source-lineage/worker.py ../addons/source-lineage/example.json)
  (action (run %{test} %{dep:../bin/masc_native_addon_launcher.exe}
               %{dep:addon_storage_probe/addon_storage_probe_worker.exe})))
 

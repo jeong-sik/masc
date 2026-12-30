@@ -1,6 +1,7 @@
 import { useState, type MouseEvent } from 'react'
 import { copyToClipboard } from '../../../components/common/copyable-code'
 import { html } from '../../../lib/html'
+import { patchbayManualPath } from '../../../routes/paths'
 import { events, modules, referenceKinds, steps, type Recipe, type Signal } from './catalog'
 import type { Ports } from './ports'
 
@@ -125,6 +126,9 @@ export function Guide({ recipe, ports }: { readonly recipe: Recipe; readonly por
           const [axis, status, info] = modules[key]
           return html`<details key=${key}>
             <summary>${key} <span>${axis} · ${status}</span></summary><p>${info}</p>
+            ${key === '출처 추적' && html`<a href=${'#' + patchbayManualPath('recipes')} target="_blank" rel="noopener">
+              83번 출처 추적 예시와 설치 안내 ↗
+            </a>`}
           </details>`
         })}
       </div>

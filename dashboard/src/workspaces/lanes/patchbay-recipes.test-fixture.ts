@@ -25,6 +25,7 @@ export const exampleOutput: Readonly<Record<Signal, string>> = {
   invalid: team('check_invalid'), idle: team('all_idle'), turn: team('turn_closed'),
   success: outJack('tool:masc_transition', 'succeeded'), error: outJack('tool:masc_lane_act', 'failed'),
   reviews: outJack('addon:contracts/joint-review', 'review_state'),
+  lineage: outJack('addon:knowledge/sources', 'lineage_state'),
   output: outJack('addon:work/export', 'received'), acted: outJack('addon:work/export', 'action_completed:report'),
 }
 

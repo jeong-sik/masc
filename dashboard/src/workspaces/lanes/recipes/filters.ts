@@ -1,6 +1,6 @@
 import type { ChangeEvent } from 'react'
 import { html } from '../../../lib/html'
-import type { Ports } from './ports'
+import { namedOutputs, type Ports } from './ports'
 import { events, modules, recipes, referenceKinds, steps, type Recipe, type Signal } from './catalog'
 
 const areas = [...new Set(recipes.map(r => r.area))]
@@ -26,6 +26,8 @@ const index = recipes.map(recipe => ({
     }),
     ...recipe.steps.map(([kind, text]) => steps[kind] + ' ' + text),
     ...recipe.wires.map(([kind, role]) => events[kind] + ' ' + role),
+    ...namedOutputs.filter(out => recipe.wires.some(([kind]) => kind === out.signal))
+      .flatMap(out => [out.package, out.outputId]),
   ].join(' ').normalize().toLowerCase(),
 }))
 

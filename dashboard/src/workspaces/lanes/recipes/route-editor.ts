@@ -3,7 +3,7 @@ import { html } from '../../../lib/html'
 import { DEFAULT_GOAL_PHASE, GOAL_PHASE_OPTIONS, parseOutJack, skipsActorAtFirst, WAKE_OPTIONS } from '../../../patchbay/patchbay-model'
 import { events, type Signal } from './catalog'
 import { audiences, Endpoint, origins, type Guidance } from './endpoint'
-import type { Ports, Target } from './ports'
+import { namedOutputs, type Ports, type Target } from './ports'
 import { destination, type Route } from './wiring'
 
 type Change = ChangeEvent<HTMLSelectElement>
@@ -62,7 +62,8 @@ function SourceNote({ row, ports }: { readonly row: Route; readonly ports: Ports
   const owner = parseOutJack(row.source)?.owner
   if (!owner) return null
   if (row.signal === 'turn') return html`<p>턴이 끝날 때마다 받습니다. 수신자가 새 턴을 시작해 같은 경로가 반복되지 않는지 확인하세요.</p>`
-  if (row.signal === 'reviews') return html`<p>review_state는 출력 이름입니다. 해당 설치가 이 업무의 원장을 읽는 합의 대조인지 확인하세요.</p>`
+  const named = namedOutputs.find(output => output.signal === row.signal)
+  if (named) return html`<p>${named.outputId}는 출력 이름입니다. ${named.title} 설치와 이 업무에 연결한 원장을 확인하세요.</p>`
   if (!['checked', 'failed', 'stopped', 'invalid'].includes(row.signal)) return null
   if (owner.kind === 'keeper') return html`<p>검사를 시작한 Keeper의 출력입니다. 경로 시험에는 해당 검사를 실행한 그룹의 출력이 필요합니다.</p>`
   if (owner.kind !== 'group') return null
@@ -94,6 +95,7 @@ export function RouteEditor({ row, ports, recipients, change, fillMissing, panel
   const to = destination(row, ports)
   const excludeActor = row.excludeActor ?? (to !== null && skipsActorAtFirst(to))
   const sources = ports.from.get(row.signal) ?? []
+  const named = namedOutputs.find(output => output.signal === row.signal)
   const recipient = html`
     <${Endpoint} label="받는 곳" id=${`recipe-to-${row.key}`} choices=${recipients}
       filters=${guidance ? audiences(recipients, guidance) : undefined}
@@ -147,11 +149,11 @@ export function RouteEditor({ row, ports, recipients, change, fillMissing, panel
         ${sources.some(option => option.value === row.source) && html`<${SourceNote} row=${row} ports=${ports} />`}
         ${!sources.length && html`
           <p className="pb-recipe-warn" role="status">
-            ${row.signal === 'reviews'
-              ? '합의 대조 출력이 없습니다. 운영자가 review-join에 원장을 연결하고 켜야 합니다. 다른 사건을 선택하거나 이 알림을 제외하세요.'
+            ${named
+              ? `${named.title} 출력이 보이지 않습니다. 운영자가 ${named.package}에 원장을 연결하고 켰는지 확인하세요. 다른 사건을 선택하거나 이 알림을 제외할 수도 있습니다.`
               : '이 사건을 내보내는 출력이 보이지 않습니다. 설정과 권한을 확인하거나 다른 사건을 선택하세요.'}
           </p>
-          ${row.signal === 'reviews' && setup && html`
+          ${named && setup && html`
             <a className="pb-btn" href=${setup} target="_blank" rel="noopener">Add-on 설정 열기 ↗</a>
           `}
         `}

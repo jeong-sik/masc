@@ -64,6 +64,7 @@ export function signalNote(signal: Signal) {
   switch (signal) {
     case 'stalled': return '진척 없는 반려는 일반 반려 선에도 해당합니다.'
     case 'reviews': return '합의 대조의 상태가 바뀌었습니다. 합의 여부는 별도로 확인합니다.'
+    case 'lineage': return '출처를 대조한 결과가 바뀌었습니다. 어떤 자료를 다시 볼지는 원장의 판본과 누락 내역에서 확인하세요.'
     case 'allow': return '호출을 허용한 단계입니다. 실행 성공은 별도 신호입니다.'
     case 'invalid': return '검사에서 판정을 내리지 못했습니다. 실패와 구분합니다.'
     default: return '같은 사건에서 출발하는 선은 각각 조건을 확인합니다.'

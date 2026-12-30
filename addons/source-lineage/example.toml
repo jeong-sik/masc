@@ -1,0 +1,11 @@
+# Set both absolute paths and check the scope before enabling this observer.
+id = "sources"
+run_id = "knowledge"
+manifest_path = "/path/to/masc/addons/source-lineage/lane.toml"
+operator_authority = true
+enabled = false
+
+[[binding.sources]]
+source_id = "kr-policy"
+kind = "snapshot_file"
+path = "/path/to/exports/kr-policy.json"

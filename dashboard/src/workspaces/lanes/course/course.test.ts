@@ -259,6 +259,27 @@ describe('Patchbay course', () => {
     expect(wireFor(page, '예외 조사').dataset.verdict).toBe('other')
   })
 
+  it('keeps other completions but requires a prediction for the new lineage output and remembers it on return', () => {
+    const key = 'dashboard:patchbay-course:v1:' + JSON.stringify([account.workspaceId, account.accountId])
+    window.localStorage.setItem(key, JSON.stringify(['14', '83']))
+    const page = mount()
+    expect(page.getByTestId('course-start').getAttribute('href')).toBe('#' + patchbayCoursePath('01'))
+    fireEvent.click(page.getByRole('button', { name: /업무별 실습/ }))
+    fireEvent.change(page.getByTestId('recipe-search'), { target: { value: 'lineage_state' } })
+    const job = () => page.getByRole('link', { name: /공식 지침과 오래된 기억 충돌/ })
+    expect(job().dataset.solved).toBe('false')
+    follow(job())
+    fireEvent.click(page.getByRole('checkbox', { name: '지식 관리' }))
+    fireEvent.click(page.getByRole('button', { name: '정답과 해설 확인' }))
+    follow(page.getByRole('link', { name: '강좌 목록으로' }))
+    expect(job().dataset.solved).toBe('true')
+    cleanup()
+    const reread = mount()
+    expect(reread.getByTestId('course-start').getAttribute('href')).toBe('#' + patchbayCoursePath('01'))
+    fireEvent.click(reread.getByRole('button', { name: /업무별 실습/ }))
+    expect(reread.getByRole('link', { name: /공식 지침과 오래된 기억 충돌/ }).dataset.solved).toBe('true')
+  })
+
   it('recovers from an invalid lesson and keeps the exercise usable if storage is blocked', () => {
     const access = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => { throw new Error('blocked') })
     const page = mount('bad-link')

@@ -23,6 +23,16 @@ export interface Target extends Choice {
   readonly group?: PatchbayGroup
 }
 
+// An output name narrows the picker. It does not attest to the upstream installation.
+export const namedOutputs = [
+  { signal: 'reviews', outputId: 'review_state', title: '합의 대조', package: 'review-join' },
+  { signal: 'lineage', outputId: 'lineage_state', title: '출처 추적', package: 'source-lineage' },
+] as const
+
+export function addonSignal(outputId: string): Signal {
+  return namedOutputs.find(output => output.outputId === outputId)?.signal ?? 'output'
+}
+
 function signal(port: ParsedOutPort): Signal | null {
   switch (port.kind) {
     case 'task_created': return 'create'
@@ -46,7 +56,7 @@ function signal(port: ParsedOutPort): Signal | null {
     case 'tool_succeeded': return 'success'
     case 'tool_failed': return 'error'
     case 'addon_action_completed': return 'acted'
-    case 'addon_output': return port.outputId === 'review_state' ? 'reviews' : 'output'
+    case 'addon_output': return addonSignal(port.outputId)
     case 'board_event':
       switch (port.event) {
         case 'post_published': return 'post'

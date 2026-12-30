@@ -31,7 +31,7 @@ function PracticeLinks({ ids }: { readonly ids: readonly PatchbayPractice[] }) {
   </div>`
 }
 
-function lesson(label: string, id?: '01' | '55') {
+function lesson(label: string, id?: '01' | '55' | '83') {
   return html`<a className="pb-btn" href=${'#' + patchbayCoursePath(id)} target="_blank" rel="noopener noreferrer">${label} ↗</a>`
 }
 
@@ -69,7 +69,8 @@ function TryHere({ topic, choose }: { readonly topic: Topic; readonly choose: Ch
     case 'toml': return html`<${FileExamples} />`
     case 'recipes': return html`
       <div className="pb-book-launch">
-        ${lesson('01 계약 검토 강좌', '01')}${lesson('55 코드 검수 강좌', '55')}${lesson('강좌 전체 보기')}
+        ${lesson('01 계약 검토 강좌', '01')}${lesson('55 코드 검수 강좌', '55')}
+        ${lesson('83 출처 추적 강좌', '83')}${lesson('강좌 전체 보기')}
         <span>가상 명단 · 새 탭에서 실습</span>
       </div>
     `

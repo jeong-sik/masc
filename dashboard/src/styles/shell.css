@@ -594,7 +594,7 @@
   gap: var(--sp-3);
 }
 
-:root:not([data-dashboard-look]):not([data-contrast="high"]) .ap-popover {
+:root:not([data-dashboard-look]):not([data-contrast="high"]) .ap-popover:where(:not(.ap-switcher-menu)) {
   background: color-mix(in oklch, var(--bg-2) 92%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -602,6 +602,7 @@
 
 .ap-switcher-menu {
   left: 0;
+  inline-size: max-content;
   max-height: calc(100dvh - var(--topbar-h) - var(--sp-2));
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -685,6 +686,10 @@
   color: var(--info-fg);
 }
 
+
+.ap-switcher-menu .ap-popover-item {
+  flex-wrap: wrap;
+}
 
 .ap-switcher-identity-row {
   display: flex;
@@ -2784,6 +2789,10 @@
   }
   .ap-switcher-trigger {
     max-width: 148px;
+  }
+  .ap-switcher-avatar {
+    /* Scale from the phone's 11px minimum even at the first size step. */
+    font-size: var(--fs-11);
   }
   .ap-switcher-principal,
   .ap-switcher-sep,

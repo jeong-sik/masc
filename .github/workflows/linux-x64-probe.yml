@@ -31,6 +31,7 @@ on:
           - radio-boundary
           - radio-partition
           - radio-archive
+          - radio-cast
           - radio-public-tone
           - radio-phase-read
           - radio-worker-exit
@@ -3231,6 +3232,60 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: public-tone-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 14
+          if-no-files-found: error
+
+  radio-cast:
+    if: inputs.target == 'radio-cast'
+    name: Measure public cast, drawer and channel changes at three sizes in three browser engines
+    runs-on: ubuntu-24.04
+    timeout-minutes: 41
+    env:
+      SOURCE: ${{ inputs.candidate_sha }}
+      PROFILE: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: scripts/ci/radio_endurance
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Set up hosted Chromium, Firefox, WebKit and the station's pinned Python packages
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          mkdir -p "$RUNNER_TEMP/proof"
+          git rev-parse HEAD | tee "$RUNNER_TEMP/proof/source.txt"
+          git -C driver rev-parse HEAD | tee -a "$RUNNER_TEMP/proof/source.txt"
+          sudo timeout 180 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=25 -qq update || true
+          sudo timeout 600 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk
+          python3 -m venv "$RUNNER_TEMP/radio"
+          "$RUNNER_TEMP/radio/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+          cd dashboard
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium firefox webkit
+          { node --version; "$RUNNER_TEMP/radio/bin/python" --version; pnpm exec playwright --version; ffmpeg -version; } > "$RUNNER_TEMP/proof/environment.txt"
+      - name: Keep public speaker and credits legible on the loopback relay
+        run: |
+          set -euo pipefail
+          umask 077
+          node --test --test-concurrency=1 addons/tests/radio_nacre.test.cjs
+          if test -f changelog.d/radio-receiver-cast.md; then python3 scripts/changelog-fragments.py check-files changelog.d/radio-receiver-cast.md; fi
+          "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/cast.py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"
+      - name: Save measured line, overlap and credit changes and public screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cast-${{ inputs.candidate_sha }}
           path: ${{ runner.temp }}/proof
           retention-days: 14
           if-no-files-found: error

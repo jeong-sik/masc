@@ -76,7 +76,7 @@ describe('the preset sheet of the rack', () => {
     expect(written.patch).toMatchObject({ enabled: false, operator_authority: false })
     expect(written.cables).toMatchObject([
       { from: 'domain:tasks.out.task_created', when: 'goal:scope-one', exclude_actor: true },
-      { from: 'group:visual-reviewers.out.verdict_approved', when: 'goal:scope-one' },
+      { from: 'group:visual-reviewers.out.verdict_approved', when: 'goal:scope-one', exclude_actor: false },
     ])
   })
 

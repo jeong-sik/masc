@@ -21,4 +21,4 @@ from = "group:visual-reviewers.out.verdict_approved"
 to = "group:visual-leads.in.dispatch_one"
 wake = "carry"
 when = "goal:visual-review"
-exclude_actor = true
+exclude_actor = false

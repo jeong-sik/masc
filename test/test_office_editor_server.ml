@@ -160,7 +160,7 @@ let workbook note =
 ;;
 
 (* An editor's server that hands over [body] at any address. *)
-let with_editor env (status, body) use =
+let with_editor ~on_request env (status, body) use =
   Eio.Switch.run (fun sw ->
     let net = Eio.Stdenv.net env in
     let socket =
@@ -177,6 +177,7 @@ let with_editor env (status, body) use =
         if not (String.equal (Eio.Buf_read.line request) "") then skip_headers ()
       in
       skip_headers ();
+      on_request ();
       Eio.Flow.copy_string
         (Printf.sprintf
            "HTTP/1.1 %d Answer\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
@@ -193,7 +194,9 @@ let with_editor env (status, body) use =
       ~net
       ~clock:(Eio.Stdenv.clock env)
       ~mono_clock:(Eio.Stdenv.mono_clock env)
-      (fun () -> use (Printf.sprintf "http://127.0.0.1:%d" port)))
+      (fun () ->
+        Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
+          use (Printf.sprintf "http://127.0.0.1:%d" port))))
 ;;
 
 let dispatch router ~meth ~target ~authorization =
@@ -256,7 +259,7 @@ let original = workbook "original"
 
 (* One edit of [original], and an editor that answers with [answer] when masc
    comes for the saved file. *)
-let with_edit env answer use =
+let with_edit ?(on_request = fun () -> ()) env answer use =
   with_base (fun base_path ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     Server_auth.publish_server_state (Masc.Mcp_server.For_testing.create_state ~base_path);
@@ -265,7 +268,7 @@ let with_edit env answer use =
         Server_auth.clear_server_state ();
         Fs_compat.clear_fs ())
       (fun () ->
-         with_editor env answer (fun editor ->
+         with_editor ~on_request env answer (fun editor ->
            Masc_test_deps.with_process_env Setting.secret_name (Some key) (fun () ->
              Masc_test_deps.with_file_owned_values
                [ Setting.store_name Setting.Editor, editor
@@ -342,11 +345,14 @@ let a_save_of_the_original_leaves_it_alone env () =
 ;;
 
 let a_file_that_did_not_come_is_asked_for_again env () =
-  with_edit env (500, "") (fun ~base_path ~store:_ ~edit ~ticket ~router ->
+  let requests = ref 0 in
+  with_edit ~on_request:(fun () -> incr requests) env (500, "")
+    (fun ~base_path ~store:_ ~edit ~ticket ~router ->
     Alcotest.(check int)
       "a server error, so the editor sends it again"
       503
       (report_a_save ~router ~ticket ~editing:edit 2);
+    Alcotest.(check bool) "the mock editor received the download" true (!requests > 0);
     same "on record" [ "closed"; "a failure of 60 from closing" ] (recorded ~base_path ~edit))
 ;;
 

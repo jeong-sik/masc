@@ -1431,6 +1431,7 @@
   masc.attachment_store
   masc.config
   masc.fs_compat
+  masc.http_client
   masc.office_editor
   masc_test_deps
   unix

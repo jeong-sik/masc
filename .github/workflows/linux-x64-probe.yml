@@ -4487,7 +4487,7 @@ jobs:
 
   radio-comment:
     if: inputs.target == 'radio-comment'
-    name: Play both sides of a reviewed radio conversation
+    name: Distinguish breaks from gaps on the private daily desk
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     permissions:
@@ -4513,7 +4513,10 @@ jobs:
           persist-credentials: false
           path: previous
           sparse-checkout: addons
-      - name: Run script desk checks and compare reviewed replies on two station versions
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - name: Publish the same two schedules with a real station database
         env:
           OPENBLAS_NUM_THREADS: '1'
         run: |
@@ -4527,16 +4530,27 @@ jobs:
           printf '%s\n' "$SOURCE" "$GITHUB_SHA" > "$OUT/source.txt"
           echo "$ORIGINAL" > "$OUT/base.txt"
           sudo timeout 150 apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -qq update || true
-          sudo timeout 420 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg espeak-ng
+          sudo timeout 420 apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 -qq install -y --no-install-recommends ffmpeg fonts-noto-cjk
           ffmpeg -version > "$OUT/ffmpeg.txt"
           python3 -m venv "$RUNNER_TEMP/radio"
           PY="$RUNNER_TEMP/radio/bin/python"
           "$PY" -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
-          D="$PWD/driver/scripts/ci/radio_endurance/desk.py"
+          D="$PWD/driver/scripts/ci/radio_endurance/gaps.py"
           ( cd previous && "$PY" -B -I "$D" "$OUT" before ) 2>&1 | tee "$OUT/before.log"
           "$PY" -B -I "$D" "$OUT" after 2>&1 | tee "$OUT/after.log"
-          "$PY" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_desk_panel_turns.py 2>&1 | tee "$OUT/unit.log"
-      - name: Save editorial decisions and rendered lines
+          "$PY" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_daily_studio.py 2>&1 | tee "$OUT/unit.log"
+          "$PY" -B -m unittest discover -v -s addons/tests -p 'test_radio_web.py' -k test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm 2>&1 | tee "$OUT/ffmpeg.log"
+      - name: Check the archived and live pages without network in one browser
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/proof"
+          cd dashboard
+          corepack enable && corepack prepare pnpm@12.26.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          cp ../driver/scripts/ci/radio_endurance/gaps.cjs .proof.cjs
+          node .proof.cjs "$OUT" 2>&1 | tee "$OUT/browser.log"
+      - name: Save the timing reports and the private desk example
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

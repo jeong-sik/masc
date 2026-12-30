@@ -84,29 +84,10 @@ let live_ground ~(config : Workspace.config) =
   | Some fork -> Ok { default_order; fork; compute }
   | None -> Error "panel deliberate: no server switch takes the run"
 
-(* How a deliberation ended. *)
-type ending =
-  | Settled of Panel_types.deliberation_evidence
-  | Degraded of ES.degrade_reason
-
-let ending_of_outcome :
-    (Panel_types.deliberation_evidence, Panel_seat_graph.error) result ->
-    ending = function
+let ending_of_outcome = function
   | Error reason ->
-      Degraded
-        (ES.Invalid_seat_graph (Panel_seat_graph.error_to_string reason))
-  | Ok evidence -> (
-      match evidence.judge with
-      | Ok (_ : Panel_types.judge_synthesis) -> Settled evidence
-      | Error (Panel_types.Panels_unavailable skip) ->
-          Degraded (ES.Panel_quorum_skipped skip)
-      | Error
-          (( Panel_types.Timeout | Panel_types.Provider_error _
-           | Panel_types.Empty_response _ | Panel_types.Empty_result
-           | Panel_types.Build_error _ | Panel_types.Parse_error _
-           | Panel_types.Unknown_route _ )
-           as failure) ->
-          Degraded (ES.Judge_failed_terminal failure))
+      ES.Degraded_terminal (ES.Invalid_seat_graph (Panel_seat_graph.error_to_string reason))
+  | Ok evidence -> ES.Run_evidence evidence
 
 let owed (receipt : FR.receipt) ~port ~evidence_revision_digest ~ended_at :
     FR.pending_emission =
@@ -202,13 +183,7 @@ let conclude ~masc_dir ~emit ~request_id ending =
   let now = Time_compat.now () in
   let recorded =
     with_ledger (fun () ->
-        let stored =
-          match ending with
-          | Settled evidence ->
-              FR.record_settled ~masc_dir ~now ~request_id ~evidence
-          | Degraded reason ->
-              FR.record_degraded ~masc_dir ~now ~request_id ~reason
-        in
+        let stored = FR.record_terminal ~masc_dir ~now ~request_id ~body:ending in
         Result.map
           (fun ((_ : FR.receipt), (_ : ES.stored_evidence)) -> ())
           stored)
@@ -235,7 +210,7 @@ let run ~config ~masc_dir ~emit ~(ground : ground) ~headline ~rejection ~wiring
           Patchbay_panel_brief.read ~config ~headline ~event ?rejection first rest
         with
         | Error { pointer; cause } ->
-            Degraded
+            ES.Degraded_terminal
               (ES.Ref_resolution_failed
                  {
                    ref_kind =
@@ -258,14 +233,14 @@ let run ~config ~masc_dir ~emit ~(ground : ground) ~headline ~rejection ~wiring
                 Log.Keeper.warn
                   "patchbay_panel_host: deliberation request_id=%s not started: %s"
                   request_id detail;
-                Degraded ES.Interrupted_unknown_outcome)
+                ES.Degraded_terminal ES.Interrupted_unknown_outcome)
       with
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | exn ->
           Log.Keeper.warn
             "patchbay_panel_host: deliberation request_id=%s raised: %s"
             request_id (Printexc.to_string exn);
-          Degraded ES.Interrupted_unknown_outcome
+          ES.Degraded_terminal ES.Interrupted_unknown_outcome
     in
     conclude ~masc_dir ~emit ~request_id ending
   with

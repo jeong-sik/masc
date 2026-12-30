@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Chat</title>
+<style>
+  body { margin: 20px; font: 16px/1.5 sans-serif; }
+  input, [contenteditable] { display: block; box-sizing: border-box; width: 320px; padding: 6px; margin-block-end: 12px; border: 1px solid #888; }
+  canvas { position: absolute; top: 20px; left: 380px; border: 1px solid #888; }
+  #far { margin-block-start: 1200px; }
+  /* Bar comes first in the page, as many a bar does that stays in its place, and lies over the middle of Below. */
+  .bar, .below { position: absolute; top: 280px; height: 30px; }
+  .bar { left: 430px; width: 60px; z-index: 1; }
+  .below { left: 380px; width: 160px; }
+  /* It is there wherever the page has scrolled to, and no picture shows that it says something else. */
+  output { position: fixed; bottom: 8px; left: 20px; color: transparent; }
+</style>
+<button class="bar">Bar</button>
+<input aria-label="Message">
+<div contenteditable role="textbox" aria-label="Draft"></div>
+<button>Send</button>
+<button>Show</button>
+<button>Cover</button>
+<button class="below">Below</button>
+<output>Ready</output>
+<p id="state"></p>
+<canvas width="240" height="240"></canvas>
+<p id="far">The end of the page</p>
+<script>
+  // What reaches the page, one line for each. The last one is on the page, too, for a browser that keeps no file.
+  const note = (what, more = {}) => {
+    const line = JSON.stringify({ what, ...more, active: document.hasFocus() })
+    console.log(line)
+    document.querySelector('output').textContent = ['last:', what, ...Object.values(more)].join(' ').replaceAll('\n', ' / ')
+  }
+  const canvas = document.querySelector('canvas')
+  const pen = canvas.getContext('2d')
+  pen.fillStyle = '#f00'
+  pen.fillRect(40, 60, 30, 30)
+  for (const button of document.querySelectorAll('button')) {
+    button.addEventListener('click', () => note('pressed', { name: button.textContent }))
+  }
+  for (const field of document.querySelectorAll('input, [contenteditable]')) {
+    field.addEventListener('input', () => note('text', { name: field.ariaLabel, holds: field.value ?? field.innerText }))
+  }
+  for (const kind of ['mousedown', 'mouseup', 'dblclick', 'contextmenu']) {
+    canvas.addEventListener(kind, event => note(kind, { x: event.offsetX, y: event.offsetY, clicks: event.detail }))
+  }
+  addEventListener('keydown', event => note('key', { text: event.key }))
+  addEventListener('scroll', () => note('scrolled', { down: scrollY }))
+  // A browser puts a page to rest when nothing of its window shows.
+  const tell = () => {
+    const what = document.hidden ? 'rests' : 'draws'
+    console.log(JSON.stringify({ what }))
+    document.querySelector('#state').textContent = `The page ${what}`
+  }
+  document.addEventListener('visibilitychange', tell)
+  tell()
+  note('started')
+</script>
+</html>

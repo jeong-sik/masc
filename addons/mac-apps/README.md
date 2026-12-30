@@ -72,5 +72,23 @@ the app a pointer event that names the window it is meant for. macOS has that fi
 and does not document it. When a version of macOS stops taking it, a step says so,
 and `front` still works: there the events are the ordinary ones.
 
-The worker never asks an app for more than it shows. It reads the window that a
-Keeper names, and keeps nothing after it stops.
+An app built with Electron, such as Slack or VS Code, tells of its page only to a
+screen reader that has made itself known. The worker does so once for every app
+that a Keeper uses. Electron
+[waits two seconds](https://github.com/electron/electron/blob/main/shell/browser/mac/electron_application.mm)
+before it begins, so the first look at such an app takes that much longer.
+
+The worker reads the window that a Keeper names, and keeps nothing after it stops.
+
+## Check it on macOS
+
+The checks of a pull request run on Linux and play a Mac. This mode uses real apps
+on a machine of GitHub, and compares what reached them with what the worker said:
+
+```sh
+gh workflow run lane-addon-images.yml --ref <branch> -f mode=mac_apps
+```
+
+It keeps every answer and every picture. [check.py](../../tools/mac-apps/check.py)
+moves the pointer and puts up windows for some minutes, so it is not for a Mac that
+somebody works at.

@@ -1,0 +1,452 @@
+"""What check.py works with: the worker as masc calls it, the apps that write down what reaches them, and a report."""
+
+from __future__ import annotations
+
+import base64
+import ctypes
+import itertools
+import json
+import plistlib
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import time
+import tomllib
+from collections import defaultdict
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import NamedTuple, TypeAlias, cast
+
+HERE = Path(__file__).parent
+PACKAGE = HERE.parent.parent / "addons" / "mac-apps"
+
+ALERTS = "UserNotificationCenter"
+"""The app that asks for macOS itself."""
+
+Row: TypeAlias = Mapping[str, object]
+
+
+def rows_in(value: object) -> list[Row]:
+    return [cast(Row, row) for row in cast("list[object]", value)] if isinstance(value, list) else []
+
+
+def row_in(value: object) -> Row:
+    return cast(Row, value) if isinstance(value, dict) else {}
+
+
+class Spot(NamedTuple):
+    x: float
+    y: float
+
+
+Place: TypeAlias = "int | Spot"
+"""An element by its number, or a place in the window."""
+
+
+def place(at: Place) -> Row:
+    return {"element": at} if isinstance(at, int) else {"x": at.x, "y": at.y}
+
+
+def step(kind: str, **more: object) -> Row:
+    return {"kind": kind, **more}
+
+
+def click(at: Place, **more: object) -> Row:
+    return step("click", **place(at), **more)
+
+
+def write(text: str) -> Row:
+    return step("keyboard.type", text=text)
+
+
+def press(key: str, **more: object) -> Row:
+    return step("keyboard.press", key=key, **more)
+
+
+def choose(*path: str, **more: object) -> Row:
+    return step("menu", path=list(path), **more)
+
+
+# -- What a picture shows.
+
+Colour: TypeAlias = tuple[int, int, int]
+RED: Colour = (255, 0, 0)
+GREEN: Colour = (0, 204, 0)
+BLUE: Colour = (0, 0, 255)
+
+ALIKE = 40
+"""macOS draws a colour with slightly other numbers than the app gave."""
+
+
+def middle_of(picture: Path, colour: Colour) -> Spot | None:
+    """The middle of all that has this colour."""
+    bitmap = picture.with_suffix(".bmp")
+    subprocess.run(["sips", "-s", "format", "bmp", picture, "--out", bitmap], check=True, stdout=subprocess.DEVNULL)
+    data = bitmap.read_bytes()
+    bitmap.unlink()
+    (start,) = struct.unpack_from("<I", data, 10)
+    width, height, _, bits = struct.unpack_from("<iiHH", data, 18)
+    line, pixel = (width * bits + 31) // 32 * 4, bits // 8
+    red, green, blue = colour
+    found = [
+        (x, y if height < 0 else height - 1 - y)
+        for y in range(abs(height))
+        for x in range(width)
+        if abs(data[(at := start + y * line + x * pixel)] - blue) < ALIKE
+        and abs(data[at + 1] - green) < ALIKE
+        and abs(data[at + 2] - red) < ALIKE
+    ]
+    if len(found) < 10:
+        return None
+    return Spot(sum(x for x, _ in found) / len(found) + 0.5, sum(y for _, y in found) / len(found) + 0.5)
+
+
+# -- The worker.
+
+
+class Missing(Exception):
+    """An answer has not told of what a scenario goes on with."""
+
+
+@dataclass(frozen=True, slots=True)
+class Answer:
+    words: str
+    pictures: tuple[Path, ...]
+    record: Row
+    refused: bool
+    seconds: float
+
+    def tells(self, called: str) -> bool:
+        return f"] {called}" in self.words
+
+    def number(self, called: str) -> int:
+        found = re.search(rf"\[(\d+)\] {re.escape(called)}", self.words)
+        if found is None:
+            raise Missing(f"no list has {called} in:\n{self.words}")
+        return int(found[1])
+
+    def named(self, name: str) -> int:
+        """Whatever kind of element it is."""
+        found = re.search(rf'\[(\d+)\] [a-z ]+ "{re.escape(name)}"', self.words)
+        if found is None:
+            raise Missing(f"no list has anything called {name} in:\n{self.words}")
+        return int(found[1])
+
+    def place(self, name: str) -> Spot:
+        """Where the first element with this name is."""
+        found = re.search(rf'\[\d+\] [a-z ]+ "{re.escape(name)}"[^\n]*? at (\d+),(\d+)', self.words)
+        if found is None:
+            raise Missing(f"no list says where {name} is in:\n{self.words}")
+        return Spot(int(found[1]), int(found[2]))
+
+    def holding(self, value: str) -> int:
+        """One without a name."""
+        found = re.search(rf'\[(\d+)\] [^\n]* = "{re.escape(value)}"', self.words)
+        if found is None:
+            raise Missing(f"nothing holds {value} in:\n{self.words}")
+        return int(found[1])
+
+    @property
+    def window(self) -> int:
+        """Where a run has ended, or what a look is of."""
+        found = re.search(r"Now window (\d+)", self.words) or re.search(r"[Ww]indow (\d+)", self.words)
+        if found is None:
+            raise Missing(f"no window in:\n{self.words}")
+        return int(found[1])
+
+    @property
+    def failure(self) -> str | None:
+        failure = row_in(self.record.get("failure"))
+        return self.words if self.refused else cast("str | None", failure.get("message"))
+
+    @property
+    def doubts(self) -> list[object]:
+        return [row["doubt"] for row in rows_in(self.record.get("completed")) if "doubt" in row]
+
+
+@dataclass(frozen=True, slots=True)
+class Pending:
+    tool: str
+    result: Row
+    began: float
+
+
+class Worker:
+    """masc-addon-worker mac-apps, asked as masc asks it."""
+
+    def __init__(self, program: Path, out: Path) -> None:
+        self.program, self.out = program, out
+        command = cast("list[str]", tomllib.loads((PACKAGE / "lane.toml").read_text())["command"])
+        self.process = subprocess.Popen(
+            [program, *command[1:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=(out / "worker.stderr").open("ab"),
+        )
+        self.ids = itertools.count(1)
+        self.answers = itertools.count(1)
+        self.ask("initialize", {
+            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "check", "version": "1"},
+        })
+        self.tell({"method": "notifications/initialized"})
+
+    def tell(self, message: Row) -> None:
+        assert self.process.stdin
+        self.process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n")
+        self.process.stdin.flush()
+
+    def ask(self, method: str, params: Row) -> Row:
+        assert self.process.stdout
+        number = next(self.ids)
+        self.tell({"id": number, "method": method, "params": params})
+        for line in self.process.stdout:
+            message = row_in(json.loads(line))
+            if message.get("id") == number:
+                if "error" in message:
+                    raise RuntimeError(f"{method}: {message['error']}")
+                return row_in(message["result"])
+        raise RuntimeError(f"the worker ended with {self.process.wait()}: {(self.out / 'worker.stderr').read_text()}")
+
+    def tool(self, name: str, arguments: Row) -> Row:
+        return self.ask("tools/call", {"name": name, "arguments": arguments})
+
+    def begin(self, tool: str, arguments: Row, keeper: str) -> Pending:
+        began = time.monotonic()
+        caller = {"kind": "keeper", "name": keeper}
+        return Pending(tool, self.tool("lane_call", {"tool": tool, "arguments": arguments, "caller": caller}), began)
+
+    def finish(self, call: Pending) -> Answer:
+        result = call.result
+        while (ticket := row_in(result.get("_meta")).get("io.github.jeong-sik/masc.unfinished-call")) is not None:
+            result = self.tool("lane_wait", {"ticket": ticket})
+        seconds = time.monotonic() - call.began
+        content, name = rows_in(result.get("content")), f"{next(self.answers):03d}"
+        words = "\n".join(str(block["text"]) for block in content if block["type"] == "text")
+        pictures: list[Path] = []
+        for block in content:
+            if block["type"] == "image":
+                pictures.append(self.out / f"{name}-{len(pictures) + 1}.png")
+                pictures[-1].write_bytes(base64.b64decode(str(block["data"])))
+        record = row_in(result.get("structuredContent"))
+        (self.out / f"{name}.txt").write_text(f"{words}\n\n{json.dumps(record, ensure_ascii=False, indent=1)}\n")
+        print(f"  {name} {call.tool} {seconds:.2f}s", flush=True)
+        return Answer(words, tuple(pictures), record, result.get("isError") is True, seconds)
+
+    def call(self, tool: str, arguments: Row, keeper: str = "ada") -> Answer:
+        return self.finish(self.begin(tool, arguments, keeper))
+
+    def look(self, window: int, **more: object) -> Answer:
+        return self.call("mac_look", {"window": window, **more})
+
+    def run(self, window: int | None, *steps: Row, front: bool = False) -> Answer:
+        where: Row = {} if window is None else {"window": window}
+        return self.call("mac_run", {**where, **({"front": True} if front else {}), "steps": steps})
+
+    def end(self) -> None:
+        assert self.process.stdin
+        self.process.stdin.close()
+        self.process.wait(timeout=20)
+
+
+# -- The apps.
+
+
+def wait_for(holds: Callable[[], bool], seconds: float = 10) -> bool:
+    until = time.monotonic() + seconds
+    while not (held := holds()) and time.monotonic() < until:
+        time.sleep(0.05)
+    return held
+
+
+class Diary:
+    """What an app has written down since it was last forgotten."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.known = 0
+
+    def lines(self) -> list[Row]:
+        text = self.path.read_text() if self.path.exists() else ""
+        # The app can be in the middle of the last line.
+        return [row_in(json.loads(line)) for line in text.split("\n")[:-1]]
+
+    def rows(self, *what: str) -> list[Row]:
+        return [row for row in self.lines()[self.known:] if not what or row["what"] in what]
+
+    def names(self, what: str) -> list[object]:
+        return [row.get("name") for row in self.rows(what)]
+
+    def forget(self) -> None:
+        self.known = len(self.lines())
+
+    def is_in_front(self) -> bool:
+        moves = [row["what"] for row in self.lines() if row["what"] in ("came to the front", "went to the back")]
+        return moves[-1:] == ["came to the front"]
+
+
+def build_apps(folder: Path) -> None:
+    """Target.app and Cover.app. A program tells by the name of its app which one it is."""
+    folder.mkdir(parents=True)
+    program = folder / "program"
+    subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "5", HERE / "Target.swift", "-o", program],
+                   check=True)
+    for name in ("Target", "Cover"):
+        contents = folder / f"{name}.app" / "Contents"
+        (contents / "MacOS").mkdir(parents=True)
+        shutil.copy2(program, contents / "MacOS" / name)
+        (contents / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": f"io.github.jeong-sik.masc.mac-apps.{name.lower()}", "CFBundleName": name,
+            "CFBundleExecutable": name, "CFBundlePackageType": "APPL", "NSPrincipalClass": "NSApplication",
+            "NSHighResolutionCapable": True,
+        }))
+        subprocess.run(["codesign", "--force", "--sign", "-", contents.parent], check=True)
+
+
+class _Point(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+
+_graphics = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+_graphics.CGEventCreate.restype = ctypes.c_void_p
+_graphics.CGEventCreate.argtypes = [ctypes.c_void_p]
+_graphics.CGEventGetLocation.restype = _Point
+_graphics.CGEventGetLocation.argtypes = [ctypes.c_void_p]
+_graphics.CGWarpMouseCursorPosition.argtypes = [_Point]
+_graphics.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
+_graphics.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
+_graphics.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+
+
+def pointer() -> Spot:
+    at = _graphics.CGEventGetLocation(_graphics.CGEventCreate(None))
+    return Spot(round(at.x), round(at.y))
+
+
+def put_pointer(at: Spot) -> None:
+    _graphics.CGWarpMouseCursorPosition(_Point(at.x, at.y))
+
+
+KEY_X = 7
+_FROM_THE_KEYBOARD = 0
+
+
+def type_by_hand(key: int) -> None:
+    """As if somebody at the Mac pressed it: macOS decides which app it goes to."""
+    for pressed in (True, False):
+        _graphics.CGEventPost(_FROM_THE_KEYBOARD, _graphics.CGEventCreateKeyboardEvent(None, key, pressed))
+        time.sleep(0.01)
+
+
+# -- The report.
+
+
+class Report:
+    """What was expected and was not so fails the check. A fact is what nobody knew before."""
+
+    def __init__(self, out: Path) -> None:
+        self.out = out
+        self.failed: list[str] = []
+        self.facts: dict[str, object] = {}
+        self.scenario = ""
+
+    def expect(self, holds: bool, what: str, saw: object = None) -> None:
+        print(f"  {'ok ' if holds else 'NOT'} {what}" + ("" if holds else f"\n      saw: {saw}"), flush=True)
+        if not holds:
+            self.failed.append(f"{self.scenario}: {what}")
+
+    def fact(self, name: str, saw: object) -> None:
+        print(f"  --  {name}: {saw}", flush=True)
+        self.facts[f"{self.scenario}: {name}"] = saw
+
+    def write(self) -> None:
+        found = {"failed": self.failed, "facts": self.facts}
+        (self.out / "report.json").write_text(json.dumps(found, ensure_ascii=False, indent=1, default=str))
+
+
+@dataclass(slots=True)
+class Stage:
+    """Target has a new window for each scenario. It lies behind Cover, which somebody works in."""
+
+    worker: Worker
+    report: Report
+    target: Diary
+    cover: Diary
+    window: int = 0
+    mark: Spot | None = None
+    """Where the red mark of the canvas is in the window."""
+
+    @property
+    def app(self) -> Path:
+        return self.target.path.with_suffix(".app")
+
+    def expect(self, holds: bool, what: str, saw: object = None) -> None:
+        self.report.expect(holds, what, saw)
+
+    def fact(self, name: str, saw: object) -> None:
+        self.report.fact(name, saw)
+
+    def look(self, **more: object) -> Answer:
+        return self.worker.look(self.window, **more)
+
+    def run(self, *steps: Row, front: bool = False) -> Answer:
+        return self.worker.run(self.window, *steps, front=front)
+
+    def went_well(self, answer: Answer) -> None:
+        self.expect(answer.failure is None, "every step is done", answer.words)
+        if answer.doubts:
+            print(f"  ??  {answer.doubts}", flush=True)
+
+    def texts(self) -> dict[str, object]:
+        """What each field of Target holds, of those that have changed."""
+        return {str(row["name"]): row["holds"] for row in self.target.rows("text")}
+
+    def covers(self) -> list[tuple[object, object, float | None]]:
+        """What has come over Cover: whose window, on which layer, and for how many seconds if it is gone."""
+        lasted: defaultdict[object, list[float]] = defaultdict(list)
+        for row in self.cover.rows("uncovered"):
+            lasted[row["window"]].append(round(float(str(row["after"])), 2))
+        return [(row["by"], row["layer"], lasted[row["window"]].pop(0) if lasted[row["window"]] else None)
+                for row in self.cover.rows("covered")]
+
+    def tell_all(self) -> None:
+        """The end of both diaries, for a scenario that did not go as it was expected."""
+        for app, rows in (("Target", self.target.lines()), ("Cover", self.cover.rows())):
+            print(f"  -- what {app} wrote down last:")
+            for row in rows[-60:]:
+                print(f"     {json.dumps(row, ensure_ascii=False)}")
+
+    def spot(self, x: float, y: float) -> Spot:
+        """In coordinates of the window: a place of the canvas, whose red mark is around 55,75."""
+        if self.mark is None:
+            self.mark = middle_of(self.look().pictures[0], RED)
+        if self.mark is None:
+            raise Missing("the picture has no red mark")
+        return Spot(self.mark.x - 55 + x, self.mark.y - 75 + y)
+
+    def put_away_alerts(self) -> None:
+        """macOS can ask something at any time, and its alert lies over every app until somebody has answered."""
+        alert = self.worker.call("mac_look", {"app": ALERTS})
+        if not alert.refused:
+            self.fact("macOS asks", alert.words)
+            subprocess.run(["pkill", "-x", ALERTS], check=False)
+
+    def begin(self) -> None:
+        self.put_away_alerts()
+        subprocess.run(["pkill", "-x", "Target"], check=False)
+        is_there = ["pgrep", "-x", "Target"]
+        wait_for(lambda: subprocess.run(is_there, stdout=subprocess.DEVNULL, check=False).returncode != 0)
+        self.target.path.unlink(missing_ok=True)
+        self.target.known, self.mark = 0, None
+        self.cover.forget()
+        opened = self.worker.run(None, step("open", app=str(self.app)))
+        self.window = opened.window
+        self.went_well(opened)
+
+
+def put_up_cover(diary: Diary) -> None:
+    """Over the windows of all others, whether or not it is in front already."""
+    before = len(diary.rows("put up"))
+    subprocess.run(["open", diary.path.with_suffix(".app")], check=True)
+    if not wait_for(lambda: len(diary.rows("put up")) > before and diary.is_in_front(), 20):
+        sys.exit("Cover did not come to the front")

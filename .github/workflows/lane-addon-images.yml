@@ -7,9 +7,9 @@ on:
         type: string
         required: false
       mode:
-        description: Test one package protocol, build images or macOS workers, or verify the machine host lifecycle
+        description: Test one package protocol, build images or macOS workers, use Mac apps, or verify the machine host lifecycle
         type: choice
-        options: [images, package_test, macos_workers, macos_radio, host_lifecycle]
+        options: [images, package_test, macos_workers, macos_radio, mac_apps, host_lifecycle]
         default: images
       scope:
         description: Package set to build
@@ -191,7 +191,7 @@ jobs:
           if-no-files-found: error
 
   macos-workers:
-    if: inputs.mode == 'macos_workers' || inputs.mode == 'macos_radio'
+    if: inputs.mode == 'macos_workers' || inputs.mode == 'macos_radio' || inputs.mode == 'mac_apps'
     runs-on: macos-26
     steps:
       - name: Validate selected source identity
@@ -284,6 +284,50 @@ jobs:
         with:
           name: radio-programs-macos-${{ inputs.source_sha || github.sha }}
           path: radio-programs-macos.tar.gz
+          if-no-files-found: error
+      - name: Build the Add-on worker
+        if: inputs.mode == 'mac_apps'
+        run: opam exec -- dune build bin/masc_addon_worker.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.mode == 'mac_apps'
+        with:
+          name: masc-addon-worker-macos-${{ inputs.source_sha || github.sha }}
+          path: _build/default/bin/masc_addon_worker.exe
+          if-no-files-found: error
+  mac-apps:
+    if: inputs.mode == 'mac_apps'
+    needs: macos-workers
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows and input go other ways in each. The machine with macOS 27 has its name from its Xcode.
+        system: [macos-26, xcode-27]
+    runs-on: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: masc-addon-worker-macos-${{ inputs.source_sha || github.sha }}
+          path: worker
+      - name: Libraries of the worker
+        run: brew install gmp openssl@3 zstd
+      - name: Use apps through the mac-apps worker
+        timeout-minutes: 25
+        run: |
+          sw_vers
+          # An uploaded file loses the execute bit.
+          chmod +x worker/masc_addon_worker.exe
+          python3 tools/mac-apps/check.py --worker worker/masc_addon_worker.exe --out mac-apps-check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mac-apps-check-${{ matrix.system }}-${{ inputs.source_sha || github.sha }}
+          path: |
+            mac-apps-check/
+            !mac-apps-check/apps/
           if-no-files-found: error
 
   host-lifecycle:

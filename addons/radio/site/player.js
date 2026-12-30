@@ -1977,8 +1977,20 @@
 
   meter.showOnce();
 
-  // Pre-load YouTube IFrame API script in real browsers so first Tune In click plays immediately
-  if (!listening?.prefersStation && ytStage && window.location && /^https?:$/.test(window.location.protocol || "")) {
+  // Keep the script ready for the first Tune In on a YouTube song. A
+  // picture, a spoken introduction or a future song is not that request.
+  let preparedYouTube = false;
+  function prepareYouTube(data) {
+    if (preparedYouTube || !ytStage || !/^https?:$/.test(window.location?.protocol)
+        || document.visibilityState === "hidden" || data?.state !== "live" || data.continuity
+        || !["auto", "youtube"].includes(listening?.preferred)) return;
+    const item = listening.slot(data);
+    if (item?.kind !== "track" || item.track?.audio_url
+        || typeof item.track?.video !== "string" || !VIDEO_RE.test(item.track.video)
+        || (Number.isFinite(item.ends_at) && item.ends_at <= data.now)) return;
+    // A failed preload must not make every station poll retry the SDK.
+    // The player can still retry on demand when a listener tunes in.
+    preparedYouTube = true;
     providers.youTube().catch(() => {});
   }
 
@@ -2485,7 +2497,10 @@
       activeChannelId = (onAir && onAir.channel && typeof onAir.channel.id === "string")
         ? onAir.channel.id
         : activeChannelId;
-      if (!tuned) return;
+      if (!tuned) {
+        prepareYouTube(onAir);
+        return;
+      }
       const tuneWait = awaitingTuneAt === null ? 0 : (receivedAt - awaitingTuneAt) / 1000;
       awaitingTuneAt = null;
       const stamp = onAir?.channel?.id && Number.isFinite(onAir.now)

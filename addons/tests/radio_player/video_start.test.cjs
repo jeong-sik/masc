@@ -3,9 +3,53 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  flush, mount, speech, voice, station, track, videoReceiver, viewReceiver, onScreenSong, introducedAt,
+  flush, mount, receiver, speech, voice, station, track, videoReceiver, viewReceiver, onScreenSong, introducedAt,
   songAt, nextLine, timedVideoView, soundCloud, original, ordinary, withPromos,
 } = require("./fixture.cjs");
+
+test("only a current video track prepares the API before tuning in", async () => {
+  for (const preferred of ["auto", "youtube", "station", "apple_music", "spotify", "soundcloud"]) {
+    const scripts = [];
+    const r = receiver({
+      location: { origin: "https://example.test", protocol: "https:" },
+      localStorage: { getItem: key => key === "masc.radio.player.v1" ? preferred : null },
+    }, {
+      tune: false, display: { "yt-stage": mount() },
+      document: { head: { appendChild: node => scripts.push(node) } },
+    });
+    const video = songAt(119);
+    const local = songAt(120);
+    local.playing.track = { ...local.playing.track, audio_url: "/track/local:sample01" };
+    r.radio.sync({ ...introducedAt(104), up_next: [video.playing] });
+    r.radio.sync({ ...video, state: "waiting" });
+    r.radio.sync({ ...video, continuity: true });
+    r.radio.sync(songAt(292));
+    r.radio.sync(local);
+    r.browser.document.visibilityState = "hidden";
+    r.radio.sync(video);
+    assert.equal(scripts.length, 0);
+    r.browser.document.visibilityState = "visible";
+    r.radio.sync(songAt(121));
+    const expectsVideo = preferred === "auto" || preferred === "youtube";
+    assert.equal(scripts.length, expectsVideo ? 1 : 0, preferred);
+    if (expectsVideo) {
+      assert.equal(scripts[0].src, "https://www.youtube.com/iframe_api");
+      scripts[0].onerror();
+      await flush();
+    }
+    r.radio.sync(songAt(122));
+    r.radio.sync(songAt(123));
+    assert.equal(scripts.length, expectsVideo ? 1 : 0);
+    assert.equal(r.radio.isTuned(), false);
+    assert.deepEqual(r.starts, []);
+    if (expectsVideo) {
+      const load = r.browser.RadioProviders.youTube();
+      assert.equal(scripts.length, 2);
+      scripts[1].onerror();
+      await assert.rejects(load);
+    }
+  }
+});
 
 test("a listener who heard the introduction hears the song from its first note", async t => {
   const r = viewReceiver(t);

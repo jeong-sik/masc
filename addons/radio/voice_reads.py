@@ -27,6 +27,8 @@ class VoiceReads:
         if active is None:
             async def check() -> tuple[AudioStamp, bytes] | None:
                 result = await load()
+                # A replacement between stat and open belongs to a fresh
+                # request. Never substitute it into a range of the old file.
                 return result if result and result[0] == stamp else None
 
             active = self._pending[key] = _Read(asyncio.create_task(check()))

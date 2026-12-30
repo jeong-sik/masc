@@ -2579,6 +2579,59 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(outcome=outcome):
                 await trial(outcome)
 
+    async def test_disconnected_voice_readers_do_not_cancel_other_ranges_or_retain_failed_reads(self):
+        from voice_reads import VoiceReads
+
+        loads = VoiceReads()
+        stamp = (3, 5, 7, 19)
+        heard = stamp, b"ID30123456789ABCDEF"
+
+        async def trial(outcome):
+            started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+            calls = 0
+
+            async def read():
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    started.set()
+                    try:
+                        await release.wait()
+                        if outcome == "error":
+                            raise OSError("disk error")
+                    finally:
+                        finished.set()
+                return heard
+
+            def join():
+                return asyncio.create_task(loads.read("voice_sample.mp3", stamp, read))
+
+            async with asyncio.timeout(5):
+                first, second = join(), join()
+                await started.wait()
+                first.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await first
+                if outcome == "leave":
+                    second.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await second
+                release.set()
+                if outcome == "error":
+                    with self.assertRaises(OSError):
+                        await second
+                elif outcome == "stay":
+                    self.assertEqual(await second, heard)
+                await finished.wait()
+                await asyncio.sleep(0)  # Let the task notify the last disconnected waiter.
+                self.assertEqual(calls, 1)
+                self.assertEqual(await join(), heard)
+                self.assertEqual(calls, 2)
+
+        for outcome in ("leave", "stay", "error"):
+            with self.subTest(outcome=outcome):
+                await trial(outcome)
+
     async def test_voice_join_at_disk_completion_does_not_schedule_a_second_read(self):
         from voice_reads import VoiceReads
 
@@ -2627,11 +2680,12 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
                 async def finish():
                     nonlocal loads
                     loads += 1
-                    value = await load()
+                    before = loads == 1 and action == "before"
+                    value = None if before else await load()
                     if loads == 1:
                         ready.set()
                         await done.wait()
-                    return value
+                    return await load() if before else value
 
                 return await read(group, name, stamp, finish)
 
@@ -2642,7 +2696,7 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
                 try:
                     await asyncio.gather(ready.wait(), all_present.wait())
                     self.assertEqual(loads, 1)
-                    if action == "replace":
+                    if action in ("before", "replace"):
                         path.write_bytes(b"ID3replacement voice")
                         self.assertEqual(await (await self.client.get(url)).read(), b"ID3replacement voice")
                     elif action == "expire":
@@ -2656,12 +2710,12 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(await prefix.read() + await tail.read(), content)
                 else:
                     self.assertEqual([r.status for r in await replies], [404] * len(cases))
-                if action == "replace":
+                if action in ("before", "replace"):
                     self.assertEqual(await (await self.client.get(url)).read(), b"ID3replacement voice")
                     self.assertEqual(loads, 2)
 
         async with asyncio.timeout(10):
-            for outcome in ("play", "replace", "expire"):
+            for outcome in ("play", "before", "replace", "expire"):
                 with self.subTest(outcome=outcome):
                     await trial(outcome)
 

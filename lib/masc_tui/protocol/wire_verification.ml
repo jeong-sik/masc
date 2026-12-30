@@ -337,6 +337,31 @@ let decode_harness_correction ~notes_hash ~verdict json =
     | "unconfirmed" -> Ok Correction_follow_up_unconfirmed
     | _ -> Error "Unknown correction follow-up status"
 
+let harness_correction_path =
+  "/graphql?query=" ^ percent_encode
+    "query TuiHarnessCorrection { harnessCorrections { recent { verdict { notesHash } latestReadableLabel { decision } } } }"
+
+let decode_harness_correction ~notes_hash envelope =
+  let* data = Planning_graphql_normalize.extract_data envelope in
+  let lookup key = function `Assoc fields -> List.assoc_opt key fields | _ -> None in
+  match Option.bind (lookup "harnessCorrections" data) (lookup "recent") with
+  | Some (`List rows) ->
+      let matches row =
+        Option.bind (lookup "verdict" row) (lookup "notesHash") = Some (`String notes_hash)
+      in
+      (match List.find_opt matches rows with
+       | None -> Ok None
+       | Some row ->
+           match lookup "latestReadableLabel" row with
+           | Some `Null -> Ok None
+           | Some label ->
+               (match lookup "decision" label with
+                | Some (`String "APPROVE") -> Ok (Some Harness_approve)
+                | Some (`String "REJECT") -> Ok (Some Harness_reject)
+                | _ -> Error "Invalid operator judgment")
+           | None -> Error "Missing operator judgment field")
+  | _ -> Error "Missing recent operator judgments"
+
 let format_harness_verdict decision reason =
   match reason with
   | "" -> harness_verdict_decision_to_string decision

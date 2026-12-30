@@ -138,6 +138,7 @@ type get_request =
   | Get_tui_preferences
   | Get_config_schema of Wire_config.config_target
   | Get_harness_health
+  | Get_harness_correction of { notes_hash : string; submission_id : int }
   | Get_verification_evidence of { task_id : string; verification_id : string }
   | Get_verification_summary
   | Get_verification_rocq of { generation : int }
@@ -898,6 +899,7 @@ let get_request_path = function
   | Get_tui_preferences -> Wire_config.tui_preferences_read_path
   | Get_config_schema target -> Wire_config.config_schema_path target
   | Get_harness_health -> Wire_verification.harness_health_path
+  | Get_harness_correction _ -> Wire_verification.harness_correction_path
   | Get_verification_evidence { task_id; verification_id } ->
       Wire_verification.verification_evidence_path ~task_id ~verification_id
   | Get_verification_summary -> Wire_verification.verification_summary_path
@@ -1491,6 +1493,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_system_logs _
   | Get_config_schema _
   | Get_harness_health
+  | Get_harness_correction _
   | Get_verification_evidence _
   | Get_verification_summary
   | Get_verification_rocq _

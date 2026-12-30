@@ -161,6 +161,10 @@ val is_valid_notes_hash : string -> bool
 (** Strict 64-character lowercase hexadecimal validator matching server
     [POST /api/v1/dashboard/harness-label]. *)
 
+val harness_correction_path : string
+val decode_harness_correction :
+  notes_hash:string -> Yojson.Safe.t -> (harness_verdict_decision option, string) result
+
 type harness_correction = Correction_recorded | Correction_follow_up_unconfirmed
 
 val decode_harness_correction :

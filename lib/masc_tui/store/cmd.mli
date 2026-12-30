@@ -149,6 +149,7 @@ type get_request =
   | Get_config_schema of Wire_config.config_target
   (* Wave 3: Harness, Verification Evidence, Activity/Trace, Code, Memory, Keeper Logs & Identity *)
   | Get_harness_health
+  | Get_harness_correction of { notes_hash : string; submission_id : int }
   | Get_verification_evidence of { task_id : string; verification_id : string }
   | Get_verification_summary
   | Get_verification_rocq of { generation : int }

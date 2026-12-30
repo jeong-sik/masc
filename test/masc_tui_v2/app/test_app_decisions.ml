@@ -216,6 +216,30 @@ let harness_corrections () =
     [ `Assoc [ "ok", `Bool true ]; receipt ~hash:(String.make 64 'b') ();
       receipt ~decision:"approve" (); receipt ~shared:true (); receipt ~follow_up:"unknown" ();
       receipt ~extra:[ "error", `String "failed" ] () ];
+  let _, unconfirmed, reads = post pending request `Null in
+  Alcotest.(check bool) "lost response reads the operator judgment for this submission" true
+    (List.mem (Cmd.Http_get { epoch = pending.epoch;
+      req = Cmd.Get_harness_correction { notes_hash; submission_id = id } }) reads);
+  let response hash decision = `Assoc [ "data", `Assoc [
+    "harnessCorrections", `Assoc [ "recent", `List [ `Assoc [
+      "verdict", `Assoc [ "notesHash", `String hash ];
+      "latestReadableLabel", `Assoc [ "decision", `String decision ] ] ] ] ] ] in
+  let check_read body expected =
+    let result = Wire_verification.decode_harness_correction ~notes_hash body
+      |> Result.map_error (fun reason -> Msg.Decode_error reason) in
+    let updated, cmds = Update_action_ack.harness_correction_read
+      ~notes_hash ~submission_id:id result unconfirmed in
+    let md = Option.get updated.inline_modal in
+    Alcotest.(check bool) "judgment is visible and the original draft stays open" true
+      (cmds = [] && not md.submitting && md.fields = modal.fields
+       && String.ends_with ~suffix:(Say.resolve updated.lang expected) (Option.get md.error))
+  in
+  check_read (response notes_hash "REJECT") (Say.literal "reject");
+  check_read (response notes_hash "APPROVE") (Say.literal "approve");
+  check_read (response (String.make 64 'b') "APPROVE")
+    (Say.make ~ko:"최근 기록에서 운영자 판정을 찾지 못함"
+       ~en:"No operator judgment found in recent records");
+  check_read `Null (Say.make ~ko:"운영자 판정 조회 실패" ~en:"Operator judgment lookup failed");
   let _, newer = Model.modal_mark_submitting_with_id modal pending in
   let _, late, _ = post newer request (receipt ()) in
   Alcotest.(check bool) "earlier response does not close the new correction" true

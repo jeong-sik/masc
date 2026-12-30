@@ -349,7 +349,35 @@ let harness_overrule ~now ~notes_hash ~modal_submission_id result m =
            let notice = Say.make
                ~ko:"판정 기록 미확인 · 다시 제출하기 전에 최근 판정을 확인하세요."
                ~en:"Correction unconfirmed · check recent judgments before resubmitting." in
+           let cmds =
+             match for_modal with
+             | None -> cmds
+             | Some _ ->
+                 cmds @ [ Cmd.Http_get { epoch = m.epoch;
+                   req = Cmd.Get_harness_correction { notes_hash; submission_id = modal_submission_id } } ]
+           in
            retain_and_refresh ~now ~for_modal notice next cmds)
+
+let harness_correction_read ~notes_hash ~submission_id result (m : Model.t) =
+  let status =
+    match result with
+    | Error _ -> Say.make ~ko:"운영자 판정 조회 실패" ~en:"Operator judgment lookup failed"
+    | Ok None -> Say.make ~ko:"최근 기록에서 운영자 판정을 찾지 못함"
+        ~en:"No operator judgment found in recent records"
+    | Ok (Some decision) ->
+        let verdict = Masc_tui_protocol.Wire_verification.harness_verdict_decision_to_string decision in
+        Say.make ~ko:("최신 운영자 판정 " ^ verdict)
+          ~en:("Latest operator judgment " ^ verdict)
+  in
+  let unconfirmed = Say.make ~ko:"저장 미확인" ~en:"Save unconfirmed" in
+  let error = Say.resolve m.lang (Say.concat ~sep:" · " [unconfirmed; status]) in
+  let inline_modal = Option.map (fun (modal : Model.inline_modal_state) ->
+    if modal.submission_id = submission_id && not modal.submitting
+       && Option.is_some modal.error
+       && Nav.equal_inline_action_kind (Nav.Harness_overrule notes_hash) modal.kind
+    then { modal with error = Some error }
+    else modal) m.inline_modal in
+  { m with inline_modal }, []
 
 let publication_notice label (receipt : Masc_tui_protocol.Wire_board_mutation.publication) =
   match receipt with

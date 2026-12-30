@@ -36,6 +36,11 @@ val task_create :
   (Masc_tui_protocol.Wire_goals.mcp_tool_ack, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
+val harness_correction_read :
+  notes_hash:string -> submission_id:int ->
+  (Masc_tui_protocol.Wire_verification.harness_verdict_decision option, Msg.http_error) result ->
+  Model.t -> Model.t * Cmd.t list
+
 val harness_overrule :
   now:Clock.Mono.t -> notes_hash:string -> modal_submission_id:int ->
   (Masc_tui_protocol.Wire_verification.harness_correction, Msg.http_error) result ->

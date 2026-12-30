@@ -17,7 +17,11 @@ from pr_targeted_suites import WIDEST_SELECTION, select_suites
 from targeted_suites import declared_runtest_aliases, literal_target, root_shard_targets, workflow_setup
 
 # What only copies or hashes a file: no contents of the file can stop it.
-COPIES = {"ocaml-crunch", "%{dep:../../scripts/install-alphatex.sh}"}
+COPIES = {
+    "ocaml-crunch",
+    "%{dep:../../scripts/install-alphatex.sh}",
+    "%{dep:../../scripts/firecracker/package-workspace.py}",
+}
 GLOB = re.compile(r"[*?\[{]")
 VARIABLE_PATH = re.compile(r"%\{[a-z-]+:([^}]+)\}")
 

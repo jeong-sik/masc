@@ -21,6 +21,7 @@ from threading import Condition, Event, Thread
 import time
 import unittest
 from unittest import mock
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/firecracker"))
@@ -1182,6 +1183,21 @@ class GuestRelayTest(unittest.TestCase):
             with self.assertRaises(Cancelled):
                 command.result(timeout=2)
             relay_result.result(timeout=2)
+
+
+class PackageTest(unittest.TestCase):
+    def test_the_packaged_installer_and_worker_start(self):
+        # lib/embedded_config/dune packages them. A pull request that only
+        # changes the worker does not compile, so a missing module shows here.
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        installer, worker = folder / "installer.pyz", folder / "worker.pyz"
+        subprocess.run([sys.executable, ROOT / "scripts/firecracker/package-workspace.py", installer], check=True)
+        with ZipFile(installer) as packaged:
+            worker.write_bytes(packaged.read("worker.pyz"))
+        for program in (installer, worker):
+            with self.subTest(program=program.name):
+                subprocess.run([sys.executable, program, "--help"], cwd=folder, check=True,
+                               capture_output=True, timeout=30)
 
 
 if __name__ == "__main__":

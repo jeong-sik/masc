@@ -50,14 +50,14 @@ checks the radio against it, and the next radio pull request runs the tests.
 `type-check` runs `dune build @check` for changes to build inputs.
 Changes confined to the folders in `NOT_BUILD_INPUTS`
 ([pr_source_changes.py](../scripts/ci/pr_source_changes.py)) and edits to
-`CHANGELOG.md` skip compilation: no rule reads those files, or a rule only
-copies or hashes them. `NAMED_BUILD_INPUTS` lists the files in those folders
-that a Dune rule names, such as the dashboard's artifact styles and
-`sse-wire.mjs`, and a change to one still compiles. `type-check` compares that
-list with the Dune files before it compiles. A `dune` file compiles wherever it
-is.
-Changes confined to Python files directly under `scripts/review/` keep
-the Python and review suites and skip OCaml compilation. Both paths
+the files in `NOT_BUILD_INPUT_FILES` skip compilation: no rule reads those
+files, or a rule only copies or hashes them. That covers workflows, scripts and
+add-ons, except what the `type-check` job runs itself (`TYPE_CHECK_STEPS`).
+`NAMED_BUILD_INPUTS` lists the files in those folders that a Dune rule names,
+such as the dashboard's artifact styles and `scripts/embed-setup.py`, and a
+change to one still compiles. `type-check` compares that list with the Dune
+files before it compiles. A `dune` file compiles wherever it is.
+Python changes keep their Python suites either way. Both paths
 of a move count, including the old name of an embedded file.
 When `radio_programs` is true, the job also builds the radio's `executables`
 and runs the tests that ask them.

@@ -47,15 +47,22 @@ MANUAL = load("manual_rocq")
 class BuildInputs(unittest.TestCase):
     def test_files_the_build_only_copies_or_never_reads_skip_the_compile(self) -> None:
         for path in (
+            ".github/workflows/dashboard-looks.yml",
+            "README.md",
+            "addons/compute/worker.py",
             "addons/design-studio/engine/worker.mjs",
             "addons/music-studio/studio/index.html",
             "addons/radio/web.py",
             "addons/radio/site/app.js",
             "addons/tests/test_radio_web.py",
             "knowledge/research/tablature.md",
+            "scripts/radio-aircheck.py",
+            "scripts/tests/test_mcp_http_wire.py",
+            "skills/html-artifact-design/SKILL.md",
             "tools/alphatex/engine.mjs",
             "tools/alphatex/native/MusicSession.swift",
             "tools/design/src/compose.ts",
+            "tools/firecracker/compute_jobs.py",
         ):
             with self.subTest(path=path):
                 self.assertFalse(SOURCES.needs_type_check([path]))
@@ -70,7 +77,13 @@ class BuildInputs(unittest.TestCase):
             "addons/camera/lane.toml",
             "tools/vst/host.py",
             "scripts/install-alphatex.sh",
+            "scripts/firecracker/workspace-host.py",
+            "sandbox-images/base/Dockerfile",
+            # The job that compiles runs these.
             ".github/workflows/pr-type-check.yml",
+            ".github/actions/setup-ocaml-toolchain/action.yml",
+            "scripts/ci/pr_targeted_suites.py",
+            "scripts/opam-pin-external-deps.sh",
         ):
             with self.subTest(path=path):
                 self.assertTrue(SOURCES.needs_type_check(["knowledge/research/tablature.md", path]))
@@ -604,10 +617,14 @@ class PullRequestChecks(unittest.TestCase):
         self.assertIs(plan["rocq"], False)
         self.assertIs(plan["radio_web"], False)
 
-        for other in ("scripts/review/dune", "scripts/review/sub/tool.py",
-                      "scripts/reviewer/tool.py", "scripts/embed-setup.py", "bin/main.ml"):
+        for other in ("scripts/review/dune", "scripts/embed-setup.py", "bin/main.ml"):
             with self.subTest(other=other):
                 self.assertTrue(SOURCES.needs_type_check(["scripts/review/stack-scope.py", other]))
+
+    def test_a_firecracker_worker_change_runs_its_tests_without_compiling_ocaml(self) -> None:
+        plan = self.decision(self.commit("tools/firecracker/compute_jobs.py", "value = 1\n"))
+        self.assertIs(plan["src"], False)
+        self.assertIs(plan["binary_free"], True)
 
     def test_embedded_dashboard_input_keeps_both_checks_across_a_move(self) -> None:
         base = self.run_git("rev-parse", "HEAD")

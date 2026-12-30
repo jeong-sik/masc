@@ -735,19 +735,29 @@ let check_memory_cli ~root ~runtime_id ~accept ~complete =
     | None -> fail "no client for the memory fixture"
   in
   let operation = "read_range" and outcome = if accept then "accepted" else "failed" in
+  let rows group =
+    let open Yojson.Safe.Util in
+    Memory.health_json () |> member group |> to_list
+    |> List.filter (fun row ->
+      member "lane" row = `String "librarian_memory" && member "operation" row = `String operation)
+  in
+  let http_refusals () =
+    let open Yojson.Safe.Util in
+    rows "http_refusals" |> List.fold_left (fun sum row -> sum +. (member "count" row |> to_number)) 0.
+  in
   let read group field name =
     let open Yojson.Safe.Util in
     let wants k value row = member k row = `String value in
-    Memory.health_json () |> member group |> to_list
+    rows group
     |> List.find_opt (fun row ->
-      wants "lane" "librarian_memory" row && wants "operation" operation row
-      && wants "transport" "cli" row && wants "outcome" outcome row && wants field name row)
+      wants "transport" "cli" row && wants "outcome" outcome row && wants field name row)
     |> Option.map (fun row -> member "count" row |> to_number |> int_of_float)
   in
   let visits key = Option.value ~default:0 (read "visits" "coverage" key) in
   let tokens key = read "tokens" "field" key in
   let snapshot () = visits "reported", visits "unreported", tokens "input", tokens "output" in
   let reported, missing, input, output = snapshot () in
+  let refused = http_refusals () in
   let schema = `Assoc [ "type", `String "object" ] in
   let requirement = Exact.make_output_requirement ~schema ~minimum_guarantee:Json_syntax in
   in_eio_context (fun () ->
@@ -760,6 +770,7 @@ let check_memory_cli ~root ~runtime_id ~accept ~complete =
       | Error _ when not accept -> ()
       | Error _ -> fail "the fixture client failed to answer"));
   let reported', missing', input', output' = snapshot () in
+  check (float 0.) "client usage cannot identify a provider HTTP refusal" refused (http_refusals ());
   check int "one CLI invocation" 1 (reported' - reported + missing' - missing);
   check int "only a complete client report counts" (Bool.to_int complete) (reported' - reported);
   let expect field before after spend =

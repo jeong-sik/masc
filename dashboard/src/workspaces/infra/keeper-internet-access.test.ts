@@ -153,6 +153,21 @@ describe('internet access changed from the list of sandboxes', () => {
     expect(shellToasts.value).toHaveLength(1)
   })
 
+  it('does not take a change back over what someone else has chosen since', async () => {
+    const { choice } = open()
+    fireEvent.change(await choice('dock'), { target: { value: 'none' } })
+    await vi.waitFor(() => expect(shellToasts.value).toHaveLength(1))
+    files.dock = 'policy'
+    act(() => shellToasts.value[0]!.action!.run())
+    await vi.waitFor(() => expect(shellToasts.value).toEqual([expect.objectContaining({ tone: 'error' })]))
+    expect(files.dock).toBe('policy')
+
+    // Choosing in the row is a new choice, and its notice takes the place of the failure.
+    fireEvent.change(await choice('dock'), { target: { value: 'inherit' } })
+    await vi.waitFor(() => expect(shellToasts.value).toEqual([expect.objectContaining({ tone: 'success' })]))
+    expect(files.dock).toBe('inherit')
+  })
+
   it('says so when a change is not taken back, also after the screen was left', async () => {
     const { view, choice } = open()
     fireEvent.change(await choice('apple'), { target: { value: 'inherit' } })
@@ -162,8 +177,9 @@ describe('internet access changed from the list of sandboxes', () => {
       kind: 'conflict_cas', status: 409, code: 'conflict_cas', message: 'the file changed', retryable: false,
     } satisfies ApiError))
     act(() => shellToasts.value[0]!.action!.run())
-    await vi.waitFor(() => expect(shellToasts.value).toContainEqual(
-      expect.objectContaining({ tone: 'error', message: expect.stringContaining('the file changed') })))
+    await vi.waitFor(() => expect(shellToasts.value).toEqual([
+      expect.objectContaining({ tone: 'error', message: expect.stringContaining('the file changed') }),
+    ]))
     expect(files.apple).toBe('inherit')
   })
 

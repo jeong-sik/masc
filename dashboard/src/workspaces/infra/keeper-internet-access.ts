@@ -36,13 +36,15 @@ export interface InternetAccess {
   readonly choose: (keeper: string, from: NetworkMode, to: NetworkMode) => void
 }
 
-/** Null when it is written, or else what went wrong. */
-async function writeInternetAccess(keeper: string, to: NetworkMode): Promise<string | null> {
+/** Null when it is written, or else what went wrong. `onlyFrom` is what the file has to say still, or null when any
+ *  value may be replaced. */
+async function writeInternetAccess(keeper: string, to: NetworkMode, onlyFrom: NetworkMode | null): Promise<string | null> {
   const target = `keeper:${keeper}`
   const file = await fetchConfigSchemaApi(target)
   if (!file.ok) return file.error.message
   const field = file.value.categories.flatMap(({ fields }) => fields)
     .find(({ full_key }) => full_key === KEEPER_NETWORK_FIELD)
+  if (field && onlyFrom !== null && field.current_value !== onlyFrom) return '그사이 다른 값으로 바뀌었습니다.'
   const change = field?.writable ? patchOpForField(field, to) : null
   if (change === null) return '이 Keeper의 설정 파일에서는 바꿀 수 없습니다.'
   const written = await postConfigPatchApi({
@@ -55,7 +57,7 @@ export function useInternetAccess(measuredAt: number | null): InternetAccess {
   const epoch = sessionEpoch.value
   const [choices, setChoices] = useState(NO_CHOICES)
   const latest = useRef(NO_CHOICES)
-  /** The notice of each Keeper's last saved choice. The next one takes its place, and its way back with it. */
+  /** The notice of how each Keeper's last choice went. The next one takes its place, and its way back with it. */
   const notices = useRef(new Map<string, number>())
 
   const put = useCallback((next: Choices) => {
@@ -92,30 +94,38 @@ export function useInternetAccess(measuredAt: number | null): InternetAccess {
     void measure()
   }, [measuredAt, measure, put])
 
-  const choose = useCallback(function choose(keeper: string, from: NetworkMode, to: NetworkMode): void {
+  const tell = useCallback((keeper: string, ...notice: Parameters<typeof pushShellToast>) => {
+    const earlier = notices.current.get(keeper)
+    if (earlier !== undefined) dismissShellToast(earlier)
+    notices.current.set(keeper, pushShellToast(...notice))
+  }, [])
+
+  // Taking a change back replaces that change only, and not what someone else has chosen since.
+  const choose = useCallback(function choose(
+    keeper: string, from: NetworkMode, to: NetworkMode, takingBack = false,
+  ): void {
     const before = latest.current.get(keeper)
     if (before?.stage === 'saving') return
     const mine = currentSessionEpoch()
     set(keeper, { to, stage: 'saving' })
     void (async () => {
-      const trouble = await writeInternetAccess(keeper, to)
+      const trouble = await writeInternetAccess(keeper, to, takingBack ? from : null)
       if (!isEpochCurrent(mine)) return
       if (trouble !== null) {
         set(keeper, before)
-        pushShellToast(`${keeper}의 인터넷 접근을 바꾸지 못했습니다: ${trouble}`, 'error', UNTIL_CLOSED)
+        tell(keeper, `${keeper}의 인터넷 접근을 바꾸지 못했습니다: ${trouble}`, 'error', UNTIL_CLOSED)
         return
       }
       set(keeper, { to, stage: 'saved' })
-      const earlier = notices.current.get(keeper)
-      if (earlier !== undefined) dismissShellToast(earlier)
       // Arrow keys change a closed picker in some browsers, and the row does not offer the allowed list once it is left.
-      notices.current.set(keeper, pushShellToast(
+      tell(
+        keeper,
         `${keeper}의 인터넷 접근: ${configChoiceWord(KEEPER_NETWORK_FIELD, to)}. 다음 턴부터 적용됩니다.`,
-        'success', UNDO_MS, { label: '되돌리기', run: () => choose(keeper, to, from) },
-      ))
+        'success', UNDO_MS, { label: '되돌리기', run: () => choose(keeper, to, from, true) },
+      )
       await measure()
     })()
-  }, [measure, set])
+  }, [measure, set, tell])
 
   return useMemo(() => ({ choices, choose }), [choices, choose])
 }

@@ -16,6 +16,23 @@ type edit =
 
 let documents_prefix = "/api/v1/office-editor/documents/"
 let saves_prefix = "/api/v1/office-editor/saves/"
+
+let is_ticket_character = function
+  | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '_' | '.' -> true
+  | _ -> false
+;;
+
+let ticket_at ~prefix target =
+  if not (String.starts_with ~prefix target)
+  then None
+  else (
+    let start = String.length prefix in
+    let ticket = String.sub target start (String.length target - start) in
+    if (not (String.equal ticket "")) && String.for_all is_ticket_character ticket
+    then Some ticket
+    else None)
+;;
+
 let encoded text = Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet text
 let mac secret text = Digestif.SHA256.(to_raw_string (hmac_string ~key:secret text))
 

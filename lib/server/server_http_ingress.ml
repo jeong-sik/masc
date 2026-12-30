@@ -232,6 +232,25 @@ let is_webhook_tunnel_allowed_request (request : Httpun.Request.t) =
   | _ -> false
 ;;
 
+let is_office_editor_allowed_request (request : Httpun.Request.t) =
+  let by_ticket prefix = Option.is_some (Office_editor.ticket_at ~prefix request.target) in
+  match request.meth with
+  | `GET -> by_ticket Office_editor.documents_prefix
+  | `POST -> by_ticket Office_editor.saves_prefix
+  | `HEAD | `PUT | `DELETE | `CONNECT | `OPTIONS | `TRACE | `Other _ -> false
+;;
+
+let respond_office_editor_scope_refused reqd =
+  Http.Response.json_value
+    ~status:`Forbidden
+    (`Assoc
+      [ "error_code", `String "office_editor_scope_refused"
+      ; ( "error"
+        , `String "this host only admits what the Excel editor's server signs for one edit" )
+      ])
+    reqd
+;;
+
 let respond_webhook_tunnel_scope_refused reqd =
   Http.Response.json_value
     ~status:`Forbidden
@@ -263,27 +282,49 @@ let tunnel_rate_limit_key request_authority =
   "webhook-tunnel:" ^ Server_request_authority.host request_authority
 ;;
 
+(* A host admitted for one purpose: what it may ask, how the rest is refused,
+   and the rate limit its callers share, as they come through one address. *)
+type one_purpose =
+  { allows : Httpun.Request.t -> bool
+  ; refuse : Http_reqd.t -> unit
+  ; rate_limit_key : string
+  }
+
+let one_purpose_of request_authority =
+  match Server_request_authority.trust_class request_authority with
+  | Server_request_authority.Configured_bind | Server_request_authority.Explicit_trusted_host ->
+    None
+  | Server_request_authority.Webhook_tunnel_host ->
+    Some
+      { allows = is_webhook_tunnel_allowed_request
+      ; refuse = respond_webhook_tunnel_scope_refused
+      ; rate_limit_key = tunnel_rate_limit_key request_authority
+      }
+  | Server_request_authority.Office_editor_host ->
+    Some
+      { allows = is_office_editor_allowed_request
+      ; refuse = respond_office_editor_scope_refused
+      ; rate_limit_key = "office-editor:" ^ Server_request_authority.host request_authority
+      }
+;;
+
+let refuse_out_of_purpose purpose reqd =
+  if not (try_client_rate_limit_block_with_key ~exempt:false ~rl_key:purpose.rate_limit_key reqd)
+  then purpose.refuse reqd
+;;
+
 let admitted ~routes ~client_addr ~request_authority request reqd =
-  let is_tunnel =
-    Server_request_authority.trust_class request_authority
-    = Server_request_authority.Webhook_tunnel_host
-  in
+  let purpose = one_purpose_of request_authority in
   let peer_is_loopback =
-    (not is_tunnel) && Server_request_authority.is_loopback_sockaddr client_addr
+    Option.is_none purpose && Server_request_authority.is_loopback_sockaddr client_addr
   in
   Server_request_authority.with_current ~peer_is_loopback request_authority (fun () ->
-    if is_tunnel && not (is_webhook_tunnel_allowed_request request)
-    then (
-      let rl_key = tunnel_rate_limit_key request_authority in
-      if try_client_rate_limit_block_with_key ~exempt:false ~rl_key reqd
-      then ()
-      else respond_webhook_tunnel_scope_refused reqd)
-    else (
+    match purpose with
+    | Some purpose when not (purpose.allows request) -> refuse_out_of_purpose purpose reqd
+    | Some _ | None -> (
       let path = Http.Request.path request in
       let is_mcp_transport = Common.is_mcp_transport_request routes request in
-      let rl_key_override =
-        if is_tunnel then Some (tunnel_rate_limit_key request_authority) else None
-      in
+      let rl_key_override = Option.map (fun purpose -> purpose.rate_limit_key) purpose in
       if try_rate_limit_block ~is_mcp_transport ~path ~client_addr ?rl_key_override ~request reqd
       then ()
       else
@@ -302,21 +343,14 @@ let admitted ~routes ~client_addr ~request_authority request reqd =
 (* The whole surface is the table: no agent bucket, no MCP check, no
    workspace precondition, and no arm outside the router. *)
 let admitted_to_table ~table ~client_addr ~request_authority request reqd =
-  let is_tunnel =
-    Server_request_authority.trust_class request_authority
-    = Server_request_authority.Webhook_tunnel_host
-  in
+  let purpose = one_purpose_of request_authority in
   let peer_is_loopback =
-    (not is_tunnel) && Server_request_authority.is_loopback_sockaddr client_addr
+    Option.is_none purpose && Server_request_authority.is_loopback_sockaddr client_addr
   in
   Server_request_authority.with_current ~peer_is_loopback request_authority (fun () ->
-    if is_tunnel
-    then (
-      let rl_key = tunnel_rate_limit_key request_authority in
-      if try_client_rate_limit_block_with_key ~exempt:false ~rl_key reqd
-      then ()
-      else respond_webhook_tunnel_scope_refused reqd)
-    else (
+    match purpose with
+    | Some purpose -> refuse_out_of_purpose purpose reqd
+    | None -> (
       let path = Http.Request.path request in
       if try_client_rate_limit_block ~exempt:(health_probe_exempt ~path request) ~client_addr reqd
       then ()

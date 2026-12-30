@@ -15,6 +15,10 @@ type self_authenticated_reason =
           answers a refusal with a 401 or 403 JSON body. *)
   | Signed_addon_webhook
       (** A configured Add-on inbound binding checks its own signed delivery. *)
+  | Signed_office_editor
+      (** What the ONLYOFFICE server asks for one edit: the handler checks that
+          server's signature over the document or the save
+          ({!Office_editor.admit_read}, {!Office_editor.news}). *)
   | External_oauth_callback
       (** Third-party external OAuth client callbacks
           ([/api/v1/keepers/oauth/callback], [/addons/oauth/callback]):

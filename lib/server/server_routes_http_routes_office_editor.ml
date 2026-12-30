@@ -1,0 +1,318 @@
+module Attachments = Server_routes_http_routes_attachments
+module Http = Http_server_eio
+module Setting = Office_editor_setting
+
+type connected =
+  { editor : Public_base_url.t
+  ; masc : Public_base_url.t
+  ; secret : Office_editor.Secret.t
+  }
+
+type connection =
+  | Not_set_up
+  | Connected of connected
+  | Misconfigured of string
+
+let connection () =
+  match Setting.address Setting.Editor, Setting.address Setting.Masc_for_the_editor with
+  | Error detail, (Ok _ | Error _) | Ok _, Error detail -> Misconfigured detail
+  | Ok None, Ok (Some _ | None) -> Not_set_up
+  | Ok (Some _), Ok None ->
+    Misconfigured (Setting.toml_key Setting.Masc_for_the_editor ^ " is not set in runtime.toml")
+  | Ok (Some editor), Ok (Some masc) ->
+    (match Option.map Office_editor.Secret.of_string (Setting.secret ()) with
+     | None -> Misconfigured (Setting.secret_name ^ " is not set")
+     | Some None ->
+       Misconfigured
+         (Printf.sprintf
+            "%s is shorter than %d bytes"
+            Setting.secret_name
+            Office_editor.Secret.minimum_bytes)
+     | Some (Some secret) -> Connected { editor; masc; secret })
+;;
+
+(* A browser sends the dashboard's cookies to every port of its host, so an
+   editor there would receive them. *)
+let connection_for_dashboard () =
+  match connection (), Server_request_authority.current () with
+  | Connected { editor; _ }, Some authority
+    when String.equal editor.origin.authority.host (Server_request_authority.host authority) ->
+    Misconfigured
+      (Setting.toml_key Setting.Editor
+       ^ " has the dashboard's host name; the editor needs another one")
+  | ((Connected _ | Not_set_up | Misconfigured _) as connection), (Some _ | None) -> connection
+;;
+
+let answer ?(status = `OK) request reqd json =
+  Server_no_store.json_with_cors ~status request reqd json
+;;
+
+let refuse request reqd status detail = answer ~status request reqd (Server_refusal.json detail)
+
+let when_connected connection request reqd use =
+  match connection with
+  | Connected connected -> use connected
+  | Not_set_up -> refuse request reqd `Not_found "no Excel editor is set up"
+  | Misconfigured detail -> refuse request reqd `Service_unavailable detail
+;;
+
+let state_path = "/api/v1/office-editor"
+let edits_prefix = state_path ^ "/edits/"
+
+let show_state (_ : Mcp_server.server_state) request reqd =
+  let fields =
+    match connection_for_dashboard () with
+    | Not_set_up -> [ "state", `String "not_set_up" ]
+    | Connected { editor; _ } -> [ "state", `String "ready"; "editor", `String editor.text ]
+    | Misconfigured detail -> [ "state", `String "misconfigured"; "detail", `String detail ]
+  in
+  answer request reqd (`Assoc fields)
+;;
+
+let unreadable request reqd error =
+  Log.Server.error
+    "an attachment to edit was not read: %s"
+    (Attachment_store.get_error_to_string error);
+  refuse request reqd `Service_unavailable "attachment unreadable"
+;;
+
+let started connected request reqd (meta : Attachment_store.meta) =
+  let edit : Office_editor.edit =
+    { document = meta.sha256
+    ; key = Random_id.hex ~bytes:Agent_core_sha256.digest_size
+    ; title =
+        Option.value
+          meta.filename
+          ~default:(meta.id ^ Document_format.extension Document_format.Xlsx)
+    ; editor_name =
+        Option.value
+          (Server_auth.sanitized_dashboard_actor_for_request request)
+          ~default:"operator"
+    }
+  in
+  answer
+    ~status:`Created
+    request
+    reqd
+    (`Assoc
+      [ "ticket", `String (Office_editor.ticket ~secret:connected.secret edit)
+      ; "editor", `String connected.editor.text
+      ; ( "configuration"
+        , Office_editor.configuration ~secret:connected.secret ~masc:connected.masc edit )
+      ])
+;;
+
+let start_edit state request reqd =
+  when_connected (connection_for_dashboard ()) request reqd (fun connected ->
+    let store =
+      Attachment_store.create ~base_path:(Mcp_server.workspace_config state).base_path
+    in
+    let path = Http.Request.path request in
+    let start = String.length edits_prefix in
+    match Agent_core_sha256.of_hex (String.sub path start (String.length path - start)) with
+    | Error (_ : Agent_core_sha256.hex_error) ->
+      refuse request reqd `Bad_request "name the attachment by its SHA-256 digest"
+    | Ok sha256 ->
+      (match
+         Systhread_host.run ~label:__FUNCTION__ (fun () ->
+           Attachment_store.get_meta_by_sha256 store ~sha256)
+       with
+       | Error error -> unreadable request reqd error
+       | Ok None -> refuse request reqd `Not_found "attachment not found"
+       | Ok (Some meta) ->
+         (match meta.content, Attachments.authorize_http_read_meta ~store ~meta with
+          | (Attachment_store.Known _ | Attachment_store.Opaque_binary), Error error ->
+            unreadable request reqd error
+          | (Attachment_store.Known _ | Attachment_store.Opaque_binary), Ok false ->
+            refuse request reqd `Forbidden "this attachment is not yours to read"
+          | Attachment_store.Known (Attachment_store.Document Document_format.Xlsx), Ok true ->
+            started connected request reqd meta
+          | (Attachment_store.Known _ | Attachment_store.Opaque_binary), Ok true ->
+            refuse request reqd `Unsupported_media_type "only .xlsx files open for editing")))
+;;
+
+(* What the editor's server asks for, by the ticket in the address. *)
+let with_ticket ~prefix request reqd use =
+  match
+    Office_editor.ticket_at ~prefix request.Httpun.Request.target, Server_auth.current_server_state ()
+  with
+  | None, (Some _ | None) -> refuse request reqd `Not_found "unknown edit"
+  | Some _, None -> refuse request reqd `Service_unavailable "workspace unavailable"
+  | Some ticket, Some state ->
+    when_connected (connection ()) request reqd (fun connected ->
+      use connected ~base_path:(Mcp_server.workspace_config state).base_path ~ticket)
+;;
+
+let not_admitted request reqd refusal =
+  refuse request reqd `Forbidden (Office_editor.refusal_to_string refusal)
+;;
+
+let authorization request = Http.Request.header request "authorization"
+
+let serve_document request reqd =
+  with_ticket
+    ~prefix:Office_editor.documents_prefix
+    request
+    reqd
+    (fun { secret; masc; editor = _ } ~base_path ~ticket ->
+       match
+         Office_editor.admit_read ~secret ~masc ~authorization:(authorization request) ~ticket
+       with
+       | Error refusal -> not_admitted request reqd refusal
+       | Ok { document; _ } ->
+         (match
+            Systhread_host.run ~label:__FUNCTION__ (fun () ->
+              Attachment_store.get_bytes_by_sha256
+                (Attachment_store.create ~base_path)
+                ~sha256:document)
+          with
+          | Error error -> unreadable request reqd error
+          | Ok None -> refuse request reqd `Not_found "attachment not found"
+          | Ok (Some bytes) ->
+            Http.Response.bytes
+              ~content_type:(Document_format.wire_mime Document_format.Xlsx)
+              ~headers:[ "cache-control", "no-store"; "x-content-type-options", "nosniff" ]
+              bytes
+              reqd))
+;;
+
+let list_saves state request reqd =
+  let base_path = (Mcp_server.workspace_config state).base_path in
+  (* A dashboard's GET may name its workspace in the query. *)
+  match
+    Office_editor.ticket_at ~prefix:Office_editor.saves_prefix (Http.Request.path request)
+  with
+  | None -> refuse request reqd `Not_found "unknown edit"
+  | Some ticket ->
+    when_connected (connection ()) request reqd (fun { secret; _ } ->
+      match Office_editor.edit_of_ticket ~secret ticket with
+      | Error refusal -> not_admitted request reqd refusal
+      | Ok edit ->
+        (match
+           Systhread_host.run ~label:__FUNCTION__ (fun () -> Office_edit_saves.read ~base_path ~edit)
+         with
+         | Error detail ->
+           Log.Server.error "the saves of an edit were not read: %s" detail;
+           refuse request reqd `Service_unavailable "the saves of this edit could not be read"
+         | Ok rows ->
+           answer
+             request
+             reqd
+             (`Assoc [ "saves", `List (List.map Office_edit_saves.row_to_json rows) ])))
+;;
+
+let http_ok = 200
+
+(* The saved file, as a new attachment. *)
+let taken_from_the_editor ~base_path (edit : Office_editor.edit) file =
+  let maximum = Attachment_store.max_bytes () in
+  match
+    Masc_http_client.get_response_sync
+      ~timeout_sec:Masc_http_client.default_request_timeout_sec
+      ~max_body_bytes:maximum
+      ~url:(Uri.to_string file)
+      ~headers:[]
+      ()
+  with
+  | Error detail -> Office_edit_saves.Failed ("the editor did not hand over the file: " ^ detail)
+  | Ok { Masc_http_client.status; body = _; headers = _ } when status <> http_ok ->
+    Office_edit_saves.Failed (Printf.sprintf "the editor answered %d for the saved file" status)
+  | Ok { Masc_http_client.body; status = _; headers = _ } ->
+    (match
+       Systhread_host.run ~label:__FUNCTION__ (fun () ->
+         Attachment_store.put
+           ~declared_mime:(Document_format.wire_mime Document_format.Xlsx)
+           ~filename:edit.title
+           ~origin:Attachment_store.User_upload
+           ~created_by:edit.editor_name
+           ~retention:Attachment_store.Durable
+           (Attachment_store.create ~base_path)
+           ~bytes:body)
+     with
+     | Ok (meta : Attachment_store.meta) -> Office_edit_saves.Saved meta.sha256
+     | Error error -> Office_edit_saves.Failed (Attachment_store.put_error_to_string error))
+;;
+
+(* The editor's server reads [error]: 0 is heard, and with any other it keeps
+   the file and says that saving failed. *)
+let heard request reqd = answer request reqd (`Assoc [ "error", `Int 0 ])
+let not_heard request reqd = answer request reqd (`Assoc [ "error", `Int 1 ])
+
+let record request reqd ~base_path ~still_open (edit : Office_editor.edit) outcome =
+  let row : Office_edit_saves.row =
+    { at = Time_compat.now ()
+    ; document = edit.document
+    ; editor_name = edit.editor_name
+    ; still_open
+    ; outcome
+    }
+  in
+  match
+    ( Systhread_host.run ~label:__FUNCTION__ (fun () ->
+        Office_edit_saves.append ~base_path ~edit row)
+    , outcome )
+  with
+  | Ok (), Office_edit_saves.Saved _ -> heard request reqd
+  | Ok (), Office_edit_saves.Failed detail ->
+    Log.Server.error "an edited workbook was not saved: %s" detail;
+    not_heard request reqd
+  | Error detail, (Office_edit_saves.Saved _ | Office_edit_saves.Failed _) ->
+    Log.Server.error "a save of an edited workbook was not recorded: %s" detail;
+    not_heard request reqd
+;;
+
+let hear_news request reqd =
+  with_ticket
+    ~prefix:Office_editor.saves_prefix
+    request
+    reqd
+    (fun { secret; editor; masc = _ } ~base_path ~ticket ->
+       match Office_editor.news ~secret ~editor ~authorization:(authorization request) ~ticket with
+       | Error refusal -> not_admitted request reqd refusal
+       | Ok (_, (Office_editor.Being_edited | Office_editor.Closed_unchanged)) ->
+         heard request reqd
+       | Ok (edit, Office_editor.Not_saved { still_open }) ->
+         record
+           request
+           reqd
+           ~base_path
+           ~still_open
+           edit
+           (Office_edit_saves.Failed "the editor could not write the file")
+       | Ok (edit, Office_editor.Saved { file; still_open }) ->
+         record
+           request
+           reqd
+           ~base_path
+           ~still_open
+           edit
+           (taken_from_the_editor ~base_path edit file))
+;;
+
+(* The signed copy of the message is in the header; the body says the same
+   and is read to leave the connection ready for the next request. *)
+let receive_save request reqd =
+  Http.Request.read_body_async_with_limit
+    reqd
+    ~max_bytes:(Http.Request.max_body_bytes ())
+    ~on_error:(function
+      | Http.Request.Too_large _ -> refuse request reqd `Payload_too_large "message too large"
+      | Http.Request.Internal _ -> refuse request reqd `Bad_request "message unreadable")
+    ~on_body:(fun (_ : string) -> hear_news request reqd)
+;;
+
+let add_routes router =
+  let from_the_editor = Server_route.Self_authenticated Route_access.Signed_office_editor in
+  router
+  |> Server_route.get (Server_route.Permission Attachments.read_permission) state_path show_state
+  |> Server_route.prefix_post
+       (Server_route.Permission Attachments.upload_permission)
+       edits_prefix
+       start_edit
+  |> Server_route.prefix_get
+       (Server_route.Permission Attachments.read_permission)
+       Office_editor.saves_prefix
+       list_saves
+  |> Server_route.prefix_get from_the_editor Office_editor.documents_prefix serve_document
+  |> Server_route.prefix_post from_the_editor Office_editor.saves_prefix receive_save
+;;

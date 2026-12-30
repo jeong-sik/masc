@@ -249,6 +249,7 @@
   masc.agent_core.large_array
   masc.dashboard_link
   masc.url_text
+  masc.office_editor
   h2
   eio
   eio.unix

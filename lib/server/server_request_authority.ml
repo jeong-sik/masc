@@ -6,6 +6,12 @@ type trust_class =
   | Configured_bind
   | Explicit_trusted_host
   | Webhook_tunnel_host
+  | Office_editor_host
+
+let names_this_server = function
+  | Configured_bind | Explicit_trusted_host -> true
+  | Webhook_tunnel_host | Office_editor_host -> false
+;;
 
 type listener_scope =
   | Loopback_listener
@@ -306,6 +312,24 @@ let webhook_tunnel_admission ~(trust_policy : trust_policy) (parsed : host_port)
   | Some _ | None -> None
 ;;
 
+(* The settings are read at each request no other identity admits, so a saved
+   address holds at the next one. One that does not read admits nothing. *)
+let office_editor_admission ~(trust_policy : trust_policy) (parsed : host_port) :
+    authority option =
+  let module Setting = Office_editor_setting in
+  match Setting.address Setting.Editor, Setting.address Setting.Masc_for_the_editor with
+  | Ok (Some (_ : Public_base_url.t)), Ok (Some { Public_base_url.origin; text = _ })
+    when host_port_equivalent_for_scheme ~scheme:origin.scheme origin.authority parsed ->
+    Some
+      { host = parsed.host
+      ; port = parsed.port
+      ; scheme = origin.scheme
+      ; trust_class = Office_editor_host
+      ; listener_scope = trust_policy.listener_scope
+      }
+  | (Ok (Some _ | None) | Error _), (Ok (Some _ | None) | Error _) -> None
+;;
+
 let admit_http1_authority
     ~(trust_policy : trust_policy)
     (parsed : host_port) : authority option =
@@ -332,10 +356,15 @@ let admit_http1_authority
           cleartext bind was tried first so a Host naming it stays Http. An
           explicit trusted host was already matched above for either scheme.
           Only if none of the server's configured identities matched do we
-          check an active scoped webhook HTTPS tunnel host. *)
+          check the hosts admitted for one purpose: an active webhook HTTPS
+          tunnel, and the address the Excel editor's server calls. That server
+          speaks HTTP/1.1, so HTTP/2 admits no such host. *)
        (match configured_identity_admission ~trust_policy ~scheme:Https parsed with
         | Some _ as admitted -> admitted
-        | None -> webhook_tunnel_admission ~trust_policy parsed))
+        | None ->
+          (match webhook_tunnel_admission ~trust_policy parsed with
+           | Some _ as admitted -> admitted
+           | None -> office_editor_admission ~trust_policy parsed)))
 ;;
 
 let classify_http1_request ~(trust_policy : trust_policy) request =

@@ -113,7 +113,8 @@ let https_redirect_uri ?request_authority () =
     (match configured_https_base_url () with
      | Some base_url -> Ok (base_url ^ callback_path ())
      | None -> Ok local_https_url)
-  | Some (Server_request_authority.Webhook_tunnel_host, _)
+  | Some
+      ((Server_request_authority.Webhook_tunnel_host | Server_request_authority.Office_editor_host), _)
   | None ->
     (match configured_https_base_url () with
      | Some base_url -> Ok (base_url ^ callback_path ())
@@ -125,8 +126,7 @@ let https_redirect_uri ?request_authority () =
 let server_origin ?request_authority () =
   match request_authority with
   | Some authority
-    when Server_request_authority.trust_class authority
-         <> Server_request_authority.Webhook_tunnel_host ->
+    when Server_request_authority.(names_this_server (trust_class authority)) ->
     origin_of_authority authority
   | Some _ | None -> Env_config_runtime.Transport.local_base_url ()
 ;;
@@ -202,7 +202,7 @@ let local_http_callback ?request_authority () =
   in
   match request_authority with
   | Some authority
-    when Server_request_authority.trust_class authority = Server_request_authority.Webhook_tunnel_host ->
+    when not Server_request_authority.(names_this_server (trust_class authority)) ->
     None
   | Some _ | None ->
     allowed_origin (server_origin ?request_authority ())

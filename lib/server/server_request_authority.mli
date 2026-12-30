@@ -15,6 +15,13 @@ type trust_class =
   | Configured_bind
   | Explicit_trusted_host
   | Webhook_tunnel_host
+  | Office_editor_host
+      (** [dashboard.office_editor_masc_url]: only the ONLYOFFICE server's
+          signed requests come in by it. *)
+
+val names_this_server : trust_class -> bool
+(** Whether a link to this server may be built on the host. A host admitted for
+    one purpose names no more than that purpose. *)
 
 type authority
 (** The admitted request context: typed scheme + admitted host/port + trust

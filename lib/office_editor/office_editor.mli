@@ -31,6 +31,10 @@ val ticket : secret:Secret.t -> edit -> string
     of open edits and a restart forgets none. It is no credential: the
     editor's server has to sign the request that brings it. *)
 
+val ticket_at : prefix:string -> string -> string option
+(** The ticket in the target of a request, when it is [prefix] and a ticket's
+    characters and nothing else: no query, no further segment. *)
+
 val documents_prefix : string
 val saves_prefix : string
 (** The paths, before the ticket, where the editor's server reads the workbook

@@ -75,6 +75,7 @@ type t =
   | Microvm_shim_recovery
   | Msx
   | Music
+  | Office_edits
   | Official_clients
   | Operator
   | Packages
@@ -207,6 +208,7 @@ let name = function
   | Microvm_shim_recovery -> "microvm-shim-recovery"
   | Msx -> "msx"
   | Music -> "music"
+  | Office_edits -> "office_edits"
   | Official_clients -> "official-clients"
   | Operator -> "operator"
   | Packages -> "packages"

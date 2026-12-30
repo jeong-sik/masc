@@ -1,0 +1,33 @@
+(** Editing an Excel attachment in an ONLYOFFICE server at another host.
+
+    - [GET /api/v1/office-editor] ([CanReadState]): whether an editor is set up,
+      [{ "state": "not_set_up" }], [{ "state": "ready", "editor": <address> }] or
+      [{ "state": "misconfigured", "detail": <sentence> }].
+    - [POST /api/v1/office-editor/edits/<sha256>] ([CanBroadcast], and the right to
+      read the attachment): starts an edit of that [.xlsx] and returns its
+      [ticket], the [editor] and the signed [configuration] to open it with.
+    - [GET /api/v1/office-editor/saves/<ticket>] ([CanReadState]): what the edit
+      saved so far, oldest first ({!Office_edit_saves}).
+    - [GET /api/v1/office-editor/documents/<ticket>]: the workbook, for the
+      editor's server alone.
+    - [POST /api/v1/office-editor/saves/<ticket>]: what the editor's server says
+      about the edit. A save becomes a new attachment; the original stays.
+
+    The last two check that server's signature themselves. *)
+
+type connected =
+  { editor : Public_base_url.t
+  ; masc : Public_base_url.t
+  ; secret : Office_editor.Secret.t
+  }
+
+type connection =
+  | Not_set_up
+  | Connected of connected
+  | Misconfigured of string
+
+val connection : unit -> connection
+(** Read from the settings at each call, so a saved address holds at the next
+    request. *)
+
+val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

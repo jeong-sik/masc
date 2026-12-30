@@ -1,0 +1,11 @@
+(include_subdirs no)
+
+;; What masc and a separately installed ONLYOFFICE editor say to each other
+;; (docs/rfc/RFC-excel-files-open-and-keep-everything.md, D2 and D3). It opens
+;; no file and no socket: who may read, what was saved and where the saved file
+;; is are decided here, and lib/server acts on the answer.
+
+(library
+ (name office_editor)
+ (public_name masc.office_editor)
+ (libraries base64 digestif eqaf uri masc.url_text yojson))

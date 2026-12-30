@@ -1,0 +1,6 @@
+; What the ONLYOFFICE editor's server may read, and which of its messages masc
+; believes. No editor runs here: dashboard/e2e/excel-editor.mjs drives one.
+
+(test
+ (name test_office_editor)
+ (libraries alcotest base64 digestif masc.office_editor uri yojson))

@@ -178,7 +178,7 @@ function observations(label: string, codes: readonly string[], words: ReadonlyMa
   const reasons = new Set(codes.map(code => words.has(code) ? code : undefined))
   return html`<ul className="kn-curator-limits" aria-label=${label}>
     ${Array.from(reasons, code => html`<li key=${code ?? 'unknown'}>
-      ${code === undefined ? '이 버전에서 표시할 수 없는 검사 결과가 있습니다.' : words.get(code)}
+      ${code === undefined ? '이 버전에서 표시할 수 없는 사유가 있습니다.' : words.get(code)}
     </li>`)}
   </ul>`
 }

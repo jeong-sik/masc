@@ -32,14 +32,19 @@ val of_yojson : Yojson.Safe.t -> (t,string) result
 val with_owner : Runtime_schema.exact_lane_owner -> t -> t
 (** Freeze the producing route's typed owner. Logical run labels cannot supply it. *)
 
-val of_evidence : Agent_core.Exact_output.flow_evidence -> t list
+type live = { visit : t; http_status : int option }
+(** The status on the actual generation response for this exact attempt.
+    It stays outside [t] and its journal encoding. A provider error in
+    a successful response may carry a different, translated status. *)
+
+val of_evidence : Agent_core.Exact_output.flow_evidence -> live list
 (** Retain reached visits and typed predecessor failures after cancellation.
     Each HTTP visit carries the provider-reported usage for its own generation
     when available. Visits without a decoded report, including historical
     records and standalone CLI invocations, have [usage = None]. *)
 val of_result :
   (('a,'b) Agent_core.Exact_output.validated_flow_success,
-   ('c,'b) Agent_core.Exact_output.validated_flow_error) result -> t list
+   ('c,'b) Agent_core.Exact_output.validated_flow_error) result -> live list
 
 val cli : slot_id:string -> started_at:float option -> finished_at:float option ->
   generation_dispatched:bool -> outcome:outcome -> t

@@ -12,6 +12,7 @@ let memory_usage_check () =
   let module Store = Masc.Otel_metric_store in
   let visits = Keeper_metrics.(to_string MemoryModelVisits) in
   let tokens = Keeper_metrics.(to_string MemoryModelTokens) in
+  let refusals = Keeper_metrics.(to_string MemoryModelHttpRefusals) in
   let base = [ "lane", "librarian_memory"; "operation", "read_range" ] in
   let held =
     base @ [ "transport", "cli"; "outcome", "held"; "coverage", "not_dispatched" ]
@@ -19,6 +20,9 @@ let memory_usage_check () =
   let spent =
     base @ [ "transport", "http"; "outcome", "output_limit"; "field", "output" ]
   in
+  let breakdown status = base @ [ "coverage", "unreported"; "status_group", status ] in
+  let limited = breakdown "429" in
+  let initial = Store.metric_value_or_zero refusals ~labels:limited () in
   let held_before = Store.metric_value_or_zero visits ~labels:held () in
   let previous = Store.metric_value_or_zero tokens ~labels:spent () in
   Masc.Memory_lane_usage.observe Read_range (fun () ->
@@ -26,6 +30,11 @@ let memory_usage_check () =
       (Masc.Keeper_lane_cli_oneshot.Held { runtime_id = "private-slot"; until = 40. }));
   Store.inc_counter tokens ~labels:spent ~delta:17. ();
   Store.inc_counter visits ~labels:(held @ [ "owner", "private-owner" ]) ();
+  Store.inc_counter refusals ~labels:limited ();
+  Store.inc_counter refusals ~labels:(breakdown "private-code") ();
+  Store.inc_counter refusals ~labels:(base @ [ "coverage", "not_dispatched"; "status_group", "429" ]) ();
+  Store.inc_counter refusals ~labels:(limited @ [ "account", "private-account" ]) ();
+  Store.inc_counter refusals ~labels:held ();
   Store.inc_counter tokens
     ~labels:(base @ [ "transport", "http"; "outcome", "private-outcome"; "field", "output" ]) ();
   fun reply ->
@@ -52,11 +61,17 @@ let memory_usage_check () =
           (List.sort String.compare ("count" :: List.map fst labels))
           (List.sort String.compare names);
         Alcotest.(check bool) "a foreign label value stays outside the projection" false
-          (Json.member "outcome" row = `String "private-outcome"))
+          (Json.member "outcome" row = `String "private-outcome");
+        if key = "http_refusals" then (
+          Alcotest.(check bool) "a refusal needs a dispatched request" true
+            (List.mem (Json.member "coverage" row) [ `String "reported"; `String "unreported" ]);
+          Alcotest.(check bool) "invalid status groups stay private" true
+            (List.mem (Json.member "status_group" row) [ `String "429"; `String "other" ])))
         rows
     in
     check_series "visits" held (held_before +. 1.);
-    check_series "tokens" spent (previous +. 17.)
+    check_series "tokens" spent (previous +. 17.);
+    check_series "http_refusals" limited (initial +. 1.)
 ;;
 
 let dashboard_bridge_rbac_and_sse_matrix () =

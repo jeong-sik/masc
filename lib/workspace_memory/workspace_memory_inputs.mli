@@ -3,16 +3,20 @@
 
 type t
 type inputs
+type captured
 
 val empty : t
+(** Start collecting notices for a new read. *)
 
 val capture :
   bases:Keeper_memory_commit_notifications.snapshot Set_util.StringMap.t ->
-  Workspace_memory_ledger.reconciliation -> t
+  Workspace_memory_ledger.reconciliation -> captured
 (** Index only the operator's projection, before admitting a request. *)
 
-val install : during_read:t -> t -> t
-(** A commit seen before the read was installed remains a withdrawal. *)
+val install : during_read:t -> captured -> t
+(** Install once before requesting a model. Only a connected sequence
+    containing the writer-confirmed revision and digest can preserve
+    inputs. Forget the sequence before waiting for a slot. *)
 
 val observe :
   Keeper_memory_commit_notifications.event ->

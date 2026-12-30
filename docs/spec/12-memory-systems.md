@@ -699,11 +699,18 @@ lose eligibility under their IDs for the rest of the pass. Restoring the
 same words cannot revive an input. A touch changes only the last observation
 time. An unrelated replacement can leave the request in place.
 
+During inventory collection the Curator keeps the sequence of ordinary
+rewrite notices by Keeper. The collected revision and file digest must
+occur together on this uninterrupted sequence when there are notices.
+The read already includes the earlier writes. Later writes remove support
+by the same rule as a write during a model call. The Curator discards the
+sequence before queuing a request.
+
 The check covers subjects, retrieved neighbors and all members of quoted
 conflicts. A row that carries previous claims or a conflict member kept
 only through past departures depends on that Keeper's history. An ordinary
 membership change requires a fresh read of those links. A broken chain,
-a notice during the initial read, recovery, or a commit without an
+a snapshot outside the chain, recovery, or a commit without an
 attested basis invalidates the whole affected store for this pass.
 Source-bound commits always invalidate requests using that store.
 Each new pass reads the stores again. A withdrawal discards the whole

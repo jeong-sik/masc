@@ -122,7 +122,7 @@ export function JudgeOrder({ reference }: { readonly reference: NonNullable<Reci
       <label className="pc-judge-select">질문·답·기준·심판
         <select aria-label="두 평가의 비교 조건" value=${trial.basis} onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
           const key = basisKeys.find(k => k === e.currentTarget.value)
-          if (key) revise({ basis: key })
+          if (key && key !== trial.basis) revise({ basis: key })
         }}>
           ${basisKeys.map(key => html`<option key=${key} value=${key}>${basis[key]}</option>`)}
         </select>
@@ -133,7 +133,7 @@ export function JudgeOrder({ reference }: { readonly reference: NonNullable<Reci
       </div>
       <div className="pc-judge-result" role="status" aria-label="판정 대조" aria-atomic="true"
         data-order=${result.state} data-origin=${trial.source}>
-        <small>${label} · 1차 ${resultName[identity('ab', trial.ab)]} / 2차 ${resultName[identity('ba', trial.ba)]}</small>
+        <small>${label} · <span>1차 ${resultName[identity('ab', trial.ab)]}</span> / <span>2차 ${resultName[identity('ba', trial.ba)]}</span></small>
         <strong>${result.title}</strong>
         <p>${result.reason}</p>
       </div>

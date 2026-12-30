@@ -58,6 +58,7 @@
   border-inline-start: 3px solid var(--pb-ochre);
 }
 .pc-judge-result:is([data-order="consistent"], [data-order="tie"]) { border-color: var(--pb-blue); }
+.pc-judge-result small span { white-space: nowrap; }
 @media (forced-colors: active) {
   .pc-course .pc-judge-picks .pb-btn[aria-pressed="true"] { border: 3px solid Highlight; }
 }

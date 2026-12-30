@@ -332,11 +332,15 @@ describe('Patchbay course', () => {
     expect(second.getByRole('button', { name: /답 B/ }).getAttribute('aria-pressed')).toBe('true')
     expect(result()).toMatchObject({ origin: 'paper', order: 'changed' })
     expect(await capture()).toContain(citation)
-    const question = page.getByRole('checkbox', { name: '평가 조정', exact: true }) as HTMLInputElement
+    const question = page.getByRole('checkbox', { name: /^평가 조정$/ }) as HTMLInputElement
     fireEvent.click(question)
     const next = lab.getByRole('combobox', { name: '다음 단계' }) as HTMLSelectElement
+    const basis = lab.getByRole('combobox', { name: '두 평가의 비교 조건' })
     fireEvent.change(next, { target: { value: 'refer' } })
+    fireEvent.change(basis, { target: { value: 'same' } })
+    pick(second, /답 B/)
     expect(next.value).toBe('refer')
+    expect(result().origin).toBe('paper')
     pick(second, /답 A/)
     expect(next.value).toBe('none')
     expect(result()).toMatchObject({ origin: 'input', order: 'consistent' })
@@ -352,7 +356,6 @@ describe('Patchbay course', () => {
     pick(second, /판정 실패/)
     expect(result().order).toBe('failed')
     pick(lab, /비우고 직접 입력/)
-    const basis = lab.getByRole('combobox', { name: '두 평가의 비교 조건' })
     expect(result().order).toBe('hold')
     fireEvent.change(basis, { target: { value: 'same' } })
     pick(first, /답 A/)

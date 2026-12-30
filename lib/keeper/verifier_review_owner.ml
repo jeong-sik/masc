@@ -48,8 +48,9 @@ type load_error =
 
 (* [Load_store_unavailable] is a store that may come back. A binding, a key or
    an input the store refuses is refused again the next time, so it is the
-   original that is wrong. A record file that does not decode still comes from
-   the store as [Store_unavailable]. *)
+   original that is wrong. Execution reads keep their [Store_unavailable]
+   classification for a chain they cannot restore. History inspection can
+   distinguish invalid records from a failed read. *)
 let load_error_of_owner (error : Owner.error) =
   match error with
   | Owner.Store_unavailable _ -> Load_store_unavailable (Owner.error_to_string error)
@@ -181,13 +182,15 @@ let load_for_destination ~store ~verification_id ~attempt ~installation_id ~pack
    Should a record be taken out by hand, the review starts again at the missing
    number: a judgment that a later attempt holds is not applied, and [retain]
    refuses to write over that attempt. *)
-let attempts ~store ~verification_id ~installation_id ~package_id =
+let read_attempts read_chain ~store ~verification_id ~installation_id ~package_id =
   if String.trim verification_id = ""
   then Error (Corrupt_original "the attempts of a review are looked up by a non-blank verification_id")
   else
     let* records =
-      as_load_error (Owner.load_chain ~store ~scope ~request_id_at:(attempt_key ~verification_id)) in
+      as_load_error (read_chain ~store ~scope ~request_id_at:(attempt_key ~verification_id)) in
     as_corrupt (Masc_result_list.map (retained_of_record ~installation_id ~package_id) records)
+
+let attempts = read_attempts Owner.load_chain
 
 let advance_events_with ~publish ~store retained events =
   match publish ~store ~expected:retained.record ~events with
@@ -539,8 +542,8 @@ let next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup =
   | [] -> Ok 0
   | first::rest -> walk first rest
 
-let frontier_retained ~store ~verification_id ~installation_id ~package_id =
-  let* related = attempts ~store ~verification_id ~installation_id ~package_id in
+let read_frontier read_chain ~store ~verification_id ~installation_id ~package_id =
+  let* related = read_attempts read_chain ~store ~verification_id ~installation_id ~package_id in
   let rec walk parent rest =
     match Progress.phase parent.record.progress, rest with
     | (Progress.Subdividing (refusal, successor) | Progress.Subdivided (refusal, successor)),
@@ -578,6 +581,9 @@ let frontier_retained ~store ~verification_id ~installation_id ~package_id =
   match related with
   | [] -> Ok None
   | first :: rest -> walk first rest
+
+let frontier_retained = read_frontier Owner.load_chain
+let history_frontier = read_frontier Owner.inspect_chain
 
 let retained_commits ~store ~verification_id ~installation_id ~package_id =
   let+ attempts = attempts ~store ~verification_id ~installation_id ~package_id in

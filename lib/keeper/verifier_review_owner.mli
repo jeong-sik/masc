@@ -147,6 +147,13 @@ val frontier_retained :
 (** Read-only lookup of the frontier attempt for [verification_id] after
     strictly validating its attempt chain. Returns [Ok None] when no attempt
     exists yet; never prepares lookup authority or allocates a successor. *)
+val history_frontier :
+  store:store -> verification_id:string -> installation_id:string -> package_id:string ->
+  (retained option, load_error) result
+(** Inspect the same chain for Task history. Invalid stored records and
+    missing or inconsistent referenced bodies produce [Corrupt_original].
+    An unavailable store produces [Load_store_unavailable]. Neither is
+    absence, and neither authorizes recovery. *)
 
 val result_to_json : Task.Anti_rationalization.review_result -> Yojson.Safe.t
 val result_of_json : Yojson.Safe.t -> (Task.Anti_rationalization.review_result, string) result

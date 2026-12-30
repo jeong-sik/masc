@@ -134,6 +134,12 @@ val load_chain : store:Lane_addon_store.t -> scope:string ->
     store lists directory names under the scope lock, so the cost of listing
     grows with the scope. It reads and verifies only the selected files.
     A malformed record at another key does not affect this result. *)
+val inspect_chain : store:Lane_addon_store.t -> scope:string ->
+  request_id_at:(int -> string) -> (retained list, error) result
+(** The same checked read for a history query. [Invalid_request] reports
+    malformed stored records, missing referenced bodies or invalid body
+    contents. [Store_unavailable] reports an unsuccessful storage read.
+    {!load_chain} retains its execution and recovery error contract. *)
 val prepare_successor : store:Lane_addon_store.t -> scope:string -> request_id:string ->
   request:Yojson.Safe.t -> (Lane_addon_request_progress.successor, error) result
 (** Durably stage canonical input before retaining its digest-only successor

@@ -98,8 +98,8 @@ decision time, authority and rejection reason. If present,
 
 | Review issue | What is known |
 | --- | --- |
-| `store_unavailable` | The store could not read or restore a request. Damaged files, missing bodies and digest mismatches can all produce this code. |
-| `record_invalid` | After the store restored a request, the verifier rejected its original binding, attempt chain or receipt. |
+| `store_unavailable` | The store could not establish a stable read of the directory or selected files. |
+| `record_invalid` | The store read malformed metadata or found a missing or mismatched request body, or the verifier rejected the original binding, attempt chain or receipt. |
 | `task_read_failed` | The workspace could not verify the Task against its authoritative records. |
 | `commit_intended` | An intent exists without a confirmed Task change. |
 | `commit_unknown` | The outcome of applying the change is uncertain. |

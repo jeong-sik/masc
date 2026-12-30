@@ -301,10 +301,14 @@ val tool_request_scope_with_bodies : t -> scope:string ->
     entry, a directory that changes during the read, or a digest the callback
     refuses rejects the whole scope. This is not an atomic multi-record
     transaction; callers revalidate the original record before effects. *)
+type 'a request_contents = Read_records of 'a | Invalid_record of string
+(** A successful directory and file read can still yield invalid metadata.
+    [Invalid_record] identifies that case without interpreting error text.
+    Filesystem and inventory failures remain errors of the read itself. *)
 val tool_request_chain_with_bodies : t -> scope:string ->
   request_id_at:(int -> string) ->
   request_digest_of:(Yojson.Safe.t -> (string, string) result) ->
-  ((string * Yojson.Safe.t * string option) list option, string) result
+  ((string * Yojson.Safe.t * string option) list option request_contents, string) result
 (** The records a caller numbers from zero, [request_id_at 0] first, up to the
     first number that has no record, each read as
     {!tool_request_scope_with_bodies} reads it. Only the files of the chain are

@@ -348,19 +348,28 @@ let restore ~scope ~job rows =
   match rows with
   | None -> Ok []
   | Some rows ->
-    Domain_pool_ref.submit_cpu_or_inline ~name:job (fun () -> originals [] rows) |> unavailable
+    Domain_pool_ref.submit_cpu_or_inline ~name:job (fun () -> originals [] rows)
 
 let load_scope ~store ~scope =
   let* () = validate_identity ["scope", scope] in
   let* rows = Lane_addon_store.tool_request_scope_with_bodies store ~scope ~request_digest_of
     |> unavailable in
-  restore ~scope ~job:"lane-addon-original-scope-load" rows
+  restore ~scope ~job:"lane-addon-original-scope-load" rows |> unavailable
 
-let load_chain ~store ~scope ~request_id_at =
+let read_chain ~invalid ~store ~scope ~request_id_at =
   let* () = validate_identity ["scope", scope] in
-  let* rows = Lane_addon_store.tool_request_chain_with_bodies store ~scope ~request_id_at
+  let* contents = Lane_addon_store.tool_request_chain_with_bodies store ~scope ~request_id_at
       ~request_digest_of |> unavailable in
-  restore ~scope ~job:"lane-addon-original-chain-load" rows
+  match contents with
+  | Lane_addon_store.Invalid_record detail -> Error (invalid detail)
+  | Read_records rows ->
+    restore ~scope ~job:"lane-addon-original-chain-load" rows |> Result.map_error invalid
+
+(* Execution callers already have a recovery policy for a chain they could
+   not restore. An observer needs the cause without changing that policy. *)
+let load_chain = read_chain ~invalid:(fun detail -> Store_unavailable detail)
+let inspect_chain = read_chain ~invalid:(fun detail -> Invalid_request detail)
+
 let fold_all_records_with ~after_inventory ~store ~init ~f =
   let* records_rev =
     Lane_addon_store.fold_tool_request_owner_inventory_all store ~init:[]

@@ -181,7 +181,7 @@ let finished_decision retained : Summary.retained =
 
 let read_confirmed config ~task_id ~verification_id : Summary.retained =
   let store = Lane_addon_store.of_config config in
-  match O.frontier_retained ~store ~verification_id
+  match O.history_frontier ~store ~verification_id
           ~installation_id:host_installation_id ~package_id:host_package_id with
   | Ok None | Error O.Not_found -> No_commit
   | Error (Load_store_unavailable _) -> Unverifiable Store_unavailable

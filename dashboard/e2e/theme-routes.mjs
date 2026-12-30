@@ -490,6 +490,15 @@ export async function checkWebhookConditions({ page, size, capture, visit }) {
     timestamp_tolerance_seconds: null, deliver_when: {}, event_key: [],
     turn_context: ['/order/id'], credential_status: 'ready', can_provision: true,
   }
+  await page.route(url => url.pathname === '/api/v1/lane-addons/webhook-tunnel', route => {
+    assert.equal(route.request().method(), 'GET')
+    return route.fulfill({ json: {
+      state: 'stopped', provider: null, public_origin: null, configured_public_origin: null,
+      effective_public_origin: null, effective_source: 'none', local_target: null,
+      started_at: null, last_error: null, available_providers: [],
+      scope: 'POST /api/v1/lane-webhooks/<installation>/<binding>',
+    } })
+  })
   await page.route(url => url.pathname === '/api/v1/lane-addons/webhooks', route =>
     route.fulfill({ json: { complete: true, declarations: [{
       ...source, package_id: 'webhook', operator_authority: true, forbids_binding_sources: true,

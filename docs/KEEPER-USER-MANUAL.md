@@ -96,8 +96,19 @@ saved at once and does not wait for the save above. The choice goes into
 order. Orders and the models in them are made on the **Models** screen
 ([Which model answers](#which-model-answers)).
 
-For skills and attached tools, leave **Limit to a list** off to include all
-available items. Turn it on and save an empty list to include none.
+Skills and attached tools have a **Limit to a list** checkbox:
+
+| **Limit to a list** | Keeper file | What is included |
+|---|---|---|
+| Off | no `skills.names` or `tools.attached_allow` | All available items |
+| On, box empty | `[]` | None |
+| On, names filled in | `["a", "b"]` | Only the names listed |
+
+An empty list is the opposite of no list. To give a Keeper every skill, turn the
+checkbox off instead of clearing the box. When at least one skill is listed,
+the Keeper can open an unlisted skill by exact name. If no skill is listed,
+the Keeper cannot open skills by name. The Keeper can only use the attached
+service tools included by its setting.
 
 ### Which fields you actually need
 

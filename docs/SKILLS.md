@@ -115,14 +115,21 @@ Keeper별 Skill 표면은 Keeper profile의 `[keeper.skills]`가 정한다.
 names = ["release-checklist", "memory-probe"]
 ```
 
-- `[keeper.skills]`가 없으면 발행된 모든 Skill을 쓴다.
-- `names = []`면 Skill을 하나도 싣지 않는다.
+| 설정 파일 | Keeper에게 보이는 Skill | 대시보드 「스킬」 |
+|---|---|---|
+| `names`가 없음 | 발행된 모든 Skill | 「목록으로 제한」을 끈다 |
+| `names = []` | 없음 | 「목록으로 제한」을 켜고 비워 둔다 |
+| `names = ["a", "b"]` | 적은 것만 | 「목록으로 제한」을 켜고 이름을 적는다 |
+
+**없는 것과 빈 목록은 뜻이 반대다.** 모두 보이게 하려면 목록을 비우지 말고 `names`를 지운다.
+
 - 이름은 canonical Skill 이름과 정확히 같아야 한다. 부분 문자열, 대소문자 보정, 별칭은 없다.
 - 설정에만 있고 발행된 turn catalog에는 없는 이름은 effective surface의
   `unavailable_skill_names`에 typed reason과 함께 남는다. 함께 지정한 알려진 이름은 계속
   동작한다.
-- `names`는 턴에 실을 문맥을 고를 뿐 읽기·쓰기를 막지 않는다. 목록 밖 Skill도 정확한 이름으로
-  `keeper_skill`로 읽히고, revision이 맞으면 `keeper_skill_update`로 고쳐진다. 고치면 이전 본문이
+- 턴에 실제로 보이는 Skill이 하나 이상이면 목록 밖 Skill도 정확한 이름으로
+  `keeper_skill`에서 읽을 수 있다. 보이는 Skill이 없으면 `keeper_skill` 도구가 제공되지 않는다.
+- revision이 맞으면 `keeper_skill_update`로 Skill을 고칠 수 있다. 이전 본문은
   `.masc/skill-history/`에 남고 감사 행과 Board receipt가 남는다(askb42e678847909109).
 
 `masc_keeper_up`의 `skills.names`도 같은 Keeper TOML 필드를 편집한다. `skills={}`는

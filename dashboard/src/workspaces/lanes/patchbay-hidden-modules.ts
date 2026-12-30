@@ -107,7 +107,7 @@ export function kindLabel(addr: ParsedModuleAddr): string {
     case 'goal':
       return '목표'
     case 'panel':
-      return '패널 심의'
+      return '모델 흐름'
     case 'addon':
       return 'Add-on'
     case 'domain':

@@ -133,8 +133,8 @@ export function PanelStrip({ look, jacks, id }: {
   return html`
     <article className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
       data-unused=${look.unused ? 'true' : 'false'} data-dimmed=${look.dimmed ? 'true' : 'false'}>
-      <div className="pb-strip-body"><span className="pb-kicker">패널 심의</span><h2 className="pb-strip-title" title=${id}>${id}</h2></div>
-      <${JackBay} shelf="top" module=${`패널 심의 ${id}`} ...${ports} jacks=${jacks} />
+      <div className="pb-strip-body"><span className="pb-kicker">모델 흐름</span><h2 className="pb-strip-title" title=${id}>${id}</h2></div>
+      <${JackBay} shelf="top" module=${`모델 흐름 ${id}`} ...${ports} jacks=${jacks} />
     </article>`
 }
 

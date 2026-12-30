@@ -88,7 +88,7 @@ import {
   isPanelSeat,
   renderPatchToml,
   shortJackLabel,
-  type PanelMemberKind,
+  type PanelStepKind,
   type PatchbayAddonPort,
   type PatchbayCable,
   type PatchbayGroup,
@@ -1150,7 +1150,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const session = authSession.value
   const canPlan = onLivePatch && canWrite && snapshot !== null && (draft === null || !rights.readOnly)
   const paused = saving || forms.hasInput || pendingMove !== null || (loading && draft === null)
-  const canEditJudges = isAdmin && !rights.shapeLocked && !owned
+  const canEditOperatorModules = isAdmin && !rights.shapeLocked && !owned
   const toolPolicy = onLivePatch && editsRules && snapshot?.outsideTextPolicy?.readable
     && snapshot.outsideTextPolicy.effects.length > 0 && shelf.directKeepers.length > 0
     ? snapshot.outsideTextPolicy : null
@@ -1896,7 +1896,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               />
             `}
 
-            ${judgeEntry.pending && (!canEditJudges || (judgeEntry.pending.wiring && !toolPolicy)) && html`
+            ${judgeEntry.pending && (!canEditOperatorModules || (judgeEntry.pending.wiring && !toolPolicy)) && html`
               <div className="pb-approval pb-approval-row" role="status" data-testid="pb-judge-held">
                 <p>작성 중인 심판을 보관하고 있습니다. ${rights.unlisted && snapshot && !loading && loadError === null
                   ? '원본 패치가 현재 목록에 없습니다. 다른 패치로 옮기려면 심판 작성을 취소하세요.'
@@ -1950,7 +1950,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   state: dirty || preset !== null ? 'draft' : draft.enabled ? 'enabled' : 'off',
                   inspect: showCableInspector,
                 }}
-                editable=${canEditJudges}
+                editable=${canEditOperatorModules}
                 onChange=${(judges: readonly PatchbayJudge[]) =>
                   edit((prev) => ({
                     ...prev, judges,
@@ -1959,16 +1959,20 @@ export function PatchbayRack(input: PatchbayRackProps) {
               />
             `}
 
-            ${!inWalkthrough && draft && utilities.some(isPanelSeat) && html`
+            ${!inWalkthrough && draft && (canEditOperatorModules || utilities.some(isPanelSeat)) && html`
               <${ModelSeats}
                 key=${`panel:${draft.id}`}
                 utilities=${utilities}
                 cables=${draft.cables}
-                editable=${isAdmin && !rights.shapeLocked && !owned}
-                onChange=${modules.changeSeat}
-                onAdd=${(panel: string, kind: PanelMemberKind) => {
+                editable=${canEditOperatorModules}
+                onChange=${modules.changeStep}
+                onCreate=${(preset: string) => {
                   openShelves()
-                  modules.addMember(panel, kind)
+                  modules.completeBoundaries(preset)
+                }}
+                onAdd=${(preset: string, kind: PanelStepKind, id: string) => {
+                  openShelves()
+                  modules.addStep(preset, kind, id)
                 }}
                 onRemove=${modules.removeControl}
                 onRemovePanel=${modules.removePanel}

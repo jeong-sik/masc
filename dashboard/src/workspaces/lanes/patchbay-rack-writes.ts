@@ -4,7 +4,7 @@ import { useCallback, useRef, useState, type RefObject } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import type { ApiError } from '../../core/transport'
 import { ok, type Result } from '../../lib/result'
-import { modelSeatProblem, renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
+import { panelStepProblem, renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import { storageFailureMessage } from './patchbay-rack-helpers'
 import type { PatchbayTransport, SavePatchOutcome } from '../../patchbay/patchbay-relay'
 import { walkRefusalsMessage } from '../../patchbay/patchbay-walk-law'
@@ -46,10 +46,10 @@ export async function savePatchDocument(
     return ok({ kind: 'validation_failure' as const, reason: '편집을 시작한 버전을 읽지 못했습니다. 초안을 복사하고 변경을 버린 뒤 다시 읽어 주세요.' })
   }
   for (const seat of patch.utilities) {
-    if (!('modelSeat' in seat)) continue
-    const problem = modelSeatProblem(seat, patch.utilities)
+    if (!('modelSeat' in seat) && seat.kind !== 'COLLECT') continue
+    const problem = panelStepProblem(seat)
     if (problem !== null) {
-      return ok({ kind: 'validation_failure' as const, reason: `패널과 심판 · ${seat.id} — ${problem.reason}` })
+      return ok({ kind: 'validation_failure' as const, reason: `모델 흐름 · ${seat.id} — ${problem.reason}` })
     }
   }
   const startEpoch = currentSessionEpoch()

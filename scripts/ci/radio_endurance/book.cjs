@@ -57,6 +57,58 @@ async function exercise(browser,name,width,height) {
       await pg.locator("#second-poster").evaluate(pic=>pic.decode())
       await shot("episode","#interview")
     }
+    const hasEdition=fs.existsSync(path.join(root,"data/edition.json"))
+    assert.equal(await pg.locator("#pause").isVisible(),hasEdition)
+    if(hasEdition){
+      const q=getJson("data/edition.json")
+      await pg.locator("#pause-poster").evaluate(pic=>pic.decode())
+      log.heard=[]
+      log.stalls=[]
+      for(const name of ["hls","device","short","listener"]){
+        await pg.click('[data-heard="'+name+'"]')
+        const target=await pg.evaluate(()=>{
+          return {name:document.querySelector("[data-heard][aria-pressed=true]").dataset.heard,
+             path:document.getElementById("recognition-file").getAttribute("href"),label:document.querySelector("#transcript").textContent}
+        })
+        assert.equal(target.name,name)
+        assert.equal(target.path,"data/speech-"+name+".json")
+        const file=getJson(target.path)
+        for(const k of Object.keys(q.asr[name])){
+          assert.equal(file.models[k].edits,q.asr[name][k])
+          assert(target.label.includes(" "+file.models[k].edits+"회"))
+        }
+        log.heard.push(target)
+        await bounds()
+      }
+      await shot("silence","#pause")
+      const paired=q.checks.stalls
+      const sets=["late","fixed"].map(k=>paired[k].find(x=>x.rate===30).frames_at)
+      for(let pos=0;pos<sets[0].length;pos++){
+        await pg.locator("#seek-both button").nth(pos).click()
+        const x=await pg.evaluate(async ()=>{
+          const out=[]
+          for(const key of ["late","fixed"]){
+            const pic=document.getElementById(key+"-image")
+            await pic.decode()
+            out.push([pic.getAttribute("src"),pic.naturalWidth,pic.naturalHeight])
+          }
+          return {images:out,at:document.querySelector("#seek-both button[aria-pressed=true]").textContent,
+            report:document.querySelector("#frame-at").textContent}
+        })
+        assert.equal(+x.at,sets[0][pos].frame)
+        x.images.forEach(([src,w,h],i)=>assert(src===sets[i][pos].path && w===1920 && h===1080))
+        log.stalls.push(x)
+        if(pos===1) await shot("stalls","#cuts-demo")
+        await bounds()
+      }
+      log.lab=await pg.locator("#audience-measures .measure").allTextContents()
+      assert.equal(log.lab.length,9)
+      for(const k of ["late","fixed"]){
+        const file=await pg.locator("#"+k+"-movie").getAttribute("href")
+        assert.equal(file,paired[k].find(x=>x.rate===30).file)
+      }
+      await pg.evaluate(()=>scrollTo({left:0,top:0,behavior:"instant"}))
+    }
     log.links=await valid()
     await bounds()
     await shot("top")
@@ -350,6 +402,42 @@ async function exercise(browser,name,width,height) {
       assert.equal(log.story.playing,1)
       assert.deepEqual(log.story.errors,[])
       await bounds()
+    }
+    if(hasEdition){
+      const info=getJson("episode/cues.json"), captions=getJson("captions/captions.json")
+      const launch=async (entry,control,button,i,target,from,to,words,expected)=>{
+        if(entry){
+          await pg.goto(url)
+          await pg.click(entry)
+          await pg.waitForFunction(id=>document.getElementById(id)?.readyState>0,target)
+        }
+        if(control)await pg.click(control)
+        await pg.locator(button).nth(i).click()
+        await pg.waitForFunction(([id,start,text,cue])=>{
+          const m=document.getElementById(id)
+          return !m.paused&&!m.seeking&&m.currentTime>=start+.12&&m.readyState>=2&&document.getElementById(text).textContent===cue
+        },[target,from,words,expected])
+        const r=await pg.evaluate(id=>{
+          const m=document.getElementById(id)
+          const r={url:location.href,at:m.currentTime,source:m.currentSrc,width:m.videoWidth,
+            playing:[...document.querySelectorAll("video,audio")].filter(p=>!p.paused).map(p=>p.id),
+            errors:window.playbackFaults}
+          m.pause()
+          return r
+        },target)
+        assert.deepEqual(r.playing,[target])
+        assert(r.at<to && r.at>=from)
+        assert.deepEqual(r.errors,[])
+        await bounds()
+        return r
+      }
+      const cut=captions.cues[5],end=captions.cues.at(-1),reply=info.chapters[5]
+      log.captioned=await launch("#captions-open",null,"li button",5,"tv",cut.begin/1000,cut.end/1000,"reading",cut.text)
+      assert(log.captioned.url.endsWith("/captions/index.html") && log.captioned.source.endsWith("/captions/tv.mp4") && log.captioned.width===1920)
+      log.voice=await launch(null,"#sound","li button",-1,"radio",end.begin/1000,end.end/1000,"reading",end.text)
+      assert(log.voice.source.endsWith("/captions/radio.m4a"))
+      log.air=await launch("#episode-open","#show-srt",".step",5,"srt",reply.from_s,reply.to_s,"words",reply.text)
+      assert(log.air.url.endsWith("/episode/index.html") && log.air.source.endsWith("/episode/recording/srt.mp4") && log.air.width===1920)
     }
     assert.deepEqual(log.errors,[])
     assert.deepEqual(log.requests,[])

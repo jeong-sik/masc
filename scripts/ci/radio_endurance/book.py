@@ -393,7 +393,209 @@ if "story" in sources:
     story["normalized"]=stats
     save(raw/"numbers.json",dict(mapping=mapping,after=stats,posthoc=True))
     save(raw/"story.json",story)
-data=dict(story=story,native=native,quality=quality,storage=storage,segments=periods,raw=report,bridges=transports,clips=media,totals=totals,cues=cues,samples=examples,tests=negative,sources=sources)
+edition=None
+if "edition" in sources:
+    viewer=root/"edition"/"masc-radio"
+    package=root/"captions"/"episode"
+    info=read(viewer/"cues.json")
+    streams=read(viewer/"streams.json")
+    caption=read(package/"captions.json")
+    cues93=caption["cues"]
+    visits=read(root/"edition"/"viewed.json")
+    caption_visits=[v for v in read(root/"captions"/"viewed.json") if v["name"]=="episode"]
+    assert len(visits)==len(caption_visits)==9
+    assert all(len(t["routes"])==6 and len(t["jumps"])==12 and not t["errors"] for t in visits)
+    assert all(len(t["jumps"])==13 and not t["errors"] and not t["network"] for t in caption_visits)
+    assert info["name"]==caption["title"]=="사라진 3초"
+    assert len(info["chapters"])==12 and len(cues93)==13 and cues93[5]["text"].startswith("[")
+    assert sources["edition"]["sha"]==sources["heard"]["sha"]==sources["tail"]["sha"]==info["sha"]==streams["source"]
+    for key in ("tv","radio","srt","rtmp"):
+        row=streams["media"][key]
+        file=viewer/"recording"/(key+(".m4a" if key=="radio" else ".mp4"))
+        assert digest(file)==row["sha256"] and file.stat().st_size==row["bytes"]
+        assert row["pcm"]==info["pcm_sha"] and row["samples"]==info["pcm"]==8929280
+        if key in ("srt","rtmp"):
+            check=streams["protocols"][key]["checked"]
+            assert check["verified"] and check["receivers"][0]["sha256"]==row["sha256"]
+        else:
+            assert caption["sources_sha256"][key]==row["sha256"]
+    assert caption["sources_sha256"]["measurement"]==digest(viewer/"recording"/"measurement.json")
+    assert set(caption["files_sha256"])=={"tv.mp4","radio.m4a","tv.vtt","radio.vtt"}
+    for k,v in caption["files_sha256"].items():assert digest(package/k)==v
+    assert caption["files_sha256"]["radio.m4a"]==caption["sources_sha256"]["radio"]
+    assert caption["matched_packets"]["v:0"]["count"]==int(info["video"]["nb_read_frames"])==2790
+    assert caption["matched_packets"]["a:0"]["count"]==4360
+    assert caption["radio_offset_ms"]==0
+    shutil.copytree(viewer,out/"episode")
+    shutil.copytree(package,out/"captions")
+    save(raw/"episode-browsers.json",visits)
+    save(raw/"caption-browsers.json",caption_visits)
+    # Compare the recognizers against the three recordings and the exact
+    # browser PCM shortened by trailing zeros only.
+    recordings93={"hls":viewer/"recording"/"radio.m4a","listener":viewer/"listener.wav","device":viewer/"device.wav"}
+    tails=read(root/"tail"/"tails.json")
+    aligned=read(root/"tail"/"waveforms.json")
+    assert set(aligned)=={"listener","device"}
+    save(raw/"alignment.json",aligned)
+    save(raw/"silence.json",tails)
+    heard={}
+    for name,file in recordings93.items():
+        ref=root/"heard"
+        if name!="hls":ref=ref/name
+        receipt=read(ref/"recognition.json")
+        assert receipt["source"]==sources["edition"]["sha"]
+        assert int(receipt["viewer"])==sources["edition"]["run"] and int(receipt["programme"])==int(info["run"])
+        assert digest(file)==receipt["recording_sha256"]==tails["recordings"][name]["source"]
+        assert receipt["wav_sha256"]==tails["recordings"][name]["wav"]==digest(root/"tail"/(name+".wav"))
+        heard[name]=receipt
+    part=tails["paired"]
+    assert part["nonzero_removed"]==0 and part["original"]-part["frames"]==part["removed"]>0
+    heard["short"]=read(root/"tail"/"recognition.json")
+    assert heard["short"]["recording_sha256"]==heard["listener"]["recording_sha256"]
+    assert heard["short"]["wav_sha256"]==part["sha256"]==digest(root/"tail"/"short.wav")
+    def samples16(name):
+        with wave.open(str(root/"tail"/(name+".wav")),"rb") as fp:
+            assert (fp.getnchannels(),fp.getsampwidth(),fp.getframerate())==(1,2,16000)
+            return fp.readframes(fp.getnframes())
+    take=samples16("listener")
+    slim=samples16("short")
+    assert len(take)==part["original"]*2 and take[:len(slim)]==slim and not any(take[len(slim):])
+    heard_totals={}
+    for name,receipt in heard.items():
+        assert receipt["reference_characters"]==473 and set(receipt["models"])=={"small","large-v3-turbo-q5_0"}
+        save(raw/("speech-"+name+".json"),receipt)
+        heard_totals[name]={}
+        for model,assessment in receipt["models"].items():
+            turns=assessment["turns"]
+            expected="".join(r["expected"] for r in turns)
+            actual="".join(r["recognized"] for r in turns)
+            assert len(turns)==12 and len(expected)==473
+            assert edits(expected,actual)==assessment["edits"]
+            heard_totals[name][model]=assessment["edits"]
+    for tag,row in aligned.items():
+        summary=row["summary"]
+        assert len(row["segments"])==len(summary["turns"])==12
+        assert [seg["score"] for seg in row["segments"]]==summary["turns"]
+        assert sum(len(seg["local"]) for seg in row["segments"])==summary["all"]
+    edition=dict(name=info["name"],seconds=streams["seconds"],level=info["media"]["integrated_lufs"],
+        peak=info["media"]["true_peak_dbtp"],samples=info["pcm"],pause=max(b-a for a,b in info["media"]["intervals_s"]["silence"]),
+        captions=len(cues93),removed=part["removed_seconds"],asr=heard_totals,words=473,
+        scores={name:row["summary"] for name,row in aligned.items()})
+    # Keep each comparison on its own source revision. No totals across tests.
+    tests93={}
+    def import_test(k,file):
+        data=read(root/k/file)
+        save(raw/(k+"-"+file),data)
+        return data
+    for k in ("audience","voice"):
+        group=import_test(k,"burst.json")
+        assert [t["side"] for t in group]==["before","after","after","before","before","after"]
+        for i,t in enumerate(group):
+            assert t["trial"]==i//2 and (t["source"]==sources[k]["sha"])==(t["side"]=="after")
+            assert len(t["rows"])==19
+            for row in t["rows"]:
+                other=next(x for x in group[i^1]["rows"] if x["order"]==row["order"])
+                assert row["hash"]==other["hash"] and row["bytes"]==other["bytes"]
+                assert row["n"]==row["ok"] and not row["failures"]
+                samples=read(root/k/("%d-%s-%s-%s-%s.json"%(t["trial"],t["side"],row["order"],row["mode"],row["n"])))
+                assert len(samples)==row["n"] and all(s["ok"] for s in samples)
+                assert sorted(s["ms"] for s in samples)[math.ceil(.95*row["n"])-1]==row["delays"][1]
+        runs=[]
+        for side in ("before","after"):
+            rows=[r for t in group if t["side"]==side for r in t["rows"] if r["mode"]!="warmup"]
+            def p95(mode,n):
+                values=[r["delays"][1] for r in rows if r["mode"]==mode and r["n"]==n]
+                assert len(values)==3
+                return statistics.median(values)
+            testsample=dict(delivered=sum(r["bytes"] for r in rows),requests=sum(r["ok"] for r in rows),
+                reads=sum(sum(r["reads"].values()) for r in rows),
+                disks=sum(r.get("io",{}).get("disk_reads",0) for r in rows),
+                air=p95("air",256),excerpt=p95("range",256),file=p95("file",64))
+            assert testsample["requests"]==4428 and testsample["delivered"]==279188919
+            runs.append(testsample)
+        tests93[k]=runs
+    frames93=import_test("faults","frames.json")
+    checks93=import_test("faults","checks.json")
+    assert len(frames93)==108 and all((r["step"]>0)==(r["actual"]["outcome"]=="outside") for r in frames93)
+    assert len(checks93)==18 and all(t["expected"]==t["exit"] for t in checks93)
+    tests93["frames"]=len(frames93)
+    clocks=import_test("cut","clocks.json")
+    assert len(clocks)==27 and all(t["near_miss_rejected"] and t["packet_hashes_match"] and t["expected"]==t["received"] for t in clocks)
+    tests93["clocks"]=[sum(t["old_expected"]==t["received"] for t in clocks),len(clocks),sum(t["received"] for t in clocks)]
+    players=import_test("providers","providers.json")
+    assert not players["errors"] and len(players["checks"])==60 and players["source"]==sources["providers"]["sha"]
+    tests93["loads"]=[]
+    for side in ("before","after"):
+        attempts=[a for a in players["checks"] if a["side"]==side]
+        expected=sum(len(a["provider"]) for a in attempts if a["mode"] in ("current","picked"))
+        assert expected==6
+        tests93["loads"].append(sum(len(a["provider"]) for a in attempts)-expected)
+    pictures=import_test("start","screens.json")
+    assert len(pictures["checks"])==96 and not pictures["failures"] and all(x["ok"] for x in pictures["checks"])
+    tests93["first"]=[]
+    for engine in ("chromium","firefox","webkit"):
+        stats=[]
+        for side in ("before","after"):
+            shots=[a["screen"] for a in pictures["checks"] if a["engine"]==engine and a["mode"]=="auto" and a["delay"]==750 and a["side"]==side]
+            assert len(shots)==3 and all(v["width"]==1920 and v["height"]==1080 for v in shots)
+            stats.append(round(statistics.median(v["ms"] for v in shots),1))
+        tests93["first"].append([engine,*stats])
+    pairs=import_test("pairing","points.json")
+    assert len(pairs)==51 and all((x["exit"]==0)==x["should"] for x in pairs)
+    samples=[x for x in pairs if x["seconds"]==8 and x["side"]!="neither" and not x["error"]]
+    negatives=[x for x in pairs if x["candidate"] and not x["should"]]
+    assert len(negatives)==18
+    tests93["paired"]=[sum(x["exit"]==0 for x in samples if x["candidate"]==candidate) for candidate in (False,True)]+[len(negatives)]
+    assert tests93["paired"][:2]==[0,6]
+    tests93["stalls"]={}
+    for k in ("late","fixed"):
+        rerun=import_test(k,"stalls.json")
+        assert len(rerun)==3
+        clip_results=[]
+        for r in rerun:
+            folder=root/k/r["profile"]
+            proof=read(folder/"observations.json")
+            meta=read(folder/"paired"/"measurement.json")
+            assert meta["capture_verified"] and meta["audio_comparison"]["pcm_equal"]
+            result=r["recorded"]["paired"]
+            assert result["frames"]==24*r["fps"] and not result["denied_blocks"] and result["check"]==0
+            assert result["pcm_sha"] and len(result["drifts"])==3
+            assert r["cuts"]==proof["cuts"] and r["stalls"]==proof["stalls"]
+            states=proof["reports"][:result["frames"]]
+            marks=[[i,t["title"] or "fallback"] for i,t in enumerate(states) if i==0 or t["title"]!=states[i-1]["title"]]
+            assert marks==result["labels"]
+            missing=sum(t["title"] is None for t in states)
+            early=sum(1 for i,t in enumerate(states) for j,title in enumerate(("refused","announcer"))
+                if t["title"]==title and (i+1)/r["fps"]<=r["cuts"][j+1]["at"])
+            assert (k=="fixed")==bool(missing) and (k=="late")==bool(early)
+            assert not any(t["pcm"] for t in states if t["title"] is None or t["state"]=="unapproved")
+            assert digest(folder/"paired"/"tv.mp4")==meta["tv"]["sha256"]
+            brief=dict(profile=r["profile"],frames=result["frames"],drift=result["drifts"],marks=marks,early=early,
+                       missing=missing,quiet=sum(not t["pcm"] for t in states),rate=r["fps"])
+            if r["fps"]==30:
+                brief["file"]="media/stall-"+k+".mp4"
+                brief["pts"]=float(meta["tv"]["streams"][0]["start_time"])
+                shutil.copyfile(folder/"paired"/"tv.mp4",out/brief["file"])
+                ticks=[179,180,239,240,359,360,377,378]
+                select="+".join("eq(n\\,%d)"%t for t in ticks)
+                subprocess.run(["ffmpeg","-nostdin","-v","error","-xerror","-threads","2","-filter_threads","1",
+                    "-i",str(out/brief["file"]),"-map","0:v:0","-vf","select="+select,
+                    "-fps_mode","passthrough","-threads","1","-start_number","0",str(images/("stall-"+k+"-%02d.png"))],check=True)
+                brief["frames_at"]=[]
+                for j,tick in enumerate(ticks):
+                    frame=images/("stall-"+k+"-%02d.png"%j)
+                    assert frame.stat().st_size>0
+                    brief["frames_at"].append(dict(frame=tick,path=str(frame.relative_to(out)),
+                      sha=digest(frame),label=next(label for at,label in reversed(marks) if at<=tick)))
+                save(raw/("encoder-"+k+".json"),proof)
+                save(raw/("playback-"+k+".json"),meta)
+            clip_results.append(brief)
+        tests93["stalls"][k]=clip_results
+    for a,b in zip(tests93["stalls"]["late"],tests93["stalls"]["fixed"]):
+        assert a["profile"]==b["profile"] and b["early"]==0 and b["missing"]>0
+    edition["checks"]=tests93
+    save(raw/"edition.json",edition)
+data=dict(edition=edition,story=story,native=native,quality=quality,storage=storage,segments=periods,raw=report,bridges=transports,clips=media,totals=totals,cues=cues,samples=examples,tests=negative,sources=sources)
 body=Path(__file__).with_name("book.html").read_text().replace("/*VERIFIED*/",json.dumps(data,ensure_ascii=False,allow_nan=False).replace("<","\\u003c"))
 (out/"index.html").write_text(body)
 print("evidence",totals,len(media),hashes,negative,flush=True)

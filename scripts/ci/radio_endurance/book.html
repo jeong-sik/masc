@@ -198,6 +198,26 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
 .edge-listen{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:16px 0 8px}
 .edge-listen p{margin:4px 0 0}
 #sound-cut{max-width:100%;min-width:0;flex:1 1 252px}
+
+.listen-note{font-size:.9rem;color:var(--soft);line-height:1.75;margin-top:16px}
+.primary-play{display:inline-block;border-radius:6px;background:var(--gold);color:#21191c;font-weight:700;text-decoration:none;padding:.42rem .9rem}
+.primary-play:hover{color:#100c0c;background:var(--paper)}
+.recog,.picks{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.recog button{padding:6px 10px;font-size:.83rem}
+#transcript{min-height:4.6em;border-left:2px solid var(--mint);padding-left:12px}
+.cut-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(.55rem,2vw,1.5rem);margin-top:22px}
+.cut-compare figure{margin:0;min-width:0}
+.cut-compare img{height:auto;border-radius:6px}
+.cut-compare figcaption{font-weight:650;color:var(--paper);margin-bottom:9px}
+.cut-compare span{color:var(--mint)}
+#frame-at{font:550 1rem/1.5 var(--digits);color:var(--gold);margin-top:18px}
+.picks button{min-width:3.3rem;font-family:var(--digits)}
+.case-title{margin-top:42px}
+.measure{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.8fr) minmax(0,1.25fr);align-items:baseline;gap:10px 26px;border-bottom:1px solid var(--line);padding:15px 0}
+.measure a{font-size:.96rem}
+.measure b{font:600 .94rem/1.6 var(--digits);color:var(--paper)}
+.measure span{font-size:.86rem;color:var(--muted)}
+@media(max-width:780px){.measure{grid-template-columns:minmax(0,1fr);gap:5px}.cut-compare span{display:block}.picks button{padding-inline:9px;flex:1}.primary-play{width:100%;text-align:center}.recog button{flex:1 1 41%}}
 </style>
 </head>
 <body>
@@ -208,7 +228,7 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
     </svg>MASC Radio
   </a>
   <span class="tag">수신 기록 · 오프라인</span>
-  <nav aria-label="내용"><a href="#timeline">연속 송출</a><a href="#outputs">수신 파일</a><a href="#impairment">손실 재현</a><a href="#checks">입력 점검</a><a href="#data">근거</a></nav>
+  <nav aria-label="내용"><a href="#timeline">연속 송출</a><a href="#outputs">수신 파일</a><a href="#impairment">손실 재현</a><a id="demo-nav" hidden href="#cuts-demo">지연 비교</a><a href="#checks">입력 점검</a><a href="#data">근거</a></nav>
 </header>
 <main>
   <section class="wall" aria-labelledby="programme">
@@ -235,6 +255,34 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
         <a href="first/programme/recording/tv.mp4" download>MP4</a>
         <a href="first/programme/recording/radio.m4a" download>M4A</a>
         <a href="first/programme/speakers.ko.vtt" download>한국어 자막</a></div>
+    </div>
+  </section>
+  <section class="next-programme" id="pause" hidden aria-labelledby="pause-name">
+    <div>
+      <a id="pause-cover" class="still-link" aria-label="사라진 3초 자막과 함께 재생"><img id="pause-poster" alt="" width="960" height="540"></a>
+      <p class="listen-note" id="wave-stat"></p>
+      <div class="links"><a id="episode-receipt">수신 파일 네 개 대조</a><a id="pause-receipt">발화별 파형 대조</a></div>
+    </div>
+    <div>
+      <div class="section-id">한국어 시범 방송　/　93초 · 자막 수록</div>
+      <h2 id="pause-name">사라진 3초</h2>
+      <p>양쪽 소리가 같다면 방송도 괜찮을까요? 유진과 지호가 불쑥 말을 멈춥니다. 두 목소리는 합성 음성입니다.</p>
+      <p class="details" id="pause-level"></p>
+      <div class="links">
+        <a class="primary-play" id="captions-open">자막을 보며 듣기 →</a>
+        <a id="episode-open">영상 · SRT · RTMP · 소리만 바꿔 보기</a>
+      </div>
+      <div class="links"><a id="pause-movie" download>자막 MP4</a><a id="pause-audio" download>M4A</a>
+        <a download id="pause-text">자막 파일</a><a id="pause-cues">자막과 패킷 기록</a></div>
+      <p class="listen-note">같은 대본을 인식기에 들려준 두 결과입니다. 숫자는 대본 473자를 복원하는 데 필요한 문자 삽입·삭제·교체 횟수입니다.</p>
+      <div role="group" class="recog" id="recog" aria-label="음성 인식 입력 선택">
+        <button type="button" data-heard="hls">HLS</button>
+        <button type="button" data-heard="listener">브라우저</button>
+        <button type="button" data-heard="device">가상 장치</button>
+        <button type="button" data-heard="short">끝 무음 단축</button>
+      </div>
+      <p id="transcript" aria-live="polite" class="listen-note"></p>
+      <div class="links"><a id="recognition-file">인식 원문과 대본</a><a id="tail-file">맨 끝 무음 길이</a></div>
     </div>
   </section>
   <section class="next-programme" hidden id="interview" aria-labelledby="conversation">
@@ -425,6 +473,25 @@ footer{color:var(--muted);border-top:1px solid var(--line);padding:24px 0 49px;f
       <p class="details">송신 데이터가 들어온 순간부터 양방향으로 55ms 또는 420ms를 차단했습니다. 전송 간격이 달라져 같은 차단 시간에 들어간 패킷 수가 달랐습니다. 각 칸 아래는 네 번 동안 송신 방향에서 제외한 데이터그램의 합계입니다. 실제 인터넷 회선의 성공률은 별도로 확인해야 합니다.</p>
       <div class="links"><a href="media/missing.mp4" download>음성 패킷 누락 MP4</a><a href="data/srt-receptions.json">이전 72회 기록</a><a href="data/ordered-receptions.json">변경 후 72회 기록</a><a href="data/srt-decode.txt">디코더 오류</a></div>
     </div>
+  </section>
+  <section class="unit" id="cuts-demo" hidden aria-labelledby="lost-title">
+    <div class="section-id">장애 재현　/　같은 길이의 지연을 넣은 두 방송</div>
+    <h2 id="lost-title">다음 제목이 먼저 보인 순간</h2>
+    <p class="prose">화면에는 색상으로 제목을 표시했습니다. 송출기만 6초 지점에서 4.017초, 12초 지점에서 1.217초 멈췄습니다. 그동안 편성은 계속 바뀌었습니다. 아래는 1080p 수신본에서 같은 번호의 프레임을 꺼낸 결과입니다.</p>
+    <div class="cut-compare">
+      <figure><figcaption>수정 전　<span id="late-title"></span></figcaption><img id="late-image" alt="" width="1920" height="1080"></figure>
+      <figure><figcaption>수정 후　<span id="fixed-title"></span></figcaption><img id="fixed-image" alt="" width="1920" height="1080"></figure>
+    </div>
+    <p id="frame-at" aria-live="polite"></p>
+    <div class="picks" role="group" id="seek-both" aria-label="두 파일에서 같은 번호의 프레임 선택"></div>
+    <p class="listen-note" id="explain-frame"></p>
+    <div class="links"><a id="late-movie">수정 전 24초 MP4</a><a id="fixed-movie">수정 후 24초 MP4</a>
+      <a id="late-stat">수정 전 측정</a><a id="fixed-stat">수정 후 측정</a></div>
+    <p class="details">파일에는 일정한 시험음이 있습니다. 재생 전에 음량을 낮춰 주세요. 색상 막대는 원래 프로그램을 잃은 구간입니다. 그림과 함께 소리도 비었습니다.</p>
+    <h3 class="case-title">별도 시험에서 관측한 변화</h3>
+    <p class="details">각 항목은 같은 조건에서 수정 전후를 각각 비교했습니다. 항목마다 소스와 송출 시간이 다릅니다. 해당 기록을 열면 개별 측정값을 볼 수 있습니다.</p>
+    <div id="audience-measures"></div>
+    <div class="links"><a id="station-points">통합 수치</a><a href="#data">소스와 실행 번호</a></div>
   </section>
   <section class="unit" id="checks" aria-labelledby="level">
     <div class="section-id">04　/　송출 전 점검</div>
@@ -837,7 +904,82 @@ if(d.story){
   }
   el("interview").hidden=false
 }
-const names={fine:"세 가지 신호 전환 분석",story:"네 경로의 대담",speech:"대담 수신 음성 대조",native:"원래 해상도 비교",ordered:"SRT 순서 조정 후",impairment:"SRT 경로별 손실 시험",storage:"보관 파일 재검증",studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}
+if (d.edition) {
+  const e=d.edition, checks=e.checks, samples=checks.stalls
+  const before=samples.late.find(x=>x.rate===30), after=samples.fixed.find(x=>x.rate===30)
+  const href=(id,url)=>{el(id).href=url}
+  for(const id of ["pause-cover","captions-open"])href(id,"captions/index.html")
+  href("episode-open","episode/index.html")
+  href("pause-movie","captions/tv.mp4")
+  href("pause-audio","captions/radio.m4a")
+  href("pause-text","captions/tv.vtt")
+  href("pause-cues","captions/captions.json")
+  href("episode-receipt","episode/streams.json")
+  href("pause-receipt","data/alignment.json")
+  href("tail-file","data/silence.json")
+  el("pause-poster").src="episode/received-4.png"
+  put("pause-level",e.level+" LUFS　·　"+e.peak+" dBTP　·　자막 "+e.captions+"개　·　가장 긴 무음 "+e.pause.toFixed(3)+"초")
+  put("wave-stat","각 경로의 복원 표본 "+fmt(e.samples)+"개가 일치했습니다. 12개 발화를 따로 맞춰 본 짧은 구간 "+e.scores.device.all+"개 중 상관계수 0.90을 넘은 구간은 브라우저 "+e.scores.listener.over09+"개, 가상 장치 "+e.scores.device.over09+"개였습니다.")
+  function recognition(name) {
+    const measures=e.asr[name]
+    const help={hls:"방송국의 HLS에서 받은 라디오 파일입니다.",listener:"Chromium이 출력한 값을 따로 받았습니다.",device:"가상 장치에서 독립적으로 녹음했습니다. 실물 스피커나 방 안 소리는 들어 있지 않습니다.",short:"브라우저 녹음 끝의 "+e.removed.toFixed(3)+"초를 잘랐습니다. 제거한 표본은 모두 0이었습니다."}
+    put("transcript","small "+measures.small+"회　·　large-v3-turbo Q5 "+measures["large-v3-turbo-q5_0"]+"회. "+help[name])
+    href("recognition-file","data/speech-"+name+".json")
+  }
+  bindGroup("heard",recognition)
+  el("recog").firstElementChild.click()
+  el("pause").hidden=false
+  el("demo-nav").hidden=false
+  href("late-movie",before.file)
+  href("fixed-movie",after.file)
+  href("late-stat","data/late-stalls.json")
+  href("fixed-stat","data/fixed-stalls.json")
+  href("station-points","data/edition.json")
+  const names={approved:"처음 제목",refused:"둘째 제목",announcer:"진행자",fallback:"색상 막대"}
+  const times=el("seek-both")
+  function compare(i) {
+    const a=before.frames_at[i], b=after.frames_at[i]
+    for (const [k,t] of [["late",a],["fixed",b]]) {
+      const label=names[t.label]
+      el(k+"-image").src=t.path
+      el(k+"-image").alt=label+" · "+t.frame+"번 프레임"
+      put(k+"-title",label)
+    }
+    put("frame-at",a.frame+"번 프레임　/　영상 시작 후 "+(a.frame/after.rate).toFixed(3)+"초")
+    latch("#seek-both button",times.children[i])
+  }
+  after.frames_at.forEach(({frame},i)=>{
+    const item=document.createElement("button")
+    item.type="button"
+    item.textContent=frame
+    item.setAttribute("aria-label",frame+"번 프레임")
+    item.addEventListener("click",()=>compare(i))
+    times.append(item)
+  })
+  compare(1)
+  put("explain-frame","영상 첫 프레임을 0으로 잡았습니다. 전환 시각보다 온전히 앞선 구간에 새 제목이 나온 횟수는 "+before.early+"회에서 "+after.early+"회로 줄었습니다. 수정본의 색상 막대는 "+after.missing+"프레임이고 무음은 두 녹화 모두 "+after.quiet+"블록입니다.")
+  function row(title,file,value,note){
+    const t=document.createElement("div"),a=document.createElement("a"),b=document.createElement("b"),s=document.createElement("span")
+    t.className="measure"
+    a.href="data/"+file+".json"
+    a.textContent=title
+    b.textContent=value
+    s.textContent=note
+    t.append(a,b,s)
+    el("audience-measures").append(t)
+  }
+  const delta=(x,key)=>x.map(r=>fmt(r[key])).join(" → ")
+  const [n,k,points]=checks.paired, [old,full,packets]=checks.clocks
+  row("영상과 라디오 동시 녹화","pairing-points",n+"/6 → "+k+"/6","두 목록을 다른 시각에 갱신했습니다. 별도 오류 "+points+"건도 거부했습니다.")
+  row("4초 송출 종료 시점","cut-clocks",old+"/"+full+" → "+full+"/"+full,"받은 AAC 패킷 "+fmt(packets)+"개와 패킷이 하나 모자란 경우를 대조했습니다.")
+  row("검은 화면과 화면 정지","faults-frames",checks.frames+"건 일치","1초 기준에서 한 프레임 적은 경우와 같은 경우, 한 프레임 많은 경우입니다.")
+  row("동시에 256명이 편성 조회","audience-burst",delta(checks.audience,"air")+" ms","같은 서버에서 세 번씩 측정한 95백분위 응답 시간의 중앙값입니다.")
+  row("새 음원 24개 읽기","voice-burst",delta(checks.voice,"disks")+"회","전체 요청 "+fmt(checks.voice[0].requests)+"건씩 보냈습니다. 256명이 32 KiB씩 받은 시간은 "+delta(checks.voice,"excerpt")+" ms였습니다.")
+  row("불필요한 외부 플레이어 요청","providers-providers",checks.loads.join(" → ")+"회","시험 서버로 돌려서 센 값입니다. 재생에 필요한 6건은 두 번 모두 요청했습니다.")
+  checks.first.forEach(([key,x,y])=>row(key+" 첫 화면","start-screens",fmt(x)+" → "+fmt(y)+" ms","스튜디오 모듈과 방송국 응답에 각각 750ms를 추가했습니다. 세 번의 중앙값입니다."))
+  el("cuts-demo").hidden=false
+}
+const names={edition:"사라진 3초 수신 원본",captions:"자막과 전환",heard:"경로별 음성 인식",tail:"끝 무음과 발화별 파형",audience:"편성 동시 요청",voice:"파일 동시 열기",start:"보이는 라디오 첫 화면",pairing:"라디오와 영상 녹화",cut:"4초 중단 지점",providers:"외부 재생기 요청",faults:"검은 화면과 정지",late:"송출 지연 재현",fixed:"지연 시 화면 전환 수정",fine:"세 가지 신호 전환 분석",story:"네 경로의 대담",speech:"대담 수신 음성 대조",native:"원래 해상도 비교",ordered:"SRT 순서 조정 후",impairment:"SRT 경로별 손실 시험",storage:"보관 파일 재검증",studio:"연속 송출",programme:"한국어 방송과 30분 기록",input:"승인 목록 변경 전",updated:"점검 화면 수정 후",negative:"Linux 녹화 검증",positive:"macOS 녹화 검증"}
 for (const [name,src] of Object.entries(d.sources)){
   const row=document.createElement("div"), link=document.createElement("a"), brief=document.createElement("span")
   row.className="source"

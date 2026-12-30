@@ -1407,25 +1407,31 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     in
     (* This turn's results the model has begun a response after. Claude Code
        sends the next model request once every call of a response has its
-       result, so a response with a new message id has read the results sent
-       before it. One sent later may not have reached the client's transcript
-       when a stop kills it. *)
-    let last_response = ref None in
+       result, so a new response has read the results sent before its first
+       block. One sent later may not have reached the client's transcript when
+       a stop kills it.
+
+       A thinking block the client leaves empty reports only its stop. A
+       response that opens with a tool call reports no first block, and the
+       results it read count with the next response that does. *)
+    let responses_begun = Hashtbl.create 16 in
     let results_read = ref None in
     let note_response (event : Runtime_claude_stream_event.stream_event) =
       match event with
       | Turn_started { turn_id; model = _ } ->
         Claim.model_answered claim ~turn_id;
         Keeper_client_session_results.model_answered conversation_results
-      | Text_delta { message_id = Some message_id; block = _; text = _ }
-      | Thinking_delta { message_id = Some message_id; block = _; text = _ } ->
-        if not (Option.equal String.equal !last_response (Some message_id))
+      | Text_delta { block = Partial_block { message_id; index = 0 }; _ }
+      | Thinking_delta { block = Partial_block { message_id; index = 0 }; _ }
+      | Content_block_stopped { block = Partial_block { message_id; index = 0 }; _ } ->
+        if not (Hashtbl.mem responses_begun message_id)
         then (
-          last_response := Some message_id;
+          Hashtbl.add responses_begun message_id ();
           results_read := Option.map Keeper_client_tool_outbox.sent_results result_producer)
-      | Text_delta { message_id = None; _ }
-      | Thinking_delta { message_id = None; _ }
-      | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
+      | Text_delta { block = Partial_block _ | Assistant_block _; _ }
+      | Thinking_delta { block = Partial_block _ | Assistant_block _; _ }
+      | Content_block_stopped { block = Partial_block _ | Assistant_block _; _ }
+      | Dynamic_tool_started _ | Dynamic_tool_finished _
       | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _
       | Usage_windows_reported _ | Provider_retry_observed _ | Conversation_compacted
       | Usage_reported _ | Turn_finished _ -> ()

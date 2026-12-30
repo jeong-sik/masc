@@ -1825,7 +1825,15 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       Keeper_client_session_results.start ~sw:result_scope ~base_path ~keeper_name
         ~keeper_turn_id unread_results
     in
+    (* Codex closes a call when the answer reaches it, and writes the results
+       of one response to the thread together, once that response ends. It
+       reports usage after that write (rust-v0.179.0 and rust-v0.180.0,
+       [try_run_sampling_request]), so the calls confirmed by then are in the
+       thread, and the output that follows comes from a request that held them. *)
+    let recorded_calls = ref [] in
+    let read_calls = ref [] in
     let note_answer () =
+      read_calls := !recorded_calls;
       match (Claim.held claim).Keeper_official_client_session_store.phase with
       | Turn_inflight { turn_id = Some turn_id; _ } ->
         Claim.model_answered claim ~turn_id;
@@ -1961,9 +1969,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         Keeper_client_session_results.recording_owner_stop conversation_results
           ~session_id:(fun () -> Claim.kept_session claim)
           ~read:(fun () ->
-            (* The calls the thread closed with the very answer it was given. *)
-            close_delivery_frontier ();
-            !produced_results)
+            Option.map (fun producer ->
+              Keeper_client_tool_outbox.retain_confirmed_calls
+                (Keeper_client_tool_outbox.sent_results producer)
+                ~call_ids:!read_calls) result_producer)
         @@ fun () ->
         let observe_stream =
           codex_stream_callback ?receipts ?on_client_event
@@ -1980,9 +1989,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            | Runtime_codex_turn.Text_delta _ | Thinking_delta _ | Text_completed _
            | Thinking_completed _ | Media_output _ | Dynamic_tool_started _
            | Native_tool_started _ -> note_answer ()
+           | Usage_reported _ -> recorded_calls := !confirmed_tool_calls
            | Turn_started _ | Dynamic_tool_finished _ | Tool_delivery_closed _
            | Native_tool_finished _ | Native_tool_progress _ | Compaction_observed
-           | Elicitation_cancelled _ | Usage_windows_reported _ | Usage_reported _
+           | Elicitation_cancelled _ | Usage_windows_reported _
            | Turn_finished _ -> ());
           (* Native actions do not carry a MASC tool producer's read-only
              contract. Keep their effects fenced, including a completed item

@@ -49,12 +49,33 @@ injected_bytes = 0
 turn_id = 'fresh-turn'
 def emit(value):
     print(json.dumps(value), flush=True)
+def call_tool(call):
+    emit({'id':call,'method':'item/tool/call','params':{'threadId':'context-thread','turnId':turn_id,'callId':call,'tool':'ResultFixture','namespace':None,'arguments':{}}})
+def close_call(answer):
+    emit({'method':'item/completed','params':{'threadId':'context-thread','turnId':turn_id,'completedAtMs':1,
+         'item':{'type':'dynamicToolCall','id':answer['id'],'tool':'ResultFixture','arguments':{},
+                 'status':'completed','success':True,'contentItems':answer['result']['contentItems']}}})
+def write_text(delta):
+    emit({'method':'item/agentMessage/delta','params':{'threadId':'context-thread','turnId':turn_id,'itemId':'partial','delta':delta}})
 for line in sys.stdin:
     request = json.loads(line)
     with open(capture, 'a') as out:
         out.write(json.dumps(request)+'\n')
     method, ident = request.get('method'), request.get('id')
-    if method == 'initialize':
+    if method is None and ident == 'first-call':
+        # The response that made this call ends: Codex records its result and
+        # reports usage. The next response writes, and calls again.
+        close_call(request)
+        counts = {'inputTokens':100,'cachedInputTokens':0,'cacheWriteInputTokens':0,'outputTokens':10,'reasoningOutputTokens':0,'totalTokens':110}
+        emit({'method':'thread/tokenUsage/updated','params':{'threadId':'context-thread','turnId':turn_id,
+             'tokenUsage':{'last':counts,'total':counts,'modelContextWindow':400000}}})
+        write_text('The next response begins. ')
+        call_tool('second-call')
+    elif method is None and ident == 'second-call':
+        # This call closes while its response goes on, so nothing is recorded.
+        close_call(request)
+        write_text('STOP_HERE')
+    elif method == 'initialize':
         emit({'id':ident,'result':{'userAgent':'fixture/0.147.0','codexHome':'/tmp/codex','platformFamily':'unix','platformOs':'linux'}})
     elif method == 'account/read':
         emit({'id':ident,'result':{'account':{'type':'chatgpt','email':'fixture@example.test','planType':'pro'},'requiresOpenaiAuth':True}})
@@ -86,7 +107,11 @@ for line in sys.stdin:
             continue
         if os.path.exists(capture+'.answer-then-hold'):
             os.remove(capture+'.answer-then-hold')
-            emit({'method':'item/agentMessage/delta','params':{'threadId':'context-thread','turnId':turn_id,'itemId':'partial','delta':'The answer begins'}})
+            write_text('The answer begins')
+            continue
+        if os.path.exists(capture+'.call-twice-then-hold'):
+            os.remove(capture+'.call-twice-then-hold')
+            call_tool('first-call')
             continue
         if checkpoint_tool and not os.path.exists(capture+'.checkpointed'):
             with open(capture+'.checkpointed', 'w') as out:
@@ -660,29 +685,35 @@ let test_operator_interrupt_preserves_previous_native_settlement () =
   check bool "continuation ends with the remaining-work instruction" true
     (String.ends_with ~suffix:("\n\n" ^ continuation_goal) resumed_input)
 
+(* Runs [first] and stops it, as an operator does, once the model has written
+   [marker]. *)
+let stop_once_written marker first =
+  let written, resolve_written = Eio.Promise.create () in
+  let stop_the_turn () = Eio.Switch.run @@ fun turn_sw ->
+    Eio.Fiber.fork ~sw:turn_sw (fun () ->
+      Eio_context.with_turn_switch turn_sw (fun () ->
+        successful
+          (first ~on_event:(function
+             | Agent_core.Types.ContentBlockDelta { delta = TextDelta text; _ }
+               when String_util.contains_substring text marker ->
+               Eio.Promise.resolve resolve_written ()
+             | _ -> ()));
+        fail "the first turn completed despite its withheld terminal"));
+    Eio.Promise.await written;
+    Eio.Switch.fail turn_sw Keeper_registry_types.Operator_interrupt
+  in
+  let env = Option.get (Eio_context.get_env_opt ()) in
+  match Eio.Time.with_timeout_exn env#clock 30. stop_the_turn with
+  | exception exn when Keeper_registry_types.is_operator_interrupt exn -> ()
+  | exception exn -> fail (Printexc.to_string exn)
+  | () -> fail "the operator stop did not cancel the first turn"
+
 let test_a_stopped_first_turn_keeps_its_thread () =
   with_fixture @@ fun ~run ~capture ~reports:_ ->
   let base_path = Filename.dirname capture in
   write (capture ^ ".answer-then-hold") "";
-  let answering, resolve_answering = Eio.Promise.create () in
-  let stop_the_first_turn () = Eio.Switch.run @@ fun turn_sw ->
-    Eio.Fiber.fork ~sw:turn_sw (fun () ->
-      Eio_context.with_turn_switch turn_sw (fun () ->
-        successful
-          (run ~goal:"FIRST" ~instructions:"Keeper instructions" ~world:"First context"
-             ~on_event:(function
-               | Agent_core.Types.ContentBlockDelta { delta = TextDelta _; _ } ->
-                 Eio.Promise.resolve resolve_answering ()
-               | _ -> ()) ());
-        fail "the first turn completed despite its withheld terminal"));
-    Eio.Promise.await answering;
-    Eio.Switch.fail turn_sw Keeper_registry_types.Operator_interrupt
-  in
-  let env = Option.get (Eio_context.get_env_opt ()) in
-  (match Eio.Time.with_timeout_exn env#clock 30. stop_the_first_turn with
-   | exception exn when Keeper_registry_types.is_operator_interrupt exn -> ()
-   | exception exn -> fail (Printexc.to_string exn)
-   | () -> fail "the operator stop did not cancel the first turn");
+  stop_once_written "The answer begins" (fun ~on_event ->
+    run ~goal:"FIRST" ~instructions:"Keeper instructions" ~world:"First context" ~on_event ());
   (match
      Keeper_official_client_session_store.load ~base_path ~keeper_name:"context-fixture"
      |> Result.map_error Keeper_official_client_session_store.read_error_to_string
@@ -699,6 +730,32 @@ let test_a_stopped_first_turn_keeps_its_thread () =
     |> List.exists (fun row -> member "method" row = `String method_) in
   check bool "the next turn resumes the thread" true (asked "thread/resume");
   check bool "it starts no other" false (asked "thread/start")
+
+let test_a_stopped_turn_resends_the_result_its_thread_lacks () =
+  with_fixture @@ fun ~run ~capture ~reports:_ ->
+  write (capture ^ ".call-twice-then-hold") "";
+  let calls = ref 0 in
+  let tool = Agent_core.Tool.create ~name:"ResultFixture" ~description:"Return a numbered result"
+    ~parameters:[]
+    (fun _ ->
+      incr calls;
+      Ok { Agent_core.Types.content = Printf.sprintf "FIXTURE_RESULT_%d" !calls
+         ; content_blocks = None; _meta = None }) in
+  stop_once_written "STOP_HERE" (fun ~on_event ->
+    run ~tools:[tool] ~goal:"FIRST" ~instructions:"Keeper instructions" ~world:"First context"
+      ~on_event ());
+  check int "both calls ran" 2 !calls;
+  let before = List.length (read_requests capture) in
+  successful
+    (run ~tools:[tool] ~goal:"SECOND" ~instructions:"Keeper instructions" ~world:"Second context" ());
+  let sent = read_requests capture |> List.filteri (fun index _ -> index >= before) in
+  check bool "the next turn resumes the thread" true
+    (List.exists (fun row -> member "method" row = `String "thread/resume") sent);
+  let encoded = Yojson.Safe.to_string (`List sent) in
+  check bool "the result whose response had not ended goes out again" true
+    (String_util.contains_substring encoded "FIXTURE_RESULT_2");
+  check bool "the result the model had read does not" false
+    (String_util.contains_substring encoded "FIXTURE_RESULT_1")
 
 let turn_text rows =
   List.find (fun row -> member "method" row = `String "turn/start") rows
@@ -2209,6 +2266,7 @@ let () =
   test_case "memory changes, clears, fails and recovers across native ticks" `Quick test_recall_lifecycle_across_native_ticks;
   test_case "operator interruption preserves previous Codex settlement" `Quick test_operator_interrupt_preserves_previous_native_settlement;
   test_case "a stopped first turn keeps its thread" `Quick test_a_stopped_first_turn_keeps_its_thread;
+  test_case "a stopped turn resends the result its thread lacks" `Quick test_a_stopped_turn_resends_the_result_its_thread_lacks;
   test_case "a Start carries the range, not the whole history" `Quick test_start_carries_the_range_not_the_whole_history;
   test_case "a Resume overflow retries with the whole range" `Quick test_a_resume_overflow_retries_with_the_whole_range;
   test_case "an overflow after shown text is not sent again" `Quick test_an_overflow_after_shown_text_is_not_sent_again;

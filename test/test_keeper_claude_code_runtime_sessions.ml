@@ -660,6 +660,19 @@ let test_operator_interrupt_preserves_previous_native_settlement () =
    first result, and the stop comes right after the second one is sent. *)
 let test_a_stopped_first_turn_is_resumed_without_the_results_it_read () =
   let base_path = temp_workspace () in
+  let partial event = Yojson.Safe.to_string (`Assoc ["type", `String "stream_event";
+    "session_id", `String "__SESSION__"; "parent_tool_use_id", `Null; "event", event]) in
+  let begins id = Emit (partial (`Assoc ["type", `String "message_start";
+    "message", `Assoc ["id", `String id; "model", `String "claude-fixture"]])) in
+  let opens index kind = Emit (partial (`Assoc ["type", `String "content_block_start";
+    "index", `Int index; "content_block", `Assoc ["type", `String kind; kind, `String ""]])) in
+  let stops index = Emit (partial (`Assoc ["type", `String "content_block_stop"; "index", `Int index])) in
+  let writes ~message_id index text =
+    [ opens index "text"
+    ; Emit (partial (`Assoc ["type", `String "content_block_delta"; "index", `Int index;
+        "delta", `Assoc ["type", `String "text_delta"; "text", `String text]]))
+    ; Emit (response_text ~turn_id:"stopped" ~message_id text)
+    ; stops index ] in
   let prompt_marker = Filename.concat base_path "resumed-prompt.json" in
   let argv_marker = Filename.concat base_path "resumed-argv.jsonl" in
   let calls = ref 0 in
@@ -671,13 +684,17 @@ let test_a_stopped_first_turn_is_resumed_without_the_results_it_read () =
           content_blocks=None;_meta=None}) in
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
     with_fixture
-      [ Emit_and_read mcp_initialize; Emit_and_read mcp_initialized_notification
-      ; Emit_and_read mcp_list
-      ; Emit (response_text ~turn_id:"stopped" ~message_id:"asks-first" "LOOKING")
-      ; Emit_and_read (mcp_call_with_id "1")
-      ; Emit (response_text ~turn_id:"stopped" ~message_id:"asks-second" "LOOKING AGAIN")
-      ; Emit_and_read (mcp_call_with_id "2")
-      ; Emit (result ~turn_id:"stopped" "LOOKING AGAIN") ]
+      ([ Emit_and_read mcp_initialize; Emit_and_read mcp_initialized_notification
+       ; Emit_and_read mcp_list
+       ; begins "asks-first" ]
+       @ writes ~message_id:"asks-first" 0 "LOOKING"
+       @ [ Emit_and_read (mcp_call_with_id "1")
+         (* The second response opens with thinking the client leaves empty,
+            calls the tool, and writes on after that call has its result. *)
+         ; begins "asks-second"; opens 0 "thinking"; stops 0
+         ; Emit_and_read (mcp_call_with_id "2") ]
+       @ writes ~message_id:"asks-second" 2 "LOOKING AGAIN"
+       @ [ Emit (result ~turn_id:"stopped" "LOOKING AGAIN") ])
       (fun cli_path ->
         match run_keeper_turn ~tools:[tool] ~base_path ~cli_path ~goal:"FIRST_GOAL"
           ~on_event:(function

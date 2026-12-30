@@ -4,6 +4,11 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { keeperPath } from '../src/routes/paths.ts'
 import { measuredTurns } from '../src/test-support/keeper-prompt-turns.ts'
+import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import {
+  KEEPER_MEMORY_FACTS_GQL_OP, KEEPER_MEMORY_JOURNAL_GQL_OP,
+  keeperMemoryFactsFromLegacy, keeperMemoryJournalFromLegacy,
+} from '../src/test-support/keeper-memory-graphql.ts'
 
 const keeper = 'dawn'
 const turns = measuredTurns(keeper)
@@ -416,4 +421,49 @@ export async function checkKeeperPrompt({ page, origin, size, capture, notify })
   assert.equal(await panel.getAttribute('data-turn-ref'), 'trace-one#8')
   assert.equal(bodyReads, readsBeforeExpansion)
   assert(await selectionInView())
+
+  // Reopen the same synthetic blocks from Memory. In the two resumes below,
+  // the decision for dynamic_context differs from the recall decision.
+  const id = 'sha256:' + 'a'.repeat(64)
+  const samples = captures.filter(({ index }) => [4, 3, 1].includes(index.absolute_turn))
+  entries.splice(0, entries.length, ...samples.map(({ index }) => ({ ...index, ordinary_memory_ids: [id] })))
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
+    const req = route.request()
+    switch (graphqlOperation(req.url(), { body: req.postData() })) {
+      case KEEPER_MEMORY_FACTS_GQL_OP:
+        return route.fulfill({ json: keeperMemoryFactsFromLegacy({ ordinary: { present: true, facts: [
+          { memory_id: id, claim: samples[0].body.blocks[0].text, category: 'lesson' },
+        ] }, source_bound: { present: false } }, keeper) })
+      case KEEPER_MEMORY_JOURNAL_GQL_OP:
+        return route.fulfill({ json: keeperMemoryJournalFromLegacy({ entries: [], activity: { events: [] } }, keeper) })
+      default: return route.fallback()
+    }
+  })
+  await page.route(url => url.origin === origin && url.pathname === base + 'turn-transcript', route => {
+    const turn_ref = new URL(route.request().url()).searchParams.get('turn_ref')
+    return route.fulfill({ json: { schema: 'masc.keeper.turn-transcript.v2', keeper, turn_ref,
+      source: 'keeper_chat_store', found: true, user: [{ role: 'user', content: '무엇을 기록하면 될까요?', ts: 1 }],
+      assistant: [{ role: 'assistant', content: '관측 일지를 확인해 볼게요.', ts: 2 }] } })
+  })
+  await page.goto(origin + '/dashboard/#' + keeperPath(keeper, 'memory'))
+  const reader = page.locator('.km-reading')
+  const selection = reader.getByRole('combobox')
+  await reader.getByRole('button', { name: samples[0].body.blocks[0].text }).waitFor()
+  for (const [action, turn] of [['held', 4], ['partial', 1]]) {
+    const toggle = reader.locator(`[data-delivery="${action}"]`)
+    await toggle.click()
+    await reader.locator('.km-line').last().waitFor()
+    assert.deepEqual(await selection.locator('option').evaluateAll(rows => rows.map(row => row.value)),
+      [samples.find(item => item.index.absolute_turn === turn).index.turn_ref])
+    assert.equal(await reader.evaluate(el => el.scrollWidth > el.clientWidth + 1), false)
+    await capture(page, size + '-keeper-memory-' + action)
+  }
+  assert.equal(bodyReads, readsBeforeExpansion)
+  await reader.getByRole('button', { name: '기억 조립본 보기' }).click()
+  const prepared = reader.locator('.km-scene pre')
+  await prepared.waitFor()
+  assert.equal(await prepared.innerText(), samples.find(item => item.index.absolute_turn === 1).body.blocks[0].text)
+  assert.equal(bodyReads, readsBeforeExpansion + 1)
+  await prepared.scrollIntoViewIfNeeded()
+  await capture(page, size + '-keeper-memory-prepared')
 }

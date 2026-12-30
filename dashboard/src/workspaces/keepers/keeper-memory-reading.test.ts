@@ -58,7 +58,7 @@ it('uses the first usable capture without reordering or dropping turn identities
   const captures = decodePromptCaptureIndex({
     schema: 'masc.prompt-capture-index.v1', keeper: 'test', count: 3, skipped_rows: 0, entries,
   })
-  const { linked: rows } = orderMemoryRows(memoryReadingRows([], captures.entries, []), 'recent', '')
+  const { linked: rows } = orderMemoryRows(memoryReadingRows([], captures.entries, []).rows, 'recent', '')
   expect(rows.map(row => row.id)).toEqual([a, b])
   expect(rows[0]?.appearances.map(t => t.turn.turn_ref)).toEqual(['trace#3', 'trace#2'])
 })
@@ -163,7 +163,7 @@ it('retains an explicit fact and turn across windows and shares the turn read ac
     if (url.pathname.endsWith('/prompt-capture')) {
       inputReads.push(ref)
       return Response.json({ schema: 'masc.prompt-capture.v1', keeper: 'test', turn_ref: ref, captured_at: 100,
-        trace_id: 'trace', absolute_turn: 100, assembled: 'combined context', assembled_bytes: 4,
+        trace_id: 'trace', absolute_turn: Number(ref.split('#')[1]), assembled: 'combined context', assembled_bytes: 4,
         system_prompt: null, system_prompt_partition: null, blocks: [
           { id: 'memory_os_recall', bytes: 1, text: '기억 블록 본문', sha256: 'x', destination: 'extra_context' },
           { id: 'dynamic_context', bytes: 3, text: '다른 컨텍스트', sha256: 'y', destination: 'extra_context' },
@@ -189,11 +189,11 @@ it('retains an explicit fact and turn across windows and shares the turn read ac
   const lines = view.getByRole('region', { name: '100턴의 대화' }).querySelectorAll('.km-line p')
   expect([...lines].map(line => line.textContent)).toEqual(['첫 질문', '중간 답', '추가 질문', 'trace#100 결과'])
   expect(inputReads).toEqual([])
-  fireEvent.click(view.getByRole('button', { name: '기억 입력 원문' }))
+  fireEvent.click(view.getByRole('button', { name: '기억 조립본 보기' }))
   await view.findByText('기억 블록 본문')
   expect(view.queryByText('다른 컨텍스트')).toBeNull()
-  fireEvent.click(view.getByRole('button', { name: '기억 입력 접기' }))
-  fireEvent.click(view.getByRole('button', { name: '기억 입력 원문' }))
+  fireEvent.click(view.getByRole('button', { name: '조립본 접기' }))
+  fireEvent.click(view.getByRole('button', { name: '기억 조립본 보기' }))
   await view.findByText('기억 블록 본문')
   expect(inputReads).toEqual(['trace#100'])
   const turnPicker = view.getByRole('combobox', { name: '기억이 등장한 턴' }) as HTMLSelectElement
@@ -201,6 +201,12 @@ it('retains an explicit fact and turn across windows and shares the turn read ac
   expect(turnPicker.value).toBe('trace#99')
   turnPicker.dispatchEvent(new Event('change', { bubbles: true }))
   await view.findByText('trace#99 결과')
+  fireEvent.click(view.getByRole('button', { name: '기억 조립본 보기' }))
+  await waitFor(() => expect(inputReads).toEqual(['trace#100', 'trace#99']))
+  const scene = within(view.getByRole('region', { name: '99턴의 대화' }))
+  await scene.findByRole('status', { name: '기억 조립본 불일치' })
+  expect(scene.queryByText('기억 블록 본문')).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: '조립본 접기' }))
   fireEvent.click(view.getByRole('button', { name: '최근 100턴' }))
   await view.findByText('11개 턴 캡처', { exact: false })
   expect(view.getByRole('button', { name: '댓글에서 읽은 문장' }).getAttribute('aria-pressed')).toBe('true')
@@ -250,7 +256,8 @@ it('reads one exact conversation, ranks searches within the selected capture ran
   const view = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName="test" ownership=${ { kind: 'operator' } } />`)
   const reader = within(view.getByRole('region', { name: '기억과 대화' }))
   await reader.findByText('답변 run#100')
-  expect(reader.getByText('입력에 포함 2턴 · 검색 결과 1회')).toBeTruthy()
+  expect(Array.from((reader.getByRole('combobox', { name: '기억이 등장한 턴' }) as HTMLSelectElement).options,
+    option => option.value)).toEqual(['run#100', 'run#99'])
   expect(transcripts).toEqual(['run#100'])
   expect(requests).not.toContain(KEEPER_MEMORY_INTERNALS_GQL_OP)
   expect(view.queryByTestId('keeper-mg-shell')).toBeNull()
@@ -272,4 +279,60 @@ it('reads one exact conversation, ranks searches within the selected capture ran
   await reader.findByText('답변 run#20')
   expect(reader.getByRole('button', { name: '최근 100턴' }).getAttribute('aria-pressed')).toBe('true')
   expect(transcripts).not.toContain('run#19')
+})
+
+it('filters by block decision, keeps per-turn identity and separates searches from assembled facts', async () => {
+  const third = 'sha256:' + 'c'.repeat(64)
+  const facts = await factsOf({ ordinary: { present: true, facts: [
+    { memory_id: a, claim: '동쪽 능선', last_seen: 90 },
+    { memory_id: b, claim: '비 예보', last_seen: 80 },
+    { memory_id: third, claim: '서쪽 바람', last_seen: 70,
+      events: { retrieved_count: 1, search_turns: [{ turn_ref: 'run#6', count: 1, recorded_at: 6 }] } },
+  ] }, search_history: { source: 'keeper_memory_search', scope: 'current_decision_log', status: 'partial' } })
+  const block = { id: 'memory_os_recall', bytes: 1, sha256: 'sample', destination: 'extra_context' }
+  const measured = { state: 'measured', runtime_id: 'runtime', input_tokens: 270, cache_read_input_tokens: 220 }
+  const codex = (action: string, id = block.id) => ({
+    ...measured, scope: 'conversation_delta', position: 'resumed',
+    codex_resume: { system_refresh: 'none', blocks: [{ id, action }] },
+  })
+  const claude = { ...measured, scope: 'client_turn',
+    claude_code_delivery: { mode: 'resume', compacted: false, blocks: [{ id: block.id, action: 'held' }] } }
+  const clients = [claude, codex('partial'), codex('whole'), codex('held', 'dynamic_context'),
+    { ...claude, codex_resume: codex('held').codex_resume }, { ...codex('whole'), input_tokens: 0 }]
+  const entries = clients.map((client_cache, i) => ({
+    turn_ref: 'run#' + (6 - i), trace_id: 'run', absolute_turn: 6 - i, captured_at: 6 - i, client_cache,
+    ordinary_memory_ids: i === 0 ? [a, b] : [a], block_count: 1, total_block_bytes: 1,
+    assembled_bytes: 1, has_assembled: true, has_system_prompt: false, system_prompt_bytes: 0, blocks: [block],
+  }))
+  const show = (items: typeof entries) => html`<${KeeperMemoryReading} keeper="test" facts=${facts} journal=${null}
+    captures=${decodePromptCaptureIndex({ schema: 'masc.prompt-capture-index.v1', keeper: 'test', count: items.length,
+      skipped_rows: 0, entries: items })} query="" canReadChat=${false} dive=${vi.fn()} />`
+  const view = render(show(entries))
+  const click = (name: string) => fireEvent.click(view.getByRole('button', { name }))
+  const refs = () => Array.from((view.getByRole('combobox', { name: '기억이 등장한 턴' }) as HTMLSelectElement).options,
+    option => option.value)
+  click('이전 전달로 생략 1턴')
+  expect(refs()).toEqual(['run#6'])
+  expect(view.getByRole('button', { name: '비 예보' })).toBeTruthy()
+  expect(view.queryByRole('button', { name: '서쪽 바람' })).toBeNull()
+  click('일부 전달 1턴')
+  expect(refs()).toEqual(['run#5'])
+  expect(view.queryByRole('button', { name: '비 예보' })).toBeNull()
+  click('전달 미확인 3턴')
+  expect(refs()).toEqual(['run#3', 'run#2', 'run#1'])
+  click('전체 전달 1턴')
+  expect(refs()).toEqual(['run#4'])
+  view.rerender(show(entries.slice(0, 2)))
+  expect(view.queryByRole('combobox')).toBeNull()
+  click('필터 해제')
+  // The search-only fact shares the latest turn and has a retrieval there.
+  // Pick the two facts explicitly rather than depending on their tie-break.
+  click('서쪽 바람')
+  expect(refs()).toEqual(['run#6'])
+  click('동쪽 능선')
+  expect(refs()).toEqual(['run#6', 'run#5'])
+  click('일부 전달 1턴')
+  click('자주 찾은 기억')
+  expect(view.getByRole('button', { name: '서쪽 바람' }).getAttribute('aria-pressed')).toBe('true')
+  expect(refs()).toEqual(['run#6'])
 })

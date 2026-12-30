@@ -12,7 +12,7 @@ import { patchbayPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { keeperTabAddress, navigate, type ResolvedRoute } from '../../routes/router'
 import { hitlSourceStatus, pendingApprovals, pendingGateApprovals, pushShellToast } from '../../shell/shell-state'
 import { chatApprovalsOf } from './keeper-chat-approvals'
-import { canAdminOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
+import { canAccessKeeperPrivateContent, canAdminOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
 import type { KeeperOwnership } from './types'
 import {
   listSlackGuests,
@@ -108,8 +108,8 @@ function HeldFor({ since }: { readonly since: number }) {
 }
 
 /** The page's own id when there is one: a person's Keeper is addressed by it and by its roster. */
-function chatAddress(keeperName: string, { workspace, entityId, query }: ResolvedRoute): string {
-  return keeperTabAddress(workspace === 'keepers' && entityId ? entityId : keeperName, query, 'chat')
+function keeperAddress(keeperName: string, { workspace, entityId, query }: ResolvedRoute, tab: 'chat' | 'memory'): string {
+  return keeperTabAddress(workspace === 'keepers' && entityId ? entityId : keeperName, query, tab)
 }
 
 /** What a guest's request meets between the Keeper and the answer. */
@@ -528,7 +528,7 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
           ${held && heldSince !== null && html`<${HeldFor} since=${heldSince} />`}
           ${held && html`
             <button type="button" className="btn-primary btn-sm" data-action="open-approvals"
-              onClick=${() => { navigate(chatAddress(keeperName, route)) }}>
+              onClick=${() => { navigate(keeperAddress(keeperName, route, 'chat')) }}>
               ${words.openApprovals}
             </button>
           `}
@@ -611,12 +611,17 @@ function OwnerPanel({ keeperName, ownership, noBot = false, route }: SlackGuests
       ${guestPath?.state === 'open' && html`<${GuestChecks} path=${guestPath} />`}
 
       ${owner?.state === 'active' && html`
+        <p className="kp-roster-sub kp-wrap-text">${words.sharedMemory}</p>
         <div className="ap-acct-actions">
+          ${canAccessKeeperPrivateContent(ownership, authSession.value) && html`
+            <a className="btn-ghost btn-sm" href=${'#' + keeperAddress(keeperName, route, 'memory')} target="_blank" rel="noopener noreferrer">
+              ${words.reviewMemory}
+            </a>
+          `}
           <button type="button" className="btn-primary" data-action="take-code" disabled=${busy !== null}
             onClick=${() => { void takeCode() }}>
             ${busy?.kind === 'taking-code' ? words.takingCode : code ? words.takeAnotherCode : words.takeCode}
           </button>
-          <span className="kp-roster-sub kp-wrap-text">${words.sharedMemory}</span>
         </div>
         ${code && html`
           <div className="ap-inline-panel ap-inline-panel--col kp-wrap-text" data-testid="slack-guest-code">

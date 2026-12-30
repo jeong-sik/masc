@@ -2,12 +2,26 @@ import { memoryDateKey, memoryInstant } from '../knowledge/memory-time'
 import type { KeeperGraphEvent } from '../knowledge/memory-graph-model'
 import type { RichOrdinaryMemoryFact } from './keeper-memory-graph-data'
 import type { PromptCaptureIndexEntry } from './prompt-capture-wire'
+import { captureReading, promptCacheReading, type BlockAction } from './prompt-cache-reading'
+
+export type MemoryDelivery = BlockAction | 'unknown'
+
+// The fact IDs describe the assembled recall block. Only a matching decision
+// for that block tells us what the host chose on resume. A start, an input
+// token count and a delivery of dynamic_context say nothing about this fact.
+function recallDelivery(turn: PromptCaptureIndexEntry): MemoryDelivery {
+  if (!turn.blocks.some(block => block.id === 'memory_os_recall' && block.bytes > 0)) return 'unknown'
+  const { delivery } = promptCacheReading(null, captureReading(turn))
+  if (!delivery || !('blocks' in delivery)) return 'unknown'
+  return delivery.blocks.find(block => block.id === 'memory_os_recall')?.action ?? 'unknown'
+}
 
 export type MemoryReadingOrder = 'recent' | 'search' | 'changes'
 
 export interface MemoryTurnAppearance {
   readonly turn: PromptCaptureIndexEntry
-  readonly included: boolean
+  /** null means this fact is linked by a search alone. */
+  readonly delivery: MemoryDelivery | null
   readonly searches: number
 }
 
@@ -58,25 +72,37 @@ export function memoryReadingRows(
       hits.set(fact.memory_id, evidence.count)
     }
   }
+  const counts: Record<MemoryDelivery, number> = { whole: 0, partial: 0, held: 0, unknown: 0 }
   for (const turn of captures) {
     const included = new Set(turn.ordinary_memory_ids ?? [])
+    const delivery = included.size ? recallDelivery(turn) : null
+    if (delivery) counts[delivery]++
     const hits = searches.get(turn.turn_ref)
     for (const id of new Set([...included, ...(hits?.keys() ?? [])])) {
       const row = get(id)
       const count = hits?.get(id) ?? 0
-      row.appearances.push({ turn, included: included.has(id), searches: count })
+      row.appearances.push({ turn, delivery: included.has(id) ? delivery : null, searches: count })
       row.searches += count
     }
   }
-  return [...rows.values()]
+  return { rows: [...rows.values()], counts }
 }
 
 export function orderMemoryRows(
-  rows: ReturnType<typeof memoryReadingRows>, order: MemoryReadingOrder, query: string,
+  rows: readonly MemoryReadingRow[], order: MemoryReadingOrder, query: string, delivery: MemoryDelivery | null = null,
 ) {
   const term = query.trim().toLocaleLowerCase()
-  const matching = rows.filter(row => !term || row.claim?.toLocaleLowerCase().includes(term)
+  let matching = rows.filter(row => !term || row.claim?.toLocaleLowerCase().includes(term)
     || row.fact?.category.toLocaleLowerCase().includes(term) || row.id.toLowerCase().includes(term))
+  // Filter the appearances, too. Search-only hits on a turn belong to
+  // the search view, even if that turn sent another fact's whole block.
+  if (delivery !== null) {
+    matching = matching.flatMap(row => {
+      const appearances = row.appearances.filter(a => a.delivery === delivery)
+      if (!appearances.length) return []
+      return [{ ...row, appearances, searches: appearances.reduce((n, a) => n + a.searches, 0) }]
+    })
+  }
   // Captures are newest first. Leave their identities and selection order intact.
   const latest = (row: MemoryReadingRow) =>
     row.appearances.find(a => memoryInstant(a.turn.captured_at) !== null)?.turn.captured_at ?? 0
@@ -93,7 +119,7 @@ export function orderMemoryRows(
   const hasTurn = (row: MemoryReadingRow) => order === 'recent' ? row.appearances.length > 0 : row.searches > 0
   const linked = matching.filter(hasTurn).sort(order === 'recent' ? recent : (a, b) => b.searches - a.searches || recent(a, b))
   const stored: RichOrdinaryMemoryFact[] = []
-  if (term || !linked.length) {
+  if (delivery === null && (term || !linked.length)) {
     for (const row of matching) {
       if (hasTurn(row) || !row.fact?.claim) continue
       const eligible = order === 'search' ? row.fact.retrieved_count > 0 : term.length > 0 || row.fact.last_seen !== 0

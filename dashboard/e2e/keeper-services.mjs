@@ -111,6 +111,9 @@ const cutOff = pane => pane.evaluate(node => [node, ...node.querySelectorAll('bu
 async function checkSlackPeople(page, phone) {
   const card = page.locator('.sg-guests')
   await card.getByText('@guest.kim').waitFor()
+  const review = card.locator('a[href="#' + keeperPath(keeper, 'memory') + '"]')
+  await review.waitFor()
+  assert.equal(await review.getAttribute('target'), '_blank')
   const people = card.locator('.sg-who')
   assert.deepEqual(await cutOff(card), [])
   if (phone) return
@@ -179,7 +182,10 @@ export async function checkKeeperServices({ page, origin, size, capture, choose 
   for (const section of ['connections', 'secrets']) {
     await page.getByTestId(`keeper-l2-${section}`).filter({ visible: true }).click()
     await page.locator('.kp-config-connections:not(.kp-services) .kp-card').first().waitFor()
-    if (section === 'connections') await checkSlackPeople(page, phone)
+    if (section === 'connections') {
+      await checkSlackPeople(page, phone)
+      await page.locator('.sg-guests [data-action="take-code"]').scrollIntoViewIfNeeded()
+    }
     await capture(page, `${size}-keeper-${section}`)
   }
   // A change that the server refuses is told over the list too, where the service is out of sight on a phone.

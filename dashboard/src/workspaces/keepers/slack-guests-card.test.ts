@@ -129,6 +129,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     ] })
     const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
     await waitFor(() => expect(view.getByTestId('slack-guest-name').textContent).toBe('김손님'))
+    expect(view.container.querySelector('a[href*="/memory"]')).toBeNull()
     expect(view.getByText('U0AAA')).toBeTruthy()
     expect(view.getByText('U0BBB')).toBeTruthy()
     expect(view.container.querySelectorAll('[data-action="revoke"]')).toHaveLength(2)
@@ -250,9 +251,13 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
       guest_path: { state: 'open', patch_id: 'guests', mention_list: mentionList, asks: ['hands_off'], reviewed: false },
     }) })
     if (mentionList) authSession.value = makeSignedInSession({ role: 'admin', csrfToken: CSRF })
-    const route = mentionList ? cardRoute : resolveRoute('/keepers/person-123/config?scope=personal')
+    const route = resolveRoute(mentionList ? '/keepers/sangsu/config?section=connections'
+      : '/keepers/person-123/config?scope=personal&section=connections')
     const view = render(html`<${SlackGuestsCard} route=${route} keeperName="sangsu"
-      ownership=${mentionList ? { kind: 'operator' } : undefined} />`)
+      ownership=${mentionList ? { kind: 'operator' } : { kind: 'person', ownerAccountId: 'acct-owner' }} />`)
+    const memory = await view.findByRole('link', { name: /기억 확인/ }) as HTMLAnchorElement
+    expect(memory.hash).toBe(mentionList ? '#/keepers/sangsu/memory' : '#/keepers/person-123/memory?scope=personal')
+    expect(memory.target).toBe('_blank')
     const status = () => view.getByTestId('slack-guest-status')
     const openChat = () => button(view.container, 'open-approvals')
     await waitFor(() => expect(status().dataset.tone).toBe('neutral'))

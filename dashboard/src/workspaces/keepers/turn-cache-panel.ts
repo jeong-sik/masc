@@ -3,7 +3,7 @@ import { formatSharePercent } from '../../lib/format-metrics'
 import { html } from '../../lib/html'
 import { BLOCK_NAMES } from './keeper-prompt-blocks'
 import type { ClaudeDelivery, CodexResume, CodexStart, PromptCacheReading } from './prompt-capture-wire'
-import { type CachePoint, describeCachePoint, promptCacheReading } from './prompt-cache-reading'
+import { blockActionLabel, type CachePoint, describeCachePoint, promptCacheReading } from './prompt-cache-reading'
 import { turnCacheHitPromptBadgeTone } from './turn-cache-hit'
 
 function tokens(value: number): string {
@@ -63,12 +63,6 @@ const refreshLabel: Record<CodexResume['system_refresh'], string> = {
   observations: '현재 관측만 갱신',
   full: '기본 지침까지 갱신',
 }
-const actionLabel: Record<CodexResume['blocks'][number]['action'], string> = {
-  whole: '전체 전달',
-  partial: '일부 전달',
-  held: '이전 전달로 생략',
-}
-
 const claudeLabel: Record<ClaudeDelivery['mode'], string> = {
   start: 'Claude Code 새 대화',
   start_unsaved: 'Claude Code 임시 대화',
@@ -87,7 +81,7 @@ function ClientDelivery({ delivery }: { readonly delivery: CodexResume | ClaudeD
           ${refresh && html`<div><dt>System</dt><dd>${refreshLabel[refresh]}</dd></div>`}
           ${blocks.map(({ id, action }) => html`
             <div key=${id} data-block=${id} data-action=${action}>
-              <dt>${BLOCK_NAMES[id].label}</dt><dd>${actionLabel[action]}</dd>
+              <dt>${BLOCK_NAMES[id].label}</dt><dd>${blockActionLabel[action]}</dd>
             </div>
           `)}
         </dl>

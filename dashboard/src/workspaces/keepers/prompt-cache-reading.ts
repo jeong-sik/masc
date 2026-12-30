@@ -1,12 +1,19 @@
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { isCount } from '../../lib/type-guards'
-import type { PromptCacheReading, PromptCapture, PromptCaptureIndexEntry } from './prompt-capture-wire'
+import type { CodexResume, PromptCacheReading, PromptCapture, PromptCaptureIndexEntry } from './prompt-capture-wire'
 import { cacheInputCounts, cacheReadPercent, computeTurnCacheHit } from './turn-cache-hit'
 
 type Settled = Extract<PromptCacheReading, { state: 'measured' }>
 type Counts = NonNullable<ReturnType<typeof cacheInputCounts>>
 export type CachePoint = Counts & { hitPct: number; label: string }
+
+export type BlockAction = CodexResume['blocks'][number]['action']
+export const blockActionLabel: Readonly<Record<BlockAction, string>> = {
+  whole: '전체 전달',
+  partial: '일부 전달',
+  held: '이전 전달로 생략',
+}
 
 const unresolvedReasons = {
   baseline_missing: '세션의 직전 누적값이 없어 증가분을 계산할 수 없습니다.',

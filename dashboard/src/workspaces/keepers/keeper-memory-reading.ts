@@ -17,8 +17,9 @@ import { boardMemorySourceHref, labelForActivityKind, type KeeperGraphEvent } fr
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
 import type { KeeperMemoryFactsGraphData, KeeperMemoryJournalGraphData, RichOrdinaryMemoryFact } from './keeper-memory-graph-data'
-import type { PromptCaptureIndexEntry, PromptCaptureIndexPage } from './prompt-capture-wire'
-import { memoryReadingRows, orderMemoryRows, type MemoryReadingOrder } from './keeper-memory-reading-model'
+import type { PromptCaptureIndexBlock, PromptCaptureIndexEntry, PromptCaptureIndexPage } from './prompt-capture-wire'
+import { blockActionLabel } from './prompt-cache-reading'
+import { memoryReadingRows, orderMemoryRows, type MemoryDelivery, type MemoryReadingOrder } from './keeper-memory-reading-model'
 import './keeper-memory-reading.css'
 
 function fetchTranscript(keeper: string, turnRef: string, signal: AbortSignal) {
@@ -31,10 +32,15 @@ function fetchTranscript(keeper: string, turnRef: string, signal: AbortSignal) {
   })
 }
 
+function isRecallBlock(block: PromptCaptureIndexBlock) {
+  return block.id === 'memory_os_recall' || block.id === 'recalled_memory'
+}
+
 async function fetchMemoryBlocks(keeper: string, turnRef: string, signal: AbortSignal) {
   const result = await fetchKeeperPromptCaptureApi(keeper, turnRef, signal)
   if (!result.ok) return result
-  return { ok: true as const, value: result.value.blocks.filter(b => b.id === 'memory_os_recall' || b.id === 'recalled_memory') }
+  const { captured_at, blocks } = result.value
+  return { ok: true as const, value: { captured_at, blocks: blocks.filter(isRecallBlock) } }
 }
 
 // The open Keeper and its capture-index observation own the reads. Moving
@@ -74,15 +80,25 @@ function sceneReads(keeper: string) {
 }
 const SceneReads = createContext<ReturnType<typeof sceneReads> | null>(null)
 
-function CapturedMemoryText({ keeper, turnRef }: { keeper: string; turnRef: string }) {
+function CapturedMemoryText({ keeper, turn }: { keeper: string; turn: PromptCaptureIndexEntry }) {
+  const turnRef = turn.turn_ref
   const scope = useContext(SceneReads)
   const read = useKeeperRead(useCallback((signal: AbortSignal) =>
     scope ? scope.blocks(turnRef) : fetchMemoryBlocks(keeper, turnRef, signal), [scope, keeper, turnRef]))
-  const blocks = read.data
+  // A retry can replace a capture under the same turn reference. Never
+  // label the replacement with the facts or delivery from an older index.
+  const blocks = read.data?.blocks ?? []
+  const listed = turn.blocks.filter(isRecallBlock)
+  const same = read.data?.captured_at === turn.captured_at && blocks.length === listed.length
+    && blocks.every((b, i) => {
+      const index = listed[i]
+      return index && b.id === index.id && b.sha256 === index.sha256 && b.bytes === index.bytes && b.destination === index.destination
+    })
   return html`<div>
-    <${KeeperReadNotice} label="이 턴의 기억 입력" read=${read} />
-    ${read.received && (!blocks?.length ? html`<p>캡처에 기억 본문 블록이 없습니다.</p>`
-      : blocks.map(block => html`<pre key=${block.id}>${block.text}</pre>`))}
+    <${KeeperReadNotice} label="이 턴의 기억 조립본" read=${read} />
+    ${read.received && (!same ? html`<p role="status" aria-label="기억 조립본 불일치">목록과 같은 시점의 기억을 확인할 수 없습니다. 기억 목록을 새로고침하세요.</p>`
+      : !blocks.length ? html`<p>캡처에 기억 본문 블록이 없습니다.</p>`
+        : blocks.map(block => html`<pre key=${block.id}>${block.text}</pre>`))}
   </div>`
 }
 
@@ -107,10 +123,10 @@ function TurnScene({ keeper, turn, canReadChat }: { keeper: string; turn: Prompt
     <div className="km-actions">
       ${utterances.length > 0 && html`<button type="button" className="btn-ghost" aria-expanded=${full}
         onClick=${() => setFull(!full)}>${full ? '발화 접기' : `${turn.absolute_turn}턴 발화 원문`}</button>`}
-      <button type="button" className="btn-ghost" aria-expanded=${inputOpen}
-        onClick=${() => setInputOpen(!inputOpen)}>${inputOpen ? '기억 입력 접기' : '기억 입력 원문'}</button>
+      ${canReadChat && html`<button type="button" className="btn-ghost" aria-expanded=${inputOpen}
+        onClick=${() => setInputOpen(!inputOpen)}>${inputOpen ? '조립본 접기' : '기억 조립본 보기'}</button>`}
     </div>
-    ${inputOpen && canReadChat && html`<${CapturedMemoryText} keeper=${keeper} turnRef=${ref} />`}
+    ${inputOpen && canReadChat && html`<${CapturedMemoryText} keeper=${keeper} turn=${turn} />`}
   </section>`
 }
 
@@ -145,7 +161,30 @@ function FallbackTurnBrowser({ keeper, turns, canReadChat }: {
     <${TurnScene} key=${turn.turn_ref} keeper=${keeper} turn=${turn} canReadChat=${canReadChat} />`
 }
 
-type Row = ReturnType<typeof memoryReadingRows>[number]
+const deliveryLabels = { ...blockActionLabel, unknown: '전달 미확인' } as const
+const deliveryOrder = ['whole', 'partial', 'held', 'unknown'] as const satisfies readonly MemoryDelivery[]
+
+function DeliveryFilter({ counts, selected, select }: {
+  counts: Readonly<Record<MemoryDelivery, number>>
+  selected: MemoryDelivery | null
+  select: (value: MemoryDelivery | null) => void
+}) {
+  const total = deliveryOrder.reduce((n, action) => n + counts[action], 0)
+  if (!total && !selected) return null
+  return html`<div className="km-delivery">
+    <p>일반 기억 묶음 · ${total}턴 <span className="kp-roster-sub">답변에 미친 영향은 알 수 없습니다.</span></p>
+    <div className="km-actions" role="group" aria-label="일반 기억 묶음 전달 방식">
+      ${deliveryOrder.map(action => (counts[action] > 0 || action === selected) && html`
+        <button key=${action} type="button" className="btn-ghost" data-delivery=${action}
+          aria-pressed=${action === selected} onClick=${() => select(action === selected ? null : action)}>
+          ${deliveryLabels[action]} ${counts[action]}턴
+        </button>`)}
+      ${selected && html`<button type="button" className="btn-ghost" onClick=${() => select(null)}>필터 해제</button>`}
+    </div>
+  </div>`
+}
+
+type Row = ReturnType<typeof memoryReadingRows>['rows'][number]
 const PAGE_SIZE = 6
 
 function pageStart(offset: number, count: number) {
@@ -207,9 +246,9 @@ function ReadingList({ rows, currentIds, order, range, keeper, canReadChat, dive
       const turns = order === 'search' ? row.appearances.filter(a => a.searches > 0) : row.appearances
       const observed = turns.find(a => a.turn.turn_ref === turnRef) ?? turns[0]
       const recent = observed?.turn
-      const inlineCount = row.appearances.filter(a => a.included).length
+      const inlineCount = row.appearances.filter(a => a.delivery !== null).length
       const facts = []
-      if (order !== 'changes' && inlineCount) facts.push(`입력에 포함 ${inlineCount}턴`)
+      if (order !== 'changes' && inlineCount) facts.push(`조립본에 포함 ${inlineCount}턴`)
       if (order !== 'changes' && row.searches) facts.push(`검색 결과 ${row.searches}회`)
       if (order === 'changes') facts.push(`저널 변화 ${row.changes.length}회`)
       return html`<article key=${row.id} className="km-item">
@@ -229,10 +268,13 @@ function ReadingList({ rows, currentIds, order, range, keeper, canReadChat, dive
                   selectTurn(ref)
                 }}>
                 ${turns.map(a => html`<option key=${a.turn.turn_ref} value=${a.turn.turn_ref}>
-                  ${a.turn.absolute_turn}턴 · ${[a.included && '입력에 포함', a.searches > 0 && `검색 ${a.searches}회`].filter(Boolean).join(' · ')}
+                  ${a.turn.absolute_turn}턴 · ${[a.delivery && deliveryLabels[a.delivery], a.searches > 0 && `검색 ${a.searches}회`].filter(Boolean).join(' · ')}
                 </option>`)}
               </select>
             </label>
+            ${observed?.delivery === 'partial' && html`<p className="kp-roster-sub">묶음의 일부만 보냈습니다. 이 기억이 그 안에 있었는지는 알 수 없습니다.</p>`}
+            ${observed?.delivery === 'held' && html`<p className="kp-roster-sub">이전 전달 기록이 있어 이번에는 이 묶음을 다시 보내지 않았습니다.</p>`}
+            ${observed?.delivery === 'unknown' && html`<p className="kp-roster-sub">조립본에는 이 기억이 있습니다. 묶음의 전달 여부는 확인되지 않았습니다.</p>`}
             <${TurnScene} key=${recent.turn_ref} keeper=${keeper} turn=${recent} canReadChat=${canReadChat} />`}
           ${activeDerivations !== null && html`<p className="kp-roster-sub">현재 전제가 모두 남은 근거 경로 ${activeDerivations}개</p>`}
           <div className="km-actions">
@@ -260,11 +302,17 @@ export function KeeperMemoryReading({ keeper, facts, journal, captures, query, c
     return () => scope.cancel()
   }, [scope, canReadChat])
   const [order, setOrder] = useState<MemoryReadingOrder>('recent')
+  const [delivery, setDelivery] = useState<MemoryDelivery | null>(null)
+  function chooseView(id: MemoryReadingOrder) {
+    if (order === id) return
+    setDelivery(null)
+    setOrder(id)
+  }
   const currentIds = useMemo(() => new Set(facts?.ordinary.state === 'present' ? facts.ordinary.facts.map(f => f.memory_id) : []), [facts])
   const turns = useMemo(() => captures?.entries.slice(0, range) ?? [], [captures, range])
-  const rows = useMemo(() => memoryReadingRows(facts?.ordinary.state === 'present' ? facts.ordinary.facts : [],
+  const { rows, counts } = useMemo(() => memoryReadingRows(facts?.ordinary.state === 'present' ? facts.ordinary.facts : [],
     turns, journal?.activity?.events ?? []), [facts, turns, journal])
-  const { linked, stored } = useMemo(() => orderMemoryRows(rows, order, query), [rows, order, query])
+  const { linked, stored } = useMemo(() => orderMemoryRows(rows, order, query, delivery), [rows, order, query, delivery])
   const unknown = turns.filter(t => t.ordinary_memory_ids == null).length
   const views = [['recent', '최근 대화'], ['search', '자주 찾은 기억'], ['changes', '바뀐 기억']] as const
   return html`<${SceneReads.Provider} value=${scope}><section className="kp-card km-reading" aria-label="기억과 대화">
@@ -276,18 +324,19 @@ export function KeeperMemoryReading({ keeper, facts, journal, captures, query, c
     </div>
     <div className="km-actions" role="group" aria-label="기억 보기">
       ${views.map(([id, label]) => html`<button key=${id} type="button" className="btn-ghost" aria-pressed=${id === order}
-        onClick=${() => setOrder(id)}>${label}</button>`)}
+        onClick=${() => chooseView(id)}>${label}</button>`)}
     </div>
     ${order === 'changes' ? html`<p className="kp-roster-sub">${journal?.activity
       ? `최근 저널의 활동 ${journal.activity.events.length}건` : '기억 변화 기록을 확인할 수 없습니다.'}</p>`
       : html`<p className="kp-roster-sub">${captures ? `${turns.length}개 턴 캡처` : '턴 캡처 범위 미확인'}
-        ${unknown > 0 && ` · 기억별 입력 기록이 없는 턴 ${unknown}개`}
+        ${unknown > 0 && ` · 기억별 조립 기록이 없는 턴 ${unknown}개`}
         ${captures && captures.skipped_rows > 0 && ` · 읽지 못한 캡처 ${captures.skipped_rows}건`}
         ${facts?.searchHistory === 'partial' && ' · 일부 검색 기록만 포함'}
         ${facts?.searchHistory === 'absent' && ' · 검색 기록 없음'}
         ${(!facts?.searchHistory || facts.searchHistory === 'unavailable') && ' · 턴별 검색 기록 미확인'}
       </p>`}
-    ${linked.length ? html`<${ReadingList} key=${JSON.stringify([keeper, order, query])}
+    ${order === 'recent' && html`<${DeliveryFilter} counts=${counts} selected=${delivery} select=${setDelivery} />`}
+    ${linked.length ? html`<${ReadingList} key=${JSON.stringify([keeper, order, query, delivery])}
       rows=${linked} currentIds=${currentIds} keeper=${keeper} order=${order} range=${range} canReadChat=${canReadChat} dive=${dive} correct=${correct} />`
       : html`<p>${order === 'changes' ? '표시할 기억 변화가 없습니다.' : '이 범위에서 연결이 확인된 기억이 없습니다.'}</p>`}
     ${stored.length > 0 && html`
@@ -296,7 +345,7 @@ export function KeeperMemoryReading({ keeper, facts, journal, captures, query, c
         && html`<p className="kp-roster-sub">읽을 수 있었던 조회 기록만 집계했습니다.</p>`}
       <${StoredMatches} key=${JSON.stringify([keeper, order, query, range])}
         rows=${stored} bySearch=${order === 'search'} dive=${dive} />`}
-    ${!linked.length && order === 'recent' && turns.length > 0 && !query.trim() && html`
+    ${!linked.length && order === 'recent' && !delivery && turns.length > 0 && !query.trim() && html`
       <${FallbackTurnBrowser} keeper=${keeper} turns=${turns} canReadChat=${canReadChat} />`}
   </section><//>`
 }

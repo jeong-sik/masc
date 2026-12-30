@@ -335,24 +335,33 @@ describe('the module that the wizard writes to', () => {
         return
       }
       await act(async () => { fireEvent.click(resume); fireEvent.click(resume) })
-      if (['created', 'saved', 'other patch'].includes(scenario)) await view.findByTestId('pb-trigger-wizard-done')
+      if (['created', 'saved', 'other patch', 'peer key', 'late key'].includes(scenario)) await view.findByTestId('pb-trigger-wizard-done')
       else await view.findByTestId('pb-wiz-pending')
       expect(edited.ports).toHaveLength(1)
-      if (['peer key', 'other owner', 'changed', 'incomplete'].includes(scenario)) {
+      if (['other owner', 'changed', 'incomplete'].includes(scenario)) {
         expect(writes).toHaveLength(1)
       } else {
         expect(writes).toHaveLength(2)
         expect(writes[1]).toEqual({ mode: 'save', file_name: fileName,
           expected_source_revision: revision, source_text: writes[0]?.source_text })
       }
-      if (['created', 'saved', 'other patch', 'late key', 'wrong receipt'].includes(scenario)) {
+      if (scenario === 'peer key' || scenario === 'late key') {
+        expect(keys).toHaveLength(scenario === 'peer key' ? 0 : 1)
+        if (scenario === 'late key') expect(keys[0]).toMatchObject({ key: originalKey, create_only: true })
+        expect(wire).not.toHaveBeenCalled()
+        expect(view.getByRole('alert').textContent).toContain('기존 키를 변경하지 않았습니다')
+        expect(view.getByRole('button', { name: '이 키로 교체하고 이어가기' })).toBeTruthy()
+        fireEvent.click(view.getByTestId('pb-wiz-fill-secret'))
+        expect(view.getByTestId('pb-wiz-command').textContent).toContain(originalKey)
+        return
+      }
+      if (['created', 'saved', 'other patch', 'wrong receipt'].includes(scenario)) {
         expect(keys).toHaveLength(1)
         expect(keys[0]).toMatchObject({ installation_id: moduleId, binding_id: 'udp-in',
           expected_source_revision: revision, key: originalKey, create_only: true })
-        if (['late key', 'wrong receipt'].includes(scenario)) {
+        if (scenario === 'wrong receipt') {
           expect(wire).not.toHaveBeenCalled()
           expect(view.getByTestId('pb-wiz-pending')).toBeTruthy()
-          if (scenario === 'late key') expect(view.getByRole('status').textContent).toContain('기존 키를 변경하지 않았습니다')
         } else if (scenario === 'other patch') expect(wire).not.toHaveBeenCalled()
         else {
           expect(wire).toHaveBeenCalledOnce()

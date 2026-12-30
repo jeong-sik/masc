@@ -107,8 +107,8 @@ describe('the sending service, set up from the wizard', () => {
     `)
 
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-github')) })
+    await view.findByTestId('pb-wiz-tunnel-start')
     expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
-    expect(view.getByTestId('pb-wiz-tunnel-start')).not.toBeNull()
 
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-tunnel-start')) })
     expect(view.getByTestId('pb-wiz-endpoint-url').textContent).toContain('https://quick-demo-42.trycloudflare.com/api/v1/lane-webhooks/kitchen:radio/')
@@ -130,7 +130,7 @@ describe('the sending service, set up from the wizard', () => {
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-add-another')) })
     statusUnavailable = true
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-github')) })
-    expect(view.getByTestId('pb-wiz-tunnel-error')).not.toBeNull()
+    await view.findByTestId('pb-wiz-tunnel-error')
     expect(view.getByTestId('pb-wiz-endpoint-url').textContent).not.toContain('trycloudflare.com')
     expect(view.getByTestId('pb-wiz-command').textContent).not.toContain('trycloudflare.com')
   })
@@ -154,6 +154,9 @@ describe('the sending service, set up from the wizard', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'GET' && url.endsWith('/lane-addons/webhooks?installation_id=webhook')) {
+        return editor.inventory('webhook', 'ops', 'rev-remote-1')
+      }
       if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) return jsonResponse(baseDoc)
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
         return editor.edit(init)
@@ -267,6 +270,7 @@ describe('the sending service, set up from the wizard', () => {
   it.each(['register', 'replace'] as const)('serializes Step 3 mutations when %s starts first', async first => {
     const { view } = renderRemoteWizard()
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-github')) })
+    await view.findByTestId('pb-wiz-remote-submit')
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-replace-secret-toggle')) })
     await act(async () => {
       fireEvent.input(view.getByTestId('pb-wiz-replace-secret-input'), { target: { value: 'synthetic-fixture-only' } })
@@ -306,6 +310,7 @@ describe('the sending service, set up from the wizard', () => {
   it('auto-registers a GitHub webhook from Step 3 without sending secret or URL from the browser', async () => {
     const { view, registerPayloads } = renderRemoteWizard()
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-github')) })
+    await view.findByTestId('pb-wiz-remote-submit')
     expect(view.getByTestId('pb-wiz-remote-register')).not.toBeNull()
     expect((view.getByTestId('pb-wiz-remote-repo') as HTMLInputElement).value).toBe('jeong-sik/masc')
 
@@ -328,6 +333,7 @@ describe('the sending service, set up from the wizard', () => {
   it('keeps a prior hook distinct after a changed subscription gets no receipt', async () => {
     const { view, registerPayloads } = renderRemoteWizard(true, 2)
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-github')) })
+    await view.findByTestId('pb-wiz-remote-submit')
     const submit = view.getByTestId('pb-wiz-remote-submit') as HTMLButtonElement
     await act(async () => { fireEvent.click(submit) })
     const release = view.getByRole('button', { name: 'release' })
@@ -352,6 +358,7 @@ describe('the sending service, set up from the wizard', () => {
   it('distinguishes a created but inactive remote webhook from a working registration', async () => {
     const { view } = renderRemoteWizard(false)
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-github')) })
+    await view.findByTestId('pb-wiz-remote-submit')
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-remote-submit')) })
     const receipt = view.getByTestId('pb-wiz-remote-receipt')
     expect(receipt.getAttribute('data-tone')).toBe('warn')
@@ -363,6 +370,7 @@ describe('the sending service, set up from the wizard', () => {
     const { view, registerPayloads } = renderRemoteWizard()
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook')) })
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-linear')) })
+    await view.findByTestId('pb-wiz-remote-submit')
     fireEvent.click(view.getByText('특정 팀 선택'))
     expect((view.getByTestId('pb-wiz-remote-team-select') as HTMLSelectElement).value).toBe('team-1')
     expect(view.queryByTestId('pb-wiz-replace-secret-form')).not.toBeNull()
@@ -390,12 +398,13 @@ describe('the sending service, set up from the wizard', () => {
     })
     fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook'))
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-linear')) })
+    const retry = await view.findByRole('button', { name: '서명 키 다시 저장 후 연결' })
     expect(keys[0]).toBeTruthy()
     expect(view.queryByText('키 복사')).toBeNull()
     expect(view.container.textContent).not.toContain(keys[0])
-    await act(async () => { fireEvent.click(view.getByText('서명 키 다시 저장')) })
+    await act(async () => { fireEvent.click(retry) })
     expect(keys).toEqual([keys[0], keys[0]])
-    expect(view.queryByText('서명 키 다시 저장')).toBeNull()
+    expect(view.queryByRole('button', { name: /서명 키 다시 저장/ })).toBeNull()
     expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('발급된 키 등록 필요')
     expect(view.queryByText('키 복사')).toBeNull()
   })
@@ -404,6 +413,7 @@ describe('the sending service, set up from the wizard', () => {
     const { view, registerPayloads } = renderRemoteWizard(true, 1)
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook')) })
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-linear')) })
+    await view.findByTestId('pb-wiz-remote-submit')
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-remote-submit')) })
     expect(registerPayloads).toHaveLength(1)
     expect(view.queryByTestId('pb-wiz-replace-secret-form')).not.toBeNull()
@@ -414,6 +424,7 @@ describe('the sending service, set up from the wizard', () => {
     const { view, registerPayloads } = renderRemoteWizard()
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook')) })
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-linear')) })
+    await view.findByTestId('pb-wiz-remote-submit')
     await act(async () => { fireEvent.click(view.getByText('특정 팀 선택')) })
     expect((view.getByTestId('pb-wiz-remote-team-select') as HTMLSelectElement).value).toBe('team-1')
     await act(async () => {

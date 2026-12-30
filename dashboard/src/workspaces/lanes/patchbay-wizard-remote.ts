@@ -97,8 +97,8 @@ export function useRemoteWebhook(input: {
   readonly onKeyShared: () => void
 }): RemoteWebhook {
   const { completion, tunnel, writes } = input
-  const { protocol, direction, keyProvisioned } = completion
-  const receives = direction === 'inbound' && completion.choice.source === 'webhook' && keyProvisioned
+  const { protocol, direction, registration } = completion
+  const receives = direction === 'inbound' && completion.choice.source === 'webhook' && registration.kind === 'registered'
   const [targets, setTargets] = useState<RemoteWebhookTargets | null>(null)
   const [unsupported, setUnsupported] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)

@@ -5,24 +5,19 @@
  * when the key is refused or the cable cannot be drawn.
  */
 
-import { apiReadOnce, isMoot, type ApiError } from '../../core/transport'
+import type { ApiError } from '../../core/transport'
 import type { DeclarationDocument, DeclarationWrite } from '../runtime/addon-declaration'
 import { readDeclaration, writeDeclaration } from '../runtime/addon-declaration-api'
 import {
   requestEditedText,
   type DeclarationEditChange,
   type WebhookIdentity,
-  type WebhookProtocol,
   type WebhookSpec,
 } from '../runtime/addon-inputs'
 import {
-  decodeWebhookInventoryPayload,
   isSafeWebhookComponent,
-  LANE_ADDON_WEBHOOKS_PATH,
   matchesWebhookSource,
   parseWebhookKey,
-  provisionInstallationWebhookKey,
-  provisionKeeperWebhookKey,
   signalArgumentError,
   signalTransportForBinding,
   validateWebhookDraft,
@@ -42,43 +37,43 @@ import {
   newInstallationId,
   plannedJacks,
   targetIsListed,
-  type TriggerDirection,
   type WizardDraft,
   type WizardGroupOption,
   type WizardInventory,
   type WizardTarget,
 } from './patchbay-wizard-draft'
+import {
+  KEY_EXISTS,
+  KEY_UNCONFIRMED,
+  checkKeyTarget,
+  credentialFailure,
+  credentialInputNotice,
+  provisionWebhookKey,
+  type KeyRegistration,
+  type KeyTarget,
+} from './patchbay-wizard-credential'
 import { readTriggerFile } from './patchbay-wizard-write-ticket'
-import { sameWiringTarget, type WizardPatchTarget, type WizardWireOutcome } from './patchbay-wizard-wire'
+import { sameWiringTarget, type CableAwaitingKey, type WizardCable, type WizardPatchTarget, type WizardWireOutcome } from './patchbay-wizard-wire'
 
 export const BINDING_CHANGED = '연결 설정이나 권한이 바뀌었습니다. 저장된 모듈을 확인하고 다시 선택해 주세요.'
-export const KEY_EXISTS = '이미 키가 등록되어 있습니다. 기존 키를 변경하지 않았습니다. 해당 모듈에서 키 상태를 확인하세요.'
 
 /** A trigger whose declaration is saved. */
-export interface WizardCompletion extends WebhookSource {
+export interface WizardCompletion extends KeyTarget {
   /** The module as the inventory last had it, before or after this save. */
   readonly previousKey: string | null
   /** The inventory read asked for after the save. */
   readonly refreshId?: number
   readonly createdEpoch: number
   readonly choice: WizardTriggerChoice
-  readonly direction: TriggerDirection
-  readonly protocol: WebhookProtocol
   readonly customSender: boolean
-  readonly runId: string
-  readonly bindingId: string
-  readonly port: string
   readonly patchbayJack: string
   readonly endpointPath: string | null
   readonly destination: string | null
   readonly toleranceSeconds: number | null
   readonly signalArg: string
-  readonly identity: WebhookIdentity
-  readonly keyProvisioned: boolean
+  readonly registration: KeyRegistration
   readonly providerKeyPending: boolean
-  readonly keyCanRetry: boolean
-  readonly keyError: string | null
-  readonly wireOutcome: WizardWireOutcome
+  readonly wireOutcome: WizardCable
 }
 
 /** The keys the last step can still show. The server never gives them back. */
@@ -126,40 +121,6 @@ function refused(message: string, reread = false): Stopped {
 function failed(what: string, error: ApiError, reread = false): Stopped {
   if (error.kind === 'aborted' || error.kind === 'epoch_stale') return dropped(false)
   return refused(`${what} 실패: ${error.message}`, reread)
-}
-
-type CredentialFailure = 'ignore' | 'retry' | 'edit' | 'reselect'
-
-/** What the operator can do about a key the server did not take. */
-export function credentialFailure(error: ApiError): CredentialFailure {
-  if (error.kind === 'aborted' || error.kind === 'epoch_stale') return 'ignore'
-  if (error.retryable || error.status === 408 || error.status === 429) return 'retry'
-  return error.kind === 'validation' ? 'edit' : 'reselect'
-}
-
-export function credentialInputNotice(error: ApiError): string {
-  return error.status === 413
-    ? '서명 키 등록 요청이 너무 큽니다. 키 길이를 확인해 주세요.'
-    : '서명 키를 등록할 수 없습니다. 입력한 값을 확인해 주세요.'
-}
-
-/** Registers the signing key with whoever owns it. */
-export function provisionWebhookKey(
-  identity: WebhookIdentity,
-  binding: Pick<WebhookSource, 'installationId' | 'sourceRevision'> & { readonly bindingId: string },
-  key: WebhookKey,
-  intent: 'create' | 'replace',
-) {
-  const request = {
-    createOnly: intent === 'create',
-    installationId: binding.installationId,
-    bindingId: binding.bindingId,
-    expectedSourceRevision: binding.sourceRevision,
-    key,
-  }
-  return identity.kind === 'keeper'
-    ? provisionKeeperWebhookKey(identity.keeper, request)
-    : provisionInstallationWebhookKey(request)
 }
 
 // A read started before the save can still report the old revision. Once
@@ -267,6 +228,7 @@ function newDeclarationToml(id: string, runId: string, choice: WizardTriggerChoi
 
 interface Saved {
   readonly kind: 'saved'
+  readonly keyPresent?: boolean
   readonly change: TriggerWrite
   readonly document: DeclarationDocument
   readonly installationId: string
@@ -427,31 +389,21 @@ async function confirmTrigger(
   const { installationId, runId } = pending
   const { identity, spec, webhookId } = checked
   const hold = (notice: string): Stopped => ({ ...pending, kind: 'pending', notice })
-  const current = await apiReadOnce({
-    method: 'GET', cache: 'no-store',
-    path: `${LANE_ADDON_WEBHOOKS_PATH}?installation_id=${encodeURIComponent(installationId)}`,
-  }, { decode: raw => decodeWebhookInventoryPayload(raw) })
-  if (!wanted() || (!current.ok && isMoot(current.error))) return dropped(false)
-  if (!current.ok || !current.value.complete) return hold('현재 트리거 정보를 읽지 못했습니다. 모듈 목록을 확인하세요.')
-  const matches = current.value.declarations.filter(d => d.installationId === installationId)
-  const module = matches[0]
-  if (!module || matches.length !== 1 || !matchesWebhookSource(file, module)
-    || !module.operatorAuthority || !module.enabled || module.runId !== runId) return hold(BINDING_CHANGED)
-  const bindings = module.bindings.filter(b => b.id === webhookId)
-  const binding = bindings[0]
-  const port = spec.direction === 'inbound' ? spec.outputId : spec.actionId
-  if (!binding || bindings.length !== 1 || binding.direction !== spec.direction || binding.port !== port
-    || binding.identity.kind !== identity.kind
-    || (binding.identity.kind === 'keeper' && identity.kind === 'keeper' && binding.identity.keeper !== identity.keeper)
-    || binding.secretName !== spec.secretName || binding.protocol !== spec.protocol || !binding.canProvision
-    || binding.credentialStatus !== 'missing') {
-    return hold('연결이나 등록 권한이 다르거나 이미 키가 있습니다. 기존 키를 변경하지 않았습니다.')
-  }
+  const status = await checkKeyTarget({
+    installationId, runId, bindingId: webhookId, identity,
+    fileName: file.fileName, sourcePath: file.sourcePath, sourceRevision: file.sourceRevision,
+    direction: spec.direction, protocol: spec.protocol, secretName: spec.secretName,
+    port: spec.direction === 'inbound' ? spec.outputId : spec.actionId,
+  })
+  if (!wanted() || status === 'stale') return dropped(false)
+  if (status === 'unknown') return hold(KEY_UNCONFIRMED)
+  if (status === 'changed') return hold(BINDING_CHANGED)
   // An unchanged CAS syncs the file and verifies ownership. It cannot append
   // another binding or replace an intervening edit, even after a lost create.
   const saved = await saveTrigger({ mode: 'save', from: file, sourceText: file.sourceText },
     installationId, runId, '기존 설정 확인', wanted, beforeWrite)
-  return saved.kind === 'refused' ? hold(saved.refusal.message) : saved
+  if (saved.kind === 'refused') return hold(saved.refusal.message)
+  return saved.kind === 'saved' ? { ...saved, keyPresent: status === 'occupied' } : saved
 }
 
 /** The rack around the wizard. */
@@ -461,6 +413,19 @@ export interface WizardSurroundings {
   readonly groups: readonly WizardGroupOption[]
   readonly patch: WizardPatchTarget | undefined
   readonly wireCable: ((fromJack: string, toJack: string) => Promise<WizardWireOutcome>) | undefined
+}
+
+export function wiringStillSelected(cable: CableAwaitingKey, now: WizardSurroundings): boolean {
+  return targetIsListed(cable.target, now.keepers, now.groups) && sameWiringTarget(cable.patch, now.patch)
+}
+
+/** Check the rack at the time of the key receipt, including after a retry. */
+export async function wireAfterKey(cable: CableAwaitingKey, now: WizardSurroundings): Promise<WizardWireOutcome> {
+  const { jacks } = cable
+  if (!now.wireCable || !wiringStillSelected(cable, now)) {
+    return { state: 'skipped', reason: '저장 중 패치 또는 대상이 바뀌어 자동 연결을 건너뛰었습니다.' }
+  }
+  return now.wireCable(jacks.fromJack, jacks.toJack)
 }
 
 export async function connectTrigger(
@@ -512,42 +477,47 @@ export async function connectTrigger(
 
   say('3/4 서명 키 등록 중...')
   const recovering = observed !== undefined || draft.retry != null
-  const provisioned = await provisionWebhookKey(identity, { ...source, bindingId: webhookId }, key, 'create')
+  const provisioned = saved.keyPresent ? null
+    : await provisionWebhookKey(identity, { ...source, bindingId: webhookId }, key, 'create')
   if (!wanted()) return dropped(true)
-  if (!provisioned.ok && provisioned.error.code === 'credential_exists') {
-    return { kind: 'pending', change: saved.change, installationId, runId, notice: KEY_EXISTS }
-  }
-  if (recovering && (!provisioned.ok || replaced())) {
-    const code = provisioned.ok ? 'declaration_changed' : provisioned.error.code
-    const notice = code === 'declaration_changed' ? BINDING_CHANGED
-      : '키 등록 결과를 확인하지 못해 배선을 멈췄습니다. 기존 트리거 설정에서 키 상태를 확인하세요.'
-    return { kind: 'pending', change: saved.change, installationId, runId, notice }
-  }
   if (replaced()) return startOver()
-  let keyError: string | null = null
-  if (!provisioned.ok) {
-    switch (credentialFailure(provisioned.error)) {
+  let registration: KeyRegistration
+  if (provisioned === null || (!provisioned.ok && provisioned.error.code === 'credential_exists')) {
+    registration = { kind: 'occupied', notice: KEY_EXISTS }
+  } else if (provisioned.ok) {
+    registration = { kind: 'registered' }
+  } else {
+    const error = provisioned.error
+    switch (credentialFailure(error)) {
       case 'ignore': return dropped(true)
-      case 'reselect': return startOver()
+      case 'retry':
+        registration = { kind: 'retry', notice: error.message }
+        break
+      case 'reselect':
+        if (recovering) return {
+          kind: 'pending', change: saved.change, installationId, runId,
+          notice: error.code === 'declaration_changed' ? BINDING_CHANGED : KEY_UNCONFIRMED,
+        }
+        return startOver()
       case 'edit':
-        return startOver(`모듈 설정은 저장했습니다. ${credentialInputNotice(provisioned.error)} 저장한 모듈에서 키를 다시 등록하세요.`)
-      case 'retry': keyError = provisioned.error.message
+        return startOver(`모듈 설정은 저장했습니다. ${credentialInputNotice(error)} 저장한 모듈에서 키를 다시 등록하세요.`)
     }
   }
 
   const jacks = plannedJacks(draft, target, { runId, installationId, port })
-  let wireOutcome: WizardWireOutcome = { state: 'skipped', reason: '직접 연결 선택' }
+  const keyProvisioned = registration.kind === 'registered'
+  let wireOutcome: WizardCable = { state: 'skipped', reason: '직접 연결 선택' }
   const now = around()
-  if (jacks !== null && (!targetIsListed(target, now.keepers, now.groups) || !sameWiringTarget(plan.patch, now.patch))) {
-    wireOutcome = { state: 'skipped', reason: '저장 중 패치 또는 대상이 바뀌어 자동 연결을 건너뛰었습니다.' }
-  } else if (jacks !== null && now.wireCable !== undefined) {
-    say('4/4 Patchbay 케이블 자동 연결 중...')
-    wireOutcome = await now.wireCable(jacks.fromJack, jacks.toJack)
-    if (!wanted()) return dropped(true)
-    if (replaced()) return startOver()
+  if (jacks !== null && now.wireCable !== undefined) {
+    wireOutcome = { state: 'awaiting_key', target, patch: plan.patch, jacks }
+    if (keyProvisioned) {
+      say('4/4 Patchbay 케이블 자동 연결 중...')
+      wireOutcome = await wireAfterKey(wireOutcome, now)
+      if (!wanted()) return dropped(true)
+      if (replaced()) return startOver()
+    }
   }
 
-  const keyProvisioned = keyError === null
   const providerKeyPending = awaitsServiceKey(draft)
   // The service's setup and automatic registration only use the host copy.
   // A failed write keeps the key for the explicit retry.
@@ -572,10 +542,9 @@ export async function connectTrigger(
       toleranceSeconds: spec.direction === 'inbound' ? (spec.timestampToleranceSeconds ?? null) : null,
       signalArg: draft.signalArg,
       identity,
-      keyProvisioned,
+      secretName: spec.secretName,
+      registration,
       providerKeyPending,
-      keyCanRetry: !keyProvisioned,
-      keyError,
       wireOutcome,
     },
   }

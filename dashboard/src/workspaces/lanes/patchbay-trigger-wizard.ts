@@ -106,6 +106,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const latest = useRef({ props, inventory })
   latest.current = { props, inventory }
   const refresh = () => latest.current.props.onRefreshAll()
+  const around = (): WizardSurroundings => {
+    const { props: rack, inventory } = latest.current
+    return { inventory, keepers: rack.keepers, groups: rack.groups, patch: rack.wirePatch, wireCable: rack.onWireCable }
+  }
 
   const restore = (): Step => {
     const ticket = readTriggerTicket(triggerTicketKey())
@@ -227,13 +231,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           keepTriggerTicket(ticketKey, ticket)
           return true
         },
-        around: (): WizardSurroundings => ({
-          inventory: latest.current.inventory,
-          keepers: latest.current.props.keepers,
-          groups: latest.current.props.groups,
-          patch: latest.current.props.wirePatch,
-          wireCable: latest.current.props.onWireCable,
-        }),
+        around,
       }, observed)
       switch (result.kind) {
         case 'dropped':
@@ -266,7 +264,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   }
 
   const finish = (completion: WizardCompletion, held: HeldKeys) => {
-    const { choice, installationId, keyProvisioned, providerKeyPending } = completion
+    const { choice, installationId, registration, providerKeyPending } = completion
     const now = latest.current.props
     if (choice.signalKind !== undefined) {
       now.onSignalConfigured?.(completion, completion.bindingId, completion.port, completion.signalArg)
@@ -274,7 +272,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     now.onSelectInstallation(installationId)
     const refreshId = refresh()
     setStep({ at: 'done', held, completion: { ...completion, refreshId: typeof refreshId === 'number' ? refreshId : undefined } })
-    if (!keyProvisioned) pushShellToast('선언은 저장됐지만 서명 키 등록이 필요합니다. 아래 안내를 확인해 주세요.', 'info')
+    if (registration.kind === 'occupied') pushShellToast('선언을 저장했습니다. 기존 키를 유지했습니다.', 'info')
+    else if (registration.kind === 'retry') pushShellToast('선언은 저장됐지만 서명 키 등록이 필요합니다. 아래 안내를 확인해 주세요.', 'info')
     else if (providerKeyPending) pushShellToast('수신 주소를 만들었습니다. 서비스에서 발급한 키를 저장하세요.', 'info')
     else pushShellToast(`${choice.shortLabel} 설정과 서명 키를 저장했습니다.`, 'success')
   }
@@ -495,6 +494,11 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         <${WizardDone}
           completion=${step.completion}
           held=${step.held}
+          around=${around}
+          onChange=${(patch: Partial<WizardCompletion>, held?: HeldKeys) => setStep(current =>
+            current.at === 'done'
+              ? { at: 'done', completion: { ...current.completion, ...patch }, held: held ?? current.held }
+              : current)}
           inventory=${inventory}
           onSaveDraftPatch=${props.onSaveDraftPatch}
           onActivatePatch=${props.onActivatePatch}

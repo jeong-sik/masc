@@ -9,13 +9,21 @@ import { copyWithToast } from '../../shell/copy-with-toast'
 import { pushShellToast } from '../../shell/shell-state'
 import { needsWebhookKey, parseWebhookKey, WEBHOOK_PROTOCOL_INFO, type WebhookKey } from '../runtime/addon-webhooks'
 import {
-  BINDING_CHANGED,
   KEY_EXISTS,
+  KEY_UNCONFIRMED,
+  checkKeyTarget,
   credentialFailure,
   credentialInputNotice,
   provisionWebhookKey,
+  type KeyRegistration,
+} from './patchbay-wizard-credential'
+import {
+  BINDING_CHANGED,
+  replacedBinding,
+  wiringStillSelected,
   type HeldKeys,
   type WizardCompletion,
+  type WizardSurroundings,
 } from './patchbay-wizard-connect'
 import { useForgetOnPageHide } from './patchbay-wizard-parts'
 import type { BindingWrite } from './patchbay-wizard-remote'
@@ -31,38 +39,57 @@ interface KeyActions {
 
 /** Shown while the key of a saved trigger is not registered. */
 export function UnregisteredKey(props: KeyActions & {
-  readonly onRegistered: () => void
-  readonly onFailed: (message: string) => void
+  readonly around: () => WizardSurroundings
+  readonly onRegistered: (wanted: () => boolean) => Promise<void>
+  readonly onStopped: (registration: KeyRegistration) => void
 }) {
   const { completion, secret, writes } = props
-  const { identity } = completion
+  const { identity, registration, wireOutcome } = completion
+  if (registration.kind === 'registered') return null
+  const replace = registration.kind === 'occupied'
+  const occupied = () => props.onStopped({ kind: 'occupied', notice: KEY_EXISTS })
   const retry = (key: WebhookKey) => {
     if (!isEpochCurrent(completion.createdEpoch)) return
     void writes.run('retry_key', async (wanted) => {
-      const result = await provisionWebhookKey(identity, completion, key, 'create')
+      const status = await checkKeyTarget(completion)
+      if (!wanted() || status === 'stale') return
+      if (status === 'unknown') return props.onStopped({ ...registration, notice: KEY_UNCONFIRMED })
+      const rack = props.around()
+      if (status === 'changed' || replacedBinding(rack.inventory, completion, completion.previousKey, completion.refreshId)) {
+        return props.onReplaced(BINDING_CHANGED)
+      }
+      if (!replace && status === 'occupied') return occupied()
+      if (replace && status === 'missing') {
+        return props.onStopped({ kind: 'retry', notice: '지금은 등록된 키가 없습니다. 빈 자리에만 키를 다시 저장할 수 있습니다.' })
+      }
+      if (replace && wireOutcome.state === 'awaiting_key'
+        && (!rack.wireCable || !wiringStillSelected(wireOutcome, rack))) {
+        return props.onStopped({ kind: 'occupied', notice: '패치나 대상이 바뀌어 키를 교체하지 않았습니다. 원래 대상을 확인하세요.' })
+      }
+      const result = await provisionWebhookKey(identity, completion, key, replace ? 'replace' : 'create')
       if (!wanted()) return
       if (result.ok) {
-        props.onRegistered()
-        if (completion.providerKeyPending) pushShellToast('임시 키를 저장했습니다. 서비스에서 발급한 키를 등록하세요.', 'info')
-        else pushShellToast('서명 키를 저장했습니다. 이제 바로 테스트할 수 있습니다.', 'success')
+        await props.onRegistered(wanted)
         return
       }
-      if (result.error.code === 'credential_exists') return props.onReplaced(KEY_EXISTS)
+      if (result.error.code === 'credential_exists') return occupied()
       switch (credentialFailure(result.error)) {
         case 'ignore': return
         case 'reselect': return props.onReplaced(BINDING_CHANGED)
         case 'edit': return props.onReplaced(`${credentialInputNotice(result.error)} 저장한 모듈에서 키를 다시 등록하세요.`)
-        case 'retry': return props.onFailed(result.error.message)
+        case 'retry': return props.onStopped({ kind: 'retry', notice: result.error.message })
       }
     })
   }
   return html`
     <div className="pb-wiz-status-banner" data-tone="warn">
-      <span role="alert">서명 키 등록 실패: ${completion.keyError ?? '알 수 없는 오류'}</span>
+      <span role="alert">${secret === '' ? '입력한 키를 지웠습니다. 모듈에서 키 상태를 확인하세요.'
+        : replace ? registration.notice : `서명 키 등록 확인 필요 · ${registration.notice}`}</span>
       <div className="pb-wiz-key-btns">
-        ${completion.keyCanRetry && secret !== '' && html`
+        ${secret !== '' && html`
           <button type="button" className="pb-btn pb-btn--sm pb-btn--primary" disabled=${writes.running !== null} onClick=${() => retry(secret)}>
-            ${writes.running === 'retry_key' ? '재시도 중...' : '서명 키 다시 저장'}
+            ${writes.running === 'retry_key' ? '확인 중…' : replace ? '이 키로 교체하고 이어가기'
+              : wireOutcome.state === 'awaiting_key' ? '서명 키 다시 저장 후 연결' : '서명 키 다시 저장'}
           </button>
         `}
         ${identity.kind === 'keeper' && html`
@@ -144,7 +171,9 @@ export function WizardKeyBox(props: KeyActions & {
               type="button"
               className="pb-btn pb-btn--sm pb-btn--quiet"
               data-testid="pb-wiz-clear-secret"
+              disabled=${writes.running !== null}
               onClick=${() => {
+                if (writes.inFlight()) return
                 clearInput()
                 props.onForget()
               }}

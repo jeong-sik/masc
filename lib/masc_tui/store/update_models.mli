@@ -20,6 +20,7 @@ val wake : Model.t -> Model.t * Cmd.t list
 
 val arrived :
   now:Clock.Mono.t ->
+  generation:int ->
   (Wire_models.t, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
@@ -40,8 +41,16 @@ val connections :
   Model.t ->
   Model.t * Cmd.t list
 
+val key_settings :
+  now:Clock.Mono.t ->
+  attempt:int -> before:string ->
+  (Wire_models.t, Msg.http_error) result ->
+  Model.t ->
+  Model.t * Cmd.t list
+
 val key_replaced :
   now:Clock.Mono.t ->
+  revision:string ->
   attempt:int ->
   (Runtime_commit_wire.Credential.t, Msg.http_error) result ->
   Model.t ->

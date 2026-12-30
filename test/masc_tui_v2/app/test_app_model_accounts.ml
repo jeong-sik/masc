@@ -29,13 +29,13 @@ let replace_key () =
   let check body expected =
     let reply, _, commands = post model command body in
     let flags = match reply with
-      | Msg.Reply_model_account_key { attempt = 4; result } ->
+      | Msg.Reply_model_account_key { attempt = 4; revision = before; result } when String.equal revision before ->
           Result.to_option result
           |> Option.map (fun (saved : t) -> saved.durability_unconfirmed, saved.lock_release_unconfirmed)
       | _ -> Alcotest.fail "wrong credential reply" in
     Alcotest.(check (option (pair bool bool))) "commit identity and independent warnings" expected flags;
     Alcotest.(check bool) "no automatic replay or provider call from a closed editor" true
-      (Cmd.reads Cmd.Get_model_settings commands
+      (Cmd.reads (Cmd.Get_model_settings 0) commands
        && not (List.exists (function Cmd.Http_post _ | Cmd.Http_post_stream _ -> true | _ -> false) commands))
   in
   check saved (Some (false, false));
@@ -48,6 +48,27 @@ let replace_key () =
       change "order" (`String "9223372036854775808"); change "secret" (`String secret);
       change "durability_unconfirmed" `Null; change "error" (`String "failed") ]
 
+let read_scope () =
+  let epoch = (Model.initial ~auth_session:Rbac.admin_session ()).epoch in
+  let keys req =
+    Masc_tui_app.Executor_bus.get_request_keys ~epoch ~path:(Cmd.get_request_path req)
+      ~requested_at:Clock.Mono.zero req
+  in
+  let check attempt = Cmd.Get_model_key_settings { attempt; before = "r1" } in
+  let in_flight, reply = keys (check 1) in
+  List.iter (fun req ->
+    let other, late = keys req in
+    Alcotest.(check bool) "post-save settings fetch and reply are independent" true
+      (not (Option.equal String.equal in_flight other)
+       && not (Masc_tui_app.Executor_bus.equal_bus_key reply late)))
+    [ Cmd.Get_model_settings 0; check 2 ];
+  let before, before_reply = keys (Cmd.Get_model_settings 0) in
+  let after, after_reply = keys (Cmd.Get_model_settings 1) in
+  Alcotest.(check bool) "ordinary reads across a key observation cannot coalesce" true
+    (not (Option.equal String.equal before after)
+     && not (Masc_tui_app.Executor_bus.equal_bus_key before_reply after_reply))
+
 let suites =
   [ "model_account_writes",
-    [ Alcotest.test_case "credential commit and revision" `Quick replace_key ] ]
+    [ Alcotest.test_case "read after saving the credential" `Quick read_scope;
+      Alcotest.test_case "credential commit and revision" `Quick replace_key ] ]

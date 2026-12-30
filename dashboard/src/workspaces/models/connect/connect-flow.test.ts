@@ -223,6 +223,15 @@ it.each([
   expect(server.check).not.toHaveBeenCalled()
 })
 
+it.each([{ ...AFTER, running: false }, { ...AFTER, changedRevision: 'r3' }])(
+  'skips a check on settings that are no longer running from the saved file', async current => {
+    const stored = vi.fn(async () => current).mockResolvedValueOnce(AFTER)
+    const { server, flow } = start(AFTER, [], { stored })
+    expect(await flow.replaceKey(ROW, 'glm-1', KEY)).toBe('unconfirmed')
+    expect(server.check).not.toHaveBeenCalled()
+  },
+)
+
 it('checks with the settings that matched the receipt', async () => {
   let replaced = false
   const after = vi.fn(async () => AFTER)

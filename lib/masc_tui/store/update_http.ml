@@ -194,11 +194,14 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_runtime.runtime_metrics ~now result m
   | Msg.Reply_runtime_resolved result ->
       Update_http_runtime.runtime_resolved ~now result m
-  | Msg.Reply_model_settings result -> Update_models.arrived ~now result m
+  | Msg.Reply_model_settings (generation, result) ->
+      Update_models.arrived ~now ~generation result m
   | Msg.Reply_models result -> Update_models.answered ~now result m
   | Msg.Reply_model_connections result -> Update_models.connections ~now result m
-  | Msg.Reply_model_account_key { attempt; result } ->
-      Update_models.key_replaced ~now ~attempt result m
+  | Msg.Reply_model_key_settings { attempt; before; result } ->
+      Update_models.key_settings ~now ~attempt ~before result m
+  | Msg.Reply_model_account_key { attempt; revision; result } ->
+      Update_models.key_replaced ~now ~revision ~attempt result m
   | Msg.Reply_model_login { attempt; request; result } ->
       Update_models.login_took ~now ~attempt request result m
   | Msg.Reply_model_login_state { attempt; login; result } ->

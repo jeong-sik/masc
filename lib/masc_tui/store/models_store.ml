@@ -6,6 +6,8 @@ type connected = { account : string; since : Models_check.since }
 
 type t = {
   settings : Wire_models.t Observed.t;
+  settings_generation : int;
+  pending_settings_generation : int option;
   read_at : float option;
   wake_at : float option;
   place : Models_place.t;
@@ -23,6 +25,8 @@ type t = {
 let empty =
   {
     settings = Observed.unreported;
+    settings_generation = 0;
+    pending_settings_generation = None;
     read_at = None;
     wake_at = None;
     place = Models_place.start;
@@ -40,7 +44,9 @@ let empty =
 let in_workspace (identity : Wire_common.workspace_identity) t =
   let here = Some { identity with instance_id = None } in
   if Option.is_none t.workspace || t.workspace = here then { t with workspace = here }
-  else { empty with workspace = here; numbered = t.numbered }
+  else
+    { empty with workspace = here; numbered = t.numbered;
+      settings_generation = t.settings_generation + 1 }
 
 (* {1 Where the person is} *)
 
@@ -241,7 +247,41 @@ let sign_in into ~behind t =
 
 let key_revision_check pending t = { t with key_revision_check = pending }
 
-let reserve read t = { t with settings = Observed.reserve read t.settings }
+let reserve ~generation read t =
+  let settings =
+    match t.pending_settings_generation with
+    | Some pending when pending <> generation -> Observed.supersede read t.settings
+    | Some _ | None -> Observed.reserve read t.settings
+  in
+  { t with settings; pending_settings_generation = Some generation }
+
+let discard_settings_reply ~generation t =
+  if t.pending_settings_generation <> Some generation then t
+  else
+    let settings =
+      match t.settings with
+      | Value { data; observed_at; freshness; reading = Reading _ } ->
+          (* A notice may have invalidated the newer answer while the older
+             request was still in flight. Retire only that request. *)
+          let kept = Observed.known ~observed_at data in
+          (match freshness with Fresh -> kept | Stale -> Observed.invalidate kept)
+      | Value { reading = (Idle | Read_failed _); _ } | Absent | Unreported | Failed _
+      | Loading _ -> t.settings
+    in
+    { t with settings; pending_settings_generation = None }
+
+let observe_settings ~after_key_save ~observed_at data t =
+  let observation = Observed.settle (Observed.answer ~observed_at data) t.settings in
+  if after_key_save then
+    (* Keep the ordinary request in flight, but its result predates this observation. *)
+    let settings =
+      match t.settings with
+      | Value { reading = Reading read; _ } | Loading read -> Observed.reserve read observation
+      | Value { reading = (Idle | Read_failed _); _ } | Absent | Unreported | Failed _ -> observation
+    in
+    { t with settings; settings_generation = t.settings_generation + 1 }
+  else { t with settings = observation; pending_settings_generation = None }
+
 let invalidate t = { t with settings = Observed.invalidate t.settings }
 
 let first_return ~now settings =
@@ -301,16 +341,15 @@ let seen settings ~follows { account; since } t =
       | Some _ -> (t, [])
       | None -> try_out since (Account account) t)
 
-let arrived ~now ~observed_at settings t =
+let arrived ?(after_key_save = false) ~now ~observed_at settings t =
   let t = follow ~after:settings t in
   let asked = t.asked and stood = t.place.row and earlier = t.save in
   let before = Observed.to_option t.settings in
   let t =
     after_own_change ~stood asked
       {
-        t with
+        (observe_settings ~after_key_save ~observed_at settings t) with
         place = Models_place.settle ~before settings t.place;
-        settings = Observed.settle (Observed.answer ~observed_at settings) t.settings;
         read_at = Some now;
         wake_at = first_return ~now settings;
       }
@@ -352,7 +391,9 @@ let failed (failure : Observed.failure) t =
   stops
     ~why:(Say.literal failure.reason)
     (Models_save.read_failed t.save)
-    { t with settings = Observed.settle (Observed.answer_failed failure) t.settings }
+    { t with
+      settings = Observed.settle (Observed.answer_failed failure) t.settings;
+      pending_settings_generation = None }
 
 let lost ~reason t = stops ~why:reason (Models_save.lost ~reason t.save) t
 

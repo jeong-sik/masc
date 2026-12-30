@@ -20,7 +20,8 @@ let on_screen ?(auth_session = Rbac.admin_session) () =
 let step msg m = Update.step ~now m msg
 
 let reply answer (m : Model.t) = step (Msg.Http_reply { epoch = m.epoch; reply = answer }) m
-let settings_come settings = reply (Msg.Reply_model_settings (Ok settings))
+let settings_come settings (m : Model.t) =
+  reply (Msg.Reply_model_settings (m.runtime.models.settings_generation, Ok settings)) m
 let opened () = fst (settings_come Fixture.settings (on_screen ()))
 
 let press key m =
@@ -42,7 +43,7 @@ let reads cmds =
   List.length
     (List.filter
        (function
-         | Cmd.Http_get { req = Cmd.Get_model_settings; _ } -> true
+         | Cmd.Http_get { req = Cmd.Get_model_settings _; _ } -> true
          | _ -> false)
        cmds)
 

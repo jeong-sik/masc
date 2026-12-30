@@ -476,11 +476,17 @@ type http_reply =
       result : (Wire_keeper_control.priority_receipt, http_error) result;
     }
   (* Runtime *)
-  | Reply_model_settings of (Wire_models.t, http_error) result
+  | Reply_model_settings of int * (Wire_models.t, http_error) result
   | Reply_models of (Wire_models_answer.answer, http_error) result
   | Reply_model_connections of (Wire_model_connections.t, http_error) result
+  | Reply_model_key_settings of {
+      attempt : int;
+      before : string;
+      result : (Wire_models.t, http_error) result;
+    }
   | Reply_model_account_key of {
       attempt : int;
+      revision : string;
       result : (Runtime_commit_wire.Credential.t, http_error) result;
     }
   | Reply_model_login of {

@@ -66,6 +66,10 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_chat_queue _ | Cmd.Get_chat_status _
   | Cmd.Get_addon_impact _ | Cmd.Get_addon_logs _ ->
       None, Key_read (epoch, path, requested_at)
+  | Cmd.Get_model_settings generation -> scoped (Printf.sprintf "#model-settings=%d" generation)
+  | Cmd.Get_model_key_settings { attempt; _ } ->
+      (* The check must observe a read issued after this particular save. *)
+      scoped (Printf.sprintf "#key-check=%d" attempt)
   | Cmd.Get_tui_preferences generation ->
       scoped (Printf.sprintf "#preferences=%d" generation)
   | Cmd.Get_auth_provider_accounts generation | Cmd.Get_auth_integrations generation ->
@@ -157,7 +161,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_models_metrics _
   | Cmd.Get_runtime_metrics
   | Cmd.Get_runtime_resolved
-  | Cmd.Get_model_settings
   | Cmd.Get_model_connections
   | Cmd.Get_model_login _
   | Cmd.Get_runtime_accounts

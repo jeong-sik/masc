@@ -5,6 +5,7 @@ open Masc_tui_protocol
 
 type t =
   | Settings of Models_save.request
+  | Read_key_settings of { attempt : int; before : string }
   | Connections  (** What can be connected, read anew. *)
   | Ask of { attempt : int; steps : Wire_models.spec list }
       (** Has each step answer a short question. *)

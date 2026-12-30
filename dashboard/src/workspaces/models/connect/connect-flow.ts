@@ -277,6 +277,7 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
       const current = await server.stored()
       const { sourceRevision, durabilityUnconfirmed, lockReleaseUnconfirmed } = done.value
       const changed = current?.revision !== sourceRevision
+        || !current.running || current.changedRevision !== null || current.refusal !== null
       // Only the revision returned for this write can identify the replacement.
       if (!current || changed || durabilityUnconfirmed || lockReleaseUnconfirmed) {
         tell(row, attempt, { kind: 'key_warning', changed, durabilityUnconfirmed, lockReleaseUnconfirmed })

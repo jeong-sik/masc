@@ -77,6 +77,7 @@ let checked store =
 
 let shown : Models_request.t -> string = function
   | Settings Read -> "read the settings"
+  | Read_key_settings { attempt; before } -> Printf.sprintf "read for key %d after %s" attempt before
   | Settings (Write { expected_revision; changes }) ->
       Yojson.Safe.to_string (body ~expected_revision changes)
   | Connections -> "read what can be connected"
@@ -644,7 +645,7 @@ let test_another_key () =
         };
     ]
     sent;
-  let replaced = Models_joining.key_replaced ~attempt:1 in
+  let replaced = Models_joining.key_replaced ~attempt:1 ~before:"r1" in
   let store', sent = replaced (Error (Say.literal "it is refused")) store in
   Alcotest.(check bool) "one that is refused can be corrected" true
     (Models_entry.takes_text (entry store') && String.equal (typed store') "k-t2u");
@@ -656,21 +657,98 @@ let test_another_key () =
   Alcotest.(check bool) "discard only the sent secret" true
     (Option.is_none unconfirmed.panel && Option.is_some unconfirmed.told);
   let waiting, sent = replaced (Ok "r2") store in
-  Alcotest.check requests "read settings before asking the account" [ Settings Read ] sent;
-  let settle revision =
-    let settings = { Fixture.settings with revision } in
-    let store, _ = read settings waiting in
-    Models_joining.key_settings_arrived settings store
+  Alcotest.check requests "read settings before asking the account"
+    [ Read_key_settings { attempt = 1; before = "r1" } ] sent;
+  Alcotest.(check string) "the submitted key is discarded before the read" "" (typed waiting);
+  let initial = Model.initial ~auth_session:Rbac.admin_session () in
+  let m = { initial with runtime = { initial.runtime with models = waiting } } in
+  let post model ?(attempt = 1) result =
+    Update_models.key_settings ~now:Clock.Mono.zero ~attempt ~before:"r1" result model
   in
-  let mismatch, sent = settle "r3" in
-  Alcotest.check requests "a different revision is never checked" [] sent;
-  Alcotest.(check bool) "the submitted key closes after a mismatch" true
-    (Option.is_none mismatch.panel);
-  let _, sent = settle "r2" in
-  Alcotest.(check bool) "the matched revision is checked" true
-    (match sent with
-     | [ Ask { steps = [ { accounts = Some [ "openrouter-home" ]; _ } ]; _ } ] -> true
-     | _ -> false)
+  let asks commands =
+    List.filter_map (function
+      | Cmd.Http_post_stream { req = Cmd.Stream_model_check { steps; _ }; _ } -> Some steps
+      | _ -> None) commands
+  in
+  let saved = { Fixture.settings with revision = "r2"; file = Running } in
+  let passive model settings =
+    Update_models.arrived ~now:Clock.Mono.zero ~generation:0 (Ok settings) model
+  in
+  let passive_read, commands = passive m saved in
+  Alcotest.(check bool) "a passive read cannot release the check" true
+    (asks commands = [] && Option.is_some passive_read.runtime.models.key_revision_check);
+  let other, commands = post m ~attempt:2 (Ok saved) in
+  Alcotest.(check bool) "another attempt cannot consume this receipt" true
+    (asks commands = [] && other.runtime.models == waiting);
+  let moved, _ = passive m { saved with revision = "r3" } in
+  let blocked model result =
+    let next, commands = post model result in
+    Alcotest.(check bool) "no check and no replay when the receipt cannot be confirmed" true
+      (asks commands = [] && Option.is_none next.runtime.models.panel
+       && Option.is_none next.runtime.models.key_revision_check
+       && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) commands))
+  in
+  blocked m (Error (Msg.Transport Health.Stream_eof));
+  blocked m (Ok { saved with revision = "r3" });
+  blocked m (Ok { saved with file = Unread { revision = "r3"; is_running = true } });
+  blocked m (Ok { saved with file = Rejected "not running" });
+  blocked moved (Ok saved);
+  let changed, _ = passive m { saved with file = Unread { revision = "r3"; is_running = true } } in
+  blocked changed (Ok saved);
+  let checked, commands = post m (Ok saved) in
+  Alcotest.(check bool) "only this read asks the intended account once" true
+    (match asks commands with
+     | [ [ { accounts = Some [ "openrouter-home" ]; _ } ] ] -> true
+     | _ -> false);
+  Alcotest.(check bool) "a repeated reply cannot ask a provider twice" true
+    (asks (snd (post checked (Ok saved))) = []);
+  let now = Clock.Mono.zero in
+  let ordinary = Cmd.Get_model_settings 0 in
+  let read = Cmd.read_of_get ~epoch:m.epoch ~now ordinary in
+  let reserved = Models_store.reserve ~generation:0 read waiting in
+  let m = { m with runtime = { m.runtime with models = reserved } } in
+  let deliver ~generation result (m : Model.t) =
+    Update.step ~now m (Msg.Http_reply
+      { epoch = m.epoch; reply = Msg.Reply_model_settings (generation, result) })
+  in
+  let revision (m : Model.t) =
+    Option.map (fun (settings : Wire_models.t) -> settings.revision)
+      (Observed.to_option m.runtime.models.settings)
+  in
+  let check_reading label (m : Model.t) expected =
+    Alcotest.(check bool) label expected
+      (match m.runtime.models.settings with
+       | Value { reading = Reading _; _ } -> true
+       | _ -> false)
+  in
+  let checked, _ = post m (Ok saved) in
+  check_reading "the key read leaves the ordinary read pending" checked true;
+  let late = [ Ok Fixture.settings; Error (Msg.Transport Health.Stream_eof) ] in
+  List.iter (fun result ->
+    let next, commands = deliver ~generation:0 result checked in
+    Alcotest.(check (option string)) "the newer settings stay visible" (Some "r2") (revision next);
+    Alcotest.(check bool) "the superseded read settles without error or follow-up" true
+      (commands = []
+       && match next.runtime.models.settings with
+          | Value { reading = Idle; _ } -> true
+          | _ -> false))
+    late;
+  let notified = Models_store.invalidate checked.runtime.models in
+  let retired = Models_store.discard_settings_reply ~generation:0 notified in
+  Alcotest.(check bool) "retiring an old read keeps a newer notice and observation" true
+    (Observed.is_stale retired.settings
+     && match retired.settings with
+        | Value { reading = Idle; data; observed_at; _ } ->
+            String.equal data.revision "r2" && Clock.Mono.equal observed_at now
+        | _ -> false);
+  let generation = checked.runtime.models.settings_generation in
+  let reserved = Models_store.reserve ~generation read checked.runtime.models in
+  let refreshed = { checked with runtime = { checked.runtime with models = reserved } } in
+  let next, _ = deliver ~generation:0 (Ok Fixture.settings) refreshed in
+  check_reading "an older reply cannot settle a newer ordinary read" next true;
+  let next, _ = deliver ~generation (Ok { saved with revision = "r3" }) next in
+  Alcotest.(check (option string)) "the newer ordinary read remains usable"
+    (Some "r3") (revision next)
 
 let test_a_key_waits_for_a_file_nobody_read () =
   let settings = Fixture.settings in
@@ -685,7 +763,7 @@ let test_a_key_waits_for_a_file_nobody_read () =
 (* The answer about one key comes when another one is being written. *)
 let test_a_late_answer_about_a_key () =
   let sent, _ = press [ enter ] (paste "k-1" (fst (key_field "openrouter-home"))) in
-  let late = Models_joining.key_replaced ~attempt:1 (Error (Say.literal "it is refused")) in
+  let late = Models_joining.key_replaced ~attempt:1 ~before:"r1" (Error (Say.literal "it is refused")) in
   let another, _ = key_field ~from:(fst (press [ escape ] sent)) "openrouter-home" in
   let another = paste "k-2" another in
   let detached, _ =

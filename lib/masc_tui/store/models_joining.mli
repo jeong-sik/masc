@@ -34,7 +34,7 @@ val login_removed :
 
 (** {1 A key and an answer} *)
 
-val key_replaced : attempt:int -> (string, Say.t) result -> step
+val key_replaced : attempt:int -> before:string -> (string, Say.t) result -> step
 val key_settings_arrived : Wire_models.t -> step
 val key_settings_failed : Models_store.t -> Models_store.t
 val check_key_before_retry : attempt:int -> Say.t -> step

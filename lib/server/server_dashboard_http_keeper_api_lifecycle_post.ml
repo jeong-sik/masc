@@ -78,9 +78,9 @@ type shutdown_outcome =
 let shutdown_outcome_of_data ~name data =
   let open Result.Syntax in
   let module Fields = Json_decode_fields in
-  let absent = Fields.assoc_member_opt Keeper_turn_lifecycle.already_absent_field data in
-  let accepted = Fields.assoc_member_opt Keeper_turn_lifecycle.accepted_field data in
-  match absent, accepted, Fields.assoc_member_opt "operation_id" data with
+  let absent = Json_util.assoc_member_opt Keeper_turn_lifecycle.already_absent_field data in
+  let accepted = Json_util.assoc_member_opt Keeper_turn_lifecycle.accepted_field data in
+  match absent, accepted, Json_util.assoc_member_opt "operation_id" data with
   | Some (`Bool true), None, None ->
     let* target = Fields.required_string_field data "name" in
     if String.equal target name then Ok Shutdown_target_absent

@@ -7,7 +7,7 @@ module StringMap = Set_util.StringMap
 val set_bus : Agent_core.Event_bus.t -> unit
 
 type pause_projection =
-  | Pause_applied
+  | Pause_applied of Keeper_state_machine.phase
   | Pause_without_lane
   | Pause_projection_failed of string
 

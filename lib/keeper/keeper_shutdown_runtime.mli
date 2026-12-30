@@ -47,14 +47,19 @@ val restore_inventory_admission :
   Keeper_shutdown_store.inventory_entry list ->
   (restored_inventory, string) result
 
+type submission =
+  | New_operation of Keeper_shutdown_types.t
+  | Existing_operation of Keeper_shutdown_types.t
+
 (** Fence admission and persist the operation synchronously, then fork lane
     join/finalization on the process-lifetime Keeper supervisor switch. The
-    returned operation id is durable before this function returns. *)
+    returned operation id is durable before this function returns. An
+    existing operation keeps its identity even if its worker had to restart. *)
 val submit :
   config:Workspace.config ->
   entry:Keeper_registry.registry_entry ->
   request:Keeper_shutdown_prepare_join.request ->
-  (Keeper_shutdown_types.t, submit_error) result
+  (submission, submit_error) result
 
 (** Fence same-name registration and submit a meta-only operation for a Keeper
     with no registered lane. The durable record is committed before the

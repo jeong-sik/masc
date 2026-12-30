@@ -235,7 +235,7 @@ let test_pause_directive_records_reason () =
        ignore (Keeper_registry.For_testing.register ~base_path:config.base_path keeper_name meta);
        let directive = Keeper_keepalive.process_directive ~base_path:config.base_path ~agent_name:keeper_name in
        check bool "pause reports a committed, paused lane" true
-         (directive Keeper_directive.Pause = Keeper_keepalive.Pause_committed Pause_applied);
+         (directive Keeper_directive.Pause = Keeper_keepalive.Pause_committed (Pause_applied Paused));
        (match Keeper_registry.get ~base_path:config.base_path keeper_name with
         | Some entry ->
           check bool "pause directive pauses keeper" true entry.meta.paused;
@@ -305,7 +305,7 @@ let test_reflected_operator_pause_reconciles_registry_phase () =
        ignore (Keeper_registry.For_testing.register ~base_path:config.base_path keeper_name meta);
        check bool "existing receipt reaches the lane" true
          (Keeper_keepalive.process_directive ~base_path:config.base_path ~agent_name:keeper_name Keeper_directive.Pause
-          = Keeper_keepalive.Pause_committed Pause_applied);
+          = Keeper_keepalive.Pause_committed (Pause_applied Paused));
        match Keeper_registry.get ~base_path:config.base_path keeper_name with
        | Some entry ->
          check

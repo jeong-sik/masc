@@ -559,6 +559,10 @@ let rec retry_completion ~config ~keeper_name ~operation_id =
       | ((Operator_stop_retain_meta | (Operator_stop_remove_meta | Supervisor_cleanup)), _) -> Error `Not_ready
 ;;
 
+type submission =
+  | New_operation of Keeper_shutdown_types.t
+  | Existing_operation of Keeper_shutdown_types.t
+
 let rec submit ~config ~entry ~request =
   if not (Eio_context.root_switch_on_current_domain ())
      && Option.is_some (Eio_context.get_root_switch_opt ())
@@ -569,6 +573,7 @@ let rec submit ~config ~entry ~request =
     match Keeper_shutdown_prepare_join.prepare ~config ~entry ~request with
     | Ok operation ->
       start_or_error ~config ~entry:(Some entry) operation
+      |> Result.map (fun committed -> New_operation committed)
     | Error (Keeper_shutdown_prepare_join.Existing_operation operation_id) ->
       (match Keeper_shutdown_store.load ~config ~keeper_name:entry.name operation_id with
        | Error error -> Error (Existing_operation_load_error error)
@@ -578,6 +583,7 @@ let rec submit ~config ~entry ~request =
           | Ok ({ lane_ownership = Registered_lane lane_id; _ } as operation)
             when Keeper_lane.Id.equal lane_id (Keeper_lane.id entry.lane) ->
             start_or_error ~config ~entry:(Some entry) operation
+            |> Result.map (fun current -> Existing_operation current)
           | Ok
               ({ lane_ownership = Registered_lane _ | Dormant_meta; _ } as operation) ->
             Error (Existing_operation_lane_mismatch operation)))

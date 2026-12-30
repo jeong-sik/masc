@@ -34,7 +34,7 @@ let set_bus bus = Event_bus_slots.set_keeper bus
 (* ── Directive processing ── *)
 
 type pause_projection =
-  | Pause_applied
+  | Pause_applied of Keeper_state_machine.phase
   | Pause_without_lane
   | Pause_projection_failed of string
 
@@ -160,13 +160,12 @@ let project_pause token ~agent_name =
   | None -> Pause_without_lane
   | Some entry when not entry.meta.paused ->
     Pause_projection_failed "registered lane has not received the committed pause"
-  | Some entry when entry.phase = Keeper_state_machine.Paused -> Pause_applied
+  | Some entry when entry.conditions.operator_paused -> Pause_applied entry.phase
   | Some entry ->
     match Keeper_registry.dispatch_event_exact_for_lifecycle token entry Keeper_state_machine.Operator_pause with
-    | Ok transition when transition.new_phase = Keeper_state_machine.Paused -> Pause_applied
-    | Ok transition ->
-      Pause_projection_failed
-        ("pause left the lane " ^ Keeper_state_machine.phase_to_string transition.new_phase)
+    | Ok transition when transition.updated_conditions.operator_paused ->
+      Pause_applied transition.new_phase
+    | Ok _ -> Pause_projection_failed "the lane did not retain its pause condition"
     | Error reason ->
       Pause_projection_failed (Keeper_state_machine.transition_error_to_string reason)
 ;;

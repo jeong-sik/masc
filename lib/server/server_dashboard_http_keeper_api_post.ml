@@ -1511,7 +1511,8 @@ let handle_keeper_directive_post ~sw ~clock state _agent_name req reqd body_str 
         | Pause_committed projection ->
           let committed = "committed", `Bool true in
           match projection with
-          | Pause_applied -> reply `OK true [ committed; "projection", `String "paused" ]
+          | Pause_applied phase ->
+            reply `OK true [ committed; "projection", `String (Keeper_state_machine.phase_to_string phase) ]
           | Pause_without_lane -> reply `OK true [ committed; "projection", `String "unregistered" ]
           | Pause_projection_failed detail ->
             Log.Keeper.warn "directive pause committed with pending projection for %s: %s" name detail;

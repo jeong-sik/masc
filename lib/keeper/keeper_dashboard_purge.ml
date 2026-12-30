@@ -216,6 +216,10 @@ let submit ~config ~actor ({ keeper_name; meta } : runtime_target) =
     }
   in
   match Keeper_registry.get ~base_path:config.Workspace.base_path keeper_name with
-  | Some entry -> Keeper_shutdown_runtime.submit ~config ~entry ~request
+  | Some entry ->
+    Keeper_shutdown_runtime.submit ~config ~entry ~request
+    |> Result.map (function
+      | Keeper_shutdown_runtime.New_operation operation
+      | Keeper_shutdown_runtime.Existing_operation operation -> operation)
   | None -> Keeper_shutdown_runtime.submit_dormant ~config ~meta ~request
 ;;

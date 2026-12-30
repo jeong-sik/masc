@@ -62,8 +62,8 @@ type shutdown_outcome =
 
 val shutdown_outcome_of_data :
   name:string -> Yojson.Safe.t -> (shutdown_outcome, string) result
-(** Read what [keeper_down] did from its data: [accepted] means it took the
-    shutdown (a new operation or one already running), [already_absent] means
+(** Read what [keeper_down] did from its data: [accepted=true] is new,
+    [accepted=false] is the same pending operation, and [already_absent] means
     the name has no lane and no metadata, so there is nothing to pause. Data
     without a matching name and valid operation id or a distinct absence
     receipt is an [Error]. *)

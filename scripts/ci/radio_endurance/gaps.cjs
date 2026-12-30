@@ -46,6 +46,20 @@ async function open(browser,width,archive){
  obs.version=b.version()
  try{
    for(let width of [1320,390,320])for(let zip of [false,true])await open(b,width,zip)
+   const c=await b.newContext({locale:'ko-KR',viewport:{width:390,height:855},offline:true})
+   try{
+     const p=await c.newPage()
+     await p.goto(pathToFileURL(path.join(out,"repeat.html")).href)
+     await p.locator('[data-view=unlogged]').click()
+     await p.locator('#where').selectOption('main')
+     const stamps=await p.locator('[data-card=unlogged]:visible .label').allInnerTexts()
+     const measured=stamps.map(s=>s.match(/\d\d:\d\d:\d\d\.\d{3}[-+]\d\d:\d\d/g)).filter(x=>x&&x.length===2)
+       .map(([a,z])=>(Date.parse("2027-11-07T"+z)-Date.parse("2027-11-07T"+a))/1000)
+     const source=JSON.parse(fs.readFileSync(path.join(out,"time.json"))).csv
+     assert.deepEqual(measured,source.map(row=>row[2]))
+     obs.repeated_hour={stamps,measured}
+     await p.screenshot({path:path.join(out,"repeated.png"),fullPage:true})
+   }finally{await c.close()}
    assert.equal(obs.cases.length,6);assert.deepEqual(obs.requests,[]);assert.deepEqual(obs.errors,[])
  }finally{
    fs.writeFileSync(path.join(out,'views.json'),JSON.stringify(obs,null,2))

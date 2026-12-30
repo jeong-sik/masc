@@ -3253,6 +3253,21 @@ credit stays in the newsroom.
 
 Review `radio_status.channel.news` or `radio_newsroom(action="list")`.
 
+To identify an article you have read, use
+`radio_newsroom(action="lookup", channel="main", source_url=...)`.
+Use the exact URL from the feed. Lookup reads the current item on this
+channel without fetching the URL. Only an eligible reader can see the
+title, source, `item_id` and `edition` of a pending or approved lead.
+Check the original, including its publication time. An edition identifies
+the channel, headline, URL and publication time. It does not certify the
+publisher's text or prove that you read it.
+
+Pass the returned channel, item ID and edition together to `resolve` for
+a checked recommendation or bulletin. The desk refuses a mismatched
+edition, including an ID from a different row in a mixed list. Read a
+corrected article again. If it is unavailable, skip it. A regular
+`radio_speak` cannot carry a wire item's deadline or corrections.
+
 The on-air presenter, newsroom and operator can read the publisher's own
 summary through the station when their execution environment is offline.
 
@@ -3328,14 +3343,19 @@ When the story suits the programme, call `radio_newsroom` with these fields.
 ```json
 {
   "action": "resolve",
-  "item_id": "<lead id>",
+  "channel": "main",
+  "item_id": "<item_id from lookup>",
+  "edition": "<edition from the same lookup>",
   "verified_source": true,
   "consent": true,
   "air_now": true,
+  "delivery": "scripted",
   "spoken_text": "<your original, attributed, current report>"
 }
 ```
 
+This submits copy for independent review. An editor recommendation
+without `air_now` cannot include spoken copy.
 The desk never synthesizes speech from RSS. It records a presenter's
 verification and marks a bulletin aired at the actual start of playback.
 At playout it checks the microphone assignment, the audio file and room
@@ -4141,8 +4161,13 @@ authorize a review. No editor name or group membership belongs in station data.
    with `air_now=true` and `consent=true`. A scripted item becomes aired when
    playout starts. Its original author and speaker cannot review their own item.
    For a wire story, the speaker checks the source and submits original copy
-   with `verified_source=true`. A review applies to that headline, URL and
-   publication time. If the edition changes, recheck it before resubmitting.
+   with `verified_source=true`. For a scripted wire story, the independent
+   reviewer opens `radio_scripts` with the review event and checks the
+   original at `wire_source.url` against the submitted headline, publication
+   time and spoken text. Approve that revision with `verified_source=true`
+   and `feedback` describing the evidence, or request a correction. A
+   private bulletin without a wire source does not take this flag. If the
+   edition changes, recheck it before resubmitting.
    A bulletin that cannot finish before expiry or handover stays off air.
    While a song plays, a roster change or a withdrawn source can cancel an
    approved line, its unplayed song and its pending queue notification. Check

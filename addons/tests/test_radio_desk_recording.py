@@ -16,10 +16,11 @@ from signal_delivery import pump_signals_once
 
 
 class ApprovedRecording(ScriptDeskCase):
-    async def approve_in_silence(self, ref):
+    async def approve_in_silence(self, ref, *, wire=False):
         """The editor accepts the copy while no speech engine answers."""
         self.engine, self.voice.synthesize = self.voice.synthesize, AsyncMock(return_value=(None, 0.0))
-        return await self.review(EDITOR, **ref, decision="approve", feedback="편지를 쓰던 순간이 잘 들려요.")
+        return await self.review(EDITOR, **ref, decision="approve", verified_source=wire,
+                                 feedback="서울시의 공연 변경 공지를 대조했어요." if wire else "편지를 쓰던 순간이 잘 들려요.")
 
     async def begin_recording(self):
         """Let the station clock reach the first attempt after the editor's own."""
@@ -30,9 +31,9 @@ class ApprovedRecording(ScriptDeskCase):
         await self.begin_recording()
         await asyncio.gather(*self.air.scripts.recordings.values())
 
-    async def hang_recording(self, ref):
+    async def hang_recording(self, ref, *, wire=False):
         """Leave the station's attempt inside an engine. Returns the event that lets the engine answer."""
-        await self.approve_in_silence(ref)
+        await self.approve_in_silence(ref, wire=wire)
         started, answer = asyncio.Event(), asyncio.Event()
 
         async def slow(*args, **options):
@@ -537,7 +538,7 @@ class ApprovedRecording(ScriptDeskCase):
         item_id = self.wire_story(ttl=300)
         draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
                                 consent=True, air_now=True, verified_source=True, spoken_text="공연 시간이 바뀌었습니다.")
-        await self.approve_in_silence({k: draft[k] for k in ("script_id", "revision")})
+        await self.approve_in_silence({k: draft[k] for k in ("script_id", "revision")}, wire=True)
         self.voice.synthesize = self.engine
         self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE, artist="바람", title="긴 밤", seconds=181)
         key = self.air._programme_key(self.cfg_live.station.channel("main"), self.now)
@@ -557,7 +558,7 @@ class ApprovedRecording(ScriptDeskCase):
         item_id = self.wire_story(ttl=300)
         draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
                                 consent=True, air_now=True, verified_source=True, spoken_text="공연 시간이 바뀌었습니다.")
-        answer = await self.hang_recording({k: draft[k] for k in ("script_id", "revision")})
+        answer = await self.hang_recording({k: draft[k] for k in ("script_id", "revision")}, wire=True)
         self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE, artist="바람", title="긴 밤", seconds=181)
         for name in (self.track["id"], "ZYXWVUTSRQP"):
             await self.call("host-a", "radio_play", channel="main", track_id=name)
@@ -745,7 +746,7 @@ class ApprovedRecording(ScriptDeskCase):
         item_id = self.wire_story()
         draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
                                 consent=True, air_now=True, verified_source=True, spoken_text="공연 시간이 바뀌었습니다.")
-        approved = await self.approve_in_silence({k: draft[k] for k in ("script_id", "revision")})
+        approved = await self.approve_in_silence({k: draft[k] for k in ("script_id", "revision")}, wire=True)
         self.assertTrue(approved["awaiting_recording"])
         self.voice.synthesize = self.engine
         await self.next_recording()

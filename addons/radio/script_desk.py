@@ -130,6 +130,11 @@ def _recording(track: dict | None) -> dict | None:
     return {key: track[key] for key in ("id", "source", "artist", "title", "seconds")}
 
 
+def _cited(copy: dict) -> bool:
+    news = copy.get("newsroom")
+    return "panel_report" in copy or "script_source" in copy or bool(news and news.get("edition"))
+
+
 def _submitted_copy(version: dict) -> dict:
     # A later answer can finish while the editor still has this draft.
     submitted = version.copy()
@@ -890,7 +895,15 @@ class ScriptDesk:
                         brief = self.air.briefs.for_show(actor, station, ch, start, at=now)
                         if sources := brief.get("preparation", {}).get("music_research"):
                             detail["music_research"] = sources
-                if row["state"] == State.REVIEW and ("panel_report" in copy or "script_source" in copy):
+                if row["state"] == State.REVIEW and _cited(copy):
+                    # The publication is tied to this revision. Never attach an
+                    # updated article at the same URL to an older script.
+                    source = copy.get("newsroom")
+                    if source and source.get("edition") and self._independent(actor, host, source):
+                        item = self._news_item(source, row["script_id"])
+                        if item:
+                            keys = ("publisher", "url", "published_at", "expires_at")
+                            detail["wire_source"] = {key: item["source"][key] for key in keys}
                     detail["source_check"] = (
                         "Read the original. Check its date, who did what, the scope of any advice and exceptions "
                         "against this revision. A date of access is not a publication date. For approval send "
@@ -2012,12 +2025,12 @@ class ScriptDesk:
                 excerpt = self.air.briefs.current_excerpt(row["channel"], row["author"], expected, now)
                 if not excerpt or actor == excerpt["prepared_by"]:
                     raise ValueError("The excerpt needs a reviewer independent of its producer")
-            if verdict == Verdict.APPROVE and ("panel_report" in submitted or "script_source" in submitted):
+            if verdict == Verdict.APPROVE and _cited(submitted):
                 if verified_source is not True or not note:
                     raise ValueError("Check the cited source first. Approve with verified_source=true and feedback "
                                      "or request a revision if the source does not support the words.")
             elif verified_source:
-                raise ValueError("Use verified_source only to approve a cited presenter draft")
+                raise ValueError("Use verified_source only to approve a cited draft")
             if verdict == Verdict.RESELECT and (
                     not submitted.get("recording") or submitted.get("request_id") or source or reply):
                 raise ValueError("Only a presenter song without a listener request can be reselected")

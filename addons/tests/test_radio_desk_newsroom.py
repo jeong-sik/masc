@@ -11,6 +11,11 @@ from signal_delivery import pump_signals_once
 
 
 class Newsroom(ScriptDeskCase):
+    async def approve_wire(self, draft, *, rejected=False):
+        return await self.review(EDITOR, script_id=draft["script_id"], revision=draft["revision"],
+                                 decision="approve", verified_source=True, feedback="서울시 공지의 공연 일정을 대조했습니다.",
+                                 rejected=rejected)
+
     async def test_newsroom_does_not_answer_the_host_call_but_a_draft_behind_it_does(self):
         bulletin = await self.first_bulletin()
         await self.advance_failover()
@@ -98,7 +103,7 @@ class Newsroom(ScriptDeskCase):
         await self.call("host-a", "radio_play", track_id=self.track["id"])
         draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
                                 consent=True, air_now=True, verified_source=True, spoken_text="공연 시간이 바뀌었습니다.")
-        await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve")
+        await self.approve_wire(draft)
         line, = self.store.queued_segments("main")
         (self.root / "news-feeds.json").unlink()
         self.now += 181
@@ -230,7 +235,7 @@ class Newsroom(ScriptDeskCase):
             return (await self.call("host-a", "radio_status", channel="main", discussion=True))["channel"]["today"]
 
         self.assertNotIn("bulletin", await today())
-        await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve")
+        await self.approve_wire(draft)
         self.assertNotIn("bulletin", await today())
         await self.next_daily_item()
         view = (await today())["bulletin"]
@@ -250,12 +255,27 @@ class Newsroom(ScriptDeskCase):
     async def test_approved_wire_credits_only_the_confirmed_edition_when_it_starts(self):
         item_id = self.wire_story()
         await self.call("host-a", "radio_play", track_id=self.track["id"])
-        args = dict(action="resolve", item_id=item_id, air_now=True, consent=True,
+        lead = self.store.get_newsroom_item(item_id)
+        selected = await self.call("producer", "radio_newsroom", action="lookup", channel="main",
+                                   source_url=lead["source"]["url"])
+        args = dict(action="resolve", channel="main", item_id=selected["item_id"], edition=selected["edition"],
+                    air_now=True, consent=True,
                     spoken_text="시청 앞 음악회는 오늘 저녁 일곱 시부터 시작합니다.")
         await self.call("producer", "radio_newsroom", **args, rejected=True)
         draft = await self.call("producer", "radio_newsroom", **args, verified_source=True)
         ref = {"script_id": draft["script_id"], "revision": 1}
-        await self.review(EDITOR, **ref, decision="approve")
+        editor = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertEqual(editor["wire_source"], {k: lead["source"][k] for k in
+                                                 ("publisher", "url", "published_at", "expires_at")})
+        self.assertEqual(editor["history"][0]["copy"]["newsroom"]["edition"], selected["edition"])
+        author = await self.call("producer", "radio_scripts", script_id=ref["script_id"])
+        self.assertNotIn("wire_source", author)
+        await self.review(EDITOR, **ref, decision="approve", feedback="원문 확인", rejected=True)
+        await self.review(EDITOR, **ref, decision="approve", verified_source=True, rejected=True)
+        await self.review("producer", **ref, decision="approve", verified_source=True, feedback="확인", rejected=True)
+        self.assertFalse(self.voice.calls)
+        self.assertFalse(self.store.queued_segments())
+        await self.approve_wire(draft)
         self.assertIsNone(self.store.get_newsroom_item(item_id)["source"]["verified_at"])
         line, = self.store.queued_segments("main")
         self.assertIsNone(self.store.bulletin_source(line["id"]))
@@ -273,7 +293,7 @@ class Newsroom(ScriptDeskCase):
         await self.call("host-a", "radio_play", track_id=self.track["id"])
         draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
                                 consent=True, air_now=True, verified_source=True, spoken_text="잠시 후 문을 엽니다.")
-        await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve")
+        await self.approve_wire(draft)
         line, = self.store.queued_segments("main")
         self.now += 189
         await self.air.tick()
@@ -286,7 +306,7 @@ class Newsroom(ScriptDeskCase):
         draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
                                 consent=True, air_now=True, verified_source=True, spoken_text="오늘 저녁입니다.")
         self.store.db.execute("UPDATE news_sources SET published_at=published_at+1 WHERE item_id=?", (item_id,))
-        await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve", rejected=True)
+        await self.approve_wire(draft, rejected=True)
         self.assertFalse(self.voice.calls)
         self.assertIsNone(self.store.get_newsroom_item(item_id)["source"]["verified_at"])
 
@@ -299,7 +319,7 @@ class Newsroom(ScriptDeskCase):
         before = self.store.current_segment("main")
         draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
                                 consent=True, air_now=True, verified_source=True, spoken_text="오늘 저녁입니다.")
-        await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve")
+        await self.approve_wire(draft)
         line, = self.store.queued_segments("main")
 
         async def corrected(_):
@@ -453,7 +473,7 @@ class Newsroom(ScriptDeskCase):
         await self.call("host-a", "radio_play", track_id=self.track["id"])
         draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
                                 consent=True, air_now=True, verified_source=True, spoken_text="잠시 후 문을 엽니다.")
-        await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve")
+        await self.approve_wire(draft)
         filename = "station-spot.mp3"
         (self.store.audio_dir / filename).write_bytes(b"ID3" + bytes(512))
         for name in ("station-id.mp3", "station-song.mp3"):
@@ -474,7 +494,7 @@ class Newsroom(ScriptDeskCase):
         await self.call("host-a", "radio_play", track_id=self.track["id"])
         draft = await self.call("host-a", "radio_newsroom", action="resolve", item_id=item_id,
                                 consent=True, air_now=True, verified_source=True, spoken_text="공연장 소식입니다.")
-        await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve")
+        await self.approve_wire(draft)
         self.store.withdraw_feeds({}, self.now)
         self.now += 130
         await self.air.tick()
@@ -502,7 +522,7 @@ class Newsroom(ScriptDeskCase):
                                 delivery="scripted" if scripted else "ad_lib",
                                 spoken_text="공연 시간이 바뀌었습니다.", rejected=rejected and not scripted)
         if scripted:
-            await self.review(EDITOR, script_id=reply["script_id"], revision=1, decision="approve", rejected=rejected)
+            await self.approve_wire(reply, rejected=rejected)
         self.assertEqual(self.store.get_newsroom_item(item_id)["source"]["publisher"], "서울시")
         if rejected:
             self.assertFalse(self.store.queued_segments())
@@ -555,7 +575,7 @@ class Newsroom(ScriptDeskCase):
         await self.call("host-a", "radio_play", track_id=self.track["id"])
         draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
                                 consent=True, air_now=True, verified_source=True, spoken_text="공연 시간이 바뀌었습니다.")
-        await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve")
+        await self.approve_wire(draft)
         line, = self.store.queued_segments("main")
         (self.root / "news-feeds.json").write_text('{"version":1,"channels":{"main":["seoul"]}}')
         if restore:

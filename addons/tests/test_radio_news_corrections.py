@@ -34,6 +34,26 @@ class NewsCorrectionTests(NewsDeskCase):
         await refresh_news(self.air, self.root, fetch)
         return await self.news()
 
+    async def test_lookup_at_the_same_url_requires_the_corrected_id_and_edition(self):
+        lookup = {"action": "lookup", "channel": "main",
+                  "source_url": self.store.get_newsroom_item(self.item)["source"]["url"]}
+        old = (await self.call("host-a", args=lookup))["structuredContent"]
+        self.assertEqual(old["item_id"], self.item)
+        changed, = (await self.refresh("Concert moved to Friday"))["leads"]
+        fresh = (await self.call(args=lookup))["structuredContent"]
+        self.assertEqual((fresh["item_id"], fresh["title"]), (changed["id"], changed["title"]))
+        self.assertNotEqual(old["edition"], fresh["edition"])
+        request = {**self.recommend, "channel": "main", "item_id": fresh["item_id"], "edition": fresh["edition"]}
+        for wrong in ({"item_id": self.item}, {"edition": old["edition"]}):
+            self.assertTrue((await self.call(args={**request, **wrong}))["isError"])
+            self.assertIsNone((await self.news())["editor_pick"])
+        self.assertFalse((await self.call(args=request))["isError"])
+        self.assertEqual((await self.news())["editor_pick"]["item_id"], changed["id"])
+        self.assertEqual((await self.call("host-a", args=lookup))["structuredContent"], fresh)
+        self.assertFalse(self.voice.calls)
+        self.clock.advance(fresh["source"]["expires_at"] - self.clock())
+        self.assertTrue((await self.call(args=lookup))["isError"])
+
     async def test_selecting_the_correcting_feed_releases_the_hold_at_its_original_deadline(self):
         before = self.store.get_newsroom_item(self.item)
         self.feeds.write_text('{"version":1,"channels":{"main":["seoul","seoul-culture"]}}')

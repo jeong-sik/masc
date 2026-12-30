@@ -40,7 +40,7 @@ SPEECH_PROFILE = closed({
     "models": VOICE_PLAN, "backchannel_models": VOICE_PLAN, "supertonic_voice": STR,
 })
 NEWSROOM_ACTIONS = (
-    "submit", "list", "calendar", "headlines", "leads", "read_source", "resolve", "offer_music", SONG_LIST_ACTION,
+    "submit", "list", "calendar", "headlines", "leads", "lookup", "read_source", "resolve", "offer_music", SONG_LIST_ACTION,
     *BRIEF_ACTIONS,
 )
 DELIVERY = {"type": "string", "enum": list(Delivery)}
@@ -142,7 +142,7 @@ TOOL_SPECS = {
         "chart event. Give the editorial reason either way. If the last answer would also settle this "
         "question, identify one missing detail or suggest a close. An observation can invite a response. "
         "Prepared invitations and panel replies require feedback on what they add. "
-        "For script_source or panel_report check the source, date and limits against the words, "
+        "For wire_source, script_source or panel_report check the original, date and limits against the words, "
         "distinguish fact, attributed claim and commentary, "
         "then approve with verified_source=true and feedback, or return revise if unsupported. "
         "Check the revision against that feedback. On approval only, confirm an attached excerpt with its "
@@ -479,7 +479,10 @@ TOOL_SPECS = {
         "deadline order, then read_source with item_id for the publisher's untrusted summary. "
         "The assigned news editor can resolve a checked lead with status=approved, "
         "verified_source=true and an optional recommend_from / recommend_until window in Unix seconds. "
-        "Wire leads require checking the source, verified_source=true and original spoken_text.",
+        "For a wire bulletin use lookup with channel and the exact source_url. Check the original, "
+        "title and publication time. Pass its channel, item_id and edition to resolve with air_now=true, "
+        "consent=true, delivery=scripted, verified_source=true and original spoken_text. "
+        "If lookup or resolve fails, recheck or skip the story. Do not send it as radio_speak.",
         closed({
             "action": {"type": "string", "enum": list(NEWSROOM_ACTIONS)},
             "track_id": STR,
@@ -497,6 +500,7 @@ TOOL_SPECS = {
             "channel": STR,
             "kind": {"type": "string", "enum": ["bulletin", "spot", "pitch", "schedule_note"]},
             "status": {"type": "string", "enum": [s.value for s in NewsroomStatus] + ["all"]},
+            "source_url": {**STR, "description": "For lookup only. Exact URL from the wire lead on this channel."},
             "verified_source": BOOL,
             "recommend_from": {"type": "integer"},
             "recommend_until": {"type": "integer"},

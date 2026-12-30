@@ -1040,7 +1040,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await capture(page, size + '-design-home')
   await board.getByRole('link', { name: '쓰는 법', exact: true }).click()
   const handbook = board.locator('.db-guide')
-  await handbook.getByRole('table').first().waitFor()
+  await handbook.getByRole('listitem').first().waitFor()
   assert(await handbook.evaluate(text => text.scrollWidth <= text.clientWidth + 1), 'The handbook must not reach out of the window')
   await capture(page, size + '-design-guide')
   await board.getByRole('link', { name: '볼 것으로 돌아가기' }).click()

@@ -12,7 +12,7 @@
 }
 
 /* The board takes the space around every paragraph and list. */
-.db-room .db-guide > :is(p, ul, ol, .markdown-table-scroll, .rich-code-preview) {
+.db-room .db-guide > :is(p, ul, ol, .rich-code-preview) {
   margin-block: 0.9em;
 }
 
@@ -34,25 +34,6 @@
 
 .db-guide > h3 {
   margin-block: 1.5em 0.4em;
-}
-
-.db-guide .markdown-table-scroll,
-.db-guide .markdown-table-scroll > table {
-  background: transparent;
-  border-color: var(--db-soft);
-  font-size: var(--fs-14);
-}
-
-.db-guide .markdown-table-scroll > table :is(th, td) {
-  min-width: 9em;
-  background: transparent;
-  color: inherit;
-  border-color: var(--db-soft);
-  vertical-align: top;
-}
-
-.db-guide .markdown-table-scroll > table th {
-  background: var(--db-soft);
 }
 
 .db-guide a {

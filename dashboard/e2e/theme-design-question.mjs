@@ -222,9 +222,10 @@ export async function checkDesignQuestion({ page, origin, size, capture, sheets 
     const bigger = named('더 크게')
     await bigger.waitFor()
     await settled(board.locator('.db-pin-editor'))
-    for (const target of [bigger, board.locator('.db-clip').first(), board.locator('.db-pin[data-in-hand]')]) {
-      assert(await inSight(target), 'The place that was pressed, its words and the answers must be in the window together')
-    }
+    for (const target of [bigger, board.locator('.db-clip').first()]) assert(await inSight(target), 'The words about a place and the answers must be in the window together')
+    // The corner of a pin lets the pointer through to the page.
+    const pin = await board.locator('.db-pin[data-in-hand]').boundingBox(), stage = await board.locator('.db-stage').boundingBox()
+    assert(pin.y >= stage.y && pin.y + pin.height <= stage.y + stage.height, 'The place that was pressed must stay in view')
     await keep('place')
     await press(named('요소 속성'))
     await board.getByRole('region', { name: '요소 속성' }).waitFor()

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useEffect } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../../core/auth'
@@ -12,11 +13,13 @@ import { createSaveLine } from '../save-line'
 import { openConnectSession, type ConnectSession } from './connect-session'
 import type { Connections, Found } from './connections-read'
 import { LeftLogins } from './left-logins'
+import { createLoginRemovalGuard } from './kept-logins'
 import { LoginRemoval } from './login-removal'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const folder = (client: string, id: string, account: object) => ({ client, account_id: id, modified_at: '2026-12-01T03:00:00Z', account })
 const UNREAD = { state: 'not_read', cause: 'source_unavailable' }
+const removedFolder = (kept_login: string) => ({ ok: true, removed: 'account_home', service: 'codex', kept_login })
 const offered: Found = { service: 'codex', label: 'Codex', way: { kind: 'kept_login', id: 'k1' }, login: 'ada@example.test', sameLoginAs: [] }
 
 beforeEach(() => {
@@ -31,6 +34,7 @@ afterEach(() => {
 
 function Scene({ session, query }: { readonly session: ConnectSession; readonly query: string }) {
   const view = useModelsView({ stored: makeExample(), now: 0, mayChange: true, isBehind: false, onNavigate: () => {} })
+  useEffect(() => session.close, [session])
   const { connections } = session.look.value
   return connections && html`<${ModelsContext.Provider} value=${view}><${LeftLogins} session=${session} connections=${connections} query=${query} /><//>`
 }
@@ -54,7 +58,7 @@ it('lists the login folders the window does not offer on demand, and removes one
     if (!String(url).includes('/logins/remove')) return json({ accounts: folders })
     removed.push(JSON.parse(String(init?.body)))
     folders = folders.filter(({ account_id: id }) => id !== 'k2')
-    return json({ ok: true })
+    return json(removedFolder('k2'))
   }))
   await open()
   expect(await screen.findByRole('button', { name: '쓰지 않는 로그인 폴더 2개 보기' })).toBeTruthy()
@@ -74,6 +78,71 @@ it('lists the login folders the window does not offer on demand, and removes one
   expect(removed).toEqual([{ service: 'codex', kept_login: 'k2' }])
 })
 
+it('does not send a second removal after closing and reopening the connect window', async () => {
+  let reply: ((response: Response) => void) | undefined
+  const remove = vi.fn(() => new Promise<Response>(resolve => { reply = resolve }))
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
+    if (String(url).includes('/logins/remove')) return remove()
+    return json({ accounts: [folder('codex', 'k2', UNREAD)] })
+  }))
+  const row = () => within(screen.getByTestId('connect-left'))
+  const openRemoval = () => fireEvent.click(row().getByRole('button', { name: /^로그인 삭제/ }))
+
+  const firstWindow = await open()
+  await unfold()
+  openRemoval()
+  fireEvent.click(row().getByRole('button', { name: '삭제' }))
+  await waitFor(() => expect(remove).toHaveBeenCalledTimes(1))
+  firstWindow.unmount()
+
+  await open()
+  await unfold()
+  openRemoval()
+  const pending = row().getByRole('button', { name: '삭제하는 중' })
+  expect(pending.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(pending)
+  expect(remove).toHaveBeenCalledTimes(1)
+
+  await act(async () => { reply?.(json({ ok: true })) })
+  await row().findByText(/폴더가 삭제됐는지 확인할 수 없습니다/)
+  fireEvent.click(row().getByRole('button', { name: '목록 새로고침' }))
+  expect(await row().findByRole('button', { name: '삭제' })).toBeTruthy()
+  expect(remove).toHaveBeenCalledTimes(1)
+})
+
+it('keeps deletion blocked across confirmation close and reopen until a successful read', async () => {
+  const folders = { accounts: [folder('codex', 'k2', UNREAD)] }
+  const failReads: (() => void)[] = []
+  let holdRead = false
+  const remove = vi.fn(async () => json({ ok: true }))
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
+    if (String(url).includes('/logins/remove')) return remove()
+    if (!holdRead) return json(folders)
+    return new Promise<Response>(resolve => { failReads.push(() => resolve(json({ error: 'locked' }, 503))) })
+  }))
+  await open()
+  await unfold()
+  const row = () => within(screen.getByTestId('connect-left'))
+  const openRemoval = () => fireEvent.click(row().getByRole('button', { name: /^로그인 삭제/ }))
+  openRemoval()
+  holdRead = true
+  fireEvent.click(row().getByRole('button', { name: /^삭제/ }))
+  await row().findByText(/폴더가 삭제됐는지 확인할 수 없습니다/)
+  await waitFor(() => expect(failReads).toHaveLength(2))
+  fireEvent.click(row().getByRole('button', { name: '닫기' }))
+  openRemoval()
+  expect(row().queryByRole('button', { name: /^삭제/ })).toBeNull()
+  expect(remove).toHaveBeenCalledTimes(1)
+  await act(async () => { for (const fail of failReads) fail() })
+  const reload = await screen.findByRole('button', { name: '다시 불러오기' })
+  expect(remove).toHaveBeenCalledTimes(1)
+  holdRead = false
+  fireEvent.click(reload)
+  await screen.findByTestId('connect-left')
+  openRemoval()
+  expect(row().getByRole('button', { name: /^삭제/ })).toBeTruthy()
+})
+
 it('says that the folders could not be read, reads them again, and shows nothing where every one is offered above', async () => {
   const answer = vi.fn(async () => json({ error: 'locked' }, 503))
   vi.stubGlobal('fetch', answer)
@@ -88,13 +157,40 @@ it('says that the folders could not be read, reads them again, and shows nothing
   expect(container.textContent).toBe('')
 })
 
+it.each([
+  [404, { error: 'missing' }], [503, { error: 'cleanup interrupted' }],
+  [200, { ok: true }], [200, { ...removedFolder('k1'), ok: false }],
+  [200, removedFolder('other')], [200, { ...removedFolder('k1'), service: 'claude-code' }],
+  [200, { ...removedFolder('k1'), error: 'failed' }], [202, removedFolder('k1')],
+] as const)('keeps the row until a matching deletion is confirmed (%s, %j)', async (status, reply) => {
+  const remove = vi.fn(async () => json(reply, status))
+  vi.stubGlobal('fetch', remove)
+  const onRemoved = vi.fn()
+  const onLook = vi.fn()
+  function Harness() {
+    const view = useModelsView({ stored: makeExample(), now: 0, mayChange: true, isBehind: false, onNavigate: () => {} })
+    return html`<${ModelsContext.Provider} value=${view}>
+      <${LoginRemoval} found=${offered} guard=${createLoginRemovalGuard()} onRemoved=${onRemoved} onLook=${onLook} onKeep=${vi.fn()} />
+    <//>`
+  }
+  render(html`<${Harness} />`)
+  fireEvent.click(screen.getByRole('button', { name: /^삭제/ }))
+  await waitFor(() => expect(onLook).toHaveBeenCalledTimes(1))
+  expect(onRemoved).not.toHaveBeenCalled()
+  expect(screen.queryByRole('button', { name: /^삭제/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /목록 새로고침/ }))
+  expect(onLook).toHaveBeenCalledTimes(2)
+  expect(remove).toHaveBeenCalledTimes(1)
+})
+
 it('blocks double-submit, disables keep while removing, prevents repeated Enter, calls onLook after row unmount while epoch matches, and drops stale epoch replies', async () => {
   let finishRemove: (() => void) | null = null
   const removeCalls: unknown[] = []
   vi.stubGlobal('fetch', vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-    removeCalls.push(JSON.parse(String(init?.body)))
+    const written = JSON.parse(String(init?.body)) as { readonly kept_login: string }
+    removeCalls.push(written)
     return await new Promise<Response>((resolve) => {
-      finishRemove = () => resolve(json({ ok: true }))
+      finishRemove = () => resolve(json(removedFolder(written.kept_login)))
     })
   }))
 
@@ -104,7 +200,7 @@ it('blocks double-submit, disables keep while removing, prevents repeated Enter,
   function Harness() {
     const view = useModelsView({ stored: makeExample(), now: 0, mayChange: true, isBehind: false, onNavigate: () => {} })
     return html`<${ModelsContext.Provider} value=${view}>
-      <${LoginRemoval} found=${offered} id="k2" onRemoved=${onRemoved} onLook=${onLook} onKeep=${onKeep} />
+      <${LoginRemoval} found=${{ ...offered, way: { kind: 'kept_login', id: 'k2' } }} guard=${createLoginRemovalGuard()} onRemoved=${onRemoved} onLook=${onLook} onKeep=${onKeep} />
     <//>`
   }
   const rendered = render(html`<${Harness} />`)
@@ -141,7 +237,7 @@ it('blocks double-submit, disables keep while removing, prevents repeated Enter,
   function Harness2() {
     const view = useModelsView({ stored: makeExample(), now: 0, mayChange: true, isBehind: false, onNavigate: () => {} })
     return html`<${ModelsContext.Provider} value=${view}>
-      <${LoginRemoval} found=${offered} id="k3" onRemoved=${onRemoved2} onLook=${onLook2} onKeep=${vi.fn()} />
+      <${LoginRemoval} found=${{ ...offered, way: { kind: 'kept_login', id: 'k3' } }} guard=${createLoginRemovalGuard()} onRemoved=${onRemoved2} onLook=${onLook2} onKeep=${vi.fn()} />
     <//>`
   }
   const rendered2 = render(html`<${Harness2} />`)
@@ -174,7 +270,7 @@ it('refreshes LeftLogins after row collapse unmount, and avoids zombie fetches a
     return await new Promise<Response>((resolve) => {
       finishRemove = () => {
         folders = folders.filter(({ account_id: id }) => id !== body.kept_login)
-        resolve(json({ ok: true }))
+        resolve(json(removedFolder(body.kept_login)))
       }
     })
   }))
@@ -243,7 +339,7 @@ it('calls onLook after row unmount for in_use and unheard, and skips onLook for 
     function CaseHarness() {
       const view = useModelsView({ stored: makeExample(), now: 0, mayChange: true, isBehind: false, onNavigate: () => {} })
       return html`<${ModelsContext.Provider} value=${view}>
-        <${LoginRemoval} found=${offered} id=${testCase.label} onRemoved=${onRemoved} onLook=${onLook} onKeep=${vi.fn()} />
+        <${LoginRemoval} found=${offered} guard=${createLoginRemovalGuard()} onRemoved=${onRemoved} onLook=${onLook} onKeep=${vi.fn()} />
       <//>`
     }
     const rendered = render(html`<${CaseHarness} />`)

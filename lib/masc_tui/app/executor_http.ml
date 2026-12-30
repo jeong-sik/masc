@@ -143,12 +143,17 @@ let post_login_control ~wait t ~path ~body ~login_id control =
       let decode = Wire_setup_login.decode_control ~login_id control ~status:response.status in
       decode_raw_json t ~decode response.body
 
-let post_and_decode ~wait t ~path ~body ~decode =
+let post_and_decode ?expected_status ~wait t ~path ~body ~decode =
   let ep = Executor_state.current_endpoint t in
   let body_str = Yojson.Safe.to_string body in
-  match post_raw_for ~wait t ~body:body_str ep ~path with
+  match post_response_for ~wait t ~body:body_str ep ~path with
   | Error err -> Error (msg_error_of_http err)
-  | Ok raw -> decode_raw_json ~is_graphql:(is_graphql_path path) t ~decode raw
+  | Ok response ->
+      match expected_status with
+      | Some status when not (Int.equal status response.status) ->
+          Error (Msg.Decode_error "Unexpected HTTP status for this operation")
+      | None | Some _ ->
+          decode_raw_json ~is_graphql:(is_graphql_path path) t ~decode response.body
 
 (* A refusal is an answer: its body says what was wrong. *)
 let post_with_refusals ~wait t ~path ~body ~decode ~refusal =

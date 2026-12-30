@@ -719,6 +719,11 @@ let test_a_login_nothing_uses_is_removed () =
     check (list string) "it is found on the computer" [ "one" ] (kept ());
     let status, answer = removing_a_login route "one" in
     check int (Yojson.Safe.to_string answer) 200 status;
+    check bool "removal committed" true Json.(member "ok" answer |> to_bool);
+    check string "only the home" "account_home" Json.(member "removed" answer |> to_string);
+    check string "the service, not its directory name" "claude-code"
+      Json.(member "service" answer |> to_string);
+    check string "the login" "one" Json.(member "kept_login" answer |> to_string);
     check (list string) "it is found no more" [] (kept ());
     check bool "its folder is gone" false (Sys.file_exists folder);
     check
@@ -731,7 +736,9 @@ let test_a_login_nothing_uses_is_removed () =
        |> List.map (fun (row : Masc_test_deps.Audit_rows.row) ->
          Yojson.Safe.to_string row.details, row.outcome = Audit_log.Success));
     check string "the settings are as they were" file (on_disk ());
-    check int "nor can it go twice" 404 (fst (removing_a_login route "one")))
+    let status, again = removing_a_login route "one" in
+    check int "nor can it go twice" 404 status;
+    check bool "no removal receipt on a refusal" true (Json.member "removed" again = `Null))
 ;;
 
 let test_a_login_an_account_uses_stays () =

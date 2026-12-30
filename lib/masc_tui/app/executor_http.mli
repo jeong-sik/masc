@@ -41,7 +41,7 @@ val post_login_control :
   Masc_tui_protocol.Wire_setup_login.control ->
   (unit, Masc_tui_store.Msg.http_error) result
 
-val post_and_decode : wait:Masc_tui_store.Cmd.post_wait -> Executor_state.t -> path:String.t -> body:Yojson.Safe.t -> decode:(Yojson.Safe.t -> ('a, string) result) -> ('a, Masc_tui_store.Msg.http_error) result
+val post_and_decode : ?expected_status:int -> wait:Masc_tui_store.Cmd.post_wait -> Executor_state.t -> path:String.t -> body:Yojson.Safe.t -> decode:(Yojson.Safe.t -> ('a, string) result) -> ('a, Masc_tui_store.Msg.http_error) result
 
 val post_with_refusals :
   wait:Cmd.post_wait ->

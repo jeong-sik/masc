@@ -27,7 +27,8 @@ val login_took :
   attempt:int -> Wire_setup_login.setup_login_input -> (unit, Say.t) result -> step
 (** Whether what was written reached the client. *)
 
-val login_removed : attempt:int -> service:string -> (unit, Say.t) result -> step
+val login_removed :
+  attempt:int -> (Wire_model_kept_login.removed, Say.t) result -> step
 (** One no account was on, or what kept the server from removing it. The list is
     read again either way: it may be gone by now, or somebody connected it. *)
 

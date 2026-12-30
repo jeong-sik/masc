@@ -1048,11 +1048,32 @@ let test_a_login_no_account_is_on () =
     [ Remove_login { attempt = 1; service = "codex"; login = "codex-2" } ]
     sent;
   let why = Say.literal "an account is on it" in
-  let answered = Models_joining.login_removed ~attempt:1 ~service:"codex" (Error why) in
+  let answered = Models_joining.login_removed ~attempt:1 (Error why) in
   let after, sent = answered store in
   Alcotest.check requests "the list is read again, whatever came of it" [ Connections ] sent;
   Alcotest.(check bool) "with what kept it here" true (after.told = Some why);
+  let initial = Model.initial ~auth_session:Rbac.admin_session () in
+  let m = { initial with runtime = { initial.runtime with models = store } } in
+  let missing = Msg.Http_error { status = 404; body = ""; api_error = None } in
+  let post result = Update_models.login_removed ~now:Clock.Mono.zero ~attempt:1 result m in
+  let not_found, _ = post (Error missing) in
+  Alcotest.(check bool) "an HTTP 404 is a refusal, not a removal" true
+    (not_found.runtime.models.told = Some (Msg.http_error_reason missing));
+  let lost, _ = post (Error (Msg.Decode_error "broken reply")) in
+  let matched, _ =
+    post
+      (Wire_model_kept_login.decode_removed ~service:"codex" ~login:"codex-2"
+        (`Assoc [ "ok", `Bool true; "service", `String "codex";
+                  "kept_login", `String "codex-2"; "removed", `String "account_home" ])
+       |> Result.map_error (fun why -> Msg.Decode_error why))
+  in
+  Alcotest.(check bool) "unknown and refused are both distinct from success" true
+    (Option.is_some matched.runtime.models.told
+     && lost.runtime.models.told <> matched.runtime.models.told
+     && not_found.runtime.models.told <> matched.runtime.models.told);
   let closed, _ = press [ escape ] store in
+  Alcotest.(check bool) "a late removal cannot write into the next panel" true
+    (fst (answered closed) == closed);
   Alcotest.check requests "but not when nobody looks at it any more" []
     (snd (answered closed));
   let own, _ = press (letters "me@example") list in

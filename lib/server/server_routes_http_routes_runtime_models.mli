@@ -17,7 +17,9 @@
     [POST /api/v1/runtime/models/logins/remove] takes a [kept_login] of a
     [service] off this computer unless an account uses it
     ({!Server_setup_unused_accounts.remove_login}). The settings stay as they
-    are, so it takes no revision and has no [undo].
+    are, so it takes no revision and has no [undo]. Success names the
+    [service] and [kept_login] whose [account_home] was removed. It makes
+    no claim about a keychain or sessions on the service.
 
     The others write nothing.
 

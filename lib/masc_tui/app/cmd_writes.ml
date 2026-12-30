@@ -167,8 +167,12 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       say (Reply_model_account_key { attempt; result })
   | Post_model_login { attempt; request; _ } ->
       say (Reply_model_login { attempt; request; result = ack () })
-  | Post_model_login_removal { attempt; service; login = _ } ->
-      say (Reply_model_login_removal { attempt; service; result = ack () })
+  | Post_model_login_removal { attempt; service; login } ->
+      let result =
+        Executor_http.post_and_decode ~expected_status:200 ~wait t ~path ~body
+          ~decode:(Wire_model_kept_login.decode_removed ~service ~login)
+      in
+      say (Reply_model_login_removal { attempt; result })
   | Post_model_listing { account } ->
       let result =
         read_refusals Wire_model_listing.decode ~refusal:(fun _ ->

@@ -49,7 +49,13 @@ val expected_revision :
 val request_of_body : string -> (request, string) result
 (** The keys of one account beside the revision, or [accounts] and [changes]. *)
 
-val kept_login_of_body : string -> (Runtime_account_home_layout.client * string, string) result
+type kept_login =
+  { client : Runtime_account_home_layout.client
+  ; service : Runtime_service.t
+  ; account_id : string
+  }
+
+val kept_login_of_body : string -> (kept_login, string) result
 (** A login made through masc: the client that signed in and the account id its
     folder has. masc keeps the logins of Claude Code and Codex; any other
     service is an error. *)

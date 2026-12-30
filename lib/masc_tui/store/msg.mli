@@ -495,8 +495,7 @@ type http_reply =
     }
   | Reply_model_login_removal of {
       attempt : int;
-      service : string;
-      result : (unit, http_error) result;
+      result : (Wire_model_kept_login.removed, http_error) result;
     }
   | Reply_model_listing of {
       account : string;

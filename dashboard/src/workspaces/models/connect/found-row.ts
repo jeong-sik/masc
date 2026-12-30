@@ -113,7 +113,7 @@ export function FoundRow({ session, found, service }: {
       <${OutcomeLines} outcome=${state.outcome} isWaiting=${isWaiting} />
       ${isRemoving && found.way.kind === 'kept_login' && html`
         <${LoginRemoval}
-          found=${found} id=${found.way.id} onRemoved=${() => setRemoval('removed')} onKeep=${() => setRemoval('kept')}
+          found=${found} guard=${session.loginRemoval} onRemoved=${() => setRemoval('removed')} onKeep=${() => setRemoval('kept')}
           onLook=${() => { flow.forgetLogin(serviceRow(found)); void session.lookAgain() }}
         />
       `}

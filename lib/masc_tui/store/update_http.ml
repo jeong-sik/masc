@@ -203,8 +203,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_models.login_took ~now ~attempt request result m
   | Msg.Reply_model_login_state { attempt; login; result } ->
       Update_models.login_known ~now ~attempt ~login result m
-  | Msg.Reply_model_login_removal { attempt; service; result } ->
-      Update_models.login_removed ~now ~attempt ~service result m
+  | Msg.Reply_model_login_removal { attempt; result } ->
+      Update_models.login_removed ~now ~attempt result m
   | Msg.Reply_model_listing { account; result } ->
       Update_models.listed ~now ~account result m
   | Msg.Reply_setup_inventory result ->

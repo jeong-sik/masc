@@ -4,6 +4,7 @@ import { signal, type ReadonlySignal } from '@preact/signals-react'
 import { sessionEpoch } from '../../../core/auth'
 import { createConnectFlow, type ConnectFlow, type FlowServer } from './connect-flow'
 import type { ConnectableService, Connections, Found, FoundWay, fetchConnections, OwnServer } from './connections-read'
+import { loginRemovalForSession, type LoginRemovalGuard } from './kept-logins'
 import { tellMissed } from './opening'
 import { plain } from '../model-groups'
 
@@ -17,6 +18,7 @@ export interface Look {
 
 export interface ConnectSession {
   readonly flow: ConnectFlow
+  readonly loginRemoval: LoginRemovalGuard
   readonly look: ReadonlySignal<Look>
   /** The row that is unfolded, by its key. */
   readonly unfolded: ReadonlySignal<string | null>
@@ -66,6 +68,7 @@ export function inPlace(before: readonly Found[], after: readonly Found[], isHel
 export function openConnectSession(server: FlowServer, fetch: typeof fetchConnections, first: string | null = null, account: string | null = null): ConnectSession {
   const look = signal<Look>({ connections: null, isLooking: false, trouble: null })
   const unfolded = signal(first)
+  const loginRemoval = loginRemovalForSession()
   let looking: AbortController | null = null
   let closed = false
   const epoch = sessionEpoch.peek()
@@ -95,9 +98,12 @@ export function openConnectSession(server: FlowServer, fetch: typeof fetchConnec
     const mine = new AbortController()
     looking = mine
     look.value = { ...look.peek(), isLooking: true, trouble: null }
+    const confirmRemoval = loginRemoval.confirmAfterRead()
     const read = await fetch(mine.signal)
     if (closed || looking !== mine || sessionEpoch.peek() !== epoch) return
     const { connections } = look.peek()
+    if (read.ok) confirmRemoval(read.value.found.flatMap(({ service, way }) =>
+      way.kind === 'kept_login' ? [{ service, id: way.id }] : []))
     // A service that is not among those to connect is a server of one's own.
     if (read.ok && connections === null && first !== null && !read.value.services.some((service) => serviceRow(service) === first)) unfolded.value = OWN_SERVER_ROW
     look.value = read.ok
@@ -111,6 +117,7 @@ export function openConnectSession(server: FlowServer, fetch: typeof fetchConnec
 
   return {
     flow,
+    loginRemoval,
     look,
     unfolded,
     account,

@@ -199,6 +199,12 @@ let client_of_logins (row : Services.t) =
   | Acp _ | Http _ -> Error ("masc keeps no logins of " ^ row.label ^ ".")
 ;;
 
+type kept_login =
+  { client : Runtime_account_home_layout.client
+  ; service : Runtime_service.t
+  ; account_id : string
+  }
+
 let kept_login_of_body body =
   let* body = Server_json_object_body.fields body in
   let json = `Assoc body in
@@ -206,7 +212,7 @@ let kept_login_of_body body =
   let* row = Result.bind (nonempty json "service") service_named in
   let* client = client_of_logins row in
   let+ account_id = nonempty json "kept_login" in
-  client, account_id
+  { client; service = row.service; account_id }
 ;;
 
 let name_of_target = function

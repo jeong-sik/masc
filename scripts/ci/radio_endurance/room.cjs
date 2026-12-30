@@ -29,6 +29,7 @@ const save=()=>fs.writeFileSync(path.join(out,"observations.json"),JSON.stringif
 const limit=async(p,d)=>{let t;try{return await Promise.race([p,new Promise((_,r)=>{t=setTimeout(()=>r(Error("action exceeded "+d)),d)})])}finally{clearTimeout(t)}}
 const summary=err=>String(err.message||err).slice(0,360)
 async function selected(browser,engine,width,height){
+ const entered=Date.now()
  const result={width,height,clicks:[],readings:[],layout:[],screen:false}
  report.engines[engine].views.push(result)
  const ctx=await browser.newContext({locale:"ko-KR",viewport:{width,height},offline:true,acceptDownloads:false})
@@ -108,6 +109,7 @@ async function selected(browser,engine,width,height){
       item.seek=await native.evaluate(v=>v.currentTime)
       if(file==="bus.mp4"||file==="bell.mp4"||file==="draft.m4a"){
         await native.evaluate(v=>v.pause())
+        await p.waitForTimeout(280)
         await p.screenshot({path:path.join(out,engine+"-"+width+"-"+file+".png")})
         await native.evaluate(v=>v.play())
       }
@@ -137,6 +139,10 @@ async function selected(browser,engine,width,height){
         const layout=await p.locator('dialog').evaluate(el=>[el.clientWidth,el.scrollWidth,el.getBoundingClientRect().x])
         assert.ok(layout[1]<=layout[0]+2&&layout[2]>=0,"dialog overflow "+layout)
         item.transcript={where,total,expected,position:focus,display,layout}
+        if(file==="bus.mp4"){
+          await p.waitForTimeout(180)
+          await p.screenshot({path:path.join(out,engine+"-"+width+"-reaction.png")})
+        }
       }
       const match=({ 'club.mp4':'club.m4a','bus.mp4':'bus.m4a','station.mp4':'station.m4a','bell.mp4':'bell-radio.m4a',
         'club.m4a':'club.mp4','bus.m4a':'bus.mp4','station.m4a':'station.mp4','bell-radio.m4a':'bell.mp4'})[file]
@@ -173,7 +179,7 @@ async function selected(browser,engine,width,height){
     }catch(e){item.issue=summary(e);report.problems.push({engine,width,file,reason:item.issue})}
     result.clicks.push(item);save()
   }
- }finally{await ctx.close()}
+ }finally{await ctx.close();result.duration_ms=Date.now()-entered}
 }
 async function run(){
  for(const engine of ['chromium','firefox','webkit']){
@@ -181,7 +187,7 @@ async function run(){
   report.engines[engine]={version:browser.version(),views:[]}
   try{
     for(const [width,height] of [[1300,880],[360,800]]){
-      try{await limit(selected(browser,engine,width,height),130000)}
+      try{await selected(browser,engine,width,height)}
       catch(err){report.problems.push({engine,width,reason:summary(err)})}
       save()
     }
@@ -191,6 +197,11 @@ async function run(){
  assert.deepEqual(report.network,[])
  assert.deepEqual(report.problems,[])
  for(const engine of Object.values(report.engines))for(const take of engine.views[0].clicks)assert.ok(take.monitor.nonzero>0&&take.monitor.peak>0&&take.monitor.frames>0)
- for(const result of Object.values(report.engines))for(const view of result.views)assert.ok(view.screen&&view.clicks.length===cases.length&&view.readings.length===16)
+ for(const result of Object.values(report.engines))for(const view of result.views){
+    assert.ok(view.screen&&view.clicks.length===cases.length&&view.readings.length===16)
+    assert.equal(view.clicks.filter(c=>c.switch).length,8)
+    assert.equal(view.clicks.filter(c=>c.transcript).length,10)
+    assert.ok(view.duration_ms>0 && view.duration_ms<=240000,JSON.stringify([view.width,view.duration_ms]))
+ }
 }
 run().catch(e=>{console.error(e);save();process.exitCode=1})

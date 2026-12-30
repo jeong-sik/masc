@@ -572,6 +572,18 @@ button.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--
 
 .mg-atlas-offscreen-list .mg-tree-pages button { min-block-size: 2rem; padding-inline: 0.18rem; }
 
+:root[data-mobile="true"] .mg-atlas-offscreen-list .mg-tree-pages {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:root[data-mobile="true"] .mg-atlas-offscreen-list .mg-tree-pages > span:not([role]) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr));
+}
+
+:root[data-mobile="true"] .mg-atlas-offscreen-list .mg-tree-pages button {
+  min-block-size: var(--mobile-touch-target-min);
+}
+
 .mg-atlas-contributors {
   fill: none;
   stroke: var(--atlas-lilac);

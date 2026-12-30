@@ -94,13 +94,14 @@
   --idle-border: var(--line-2);
   --shadow-1: 0 1px 2px light-dark(oklch(0.200 0.010 70 / 0.08), oklch(0 0 0 / 0.28)), 0 1px 3px light-dark(oklch(0.200 0.010 70 / 0.06), oklch(0 0 0 / 0.20)), inset 0 1px 0 light-dark(oklch(1 0 0 / 0.65), oklch(1 0 0 / 0.05));
   --shadow-2: 0 2px 4px light-dark(oklch(0.200 0.010 70 / 0.08), oklch(0 0 0 / 0.24)), 0 8px 20px light-dark(oklch(0.200 0.010 70 / 0.12), oklch(0 0 0 / 0.42)), inset 0 1px 0 light-dark(oklch(1 0 0 / 0.72), oklch(1 0 0 / 0.06));
+  --lk-card-pad: var(--sp-5);
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
   box-sizing: border-box;
-  width: 372px;
+  width: min(372px, calc(100% - 24px));
   max-height: calc(100% - 24px);
-  padding: var(--sp-5);
+  padding: var(--lk-card-pad);
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-padding-bottom: 4.5rem;
@@ -119,11 +120,11 @@
 }
 
 .lk-card[data-kind="flow"] {
-  width: 440px;
+  width: min(440px, calc(100% - 24px));
 }
 
 .lk-card[data-kind="ask"] {
-  width: 500px;
+  width: min(500px, calc(100% - 24px));
 }
 
 .lk-card :is(p, h2, h3, ul, dl, dd, figure, blockquote):not(.markdown-content *) {
@@ -537,9 +538,9 @@
 /* The way on stays in reach while a long card scrolls. */
 .lk-card > .lk-foot {
   position: sticky;
-  bottom: calc(var(--sp-5) * -1);
-  margin: calc(var(--sp-4) * -1) calc(var(--sp-5) * -1) calc(var(--sp-5) * -1);
-  padding: var(--sp-5) var(--sp-5) var(--sp-5);
+  bottom: calc(var(--lk-card-pad) * -1);
+  margin: calc(var(--sp-4) * -1) calc(var(--lk-card-pad) * -1) calc(var(--lk-card-pad) * -1);
+  padding: var(--sp-5) var(--lk-card-pad) var(--lk-card-pad);
   background: linear-gradient(transparent, var(--lk-card) var(--sp-4));
 }
 
@@ -567,4 +568,12 @@
   flex: 1 1 0;
   min-width: 0;
   font-size: var(--fs-12);
+}
+
+:root[data-mobile="true"] .lk-card {
+  --lk-card-pad: var(--sp-3);
+}
+
+:root[data-mobile="true"] .lk-keepers {
+  grid-template-columns: minmax(0, 1fr);
 }

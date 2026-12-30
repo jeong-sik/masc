@@ -454,9 +454,11 @@
 
 .pulse-attn-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
   flex-shrink: 0;
+  max-width: 100%;
 }
 
 /* Company fleet groups */
@@ -627,6 +629,7 @@
 
 .pulse-goal-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
@@ -667,6 +670,7 @@
 
 .pulse-goal-badges {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-1);
   flex-shrink: 0;
@@ -692,10 +696,16 @@
   background: var(--bg-1);
 }
 
-:where(:root[data-mobile="true"]) {
-  .pulse-digest-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+:root[data-mobile="true"] .pulse-digest-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:root[data-mobile="true"] .pulse-goal-title {
+  flex: 1 1 10rem;
+}
+
+:root[data-mobile="true"] .pulse-goal-badges {
+  max-width: 100%;
 }
 
 .pulse-kv-grid {
@@ -703,6 +713,12 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-2);
   min-width: 0;
+}
+
+@media (max-width: 380px) {
+  .pulse-kv-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .pulse-kv {

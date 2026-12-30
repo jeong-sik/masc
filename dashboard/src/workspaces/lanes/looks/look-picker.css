@@ -54,6 +54,11 @@
   animation: lk-arrive var(--t-fast) var(--ease-out);
 }
 
+.lk-looks[data-compact="true"] {
+  width: calc(100% - 2 * var(--lk-edge));
+  grid-template-columns: repeat(var(--lk-in-a-row), minmax(0, 1fr));
+}
+
 .lk-look {
   position: relative;
   display: grid;
@@ -105,6 +110,7 @@
   font-size: var(--fs-16);
   font-weight: 700;
   line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 .lk-look small {

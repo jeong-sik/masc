@@ -192,6 +192,13 @@
   pointer-events: none;
 }
 
+.ap-shell[data-dive="true"] .db-room:not(:has(> .db-beam:not([data-beside]))) .db-foot,
+.db-room:fullscreen .db-foot {
+  height: calc(76px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-sizing: border-box;
+}
+
 .db-foot > * {
   grid-area: 1 / 1;
 }

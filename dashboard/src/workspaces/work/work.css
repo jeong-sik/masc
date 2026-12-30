@@ -382,9 +382,15 @@
 
 /* A decision's note gives way to the chips: it takes at most half the row and
    cuts its text short. */
-:where(:root[data-mobile="true"]) .wk-toolbar > .wk-toolbar-end {
-  flex: none;
+:root[data-mobile="true"] .wk-toolbar > .wk-toolbar-end {
+  flex: 0 1 auto;
   max-width: 50%;
+  overflow: hidden;
+}
+
+:root[data-mobile="true"] .wk-toolbar > .wk-toolbar-end > * {
+  max-width: 100%;
+  min-width: 0;
 }
 
 .wk-chip:disabled {

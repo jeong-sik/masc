@@ -76,7 +76,7 @@
 
 /* It covers what scrolls under it, and not the lead beside it. */
 .lk-card > .lk-foot {
-  margin-inline: -20px -23px;
+  margin-inline: -20px calc(1px - var(--lk-card-pad));
   padding-inline-start: 20px;
 }
 
@@ -106,7 +106,7 @@
   position: relative;
   flex: none;
   min-height: 84px;
-  margin: -24px -24px 0 -20px;
+  margin: calc(var(--lk-card-pad) * -1) calc(var(--lk-card-pad) * -1) 0 -20px;
   padding: 14px 20px 14px 22px;
   border-bottom: 6px solid var(--lead);
   /* Paint the pane as part of the image. A separate opaque background

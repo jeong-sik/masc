@@ -449,3 +449,11 @@
 :root[data-mobile="true"] :is(.lh-arch-btn, .lh-mode-btn, .lh-ai-btn, .lh-reset-btn) {
   min-height: var(--mobile-touch-target-min);
 }
+
+:root[data-mobile="true"] .lh-mode-row {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:root[data-mobile="true"] .lh-cover-grid--12 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}

@@ -411,6 +411,7 @@
 
 .kn-pane-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
@@ -493,10 +494,15 @@
 
 .kn-row-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
   min-width: 0;
+}
+
+.kn-row-btn .kn-row-top {
+  flex-wrap: nowrap;
 }
 
 .kn-row-title {
@@ -507,6 +513,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+
+.kn-row-btn .kn-row-title {
+  flex: 1 1 0%;
 }
 
 .kn-row-meta {
@@ -753,9 +763,15 @@
 
 .kn-scripts-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
+}
+
+.kn-scripts-bar > span {
+  flex: 1 1 16rem;
+  min-width: 0;
 }
 
 .kn-scripts-bar > button {
@@ -880,6 +896,20 @@
 }
 .kn-btn-warn:hover:not(:disabled) { background: var(--button-warn-bg-hover); }
 .kn-btn-warn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+:root[data-mobile="true"] .kn-grid-2 {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:root[data-mobile="true"] .kn-board-filter-bar > .kn-toolbar {
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+}
+
+:root[data-mobile="true"] .kn-board-filter-bar > .kn-hearth-select {
+  flex: 1 1 100%;
+  max-width: none;
+}
 
 :where(:root[data-mobile="true"]) {
   .kn-root {

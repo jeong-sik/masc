@@ -322,3 +322,11 @@
   .wk-direct-directions { grid-template-columns: minmax(0, 1fr); width: auto; }
   .wk-direct-direction { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
 }
+
+@container (max-width: 420px) {
+  .wk-comparison-pair { grid-template-columns: minmax(0, 1fr); }
+}
+
+:root[data-mobile="true"] .wk-comparison-pair {
+  grid-template-columns: minmax(0, 1fr);
+}

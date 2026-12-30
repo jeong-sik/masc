@@ -365,6 +365,16 @@
   }
 }
 
+@container db-room (width < 520px) {
+  .db-drawn {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+:root[data-mobile="true"] .db-drawn {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 @media (forced-colors: active) {
   .db-branch-badge {
     border: 1px solid CanvasText;

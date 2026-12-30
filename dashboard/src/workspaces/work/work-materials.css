@@ -1,9 +1,11 @@
 .work-materials-header,
 .work-material-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
+  min-width: 0;
 }
 
 .work-materials-header {

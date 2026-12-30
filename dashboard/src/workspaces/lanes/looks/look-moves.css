@@ -94,12 +94,16 @@
 
 /* Many options stand side by side, so that all of them are in sight. */
 .lk-card:has(.lk-senders[data-many]) {
-  width: 460px;
+  width: min(460px, calc(100% - 24px));
 }
 
 .lk-senders[data-many] .lk-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+:root[data-mobile="true"] .lk-senders[data-many] .lk-options {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 /* ── What came of a move ──────────────────────────────────────────── */

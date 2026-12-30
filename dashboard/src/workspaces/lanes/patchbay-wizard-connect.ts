@@ -351,26 +351,46 @@ async function addToModule(
 
 /** Reconciliation observes the original write without attempting another mutation. */
 export async function observePendingTrigger(
-  pending: PendingTrigger, checked: CheckedDraft, inventory: WizardInventory,
-): Promise<boolean> {
+  pending: PendingTrigger, checked: Pick<CheckedDraft, 'spec' | 'webhookId'>,
+  inventory: WizardInventory, refreshId: number | undefined,
+): Promise<'observed' | 'not_applied' | 'changed' | 'unknown'> {
   const { change, installationId, runId } = pending
   const fileName = change.mode === 'create' ? change.fileName : change.from.fileName
-  const path = change.mode === 'save' ? change.from.sourcePath : inventory.declarations.find(
-    declaration => declaration.installationId === installationId && declaration.fileName === fileName,
-  )?.sourcePath
-  if (path === undefined) return false
+  const listed = inventory.declarations.find(declaration => declaration.fileName === fileName)
+  const path = change.mode === 'save' ? change.from.sourcePath : listed?.sourcePath
+  if (path === undefined) {
+    const fresh = !inventory.loading && inventory.read?.complete === true
+      && refreshId !== undefined && inventory.read.id >= refreshId
+    if (!fresh) return 'unknown'
+    return inventory.declarations.some(declaration => declaration.installationId === installationId)
+      ? 'changed' : 'not_applied'
+  }
 
   const read = await readDeclaration(path)
-  if (!read.ok) return false
+  if (!read.ok) return 'unknown'
   const document = read.value
   const { spec, webhookId } = checked
   const port = spec.direction === 'inbound' ? spec.outputId : spec.actionId
-  return document.fileName === fileName && document.installationId === installationId
+  if (document.fileName === fileName && document.installationId === installationId
     && document.sourceText === change.sourceText && document.runId === runId
     && document.enabled === true && document.messages.length === 0
     && document.webhookPorts?.some(binding =>
       binding.id === webhookId && binding.direction === spec.direction && binding.port === port,
-    ) === true
+    ) === true) return 'observed'
+  if (change.mode === 'save' && document.sourceRevision === change.from.sourceRevision
+    && document.sourceText === change.from.sourceText) return 'not_applied'
+  return 'changed'
+}
+
+export async function retryPendingTrigger(pending: PendingTrigger): Promise<string> {
+  const outcome = await writeDeclaration(pending.change)
+  switch (outcome.kind) {
+    case 'confirmed': return '서버가 다시 보낸 저장을 확인했습니다. 현재 선언을 확인해 주세요.'
+    case 'refused': return outcome.error.message
+    case 'recheck':
+    case 'unknown': return outcome.message
+    case 'stale': return '현재 선언을 다시 확인해 주세요.'
+  }
 }
 
 /** The rack around the wizard. */

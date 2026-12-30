@@ -44,7 +44,7 @@ import {
 import { AddonWebhooksPanel } from '../runtime/addon-webhooks-panel'
 import { PatchbayTriggerLogsPanel } from './patchbay-trigger-logs'
 import { PatchbayWebhookTunnelStrip } from './patchbay-webhook-tunnel-strip'
-import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
+import { PatchbayTriggerWizard, type WizardRecovery } from './patchbay-trigger-wizard'
 import type { WizardGroupOption } from './patchbay-wizard-draft'
 import type {
   WizardPatchActionOutcome,
@@ -153,6 +153,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   const [drawerTab, setDrawerTab] = useState<PatchbayWebhooksDrawerTab>(props.initialTab ?? 'webhooks')
   const tabSyncKey = open && props.initialTab !== undefined ? `${props.initialTab}|${props.tabRequestSeq ?? 0}` : null
   const [wizardChoice, setWizardChoice] = useState(props.initialChoiceId)
+  const wizardRecovery = useRef<WizardRecovery | null>(null)
   // Saving selects a module for management and logs. Only navigation or an
   // explicit module choice can ask the next trigger to reuse its wiring.
   const [wizardInstallation, setWizardInstallation] = useState(selectedInstallationId)
@@ -186,7 +187,10 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   }
   useEffect(() => {
     let epoch = currentSessionEpoch()
-    const clear = () => setSignalArgs({})
+    const clear = () => {
+      wizardRecovery.current = null
+      setSignalArgs({})
+    }
     const unsubscribe = sessionEpoch.subscribe((next) => {
       if (next !== epoch) clear()
       epoch = next
@@ -601,6 +605,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
             <div className="ap-error" role="alert">목록을 불러오지 못했습니다: ${props.error}</div>
           `}
           <${PatchbayTriggerWizard}
+            recoveryRef=${wizardRecovery}
             declarations=${declarations}
             loading=${props.loading}
             preferredInstallationId=${wizardInstallation}

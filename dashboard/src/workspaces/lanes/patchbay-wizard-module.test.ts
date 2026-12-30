@@ -83,18 +83,24 @@ describe('the module that the wizard writes to', () => {
     expect(requestedUrls).not.toContain('/api/v1/lane-addons/package-catalog')
   })
 
-  it.each(['wrong operation', 'other source', 'other run', 'other port', 'disk', 'owner', 'withheld'])(
+  it.each(['wrong operation', 'other source', 'other run', 'other port', 'disk', 'owner', 'withheld', 'not applied'])(
     'stops before credentials and wiring when creation needs verification (%s)', async issue => {
       const edited = triggerEditor()
       const writes: string[] = []
-      const refresh = vi.fn()
+      const refresh = vi.fn(() => 2)
       const wire = vi.fn()
       const select = vi.fn()
+      const requests: string[] = []
+      let failRead = issue === 'disk'
       let published: { file_name: string; source_path: string; source_text: string; installation_id: string } | undefined
       globalThis.fetch = async (input, init) => {
         const url = String(input)
         if (init?.method !== 'POST') {
           if (published && url.endsWith(`?source_path=${encodeURIComponent(published.source_path)}`)) {
+            if (failRead) {
+              failRead = false
+              return jsonResponse({}, 503)
+            }
             return jsonResponse({
               ...published, source_revision: 'b'.repeat(64), enabled: true, run_id: 'default',
               binding: { sources: [] }, webhook_ports: edited.ports, validation: { valid: true, messages: [] },
@@ -105,7 +111,9 @@ describe('the module that the wizard writes to', () => {
         writes.push(url)
         if (url.endsWith('/declaration/edit')) return edited.edit(init)
         if (!url.endsWith('/declaration')) return jsonResponse({}, 400)
+        requests.push(String(init.body))
         const body = JSON.parse(String(init.body))
+        if (issue === 'not applied' && requests.length === 1) return jsonResponse({})
         published = {
           file_name: body.file_name, source_path: `/cfg/lane-addons/${body.file_name}`,
           source_text: body.source_text, installation_id: body.file_name.slice(0, -5),
@@ -127,8 +135,10 @@ describe('the module that the wizard writes to', () => {
           application: 'pending_reconciliation',
         })
       }
-      const wizard = (declarations: readonly WebhookDeclarationInventory[]) =>
+      const recoveryRef = { current: null }
+      const wizard = (declarations: readonly WebhookDeclarationInventory[], complete = false) =>
         html`<${PatchbayTriggerWizard} declarations=${declarations} keepers=${['maker']} groups=${[]}
+          inventoryRead=${{ id: 2, complete }} recoveryRef=${recoveryRef}
           onSelectInstallation=${select} onRefreshAll=${refresh} onWireCable=${wire} />`
       const view = render(wizard([]))
       await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp')) })
@@ -142,6 +152,14 @@ describe('the module that the wizard writes to', () => {
       const verify = () => act(async () => { fireEvent.click(view.getByRole('button', { name: '저장한 선언 확인' })) })
       await verify()
       expect(view.getByTestId('pb-wiz-pending')).toBeTruthy()
+      expect(view.queryByRole('button', { name: '같은 파일에 다시 저장' })).toBeNull()
+      if (issue === 'not applied') {
+        view.rerender(html`<div />`)
+        view.rerender(wizard([], true))
+        await verify()
+        await act(async () => { fireEvent.click(view.getByRole('button', { name: '같은 파일에 다시 저장' })) })
+        expect(requests).toEqual([requests[0], requests[0]])
+      }
       if (!published) throw new Error('expected the first write to publish a declaration')
       view.rerender(wizard([{
         ...multiPortWebhookDecl,
@@ -149,10 +167,18 @@ describe('the module that the wizard writes to', () => {
         sourceRevision: 'b'.repeat(64),
       }]))
       await verify()
+      if (issue === 'disk') {
+        expect(view.getByTestId('pb-wiz-pending')).toBeTruthy()
+        expect(view.queryByRole('button', { name: '같은 파일에 다시 저장' })).toBeNull()
+        await verify()
+      }
       expect(view.getByTestId('pb-wiz-observed').textContent).toContain(published.installation_id)
       expect(select).toHaveBeenCalledWith(published.installation_id)
       expect(wire).not.toHaveBeenCalled()
-      expect(writes).toEqual(['/api/v1/lane-addons/declaration/edit', '/api/v1/lane-addons/declaration'])
+      expect(writes).toEqual([
+        '/api/v1/lane-addons/declaration/edit', '/api/v1/lane-addons/declaration',
+        ...(issue === 'not applied' ? ['/api/v1/lane-addons/declaration'] : []),
+      ])
     },
   )
 

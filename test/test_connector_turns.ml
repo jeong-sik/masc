@@ -2446,6 +2446,8 @@ let () =
         ; case "a waiting reply follows handed-over decisions" (test_approval_handoff `Handover)
         ; case "a failed request follows retained decisions"
             (test_approval_handoff (`Failure Keeper_chat_operation.Delivery_failed))
+        ; case "a restart leaves retained decisions with the next turn"
+            (test_approval_handoff (`Failure Keeper_chat_operation.Interrupted_by_restart))
         ; case "a cancelled request does not follow retained decisions"
             (test_approval_handoff (`Failure Keeper_chat_operation.Turn_cancelled))
         ; case "a request cancelled while queued keeps no follow-up"

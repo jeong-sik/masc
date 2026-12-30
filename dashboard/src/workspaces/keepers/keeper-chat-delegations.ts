@@ -190,7 +190,7 @@ function Evidence({ source, successor = false }: { readonly source: DelegationSo
     `}
     ${data && follow && html`
       ${!handoff ? html`<span role="alert">승인 후속 기록을 확인할 수 없습니다.</span>` : html`
-        ${handoff.pending && html`<span role="status">후속 턴을 확인하지 못한 승인 요청이 있습니다.</span>`}
+        ${handoff.pending && html`<span role="status">후속 턴을 확인하지 못한 승인 요청이 있습니다. 승인 처리 후 위임 기록을 새로고침하세요.</span>`}
         ${handoff.turns.length > 0 && html`<div>승인 요청에 대한 결정을 받은 턴</div>`}
         ${handoff.turns.map(hit => html`<${ApprovalTurn} key=${hit.turnRef} turn=${hit.turnRef} source=${source} />`)}
       `}

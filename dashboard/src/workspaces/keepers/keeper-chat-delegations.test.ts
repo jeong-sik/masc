@@ -159,7 +159,7 @@ describe('following a delegation at the original reply', () => {
     await waitFor(() => expect(observerConnected.value).toBe(true))
     const source = { keeper: 'alpha', turn, epoch: currentSessionEpoch(), openTurn: vi.fn(), followApproval: true }
     const screen = render(html`<${KeeperChatDelegations} source=${source} />`)
-    await screen.findByText('후속 턴을 확인하지 못한 승인 요청이 있습니다.')
+    await screen.findByText(/후속 턴을 확인하지 못한 승인 요청/)
     await act(async () => {
       const ready = new Promise<void>(resolve => {
         const off = subscribeObserverFrames(() => { off(); resolve() })

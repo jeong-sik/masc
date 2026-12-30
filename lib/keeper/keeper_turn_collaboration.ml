@@ -225,6 +225,10 @@ let unavailable ~keeper_name reason =
   Log.Keeper.debug ~keeper_name "approval follow-up unavailable: %s" reason;
   None
 
+let unreadable ~keeper_name source =
+  Log.Keeper.warn ~keeper_name "approval follow-up could not read %s" source;
+  None
+
 (* A caller can have other replies on the same turn. Only a unique
    pre-approval reply selects a request. No operation id comes from the
    browser, and the text of the reply never enters the join. *)
@@ -269,7 +273,7 @@ let receiving_turns ~config ~keeper_name ~turn_ref approval_ids =
     Log_turn.fold ~path ~keeper_name ~init:([], approval_ids, false) ~f:visit
   in
   match error with
-  | Some _ -> unavailable ~keeper_name "cannot read the turn log"
+  | Some _ -> unreadable ~keeper_name "the turn log"
   | None when not found -> unavailable ~keeper_name "original turn no longer present"
   | None -> Some { turns; pending = pending <> [] }
 
@@ -282,7 +286,7 @@ let approval_handoff ~config ~reads_keeper view =
     let* messages =
       match Keeper_chat_store.load_turn_replies_result ~base_dir:base_path ~keeper_name ~turn_ref with
       | Ok messages -> Some messages
-      | Error _ -> unavailable ~keeper_name "cannot read the reply"
+      | Error _ -> unreadable ~keeper_name "the reply"
     in
     let* operation_id = waiting_request ~keeper_name messages in
     let path = Keeper_chat_operation_store.path_for_keeper
@@ -291,7 +295,7 @@ let approval_handoff ~config ~reads_keeper view =
       match Keeper_chat_operation_inspection.inspect_request_approvals ~path ~operation_id with
       | Ok (Some request) -> Some request
       | Ok None -> unavailable ~keeper_name "no retained request"
-      | Error _ -> unavailable ~keeper_name "cannot read the request"
+      | Error _ -> unreadable ~keeper_name "the request"
     in
     match request.approval_ids with
     | [] -> Some { turns = []; pending = not (Operation.is_terminal request.request_state) }

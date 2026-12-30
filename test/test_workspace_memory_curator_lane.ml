@@ -402,6 +402,25 @@ let last_progress base_path =
 
 let assignment_history base_path = member "assignment_history" (operator_status base_path)
 
+let check_outcomes label expected history =
+  let open Yojson.Safe.Util in
+  let row json =
+    let stage = member "stage" json |> to_string_option in
+    let allowed = match stage with
+      | Some _ -> ["confirmed"; "kind"; "stage"]
+      | None -> ["confirmed"; "kind"]
+    in
+    check (list string) "no source, Keeper, description, reason or group in a count"
+      allowed (keys json |> List.sort String.compare);
+    member "kind" json |> to_string, stage, member "confirmed" json |> to_int
+  in
+  let rows = member "outcomes" history |> to_list |> List.map row in
+  let sorted = List.sort Stdlib.compare in
+  check (list (triple string (option string) int)) label (sorted expected) (sorted rows);
+  check int "the reported total is fully accounted for" (member "confirmed" history |> to_int)
+    (List.fold_left (fun n (_, _, count) -> n + count) 0 rows)
+;;
+
 let check_history label expected history =
   let open Yojson.Safe.Util in
   let count field json = member field json |> to_int in
@@ -895,6 +914,23 @@ let test_search_lane_replaced () =
       check int "one decision for each subject" 2 (claim_count base_path)))
 ;;
 
+let commit_file ~base_path ~config ~keeper_id now claim =
+  let module Source = Keeper_memory_source_current in
+  let meta = get (Masc_test_deps.meta_of_json_fixture
+    (`Assoc ["name", `String keeper_id; "trace_id", `String "curator-source"])) in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  let source_path = "guide.txt" in
+  Fs_compat.mkdir_p root;
+  Fs_compat.save_file (Filename.concat root source_path) claim;
+  let ordinary_facts ~keepers_dir =
+    Result.map (function None -> [] | Some (snapshot : Current.t) -> snapshot.facts)
+      (Current.read_for_keepers_dir ~keepers_dir ~keeper_id)
+  in
+  Source.upsert_file_fact ~ordinary_facts ~config ~meta ~keepers_dir ~now ~claim ~source_path ()
+  |> Result.map_error Source.write_error_to_string |> get |> ignore
+;;
+
 let test_search_loses_its_subject store () =
   with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
     let module Commits = Keeper_memory_commit_notifications in
@@ -902,21 +938,7 @@ let test_search_loses_its_subject store () =
     let save now claim =
       match store with
       | Commits.Ordinary -> commit_facts ~base_path ~keeper_id [claim]
-      | Source_bound ->
-        let module Source = Keeper_memory_source_current in
-        let meta = get (Masc_test_deps.meta_of_json_fixture
-          (`Assoc ["name", `String keeper_id; "trace_id", `String "curator-source"])) in
-        let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-        let root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
-        let source_path = "guide.txt" in
-        Fs_compat.mkdir_p root;
-        Fs_compat.save_file (Filename.concat root source_path) claim;
-        let ordinary_facts ~keepers_dir =
-          Result.map (function None -> [] | Some (snapshot : Current.t) -> snapshot.facts)
-            (Current.read_for_keepers_dir ~keepers_dir ~keeper_id)
-        in
-        Source.upsert_file_fact ~ordinary_facts ~config ~meta ~keepers_dir ~now ~claim ~source_path ()
-        |> Result.map_error Source.write_error_to_string |> get |> ignore
+      | Source_bound -> commit_file ~base_path ~config ~keeper_id now claim
     in
     let changed = Atomic.make false in
     let search subjects =
@@ -2344,6 +2366,8 @@ let test_explicit_conflict_is_published_once () =
         member "kind" entry.payload |> to_string) report.committed_changes in
       check (list string) "creation precedes membership even when the answer arrived in reverse order"
         [ "conflict_created"; "conflict_joined" ] entries;
+      check_outcomes "only the accepted conflict assignments count"
+        ["conflict_created", None, 1; "conflict_joined", None, 1] (assignment_history base_path);
       check int "a rejected group never opened a transaction" 0 (List.length report.aborted_batches)))
 ;;
 
@@ -2398,6 +2422,9 @@ let test_startup_recovery_and_partial_member_survival () =
         member "kind" entry.payload |> to_string) log_report.committed_changes in
       check (list string) "the creator and the joins share the final group"
         ["claim_created"; "claim_joined"; "claim_joined"] logged;
+      let at_commit = assignment_history base_path in
+      check_outcomes "two Keepers and three decisions, including the creator"
+        ["claim_created", Some "consolidated", 1; "claim_joined", Some "consolidated", 2] at_commit;
       let losses () =
         let report = Log_store.recover_file ~path:log_path |> Result.map_error Log_store.error_to_string |> get in
         List.filter (fun (entry : Log_store.change_entry) ->
@@ -2440,6 +2467,8 @@ let test_startup_recovery_and_partial_member_survival () =
        | _ -> fail "expected a partial reduction and then a departure");
       check int "shared claim survives with 1 remaining keeper" 1
         (List.length (Ledger.claims ledger_after));
+      check bool "later loss does not recast a confirmed assignment" true
+        (assignment_history base_path = at_commit);
       check (option int) "support_count shrinks to 1" (Some 1)
         (Option.map (fun (p : Ledger.claim_provenance) -> p.support_count)
            (Ledger.claim_provenance ledger_after ~claim_id))))
@@ -2862,11 +2891,14 @@ let test_recording_failure () =
    | _ -> fail "expected the log to block publication");
   check_progress "accepted but not confirmed" (1, 0) (last_progress base_path);
   check_history "failure has no receipt" (0, 0, None) (assignment_history base_path);
+  check_outcomes "a failed append cannot publish decisions" [] (assignment_history base_path);
   check int "no assignment without log preparation" 0 (claim_count base_path);
   Unix.rmdir path;
   tick ~clock base_path;
   check_progress "only the recovered publication counts" (1, 1) (last_progress base_path);
   check_history "one successful retry" (1, 1, Some 1) (assignment_history base_path);
+  check_outcomes "the retry counts once" ["claim_created", Some "observed", 1]
+    (assignment_history base_path);
   check int "the ledger received the retry" 1 (claim_count base_path);
   let report = Log_store.recover_file ~path |> Result.map_error Log_store.error_to_string |> get in
   check int "only one logged assignment" 1 (List.length report.committed_changes)
@@ -2889,6 +2921,8 @@ let test_assignment_history () =
       commit_facts ~base_path ~keeper_id:"reviewer" ["Second"; "Third"]);
     let history = assignment_history base_path in
     check_history "one decision each across two publications" (3, 2, Some 2) history;
+    check_outcomes "three distinct claims, each with a single Keeper"
+      ["claim_created", Some "observed", 3] history;
     check string "the same owner" since (member "since" history |> Yojson.Safe.Util.to_string);
     let commits = Fs_compat.load_file path |> String.split_on_char '\n'
       |> List.filter (fun line -> line <> "")
@@ -2936,7 +2970,47 @@ let test_assignment_history () =
       (history = assignment_history base_path));
   run_owner (fun () ->
     check int "prior claims remain" 2 (claim_count base_path);
-    check_history "a new owner starts without replay" (0, 0, None) (assignment_history base_path))
+    check_history "a new owner starts without replay" (0, 0, None) (assignment_history base_path);
+    check_outcomes "the new owner has no assignments" [] (assignment_history base_path))
+;;
+
+(* A join alone says nothing about how many Keepers support the group. *)
+let test_assignment_support () =
+  let exercise ~file =
+    with_fixture (fun ~sw ~net ~clock ~base_path ~config ->
+      let answer _ body =
+        if file then `OK, F.openai_response (classification_response ~shared_claim:true body)
+        else
+          let input = classification_input (user_content body) in
+          let row fact kind value =
+            `Assoc ["fact_id", member "id" fact; "kind", `String kind; "value", value]
+          in
+          match member "new_facts" input with
+          | `List [first; second; third] ->
+            `OK, F.openai_response (`Assoc ["decisions", `List [
+              row first "create_claim" (`String "The bridge is open");
+              row second "join_new_claim" (member "id" first);
+              row third "exclude" (`String "Not about the bridge")]])
+          | _ -> fail "expected three facts from one Keeper"
+      in
+      let server, asked = scene_server ~sw ~net ~clock answer in
+      publish_lane base_path [server.base_url];
+      commit_facts ~base_path ~keeper_id:"observer"
+        (if file then ["The bridge is open"]
+         else ["The bridge is open"; "The bridge is passable"; "Another observation"]);
+      if file then commit_file ~base_path ~config ~keeper_id:"archivist" 1. "Bridge access reopened";
+      run_scene ~sw ~clock ~base_path ~config (fun () ->
+        check int "one classification" 1 (List.length (asked ()));
+        let expected =
+          if file then ["claim_created", Some "crystallized", 1; "claim_joined", Some "crystallized", 1]
+          else ["claim_created", Some "observed", 1; "claim_joined", Some "observed", 1;
+                "fact_excluded", None, 1]
+        in
+        check_outcomes "support uses the final typed groups" expected (assignment_history base_path);
+        check int "the assignments concern one claim" 1 (claim_count base_path)))
+  in
+  exercise ~file:false;
+  exercise ~file:true
 ;;
 
 (* The Librarian's Memory lane is another reader's table (#53982). With only
@@ -3114,6 +3188,8 @@ let () =
         ; test_case "a valid answer only counts after publication" `Quick test_recording_failure
         ; test_case "assignment history survives a blocked retraction until owner restart" `Quick
             test_assignment_history
+        ; test_case "a join can keep one Keeper or include another Keeper's file" `Quick
+            test_assignment_support
         ; test_case
             "the Librarian's Memory lane alone starts no curator request"
             `Quick

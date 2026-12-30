@@ -1,4 +1,4 @@
-import { Children, type ReactNode } from 'react'
+import { Children, useId, useState, type ReactNode } from 'react'
 import { TimeAgo, toIsoDatetime } from '../../components/common/time-ago'
 import { useFollowedReads } from '../../core/followed-reads'
 import type { ServerRead } from '../../core/observer-notice'
@@ -24,6 +24,7 @@ const AssignmentHistorySchema = Schema.Struct({
   since: Schema.String,
   confirmed: Schema.NonNegativeInt,
   batches: Schema.NonNegativeInt,
+  outcomes: Schema.optional(Schema.Unknown),
   latest: Schema.NullOr(Schema.Struct({
     committed_at: Schema.String,
     confirmed: Schema.Int.pipe(Schema.positive()),
@@ -39,6 +40,23 @@ const decodeHistory = Schema.decodeUnknownResult(AssignmentHistorySchema.pipe(
     return batches === 1 ? confirmed === latest.confirmed : confirmed - latest.confirmed >= batches - 1
   }),
 ))
+
+const assignmentCount = Schema.Int.pipe(Schema.positive())
+const OutcomeSchema = Schema.Union(
+  Schema.Struct({
+    kind: Schema.Literal('claim_created', 'claim_joined'),
+    stage: Schema.Literal('observed', 'consolidated', 'crystallized'),
+    confirmed: assignmentCount,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal('conflict_created', 'conflict_joined', 'fact_excluded'),
+    confirmed: assignmentCount,
+  }),
+)
+type AssignmentOutcome = Schema.Schema.Type<typeof OutcomeSchema>
+const decodeOutcomes = Schema.decodeUnknownResult(Schema.NonEmptyArray(OutcomeSchema), {
+  onExcessProperty: 'error',
+})
 
 const CoverageSchema = Schema.Struct({
   original_only: Schema.NonNegativeInt,
@@ -227,10 +245,7 @@ function progress(raw: unknown) {
 }
 
 // A read can miss whole passes. Only the owner can say how much was recorded.
-function assignmentHistory(raw: unknown) {
-  const decoded = decodeHistory(raw)
-  if (!decoded.ok) return null
-  const { since, confirmed, batches, latest } = decoded.value
+function assignmentHistory({ since, confirmed, batches, latest }: AssignmentHistory) {
   return html`<div><dt>누적 분류</dt><dd>
     <div className="kn-curator-counts">
       <strong>${count(confirmed)}건 · ${count(batches)}묶음</strong>
@@ -239,6 +254,66 @@ function assignmentHistory(raw: unknown) {
     ${latest && html`<div className="kn-curator-counts">
       <span>최근 기록 ${count(latest.confirmed)}건</span>
       <${TimeAgo} timestamp=${latest.committed_at} mode="both" />
+    </div>`}
+  </dd></div>`
+}
+
+const outcomeWords = {
+  claim_created: '새 주장',
+  claim_joined: '주장에 합류',
+  conflict_created: '새 충돌',
+  conflict_joined: '충돌에 합류',
+  fact_excluded: '분류에서 제외',
+} satisfies Record<AssignmentOutcome['kind'], string>
+const support = {
+  observed: { words: '한 Keeper', multiple: false },
+  consolidated: { words: '여러 Keeper', multiple: true },
+  crystallized: { words: '여러 Keeper와 파일 근거', multiple: true },
+} satisfies Record<Extract<AssignmentOutcome, { stage: string }>['stage'], { words: string; multiple: boolean }>
+
+function outcomeKey(row: AssignmentOutcome) {
+  return 'stage' in row ? `${row.kind}:${row.stage}` : row.kind
+}
+
+// Each confirmed assignment must appear in exactly one count. Reject an
+// inconsistent breakdown independently of the receipt and the current pass.
+function outcomeRows(
+  { confirmed, outcomes }: AssignmentHistory,
+  id: string,
+  expanded: boolean,
+  toggle: () => void,
+) {
+  if (outcomes === undefined || (confirmed === 0 && Array.isArray(outcomes) && outcomes.length === 0)) return null
+  const rows = decodeOutcomes(outcomes)
+  const unavailable = html`<div><dt>누적 내역</dt><dd>분류별 건수를 확인할 수 없습니다.</dd></div>`
+  if (!rows.ok || !Number.isSafeInteger(confirmed)) return unavailable
+  const unique = new Set(rows.value.map(outcomeKey))
+  if (unique.size !== rows.value.length
+    || rows.value.reduce((total, row) => total + row.confirmed, 0) !== confirmed) return unavailable
+  let claims = 0
+  let multiple = 0
+  for (const row of rows.value) {
+    if ('stage' in row) {
+      claims += row.confirmed
+      if (support[row.stage].multiple) multiple += row.confirmed
+    }
+  }
+  return html`<div><dt>누적 내역</dt><dd>
+    <button type="button" className="btn-ghost kn-btn-compact kn-curator-toggle"
+      aria-expanded=${expanded} aria-controls=${expanded ? id : undefined} onClick=${toggle}>
+      <span aria-hidden="true">${expanded ? '▾' : '▸'}</span>
+      <span>${claims > 0
+        ? html`주장 분류 ${count(claims)}건 중 여러 Keeper 근거 ${count(multiple)}건`
+        : html`충돌·제외 ${count(confirmed)}건`}</span>
+    </button>
+    ${expanded && html`<div id=${id}>
+      <ul className="kn-curator-outcomes" aria-label="확정 당시 분류 내역">
+        ${rows.value.map(row => html`<li key=${outcomeKey(row)}>
+          <span>${outcomeWords[row.kind]}${'stage' in row && ` · ${support[row.stage].words}`}</span>
+          <strong>${count(row.confirmed)}건</strong>
+        </li>`)}
+      </ul>
+      <span>묶음을 기록할 때의 근거입니다. 같은 주장에 속한 기억도 각각 셉니다.</span>
     </div>`}
   </dd></div>`
 }
@@ -458,6 +533,10 @@ function readStatus(signal: AbortSignal) {
 // directly, even on reconnect when the map may fail to load. A diagnostic
 // may no longer belong to this reader, so clear it for every fresh read.
 export function CuratorStatus() {
+  // Preserve only the disclosure choice across fresh reads. The rows and
+  // their counts always come from the currently authorized response.
+  const [expanded, setExpanded] = useState(false)
+  const outcomesId = useId()
   const [reading, refresh] = useSnapshot(readStatus)
   useFollowedReads(CURATOR_READS, refresh)
   const busy = reading.kind === 'loading'
@@ -479,12 +558,12 @@ export function CuratorStatus() {
   const last = owner.last_pass
   const gaps = inventoryRow('previous', last?.inventory)
   const previousProgress = progress(last?.progress)
-  const history = assignmentHistory(owner.assignment_history)
+  const history = decodeHistory(owner.assignment_history)
   const off = turnedOff(last) && owner.activity.kind === 'waiting' && !owner.pending
   // Turning off model classification leaves the inventory check running.
   const retryRead = off && owner.observation_retry
   const title = off ? '공유 기억 분류가 꺼져 있습니다.' : doing(owner)
-  if (!gaps && off && !previousProgress && !retryRead && !history) return line(title)
+  if (!gaps && off && !previousProgress && !retryRead && !history.ok) return line(title)
   const end = last && ending(last)
   const walk = owner.activity.kind === 'walking_lane' ? owner.activity : null
   const active = owner.activity.kind === 'waiting' ? null : owner.activity
@@ -518,7 +597,8 @@ export function CuratorStatus() {
     <div className="kn-curator-report">
       <dl aria-label="공유 기억 분류 기록">
         ${currentProgress && html`<div><dt>이번 정리</dt><dd>${currentProgress}</dd></div>`}
-        ${history}
+        ${history.ok && assignmentHistory(history.value)}
+        ${history.ok && outcomeRows(history.value, outcomesId, expanded, () => setExpanded(value => !value))}
         <div><dt>직전 정리</dt><dd>${last && end
           ? html`${previousProgress}
               <${TimeAgo} timestamp=${last.ended_at} /> 종료${elapsed(last)} · ${end.words}

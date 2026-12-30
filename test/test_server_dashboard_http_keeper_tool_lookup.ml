@@ -488,6 +488,8 @@ let test_curator_status_follows_the_current_reader () =
       let observed = owner headers in
       Alcotest.(check int) "operator sees no recorded assignments on startup failure" 0
         (observed |> member "assignment_history" |> member "confirmed" |> Yojson.Safe.Util.to_int);
+      Alcotest.(check bool) "an empty history carries no unconfirmed outcome" true
+        (observed |> member "assignment_history" |> member "outcomes" = `List []);
       let outcome = observed |> member "last_pass" |> member "outcome" in
       let failure = member "classification" outcome in
       Alcotest.(check bool) "operator can diagnose the failed pass" true

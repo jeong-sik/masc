@@ -52,12 +52,32 @@ it('drops the previous diagnostic when the new read only permits the current pha
   expect(view.container.querySelector('.kn-notice--warn')).toBeNull()
 })
 
-it('does not report a job that was never turned on as a failure', async () => {
-  answer = ended({ kind: 'not_asked', reason: 'off', detail: 'the lane is off' })
+it.each([
+  { label: 'missing history', fields: {} },
+  { label: 'invalid history', fields: { assignment_history: { ...history, batches: 0 } } },
+])('shows only the off status with $label', async ({ fields }) => {
+  const { owner } = ended({ kind: 'not_asked', reason: 'off', detail: 'the lane is off' })
+  answer = { owner: { ...owner, ...fields } }
   const view = render(html`<${CuratorStatus} />`)
   await waitFor(() => expect(view.container.querySelector('[aria-busy="false"]')).not.toBeNull())
   expect(view.container.querySelector('.kn-notice--warn')).toBeNull()
+  expect(view.getByText('공유 기억 분류가 꺼져 있습니다.')).toBeTruthy()
+  expect(view.container.querySelector('dl')).toBeNull()
   expect(view.container.textContent).not.toContain('the lane is off')
+})
+
+it.each([
+  { label: 'empty counts', outcomes: [], showsError: false },
+  { label: 'an outcome', outcomes: [{ kind: 'fact_excluded', confirmed: 1 }], showsError: true },
+  { label: 'malformed counts', outcomes: 'unknown', showsError: true },
+])('validates $label when the confirmed total is zero', async ({ outcomes, showsError }) => {
+  const { owner } = ended({ kind: 'drained' })
+  const started = { since: history.since, confirmed: 0, batches: 0, latest: null, outcomes }
+  answer = { owner: { ...owner, assignment_history: started } }
+  const view = render(html`<${CuratorStatus} />`)
+  await view.findByText('누적 분류')
+  expect(view.queryByText('분류별 건수를 확인할 수 없습니다.') !== null).toBe(showsError)
+  expect(view.queryByText('누적 내역') !== null).toBe(showsError)
 })
 
 it('keeps confirmed assignments with their own read across withdrawal, retry and failure', async () => {
@@ -103,6 +123,68 @@ it('keeps confirmed assignments with their own read across withdrawal, retry and
   await update({ ...owner, last_pass: { ...owner.last_pass, progress: null } })
   expect(counts('직전 정리')).toEqual([])
   expect(view.queryByText('누적 분류')).toBeNull()
+})
+
+it('keeps assignment outcomes separate from claim counts, totals and the reader on refresh', async () => {
+  const { owner } = ended({ kind: 'drained' })
+  const single = { kind: 'claim_joined', stage: 'observed', confirmed: 12 }
+  const outcomes = [
+    { kind: 'claim_created', stage: 'observed', confirmed: 10 },
+    { kind: 'claim_created', stage: 'consolidated', confirmed: 1 },
+    single,
+    { ...single, stage: 'consolidated', confirmed: 1 },
+    { ...single, stage: 'crystallized', confirmed: 1 },
+    { kind: 'conflict_created', confirmed: 1 },
+    { kind: 'conflict_joined', confirmed: 1 },
+    { kind: 'fact_excluded', confirmed: 2 },
+  ]
+  const report = (rows: unknown) => ({ owner: { ...owner, assignment_history: { ...history, outcomes: rows } } })
+  answer = report(outcomes)
+  const view = render(html`<${CuratorStatus} />`)
+  const list = () => view.queryByRole('list', { name: '확정 당시 분류 내역' })
+  const values = (node: Element) => Array.from(node.querySelectorAll('data'), n => Number(n.value))
+  const refresh = () => act(() => { rereadMountedViews() })
+  const reveal = await view.findByRole('button', { name: /주장 분류/, expanded: false })
+  expect(values(reveal)).toEqual([25, 3])
+  expect(list()).toBeNull()
+  fireEvent.click(reveal)
+  const rows = await view.findByRole('list', { name: '확정 당시 분류 내역' })
+  expect(reveal.getAttribute('aria-controls')).toBe(rows.parentElement!.id)
+  expect(values(rows)).toEqual([10, 1, 12, 1, 1, 1, 1, 2])
+  expect(values(view.getByText('주장에 합류 · 한 Keeper').closest('li')!)).toEqual([12])
+  expect(values(view.getByText('주장에 합류 · 여러 Keeper').closest('li')!)).toEqual([1])
+  for (const broken of [
+    [single],
+    [single, { ...single, confirmed: history.confirmed - single.confirmed }],
+    [{ ...single, stage: 'unknown', confirmed: history.confirmed }],
+    [{ kind: 'fact_excluded', stage: 'observed', confirmed: history.confirmed }],
+    [{ ...single, confirmed: history.confirmed, keeper: 'private' }],
+    [{ ...single, confirmed: history.confirmed }, { kind: 'conflict_joined', confirmed: 0 }],
+  ]) {
+    answer = report(broken)
+    refresh()
+    await view.findByText('분류별 건수를 확인할 수 없습니다.')
+    expect(view.queryByRole('button', { name: /주장 분류/ })).toBeNull()
+    expect(list()).toBeNull()
+    expect(values(view.getByText('누적 분류').nextElementSibling!)).toEqual([29, 5, 3])
+    expect(view.container.textContent).not.toContain('private')
+  }
+  answer = report([{ kind: 'fact_excluded', confirmed: history.confirmed }])
+  refresh()
+  const exclusions = await view.findByRole('button', { name: /충돌·제외/, expanded: true })
+  expect(values(exclusions)).toEqual([history.confirmed])
+  expect(values(list()!)).toEqual([history.confirmed])
+  fireEvent.click(exclusions)
+  expect(list()).toBeNull()
+  answer = report(outcomes)
+  refresh()
+  fireEvent.click(await view.findByRole('button', { name: /주장 분류/, expanded: false }))
+  await waitFor(() => expect(list()).not.toBeNull())
+  answer = { owner: { ...owner, phase: 'reading', assignment_history: { ...history, outcomes } } }
+  refresh()
+  await view.findByRole('status')
+  expect(list()).toBeNull()
+  expect(values(view.container)).toEqual([])
 })
 
 it('drops an inconsistent owner history independently of the observed pass', async () => {

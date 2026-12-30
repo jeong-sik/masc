@@ -954,6 +954,23 @@ sha256="{digest}"
         await self.gap()
         self.assertIn("Mariya Takeuchi, September.", (await self.boundary())["text"])
 
+    async def test_legacy_catalog_edit_does_not_inherit_an_explicit_credit(self):
+        self.store.upsert_track(
+            track_id=self.track["id"], source=TrackSource.YOUTUBE, seconds=221,
+            artist="Mariya Takeuchi", title="September", channel="Example Records",
+            youtube_explicit_credit=True,
+        )
+        # Old writers update the catalog without touching the new column.
+        with self.store.transaction():
+            self.store.db.execute(
+                "UPDATE tracks SET artist = ?, title = ? WHERE id = ?",
+                ("Example Records", "Changed Song", self.track["id"]),
+            )
+        self.track = self.store.get_track(self.track["id"])
+        await self.history()
+        status = await self.reserve_status()
+        self.assertEqual((status["missing_introduction_credit"], status["available"]), (1, 0))
+
     async def test_station_does_not_announce_a_channel_fallback(self):
         self.track = self.store.upsert_track(
             track_id=self.track["id"], source=TrackSource.YOUTUBE, seconds=221,

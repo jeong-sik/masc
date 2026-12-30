@@ -173,12 +173,14 @@ let values (about : details) =
 
 let insert =
   "INSERT INTO tracks(artist, title, seconds, channel, local_path, tags_json, isrc, album, release_year, \
-   id, source, url, added_by, added_at, youtube_explicit_credit) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+   id, source, url, added_by, added_at, youtube_credit_names) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
+   CASE WHEN ? THEN json_array(?, ?) ELSE '' END)"
 
 let update =
   "UPDATE tracks SET artist = ?, title = ?, seconds = ?, channel = ?, local_path = ?, tags_json = ?, isrc = ?, \
    album = ?, release_year = ?, \
-   youtube_explicit_credit = ? OR (youtube_explicit_credit AND artist = ? AND title = ?) WHERE id = ?"
+   youtube_credit_names = CASE WHEN ? THEN json_array(?, ?) \
+   WHEN artist = ? AND title = ? THEN youtube_credit_names ELSE '' END WHERE id = ?"
 
 let add ?(youtube_explicit_credit = false) writing (song : song) ~by ~at =
   let db = Database.reading writing in
@@ -198,12 +200,14 @@ let add ?(youtube_explicit_credit = false) writing (song : song) ~by ~at =
     let* (_ : int) =
       Database.change writing insert
         (about @ [ named; Db.text (Track.source_to_string (Track.source id)); Db.text address;
-                   Db.text_or_null added_by; Db.real at; explicit_credit true ]) in
+                   Db.text_or_null added_by; Db.real at; explicit_credit true;
+                   Db.text song.about.de_artist; Db.text song.about.de_title ]) in
     Ok { id; address; about = song.about; added_by; added_at = at }
   | Some known ->
     let* in_use = in_use db id in
     let about = Laws.updated in_use known.about song.about in
     let* written = values about in
-    let credit = [ explicit_credit (not in_use); Db.text about.de_artist; Db.text about.de_title ] in
+    let artist = Db.text about.de_artist and title = Db.text about.de_title in
+    let credit = [ explicit_credit (not in_use); artist; title; artist; title ] in
     let* (_ : int) = Database.change writing update (written @ credit @ [ named ]) in
     Ok { known with about }

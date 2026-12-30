@@ -225,7 +225,7 @@ def _approved(store, channel, before, script=None):
                 JOIN recording_links other ON other.recording_key=mine.recording_key
                 JOIN tracks o ON o.id=other.track_id
                 WHERE mine.track_id=t.id AND o.id<>t.id AND o.source IN ('apple_music','spotify')),
-               t.youtube_explicit_credit
+               t.youtube_credit_names = json_array(t.artist, t.title)
         FROM radio_scripts c
         JOIN radio_script_versions v USING (script_id, revision)
         JOIN track_intros i ON i.track_segment_id=c.track_segment_id AND i.intro_segment_id=c.voice_segment_id

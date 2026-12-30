@@ -62,7 +62,7 @@ CREATE TABLE tracks (
     isrc TEXT,
     album TEXT NOT NULL DEFAULT '',
     release_year INTEGER,
-    youtube_explicit_credit INTEGER NOT NULL DEFAULT 0
+    youtube_credit_names TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX idx_tracks_added ON tracks(added_at DESC);

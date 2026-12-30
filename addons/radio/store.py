@@ -278,8 +278,8 @@ class RadioStore(
             self.db.execute("ALTER TABLE tracks ADD COLUMN album TEXT NOT NULL DEFAULT ''")
         if "release_year" not in tracks:
             self.db.execute("ALTER TABLE tracks ADD COLUMN release_year INTEGER")
-        if "youtube_explicit_credit" not in tracks:
-            self.db.execute("ALTER TABLE tracks ADD COLUMN youtube_explicit_credit INTEGER NOT NULL DEFAULT 0")
+        if "youtube_credit_names" not in tracks:
+            self.db.execute("ALTER TABLE tracks ADD COLUMN youtube_credit_names TEXT NOT NULL DEFAULT ''")
         self.db.execute(
             "CREATE INDEX IF NOT EXISTS idx_tracks_isrc ON tracks(isrc) WHERE isrc IS NOT NULL"
         )

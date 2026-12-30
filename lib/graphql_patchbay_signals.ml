@@ -34,6 +34,7 @@ let fields () =
          ~fields:
            [
              Schema.field "canNameActor" ~typ:(Schema.non_null Schema.bool)
+               ~doc:"Whether a Keeper can be excluded as the event actor. A verdict's producer is separate."
                ~args:Arg.[] ~resolve:(fun _ (s : P.signal_fields) -> s.can_name_actor);
              Schema.field "filters"
                ~typ:(Schema.non_null (Schema.list (Schema.non_null filter)))
@@ -55,6 +56,7 @@ let fields () =
         ]
   in
   ( Schema.field "signalFields" ~typ:signal ~args:Arg.[]
+      ~doc:"Observer event filters. Connector writers, mention channels and tool effects use host rules."
       ~resolve:(fun _ (j : Patchbay_offered_jacks.out_jack_view) -> P.signal_fields j.jack),
     Schema.field "localSignals" ~typ:(Schema.non_null (Schema.list (Schema.non_null local)))
       ~args:Arg.[] ~resolve:(fun _ _ -> P.local_signals) )

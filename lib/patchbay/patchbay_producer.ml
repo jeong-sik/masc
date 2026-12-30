@@ -742,8 +742,11 @@ let witness_events slug =
                  verdict;
                  flaw_progress;
                  goals;
+                 (* The producer is the Keeper whose work is judged. The
+                    actor is a verification run or a person, never that
+                    Keeper. Only supply a witness actor for a Keeper. *)
                  producer = Some witness;
-                 actor = Some witness;
+                 actor = None;
                })
            verdicts;
          List.map

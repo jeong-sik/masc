@@ -307,6 +307,8 @@ val all_of_signal_filter : signal_filter list
 
 type signal_fields = {
   can_name_actor : bool;
+      (** Whether a Keeper can be the event actor for [exclude_actor].
+          A verdict can name the producer of the work separately. *)
   filters : signal_filter list;
   references : Patchbay_first_class.payload_ref_kind list;
 }

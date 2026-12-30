@@ -1173,6 +1173,10 @@ let test_patchbay_out_jacks_produced () =
     true (supports stopped "filters" "VERDICT_REJECTED");
   Alcotest.(check bool) "a stalled revision cannot be an approval"
     false (supports stopped "filters" "VERDICT_APPROVED");
+  Alcotest.(check bool) "a verdict about Alice's work does not make her the deciding actor"
+    false (can_exclude (fields "keeper:alice.out.verdict_rejected"));
+  Alcotest.(check bool) "neither decision on the verifier stream can exclude the producer"
+    false (can_exclude (fields "domain:verifier.out.all"));
   let approval = fields "keeper:alice.out.approval_requested" in
   Alcotest.(check bool) "a tool approval can be restricted by tool"
     true (supports approval "filters" "TOOL_NAME");

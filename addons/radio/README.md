@@ -1010,7 +1010,17 @@ motion or the time a viewer saw the picture.
 The meter measures the current block's input peak before AAC encoding. It
 shows elapsed digital silence when all samples in the block are zero.
 
-Approved voice, station spots and MP3 tracks start at the current offset.
+When a cut arrives while a picture is being prepared, the new title may
+occupy a slot just before the cue starts. If the station has already
+started that cue and the difference is at most two picture intervals,
+HLS starts the approved recording at sample zero with the first picture.
+The console displays this adjustment in milliseconds. It stays fixed
+until the cue changes, including when the picture is repeated. A file
+that finishes before the next cue leaves silence at its end. A longer
+delay keeps the station timeline and leaves the earlier slots silent.
+The correction never moves the station clock or extends an approval.
+
+Joining an existing voice, station spot or MP3 track uses the current offset.
 A track needs a local or vault master, either the track itself or the same
 recording declared by the station. The exact bytes also need an output
 grant. On opening a track the encoder checks the current master first,

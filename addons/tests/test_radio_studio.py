@@ -10,8 +10,9 @@ import socket
 import struct
 import sys
 import unittest
+from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -548,6 +549,74 @@ class LocalStudio(receiver.StationCase):
         for following, delay in ((second, 0), (first, 0), (second, CUT_WAIT + 0.25)):
             with self.subTest(following=following.segment, delay=delay):
                 await exercise(following, delay)
+
+    async def test_cut_aligns_sample_zero_once_but_never_extends_a_recording(self) -> None:
+        audio = b"ID3" + bytes(512)
+        file = self.store.audio_dir / "test_cut.mp3"
+        file.write_bytes(audio)
+        output, permit = self.grant(audio, "full-hd")
+        cue = Cue("take", Speech(file.name), self.at, self.at + 0.08)
+        room = Transmission(lambda: Programme({}, cue.end, cue), self.air.clock)
+        room.programme = room.read()
+        room.picture = Frame(room.programme, FIRST, 1, 0)
+        stream = Simulcast(output, permit, "main", room.identity, room.latest, room.next_frame,
+                           room.clock, PICTURE_TIMEOUT)
+        samples = 48_000 // stream.picture.fps
+        pcm = b"".join(struct.pack("<h", i + 1) for i in range(3 * samples))
+        # Supply known decoder output. The real file grant, sample cursor,
+        # and remaining duration are all in use.
+        decoded = asyncio.StreamReader()
+        decoded.feed_data(pcm)
+        decoded.feed_eof()
+        process = Mock(stdin=BytesIO(), stdout=decoded, returncode=0, wait=AsyncMock(return_value=0))
+        try:
+            with patch("studio_sound.asyncio.create_subprocess_exec", return_value=process) as start:
+                # A cut 47 ms into a delayed sample originally muted the
+                # entire first block and part of the second at 30 fps.
+                ahead = 0.047
+                first = cue.start - ahead
+                blocks = [await stream._audio(cue, first + i / 30) for i in range(3)]
+                received = b"".join(blocks)
+                end = round(.08 * 48_000) * 2
+                self.assertEqual(received[:end], pcm[:end])
+                self.assertFalse(any(received[end:]))
+                self.assertEqual(stream.report()["cue_advance_ms"], 47)
+                start.assert_awaited_once()
+                self.assertEqual(await stream._audio(None, cue.end), stream.sound.silence)
+                self.assertEqual(stream.report()["cue_advance_ms"], 0)
+                future = Cue("future", cue.source, self.at + .005, self.at + 2)
+                self.assertEqual(await stream._audio(future, self.at), stream.sound.silence)
+                self.assertEqual(await stream._audio(cue, self.at - .25), stream.sound.silence)
+                start.assert_awaited_once()
+        finally:
+            await stream.sound.close()
+
+    async def test_cut_keeps_the_station_offset_for_late_joins_and_refuses_unapproved_audio(self) -> None:
+        output, permit = self.grant(b"different")
+        file = self.store.audio_dir / "test_refused.mp3"
+        file.write_bytes(b"ID3" + bytes(512))
+        cue = Cue("cut", Speech(file.name), self.at, self.at + 12)
+        room = Transmission(lambda: Programme({}, cue.end, cue), self.air.clock)
+        room.programme = room.read()
+        room.picture = Frame(room.programme, FIRST, 1, 0)
+        stream = Simulcast(output, permit, "main", room.identity, room.latest, room.next_frame,
+                           room.clock, PICTURE_TIMEOUT)
+        with patch("studio_sound.asyncio.create_subprocess_exec") as start:
+            with patch.object(Output, "permission", return_value=permit):
+                _, block = await stream._sample(asyncio.get_running_loop().time() - .047, None, False)
+                self.assertEqual(block, stream.sound.silence)
+                self.assertEqual(stream.sound.state, Sound.UNAPPROVED)
+            start.assert_not_called()
+        self.at += 3
+        joined = Cue("joined", cue.source, cue.start, cue.end)
+        with patch.object(stream.sound, "block", return_value=stream.sound.silence) as decoded:
+            await stream._audio(joined, self.at)
+            decoded.assert_awaited_once_with(joined, self.at)
+        with patch.object(Output, "permission", return_value=None):
+            picture, block = await stream._sample(asyncio.get_running_loop().time(), None, False)
+        self.assertIsNone(picture)
+        self.assertEqual(block, stream.sound.silence)
+        self.assertEqual(stream.state, State.REVOKED)
 
     async def test_completed_input_intervals_keep_silence_separate_from_picture_loss(self) -> None:
         output, permit = self.grant(b"local")

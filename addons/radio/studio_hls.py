@@ -16,6 +16,7 @@ from studio_output import STUDIO, Output, Permit, Picture
 from studio_sound import RATE, Soundtrack, pcm_samples, peak_dbfs, reap
 
 if TYPE_CHECKING:
+    from studio_sound import Cue
     from studio_stream import Frame
 
 LOG = logging.getLogger("radio.studio")
@@ -106,6 +107,8 @@ class Simulcast:
         self.slate_frames = 0
         self.held_frames = 0
         self.max_cut_wait = 0.0
+        self._audio_cue: Cue | None = None
+        self._advance = 0.0
         self.encoder_late = 0.0
         self.max_encoder_late = 0.0
         self._lower_input = False
@@ -136,6 +139,7 @@ class Simulcast:
             "silent_ms": round(1000 * self.silent_run / self.picture.fps),
             "max_silent_ms": round(1000 * self.max_silent_run / self.picture.fps),
             "max_cut_wait_ms": round(self.max_cut_wait * 1000, 1),
+            "cue_advance_ms": round(self._advance * 1000, 1),
             "encoder_late_ms": round(self.encoder_late * 1000, 1),
             "input_fps_limit": self.input_fps, "input_reductions": self.reductions,
             "max_encoder_late_ms": round(self.max_encoder_late * 1000, 1),
@@ -247,6 +251,21 @@ class Simulcast:
             pass
         return self.latest()
 
+    async def _audio(self, cue: Cue | None, at: float) -> bytes:
+        # A cut during a JPEG wait or an I/O check can put the first new
+        # title in a slot just before its cue. Only align a cue that has
+        # actually started. A late join still seeks to the station offset.
+        if cue and at < cue.start and self.clock() < cue.start:
+            cue = None
+        if cue != self._audio_cue:
+            self._audio_cue = cue
+            self._advance = 0.0
+            if cue and 0 < cue.start - at <= 2 / self.picture.fps:
+                self._advance = cue.start - at
+        # Keep the same phase for this cue. Recomputing on the next slot
+        # would either insert another lead-in or seek backwards into it.
+        return await self.sound.block(cue, at + self._advance)
+
     async def _sample(self, due: float, previous: int | None, slate: bool) -> tuple[Frame | None, bytes]:
         loop = asyncio.get_running_loop()
         now = loop.time()
@@ -275,7 +294,7 @@ class Simulcast:
             source = frame.programme.cue if frame else None
             if block is None or cue != source:
                 cue = source
-                block = await self.sound.block(cue, at)
+                block = await self._audio(cue, at)
             permission = await asyncio.to_thread(self.output.permission, self.channel)
             if permission != self.permit or self.state == State.REVOKED:
                 self.state = State.REVOKED

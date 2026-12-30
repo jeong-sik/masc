@@ -1,42 +1,57 @@
-(** Operator wiring for the seats of a panel preset. *)
-type node = Input | Seat of Panel_types.seat | Output
-type cable = { source : node; target : node }
-type t = cable list
+(** A patch is a graph of utilities. Utility ids identify both the steps and
+    their results, even when several calls use the same model order. *)
+type model = {
+  order : string;
+  instructions : string;
+  web_tools : bool;
+  max_output_tokens : int option;
+  timeout_s : float option;
+}
 
-val node_to_yojson : node -> Yojson.Safe.t
-val equal_node : node -> node -> bool
-val node_to_string : node -> string
+type 'a operation =
+  | Input
+  | Model of 'a
+  | Collect of int
+  | Compare of 'a
+  | Output
 
-val nodes : Panel_policy.Validated_preset.t -> node list
+type 'a declaration = {
+  id : string;
+  kind : 'a operation;
+  inputs : string list;  (** Direct source ids in cable order. *)
+}
+
+type step_kind = model operation
+type step = model declaration
+
+type plan = private {
+  waves : step list list;
+  output_id : string;
+}
 
 type error =
   | Invalid_declaration of string
-  | Unknown_seat of Panel_types.seat
-  | Invalid_cable of cable
-  | Duplicate_cable of cable
-  | Cycle of node
-  | Missing_output
-  | Multiple_outputs
-  | Unreachable_output
+  | Duplicate_step of string
+  | Input_count of int
+  | Output_count of int
+  | Unknown_input of { source : string; target : string }
+  | Invalid_cable of { source : string; target : string }
+  | Duplicate_cable of { source : string; target : string }
+  | Missing_input of string
+  | Multiple_inputs of string
+  | Insufficient_answers of { id : string; required : int; available : int }
+  | Cycle of string
   | Panel_results_mismatch of { expected : string list; actual : string list }
 
 val error_to_string : error -> string
 
-type judge_step = private {
-  role : Panel_types.judge_role;
-  identity : string;
-  spec : Panel_policy.judge_spec;
-  panel_inputs : string list;
-  judge_inputs : Panel_types.judge_role list;
-}
+val compile : step list -> (plan, error) result
+(** Check all declared connections, then schedule the output and all its
+    dependencies. Within each wave, steps keep their declaration order.
+    A collection counts only its direct model and comparison inputs. *)
 
-type plan = private {
-  preset : Panel_policy.Validated_preset.t;
-  panels : Panel_policy.panel_group list;
-  judge_waves : judge_step list list;
-  terminal : Panel_types.judge_role;
-}
-
-val validate_preset : Panel_policy.Validated_preset.t -> t -> (plan, error) result
-(** Every cable is checked. A seat runs only if it lies on a path from Input
-    to Output. Each judge receives its own wired inputs in cable order. *)
+val compile_with :
+  resolve:(id:string -> 'a -> (model, error) result) ->
+  'a declaration list -> (plan, error) result
+(** As {!compile}, resolving model settings only for steps that will run.
+    A disconnected draft may still be waiting for a default order. *)

@@ -1,5 +1,5 @@
 import { authSession, canWriteWorkspaceContent, resolveWorkspaceUrl } from '../../core/auth'
-import { DECLARATION_PATH } from '../runtime/addon-declaration'
+import { DECLARATION_PATH, type DeclarationDocument } from '../runtime/addon-declaration'
 import { readCreatedDeclaration, readDeclaration } from '../runtime/addon-declaration-api'
 import { isRecord } from '../../lib/type-guards'
 import type { CheckedDraft, PendingTrigger } from './patchbay-wizard-connect'
@@ -83,7 +83,9 @@ export type TicketState = 'observed' | 'not_applied' | 'changed' | 'unknown'
 
 /** An inventory may skip a file that has errors. Read the file even when
  * it has not appeared there. A generic 404 from a gateway proves nothing. */
-export async function observeTriggerTicket(ticket: WriteTicket, inventory: WizardInventory): Promise<TicketState> {
+export async function readTriggerFile(
+  ticket: Pick<WriteTicket, 'fileName' | 'sourcePath' | 'installationId' | 'runId'>, inventory: WizardInventory,
+): Promise<DeclarationDocument | 'changed' | 'unknown' | 'not_applied'> {
   const listed = inventory.declarations.filter(d => d.fileName === ticket.fileName || d.installationId === ticket.installationId)
   if (listed.length > 1 || listed.some(d => d.fileName !== ticket.fileName)) return 'changed'
   const path = ticket.sourcePath ?? listed[0]?.sourcePath
@@ -96,6 +98,12 @@ export async function observeTriggerTicket(ticket: WriteTicket, inventory: Wizar
   const doc = read.value
   if (doc.fileName !== ticket.fileName || doc.installationId !== ticket.installationId
     || doc.runId !== ticket.runId || doc.messages.length !== 0) return 'changed'
+  return doc
+}
+
+export async function observeTriggerTicket(ticket: WriteTicket, inventory: WizardInventory): Promise<TicketState> {
+  const doc = await readTriggerFile(ticket, inventory)
+  if (typeof doc === 'string') return doc
   if (ticket.sourcePath !== null && doc.sourceRevision === ticket.baseRevision) return 'not_applied'
   if (ticket.revision === null) return 'unknown'
   return doc.sourceRevision === ticket.revision && doc.enabled === true

@@ -5,7 +5,7 @@ import { html } from '../../lib/html'
 import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
 import { readTriggerTicket, triggerTicketKey } from './patchbay-wizard-write-ticket'
 import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
-import { jsonResponse, multiPortWebhookDecl, setUpWebhooks, triggerEditor } from './patchbay-webhooks.test-fixture'
+import { jsonResponse, multiPortWebhookDecl, savedUdpInventory, setUpWebhooks, triggerEditor } from './patchbay-webhooks.test-fixture'
 
 describe('the module that the wizard writes to', () => {
   setUpWebhooks()
@@ -93,10 +93,16 @@ describe('the module that the wizard writes to', () => {
       const select = vi.fn()
       const requests: string[] = []
       let failRead = issue === 'disk'
+      let nameReads = 0
       let published: { file_name: string; source_path: string; source_text: string; installation_id: string } | undefined
       globalThis.fetch = async (input, init) => {
         const url = String(input)
         if (init?.method !== 'POST') {
+          if (url.endsWith('?file_name=signal-hub.toml') && issue === 'not applied' && !published) {
+            nameReads += 1
+            return nameReads === 1 ? jsonResponse({}, 404)
+              : jsonResponse({ code: 'not_found', error: 'declaration file is absent', current: null }, 404)
+          }
           if (published && url.endsWith(`?source_path=${encodeURIComponent(published.source_path)}`)) {
             if (failRead) {
               failRead = false
@@ -161,6 +167,7 @@ describe('the module that the wizard writes to', () => {
         await verify()
         await act(async () => { fireEvent.click(view.getByRole('button', { name: '같은 파일에 다시 저장' })) })
         expect(requests).toEqual([requests[0], requests[0]])
+        expect(nameReads).toBe(2)
       }
       if (!published) throw new Error('expected the first write to publish a declaration')
       view.rerender(wizard([{
@@ -175,6 +182,7 @@ describe('the module that the wizard writes to', () => {
         await verify()
       }
       expect(view.getByTestId('pb-wiz-observed').textContent).toContain(published.installation_id)
+      if (issue === 'not applied') expect(view.queryByRole('button', { name: '기존 설정으로 이어가기' })).toBeNull()
       expect(select).toHaveBeenCalledWith(published.installation_id)
       expect(wire).not.toHaveBeenCalled()
       expect(writes).toEqual([
@@ -243,6 +251,131 @@ describe('the module that the wizard writes to', () => {
     await waitFor(() => expect(filenames).toEqual(['signal-hub.toml', 'signal-hub.toml']))
     await waitFor(() => expect(view.getByTestId('pb-wiz-pending')).toBeTruthy())
   })
+
+  it.each(['created', 'saved', 'peer key', 'other owner', 'changed', 'incomplete', 'conflict', 'uncertain',
+    'late key', 'wrong receipt', 'page hidden', 'other patch'])(
+    'resumes only the original trigger after a lost response (%s)', async scenario => {
+      const create = scenario === 'created'
+      const base = multiPortWebhookDecl
+      const moduleId = create ? 'signal-hub' : base.installationId
+      const runId = create ? 'default' : base.runId
+      const fileName = moduleId + '.toml'
+      const path = '/cfg/lane-addons/' + fileName
+      const revision = 'b'.repeat(64)
+      const edited = triggerEditor()
+      const writes: Record<string, unknown>[] = []
+      const keys: Record<string, unknown>[] = []
+      const select = vi.fn()
+      const wire = vi.fn(async () => ({ state: 'skipped', reason: 'test' }))
+      const source = () => ({
+        installation_id: moduleId, file_name: fileName, source_path: path, run_id: runId, enabled: true,
+        source_revision: writes.length > 0 ? revision : base.sourceRevision,
+        source_text: writes[0]?.source_text ?? 'id="webhook"\n', binding: { sources: [] },
+        webhook_ports: edited.ports, validation: { valid: true, messages: [] },
+      })
+      globalThis.fetch = async (input, init) => {
+        const url = String(input)
+        if (url.startsWith('/api/v1/lane-addons/declaration?')) return jsonResponse(source())
+        if (url === '/api/v1/lane-addons/webhooks?installation_id=' + moduleId) {
+          const inventory = await savedUdpInventory(revision).json()
+          if (scenario === 'incomplete') inventory.complete = false
+          const declaration = inventory.declarations[0]
+          Object.assign(declaration, {
+            installation_id: moduleId, run_id: runId, source_path: path, file_name: fileName,
+            source_revision: scenario === 'changed' ? 'c'.repeat(64) : revision,
+          })
+          declaration.bindings[0].credential_status = scenario === 'peer key' ? 'ready' : 'missing'
+          if (scenario === 'other owner') declaration.bindings[0].identity = { kind: 'keeper', keeper: 'bob' }
+          return jsonResponse(inventory)
+        }
+        if (init?.method !== 'POST') return jsonResponse({}, 404)
+        if (url.endsWith('/declaration/edit')) return edited.edit(init)
+        const body = JSON.parse(String(init.body))
+        if (url.endsWith('/declaration')) {
+          writes.push(body)
+          if (writes.length === 1) throw new TypeError('response lost after publishing')
+          if (scenario === 'conflict') return jsonResponse({ error: 'changed', code: 'revision_conflict' }, 409)
+          return jsonResponse({
+            document: source(), application: 'pending_reconciliation',
+            write: { state: 'unchanged', durability: 'durable', owner_recheck_required: scenario === 'uncertain', detail: null },
+          })
+        }
+        if (url.endsWith('/webhook-credentials')) {
+          keys.push(body)
+          if (scenario === 'late key') return jsonResponse({ code: 'credential_exists', error: 'conflict' }, 409)
+          return jsonResponse({ state: 'provisioned', installation_id: moduleId,
+            binding_id: scenario === 'wrong receipt' ? 'other' : 'udp-in' })
+        }
+        return jsonResponse({}, 400)
+      }
+      const wizard = (published: boolean) => html`<${PatchbayTriggerWizard}
+        declarations=${published ? [{ ...base, installationId: moduleId, sourcePath: path, fileName, sourceRevision: revision, runId }]
+          : create ? [] : [base]}
+        keepers=${['maker']} groups=${[]} onSelectInstallation=${select} onRefreshAll=${vi.fn()} onWireCable=${wire}
+        wirePatch=${{ kind: 'create', id: published && scenario === 'other patch' ? 'other' : 'requested' }} />`
+      const view = render(wizard(false))
+      await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp')) })
+      const originalKey = (view.getByTestId('pb-wiz-secret') as HTMLInputElement).value
+      await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+      await view.findByTestId('pb-wiz-pending')
+      expect(writes.map(write => write.mode)).toEqual([create ? 'create' : 'save'])
+      expect(writes[0]?.file_name).toBe(fileName)
+      view.rerender(wizard(true))
+      await act(async () => { fireEvent.click(view.getByRole('button', { name: '저장한 선언 확인' })) })
+      expect(select).toHaveBeenCalledWith(moduleId)
+      expect(writes).toHaveLength(1)
+      expect(keys).toHaveLength(0)
+      expect(wire).not.toHaveBeenCalled()
+      const resume = view.getByRole('button', { name: '기존 설정으로 이어가기' })
+      if (scenario === 'page hidden') {
+        await act(async () => { window.dispatchEvent(new Event('pagehide')) })
+        expect(view.queryByTestId('pb-wiz-observed')).toBeNull()
+        expect(writes).toHaveLength(1)
+        expect(keys).toHaveLength(0)
+        return
+      }
+      await act(async () => { fireEvent.click(resume); fireEvent.click(resume) })
+      if (['created', 'saved', 'other patch', 'peer key', 'late key'].includes(scenario)) await view.findByTestId('pb-trigger-wizard-done')
+      else await view.findByTestId('pb-wiz-pending')
+      expect(edited.ports).toHaveLength(1)
+      if (['other owner', 'changed', 'incomplete'].includes(scenario)) {
+        expect(writes).toHaveLength(1)
+      } else {
+        expect(writes).toHaveLength(2)
+        expect(writes[1]).toEqual({ mode: 'save', file_name: fileName,
+          expected_source_revision: revision, source_text: writes[0]?.source_text })
+      }
+      if (scenario === 'peer key' || scenario === 'late key') {
+        expect(keys).toHaveLength(scenario === 'peer key' ? 0 : 1)
+        if (scenario === 'late key') expect(keys[0]).toMatchObject({ key: originalKey, create_only: true })
+        expect(wire).not.toHaveBeenCalled()
+        expect(view.getByRole('alert').textContent).toContain('기존 키를 변경하지 않았습니다')
+        expect(view.getByRole('button', { name: '이 키로 교체하고 이어가기' })).toBeTruthy()
+        fireEvent.click(view.getByTestId('pb-wiz-fill-secret'))
+        expect(view.getByTestId('pb-wiz-command').textContent).toContain(originalKey)
+        return
+      }
+      if (['created', 'saved', 'other patch', 'wrong receipt'].includes(scenario)) {
+        expect(keys).toHaveLength(1)
+        expect(keys[0]).toMatchObject({ installation_id: moduleId, binding_id: 'udp-in',
+          expected_source_revision: revision, key: originalKey, create_only: true })
+        if (scenario === 'wrong receipt') {
+          expect(wire).not.toHaveBeenCalled()
+          expect(view.getByTestId('pb-wiz-pending')).toBeTruthy()
+        } else if (scenario === 'other patch') expect(wire).not.toHaveBeenCalled()
+        else {
+          expect(wire).toHaveBeenCalledOnce()
+          expect(wire).toHaveBeenCalledWith('addon:' + runId + '/' + moduleId + '.out.udp', 'keeper:maker.in.inbox')
+        }
+      } else {
+        expect(keys).toHaveLength(0)
+        expect(wire).not.toHaveBeenCalled()
+        expect(view.getByTestId('pb-wiz-pending')).toBeTruthy()
+        fireEvent.click(view.getByRole('button', { name: '초안 닫기' }))
+        expect(view.queryByTestId('pb-wiz-pending')).toBeNull()
+      }
+    },
+  )
 
   it('shows the server refusing a new module whose package is not installed', async () => {
     const refusal = 'lane addon declaration package signal-triggers is not installed; masc carried-addon-setup writes it'

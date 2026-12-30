@@ -9,16 +9,29 @@ import { jsonResponse, multiPortWebhookDecl, setUpWebhooks, triggerEditor } from
 describe('keys and tokens in the wizard', () => {
   setUpWebhooks()
 
-  it.each([200, 409, 413, 'removed'])('auto-creates an outbound Discord connection and checks the revision on key retry (%s)', async retryStatus => {
+  async function startDiscord(retryStatus: 'accepted' | 409 | 413 | 'occupied' | 'published' | 'partial' | 'changed'
+    | 'switch' | 'gone' | 'leave' | 'wrong receipt' | 'first conflict' | 'another revision' | 'missing now') {
     const calls: string[] = []
     const editedBaseTexts: string[] = []
     const editor = triggerEditor()
     const createdTexts: string[] = []
-    let keyAttempts = 0
+    const keys: { key: string; create_only?: boolean; expected_source_revision: string }[] = []
+    let inspections = 0
+    let release!: () => void
+    const keyReply = new Promise<void>(resolve => { release = resolve })
+    const fromStart = retryStatus === 'first conflict' || retryStatus === 'another revision' || retryStatus === 'missing now'
+    const hold = retryStatus === 'switch' || retryStatus === 'gone' || retryStatus === 'leave'
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       calls.push(`${init?.method ?? 'GET'} ${url}`)
+      if (url === '/api/v1/lane-addons/webhooks?installation_id=webhook-hub') {
+        inspections++
+        const published = (fromStart && retryStatus !== 'missing now')
+          || retryStatus === 'published' || (retryStatus === 'occupied' && inspections > 1)
+        const revision = retryStatus === 'changed' || retryStatus === 'another revision' ? '3' : '1'
+        return editor.inventory('webhook-hub', 'default', revision.repeat(64), published ? 'ready' : 'missing', retryStatus !== 'partial')
+      }
       if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         if (body.mode === 'create') createdTexts.push(String(body.source_text))
@@ -46,12 +59,15 @@ describe('keys and tokens in the wizard', () => {
         return editor.edit(init)
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
-        keyAttempts += 1
-        if (keyAttempts === 1) {
-          return jsonResponse({ error: 'temporary keystore lock' }, 503)
+        keys.push(JSON.parse(String(init.body)))
+        if ((fromStart && keys.length === 1) || (retryStatus === 'occupied' && keys.length === 2)) {
+          return jsonResponse({ code: 'credential_exists', error: 'conflict' }, 409)
         }
+        if (keys.length === 1) return jsonResponse({ error: 'temporary keystore lock' }, 503)
+        if (hold) await keyReply
         if (retryStatus === 409 || retryStatus === 413) return jsonResponse({ error: 'refused' }, retryStatus)
-        return jsonResponse({ state: 'provisioned', installation_id: 'webhook-hub', binding_id: 'alert-discord' })
+        return jsonResponse({ state: 'provisioned', installation_id: 'webhook-hub',
+          binding_id: retryStatus === 'wrong receipt' ? 'another-binding' : 'alert-discord' })
       }
       return jsonResponse({}, 404)
     }) as typeof fetch
@@ -62,11 +78,12 @@ describe('keys and tokens in the wizard', () => {
       return { state: 'saved', patchName: 'trigger-flow', patchEnabled: false, fromJack, toJack }
     })
 
-    const wizard = (id: number, complete: boolean) => html`
+    const wizard = (id: number, complete: boolean, moved = false) => html`
       <${PatchbayTriggerWizard}
         declarations=${[]}
-        keepers=${['maker']}
+        keepers=${moved && retryStatus === 'gone' ? ['somebody-else'] : ['maker']}
         groups=${[{ id: 'ops', name: 'Ops Team' }]}
+        wirePatch=${{ kind: 'saved', id: moved && retryStatus !== 'gone' ? 'other' : 'trigger-flow', name: 'Alerts', enabled: false }}
         onSelectInstallation=${vi.fn()}
         inventoryRead=${{ id, complete }}
         onRefreshAll=${() => 2}
@@ -102,50 +119,122 @@ describe('keys and tokens in the wizard', () => {
     expect(calls.indexOf('POST /api/v1/lane-addons/declaration/edit')).toBeLessThan(
       calls.indexOf('POST /api/v1/lane-addons/declaration'),
     )
-    expect(wiredCalls).toEqual([{
-      fromJack: 'keeper:maker.out.turn_closed',
-      toJack: 'addon:default/webhook-hub.in.act:alert_discord',
-    }])
-    // Disabled patch surfaces honest warn guidance instead of claiming live delivery.
+    expect(wiredCalls).toEqual([])
+    expect(inspections).toBe(0)
     expect(view.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('warn')
-    expect(view.getByTestId('pb-wiz-wire-status').textContent).toContain('현재 패치가 꺼져')
+    expect(view.getByTestId('pb-wiz-wire-status').textContent).toContain('keeper:maker.out.turn_closed')
+    expect(view.queryByTestId('pb-wiz-activate-patch')).toBeNull()
     expect(view.getByRole('link', { name: /이 연결의 타임라인/ }).getAttribute('href'))
       .toBe('#/keepers?view=connectors&installation=webhook-hub&binding=alert-discord')
-    expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('서명 키 등록이 필요합니다')
-    expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('temporary keystore lock')
-
-    if (retryStatus === 'removed') {
-      // Neither an older list nor an incomplete response rules out our new binding.
-      view.rerender(wizard(1, true))
-      expect(view.queryByTestId('pb-trigger-wizard-done')).not.toBeNull()
-      view.rerender(wizard(2, false))
-      expect(view.queryByTestId('pb-trigger-wizard-done')).not.toBeNull()
-      view.rerender(wizard(3, true))
-      expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
-      expect(view.container.textContent).not.toContain('secret-token')
-      expect(keyAttempts).toBe(1)
-      return
+    expect(keys).toHaveLength(1)
+    expect(keys[0]).toMatchObject({ create_only: true, expected_source_revision: '1'.repeat(64) })
+    if (!fromStart) {
+      expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('서명 키 등록이 필요합니다')
+      expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('temporary keystore lock')
     }
+    const press = async (name: string) => {
+      const button = view.getByRole('button', { name })
+      await act(async () => {
+        fireEvent.click(button)
+        fireEvent.click(button)
+      })
+    }
+    const retry = () => press('서명 키 다시 저장 후 연결')
+    const replace = () => press('이 키로 교체하고 이어가기')
+    const expectConnected = () => {
+      expect(wiredCalls).toEqual([{
+        fromJack: 'keeper:maker.out.turn_closed',
+        toJack: 'addon:default/webhook-hub.in.act:alert_discord',
+      }])
+      expect(view.queryByRole('button', { name: /서명 키 다시 저장|이 키로 교체하고 이어가기/ })).toBeNull()
+      expect(view.queryByTestId('pb-wiz-test-poke')).toBeNull()
+      expect(view.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('warn')
+      expect(view.getByTestId('pb-wiz-wire-status').textContent).toContain('현재 패치가 꺼져')
+      expect(view.getByTestId('pb-trigger-wizard-done').textContent).not.toContain('temporary keystore lock')
+    }
+    return { view, keys, wiredCalls, retry, replace, release, expectConnected,
+      inspections: () => inspections,
+      refresh: (id: number, complete: boolean, moved = false) => view.rerender(wizard(id, complete, moved)) }
+  }
 
-    // Retry the key once without creating a second cable.
-    const retryBtn = Array.from(view.container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('서명 키 다시 저장'),
-    )
-    expect(retryBtn).toBeDefined()
-    await act(async () => {
-      fireEvent.click(retryBtn!)
+  it('checks a fresh inventory and sends one conditional key retry before drawing the selected cable', async () => {
+    const flow = await startDiscord('accepted')
+    await flow.retry()
+    expect(flow.inspections()).toBe(1)
+    expect(flow.keys).toEqual([flow.keys[0], flow.keys[0]])
+    flow.expectConnected()
+  })
+
+  it('keeps an unconfirmed key until a complete post-save inventory rules out its declaration', async () => {
+    const { view, refresh, keys, wiredCalls } = await startDiscord('accepted')
+    refresh(1, true)
+    expect(view.queryByTestId('pb-trigger-wizard-done')).not.toBeNull()
+    refresh(2, false)
+    expect(view.queryByTestId('pb-trigger-wizard-done')).not.toBeNull()
+    refresh(3, true)
+    expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
+    expect(view.container.textContent).not.toContain('secret-token')
+    expect(keys).toHaveLength(1)
+    expect(wiredCalls).toHaveLength(0)
+  })
+
+  it('does not replace a key for an automatic connection whose patch has changed', async () => {
+    const flow = await startDiscord('first conflict')
+    flow.refresh(1, true, true)
+    await flow.replace()
+    expect(flow.inspections()).toBe(1)
+    expect(flow.keys).toHaveLength(1)
+    expect(flow.wiredCalls).toHaveLength(0)
+    expect(flow.view.getByRole('alert').textContent).toContain('키를 교체하지 않았습니다')
+  })
+
+  it.each(['first conflict', 'published', 'occupied'] as const)(
+    'preserves the planned cable and uses the original key only after explicit replacement (%s)', async scenario => {
+      const flow = await startDiscord(scenario)
+      if (scenario !== 'first conflict') await flow.retry()
+      expect(flow.keys.map(key => key.create_only)).toEqual(scenario === 'occupied' ? [true, true] : [true])
+      expect(flow.wiredCalls).toHaveLength(0)
+      expect(flow.view.getByRole('alert').textContent).toContain('기존 키를 변경하지 않았습니다')
+      expect(flow.view.container.textContent).not.toContain(flow.keys[0]!.key)
+      await flow.replace()
+      expect(flow.inspections()).toBe(scenario === 'first conflict' ? 1 : 2)
+      expect(flow.keys).toHaveLength(scenario === 'occupied' ? 3 : 2)
+      const { create_only, ...original } = flow.keys[0]!
+      expect(create_only).toBe(true)
+      expect(flow.keys.at(-1)).toEqual(original)
+      flow.expectConnected()
     })
-    expect(keyAttempts).toBe(2)
-    if (retryStatus === 409 || retryStatus === 413) {
-      expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
-      expect(view.container.textContent).toContain(retryStatus === 413 ? '키 길이' : '연결 설정이나 권한이 바뀌었습니다')
-      expect(wiredCalls).toHaveLength(1)
-      return
-    }
-    expect(view.queryByText('서명 키 다시 저장')).toBeNull()
-    expect(view.queryByTestId('pb-wiz-test-poke')).toBeNull()
-    expect(view.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('warn')
-    expect((await view.findByTestId('pb-trigger-wizard-done')).textContent).not.toContain('temporary keystore lock')
+
+  it.each([409, 413, 'partial', 'changed', 'wrong receipt', 'another revision', 'missing now'] as const)(
+    'keeps the cable unwritten across refusal or a changed inventory (%s)', async scenario => {
+      const flow = await startDiscord(scenario)
+      const { view, wiredCalls, keys } = flow
+      if (scenario === 'another revision' || scenario === 'missing now') await flow.replace()
+      else await flow.retry()
+      expect(flow.inspections()).toBe(1)
+      expect(wiredCalls).toHaveLength(0)
+      expect(keys.map(key => key.create_only)).toEqual(
+        scenario === 409 || scenario === 413 || scenario === 'wrong receipt' ? [true, true] : [true])
+      if (scenario === 'partial' || scenario === 'missing now') {
+        expect(view.getByRole('alert').textContent).toContain(scenario === 'partial' ? '키 상태를 확인할 수 없어' : '등록된 키가 없습니다')
+        expect(view.getByRole('button', { name: /서명 키 다시 저장/ })).toHaveProperty('disabled', false)
+      } else {
+        expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
+        expect(view.container.textContent).toContain(scenario === 413 ? '키 길이' : '연결 설정이나 권한이 바뀌었습니다')
+      }
+    })
+
+  it.each(['switch', 'gone', 'leave'] as const)('checks the target again after a delayed key receipt (%s)', async scenario => {
+    const { view, retry, keys, refresh, wiredCalls, release } = await startDiscord(scenario)
+    await retry()
+    expect(keys).toHaveLength(2)
+    expect(wiredCalls).toHaveLength(0)
+    if (scenario === 'leave') await act(async () => { window.dispatchEvent(new Event('pagehide')) })
+    else refresh(1, true, true)
+    await act(async () => { release() })
+    expect(wiredCalls).toHaveLength(0)
+    expect(view.queryByRole('button', { name: /서명 키 다시 저장/ })).toBeNull()
+    if (scenario !== 'leave') expect(view.getByTestId('pb-wiz-wire-status').textContent).toContain('대상이 바뀌어')
   })
 
   it.each(['leave', 'move'])('preserves the original connection during a key write (%s)', async scenario => {
@@ -334,10 +423,14 @@ describe('keys and tokens in the wizard', () => {
     expect(draftView.getByTestId('pb-wiz-wire-status').textContent).toContain('아직 저장되지 않았습니다')
   })
 
-  it('wipes ephemeralSecret and ephemeralBridgeToken on pagehide across Step 2 and Step 3 and disables retry with wiped secret', async () => {
+  it.each(['retry', 'conflict'])('keeps the typed key and bridge token until pagehide across the form and %s', async stage => {
     let keyAttempts = 0
+    const editor = triggerEditor()
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (url === '/api/v1/lane-addons/webhooks?installation_id=webhook') {
+        return editor.inventory('webhook', 'ops', 'd'.repeat(64))
+      }
       if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
         return jsonResponse({
           file_name: 'webhook.toml',
@@ -353,8 +446,7 @@ describe('keys and tokens in the wizard', () => {
         })
       }
       if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body)) as Record<string, unknown>
-        return jsonResponse({ source_text: `${String(body.source_text)}\n[[webhooks]]\nid = "ws-in"\n` })
+        return editor.edit(init)
       }
       if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
@@ -377,6 +469,7 @@ describe('keys and tokens in the wizard', () => {
       }
       if (url === '/api/v1/lane-addons/webhook-credentials' && init?.method === 'POST') {
         keyAttempts += 1
+        if (keyAttempts === 2) return jsonResponse({ code: 'credential_exists', error: 'conflict' }, 409)
         return jsonResponse({ error: 'temporary keystore lock' }, 503)
       }
       return jsonResponse({}, 404)
@@ -440,9 +533,14 @@ describe('keys and tokens in the wizard', () => {
     expect(tokenMatch).not.toBeNull()
     const bridgeToken = tokenMatch![1]!
     expect(bridgeToken).not.toBe('<로컬-토큰>')
-    expect(Array.from(view.container.querySelectorAll('button')).some((b) =>
-      b.textContent?.includes('서명 키 다시 저장'),
-    )).toBe(true)
+    const retry = view.getByRole('button', { name: '서명 키 다시 저장' })
+    if (stage === 'conflict') {
+      await act(async () => { fireEvent.click(retry) })
+      expect(view.getByRole('button', { name: '이 키로 교체하고 이어가기' })).toBeTruthy()
+      expect(view.getByTestId('pb-wiz-command').textContent).toContain(step3Secret)
+      expect(view.getByTestId('pb-wiz-command').textContent).toContain(bridgeToken)
+      expect(view.queryByTestId('pb-wiz-test-poke')).toBeNull()
+    }
 
     // Dispatch pagehide on Step 3 -> wipes secret + bridge token, restores placeholders, removes retry button.
     await act(async () => {
@@ -455,14 +553,13 @@ describe('keys and tokens in the wizard', () => {
     expect(wipedCmd).toContain("'<로컬-토큰>'")
     expect(view.queryByTestId('pb-wiz-clear-secret')).toBeNull()
     expect(view.queryByTestId('pb-wiz-fill-secret')).toBeNull()
-    expect(Array.from(view.container.querySelectorAll('button')).some((b) =>
-      b.textContent?.includes('서명 키 다시 저장'),
-    )).toBe(false)
-    expect(keyAttempts).toBe(1)
+    expect(view.queryByRole('button', { name: /서명 키 다시 저장|이 키로 교체하고 이어가기/ })).toBeNull()
+    expect(keyAttempts).toBe(stage === 'conflict' ? 2 : 1)
   })
 
   it.each(['success', 'first', 'activate', 'replace', 'signal', 'too-large', 'correct-key'])('checks the selected declaration through the wizard (%s)', async conflict => {
     const provisionedKeys: string[] = []
+    const keyConditions: unknown[] = []
     const submittedPorts: string[] = []
     const editor = triggerEditor()
     const baseDoc = {
@@ -499,10 +596,12 @@ describe('keys and tokens in the wizard', () => {
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-credentials')) {
         const body = JSON.parse(String(init?.body ?? '{}')) as {
           key: string
+          create_only?: boolean
           expected_source_revision: string
           installation_id: string
           binding_id: string
         }
+        keyConditions.push(body.create_only)
         provisionedKeys.push(`${body.expected_source_revision}:${body.key}`)
         if (conflict === 'too-large' || (conflict === 'correct-key' && provisionedKeys.length === 2)) {
           return jsonResponse({ error: 'too large' }, 413)
@@ -592,6 +691,7 @@ describe('keys and tokens in the wizard', () => {
     })
     await act(async () => { fireEvent.submit(view.getByTestId('pb-wiz-replace-secret-form')) })
     expect(provisionedKeys).toHaveLength(2)
+    expect(keyConditions).toEqual([true, undefined])
     expect(provisionedKeys[1]).toBe('rev-2:gh_vendor_secret_123456')
     if (conflict === 'replace') {
       expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()

@@ -29,12 +29,15 @@ import { buildAppsScriptExample } from './patchbay-apps-script'
 import { buildCalendarExample, calendarManifest } from './patchbay-google-calendar'
 import { buildGoogleFormsExample } from './patchbay-google-forms'
 import type { SenderRecipe } from '../runtime/addon-trigger-choices'
+import type { KeyRegistration } from './patchbay-wizard-credential'
 import {
   BINDING_CHANGED,
   NO_KEYS,
   replacedBinding,
+  wireAfterKey,
   type HeldKeys,
   type WizardCompletion,
+  type WizardSurroundings,
 } from './patchbay-wizard-connect'
 import { isUrlTokenOutbound, type WizardInventory } from './patchbay-wizard-draft'
 import { UnregisteredKey, WizardKeyBox } from './patchbay-wizard-key'
@@ -49,6 +52,8 @@ type PatchAction = ((target: WizardPatchActionTarget) => Promise<WizardPatchActi
 export interface WizardDoneProps {
   readonly completion: WizardCompletion
   readonly held: HeldKeys
+  readonly onChange: (patch: Partial<WizardCompletion>, held?: HeldKeys) => void
+  readonly around: () => WizardSurroundings
   readonly inventory: WizardInventory
   readonly onSaveDraftPatch: PatchAction
   readonly onActivatePatch: PatchAction
@@ -61,14 +66,19 @@ export interface WizardDoneProps {
 }
 
 export function WizardDone(props: WizardDoneProps) {
-  const { inventory, onRefresh } = props
-  const [completion, setCompletion] = useState(props.completion)
-  const [held, setHeld] = useState(props.held)
-  const { choice, direction, protocol, endpointPath, keyProvisioned, providerKeyPending } = completion
+  const { inventory, onRefresh, completion, held, onChange: change } = props
+  const { choice, direction, protocol, endpointPath, registration, providerKeyPending } = completion
+  const keyProvisioned = registration.kind === 'registered'
   const receivesWebhook = direction === 'inbound' && choice.source === 'webhook'
-  const change = (patch: Partial<WizardCompletion>) => setCompletion((now) => ({ ...now, ...patch }))
-  const forgetKeys = () => setHeld(NO_KEYS)
-  useForgetOnPageHide(forgetKeys)
+  // The wizard step owns the keys. The example retains only the user's opt-in.
+  const [fillExample, setFillExample] = useState(false)
+  const withoutPendingCable = () => completion.wireOutcome.state === 'awaiting_key'
+    ? { state: 'skipped' as const, reason: '이전 키의 자동 연결 요청을 닫았습니다.' }
+    : completion.wireOutcome
+  const forgetKeys = () => {
+    setFillExample(false)
+    change({ wireOutcome: withoutPendingCable() }, NO_KEYS)
+  }
 
   const replaced = (notice: string) => {
     props.onStartOver(notice)
@@ -87,6 +97,26 @@ export function WizardDone(props: WizardDoneProps) {
   useEffect(() => followInventory(), [inventory])
 
   const writes = useOneWrite<BindingWrite>()
+  useForgetOnPageHide(() => {
+    writes.drop()
+    forgetKeys()
+  })
+  const registeredKey = async (wanted: () => boolean) => {
+    const changed = () => replacedBinding(props.around().inventory, completion, completion.previousKey, completion.refreshId)
+    if (changed()) return replaced(BINDING_CHANGED)
+    let wireOutcome = completion.wireOutcome
+    if (wireOutcome.state === 'awaiting_key') {
+      wireOutcome = await wireAfterKey(wireOutcome, props.around())
+      if (!wanted()) return
+      if (changed()) return replaced(BINDING_CHANGED)
+    }
+    const spent = providerKeyPending || isUrlTokenOutbound(direction, protocol)
+    if (spent) setFillExample(false)
+    change({ registration: { kind: 'registered' }, wireOutcome }, spent ? NO_KEYS : undefined)
+    onRefresh()
+    if (providerKeyPending) pushShellToast('임시 키를 저장했습니다. 서비스에서 발급한 키를 등록하세요.', 'info')
+    else pushShellToast('서명 키를 저장했습니다.', 'success')
+  }
   const poke = useOneWrite<'poke'>()
   const [pokeReceipt, setPokeReceipt] = useState<PokeWebhookReceipt | null>(null)
   const [pokeError, setPokeError] = useState<string | null>(null)
@@ -152,8 +182,9 @@ export function WizardDone(props: WizardDoneProps) {
         <${CheckCircle2} size=${18} aria-hidden="true" />
         <div className="pb-wiz-done-copy">
           <strong>
-            ${!keyProvisioned
-              ? `${words.label} 선언은 저장됐지만 서명 키 등록이 필요합니다`
+            ${registration.kind === 'occupied'
+              ? `${words.label} 선언을 저장했습니다. 기존 키를 확인하세요.`
+              : !keyProvisioned ? `${words.label} 선언은 저장됐지만 서명 키 등록이 필요합니다`
               : providerKeyPending
                 ? `${choice.shortLabel} 수신 주소 생성됨 · 발급된 키 등록 필요`
                 : `${words.label} 설정과 서명 키를 저장했습니다`}
@@ -194,12 +225,9 @@ export function WizardDone(props: WizardDoneProps) {
           secret=${held.secret}
           writes=${writes}
           onReplaced=${replaced}
-          onFailed=${(keyError: string) => change({ keyError })}
-          onRegistered=${() => {
-            if (providerKeyPending || isUrlTokenOutbound(direction, protocol)) forgetKeys()
-            change({ keyProvisioned: true, keyCanRetry: false, keyError: null })
-            onRefresh()
-          }}
+          around=${props.around}
+          onStopped=${(next: KeyRegistration) => change({ registration: next })}
+          onRegistered=${registeredKey}
         />
       `}
 
@@ -253,16 +281,20 @@ export function WizardDone(props: WizardDoneProps) {
           onReplaced=${replaced}
           onForget=${forgetKeys}
           onKey=${(key: WebhookKey) => {
-            setHeld((now) => ({ ...now, secret: key }))
+            setFillExample(false)
             remote.forget()
-            change({ keyProvisioned: true, providerKeyPending: false, keyCanRetry: false, keyError: null })
+            change({
+              registration: { kind: 'registered' }, providerKeyPending: false,
+              wireOutcome: withoutPendingCable(),
+            }, { ...held, secret: key })
             onRefresh()
           }}
         />
       `}
 
       ${endpoint !== null && html`
-        <${SenderExample} completion=${completion} endpoint=${endpoint} held=${held} secret=${secret} />
+        <${SenderExample} completion=${completion} endpoint=${endpoint} held=${held} secret=${secret}
+          fill=${fillExample} onFill=${setFillExample} />
       `}
 
       <div className="pb-wiz-box">
@@ -482,11 +514,10 @@ function SenderExample(props: {
   readonly endpoint: string
   readonly held: HeldKeys
   readonly secret: HeldKeys['secret']
+  readonly fill: boolean
+  readonly onFill: (fill: boolean) => void
 }) {
-  const { held, secret } = props
-  // The operator asked to see these keys. A key that replaces them starts hidden.
-  const [askedFor, setAskedFor] = useState<HeldKeys | null>(null)
-  const fill = askedFor === held
+  const { held, secret, fill } = props
   const example = senderExample(props.completion, props.endpoint, fill ? { ...held, secret } : NO_KEYS)
   const calendar = props.completion.choice.example === 'google_calendar' && props.completion.protocol === 'bearer_v1'
   return html`
@@ -516,7 +547,7 @@ function SenderExample(props: {
             type="checkbox"
             data-testid="pb-wiz-fill-secret"
             checked=${fill}
-            onChange=${(e: SyntheticEvent<HTMLInputElement>) => setAskedFor(e.currentTarget.checked ? held : null)}
+            onChange=${(e: SyntheticEvent<HTMLInputElement>) => props.onFill(e.currentTarget.checked)}
           />
           <span>방금 만든 키·토큰을 아래 명령에 채워 넣기 (화면 공유 중에는 꺼 두세요)</span>
         </label>

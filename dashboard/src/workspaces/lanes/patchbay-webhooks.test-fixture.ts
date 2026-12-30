@@ -36,13 +36,27 @@ export function jsonResponse(body: unknown, status = 200): Response {
 /** Echo the text and port actually edited by this wizard, like the declaration service. */
 export function triggerEditor() {
   const ports: { id: string; direction: string; port: string }[] = []
+  const bindings: Record<string, unknown>[] = []
   return {
     ports,
+    inventory(installation: string, run: string, revision: string, status = 'missing', complete = true) {
+      return jsonResponse({ complete, declarations: [{
+        installation_id: installation, run_id: run, package_id: 'webhook', file_name: installation + '.toml',
+        source_path: '/cfg/lane-addons/' + installation + '.toml', source_revision: revision, enabled: true,
+        operator_authority: true, forbids_binding_sources: true, forbids_binding_records: true,
+        available_outputs: [], available_actions: [],
+        bindings: bindings.map(binding => ({ ...binding, credential_status: status, can_provision: true })),
+      }] })
+    },
     edit(init?: RequestInit) {
       const { source_text, change } = JSON.parse(String(init?.body))
       if (change.kind === 'add_webhook') {
         const { direction, output_id, action_id } = change.fields
         ports.push({ id: change.webhook_id, direction, port: output_id ?? action_id })
+        bindings.push({
+          destination: null, endpoint_path: null, timestamp_tolerance_seconds: null, event_key: [], deliver_when: {},
+          patchbay_jack: 'jack', ...change.fields, id: change.webhook_id, port: output_id ?? action_id,
+        })
       }
       return jsonResponse({ source_text: source_text + '\n[[webhooks]]\n' })
     },

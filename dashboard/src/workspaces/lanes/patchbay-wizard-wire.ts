@@ -1,5 +1,7 @@
 /** The patch the trigger wizard wires into, and what became of the cable. */
 
+import type { WizardTarget } from './patchbay-wizard-draft'
+
 export type WizardWireOutcome =
   | { readonly state: 'saved'; readonly patchId?: string; readonly patchName: string; readonly patchEnabled: boolean; readonly fromJack: string; readonly toJack: string }
   | { readonly state: 'draft_added'; readonly patchId?: string; readonly patchName: string; readonly fromJack: string; readonly toJack: string }
@@ -14,6 +16,16 @@ export type WizardWireOutcome =
     }
   | { readonly state: 'skipped'; readonly reason: string }
   | { readonly state: 'failed'; readonly message: string }
+
+/** Only the open wizard can finish this cable. The rack has not received a write. */
+export interface CableAwaitingKey {
+  readonly state: 'awaiting_key'
+  readonly target: WizardTarget
+  readonly patch: WizardPatchTarget | undefined
+  readonly jacks: { readonly fromJack: string; readonly toJack: string }
+}
+
+export type WizardCable = CableAwaitingKey | WizardWireOutcome
 
 export interface WizardPatchActionTarget {
   readonly patchId?: string
@@ -50,8 +62,15 @@ export function sameWiringTarget(a?: WizardPatchTarget, b?: WizardPatchTarget): 
 }
 
 /** What the last step says about the cable, and what is left for the operator to do. */
-export function wireSummary(wire: WizardWireOutcome, patchbayJack: string): { readonly tone: 'ok' | 'warn' | 'info'; readonly text: string } {
+export function wireSummary(wire: WizardCable, patchbayJack: string): { readonly tone: 'ok' | 'warn' | 'info'; readonly text: string } {
   switch (wire.state) {
+    case 'awaiting_key': {
+      const patch = wire.patch ? wiringLabel(wire.patch) : '선택한 패치'
+      return {
+        tone: 'warn',
+        text: `케이블을 아직 연결하지 않았습니다. 서명 키를 다시 저장하면 대상이 그대로일 때만 연결합니다. ${patch} · ${wire.jacks.fromJack} → ${wire.jacks.toJack}`,
+      }
+    }
     case 'saved':
       return wire.patchEnabled
         ? { tone: 'ok', text: `패치 "${wire.patchName}"에 케이블 자동 연결 및 저장 완료: ${wire.fromJack} → ${wire.toJack}` }

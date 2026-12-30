@@ -20,7 +20,8 @@ export interface SelectedAccount {
 
 /** An explicit null is possible for a keyring. Missing settings or a missing row do not identify a keyring. */
 export function selectionOf(settings: ModelSettings | null, name: string): SelectedAccount | null {
-  if (!settings?.running || settings.refusal !== null || settings.changedRevision !== null || !settings.revision.trim()) return null
+  if (!settings || settings.refusal !== null || settings.changedRevision !== null || !settings.revision.trim()) return null
+  if (!settings.running && (settings.orders.length > 0 || settings.defaultOrder !== null)) return null
   const service = settings.services.find(({ accounts }) => accounts.some((item) => item.name === name))
   const account = service?.accounts.find((item) => item.name === name)
   if (!service || !account) return null

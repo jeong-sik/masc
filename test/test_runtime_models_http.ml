@@ -524,6 +524,42 @@ let test_account_receipt_matches_the_save () =
     [ false; true ]
 ;;
 
+let test_a_second_media_account_is_not_named_as_seated () =
+  with_route (fun ({ on_disk; write; _ } as route) ->
+    let _, connected, _ = connecting route in
+    let by_key key = gets_in ~service:"deepseek" [ "key", key ] in
+    ignore (connected "the first account" (by_key "fixture-first-key") : Yojson.Safe.t);
+    write
+      (on_disk ()
+       ^ {|
+[runtime.services.deepseek.models.deepseek-flash]
+supports-image-input = true
+
+[runtime.media]
+vision_reader = { service = "deepseek", model = "deepseek-flash" }
+|});
+    let answer =
+      connected "the second account"
+        (("connection_id", `String (Random_id.uuid_v7 ())) :: by_key "fixture-second-key")
+    in
+    let account = Json.(member "account" answer |> to_string) in
+    check string "a new enabled account" "deepseek-2" account;
+    check (list string) "its receipt lists no active seat" [] (texts "seats" answer);
+    let config =
+      match Runtime_toml.parse_string (on_disk ()) with
+      | Ok config -> config
+      | Error _ -> fail "the committed settings do not load"
+    in
+    match Runtime_schema.step_of_seat config.media Reads_images with
+    | None -> fail "the vision seat was removed"
+    | Some step ->
+      check (list string) "the seat's step still names both accounts" [ "deepseek"; account ]
+        (List.map (fun (call : Runtime_schema.step_call) -> call.account) step.calls);
+      check (option string) "the first account still holds the seat"
+        (Some (List.hd step.calls).runtime_id)
+        (Runtime_schema.runtime_of_seat config.media Reads_images))
+;;
+
 let test_a_key_makes_an_account () =
   with_route (fun ({ on_disk; base_path; home; _ } as route) ->
     let post, connected, refused = connecting route in
@@ -1273,6 +1309,8 @@ let () =
     ; ( "the accounts route"
       , [ test_case "an account names its connection request and both files" `Quick test_account_receipt_matches_the_save
         ; test_case "a key makes an account" `Quick test_a_key_makes_an_account
+        ; test_case "the second account is not named in the media seat receipt"
+            `Quick test_a_second_media_account_is_not_named_as_seated
         ; test_case
             "only a file that holds a key is told"
             `Quick

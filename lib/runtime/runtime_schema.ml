@@ -917,6 +917,10 @@ let runtime_of_seat (media : media_overrides) = function
   | Makes_images -> media.image_generator
 ;;
 
+let shows_seat_call media seat ~enabled ~runtime_id =
+  not enabled || Option.equal String.equal (runtime_of_seat media seat) (Some runtime_id)
+;;
+
 let step_of_seat (media : media_overrides) seat =
   List.find_map
     (fun (known, step) -> if equal_media_seat known seat then Some step else None)

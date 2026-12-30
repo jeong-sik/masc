@@ -101,6 +101,32 @@ it('keeps a pasted key in the request alone, whatever comes back', async () => {
   expect(seen.join()).not.toContain(KEY)
 })
 
+it.each(['receipt', 'lost reply'])('confirms the first connection before a model order exists (%s)', async (reply) => {
+  const before = makeSettings({ revision: 'r1', running: false, defaultOrder: null, orders: [] })
+  const after = {
+    ...before, revision: 'r2', services: [makeService('glm', [makeAccount('glm-2', 0)])],
+  }
+  const receipt = connects(() => settings, after)
+  const { settings, flow, row, server, sent } = start(before, [async () => {
+    const done = await receipt()
+    return reply === 'receipt' ? done : { kind: 'unheard', message: 'network' }
+  }])
+
+  const result = await flow.connect(ROW, { ...BY_KEY, plan: { kind: 'left_out' } })
+  expect(sent().map(([, , changes]) => changes)).toEqual([[]])
+  if (reply === 'lost reply') {
+    expect(result).toBe('unconfirmed')
+    expect(row()?.outcome).toMatchObject({ kind: 'perhaps', account: 'glm-2' })
+    await flow.settle(ROW, true)
+    expect(row()?.account?.connected).toMatchObject({ kind: 'confirmed_by_user' })
+  } else {
+    expect(result).toBe('accepted')
+    expect(row()?.account?.connected).toMatchObject({ kind: 'saved' })
+  }
+  expect(row()?.account?.check).toEqual({ kind: 'nothing', revision: after.revision })
+  expect(server.check).not.toHaveBeenCalled()
+})
+
 it('asks the new account by the whole step that calls it', async () => {
   const { settings, server, flow, row } = start(BEFORE, [connects(() => settings, AFTER)])
   await flow.connect(ROW, BY_KEY)

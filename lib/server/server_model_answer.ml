@@ -66,14 +66,20 @@ let saved ~warnings (edit : Runtime_models_commit.models_edit) =
   ]
 ;;
 
-let places_calling (account : Runtime_schema.provider) config =
-  let calls_it ({ calls; step = _; start = _ } : Runtime_schema.answered_step) =
+let places_calling (account : Runtime_schema.provider) (config : Runtime_schema.config) =
+  let calls_it place ({ calls; step = _; start = _ } : Runtime_schema.answered_step) =
     List.exists
-      (fun (call : Runtime_schema.step_call) -> String.equal call.account account.id)
+      (fun (call : Runtime_schema.step_call) ->
+         String.equal call.account account.id
+         && (match place with
+             | Runtime_schema.Seat seat ->
+               Runtime_schema.shows_seat_call config.media seat
+                 ~enabled:account.enabled ~runtime_id:call.runtime_id
+             | _ -> true))
       calls
   in
   List.filter_map
-    (fun (place, steps) -> if List.exists calls_it steps then Some place else None)
+    (fun (place, steps) -> if List.exists (calls_it place) steps then Some place else None)
     (Runtime_schema.steps_by_place config)
 ;;
 

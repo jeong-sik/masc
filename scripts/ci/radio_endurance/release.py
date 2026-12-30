@@ -42,7 +42,7 @@ class Sample(LocalStudio):
             waiter=asyncio.Event()
             stopped=asyncio.Event()
             record=dict(stage=stage,sha256=digest,position=position,fps=live.picture.fps)
-            def change(ch,reason,**kwargs):
+            def change(ch,reason,category,data):
                 if reason=="panel_withdraw":
                     record["notified"]=True
             self.air.add_change_listener(change)
@@ -106,6 +106,7 @@ class Sample(LocalStudio):
             (out/(tag+".json")).write_text(json.dumps(observed,indent=2)+"\n")
             if stage!="control":
                 assert record["cancelled"]
+                assert record["notified_while_pending"]==(tag=="candidate")
             if tag=="previous" or stage=="control":
                 assert record["nonzero"]>0 and record["peak"]==record["decoded_peak"] and record["first_picture"]
             else:

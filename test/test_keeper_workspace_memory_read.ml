@@ -184,6 +184,56 @@ let test_rank_resources_before_pagination () =
     true (restricted = (before, count))
 ;;
 
+let test_reader_cost () =
+  with_workspace @@ fun base_path ->
+  let module Search = Masc.World_memory_search in
+  let module Index = Masc.World_memory_index in
+  let token i = Printf.sprintf "quay%06d" i in
+  let topic i = if i mod 4 = 0 then "조수간만" else "안개지연" in
+  let passage i =
+    String.concat " " (List.init 5 (fun j ->
+      Printf.sprintf "점검 %s 입항 계획 확인 구역별 기항 노선 %06d frame %09d"
+        (topic (i + j)) i ((j + 811) * (i + 37)))) in
+  for i = 0 to 1053 do
+    let owner = if i = 1053 then "hidden" else if i mod 2 = 1 then "crew" else keeper_name in
+    let text = token i ^ " " ^ passage i in
+    ignore (publish base_path owner (float_of_int i) text)
+  done;
+  let inputs = List.init 67 (fun i ->
+    let entry_id = Printf.sprintf "harbor-%d" i in
+    { Index.entry_id; kind = Wiki_page; title = "항만 안내"
+    ; uri = "masc://keepers/" ^ keeper_name ^ "/notes/" ^ entry_id
+    ; summary = passage (i + 2000); facets = ["안내문"]; sha256 = None })
+  in
+  ignore (Index.sync ~base_path ~now:1100. ~actor:keeper_name ~unread:[] inputs |> world);
+  let sample tag reads_keeper ~kind ~query =
+    Printf.eprintf "Rank series %s %s\n%!" tag kind;
+    let seen = ref None in
+    for _ = 1 to 11 do
+      let start = Unix.gettimeofday () in
+      let result = world (Search.find ~base_path ~reads_keeper ~query ~limit:5) in
+      let elapsed = (Unix.gettimeofday () -. start) *. 1e3 in
+      Printf.eprintf "Rank elapsed ms %.3f hits %d\n%!" elapsed result.total_matches;
+      (match !seen with
+       | None -> seen := Some result
+       | Some old when old = result -> ()
+       | Some _ -> fail "unstable page for the same corpus")
+    done;
+    Option.get !seen
+  in
+  List.iter (fun (kind, query) ->
+    let all = sample "all" (Fun.const true) ~kind ~query in
+    let most = sample "withhold-one" (fun id -> id <> "hidden") ~kind ~query in
+    let half = sample "reader-only" (String.equal keeper_name) ~kind ~query in
+    check bool "read access can only remove hits" true
+      (half.total_matches <= most.total_matches && most.total_matches <= all.total_matches);
+    if kind = "broad" then (
+      check int "full fixture" 1121 all.total_matches;
+      check int "one hidden fact" 1120 most.total_matches;
+      check int "one author plus notes" 594 half.total_matches))
+    ["rare", token 0; "broad", "안개지연"; "mixed", "안개지연 구역"; "short", "점검"]
+;;
+
 let test_same_id_new_kind_and_stale_index () =
   with_workspace @@ fun base_path ->
   let module Index = Masc.World_memory_index in
@@ -662,6 +712,7 @@ let () =
       ; test_case "complete terms precede partial evidence" `Quick test_complete_terms_precede_partial_evidence
       ; test_case "trigram frequency excludes private resources before pagination" `Quick
           test_rank_resources_before_pagination
+      ; test_case "reader ranking cost in a synthetic workspace" `Quick test_reader_cost
       ; test_case "a new resource kind replaces its index row and stale text cannot borrow a revision"
           `Quick test_same_id_new_kind_and_stale_index
       ; test_case "reader decisions still hold at the end of a search" `Quick

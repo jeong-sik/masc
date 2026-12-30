@@ -305,7 +305,9 @@ let find ~reads_keeper ~base_path ~query ~limit =
   | None -> Ok { hits = []; total_matches = 0; all_terms_count = count 0 }
   | Some words ->
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let started = Sys.time () in
       let* documents = World_memory_db.read ~base_path (collect ~reads_keeper words) in
+      let read = Sys.time () in
       let+ hits =
         match documents with
         | None -> Ok []
@@ -313,8 +315,10 @@ let find ~reads_keeper ~base_path ~query ~limit =
       in
       let complete, partial = List.partition fst hits in
       let ranked rows = List.map snd rows |> List.sort (fun a b -> compare_hits (row a) (row b)) in
-      { hits = List.take (Int.max 0 (Int.min max_limit limit)) (ranked complete @ ranked partial)
+      let page = { hits = List.take (Int.max 0 (Int.min max_limit limit)) (ranked complete @ ranked partial)
       ; total_matches = List.length hits
       ; all_terms_count = count (List.length complete)
-      })
+      } in
+      Printf.eprintf "Rank phases ms %.3f %.3f\n%!" ((read -. started) *. 1e3) ((Sys.time () -. read) *. 1e3);
+      page)
 ;;

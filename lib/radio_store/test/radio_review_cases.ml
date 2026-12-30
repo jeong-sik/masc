@@ -3,6 +3,7 @@ module Db = Addon_database
 module Json = Yojson.Safe.Util
 module Pages = Radio_store.Script_pages
 module Panel = Radio_store.Panel
+module Programme = Radio_store.Script_programme
 module Recap = Radio_recap_cases
 module Review = Radio_store.Review_turns
 module Script = Radio_store.Script
@@ -33,9 +34,10 @@ let offer db ?repeat words =
   let copy = ok (Copy.of_json (`Assoc (match repeat with
     | Some id -> ("repeat_of_ask_id", `String id) :: fields
     | None -> fields))) in
-  let programme = programme db in
+  let queue = ok (Programme.of_context (Radio_assignment_cases.context db station at)) in
   let script = write db (fun w ->
-    Script.add w ~id:Scripts.draft ~channel:"main" ~author:"host" ~programme ~context:[] copy ~at:100.) in
+    Script.add w ~id:Scripts.draft ~channel:"main" ~author:"host" ~programme:queue.id
+      ~context:queue.context copy ~at:100.) in
   let _id = write db (fun w ->
     Script.invite_the_editor w ~installation:Scripts.installation script ~at:101. ()) in
   Scripts.latest db
@@ -47,8 +49,10 @@ let read db actor grant fields =
   let load reading =
     let* ctx = Command.failed (Radio_store.Clock.inspect reading station
         (Radio_recipient_cases.main station) ~at) in
-    let current (kept : Script.kept) = Ok (Option.equal String.equal ctx.programme
-        (Some kept.script.sc_programme)) in
+    (* The prepared answer uses the playout key. A submitted script belongs
+       to the editorial queue, which includes the programme's credits. *)
+    let* queue = Command.failed (Programme.of_context ctx) in
+    let current (kept : Script.kept) = Ok (String.equal queue.id kept.script.sc_programme) in
     let more detail =
       let+ found = Review.prepared reading ctx detail in
       match found with None -> [] | Some value -> [ "queued_answer", value ] in

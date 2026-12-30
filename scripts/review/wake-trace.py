@@ -11,26 +11,22 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_common import gh, sibling
+from review_wake import DEFAULT_CONFIG, Settings, WakeError
 from wake_records import EvidenceError, read_local, require
 
 reviews = sibling("github-reviews")
-REQUEST = ".github/workflows/keeper-review-wake-request.yml"
 
 
-def request_run(repo, pr, run_id):
+def request_run(settings, repo, pr, run_id):
     run = gh(["api", f"repos/{repo}/actions/runs/{run_id}"])
-    require(reviews.positive_id(run["id"], "run ID") == run_id
-            and run["path"] == REQUEST and run["event"] == "pull_request"
-            and run["repository"]["full_name"] == repo
-            and run["head_repository"]["full_name"] == repo,
-            "wrong workflow, run or repository")
+    request = settings.request(repo, run)
+    require(request.run_id == run_id, "wrong request run")
     # GitHub may no longer list a closed PR. A branch or a common SHA is
     # insufficient to associate an unretained delivery with the requested PR.
-    listed = [reviews.positive_id(p["number"], "PR number") for p in run["pull_requests"]]
     return {"repo": repo, "pr": pr, "run_id": run_id,
-            "delivery_id": f"github-actions-{run_id}-{pr}",
+            "delivery_id": request.delivery_id(pr),
             "head": reviews.sha(run["head_sha"], "request head"),
-            "pr_listed_by_github": pr in listed, "conclusion": run["conclusion"],
+            "pr_listed_by_github": pr in request.numbers, "conclusion": run["conclusion"],
             "attempt": reviews.positive_id(run["run_attempt"], "attempt"),
             "created_at": reviews.submitted_at(run["created_at"]).timestamp()}
 
@@ -90,7 +86,9 @@ def trace(args):
             "invalid repository")
     require(len(set(args.run)) == len(args.run), "supply each request ID only once")
     require(args.installation.strip() and args.binding.strip(), "missing webhook scope")
-    requests = [request_run(repo, pr, reviews.positive_id(run, "run ID")) for run in args.run]
+    settings = Settings.read(args.config)
+    requests = [request_run(settings, repo, pr, reviews.positive_id(run, "run ID"))
+                for run in args.run]
     current, decisions = review_records(repo, pr)
     # All remote reads end before any private input is opened.
     turns = read_local(args.base_path / ".masc", args.installation, args.binding, requests)
@@ -125,14 +123,16 @@ def main(argv=None):
     parser.add_argument("repo", help="OWNER/REPO")
     parser.add_argument("pr", type=int)
     parser.add_argument("--run", action="extend", type=int, nargs="+", required=True,
-                        help="IDs from Keeper review wake request, not the sender workflow")
+                        help="IDs from the configured request workflow")
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG,
+                        help="the trusted TOML used by the sender for these requests")
     parser.add_argument("--base-path", type=Path, required=True, help="parent of .masc")
     parser.add_argument("--installation", required=True)
     parser.add_argument("--binding", required=True)
     args = parser.parse_args(argv)
     try:
         result = trace(args)
-    except EvidenceError as error:
+    except (EvidenceError, WakeError) as error:
         print(f"Cannot verify wake records ({error}).", file=sys.stderr)
         return 1
     except (ValueError, OSError, KeyError, TypeError, OverflowError, sqlite3.Error) as error:

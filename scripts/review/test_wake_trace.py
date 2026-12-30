@@ -1,26 +1,37 @@
 """Exercise the read-only review wake command against two independent stores."""
 import contextlib
 from hashlib import sha256
+import hmac
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
+import tomllib
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 SPEC = importlib.util.spec_from_file_location("wake_trace", Path(__file__).with_name("wake-trace.py"))
 trace = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(trace)
+import review_wake as sender
 
 REPO = "team/project"
 HEAD = "b" * 40
 OLD = "a" * 40
-# Named events from Webhook_protocol for sample/incoming and PR 8.
-FIRST = "webhook:e20f5b4b23f95c3f00def145820f1ad1c9bd45b8430f596940c9184cdb0969c9"
-SECOND = "webhook:317a6d3938848b4ebca64f3687f7ec43488c95eee185fc9f1cea4d9df3ea200b"
 PRIVATE = "private input 보고서"
+HTTP = "[http]\ntimeout_seconds = 7\nretry_delays_seconds = [2, 4]\n"
+
+
+def named_event(delivery, installation="sample"):
+    name = f'["lane-webhook-named-v1","{installation}","incoming","{delivery}"]'
+    return "webhook:" + sha256(name.encode()).hexdigest()
+
+
+FIRST = named_event("r21:pr8")
+SECOND = named_event("r22:pr8")
 
 
 def review(rid, second, state="APPROVED", head=HEAD):
@@ -59,10 +70,15 @@ class WakeTrace(unittest.TestCase):
         self.pages = [[review(1, 2, "DISMISSED"), review(2, 4, head=OLD)],
                       [review(3, 5), review(4, 6), review(5, 3, "COMMENTED")]]
         self.head = HEAD
-        self.workflow = ".github/workflows/keeper-review-wake-request.yml"
+        self.config = self.root.parent / "custom.toml"
+        self.options = ["--config", str(self.config)]
+        self.workflow = ".github/workflows/request.yml"
+        self.config.write_text(HTTP + f'[github]\nrequest_workflow = "{self.workflow}"\n'
+                               'delivery_id = "r{run_id}:pr{pr_number}"\n')
 
     def retain(self, run, event, **overrides):
-        delivery = f"github-actions-{run}-8"
+        # These independent retained deliveries correspond to FIRST and SECOND.
+        delivery = {21: "r21:pr8", 22: "r22:pr8"}[run]
         pr = {"number": 8, "head_sha": HEAD, "title": PRIVATE, **overrides}
         body = json.dumps({"delivery_id": delivery,
                            "payload": {"repository": REPO, "pull_request": pr}}).encode()
@@ -101,7 +117,7 @@ class WakeTrace(unittest.TestCase):
         run = int(args[1].split("/")[-1])
         self.assertEqual(args[1:], [f"repos/{REPO}/actions/runs/{run}"])
         return {"id": run, "path": self.workflow, "head_sha": HEAD, "event": "pull_request",
-                "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO},
+                "repository": {"full_name": REPO, "id": 42}, "head_repository": {"full_name": REPO},
                 "created_at": "1970-01-01T00:00:01Z", "run_attempt": 1,
                 "conclusion": "success", "pull_requests": []}
 
@@ -113,7 +129,7 @@ class WakeTrace(unittest.TestCase):
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status = trace.main([REPO, "8", "--base-path", str(self.root.parent),
                                  "--installation", installation, "--binding", binding,
-                                 "--run", *map(str, runs)])
+                                 *self.options, "--run", *map(str, runs)])
         self.assertEqual(before, self.db.execute("PRAGMA data_version").fetchone())
         self.assertNotIn(PRIVATE, out.getvalue() + err.getvalue())
         if not success:
@@ -122,6 +138,147 @@ class WakeTrace(unittest.TestCase):
             return
         self.assertEqual(status, 0, err.getvalue())
         return json.loads(out.getvalue())
+
+    def dispatch(self, run, success=True, key="test signing key", repo=REPO, errors=()):
+        path = self.root.parent / "event.json"
+        path.write_text(json.dumps({"workflow_run": run}))
+        env = {"WAKE_URL": "https://receiver.invalid/hook", "WAKE_KEY": key,
+               "GITHUB_EVENT_PATH": str(path), "GITHUB_REPOSITORY": repo,
+               "GITHUB_SERVER_URL": "https://git.example"}
+        output = io.StringIO()
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(sender.urllib.request, "urlopen") as post, \
+                patch.object(sender.time, "sleep") as pause, \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            response = post.return_value.__enter__.return_value
+            response.status = 202
+            response.read.return_value = b""
+            if errors:
+                post.side_effect = [*errors, post.return_value]
+            status = sender.main(self.options)
+        self.pauses = pause.call_args_list
+        self.timeouts = [attempt.kwargs["timeout"] for attempt in post.call_args_list]
+        self.assertEqual(status, 0 if success else 1, output.getvalue())
+        self.assertNotIn(PRIVATE, output.getvalue())
+        if not success:
+            post.assert_not_called()
+        bodies = []
+        for attempt in post.call_args_list:
+            request = attempt.args[0]
+            self.assertEqual(request.full_url, env["WAKE_URL"])
+            self.assertEqual(request.get_method(), "POST")
+            signature = hmac.digest(key.encode(), request.data, "sha256").hex()
+            self.assertEqual(request.get_header("X-masc-signature"), "sha256=" + signature)
+            bodies.append(request.data)
+        return bodies
+
+    def test_sender_retries_keep_the_signed_delivery_and_separate_pr_numbers(self):
+        run = self.github(["api", f"repos/{REPO}/actions/runs/21"])
+        run.update(display_title=PRIVATE, actor={"login": "someone"},
+                   pull_requests=[{"number": 8}, {"number": 8}])
+        body, = self.dispatch(run)
+        self.assertEqual(self.dispatch(dict(run, run_attempt=2)), [body])
+        retained, = self.read(21)["requests"]
+        self.assertEqual(json.loads(body), {
+            "delivery_id": retained["delivery_id"],
+            "payload": {"repository": REPO, "sender": "someone",
+                        "pull_request": {"number": 8, "title": PRIVATE, "head_sha": HEAD,
+                                         "url": f"https://git.example/{REPO}/pull/8"}}})
+        self.assertEqual(retained["receipt"]["event_id"], FIRST)
+        bodies = self.dispatch(dict(run, pull_requests=[{"number": 8}, {"number": 9}]))
+        envelopes = [json.loads(b) for b in bodies]
+        self.assertEqual(len({e["delivery_id"] for e in envelopes}), 2)
+        self.assertEqual([e["payload"]["pull_request"]["number"] for e in envelopes], [8, 9])
+        for envelope in envelopes:
+            self.assertNotIn("title", envelope["payload"]["pull_request"])
+        self.assertEqual(self.dispatch(dict(run, pull_requests=[])), [])
+        self.assertEqual(self.dispatch(run, key=""), [])
+
+    def test_configured_http_retries_reuse_the_signed_body_and_stop_on_refusal(self):
+        run = self.github(["api", f"repos/{REPO}/actions/runs/21"])
+        run.update(pull_requests=[{"number": 8}])
+        throttled = sender.urllib.error.HTTPError("", 429, "", {}, None)
+        bodies = self.dispatch(run, errors=[ConnectionResetError(), throttled])
+        self.assertEqual(self.timeouts, [7, 7, 7])
+        self.assertEqual(self.pauses, [call(2), call(4)])
+        self.assertEqual(len(set(bodies)), 1)
+        refused = sender.urllib.error.HTTPError("", 403, "", {}, None)
+        self.assertEqual(self.dispatch(run, errors=[refused]), [bodies[0]])
+        self.assertEqual(self.pauses, [])
+        self.config.write_text(self.config.read_text().replace("[2, 4]", "[]"))
+        self.assertEqual(self.dispatch(run, errors=[ConnectionResetError()]), [bodies[0]])
+
+    def test_bundled_sender_and_trace_share_the_deployed_settings(self):
+        self.options = []
+        with sender.DEFAULT_CONFIG.open("rb") as source:
+            self.workflow = tomllib.load(source)["github"]["request_workflow"]
+        run = self.github(["api", f"repos/{REPO}/actions/runs/23"])
+        run.update(pull_requests=[{"number": 8}])
+        body, = self.dispatch(run)
+        request, = self.read(23)["requests"]
+        self.assertEqual(request["delivery_id"], json.loads(body)["delivery_id"])
+
+    def test_other_workflow_and_repository_scoped_id_reach_the_recorded_turn(self):
+        self.workflow = ".github/workflows/triage.yaml"
+        self.config.write_text(HTTP + f'[github]\nrequest_workflow = "{self.workflow}"\n'
+                               'delivery_id = "repo{repository_id}/pr{pr_number}:run{run_id}"\n')
+        run = self.github(["api", f"repos/{REPO}/actions/runs/21"])
+        run.update(pull_requests=[{"number": 8}])
+        body, = self.dispatch(run)
+        delivery = "repo42/pr8:run21"
+        self.assertEqual(json.loads(body)["delivery_id"], delivery)
+        repo = "another/project"
+        other, = self.dispatch(dict(run, repository={"id": 43, "full_name": repo},
+                                    head_repository={"full_name": repo}), repo=repo)
+        self.assertEqual(json.loads(other)["delivery_id"], "repo43/pr8:run21")
+        self.assertEqual(json.loads(other)["payload"]["repository"], repo)
+        event = named_event(delivery)
+        self.db.execute("""UPDATE observations SET delivery=?, event=?, body=?,
+                           body_digest=?, revision=?""",
+                        (delivery, event, body, sha256(body).hexdigest(), event[8:]))
+        self.db.execute("UPDATE keeper_receivers SET event=?", (event,))
+        self.route(event)
+        self.opened("session#3", event)
+        report = self.read(21)
+        self.assertEqual(report["requests"][0]["receipt"]["event_id"], event)
+        self.assertEqual(report["receiving_turns"][0]["turn_ref"], "session#3")
+        self.workflow = run["path"] = ".github/workflows/wrong.yaml"
+        self.dispatch(run, success=False)
+        self.read(21, success=False)
+
+    def test_invalid_settings_neither_send_nor_fall_back_to_default_records(self):
+        self.config.unlink()
+        with sender.DEFAULT_CONFIG.open("rb") as source:
+            self.workflow = tomllib.load(source)["github"]["request_workflow"]
+        run = self.github(["api", f"repos/{REPO}/actions/runs/21"])
+        run.update(pull_requests=[{"number": 8}])
+        header = HTTP + f'[github]\nrequest_workflow = "{self.workflow}"\n'
+        valid = header + 'delivery_id = "{run_id}-{pr_number}"'
+        invalid = [None, "[github", header, header + "delivery_id = 1",
+                   valid + "\nunknown = true", valid.replace("[2, 4]", "[-1]"),
+                   valid.replace("= 7", "= false")]
+        invalid.extend(header + f'delivery_id = "{value}"' for value in (
+            "{run_id}", "{pr_number}", "{pr_number}{run_id}", "{run_id}0{pr_number}",
+            "{run_id}-{pr_number}-{run_attempt}", "{run_id}-{pr_number}-{run_id}",
+            "{run_id}-{pr_number!r}", "{run_id:>10}-{pr_number}",
+            "{run_id.__class__}-{pr_number}", "{run_id}-{pr_number",
+            "{run_id} {pr_number}", PRIVATE))
+        for content in invalid:
+            with self.subTest(content=content):
+                if content is not None:
+                    self.config.write_text(content)
+                self.dispatch(run, success=False)
+                self.read(21, success=False)
+
+    def test_wrong_source_cannot_send_even_when_it_lists_a_pr(self):
+        run = self.github(["api", f"repos/{REPO}/actions/runs/21"])
+        run.update(pull_requests=[{"number": 8}])
+        for change in ({"path": ".github/workflows/unrelated.yml"}, {"event": "push"},
+                       {"repository": {"full_name": "another/repo", "id": 42}},
+                       {"head_repository": {"full_name": "fork/project"}},
+                       {"id": True}, {"pull_requests": [{"number": 8}, {"number": 0}]}):
+            with self.subTest(change=change):
+                self.dispatch(dict(run, **change), success=False)
 
     def test_two_requests_one_shared_turn_and_a_delivery_retry(self):
         self.retain(22, SECOND)
@@ -152,7 +309,7 @@ class WakeTrace(unittest.TestCase):
         self.assertEqual(first["reviews_in_receipt_second"], [3])
 
     def test_tagged_output_receives_a_turn_but_a_literal_escape_is_distinct(self):
-        event = "webhook:916da475fa0e95b26044f21c65d321d2925be23aeace92b374338a8cd4d87707"
+        event = named_event("r21:pr8", "sample.east")
         self.db.execute("""UPDATE observations SET installation='sample.east', run='app/a:b',
                            output='act:pr', event=?, revision=?""", (event, event[8:]))
         self.db.execute("UPDATE keeper_receivers SET event=?", (event,))
@@ -182,7 +339,7 @@ class WakeTrace(unittest.TestCase):
         self.pages[-1].append(review(3, 5))
         self.read(21, success=False)
         self.pages[-1].pop()
-        self.workflow = ".github/workflows/keeper-review-wake.yml"
+        self.workflow = ".github/workflows/unrelated.yml"
         self.read(21, success=False)
 
     def test_mismatched_request_and_bad_queue_row_do_not_join(self):

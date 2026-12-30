@@ -21,7 +21,8 @@ on:
     workflows: [Keeper review wake request]
     types: [completed]
 
-permissions: {}
+permissions:
+  contents: read
 
 # One wake per burst. Opening a pull request, requesting its reviewers and the
 # first pushes arrive within seconds of each other. Each request cancels the
@@ -50,8 +51,7 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.pull_requests[0].number
-    # The sender needs only Python. Running it on Ubuntu avoids the additional
-    # macOS concurrency limit during Swift probes.
+    # Keep this off the macOS concurrency limit during Swift probes.
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     # The environment's wait timer holds this job for a minute without a runner.
@@ -60,85 +60,18 @@ jobs:
       name: keeper-review-wake
       deployment: false
     steps:
+      # The main-branch workflow revision owns both code and settings.
+      # Never load them from the pull request or its artifacts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/review/review_wake.py
+            /scripts/review/review_wake.toml
+          sparse-checkout-cone-mode: false
       - name: Send the signed wake
         env:
           WAKE_URL: ${{ secrets.MASC_REVIEW_WEBHOOK_URL }}
           WAKE_KEY: ${{ secrets.MASC_REVIEW_WEBHOOK_KEY }}
-        run: |
-          python3 - <<'PY'
-          import hashlib, hmac, http.client, json, os, time, urllib.error, urllib.request
-
-          url, key = os.environ["WAKE_URL"], os.environ["WAKE_KEY"]
-          if not url or not key:
-              print("No review wake is configured for this repository.")
-              raise SystemExit(0)
-          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
-              run = json.load(f)["workflow_run"]
-          # Every open pull request from the settled head branch is listed;
-          # several can share one branch, so each gets its own wake.
-          numbers = sorted({int(pr["number"]) for pr in run["pull_requests"]})
-          if not numbers:
-              print("::notice::The settled run lists no pull request of this repository.")
-              raise SystemExit(0)
-          repository = os.environ["GITHUB_REPOSITORY"]
-          # The settled run carries what the Keeper and the Dashboard show
-          # first: the pull request's title when the event happened, and who
-          # acted last (GitHub's sender), not who opened it. Both belong to
-          # the settled run, so a re-run sends the same body. The burst may
-          # hold several actions, so none is named. The run's title belongs
-          # to the one pull request whose event started it, so it is sent
-          # only when the run lists that pull request alone.
-          title = run.get("display_title") if len(numbers) == 1 else None
-          sender = (run.get("actor") or {}).get("login")
-
-          def send(number):
-              pull_request = {
-                  "number": number,
-                  "url": f"https://github.com/{repository}/pull/{number}",
-                  "head_sha": run["head_sha"],
-              }
-              if isinstance(title, str) and title.strip():
-                  pull_request["title"] = title
-              payload = {"repository": repository, "pull_request": pull_request}
-              if isinstance(sender, str) and sender:
-                  payload["sender"] = sender
-              # A re-run repeats the delivery ID and body, so MASC keeps one receipt.
-              body = json.dumps(
-                  {"delivery_id": f"github-actions-{run['id']}-{number}", "payload": payload},
-                  sort_keys=True, separators=(",", ":"),
-              ).encode()
-              signature = "sha256=" + hmac.new(key.encode(), body, hashlib.sha256).hexdigest()
-              try:
-                  # A proxy in front of MASC can refuse urllib's default
-                  # Python-urllib agent before the request reaches MASC
-                  # (Cloudflare answers 403, error code 1010).
-                  request = urllib.request.Request(url, data=body, method="POST", headers={
-                      "Content-Type": "application/json", "X-MASC-Signature": signature,
-                      "User-Agent": "masc-keeper-review-wake",
-                  })
-              except ValueError:
-                  return "the receiver address secret is not a URL"
-              attempts = 3
-              for attempt in range(1, attempts + 1):
-                  try:
-                      with urllib.request.urlopen(request, timeout=30) as response:
-                          print(f"#{number}: MASC answered", response.status,
-                                response.read(200).decode(errors="replace"))
-                          return None
-                  except urllib.error.HTTPError as error:
-                      if error.code != 429 and error.code < 500:
-                          return f"MASC refused it with HTTP {error.code}"
-                      detail = f"HTTP {error.code}"
-                  except (OSError, http.client.HTTPException) as error:
-                      # A restart of MASC or its tunnel can drop the connection
-                      # while the answer is read, outside urllib's URLError.
-                      detail = type(error).__name__
-                  if attempt < attempts:
-                      time.sleep(10 * attempt)
-              return f"it was not delivered ({detail})"
-
-          for number in numbers:
-              problem = send(number)
-              if problem:
-                  print(f"::warning::The review wake for #{number} failed: {problem}")
-          PY
+        run: python3 -I scripts/review/review_wake.py

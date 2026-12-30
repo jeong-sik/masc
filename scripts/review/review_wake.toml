@@ -1,0 +1,10 @@
+# Public settings for this repository's GitHub Actions sender and wake-trace.
+# Use {repository_id} as well if multiple repositories share one binding.
+[github]
+request_workflow = ".github/workflows/keeper-review-wake-request.yml"
+delivery_id = "github-actions-{run_id}-{pr_number}"
+
+[http]
+timeout_seconds = 30
+# One wait per retry. An empty list makes just the initial attempt.
+retry_delays_seconds = [10, 20]

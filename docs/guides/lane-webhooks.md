@@ -251,10 +251,13 @@ gh api repos/owner/project/actions/runs/123/attempts/2/jobs \
   --jq '.jobs[] | {id, run_id, created_at, started_at, completed_at, conclusion}'
 ```
 
-Check that the sender runs `keeper-review-wake.yml` on `workflow_run`
-and the request runs `keeper-review-wake-request.yml` on `pull_request`.
-The delivery ID for PR 8 in this example is `github-actions-123-8`.
-Retries share that ID. Neither the attempt number nor the sender's own
+Check that the sender runs on `workflow_run` and the request on `pull_request`.
+Match the request's `path` to `github.request_workflow` in the sender's
+[TOML](../../scripts/review/review_wake.toml). The trace uses that same file
+to compute `requests[].delivery_id`. Use `--config` for another repository
+or a previous sender revision. For a shared binding, include `{repository_id}`
+alongside `{run_id}` and `{pr_number}` to separate repositories.
+Retries share the delivery ID. Neither the attempt number nor the sender's own
 run ID enters the delivery ID. A cancelled sender alone cannot rule out
 an earlier delivery. Check the Webhook receipt before drawing that conclusion.
 If the run name lacks a request ID, leave the association unknown.

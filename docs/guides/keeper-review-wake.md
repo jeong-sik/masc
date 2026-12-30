@@ -9,6 +9,73 @@ GitHub에 검토가 올라왔는지는 별도로 확인합니다.
 6단계는 턴 안의 도구 사용 승인입니다. 도구가 승인을 받아도 GitHub에 검토가
 게시됐는지는 아래 8단계에서 검토 ID로 확인합니다.
 
+## 다른 저장소 연결하기
+
+어떤 Keeper를 언제 깨울지는 MASC의 Patchbay 케이블에서 정합니다.
+GitHub에서 신호를 받는 방법은 두 가지입니다.
+
+| 원하는 동작 | GitHub에서 할 일 | MASC에서 할 일 |
+|---|---|---|
+| PR 검토를 요청할 때마다 알림 | 저장소 Webhook에서 Pull requests 이벤트와 JSON 전송을 선택합니다. | `github_v1` 수신 연결에 `deliver_when`을 설정합니다. GitHub가 보낸 `X-GitHub-Delivery`로 수신을 확인합니다. |
+| 연달아 온 PR 알림을 모아 한 번 발송하고 실행 ID로 추적 | 아래의 요청·발송 워크플로와 저장소별 TOML을 사용합니다. | `masc_v1` 수신 연결에 서명한 요청을 보냅니다. 아래의 1~8단계로 확인합니다. |
+
+### GitHub에서 바로 받기
+
+[Webhook 설치 선언](lane-webhooks.md#install-the-webhook-lane)에 다음 항목을 추가하면
+`owner/project`에서 검토자를 지정한 사건만 케이블로 전달합니다.
+저장소 Webhook의 주소는 해당 서버의 `/api/v1/lane-webhooks/<설치 ID>/reviews`입니다.
+서명 키는 [설치의 비공개 키](lane-webhooks.md#credentials-and-identities)와 GitHub Webhook의 Secret에 넣습니다.
+
+```toml
+[[webhooks]]
+id = "reviews"
+direction = "inbound"
+protocol = "github_v1"
+identity = { kind = "installation" }
+output_id = "review_requested"
+secret_name = "signing"
+deliver_when = { "/repository/full_name" = "owner/project", "/action" = "review_requested" }
+```
+
+Patchbay에서 `review_requested` 출력을 받을 Keeper의 받은함에 잇고
+[`wake` 시점](patchbay-walkthrough.md#keeper에게-전달하는-시점)을 선택합니다.
+바로 깨우려면 `now`, 다음 틱에 깨우려면 `at_tick`을 사용합니다.
+이 경로는 Actions 실행 없이 [커넥터 타임라인](lane-webhooks.md#find-an-existing-installation)에서
+수신 이벤트를 열고 같은 ID로 케이블 통과 기록과 수신 턴을 확인합니다.
+
+### GitHub Actions로 묶어서 보내기
+
+1. 저장소에 [요청 워크플로](../../.github/workflows/keeper-review-wake-request.yml),
+   [발송 워크플로](../../.github/workflows/keeper-review-wake.yml),
+   [발송 도구](../../scripts/review/review_wake.py)와 [설정 파일](../../scripts/review/review_wake.toml)을
+   같은 상대 경로로 둡니다. 요청 파일 이름을 바꾸면 TOML의 `request_workflow`를 바꿉니다.
+   요청의 **표시 이름**까지 바꾸면 GitHub의 [`on.workflow_run.workflows`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)도 그 이름으로 맞춥니다.
+2. [`masc_v1` 수신 연결](lane-webhooks.md#install-the-webhook-lane)을 만들고 해당 출력을 Keeper에게 잇습니다.
+   GitHub의 `keeper-review-wake` 환경은 기본 브랜치에서만 사용하게 설정합니다.
+   이 환경의 `MASC_REVIEW_WEBHOOK_URL`과 `MASC_REVIEW_WEBHOOK_KEY` 비밀 값에 수신 주소와 키를 넣습니다.
+   알림을 모으는 대기 시간은 이 환경의 대기 타이머로 정합니다.
+3. 발송 작업은 [자신이 실행된 커밋](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context)의
+   코드와 TOML을 읽습니다. 예를 들어 다음은 한 수신 연결을 여러 저장소가 공유할 때의 설정입니다.
+
+```toml
+[github]
+request_workflow = ".github/workflows/triage.yaml"
+delivery_id = "repo{repository_id}/pr{pr_number}:run{run_id}"
+
+[http]
+timeout_seconds = 30
+retry_delays_seconds = [10, 20]
+```
+
+저장소 ID가 42이고 요청 실행 21이 PR 8을 가리키면 전달 ID는 `repo42/pr8:run21`입니다.
+`{run_id}`와 `{pr_number}`를 한 번씩 넣고, `{repository_id}`는 선택해서 한 번 넣습니다.
+필드 사이에는 숫자가 아닌 구분자가 필요합니다. 공백 없는 출력 가능한 ASCII로 작성합니다.
+`timeout_seconds`는 각 HTTP 요청의 타임아웃입니다. 이 예시는 연결 오류, HTTP 429 또는 5xx가 나면
+10초 뒤, 다시 실패하면 20초 뒤에 같은 요청을 재시도합니다. 빈 배열 `[]`을 쓰면 한 번만 보냅니다.
+설정을 읽지 못하거나 요청 경로가 다르면 발송과 조회를 중단합니다.
+전달 ID 형식을 바꾸면 같은 요청도 새 사건으로 처리될 수 있습니다.
+이미 보낸 요청을 다시 실행하지 말고, 과거 기록은 당시 설정으로 조회하세요.
+
 ## 1번부터 8번까지 따라가기
 
 ```mermaid
@@ -26,7 +93,7 @@ flowchart TD
 |---|---|---|
 | 1 | PR의 `head.sha`와 `current_head` | 지금 검토해야 할 커밋 |
 | 2 | `requests[].run_id`, `head`, `attempt`, `conclusion` | 어느 커밋에서 요청 워크플로가 실행됐는지 |
-| 3 | [발송 실행 이름과 요청 차수](lane-webhooks.md#find-the-sender-for-a-pr-review-wake) | 발송 키는 `github-actions-{요청 실행 ID}-{PR 번호}`입니다. 취소된 작업은 GitHub에서 원래 요청 번호로 대조합니다. |
+| 3 | [발송 실행 이름과 요청 차수](lane-webhooks.md#find-the-sender-for-a-pr-review-wake), `requests[].delivery_id` | 발송 설정에 따라 계산한 전달 ID입니다. 취소된 작업은 GitHub에서 원래 요청 번호로 대조합니다. |
 | 4 | `receipt.event_id`, `observed_at`, `redeliveries` | 해당 설치와 바인딩에서 보존한 최초 수신과 추가 수신 횟수 |
 | 5 | `receipt.passages[]`의 `patch`, `cable`, `keeper`, `row_id`, `outcome` | 어느 케이블이 어느 Keeper에게 전달했는지 |
 | 6 | `receiving_turns[]`의 `keeper`, `log_id`, `turn_ref`, `run_ids` | 해당 Keeper의 턴이 실제로 받은 이벤트들 중 이번 조회에 포함한 요청 |
@@ -35,22 +102,24 @@ flowchart TD
 
 ## 운영자가 조회하는 방법
 
-GitHub에서 해당 저장소의 Actions 읽기와 PR 읽기 권한이 있는 `gh` 계정을 사용합니다.
+Python 3.11 이상과 GitHub에서 해당 저장소의 Actions 읽기와 PR 읽기 권한이 있는 `gh` 계정을 사용합니다.
 MASC 쪽은 해당 설치의 비공개 기록을 읽을 수 있는 운영자가 서버의 실제 기본 경로에서 조회합니다.
 기본 경로는 `.masc` 디렉터리의 부모입니다. 설치와 바인딩 ID는
 [Webhook 설정](lane-webhooks.md#find-an-existing-installation)에서 확인합니다.
 
-1. PR의 **Checks**에서 **Keeper review wake request**를 열고 주소의
+1. PR의 **Checks**에서 요청 워크플로(이 저장소의 **Keeper review wake request**)를 열고 주소의
    `/actions/runs/<숫자>`에서 실행 ID를 복사합니다.
    [요청 워크플로](../../.github/workflows/keeper-review-wake-request.yml)와
    [발송 워크플로](../../.github/workflows/keeper-review-wake.yml)는 실행 ID가 다릅니다.
 2. 신뢰하는 MASC 소스에서 아래 예시의 저장소, PR 번호, 실행 ID, 경로와 설치 설정을 바꿔 실행합니다.
+   `--config`에는 발송 때 사용한 TOML을 지정합니다. 생략하면 발송 도구 옆의 `review_wake.toml`을 읽습니다.
    같은 PR의 여러 요청을 한 번에 넣으면 각 Keeper의 턴 로그를 한 번씩 읽습니다.
 3. 출력에 포함된 내부 식별자는 비공개로 보관합니다. 공개 PR에는 필요한 집계만 남깁니다.
 
 ```sh
 python3 -I scripts/review/wake-trace.py owner/project 8 \
   --run 21 22 23 \
+  --config /path/to/project/scripts/review/review_wake.toml \
   --base-path /path/to/workspace \
   --installation sample --binding incoming
 ```

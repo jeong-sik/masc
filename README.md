@@ -367,10 +367,12 @@ output wired directly to one Keeper’s inbox also supports `steer`. It requests
 a turn immediately and gives the event preview priority in the next MASC
 tool result of a running turn.
 
-In this repository, GitHub Actions sends PR review requests through a signed
-webhook. The operator chooses the receiving Keeper and wake mode in Patchbay.
-[Trace a PR review request (Korean)](docs/guides/keeper-review-wake.md) to
-check which turn received it and which reviews GitHub recorded for the commit.
+Connect a [GitHub webhook](docs/guides/lane-webhooks.md#deliver-only-some-events)
+from your repository and choose the receiving Keeper and wake mode in Patchbay.
+To group bursts of PR events as this repository does, use the GitHub Actions
+sender. It shares [one TOML file](scripts/review/review_wake.toml) with the
+trace command for the request workflow and delivery ID format.
+[Configure and trace a review request (Korean)](docs/guides/keeper-review-wake.md).
 
 <details>
 <summary>Follow an approval or a request for changes through the IT template</summary>
@@ -688,7 +690,7 @@ persistent server with `masc_keeper_down`.
 | Explore architecture specs | [Specifications](docs/spec/SPEC-INDEX.md) |
 | Organize research, evidence, and reports | [Workspace storage guide](docs/guides/WORKSPACE-STORAGE.md) |
 | Follow repository review and CI rules | [Source review & CI](docs/CI-REVIEW-WORKFLOW.md) · [Agent instructions](AGENTS.md) |
-| Trace a GitHub PR review request in this repository | [Receiving turns and review records (Korean)](docs/guides/keeper-review-wake.md) |
+| Connect and trace GitHub PR review requests | [Repository settings, receiving turns and review records (Korean)](docs/guides/keeper-review-wake.md) |
 
 ## License
 

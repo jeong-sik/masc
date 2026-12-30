@@ -71,12 +71,13 @@ class WakeTrace(unittest.TestCase):
                         (event, delivery, body, sha256(body).hexdigest(), event[8:]))
         self.db.execute("INSERT INTO keeper_receivers VALUES (?, 'reviewer')", (event,))
 
-    def route(self, event, kind="delivered", keeper="reviewer", row=None):
-        reference = {"kind": "addon_output", "id": "app/sample:pr", "revision_digest": event[8:]}
+    def route(self, event, kind="delivered", keeper="reviewer", row=None,
+              pointer="app/sample:pr", output="pr"):
+        reference = {"kind": "addon_output", "id": pointer, "revision_digest": event[8:]}
         append(self.passage, {
             "at": 5.275, "patch_id": "review", "cable_id": "route",
             "event": {"event_id": event, "refs": [reference],
-                      "fact": {"kind": "addon_output_committed", "output_id": "pr"}},
+                      "fact": {"kind": "addon_output_committed", "output_id": output}},
             "receiver": {"kind": "keeper", "name": keeper, "wake": "now"},
             "outcome": {"kind": kind, "row_id": row or "patchbay-event:" + event, "detail": PRIVATE},
         })
@@ -104,14 +105,14 @@ class WakeTrace(unittest.TestCase):
                 "created_at": "1970-01-01T00:00:01Z", "run_attempt": 1,
                 "conclusion": "success", "pull_requests": []}
 
-    def read(self, *runs, success=True, binding="incoming"):
+    def read(self, *runs, success=True, binding="incoming", installation="sample"):
         self.db.commit()
         before = self.db.execute("PRAGMA data_version").fetchone()
         out, err = io.StringIO(), io.StringIO()
         with patch.object(trace, "gh", side_effect=self.github), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status = trace.main([REPO, "8", "--base-path", str(self.root.parent),
-                                 "--installation", "sample", "--binding", binding,
+                                 "--installation", installation, "--binding", binding,
                                  "--run", *map(str, runs)])
         self.assertEqual(before, self.db.execute("PRAGMA data_version").fetchone())
         self.assertNotIn(PRIVATE, out.getvalue() + err.getvalue())
@@ -149,6 +150,18 @@ class WakeTrace(unittest.TestCase):
         self.assertEqual([r["id"] for r in head["reviews"]], [1, 3, 4])
         self.assertEqual(first["reviews_before_receipt"], [1])
         self.assertEqual(first["reviews_in_receipt_second"], [3])
+
+    def test_tagged_output_receives_a_turn_but_a_literal_escape_is_distinct(self):
+        event = "webhook:916da475fa0e95b26044f21c65d321d2925be23aeace92b374338a8cd4d87707"
+        self.db.execute("""UPDATE observations SET installation='sample.east', run='app/a:b',
+                           output='act:pr', event=?, revision=?""", (event, event[8:]))
+        self.db.execute("UPDATE keeper_receivers SET event=?", (event,))
+        self.route(event, pointer=".app%2Fa%3Ab/.sample%2Eeast:.act%3Apr", output="act:pr")
+        self.opened("session#1", event)
+        turn, = self.read(21, installation="sample.east")["receiving_turns"]
+        self.assertEqual(turn["run_ids"], [21])
+        self.db.execute("UPDATE observations SET run='app%2Fa%3Ab'")
+        self.read(21, installation="sample.east", success=False)
 
     def test_retry_turn_and_a_turn_without_a_close_are_distinct(self):
         opened = self.opened("session#1", FIRST)

@@ -8,6 +8,7 @@ import json
 import math
 from pathlib import Path
 import sqlite3
+from urllib.parse import quote
 
 
 class EvidenceError(ValueError):
@@ -33,6 +34,19 @@ def unique_keys(pairs):
     result = dict(pairs)
     require(len(result) == len(pairs), "duplicate JSON key in local evidence")
     return result
+
+
+def output_pointer(run, installation, output):
+    """Patchbay_addon_chain.make_observation_output_ref on the wire."""
+    def tagged(value):
+        # Patchbay_first_class.tagged_component escapes even literal dots.
+        return "." + quote(value, safe="!'()*").replace(".", "%2E")
+
+    def owner(value):
+        return tagged(value) if any(c in value for c in "/:.") else value
+
+    name = tagged(output) if output.startswith("act:") or "." in output else output
+    return f"{owner(run)}/{owner(installation)}:{name}"
 
 
 def retained(db, installation, binding, request):
@@ -67,7 +81,7 @@ def retained(db, installation, binding, request):
         "SELECT keeper FROM keeper_receivers WHERE event=?", (event,)
     )}
     output = identifier(row["output"])
-    ref = {"kind": "addon_output", "id": f'{identifier(row["run"])}/{installation}:{output}',
+    ref = {"kind": "addon_output", "id": output_pointer(identifier(row["run"]), installation, output),
            "revision_digest": identifier(row["revision"])}
     return ({"event_id": event, "observed_at": timestamp(row["at"]),
              "handoff_acknowledged": bool(row["accepted"]), "redeliveries": repeats,

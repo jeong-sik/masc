@@ -8,11 +8,44 @@ import { effectiveHitlSourceStatus, inboxPendingCount, pendingAddonAsks } from '
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { StudyHost } from '../../shell/study-host'
 import { currentQuestion, studyWindow } from './study-session'
+import { address } from './study.test-fixture'
 import { readLaneAddonAsks } from './addon-asks-read'
 import { AddonAskCard } from './addon-asks'
 import { ask, choice, json, openTab, question, setupAskServer } from './addon-asks.test-fixture'
 
 const server = setupAskServer()
+
+it('focuses the matching quiz invitation without starting it and drops the jump on a failed list refresh', async () => {
+  const worker = address.instance_id
+  const quiz = { ...ask('reading', '아침 퀴즈', [question('read')]), study: address }
+  const other = { ...quiz, declaration_id: 'elsewhere', study: { ...address, instance_id: 'other' } }
+  server.asks = [other, quiz]
+  server.rack = {
+    configuration: { directory: 'addons', complete: true, issues: [], declarations: [{
+      id: 'reading', source_path: 'reading.toml', enabled: true, instance_id: worker, title: 'Reading',
+      desired_revision: 'first', applied_revision: 'first', application: { kind: 'applied', instance_id: worker },
+    }] },
+    instances: [{
+      instance_id: worker, addon_id: 'operator-quiz', title: 'Reading', revision: 'first', incarnation: 'current',
+      configuration: { id: 'reading', revision: 'first' }, runtime_presence: 'live', phase: { kind: 'attached' },
+      stopping: false, run_id: 'desk', observation_seq: 1, rows_count: 0, action_schema: null,
+      host_requests: { waiting_complete: true, waiting: [{ request_id: quiz.ask_id, reason: { reason: 'awaiting_operator' } }] },
+    }],
+  }
+  const view = openTab('admin', 'reading')
+  const queue = await view.findByRole('region', { name: 'Add-on 요청' })
+  fireEvent.click(queue.querySelector('summary')!)
+  const jump = await within(queue).findByRole('button', { name: /질문으로 이동/ })
+  const panel = within(view.getByTestId('lane-addon-asks-panel'))
+  const heading = panel.getByRole('heading', { name: /아침 퀴즈/ })
+  fireEvent.click(jump)
+  expect(document.activeElement).toBe(heading)
+  expect(jump.getAttribute('aria-controls')).toBe(heading.id)
+  expect(studyWindow.peek()).toBeNull()
+  await act(async () => { await readLaneAddonAsks('manual', { fetchImpl: async () => json({}, 503) }) })
+  expect(view.queryByRole('button', { name: /질문으로 이동/, hidden: true })).toBeNull()
+  expect(server.answered).toHaveLength(0)
+})
 
 it('asks for planning consent only for the explicit option and preserves a written reply as text', async () => {
   authSession.value = makeSignedInSession({ role: 'admin' })

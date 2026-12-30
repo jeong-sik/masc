@@ -43,6 +43,7 @@ export interface HostWait extends ModelObservation {
   readonly id: string | null
   readonly label: string
   readonly model: boolean
+  readonly awaitingOperator: boolean
   readonly until: number | null
 }
 
@@ -62,11 +63,12 @@ export function hostWaits(instance: LaneAddonInstanceRow): HostWait[] {
       && isRecord(outputs) && Object.hasOwn(outputs, name.slice(prefix.length))
       && isRecord(outputs[name.slice(prefix.length)]) ? name : null
     const model = modelReason(reason?.reason, job === null ? null : attempt)
-    const label = model ?? (reason?.reason === 'awaiting_operator' ? '사용자 응답 대기'
+    const awaitingOperator = reason?.reason === 'awaiting_operator'
+    const label = model ?? (awaitingOperator ? '사용자 응답 대기'
       : reason?.reason === 'source_unavailable' ? '입력 자료 확인 필요' : '처리 대기')
     return {
       id: typeof item.request_id === 'string' && item.request_id.trim() ? item.request_id : null,
-      label, model: model !== null, job: model === null ? null : job,
+      label, awaitingOperator, model: model !== null, job: model === null ? null : job,
       onNextEvent: reason?.reason === 'provider_unavailable',
       until: reason?.reason === 'every_slot_held' ? seconds(reason.until) : null,
     }

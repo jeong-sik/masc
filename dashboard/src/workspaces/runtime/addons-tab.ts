@@ -70,6 +70,7 @@ import { SharedStoragePanel } from '../settings/shared-storage-panel'
 import { designStudioAt } from '../design-board/design-studio'
 import { boardOfAsk } from '../design-board/design-ask'
 import { AddonAskCard } from './addon-asks'
+import { waitingAskCards } from './addon-ask-focus'
 import { newStudyInstall, installationProblem, QUIZ_PACKAGE, StudyInstallFields, type StudyInstall } from './study-install'
 import { StudyControl, studyInstallation } from './study-control'
 import { StudyInvite } from './study-invite'
@@ -1749,8 +1750,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const queueInSettings = inWorkshopSettings && !selectedInstance?.host_requests?.issue
     && Array.isArray(waits) && waits.length > 0
     && observedRuns.filter(run => run.progress.modelWait).length === waits.length
+  const askCards = playerTarget && selectedInstance && canAdminAddons
+    && addonsObs.kind === 'value' && !addonsObs.stale
+    && asksObs.kind === 'value' && !asksObs.stale && !asksObs.refreshError
+    ? waitingAskCards(selectedInstance, shownAsks) : undefined
   const queue = !rackError && selectedInstance && html`
-    <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')}
+    <${AddonHostStatus} instance=${selectedInstance} askCards=${askCards} refresh=${() => void loadAddons('manual')}
       retryBinding=${playerTarget && canWriteWorkspaceContent(session) && restartRequest === null
         && selectedModule?.enabled !== false ? () => void handleObserve(selectedInstance.instance_id) : undefined}
       retrying=${observingIds.has(selectedInstance.instance_id)} />`
@@ -1790,8 +1795,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
       ${shownAsks.map((ask) => {
         const key = addonAskKey(ask)
+        const anchor = askCards?.get(ask.ask_id)
         if (ask.study) return html`
-          <${StudyInvite} key=${key} ask=${ask} disabled=${!canAdminAddons || asksObs.stale} />
+          <${StudyInvite} key=${key} ask=${ask} anchor=${anchor} disabled=${!canAdminAddons || asksObs.stale} />
         `
         const decision = decisions?.get(ask.ask_id)
         const replacing = decisions && selectedInstance && !matchesAnswerWorker(ask, selectedInstance)
@@ -1805,7 +1811,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               refresh: () => void loadAddons('manual') }} />`
         return html`
           <${AddonAskCard}
-            key=${key} anchor=${decision?.anchor} preview=${preview} reply=${decision?.reply}
+            key=${key} anchor=${decision?.anchor ?? anchor} preview=${preview} reply=${decision?.reply}
             ask=${ask}
             canAnswer=${canAdminAddons && !replacing}
             ownScreen=${boardOfAsk(ask)}

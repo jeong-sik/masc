@@ -3,6 +3,7 @@ import { isServingWorker, type LaneAddonInstanceRow } from './types'
 import { authSession, canAccessAdmin, canManageWorkspaceContent } from '../../core/auth'
 import { modelJobPath, ROUTE } from '../../routes/paths'
 import { hostWaits, type ModelWait } from './addon-host-wait'
+import { focusAskCard } from './addon-ask-focus'
 import './addon-overview.css'
 import { isRecord } from '../../lib/type-guards'
 
@@ -70,11 +71,12 @@ export function ModelWaitNotice({ wait }: { wait: ModelWait }) {
 interface HostStatusProps {
   readonly instance: LaneAddonInstanceRow
   readonly refresh: () => void
+  readonly askCards?: ReadonlyMap<string, string>
   readonly retryBinding?: () => void
   readonly retrying?: boolean
 }
 
-export function AddonHostStatus({ instance, refresh, retryBinding, retrying }: HostStatusProps) {
+export function AddonHostStatus({ instance, refresh, askCards, retryBinding, retrying }: HostStatusProps) {
   const host = instance.host_requests
   const stopping = instance.runtime_presence === 'live' && instance.stopping === true
   const live = instance.runtime_presence === 'live' && !instance.stopping
@@ -118,10 +120,16 @@ export function AddonHostStatus({ instance, refresh, retryBinding, retrying }: H
           <summary>${failed ? '마지막 확인 · ' : ''}${label} · ${group.length}건${common !== null && html`
             · ${caption} <${WaitTime} seconds=${common} />`}</summary>
           ${serving && group[0]?.onNextEvent && html`<${NextEvent} />`}
-          <ul aria-label="요청 번호">${group.map(({ id, until, job }, i) => html`<li key=${i}>
-            ${job && html`<${ModelJob} job=${job} live=${serving} /> · `}
-            <code>${id ?? '번호 미확인'}</code>${common === null && until !== null && html`
-              · ${caption} <${WaitTime} seconds=${until} />`}</li>`)}</ul>
+          <ul aria-label="요청 번호">${group.map(({ id, until, job }, i) => {
+            const anchor = id && askCards?.get(id)
+            return html`<li key=${i}>
+              ${job && html`<${ModelJob} job=${job} live=${serving} /> · `}
+              <code>${id ?? '번호 미확인'}</code>${common === null && until !== null && html`
+                · ${caption} <${WaitTime} seconds=${until} />`}
+              ${anchor && html`<button type="button" className="btn-ghost" aria-controls=${anchor}
+                aria-label=${`질문으로 이동 · ${id}`} onClick=${() => focusAskCard(anchor, 'start')}>질문으로 이동</button>`}
+            </li>`
+          })}</ul>
         </details>`
       })}
       ${live && html`<div className="la-toolbar">

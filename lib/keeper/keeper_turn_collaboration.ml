@@ -31,7 +31,12 @@ type branch = {
   returns : execution list;
   reply_address : reply_address option;
 }
-type t = { branches : branch list; partial : bool }
+type t = {
+  source_keeper : string;
+  source_turn : Ids.Turn_ref.t;
+  branches : branch list;
+  partial : bool;
+}
 
 let summary (turn : Log_turn.t) =
   { turn_ref = turn.turn_ref; opened_at = turn.opened_at; closed_at = turn.closed_at }
@@ -207,7 +212,98 @@ let read ~config ~reads_keeper ~keeper_name ~turn_ref =
       partial || missing, { b with execution }
     in
     let partial, branches = List.fold_left_map resolve (incomplete || cut) requests in
-    Some { branches; partial }
+    Some { source_keeper = keeper_name; source_turn = turn_ref; branches; partial }
+
+type handoff = { turns : execution list; pending : bool }
+
+let unavailable ~keeper_name reason =
+  Log.Keeper.debug ~keeper_name "approval follow-up unavailable: %s" reason;
+  None
+
+let unreadable ~keeper_name source =
+  Log.Keeper.warn ~keeper_name "approval follow-up could not read %s" source;
+  None
+
+(* A caller can have other replies on the same turn. Only a unique
+   pre-approval reply selects a request. No operation id comes from the
+   browser, and the text of the reply never enters the join. *)
+let waiting_request ~keeper_name messages =
+  let open Keeper_chat_delivery_identity in
+  let native (message : Keeper_chat_store.chat_message) =
+    match message.delivery_provenance with
+    | Some { transcript_slot = Terminal_result;
+             delivery_key = Operation_native { operation_id; _ } } -> Some operation_id
+    | Some { transcript_slot = Terminal_result;
+             delivery_key = (Operation _ | Operation_checkpoint _ | Workspace_message _
+               | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _ | Operator_reply _) }
+    | Some { transcript_slot = (Accepted_user | Tool_call _ | Tool_delivery _ | Settled_failure
+               | Approval_request | Approval_resolution | Approval_replay | Approval_replay_correction
+               | Approval_continuation | Autonomous_input_binding _); _ }
+    | None -> None
+  in
+  match List.filter_map native messages with
+  | [id] ->
+      (match Operation.Operation_id.of_string (Request_id.to_string id) with
+       | Ok id -> Some id
+       | Error _ -> unavailable ~keeper_name "invalid request identity")
+  | [] -> unavailable ~keeper_name "no native reply"
+  | _ :: _ :: _ -> unavailable ~keeper_name "ambiguous native replies"
+
+(* Read in closing order up to this exact reply. Several decisions can
+   arrive together. Keep each receiving turn once, including later retries
+   that completed, and exclude interrupted attempts. *)
+let receiving_turns ~config ~keeper_name ~turn_ref approval_ids =
+  let path = Log_turn.path ~config ~keeper_name in
+  let visit ((turns, pending, _) as state) (turn : Log_turn.t) =
+    if Ids.Turn_ref.equal turn.turn_ref turn_ref then Private_jsonl_scan.Stop (turns, pending, true)
+    else if turn.outcome <> Keeper_turn_log.Completed then Private_jsonl_scan.Continue state
+    else
+      let received approval = List.mem (Keeper_turn_log.Hitl { approval }) turn.stimuli in
+      if List.exists received approval_ids then
+        Private_jsonl_scan.Continue
+          (summary turn :: turns, List.filter (fun id -> not (received id)) pending, false)
+      else Private_jsonl_scan.Continue state
+  in
+  let (turns, pending, found), error =
+    Log_turn.fold ~path ~keeper_name ~init:([], approval_ids, false) ~f:visit
+  in
+  match error with
+  | Some _ -> unreadable ~keeper_name "the turn log"
+  | None when not found -> unavailable ~keeper_name "original turn no longer present"
+  | None -> Some { turns; pending = pending <> [] }
+
+let approval_handoff ~config ~reads_keeper view =
+  let keeper_name = view.source_keeper and turn_ref = view.source_turn in
+  if not (readable reads_keeper keeper_name) then None
+  else
+    let open Option.Syntax in
+    let base_path = config.Workspace.base_path in
+    let* messages =
+      match Keeper_chat_store.load_turn_replies_result ~base_dir:base_path ~keeper_name ~turn_ref with
+      | Ok messages -> Some messages
+      | Error _ -> unreadable ~keeper_name "the reply"
+    in
+    let* operation_id = waiting_request ~keeper_name messages in
+    let path = Keeper_chat_operation_store.path_for_keeper
+        ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path) ~keeper_name in
+    let* request =
+      match Keeper_chat_operation_inspection.inspect_request_approvals ~path ~operation_id with
+      | Ok (Some request) -> Some request
+      | Ok None -> unavailable ~keeper_name "no retained request"
+      | Error _ -> unreadable ~keeper_name "the request"
+    in
+    match request.approval_ids with
+    | [] -> Some { turns = []; pending = not (Operation.is_terminal request.request_state) }
+    | _ :: _ as ids ->
+        (* These ids are precisely the decisions the request still names.
+           A delivery failure can leave them to another turn just as a
+           successful handover does. An operator cancellation cannot. *)
+        let module Decision = Keeper_scheduling_laws.Decision_line in
+        let at_stage = Keeper_heartbeat_stimulus_intake.request_stage request.request_state in
+        match Decision.whose (Some { at_stage; names = true }) with
+        | A_turn -> receiving_turns ~config ~keeper_name ~turn_ref ids
+        | Not_yet -> Some { turns = []; pending = true }
+        | Nobody -> Some { turns = []; pending = false }
 
 type reply = Text of string | Missing | Ambiguous | Unreadable
 

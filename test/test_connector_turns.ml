@@ -1205,6 +1205,116 @@ let test_approval_continuations () =
      |> List.map (fun row -> member "turnRef" row |> Yojson.Safe.Util.to_string))
 ;;
 
+let test_approval_handoff ending () =
+  with_workspace @@ fun ws ->
+  let module O = Keeper_chat_operation in
+  let module Db = Keeper_chat_operation_store in
+  let module D = Keeper_chat_delivery_identity in
+  let module Gate = Keeper_chat_gate_wait in
+  let module Sem = Keeper_semantic_execution in
+  let stored = function Ok value -> value | Error e -> Alcotest.fail (Db.error_to_string e) in
+  let keeper_name = "alpha" and name = "waiting-request" in
+  let base_dir = ws.config.base_path in
+  let append ?(keeper = keeper_name) ?(outcome = Turn_log.Completed) number stimuli =
+    let opened = open_turn ws keeper ~stimuli number in
+    close_turn_at ws keeper ~outcome ~opened ws.now
+  in
+  List.iter (attach ws) [keeper_name; "beta"];
+  let a = "private-first" and b = "private-second" and c = "private-third" in
+  let intake approval = Turn_log.Hitl { approval } in
+  append 1 [intake a];
+  append 2 [];
+  let graph reads_keeper =
+    query ws ~reads_keeper
+      {|{ keeperTurnCollaboration(keeperName: "alpha", turnRef: "trace-alpha#2") {
+        branches { relation } approvalHandoff { turns { turnRef } pending }
+      } }|} |> answered "handed-over approvals" |> member "keeperTurnCollaboration"
+  in
+  let read () =
+    let view = graph (String.equal keeper_name) in
+    Alcotest.(check bool) "no invented launch on the waiting turn" true
+      (member "branches" view = `List []);
+    member "approvalHandoff" view
+  in
+  let request id = D.Request_id.of_string id |> ok "delivery request" in
+  let words id =
+    Keeper_chat_store.append_assistant_message_once ~base_dir ~keeper_name
+      ~delivery_key:(D.Operation_native { operation_id = request id; continuation_id = request "run" })
+      ~turn_ref:(turn_ref keeper_name 2) ~content:"Waiting" () |> ok "waiting words" |> ignore
+  in
+  words name;
+  Alcotest.(check bool) "a missing operation is not an empty handoff" true (read () = `Null);
+  let check label pending refs =
+    let handoff = read () in
+    Alcotest.(check bool) label pending (member "pending" handoff |> Yojson.Safe.Util.to_bool);
+    Alcotest.(check (list string)) label refs
+      (member "turns" handoff |> Yojson.Safe.Util.to_list
+       |> List.map (fun row -> member "turnRef" row |> Yojson.Safe.Util.to_string))
+  in
+  let path = Db.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir ws.config)
+      ~keeper_name in
+  let store = Db.open_or_create ~path |> stored in
+  Fun.protect ~finally:(fun () -> Db.close store |> stored) (fun () ->
+    let module Queue = Keeper_chat_operation_queue in
+    let operation_id = O.Operation_id.of_string name |> ok "operation" in
+    let input = O.canonical_json (`Assoc ["message", `String "delegate"]) |> Result.get_ok in
+    Queue.submit store ~now:1. ~operation_id ~input ~source:(`Assoc ["kind", `String "dashboard"])
+      |> stored |> ignore;
+    let run now = Queue.claim_next store ~now |> stored |> Option.get in
+    let operation = run 2. in
+    let obligation approval_id =
+      Sem.gate_obligation ~approval_id ~tool_name:"outside_text_auto"
+        ~input_hash:(Agent_core_sha256.digest_string approval_id) |> ok "obligation"
+    in
+    let checkpoint = Keeper_checkpoint_ref.of_persisted
+        ~trace_id:(Keeper_id.Trace_id.of_string (trace keeper_name) |> ok "trace")
+        ~turn_count:2 ~sha256:(Agent_core_sha256.digest_string "saved") |> Result.get_ok in
+    let first = obligation a in
+    let waiting = Sem.gate_wait ~checkpoint ~obligations:[first; obligation b; obligation c]
+        |> ok "approval wait" in
+    Gate.defer_direct_gate store ~operation_id ~now:3.
+      ~execution_digest:operation.execution_digest ~waiting |> stored |> ignore;
+    check "queued decisions have no successor" true [];
+    let module Settle = Keeper_chat_operation_settlement in
+    let resume () =
+      let resolution = { Sem.obligation = first; decision = Sem.Gate_approved } in
+      Gate.resolve_direct_gate store ~operation_id ~now:4. ~resolution |> stored |> ignore;
+      ignore (run 5.)
+    in
+    (match ending with
+     | `Queued_cancel -> Settle.cancel_queued store ~operation_id ~now:4.
+     | `Handover ->
+         resume ();
+         Settle.hand_over_running store ~operation_id ~now:6. ~outcome_ref:"unlogged"
+     | `Failure kind ->
+         resume ();
+         Settle.fail_running store ~operation_id ~now:6.
+           ~kind ~detail:"test settlement" ~outcome_ref:None)
+    |> stored |> ignore);
+  let cancelled = ending = `Queued_cancel || ending = `Failure O.Turn_cancelled in
+  let check label pending refs =
+    check label (pending && not cancelled) (if cancelled then [] else refs)
+  in
+  append 3 [Turn_log.Connector { attention = a }; intake "unrelated"];
+  append ~outcome:Turn_log.Cancelled 4 [intake a];
+  append ~keeper:"beta" 5 [intake b];
+  check "same text, wrong owner, older intake and cancellation do not count" true [];
+  append 6 [intake a; intake b];
+  check "two decisions in a single completed turn" true ["trace-alpha#6"];
+  append_page ws keeper_name (fun write ->
+    for number = 7 to 6 + Keeper_turn_log_finished.page_size do
+      let opened = open_turn ws keeper_name ~write number in
+      close_turn_at ws keeper_name ~write ~opened ws.now
+    done);
+  let later = 7 + Keeper_turn_log_finished.page_size in
+  append later [intake c];
+  check "the last decision can arrive beyond the timeline"
+    false ["trace-alpha#6"; Ids.Turn_ref.to_string (turn_ref keeper_name later)];
+  Alcotest.(check bool) "the caller became private" true (graph (String.equal "beta") = `Null);
+  words "different-request";
+  Alcotest.(check bool) "ambiguous native replies select no request" true (read () = `Null)
+;;
+
 let test_turn_collaboration_retention () =
   with_workspace @@ fun ws ->
   attach ws "alpha";
@@ -2367,6 +2477,15 @@ let () =
         ; case "recognise delivery gaps and reversed clocks across pages" test_wait_coverage
         ; case "legacy receipts share the tool ledger's kind decoder" test_legacy_delegate_receipts
         ; case "a decision can wake a later turn" test_approval_continuations
+        ; case "a waiting reply follows handed-over decisions" (test_approval_handoff `Handover)
+        ; case "a failed request follows retained decisions"
+            (test_approval_handoff (`Failure Keeper_chat_operation.Delivery_failed))
+        ; case "a restart leaves retained decisions with the next turn"
+            (test_approval_handoff (`Failure Keeper_chat_operation.Interrupted_by_restart))
+        ; case "a cancelled request does not follow retained decisions"
+            (test_approval_handoff (`Failure Keeper_chat_operation.Turn_cancelled))
+        ; case "a request cancelled while queued keeps no follow-up"
+            (test_approval_handoff `Queued_cancel)
         ; case "the page and the node answer one turn" test_the_page_and_the_node_answer_one_turn
         ; case "a worker answers the page" test_a_worker_answers_the_page
         ; case "a cursor goes on where the page stopped"

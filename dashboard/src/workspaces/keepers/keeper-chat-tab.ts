@@ -453,7 +453,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
           cards=${cards}
           cacheHit=${msg.role === 'assistant' && msg.turnRef ? cacheHits.get(msg.turnRef) ?? null : null}
           delegation=${msg.turnRef && delegations.has(msg.id)
-            ? { keeper: keeperName, turn: msg.turnRef, epoch, openTurn: panel.openCompanionForTurn }
+            ? { keeper: keeperName, turn: msg.turnRef, epoch, openTurn: panel.openCompanionForTurn,
+                followApproval: delegations.get(msg.id) === 'waiting' }
             : undefined}
           panel=${panel}
           discord=${discord}

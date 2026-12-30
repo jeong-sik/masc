@@ -6,6 +6,7 @@ import { html } from '../../lib/html'
 import { ok } from '../../lib/result'
 import type { ParsedTranscriptEntry } from './chat-blocks'
 import { canShowEvidence } from './chat-message-visibility'
+import { waitingWordsTurn } from './chat-receipts'
 import { keeperEvent, parseKeeperLiveObserverEvent } from './keeper-observer-events'
 import { useKeeperRead } from './keeper-read'
 import type { ChatTranscriptEntry } from './types'
@@ -16,13 +17,20 @@ import type { ChatTranscriptEntry } from './types'
  * Its canonical tool steps already carry execution identities. */
 export function delegationAnchors(
   direct: readonly ChatTranscriptEntry[], visible: readonly ParsedTranscriptEntry[], canRead: boolean,
-): ReadonlySet<string> {
-  const ids = new Set<string>()
+): ReadonlyMap<string, 'turn' | 'waiting'> {
+  const ids = new Map<string, 'turn' | 'waiting'>()
   if (!canRead) return ids
-  const turns = new Set<string>()
+  const turns = new Map<string, Set<string>>()
   for (const row of direct) {
     if (row.turnRef && !row.autonomousTurn && row.role === 'tool' && row.toolName === 'masc_keeper_delegate') {
-      turns.add(row.turnRef)
+      const deliveries = turns.get(row.turnRef) ?? new Set<string>()
+      const provenance = row.deliveryProvenance
+      const key = provenance?.delivery_key
+      if (provenance?.transcript_slot.kind === 'tool_delivery'
+        && (key?.kind === 'operation' || key?.kind === 'operation_native' || key?.kind === 'operation_checkpoint')) {
+        deliveries.add(key.operation_id)
+      }
+      turns.set(row.turnRef, deliveries)
     }
   }
   const anchored = new Set<string>()
@@ -33,7 +41,10 @@ export function delegationAnchors(
       && (!msg.autonomousTurn || !!call.executionId))
     if (msg.autonomousTurn ? inline : canShowEvidence(entry, canRead) && (inline || turns.has(msg.turnRef))) {
       anchored.add(msg.turnRef)
-      ids.add(msg.id)
+      const key = msg.deliveryProvenance?.delivery_key
+      const waiting = !msg.autonomousTurn && waitingWordsTurn(msg) === msg.turnRef
+        && key?.kind === 'operation_native' && turns.get(msg.turnRef)?.has(key.operation_id)
+      ids.set(msg.id, waiting ? 'waiting' : 'turn')
     }
   }
   return ids
@@ -49,6 +60,7 @@ export interface DelegationSource {
   readonly keeper: string
   readonly turn: string
   readonly epoch: number
+  readonly followApproval?: boolean
   readonly openTurn: (turn: string) => void
 }
 
@@ -106,17 +118,41 @@ function Dispatch({ source, branch }: { readonly source: DelegationSource; reado
   `
 }
 
-function Evidence({ source }: { readonly source: DelegationSource }) {
-  const { keeper, turn } = source
+// A turn may take several decisions and do unrelated work. Keep its own
+// evidence under that turn, and only look it up when the operator opens it.
+function ApprovalTurn({ source, turn }: { readonly source: DelegationSource; readonly turn: string }) {
+  const [expanded, expand] = useState(false)
+  const label = turn.slice(turn.lastIndexOf('#'))
+  return html`
+    <div>
+      <div className="kp-delegation-row">
+        <button type="button" className="btn-ghost kp-toggle-btn" title=${turn}
+          onClick=${() => source.openTurn(turn)}>후속 턴 ${label} 보기</button>
+        <button type="button" className="btn-ghost kp-toggle-btn" aria-expanded=${expanded}
+          onClick=${() => expand(!expanded)}>${expanded ? '이 턴의 위임 접기' : '이 턴의 위임 보기'}</button>
+      </div>
+      ${expanded && html`<${Evidence} source=${{ ...source, turn, followApproval: false }} successor />`}
+    </div>
+  `
+}
+
+function Evidence({ source, successor = false }: { readonly source: DelegationSource; readonly successor?: boolean }) {
+  const { keeper, turn, followApproval } = source
   const read = useKeeperRead(useCallback(async (signal: AbortSignal) =>
-    ok(await fetchTurnCollaboration(keeper, turn, signal)), [keeper, turn]), false, true, { retainOnError: false })
+    ok(await fetchTurnCollaboration(keeper, turn, signal, followApproval)),
+  [keeper, turn, followApproval]), false, true, { retainOnError: false })
   const { data, refresh } = read
+  const handoff = followApproval ? data?.approvalHandoff : undefined
   useEffect(() => {
     const outstanding = data?.branches.filter(b => b.relation === 'DISPATCHED'
       && (awaitingReturn(b) || b.state === 'QUEUED' || b.state === 'RUNNING'
         || b.state === 'UNKNOWN' || (b.state === 'SUCCEEDED' && !b.execution)))
     const request = () => { void refresh() }
     const frames = subscribeObserverFrames(({ data: raw }) => {
+      // A missing intake is not a subscription to every future turn. A
+      // decision picked up without a Hitl stimulus may never have one.
+      // Reopen or refresh this selection to retry the historical scan.
+      if (followApproval && !outstanding?.length) return
       const event = keeperEvent(raw)
       if (!event) return
       const { keeper: changed } = event
@@ -129,18 +165,21 @@ function Evidence({ source }: { readonly source: DelegationSource }) {
     const reconnect = subscribeObserverReconnect(request)
     const resync = subscribeObserverResync(request)
     return () => { frames(); reconnect(); resync() }
-  }, [keeper, data, refresh])
+  }, [keeper, data, refresh, followApproval])
 
   if (!data && !read.received && read.error === null) return html`<span role="status">위임 기록 확인 중…</span>`
   const sent = data?.branches.filter(b => b.relation === 'DISPATCHED') ?? []
-  if (data && !data.partial && sent.length === 0) return null
+  const follow = followApproval && (!handoff || handoff.pending || handoff.turns.length > 0)
+  const empty = data && !data.partial && sent.length === 0
+  if (empty && !follow && !successor) return null
   return html`
     <div className="kp-delegation-row">
-      <strong>위임 결과</strong>
+      <strong>${successor ? '후속 턴의 위임' : follow && sent.length === 0 ? '승인 후속 기록' : '위임 결과'}</strong>
       ${!data ? html`<span role="alert">기록을 확인할 수 없습니다.</span>`
         : data.partial && html`<span role="status">일부 기록을 확인할 수 없습니다.</span>`}
+      ${successor && empty && html`<span role="status">이 턴에서 새로 맡긴 작업은 없습니다.</span>`}
       <button type="button" className="btn-ghost kp-toggle-btn" disabled=${read.loading}
-        onClick=${refresh}>위임 기록 새로고침</button>
+        onClick=${refresh}>${successor ? '후속 턴 새로고침' : '위임 기록 새로고침'}</button>
     </div>
     ${sent.length > 0 && html`
       <ul className="kp-delegation-list" aria-label="위임한 작업">
@@ -148,6 +187,13 @@ function Evidence({ source }: { readonly source: DelegationSource }) {
           key=${JSON.stringify([branch.peer, branch.operationRef, branch.execution?.turnRef])}
           branch=${branch} source=${source} />`)}
       </ul>
+    `}
+    ${data && follow && html`
+      ${!handoff ? html`<span role="alert">승인 후속 기록을 확인할 수 없습니다.</span>` : html`
+        ${handoff.pending && html`<span role="status">후속 턴을 확인하지 못한 승인 요청이 있습니다. 승인 처리 후 위임 기록을 새로고침하세요.</span>`}
+        ${handoff.turns.length > 0 && html`<div>승인 요청에 대한 결정을 받은 턴</div>`}
+        ${handoff.turns.map(hit => html`<${ApprovalTurn} key=${hit.turnRef} turn=${hit.turnRef} source=${source} />`)}
+      `}
     `}
   `
 }
@@ -165,6 +211,8 @@ export function KeeperChatDelegations({ source }: { readonly source: DelegationS
     return () => observer.disconnect()
   }, [seen])
   return html`<div ref=${anchor} className="kp-chat-delegations">
-    ${seen && html`<${Evidence} key=${JSON.stringify([source.epoch, source.keeper, source.turn])} source=${source} />`}
+    ${seen && html`<${Evidence}
+      key=${JSON.stringify([source.epoch, source.keeper, source.turn, source.followApproval])}
+      source=${source} />`}
   </div>`
 }

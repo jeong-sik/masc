@@ -4077,6 +4077,11 @@ enum KeeperTurnActivity {
   FAILED
 }
 
+type KeeperTurnApprovalHandoff {
+  turns: [KeeperTurnCollaborationExecution!]!
+  pending: Boolean!
+}
+
 type KeeperTurnBoardCause {
   postId: String!
   post: BoardPost
@@ -4106,6 +4111,7 @@ type KeeperTurnClosingUnavailable {
 type KeeperTurnCollaboration {
   branches: [KeeperTurnCollaborationBranch!]!
   partial: Boolean!
+  approvalHandoff: KeeperTurnApprovalHandoff
   reply(executionTurnRef: String!, operationRef: String!, peer: String!): KeeperTurnCollaborationReply
 }
 

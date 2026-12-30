@@ -393,6 +393,16 @@ let make_bundle ~outcome_typ ~page_info_typ ~authorize ~keeper ~task ~board_post
               | Coop.Text text -> Some text | Missing | Ambiguous | Unreadable -> None)
         ]
   in
+  let handoff_typ =
+    Schema.obj "KeeperTurnApprovalHandoff"
+      ~fields:
+        [ Schema.field "turns"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null execution_typ))) ~args:Arg.[]
+            ~resolve:(fun _ (h : Coop.handoff) -> h.turns)
+        ; Schema.field "pending" ~typ:(Schema.non_null Schema.bool) ~args:Arg.[]
+            ~resolve:(fun _ (h : Coop.handoff) -> h.pending)
+        ]
+  in
   let collaboration_typ =
     Schema.obj "KeeperTurnCollaboration"
       ~fields:
@@ -401,6 +411,13 @@ let make_bundle ~outcome_typ ~page_info_typ ~authorize ~keeper ~task ~board_post
             ~resolve:(fun _ (c : Coop.t) -> c.branches)
         ; Schema.field "partial" ~typ:(Schema.non_null Schema.bool) ~args:Arg.[]
             ~resolve:(fun _ (c : Coop.t) -> c.partial)
+        ; Schema.io_field "approvalHandoff"
+            ~doc:"Completed turns that received decisions handed over by this reply's request. Receiving a decision does not prove execution."
+            ~typ:handoff_typ ~args:Arg.[]
+            ~resolve:(fun info (c : Coop.t) ->
+              let* auth = authorize info.ctx ~parent:"Query" ~field:"keeperTurnCollaboration" in
+              Ok (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                Coop.approval_handoff ~config:auth.config ~reads_keeper:auth.reads_keeper c)))
         ; Schema.io_field "reply" ~typ:reply_typ
             ~args:Arg.[arg "peer" ~typ:(non_null string);
                        arg "operationRef" ~typ:(non_null string);

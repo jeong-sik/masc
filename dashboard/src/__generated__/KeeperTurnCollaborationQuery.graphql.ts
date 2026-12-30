@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<fb3746f902aede840625a624f9e79f2c>>
- * @relayHash 59e505ceffb43501015e9d86eed713c9
+ * @generated SignedSource<<478aac86e79e80fba7e6c0ba9776e625>>
+ * @relayHash b3ca1ae620e9302da6579a82bd6f1043
  * @lightSyntaxTransform
  */
 
@@ -8,17 +8,26 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 11be887c74b582e6f5dbea276cef3f939378eb02e942966fc025a96001f99ec9
+// @relayRequestID f5bc5f6797c8b848eb1afee73d08c32c0000c85ddb1d6b4965c1ea9dd3e74bec
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperTurnCollaborationRelation = "DISPATCHED" | "RECEIVED" | "%future added value";
 export type KeeperTurnCollaborationState = "CANCELLED" | "FAILED" | "QUEUED" | "RUNNING" | "SUCCEEDED" | "UNKNOWN" | "%future added value";
 export type KeeperTurnCollaborationQuery$variables = {
+  followApproval: boolean;
   keeper: string;
   turn: string;
 };
 export type KeeperTurnCollaborationQuery$data = {
   readonly keeperTurnCollaboration: {
+    readonly approvalHandoff?: {
+      readonly pending: boolean;
+      readonly turns: ReadonlyArray<{
+        readonly closedAt: number;
+        readonly openedAt: number;
+        readonly turnRef: string;
+      }>;
+    } | null | undefined;
     readonly branches: ReadonlyArray<{
       readonly createdAt: number | null | undefined;
       readonly execution: {
@@ -47,19 +56,22 @@ export type KeeperTurnCollaborationQuery = {
 };
 
 const node: ConcreteRequest = (function(){
-var v0 = [
-  {
-    "defaultValue": null,
-    "kind": "LocalArgument",
-    "name": "keeper"
-  },
-  {
-    "defaultValue": null,
-    "kind": "LocalArgument",
-    "name": "turn"
-  }
-],
-v1 = [
+var v0 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
+  "name": "followApproval"
+},
+v1 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
+  "name": "keeper"
+},
+v2 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
+  "name": "turn"
+},
+v3 = [
   {
     "alias": null,
     "args": null,
@@ -82,7 +94,7 @@ v1 = [
     "storageKey": null
   }
 ],
-v2 = [
+v4 = [
   {
     "alias": null,
     "args": [
@@ -108,6 +120,41 @@ v2 = [
         "kind": "ScalarField",
         "name": "partial",
         "storageKey": null
+      },
+      {
+        "condition": "followApproval",
+        "kind": "Condition",
+        "passingValue": true,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "KeeperTurnApprovalHandoff",
+            "kind": "LinkedField",
+            "name": "approvalHandoff",
+            "plural": false,
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "pending",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "KeeperTurnCollaborationExecution",
+                "kind": "LinkedField",
+                "name": "turns",
+                "plural": true,
+                "selections": (v3/*:: as any*/),
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
+          }
+        ]
       },
       {
         "alias": null,
@@ -173,7 +220,7 @@ v2 = [
             "kind": "LinkedField",
             "name": "execution",
             "plural": false,
-            "selections": (v1/*:: as any*/),
+            "selections": (v3/*:: as any*/),
             "storageKey": null
           },
           {
@@ -183,7 +230,7 @@ v2 = [
             "kind": "LinkedField",
             "name": "returns",
             "plural": true,
-            "selections": (v1/*:: as any*/),
+            "selections": (v3/*:: as any*/),
             "storageKey": null
           }
         ],
@@ -195,32 +242,40 @@ v2 = [
 ];
 return {
   "fragment": {
-    "argumentDefinitions": (v0/*:: as any*/),
+    "argumentDefinitions": [
+      (v0/*:: as any*/),
+      (v1/*:: as any*/),
+      (v2/*:: as any*/)
+    ],
     "kind": "Fragment",
     "metadata": null,
     "name": "KeeperTurnCollaborationQuery",
-    "selections": (v2/*:: as any*/),
+    "selections": (v4/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
   "kind": "Request",
   "operation": {
-    "argumentDefinitions": (v0/*:: as any*/),
+    "argumentDefinitions": [
+      (v1/*:: as any*/),
+      (v2/*:: as any*/),
+      (v0/*:: as any*/)
+    ],
     "kind": "Operation",
     "name": "KeeperTurnCollaborationQuery",
-    "selections": (v2/*:: as any*/)
+    "selections": (v4/*:: as any*/)
   },
   "params": {
-    "cacheID": "59e505ceffb43501015e9d86eed713c9",
-    "id": "11be887c74b582e6f5dbea276cef3f939378eb02e942966fc025a96001f99ec9",
+    "cacheID": "b3ca1ae620e9302da6579a82bd6f1043",
+    "id": "f5bc5f6797c8b848eb1afee73d08c32c0000c85ddb1d6b4965c1ea9dd3e74bec",
     "metadata": {},
     "name": "KeeperTurnCollaborationQuery",
     "operationKind": "query",
-    "text": "query KeeperTurnCollaborationQuery(\n  $keeper: String!\n  $turn: String!\n) {\n  keeperTurnCollaboration(keeperName: $keeper, turnRef: $turn) {\n    partial\n    branches {\n      relation\n      peer\n      operationRef\n      state\n      createdAt\n      startedAt\n      settledAt\n      execution {\n        turnRef\n        openedAt\n        closedAt\n      }\n      returns {\n        turnRef\n        openedAt\n        closedAt\n      }\n    }\n  }\n}\n"
+    "text": "query KeeperTurnCollaborationQuery(\n  $keeper: String!\n  $turn: String!\n  $followApproval: Boolean!\n) {\n  keeperTurnCollaboration(keeperName: $keeper, turnRef: $turn) {\n    partial\n    approvalHandoff @include(if: $followApproval) {\n      pending\n      turns {\n        turnRef\n        openedAt\n        closedAt\n      }\n    }\n    branches {\n      relation\n      peer\n      operationRef\n      state\n      createdAt\n      startedAt\n      settledAt\n      execution {\n        turnRef\n        openedAt\n        closedAt\n      }\n      returns {\n        turnRef\n        openedAt\n        closedAt\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "292e6022bc611714e108adf4c7857dbe";
+(node as any).hash = "0e8dfeee5a5e5ff86e1424b8fbb9126f";
 
 export default node;

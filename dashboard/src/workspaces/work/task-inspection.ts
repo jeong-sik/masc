@@ -185,7 +185,7 @@ export function TaskInspectionNotice(props: {
     case 'loading':
       return html`
         <div className="wk-notice wk-notice--info" role="status" data-testid="task-inspection-loading">
-          목록에 없는 Task(${id})를 보관함까지 찾는 중…
+          Task(${id})를 ID로 조회하고 있습니다. 보관함도 확인합니다.
         </div>
       `
     case 'failed':

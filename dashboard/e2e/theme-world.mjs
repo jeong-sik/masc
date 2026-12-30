@@ -162,6 +162,9 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
       case 'TaskSourcesExecutionQuery':
         return data({ tasks: { __typename: 'TasksSnapshot', currentTasks: taskRows,
           backlog: { todo: 0, claimed: 0, inProgress: taskRows.length, awaitingVerification: 0, done: 4, cancelled: 0 } } })
+      case 'TaskInspectionQuery':
+        assert.equal(request.vars.taskId, nextTask.taskId)
+        return data({ taskInspection: { __typename: 'TaskInspectionBacklog', taskId: nextTask.taskId, task: nextTask } })
       case 'PulseCandleLedgerQuery':
         return data(gqlCandleLedgerReady({ totalEvents: 42, supply: {
           issuedMilli: '134000', burnedMilli: '26000', circulatingMilli: '108000', activeKeepers: 6,
@@ -846,6 +849,21 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   assert(await warning.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth))
   await retry.click({ trial: true })
   await capture(page, size + '-world-task-gap')
+
+  // The list response held the ID but its title could not be read. A
+  // separate lookup now succeeds. Only a new list can fill in its row.
+  const query = pane.getByRole('searchbox', { name: 'Task 검색' })
+  await query.fill(nextTask.taskId)
+  await pane.getByTestId('task-find-by-id').click()
+  const byId = page.getByTestId('task-unlisted-notice')
+  await byId.waitFor()
+  assert.equal(new URL(page.url()).hash, '#' + entityPath(ROUTE.workTasks, nextTask.taskId))
+  assert.equal(await row(nextTask).count(), 0)
+  await capture(page, size + '-world-task-by-id')
+  if (size === 'phone') await page.getByRole('button', { name: 'Task 목록', exact: true }).click()
+  await query.fill('')
+  await row(task).waitFor()
+  await retry.waitFor()
   taskRows = [task, nextTask]
   await Promise.all([
     page.waitForRequest(req => new URL(req.url()).pathname === '/graphql'
@@ -853,6 +871,8 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
     retry.click(),
   ])
   await row(nextTask).waitFor()
+  await byId.waitFor({ state: 'detached' })
+  assert.equal(await row(nextTask).getAttribute('data-selected'), 'true')
   await filter.focus()
   await warning.waitFor({ state: 'detached' })
   assert.equal(await filter.inputValue(), 'active')

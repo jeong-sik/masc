@@ -396,6 +396,9 @@ export interface UploadAttachmentOptions {
 }
 
 function storedKind(mime: string): AttachmentKind | null {
+  // A new public upload cannot create an opaque file, but a previous
+  // internal capture of the same bytes keeps its stored format.
+  if (mime === 'application/octet-stream') return 'document'
   if (ALLOWED_IMAGE_TYPES.includes(mime)) return 'image'
   if (ALLOWED_AUDIO_TYPES.includes(mime)) return 'audio'
   if (ALLOWED_VIDEO_TYPES.includes(mime)) return 'video'

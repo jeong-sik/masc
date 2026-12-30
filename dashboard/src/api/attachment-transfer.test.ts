@@ -243,6 +243,17 @@ describe('Attachment session ownership', () => {
     expect(refreshes).toBe(retry ? 1 : 0)
   })
 
+  it('keeps a reused opaque file as a document without guessing from the local MIME', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => init?.method !== 'POST'
+      ? new Response(null, { status: 404 })
+      : storedUpload(init, { ...file, origin: 'model_generated', filename: 'stored.bin',
+          mime_type: 'application/octet-stream', kind: 'document' }))
+    const result = await uploadAttachment(new File(['plain bytes'], 'note.txt', { type: 'text/plain' }), { fetchImpl })
+    expect(result).toMatchObject({ ok: true, value: {
+      attachment_id: id, mime_type: 'application/octet-stream', kind: 'document', filename: 'stored.bin',
+    } })
+  })
+
   it('binds equal-size uploads to their attempts, even when a stored name belongs to the first upload', async () => {
     const ids: string[] = []
     const firstBody: { value?: string } = {}

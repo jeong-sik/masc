@@ -277,6 +277,8 @@ export function AttachmentComposer({
             ? {
                 ...cur,
                 status: 'ready',
+                kind: ref.kind,
+                mimeType: ref.mime_type,
                 error: null,
                 ref,
                 width: ref.width ?? cur.width,

@@ -110,7 +110,8 @@ let answers_to_yojson ~post_id answers =
   let answer ((candidate : Candidate.candidate), judged) =
     let said =
       match judged with
-      | Error reason -> [ "answer", `String "failed"; "reason", `String reason ]
+      | Error reason ->
+        [ "answer", `String "failed"; "reason", `String (Decision.answer_error_to_string reason) ]
       | Ok { Decision.assessment; confidence } ->
         let label =
           match assessment with
@@ -186,7 +187,7 @@ let run ~clock ~base_path ~wake ~admit candidates =
        | Ok (receipt, answers) ->
          List.iter (fun (candidate, answer) ->
            match answer with
-           | Error detail -> report candidate detail
+           | Error reason -> report candidate (Decision.answer_error_to_string reason)
            | Ok ({ Decision.assessment = Decision.Needs_review _; _ }) -> ()
            | Ok { Decision.assessment = Decision.Decided verdict; confidence } ->
              match Decision.settlement ~floor:(System_one_config.board_attention_confidence_floor policy)

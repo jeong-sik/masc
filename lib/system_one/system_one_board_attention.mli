@@ -19,11 +19,15 @@ type receipt
 
 val provenance : receipt -> Keeper_board_attention_candidate.system_one_provenance
 val receipt_fields : receipt -> (string * Yojson.Safe.t) list
-(** Selected route, requested model, answering model, request digest
-    and earlier destinations in visit order. *)
+(** Selected route, requested model, confirmed model or null, request
+    digest and earlier destinations in visit order. *)
+
+type answer_error
+val answer_error_to_string : answer_error -> string
+(** Fixed classes. They cannot include a label supplied by a decision server. *)
 
 type failure
-val before_request : string -> failure
+val before_request : System_one_config.unavailable_reason -> failure
 val failure_detail : failure -> string
 val failure_fields : failure -> (string * Yojson.Safe.t) list
 (** A failure before sending has no attempts. A route that produced no
@@ -58,7 +62,7 @@ val judge_candidates :
   destinations:System_one_config.destinations ->
   candidates:(Keeper_board_attention_candidate.candidate * Keeper_board_attention_candidate.candidate list) ->
   unit ->
-  (receipt * (Keeper_board_attention_candidate.candidate * (judged, string) result) list, failure) result
+  (receipt * (Keeper_board_attention_candidate.candidate * (judged, answer_error) result) list, failure) result
 (** Evaluate one signal with one question per candidate. All candidates must
     carry the same signal and distinct identities. The first candidate
     supplies the signal, and each candidate gets one answer by ID.

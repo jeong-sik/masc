@@ -65,9 +65,9 @@ type judgment =
     a receipt to bind a completion to. A [Vendor_system_one] answer has no
     slot: its [slot_id] holds the same string as its answering model id. *)
 
-val system_one_provenance_to_yojson : system_one_provenance -> Yojson.Safe.t
-(** The same wire object is used in the durable judgment source and terminal
-    observation, so the two evidence surfaces cannot rename its fields. *)
+val system_one_provenance_to_yojson : requested_model:string -> system_one_provenance -> Yojson.Safe.t
+(** The log uses the durable field names. A model differing from the one
+    requested is null in the log and retained in the judgment source. *)
 
 type delivery =
   | Enqueued_to_keeper_lane

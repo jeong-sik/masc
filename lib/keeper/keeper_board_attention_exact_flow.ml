@@ -516,10 +516,8 @@ let declares_http_slot slots =
 let ask_system_one ~clock prepared =
   let policy = System_one_config.current () in
   match System_one_config.for_keeper policy Board_attention ~keeper_id:prepared.candidate.keeper_name with
-  | Error (System_one_config.Order_unavailable reason) ->
+  | Error ((System_one_config.Order_unavailable _ | System_one_config.Policy_changed) as reason) ->
     System_one_failed (System_one_board_attention.before_request reason)
-  | Error System_one_config.Policy_changed ->
-    System_one_failed (System_one_board_attention.before_request "the decision settings changed before dispatch")
   | Error
       (( System_one_config.Keeper_excluded | System_one_config.Lane_disabled
       | System_one_config.Access_unpublished

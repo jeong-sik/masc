@@ -109,13 +109,25 @@ type receipt =
   ; passed_over : Client.visit list
   }
 
+type answer_error = Missing_answer | Invalid_choice
+
+let answer_error_to_string = function
+  | Missing_answer -> "missing_answer"
+  | Invalid_choice -> "invalid_choice"
+;;
+
 type failure =
-  | Before_request of string
+  | Route_unavailable of System_one_config.unavailable_reason
+  | Policy_unavailable
+  | Invalid_interests
+  | Question_unavailable
+  | Duplicate_candidate
+  | Different_signals
   | Unanswered of route * Client.visit list
-  | Invalid_answer of receipt * string
+  | Invalid_answer of receipt * answer_error
 
 let provenance receipt = receipt.provenance
-let before_request detail = Before_request detail
+let before_request reason = Route_unavailable reason
 
 let route_fields = function
   | Servers -> [ "kind", `String "servers" ]
@@ -125,20 +137,28 @@ let route_fields = function
 let receipt_fields receipt =
   route_fields receipt.route
   @ [ "requested_model", `String receipt.requested_model
-    ; "provenance", Candidate.system_one_provenance_to_yojson receipt.provenance
+    ; "provenance", Candidate.system_one_provenance_to_yojson
+        ~requested_model:receipt.requested_model receipt.provenance
     ; "passed_over", `List (List.map Client.visit_to_yojson receipt.passed_over)
     ]
 ;;
 
 let failure_detail = function
-  | Before_request detail | Invalid_answer (_, detail) -> detail
-  | Unanswered _ -> "no destination supplied a usable Board decision"
+  | Route_unavailable reason -> System_one_config.unavailable_reason_to_string reason
+  | Policy_unavailable -> "board_policy_unavailable"
+  | Invalid_interests -> "invalid_board_interests"
+  | Question_unavailable -> "board_question_unavailable"
+  | Duplicate_candidate -> "duplicate_candidate"
+  | Different_signals -> "different_signals"
+  | Invalid_answer (_, reason) -> answer_error_to_string reason
+  | Unanswered _ -> "no_usable_answer"
 ;;
 
 let failure_fields failure =
   let evidence =
     match failure with
-    | Before_request _ -> []
+    | Route_unavailable _ | Policy_unavailable | Invalid_interests
+    | Question_unavailable | Duplicate_candidate | Different_signals -> []
     | Unanswered (route, visits) ->
       route_fields route @ [ "attempts", `List (List.map Client.visit_to_yojson visits) ]
     | Invalid_answer (receipt, _) -> receipt_fields receipt
@@ -146,7 +166,12 @@ let failure_fields failure =
   ("reason", `String (failure_detail failure)) :: evidence
 ;;
 
-let prepared result = Result.map_error before_request result
+let prepared reason result = Result.map_error (fun (_ : string) -> reason) result
+
+let question ~board_policy ~choices candidate =
+  let* interests = prepared Invalid_interests (Candidate.board_interests candidate) in
+  prepared Question_unavailable (relevance_question ~board_policy ~choices ~interests candidate)
+;;
 
 (* Capture the route that actually served this request. The next settings
    publication can change both the order and the accounts behind its name. *)
@@ -176,17 +201,18 @@ let evaluate ~clock ~(destinations : Client.destinations) ~state ~questions =
 ;;
 
 let decode choices answers id =
-  let* answer =
-    List.assoc_opt id answers
-    |> Option.to_result ~none:"system_one: response missing Board decision"
-  in
-  Result.map assessed (System_one_types.decode_choice choices answer)
+  match List.assoc_opt id answers with
+  | None -> Error Missing_answer
+  | Some answer ->
+    (* Decoder diagnostics can contain the server's untrusted labels. *)
+    match System_one_types.decode_choice choices answer with
+    | Error (_ : string) -> Error Invalid_choice
+    | Ok decided -> Ok (assessed decided)
 ;;
 
 let judge_candidate ~clock ~destinations ~candidate () =
-  let* choices, board_policy = prepared (relevance_choices ()) in
-  let* interests = prepared (Candidate.board_interests candidate) in
-  let* question = prepared (relevance_question ~board_policy ~choices ~interests candidate) in
+  let* choices, board_policy = prepared Policy_unavailable (relevance_choices ()) in
+  let* question = question ~board_policy ~choices candidate in
   let state = `Assoc [ "signal", Candidate.judgment_signal candidate ] in
   let* receipt, answers =
     evaluate ~clock ~destinations ~state ~questions:[ relevance_question_id, question ]
@@ -199,23 +225,22 @@ let judge_candidate ~clock ~destinations ~candidate () =
 ;;
 
 let judge_candidates ~clock ~destinations ~candidates:(first, rest) () =
-  let* choices, board_policy = prepared (relevance_choices ()) in
+  let* choices, board_policy = prepared Policy_unavailable (relevance_choices ()) in
   let signal = Candidate.judgment_signal first in
   let rec questions seen = function
     | [] -> Ok []
     | candidate :: rest ->
       let id = candidate.Candidate.candidate_id in
-      if List.mem id seen then Error "system_one: duplicate candidate identity"
+      if List.mem id seen then Error Duplicate_candidate
       else if Candidate.judgment_signal candidate <> signal
-      then Error "system_one: event batch contains different signals"
+      then Error Different_signals
       else
-        let* interests = Candidate.board_interests candidate in
-        let* question = relevance_question ~board_policy ~choices ~interests candidate in
+        let* question = question ~board_policy ~choices candidate in
         let* tail = questions (id :: seen) rest in
         Ok ((id, question) :: tail)
   in
   let candidates = first :: rest in
-  let* questions = prepared (questions [] candidates) in
+  let* questions = questions [] candidates in
   let* receipt, answers =
     evaluate ~clock ~destinations ~state:(`Assoc [ "signal", signal ]) ~questions
   in

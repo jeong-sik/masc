@@ -17,6 +17,9 @@ type how =
 type absorbed =
   { left : Librarian_archive.left
   ; how : how
+  ; named_into : string
+  (** Immediate successor from this removal, before following its chain.
+      Internal to the read. Only [into] is reported to search clients. *)
   ; into : string
   (** Where the fact went. The memory id its removal names, followed while
       that fact left for another fact too. The walk stops at a current fact,

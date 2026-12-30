@@ -188,6 +188,10 @@ val claim_provenance : t -> claim_id:string -> claim_provenance option
 val all_claim_provenance : t -> claim_provenance list
 (** {!claim_provenance} for every claim in [t], in [claim_id] order. *)
 
+type previous_claim = private { previous_id : string; origins : string list }
+(** A claim shown for one current fact and the ordinary ids of the
+    earlier facts of that Keeper that actually supplied this claim. *)
+
 type reconciliation =
   { ledger : t
         (** the input ledger without the [vanished] facts; shared claims stay
@@ -201,11 +205,15 @@ type reconciliation =
             [first_seen] first; facts first seen at the same instant follow
             Keeper, store, path and hash order. *)
   ; vanished : fact_ref list  (** in [dispositions] order *)
-  ; previous_claims : string list Fact_map.t
+  ; previous_claims : previous_claim list Fact_map.t
         (** For a new fact an answer merged or revised an earlier fact into,
             the claims that earlier fact supported, ascending. The curator
             shows them so it can tell a restatement from a changed fact. *)
   }
+
+val previous_claim_ids : reconciliation -> string list Fact_map.t
+(** The request projection. Several sources of a claim give a single id.
+    The original memory ids remain local to the continuity check. *)
 
 type detailed_reconciliation = private
   { observed_ledger : t

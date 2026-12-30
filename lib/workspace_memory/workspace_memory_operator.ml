@@ -27,9 +27,10 @@ let capture (raw : Ledger.reconciliation) =
      || Option.is_some (Ledger.disposition shown f.fact))
   in
   let previous_claims =
-    Ledger.Fact_map.filter_map (fun fact ids ->
+    Ledger.Fact_map.filter_map (fun fact claims ->
       if not (readable fact) then None
-      else Some (List.filter (fun id -> Option.is_some (Ledger.claim_text shown id)) ids))
+      else Some (List.filter (fun (prior : Ledger.previous_claim) ->
+        Option.is_some (Ledger.claim_text shown prior.previous_id)) claims))
       raw.previous_claims
   in
   Ok (scope, { Ledger.ledger = shown

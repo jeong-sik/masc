@@ -725,11 +725,14 @@ by the same rule as a write during a model call. The Curator discards the
 sequence before queuing a request.
 
 The check covers subjects, retrieved neighbors and all members of quoted
-conflicts. For a row that carries previous claims, the same journal read
-identifies ordinary predecessors leading to that row. This includes
-intermediate replacements that do not themselves transfer a claim. If one
-returns, the row loses its previous links for this pass. A change outside
-those paths can leave the links in place. With no confirmed path, or for
+conflicts. For a row that carries previous claims, the ledger identifies
+the originals that supplied each claim visible to the operator. Several
+originals can supply one claim. The model sees that claim once. The same
+journal read supplies the path from each original to the current fact,
+including intermediate replacements that do not themselves transfer a
+claim. If an original or intermediate returns, the row loses its previous
+links for this pass. A different branch of the same merge that supplied
+no previous claim does not break these paths. With no confirmed path, or for
 a conflict member kept only through past departures, a membership change
 still requires a fresh read. A broken chain,
 a snapshot outside the chain, recovery, or a commit without an

@@ -11,7 +11,9 @@ val empty : t
 val capture :
   bases:Workspace_memory_context.ordinary_basis Set_util.StringMap.t ->
   Workspace_memory_ledger.reconciliation -> captured
-(** Index only the operator's projection, before admitting a request. *)
+(** Index only the operator's projection, before admitting a request.
+    For a visible previous claim retain the chain from each contributing
+    original to the current subject. A sibling branch need not contribute. *)
 
 val install : during_read:t -> captured -> t
 (** Install once before requesting a model. Only a connected sequence

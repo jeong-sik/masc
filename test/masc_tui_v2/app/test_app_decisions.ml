@@ -202,13 +202,17 @@ let harness_corrections () =
   with_writes @@ fun post ->
   let check body level keep =
     let _, after, cmds = post pending request body in
-    let has_read = List.exists (function Cmd.Http_get { req = Cmd.Get_harness_health; _ } -> true | _ -> false) cmds in
+    let has_read =
+      if keep then List.mem (Cmd.Http_get { epoch = pending.epoch;
+        req = Cmd.Get_harness_correction { notes_hash; submission_id = id } }) cmds
+      else List.exists (function Cmd.Http_get { req = Cmd.Get_harness_health; _ } -> true | _ -> false) cmds
+    in
     let no_replay = not (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds) in
     Alcotest.(check bool) "confirmation, draft ownership and one-way reread" true
       (has_read && no_replay && (match after.toast with Some toast -> toast.level = level | None -> false)
        && match after.inline_modal with
           | None -> not keep
-          | Some md -> keep && not md.submitting && md.fields = modal.fields && Option.is_some md.error)
+          | Some md -> keep && md.submitting && md.fields = modal.fields && Option.is_some md.error)
   in
   check (receipt ()) Model.Toast_success false;
   check (receipt ~follow_up:"unconfirmed" ()) Model.Toast_warning false;
@@ -220,34 +224,117 @@ let harness_corrections () =
   Alcotest.(check bool) "lost response reads the operator judgment for this submission" true
     (List.mem (Cmd.Http_get { epoch = pending.epoch;
       req = Cmd.Get_harness_correction { notes_hash; submission_id = id } }) reads);
-  let response hash decision = `Assoc [ "data", `Assoc [
-    "harnessCorrections", `Assoc [ "recent", `List [ `Assoc [
-      "verdict", `Assoc [ "notesHash", `String hash ];
-      "latestReadableLabel", `Assoc [ "decision", `String decision ] ] ] ] ] ] in
-  let check_read body expected =
+  let response ?(unreadable = 0) hash decision =
+    let latest = match decision with
+      | None -> `Null
+      | Some value -> `Assoc [ "decision", `String value; "timestamp", `Float 1710000010.;
+                               "sharesSubmittedNote", `Bool true ] in
+    `Assoc [ "data", `Assoc [
+      "harnessCorrections", `Assoc [
+        "unreadableRecordCount", `Int unreadable;
+        "recent", `List [ `Assoc [
+          "verdict", `Assoc [ "notesHash", `String hash ];
+          "latestReadableLabel", latest ] ] ] ] ]
+  in
+  let read body =
     let result = Wire_verification.decode_latest_harness_judgment ~notes_hash body
       |> Result.map_error (fun reason -> Msg.Decode_error reason) in
-    let updated, cmds = Update_action_ack.harness_correction_read
-      ~notes_hash ~submission_id:id result unconfirmed in
-    let md = Option.get updated.inline_modal in
-    Alcotest.(check bool) "judgment is visible and the original draft stays open" true
-      (cmds = [] && not md.submitting && md.fields = modal.fields
-       && String.ends_with ~suffix:(Say.resolve updated.lang expected) (Option.get md.error))
+    Msg.Http_reply { epoch = pending.epoch; reply =
+      Msg.Reply_harness_correction { notes_hash; submission_id = id; result } }
   in
-  check_read (response notes_hash "REJECT") (Say.literal "reject");
-  check_read (response notes_hash "APPROVE") (Say.literal "approve");
-  check_read (response (String.make 64 'b') "APPROVE")
-    (Say.make ~ko:"최근 기록에서 운영자 판정을 찾지 못함"
-       ~en:"No operator judgment found in recent records");
-  check_read `Null (Say.make ~ko:"운영자 판정 조회 실패" ~en:"Operator judgment lookup failed");
+  let check_read body expected =
+    let updated, cmds = Update.step ~now:Clock.Mono.zero unconfirmed (read body) in
+    let md = Option.get updated.inline_modal in
+    Alcotest.(check bool) "the read keeps the draft, the attempted decision and its uncertainty" true
+      (not (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds)
+       && not md.submitting && md.fields = modal.fields && Option.is_some md.error
+       && match md.correction_recovery with
+          | Some (Model.Reviewed_label { submitted; observed; confirm_another }) ->
+              submitted = Wire_verification.Harness_reject && observed = expected && not confirm_another
+          | Some (Model.Checking_label _) | None -> false);
+    let armed, commands = Update_nav_submit.submit_inline_modal ~now:Clock.Mono.zero updated in
+    Alcotest.(check bool) "a new append requires a separate confirmation" true
+      (commands = [] && match armed.inline_modal with
+       | Some { correction_recovery = Some (Model.Reviewed_label { confirm_another = true; _ }); _ } -> true
+       | _ -> false)
+  in
+  let open Wire_verification in
+  let label decision = Operator_label { decision; shares_note = true; at = 1710000010. } in
+  check_read (response notes_hash (Some "REJECT")) (Some { latest = label Harness_reject; unreadable = 0 });
+  check_read (response ~unreadable:2 notes_hash (Some "APPROVE"))
+    (Some { latest = label Harness_approve; unreadable = 2 });
+  check_read (response (String.make 64 'b') (Some "APPROVE"))
+    (Some { latest = Submission_outside_window; unreadable = 0 });
+  check_read (response notes_hash None) (Some { latest = No_readable_label; unreadable = 0 });
+  check_read (response notes_hash (Some "OTHER")) None;
+  check_read `Null None;
   let _, newer = Model.modal_mark_submitting_with_id modal pending in
+  let delayed, _ = Update.step ~now:Clock.Mono.zero newer (read (response notes_hash (Some "REJECT"))) in
+  Alcotest.(check bool) "a later correction cannot inherit the previous lookup" true
+    (delayed.inline_modal = newer.inline_modal);
   let _, late, _ = post newer request (receipt ()) in
   Alcotest.(check bool) "earlier response does not close the new correction" true
     (late.inline_modal = newer.inline_modal)
 
+(* The peer keeps the submitted judgment, then closes the socket before
+   answering. Only the separate administrator read is still available. *)
+let lost_correction_response () =
+  let module Bus = Masc_tui_net.Ui_bus in
+  let notes_hash = String.make 64 'a' in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
+  let current, _ = Nav_forms.open_inline_modal base (Nav.Harness_overrule notes_hash) in
+  let modal = Modal_form.modal_update_active_field (fun _ -> "my reason") (Option.get current.inline_modal) in
+  let now = Clock.Mono.zero in
+  let waiting, submit = Update_nav_submit.submit_inline_modal ~now { current with inline_modal = Some modal } in
+  let writes = ref [] in
+  let exchange ~meth ~path ~request_body =
+    match meth with
+    | "POST" ->
+        let body = Yojson.Safe.from_string request_body in
+        let field key = Yojson.Safe.Util.(body |> member key |> to_string) in
+        writes := (field "notes_hash", field "verdict") :: !writes;
+        None
+    | "GET" when String.equal path Wire_verification.harness_correction_path ->
+        let hash, verdict = List.hd !writes in
+        let label = `Assoc [ "decision", `String (String.uppercase_ascii verdict);
+                             "timestamp", `Float 1700000000.; "sharesSubmittedNote", `Bool false ] in
+        let row = `Assoc [ "verdict", `Assoc [ "notesHash", `String hash ]; "latestReadableLabel", label ] in
+        Some (200, `Assoc [ "data", `Assoc [ "harnessCorrections", `Assoc
+          [ "unreadableRecordCount", `Int 0; "recent", `List [ row ] ] ] ])
+    | _ -> Alcotest.fail "unexpected recovery request"
+  in
+  Test_app_fixture.with_loopback_exchange ~exchange @@ fun clock bus exec ->
+  let step model = function
+    | [ command ] ->
+        Masc_tui_app.Cmd_executor.execute exec command;
+        let rec drain () =
+          match Bus.drain bus with
+          | [] -> Eio.Time.sleep clock 0.001; drain ()
+          | [ Bus.Stream_event (Msg.Http_reply _ as message) ]
+          | [ Bus.Snapshot (_, (Msg.Http_reply _ as message)) ] -> Update.step ~now model message
+          | _ -> Alcotest.fail "one ordered reply was expected"
+        in
+        drain ()
+    | _ -> Alcotest.fail "expected a single request"
+  in
+  let checking, reads = step waiting submit in
+  let _, blocked = Update_nav_submit.submit_inline_modal ~now checking in
+  Alcotest.(check bool) "the pending lookup blocks another submit" true (blocked = []);
+  let recovered, done_ = step checking reads in
+  let md = Option.get recovered.inline_modal in
+  Alcotest.(check bool) "one append, an independent label and a draft, still unconfirmed" true
+    (done_ = [] && !writes = [ notes_hash, "approve" ] && not md.submitting && md.fields = modal.fields
+     && match md.correction_recovery with
+        | Some (Model.Reviewed_label { observed = Some { latest = Wire_verification.Operator_label current;
+                                                           unreadable = 0 }; confirm_another = false; _ }) ->
+            current.decision = Wire_verification.Harness_approve && not current.shares_note
+        | _ -> false)
+
 let suites =
   [ "decision_receipts",
-    [ Alcotest.test_case "A correction confirms its target, verdict and sharing choice" `Quick harness_corrections;
+    [ Alcotest.test_case "Dropped reply reads the committed judgment without a second POST" `Quick
+        lost_correction_response;
+      Alcotest.test_case "A correction confirms its target, verdict and sharing choice" `Quick harness_corrections;
       Alcotest.test_case "Goal drops require the intended reason, phase and outbox disposition" `Quick goal_drop;
       Alcotest.test_case "Ask and Gate replies distinguish resolution from rule and audit" `Quick decisions;
       Alcotest.test_case "Gate and recovery writes distinguish commitment, audit and skipped rows" `Quick gate_writes ] ]

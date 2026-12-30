@@ -609,6 +609,7 @@ type http_reply =
     }
   (* Wave 3 Replies *)
   | Reply_harness_overrule of {
+      verdict : Wire_verification.harness_verdict_decision;
       modal_submission_id : int;
       notes_hash : string;
       result : (Wire_verification.harness_correction, http_error) result;
@@ -618,7 +619,7 @@ type http_reply =
   | Reply_harness_correction of {
       notes_hash : string;
       submission_id : int;
-      result : (Wire_verification.harness_verdict_decision option, http_error) result;
+      result : (Wire_verification.correction_history, http_error) result;
     }
   | Reply_verification_evidence of {
       verification_id : string;

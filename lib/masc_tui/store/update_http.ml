@@ -280,10 +280,10 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_mcp_action_refused { modal; reason } ->
       Update_action_ack.refused ~now ~for_modal:(Some modal) ~reason m
   (* --- Wave 3 Replies --- *)
-  | Msg.Reply_harness_overrule { notes_hash; modal_submission_id; result } ->
-      Update_action_ack.harness_overrule ~now ~notes_hash ~modal_submission_id result m
+  | Msg.Reply_harness_overrule { notes_hash; verdict; modal_submission_id; result } ->
+      Update_action_ack.harness_overrule ~now ~notes_hash ~verdict ~modal_submission_id result m
   | Msg.Reply_harness_correction { notes_hash; submission_id; result } ->
-      Update_action_ack.harness_correction_read ~notes_hash ~submission_id result m
+      Update_action_ack.harness_correction_read ~now ~notes_hash ~submission_id result m
   | Msg.Reply_harness_health_started since_ns ->
       Update_http_work.harness_health_started since_ns m
   | Msg.Reply_harness_health result ->

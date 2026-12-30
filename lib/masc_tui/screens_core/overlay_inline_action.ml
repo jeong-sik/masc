@@ -431,6 +431,47 @@ let detach_rows (model : Model.t) removal =
       [ `Warning, say "이 실행이 등록 파일을 소유하면 파일도 삭제합니다."
                       "If this worker owns a declaration, detach deletes that file." ] @ incomplete
 
+let correction_rows ~lang (modal : Model.inline_modal_state) =
+  let say ko en = Say.resolve lang (Say.make ~ko ~en) in
+  let open Wire_verification in
+  let choice = function
+    | Harness_approve -> say "승인" "approve"
+    | Harness_reject -> say "반려" "reject"
+  in
+  let observation = function
+    | Submission_outside_window ->
+        [ `Warning, say "최근 목록에 이 제출물이 없습니다." "Submission outside recent history." ]
+    | No_readable_label ->
+        [ `Warning, say "이 제출물에 읽을 수 있는 운영자 판정 없음" "No readable operator judgment for this submission." ]
+    | Operator_label { decision; shares_note; at } ->
+        let shared = if shares_note then say "제출문 공유" "quote shared" else say "공유 안 함" "no quote" in
+        let when_ =
+          match Wire_common.unix_on_local_clock ~tz_offset_sec:0 at with
+          | Some (date, time) -> " · " ^ date ^ " " ^ time ^ " UTC"
+          | None -> ""
+        in
+        [ `Text, say "최근 운영자 판정 · " "Latest operator judgment · " ^ choice decision ^ " · " ^ shared ^ when_ ]
+  in
+  let review = match modal.correction_recovery with
+    | None -> []
+    | Some (Model.Checking_label _) ->
+        [ `Waiting, say "이 제출물의 운영자 판정을 읽는 중…" "Reading this submission's operator judgment…" ]
+    | Some (Model.Reviewed_label { observed; submitted; confirm_another = _ }) ->
+        let current = match observed with
+          | None -> [ `Broken, say "운영자 판정 조회 실패" "Could not read operator judgments" ]
+          | Some { latest; unreadable } ->
+              observation latest
+              @ (if unreadable = 0 then [] else
+                   [ `Warning, say "일부 이력을 읽을 수 없습니다." "Some records were unreadable." ])
+        in
+        current @ [ `Warning,
+          say "직전 요청 · " "Last request · " ^ choice submitted
+          ^ say " · 저장 여부 미확인" " · save unconfirmed" ]
+  in
+  review @
+  [ `Warning, say "저장하면 이 제출문 공유가 해제됩니다." "Saving stops sharing this submission note."
+  ; `Hint, say "제목과 판정은 예시로 쓰일 수 있습니다." "Examples can still include the title and verdict." ]
+
 let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~kind =
   let lang = model.lang in
@@ -460,12 +501,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | Nav.Reopen_board_post ->
                 [ `Warning, say ~ko:"다시 열면 요약과 연결이 사라지고 새 댓글을 받습니다."
                     ~en:"Reopening clears the summary and next link, and allows comments." ])
-       | Nav.Harness_overrule _ ->
-           let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
-           usual [ `Warning, say ~ko:"저장하면 이 제출문 공유가 해제됩니다."
-                        ~en:"Saving stops sharing this submission note."
-           ; `Hint, say ~ko:"제목과 판정은 예시로 쓰일 수 있습니다."
-                      ~en:"Examples can still include the title and verdict." ]
+       | Nav.Harness_overrule _ -> usual (correction_rows ~lang modal)
        | _ -> usual (discord_reply_rows model kind modal)) [@warning "-4"]
     in
     List.map (fun (tone, line) -> (tone, Chat_secrets.scrub_secrets_in_text line)) rows, prefix

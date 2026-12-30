@@ -170,6 +170,14 @@ type board_draft =
   | Direct_draft
   | Direct_review of direct_review
 
+type correction_recovery =
+  | Checking_label of Wire_verification.harness_verdict_decision
+  | Reviewed_label of {
+      submitted : Wire_verification.harness_verdict_decision;
+      observed : Wire_verification.correction_history option;
+      confirm_another : bool;
+    }
+
 type inline_modal_state = {
   kind : Nav.inline_action_kind;
   fields : modal_form_field list;
@@ -177,6 +185,7 @@ type inline_modal_state = {
   submitting : bool;
   submission_id : int;
   schedule_draft_id : string option;
+  correction_recovery : correction_recovery option;
   board_draft : board_draft;
   addon_preview_at_open : Wire_lane_addon_packages.addon_package_preview option;
   skill_target_at_open : Yojson.Safe.t option;
@@ -375,6 +384,7 @@ let modal_mark_submitting_with_id (modal : inline_modal_state) m =
             modal with
             submitting = true;
             submission_id = sub_id;
+            correction_recovery = None;
             skill_preview_id = None;
             addon_check_failed_for = None;
             note_prefill_id = None;

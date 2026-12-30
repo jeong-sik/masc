@@ -982,6 +982,7 @@ let inline_modal_for kind =
     Model.submitting = false;
     Model.submission_id = 0;
     Model.schedule_draft_id = None;
+    Model.correction_recovery = None;
     Model.board_draft = Model.Workspace_post Drafts.empty_board_attachments;
     Model.addon_preview_at_open = None;
     Model.skill_target_at_open = None;
@@ -1286,7 +1287,12 @@ let modal_update_active_field f modal =
         else fld)
       modal.Model.fields
   in
-  let next = { modal with fields; Model.skill_preview_id = None; Model.note_prefill_id = None;
+  let correction_recovery = match modal.correction_recovery with
+    | Some (Model.Reviewed_label reviewed) ->
+        Some (Model.Reviewed_label { reviewed with confirm_another = false })
+    | (Some (Model.Checking_label _) | None) as previous -> previous
+  in
+  let next = { modal with fields; correction_recovery; Model.skill_preview_id = None; Model.note_prefill_id = None;
                             Model.addon_check_failed_for = None; Model.error = None } in
   if Nav.equal_inline_action_kind modal.Model.kind Nav.Connector_form
      && connector_form_requested_scope modal <> connector_form_requested_scope next then

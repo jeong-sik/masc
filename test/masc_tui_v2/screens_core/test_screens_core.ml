@@ -954,6 +954,39 @@ let render_full ~model ~cols ~rows =
   in
   (grid, cursor)
 
+let test_lost_correction_renders_operator_judgment () =
+  let cols, rows = 128, 36 in
+  let now = Clock.Mono.zero in
+  let base = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en () in
+  let notes_hash = String.make 64 'a' in
+  let m, _ = Nav_forms.open_inline_modal base (Nav.Harness_overrule notes_hash) in
+  let modal = Modal_form.modal_update_active_field (fun _ -> "keep my draft") (Option.get m.inline_modal) in
+  let submission_id, waiting = Model.modal_mark_submitting_with_id modal m in
+  let reply reply = Msg.Http_reply { epoch = waiting.epoch; reply } in
+  let checking, reads = Update.step ~now waiting (reply
+    (Msg.Reply_harness_overrule { notes_hash; verdict = Wire_verification.Harness_approve;
+      modal_submission_id = submission_id; result = Error (Msg.Decode_error "lost answer") })) in
+  let lookup = Cmd.Get_harness_correction { notes_hash; submission_id } in
+  Alcotest.(check bool) "the unanswered write requests the current operator judgment" true
+    (List.mem (Cmd.Http_get { epoch = waiting.epoch; req = lookup }) reads);
+  let show result =
+    let model, _ = Update.step ~now checking (reply
+      (Msg.Reply_harness_correction { notes_hash; submission_id; result })) in
+    let grid, _ = render_full ~model ~cols ~rows in
+    let view = grid_all_text grid in
+    assert_contains ~label:"draft remains available" ~needle:"keep my draft" view;
+    assert_contains ~label:"receipt remains unknown" ~needle:"save unconfirmed" view;
+    view
+  in
+  let open Wire_verification in
+  let view = show (Ok { latest = Operator_label { decision = Harness_reject; shares_note = true;
+                                               at = 1710000010. }; unreadable = 1 }) in
+  assert_contains ~label:"actual read, distinct from attempted approval" ~needle:"judgment · reject" view;
+  assert_contains ~label:"latest sharing choice" ~needle:"quote shared" view;
+  assert_contains ~label:"incomplete history" ~needle:"unreadable" view;
+  assert_contains ~label:"a failed query is not an absent judgment" ~needle:"Could not read"
+    (show (Error (Msg.Decode_error "unavailable")))
+
 let test_short_account_overlay_draws_the_selected_account () =
   (* #56813: at this height the sections above the account list used to spend
      every body line, so [g] selected an account the overlay never drew. The
@@ -2322,6 +2355,7 @@ let test_setup_key_inline_modal_masks_secret () =
       submission_id = 0;
       board_draft = Model.Workspace_post Drafts.empty_board_attachments;
       schedule_draft_id = None;
+      correction_recovery = None;
       addon_preview_at_open = None;
       skill_target_at_open = None;
       skill_preview_id = None;
@@ -3134,6 +3168,8 @@ let () =
             test_settings_show_an_unreadable_value;
           Alcotest.test_case "An attention goal or held tool approval gets an approval strip"
             `Quick test_attention_reserves_an_approval_strip;
+          Alcotest.test_case "Unknown correction displays the latest operator decision and draft"
+            `Quick test_lost_correction_renders_operator_judgment;
           Alcotest.test_case "Setup API key inline modal masks secret field on screen"
             `Quick test_setup_key_inline_modal_masks_secret;
           Alcotest.test_case "Goal confirmation shows all of a long proof" `Quick

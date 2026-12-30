@@ -161,16 +161,30 @@ val is_valid_notes_hash : string -> bool
 (** Strict 64-character lowercase hexadecimal validator matching server
     [POST /api/v1/dashboard/harness-label]. *)
 
-val harness_correction_path : string
-val decode_latest_harness_judgment :
-  notes_hash:string -> Yojson.Safe.t -> (harness_verdict_decision option, string) result
-
 type harness_correction = Correction_recorded | Correction_follow_up_unconfirmed
 
 val decode_harness_correction :
   notes_hash:string -> verdict:harness_verdict_decision ->
   Yojson.Safe.t -> (harness_correction, string) result
 (** The terminal never requests sharing a submission excerpt. *)
+
+type latest_label =
+  | Submission_outside_window
+  | No_readable_label
+  | Operator_label of {
+      decision : harness_verdict_decision;
+      shares_note : bool;
+      at : float;
+    }
+
+type correction_history = { latest : latest_label; unreadable : int }
+
+val harness_correction_path : string
+
+val decode_latest_harness_judgment :
+  notes_hash:string -> Yojson.Safe.t -> (correction_history, string) result
+(** Read the most recent operator label for the submitted hash. A match
+    cannot establish whether a particular POST reached the journal. *)
 
 val decode_harness_health : Yojson.Safe.t -> (harness_health, string) result
 

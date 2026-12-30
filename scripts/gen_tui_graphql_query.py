@@ -149,6 +149,13 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         description="Keeper late approval attempts",
     ),
     Target(
+        atd=REPO_ROOT / "lib/masc_tui/protocol/harness_corrections_graphql.atd",
+        mli=REPO_ROOT / "lib/masc_tui/protocol/harness_corrections_graphql_query.mli",
+        ml=REPO_ROOT / "lib/masc_tui/protocol/harness_corrections_graphql_query.ml",
+        operation_name="TuiHarnessCorrectionsQuery",
+        description="harness correction recovery",
+    ),
+    Target(
         atd=REPO_ROOT / "lib/masc_tui/protocol/harness_health_graphql.atd",
         mli=REPO_ROOT / "lib/masc_tui/protocol/harness_health_graphql_query.mli",
         ml=REPO_ROOT / "lib/masc_tui/protocol/harness_health_graphql_query.ml",

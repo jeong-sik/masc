@@ -490,6 +490,7 @@ let submitted config verification_id =
                ; submitted_at = D.now_iso ()
                ; verification_id
                }
+         ; released_rejection_verification_id = None
          })
       backlog.tasks
   in

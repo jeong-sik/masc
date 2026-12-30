@@ -276,9 +276,18 @@ let own_lane ~(config : Workspace.config) ~(meta : keeper_meta) : Yojson.Safe.t 
   with_profile ~meta (own_lane_fields ~config ~meta)
 ;;
 
+(* What a call that names the endpoint gets, read from its declared channel.
+   The managed pool is declared without a note, so a Keeper could not tell its
+   name from one more account. *)
+let endpoint_kind (endpoint : Exec_ssh_endpoint.t) =
+  match endpoint.channel with
+  | Exec_ssh_endpoint.Shell -> "ssh_account"
+  | Exec_ssh_endpoint.Firecracker_pool _ -> "firecracker_vm"
+;;
+
 (* The endpoints one of this Keeper's calls can run on: its own and every
-   registered endpoint a call may name. Each carries the operator's note and
-   what this process has observed there for this Keeper. Reading the list
+   registered endpoint a call may name. Each carries its kind, the operator's
+   note and what this process has observed there for this Keeper. Reading the list
    probes nothing, so an endpoint nobody has dispatched to says [not_asked]. *)
 let endpoint_list_fields ~(config : Workspace.config) ~(meta : keeper_meta) =
   match
@@ -303,6 +312,7 @@ let endpoint_list_fields ~(config : Workspace.config) ~(meta : keeper_meta) =
                `Assoc
                  ([ "name", `String item.endpoint.Exec_ssh_endpoint.name
                   ; "home", `Bool item.home
+                  ; "kind", `String (endpoint_kind item.endpoint)
                   ; ( "note"
                     , match item.note with
                       | Some note -> `String note

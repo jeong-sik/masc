@@ -41,7 +41,8 @@ import {
 } from './patchbay-rack-helpers'
 import type { SlackAppChannels } from './patchbay-slack-channels'
 import type { SignalWave } from './patchbay-signal-flow'
-import { FilterField, outputFields } from './patchbay-cable-filters'
+import { outputFields } from '../../patchbay/patchbay-output-fields'
+import { FilterField } from './patchbay-cable-filters'
 import { ToolEffects } from './patchbay-tool-effects'
 import { WALK_CARD_TEXT } from './patchbay-walk-card'
 import type { CableSettings } from './patchbay-rack-draft'
@@ -199,6 +200,7 @@ export function CableStrip(props: CableStripProps) {
   } | null>(null)
   const lastPreview = preview?.route === signature ? preview : null
   const check = useRef<HTMLDivElement>(null)
+  const previewButton = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
     // Keep the result and its trigger together across both scroll containers.
     // Only clicking preview creates a result. Returning to an earlier
@@ -354,7 +356,12 @@ export function CableStrip(props: CableStripProps) {
         disabled=${locked}
         aria-pressed=${cable.excludeActor}
         title="작업을 일으킨 Keeper 본인은 대상에서 제외합니다"
-        onClick=${() => onChange({ excludeActor: !cable.excludeActor })}
+        onClick=${(event: SyntheticEvent<HTMLButtonElement>) => {
+          // Removing a legacy exclusion also removes this button. Keep
+          // keyboard navigation at the next action in the same settings.
+          if (!fields.canNameActor && event.currentTarget === document.activeElement) previewButton.current?.focus()
+          onChange({ excludeActor: !cable.excludeActor })
+        }}
       >
         작성자 본인 제외
       </button>`}
@@ -368,6 +375,7 @@ export function CableStrip(props: CableStripProps) {
           <button
             type="button"
             className=${inspector ? 'pb-btn pb-try-route' : 'pb-btn pb-btn--sm pb-btn--pulse'}
+            ref=${previewButton}
             data-testid="pb-cable-pulse"
             data-walkthrough-target=${targetAttr('pb-cable-pulse')}
             onClick=${previewCable}

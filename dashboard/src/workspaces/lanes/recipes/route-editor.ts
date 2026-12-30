@@ -1,10 +1,10 @@
 import type { ChangeEvent } from 'react'
 import { html } from '../../../lib/html'
-import { DEFAULT_GOAL_PHASE, GOAL_PHASE_OPTIONS, parseOutJack, skipsActorAtFirst, WAKE_OPTIONS } from '../../../patchbay/patchbay-model'
+import { DEFAULT_GOAL_PHASE, GOAL_PHASE_OPTIONS, parseOutJack, WAKE_OPTIONS } from '../../../patchbay/patchbay-model'
 import { events, type Signal } from './catalog'
 import { audiences, Endpoint, origins, type Guidance } from './endpoint'
 import { namedOutputs, type Ports, type Target } from './ports'
-import { destination, type Route } from './wiring'
+import type { Route, routeActorExclusion } from './wiring'
 
 type Change = ChangeEvent<HTMLSelectElement>
 type Input = ChangeEvent<HTMLInputElement>
@@ -77,13 +77,14 @@ function SourceNote({ row, ports }: { readonly row: Route; readonly ports: Ports
   `
 }
 
-export function RouteEditor({ row, ports, recipients, change, fillMissing, panel, setup, isAdmin, guidance }: {
+export function RouteEditor({ row, ports, exclusion, recipients, change, fillMissing, panel, setup, isAdmin, guidance }: {
   readonly row: Route
   readonly ports: Ports
   readonly recipients: readonly Target[]
   readonly change: (fields: Partial<Route>) => void
   readonly fillMissing: (() => void) | null
   readonly panel: boolean
+  readonly exclusion: ReturnType<typeof routeActorExclusion>
   readonly setup: string | null
   readonly isAdmin: boolean
   /** Present only for a guided step. The filter never changes the draft. */
@@ -92,8 +93,6 @@ export function RouteEditor({ row, ports, recipients, change, fillMissing, panel
   const target = ports.targets.get(row.target)
   const guard = row.guard
   const gated = guard !== null || row.idleOnly
-  const to = destination(row, ports)
-  const excludeActor = row.excludeActor ?? (to !== null && skipsActorAtFirst(to))
   const sources = ports.from.get(row.signal) ?? []
   const named = namedOutputs.find(output => output.signal === row.signal)
   const recipient = html`
@@ -160,7 +159,7 @@ export function RouteEditor({ row, ports, recipients, change, fillMissing, panel
         <details>
           <summary>전달 설정 · ${WAKE_OPTIONS.find(opt => opt.mode === row.wake)?.label}
             ${target?.group && ` · ${deliveryLabel(row)}`}
-            ${excludeActor && ' · 작성자 제외'}${row.idleOnly && ' · 유휴 조건'}
+            ${exclusion?.checked && (exclusion.alternativeOnly ? ' · 대체 경로 작성자 제외' : ' · 작성자 제외')}${row.idleOnly && ' · 유휴 조건'}
             ${guard?.kind === 'goal_phase' && ' · 목표 단계'}${guard?.kind === 'approval_clear' && ' · 승인 대기 없음'}
             ${row.otherwise && ' · 대체 경로'}</summary>
           <div className="pb-recipe-controls">
@@ -173,11 +172,11 @@ export function RouteEditor({ row, ports, recipients, change, fillMissing, panel
                   html`<option key=${opt.mode} value=${opt.mode}>${opt.label}</option>`)}
               </select>
             </label>
-            <label className="pb-recipe-check">
-              <input type="checkbox" checked=${excludeActor} onChange=${(e: Input) => change({ excludeActor: e.currentTarget.checked })} />
-              사건 작성자 제외
-            </label>
-            ${row.excludeActor !== null && html`
+            ${exclusion && html`<label className="pb-recipe-check">
+              <input type="checkbox" checked=${exclusion.checked} onChange=${(e: Input) => change({ excludeActor: e.currentTarget.checked })} />
+              ${exclusion.alternativeOnly ? '대체 경로에서 사건 작성자 제외' : '사건 작성자 제외'}
+            </label>`}
+            ${exclusion && row.excludeActor !== null && html`
               <button type="button" className="pb-btn" onClick=${() => change({ excludeActor: null })}>작성자 제외 기본값 복원</button>
             `}
             ${target && groupSettings(row, target, change)}

@@ -52,6 +52,29 @@ describe('plugging cables on the rack', () => {
     ])
   })
 
+  it('starts two wires to the same group with different author settings and saves those settings', async () => {
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack(blankRackSnapshot(), { savedCalls })
+    const plug = async (from: string) => {
+      await act(async () => { fireEvent.click(jackEl(from)!) })
+      await act(async () => { fireEvent.click(jackEl(IN_JACK)!) })
+    }
+    const addon = 'addon:run1/wkbl.out.summary'
+    await plug(addon)
+    expect(cableCount()).toBe(1)
+    expect(q('pb-cable-excl')).toBeNull()
+    await plug(OUT_JACK)
+    expect(cableCount()).toBe(2)
+    expect(q('pb-cable-excl')?.getAttribute('aria-pressed')).toBe('true')
+    expect(savedCalls).toEqual([])
+    await act(async () => { fireEvent.click(saveButton()) })
+    await waitFor(() => expect(savedCalls).toHaveLength(1))
+    expect(parseToml(savedCalls[0]!.toml).cables).toMatchObject([
+      { from: addon, to: IN_JACK, exclude_actor: false },
+      { from: OUT_JACK, to: IN_JACK, exclude_actor: true },
+    ])
+  })
+
   it('offers actor exclusion according to the sent event and preserves an old exclusion until removed', async () => {
     const base = storedWithCable()
     const patch = base.patches[0]!
@@ -71,9 +94,12 @@ describe('plugging cables on the rack', () => {
     await click('pb-flow-chip-2')
     await click('pb-cable-excl')
     await click('pb-flow-chip-3')
-    expect(rack.getByTestId('pb-cable-excl').getAttribute('aria-pressed')).toBe('true')
+    const legacy = rack.getByTestId('pb-cable-excl')
+    expect(legacy.getAttribute('aria-pressed')).toBe('true')
+    legacy.focus()
     await click('pb-cable-excl')
     expect(rack.queryByTestId('pb-cable-excl')).toBeNull()
+    expect(document.activeElement).toBe(rack.getByTestId('pb-cable-pulse'))
     expect(savedCalls).toEqual([])
     await click('patchbay-save-btn')
     await waitFor(() => expect(savedCalls).toHaveLength(1))

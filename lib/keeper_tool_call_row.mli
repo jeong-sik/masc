@@ -91,8 +91,9 @@ type call =
   ; board_action_evidence : (Board_tool_evidence.t, string) result option
       (** Read from [typed_result]'s metadata when it is [None]. *)
   ; execution_evidence : Yojson.Safe.t option
-      (** A completed Execute's audit object, masked and bounded as [input]
-          is. The model's output carries only the unusual parts of it. *)
+      (** Producer audit object. The small typed [command_result] becomes a
+          row field of its own. Remaining diagnostics are masked and bounded
+          as [input] is. *)
   ; artifact_refs : Tool_output.artifact_ref list
   ; mcp_view : Keeper_mcp_view.t option
   ; mcp_images : Tool_output.artifact_ref list

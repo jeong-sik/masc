@@ -402,6 +402,11 @@ let to_json ~ts call : Yojson.Safe.t =
   let execution_evidence =
     Option.map Observability_redact.redact_input_json call.execution_evidence
   in
+  (* One large SSH receipt can turn the diagnostic object into a string
+     preview. The process status must still be readable on the next turn. *)
+  let command_result, execution_evidence =
+    Keeper_command_result.split ~tool:call.tool_name execution_evidence
+  in
   let disposition = disposition call in
   let string_of to_string value = `String (to_string value) in
   let answer_source_ids =
@@ -494,6 +499,7 @@ let to_json ~ts call : Yojson.Safe.t =
              made_attachments_key
              (string_of Attachment_store.id_of_sha256)
              call.made_attachments
+         ; command_result
          ; field
              "execution_evidence"
              (fun evidence ->

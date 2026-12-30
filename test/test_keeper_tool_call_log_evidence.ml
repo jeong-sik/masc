@@ -319,6 +319,37 @@ let test_execution_evidence_is_recorded_and_routes () =
         (Yojson.Safe.Util.member "status" route |> Safe_ops.json_string_opt "kind")
     | _ -> Alcotest.fail "expected exactly one entry")
 
+let test_long_receipt_keeps_process_status () =
+  with_tmp_log (fun () ->
+    let module Command = Keeper_command_result in
+    let large = String.make Keeper_tool_call_row.max_output_len 'x' in
+    let command = Command.Timed_out (Keeper_tool_execute_input.Default 45.) in
+    let metadata =
+      Keeper_tool_call_log.execution_evidence_metadata
+        [ "shim_execution_evidence", `Assoc [ "receipts", `List [ `String large ] ]
+        ; "via", `String "remote_ssh"
+        ; Command.evidence_field command ]
+    in
+    Keeper_tool_call_log.log_call
+      ~keeper_name:"omega" ~keeper_turn_id:12 ~tool_name:"Execute"
+      ~input:(`Assoc [ "argv", `List [ `String "git"; `String "status" ] ])
+      ~output_text:large ~duration_ms:1. ~wire_outcome:Tool_result.Ok
+      ~disposition:(Tool_result.Completed ())
+      ?execution_evidence:(Keeper_tool_call_log.execution_evidence_of_metadata
+        (Some (`Assoc [ "producer", metadata ]))) ();
+    let rows = read_recent ~n:1 () in
+    (match rows with
+     | [ row ] ->
+       (match Yojson.Safe.Util.member "execution_evidence" row with
+        | `String _ -> ()
+        | _ -> Alcotest.fail "fixture did not reach the bounded diagnostics path")
+     | _ -> Alcotest.fail "missing Execute row");
+    match Keeper_own_recent_actions.turns_of_rows ~keeper_name:"omega" ~max_turns:1 rows with
+    | [ { calls = [ { outcome = Command_call { result; _ }; _ } ]; _ } ] ->
+      Alcotest.(check bool) "the next turn reads the original deadline" true (result = command)
+    | _ -> Alcotest.fail "a long receipt erased the command result")
+;;
+
 let test_execution_evidence_metadata_round_trip () =
   Alcotest.(check (option string)) "metadata carries the evidence object"
     (Some {|{"via":"docker"}|})
@@ -1131,6 +1162,8 @@ let suites =
             test_route_evidence_stored_for_git_push
       ; eio_test "execution evidence is recorded and read as route"
             test_execution_evidence_is_recorded_and_routes
+      ; eio_test "command status survives bounded SSH diagnostics"
+            test_long_receipt_keeps_process_status
       ; Alcotest.test_case "execution evidence metadata round trip" `Quick
             test_execution_evidence_metadata_round_trip
       ; eio_test "route evidence reads blob-backed git push preview"

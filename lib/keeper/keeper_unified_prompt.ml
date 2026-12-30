@@ -271,6 +271,19 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
   in
   let add_call rows (call : Keeper_own_recent_actions.call) =
     let provenance = provenance_json call.provenance in
+    let add_success () =
+      match rows.open_run with
+      | Some run when same_provenance run.run_provenance call.provenance ->
+        { rows with open_run = Some (add_tool_to_run run call.tool) }
+      | Some _ | None ->
+        { rows with finished_newest_first = close_run rows
+        ; open_run =
+            Some
+              { run_provenance = call.provenance
+              ; run_tools_newest_first = [ call.tool, 1 ]
+              }
+        }
+    in
     let open Keeper_own_recent_actions in
     match call.outcome, call.input with
     | Delegate_call delegation, (Arguments _ | Artifact_reference | Unstated_input) ->
@@ -301,25 +314,18 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
            Prompt_names.keeper_world_own_recent_actions_turn_post_row
            [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool
            ; "post", observation ])
-    | (Ok_call | Command_call { result = Process (Unix.WEXITED 0); _ }),
+    | Ok_call, (Arguments _ | Artifact_reference | Unstated_input) -> add_success ()
+    | Command_call { result; execution_id; reply_failed },
       (Arguments _ | Artifact_reference | Unstated_input) ->
-      (match rows.open_run with
-       | Some run when same_provenance run.run_provenance call.provenance ->
-         { rows with open_run = Some (add_tool_to_run run call.tool) }
-       | Some _ | None ->
-         { rows with finished_newest_first = close_run rows
-         ; open_run =
-             Some
-               { run_provenance = call.provenance
-               ; run_tools_newest_first = [ call.tool, 1 ]
-               }
-         })
-    | Command_call { result; execution_id }, (Arguments _ | Artifact_reference | Unstated_input) ->
-      add_own_row rows
-        (render_fragment Prompt_names.keeper_world_own_recent_actions_command_row
-           [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool
-           ; "execution_id", Yojson.Safe.to_string (Json_encode.string_opt execution_id)
-           ; "result", Yojson.Safe.to_string (Keeper_command_result.to_json result) ])
+      (match Keeper_command_result.settlement result with
+       | Succeeded when not reply_failed -> add_success ()
+       | Succeeded | Failed | Unsettled ->
+         add_own_row rows
+           (render_fragment Prompt_names.keeper_world_own_recent_actions_command_row
+              [ "provenance", provenance; "turn_id", turn_id; "tool", call.tool
+              ; "reply_failed", string_of_bool reply_failed
+              ; "execution_id", Yojson.Safe.to_string (Json_encode.string_opt execution_id)
+              ; "result", Yojson.Safe.to_string (Keeper_command_result.to_json result) ]))
     (* The record does not say whether the input was arguments or a stored
        reference, so neither the input nor the refusal text that may print it
        back is shown; the row says that instead of guessing. *)

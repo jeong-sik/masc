@@ -338,13 +338,13 @@ let test_live_log_rows_keep_the_outcome_they_record () =
 let test_commands_reach_the_next_turn () =
   let module Command = Masc.Keeper_command_result in
   let module Actions = Masc.Keeper_own_recent_actions in
-  let row ?(tool = "Execute") id evidence =
+  let row ?(tool = "Execute") ?(wire = "ok") id evidence =
     let fields =
       [ "keeper", `String "me"; "keeper_turn_id", `Int 15; "tool", `String tool
       ; "execution_id", `String id; "disposition", `String "completed"
       ; "input", `Assoc ["command", `String "private-command"]
-      ; "output", `String "private-body"; "wire_outcome", `String "ok"
-      ; "execution_evidence", `Assoc evidence ]
+      ; "output", `String "private-body"; "wire_outcome", `String wire ]
+      @ evidence
     in
     Yojson.Safe.from_string (Yojson.Safe.to_string (`Assoc fields))
   in
@@ -355,8 +355,9 @@ let test_commands_reach_the_next_turn () =
   let pending = command "accepted-key" (Started "run-address") in
   let absent = row "absent-key" [] in
   let malformed = row "invalid-key" ["command_result", `Assoc ["kind", `String "exit"]] in
+  let lost = row ~wire:"error" "lost-key" [Command.evidence_field (Process (Unix.WEXITED 0))] in
   let read rows = Actions.turns_of_rows ~keeper_name:"me" ~max_turns:2 rows in
-  let turns = read [zero; deadline; child; pending; absent; malformed] in
+  let turns = read [zero; deadline; child; pending; absent; malformed; lost] in
   (match turns with
    | [ { calls; _ } ] ->
      (match List.map (fun (call : Actions.call) -> call.outcome) calls with
@@ -365,7 +366,8 @@ let test_commands_reach_the_next_turn () =
         ; Command_call { result = Process (Unix.WEXITED 124); _ }
         ; Command_call { result = Started "run-address"; _ }
         ; Command_call { result = Unknown; _ }
-        ; Command_call { result = Unknown; _ } ] ->
+        ; Command_call { result = Unknown; _ }
+        ; Command_call { result = Process (Unix.WEXITED 0); reply_failed = true; _ } ] ->
         check (float 0.) "deadline retains its actual limit" 87. limit
       | _ -> fail "command observation was replaced by a tool disposition")
    | _ -> fail "lost command turn");
@@ -377,6 +379,8 @@ let test_commands_reach_the_next_turn () =
     Yojson.Safe.Util.member field result
   in
   check int "ordinary process exit" 124 (Yojson.Safe.Util.to_int (field_for "exit-key" "code"));
+  check int "a lost answer still has its own command row" 0
+    (Yojson.Safe.Util.to_int (field_for "lost-key" "code"));
   check (float 0.) "actual deadline" 87. (Yojson.Safe.Util.to_float (field_for "time-key" "limit_sec"));
   check string "receipt for the pending command" "run-address"
     (Yojson.Safe.Util.to_string (field_for "accepted-key" "request_id"));

@@ -5,6 +5,7 @@ type outcome =
   | Command_call of
       { result : Keeper_command_result.t
       ; execution_id : string option
+      ; reply_failed : bool
       }
   | Delegate_call of Delegation.t
   | Posted_call of
@@ -67,16 +68,21 @@ type command_counts =
   ; nonzero : int
   ; interrupted : int
   ; deadlines : int
+  ; failed_replies : int
   ; started : int
   ; unknown : int
   }
 
 let no_commands =
-  { zero = 0; nonzero = 0; interrupted = 0; deadlines = 0; started = 0; unknown = 0 }
+  { zero = 0; nonzero = 0; interrupted = 0; deadlines = 0; started = 0; unknown = 0
+  ; failed_replies = 0 }
 ;;
 
 let count_command counts = function
-  | Command_call { result; _ } ->
+  | Command_call { result; reply_failed; _ } ->
+    let counts =
+      if reply_failed then { counts with failed_replies = counts.failed_replies + 1 } else counts
+    in
     (match result with
      | Process (Unix.WEXITED 0) -> { counts with zero = counts.zero + 1 }
      | Process (Unix.WEXITED _) -> { counts with nonzero = counts.nonzero + 1 }
@@ -84,7 +90,7 @@ let count_command counts = function
        { counts with interrupted = counts.interrupted + 1 }
      | Timed_out _ -> { counts with deadlines = counts.deadlines + 1 }
      | Started _ -> { counts with started = counts.started + 1 }
-     | Unknown -> { counts with unknown = counts.unknown + 1 })
+     | Effect_unknown | Unknown -> { counts with unknown = counts.unknown + 1 })
   | Ok_call | Delegate_call _ | Posted_call _ | Failed_call _ | Deferred_call | Unrecorded_call ->
     counts
 ;;
@@ -95,7 +101,8 @@ let command_counts_json counts =
     Some (`Assoc
       [ "exit_zero", `Int counts.zero; "exit_nonzero", `Int counts.nonzero
       ; "interrupted", `Int counts.interrupted; "timed_out", `Int counts.deadlines
-      ; "started", `Int counts.started; "unknown", `Int counts.unknown ])
+      ; "started", `Int counts.started; "unknown", `Int counts.unknown
+      ; "failed_replies", `Int counts.failed_replies ])
 ;;
 
 type display =
@@ -166,14 +173,22 @@ let provenance_of_row json =
    A row that does not say how the call ended is [Unrecorded_call], not a
    refusal: only a refusal carries its input back to the keeper. *)
 let outcome_of_row ~tool json =
+  let command ~reply_failed result =
+    Command_call { result; execution_id = string_field "execution_id" json; reply_failed }
+  in
   match Tool_result.recorded_call_outcome json with
   | Tool_result.Recorded_succeeded
     when String.equal tool (Keeper_tool_name.to_string Keeper_delegate) ->
     Delegate_call (Delegation.of_row json)
   | Tool_result.Recorded_succeeded ->
-    let evidence = Json_util.assoc_member_opt "execution_evidence" json in
-    (match Keeper_command_result.of_evidence ~tool evidence with
-     | Some result -> Command_call { result; execution_id = string_field "execution_id" json }
+    (match Keeper_command_result.of_evidence ~tool (Some json) with
+     | Some result ->
+       let reply_failed =
+         match Option.map Tool_result.tool_call_outcome_of_string (string_field "wire_outcome" json) with
+         | Some (Ok Tool_result.Error) -> true
+         | Some (Ok (Tool_result.Ok | Tool_result.Unknown) | Error _) | None -> false
+       in
+       command ~reply_failed result
      | None ->
        match Keeper_surface_post.recorded_post json with
        | None -> Ok_call
@@ -182,7 +197,12 @@ let outcome_of_row ~tool json =
            Option.bind (Safe_ops.json_float_opt "ts" json) Time_codec.rfc3339_of_unix_exact
          in
          Posted_call { post; recorded_at })
-  | Tool_result.Recorded_failed -> Failed_call (string_field "output" json)
+  | Tool_result.Recorded_failed ->
+    (match Keeper_command_result.of_evidence ~tool (Some json) with
+     | Some ((Effect_unknown | Process _ | Timed_out _ | Started _) as result) ->
+       command ~reply_failed:true result
+     | Some Unknown | None ->
+       Failed_call (string_field "output" json))
   | Tool_result.Recorded_deferred -> Deferred_call
   | Tool_result.Recorded_unsettled | Tool_result.Recorded_malformed -> Unrecorded_call
 ;;

@@ -11,6 +11,9 @@ type outcome =
   | Command_call of
       { result : Keeper_command_result.t
       ; execution_id : string option
+      ; reply_failed : bool
+          (** An observed command can have run even if its result could not
+              be published or delivered. *)
       }
       (** The execution id refers to the recorded invocation. A started
           command has a separate request id for its eventual receipt. *)

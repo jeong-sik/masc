@@ -718,7 +718,15 @@ let test_command_cables () =
                                  Command.evidence_field Unknown]) ();
   emit (Tool_result.make_deferred ~tool_name:"Execute"
           ~start_time:(Tool_timing.start ()) ());
-  expect "no settlement on start, ambiguity or admission" 1 3;
+  let failure effect_disposition =
+    emit (Tool_result.make_err ~tool_name:"Execute" ~start_time:(Tool_timing.start ())
+            ~class_:Dependency_unavailable ~effect_disposition ~metadata:(metadata Unknown)
+            "no child status")
+  in
+  failure Effect_outcome_unknown;
+  expect "no settlement on start, lost transport, ambiguity or admission" 1 3;
+  failure Proven_pre_effect;
+  expect "a confirmed refusal is still a failed call" 1 4;
   completed ~tool_name:"Read" ();
   Alcotest.(check int) "other tools keep their completion route" 1 (count "gamma")
 

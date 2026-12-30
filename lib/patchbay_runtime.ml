@@ -271,11 +271,19 @@ let observe_tool_dispatch outcome result =
             | Tool_result.Completed { metadata; _ } ->
               let evidence = Keeper_tool_call_log.execution_evidence_of_metadata metadata in
               (match Keeper_command_result.of_evidence ~tool:tool_name evidence with
-               | None | Some (Process (Unix.WEXITED 0)) -> Some Patchbay_producer.Succeeded
-               | Some (Process (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _)
-                      | Timed_out _) -> Some Patchbay_producer.Failed
-               | Some (Started _ | Unknown) -> None)
+               | None -> Some Patchbay_producer.Succeeded
+               | Some result ->
+                 (match Keeper_command_result.settlement result with
+                  | Succeeded -> Some Patchbay_producer.Succeeded
+                  | Failed -> Some Patchbay_producer.Failed
+                  | Unsettled -> None))
             | Tool_result.Deferred _ -> None
+            | Tool_result.Failed { effect_disposition = Effect_outcome_unknown; _ }
+              when Keeper_command_result.is_command tool_name ->
+              (* Losing a transport after sending a request says nothing
+                 about the command's effect. Don't ask a failure recipient
+                 to act on a possibly completed command. *)
+              None
             | Tool_result.Failed _ -> Some Patchbay_producer.Failed
           in
           match outcome_opt with

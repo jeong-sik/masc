@@ -1,10 +1,10 @@
-import type { ChangeEvent } from 'react'
+import { useRef, type ChangeEvent } from 'react'
 import { html } from '../../../lib/html'
 import { DEFAULT_GOAL_PHASE, GOAL_PHASE_OPTIONS, parseOutJack, WAKE_OPTIONS } from '../../../patchbay/patchbay-model'
 import { events, type Signal } from './catalog'
 import { audiences, Endpoint, origins, type Guidance } from './endpoint'
 import { namedOutputs, type Ports, type Target } from './ports'
-import type { Route, routeActorExclusion } from './wiring'
+import type { Route, RouteActorExclusion } from './wiring'
 
 type Change = ChangeEvent<HTMLSelectElement>
 type Input = ChangeEvent<HTMLInputElement>
@@ -58,6 +58,51 @@ function groupSettings(row: Route, target: Target, change: (fields: Partial<Rout
   `
 }
 
+function useAuthorControl(exclusion: RouteActorExclusion | null, chosen: boolean | null, set: (value: boolean | null) => void) {
+  const checkbox = useRef<HTMLInputElement>(null)
+  if (!exclusion) return null
+  if (exclusion.kind === 'both') {
+    const { primaryDefault, alternativeDefault } = exclusion
+    const exclude = '두 경로 모두 제외'
+    const include = '두 경로 모두 포함'
+    const defaults = primaryDefault === alternativeDefault ? (primaryDefault ? exclude : include)
+      : primaryDefault ? '주 경로만 제외' : '대체 경로만 제외'
+    const mode = chosen === null ? 'default' : chosen ? 'exclude' : 'include'
+    return {
+      summary: ' · 작성자(' + (chosen === null ? defaults : chosen ? exclude : include) + ')',
+      field: html`<label>두 경로의 사건 작성자
+        <select value=${mode} onChange=${(e: Change) => {
+          switch (e.currentTarget.value) {
+            case 'default': set(null); break
+            case 'exclude': set(true); break
+            case 'include': set(false); break
+          }
+        }}>
+          <option value="default">기본값 · ${defaults}</option>
+          <option value="exclude">${exclude}</option>
+          <option value="include">${include}</option>
+        </select>
+      </label>`,
+    }
+  }
+  const alternative = exclusion.kind === 'alternative'
+  return {
+    summary: exclusion.checked && (alternative ? ' · 대체 경로 작성자 제외' : ' · 작성자 제외'),
+    field: html`
+      <label className="pb-recipe-check">
+        <input ref=${checkbox} type="checkbox" checked=${exclusion.checked} onChange=${(e: Input) => set(e.currentTarget.checked)} />
+        ${alternative ? '대체 경로에서 사건 작성자 제외' : '사건 작성자 제외'}
+      </label>
+      ${chosen !== null && html`
+        <button type="button" className="pb-btn" onClick=${() => {
+          checkbox.current?.focus()
+          set(null)
+        }}>작성자 제외 기본값 복원</button>
+      `}
+    `,
+  }
+}
+
 function SourceNote({ row, ports }: { readonly row: Route; readonly ports: Ports }) {
   const owner = parseOutJack(row.source)?.owner
   if (!owner) return null
@@ -84,7 +129,7 @@ export function RouteEditor({ row, ports, exclusion, recipients, change, fillMis
   readonly change: (fields: Partial<Route>) => void
   readonly fillMissing: (() => void) | null
   readonly panel: boolean
-  readonly exclusion: ReturnType<typeof routeActorExclusion>
+  readonly exclusion: RouteActorExclusion | null
   readonly setup: string | null
   readonly isAdmin: boolean
   /** Present only for a guided step. The filter never changes the draft. */
@@ -93,6 +138,7 @@ export function RouteEditor({ row, ports, exclusion, recipients, change, fillMis
   const target = ports.targets.get(row.target)
   const guard = row.guard
   const gated = guard !== null || row.idleOnly
+  const author = useAuthorControl(exclusion, row.excludeActor, excludeActor => change({ excludeActor }))
   const sources = ports.from.get(row.signal) ?? []
   const named = namedOutputs.find(output => output.signal === row.signal)
   const recipient = html`
@@ -159,7 +205,7 @@ export function RouteEditor({ row, ports, exclusion, recipients, change, fillMis
         <details>
           <summary>전달 설정 · ${WAKE_OPTIONS.find(opt => opt.mode === row.wake)?.label}
             ${target?.group && ` · ${deliveryLabel(row)}`}
-            ${exclusion?.checked && (exclusion.alternativeOnly ? ' · 대체 경로 작성자 제외' : ' · 작성자 제외')}${row.idleOnly && ' · 유휴 조건'}
+            ${author?.summary}${row.idleOnly && ' · 유휴 조건'}
             ${guard?.kind === 'goal_phase' && ' · 목표 단계'}${guard?.kind === 'approval_clear' && ' · 승인 대기 없음'}
             ${row.otherwise && ' · 대체 경로'}</summary>
           <div className="pb-recipe-controls">
@@ -172,13 +218,7 @@ export function RouteEditor({ row, ports, exclusion, recipients, change, fillMis
                   html`<option key=${opt.mode} value=${opt.mode}>${opt.label}</option>`)}
               </select>
             </label>
-            ${exclusion && html`<label className="pb-recipe-check">
-              <input type="checkbox" checked=${exclusion.checked} onChange=${(e: Input) => change({ excludeActor: e.currentTarget.checked })} />
-              ${exclusion.alternativeOnly ? '대체 경로에서 사건 작성자 제외' : '사건 작성자 제외'}
-            </label>`}
-            ${exclusion && row.excludeActor !== null && html`
-              <button type="button" className="pb-btn" onClick=${() => change({ excludeActor: null })}>작성자 제외 기본값 복원</button>
-            `}
+            ${author?.field}
             ${target && groupSettings(row, target, change)}
             <label>추가 통과 조건
               <select value=${guard?.kind ?? ''} name=${`recipe-guard-${row.key}`} data-testid=${`recipe-guard-${row.key}`}

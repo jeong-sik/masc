@@ -297,23 +297,21 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
   await page.getByTestId('pb-flow-chip-1').filter({ hasText: 'office-docs' }).click()
   const jump = page.getByRole('button', { name: '선택한 연결 보기' })
   const exposed = el => {
-    const box = el.getBoundingClientRect()
-    return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+    const r = el.getBoundingClientRect()
+    return [r.top + 1, r.top + r.height / 2, r.bottom - 1]
+      .every(y => el.contains(document.elementFromPoint(r.left + r.width / 2, y)))
   }
   assert.ok(await jump.evaluate(exposed), 'A route press should reveal the settings jump without scrolling the list')
   await capture(page, size + '-rack-route-jump')
-  if (size === 'phone') await resizeDashboard(page, viewport)
   await jump.click()
   const edit = inspector.getByRole('button', { name: '이 연결 편집' })
-  assert.ok(await edit.evaluate(el => {
-    const rect = el.getBoundingClientRect()
-    return el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
-  }), 'Jumping to a connection must reveal its edit button')
+  assert.ok(await edit.evaluate(exposed), 'Jumping to a connection must reveal its edit button')
   await edit.click()
   await page.getByTestId('pb-connected').getByTestId('patchbay-cable-docs').waitFor({ state: 'attached' })
   assert.ok(await inspector.evaluate(el => document.activeElement === el))
   const save = inspector.getByRole('button', { name: '패치 저장' })
   assert.ok(await save.isDisabled())
+  if (size === 'phone') await resizeDashboard(page, viewport)
   await checkFit()
   if (size === 'desktop') {
     await page.getByTestId('pb-connected').evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
@@ -348,13 +346,18 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
     const result = inspector.locator(`[data-result="${expected}"]`)
     await result.waitFor()
     // Check before scrolling or asking Playwright to bring another control into view.
-    const visible = await result.evaluate(node => [node, node.parentElement.querySelector('[data-testid="pb-cable-pulse"]')]
-      .every(part => {
+    const visible = await result.evaluate(node => {
+      const preview = node.parentElement.querySelector('[data-testid="pb-cable-pulse"]')
+      const save = node.parentElement.querySelector('[data-testid="pb-cable-save-patch"]')
+      const scope = document.getElementById(save.getAttribute('aria-describedby'))
+      if (!scope || !scope.textContent.trim()) return false
+      return [node, preview, scope].every(part => {
         const r = part.getBoundingClientRect()
         return [r.top + 1, (r.top + r.bottom) / 2, r.bottom - 1]
           .every(y => part.contains(document.elementFromPoint(r.left + r.width / 2, y)))
-      }))
-    assert.ok(visible, 'The preview and its button must be readable without scrolling past the save bar')
+      })
+    })
+    assert.ok(visible, 'The preview, its button and the patch save scope must be readable above the save bar')
   }
   assert.equal(await bar.count(), 0)
   await preview('open')
@@ -385,10 +388,7 @@ async function checkOfficeSettings(page, size, capture, origin, office) {
   await checkPanel(initial, 'page top')
   if (size === 'desktop') {
     for (const button of [inspector.getByTestId('pb-cable-pulse'), save]) {
-      assert.ok(await button.evaluate(el => {
-        const r = el.getBoundingClientRect()
-        return [r.top + 1, r.bottom - 1].every(y => el.contains(document.elementFromPoint(r.x + r.width / 2, y)))
-      }), 'The whole preview and save buttons should be reachable at the top of the office rack')
+      assert.ok(await button.evaluate(exposed), 'The whole preview and save buttons should be reachable at the top of the office rack')
     }
   }
   await capture(page, size + '-rack-draft-start')

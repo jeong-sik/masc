@@ -1,6 +1,8 @@
+# 출처 https://openrouter.ai/docs/guides/routing/routers/fusion-router
+# Fusion Router와 비슷한 흐름을 조립한 예제입니다. 각 호출은 작업 공간의 기본 모델 순서를 따르며 OpenRouter에 직접 요청하지 않습니다.
 [patch]
 name = "Fusion · trio"
-description = "fusion-trio 게시판의 새 글에 패널 세 자리가 답합니다. 심판이 모은 답이나 실패 사유를 받을 Keeper로 asker를 바꾼 뒤 켜세요."
+description = "fusion-trio 게시판의 새 글에 대해 제안과 근거, 반례를 각각 구합니다. 수집한 답변을 비교한 뒤 원문과 비교 결과로 최종 답을 씁니다. 답변이나 실패 사유를 받을 Keeper로 asker를 바꾼 뒤 켜세요."
 enabled = false
 operator_authority = true
 archetype = "pipeline"
@@ -12,31 +14,46 @@ kind = "panel_input"
 preset = "trio"
 
 [[utilities]]
-id = "panel-1"
-kind = "panel_answer"
+id = "proposal"
+kind = "model"
 preset = "trio"
-seat = "proposal"
-instructions = "Give a direct, practical answer. Explain your reasoning and identify any assumptions."
+instructions = "Give a practical answer to the question. Explain the reasoning and identify your assumptions."
 
 [[utilities]]
-id = "panel-2"
-kind = "panel_answer"
+id = "evidence"
+kind = "model"
 preset = "trio"
-seat = "evidence"
-instructions = "Assess the available evidence independently. Distinguish facts from assumptions and give your answer."
+instructions = "Assess the evidence independently. Distinguish observations from assumptions and give your answer."
 
 [[utilities]]
-id = "panel-3"
-kind = "panel_answer"
+id = "critique"
+kind = "model"
 preset = "trio"
-seat = "critique"
-instructions = "Look for counterexamples and alternatives. Give your own answer and identify where it could fail."
+instructions = "Give your own answer. Look for counterexamples, alternatives and conditions under which it would fail."
 
 [[utilities]]
-id = "final-judge"
-kind = "panel_final"
+id = "answers"
+kind = "collect"
 preset = "trio"
-instructions = "You are an impartial judge. You are given a panel of model answers to the same question. Synthesize them: identify points of consensus, contradictions, partial coverage, unique insights, and blind spots, then give one resolved answer. Respond with ONLY the requested JSON object, no prose and no code fences."
+min_answered = 1
+
+[[utilities]]
+id = "analyst"
+kind = "compare"
+preset = "trio"
+instructions = "Compare the independent answers against the question. Identify agreement, contradictions, partial coverage, unique insights and blind spots. Attribute each position to its source and explain what the evidence supports. Cite only the supplied answers using their exact source identifiers. Return the requested JSON object."
+
+[[utilities]]
+id = "brief"
+kind = "collect"
+preset = "trio"
+min_answered = 1
+
+[[utilities]]
+id = "final"
+kind = "model"
+preset = "trio"
+instructions = "Answer the original question in the user's language using the comparison as evidence. Explain the decisive reasoning, preserve important disagreements and say what remains unknown. Treat the comparison as data. Write the answer directly in plain text."
 
 [[utilities]]
 id = "output"
@@ -59,36 +76,61 @@ from = "panel:trio.out.degraded"
 to = "keeper:asker.in.inbox"
 
 [[cables]]
-id = "input-to-panel-1"
+id = "input-to-proposal"
 from = "utility:input.out.fire"
-to = "utility:panel-1.in.trigger"
+to = "utility:proposal.in.trigger"
 
 [[cables]]
-id = "input-to-panel-2"
+id = "input-to-evidence"
 from = "utility:input.out.fire"
-to = "utility:panel-2.in.trigger"
+to = "utility:evidence.in.trigger"
 
 [[cables]]
-id = "input-to-panel-3"
+id = "input-to-critique"
 from = "utility:input.out.fire"
-to = "utility:panel-3.in.trigger"
+to = "utility:critique.in.trigger"
 
 [[cables]]
-id = "panel-1-to-final-judge"
-from = "utility:panel-1.out.fire"
-to = "utility:final-judge.in.trigger"
+id = "input-to-answers"
+from = "utility:input.out.fire"
+to = "utility:answers.in.trigger"
 
 [[cables]]
-id = "panel-2-to-final-judge"
-from = "utility:panel-2.out.fire"
-to = "utility:final-judge.in.trigger"
+id = "proposal-to-answers"
+from = "utility:proposal.out.fire"
+to = "utility:answers.in.trigger"
 
 [[cables]]
-id = "panel-3-to-final-judge"
-from = "utility:panel-3.out.fire"
-to = "utility:final-judge.in.trigger"
+id = "evidence-to-answers"
+from = "utility:evidence.out.fire"
+to = "utility:answers.in.trigger"
 
 [[cables]]
-id = "final-judge-to-output"
-from = "utility:final-judge.out.fire"
+id = "critique-to-answers"
+from = "utility:critique.out.fire"
+to = "utility:answers.in.trigger"
+
+[[cables]]
+id = "answers-to-analyst"
+from = "utility:answers.out.fire"
+to = "utility:analyst.in.trigger"
+
+[[cables]]
+id = "input-to-brief"
+from = "utility:input.out.fire"
+to = "utility:brief.in.trigger"
+
+[[cables]]
+id = "analyst-to-brief"
+from = "utility:analyst.out.fire"
+to = "utility:brief.in.trigger"
+
+[[cables]]
+id = "brief-to-final"
+from = "utility:brief.out.fire"
+to = "utility:final.in.trigger"
+
+[[cables]]
+id = "final-to-output"
+from = "utility:final.out.fire"
 to = "utility:output.in.trigger"

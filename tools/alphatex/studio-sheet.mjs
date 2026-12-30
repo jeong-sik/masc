@@ -29,6 +29,13 @@ export function instrumentFor(sheet, track) {
 export const stringsFor = (sheet, track) =>
   new Map(staffFor(sheet, track)?.positions.map(({ id, string }) => [id, string]))
 
+// How a note goes on to the next one of its string without a pick. A hammer that
+// goes down the neck is a pull-off.
+export const joinKinds = ['slide', 'hammer']
+const joinsIn = staff => new Map(staff?.positions.flatMap(({ id, join }) => join ? [[id, join]] : []))
+export const joinsFor = (sheet, track) => joinsIn(staffFor(sheet, track))
+export const joinedStaves = sheet => sheet?.staves?.filter(staff => joinsIn(staff).size) ?? []
+
 export function checkedInstrument({ tuning, capo, frets, clef }) {
   if (!Array.isArray(tuning) || !tuning.length || !tuning.every(p => Number.isInteger(p) && p >= 0 && p <= 127))
     throw new Error('1번 줄부터 개방현의 MIDI 음높이(0–127)를 입력하세요.')
@@ -49,14 +56,15 @@ export function playable({ tuning, capo, frets }, string, pitch) {
 function positionsFor(track, instrument, positions, mode) {
   const notes = new Map(track.notes.map(note => [note.id, note]))
   const chosen = new Map(), occupied = new Map()
-  for (const { id, string } of positions) {
+  for (const { id, string, join } of positions) {
+    if (join !== undefined && !joinKinds.includes(join)) throw new Error('음을 잇는 주법은 슬라이드와 해머온·풀오프 가운데 하나입니다.')
     const note = notes.get(id)
     if (chosen.has(id) || typeof id !== 'string' || !id) throw new Error('음표마다 연주할 줄을 하나만 고르세요.')
     if (!note || !playable(instrument, string, note.pitch)) {
       if (mode !== 'write') continue
       throw new Error('음표와 선택한 줄의 음역이 맞지 않습니다.')
     }
-    chosen.set(id, { id, string })
+    chosen.set(id, { id, string, ...(join && { join }) })
     if (!occupied.has(string)) occupied.set(string, [])
     occupied.get(string).push(note)
   }
@@ -72,8 +80,8 @@ function positionsFor(track, instrument, positions, mode) {
   return [...chosen.values()]
 }
 
-export function withStaff(sheet, track, instrument, strings) {
-  const positions = positionsFor(track, instrument, Array.from(strings, ([id, string]) => ({ id, string })), 'write')
+export function withStaff(sheet, track, instrument, strings, joins = joinsFor(sheet, track)) {
+  const positions = positionsFor(track, instrument, Array.from(strings, ([id, string]) => ({ id, string, join: joins.get(id) })), 'write')
   return { ...sheet, staves: [...sheet.staves.filter(s => s.id !== track.id), { id: track.id, instrument, positions }] }
 }
 

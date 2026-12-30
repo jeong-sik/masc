@@ -646,7 +646,7 @@ export function scoreSurface(host, actions, inspector) {
     // While bars are compared, C is the name of a version. Shift and L repeat what is picked.
     const inserting = isInsertKey(e)
     const command = inserting ? 'room' : key === 'c' && state.comparing || key === 'l' && e.shiftKey ? undefined
-      : { r: 'rest', t: 'tie', l: 'tie', q: 'quantize', c: 'again', Delete: e.shiftKey ? 'close' : 'delete',
+      : { r: 'rest', t: 'tie', l: 'tie', s: 'slide', h: 'hammer', q: 'quantize', c: 'again', Delete: e.shiftKey ? 'close' : 'delete',
         Backspace: e.shiftKey ? 'closeBefore' : 'deleteBefore' }[key]
     const erasing = key === 'Delete' || key === 'Backspace'
     const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[key]

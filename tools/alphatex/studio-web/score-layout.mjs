@@ -104,7 +104,7 @@ function tabIntervals(bar, notes) {
   return new Map(ticks.slice(1).map((end, i) => [ticks[i], end]))
 }
 
-function content(bar, fifthsAt, notes, table, written, tabOnly, compact) {
+function content(bar, fifthsAt, notes, table, written, tabOnly, compact, joined) {
   const columns = new Map(), accidental = new Map()
   const next = tabOnly ? tabIntervals(bar, notes) : null
   function add(tick, item) {
@@ -139,7 +139,9 @@ function content(bar, fifthsAt, notes, table, written, tabOnly, compact) {
         const release = tick + piece.ticks
         const incoming = tick > note.tick && !(bar.breakBefore && tick === bar.startTick)
         const outgoing = release < endOf(note) && !(bar.breakAfter && release === bar.endTick)
-        add(tick, { note, ...position, ...piece, incoming, outgoing })
+        const from = tick === note.tick && joined?.from(note), to = release >= endOf(note) && joined?.to(note)
+        add(tick, { note, ...position, ...piece, incoming, outgoing, ...(from && { from: { ...from, degree: written(from.note).degree } }),
+          ...(to && { to: { ...to, ...(to.note && { degree: written(to.note).degree }) } }) })
         tick += piece.ticks
       }
     } while (tick < end)
@@ -226,7 +228,7 @@ function turnsIn({ startTick, endTick }, columns, { keyTicks, fifthsAt }) {
 }
 
 function measure({ song, track, bars, sections = [] }, style, compact) {
-  const { written, staff, fifthsAt } = style
+  const { written, staff, fifthsAt, joined } = style
   if (!bars.length) return []
   const table = rhythmTable(song.ppq)
   const notes = track.notes.filter(note => visibleIn(note, bars[0].startTick, bars.at(-1).endTick))
@@ -234,7 +236,7 @@ function measure({ song, track, bars, sections = [] }, style, compact) {
   return bars.map(bar => {
     const meter = song.meters.findLast(m => m.tick <= bar.startTick)
     const fifths = fifthsAt(bar.startTick)
-    const columns = content(bar, fifthsAt, notes.filter(n => visibleIn(n, bar.startTick, bar.endTick)), table, written, !staff, compact)
+    const columns = content(bar, fifthsAt, notes.filter(n => visibleIn(n, bar.startTick, bar.endTick)), table, written, !staff, compact, joined)
     const turns = turnsIn(bar, columns, style)
     const harmony = sections.filter(s => s.startTick < bar.endTick && bar.startTick < s.endTick)
     const length = bar.endTick - bar.startTick
@@ -273,6 +275,17 @@ export const tickAt = (bar, x) => project(bar.anchors, 'x', 'tick', x)
 export const staffY = (row, degree) => row.bottomLine - degree * staffSpace / 2
 export const stringY = (row, string) => row.tabTop + (string - 1) * stringSpace
 
+// How a note goes on to the next one of its string, and how it was reached. A slide or
+// a hammer that nothing follows yet still shows on the note that it was put on.
+function joinsOn(fretboard, ppq) {
+  if (!fretboard.joins.size) return null
+  const links = fretboard.links(ppq), reached = new Map()
+  const notes = new Map(fretboard.track.notes.map(note => [note.id, note]))
+  for (const [id, { kind, note }] of links) reached.set(note.id, { kind, note: notes.get(id) })
+  return { from: note => reached.get(note.id),
+    to: note => links.get(note.id) ?? (fretboard.joins.has(note.id) ? { kind: fretboard.joins.get(note.id) } : undefined) }
+}
+
 function scoreStyle(state) {
   const { profile, instrument, track, fretboard } = state
   const clef = track.channel === drumChannel ? percussion : clefs[instrument.clef]
@@ -290,7 +303,8 @@ function scoreStyle(state) {
   // The key signature at a tick counts for a pitch taken from a line or a space there.
   const pitchOn = (degree, tick) => cap(pitchAt(clef, degree) +
     (clef.drum ? 0 : alteration(fifthsAt(tick), letterOf(degree + rank(clef.base)))), 0, 127)
-  return { clef, written, compact, staff, tab, fingers, keyTicks: staff ? keys.map(row => row.tick) : [], fifthsAt, pitchOn }
+  return { clef, written, compact, staff, tab, fingers, joined: compact || clef.drum ? null : joinsOn(fretboard, state.song.ppq),
+    keyTicks: staff ? keys.map(row => row.tick) : [], fifthsAt, pitchOn }
 }
 
 // What stands before the notes of a bar: a new key and a new meter, and both at the start of a row.

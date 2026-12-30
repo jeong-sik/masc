@@ -163,7 +163,7 @@ function pieces(start, end, { cut, until, length, copy, move }, kind) {
   return result
 }
 
-function movedTrack(track, source, change, kind, clone) {
+function movedTrack(track, source, change, kind, clone, cutShort) {
   if (!change.move) return track
   const notes = track.notes.flatMap(note => {
     const spans = kind === 'meter' ? [[change.move(note.tick), change.move(note.tick) + note.duration]]
@@ -172,6 +172,8 @@ function movedTrack(track, source, change, kind, clone) {
       const duration = scoreTick(end) - scoreTick(tick)
       if (!index && tick === note.tick && duration === note.duration) return note
       const id = index ? clone(track.id, note.id, source) : note.id
+      // Its last piece goes on to the next note. The others end where the bars were cut.
+      if (index < spans.length - 1 && note.tick + note.duration > change.cut) cutShort.add(id)
       return { ...note, id, tick, duration }
     })
   })
@@ -202,7 +204,7 @@ export function editBars(song, draft, range, edit, newId = () => crypto.randomUU
     meters: conductor(clock.meters, 'meters', change, edit, horizon),
   }, song.ppq)
   const endTick = scoreTick(Math.max(until, horizon) - until + cut + length)
-  const copies = new Map()
+  const copies = new Map(), cutShort = new Set()
   function clone(track, before, source) {
     const id = (source ? 'new:' : '') + newId()
     if (!copies.has(track)) copies.set(track, new Map())
@@ -211,11 +213,11 @@ export function editBars(song, draft, range, edit, newId = () => crypto.randomUU
     byNote.get(before).push(id)
     return id
   }
-  const tracks = draft.tracks.map(track => movedTrack(track, true, change, edit.kind, clone))
-  const parts = draft.parts.map(track => movedTrack(track, false, change, edit.kind, clone))
+  const tracks = draft.tracks.map(track => movedTrack(track, true, change, edit.kind, clone, cutShort))
+  const parts = draft.parts.map(track => movedTrack(track, false, change, edit.kind, clone, cutShort))
   const staves = sheet.staves.map(staff => ({ ...staff, positions: staff.positions.flatMap(position => [
-    position, ...(copies.get(staff.id)?.get(position.id) ?? []).map(id => ({ id, string: position.string })),
-  ]) }))
+    position, ...(copies.get(staff.id)?.get(position.id) ?? []).map(id => ({ ...position, id })),
+  ].map(({ join, ...place }) => join && !cutShort.has(place.id) ? { ...place, join } : place)) }))
   const spansOf = row => edit.kind === 'meter' ? [[move(row.startTick), move(row.endTick)]]
     : pieces(row.startTick, row.endTick, change, edit.kind)
   const kept = sheet.sections.flatMap(row => spansOf(row).map(([startTick, endTick]) => ({ ...row, startTick, endTick })))

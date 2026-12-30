@@ -1,7 +1,7 @@
 import { applySourceEdits, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { scoredPerformance } from '../studio-clock.mjs'
 import { dynamicChanges } from '../studio-dynamics.mjs'
-import { emptySheet, instrumentFor, keepStaves, playable, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
+import { emptySheet, instrumentFor, joinsFor, keepStaves, playable, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
 import { drumChannel, movedHarmony, movedTonic } from './harmony.mjs'
 import { withKey } from './section-keys.mjs'
 import { editOverlaps } from './note-edits.mjs'
@@ -65,9 +65,22 @@ export function checkedDraft(song, draft) {
 }
 
 export function fingering(draft, track, positions) {
-  const sheet = draft.sheet ?? emptySheet, strings = stringsFor(sheet, track)
-  for (const { id, string } of positions) strings.set(id, string)
-  return { ...draft, sheet: withStaff(sheet, track, instrumentFor(sheet, track), strings) }
+  const sheet = draft.sheet ?? emptySheet, strings = stringsFor(sheet, track), joins = joinsFor(sheet, track)
+  for (const { id, string, join } of positions) {
+    strings.set(id, string)
+    if (join) joins.set(id, join)
+  }
+  return { ...draft, sheet: withStaff(sheet, track, instrumentFor(sheet, track), strings, joins) }
+}
+
+// Each note named here goes on to the next one of its string so, or is let go of. It has a string by now.
+export function withJoins(draft, track, choices) {
+  const { sheet } = draft, joins = joinsFor(sheet, track)
+  for (const [id, join] of choices) {
+    if (join) joins.set(id, join)
+    else joins.delete(id)
+  }
+  return { ...draft, sheet: withStaff(sheet, track, instrumentFor(sheet, track), stringsFor(sheet, track), joins) }
 }
 
 export function retuned(draft, track, instrument) {

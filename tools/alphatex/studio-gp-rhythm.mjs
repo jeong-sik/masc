@@ -132,17 +132,24 @@ export function gpDurations({ dotted = true, triplets = true } = {}) {
 // drum hit by its chord index, a fretted note by string and a key by pitch.
 // Keys of one pitch need separate voices to keep independent ties.
 const gpVoices = 4
-export function voicesFor(track, drums, stringed) {
+// `links` name the note that another one slides or hammers to. GP looks for it in the
+// same voice, which therefore stays free for it.
+export function voicesFor(track, drums, stringed, links = new Map()) {
   if (!(track.transcription?.voices ?? drums)) return [track.notes]
-  const voices = [[]]
+  const voices = [[]], placed = new Map(), awaited = new Map(), from = new Map(Array.from(links, ([id, { note }]) => [note.id, id]))
+  const leavesRoom = (voice, note) => (awaited.get(voice) ?? []).every(next => endOf(note) <= next.tick ||
+    note.tick === next.tick && note.duration === next.duration)
   for (const note of track.notes) {
-    const chord = voices.find(v => {
+    const fitting = voices.filter(v => {
       const last = v.at(-1)
+      if (!last) return true
       // writtenTrack sorts equal spans by pitch, so repeated keys are adjacent.
-      return last?.tick === note.tick && last.duration === note.duration &&
-        (drums || stringed || last.pitch !== note.pitch)
+      const isChord = last.tick === note.tick && last.duration === note.duration && (drums || stringed || last.pitch !== note.pitch)
+      return isChord || endOf(last) <= note.tick
     })
-    let voice = chord ?? voices.find(v => !v.length || endOf(v.at(-1)) <= note.tick)
+    const origin = placed.get(from.get(note.id))
+    let voice = fitting.find(v => v === origin) ??
+      fitting.find(v => v.at(-1)?.tick === note.tick && leavesRoom(v, note)) ?? fitting.find(v => leavesRoom(v, note))
     if (!voice) {
       if (voices.length === gpVoices)
         throw new Error(track.name + ' 트랙의 ' + note.tick + '틱에서 네 성부를 초과합니다. 트랙을 나눠 주세요.',
@@ -150,6 +157,10 @@ export function voicesFor(track, drums, stringed) {
       voices.push(voice = [])
     }
     voice.push(note)
+    if (!links.size) continue
+    placed.set(note.id, voice)
+    const waiting = (awaited.get(voice) ?? []).filter(next => next !== note), next = links.get(note.id)?.note
+    awaited.set(voice, next ? [...waiting, next] : waiting)
   }
   return voices
 }

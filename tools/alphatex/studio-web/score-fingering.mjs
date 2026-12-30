@@ -1,6 +1,7 @@
 // A musician's choice stays fixed for the entire note, even when the
 // attack is later than the other notes that would use the same string.
-import { instrumentFor, playable, staffFor, stringsFor } from '../studio-sheet.mjs'
+import { linksOf } from '../studio-joins.mjs'
+import { instrumentFor, joinsFor, playable, staffFor, stringsFor } from '../studio-sheet.mjs'
 
 // Track edits and changes to tuning or pins replace immutable objects.
 // Navigation and zoom keep them. Both views use one lazy assignment for
@@ -9,11 +10,13 @@ export function scoreFretboard(sheet, track, previous) {
   const staff = staffFor(sheet, track)
   if (previous?.track === track && previous.staff === staff) return previous
   const instrument = instrumentFor(sheet, track)
-  let positions
+  let positions, links
+  const joins = joinsFor(sheet, track)
   return {
-    track, staff, instrument,
+    track, staff, instrument, joins,
     stringed: !!staff || instrument.clef === 'treble8' || instrument.clef === 'bass8',
     positions() { return positions ??= fingersFor(track.notes, instrument, stringsFor(sheet, track)) },
+    links(ppq) { return links ??= linksOf(track.notes, this.positions(), joins, ppq) },
   }
 }
 

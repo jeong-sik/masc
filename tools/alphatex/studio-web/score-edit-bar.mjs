@@ -28,6 +28,8 @@ export function scoreEditBar(host, actions) {
       <button data-edit="rest" title="음을 쉼표로 바꿉니다 (R)">쉼표</button>
       <button data-edit="down" title="반음 내리기 (↓)">반음 ↓</button>
       <button data-edit="up" title="반음 올리기 (↑)">반음 ↑</button>
+      <button data-edit="slide" aria-pressed="false" title="같은 줄의 다음 음까지 미끄러집니다. 한 번 더 누르면 풀립니다 (S)">슬라이드</button>
+      <button data-edit="hammer" aria-pressed="false" title="같은 줄의 다음 음을 피크 없이 울립니다. 낮아지면 풀오프입니다. 한 번 더 누르면 풀립니다 (H)">해머온</button>
       <button data-edit="repeat" title="고른 음을 바로 뒤 박부터 한 번 더 넣습니다 (⌘D·Ctrl+D)">음 복제</button>
     </div>
     <div class="ms-group ms-joined" data-edit="beat" role="group" aria-label="박">
@@ -118,7 +120,7 @@ export function scoreEditBar(host, actions) {
   on('hold', () => actions.command('tie'))
   on('rest', () => actions.command('rest'))
   on('repeat', actions.repeat)
-  for (const name of ['again', 'room', 'close']) on(name, () => actions.command(name))
+  for (const name of ['again', 'room', 'close', 'slide', 'hammer']) on(name, () => actions.command(name))
   on('down', () => actions.transform('transpose', -1))
   on('up', () => actions.transform('transpose', 1))
   on('pasteBetween', actions.pasteBetween)
@@ -255,6 +257,10 @@ export function scoreEditBar(host, actions) {
     updateControl(ui.notes, { hidden: !notes || !writable })
     updateControl(ui.beat, { hidden: !notes && !bars || !writable })
     updateControl(ui.hold, { disabled: !next.canTie })
+    for (const name of ['slide', 'hammer']) {
+      updateControl(ui[name], { hidden: !next.canSetSection || !next.fretboard.stringed })
+      ui[name].setAttribute('aria-pressed', String([...picked].some(id => next.fretboard.joins.get(id) === name)))
+    }
     updateControl(ui.toBars, { hidden: !notes || !range })
     updateControl(ui.pasteBetween, { hidden: copied !== 'bars' })
     updateControl(ui.bars, { hidden: !bars || !canStructure })

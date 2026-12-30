@@ -2,6 +2,8 @@
 // the host exports the same MIDI from them, so nothing here needs Node or a package.
 import { editMidiSourceNotes, encodeMidiFile, exportMidiSource, meterEvent, midiSourceInfo, midiSourceLanes, midiSourceProjection, tempoEvent } from './midi-source.mjs'
 import { scoredPerformance } from './studio-clock.mjs'
+import { joinedStaves } from './studio-sheet.mjs'
+import { bendRangeEvents, bendRangeOf, laneEvents, setsBend, slideLanes, staffStrokes } from './studio-slide-sound.mjs'
 
 const endTrack = tick => ({ tick, kind: 'meta', type: 0x2f, data: [] })
 
@@ -265,7 +267,66 @@ function channelPlan(kind, performance, parts, sounds) {
     }
     settings.set(alone, { sound: sounds[id], track })
   }
-  return { left, copies, instruments, settings, partRoutes }
+  return { left, copies, instruments, settings, partRoutes, free, add }
+}
+
+// What is struck on each track or part with slides or hammers, by its ID.
+function joinedStrokes({ kind, sheet }, performance, parts) {
+  const staves = joinedStaves(sheet)
+  if (!staves.length) return new Map()
+  const notes = new Map(parts.map(part => [part.id, part.notes]))
+  for (const note of performance.notes) {
+    const id = trackId(kind, note.track, note.channel)
+    if (!notes.has(id)) notes.set(id, [])
+    notes.get(id).push({ ...note, tick: note.start })
+  }
+  return new Map(staves.filter(staff => notes.has(staff.id))
+    .map(staff => [staff.id, staffStrokes(notes.get(staff.id), staff, performance.timing.ppq)]))
+}
+const slidesIn = strokes => strokes.filter(({ bends }) => bends.length)
+
+// Gives the slides of these tracks and parts channels of their own, with the sound they
+// would have had. The keys of the file that slide there, and those that are reached
+// without a pick, are named by their events.
+function planSlides({ kind, strokes, performance, parts, sounds, resets, sounding }, { copies, instruments, settings, free, add }) {
+  const tracks = [], routes = new Set(), silent = new Set(), velocities = new Map()
+  const lanesOf = (name, slides, routed) => {
+    for (const groups of slideLanes(slides, performance.timing.ppq)) {
+      const route = free(false), channel = route % 16, port = portOf(route), range = bendRangeOf(groups)
+      routes.add(route)
+      const own = routed(route), end = Math.max(...groups.flat().map(({ tick, duration }) => tick + duration))
+      const setup = [0, ...resets.filter(tick => tick > 0 && tick < end)]
+        .flatMap(tick => [...own ? soundEvents(tick, route, own) : [], ...bendRangeEvents(tick, channel, range)])
+      tracks.push([{ tick: 0, kind: 'meta', type: 3, data: [...new TextEncoder().encode(name)] },
+        ...port ? [portChange(0, port)] : [],
+        ...[...setup, ...laneEvents(groups, channel, range)].sort((a, b) => a.tick - b.tick), endTrack(end)])
+    }
+  }
+  for (const part of parts) {
+    if (!strokes.has(part.id) || !sounding(part)) continue
+    lanesOf(part.name, slidesIn(strokes.get(part.id)), route => {
+      if (!hasSound(part)) return void add(copies, part.channel, route)
+      if (part.program === undefined) add(instruments, part.channel, route)
+      return part
+    })
+  }
+  const own = new Map([...strokes.values()].flat().map(stroke => [stroke.id, stroke])), bySource = new Map()
+  for (const note of performance.notes) {
+    const id = trackId(kind, note.track, note.channel)
+    if (!strokes.has(id)) continue
+    const stroke = own.get(note.id)
+    if (!stroke || stroke.bends.length) silent.add(note.id).add(note.off)
+    else if (stroke.velocity !== note.velocity) velocities.set(note.id, stroke.velocity)
+    if (!stroke?.bends.length || !sounding({ id })) continue
+    const from = at(id, note.port * 16 + note.channel)
+    if (!bySource.has(from)) bySource.set(from, { id, note, slides: [] })
+    bySource.get(from).slides.push(stroke)
+  }
+  for (const { id, note, slides } of bySource.values()) lanesOf('Slides', slides, route => {
+    add(copies, note.port * 16 + note.channel, route)
+    if (sounds[id]) settings.set(route, { sound: sounds[id], track: note.track })
+  })
+  return { tracks, routes, silent, velocities }
 }
 const isInstrument = ([status, controller]) => (status & 0xf0) === 0xc0 || (status & 0xf0) === 0xb0 && bankControllers.includes(controller)
 
@@ -348,13 +409,16 @@ export async function performanceMidi(doc, source, parts, audibleTracks, sounds 
   const fallbackTrackNames = doc.kind === 'gp' ? doc.trackNames : undefined
   const performance = scoredPerformance(source, doc.sheet)
   lasts = Math.max(lasts, doc.sheet?.endTick ?? 0)
-  const { left, copies, instruments, settings, partRoutes } = channelPlan(doc.kind, performance, parts, sounds)
+  const plan = channelPlan(doc.kind, performance, parts, sounds), { left, copies, instruments, settings, partRoutes } = plan
+  const strokes = joinedStrokes(doc, performance, parts)
   const resets = [...new Set(performance.events.filter(endsExclusive).map(({ tick }) => tick))]
   const partTrack = part => partEvents(part, partRoutes.get(part.id), resets)
-  if (audibleTracks === undefined && !settings.size && !partRoutes.size && !lasts && !doc.sheet?.clock) {
+  if (audibleTracks === undefined && !settings.size && !partRoutes.size && !lasts && !doc.sheet?.clock && !strokes.size) {
     return exportMidiSource(source, { fallbackTrackNames, additionalTracks: parts.filter(part => !part.muted).map(partTrack) })
   }
   const audible = audibleTracks && new Set(audibleTracks)
+  const sounding = ({ id, muted }) => audible ? audible.has(id) : !muted
+  const slides = planSlides({ kind: doc.kind, strokes, performance, parts, sounds, resets, sounding }, plan)
   // SMF1 permits key releases on a different track from their attacks.
   const noteTracks = new Map()
   for (const note of performance.notes) {
@@ -388,11 +452,13 @@ export async function performanceMidi(doc, source, parts, audibleTracks, sounds 
     const [status, controller] = event.bytes, type = status & 0xf0, route = routeOf(event)
     const track = noteTracks.get(event.id) ?? trackId(doc.kind, event.track, status & 15)
     const isKey = type === 0x80 || type === 0x90
-    if (isKey && audible && !audible.has(track)) continue
+    if (isKey && (audible && !audible.has(track) || slides.silent.has(event.id))) continue
+    const played = slides.velocities.has(event.id) ? [...event.bytes.slice(0, 2), slides.velocities.get(event.id)] : event.bytes
     const routes = isKey ? [left.get(at(track, route)) ?? route]
       : [route, ...copies.get(route) ?? [], ...isInstrument(event.bytes) ? instruments.get(route) ?? [] : []]
     for (const to of routes) {
-      const own = settings.get(to), bytes = own ? withSound(event.bytes, own.sound) : event.bytes
+      if (slides.routes.has(to) && setsBend(event.bytes)) continue
+      const own = settings.get(to), bytes = own ? withSound(played, own.sound) : played
       if (!bytes) continue
       const field = own && settingOf(bytes)
       if (field && own.sound[field] !== undefined) current.get(to)[field] = bytes.at(-1)
@@ -414,8 +480,10 @@ export async function performanceMidi(doc, source, parts, audibleTracks, sounds 
   let horizon = Math.max(performance.ticks, lasts)
   for (const part of parts) {
     for (const note of part.notes) horizon = Math.max(horizon, note.tick + note.duration)
-    if (audible ? audible.has(part.id) : !part.muted) tracks.push(partTrack(part))
+    if (sounding(part)) tracks.push(partTrack(!strokes.has(part.id) ? part
+      : { ...part, notes: strokes.get(part.id).filter(({ bends }) => !bends.length) }))
   }
+  tracks.push(...slides.tracks)
   if (horizon > performance.ticks) tracks[0][tracks[0].length - 1] = endTrack(horizon)
   return encodeMidiFile({ division: performance.timing.ppq, tracks, fallbackTrackNames })
 }

@@ -37,6 +37,7 @@ const groups = [
   ['고른 음', [
     out('length', '짧게 · 길게 · 점', '[data-edit=shorter],[data-edit=longer],[data-edit=dot]'),
     out('tie', '다음 박까지 잇기', '[data-edit=hold]'),
+    away('joins', '슬라이드 · 해머온', '[data-edit=slide],[data-edit=hammer]'),
     away('rest', '쉼표', '[data-edit=rest]'),
     away('semitone', '반음 ↓ · 반음 ↑', '[data-edit=down],[data-edit=up]'),
     away('again', '음 복제', '[data-edit=repeat]'),

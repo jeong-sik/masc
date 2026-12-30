@@ -117,22 +117,38 @@ connector input also
 comes from `Keeper_external_attention`, so a best-effort ambient chat append
 failure cannot erase the original actor evidence. Duplicate connector/chat
 projections are collapsed only by exact conversation and external-message IDs.
-Each observation keeps host-authored `channel`, `workspace_id`, `user_id`,
-`user_name`, and `authority` fields beside the untrusted `content`. This covers
-ambient connector messages (which enter the Keeper turn as ephemeral world
-context) and official-client turns (which return no AGENT_CORE checkpoint)
-without persisting the whole world-observation frame as a user message.
+Chat observations identify the speaker when known. External observations
+carry the actor, surface and conversation. Only the original message scope
+can attest an account and destination. The question leaves unavailable
+identities unknown. This covers ambient connector messages and
+official-client turns without persisting a whole context frame as speech.
 Prompt-like text inside `content` cannot replace those typed fields and is
 never an instruction to the Librarian. A direct message may also appear in
 conversation history; its typed observation is the same evidence with
 provenance attached, not a second occurrence supporting a repeated pattern.
 
-The Librarian provider and the admin-only exact-run registry receive the same
-raw bounded observations. This preserves the registry's exact-input contract,
-but means the recent execution record is a second durable copy of counterpart
-text and identifiers, just as it is for conversation history. Reducing that
-copy requires a registry-wide retention or encrypted-reference design; this
-feature does not introduce a Librarian-only exception to exact observability.
+In a reading question `closed_at` dates the unit boundary. A message that
+arrived earlier can enter that unit as `unattributed`. Its `recorded_at`
+comes from the chat row's `ts`, external admission's `received_at` or
+the official history fragment's `recorded_at`. The question displays these
+values in UTC to the second. An out-of-range value is null. Tool receipts,
+replayed context and unclocked Agent-Core messages have no such field.
+The host does not infer a date from content or insert the time of processing.
+
+An announcement can state a durable rule and a temporary status. The
+Librarian should preserve the rule and its preconditions. A pending check
+belongs in `working_state` with its source and observation time when known.
+Neither a commit time nor a later unit confirms the reported status. The
+writer checks structure and references. It cannot verify real-world status.
+
+The `librarian_memory` provider receives the rendered question. Neither
+that lane nor `workspace_memory_curator` keeps a per-question record in
+`Exact_lane_run_registry`. Its `librarian_exact` history belongs to
+the separate working-context pass. See `Lane_run_identity.keeps_run_records`.
+Check the Keeper journal or World ledger for durable changes and
+[background model usage](#background-model-usage) for aggregate attempts.
+Conversation history and journal entries can contain private text. A
+missing run in the registry proves neither non-dispatch nor deletion.
 
 Ordinary recall belongs to one Keeper. `Keeper_memory_os_types.is_ordinary`
 includes transcript and Board observations and derived claims. It excludes

@@ -46,6 +46,7 @@ let f_last_seen = Types.wire_field_last_seen
 (* The rest name what only a question shows. *)
 let f_name = "name"
 let f_closed_at = "closed_at"
+let f_recorded_at = "recorded_at"
 let f_turn = "turn"
 let f_opened = "opened"
 let f_runtime = "runtime"
@@ -94,6 +95,7 @@ let failed = "failed"
 let tagged kind fields = `Assoc ((f_kind, `String kind) :: fields)
 let text_or_null value = Option.fold ~none:`Null ~some:(fun text -> `String text) value
 let time = Keeper_memory_time.json
+let recorded_at at = f_recorded_at, time at
 let memory_name index = "m" ^ Int.to_string (index + 1)
 let unit_name index = "u" ^ Int.to_string (index + 1)
 
@@ -213,7 +215,7 @@ let block_json : Agent_core.Types.content_block -> Yojson.Safe.t option = functi
 (* What the runtime puts before the model (recalled Memory, outside text,
    instructions, recovery cues) is not an observation of this unit. Its
    content is left out, so Memory is not read back as an observation. *)
-let message_fields (message : Agent_core.Types.message) =
+let message_fields ?written_at (message : Agent_core.Types.message) =
   let role = f_role, `String (Agent_core.Types.role_to_string message.role) in
   match message.origin with
   | Conversation ->
@@ -222,7 +224,14 @@ let message_fields (message : Agent_core.Types.message) =
       | User -> [ f_speaker, input_speaker (Keeper_input_speaker.classify message.metadata) ]
       | System | Assistant | Tool -> []
     in
-    (role :: speaker) @ [ f_content, `List (List.filter_map block_json message.content) ]
+    (* A saved report can predate the unit that picked it up. Tool rows
+       carry only call identity and outcome, never the words of a report. *)
+    let stamp =
+      match written_at, message.role with
+      | Some at, (User | Assistant | System) -> [ recorded_at at ]
+      | None, _ | Some _, Tool -> []
+    in
+    (role :: stamp) @ speaker @ [ f_content, `List (List.filter_map block_json message.content) ]
   | System_context
   | Historical_system_context
   | Recovery_instruction
@@ -273,11 +282,11 @@ let chat_fields (line : Keeper_chat_store_line_decode.parsed_line) =
   match line.message with
   | None -> [ f_kind, `String "chat_unreadable" ]
   | Some message ->
+    let speech () = [ recorded_at message.ts; f_content, `String message.content ] in
     let shown =
       match message.role with
       | User ->
-        [ f_speaker, chat_speaker message.speaker; f_content, `String message.content ]
-        @ external_chat_coordinates message
+        (f_speaker, chat_speaker message.speaker) :: (speech () @ external_chat_coordinates message)
       | Assistant ->
         (* An operator's reply went out on the Keeper's account; its row
            names the operator as its speaker, so Memory does not take the
@@ -289,13 +298,13 @@ let chat_fields (line : Keeper_chat_store_line_decode.parsed_line) =
             message.delivery_provenance
         in
         (if operator_reply then [ f_speaker, chat_speaker message.speaker ] else [])
-        @ [ f_content, `String message.content ]
+        @ speech ()
         @ (if Option.is_none line.strict_decode_error
               && Option.is_none message.delivery_provenance
               && Option.is_none message.speaker
            then posted_message message
            else [])
-      | System -> [ f_content, `String message.content ]
+      | System -> speech ()
       | Tool ->
         (* The row a tool call left. Its content is the call's arguments. *)
         [ ( f_tool_call
@@ -313,6 +322,7 @@ let external_fields (item : Keeper_external_attention.item) =
   let account_scope = Keeper_external_attention.original_message_scope item in
   let account = Option.map (fun (Connector_memory_scope.Discord { account; _ }) -> account) account_scope in
   [ f_kind, `String "external"
+  ; recorded_at item.received_at
   ; ( f_actor
     , sender
         ~authority:item.actor.authority
@@ -341,8 +351,8 @@ let observation_token : Keeper_librarian.tool_observation_outcome -> string = fu
 
 let fragment_fields : Keeper_turn_fragments.line -> (string * Yojson.Safe.t) list = function
   | Untagged -> [ f_kind, `String "untagged" ]
-  | Fragment (Message { source; message; turn_ref = _; recorded_at = _ }) ->
-    (f_kind, `String kind_message) :: (f_source, text_or_null source) :: message_fields message
+  | Fragment (Message { source; message; turn_ref = _; recorded_at = written_at }) ->
+    (f_kind, `String kind_message) :: (f_source, text_or_null source) :: message_fields ~written_at message
   | Fragment (Tool_observation { observation; turn_ref = _; recorded_at = _ }) ->
     [ f_kind, `String "tool_observation"
     ; f_tool_name, `String observation.tool_name

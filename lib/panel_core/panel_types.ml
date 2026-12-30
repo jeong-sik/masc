@@ -456,11 +456,17 @@ let resolve_output evidence =
   in
   let models = List.fold_left (add model) (Ok Observations.empty) evidence.panel in
   let* known = List.fold_left (add comparison) models evidence.judges in
-  let select source =
+  let lookup source =
     let id = seat_id source in
     match Observations.find_opt id known with
-    | Some (seat, Ok answer) when equal_seat source seat -> Ok answer
-    | None | Some _ -> Error ("unconfirmed output of model step " ^ id)
+    | Some (seat, outcome) when equal_seat source seat -> Ok outcome
+    | None | Some _ -> Error ("unconfirmed model step " ^ id)
+  in
+  let select source =
+    let* outcome = lookup source in
+    match outcome with
+    | Ok answer -> Ok answer
+    | Error _ -> Error ("failed step selected as an answer: " ^ seat_id source)
   in
   let rec collect seen acc = function
     | [] -> Ok (Responses (List.rev acc))
@@ -473,10 +479,10 @@ let resolve_output evidence =
   in
   match evidence.output with
   | Blocked (Failed_input source) ->
-      let id = seat_id source in
-      (match Observations.find_opt id known with
-       | Some (seat, Error cause) when equal_seat source seat -> Ok (Unavailable cause)
-       | None | Some _ -> Error ("unconfirmed failure of model step " ^ id))
+      let* outcome = lookup source in
+      (match outcome with
+       | Error cause -> Ok (Unavailable cause)
+       | Ok _ -> Error ("successful step selected as a failure: " ^ seat_id source))
   | Blocked (Too_few_inputs {collector; shortage}) ->
       let possible = match shortage with
         | No_panel_answers {total} -> total > 0

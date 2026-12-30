@@ -66,7 +66,9 @@ let choice (catalog : Plan.catalog) (source : FC.out_jack) =
        | Some keeper_name when Option.is_some (catalog.at (FC.Mod_keeper keeper_name)) ->
            Ok (Producer.Fixed (make ~keeper_name))
        | _ -> Error "The schedule has no available recipient.")
-  | Some example -> Ok example
+  | Some ((Fixed _ | For_task _ | For_verdict _ | For_work _ | For_goal _
+          | For_check _ | For_member _ | For_approval _ | For_member_approval _) as example) ->
+      Ok example
 
 (* A sample describes an event only. No tool arguments or permission to
    invoke a tool are accepted. A Keeper's own approval has a fixed sender. *)

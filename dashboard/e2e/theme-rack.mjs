@@ -634,9 +634,12 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
     const submission = { canNameActor: true, filters: ['GOAL_ID'], references: ['TASK', 'GOAL', 'VERIFICATION'] }
     const accepted = { ...submission, canNameActor: false, filters: ['GOAL_ID', 'VERDICT_APPROVED'] }
     const rejected = { ...submission, canNameActor: false, filters: ['GOAL_ID', 'VERDICT_REJECTED'] }
+    const toolName = 'masc_transition'
+    const tool = moduleAddrKey({ kind: 'tool', name: toolName })
+    // The Relay query carries complete jack addresses, prior to mapRelaySnapshot.
     json.data.patchbay.availableTools = [
-      { toolName: 'masc_transition', category: 'task', outPorts: ['succeeded', 'failed'] },
-      ...json.data.patchbay.availableTools.filter(t => t.toolName !== 'masc_transition'),
+      { toolName, category: 'task', outPorts: ['all', 'called', 'succeeded', 'failed'].map(port => outJack(tool, port)) },
+      ...json.data.patchbay.availableTools.filter(t => t.toolName !== toolName),
     ]
     json.data.patchbay.outJacks = [
       offer(outJack(keeper('dawn'), 'approval_requested'), 'APPROVAL',

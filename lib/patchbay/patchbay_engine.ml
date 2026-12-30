@@ -528,7 +528,20 @@ let effect_cables = function
   | Trigger_patch_walk { cable_id; _ } ->
       [ cable_id ]
 
-type step =
+type skip_reason =
+  | Actor_excluded
+  | Goal_mismatch
+  | Tool_mismatch
+  | Reference_missing
+  | Filter_mismatch
+  | Branch_mismatch
+
+type preview = {
+  effects : dispatched_effect list;
+  skipped : (string * skip_reason) list;
+}
+
+type 'result routing_step =
   patches:Patchbay_toml.patch_doc list ->
   rosters:group_roster list ->
   owner_of_subject:(subject_key:string -> string option) ->
@@ -544,7 +557,9 @@ type step =
   ?group_scan:(Patchbay_first_class.slug -> string Patchbay_loop_laws.Roles.roster) ->
   ?goal_links:Patchbay_signal.goal_links ->
   Patchbay_signal.trigger_envelope ->
-  dispatched_effect list
+  'result
+
+type step = dispatched_effect list routing_step
 
 (* A walk's receipt lists the cables still waiting. A panel publishes to
    all listening cables of its patch in one pass. *)
@@ -553,7 +568,14 @@ type reach =
   | Panel_cables of string
   | Walk_cables of { patch_id : string; cable_ids : string list }
 
-let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
+let mismatch : Patchbay_signal.cable_filter -> skip_reason = function
+  | Filter_goal_id _ -> Goal_mismatch
+  | Filter_tool_name _ -> Tool_mismatch
+  | Filter_has_ref _ -> Reference_missing
+  | Filter_any | Filter_writers _ | Filter_slack_mentions _
+  | Filter_channels _ | Filter_effects _ | Filter_verdict _ -> Filter_mismatch
+
+let route ~reach ~collect ~patches ~rosters ~owner_of_subject ~eval_gate
     ?(receiver = fun (_ : string) -> Patchbay_loop_laws.Recipients.Open)
     ?(owner_standing = fun (_ : string) -> Patchbay_loop_laws.Recipients.Inactive)
     ?(prior_delivery = fun (_ : string) -> Receipt_absent)
@@ -566,6 +588,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
       then Roles.Listed else Roles.Absent)
     ?(goal_links = Patchbay_signal.Goal_links_read)
     (envelope : Patchbay_signal.trigger_envelope) =
+  let explain, finish = collect () in
   (* One verdict per patch and Keeper: whether the patch's row reaches the
      Keeper, waits for a reading, or is withheld, and whether it vouches for
      the turn. *)
@@ -735,7 +758,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
   let utility_spec (patch : Patchbay_toml.patch_doc) utility =
     List.find_opt (fun (id, _) -> Patchbay_first_class.equal_slug id utility) patch.utilities
   in
-  let decision ~origin ~assumed (cable : Patchbay_signal.cable) (env : Patchbay_signal.trigger_envelope) =
+  let decision ~origin ~assumed ~trace (cable : Patchbay_signal.cable) (env : Patchbay_signal.trigger_envelope) =
     let excluded =
       cable.exclude_actor &&
       match cable.to_jack.target with
@@ -745,10 +768,14 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
       | Mod_utility _ | Mod_walk _ -> false
     in
     let condition =
-      if excluded then Cable.Filtered
+      if excluded then (
+        (match trace with None -> () | Some report -> report cable.id Actor_excluded);
+        Cable.Filtered)
       else
         match Patchbay_signal.read_filter ~goal_links cable.filter env with
-        | Filter_stops -> Cable.Filtered
+        | Filter_stops ->
+            (match trace with None -> () | Some report -> report cable.id (mismatch cable.filter));
+            Cable.Filtered
         | Filter_needs_goal_links -> Cable.Needs_links
         | Filter_passes -> Cable.Matches
     in
@@ -788,13 +815,13 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
   and could_leave path ~passed patch env utility port =
     let assumed = Capacity.source path in
     List.exists (fun next ->
-      match decision ~origin:Cable.Heard ~assumed next env with
+      match decision ~origin:Cable.Heard ~assumed ~trace:None next env with
       | Skip | Shut -> false
       | Pass | Check_source | Check_gate | Check_links ->
           could_receive path ~passed:(utility :: passed) patch next env)
       (outgoing patch utility port)
   in
-  let rec deliver_cable ~passed ~(patch : Patchbay_toml.patch_doc)
+  let rec deliver_cable ~trace ~passed ~(patch : Patchbay_toml.patch_doc)
       (cable : Patchbay_signal.cable)
       (env : Patchbay_signal.trigger_envelope) =
     let wake_for keeper_name =
@@ -1033,7 +1060,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
               let leaving port =
                 List.concat_map
                   (fun (next : Patchbay_signal.cable) ->
-                    pass_cable ~origin:Cable.Heard ~passed:(utility :: passed) ~patch next env)
+                    pass_cable ~trace ~origin:Cable.Heard ~passed:(utility :: passed) ~patch next env)
                   (outgoing patch utility port)
               in
               let possible path = could_leave path ~passed patch env utility in
@@ -1125,8 +1152,14 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
                         | Patchbay_signal.Filter_passes ->
                             leaving
                               (Patchbay_first_class.Out_switch_branch branch)
-                        | Patchbay_signal.Filter_needs_goal_links
+                        | Patchbay_signal.Filter_needs_goal_links -> []
                         | Patchbay_signal.Filter_stops ->
+                            (match trace with
+                             | None -> ()
+                             | Some report ->
+                                 outgoing patch utility (Patchbay_first_class.Out_switch_branch branch)
+                                 |> List.iter (fun (next : Patchbay_signal.cable) ->
+                                      report next.id Branch_mismatch));
                             [])
                       readings
               | Some
@@ -1199,13 +1232,13 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
      filter that stops the event leaves nothing: the event was not the cable's
      to carry, and its gate is not asked. A gate that is shut delivers nothing
      and says so, as a gate or a filter that cannot be decided does. *)
-  and pass_cable ~origin ~passed ~(patch : Patchbay_toml.patch_doc)
+  and pass_cable ~trace ~origin ~passed ~(patch : Patchbay_toml.patch_doc)
       (cable : Patchbay_signal.cable)
       (env : Patchbay_signal.trigger_envelope) =
     let patch_id = patch.id and cable_id = cable.id in
     let ends = Patchbay_signal.ends_of_cable cable in
     let assumed = assumption origin cable in
-    match Cable.restrict (decision ~origin ~assumed cable env)
+    match Cable.restrict (decision ~origin ~assumed ~trace cable env)
             (fun () -> could_receive (capacity assumed) ~passed patch cable env) with
     | Skip -> []
     | Shut -> [Withheld_gate_shut {patch_id; cable_id; ends; envelope = env}]
@@ -1213,7 +1246,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
         [Withheld_delivery_unread {patch_id; cable_id; ends; envelope = env; gap = Sending_group}]
     | Check_links -> [Withheld_goal_links_unread {patch_id; cable_id; ends; envelope = env}]
     | Check_gate -> [Withheld_gate_unread {patch_id; cable_id; ends; envelope = env}]
-    | Pass -> deliver_cable ~passed ~patch cable env
+    | Pass -> deliver_cable ~trace ~passed ~patch cable env
   in
   (* A schedule tick is for one Keeper: only a cable into that Keeper's inbox
      takes it. *)
@@ -1405,14 +1438,48 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
           match origin cable with
           | Silent -> []
           | (Heard | Possible) as origin ->
-              keep_back_loops (pass_cable ~origin ~passed:[] ~patch cable envelope))
+              (* A member's event may also reach other groups. Never expose
+                 their membership by explaining skips on those paths. *)
+              let trace =
+                match explain, origin with
+                | Some (source, report), Heard ->
+                    if Patchbay_first_class.equal_module_addr source cable.from_jack.owner
+                    then Some report else None
+                | None, _ | Some _, (Possible | Silent) -> None
+              in
+              keep_back_loops (pass_cable ~trace ~origin ~passed:[] ~patch cable envelope))
         (first_cables patch))
     reached
   |> merge_wake_effects
+  |> finish
 
-let step_trigger : step = route ~reach:Every_cable
+let effects_only () = None, Fun.id
 
-let step_panel_end ~patch_id : step = route ~reach:(Panel_cables patch_id)
+(* Each application, including either half of a comparison, has its own
+   collection. A normal step allocates no trace. Neither returns handles
+   for recording observations after the event. *)
+module By_cable = Map.Make (String)
+
+let preview_step ~source : preview routing_step =
+  let collect () =
+    let skipped = ref By_cable.empty in
+    let record id reason = skipped := By_cable.add id reason !skipped in
+    let finish effects =
+      (* Multiple inputs may reach the same utility. An actual effect has
+         priority over a skipped path. One report per cable per document. *)
+      let remaining = List.fold_left (fun pending effect ->
+        List.fold_left (fun pending id -> By_cable.remove id pending)
+          pending (effect_cables effect)) !skipped effects
+      in
+      { effects; skipped = By_cable.bindings remaining }
+    in
+    Some (source, record), finish
+  in
+  route ~collect ~reach:Every_cable
+
+let step_trigger : step = route ~collect:effects_only ~reach:Every_cable
+
+let step_panel_end ~patch_id : step = route ~collect:effects_only ~reach:(Panel_cables patch_id)
 
 let step_walk_end ~patch_id ~cable_ids : step =
-  route ~reach:(Walk_cables { patch_id; cable_ids })
+  route ~collect:effects_only ~reach:(Walk_cables { patch_id; cable_ids })

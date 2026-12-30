@@ -694,14 +694,14 @@ describe('choosing work recipes in the rack', () => {
       sample: { from: submit, actor: ask.sample.actor, goal_id: 'pilot',
         effects: [{ kind: 'wake', cables: ['stored-cable'] }, { kind: 'gate_unread', cables: [changed] }] },
       without_goal: { from: submit, actor: ask.sample.actor, goal_id: null,
-        effects: [{ kind: 'wake', cables: ['stored-cable'] }] },
+        effects: [{ kind: 'wake', cables: ['stored-cable'] }], skipped: [{ cable: changed, reason: 'goal_mismatch' }] },
     }, ask)
     select('recipe-trial-actor', 'coordinator')
     expect(signal.aborted).toBe(true)
     rehearse.mockImplementationOnce(async (_, ask) => ok(decision(ask)))
     await act(async () => { click('recipe-trial-run') })
     const report = q('recipe-trial-results')!
-    expect(report.querySelector(`[data-cable="${changed}"] [data-effect="outside"]`)).toBeTruthy()
+    expect(report.querySelector(`[data-cable="${changed}"] [data-skip="goal_mismatch"]`)).toBeTruthy()
     expect(report.querySelector(`[data-cable="${changed}"] [data-effect="gate_unread"]`)).toBeTruthy()
     select('recipe-trial-actor', '')
     await act(async () => { answer(ok(decision(request))) })
@@ -726,7 +726,8 @@ describe('choosing work recipes in the rack', () => {
       const event = { from, actor: 'coordinator', tool_name: 'masc_transition' }
       return ok(readRehearsal({
         kind: 'rehearsed', sample: { ...event, goal_id: 'pilot', effects: [{ kind: 'wake', cables: [...ask.cableIds] }] },
-        without_goal: { ...event, goal_id: null, effects: [] },
+        without_goal: { ...event, goal_id: null, effects: [],
+          skipped: [...ask.cableIds].map(cable => ({ cable, reason: 'goal_mismatch' })) },
       }, ask))
     })
     const transport = { ...makeMockTransport([]), rehearse }
@@ -749,10 +750,21 @@ describe('choosing work recipes in the rack', () => {
     expect(ask.sample).toEqual({ from, actor: 'coordinator', toolName: 'masc_transition', goalId: 'pilot' })
     expect(parse(ask.draftToml).cables).toMatchObject([{ from, to: inJack('keeper:auditor', 'inbox'), when: 'goal:pilot' }])
     expect(q('recipe-trial-results')?.querySelector('[data-effect="wake"]')).toBeTruthy()
-    expect(q('recipe-trial-results')?.querySelector('[data-effect="outside"]')).toBeTruthy()
+    expect(q('recipe-trial-results')?.querySelector('[data-skip="goal_mismatch"]')).toBeTruthy()
     select('recipe-trial-tool', 'masc_claim')
     expect(q('recipe-trial-results')).toBeNull()
     expect(rehearse).toHaveBeenCalledTimes(1)
+    // The same wiring against a server without skip evidence. An absent
+    // goal in the comparison cannot, by itself, explain a non-delivery.
+    rehearse.mockImplementationOnce(async (_, retry) => {
+      const event = { from, actor: 'coordinator', tool_name: 'masc_claim', effects: [] }
+      return ok(readRehearsal({
+        kind: 'rehearsed', sample: { ...event, goal_id: 'pilot' }, without_goal: { ...event, goal_id: null },
+      }, retry))
+    })
+    await act(async () => { click('recipe-trial-run') })
+    expect(q('recipe-trial-results')?.querySelectorAll('[data-effect="none"]')).toHaveLength(2)
+    expect(q('recipe-trial-results')?.querySelector('[data-skip]')).toBeNull()
     expect(transport.savePatch).not.toHaveBeenCalled()
   })
 
@@ -857,10 +869,17 @@ describe('choosing work recipes in the rack', () => {
     const before = packet('removed')
     const sample = packet('added')
     const good = { kind: 'compared', before, sample }
+    const explanation = { cable: 'removed', reason: 'goal_mismatch' }
+    const stopped = { ...before, effects: [], skipped: [explanation] }
+    expect(readRehearsal({ ...good, before: stopped }, ask)).toMatchObject({ before: { skipped: [explanation] } })
     expect(readRehearsal(good, ask)).toMatchObject({ kind: 'compared', before: { effects: before.effects } })
     for (const result of [
       { ...good, before: sample }, { ...good, sample: before }, { ...good, before: { ...before, goal_id: null } },
       { ...good, before: { ...before, producer: 'other' } }, { ...good, sample: { ...sample, actor: 'other' } },
+      { ...good, before: { ...before, skipped: [explanation] } }, // The same cable also woke a Keeper.
+      { ...good, sample: { ...sample, effects: [], skipped: [explanation] } }, // Only the previous document has this cable.
+      { ...good, before: { ...stopped, skipped: [explanation, explanation] } },
+      { ...good, before: { ...stopped, skipped: [{ ...explanation, reason: 'unknown' }] } },
       { ...good, before: null }, { ...good, without_goal: null }, { ...good, kind: 'rehearsed' },
     ]) expect(() => readRehearsal(result, ask)).toThrow()
   })

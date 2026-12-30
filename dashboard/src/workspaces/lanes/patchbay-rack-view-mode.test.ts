@@ -132,10 +132,12 @@ describe('보기 and 편집', () => {
     const base = handoffSnapshot()
     const patch = base.patches[0]!
     const from = patch.cables[0]!.fromJack
-    const original = { ...base, outJacks: [{ jack: from, produced: true, exampleInput: 'verdict' as const }] }
+    const scoped = { ...patch, cables: patch.cables.map(c => c.id === 'c2' ? { ...c, whenFilter: 'goal:pilot' } : c) }
+    const original = { ...base, patches: [scoped], outJacks: [{ jack: from, produced: true, exampleInput: 'verdict' as const }] }
     const next = { current: { ...original, patches: [{ ...patch, revision: 'changed' }] } }
     const rehearse = vi.fn<Rehearse>(async (_, ask) => {
-      const sample = { from, actor: null, goal_id: null, effects: [{ kind: 'wake', cables: ['c1'] }] }
+      const sample = { from, actor: null, goal_id: null, effects: [{ kind: 'wake', cables: ['c1'] }],
+        skipped: [{ cable: 'c2', reason: 'goal_mismatch' }] }
       return ok(readRehearsal({ kind: 'compared', sample, before: sample }, ask))
     })
     const { send, transport } = await mountListening(original, next, undefined, { rehearse })
@@ -156,6 +158,10 @@ describe('보기 and 편집', () => {
       { id: 'c1', wake: 'carry' }, { id: 'c2', wake: 'now' }, { id: 'c3', wake: 'now' },
     ])
     const results = await bar.findByTestId('pb-version-results')
+    const missed = results.querySelectorAll('[data-skip="goal_mismatch"] [data-cable="c2"]')
+    expect(missed).toHaveLength(2)
+    expect(missed[0]?.textContent).toContain('wkbl-front')
+    expect(missed[0]?.textContent).toContain('pilot')
     const [before, after] = results.querySelectorAll('[data-cable="c1"]')
     expect(before?.textContent).toContain('wkbl-data')
     expect(after?.textContent).toContain('wkbl-data')

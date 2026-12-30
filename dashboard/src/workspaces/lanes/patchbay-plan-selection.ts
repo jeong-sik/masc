@@ -12,7 +12,7 @@ import { readCheckedSelection, selectedDraft, type CheckedPlan, type CheckedSele
 import { ConnectionChanges } from './patchbay-plan-diff'
 import { trialInput, type TrialCatalog } from './patchbay-trial-input'
 import { Endpoint } from './recipes/endpoint'
-import { outcomes } from './patchbay-trial-outcomes'
+import { outcomes, stopReasons, trialFilter } from './patchbay-trial-outcomes'
 
 interface SelectionProps {
   readonly plan: CheckedPlan
@@ -39,7 +39,9 @@ function TrialResult({ checked, groups }: {
   const { patch, sample } = checked
   if (!sample) return null
   const utilities = new Map(patch.utilities.map(u => [u.id, u]))
-  const paths = new Map(patch.cables.map(c => [c.id, describeCableFlow(c, groups, utilities)]))
+  const paths = new Map(patch.cables.map(c => [
+    c.id, [describeCableFlow(c, groups, utilities), trialFilter(c)].filter(Boolean).join(' · '),
+  ] as const))
   return html`
     <section className="pb-plan-trial" aria-label="가상 사건 결과">
       <strong>${shortJackLabel(sample.from, groups)} · 시험 결과</strong>
@@ -55,6 +57,13 @@ function TrialResult({ checked, groups }: {
               ${effect.cables.map(id => html`<p key=${id}>${paths.get(id)}</p>`)}
               ${effect.kind === 'wake' && effect.cables.length > 1 && html`<p>같은 수신자에게 한 번만 보냅니다.</p>`}
             </li>
+          `)}
+        </ul>
+      `}
+      ${!!sample.skipped?.length && html`
+        <ul>
+          ${sample.skipped.map(({ cable, reason }) => html`
+            <li key=${cable} data-skip=${reason}><b>${stopReasons[reason]}</b><p>${paths.get(cable)}</p></li>
           `)}
         </ul>
       `}

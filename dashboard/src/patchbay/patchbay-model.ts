@@ -2114,19 +2114,17 @@ export function domainSourceLabel(source: PatchbayDomainSource): string {
 }
 
 export function humanFilterLabel(filter: string, channelNames?: ChannelNames): string {
-  const reference = referenceFilter(filter.trim())
-  if (reference) return referenceLabels[reference]
-  switch (filter.trim()) {
-    case '':
-    case 'any':
-      return '모든 신호'
-    case 'verdict:approved':
-      return '승인 판정만'
-    case 'verdict:rejected':
-      return '반려 판정만'
-    default:
+  const { kind, value } = parseFilterExpr(filter)
+  switch (kind) {
+    case 'any': return '모든 신호'
+    case 'verdict_approved': return '승인 판정만'
+    case 'verdict_rejected': return '반려 판정만'
+    case 'goal': return value ? `목표 ${value} 범위` : filter
+    case 'tool': return value ? `도구 ${value}만` : filter
+    case 'custom':
       if (isEffectFilter(filter)) return effectFilterLabel(filter)
       return isChannelFilter(filter) ? channelFilterLabel(filter, channelNames) : writerFilterLabel(filter, channelNames)
+    default: return referenceLabels[kind]
   }
 }
 

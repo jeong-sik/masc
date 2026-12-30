@@ -2,7 +2,10 @@ import type { GoalItem } from '../work/types'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { cableSignature, renderPatchToml, type PatchbayCable, type PatchbayPatch } from '../../patchbay/patchbay-model'
-import type { PlanAnswer, PlanChangeIds, PlanDocument, PlanExample, PlanLine, PlanSample, ReviewedSelection } from '../../api/patchbay-plan-wire'
+import {
+  matchesTrial, type PlanAnswer, type PlanChangeIds, type PlanDocument, type PlanExample, type PlanLine,
+  type PlanSample, type ReviewedSelection,
+} from '../../api/patchbay-plan-wire'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 
 export type Proposal = Extract<PlanAnswer, { kind: 'proposed' }>
@@ -179,10 +182,7 @@ export async function readCheckedSelection(
   const sample = checked.sample
   const matches = sample === null
     ? requested === null || checked.activationBlocked !== null
-    : checked.activationBlocked === null && requested !== null && sample.from === requested.from
-      && sample.actor === requested.actor && sample.producer === requested.producer
-      && sample.toolName === requested.toolName && sample.goalId === requested.goalId
-      && sample.effects.every(effect => effect.cables.length > 0 && effect.cables.every(id => expected.has(id)))
+    : checked.activationBlocked === null && requested !== null && matchesTrial(sample, requested, expected)
   if (!matches) return err('시험한 사건이나 연결이 다릅니다. 다시 검사해 주세요.')
   return ok({ ...edit.value, sample })
 }

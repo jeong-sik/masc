@@ -37,6 +37,7 @@ async function capture(name, fullPage = false) {
   check = interaction
 }
 const query = `query A12Readback { patchbay {
+  outJacks { jack produced exampleInput }
   templates { templateId card { order } patch {
     id enabled cables { id fromJack toJack }
     utilities { id kind panelPreset minAnswered modelSeat { order } }
@@ -209,12 +210,16 @@ async function checkRecipeRoutes(baseline, readback) {
   await id('55').click()
   await id('configure').click()
   const review = 'group:code-review', fix = 'group:app-builders', release = 'group:sre-release'
+  const offered = new Map(baseline.outJacks.filter(j => j.produced).map(j => [j.jack, j.exampleInput]))
   const sources = []
-  for (const [index, to] of [review, review, release, fix].entries()) {
+  const inputs = [[review, 'TASK'], [review, 'VERDICT'], [release, 'VERDICT'], [fix, 'VERDICT']]
+  for (const [index, [to, kind]] of inputs.entries()) {
     check = 'recipe-bind-' + index
     const from = id('from-' + index)
-    const domain = await from.evaluate(select => [...select.options].find(option => option.value.startsWith('domain:'))?.value)
-    assert.ok(domain)
+    const options = await from.evaluate(select => [...select.options].map(option => option.value))
+    const matching = options.filter(jack => offered.get(jack) === kind)
+    assert.equal(matching.length, 1)
+    const [domain] = matching
     sources.push(domain)
     await from.selectOption(domain)
     await id('to-' + index).selectOption(to)
@@ -237,10 +242,10 @@ async function checkRecipeRoutes(baseline, readback) {
   await id('switch').click()
   await reviewStep.click()
   await id('trial').click()
-  async function exercise(key, source, expected) {
+  async function exercise(key, source, expected, skippedTarget = null) {
     check = key
     await id('trial-from').selectOption(source)
-    const verdict = source.startsWith('domain:verifier.')
+    const verdict = offered.get(source) === 'VERDICT'
     if (verdict) {
       await id('trial-producer').waitFor()
       assert.equal(await id('trial-actor').count(), 0)
@@ -258,6 +263,18 @@ async function checkRecipeRoutes(baseline, readback) {
       assert.equal(body.sample.actor, null)
       assert.equal(reply.sample.actor, null)
       assert.equal(reply.sample.producer, undefined)
+      // Identify the other output by its configured destination. An empty
+      // recipient group on the chosen branch is still a delivery decision.
+      assert.ok(skippedTarget)
+      const split = patch.utilities.find(u => u.kind === 'switch')
+      assert.ok(split)
+      const other = patch.cables.filter(c => c.from.startsWith(`utility:${split.id}.out.branch:`)
+        && c.to.startsWith(skippedTarget + '.in.'))
+      assert.equal(other.length, 1)
+      assert.deepEqual(reply.sample.skipped, [{ cable: other[0].id, reason: 'branch_mismatch' }])
+      await id('trial-results').locator(`[data-cable="${other[0].id}"] [data-skip="branch_mismatch"]`).waitFor()
+    } else {
+      assert.deepEqual(reply.sample.skipped ?? [], [])
     }
     const got = []
     for (const { kind, cables } of reply.sample.effects) {
@@ -277,9 +294,9 @@ async function checkRecipeRoutes(baseline, readback) {
   verify(check, () => assert.ok(fallback))
   await reviewStep.click()
   await id('trial').click()
-  await exercise('recipe-approved', sources[2], [['forward', 'switch'], ['no_member', release]])
-  await exercise('recipe-rejected', sources[3], [['forward', 'switch'], ['no_member', fix]])
-  await exercise('recipe-stopped', sources[1], [['forward', 'switch'], ['no_member', fix], ['no_member', review]])
+  await exercise('recipe-approved', sources[2], [['forward', 'switch'], ['no_member', release]], fix)
+  await exercise('recipe-rejected', sources[3], [['forward', 'switch'], ['no_member', fix]], release)
+  await exercise('recipe-stopped', sources[1], [['forward', 'switch'], ['no_member', fix], ['no_member', review]], release)
   await id('trial-results').evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await capture('recipe-verdict')
   check = 'recipe-repair-target'

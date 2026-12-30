@@ -20,6 +20,16 @@ let paths sample =
 
 let check_paths = Alcotest.(check (list (pair string (list string))))
 
+let check_skips label expected sample =
+  let actual = match U.member "skipped" sample with
+    | `Null -> []
+    | rows -> List.map (fun item ->
+        U.member "cable" item |> U.to_string, U.member "reason" item |> U.to_string)
+        (U.to_list rows)
+  in
+  Alcotest.(check (list (pair string string))) label
+    (List.sort Stdlib.compare expected) (List.sort Stdlib.compare actual)
+
 let add_team ~base_path router writer keeper =
   let module M = Test_server_login_http_mcp in
   Alcotest.(check string) "second personal Keeper" "false"
@@ -139,6 +149,9 @@ gate = "not(goal_phase:launch=executing)"|}
     check_paths "one path opens, its complement shuts"
       ["gate_shut", ["fallback"]; "wake", ["route"]] (paths linked_submission);
     check_paths "removing only the Goal removes both paths" [] (paths plain);
+    check_skips "gate decisions are effects, not skips" [] linked_submission;
+    check_skips "both goal filters stop before the gate"
+      ["route", "goal_mismatch"; "fallback", "goal_mismatch"] plain;
     compare_paths task request ~before:[] ~after:(paths linked_submission);
     let approval_routes =
       cable ~extra:{|gate = "approval_clear"|} "yes" task ^
@@ -172,14 +185,17 @@ when = "goal:launch"
 |} ^ cable "integrate" "utility:decision.out.branch:ok"
    ^ cable "revise" "utility:decision.out.branch:fix"
    ^ cable ~extra:{|when = "goal:launch"|} "notify" stopped in
-    let check_decision source expected =
+    let check_decision source expected other branches =
       let matched, unrelated = results (run ~goal_id:(`String goal) source split) in
       check_paths "the selected branch and any other alert" ["forward", ["input"]; "wake", expected] (paths matched);
-      check_paths "a Switch input keeps its Goal filter" [] (paths unrelated)
+      check_skips "only branches the switch actually tested" [other, "branch_mismatch"] matched;
+      check_paths "a Switch input keeps its Goal filter" [] (paths unrelated);
+      check_skips "a stopped input did not evaluate either branch"
+        (List.map (fun id -> id, "goal_mismatch") branches) unrelated
     in
-    check_decision "domain:verifier.out.verdict_approved" ["integrate"];
-    check_decision rejected ["revise"];
-    check_decision stopped ["notify"; "revise"];
+    check_decision "domain:verifier.out.verdict_approved" ["integrate"] "revise" ["input"];
+    check_decision rejected ["revise"] "integrate" ["input"];
+    check_decision stopped ["notify"; "revise"] "integrate" ["input"; "notify"];
     let work suffix =
       let from = "keeper:" ^ keeper ^ ".out." ^ suffix in
       let patch = Plan.draft ^ cable ~exclude:true "own" from in
@@ -226,8 +242,15 @@ when = "goal:launch"
       ["wake", ["audit"; "launch"; "work"]] (paths linked_approval);
     check_paths "removing the goal preserves the very same tool and task"
       ["wake", ["audit"; "work"]] (paths control);
+    check_skips "all three conditions match" [] linked_approval;
+    check_skips "a task can exist without a goal" ["launch", "goal_mismatch"] control;
+    let unbound = fst (results (run ~tool approval approval_draft)) in
     check_paths "a named request without a task only reaches the tool auditor"
-      ["wake", ["audit"]] (paths (fst (results (run ~tool approval approval_draft))));
+      ["wake", ["audit"]] (paths unbound);
+    check_skips "an absent task and a different goal are separate reasons"
+      ["launch", "goal_mismatch"; "work", "reference_missing"] unbound;
+    let virtual_tool = fst (results (run ~goal_id:(`String goal) approval approval_draft)) in
+    check_skips "the virtual tool does not match this named tool" ["audit", "tool_mismatch"] virtual_tool;
     status "a keeper's own request cannot be sent as a different actor" 400
       (run ~actor:(`String keeper) approval approval_draft).status;
     status "an unknown approval tool is not visible" 400
@@ -242,10 +265,19 @@ when = "goal:launch"
     let by requester =
       results (run ~tool ~actor:(`String requester) ~goal_id:(`String goal) team_request team_draft)
     in
-    check_paths "requester and auditor are the same" [] (paths (fst (by keeper)));
+    let self, unlinked_self = by keeper in
+    check_paths "requester and auditor are the same" [] (paths self);
+    check_skips "actor exclusion stops the request" ["audit", "actor_excluded"] self;
+    check_skips "actor exclusion runs before the failing goal filter"
+      ["audit", "actor_excluded"] unlinked_self;
     let from_peer, no_goal = by peer in
     check_paths "another member's request reaches the auditor" ["wake", ["audit"]] (paths from_peer);
     check_paths "without the goal there is no secondary alert" [] (paths no_goal);
+    check_skips "another requester's goal filter was actually tested" ["audit", "goal_mismatch"] no_goal;
+    let private_and_team = team_draft ^ cable ~exclude:true "private" approval in
+    let personal = fst (results (run ~tool approval private_and_team)) in
+    check_skips "a personal rehearsal never reveals skips through group membership"
+      ["private", "actor_excluded"] personal;
     let by_owner ?producer ?actor from =
       let routes = Plan.draft ^ cable "direct" from ^ Printf.sprintf {|
 [[cables]]

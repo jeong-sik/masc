@@ -88,8 +88,39 @@ export interface PlanDocument extends PlanChangeIds {
   readonly activationBlocked: string | null
 }
 
+const skipReasons = [
+  'actor_excluded', 'goal_mismatch', 'tool_mismatch', 'reference_missing', 'filter_mismatch', 'branch_mismatch',
+] as const
+
+export interface TrialSkip {
+  readonly cable: string
+  readonly reason: typeof skipReasons[number]
+}
+
 export interface TrialResult extends PlanSample {
   readonly effects: readonly PlanEffect[]
+  /** Only the engine can explain a skip. Earlier responses may have none. */
+  readonly skipped?: readonly TrialSkip[]
+}
+
+/** A broadcast can produce many effects per cable, but a skipped cable
+ * has no effects and at most one explanation on this version. */
+export function matchesTrial(trial: TrialResult, asked: PlanSample, ids: Pick<ReadonlySet<string>, 'has'>): boolean {
+  if (trial.from !== asked.from || trial.actor !== asked.actor || trial.producer !== asked.producer
+    || trial.toolName !== asked.toolName || trial.goalId !== asked.goalId) return false
+  const seen = new Set<string>()
+  for (const effect of trial.effects) {
+    if (!effect.cables.length) return false
+    for (const id of effect.cables) {
+      if (!ids.has(id)) return false
+      seen.add(id)
+    }
+  }
+  for (const { cable } of trial.skipped ?? []) {
+    if (!ids.has(cable) || seen.has(cable)) return false
+    seen.add(cable)
+  }
+  return true
 }
 
 export interface ReviewedSelection extends PlanDocument {
@@ -233,6 +264,9 @@ function readSample(raw: unknown): TrialResult {
     ...('producer' in trial ? { producer: required(trial, 'producer') } : {}),
     ...('tool_name' in trial ? { toolName: required(trial, 'tool_name') } : {}),
     goalId: trial.goal_id === null ? null : required(trial, 'goal_id'),
+    ...('skipped' in trial && { skipped: rows<TrialSkip>(trial, 'skipped', item => ({
+      cable: required(item, 'cable'), reason: choice(skipReasons, required(item, 'reason')),
+    })) }),
     effects: rows(trial, 'effects', effect => ({
       kind: choice(effects, required(effect, 'kind')), cables: ids(effect, 'cables'),
     })),
@@ -247,9 +281,7 @@ export function readRehearsal(raw: unknown, request: DraftTrial): Rehearsal {
   const { sample: asked, beforeCableIds } = request
   const read = (value: unknown, goal: string | null, cableIds = request.cableIds) => {
     const trial = readSample(value)
-    if (trial.from !== asked.from || trial.actor !== asked.actor || trial.producer !== asked.producer
-      || trial.toolName !== asked.toolName || trial.goalId !== goal
-      || trial.effects.some(effect => !effect.cables.length || effect.cables.some(id => !cableIds.has(id)))) {
+    if (!matchesTrial(trial, { ...asked, goalId: goal }, cableIds)) {
       throw new Error('시험 결과의 사건 또는 연결이 요청한 버전과 다릅니다.')
     }
     return trial

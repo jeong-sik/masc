@@ -5,7 +5,7 @@ import {
   cableDelivery, shortJackLabel, wakeModeText,
   type PatchbayPatch, type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
-import { outcomes } from '../patchbay-trial-outcomes'
+import { outcomes, stopReasons, trialFilter } from '../patchbay-trial-outcomes'
 import { indexPorts, sampleBranch, type Ports } from './ports'
 import { ServerEvent, trialRoster, type ServerTrial } from './server-event'
 import './review-trial.css'
@@ -26,22 +26,31 @@ function DecisionList({ title, patch, result, ports }: {
   const cables = new Map(patch.cables.map(c => [c.id, c]))
   const utilities = new Map(patch.utilities.map(u => [u.id, u]))
   const label = (jack: string) => shortJackLabel(jack, ports.names, utilities)
+  const route = (id: string) => {
+    const cable = cables.get(id)!
+    const filter = trialFilter(cable)
+    return html`<div key=${id} data-cable=${id}>
+      ${label(cable.fromJack)} → <strong>${label(cable.toJack)}</strong>
+      ${cableDelivery(cable)?.kind === 'keeper' && html`<span> · ${wakeModeText(cable.wake)}</span>`}
+      ${filter && html`<span> · ${filter}</span>`}
+      <code>${id}</code>
+    </div>`
+  }
   return html`
     <section aria-label=${title}>
       <strong>${title}</strong>
-      ${!result.effects.length && html`<p>이 사건에 대한 전달 결정 없음</p>`}
+      ${!result.effects.length && !result.skipped?.length && html`<p>이 사건에 대한 전달 결정 없음</p>`}
       ${result.effects.map((effect, i) => html`
         <div key=${i} data-effect=${effect.kind}>
           <b>${outcomes[effect.kind]}</b>
-          ${effect.cables.map(id => {
-            const cable = cables.get(id)!
-            return html`<div key=${id} data-cable=${id}>
-              ${label(cable.fromJack)} → <strong>${label(cable.toJack)}</strong>
-              ${cableDelivery(cable)?.kind === 'keeper' && html`<span> · ${wakeModeText(cable.wake)}</span>`}
-              <code>${id}</code>
-            </div>`
-          })}
+          ${effect.cables.map(route)}
           ${effect.kind === 'wake' && effect.cables.length > 1 && html`<small>같은 Keeper에게 한 번만 전달</small>`}
+        </div>
+      `)}
+      ${result.skipped?.map(({ cable, reason }) => html`
+        <div key=${cable} data-skip=${reason}>
+          <b>${stopReasons[reason]}</b>
+          ${route(cable)}
         </div>
       `)}
     </section>

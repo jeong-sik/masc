@@ -252,11 +252,13 @@ describe('planning a patch', () => {
 
   it('rehearses a personal approval with a named tool, rejecting results for a different tool', async () => {
     const from = outJack('keeper:review', 'approval_requested')
-    const patch = { ...saved, cables: [{ ...cable, fromJack: from }] }
+    const patch = { ...saved, cables: [{ ...cable, fromJack: from, whenFilter: 'tool:masc_claim' }] }
     const edit: Proposal = { ...proposal, toml: renderPatchToml(patch), examples: [{ from, context: 'approval' }] }
     const props = inputs(async () => ok(edit))
     const review = vi.fn<PatchPlanner['review']>(async (_, request) => ok({
-      ...edit, sample: request.sample && { ...request.sample, effects: [] },
+      ...edit, sample: request.sample && {
+        ...request.sample, effects: [], skipped: [{ cable: cable.id, reason: 'tool_mismatch' as const }],
+      },
     }))
     review.mockResolvedValueOnce(ok({
       ...edit, sample: { from, actor: null, goalId: null, toolName: 'masc_claim', effects: [] },
@@ -276,7 +278,9 @@ describe('planning a patch', () => {
     expect(view.queryByRole('button', { name: '초안에 반영' })).toBeNull()
     expect(view.getByRole('alert')).toBeTruthy()
     await act(async () => { click('시험하기') })
-    expect(view.getByRole('region', { name: '가상 사건 결과' }).textContent).toContain('masc_transition')
+    const answer = view.getByRole('region', { name: '가상 사건 결과' })
+    expect(answer.textContent).toContain('masc_transition')
+    expect(answer.querySelector('[data-skip="tool_mismatch"]')?.textContent).toContain('masc_claim')
     expect(props.apply).not.toHaveBeenCalled()
   })
 

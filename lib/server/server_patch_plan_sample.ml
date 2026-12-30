@@ -140,7 +140,18 @@ let projected (decision : Engine.dispatched_effect) =
   let ids = Engine.effect_cables decision in
   `Assoc ["kind", `String kind; "cables", `List (List.map (fun id -> `String id) ids)]
 
-let report input effects =
+let skipped (cable, (reason : Engine.skip_reason)) =
+  let code = match reason with
+    | Actor_excluded -> "actor_excluded"
+    | Goal_mismatch -> "goal_mismatch"
+    | Tool_mismatch -> "tool_mismatch"
+    | Reference_missing -> "reference_missing"
+    | Filter_mismatch -> "filter_mismatch"
+    | Branch_mismatch -> "branch_mismatch"
+  in
+  `Assoc ["cable", `String cable; "reason", `String code]
+
+let report input ({effects; skipped = stops} : Engine.preview) =
   let optional = function None -> `Null | Some value -> `String value in
   let producer = match input.producer with
     | None -> []
@@ -150,7 +161,11 @@ let report input effects =
     | None -> []
     | Some name -> ["tool_name", `String name]
   in
-  `Assoc (tool @ producer @ ["from", `String (FC.out_jack_to_string input.source);
+  let explanation = match stops with
+    | [] -> []
+    | _ :: _ -> ["skipped", `List (List.map skipped stops)]
+  in
+  `Assoc (explanation @ tool @ producer @ ["from", `String (FC.out_jack_to_string input.source);
           "actor", optional input.actor; "goal_id", optional input.goal;
           "effects", `List (List.map projected effects)])
 
@@ -189,12 +204,12 @@ let preview ~config ~(caller : Server_patch_plan_runtime.caller) ~catalog ~draft
     let run patch sample producer =
       match decide ~patch producer with
       | None -> Error "The example does not originate at this source. Check its group membership."
-      | Some effects -> Ok (report sample effects)
+      | Some decision -> Ok (report sample decision)
     in
     let* primary = run draft input first in
     let* other = match trial, input.goal with
       | Compare (Some previous), _ -> run previous input first
-      | Compare None, _ -> Ok (report input [])
+      | Compare None, _ -> Ok (report input {effects = []; skipped = []})
       | Rehearsal, Some _ ->
           (match without_goal first with
            | None -> Ok `Null

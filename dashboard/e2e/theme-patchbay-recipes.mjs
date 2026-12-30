@@ -171,17 +171,21 @@ export async function checkRecipeTrial({ page, origin, sheet, size, capture }) {
       audits.push({ body, patch })
       return route.fulfill({ json: {
         kind: 'rehearsed', sample: { ...body.sample, effects: [{ kind: 'wake', cables: [routeToAudit.id] }] },
-        without_goal: { ...body.sample, goal_id: null, effects: [] },
+        without_goal: { ...body.sample, goal_id: null, effects: [],
+          skipped: [{ cable: routeToAudit.id, reason: 'goal_mismatch' }] },
       } })
     }
     const input = patch.cables.find(c => c.from === outJack('domain:verifier', 'all'))
     const revise = patch.cables.find(c => c.from === outJack('utility:' + patch.utilities[0].id, 'branch:fix'))
+    const integrate = patch.cables.find(c => c.from === outJack('utility:' + patch.utilities[0].id, 'branch:ok'))
     const alert = patch.cables.find(c => c.from === topic)
     received.push({ req, body, patch, input, revise, alert })
     return route.fulfill({ json: {
       kind: 'rehearsed',
-      sample: { ...body.sample, effects: [{ kind: 'forward', cables: [input.id] }, { kind: 'wake', cables: [revise.id, alert.id] }] },
-      without_goal: { ...body.sample, goal_id: null, effects: [] },
+      sample: { ...body.sample, effects: [{ kind: 'forward', cables: [input.id] }, { kind: 'wake', cables: [revise.id, alert.id] }],
+        skipped: [{ cable: integrate.id, reason: 'branch_mismatch' }] },
+      without_goal: { ...body.sample, goal_id: null, effects: [],
+        skipped: [input, alert].map(c => ({ cable: c.id, reason: 'goal_mismatch' })) },
     } })
   })
   const control = id => sheet.getByTestId('recipe-' + id)
@@ -250,10 +254,12 @@ export async function checkRecipeTrial({ page, origin, sheet, size, capture }) {
   assert.equal(revise.to, inJack('keeper:mist', 'inbox'))
   for (const cable of [alert, revise]) {
     await results.locator(`[data-cable="${cable.id}"] [data-effect="wake"]`).waitFor()
-    await results.locator(`[data-cable="${cable.id}"] [data-effect="outside"]`).waitFor()
+    await results.locator(`[data-cable="${cable.id}"] [data-skip="goal_mismatch"]`).waitFor()
   }
   const approval = patch.cables.find(c => c.from === outJack('utility:' + patch.utilities[0].id, 'branch:ok'))
-  await results.locator(`[data-cable="${approval.id}"] [data-effect="other"]`).waitFor()
+  await results.locator(`[data-cable="${approval.id}"] [data-skip="branch_mismatch"]`).waitFor()
+  assert.equal(await results.locator('[data-skip="branch_mismatch"]').count(), 1, 'Only the linked input ran the Switch')
+  assert.match(await results.locator(`[data-cable="${approval.id}"] [data-skip="goal_mismatch"]`).innerText(), /입력 연결에서/)
   await results.evaluate(node => node.scrollIntoView({ block: 'start', behavior: 'instant' }))
   assert(await sheet.evaluate(root => [root, ...root.querySelectorAll('.pb-recipe-scroll,.pb-trial-row,.pb-recipe-actions')]
     .every(node => node.scrollWidth <= node.clientWidth + 1)), 'The comparison hides part of a route')
@@ -279,7 +285,7 @@ export async function checkRecipeTrial({ page, origin, sheet, size, capture }) {
   await control('trial-tool').selectOption('masc_transition')
   assert.equal(await control('trial-goal').inputValue(), 'review-chain')
   await control('trial-run').click()
-  await results.locator('[data-effect="outside"]').waitFor()
+  await results.locator('[data-skip="goal_mismatch"]').waitFor()
   await results.locator('[data-effect="wake"]').waitFor()
   assert.equal(audits.length, 1)
   assert.deepEqual(audits[0].body.sample, { from: request, actor: null, tool_name: 'masc_transition', goal_id: 'review-chain' })

@@ -120,17 +120,27 @@ let observation (decision : Engine.dispatched_effect) =
   let cables = List.map (fun id -> `String id) (Engine.effect_cables decision) in
   `Assoc (("kind", `String kind) :: ("cables", `List cables) :: receiver)
 
-let decide ~owner {rosters; pending; eval_gate; goal_id = _} patch event =
-  let decisions = Engine.step_trigger ~patches:[patch] ~rosters
-    ~owner_of_subject:(fun ~subject_key:_ -> owner)
-    ~eval_gate ~group_scan:(scan rosters pending)
-    ~goal_links:(P.goal_links event) (P.envelope event)
+let decide ~source ~owner {rosters; pending; eval_gate; goal_id = _} (patch : T.patch_doc) event =
+  let run (step : 'result Engine.routing_step) =
+    step ~patches:[patch] ~rosters ~owner_of_subject:(fun ~subject_key:_ -> owner)
+      ~eval_gate ~group_scan:(scan rosters pending)
+      ~goal_links:(P.goal_links event) (P.envelope event)
   in
-  `List (List.map observation decisions)
+  let decisions = run Engine.step_trigger in
+  let preview = run (Engine.preview_step ~source) in
+  let observed = List.map observation decisions in
+  if not (List.equal Yojson.Safe.equal observed (List.map observation preview.effects)) then
+    failwith ("Explaining the trial changed delivery in " ^ patch.id);
+  let affected = List.concat_map Engine.effect_cables decisions in
+  List.iter (fun (id, (_ : Engine.skip_reason)) ->
+    if not patch.enabled || List.mem id affected
+       || not (List.exists (fun (c : Patchbay_signal.cable) -> String.equal id c.id) patch.cables)
+    then failwith ("Invalid skip in " ^ patch.id ^ " on " ^ id)) preview.skipped;
+  `List observed
 
 let trial ~owner scene (draft : T.patch_doc) address =
-  let decide = decide ~owner scene in
   let source = or_fail address (F.parse_out_jack address) in
+  let decide = decide ~source:source.owner ~owner scene in
   let event = example scene source in
   let envelope = P.envelope event in
   if not (Patchbay_signal.out_port_matches_fact source.port envelope.fact

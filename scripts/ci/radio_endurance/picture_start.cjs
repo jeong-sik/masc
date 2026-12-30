@@ -78,7 +78,7 @@ async function run(browser,engine,mode,delay,trial,side){
   const page=await ctx.newPage()
   page.on("websocket",socket=>sample.sockets.push(new URL(socket.url()).pathname))
   page.on("pageerror",e=>sample.errors.push(e.message.slice(0,250)))
-  const query=mode==="mini"?"&mini=1&video=auto":mode==="manual"||mode==="audio"?"":"&video=auto"
+  const query=mode==="popup"?"&mini=1":mode==="mini"?"&mini=1&video=auto":mode==="manual"||mode==="audio"?"":"&video=auto"
   stamp=performance.now()
   await page.goto(address+"/?ch=main"+query,{waitUntil:"domcontentloaded"})
   sample.hints=await page.evaluate(()=>Boolean(document.createElement("link").relList.supports?.("modulepreload")))
@@ -111,7 +111,14 @@ async function run(browser,engine,mode,delay,trial,side){
     assert.equal(await page.isVisible("#studio-screen"),false)
   }
   sample.started=await page.evaluate(()=>window.starts)
-  assert.equal(sample.started,0)
+  sample.tuned=await page.evaluate(()=>window.RadioPlayer.isTuned())
+  if(["mini","popup"].includes(mode)){
+    assert.equal(sample.tuned,true)
+    assert(sample.started<=1)
+  }else{
+    assert.equal(sample.tuned,false)
+    assert.equal(sample.started,0)
+  }
   assert.deepEqual(sample.sockets,[])
   assert.deepEqual(sample.denied,[])
   assert(sample.providers.length<=1)
@@ -139,10 +146,10 @@ async function main(){
          if(report.failures.length>=6)throw Error("Six failed visits")
        }
       }
-      for(const mode of ["audio","mini","denied"])await run(browser,engine,mode,0,0,"after")
+      for(const mode of ["audio","mini","popup","denied"])for(const side of ["before","after"])await run(browser,engine,mode,0,0,side)
     }finally{await browser.close()}
   }
-  assert.equal(report.checks.length,81)
+  assert.equal(report.checks.length,96)
   assert.deepEqual(report.failures,[])
  }finally{await persist();lines.close()}
 }

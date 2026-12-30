@@ -792,9 +792,8 @@ let test_ordinary_commits scenario () =
         match scenario with
         | `Append ->
           (* Receiving an identical notice twice must not break the chain. *)
-          Commits.notify_ordinary ~keepers_dir ~keeper_id
-            ~previous:(Some (start.revision, start.after)) ~revision:next.revision
-            ~line:(Committed next);
+          Commits.notify_retained ~keepers_dir ~keeper_id
+            ~before:(start.revision, start.after) ~after:(next.revision, next.after);
           ignore (add initial)
         | `Restored ->
           ignore (write (Retract { id = Types.memory_id_of_claim initial; reason = "correction" }));
@@ -804,9 +803,8 @@ let test_ordinary_commits scenario () =
           Commits.notify_committed { keepers_dir; keeper_id; store = Ordinary; revision = next.revision }
         | `Gap ->
           (* A delayed notice cannot bridge a missing transition. *)
-          Commits.notify_ordinary ~keepers_dir ~keeper_id
-            ~previous:(Some (next.revision, start.basis)) ~revision:(next.revision + 1)
-            ~line:(Committed { next with basis = start.basis; revision = next.revision + 1 }))
+          Commits.notify_retained ~keepers_dir ~keeper_id
+            ~before:(next.revision, start.basis) ~after:(next.revision + 1, next.after))
       else if scenario <> `Append then
         check_withdrawal base_path Curator.Input_committed "input_committed";
       search_answer (fun _ -> ["Harbor"]) subjects

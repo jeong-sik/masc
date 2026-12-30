@@ -38,11 +38,11 @@ val subscribe_with_retention : (event -> retained option -> unit) -> (unit -> un
     [before] matches it exactly. No input can be inferred from a wake.
     [None] requires invalidating a dependent in-flight request. *)
 
-val notify_ordinary :
-  keepers_dir:string -> keeper_id:string -> previous:snapshot option -> revision:int ->
-  line:Librarian_log.line -> unit
-(** The Librarian writer announces the installed revision with the log
-    line it has just committed. Opening and recovery provide no continuity. *)
+val notify_retained :
+  keepers_dir:string -> keeper_id:string -> before:snapshot -> after:snapshot -> unit
+(** Only the ordinary writer can attest that the installed rewrite kept
+    all prior facts. Adjacent versions with different digests are required.
+    Opening and recovery use [notify_committed]. *)
 
 val notify_committed : event -> unit
 (** Called by snapshot persistence owners only, after a successful authoritative

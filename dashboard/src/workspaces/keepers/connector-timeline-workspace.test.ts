@@ -1932,7 +1932,8 @@ describe('Keeper workspace connector timeline', () => {
   })
 
   it('keeps matching Keeper tools available when a device also matches the query', async () => {
-    const catalog = vi.fn((_url: URL) => Response.json({
+    const catalog = vi.fn((url: URL) => Response.json({
+      keeper: url.searchParams.get('keeper'),
       providers: [
         { provider: 'googledocs', provider_label: 'Google Docs', attached: false },
         { provider: 'shortcut', provider_label: 'Shortcut', attached: false },
@@ -2077,7 +2078,7 @@ describe('Keeper workspace connector timeline', () => {
 
   it('looks up first connections only for the selected Keeper and retires results on switch', async () => {
     vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({ byKeeper: new Map() }))
-    const catalog = vi.fn((url: URL) => Response.json({ providers: url.searchParams.get('keeper') === 'art'
+    const catalog = vi.fn((url: URL) => Response.json({ keeper: url.searchParams.get('keeper'), providers: url.searchParams.get('keeper') === 'art'
       ? [{ provider: 'slack', provider_label: 'Slack', attached: false }]
       : [{ provider: 'googledrive', provider_label: 'Google Drive', attached: false }] }))
     network({ catalog })

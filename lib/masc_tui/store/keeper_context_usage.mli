@@ -26,7 +26,9 @@ val request_input : Turn_record.usage -> int option
 
 val cache_hit_ratio : Turn_record.usage -> float option
 (** A fraction of inclusive input. The caller labels a turn total separately.
-    Reads are usable independently of writes. *)
+    A request requires measured input. The client turn total carries its
+    own denominator even when there is no request provenance. Reads are
+    usable independently of writes. *)
 
 val plain_rate_counts : Turn_record.usage -> (int * int) option
 (** Input and output for a measured request with zero reported reads and

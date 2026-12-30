@@ -46,7 +46,14 @@ function unknownReason(record: TurnRecordEntry): string {
     case 'measured_request':
       if (record.input_tokens === 0) return '측정된 입력이 0토큰입니다.'
       return '같은 범위의 입력과 캐시 읽기 수치가 필요합니다.'
-    case undefined: return '요청별 입력 사용량이 보고되지 않았습니다.'
+    case undefined:
+      switch (record.usage_scope) {
+        case 'turn_total': return record.input_tokens === 0
+          ? '턴 전체 입력이 0토큰입니다.' : '같은 턴의 입력 합계와 캐시 읽기 합계가 필요합니다.'
+        case 'per_request': return '요청별 입력 사용량이 보고되지 않았습니다.'
+        case 'conversation_cumulative': return '대화 누계에서 이 턴의 캐시 비율을 구할 수 없습니다.'
+        case 'unavailable': return '사용량의 집계 범위를 확인할 수 없습니다.'
+      }
   }
 }
 

@@ -6,3 +6,6 @@
 - Turn records preserve independently reported counts. Session and turn
   totals no longer claim to be measured requests. The final stop reason
   survives even if the intermediate callback was absent.
+- The terminal, Keeper chat and Patchbay recognize both generations of
+  client turn totals. Debug charts show a separate weighted average for
+  requests and client turns when both occur in one history.

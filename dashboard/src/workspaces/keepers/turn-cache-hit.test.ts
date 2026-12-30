@@ -59,6 +59,7 @@ describe('turn-cache-hit', () => {
     // Official-client turn_total (Claude Code / Codex) reports weighted cache hit across sub-requests
     const turnTotalHit = computeTurnCacheHit(makeRecord({
       usage_scope: 'turn_total',
+      input_provenance: undefined,
       input_tokens: 200_000,
       cache_read_input_tokens: 150_000,
       cache_creation_input_tokens: undefined,
@@ -89,8 +90,8 @@ describe('turn-cache-hit', () => {
     expect(formatTurnCacheHitChipLabel(computeTurnCacheHit(full)!)).toContain('100%')
     const series = buildTurnCacheHitSeries([partial, high, full])
     expect(series.data[1]?.[0]).toBe(hit.hitPct)
-    expect(series.avgHitPct).toBeLessThan(100)
-    expect(series.avgHitPct).toBeGreaterThan(hit.hitPct)
+    expect(series.averages[0]?.avgHitPct).toBeLessThan(100)
+    expect(series.averages[0]?.avgHitPct).toBeGreaterThan(hit.hitPct)
   })
 
   it('retains reported zero counts without inventing a ratio or missing writes', () => {
@@ -122,15 +123,14 @@ describe('turn-cache-hit', () => {
 
   it('only pairs cache reads with measured input, including explicit zero reads', () => {
     const recorded = makeRecord({ cache_read_input_tokens: 0, cache_creation_input_tokens: undefined })
-    const other = (['context_estimate', 'agent_held_context', undefined] as const).flatMap(input_provenance =>
+    const other = (['context_estimate', 'agent_held_context'] as const).flatMap(input_provenance =>
       (['per_request', 'turn_total'] as const).map(usage_scope =>
         makeRecord({ usage_scope, input_provenance, input_tokens: 200_000 })))
+    other.push(makeRecord({ input_provenance: undefined }))
     for (const r of other) expect(computeTurnCacheHit(r)).toBeNull()
     expect(computeTurnCacheHit(recorded)?.hitPct).toBe(0)
     const series = buildTurnCacheHitSeries([recorded, ...other])
-    expect(series.sampleCount).toBe(1)
-    expect(series.scopeKind).toBe('per_request')
-    expect(series.avgHitPct).toBe(0)
+    expect(series.averages).toEqual([{ scope: 'per_request', sampleCount: 1, avgHitPct: 0 }])
   })
 
   it('classifies tone bands and builds 60-turn cache hit series with weighted average', () => {
@@ -149,34 +149,33 @@ describe('turn-cache-hit', () => {
       [1_800_000_100, 1_800_000_200, 1_800_000_300],
       [50, 90, null],
     ])
-    expect(built.sampleCount).toBe(2)
-    expect(built.avgHitPct).toBe(70)
-    expect(built.scopeKind).toBe('per_request')
+    expect(built.averages).toEqual([{ scope: 'per_request', sampleCount: 2, avgHitPct: 70 }])
 
     // Post-reset turns (lower absolute_turn with newer ts) stay chronologically ordered,
     // duplicate timestamps are nudged strictly ascending, and every scope aggregates
     // the cache-read and inclusive-input totals before dividing.
     const mixed = buildTurnCacheHitSeries([
       makeRecord({ absolute_turn: 99, ts: 1_800_000_100, usage_scope: 'per_request', input_tokens: 10_000, cache_read_input_tokens: 2_000, cache_creation_input_tokens: 0 }),
-      makeRecord({ absolute_turn: 1, ts: 1_800_000_200, usage_scope: 'turn_total', input_tokens: 1_000_000, cache_read_input_tokens: 800_000, cache_creation_input_tokens: undefined }),
+      makeRecord({ absolute_turn: 1, ts: 1_800_000_200, usage_scope: 'turn_total', input_provenance: undefined, input_tokens: 1_000_000, cache_read_input_tokens: 800_000, cache_creation_input_tokens: undefined }),
       makeRecord({ absolute_turn: 2, ts: 1_800_000_200, usage_scope: 'turn_total', input_tokens: 1_000_000, cache_read_input_tokens: 800_000, cache_creation_input_tokens: undefined }),
     ])
     expect(mixed.data[0]).toEqual([1_800_000_100, 1_800_000_200, 1_800_000_200.001])
     expect(mixed.data[1]).toEqual([20, 80, 80])
-    expect(mixed.scopeKind).toBe('mixed')
-    // (2,000 + 800,000 + 800,000) / (10,000 + 1,000,000 + 1,000,000)
-    expect(mixed.avgHitPct).toBeCloseTo(79.7014925373, 8)
+    expect(mixed.averages).toEqual([
+      { scope: 'per_request', sampleCount: 1, avgHitPct: 20 },
+      { scope: 'turn_total', sampleCount: 2, avgHitPct: 80 },
+    ])
 
     const rounding = buildTurnCacheHitSeries([
       makeRecord({ absolute_turn: 1, ts: 1_800_000_100, input_tokens: 1, cache_read_input_tokens: 1, cache_creation_input_tokens: 0 }),
       makeRecord({ absolute_turn: 2, ts: 1_800_000_200, input_tokens: 8, cache_read_input_tokens: 1, cache_creation_input_tokens: 0 }),
     ])
     expect(rounding.data[1]).toEqual([100, 12.5])
-    expect(rounding.avgHitPct).toBeCloseTo(22.22222222, 7)
+    expect(rounding.averages[0]?.avgHitPct).toBeCloseTo(22.22222222, 7)
 
     expect(buildTurnCacheHitSeries([
       makeRecord({ usage_scope: 'conversation_cumulative' }),
-    ])).toEqual({ data: [[], []], avgHitPct: null, sampleCount: 0, scopeKind: null })
+    ])).toEqual({ data: [[], []], averages: [] })
 
     const indexed = indexTurnCacheHitsByRef([
       { diff_vs_prev: null, record: makeRecord({ turn_ref: 'trace-1#10', cache_read_input_tokens: 82_000 }) },

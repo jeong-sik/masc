@@ -6,9 +6,9 @@
  * never eagerly pulls the lazy debug companion chunk.
  *
  * Honesty contract (`lib/types/runtime_usage_scope.mli`):
- * - Only measured input can be paired with cache counters. Estimates, held
- *   context and records predating input provenance have no proven denominator.
- * - `per_request`: the last reported request (`cache_read / input`).
+ * - A per-request ratio pairs the last measured request with its own reads.
+ *   Held context, estimates and requests missing provenance are ineligible.
+ * - A client turn total supplies its own denominator without request provenance.
  * - `turn_total`: weighted cache hit across the requests of one official-client
  *   turn (`sum(cache_read) / sum(input)`). Clearly labelled as turn-total scope.
  * - `conversation_cumulative` and `unavailable`: always `null` (never fabricated).
@@ -16,12 +16,12 @@
 
 import type uPlot from 'uplot'
 import type { TurnRecordEntry, TurnRecordRow } from '../../api/dashboard-turn-records'
+import { reportedInputScope, type ReportedInputScope } from '../../lib/turn-usage-scope'
 import { isCount } from '../../lib/type-guards'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { turnChartWindow } from './turn-chart-window'
 
-export type TurnCacheHitScope = 'per_request' | 'turn_total'
-export type TurnCacheHitSeriesScopeKind = TurnCacheHitScope | 'mixed' | null
+export type TurnCacheHitScope = ReportedInputScope
 
 export interface TurnCacheHitMetric {
   readonly hitPct: number
@@ -66,9 +66,9 @@ export function cacheInputCounts(record: {
 }
 
 export function measuredCacheCounts(record: TurnRecordEntry | null | undefined) {
-  if (record?.input_provenance !== 'measured_request') return null
-  const scope = record.usage_scope
-  if (scope !== 'per_request' && scope !== 'turn_total') return null
+  if (!record) return null
+  const scope = reportedInputScope(record.usage_scope, record.input_provenance)
+  if (scope === null) return null
   const counts = cacheInputCounts(record)
   if (!counts) return null
   return {
@@ -135,49 +135,34 @@ export function indexTurnCacheHitsByRef(rows: readonly TurnRecordRow[]): Readonl
   return map
 }
 
-/**
- * Builds 60-turn `uPlot.AlignedData` for Per-Turn Cache Hit % (`0..100`).
- * Orders chronologically by timestamp (post-reset safe) and enforces strictly
- * ascending x values for uPlot. `avgHitPct` always sums cache-read and
- * inclusive-input tokens before dividing, including mixed request/turn scopes.
- * `scopeKind` still records whether the source scopes were mixed.
- */
+interface ScopedAverage {
+  readonly scope: TurnCacheHitScope
+  readonly sampleCount: number
+  readonly avgHitPct: number | null
+}
+
+/** Preserve the timeline order. Each weighted average describes either
+ * reported requests or whole client turns, even in a mixed history. */
 export function buildTurnCacheHitSeries(records: readonly TurnRecordEntry[]): {
   readonly data: uPlot.AlignedData
-  readonly avgHitPct: number | null
-  readonly sampleCount: number
-  readonly scopeKind: TurnCacheHitSeriesScopeKind
+  readonly averages: readonly ScopedAverage[]
 } {
   const xs: number[] = []
   const ys: (number | null)[] = []
-  let weightedRead = 0
-  let weightedInput = 0
-  let sampleCount = 0
-  let hasPerRequest = false
-  let hasTurnTotal = false
-
-  for (const { x, record: r } of turnChartWindow(records)) {
-    const hit = computeTurnCacheHit(r)
+  const totals = new Map<TurnCacheHitScope, { read: number; input: number; samples: number }>()
+  for (const { x, record } of turnChartWindow(records)) {
+    const hit = computeTurnCacheHit(record)
     xs.push(x)
-    ys.push(hit ? hit.hitPct : null)
-    if (hit) {
-      weightedRead += hit.cacheRead
-      weightedInput += hit.inputTokens
-      sampleCount += 1
-      if (hit.scope === 'per_request') hasPerRequest = true
-      else hasTurnTotal = true
-    }
+    ys.push(hit?.hitPct ?? null)
+    if (!hit) continue
+    const group = totals.get(hit.scope) ?? { read: 0, input: 0, samples: 0 }
+    group.read += hit.cacheRead
+    group.input += hit.inputTokens
+    group.samples += 1
+    totals.set(hit.scope, group)
   }
-
-  if (sampleCount === 0) {
-    return { data: [[], []], avgHitPct: null, sampleCount: 0, scopeKind: null }
-  }
-  const scopeKind: TurnCacheHitSeriesScopeKind =
-    hasPerRequest && hasTurnTotal
-      ? 'mixed'
-      : hasPerRequest
-        ? 'per_request'
-        : 'turn_total'
-  const avgHitPct = cacheReadPercent(weightedRead, weightedInput)
-  return { data: [xs, ys], avgHitPct, sampleCount, scopeKind }
+  const averages = Array.from(totals, ([scope, { read, input, samples }]) => ({
+    scope, sampleCount: samples, avgHitPct: cacheReadPercent(read, input),
+  }))
+  return { data: averages.length ? [xs, ys] : [[], []], averages }
 }

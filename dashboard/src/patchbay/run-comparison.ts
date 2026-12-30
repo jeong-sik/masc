@@ -1,4 +1,6 @@
 import type { TurnApprovals } from '../api/patchbay-turn-approvals'
+import { reportedInputScope } from '../lib/turn-usage-scope'
+import { isCount } from '../lib/type-guards'
 import type { PassageAttempt, PassageTurnHistory } from './cable-passages'
 import type { TurnCalls } from './passage-evidence'
 import { overlapOfDelegates, type RunContext, type TurnComposition } from './run-context'
@@ -105,9 +107,10 @@ export function sameBody(a: RunSample, b: RunSample) {
 export function comparableUsage(a: RunSample, b: RunSample) {
   const left = a.usage
   const right = b.usage
-  return !!left?.model && left.model === right?.model && left.scope === right.scope
-    && (left.scope === 'per_request' || left.scope === 'turn_total')
-    && left.provenance === 'measured_request' && right.provenance === 'measured_request'
+  if (!left?.model?.trim() || !right || left.model !== right.model
+    || !isCount(left.input) || !isCount(right.input)) return false
+  const scope = reportedInputScope(left.scope, left.provenance)
+  return scope !== null && scope === reportedInputScope(right.scope, right.provenance)
 }
 
 export function matchingBlocks(a?: TurnComposition['blocks'], b?: TurnComposition['blocks']) {

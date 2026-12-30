@@ -566,7 +566,6 @@ describe('the debug companion', () => {
           absolute_turn: 2,
           ts: ts2,
           usage_scope: 'turn_total',
-          input_provenance: 'measured_request',
           input_tokens: 200_000,
           output_tokens: 2_000,
           cache_read_input_tokens: 120_000,

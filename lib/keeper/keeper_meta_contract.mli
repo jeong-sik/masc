@@ -56,8 +56,11 @@ val with_last_reported_usage :
   observed_at:float ->
   usage_metrics
 (** Save one complete provider-reported pair and compute the total from it.
-    A partial request, an estimate or a session occupancy leaves the last
-    complete observation and its timestamp together. *)
+    The pair can describe a measured request, a client turn total or a
+    conversation counter. These fields do not store the scope. For request
+    size or context occupancy use the scoped turn record.
+    A partial observation, an estimate or a session occupancy leaves the
+    last complete pair and its timestamp together. *)
 
 (** {1 Agent runtime state record} *)
 

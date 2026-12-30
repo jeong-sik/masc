@@ -103,6 +103,18 @@ describe('isolated policy comparisons on recorded work', () => {
     for (const change of [{ scope: 'turn_total' }, { provenance: 'context_estimate' }, { model: 'local' }] as const) {
       expect(comparableUsage(base, { ...base, usage: { ...base.usage!, ...change } })).toBe(false)
     }
+    const total = summarizeRun(source, { ...context, record: {
+      ...context.record!, usage_scope: 'turn_total', input_provenance: undefined,
+    } })
+    expect(comparableUsage(total, total)).toBe(true)
+    expect(comparableUsage(total, base)).toBe(false)
+    const withTotal = (change: Partial<NonNullable<RunSample['usage']>>) =>
+      ({ ...total, usage: { ...total.usage!, ...change } })
+    expect(comparableUsage(total, withTotal({ provenance: 'measured_request' }))).toBe(true)
+    for (const change of [{ input: undefined }, { model: 'other' }, { provenance: 'agent_held_context' },
+      { provenance: 'context_estimate' }, { scope: 'conversation_cumulative' }] as const) {
+      expect(comparableUsage(total, withTotal(change))).toBe(false)
+    }
     const original = base.usage!.blocks
     const missingBlocks = summarizeRun(source, { ...context, record: { ...context.record!, blocks: [] } })
     expect(missingBlocks.usage?.bytes).toBeNull()

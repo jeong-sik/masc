@@ -991,6 +991,51 @@ let test_update_locked_round_trip () =
     Alcotest.(check json) "reloaded ledger matches locked update"
       (Ledger.to_json saved) (Ledger.to_json loaded))
 
+let test_locked_assignment_destinations () =
+  let require = function Ok v -> v | Error e -> Alcotest.fail e in
+  let make selected rows =
+    Ledger.prepare ~selected rows |> Result.map_error Ledger.apply_error_to_string |> require in
+  let base_path = Filename.temp_dir "workspace-ledger-result" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let creator = pending "north" "The gate opens at noon" in
+  let file : Ledger.pending_fact =
+    { fact = source_ref "south" "hours.md" creator.claim; claim = creator.claim } in
+  let aside = pending "east" "An unrelated question" in
+  let plan = make [creator; file; aside]
+      [ { Ledger.fact = file.fact; decision = Ledger.Join_new_claim creator.fact }
+      ; { Ledger.fact = creator.fact; decision = Ledger.Create_claim creator.claim }
+      ; { Ledger.fact = aside.fact; decision = Ledger.Exclude "out of scope" } ] in
+  let saved, changes = Ledger.apply_plan_locked ~base_path plan |> require in
+  let stored = Ledger.load ~base_path |> require in
+  Alcotest.check json "the result is the saved snapshot" (Ledger.to_json stored) (Ledger.to_json saved);
+  let claim_id = match changes with
+    | [ Ledger.Claim_created (source, claim); Fact_excluded { fact; reason }; Claim_joined (proof, joined) ] ->
+      Alcotest.(check bool) "the source identities stayed attached" true
+        (source = creator.fact && fact = aside.fact && proof = file.fact);
+      Alcotest.(check bool) "the reason came from the disposition" true
+        (Ledger.disposition stored fact = Some (Ledger.Excluded reason));
+      Alcotest.(check bool) "the file already supports both reported stages" true
+        (claim = joined && claim.stage = Ledger.Crystallized && claim.support_count = 2
+         && Ledger.claim_provenance stored ~claim_id:claim.claim_id = Some claim);
+      claim.claim_id
+    | _ -> Alcotest.fail "missing resolved assignments" in
+  let extra = pending "west" "Opens at twelve" in
+  let join = make [extra] [{ Ledger.fact = extra.fact; decision = Ledger.Join_claim claim_id }] in
+  let latest, joined = Ledger.apply_plan_locked ~base_path join |> require in
+  (match joined with
+   | [Ledger.Claim_joined (fact, entry)] ->
+     Alcotest.(check bool) "an existing destination reflects the latest join" true
+       (fact = extra.fact && entry.claim_id = claim_id && entry.support_count = 3)
+   | _ -> Alcotest.fail "missing join");
+  let another = pending "north" "A new decision" in
+  let stale = make [another; extra]
+      [ { Ledger.fact = another.fact; decision = Ledger.Create_claim another.claim }
+      ; { Ledger.fact = extra.fact; decision = Ledger.Join_claim claim_id } ] in
+  Alcotest.(check bool) "a stale plan supplies no partial results" true
+    (Result.is_error (Ledger.apply_plan_locked ~base_path stale));
+  let after = Ledger.load ~base_path |> require in
+  Alcotest.check json "no earlier row was saved" (Ledger.to_json latest) (Ledger.to_json after)
+
 let test_group_identity_follows_sources_and_never_reuses_a_live_group () =
   let first = pending "north" "Open at noon" in
   let second = pending "south" "Opens at 12" in
@@ -1201,6 +1246,8 @@ let () =
             test_selected_decisions_update_one_durable_ledger
         ; Alcotest.test_case "locked update persists atomically" `Quick
             test_update_locked_round_trip
+        ; Alcotest.test_case "locked assignments resolve their saved groups" `Quick
+            test_locked_assignment_destinations
         ; Alcotest.test_case "a group follows the founding sources and preserves a survivor" `Quick
             test_group_identity_follows_sources_and_never_reuses_a_live_group
         ; Alcotest.test_case "unselected or incomplete answers fail closed" `Quick

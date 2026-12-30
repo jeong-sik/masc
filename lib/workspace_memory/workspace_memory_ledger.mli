@@ -306,6 +306,20 @@ val apply_plan : t -> plan -> (t, apply_error) result
     A new group gets a stable id from its founding sources, independent of
     description and answer order. Later joins or departures keep that id. *)
 
+type applied_assignment = private
+  | Claim_created of fact_ref * claim_provenance
+  | Claim_joined of fact_ref * claim_provenance
+  | Conflict_created of { fact : fact_ref; conflict_id : string; description : string }
+  | Conflict_joined of { fact : fact_ref; conflict_id : string }
+  | Fact_excluded of { fact : fact_ref; reason : string }
+
+val apply_plan_locked :
+  base_path:string -> plan -> (t * applied_assignment list, string) result
+(** Check the plan on the locked ledger, resolve each assignment against
+    the resulting snapshot, then save. The caller gets the same order as
+    {!assignments} and final group stages only after the save succeeds.
+    The caller still owns the separate log commit. *)
+
 val apply : t -> selected:pending_fact list -> assignment list -> (t, apply_error) result
 (** Apply exactly one decision for each selected changed fact. No unselected
     fact can be changed. Repeated or missing decisions, invalid references,

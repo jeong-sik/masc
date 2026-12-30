@@ -347,85 +347,49 @@ let log_entries_of_reconciliation (detailed : Ledger.detailed_reconciliation) =
   retracted @ shrank @ dissolved @ carried
 ;;
 
-let log_entries_of_assignments ~ledger (assignments : Ledger.assignment list) =
-  let find_claim_id fact =
-    match Ledger.disposition ledger fact with
-    | Some (Ledger.Claim_member id) -> Some id
-    | Some (Ledger.Conflict_member _ | Ledger.Excluded _) | None -> None
-  in
-  let find_conflict_id fact =
-    match Ledger.disposition ledger fact with
-    | Some (Ledger.Conflict_member id) -> Some id
-    | Some (Ledger.Claim_member _ | Ledger.Excluded _) | None -> None
-  in
-  let claim_entry ~kind_label ~summary_fn ~extra_fields (a : Ledger.assignment) =
-    let fact_json = Ledger.fact_ref_to_json a.fact in
-    let claim_id_opt = find_claim_id a.fact in
-    let target_id = Option.value ~default:"claim" claim_id_opt in
-    let stage_fields =
-      match Option.bind claim_id_opt (fun id -> Ledger.claim_provenance ledger ~claim_id:id) with
-      | Some (p : Ledger.claim_provenance) ->
-        [ "stage", `String (Ledger.corroboration_stage_to_string p.stage) ]
-      | None -> []
-    in
-    ( "claim:" ^ target_id
-    , summary_fn target_id
+let log_entries_of_assignments changes =
+  let claim kind fact (entry : Ledger.claim_provenance) summary extra =
+    ( "claim:" ^ entry.claim_id
+    , summary
     , `Assoc
-        ([ "kind", `String kind_label
-         ; "claim_id", `String target_id
-         ; "fact", fact_json
-         ]
-         @ stage_fields
-         @ extra_fields) )
+        ([ "kind", `String kind
+         ; "claim_id", `String entry.claim_id
+         ; "fact", Ledger.fact_ref_to_json fact
+         ; "stage", `String (Ledger.corroboration_stage_to_string entry.stage)
+         ] @ extra) )
   in
-  let conflict_entry ~kind_label ~summary_fn ~extra_fields (a : Ledger.assignment) =
-    let fact_json = Ledger.fact_ref_to_json a.fact in
-    let target_id = Option.value ~default:"conflict" (find_conflict_id a.fact) in
-    ( "conflict:" ^ target_id
-    , summary_fn target_id
+  let conflict kind fact id summary extra =
+    ( "conflict:" ^ id
+    , summary
     , `Assoc
-        ([ "kind", `String kind_label
-         ; "conflict_id", `String target_id
-         ; "fact", fact_json
-         ]
-         @ extra_fields) )
+        ([ "kind", `String kind
+         ; "conflict_id", `String id
+         ; "fact", Ledger.fact_ref_to_json fact
+         ] @ extra) )
   in
   List.map
-    (fun (a : Ledger.assignment) ->
-       match a.decision with
-       | Ledger.Create_claim text ->
-         claim_entry
-           ~kind_label:"claim_created"
-           ~summary_fn:(fun id -> Printf.sprintf "Created claim %s: %s" id text)
-           ~extra_fields:[ "claim", `String text ]
-           a
-       | Ledger.Join_claim _ | Ledger.Join_new_claim _ ->
-         claim_entry
-           ~kind_label:"claim_joined"
-           ~summary_fn:(fun id -> Printf.sprintf "Joined claim %s" id)
-           ~extra_fields:[]
-           a
-       | Ledger.Create_conflict desc ->
-         conflict_entry
-           ~kind_label:"conflict_created"
-           ~summary_fn:(fun id -> Printf.sprintf "Created conflict %s: %s" id desc)
-           ~extra_fields:[ "description", `String desc ]
-           a
-       | Ledger.Join_conflict _ | Ledger.Join_new_conflict _ ->
-         conflict_entry
-           ~kind_label:"conflict_joined"
-           ~summary_fn:(fun id -> Printf.sprintf "Joined conflict %s" id)
-           ~extra_fields:[]
-           a
-       | Ledger.Exclude reason ->
-         ( "excluded"
-         , Printf.sprintf "Excluded fact (%s)" reason
-         , `Assoc
-             [ "kind", `String "fact_excluded"
-             ; "reason", `String reason
-             ; "fact", Ledger.fact_ref_to_json a.fact
-             ] ))
-    assignments
+    (function
+      | Ledger.Claim_created (fact, entry) ->
+        claim "claim_created" fact entry
+          (Printf.sprintf "Created claim %s: %s" entry.claim_id entry.claim)
+          [ "claim", `String entry.claim ]
+      | Ledger.Claim_joined (fact, entry) ->
+        claim "claim_joined" fact entry (Printf.sprintf "Joined claim %s" entry.claim_id) []
+      | Ledger.Conflict_created { fact; conflict_id; description } ->
+        conflict "conflict_created" fact conflict_id
+          (Printf.sprintf "Created conflict %s: %s" conflict_id description)
+          [ "description", `String description ]
+      | Ledger.Conflict_joined { fact; conflict_id } ->
+        conflict "conflict_joined" fact conflict_id (Printf.sprintf "Joined conflict %s" conflict_id) []
+      | Ledger.Fact_excluded { fact; reason } ->
+        ( "excluded"
+        , Printf.sprintf "Excluded fact (%s)" reason
+        , `Assoc
+            [ "kind", `String "fact_excluded"
+            ; "reason", `String reason
+            ; "fact", Ledger.fact_ref_to_json fact
+            ] ))
+    changes
 ;;
 
 type idle_checkpoint = unit ref
@@ -650,12 +614,8 @@ let record_answer ~base_path plan =
       ~author:"workspace-memory-curator"
       ~expected_changes:(List.length assignments)
       ~apply_and_entries:(fun () ->
-        let* applied_ledger =
-          Ledger.update ~base_path (fun latest ->
-            Ledger.apply_plan latest plan
-            |> Result.map_error Ledger.apply_error_to_string)
-        in
-        Ok (applied_ledger, log_entries_of_assignments ~ledger:applied_ledger assignments)))
+        let+ applied_ledger, changes = Ledger.apply_plan_locked ~base_path plan in
+        applied_ledger, log_entries_of_assignments changes))
 ;;
 
 (* Keep the first refusal across the seat race, dispatch and return. A

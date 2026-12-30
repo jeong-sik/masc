@@ -1,4 +1,3 @@
 ### Changed
 
-- The Sandboxes screen and a Keeper's own page read its internet access from the Keeper's file each time they are opened or refreshed. They showed what was last measured, up to 15 seconds old, so a change made in the settings showed late.
-- Saving a Keeper's settings on the dashboard refreshes the sandbox screens that other people have open.
+- The Sandboxes screen and a Keeper's own page show the internet access that the Keeper's file says when they are read, and not what was last measured. A change made anywhere on the dashboard shows at once, also on the sandbox screens that other people have open. A Firecracker row on this host still shows the access of its running guest.

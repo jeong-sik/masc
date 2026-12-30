@@ -32,6 +32,14 @@ export interface FleetReading {
   readonly mayRead: boolean
   readonly read: Observed<SandboxFleetRead>
   readonly again: () => Promise<unknown>
+  /** Reads what was changed from here. Unlike `again` it waits for a read that is out and does not cancel it, so that
+   *  each of several changes in a row ends with a read of its own. */
+  readonly afterChange: () => Promise<unknown>
+}
+
+function readAfterChange(): Promise<unknown> {
+  resourceCache.invalidateKey(SANDBOXES_KEY)
+  return loadFleet('mount')
 }
 
 export function useSandboxFleet(): FleetReading {
@@ -57,7 +65,7 @@ export function useSandboxFleet(): FleetReading {
 
   const again = useCallback(() => loadFleet('manual'), [])
   const data = mayRead && read.kind === 'value' ? read.data : null
-  return { fleet: data !== null && !('observation' in data) ? data : null, mayRead, read, again }
+  return { fleet: data !== null && !('observation' in data) ? data : null, mayRead, read, again, afterChange: readAfterChange }
 }
 
 /** What stands in place of the screen while there is nothing to draw from. */

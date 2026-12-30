@@ -479,13 +479,13 @@ let host_storage ~base_path =
   Keeper_disk_pressure.(measure ~masc_root () |> observation_to_json)
 
 let current ~base_path snap =
-  let profiles = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
+  let profiles = Keeper_types_profile.read_available_keeper_profile_snapshot ~base_path in
   (* A row whose file cannot be read, or names another sandbox by now, keeps
      what was measured until the next measurement draws that sandbox. *)
   let network_mode keeper ~sandbox ~measured =
-    match read_profile profiles keeper with
+    match Result.bind profiles (fun profiles -> read_profile profiles keeper) with
     | Ok (profile, defaults) when profile = sandbox -> declared_network_mode profile defaults
-    | Ok _ | Error _ -> measured
+    | Ok _ | Error (_ : string) -> measured
   in
   let microvm guest =
     match Keeper_microvm_backend.of_string guest.mg_backend with

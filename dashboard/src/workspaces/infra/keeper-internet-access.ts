@@ -59,18 +59,18 @@ interface Screen {
   readonly setSaving: Dispatch<SetStateAction<Saving>>
 }
 
-/** The notice of how each Keeper's last choice went, on whichever screen. The next one takes its place, and its way
- *  back with it. */
+/** The notice of how each Keeper's last choice went, on whichever screen. */
 const notices = new Map<string, number>()
 
 function tell(keeper: string, ...notice: Parameters<typeof pushShellToast>): void {
-  const earlier = notices.get(keeper)
-  if (earlier !== undefined) dismissShellToast(earlier)
   notices.set(keeper, pushShellToast(...notice))
 }
 
 async function change(screen: Screen, keeper: string, from: NetworkMode, to: NetworkMode): Promise<void> {
   const session = currentSessionEpoch()
+  // Its way back leads to before this change.
+  const earlier = notices.get(keeper)
+  if (earlier !== undefined) dismissShellToast(earlier)
   screen.setSaving((now) => new Map(now).set(keeper, to))
   const written = await writeInternetAccess(keeper, from, to)
   await screen.reread()

@@ -25,6 +25,8 @@ describe('internet access changed from the list of sandboxes', () => {
   const originalFetch = globalThis.fetch
   /** What each Keeper's file says, which is what the server answers. */
   let files: Record<string, string>
+  /** What the list that is read next waits for. */
+  let late: Promise<void> | undefined
 
   beforeEach(() => {
     bumpSessionEpoch()
@@ -33,6 +35,7 @@ describe('internet access changed from the list of sandboxes', () => {
     resetRelayEnvironmentForTest()
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
+    late = undefined
     files = { apple: 'none', listed: 'policy', micro: 'none', fire: 'inherit', dock: 'inherit' }
     fetchSchema.mockReset().mockImplementation(async (target: string) => {
       const keeper = target.replace('keeper:', '')
@@ -62,7 +65,7 @@ describe('internet access changed from the list of sandboxes', () => {
       const said = (keeper: string) => files[keeper]!.trim().toLowerCase()
       const guest = (keeper: string, backend: string) =>
         ({ keeper, backend, guest_name: `vm-${keeper}`, presence: 'running', network_mode: said(keeper) })
-      return answer(sandboxesFleetFromLegacy({
+      const list = sandboxesFleetFromLegacy({
         probe_state: { kind: 'fresh', measured_at_unix: 1_760_000_000 },
         summary: { ssh_keepers: 0 },
         shim_parity: { status: 'matched' },
@@ -72,7 +75,9 @@ describe('internet access changed from the list of sandboxes', () => {
           { ...guest('fire', 'firecracker'), network_mode: 'none' },
         ],
         docker_keepers: [{ keeper: 'dock', network_mode: said('dock') }],
-      }))
+      })
+      await late
+      return answer(list)
     }) as typeof fetch
   })
 
@@ -148,9 +153,40 @@ describe('internet access changed from the list of sandboxes', () => {
     act(() => first.action!.run())
     await vi.waitFor(() => expect(files.apple).toBe('none'))
     // The new notice takes the place of the one that was answered.
-    await vi.waitFor(() => expect(shellToasts.value[0]?.id).not.toBe(first.id))
-    expect(shellToasts.value).toHaveLength(1)
+    await vi.waitFor(() => expect(shellToasts.value).toHaveLength(1))
+    expect(shellToasts.value[0]!.id).not.toBe(first.id)
     expect(await isOpen('apple')).toBe(false)
+  })
+
+  it('offers no way back while the next press is being saved', async () => {
+    const { press } = open()
+    await press('apple')
+    await vi.waitFor(() => expect(shellToasts.value).toHaveLength(1))
+    postPatch.mockImplementationOnce(() => new Promise(() => {}))
+    await press('apple')
+    expect(shellToasts.value).toHaveLength(0)
+  })
+
+  it('keeps showing each of several changes made in a row', async () => {
+    const { toggle, isOpen, press } = open()
+    await toggle('apple')
+    let arrive = () => {}
+    late = new Promise((resolve) => { arrive = resolve })
+    await press('apple')
+    await vi.waitFor(() => expect(files.apple).toBe('inherit'))
+    await press('dock')
+    await vi.waitFor(() => expect(files.dock).toBe('none'))
+    // Neither list has come yet: the one that was read for the first change is not given up for the second.
+    await act(async () => {})
+    expect(await isOpen('apple')).toBe(true)
+    expect(await isOpen('dock')).toBe(false)
+
+    await act(async () => arrive())
+    for (const keeper of ['apple', 'dock']) {
+      await vi.waitFor(async () => expect((await toggle(keeper)).getAttribute('aria-busy')).toBe('false'))
+    }
+    expect(await isOpen('apple')).toBe(true)
+    expect(await isOpen('dock')).toBe(false)
   })
 
   it('writes over nothing that changed since the row was read, and shows what the file says', async () => {

@@ -957,4 +957,34 @@ describe('the webhook drawer', () => {
     expect(cmdPre?.getAttribute('role')).toBe('group')
     expect(cmdPre?.getAttribute('aria-label')).toContain('브리지 실행 명령')
   })
+
+  it('yields Escape to a foreground native <dialog open> and self-dismisses once it closes', async () => {
+    const onDrawerClose = vi.fn()
+    const view = render(html`
+      <div>
+        <${PatchbayWebhooksDrawer}
+          open=${true}
+          declarations=${[]}
+          loading=${false}
+          error=${null}
+          selectedInstallationId=${null}
+          onSelectInstallation=${vi.fn()}
+          onClose=${onDrawerClose}
+          onRefreshAll=${vi.fn()}
+        />
+        <dialog open=${true} data-testid="fg-native-dialog">
+          <button type="button">확인</button>
+        </dialog>
+      </div>
+    `)
+
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
+    expect(onDrawerClose).not.toHaveBeenCalled()
+
+    view.getByTestId('fg-native-dialog').removeAttribute('open')
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape', repeat: true }) })
+    expect(onDrawerClose).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
+    expect(onDrawerClose).toHaveBeenCalledTimes(1)
+  })
 })

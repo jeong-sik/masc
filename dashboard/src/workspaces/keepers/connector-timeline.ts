@@ -8,6 +8,7 @@ import {
 import { html } from '../../lib/html'
 import { NAV_ACCESS_COPY, resolveCopy } from '../../lib/copy'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import type { ConnectorTimelineTarget } from '../../routes/paths'
 import { changeRecovery, serviceKey, type ConnectorChanges } from './connector-change-feed'
 import { ChangeManager } from './connector-change-panel'
@@ -543,7 +544,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event)) return
       if (isEditableTarget(event.target) || isInteractiveControl(event.target)) return
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (hasOpenModalDialog()) return
 
       // Alt+ArrowUp / Alt+ArrowDown jumps between sticky day headers.
       if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey

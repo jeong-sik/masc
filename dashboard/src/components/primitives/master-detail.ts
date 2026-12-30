@@ -38,6 +38,7 @@ import {
 } from 'react'
 import { tCommon } from '../../lib/copy'
 import { isEditableTarget, isUnmodifiedKeyDown } from '../../lib/keyboard'
+import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import { EmptyState } from '../common/feedback-state'
 import { SplitHandle, useSplitSize } from './split-handle'
 
@@ -269,8 +270,8 @@ export function MasterDetail(props: MasterDetailProps) {
       const master = masterRef.current
       const target = event.target
       if (!master || !(target instanceof Element) || target.closest('.md-detail') !== detailRef.current
-        || isEditableTarget(target) || eventIn(event, '[role="menu"], [role="listbox"], [role="dialog"]')
-        || document.querySelector('[aria-modal="true"]')) return
+        || isEditableTarget(target) || eventIn(event, '[role="menu"], [role="listbox"], [role="dialog"], dialog[open]')
+        || hasOpenModalDialog() || document.querySelector('[aria-modal="true"]')) return
       event.preventDefault()
       const masterHidden = getComputedStyle(master).visibility === 'hidden'
       returningByEscape.current = masterHidden

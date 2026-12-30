@@ -106,8 +106,13 @@ function ReviewSheet(props: Props & {
   const comparingSaved = opened.version.kind === 'base' || opened.version.kind === 'previous'
   const resetToSaved = opened.version.kind === 'base'
   return html`
-    <dialog ref=${dialog} className="pb-sheet-backdrop" aria-label="패치 버전 비교"
-      onKeyDown=${(event: KeyboardEvent) => { if (isDismissEscape(event.nativeEvent)) event.stopPropagation() }}
+    <dialog ref=${dialog} className="pb-sheet-backdrop" role="dialog" aria-modal="true" aria-label="패치 버전 비교"
+      onKeyDown=${(event: KeyboardEvent) => {
+        if (!isDismissEscape(event.nativeEvent)) return
+        event.stopPropagation()
+        event.preventDefault()
+        if (!event.repeat) close()
+      }}
       onCancel=${(event: SyntheticEvent) => { event.preventDefault(); close() }}>
       <div ref=${panel} tabIndex=${-1} className="pb-role-sheet pb-plan-sheet">
         <header>

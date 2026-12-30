@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
+import { MasterDetail } from '../../components/primitives/master-detail'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { AddonWorkshop, workshopDecisions } from './addon-workshop'
@@ -367,4 +368,52 @@ it('surfaces stale, missing and oversized previews and refuses mismatched or cor
     expect(screen.queryByTitle('전체 페이지 미리보기')).toBeNull()
     close()
   }
+})
+
+it('closes PageDialog on Escape without leaving MasterDetail detail pane and restores focus to opener on close and Escape/cancel', async () => {
+  const { container } = render(html`
+    <${MasterDetail}
+      master=${html`<button type="button">항목 목록</button>`}
+      detail=${mount()}
+      hasSelection=${true}
+      selectionKey="one"
+      linkedKey="one"
+      masterLabel="설치 목록"
+      detailLabel="설치 상세"
+    />
+  `)
+  const split = container.querySelector('.md-split')!
+  expect(split.getAttribute('data-pane')).toBe('detail')
+
+  const trigger = screen.getByRole('button', { name: '전체 페이지 미리보기' })
+  trigger.focus()
+  fireEvent.click(trigger)
+  const dialog = screen.getByRole('dialog', { name: '페이지 미리보기' })
+  expect(dialog.getAttribute('aria-modal')).toBe('true')
+  await openFrame()
+
+  // IME composition Escape must not close PageDialog or flip MasterDetail.
+  fireEvent.keyDown(dialog, { key: 'Escape', isComposing: true })
+  expect(screen.queryByRole('dialog', { name: '페이지 미리보기' })).not.toBeNull()
+  expect(split.getAttribute('data-pane')).toBe('detail')
+
+  // Normal Escape closes only PageDialog, keeps MasterDetail on detail, and restores focus to trigger.
+  fireEvent.keyDown(dialog, { key: 'Escape' })
+  expect(screen.queryByRole('dialog', { name: '페이지 미리보기' })).toBeNull()
+  expect(split.getAttribute('data-pane')).toBe('detail')
+  expect(document.activeElement).toBe(trigger)
+
+  // Closing via 닫기 button restores focus to trigger.
+  fireEvent.click(trigger)
+  await openFrame()
+  close()
+  expect(screen.queryByRole('dialog', { name: '페이지 미리보기' })).toBeNull()
+  expect(document.activeElement).toBe(trigger)
+
+  // Closing via native cancel event restores focus to trigger.
+  fireEvent.click(trigger)
+  await openFrame()
+  fireEvent(screen.getByRole('dialog', { name: '페이지 미리보기' }), new Event('cancel', { cancelable: true }))
+  expect(screen.queryByRole('dialog', { name: '페이지 미리보기' })).toBeNull()
+  expect(document.activeElement).toBe(trigger)
 })

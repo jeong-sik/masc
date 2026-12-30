@@ -16,6 +16,7 @@ import type { WorkspaceInspectPayload } from '../types'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessAdmin, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
+import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import { pictureChoice } from '../../lib/user-prefs'
 import { useDisplayedPicture } from '../../lib/workspace-picture'
 import { isMobileViewport } from '../../shell/shell-state'
@@ -321,7 +322,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
-      if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (hasOpenModalDialog()) return
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key === '.') {
         e.preventDefault()
         toggleCompanion()

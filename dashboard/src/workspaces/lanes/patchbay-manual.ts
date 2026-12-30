@@ -116,7 +116,7 @@ function ManualDialog({ first, close: unmount, focusAfter }: {
     if (!event.repeat) close()
   }
   return html`
-    <dialog className="pb-sheet-backdrop" aria-label="패치베이 사용 매뉴얼" ref=${dialog}
+    <dialog className="pb-sheet-backdrop" role="dialog" aria-modal="true" aria-label="패치베이 사용 매뉴얼" ref=${dialog}
       onKeyDown=${keyboard} onCancel=${(event: SyntheticEvent) => { event.preventDefault(); close() }}>
       <div className="pb-role-sheet pb-manual-sheet" tabIndex=${-1} ref=${panel}>
         <div className="pb-header-line">

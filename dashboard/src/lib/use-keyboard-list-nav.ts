@@ -28,6 +28,7 @@ import {
   isUnmodifiedKeyDown,
   type KeyEvent,
 } from './keyboard'
+import { hasOpenModalDialog } from './list-keyboard-shortcuts'
 
 export interface UseKeyboardListNavOptions<T> {
   readonly items: readonly T[]
@@ -198,7 +199,7 @@ export function useKeyboardListNav<T>(options: UseKeyboardListNavOptions<T>): Us
   useEffect(() => {
     if (!listenOnWindow || disabled) return
     const listener = (event: KeyboardEvent) => {
-      if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) {
+      if (hasOpenModalDialog()) {
         return
       }
       handleKeyEvent(event)

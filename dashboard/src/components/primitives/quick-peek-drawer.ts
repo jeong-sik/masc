@@ -11,6 +11,7 @@ import { type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffec
 import { deepestActiveElement } from '../../lib/focus-scope'
 import { useFocusScope } from '../../lib/use-focus-scope'
 import { isEditableTarget } from '../../lib/keyboard'
+import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import { isMobileViewport } from '../../shell/shell-state'
 import { SplitHandle, useSplitSize } from './split-handle'
 
@@ -119,12 +120,7 @@ export function QuickPeekDrawer(props: QuickPeekDrawerProps) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') {
-        if (typeof document !== 'undefined') {
-          const otherModalOpen = Array.from(
-            document.querySelectorAll('[role="dialog"][aria-modal="true"]'),
-          ).some((el) => el !== drawerRef.current)
-          if (otherModalOpen) return
-        }
+        if (hasOpenModalDialog(undefined, { excluding: drawerRef.current })) return
         event.preventDefault()
         event.stopPropagation()
         onCloseRef.current()
@@ -134,12 +130,7 @@ export function QuickPeekDrawer(props: QuickPeekDrawerProps) {
         if (isEditableTarget(event.target)) {
           return
         }
-        if (typeof document !== 'undefined') {
-          const otherModalOpen = Array.from(
-            document.querySelectorAll('[role="dialog"][aria-modal="true"]'),
-          ).some((el) => el !== drawerRef.current)
-          if (otherModalOpen) return
-        }
+        if (hasOpenModalDialog(undefined, { excluding: drawerRef.current })) return
         event.preventDefault()
         toggleWide()
       }

@@ -19,6 +19,7 @@ import { html } from '../../lib/html'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { canRestoreFocus } from '../../lib/focus-scope'
 import { isDismissEscape, isEditableTarget, isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
+import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
   useCallback,
@@ -1404,7 +1405,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       if (event.defaultPrevented || isImeComposing(event)) return
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
       if (isEditableTarget(event.target)) return
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (hasOpenModalDialog()) return
       if (filteredEntries.length === 0) return
 
       const inList = event.target instanceof Element && Boolean(event.target.closest('.vlist'))

@@ -100,6 +100,7 @@ import {
   type VerificationListRead,
 } from './goals-tab-reads'
 import { isDismissEscape, isEditableTarget, isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
+import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 
 interface GoalListRead {
@@ -868,7 +869,7 @@ export function GoalsTab(props: GoalsTabProps) {
       if (event.defaultPrevented || isImeComposing(event)) return
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
       if (isEditableTarget(event.target)) return
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (hasOpenModalDialog()) return
       if (filteredGoals.length === 0) return
 
       const currentIdx = selectedGoal ? filteredGoals.findIndex((g) => g.id === selectedGoal.id) : -1

@@ -4,6 +4,7 @@
 import { html } from '../../lib/html'
 import { canRestoreFocus, deepestActiveElement } from '../../lib/focus-scope'
 import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
+import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import { connectorTimelinePath } from '../../routes/paths'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { Activity, Copy, Plus, Radio, RefreshCw, Sparkles, Webhook, X, Zap } from 'lucide-react'
@@ -239,11 +240,8 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
-      if (!isDismissEscape(event)) return
-      const otherModalOpen = Array.from(
-        document.querySelectorAll('[role="dialog"][aria-modal="true"]'),
-      ).some((el) => el !== drawerRef.current)
-      if (otherModalOpen) return
+      if (event.repeat || !isDismissEscape(event)) return
+      if (hasOpenModalDialog(undefined, { excluding: drawerRef.current })) return
       const activeEl = document.activeElement
       if (
         activeEl instanceof HTMLInputElement

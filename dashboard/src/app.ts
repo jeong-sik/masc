@@ -44,6 +44,7 @@ import { isServerAway, serverBoot } from './core/server-boot'
 import { askServerBoot, startServerBootWatch } from './core/server-boot-watch'
 import { releaseAllViewStreams } from './core/view-stream-slot'
 import { isEditableTarget, isImeComposing, isNonEditableKeyCode } from './lib/keyboard'
+import { hasOpenModalDialog } from './lib/list-keyboard-shortcuts'
 import {
   KEEPER_NAV_GROUPS,
   TRUNK_NAV,
@@ -835,10 +836,10 @@ export function App(): ReactElement {
       if (shouldBootstrapCommandPaletteShortcut(event, false)) {
         event.preventDefault()
         // A native modal makes the rest of the document, including the palette, inert.
-        if (document.querySelector('dialog[open][aria-modal="true"]')) return
+        if (document.querySelector('dialog[open]')) return
         if (
           !commandPaletteOpen.peek() &&
-          (shortcutHelpOpen.peek() || document.querySelector('[role="dialog"][aria-modal="true"]'))
+          (shortcutHelpOpen.peek() || hasOpenModalDialog())
         ) {
           return
         }
@@ -848,7 +849,7 @@ export function App(): ReactElement {
 
       if (mod && !event.altKey && !event.shiftKey && lower === 't') {
         if (commandPaletteOpen.peek()) return
-        if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) return
+        if (hasOpenModalDialog()) return
         if (toggleQueueContextOverlay()) event.preventDefault()
         return
       }
@@ -864,13 +865,13 @@ export function App(): ReactElement {
           toggleShortcutHelp()
           return
         }
-        if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) return
+        if (hasOpenModalDialog()) return
         event.preventDefault()
         toggleShortcutHelp()
         return
       }
 
-      if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (hasOpenModalDialog()) return
 
       if (!event.shiftKey && (event.key === '[' || isNonEditableKeyCode(event, 'BracketLeft'))) {
         if (cycleWorkspaceSubtab(-1)) event.preventDefault()

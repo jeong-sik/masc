@@ -22,6 +22,7 @@ import {
   isEditableTarget,
   isUnmodifiedKeyDown,
 } from '../../lib/keyboard'
+import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchInput } from '../../lib/shortcut-search'
 
 const COMPOSITE_WIDGET_SELECTOR = [
@@ -39,11 +40,11 @@ const INTERACTIVE_ACTIVATION_SELECTOR = 'button, a, summary, [role="button"], [r
 
 function isBlockedContext(target: EventTarget | null): boolean {
   if (isEditableTarget(target)) return true
-  if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]') !== null) {
+  if (hasOpenModalDialog()) {
     return true
   }
   if (target instanceof Element) {
-    if (target.closest('[role="dialog"], [aria-modal="true"]') !== null) return true
+    if (target.closest('[role="dialog"], [aria-modal="true"], dialog[open]') !== null) return true
     if (target.closest(COMPOSITE_WIDGET_SELECTOR) !== null) return true
   }
   return false

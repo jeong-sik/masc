@@ -84,6 +84,7 @@ import { assignedWords } from './keeper-model-words'
 import { ModelParts } from './model-parts'
 import { isWaitingUnavailable, waitingCountParts } from './turn-context'
 import { isImeComposing } from '../../lib/keyboard'
+import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import {
   DEBUG_FOLD_LABEL,
   formatDueAt,
@@ -254,12 +255,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') {
-        if (typeof document !== 'undefined') {
-          const otherModalOpen = Array.from(
-            document.querySelectorAll('[role="dialog"][aria-modal="true"]'),
-          ).some((el) => el !== deleteModalRef.current)
-          if (otherModalOpen) return
-        }
+        if (hasOpenModalDialog(undefined, { excluding: deleteModalRef.current })) return
         event.preventDefault()
         event.stopPropagation()
         closeDeleteModal()

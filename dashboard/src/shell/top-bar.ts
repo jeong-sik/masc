@@ -45,6 +45,7 @@ import {
 } from '../core/observer'
 import { apiMutate } from '../core/transport'
 import { focusNavigationControl, isDismissEscape } from '../lib/keyboard'
+import { hasOpenModalDialog } from '../lib/list-keyboard-shortcuts'
 import { NAV_ACCESS_COPY, NAV_SUBTAB_COPY, currentUiLang, resolveCopy } from '../lib/copy'
 import {
   KEEPER_NAV_GROUPS,
@@ -202,7 +203,7 @@ function AccountWorkspaceSwitcher(): ReactElement {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') {
-        if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        if (hasOpenModalDialog()) {
           return
         }
         event.preventDefault()
@@ -434,7 +435,7 @@ function ProvenancePill({ besideRef }: { readonly besideRef: RefObject<HTMLButto
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') {
-        if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        if (hasOpenModalDialog()) {
           return
         }
         event.preventDefault()

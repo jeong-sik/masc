@@ -5,6 +5,7 @@ import { subscribeObserverResync } from '../../../core/observer'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../../lib/copy'
 import { formatDateTimeKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
+import { isDismissEscape } from '../../../lib/keyboard'
 import { PICTURE_NAMES, pictureId, type PictureId } from '../../../lib/picture-names'
 import { pictureChoice, reducedMotion } from '../../../lib/user-prefs'
 import { useDisplayedPicture } from '../../../lib/workspace-picture'
@@ -72,7 +73,10 @@ function Contents({ book, pages, page, open }: {
       onClick=${() => setShown(!shown)}><${List} size=${16} aria-hidden="true" />목차</button>
     ${shown && html`<section className="cb-contents" id=${id} aria-label="헌법 목차"
       onKeyDown=${(e: KeyboardEvent) => {
-        if (e.key === 'Escape') dismiss()
+        if (!isDismissEscape(e)) return
+        e.preventDefault()
+        e.stopPropagation()
+        dismiss()
       }}>
     <input type="search" aria-label="조항 찾기" placeholder="조문, 작성자, 사유, 근거, ID" value=${query} autoFocus
       onChange=${(event: ChangeEvent<HTMLInputElement>) => setQuery(event.currentTarget.value)} />

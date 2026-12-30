@@ -129,7 +129,7 @@ function TurnScene({ keeper, turn, canReadChat, fact }: {
   const later = captured !== null && latest !== null && latest > captured
   return html`<section className="km-scene" aria-label=${`${turn.absolute_turn}턴의 대화`}>
     <details className="km-times">
-      <summary>기록 시각${later && html`<span>이 턴을 조립한 뒤에 기록된 기억입니다.</span>`}</summary>
+      <summary>기록 시각${later && html`<span>최근 기록이 이 턴의 조립 시각보다 늦습니다.</span>`}</summary>
       <dl>
         <dt>턴 조립</dt><dd>${recordedTime(turn.captured_at)}</dd>
         ${fact && html`<${Fragment}><dt>현재 기억의 첫 기록</dt><dd>${recordedTime(fact.first_seen)}</dd>

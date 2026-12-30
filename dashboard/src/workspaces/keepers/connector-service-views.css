@@ -29,17 +29,17 @@
 }
 .connector-layout svg { max-width: 100%; max-height: 15rem; width: auto; height: auto; background: var(--bg-1); }
 .connector-layout figcaption { color: var(--fg-2); font-size: var(--fs-12); }
-.connector-results[data-service="sentry"] { --source-color: light-dark(#7752c4, #c7acff); }
-.connector-results[data-service="datadog"] { --source-color: light-dark(#7045ae, #c6a3fc); }
-.connector-results[data-service="daw"] { --source-color: light-dark(#167d70, #6aceb6); }
-.connector-results[data-service="daw"] .connector-row:nth-child(3n + 2) { --source-color: light-dark(#7752c4, #c7acff); }
-.connector-results[data-service="daw"] .connector-row:nth-child(3n) { --source-color: light-dark(#2469b1, #89bcff); }
+.connector-results[data-service="sentry"] { --source-color: light-dark(oklch(0.501 0.171 295), oklch(0.798 0.118 299)); }
+.connector-results[data-service="datadog"] { --source-color: light-dark(oklch(0.493 0.161 299), oklch(0.780 0.129 302)); }
+.connector-results[data-service="daw"] { --source-color: light-dark(oklch(0.477 0.085 182), oklch(0.784 0.101 176)); }
+.connector-results[data-service="daw"] .connector-row:nth-child(3n + 2) { --source-color: light-dark(oklch(0.501 0.171 295), oklch(0.798 0.118 299)); }
+.connector-results[data-service="daw"] .connector-row:nth-child(3n) { --source-color: light-dark(oklch(0.486 0.133 253), oklch(0.785 0.110 256)); }
 .connector-results .connector-timeline span {
-  background: color-mix(in srgb, var(--source-color) 20%, var(--bg-1));
+  background: color-mix(in oklch, var(--source-color) 20%, var(--bg-1));
   border-color: var(--source-color);
 }
-.connector-results[data-service="spotify"] { --source-color: light-dark(#11713d, #77dfa1); }
-.connector-results[data-service="applemusic"] { --source-color: light-dark(#c32451, #ff90aa); }
+.connector-results[data-service="spotify"] { --source-color: light-dark(oklch(0.474 0.118 153), oklch(0.825 0.132 156)); }
+.connector-results[data-service="applemusic"] { --source-color: light-dark(oklch(0.512 0.193 11), oklch(0.779 0.136 6)); }
 .connector-index {
   min-width: 1.8rem;
   line-height: 1.8;

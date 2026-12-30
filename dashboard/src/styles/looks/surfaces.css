@@ -100,7 +100,7 @@
 
 /* Phones have no rail. Give the space left between the account and actions
    to the picture. It can shrink to zero when status alerts need that space. */
-:root[data-dashboard-look] .ap-shell[data-mobile="true"] .ap-topbar-left:where(:not(:has(+ .ap-mobile-subtabs))) {
+:root[data-dashboard-look]:where([data-mobile="true"]) .ap-topbar-left:where(:not(:has(+ .ap-mobile-subtabs))) {
   flex: 1 0 auto;
   gap: 0;
 
@@ -116,12 +116,12 @@
   }
 }
 
-:root[data-dashboard-look] .ap-shell[data-mobile="true"] .ap-stage::before {
+:root[data-dashboard-look]:where([data-mobile="true"]) .ap-stage::before {
   width: 100%;
   opacity: 0.18;
 }
 
-:root[data-dashboard-look] .ap-shell[data-mobile="true"] {
+:root[data-dashboard-look]:where([data-mobile="true"]) {
   --look-banner: var(--look-panel), var(--bg-2);
   --look-watermark: var(--look-panel), var(--bg-1);
 }
@@ -141,11 +141,11 @@
 /* Paper and ink remain legible without translucency or the decorative layer. */
 @media (prefers-reduced-transparency: reduce), print {
   :root[data-dashboard-look] .ap-stage::before,
-  :root[data-dashboard-look] .ap-shell[data-mobile="true"] .ap-topbar-left::after,
+  :root[data-dashboard-look]:where([data-mobile="true"]) .ap-topbar-left::after,
   :root[data-dashboard-look] .dl-vignette { display: none; }
 
   :root[data-dashboard-look],
-  :root[data-dashboard-look] .ap-shell[data-mobile="true"] {
+  :root[data-dashboard-look]:where([data-mobile="true"]) {
     --look-banner: initial;
     --look-watermark: initial;
   }

@@ -59,12 +59,16 @@
 }
 .cc-panel summary { color: var(--info-fg); cursor: pointer; padding-block: var(--sp-2); font-size: var(--fs-13); }
 .cc-panel details[open] { padding-bottom: var(--sp-2); }
-.cc-panel .cc-body .cc-submit, .cc-panel .cc-body .cc-submit:enabled:hover {
+.cc-panel .cc-body .cc-submit {
   background: var(--info-fg);
   color: var(--bg-1);
   font-weight: 650;
+  transition: background-color var(--t-fast) var(--ease);
 }
-.cc-panel .cc-body .cc-submit:enabled:hover { filter: brightness(1.1); }
+.cc-panel .cc-body .cc-submit:enabled:hover {
+  background: color-mix(in oklch, var(--info-fg) 88%, var(--fg-1));
+  color: var(--bg-1);
+}
 .cc-panel .cc-body .cc-submit:disabled { opacity: .55; cursor: default; }
 .cc-panel [role="alert"] { color: var(--err-fg); font-size: var(--fs-13); }
 .cc-feeds { list-style: none; padding: 0; margin: var(--sp-4) 0 0; }

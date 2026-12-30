@@ -2524,11 +2524,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
         </div>
       `}
       ${isAdmin && (subscriptionNotice.publishedRevision || subscriptionNotice.failure) && html`
-        <div role="alert" className="ap-error" style=${{ flexShrink: 0 }}>
-          ${subscriptionNotice.failure && html`<span>${subscriptionNotice.failure}</span>`}
-          ${subscriptionNotice.publishedRevision && html`<span>
-            구독 변경이 적용됐지만 디스크 반영을 확인하지 못했습니다. 다음 저장이 성공하면 그때의 구독 설정이 디스크에 반영됩니다.
-          </span>`}
+        <div className="ap-error wka-h" style=${{ flexShrink: 0 }}>
+          <span role="alert">
+            ${subscriptionNotice.failure && html`<span>${subscriptionNotice.failure}</span>`}
+            ${subscriptionNotice.publishedRevision && html`<span>
+              구독 변경이 적용됐지만 디스크 반영을 확인하지 못했습니다. 다음 저장이 성공하면 그때의 구독 설정이 디스크에 반영됩니다.
+            </span>`}
+          </span>
           ${subscriptionNotice.publishedRevision && subscriptionConfig?.sourceRevision === subscriptionNotice.publishedRevision
             && subscriptionsObs.kind === 'value' && !subscriptionsObs.stale && !subscriptionsObs.refreshError
             && html`<button type="button" className="btn-ghost" disabled=${subscriptionsSaving}

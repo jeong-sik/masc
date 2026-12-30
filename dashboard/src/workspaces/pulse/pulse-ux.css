@@ -9,7 +9,7 @@
   min-width: 0;
   padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--bg-2);
   color: var(--fg-1);
   font-size: var(--fs-12);
@@ -79,6 +79,7 @@
   font-weight: 500;
   cursor: pointer;
   user-select: none;
+  transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
 }
 
 .pulse-raw-diag-summary:hover {
@@ -127,5 +128,16 @@
     align-items: center;
     min-height: var(--mobile-touch-target-min);
     touch-action: manipulation;
+  }
+}
+
+@media (forced-colors: active) {
+  .pulse-attn-target:focus-visible,
+  .pulse-raw-diag-summary:focus-visible {
+    outline-color: Highlight;
+  }
+
+  .pulse-attn-summary[data-tone] {
+    border-color: Highlight;
   }
 }

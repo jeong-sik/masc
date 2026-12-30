@@ -1,6 +1,6 @@
 /* First-class Webhook cards & inline Patchbay Webhook drawer */
 .pb-strip-card--webhook {
-  border-color: color-mix(in srgb, var(--pb-blue) 45%, var(--pb-hairline-strong));
+  border-color: color-mix(in oklch, var(--pb-blue) 45%, var(--pb-hairline-strong));
 }
 .pb-strip-card--webhook .pb-kicker {
   display: inline-flex;
@@ -31,9 +31,9 @@
   font-weight: var(--chip-font-weight);
   line-height: var(--chip-h);
 }
-.pb-wh-badge[data-tone="ok"] { color: var(--ok-fg); background: color-mix(in srgb, var(--ok-fg) 12%, transparent); }
-.pb-wh-badge[data-tone="warn"] { color: var(--warn-fg); background: color-mix(in srgb, var(--warn-fg) 14%, transparent); }
-.pb-wh-badge[data-tone="err"] { color: var(--err-fg); background: color-mix(in srgb, var(--err-fg) 14%, transparent); }
+.pb-wh-badge[data-tone="ok"] { color: var(--ok-fg); background: color-mix(in oklch, var(--ok-fg) 12%, transparent); }
+.pb-wh-badge[data-tone="warn"] { color: var(--warn-fg); background: color-mix(in oklch, var(--warn-fg) 14%, transparent); }
+.pb-wh-badge[data-tone="err"] { color: var(--err-fg); background: color-mix(in oklch, var(--err-fg) 14%, transparent); }
 .pb-wh-badge[data-tone="idle"] { color: var(--fg-3); background: var(--bg-2); }
 .pb-wh-proto-tag {
   display: inline-block;
@@ -66,8 +66,8 @@
   gap: var(--sp-1);
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--pb-blue) 40%, var(--line-2));
-  background: color-mix(in srgb, var(--pb-blue) 8%, var(--bg-1));
+  border: 1px solid color-mix(in oklch, var(--pb-blue) 40%, var(--line-2));
+  background: color-mix(in oklch, var(--pb-blue) 8%, var(--bg-1));
   color: var(--pb-blue);
   font-size: var(--fs-11);
   font-weight: 600;
@@ -75,15 +75,15 @@
   align-self: flex-start;
 }
 .pb-wh-card-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--pb-blue) 16%, var(--bg-1));
+  background: color-mix(in oklch, var(--pb-blue) 16%, var(--bg-1));
 }
 .pb-wh-card-btn--poke {
-  border-color: color-mix(in srgb, var(--ok-fg) 45%, var(--line-2));
-  background: color-mix(in srgb, var(--ok-fg) 10%, var(--bg-1));
+  border-color: color-mix(in oklch, var(--ok-fg) 45%, var(--line-2));
+  background: color-mix(in oklch, var(--ok-fg) 10%, var(--bg-1));
   color: var(--ok-fg);
 }
 .pb-wh-card-btn--poke:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ok-fg) 18%, var(--bg-1));
+  background: color-mix(in oklch, var(--ok-fg) 18%, var(--bg-1));
 }
 .pb-wh-card-btn:disabled {
   opacity: 0.55;
@@ -101,8 +101,8 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.pb-wh-btn-count[data-tone="ok"] { color: var(--ok-fg); background: color-mix(in srgb, var(--ok-fg) 14%, transparent); }
-.pb-wh-btn-count[data-tone="err"] { color: var(--err-fg); background: color-mix(in srgb, var(--err-fg) 14%, transparent); }
+.pb-wh-btn-count[data-tone="ok"] { color: var(--ok-fg); background: color-mix(in oklch, var(--ok-fg) 14%, transparent); }
+.pb-wh-btn-count[data-tone="err"] { color: var(--err-fg); background: color-mix(in oklch, var(--err-fg) 14%, transparent); }
 
 .pb-wh-drawer {
   container: signal-setup / inline-size;
@@ -111,7 +111,7 @@
   gap: var(--sp-2);
   padding: var(--sp-3);
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--pb-blue) 40%, var(--pb-hairline-strong));
+  border: 1px solid color-mix(in oklch, var(--pb-blue) 40%, var(--pb-hairline-strong));
   background: var(--pb-surface);
   box-shadow: 0 8px 24px oklch(0 0 0 / 0.12);
 }
@@ -205,7 +205,7 @@
 }
 .pb-wh-tab[data-active="true"] {
   border-color: var(--pb-blue);
-  background: color-mix(in srgb, var(--pb-blue) 10%, var(--bg-1));
+  background: color-mix(in oklch, var(--pb-blue) 10%, var(--bg-1));
   color: var(--fg-1);
   font-weight: 600;
 }

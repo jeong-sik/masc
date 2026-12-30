@@ -88,7 +88,7 @@
   display: grid;
   align-items: end;
   justify-items: center;
-  background: color-mix(in srgb, var(--bg-0) 75%, transparent);
+  background: color-mix(in oklch, var(--bg-0) 75%, transparent);
 }
 .ct-ask-overlay .ct-ask-dialog {
   width: min(100%, 34rem);
@@ -147,7 +147,7 @@
 .ct-ask-dialog button:not(.btn-primary), .ct-ask-bar button { color: var(--info-fg); }
 .ct-ask-dialog button:disabled { opacity: .55; cursor: default; }
 .ct-ask-dialog button:not(.btn-primary):enabled:hover, .ct-ask-bar button:hover { background: var(--bg-3); }
-.ct-ask-bar .ct-ask-open { background: color-mix(in srgb, var(--info-fg) 12%, var(--bg-2)); font-weight: 600; }
+.ct-ask-bar .ct-ask-open { background: color-mix(in oklch, var(--info-fg) 12%, var(--bg-2)); font-weight: 600; }
 .ct-ask-dialog :is(button, textarea, summary):focus-visible,
 .ct-ask-bar button:focus-visible, .ct-approval-head button:focus-visible, .ct-attach input:focus-visible {
   outline: 2px solid var(--focus);
@@ -169,7 +169,7 @@
   margin: 0 0 var(--sp-2) auto;
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
-  background: color-mix(in srgb, var(--info-fg) 12%, var(--bg-1));
+  background: color-mix(in oklch, var(--info-fg) 12%, var(--bg-1));
 }
 .ct-citations, .ct-suggestions { flex-wrap: wrap; gap: var(--sp-1); }
 .ct-citations { justify-content: end; margin-bottom: var(--sp-3); }
@@ -208,11 +208,13 @@
   .ct-approval-head .ct-turn-toggle { gap: var(--sp-1) var(--sp-2); }
   .ct-approval-keeper { margin-inline-start: 0; }
 }
-.ap-shell[data-mobile="true"] .ct-view :is(.ct-attach, .ct-approval-head button, .ct-ask-bar button) {
-  min-height: var(--mobile-touch-target-min);
-  min-width: var(--mobile-touch-target-min);
-  touch-action: manipulation;
+:where(:root[data-mobile="true"]) {
+  .ct-view :is(.ct-attach, .ct-approval-head button, .ct-ask-bar button) {
+    min-height: var(--mobile-touch-target-min);
+    min-width: var(--mobile-touch-target-min);
+    touch-action: manipulation;
+  }
+  .ct-ask-bar { gap: var(--sp-1); }
 }
-.ap-shell[data-mobile="true"] .ct-ask-bar { gap: var(--sp-1); }
 :root[data-mobile="true"] body .ct-ask-overlay textarea { font-size: var(--fs-16); }
 :root[data-mobile="true"] body .ct-ask-overlay summary { display: list-item; line-height: var(--mobile-touch-target-min); }

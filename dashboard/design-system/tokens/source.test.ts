@@ -2,10 +2,12 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { source } from './source'
+import { PICTURE_THEMES, THEMES, type PictureTheme } from '../../src/lib/appearance-names'
 import { contrastRatio, type Rgb } from '../../src/lib/srgb-contrast'
 
 const ALL = [...source.raw, ...source.semantic]
 const shellCss = readFileSync(resolve(__dirname, '../../src/styles/shell.css'), 'utf8')
+const primitivesCss = readFileSync(resolve(__dirname, '../../src/styles/primitives.css'), 'utf8')
 const userPrefsCss = readFileSync(resolve(__dirname, '../../src/styles/user-prefs.css'), 'utf8')
 
 describe('design-system tokens (source.ts)', () => {
@@ -18,9 +20,10 @@ describe('design-system tokens (source.ts)', () => {
 })
 
 function parseOklch(value: string): [number, number, number] {
-  const match = value.match(/^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)$/)
+  const match = value.trim().match(/^oklch\(\s*([\d.]+%?)\s+([\d.]+)\s+([\d.]+)\s*\)$/)
   if (!match) throw new Error(`Expected oklch() token value, got: ${value}`)
-  return [Number(match[1]), Number(match[2]), Number(match[3])]
+  const lightness = match[1]!.endsWith('%') ? parseFloat(match[1]!) / 100 : Number(match[1])
+  return [lightness, Number(match[2]), Number(match[3])]
 }
 
 function oklchToSrgb(value: string): Rgb {
@@ -131,33 +134,121 @@ it('keeps primary, danger, ok, and warn pressed button states distinct from rest
   }
 })
 
-it.each(['dark', 'light', 'high-contrast-dark', 'high-contrast-light'] as const)(
-  'keeps the solid danger button pressed text at >= 4.5:1 AA in %s',
-  (id) => {
-    const foreground = /\.btn-primary\.ap-danger-solid\s*\{[^}]*\bcolor:\s*var\(--([a-z0-9-]+)\)/.exec(shellCss)?.[1]
-    const activeRule = /\.btn-primary\.ap-danger-solid:active[^{]*\{([^}]*)\}/.exec(shellCss)?.[1] ?? ''
-    const mix = /background:\s*color-mix\(in oklch,\s*var\(--([a-z0-9-]+)\)\s+([\d.]+)%,\s*var\(--([a-z0-9-]+)\)\)/.exec(activeRule)
-    if (!foreground || !mix?.[1] || !mix[3]) throw new Error('Missing solid danger button colors in shell.css')
+function parseLookTheme(look: PictureTheme): Record<string, string> {
+  const css = readFileSync(resolve(__dirname, `../../src/styles/looks/${look}/theme.css`), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+  const re = new RegExp(`:root\\[data-dashboard-look="${look}"\\]\\s*\\{([^}]*)\\}`)
+  const body = re.exec(css)?.[1]
+  if (!body) throw new Error(`Missing :root[data-dashboard-look="${look}"] block in looks/${look}/theme.css`)
+  const map: Record<string, string> = {}
+  for (const match of body.matchAll(/--([a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+    map[match[1]!] = match[2]!.trim()
+  }
+  return map
+}
 
-    const theme = source.themes.find((candidate) => candidate.id === id)
-    if (id !== 'dark' && !theme) throw new Error(`Missing theme ${id}`)
-    const lookup = (name: string) => {
-      const token = theme?.tokens.find((t) => t.name === name) ?? ALL.find((t) => t.name === name)
-      if (!token) throw new Error(`Missing ${name} in ${id}`)
-      return token.value
+it('keeps solid danger (rest/hover/pressed), subtle pressed, and ghost pressed buttons at >= 4.5:1 AA under real CSS cascade across all 7 themes & presets', () => {
+  const solidFg = /\.btn-primary\.ap-danger-solid\s*\{[^}]*\bcolor:\s*([^;]+);/.exec(shellCss)?.[1]?.trim()
+  const solidRest = /\.btn-primary\.ap-danger-solid\s*\{[^}]*\bbackground:\s*([^;]+);/.exec(shellCss)?.[1]?.trim()
+  const solidHover = /\.btn-primary\.ap-danger-solid:hover[^{]*\{[^}]*\bbackground:\s*([^;]+);/.exec(shellCss)?.[1]?.trim()
+  const solidActive = /\.btn-primary\.ap-danger-solid:active[^{]*\{[^}]*\bbackground:\s*([^;]+);/.exec(shellCss)?.[1]?.trim()
+  const subtleActiveRule = /\.btn-subtle:active[^{]*\{([^}]*)\}/.exec(primitivesCss)?.[1] ?? ''
+  const subtleActiveBg = /\bbackground:\s*([^;]+);/.exec(subtleActiveRule)?.[1]?.trim()
+  const subtleActiveFg = /\bcolor:\s*([^;]+);/.exec(subtleActiveRule)?.[1]?.trim()
+  const ghostBaseFg = /\.btn-ghost\s*\{[^}]*\bcolor:\s*([^;]+);/.exec(primitivesCss)?.[1]?.trim()
+  const ghostActiveBg = /\.btn-ghost:active[^{]*\{[^}]*\bbackground:\s*([^;]+);/.exec(primitivesCss)?.[1]?.trim()
+  if (!solidFg || !solidRest || !solidHover || !solidActive || !subtleActiveBg || !subtleActiveFg || !ghostBaseFg || !ghostActiveBg) {
+    throw new Error('Missing button state declarations in shell.css or primitives.css')
+  }
+
+  const themeLookups: ReadonlyArray<readonly [string, (name: string) => string]> = [
+    ['dark', makeThemeLookup('dark')],
+    ['light', makeThemeLookup('light')],
+    ['high-contrast-dark', makeThemeLookup('high-contrast-dark')],
+    ['high-contrast-light', makeThemeLookup('high-contrast-light')],
+    ['paper-sepia', makeThemeLookup('light', parseUserPrefsPreset('paper-sepia'))],
+    ['ash', makeThemeLookup('dark', parseUserPrefsPreset('ash'))],
+    ['midnight', makeThemeLookup('dark', parseUserPrefsPreset('midnight'))],
+  ]
+
+  for (const [label, lookup] of themeLookups) {
+    const bg0 = oklchToSrgb(lookup('bg-0'))
+    const fgRgb = resolveColorOverBg(solidFg, bg0, lookup)
+    for (const [state, expr] of [['rest', solidRest], ['hover', solidHover], ['active', solidActive]] as const) {
+      const btnBg = resolveColorOverBg(expr, bg0, lookup)
+      expect(contrastRatio(fgRgb, btnBg), `${label} .ap-danger-solid ${state}`).toBeGreaterThanOrEqual(4.5)
+    }
+    for (const panel of ['bg-0', 'bg-1', 'bg-2'] as const) {
+      const bg = oklchToSrgb(lookup(panel))
+      expect(
+        contrastRatio(resolveColorOverBg(subtleActiveFg, bg, lookup), resolveColorOverBg(subtleActiveBg, bg, lookup)),
+        `${label} .btn-subtle:active on ${panel}`,
+      ).toBeGreaterThanOrEqual(4.5)
+      expect(
+        contrastRatio(resolveColorOverBg(ghostBaseFg, bg, lookup), resolveColorOverBg(ghostActiveBg, bg, lookup)),
+        `${label} .btn-ghost:active on ${panel}`,
+      ).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+})
+
+it('keeps all 14 dashboard looks at >= 4.5:1 AA for text, status, button states, and Keeper chips on bg-0..2', () => {
+  const solidFg = /\.btn-primary\.ap-danger-solid\s*\{[^}]*\bcolor:\s*([^;]+);/.exec(shellCss)?.[1]?.trim()
+  const solidRest = /\.btn-primary\.ap-danger-solid\s*\{[^}]*\bbackground:\s*([^;]+);/.exec(shellCss)?.[1]?.trim()
+  const solidHover = /\.btn-primary\.ap-danger-solid:hover[^{]*\{[^}]*\bbackground:\s*([^;]+);/.exec(shellCss)?.[1]?.trim()
+  const solidActive = /\.btn-primary\.ap-danger-solid:active[^{]*\{[^}]*\bbackground:\s*([^;]+);/.exec(shellCss)?.[1]?.trim()
+  if (!solidFg || !solidRest || !solidHover || !solidActive) {
+    throw new Error('Missing solid danger button colors in shell.css')
+  }
+
+  for (const look of PICTURE_THEMES) {
+    const base = THEMES[look].scheme
+    const lookup = makeThemeLookup(base, parseLookTheme(look))
+    const bg0 = resolveColorOverBg(lookup('bg-0'), [0, 0, 0], lookup)
+    const solidFgRgb = resolveColorOverBg(solidFg, bg0, lookup)
+    for (const [state, expr] of [['rest', solidRest], ['hover', solidHover], ['active', solidActive]] as const) {
+      expect(
+        contrastRatio(solidFgRgb, resolveColorOverBg(expr, bg0, lookup)),
+        `look:${look} .ap-danger-solid ${state}`,
+      ).toBeGreaterThanOrEqual(4.5)
     }
 
-    const [l1, c1, h1] = parseOklch(lookup(mix[1]))
-    const [l2, c2, h2] = parseOklch(lookup(mix[3]))
-    const secondWeight = 1 - Number(mix[2]) / 100
-    const blend = (first: number, second: number) => first + (second - first) * secondWeight
-    // CSS uses the shorter hue arc and borrows the hue of the chromatic color for gray.
-    const hueDelta = ((h2 - h1 + 540) % 360) - 180
-    const hue = c1 === 0 ? h2 : h1 + (c2 === 0 ? 0 : hueDelta * secondWeight)
-    const pressed = oklchChannelsToSrgb(blend(l1, l2), blend(c1, c2), hue)
-    expect(contrastRatio(oklchToSrgb(lookup(foreground)), pressed)).toBeGreaterThanOrEqual(4.5)
-  },
-)
+    for (const panel of ['bg-0', 'bg-1', 'bg-2'] as const) {
+      const bg = resolveColorOverBg(lookup(panel), [0, 0, 0], lookup)
+      for (const fgTok of ['fg-1', 'fg-2', 'fg-3', 'ok-fg', 'warn-fg', 'err-fg', 'info-fg', 'stalled-fg'] as const) {
+        expect(
+          contrastRatio(resolveColorOverBg(lookup(fgTok), bg, lookup), bg),
+          `look:${look} ${fgTok} on ${panel}`,
+        ).toBeGreaterThanOrEqual(4.5)
+      }
+      for (const [fgTok, bgTok] of [
+        ['button-primary-fg', 'button-primary-bg'],
+        ['button-primary-fg', 'button-primary-bg-hover'],
+        ['button-primary-fg', 'button-primary-bg-pressed'],
+        ['button-danger-fg', 'button-danger-bg-hover'],
+        ['button-danger-fg', 'button-danger-bg-pressed'],
+        ['button-ok-fg', 'button-ok-bg-hover'],
+        ['button-ok-fg', 'button-ok-bg-pressed'],
+        ['button-warn-fg', 'button-warn-bg-hover'],
+        ['button-warn-fg', 'button-warn-bg-pressed'],
+        ['fg-1', 'button-subtle-bg-pressed'],
+        ['button-ghost-fg', 'button-ghost-bg-pressed'],
+      ] as const) {
+        expect(
+          contrastRatio(resolveColorOverBg(lookup(fgTok), bg, lookup), resolveColorOverBg(lookup(bgTok), bg, lookup)),
+          `look:${look} ${fgTok} on ${bgTok} (${panel})`,
+        ).toBeGreaterThanOrEqual(4.5)
+      }
+      for (let i = 1; i <= 12; i++) {
+        const chipBg = resolveColorOverBg(lookup(`k-${i}-soft`), bg, lookup)
+        expect(
+          contrastRatio(resolveColorOverBg(lookup(`k-${i}`), bg, lookup), chipBg),
+          `look:${look} k-${i} over k-${i}-soft on ${panel}`,
+        ).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  }
+})
 
 function makeThemeLookup(
   id: 'dark' | 'light' | 'high-contrast-dark' | 'high-contrast-light',

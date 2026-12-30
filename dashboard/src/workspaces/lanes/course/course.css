@@ -46,7 +46,7 @@
   color: var(--pb-primary-ink);
   background: var(--pb-primary);
 }
-.pc-course .pc-actions :is([aria-pressed="true"], .pb-btn--primary):hover {
+.pc-course .pc-actions :is([aria-pressed="true"], .pb-btn--primary):hover:not(:disabled) {
   background: var(--pb-primary-hover);
 }
 .pc-course .pc-stack > .pb-btn { justify-self: start; }
@@ -148,9 +148,15 @@
   color: var(--pb-ink);
   cursor: pointer;
   margin-top: var(--sp-2);
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .pc-choice:has(:checked) { background: var(--pb-in-tint); border-color: var(--pb-blue); }
 .pc-choice:hover { border-color: var(--pb-blue); }
+.pc-choice:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-color: var(--focus);
+}
 .pc-course .pc-choice [data-effect="open"] { color: var(--pb-green); }
 .pc-answer {
   padding: var(--sp-3);
@@ -185,4 +191,31 @@
   .pc-course .pc-browser .pb-recipe-pair { grid-template-columns: minmax(0, 1fr); }
   .pc-course .pc-box { padding: var(--sp-3); }
   .pc-course .pc-editor .pb-recipe-scroll { padding: var(--sp-2); }
+}
+:where(:root[data-mobile="true"]) .pc-part > label {
+  min-height: var(--mobile-touch-target-min);
+}
+:where(:root[data-mobile="true"]) .pc-course .pc-menu .pb-btn {
+  min-height: var(--mobile-touch-target-min);
+}
+@media (forced-colors: active) {
+  .pc-choice:has(:checked) {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .pc-progress progress {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+  .pc-progress progress::-webkit-progress-bar { background: Canvas; }
+  .pc-progress progress::-webkit-progress-value { background: Highlight; }
+  .pc-progress progress::-moz-progress-bar { background: Highlight; }
+  .pc-answer {
+    border-inline-start: 3px solid CanvasText;
+  }
+  .pc-answer[data-passed="true"] {
+    border-inline-start-color: Highlight;
+  }
 }

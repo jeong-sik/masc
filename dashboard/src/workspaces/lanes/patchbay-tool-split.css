@@ -71,7 +71,7 @@
   min-width: 0;
   padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--pb-hairline-strong);
-  border-radius: 7px;
+  border-radius: var(--radius-md);
   background: var(--pb-surface);
 }
 .pb-split-source > span, .pb-split-path div > span {
@@ -121,12 +121,12 @@
 }
 .pb-split-path[data-branch="move"] > :is(div, strong) {
   border-color: var(--split-wire);
-  background: color-mix(in srgb, var(--split-wire) 9%, var(--pb-surface));
+  background: color-mix(in oklch, var(--split-wire) 9%, var(--pb-surface));
 }
 .pb-split-path[data-tested="true"] { --split-wire: var(--pb-green); }
 .pb-split-path[data-tested="true"] > :is(div, strong) {
   outline: 2px solid var(--split-wire);
-  background: color-mix(in srgb, var(--split-wire) 10%, var(--pb-surface));
+  background: color-mix(in oklch, var(--split-wire) 10%, var(--pb-surface));
 }
 .pb-split-link { position: relative; border-block-start: 2px solid var(--split-wire); }
 .pb-split-link::after {

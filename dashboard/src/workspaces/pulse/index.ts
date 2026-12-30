@@ -961,7 +961,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                           beat=${active}
                                         />
                                         <div className="pulse-keeper-tile-meta">
-                                          <span className="pulse-keeper-tile-name">${k.name}</span>
+                                          <span className="pulse-keeper-tile-name" title=${k.name}>${k.name}</span>
                                           <span className="pulse-keeper-tile-sub">
                                             ${tileSub}
                                           </span>
@@ -1039,7 +1039,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                             <${KeeperBadge} key=${target} id=${target} portrait=${knownKeeperSet.has(target)} />
                           `)}
                         `}
-                        <span className="pulse-handoff-title">${h.title}</span>
+                        <span className="pulse-handoff-title" title=${h.title}>${h.title}</span>
                         <span className="pulse-pill" data-tone=${h.kind === 'succession' ? 'brass' : 'info'}>
                           ${h.kind === 'succession' ? 'Succession' : h.kind === 'handoff' ? 'Handoff' : `${h.replyCount} replies`}
                         </span>

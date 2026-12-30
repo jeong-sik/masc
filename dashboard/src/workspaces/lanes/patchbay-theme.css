@@ -42,7 +42,7 @@
 }
 
 [data-theme="light"] .pb-root {
-  --pb-pulse-ink: color-mix(in srgb, var(--pb-orange) 76%, var(--pb-ink));
+  --pb-pulse-ink: color-mix(in oklch, var(--pb-orange) 76%, var(--pb-ink));
   --pb-glow-alpha: 0.16;
   --pb-glow-hot: 0.36;
   --pb-flow-ink: oklch(1 0 0 / 0.78);

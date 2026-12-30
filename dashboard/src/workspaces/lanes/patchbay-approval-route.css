@@ -7,7 +7,7 @@
   color: var(--pb-ink-soft);
   background: var(--pb-chassis-bg);
   border: 1px solid var(--pb-hairline);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   font-size: var(--fs-13);
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -77,7 +77,7 @@
   gap: var(--sp-0);
   padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--pb-hairline-strong);
-  border-radius: 7px;
+  border-radius: var(--radius-md);
   cursor: pointer;
   color: var(--pb-ink);
   background: var(--pb-surface);
@@ -92,7 +92,7 @@
 .pb-node-path .pb-approval-node:hover { background: var(--pb-surface-hover); border-color: var(--node-accent); }
 .pb-approval-node[aria-expanded="true"] {
   border-color: var(--node-accent);
-  background: color-mix(in srgb, var(--node-accent) 12%, var(--pb-surface));
+  background: color-mix(in oklch, var(--node-accent) 12%, var(--pb-surface));
 }
 .pb-approval-node:focus-visible,
 .pb-route :is(a, button):focus-visible {
@@ -138,7 +138,7 @@ a.pb-approval-node > [aria-hidden] { position: absolute; right: 8px; top: 5px; c
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-2);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--pb-hairline);
   background: var(--pb-surface);
 }
@@ -151,7 +151,7 @@ a.pb-approval-node > [aria-hidden] { position: absolute; right: 8px; top: 5px; c
   height: 30px;
   cursor: pointer;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   color: var(--pb-ink);
   background: var(--pb-surface-subtle);
 }
@@ -183,7 +183,7 @@ a.pb-approval-node > [aria-hidden] { position: absolute; right: 8px; top: 5px; c
   padding: var(--sp-3);
   max-height: 32dvh;
   overflow-y: auto;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--pb-surface-subtle);
   font: inherit;
   white-space: pre-wrap;
@@ -197,7 +197,7 @@ a.pb-approval-node > [aria-hidden] { position: absolute; right: 8px; top: 5px; c
   flex-wrap: wrap;
   gap: var(--sp-1) var(--sp-3);
 }
-.pb-route-outcomes span { padding: var(--sp-1) var(--sp-2); border-radius: 4px; background: var(--pb-surface-subtle); }
+.pb-route-outcomes span { padding: var(--sp-1) var(--sp-2); border-radius: var(--radius-sm); background: var(--pb-surface-subtle); }
 .pb-route-history { border-block-start: 1px solid var(--pb-hairline); padding-block-start: var(--sp-2); }
 .pb-route-decision { display: grid; gap: var(--sp-2); margin-block: var(--sp-2); }
 .pb-route-decision time { color: var(--pb-muted); font-variant-numeric: tabular-nums; }
@@ -209,7 +209,7 @@ a.pb-approval-node > [aria-hidden] { position: absolute; right: 8px; top: 5px; c
   gap: var(--sp-1);
   padding: var(--sp-2);
   border: 1px solid var(--pb-hairline);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--pb-surface-subtle);
 }
 .pb-decision-path span { color: var(--pb-muted); font-size: var(--fs-12); }

@@ -100,15 +100,15 @@
 
 /* Leave a glimpse of the current task above the sheet. On short screens
    give that space back to the choices, including when the keyboard is up. */
-.ap-shell[data-mobile=true] .study-overlay.study-sheet {
+:where(:root[data-mobile="true"]) .study-overlay.study-sheet {
   padding: max(env(safe-area-inset-top), clamp(var(--sp-3), 100dvh - 34rem, 10dvh))
     env(safe-area-inset-right) 0 env(safe-area-inset-left);
   align-items: end;
 }
-.ap-shell[data-mobile=true] .study-overlay.study-sheet.study-expanded {
+:where(:root[data-mobile="true"]) .study-overlay.study-sheet.study-expanded {
   padding-top: env(safe-area-inset-top);
 }
-.ap-shell[data-mobile=true] .study-sheet .study-panel.ap-card {
+:where(:root[data-mobile="true"]) .study-sheet .study-panel.ap-card {
   width: 100%;
   height: 100%;
   padding-bottom: max(var(--sp-3), env(safe-area-inset-bottom));
@@ -218,7 +218,7 @@
   .study-timetable .wk-when-week > button { flex: 1 1 0; min-width: 0; }
 }
 
-.ap-shell[data-mobile="true"] :is(.study-modes button, .study-advanced > summary) {
+:where(:root[data-mobile="true"]) :is(.study-modes button, .study-advanced > summary) {
   min-height: var(--mobile-touch-target-min);
 }
 .study-panel > * { flex: none; min-width: 0; }
@@ -370,19 +370,27 @@
 .study-note figcaption a { display: block; }
 .study-pin:only-child { grid-column: 1 / -1; }
 .study-pin code { display: block; overflow-wrap: anywhere; user-select: all; }
-.ap-shell[data-mobile=true] .study-note figcaption :is(a, summary) { min-height: var(--mobile-touch-target-min); }
-.ap-shell[data-mobile="true"] .study-overlay { padding: var(--sp-2); }
-.ap-shell[data-mobile="true"] .study-panel.ap-card { padding: var(--sp-3); }
-.ap-shell[data-mobile="true"] .study-bar { gap: var(--sp-1); padding-inline: var(--sp-2); }
-.ap-shell[data-mobile="true"] .study-bar button { padding-inline: var(--sp-2); min-height: 2.75rem; }
-.ap-shell[data-mobile="true"] .study-bar a { display: inline-flex; align-items: center; min-height: 2.75rem; }
-.ap-shell[data-mobile="true"] .study-intro > :is(b, span) {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
+:where(:root[data-mobile="true"]) {
+  .study-note figcaption :is(a, summary) { min-height: var(--mobile-touch-target-min); }
+  .study-overlay { padding: var(--sp-2); }
+  .study-panel.ap-card { padding: var(--sp-3); }
+  .study-bar { gap: var(--sp-1); padding-inline: var(--sp-2); }
+  .study-bar button { padding-inline: var(--sp-2); min-height: 2.75rem; }
+  .study-bar a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+  .study-intro > :is(b, span) {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .study-intro > span { font-size: var(--fs-12); }
+  .study-panel button { min-height: 2.75rem; }
+  .study-steps { flex-wrap: nowrap; overflow-x: auto; }
+  .study-steps button { flex: none; min-width: 2.75rem; }
+  .study-panel :is(input, textarea) { font-size: var(--fs-16); }
 }
-.ap-shell[data-mobile="true"] .study-intro > span { font-size: var(--fs-12); }
-.ap-shell[data-mobile="true"] .study-panel button { min-height: 2.75rem; }
-.ap-shell[data-mobile="true"] .study-steps { flex-wrap: nowrap; overflow-x: auto; }
-.ap-shell[data-mobile="true"] .study-steps button { flex: none; min-width: 2.75rem; }
-.ap-shell[data-mobile="true"] .study-panel :is(input, textarea) { font-size: var(--fs-16); }
+
+@media (forced-colors: active) {
+  .study-bar {
+    border-inline-start: var(--sp-1) solid Highlight;
+  }
+}

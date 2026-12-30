@@ -1,7 +1,7 @@
 .connector-results[data-service="atlassian"] > ul { background: var(--bg-1); }
 :is(.ca-row, .cr-scan-detail) {
-  --ca-blue: light-dark(#1655bd, #91b9ff);
-  --ca-soft: color-mix(in srgb, var(--ca-blue) 10%, var(--bg-1));
+  --ca-blue: var(--info-fg);
+  --ca-soft: color-mix(in oklch, var(--ca-blue) 10%, var(--bg-1));
 }
 .ca-row {
   display: grid;

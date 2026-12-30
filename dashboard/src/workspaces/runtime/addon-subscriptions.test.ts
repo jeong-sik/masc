@@ -389,6 +389,11 @@ describe('AddonsTab subscription reads and saves', () => {
     expect(shellToasts.value).toEqual([])
     if (mode === 'same') {
       await waitFor(() => expect(retry()?.disabled).toBe(false))
+      // Keep role="alert" strictly on text so the interactive retry button stays outside the alert live region.
+      const noticeAlert = screen.getByRole('alert')
+      expect(noticeAlert.textContent).toContain('디스크 반영을 확인하지 못했습니다')
+      expect(noticeAlert.querySelectorAll('button')).toHaveLength(0)
+      expect(noticeAlert.contains(retry()!)).toBe(false)
       // Confirming another action clears its own feedback, never the pending subscription receipt.
       fireEvent.click(document.querySelector('button[data-module-id="documents"]')!)
       const form = await screen.findByTestId('addon-action-form')

@@ -36,3 +36,9 @@
 }
 .la-log-rows bdi { white-space: pre-wrap; }
 .la-log-cut { color: var(--warn-fg); }
+
+@media (forced-colors: active) {
+  .la-log-filters [aria-pressed="true"] {
+    border-bottom: 2px solid Highlight;
+  }
+}

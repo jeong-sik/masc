@@ -15,7 +15,10 @@
 }
 .cm-message + .cm-message { border-top: 1px solid var(--line-1); }
 .cm-message[data-unread="true"] { box-shadow: inset 3px 0 var(--mail-color); }
-.cm-message[data-open="true"] { background: color-mix(in srgb, var(--bg-2) 55%, var(--bg-1)); }
+.cm-message[data-open="true"] { background: color-mix(in oklch, var(--bg-2) 55%, var(--bg-1)); }
+@media (forced-colors: active) {
+  .cm-message[data-unread="true"] { border-inline-start: 3px solid Highlight; }
+}
 .cm-message > :not(.cm-from) { grid-column: 2; min-width: 0; }
 .cm-message .cm-from {
   display: grid;
@@ -28,7 +31,7 @@
   font-size: var(--fs-16);
   font-weight: 650;
   color: var(--mail-color);
-  background: color-mix(in srgb, var(--mail-color) 11%, var(--bg-1));
+  background: color-mix(in oklch, var(--mail-color) 11%, var(--bg-1));
 }
 .cm-top, .cm-subject, .cm-subject a, .cm-destination, .cm-tags, .cm-attachments, .cm-attachments span {
   display: flex;

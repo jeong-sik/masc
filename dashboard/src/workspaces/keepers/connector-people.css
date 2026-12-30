@@ -20,16 +20,16 @@
   flex: none;
   border-radius: 50%;
   font: 680 11px/1 var(--font-sans, system-ui);
-  background: color-mix(in srgb, currentColor 13%, var(--bg-1));
+  background: color-mix(in oklch, currentColor 13%, var(--bg-1));
   color: var(--info-fg);
-  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border: 1px solid color-mix(in oklch, currentColor 18%, transparent);
   padding: 0;
   object-fit: cover;
 }
-.cr-avatar[data-tint="1"] { color: light-dark(#7040ae, #cbb1ff); }
-.cr-avatar[data-tint="2"] { color: light-dark(#07695c, #57dbc2); }
-.cr-avatar[data-tint="3"] { color: light-dark(#9b3b66, #ffb5d2); }
-.cr-avatar[data-tint="4"] { color: light-dark(#995415, #ffc381); }
+.cr-avatar[data-tint="1"] { color: var(--k-10); }
+.cr-avatar[data-tint="2"] { color: var(--k-6); }
+.cr-avatar[data-tint="3"] { color: var(--k-12); }
+.cr-avatar[data-tint="4"] { color: var(--k-2); }
 button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
 .cr-avatar > svg { position: absolute; right: -2px; bottom: -1px; background: var(--bg-1); border-radius: 50%; }
 .cr-files { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: flex-start; width: 100%; }
@@ -64,7 +64,7 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
   border-radius: 999px;
   font-size: var(--fs-12);
   background: var(--source-soft);
-  border: 1px solid color-mix(in srgb, var(--source-color) 18%, transparent);
+  border: 1px solid color-mix(in oklch, var(--source-color) 18%, transparent);
   padding: var(--sp-0) var(--sp-2);
   color: var(--source-color);
 }
@@ -94,7 +94,7 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
 .connector-results[data-service="github"] :is([data-field="head"],[data-field="base"]) {
   color: var(--info-fg);
   background: var(--ct-active, var(--bg-2));
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   font: var(--fs-12) var(--font-mono);
   padding: var(--sp-0) var(--sp-1);
 }
@@ -120,7 +120,7 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
 }
 .cr-photo-actions { flex-wrap: wrap; }
 .cr-photo-toggle:hover {
-  background: color-mix(in srgb, var(--info-fg) 9%, var(--bg-1));
+  background: color-mix(in oklch, var(--info-fg) 9%, var(--bg-1));
   border-color: currentColor;
 }
 .connector-grid .cr-person + .cr-person { margin-inline-start: var(--sp-2); }

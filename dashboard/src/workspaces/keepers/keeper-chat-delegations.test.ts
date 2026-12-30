@@ -224,4 +224,32 @@ describe('following a delegation at the original reply', () => {
     fireEvent.click(screen.getByRole('button', { name: '답변 접기' }))
     expect(text.isConnected).toBe(false)
   })
+
+  it.each([
+    ['request failure', () => new Response('upstream error', { status: 500 }), 'alert', '답변 조회 요청에 실패했습니다.'],
+    ['missing reply', () => reply(null), 'status', '저장된 최종 답변이 없습니다.'],
+    ['unreadable reply', () => reply('withheld', 'UNREADABLE'), 'alert', '동료의 대화 기록을 읽지 못했습니다.'],
+  ] as const)('keeps retry button outside live region on %s and retries on click', async (_, failResponse, role, message) => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    let replyCalls = 0
+    vi.stubGlobal('fetch', vi.fn(async (_: RequestInfo | URL, init?: RequestInit) => {
+      const { operationName } = JSON.parse(String(init?.body))
+      if (operationName === 'KeeperTurnCollaborationQuery') return status([done])
+      replyCalls++
+      return replyCalls === 1 ? failResponse() : reply('recovered reply')
+    }))
+    const source = { keeper: 'alpha', turn, epoch: currentSessionEpoch(), openTurn: vi.fn() }
+    const screen = render(html`<${KeeperChatDelegations} source=${source} />`)
+    fireEvent.click(await screen.findByRole('button', { name: '동료 답변 보기' }))
+    const retry = await screen.findByRole('button', { name: '답변 다시 조회' })
+    const live = screen.getByRole(role)
+    expect(live.textContent).toBe(message)
+    expect(live.querySelector('button')).toBeNull()
+    expect(live.contains(retry)).toBe(false)
+    expect(retry.closest('.kp-delegation-row')).toBe(live.closest('.kp-delegation-row'))
+    fireEvent.click(retry)
+    const recovered = await screen.findByRole('region', { name: 'beta의 답변' })
+    expect(recovered.textContent).toBe('recovered reply')
+    expect(replyCalls).toBe(2)
+  })
 })

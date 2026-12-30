@@ -325,7 +325,7 @@
   position: absolute;
   inset-block-start: calc(var(--clip-lane) * var(--clip-height));
   height: var(--clip-height);
-  background: color-mix(in srgb, var(--info-fg) 23%, var(--bg-1));
+  background: color-mix(in oklch, var(--info-fg) 23%, var(--bg-1));
   border-inline-start: 2px solid var(--info-fg);
   border-radius: var(--radius-sm);
   overflow: hidden;
@@ -534,20 +534,20 @@
    metadata for grouping and sorting, including zeroes and missing cells. */
 .connector-results[data-view="list"] {
   --source-color: var(--info-fg);
-  --source-soft: color-mix(in srgb, var(--source-color) 9%, var(--bg-1));
+  --source-soft: color-mix(in oklch, var(--source-color) 9%, var(--bg-1));
 }
-.connector-results[data-service="slack"] { --source-color: light-dark(#7b305f, #e3a4d4); }
-.connector-results[data-service="github"] { --source-color: light-dark(#6441a8, #cbb2ff); }
-.connector-results[data-service="gmail"] { --source-color: light-dark(#af3e2c, #ffad9f); }
+.connector-results[data-service="slack"] { --source-color: light-dark(oklch(0.431 0.119 345), oklch(0.793 0.097 335)); }
+.connector-results[data-service="github"] { --source-color: light-dark(oklch(0.470 0.158 295), oklch(0.812 0.110 299)); }
+.connector-results[data-service="gmail"] { --source-color: light-dark(oklch(0.500 0.151 32), oklch(0.823 0.099 30)); }
 .connector-results[data-service="googledrive"],
 .connector-results[data-service="googlesheets"],
-.connector-results[data-service="googlechat"] { --source-color: light-dark(#187c58, #8ce0b3); }
+.connector-results[data-service="googlechat"] { --source-color: light-dark(oklch(0.472 0.102 163), oklch(0.841 0.104 160)); }
 .connector-results[data-service="googledocs"],
 .connector-results[data-service="googlecalendar"],
 .connector-results[data-service="googletasks"],
-.connector-results[data-service="googlecontacts"] { --source-color: light-dark(#1a64db, #85b8ff); }
-.connector-results[data-service="googleslides"] { --source-color: light-dark(#b86e00, #f5c156); }
-.connector-results[data-service="asana"] { --source-color: light-dark(#bc3c53, #fd9dab); }
+.connector-results[data-service="googlecontacts"] { --source-color: light-dark(oklch(0.493 0.196 260), oklch(0.775 0.116 257)); }
+.connector-results[data-service="googleslides"] { --source-color: light-dark(oklch(0.491 0.110 65), oklch(0.838 0.136 83)); }
+.connector-results[data-service="asana"] { --source-color: light-dark(oklch(0.507 0.164 14), oklch(0.797 0.115 11)); }
 
 .connector-results ul:has(> .connector-row) {
   border-radius: var(--radius-lg);

@@ -1,0 +1,250 @@
+// What masc relies on when it drives a browser. See program.ts for running the
+// same checks against ego.
+import assert from 'node:assert/strict'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { type Program, type Site, program, site } from './program.ts'
+
+let browser: Program, pages: Site
+const SPACE = `masc contract ${process.pid}`
+const button = (id: string, script = '', more = '') => `<button id="${id}" onclick="${script}" ${more}>${id}</button>`
+
+before(async () => {
+  browser = await program()
+  pages = await site({
+    '/form': `<title>Form</title><h1>Sign up</h1><label>Name <input id="name"></label><select id="size"><option value="s">Small<option value="l">Large</select>
+      ${button('save', "document.title = 'saved ' + document.querySelector('#name').value + ' ' + document.querySelector('#size').value")}
+      <p class="row">first row ${button('one', "document.title = 'one'")}</p><p class="row">second row ${button('two', "document.title = 'two'")}</p>
+      <a href="/next">Go on</a><iframe src="/inside" width="300" height="80"></iframe><div style="height:3000px"></div>${button('far')}`,
+    '/inside': button('inner', "parent.document.title = 'inner'"),
+    '/next': '<title>Next</title><h1>Next page</h1>',
+    '/covered': `<title>untouched</title>${button('under', "document.title = 'pressed'", 'style="position:absolute;left:0;top:0"')}
+      <div id="veil" style="position:absolute;inset:0;background:#eee"></div>`,
+    '/popup': `${button('open', "window.open('/next')")}<a id="blank" target="_blank" href="/file">file</a>`,
+    '/dialog': `<title>before</title>${button('ask', "document.title = String(prompt('Your name?', 'nobody'))")}`,
+    '/files': `<input id="one" type="file" onchange="document.title = this.files[0].name"><button id="pick" onclick="document.querySelector('#one').click()">pick</button><a id="get" href="/file">get</a>`,
+    '/file': (_, response) => { response.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="report.bin"' }).end(Buffer.from([0, 1, 2, 255])) },
+    '/stuck': (_, response) => { response.writeHead(200, { 'content-type': 'text/html' }).write('<title>half</title><p>half a page') },
+    '/keys': `<title></title><input id="box" autofocus><div id="rich" contenteditable></div><script>
+      window.seen = []; for (const kind of ['keydown', 'paste']) addEventListener(kind, event => seen.push(kind === 'paste' ? 'paste ' + event.clipboardData.getData('text/plain') : event.key + ' ' + event.isTrusted), true)</script>`,
+    '/cookie': (request, response) => { response.setHeader('content-type', 'text/html'); response.setHeader('set-cookie', 'session=kept; Max-Age=3600; Path=/'); response.end(`<title>${request.headers.cookie ?? 'signed out'}</title>`) },
+  })
+})
+after(async () => {
+  try {
+    await browser.script(async ({ listTaskSpaces, claimTaskSpace, taskSpace }, name) => {
+      const row = (await listTaskSpaces() as { name: string; ownership: string }[]).find(space => space.name === name)
+      if (row) await (row.ownership === 'user' ? await claimTaskSpace(name) : await taskSpace(name)).finish({ keep: [] })
+    }, SPACE)
+  } finally { pages.close(); await browser.end() }
+})
+
+/** Opens the path in the space's first page, and leaves nothing else open there. */
+const visit = <A, T>(path: string, body: (page: Awaited<ReturnType<Awaited<ReturnType<import('../src/sdk.ts').Sdk['taskSpace']>>['newPage']>>, argument: A) => Promise<T>, argument: A) =>
+  browser.script(new Function('sdk', '{name, url, argument}', `return (async () => {
+    const task = await sdk.taskSpace(name)
+    const open = (await task.tabs()).filter(tab => tab.label)
+    const page = open[0]?.page ?? await task.newPage()
+    for (const { page } of open.slice(1)) await page.close()
+    await page.dismissDialog()
+    await page.goto(url)
+    return (${body.toString()})(page, argument)
+  })()`) as never, { name: SPACE, url: pages.at + path, argument }) as Promise<T>
+
+test('a space, its pages and their labels are there for the next script', async () => {
+  const first = await browser.script(async ({ taskSpace }, { name, at }) => {
+    const task = await taskSpace(name), page = await task.newPage(), second = await task.newPage()
+    await page.goto(`${at}/form`); await second.goto(`${at}/next`)
+    return { id: task.spaceId, ownership: task.ownership, labels: [page.label, second.label], target: second.targetId, openedBy: page.openedBy }
+  }, { name: SPACE, at: pages.at })
+  assert.equal(first.ownership, 'agent')
+  assert.equal(first.openedBy, 'agent')
+  assert.notEqual(first.labels[0], first.labels[1])
+  const later = await browser.script(async ({ taskSpace }, { id, label }) => {
+    const task = await taskSpace(id), page = task.page(label), rows = await task.tabs() as unknown as { label: string; title: string; targetId: string }[]
+    const mine = rows.find(row => row.label === label)
+    await page.close()
+    return { name: task.name, title: await task.tabs().then(() => mine?.title), target: mine?.targetId, left: (await task.tabs()).length, before: rows.length }
+  }, { id: first.id, label: first.labels[1] ?? '' })
+  assert.deepEqual(later, { name: SPACE, title: 'Next', target: first.target, left: later.before - 1, before: later.before })
+})
+
+test('a snapshot shows what is in sight and its refs can be pressed', async () => {
+  const seen = await visit('/form', async page => {
+    const view = String(await page.snapshot()), whole = String(await page.snapshot({ scope: 'full_page' }))
+    const ref = /@\d+(?= role:button\[name="save"\])/.exec(view)?.[0] ?? '', inner = /@\d+(?= role:button\[name="inner"\])/.exec(view)?.[0] ?? ''
+    await page.fill('#name', 'Kim')
+    await page.selectOption('#size', 'l')
+    await page.click(ref)
+    const saved = await page.title()
+    await page.click(inner)
+    return { view, whole, saved, inner: await page.title() }
+  }, null)
+  assert.equal(seen.saved, 'saved Kim l')
+  assert.equal(seen.inner, 'inner')
+  assert.match(seen.whole, /name="far"/)
+  assert.doesNotMatch(seen.view, /name="far"/)
+})
+
+test('every form of target finds its element, also in a frame', async () => {
+  const titles = await visit('/form', async page => {
+    const seen: unknown[] = []
+    for (const target of ['role:button[name="two"]', '.row:has-text("first") button', 'xpath=//button[@id="two"]', 'loc=css:#one', 'text=two', '.row button >> nth=0', 'role:button[name="inner"]']) {
+      await page.click(target)
+      seen.push(await page.title())
+    }
+    await page.click('href:/next')
+    await page.waitForURL('**/next')
+    return [...seen, await page.title()]
+  }, null)
+  assert.deepEqual(titles, ['two', 'one', 'two', 'one', 'two', 'one', 'inner', 'Next'])
+})
+
+test('a target that cannot be pressed is refused, and says whether trying again can help', async () => {
+  const refused = await visit('/covered', async (page, at) => {
+    const tried = async (target: string) => { try { await page.click(target, { timeout: 300 }); return 'pressed' } catch (error) { const { name, kind } = error as { name: string; kind?: string }; return `${name} ${kind}` } }
+    const covered = await tried('#under'), title = await page.title()
+    await page.goto(`${at}/form`)
+    return { covered, title, missing: await tried('#nowhere'), many: await tried('.row'), stale: await tried('@999') }
+  }, pages.at)
+  assert.deepEqual(refused, { covered: 'ElementResolutionError transient', title: 'untouched', missing: 'ElementResolutionError transient',
+    many: 'ElementResolutionError permanent', stale: 'ElementResolutionError permanent' })
+})
+
+test('a press names the popup that it opened, and a download from a new tab reaches the page', async () => {
+  const seen = await visit('/popup', async page => {
+    const [popup, receipt] = await Promise.all([page.waitForEvent('popup', { timeout: 10_000 }), page.click('#open')])
+    const [download] = await Promise.all([page.waitForEvent('download', { timeout: 10_000 }), page.click('#blank')])
+    return { receipt, popup: { label: (popup as { label?: string }).label, targetId: (popup as { targetId?: string }).targetId }, file: (download as { suggestedFilename(): string }).suggestedFilename() }
+  }, null) as { receipt: { popups: unknown[] }; popup: { label?: string }; file: string }
+  assert.ok(seen.popup.label)
+  assert.deepEqual(seen.receipt, { popups: [seen.popup] })
+  assert.equal(seen.file, 'report.bin')
+})
+
+test('a dialog cuts a press short, stops the page and is answered', async () => {
+  const seen = await visit('/dialog', async page => {
+    const receipt = await page.click('#ask'), info = await page.info()
+    const blocked = await page.evaluate('1').then(() => null, (error: { code?: string; dialog?: { type?: string } }) => ({ code: error.code, type: error.dialog?.type }))
+    return { receipt, info, blocked, answered: await page.acceptDialog('Kim'), title: await page.title(), again: await page.acceptDialog() }
+  }, null) as { receipt: { dialog: { type: string; message: string } }; info: { dialog: { defaultPrompt: string } }; blocked: unknown; answered: boolean; title: string; again: boolean }
+  assert.equal(seen.receipt.dialog.type, 'prompt')
+  assert.equal(seen.receipt.dialog.message, 'Your name?')
+  assert.equal(seen.info.dialog.defaultPrompt, 'nobody')
+  assert.deepEqual(seen.blocked, { code: 'EGO_PAGE_DIALOG_OPENED', type: 'prompt' })
+  assert.deepEqual([seen.answered, seen.title, seen.again], [true, 'Kim', false])
+})
+
+test('files go into a page and come out of it', async () => {
+  const up = join(browser.folder, 'up.txt'), down = join(browser.folder, 'down.bin'), fetched = join(browser.folder, 'deep/fetched.bin')
+  await writeFile(up, 'up')
+  const seen = await visit('/files', async (page, { up, down, fetched }) => {
+    await page.setInputFiles('#one', up)
+    const set = await page.title()
+    await page.evaluate("document.title = ''")
+    const [chooser] = await Promise.all([page.waitForFileChooser({ timeout: 10_000 }), page.click('#pick')])
+    await chooser.setFiles([up])
+    const [download] = await Promise.all([page.waitForEvent('download', { timeout: 10_000 }), page.click('#get')])
+    const file = download as unknown as { saveAs(path: string): Promise<void>; failure(): Promise<string | null> }
+    await file.saveAs(down)
+    const answer = await page.fetch('/file', { saveAs: fetched }) as { ok: boolean; savedPath: string; body?: string }
+    return { set, chosen: await page.title(), multiple: chooser.isMultiple(), failure: await file.failure(), answer: [answer.ok, answer.savedPath, answer.body ?? null] }
+  }, { up, down, fetched })
+  assert.deepEqual(seen, { set: 'up.txt', chosen: 'up.txt', multiple: false, failure: null, answer: [true, fetched, null] })
+  for (const file of [down, fetched]) assert.deepEqual([...await readFile(file)], [0, 1, 2, 255])
+})
+
+test('keys are real, text comes in and a paste carries its content', async () => {
+  const seen = await visit('/keys', async page => {
+    await page.focus('#box')
+    const typed = await page.keyboard.type('ab'), receipt = await page.keyboard.press('Tab')
+    await page.keyboard.insertText('한글')
+    await page.keyboard.paste(' 붙임')
+    return { typed: typed === undefined, receipt, box: await page.evaluate("document.querySelector('#box').value"), rich: await page.evaluate("document.querySelector('#rich').textContent"), events: await page.evaluate('seen') }
+  }, null) as { typed: boolean; receipt: unknown; box: string; rich: string; events: string[] }
+  assert.deepEqual([seen.typed, seen.receipt, seen.box], [true, {}, 'ab'])
+  assert.equal(seen.rich.replaceAll('\u00a0', ' '), '한글 붙임')
+  assert.ok(seen.events.includes('a true') && seen.events.includes('paste  붙임'), seen.events.join(', '))
+})
+
+test('a page that does not finish says that it was reached', async () => {
+  const error = await visit('/next', async (page, at) => page.goto(`${at}/stuck`, { timeout: 1500 }).then(() => null, (error: Record<string, unknown>) => ({ code: error['code'], timeoutMs: error['timeoutMs'], committed: error['committed'], waitUntil: error['waitUntil'], url: error['url'] })), pages.at)
+  assert.deepEqual(error, { code: 'EGO_NAVIGATION_TIMEOUT', timeoutMs: 1500, committed: true, waitUntil: 'load', url: `${pages.at}/stuck` })
+})
+
+test('requests of the page are among its events, once', async () => {
+  const seen = await visit('/next', async page => {
+    await page.events()
+    await page.evaluate("fetch('/file').then(answer => answer.arrayBuffer()).then(() => 1)")
+    const paths = (events: unknown) => (events as { method: string; params: { request?: { url: string } }; sessionId: string }[]).flatMap(event => event.method === 'Network.requestWillBeSent' && event.sessionId !== '' ? [new URL(event.params.request?.url ?? '').pathname] : [])
+    return { first: paths(await page.events()), second: paths(await page.events()) }
+  }, null)
+  assert.deepEqual(seen, { first: ['/file'], second: [] })
+})
+
+test('a finished space goes to the person with what it keeps, and can be claimed back', async () => {
+  const name = `${SPACE} kept`
+  const seen = await browser.script(async ({ taskSpace, claimTaskSpace, listTaskSpaces }, { name, at }) => {
+    const task = await taskSpace(name), kept = await task.newPage(), closed = await task.newPage()
+    await kept.goto(`${at}/next`)
+    const receipt = await task.finish({ keep: [kept.label ?? ''] })
+    const row = (await listTaskSpaces() as { name: string; ownership: string }[]).find(space => space.name === name)
+    const refused = await taskSpace(name).then(() => false, () => true)
+    const back = await claimTaskSpace(name), title = await back.page(kept.label ?? '').title(), end = await back.finish({ keep: [] })
+    return { id: task.spaceId, labels: [kept.label, closed.label], receipt, ownership: row?.ownership, refused, back: back.ownership, title, end, gone: !(await listTaskSpaces() as { name: string }[]).some(space => space.name === name) }
+  }, { name, at: pages.at })
+  const { id, labels: [kept, closed] } = seen
+  assert.deepEqual(seen.receipt, { spaceId: id, closedSpace: false, keptManagedLabels: [kept], closedManagedLabels: [closed], preservedUnmanagedCount: 0 })
+  assert.deepEqual(seen.end, { spaceId: id, closedSpace: true, keptManagedLabels: [], closedManagedLabels: [kept], preservedUnmanagedCount: 0 })
+  assert.deepEqual([seen.ownership, seen.refused, seen.back, seen.title, seen.gone], ['user', true, 'agent', 'Next', true])
+})
+
+test('sign-ins and spaces outlive the browser, and no port is open to drive it', { skip: process.argv[2] !== undefined && 'ends only the browser of this test' }, async () => {
+  assert.equal(await visit('/cookie', async page => { await page.reload(); return page.title() }, null), 'session=kept')
+  assert.ok(!(await readdir(join(browser.folder, 'home/profile'))).includes('DevToolsActivePort'))
+  await browser.command('quit')
+  const again = await browser.script(async ({ taskSpace }, name) => {
+    const task = await taskSpace(name), [tab] = await task.tabs()
+    await tab?.page.waitForLoadState()
+    return { url: tab?.url, title: await tab?.page.title(), label: tab?.label !== undefined }
+  }, SPACE)
+  assert.deepEqual(again, { url: `${pages.at}/cookie`, title: 'session=kept', label: true })
+})
+
+test('what masc sends a workflow runs as it is', async () => {
+  // The scripts of assets/browser are the ones that the server embeds. The
+  // frame around them is lib/browser_ego_peer.ml's, taken from its source.
+  const root = new URL('../../../', import.meta.url), asset = (name: string) => readFile(new URL(`assets/browser/${name}`, root), 'utf8')
+  const peer = await readFile(new URL('lib/browser_ego_peer.ml', root), 'utf8')
+  const pageCall = JSON.parse(/let page_call =\n\s+("(?:[^"\\]|\\.)*")/.exec(peer)?.[1] ?? '""') as string
+  const scene = await asset('scene.js')
+  const inPage = (body: string) => `function(args) { ${scene}\nreturn JSON.stringify((function(){arguments[0]=JSON.parse(arguments[0]);\n${body}}).call(null,args)); }`
+  const pictures = join(browser.folder, 'pictures')
+  await mkdir(pictures, { recursive: true })
+  const steps = [
+    { method: 'screenshot' }, { method: 'fill', selector: '#name', text: 'Lee' }, { method: 'click', selector: 'role:button[name="save"]' },
+    { method: 'waitForQuiet', milliseconds: 5000 }, { method: 'title' }, { method: 'evaluate', source: 'innerWidth' },
+    { method: 'click', selector: 'text=Go on' }, { method: 'waitForURL', url: '**/next' }, { method: 'url' }, { method: 'click', selector: '#nowhere', options: { timeout: 200 } },
+  ]
+  const request = {
+    tabId: 1, maxChars: 2000, snapshotScope: 'viewport', cursor: 'c', steps, expectedUrl: `${pages.at}/form`, pictures: { 0: join(pictures, '0.png') },
+    captureState: inPage("return {url:location.href,title:document.title,viewport:browserScene({mode:'viewport'})};"),
+    watch: { page: inPage(await asset('page-watch.js')), windowMs: 500, everyMs: 100 },
+    inputReceiptContract: { declaredMembers: ['popups', 'dialog'], popupMembers: ['label', 'targetId'], requiredPopupStringMembers: ['label', 'targetId'] },
+  }
+  const parts = [await asset('ego-native-error.js'), `const mascNetworkRules = ${JSON.stringify({ requests: 200, pathBytes: 500, headerNames: 64, egoBuffer: 10_000, redacted: 'REDACTED' })};`,
+    await asset('ego-page-events.js'), pageCall, await asset('ego-page-watch.js'), await asset('ego-workflow.js')]
+  const run = new Function('page', 'request', `return (async () => { ${parts.join('\n')}
+    const task = await taskSpace(request.space)
+    return nativeWorkflow(task.page(page.label), {...request, label: page.label}, task, () => {})
+  })()`)
+  const answer = await visit('/form', run as never, { ...request, space: SPACE }) as { completed: { index: number; receipt?: unknown; landed?: { outcome: string } }[]; failure?: { index: number } }
+  const done = (index: number) => answer.completed.find(step => step.index === index)
+  assert.deepEqual(answer.completed.map(step => step.index), [0, 1, 2, 3, 4, 5, 6, 7, 8], JSON.stringify(answer.failure))
+  assert.equal(done(2)?.landed?.outcome, 'clicked')
+  assert.equal(done(4)?.receipt, 'saved Lee s')
+  assert.equal(done(8)?.receipt, `${pages.at}/next`)
+  // One point of the picture is one CSS pixel, so a place in it can be pressed.
+  assert.equal((await readFile(join(pictures, '0.png'))).readUInt32BE(16), done(5)?.receipt)
+})

@@ -227,3 +227,6 @@ memory/
 /apps/android/.gradle/
 /apps/android/**/build/
 /apps/android/**/.kotlin/
+
+# What tools/browser installs
+tools/browser/node_modules/

@@ -83,7 +83,7 @@ let to_account row says : act =
 let install page : act =
  fun t ->
   let says =
-    Say.make ~ko:"설치 안내를 열었습니다." ~en:"Its install guide is open in your browser."
+    Say.make ~ko:"설치 안내 열기를 요청했습니다." ~en:"Requested the installation guide."
   in
   (Models_store.tell says t, [ Models_request.Open_page page ])
 
@@ -286,7 +286,7 @@ let login (entry : Models_entry.t) ~behind : Models_entry.login -> Models_bindin
         | None -> []
         | Some page ->
             [
-              on ~key:Tab "Tab" ~ko:"페이지 다시 열기" ~en:"Open the page again"
+              on ~key:Tab "Tab" ~ko:"페이지 열기" ~en:"Open the page"
                 (asks (Open_page page));
               on ~key:Back_tab "Shift+Tab" ~ko:"주소 복사" ~en:"Copy its address"
                 (asks (Copy (page :> string)));

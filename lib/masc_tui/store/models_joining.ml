@@ -89,12 +89,7 @@ let login_told ~attempt told : step =
            | None -> now (Models_entry.named id login)
            | Some _ -> (t, []))
       | Wrote { is_screen; text } -> now (Models_entry.wrote ~is_screen text login)
-      | Page { address; code } -> (
-          let after = Models_entry.page ~address ~code login in
-          let t, _ = now after in
-          match login.address, after.address with
-          | None, Some page -> (t, [ Models_request.Open_page page ])
-          | None, None | Some _, (Some _ | None) -> (t, []))
+      | Page { address; code } -> now (Models_entry.page ~address ~code login)
       | Input_taken -> now { login with delivery = Ready_for_input }
       | Signed_in { login = id } ->
           if Option.equal String.equal login.id (Some id) then signed_in into id t

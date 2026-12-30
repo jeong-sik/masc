@@ -10,6 +10,12 @@ val setup_login_input_path : login_id:string -> string
 
 val setup_login_cancel_path : login_id:string -> string
 
+val hint_address :
+  previous:Masc_tui_core.External_url.t option -> address:Masc_tui_core.External_url.t option ->
+  code:string option -> Masc_tui_core.External_url.t option
+(** The address a person can choose to open. A device hint with its own
+    verification page supersedes an earlier link printed by the client. *)
+
 type control = Input | Cancel
 
 (** Admission to the named login only. A line reaches the client on

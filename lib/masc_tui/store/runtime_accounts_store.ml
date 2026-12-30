@@ -55,9 +55,9 @@ let apply_setup_login_receipt (receipt : Wire_setup_login.setup_login_receipt) t
   {
     t with
     Runtime_state.setup_login = Some receipt;
-    setup_login_auth_url = if same_session then t.Runtime_state.setup_login_auth_url else None;
+    setup_login_auth_url = if same_session && not is_terminal then t.Runtime_state.setup_login_auth_url else None;
     setup_login_device_code =
-      if same_session then t.Runtime_state.setup_login_device_code else None;
+      if same_session && not is_terminal then t.Runtime_state.setup_login_device_code else None;
     setup_login_stream_lost =
       same_session && not is_terminal && t.setup_login_stream_lost;
     setup_login_pending_input =
@@ -73,7 +73,8 @@ let apply_setup_login_receipt (receipt : Wire_setup_login.setup_login_receipt) t
 
 let begin_setup_login t =
   let attempt = t.Runtime_state.setup_login_attempt + 1 in
-  (attempt, { t with Runtime_state.setup_login_attempt = attempt })
+  (attempt, { t with Runtime_state.setup_login_attempt = attempt;
+                     setup_login_auth_url = None; setup_login_device_code = None })
 
 let is_current_setup_login_attempt ~attempt t = Int.equal attempt t.Runtime_state.setup_login_attempt
 
@@ -84,6 +85,11 @@ let active_setup_login_id t =
          && not (String.equal (String.trim receipt.login_id) "") ->
       Some receipt.login_id
   | Some _ | None -> None
+
+let setup_login_page t =
+  if Option.is_none (active_setup_login_id t) || t.setup_login_stream_lost || t.setup_login_cancelling
+  then None
+  else t.setup_login_auth_url
 
 let apply_setup_login_output ~text ~auth_url ~device_code t =
   let trimmed = String.trim text in
@@ -96,10 +102,8 @@ let apply_setup_login_output ~text ~auth_url ~device_code t =
   {
     t with
     Runtime_state.setup_login_auth_url =
-      (match (t.Runtime_state.setup_login_auth_url, auth_url) with
-      | Some _ as existing, (Some _ | None) -> existing
-      | None, (Some _ as u) -> u
-      | None, None -> None);
+      Wire_setup_login.hint_address ~previous:t.Runtime_state.setup_login_auth_url
+        ~address:auth_url ~code:device_code;
     setup_login_device_code =
       (match device_code with
       | Some _ as c -> c

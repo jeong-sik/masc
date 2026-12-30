@@ -219,8 +219,9 @@ let dispatch_letter ~now (m : Model.t) = function
   | "G" -> Some (select Store_scroll.past_the_end m)
   | "o" ->
       Option.map
-        (fun url -> (m, [ Cmd.Open_external_url url ]))
-        m.runtime.setup_login_auth_url
+        (fun url -> Notice.if_allowed ~now Rbac.Manage_own_provider m
+            (fun current -> (current, [ Cmd.Open_external_url url ])))
+        (Runtime_accounts_store.setup_login_page m.runtime)
   | letter ->
       account_letter ~now letter
       |> Option.map (Notice.if_allowed ~now Rbac.Manage_own_provider m)

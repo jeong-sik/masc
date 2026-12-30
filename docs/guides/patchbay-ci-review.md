@@ -40,13 +40,27 @@
    각 URL과 짝인 키를 GitHub에도 입력한다.
    한 URL로 보내면 그 연결의 조건만 검사한다.
 
+## 실행 범위 선택
+
+- PR을 열었을 때 실행하는 검사에는 기본값 `"/workflow_run/event" = "pull_request"`를 쓴다.
+  푸시할 때만 실행하는 검사라면 네 연결의 이 값을 모두 `"push"`로 바꾼다.
+  특정 브랜치만 받으려면 `"/workflow_run/head_branch" = "main"`처럼 조건을 추가한다.
+- 한 커밋만 받으려면 네 연결의 `deliver_when`에
+  `"/workflow_run/head_sha" = "<현재 전체 커밋 SHA>"`를 추가한다.
+  새 커밋을 푸시해도 이 값은 자동으로 바뀌지 않는다.
+  설치와 케이블을 다시 적용한 뒤 새 판본을 확인한다.
+- 재실행 때는 `workflow_run.id`가 같아도 `run_attempt`가 달라진다.
+  기본 조건은 두 값이 양수인지 확인한다. 특정 차수를 기다릴 때는
+  [실행 URL 뒤에 `/attempts/<차수>`를 붙여 예약](../../config/tools/masc_schedule_create.toml)한다.
+  이미 받은 다른 차수의 알림으로 이 대기를 끝내지 않는다.
+
 ## 확인
 
-`pull_request`로 시작한 실행이 끝나면 서명과 본문 조건을 확인한다.
+선택한 실행이 끝나면 서명과 본문 조건을 확인한다.
 저장소와 검사 경로가 같아야 한다. `action`과 실행 `status`는 모두 `completed`여야 한다.
 실행 번호 `workflow_run.id`와 시도 번호 `run_attempt`는 양의 정수여야 한다.
 조건에 맞지 않는 유효한 요청도 접수 기록은 남지만 케이블은 울리지 않는다.
-예를 들어 `push` 실행과 `neutral` 결과는 어느 쪽에도 전달하지 않는다.
+기본 설정에서는 `push` 실행과 `neutral` 결과가 어느 쪽에도 전달하지 않는다.
 `gh run watch`를 호출한 쪽에서 시간 초과가 나도 검사 결론이 바뀌지는 않는다.
 
 **Patchbay → 통과 기록**에서 전달된 사건 ID를 찾는다.

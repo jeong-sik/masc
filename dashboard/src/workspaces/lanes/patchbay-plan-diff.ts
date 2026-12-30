@@ -3,7 +3,7 @@ import { html } from '../../lib/html'
 import { splitInJack, splitOutJack, type JackParts } from '../../lib/patchbay-address'
 import type { CableEdit } from './patchbay-revisions'
 import {
-  describeCableFlow, humanFilterLabel, humanGateLabel, wakeModeText, type PatchbayCable, type PatchbayPatch,
+  describeCableFlow, humanFilterLabel, humanGateLabel, memberKey, wakeModeText, type PatchbayCable, type PatchbayPatch,
 } from '../../patchbay/patchbay-model'
 
 // Let a port move to the next line before breaking the name in two.
@@ -86,7 +86,7 @@ export function ConnectionChanges(props: {
             ${before.excludeActor !== after.excludeActor && html`
               <div>작성자 본인 제외 · ${after.excludeActor ? '꺼짐 → 켜짐' : '켜짐 → 꺼짐'}</div>
             `}
-            ${membersText(before) !== membersText(after) && html`
+            ${memberKey(before) !== memberKey(after) && html`
               <div>받을 구성원 · ${membersText(before)} → ${membersText(after)}</div>
             `}
             ${(before.review ?? null) !== (after.review ?? null) && html`

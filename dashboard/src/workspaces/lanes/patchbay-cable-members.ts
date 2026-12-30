@@ -15,7 +15,8 @@ export function CableMembers({ cable, groups, disabled, onChange }: Props) {
   const to = parseInJack(cable.toJack)
   if (to?.target.kind !== 'group') return null
   const { id } = to.target
-  const present = groups.find((group) => group.id === id)?.members.map(({ name }) => name) ?? []
+  const group = groups.find((one) => one.id === id)
+  const present = group?.members.map(({ name }) => name) ?? []
   const named = cable.members ?? null
   const chosen = named ?? []
   // A name the group does not have now stays in view, so it can be taken out.
@@ -29,6 +30,7 @@ export function CableMembers({ cable, groups, disabled, onChange }: Props) {
       </div>
     `
   }
+  const reached = chosen.length - absent.length
   const required = to.port.kind === 'group_quorum' ? to.port.required : 1
   return html`
     <fieldset className="pb-connector-filter" data-testid="pb-cable-members">
@@ -49,8 +51,10 @@ export function CableMembers({ cable, groups, disabled, onChange }: Props) {
           `
         })}
       </div>
-      ${named !== null && named.length < required && html`
+      ${named !== null && named.length < required ? html`
         <p role="status">${required}명이 함께 받는 연결입니다. ${required - named.length}명을 더 골라야 저장됩니다.</p>
+      ` : named !== null && group && reached < required && html`
+        <p role="status">고른 사람 중 지금 그룹에 있는 사람은 ${reached}명입니다. ${required}명이 되어야 신호를 전합니다.</p>
       `}
     </fieldset>
   `

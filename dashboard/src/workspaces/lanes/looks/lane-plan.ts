@@ -8,7 +8,8 @@
 
 import { moduleAddrKey } from '../../../lib/patchbay-address'
 import {
-  cableDelivery, createEmptyPatch, judgesToolCalls, newCable, nextUniqueSlug, parseOutJack, repointed, wakeOptionsFor,
+  cableDelivery, createEmptyPatch, judgesToolCalls, newCable, nextUniqueSlug, parseOutJack, reachedMembers, repointed,
+  wakeOptionsFor,
   type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
 import { clonePatch } from '../patchbay-rack-helpers'
@@ -236,8 +237,12 @@ function linesAt(facts: LaneFacts, id: string, end: string):
     return at !== null && moduleAddrKey(at) === end
   })
   if (lines.length > 0) return { kind: 'lines', patches, flow, lines }
-  const grouped = patches.groups.some((group) => group.members.some((member) => moduleAddrKey({ kind: 'keeper', name: member.name }) === end)
-    && flow.cables.some((cable) => { const at = target(cable); return at?.kind === 'group' && at.id === group.id }))
+  const grouped = flow.cables.some((cable) => {
+    const at = target(cable)
+    const group = at?.kind === 'group' ? patches.groups.find(({ id: groupId }) => groupId === at.id) : undefined
+    return group !== undefined
+      && reachedMembers(cable, group.members).some(({ name }) => moduleAddrKey({ kind: 'keeper', name }) === end)
+  })
   return no(grouped ? '그룹으로 받습니다' : '선이 없습니다')
 }
 

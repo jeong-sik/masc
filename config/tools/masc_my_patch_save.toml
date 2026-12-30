@@ -45,7 +45,9 @@ to = "keeper:alpha.in.inbox"
 Each cable goes from the jack that sends to the jack that receives; \
 masc_my_patch_jacks lists the jacks you may name. A cable into a group \
 may name the members it reaches, as in members = ["alpha", "beta"]; \
-without members it reaches them all. The patch is on at once; enabled = false under [patch] stores it turned off."""
+without members it reaches them all. A name that is not in the group \
+now is saved and passed over, and undelivered_cables does not tell of \
+it, so read the names back. The patch is on at once; enabled = false under [patch] stores it turned off."""
 
 [[params]]
 name = "create_only"

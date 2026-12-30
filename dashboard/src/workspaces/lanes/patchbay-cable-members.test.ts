@@ -5,6 +5,7 @@ import {
   createEmptyPatch, newCable, renderPatchToml, repointed, type PatchbayCable, type PatchbayGroup,
 } from '../../patchbay/patchbay-model'
 import { CableMembers } from './patchbay-cable-members'
+import { DraftBar } from './patchbay-draft-bar'
 
 afterEach(cleanup)
 
@@ -51,6 +52,10 @@ it('never empties the list, and says when a quorum cannot be filled', () => {
   expect(box('build').disabled).toBe(true)
   expect(container.querySelector('[role="status"]')).not.toBeNull()
   cleanup()
+  // Two names are enough to save, but a name outside the group fills no seat.
+  const gone = mount({ ...toTeam('quorum:2'), members: ['build', 'former'] })
+  expect(gone.container.querySelector('[role="status"]')).not.toBeNull()
+  cleanup()
   const filled = mount({ ...toTeam('quorum:2'), members: ['build', 'lead'] })
   expect(filled.container.querySelector('[role="status"]')).toBeNull()
 })
@@ -62,6 +67,21 @@ it('offers nothing on a cable to one Keeper, and no control on a locked patch', 
   const locked = mount({ ...toTeam('dispatch_one'), members: ['build'] }, true).container
   expect(locked.querySelector('input, button')).toBeNull()
   expect(locked.textContent).toContain('build')
+})
+
+it('tells the draft summary of a changed choice, and not of another order', () => {
+  const cable = { ...toTeam('dispatch_one'), members: ['build', 'design'] }
+  const stored = { ...createEmptyPatch('p'), revision: 'r1', cables: [cable] }
+  const summary = (members: readonly string[] | null) => {
+    const draft = { ...stored, cables: [{ ...cable, members }], editBase: { current: stored } }
+    const save = { dirty: true, saving: false, disabled: false, note: undefined, onSave: vi.fn() }
+    const { container } = render(html`
+      <${DraftBar} draft=${draft} stored=${stored} isNew=${false} save=${save} review=${null}
+        groups=${new Map()} utilities=${new Map()} undo=${null} feedback=${null} />`)
+    return container.querySelector('[role="status"]')?.textContent ?? ''
+  }
+  expect(summary(['build'])).toContain('받을 구성원')
+  expect(summary(['design', 'build'])).not.toContain('받을 구성원')
 })
 
 it('saves the names, and leaves them behind when the cable goes to another group', () => {

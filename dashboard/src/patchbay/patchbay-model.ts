@@ -316,17 +316,26 @@ export interface PatchbayDeliverySlot {
 export function cableSignature(cable: PatchbayCable): string {
   const { id, fromJack, toJack, wake, whenFilter, excludeActor, gate, members, review, judge } = cable
   return JSON.stringify([
-    id, fromJack, toJack, wake, whenFilter, excludeActor, gate, members ? [...members].sort() : null,
-    review ?? null, judge ?? null,
+    id, fromJack, toJack, wake, whenFilter, excludeActor, gate, memberKey({ members }), review ?? null, judge ?? null,
   ])
+}
+
+/** The same text for the same members, however they are ordered. Null for every member. */
+export function memberKey({ members }: Pick<PatchbayCable, 'members'>): string | null {
+  return members ? JSON.stringify([...members].sort()) : null
+}
+
+/** Whether a cable into a group reaches the member of this name. */
+export function reaches({ members }: Pick<PatchbayCable, 'members'>, name: string): boolean {
+  return !members || members.includes(name)
 }
 
 /** Of a group's members, the ones a cable into the group reaches. */
 export function reachedMembers<Member extends Pick<PatchbayGroupMember, 'name'>>(
-  { members: named }: Pick<PatchbayCable, 'members'>,
+  cable: Pick<PatchbayCable, 'members'>,
   members: readonly Member[],
 ): readonly Member[] {
-  return named ? members.filter(({ name }) => named.includes(name)) : members
+  return members.filter(({ name }) => reaches(cable, name))
 }
 
 /** The cable with its other end at `toJack`. The members it names belong to one group, so they stay behind when

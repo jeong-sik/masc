@@ -2,7 +2,9 @@
  * connection scroll away. The rack still owns every write and permission. */
 import { useLayoutEffect, useMemo, useRef, type ReactNode, type Ref } from 'react'
 import { html } from '../../lib/html'
-import { shortJackLabel, wakeModeText, type PatchbayCable, type PatchbayPatch, type PatchbayUtility } from '../../patchbay/patchbay-model'
+import {
+  memberKey, shortJackLabel, wakeModeText, type PatchbayCable, type PatchbayPatch, type PatchbayUtility,
+} from '../../patchbay/patchbay-model'
 import { currentPatchEdit } from './patchbay-edit-rights'
 import { SaveButton, type SaveButtonProps } from './patchbay-header-buttons'
 import { changedSettings, connectionEdits, type CableEdit } from './patchbay-revisions'
@@ -27,6 +29,7 @@ function changedOptions({ before, after }: CableEdit): string {
   if (before.whenFilter !== after.whenFilter) labels.push('필터')
   if (before.gate !== after.gate) labels.push('통과 조건')
   if (before.excludeActor !== after.excludeActor) labels.push('작성자 본인 제외')
+  if (memberKey(before) !== memberKey(after)) labels.push('받을 구성원')
   if ((before.review ?? null) !== (after.review ?? null)) labels.push('검토자')
   if ((before.judge ?? null) !== (after.judge ?? null)) labels.push('심판')
   return labels.join(' · ')

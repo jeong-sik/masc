@@ -1,4 +1,6 @@
-import { carriesConnector, judgesToolCalls, type PatchbayCable, type PatchbayCableGeometry } from '../../patchbay/patchbay-model'
+import {
+  carriesConnector, judgesToolCalls, memberKey, type PatchbayCable, type PatchbayCableGeometry,
+} from '../../patchbay/patchbay-model'
 
 /** The diagram's node IDs name slots, not display names. */
 export interface DiagramCable {
@@ -24,7 +26,7 @@ export function diagramLinks(cables: readonly DiagramCable[]): readonly DiagramL
     // message, posting a reviewed answer and running a judged call must stay distinct.
     const path = carriesConnector(cable) || judgesToolCalls(cable) ? [cable.fromJack, cable.toJack, cable.review ?? null, cable.judge ?? null] : null
     const key = JSON.stringify([from, to, geometry, cable.gate, cable.whenFilter, cable.excludeActor,
-      cable.members ? [...cable.members].sort() : null, path])
+      memberKey(cable), path])
     const link = links.get(key)
     if (link === undefined) links.set(key, { first: wire, cableIds: [cable.id] })
     else link.cableIds.push(cable.id)

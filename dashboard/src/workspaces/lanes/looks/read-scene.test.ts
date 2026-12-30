@@ -317,6 +317,21 @@ describe('a flow', () => {
     ])
   })
 
+  it('stands only the members a line names at a group, and shows the line to nobody else', () => {
+    const over: Partial<SceneInput> = {
+      keepers: ['ash', 'ember', 'soot'].map(name => keeper(name, { group: 'night' })),
+      patches: patches([patch('f', [
+        busy(1, { toJack: 'group:night.in.broadcast', members: ['ash'] }),
+        busy(1, { fromJack: 'domain:tasks.out.task_created', toJack: 'group:night.in.dispatch_one', members: ['ember', 'former'] }),
+      ])], { groups: [group('night', 'Night watch')] }),
+    }
+    const [reached] = onlyFlow(over).receivers
+    expect(reached?.end.keepers).toEqual(['ash', 'ember'])
+    const flowsOf = (name: string) => read({ ...over, filters: { ...ALL_VISIBLE, keepers: [name] } }).flows
+    expect(flowsOf('ash')?.[0]?.delivered).toBe(1)
+    expect(flowsOf('soot')).toEqual([])
+  })
+
   it.each([1, 2])('keeps group traffic at the saved address with %i current members', (count) => {
     const flow = onlyFlow({
       keepers: ['ember', 'ash'].slice(0, count).map(name => keeper(name, { group: 'night' })),

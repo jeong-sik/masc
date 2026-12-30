@@ -22,7 +22,8 @@ export const storedOnRack = (patch: PatchbayPatch | null): PatchOnRack => ({
   isNew: false,
 })
 
-export type CableSettings = Partial<Pick<PatchbayCable, 'wake' | 'whenFilter' | 'gate' | 'excludeActor' | 'review' | 'judge'>>
+export type CableSettings = Partial<Pick<PatchbayCable,
+  'members' | 'wake' | 'whenFilter' | 'gate' | 'excludeActor' | 'review' | 'judge'>>
 export type DraftChange =
   | ((draft: PatchbayPatch) => PatchbayPatch)
   | { readonly kind: 'settings'; readonly id: string; readonly fields: CableSettings }

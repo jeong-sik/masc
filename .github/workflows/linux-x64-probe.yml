@@ -4711,13 +4711,18 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium firefox webkit
           { node --version; pnpm exec playwright --version; } > "$OUT/environment.txt"
-          sudo timeout 180 apt-get -qq install -y --no-install-recommends fonts-noto-cjk ffmpeg
+          sudo timeout 180 apt-get -qq install -y --no-install-recommends fonts-noto-cjk ffmpeg pulseaudio pulseaudio-utils
           ffmpeg -version >> "$OUT/environment.txt"
       - name: Open each local file and seek to the second half
         run: |
           set -euo pipefail
           OUT="$RUNNER_TEMP/proof"
           cd dashboard
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=room_monitor channels=2 rate=48000
+          pactl set-default-sink room_monitor
+          export PULSE_SINK=room_monitor
+          pactl list short sinks >> "$OUT/environment.txt"
           cp ../driver/scripts/ci/radio_endurance/room.cjs .proof.cjs
           node .proof.cjs "$OUT" "$RUNNER_TEMP/local-radio" 2>&1 | tee "$OUT/log.txt"
       - name: Save the listening checks and six views

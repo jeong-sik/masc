@@ -1,6 +1,24 @@
 "use strict"
 const assert=require("node:assert/strict")
 const pw=require("playwright")
+const {spawn}=require("node:child_process")
+async function output(page,native) {
+ const pcm=spawn("parec",["--raw","--device=room_monitor.monitor","--format=s16le","--channels=1","--rate=48000","--latency-msec=30"],{stdio:["ignore","pipe","inherit"]})
+ const chunks=[]
+ pcm.stdout.on("data",b=>chunks.push(b))
+ try{
+   await page.waitForFunction(()=>document.querySelector("#screen video,#screen audio")?.currentTime>=4.0)
+ }finally{
+   const finish=new Promise(resolve=>pcm.once("close",resolve))
+   if(pcm.exitCode===null){pcm.kill("SIGTERM");await limit(finish,2500)}
+ }
+ const raw=Buffer.concat(chunks)
+ let peak=0,n=0
+ for(let i=0;i+1<raw.length;i+=2){
+   const a=Math.abs(raw.readInt16LE(i));peak=Math.max(peak,a);n+=a!==0?1:0
+ }
+ return {frames:Math.floor(raw.length/2),nonzero:n,peak,clock:await native.evaluate(v=>v.currentTime)}
+}
 const fs=require("node:fs"),path=require("node:path")
 const {pathToFileURL}=require("node:url")
 const out=process.argv[2],kit=process.argv[3],origin=pathToFileURL(path.join(kit,"index.html")).href
@@ -65,6 +83,10 @@ async function selected(browser,engine,width,height){
       assert.ok(stats.played&&stats.position>.25&&!stats.error&&stats.duration>0&&stats.controls&&stats.within&&stats.volume>0&&!stats.muted&&stats.alt&&stats.at===file,JSON.stringify(stats))
       if(file.endsWith('.mp4'))assert.ok(stats.width===1920&&stats.height===1080)
       if(deadlines[file])assert.ok(Math.abs(stats.duration-deadlines[file])<.26)
+      if(width===1300){
+        item.monitor=await output(p,native)
+        console.log(engine,width,file,JSON.stringify(item.monitor))
+      }
       await native.evaluate(v=>{v.currentTime=v.duration*.72})
       await p.waitForFunction(()=>{let v=document.querySelector('video,audio');return v&&!v.seeking&&v.currentTime>v.duration*.72+.1})
       item.seek=await native.evaluate(v=>v.currentTime)
@@ -87,7 +109,7 @@ async function selected(browser,engine,width,height){
 }
 async function run(){
  for(const engine of ['chromium','firefox','webkit']){
-  const browser=await pw[engine].launch({headless:true})
+  const browser=await pw[engine].launch({headless:true,...(engine==='chromium'?{ignoreDefaultArgs:['--mute-audio']}:{})})
   report.engines[engine]={version:browser.version(),views:[]}
   try{
     for(const [width,height] of [[1300,880],[360,800]]){
@@ -100,6 +122,7 @@ async function run(){
  save()
  assert.deepEqual(report.network,[])
  assert.deepEqual(report.problems,[])
+ for(const take of report.engines.chromium.views[0].clicks)assert.ok(take.monitor.nonzero>0&&take.monitor.peak>0&&take.monitor.frames>0)
  for(const result of Object.values(report.engines))for(const view of result.views)assert.ok(view.screen&&view.clicks.length===cases.length&&view.readings.length===16)
 }
 run().catch(e=>{console.error(e);save();process.exitCode=1})

@@ -548,6 +548,28 @@ let test_a_report_is_cut_for_its_reader () =
   Alcotest.(check (list int)) "a reader keeps the change of its own Keeper" [ 1 ] cut_seqs;
   Alcotest.(check (pair int int)) "last_committed_seq follows reader-visible changes"
     (1, 5) (cut_last_seq, whole_last_seq);
+  let shrink fields =
+    let entry = change ~seq:6 ~claim_id:"mine" ~summary:"support changed"
+        (("kind", `String "claim_shrank") :: fields) in
+    Log.for_reader ~reads_keeper:(String.equal "writer")
+      { report with committed_changes = changes @ [ entry ]; last_committed_seq = 6 }
+  in
+  let gone names = "vanished_keepers", `List (List.map (fun name -> `String name) names) in
+  let reduced = "reduced_keepers", `List [`String "other"] in
+  let hidden fields =
+    match shrink fields with
+    | Ok result -> Alcotest.(check int) "withhold the whole claim, including its first line" 0 result.last_committed_seq
+    | Error err -> Alcotest.fail (Log.error_to_string err)
+  in
+  hidden [gone ["other"]];
+  hidden [gone ["writer"]; reduced];
+  List.iter (fun fields ->
+    match shrink fields with
+    | Error (Log.Invalid_field _) -> ()
+    | Ok _ | Error _ -> Alcotest.fail "ambiguous support loss could reveal a Keeper")
+    [ [gone []; "reduced_keepers", `String "other"]
+    ; [gone ["other"]; reduced]
+    ; [gone []; "reduced_keepers", `List []; reduced] ];
   (* Nobody can say whose words a payload of an unknown kind holds. *)
   match
     Log.for_reader ~reads_keeper:(Fun.const true)

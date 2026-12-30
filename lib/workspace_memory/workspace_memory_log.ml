@@ -393,6 +393,45 @@ type subject =
   ; keepers : string list
   }
 
+let vanished_field = "vanished_keepers"
+let reduced_field = "reduced_keepers"
+
+let shrink_payload (change : Workspace_memory_ledger.provenance_change) =
+  let stage value = `String (Workspace_memory_ledger.corroboration_stage_to_string value) in
+  let names ids = `List (List.map (fun id -> `String id) ids) in
+  `Assoc
+    [ "kind", `String "claim_shrank"
+    ; "claim_id", `String change.provenance.claim_id
+    ; "prior_support_count", `Int change.prior_support_count
+    ; "support_count", `Int change.provenance.support_count
+    ; "prior_stage", stage change.prior_stage
+    ; "stage", stage change.provenance.stage
+    ; vanished_field, names change.vanished_keepers
+    ; reduced_field, names change.reduced_keepers
+    ]
+;;
+
+(* Losing part of a Keeper's support requires the same read authority
+   as losing all of it. Read only the names on this change, including
+   on pages with no earlier group creation to establish ownership. *)
+let shrink_keepers fields =
+  let read ~required field =
+    let invalid detail = Error (Invalid_field { field; detail }) in
+    match List.filter (fun (key, _) -> String.equal key field) fields with
+    | [] -> if required then Error (Missing_field field) else Ok []
+    | [ _, `List names ] ->
+      Masc_result_list.map (function
+        | `String name when String.trim name <> "" && not (has_newline name) -> Ok name
+        | _ -> invalid "expected Keeper names") names
+    | _ -> invalid "expected one array"
+  in
+  let* vanished = read ~required:true vanished_field in
+  let* reduced = read ~required:false reduced_field in
+  let keepers = vanished @ reduced in
+  if String_set.cardinal (String_set.of_list keepers) = List.length keepers then Ok keepers
+  else Error (Invalid_field { field = reduced_field; detail = "a Keeper appears twice" })
+;;
+
 (* The payloads are those the curator writes
    ([Server_workspace_memory_curator]). Of a payload this cannot decode nobody
    can say whose words it holds, so it is an error. *)
@@ -416,20 +455,7 @@ let subject_of_change (change : change_entry) =
     let* keeper = word "keeper_id" in
     Ok { entry; keepers = [ keeper ] }
   | "claim_shrank" ->
-    let field = "vanished_keepers" in
-    let* json = require_field field fields in
-    let* names =
-      match json with
-      | `List names -> Ok names
-      | _ -> Error (Invalid_field { field; detail = "expected an array" })
-    in
-    let* keepers =
-      Masc_result_list.map
-        (function
-          | `String keeper -> Ok keeper
-          | _ -> Error (Invalid_field { field; detail = "expected strings" }))
-        names
-    in
+    let* keepers = shrink_keepers fields in
     Ok { entry; keepers }
   | "claim_retracted" | "conflict_dissolved" -> Ok { entry; keepers = [] }
   | kind -> Error (Unknown_record_kind kind)

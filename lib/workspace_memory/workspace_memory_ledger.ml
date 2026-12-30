@@ -81,6 +81,7 @@ type provenance_change =
   ; prior_stage : corroboration_stage
   ; prior_support_count : int
   ; vanished_keepers : string list
+  ; reduced_keepers : string list
   }
 
 type previous_claim = { previous_id : string; origins : string list }
@@ -799,47 +800,38 @@ let reconcile_detailed t keepers =
     |> List.filter_map (fun (claim_id, _) ->
          if String_map.mem claim_id next_provenance then None else Some claim_id)
   in
-  (* A fact whose support moved to its revision is not a loss: it is left
-     out of the shrink count and its Keeper is not a vanished supporter. *)
-  let carried_by_claim =
-    Fact_map.fold
-      (fun _ claim_id acc ->
-         String_map.add claim_id (1 + Option.value ~default:0 (String_map.find_opt claim_id acc)) acc)
-      carried
-      String_map.empty
-  in
-  let vanished_keepers_by_claim =
+  (* Only a removal in this observation can move or reduce support.
+     Losing one of a Keeper's facts does not imply losing that Keeper. *)
+  let lost, moved =
     List.fold_left
-      (fun acc fact ->
+      (fun (lost, moved) fact ->
          match Fact_map.find_opt fact t.dispositions with
-         | Some (Claim_member _) when Fact_map.mem fact carried -> acc
-         | Some (Claim_member id) ->
-           let prev = Option.value ~default:String_set.empty (String_map.find_opt id acc) in
-           String_map.add id (String_set.add (fact_keeper_id fact) prev) acc
-         | Some (Conflict_member _ | Excluded _) | None -> acc)
-      String_map.empty
-      vanished
+         | Some (Claim_member claim_id) ->
+           let keeper_id = fact_keeper_id fact in
+           if Fact_map.mem fact carried then lost, { claim_id; keeper_id } :: moved
+           else
+             let add prior =
+               Some (String_set.add keeper_id (Option.value ~default:String_set.empty prior))
+             in
+             String_map.update claim_id add lost, moved
+         | Some (Conflict_member _ | Excluded _) | None -> lost, moved)
+      (String_map.empty, []) vanished
   in
   let shrank_claims =
-    String_map.bindings next_provenance
-    |> List.filter_map (fun (claim_id, provenance) ->
-         match String_map.find_opt claim_id prior_provenance with
-         | Some prior
-           when provenance.support_count
-                < prior.support_count
-                  - Option.value ~default:0 (String_map.find_opt claim_id carried_by_claim) ->
-           let vanished_keepers =
-             match String_map.find_opt claim_id vanished_keepers_by_claim with
-             | Some keepers -> String_set.elements keepers
-             | None -> []
-           in
-           Some
-             { provenance
-             ; prior_stage = prior.stage
-             ; prior_support_count = prior.support_count
-             ; vanished_keepers
-             }
-         | Some _ | None -> None)
+    String_map.bindings lost
+    |> List.filter_map (fun (claim_id, affected) ->
+      match String_map.find_opt claim_id next_provenance, String_map.find_opt claim_id prior_provenance with
+      | Some provenance, Some prior ->
+        let remaining = String_set.of_list provenance.supporting_keepers in
+        let reduced, vanished = String_set.partition (fun id -> String_set.mem id remaining) affected in
+        Some
+          { provenance
+          ; prior_stage = prior.stage
+          ; prior_support_count = prior.support_count
+          ; vanished_keepers = String_set.elements vanished
+          ; reduced_keepers = String_set.elements reduced
+          }
+      | None, _ | Some _, None -> None)
   in
   let new_facts =
     observed
@@ -855,12 +847,7 @@ let reconcile_detailed t keepers =
   ; retracted_claims
   ; shrank_claims
   ; dissolved_conflicts
-  ; carried =
-      Fact_map.fold
-        (fun fact claim_id acc -> { claim_id; keeper_id = fact_keeper_id fact } :: acc)
-        carried
-        []
-      |> List.rev
+  ; carried = List.rev moved
   }
 
 let reconcile t keepers = (reconcile_detailed t keepers).reconciliation

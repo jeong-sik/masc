@@ -62,6 +62,10 @@ val recover : log_record list -> recovery_report
     [Committed] or [Aborted] record at EOF are reported in
     [incomplete_batches]. *)
 
+val shrink_payload : Workspace_memory_ledger.provenance_change -> Yojson.Safe.t
+(** Record the Keepers whose last support went away separately from
+    those with remaining support. Both groups restrict readership. *)
+
 val for_reader
   :  reads_keeper:(string -> bool)
   -> recovery_report

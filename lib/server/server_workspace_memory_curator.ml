@@ -316,15 +316,7 @@ let log_entries_of_reconciliation (detailed : Ledger.detailed_reconciliation) =
              c.provenance.support_count
              (Ledger.corroboration_stage_to_string c.prior_stage)
              (Ledger.corroboration_stage_to_string c.provenance.stage)
-         , `Assoc
-             [ "kind", `String "claim_shrank"
-             ; "claim_id", `String c.provenance.claim_id
-             ; "prior_support_count", `Int c.prior_support_count
-             ; "support_count", `Int c.provenance.support_count
-             ; "prior_stage", `String (Ledger.corroboration_stage_to_string c.prior_stage)
-             ; "stage", `String (Ledger.corroboration_stage_to_string c.provenance.stage)
-             ; "vanished_keepers", `List (List.map (fun k -> `String k) c.vanished_keepers)
-             ] ))
+         , Log_store.shrink_payload c ))
       detailed.shrank_claims
   in
   let dissolved =

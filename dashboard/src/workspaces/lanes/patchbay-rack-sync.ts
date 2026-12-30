@@ -12,8 +12,12 @@ import type { PatchbayPatch, PatchbaySnapshot } from '../../patchbay/patchbay-mo
 import type { RackSnapshot } from './patchbay-rack-snapshot'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 
-/** What a read was asked for: by the reader, for a free patch id, or to take an edit back. Null when no one asked. */
-type RequestedRead = 'refresh' | { readonly takenId: string } | { readonly discard: PatchbayPatch } | { readonly compare: true }
+/** The requester decides whether this read may replace the working copy. */
+type RequestedRead =
+  | { readonly kind: 'refresh' }
+  | { readonly kind: 'compare' }
+  | { readonly kind: 'discard'; readonly draft: PatchbayPatch }
+  | { readonly kind: 'freeId'; readonly takenId: string }
 
 export interface RackSync {
   /** Reads now. A read in flight is dropped. Stable. */
@@ -79,7 +83,7 @@ export function useRackSync(input: RackSyncInput): RackSync {
     }
     // A read between the group writes and the patch write is partial.
     // Never let it tear down the sheet and expose a different editable patch.
-    if (duringApplyRef.current && (request === null || request === 'refresh')) {
+    if (duringApplyRef.current && (request === null || request.kind === 'refresh')) {
       duringApplyRef.current(res.ok ? res.value : null)
       requestedRef.current = null
       setLoading(false)
@@ -92,12 +96,12 @@ export function useRackSync(input: RackSyncInput): RackSync {
     if (request !== null) {
       requestedRef.current = null
       setLoading(false)
-      if (request !== 'refresh' && 'takenId' in request) input.onTakenId(request.takenId, res.ok ? res.value : null)
+      if (request.kind === 'freeId') input.onTakenId(request.takenId, res.ok ? res.value : null)
       else if (!res.ok) setLoadError(res.error.message)
-      else if (input.holdsInput || writeInFlightRef.current
-        || (request !== 'refresh' && ('compare' in request || request.discard !== input.draft))) {
+      else if (request.kind === 'compare' || input.holdsInput || writeInFlightRef.current
+        || (request.kind === 'discard' && request.draft !== input.draft)) {
         input.onAnnounced(res.value)
-      } else input.onRefreshed(res.value, request === 'refresh' ? undefined : request.discard)
+      } else input.onRefreshed(res.value, request.kind === 'discard' ? request.draft : undefined)
       return
     }
     if (res.ok) {
@@ -113,7 +117,7 @@ export function useRackSync(input: RackSyncInput): RackSync {
   }, [refreshAfterWrite, rereads, saving])
 
   const refresh = useCallback(() => {
-    requestedRef.current ??= 'refresh'
+    requestedRef.current ??= { kind: 'refresh' }
     setLoading(true)
     rereads.restart(0)
   }, [rereads, setLoading])
@@ -130,23 +134,23 @@ export function useRackSync(input: RackSyncInput): RackSync {
   return useMemo(() => ({
     readNow, refresh,
     readForComparison: () => {
-      requestedRef.current = { compare: true }
+      requestedRef.current = { kind: 'compare' }
       setLoading(true)
       readNow()
     },
     readToDiscard: (edited) => {
-      requestedRef.current = { discard: edited }
+      requestedRef.current = { kind: 'discard', draft: edited }
       setLoading(true)
       readNow()
     },
     readForFreeId: (takenId) => {
-      requestedRef.current = { takenId }
+      requestedRef.current = { kind: 'freeId', takenId }
       readNow()
     },
     readAfterWrite: () => setRefreshAfterWrite(true),
     dropOverlapping: () => {
       const request = requestedRef.current
-      if ((request !== null && request !== 'refresh') || !rereads.cancelPending()) return false
+      if ((request !== null && request.kind !== 'refresh') || !rereads.cancelPending()) return false
       requestedRef.current = null
       setLoading(false)
       return true

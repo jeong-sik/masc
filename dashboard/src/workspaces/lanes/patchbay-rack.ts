@@ -105,6 +105,7 @@ import { PresetSheet } from './patchbay-preset-sheet'
 import { PatchPlanAction } from './patchbay-plan-sheet'
 import { ReviewVersions } from './patchbay-review-sheet'
 import { DraftBar } from './patchbay-draft-bar'
+import { comparableReplacement, ConflictActions } from './patchbay-revision-conflict'
 import { rememberBeforePlan } from './patchbay-revisions'
 import { savedPassageRoute, useRackCables } from './patchbay-rack-cables'
 import { useRackDraft, type DraftChange } from './patchbay-rack-draft'
@@ -1129,12 +1130,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const save: SaveButtonProps | null = draft === null ? null : {
     dirty,
     saving,
-    disabled: inWalkthrough || preset !== null || rights.readOnly || saving || (!dirty && !desk.isNew),
-    note: inWalkthrough
-      ? '연습 모드에서는 서버에 저장되지 않습니다. 완료 후 연습 패치 남기기를 누르세요.'
-      : preset !== null
-        ? '미리보기는 「이 프리셋 적용」으로 저장합니다. 필요한 그룹을 같이 만듭니다.'
-        : undefined,
+    disabled: inWalkthrough || preset !== null || rights.readOnly || saves.conflict !== null || saving || (!dirty && !desk.isNew),
+    note: saves.conflict ? '버전이 달라 저장할 수 없습니다. 초안을 복사하고 저장본을 다시 열어 주세요.'
+      : inWalkthrough
+        ? '연습 모드에서는 서버에 저장되지 않습니다. 완료 후 연습 패치 남기기를 누르세요.'
+        : preset !== null
+          ? '미리보기는 「이 프리셋 적용」으로 저장합니다. 필요한 그룹을 같이 만듭니다.'
+          : undefined,
     onSave: async event => {
       const origin = event.currentTarget
       const keyboard = event.detail === 0
@@ -1193,9 +1195,20 @@ export function PatchbayRack(input: PatchbayRackProps) {
   ` : null
   // Move the existing review and save controls together. During a move the
   // unsaved question owns the decision to save and continue instead.
-  const showDraftBar = onLivePatch && editsOnRack && pendingMove === null && !rights.readOnly
+  const conflict = saves.conflict
+  const confirmDiscard = conflict !== null && pendingMove?.kind === 'revert'
+  const showDraftBar = onLivePatch && editsOnRack && (pendingMove === null || confirmDiscard)
+    && (!rights.readOnly || conflict !== null)
+  const question = pendingMove !== null && editsOnRack && html`
+    <${UnsavedAsk}
+      move=${pendingMove} patch=${draft} canSave=${!conflict && !rights.readOnly}
+      saving=${saving} focusOnOpen=${confirmDiscard}
+      onSave=${() => void saveThenMove(pendingMove)}
+      onDiscard=${() => moves.perform(pendingMove, [])}
+      onCancel=${dropMove} />
+  `
   const disconnected = desk.unplugged
-  const undo = showDraftBar && draft && disconnected && !paused && !rights.shapeLocked
+  const undo = showDraftBar && !conflict && draft && disconnected && !paused && !rights.shapeLocked
     && currentPatchEdit(draft, desk.isNew, stored) ? {
       cable: disconnected,
       button: undoButton,
@@ -1220,7 +1233,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
       key=${JSON.stringify([epoch, draft.id])} epoch=${epoch}
       draft=${draft} stored=${stored} dirty=${dirty} isNew=${desk.isNew}
       groups=${groupNameById} disabled=${paused} preferSaved=${showDraftBar}
-      compare=${showDraftBar && !paused && !loading && loadError === null && store.lastRead.epoch === epoch
+      conflict=${conflict !== null}
+      compare=${!conflict && showDraftBar && !paused && !loading && loadError === null && store.lastRead.epoch === epoch
         && isSignedInAccountMember(session) && transport.rehearse ? {
           snapshot, trial: { kind: 'server', account: session.accountId, rehearse: transport.rehearse,
             revision: stored?.revision ?? null },
@@ -1228,6 +1242,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
       focusRack=${() => rackTitleRef.current?.focus()}
       apply=${(next: PatchbayPatch) => replaceDraft(next, 'restore')}
     />
+  `
+  const recovery = confirmDiscard ? question : conflict && draft && showDraftBar && html`
+    <${ConflictActions} operation=${conflict} draft=${draft}
+      status=${loading ? 'reading' : loadError !== null ? 'failed' : stored === null ? 'missing'
+        : canPlan && comparableReplacement(draft, stored) ? 'ready' : 'unavailable'}
+      review=${review} read=${sync.readForComparison}
+      reopen=${() => { if (!forms.keepEntry()) exits.ask({ kind: 'revert' }) }} />
   `
   const header = html`
     <header className="pb-header" data-testid="patchbay-efficiency-strip">
@@ -1254,7 +1275,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
             </button>
           `}
           ${planner}
-          ${!showDraftBar && review}
+          ${!showDraftBar && !conflict && review}
         `}
         onNewPatch=${canWrite && !inWalkthrough
           ? () => {
@@ -1266,7 +1287,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         observed=${activity.observedIds.size > 0}
         previewing=${preview.wave !== null}
         unsaved=${editsOnRack}
-        offerCopy=${editsOnRack && rights.unlisted && pendingMove === null}
+        offerCopy=${editsOnRack && rights.unlisted && pendingMove === null && !conflict}
         save=${viewing && editsOnRack && !showDraftBar ? save : null}
       />
       <div className="pb-header-tools">
@@ -1317,7 +1338,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           save=${viewing || showDraftBar ? null : save}
           confirmsDelete=${desk.confirmsDelete}
           deleteWarning=${guestsLostWarning(wiring.savedPatch)}
-          onDelete=${rights.canDelete && (!viewing || viewOnly)
+          onDelete=${!conflict && rights.canDelete && (!viewing || viewOnly)
             ? () => void saves.remove()
             : null}
           onCancelDelete=${desk.dropDelete}
@@ -1597,17 +1618,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         />
       `}
 
-      ${pendingMove !== null && editsOnRack && html`
-        <${UnsavedAsk}
-          move=${pendingMove}
-          patch=${draft}
-          canSave=${!rights.readOnly}
-          saving=${saving}
-          onSave=${() => void saveThenMove(pendingMove)}
-          onDiscard=${() => moves.perform(pendingMove, [])}
-          onCancel=${dropMove}
-        />
-      `}
+      ${!confirmDiscard && question}
 
       ${!atSave && alert}
 
@@ -1961,7 +1972,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
       ${showDraftBar && draft && save && html`
         <${DraftBar} draft=${draft} stored=${stored} isNew=${desk.isNew} save=${save} review=${review}
-          groups=${groupNameById} utilities=${utilById} undo=${undo} feedback=${atSave && alert} />
+          groups=${groupNameById} utilities=${utilById} undo=${undo} recovery=${recovery} feedback=${atSave && alert} />
       `}
       ${forms.creatingKeeper && html`
         <${ShellPart} name="Keeper 만들기" onFail=${() => forms.setCreatingKeeper(false)}>

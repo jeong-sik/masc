@@ -98,6 +98,95 @@ describe('who may change a patch on the rack', () => {
     expect(parseToml(toml)).toMatchObject({ patch: { enabled: false } })
   })
 
+  it('copies a refused edit, compares the fresh version and only drops the draft after a confirmed successful read', async () => {
+    const first = blankRackSnapshot()
+    const patch = first.patches[0]!
+    const latest = { ...patch, name: '서버 쪽 이름', revision: 'new' }
+    const other = { ...patch, name: '다른 패치', id: 'other' }
+    const current = { ...first, patches: [latest, other] }
+    const transport = makeMockTransport([])
+    const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
+    const offline = err({ kind: 'server' as const, status: 503, code: null, message: 'offline', retryable: true })
+    vi.mocked(transport.savePatch).mockResolvedValueOnce(ok({ kind: 'revision_conflict', id: patch.id }))
+    vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(offline).mockResolvedValueOnce(ok(current))
+      .mockResolvedValueOnce(offline).mockResolvedValueOnce(ok(current))
+    await mountRack({ ...first, patches: [patch, other] }, { transport })
+    const click = (button: Element) => act(async () => { fireEvent.click(button) })
+    const bar = () => within(q('pb-draft-bar')!)
+    await click(powerButton())
+    await choosePatch(other.id)
+    await click(q('patchbay-unsaved-save')!)
+    await waitFor(() => expect(q('pb-revision-conflict')?.textContent).toContain('읽지 못했습니다'))
+    expect(patchSelect().value).toBe(patch.id)
+    expect(leavePage()).toBe(true)
+    expect(q('patchbay-unsaved-ask')).toBeNull()
+    expect(q('patchbay-save-btn')).toBeNull()
+    expect(q('patchbay-delete-btn')).toBeNull()
+    await click(bar().getByTestId('patchbay-unsaved-copy'))
+    expect(parseToml(copy.mock.calls[0]![0])).toMatchObject({ patch: { enabled: false, name: patch.name } })
+    await click(bar().getByRole('button', { name: '다시 확인' }))
+    await click(await bar().findByRole('button', { name: '저장본 비교' }))
+    const sheet = within(container).getByRole('dialog', { name: '패치 버전 비교' })
+    expect(sheet.textContent).toContain(latest.name)
+    expect(within(sheet).queryByRole('button', { name: /복원|되돌리기|시험/ })).toBeNull()
+    await click(within(sheet).getByRole('button', { name: '현재 내용 유지' }))
+    await choosePatch(other.id)
+    expect(q('patchbay-unsaved-save')).toBeNull()
+    await click(q('patchbay-unsaved-cancel')!)
+    const discard = async () => {
+      await click(bar().getByRole('button', { name: '초안 버리기…' }))
+      expect(document.activeElement).toBe(bar().getByTestId('patchbay-unsaved-cancel'))
+      await click(bar().getByTestId('patchbay-unsaved-discard'))
+    }
+    await discard()
+    await waitFor(() => expect(q('pb-revision-conflict')?.textContent).toContain('읽지 못했습니다'))
+    expect(leavePage()).toBe(true)
+    await discard()
+    await waitFor(() => expect(q('pb-draft-bar')).toBeNull())
+    expect(leavePage()).toBe(false)
+    expect(powerButton().getAttribute('aria-checked')).toBe('true')
+    expect(transport.savePatch).toHaveBeenCalledExactlyOnceWith(patch.id, expect.any(String), false, patch.revision)
+    expect(transport.deletePatch).not.toHaveBeenCalled()
+    await click(powerButton())
+    await click(saveButton())
+    expect(transport.savePatch).toHaveBeenLastCalledWith(patch.id, expect.any(String), false, latest.revision)
+  })
+
+  it('never exposes a different owner’s document to the conflict comparison', async () => {
+    const first = blankRackSnapshot()
+    const patch = first.patches[0]!
+    const next = { ...patch, revision: 'new-owner',
+      access: { editable: true, deletable: true, owner: { id: 'different', mine: false } } }
+    const transport = makeMockTransport([])
+    vi.mocked(transport.savePatch).mockResolvedValueOnce(ok({ kind: 'revision_conflict', id: patch.id }))
+    vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(ok({ ...first, patches: [next] }))
+    await mountRack(first, { transport })
+    await act(async () => { fireEvent.click(powerButton()) })
+    await act(async () => { fireEvent.click(saveButton()) })
+    await waitFor(() => expect(q('pb-revision-conflict')?.textContent).toContain('비교할 수 없습니다'))
+    expect(within(container).queryByRole('button', { name: '저장본 비교' })).toBeNull()
+    expect(leavePage()).toBe(true)
+  })
+
+  it('refreshes a refused deletion and requires a new confirmation for the new revision', async () => {
+    const first = blankRackSnapshot()
+    const patch = first.patches[0]!
+    const next = { ...patch, enabled: false, revision: 'newer' }
+    const transport = makeMockTransport([])
+    vi.mocked(transport.deletePatch).mockResolvedValueOnce(ok({ kind: 'revision_conflict', id: patch.id }))
+    vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(ok({ ...first, patches: [next] }))
+    await mountRack(first, { transport })
+    const remove = () => act(async () => { fireEvent.click(q('patchbay-delete-btn')!) })
+    await remove()
+    await remove()
+    await waitFor(() => expect(powerButton().getAttribute('aria-checked')).toBe('false'))
+    await remove()
+    expect(transport.deletePatch).toHaveBeenCalledExactlyOnceWith(patch.id, patch.revision)
+    expect(q('patchbay-delete-btn')?.dataset.confirm).toBe('true')
+    await remove()
+    expect(transport.deletePatch).toHaveBeenLastCalledWith(patch.id, next.revision)
+  })
+
   it('keeps a missing original selected and its edits copyable, without borrowing its old rights', async () => {
     const snapshot = blankRackSnapshot()
     const original = { ...snapshot.patches[0]!, access: { editable: true, deletable: true, owner: null } }

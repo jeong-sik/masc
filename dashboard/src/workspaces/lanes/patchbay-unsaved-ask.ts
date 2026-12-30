@@ -1,5 +1,6 @@
 /** The question the rack asks before a step that would drop unsaved edits. */
 
+import { useLayoutEffect, useRef } from 'react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { html } from '../../lib/html'
 import { pushShellToast } from '../../shell/shell-state'
@@ -20,6 +21,7 @@ export function CopyDraftButton({ patch }: { readonly patch: PatchbayPatch }) {
 
 export function UnsavedAsk(props: {
   readonly move: PendingMove
+  readonly focusOnOpen?: boolean
   /** The patch whose edits are at stake. */
   readonly patch: PatchbayPatch
   readonly canSave: boolean
@@ -29,6 +31,10 @@ export function UnsavedAsk(props: {
   readonly onCancel: () => void
 }) {
   const { move, patch, saving } = props
+  const cancel = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (props.focusOnOpen) cancel.current?.focus({ preventScroll: true })
+  }, [props.focusOnOpen])
   return html`
     <div className="pb-bar2 pb-bar2--active" role="group" aria-label="저장하지 않은 변경" data-testid="patchbay-unsaved-ask">
       <span className="pb-bar-label">저장하지 않은 변경</span>
@@ -60,7 +66,7 @@ export function UnsavedAsk(props: {
       <button
         type="button"
         className="pb-btn pb-btn--sm pb-btn--quiet"
-        data-testid="patchbay-unsaved-cancel"
+        data-testid="patchbay-unsaved-cancel" ref=${cancel}
         onClick=${props.onCancel}
       >
         ${saving ? '이동 취소' : '취소'}

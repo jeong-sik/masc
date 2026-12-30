@@ -112,3 +112,31 @@
   .pb-draft-unplug { font-size: var(--fs-12); }
   .pb-draft-unplug button { min-height: var(--mobile-touch-target-min, 44px); }
 }
+
+.pb-conflict, .pb-conflict-actions {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+.pb-conflict {
+  padding: var(--sp-2);
+  font-size: var(--fs-13);
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.pb-conflict strong { color: var(--pb-ochre); }
+.pb-conflict-actions { gap: var(--sp-1); }
+.pb-conflict-actions > button { min-height: var(--btn-h); }
+@container (max-width: 36rem) {
+  .pb-conflict-actions > button {
+    font-size: var(--fs-12);
+    min-height: var(--mobile-touch-target-min, 44px);
+    padding-inline: var(--sp-2);
+  }
+}
+
+.pb-draft-bar .pb-bar2--active .pb-bar2-right {
+  flex-wrap: wrap;
+  max-width: 100%;
+}

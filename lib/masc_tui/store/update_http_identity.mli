@@ -32,7 +32,7 @@ val oauth_mutation :
   now:Clock.Mono.t ->
   keeper:string ->
   label:Say.t ->
-  (unit, Msg.http_error) result ->
+  (Wire_keeper_oauth.detach_warning list, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

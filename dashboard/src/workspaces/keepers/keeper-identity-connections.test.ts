@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { detachment } from '../../core/keeper-disconnect.test-fixture'
 
 // The roster and the header mark each Keeper's attached outside services from one fleet read
 // (`Query.keeperIdentityConnections`).
@@ -380,7 +381,7 @@ describe('Keeper identity connections', () => {
     }) as never)
     await refreshKeeperIdentityTools('alpha', 'github')
     await waitFor(() => expect(asked()).toBe(3))
-    vi.mocked(apiMutate).mockResolvedValueOnce(ok({ deleted: { use_of_shared_login: false } }) as never)
+    vi.mocked(apiMutate).mockResolvedValueOnce(ok(detachment('alpha', 'github')) as never)
     await disconnectKeeperOAuth('alpha', 'github')
     await waitFor(() => expect(asked()).toBe(4))
     const read = resourceCache.peek<KeeperIdentityConnections>(keeperIdentityConnectionsKey([keeper('alpha')]))

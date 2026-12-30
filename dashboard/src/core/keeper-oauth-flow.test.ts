@@ -11,6 +11,7 @@ import {
   type KeeperOAuthFlowHandle,
 } from './keeper-oauth-flow'
 import { resourceCache } from './resource-cache'
+import { detachment } from './keeper-disconnect.test-fixture'
 import { parseHttpsUrl, stripAnsi } from './setup-login-stream'
 import { ok } from '../lib/result'
 
@@ -191,9 +192,36 @@ describe('Keeper OAuth accounts', () => {
     }
   })
 
+  it('requires a complete local detachment for the account that was requested', async () => {
+    const done = detachment('sangsu', 'slack', 'work')
+    const remove = () => disconnectKeeperOAuth('sangsu', 'slack', 'work')
+    for (const invalid of [
+      {}, { ok: true }, { ...done, error: 'failed' }, { ...done, provider: 'github' },
+      { ...done, keeper: 'other' }, { ...done, account: 'default' },
+      { ...done, at: -1 }, { ...done, cleared_env: [] }, { ...done, login_kept_here: null },
+      { ...done, deleted: { use_of_shared_login: false } },
+      { ...done, deleted: { ...done.deleted, refresh_token: 'yes' } },
+    ]) {
+      transport.start = invalid
+      expect(await remove()).toMatchObject({ ok: false, error: { kind: 'decode', retryable: false } })
+    }
+    transport.start = {
+      ...done, receipt_status: 'unconfirmed', registration_reset: 'unconfirmed',
+      deleted: { ...done.deleted, use_of_shared_login: true, refresh_token: false },
+    }
+    expect(await remove()).toEqual({ ok: true, value: {
+      receiptRecorded: false, registrationReset: false, leftSharedLogin: true,
+      revocation: { kind: 'not_asked' },
+    } })
+    transport.start = { ...done, revocation: { kind: 'revoked', error: 'refused' } }
+    expect(await remove()).toMatchObject({ ok: true, value: { revocation: { kind: 'unread' } } })
+  })
+
   it('detaches and refreshes the named account, and names none for default', async () => {
-    await disconnectKeeperOAuth('sangsu', 'slack', 'work')
-    await disconnectKeeperOAuth('sangsu', 'slack', 'default')
+    transport.start = detachment('sangsu', 'slack', 'work')
+    expect((await disconnectKeeperOAuth('sangsu', 'slack', 'work')).ok).toBe(true)
+    transport.start = detachment('sangsu', 'slack')
+    expect((await disconnectKeeperOAuth('sangsu', 'slack', 'default')).ok).toBe(true)
     await refreshKeeperIdentityTools('sangsu', 'slack', 'work')
     await refreshKeeperIdentityTools('sangsu', 'slack')
     expect(transport.writes).toEqual([

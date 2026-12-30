@@ -145,16 +145,26 @@ val decode_identity_refresh :
 (** A refresh returns the discovered catalog for one account. An empty
     list is a valid observation, an absent list is not. *)
 
-type oauth_disconnected =
+type login_after_detach =
   | Login_left_at_service
-      (** masc forgot its tokens; the service was not asked to. *)
   | Shared_login_stays
-      (** The Keeper only stopped using it. Others may use it, or nobody. *)
-  | No_login_of_masc  (** masc kept no login for this service. *)
-  | Not_said  (** It is detached; the server did not say what is left. *)
+  | No_login_of_masc
+
+type detach_warning =
+  | Disconnect_record_unconfirmed
+  | Registration_reset_unconfirmed
+  | Revocation_unconfirmed
+
+type oauth_disconnected = {
+  login : login_after_detach;
+  warnings : detach_warning list;
+}
 
 val decode_oauth_disconnected :
+  keeper:string -> provider:string -> account:string ->
   Yojson.Safe.t -> (oauth_disconnected, string) result
+(** Validate the local deletion independently of the audit file and
+    registration reset. This TUI never asks the provider to revoke. *)
 
 val decode_oauth_attempt_status :
   Yojson.Safe.t -> (oauth_attempt_status, string) result

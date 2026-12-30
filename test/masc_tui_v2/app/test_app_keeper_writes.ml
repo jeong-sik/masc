@@ -78,7 +78,38 @@ let identity () =
       replace "account" (`String "default") catalog; replace "tools" (`List [ `String " " ]) catalog;
       replace "discovered_at" (`Int (-1)) catalog; ("error", `String "stale") :: catalog ]
 
+let disconnect () =
+  let keeper = "chosen" and provider = "slack" and account = "work" in
+  let request = Cmd.Post_oauth_disconnect { keeper; provider; account } in
+  let model = Model.initial ~auth_session:Rbac.admin_session () in
+  Test_app_writes.with_writes @@ fun post ->
+  let check ?(owner=keeper) ?(record="recorded") ?(reset="cleared") ?(revoke="not_asked") expected =
+    let body = `Assoc
+      [ "keeper", `String owner; "provider", `String provider; "account", `String account;
+        "provider_label", `String "Slack"; "at", `Float 1.; "login_kept_here", `Bool true;
+        "deleted", `Assoc [ "use_of_shared_login", `Bool false; "refresh_token", `Bool true;
+                            "tool_catalog", `Bool true ];
+        "cleared_env", `List [ `String "ACCESS"; `String "EXPIRY" ];
+        "receipt_status", `String record; "registration_reset", `String reset;
+        "revocation", `Assoc [ "kind", `String revoke ] ] in
+    let reply, after, commands = post model request body in
+    let level = if expected = Some [] then Model.Toast_success else Model.Toast_warning in
+    Alcotest.(check bool) "report local disconnect and distinct incomplete follow-up without replay" true
+      ((match reply, after.toast with
+        | Msg.Reply_oauth_mutation { result; _ }, Some toast ->
+            Result.to_option result = expected && toast.level = level
+        | _ -> false)
+       && Cmd.reads (Cmd.Get_oauth_attached_tools { keeper }) commands
+       && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) commands))
+  in
+  check (Some []);
+  check ~owner:"other" None;
+  check ~record:"unconfirmed" (Some [ Wire_keeper_oauth.Disconnect_record_unconfirmed ]);
+  check ~reset:"unconfirmed" (Some [ Wire_keeper_oauth.Registration_reset_unconfirmed ]);
+  check ~revoke:"revoked" (Some [ Wire_keeper_oauth.Revocation_unconfirmed ])
+
 let suites =
   [ "keeper_controls",
     [ Alcotest.test_case "queue priority and interruption results" `Quick run_next;
-      Alcotest.test_case "OAuth attachment switch and account catalog" `Quick identity ] ]
+      Alcotest.test_case "OAuth attachment switch and account catalog" `Quick identity;
+      Alcotest.test_case "Confirmed local disconnect and follow-up" `Quick disconnect ] ]

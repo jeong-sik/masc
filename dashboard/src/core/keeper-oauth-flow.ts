@@ -862,6 +862,9 @@ export type LoginRevocation =
 export function readLoginRevocation(answer: unknown): LoginRevocation {
   const revocation = isRecord(answer) ? answer.revocation : undefined
   if (!isRecord(revocation)) return { kind: 'unread' }
+  const allowed = revocation.kind === 'not_sent' || revocation.kind === 'failed'
+    ? ['kind', 'detail'] : ['kind']
+  if (Object.keys(revocation).some(key => !allowed.includes(key))) return { kind: 'unread' }
   switch (revocation.kind) {
     case 'revoked':
     case 'not_asked':
@@ -887,17 +890,39 @@ export function whyNotRevoked(revocation: LoginRevocation): string | null {
   }
 }
 
+const identityText = Schema.String.pipe(Schema.filter(value => value.trim() !== ''))
+
 export interface KeeperOAuthDetached {
   readonly revocation: LoginRevocation
-  /** The Keeper's own login was deleted here, and not only its use of a shared one. `null`: the server did not say. */
-  readonly ownLogin: boolean | null
+  readonly leftSharedLogin: boolean
+  readonly receiptRecorded: boolean
+  readonly registrationReset: boolean
 }
 
-function readDetached(answer: unknown): KeeperOAuthDetached {
-  const deleted = isRecord(answer) && isRecord(answer.deleted) ? answer.deleted : {}
+const readLocalDetach = Schema.decodeUnknownResult(Schema.Struct({
+  keeper: identityText, provider: identityText, account: identityText, provider_label: identityText,
+  at: Schema.Finite.pipe(Schema.filter(value => value >= 0)),
+  login_kept_here: Schema.Boolean,
+  deleted: Schema.Struct({
+    refresh_token: Schema.Boolean, tool_catalog: Schema.Boolean, use_of_shared_login: Schema.Boolean,
+  }),
+  cleared_env: Schema.Array(identityText).pipe(Schema.filter(names => names.length > 0)),
+  revocation: Schema.optional(Schema.Unknown),
+  receipt_status: Schema.optional(Schema.Unknown),
+  registration_reset: Schema.optional(Schema.Unknown),
+}), { onExcessProperty: 'error' })
+
+function readDetached(
+  answer: unknown, keeper: string, provider: string, account: string,
+): KeeperOAuthDetached | null {
+  const local = readLocalDetach(answer)
+  if (!local.ok || local.value.keeper !== keeper || local.value.provider !== provider
+    || local.value.account !== account) return null
   return {
     revocation: readLoginRevocation(answer),
-    ownLogin: typeof deleted.use_of_shared_login === 'boolean' ? !deleted.use_of_shared_login : null,
+    leftSharedLogin: local.value.deleted.use_of_shared_login,
+    receiptRecorded: local.value.receipt_status === 'recorded',
+    registrationReset: local.value.registration_reset === 'cleared',
   }
 }
 
@@ -917,12 +942,10 @@ export function disconnectKeeperOAuth(
     provider,
     ...accountFields(account),
     ...(revoke ? { revoke: true } : {}),
-  })
-    .then(markingIdentityChange)
-    .then(res => res.ok ? { ok: true, value: readDetached(res.value) } : res)
+  }).then(res => identityWriteResult(res, raw =>
+    readDetached(raw, keeper, provider, account ?? DEFAULT_ACCOUNT)))
 }
 
-const identityText = Schema.String.pipe(Schema.filter(value => value.trim() !== ''))
 const readSwitch = Schema.decodeUnknownResult(Schema.Struct({
   ok: Schema.Literal(true), keeper: identityText, provider: identityText, enabled: Schema.Boolean,
 }), { onExcessProperty: 'error' })
@@ -931,9 +954,9 @@ const readCatalog = Schema.decodeUnknownResult(Schema.Struct({
   discovered_at: Schema.Finite.pipe(Schema.filter(value => value >= 0)), tools: Schema.Array(identityText),
 }), { onExcessProperty: 'error' })
 
-function confirmIdentityWrite(
-  res: Result<unknown, ApiError>, matches: (raw: unknown) => boolean,
-): Result<void, ApiError> {
+function identityWriteResult<T>(
+  res: Result<unknown, ApiError>, decode: (raw: unknown) => T | null,
+): Result<T, ApiError> {
   if (!res.ok) {
     const { status, kind } = res.error
     if (kind !== 'epoch_stale' && (kind === 'decode' || status === null || status === 408 || status >= 500)) {
@@ -942,9 +965,16 @@ function confirmIdentityWrite(
     return res
   }
   keeperIdentityChanged()
-  return matches(res.value)
-    ? { ok: true, value: undefined }
+  const value = decode(res.value)
+  return value !== null
+    ? { ok: true, value }
     : { ok: false, error: decodeFailed('요청한 서비스 변경을 확인하지 못했습니다. 연결 목록을 다시 확인하세요.') }
+}
+
+function confirmIdentityWrite(
+  res: Result<unknown, ApiError>, matches: (raw: unknown) => boolean,
+): Result<void, ApiError> {
+  return identityWriteResult<void>(res, raw => matches(raw) ? undefined : null)
 }
 
 /** Turns one attached service on or off for a Keeper. */

@@ -739,7 +739,7 @@ type http_reply =
   | Reply_oauth_mutation of {
       keeper : string;
       label : Say.t;
-      result : (unit, http_error) result;
+      result : (Wire_keeper_oauth.detach_warning list, http_error) result;
     }
   | Reply_personal_memory of {
       keeper : string;

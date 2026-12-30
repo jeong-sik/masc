@@ -495,16 +495,23 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       if (!stillCurrent) return
       if (res.ok) {
         // The screen may be behind: a login it took for a shared one can be this Keeper's own by now.
-        const stillGood = revoke || (chosen && res.value.ownLogin === true) ? whyNotRevoked(res.value.revocation) : null
-        if (stillGood === null) {
+        const { revocation, leftSharedLogin, receiptRecorded, registrationReset } = res.value
+        const stillGood = revoke || (chosen && !leftSharedLogin) ? whyNotRevoked(revocation) : null
+        const issues: string[] = []
+        if (stillGood !== null) {
+          issues.push(`서비스에서 폐기되지 않았습니다. 서비스의 계정 설정에서 끊으세요. (${stillGood})`)
+        } else if (!revoke && revocation.kind !== 'not_asked') {
+          issues.push('서비스에 폐기를 요청하지 않았습니다. 서비스의 로그인 상태를 확인하세요.')
+        } else if (revoke && leftSharedLogin) {
+          issues.push('공유 로그인에 대한 폐기 결과가 일치하지 않습니다. 서비스의 로그인 상태를 확인하세요.')
+        }
+        if (!receiptRecorded) issues.push('해제 기록 저장을 확인하지 못했습니다.')
+        if (!registrationReset) issues.push('서비스 등록 정보 초기화를 확인하지 못했습니다.')
+        if (issues.length === 0) {
           setOauthError(null)
           pushShellToast(`${accountLabel(prov, account)} ${revoke ? '연결 해제하고 폐기함' : '연결 해제됨'}`, 'success')
         } else {
-          // masc has no token left to ask again with, so this stays on the screen.
-          setOauthError(
-            `${accountLabel(prov, account)} 연결은 해제했지만 서비스에서 폐기되지 않았습니다. `
-            + `서비스의 계정 설정에서 끊으세요. (${stillGood})`,
-          )
+          setOauthError(`${accountLabel(prov, account)} 연결은 해제했습니다. ${issues.join(' ')}`)
         }
       } else {
         setOauthError(failureOf(prov, account, res.error.message))

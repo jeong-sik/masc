@@ -349,27 +349,64 @@ let decode_identity_refresh ~keeper ~provider ~account json =
   if List.for_all (fun tool -> not (String.equal (String.trim tool) "")) tools then Ok ()
   else Error "The refreshed catalog contains a blank tool name"
 
-type oauth_disconnected =
+type login_after_detach =
   | Login_left_at_service
   | Shared_login_stays
   | No_login_of_masc
-  | Not_said
 
-let decode_oauth_disconnected json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* deleted = optional_object_field body "deleted" in
-  let* shared =
-    match deleted with
-    | None -> Ok None
-    | Some deleted -> optional_bool_field deleted "use_of_shared_login"
+type detach_warning =
+  | Disconnect_record_unconfirmed
+  | Registration_reset_unconfirmed
+  | Revocation_unconfirmed
+
+type oauth_disconnected = {
+  login : login_after_detach;
+  warnings : detach_warning list;
+}
+
+let decode_oauth_disconnected ~keeper ~provider ~account body =
+  let* () = match body with
+    | `Assoc fields ->
+        object_members ~context:"OAuth detachment"
+          ~required:[ "keeper"; "provider"; "provider_label"; "account"; "at";
+                      "login_kept_here"; "deleted"; "cleared_env" ]
+          ~optional:[ "receipt_status"; "registration_reset"; "revocation" ] fields
+    | _ -> Error "Expected a detachment receipt"
   in
-  let* kept_here = optional_bool_field body "login_kept_here" in
-  Ok
-    (match shared, kept_here with
-    | Some true, (Some _ | None) -> Shared_login_stays
-    | Some false, Some true -> Login_left_at_service
-    | Some false, Some false -> No_login_of_masc
-    | Some false, None | None, (Some _ | None) -> Not_said)
+  let* () = require_string_value body "keeper" keeper in
+  let* () = require_string_value body "provider" provider in
+  let* () = require_string_value body "account" account in
+  let* _ = required_nonblank_string body "provider_label" in
+  let* _ = required_nonnegative_float body "at" in
+  let* kept_here = required_bool_field body "login_kept_here" in
+  let* deleted = required_object_field body "deleted" in
+  let* () = match deleted with
+    | `Assoc fields ->
+        object_members ~context:"deleted"
+          ~required:[ "use_of_shared_login"; "refresh_token"; "tool_catalog" ] fields
+    | _ -> Error "Expected local deletion details"
+  in
+  let* shared = required_bool_field deleted "use_of_shared_login" in
+  let* _ = required_bool_field deleted "refresh_token" in
+  let* _ = required_bool_field deleted "tool_catalog" in
+  let* env = required_string_list body "cleared_env" in
+  if List.is_empty env || List.exists (fun name -> String.equal (String.trim name) "") env then
+    Error "Missing environment cleanup details"
+  else
+    let login =
+      if shared then Shared_login_stays
+      else if kept_here then Login_left_at_service
+      else No_login_of_masc
+    in
+    let check key expected warning =
+      if Yojson.Safe.equal (member key body) expected then [] else [ warning ]
+    in
+    let warnings =
+      check "receipt_status" (`String "recorded") Disconnect_record_unconfirmed
+      @ check "registration_reset" (`String "cleared") Registration_reset_unconfirmed
+      @ check "revocation" (`Assoc [ "kind", `String "not_asked" ]) Revocation_unconfirmed
+    in
+    Ok { login; warnings }
 
 let decode_oauth_attempt_status json =
   let* _, body = unwrap_v2_or_raw json in

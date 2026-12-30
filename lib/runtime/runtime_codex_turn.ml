@@ -83,6 +83,8 @@ let observe_opening prior last cumulative =
   | Some ({ first; next_distinct = None } as opening), Request_usage request ->
     if cumulative.input_tokens = first.cumulative.input_tokens
        && cumulative.cached_input_tokens = first.cumulative.cached_input_tokens
+       && cumulative.output_tokens = first.cumulative.output_tokens
+       && cumulative.cache_write_input_tokens = first.cumulative.cache_write_input_tokens
     then prior
     else Some { opening with next_distinct = Some { request; cumulative } }
 ;;

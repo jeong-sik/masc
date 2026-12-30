@@ -1184,11 +1184,16 @@ let answer_of_turn (turn : Runtime_codex_turn.turn_result) : Finish.answer =
       let frame (value : Runtime_codex_turn.request_frame) : Runtime_observation.counter_request =
         { request = request_context_of_last_usage (Runtime_codex_turn.Request_usage value.request)
         ; at_input = value.cumulative.input_tokens
-        ; at_read = value.cumulative.cached_input_tokens }
+        ; at_read = value.cumulative.cached_input_tokens
+        ; at_write = value.cumulative.cache_write_input_tokens
+        ; at_output = value.cumulative.output_tokens }
       in
       let measured (opening : Runtime_codex_turn.opening) =
         Runtime_observation.Counter_request
-          { first = frame opening.first; next_distinct = Option.map frame opening.next_distinct }
+          { conversation_id = turn.thread_id
+          ; response_id = turn.turn_id
+          ; first = frame opening.first
+          ; next_distinct = Option.map frame opening.next_distinct }
       in
       ( Some (api_usage_of_token_usage thread_total)
       , Some (reported_cache_usage_of_token_usage thread_total)

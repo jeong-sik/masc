@@ -364,6 +364,8 @@ let test_captured_client_cache () =
     let reading = read () in
     Alcotest.(check string) "the reading names its scope"
       "conversation_delta" (reading |> member "scope" |> to_string);
+    Alcotest.(check string) "a historical delta alone cannot identify a turn"
+      "unverified" (reading |> member "turn_boundary" |> to_string);
     Alcotest.(check int) "only this conversation's incremental input"
       100 (reading |> member "input_tokens" |> to_int);
     Alcotest.(check int) "paired reads from the same increment"
@@ -415,8 +417,8 @@ let test_timeline_cache_windows () =
     let now = Time_compat.now () in
     let trace_id = "cache-turns" and runtime_id = "runtime-a" in
     let ref_of n = Ids.Turn_ref.make ~trace_id ~absolute_turn:n in
-    let sample ?write input read : R.sample =
-      { input_tokens = input; output_tokens = 2; cache_creation_input_tokens = write
+    let sample ?(output = 2) ?write input read : R.sample =
+      { input_tokens = input; output_tokens = output; cache_creation_input_tokens = write
       ; cache_read_input_tokens = read; cost_usd = None }
     in
     let start run t =
@@ -467,21 +469,24 @@ let test_timeline_cache_windows () =
     in
     let conversation =
       start "client" S.empty
-      |> client (sample 1120 (Some 600)) |> client (sample 1120 (Some 600))
-      |> client (sample 1620 (Some 1100))
+      |> client (sample ~output:3 1120 (Some 600)) |> client (sample ~output:3 1120 (Some 600))
+      |> client (sample ~output:4 1620 (Some 1100))
     in
-    let opening ?(at_read = 600) ?(previous_input = 120) ?next at_input =
+    let opening ?(conversation_id = "session") ?(response_id = "response")
+        ?(at_output = 3) ?at_write ?write ?(at_read = 600) ?(previous_input = 120) ?next at_input =
       let request : O.request_context =
         { input_tokens = 120; output_tokens = Some 1; provenance = Measured_request
-        ; cache = Some { cache_read_input_tokens = Some 0; cache_creation_input_tokens = None } }
+        ; cache = Some { cache_read_input_tokens = Some 0; cache_creation_input_tokens = write } }
       in
-      let frame at_input at_read : O.counter_request = { request; at_input; at_read } in
       O.Counter_request
-        { first = { request = { request with input_tokens = previous_input }; at_input; at_read }
-        ; next_distinct = Option.map (fun input -> frame input 600) next }
+        { conversation_id; response_id
+        ; first = { request = { request with input_tokens = previous_input }
+                  ; at_input; at_read; at_write; at_output }
+        ; next_distinct = Option.map (fun at_input ->
+            { O.request; at_input; at_read = 600; at_write; at_output = 3 }) next }
     in
     save ~cursor ~client_session:(O.Codex_start Binding_changed) ~opening_request:(opening 1120) 4 conversation;
-    save ~cursor ~opening_request:(opening 1000) 5 conversation;
+    save ~cursor ~opening_request:(opening ~at_output:2 1000) 5 conversation;
     save ~cursor ~opening_request:(opening 1320) 6 conversation;
     let fresh = start "new" S.empty |> client ~position:Fresh (sample 900 (Some 800)) in
     save ~client_session:(O.Codex_start Binding_changed) 8 fresh;
@@ -491,14 +496,14 @@ let test_timeline_cache_windows () =
       ; blocks = [ Memory_os_recall, Held; Dynamic_context, Partial; Temporal_summary, Whole ] }
     in
     let resumed = O.Codex_resume delivery in
-    save ~cursor ~client_session:resumed ~opening_request:(opening ~next:1120 1000) 10 conversation;
+    save ~cursor ~client_session:resumed ~opening_request:(opening ~at_output:2 ~next:1120 1000) 10 conversation;
     save ~client_session:resumed 11 fresh;
     let duplicate = { delivery with blocks = delivery.blocks @ delivery.blocks } in
     save ~cursor ~client_session:(O.Codex_resume duplicate) 12 conversation;
-    save ~cursor ~opening_request:(opening ~next:1120 ~at_read:599 1000) 13 conversation;
-    save ~cursor ~opening_request:(opening ~next:1320 1000) 14 conversation;
-    save ~cursor ~opening_request:(opening ~next:1120 1020) 15 conversation;
-    save ~cursor ~opening_request:(opening ~next:1120 ~previous_input:1200 1000) 16 conversation;
+    save ~cursor ~opening_request:(opening ~at_output:2 ~next:1120 ~at_read:599 1000) 13 conversation;
+    save ~cursor ~opening_request:(opening ~at_output:2 ~next:1320 1000) 14 conversation;
+    save ~cursor ~opening_request:(opening ~at_output:2 ~next:1120 1020) 15 conversation;
+    save ~cursor ~opening_request:(opening ~at_output:2 ~next:1120 ~previous_input:1200 1000) 16 conversation;
     let claude blocks : Runtime_prompt_delivery.claude =
       { mode = Resume blocks; compacted = true }
     in
@@ -516,8 +521,32 @@ let test_timeline_cache_windows () =
     save ~source:"claude_code" ~client_session ~cursor 19 conversation;
     save ~source:"other_client" ~client_session 20 turn;
     save ~source:"claude_code" ~client_session:resumed 21 turn;
+    save ~cursor ~opening_request:(opening ~conversation_id:"other" 1120) 22 conversation;
+    save ~cursor ~opening_request:(opening ~response_id:"earlier" 1120) 23 conversation;
+    save ~cursor ~opening_request:(opening ~at_output:4 1120) 24 conversation;
+    let with_writes = start "client" S.empty |> client (sample ~write:16 ~output:4 1620 (Some 1100)) in
+    let writing_cursor = R.set_cursor cursor
+        { runtime_id; conversation_id = "session"; cumulative = sample ~write:10 1000 (Some 600) } in
+    save ~cursor:writing_cursor ~opening_request:(opening ~write:6 ~at_write:16 1120) 25 with_writes;
+    save ~cursor:writing_cursor ~opening_request:(opening ~write:6 ~at_write:15 1120) 26 with_writes;
+    (* A previous host stop left a cursor short of the session counter.
+       Nothing here establishes how many requests belonged to that stop. *)
+    let short = R.set_cursor cursor
+        { runtime_id; conversation_id = "session"
+        ; cumulative = sample ~output:7524 5_474_494 (Some 5_274_776) } in
+    let interrupted = start "resume" S.empty
+        |> client (sample ~output:7957 5_944_408 (Some 5_710_705)) in
+    let frame : O.counter_request =
+      { request = { input_tokens = 251_771; output_tokens = Some 119; provenance = Measured_request
+                  ; cache = Some { cache_read_input_tokens = Some 218_140
+                                 ; cache_creation_input_tokens = None } }
+      ; at_input = 5_944_408; at_read = 5_710_705; at_write = None; at_output = 7957 }
+    in
+    save ~cursor:short ~client_session:resumed
+      ~opening_request:(O.Counter_request { conversation_id = "session"; response_id = "response"
+                                         ; first = frame; next_distinct = None }) 27 interrupted;
     let page = Client_cache.read_page ~store ~keeper
-        (List.init 21 (fun i -> ref_of (i + 1), now -. 1.)) in
+        (List.init 27 (fun i -> ref_of (i + 1), now -. 1.)) in
     let read n = Client_cache.find page (ref_of n) |> Client_cache.to_json in
     let field n = Client_cache.find page (ref_of n) |> Client_cache.response_field |> fst in
     Alcotest.(check string) "response sums do not change client usage decoding" "request_cache" (field 1);
@@ -557,6 +586,28 @@ let test_timeline_cache_windows () =
       Alcotest.(check bool) "no invented, mismatched or ambiguous resume decisions"
         true (read n |> member "codex_resume" = `Null)) [1; 4; 8; 9; 11; 12];
     check "a bad receipt cannot erase the verified delta" 620 (read 12) "input_tokens";
+    let boundaries state rows =
+      List.iter (fun n ->
+        Alcotest.(check string) ("counter start at " ^ string_of_int n) state
+          (read n |> member "turn_boundary" |> to_string)) rows
+    in
+    boundaries "aligned" [ 4; 10; 25 ];
+    boundaries "discontinuous" [ 6; 13; 14; 15; 16; 24; 26; 27 ];
+    boundaries "unverified" [ 5; 8; 9; 11; 12; 22; 23 ];
+    check "unattributed input is retained as session spend" 469_914 (read 27) "input_tokens";
+    check "unattributed reads are retained once" 435_929 (read 27) "cache_read_input_tokens";
+    Alcotest.(check bool) "delivery survives a counter gap" true
+      (Runtime_prompt_delivery.of_json (member "codex_resume" (read 27)) = Ok delivery);
+    Alcotest.(check bool) "a turn total cannot acquire a session boundary" true
+      (member "turn_boundary" (read 17) = `Null);
+    let decode_boundary state first =
+      Window.of_json (`Assoc [ "kind", `String "counter"; "excluded_readings", `Int 0
+        ; "excluded_attempts", `Int 0; "turn_boundary", `String state; "first", first ])
+    in
+    List.iter (fun result ->
+      Alcotest.(check bool) "an inconsistent counter receipt is rejected" true (Result.is_error result))
+      [ decode_boundary "aligned" `Null; decode_boundary "other" `Null
+      ; decode_boundary "discontinuous" (member "first_request" (read 4)) ];
     let claude_row = read 17 in
     Alcotest.(check bool) "Claude User decisions and the later compaction survive settlement" true
       (Runtime_prompt_delivery.claude_of_json (member "claude_code_delivery" claude_row)
@@ -573,7 +624,7 @@ let test_timeline_cache_windows () =
       check "paired reads" 500 (read n) "cache_read_input_tokens") [ 4; 5; 6 ];
     List.iter (fun n ->
       Alcotest.(check bool) "a lone echo, mismatched cursor or skipped update leaves no opening" true
-        (read n |> member "first_request" = `Null)) [ 5; 6; 13; 14; 15; 16 ];
+        (read n |> member "first_request" = `Null)) [ 5; 6; 13; 14; 15; 16; 22; 23; 24; 26; 27 ];
     Alcotest.(check string) "a missing turn stays unknown" "unreported"
       (read 7 |> member "state" |> to_string);
     let path = latest_store_file store in

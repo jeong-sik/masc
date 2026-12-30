@@ -64,6 +64,11 @@ const settled = {
   first_request: Schema.optional(Schema.NullOr(Schema.Struct(cacheInput))),
   ...cacheInput,
 }
+const conversation = {
+  ...settled,
+  scope: Schema.Literal('conversation_delta'),
+  turn_boundary: Schema.optional(Schema.Literal('aligned', 'discontinuous', 'unverified')),
+}
 const CodexStartSchema = Schema.Literal(
   'ephemeral_thread', 'no_saved_thread', 'no_settled_thread', 'recovery_restart', 'binding_changed',
 )
@@ -101,14 +106,12 @@ const ClientCacheSchema = Schema.Union(
   }),
   // A resume and an older record with no position carry no start decision.
   Schema.Struct({
-    ...settled,
-    scope: Schema.Literal('conversation_delta'),
+    ...conversation,
     position: Schema.Literal('fresh'),
     codex_start: Schema.optional(CodexStartSchema),
   }),
   Schema.Struct({
-    ...settled,
-    scope: Schema.Literal('conversation_delta'),
+    ...conversation,
     position: Schema.optional(Schema.Literal('resumed')),
     codex_resume: Schema.optional(CodexResumeSchema),
   }),

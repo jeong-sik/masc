@@ -458,7 +458,7 @@ function TurnTimeline({
           const cache = timelineUsage(keeper, t)
           const { record } = cache
           const fill = record ? turnContextWindow(record).percent : null
-          const cacheHit = cache.main
+          const cacheHit = cache.range === 'session' ? null : cache.main
           const latency = record?.request_latency_ms
           const delta = t.turnDiffCounts
           const hasChanges = delta !== null && (delta.added > 0 || delta.removed > 0 || delta.changed > 0 || delta.reordered)

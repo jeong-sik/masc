@@ -47,7 +47,7 @@ type frame_usage =
 type request_frame = { request : token_usage; cumulative : token_usage }
 type opening = { first : request_frame; next_distinct : request_frame option }
 (** The first positive-input request and the next measured frame whose
-    input or read counter differs. Only the Keeper knows whether the first
+    input, read, write or output counter differs. Only the Keeper knows whether the first
     counter is the starting cursor echoed back. A further increase cannot
     be the opening request under either interpretation. *)
 

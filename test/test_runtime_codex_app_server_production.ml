@@ -958,7 +958,9 @@ let test_production_keeper_records_newest_codex_request_context () =
                | Some { Runtime_observation.request_context = Some context; opening_request; _ } ->
                  (match opening_request with
                   | Some (Runtime_observation.Counter_request
-                      {first = {request; at_input; at_read}; next_distinct}) ->
+                      {first = {request; at_input; at_read; _}; next_distinct; conversation_id; response_id}) ->
+                    check (pair string string) "the opening names the conversation and response"
+                      ("thread-1", "turn-1") (conversation_id, response_id);
                     check int "opening request retained after a second response" 1200 request.input_tokens;
                     check (option int) "opening read" (Some 1000)
                       (Option.bind request.cache (fun cache -> cache.cache_read_input_tokens));

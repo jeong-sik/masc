@@ -38,10 +38,12 @@ let paired ~basis ~runtime_id ~client_session ~window (sample : Resolution.sampl
     then measured (Request_series count) total (Some first)
     else Unreadable
   | Per_request, None, _ | Unavailable, _, _ -> Unreported
-  | (Turn_total | Conversation_counter _), (None | Some (Client _)), Some total ->
+  | (Turn_total | Conversation_counter _), (None | Some (Client _)), Some total
+  | Conversation_counter _, Some (Counter _), Some total ->
     let first = match detail with
       | Some (Window.Client first) -> first
-      | None | Some (Requests _ | Incomplete) -> None
+      | Some (Counter (Aligned first)) -> Some first
+      | None | Some (Counter (Discontinuous | Unverified) | Requests _ | Incomplete) -> None
     in
     if not (Option.for_all (Window.contains total) first) then Unreadable
     else
@@ -62,7 +64,8 @@ let paired ~basis ~runtime_id ~client_session ~window (sample : Resolution.sampl
          in
          measured scope total first
        | Conversation_counter _ | Per_request | Unavailable -> Unreadable)
-  | Per_request, Some (Client _), _
+  | Per_request, Some (Client _ | Counter _), _
+  | Turn_total, Some (Counter _), _
   | (Turn_total | Conversation_counter _), Some (Requests _ | Incomplete), _ -> Unreadable
 ;;
 
@@ -226,7 +229,13 @@ let to_json = function
     `Assoc [ "state", `String "unresolved"; "reason", `String "incomplete_requests" ]
   | Measured { basis; runtime_id; counts; first; window } ->
     let session position extra =
-      "conversation_delta", ("position", `String (Resolution.position_to_string position)) :: extra
+      let boundary = match window with
+        | Some { source = Counter boundary; _ } -> boundary
+        | Some { source = Client _ | Requests _ | Incomplete; _ } | None -> Window.Unverified
+      in
+      "conversation_delta",
+      ("position", `String (Resolution.position_to_string position))
+      :: ("turn_boundary", `String (Window.boundary_to_string boundary)) :: extra
     in
     let scope, fields =
       match basis with

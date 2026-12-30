@@ -6,9 +6,23 @@ type counts = private { input : int; read : int; write : int option }
 val of_sample : Keeper_usage_resolution.sample -> counts option
 (** [None] if reads are unknown or the reported components do not fit. *)
 
+type counter_boundary =
+  | Aligned of counts
+      (** Removing this response's first request from its simultaneous
+          counter lands on the cursor for the same conversation. *)
+  | Discontinuous
+      (** The candidate and the cursor disagree. This does not identify
+          the owner of the difference. *)
+  | Unverified
+      (** Missing evidence, or an echo with no subsequent measurement. *)
+
+val boundary_to_string : counter_boundary -> string
+
 type source =
+  | Counter of counter_boundary
   | Client of counts option
-      (** First measured root request, when attributable. The client's total
+      (** First measured root request, or an older receipt with no explicit
+          counter boundary. The client's total
           is already in the metrics row's usage resolution. *)
   | Requests of { first : counts; total : counts; count : int }
       (** Every response on the final lane attempt, in order, counted once. *)

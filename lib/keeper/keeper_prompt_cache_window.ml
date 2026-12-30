@@ -26,7 +26,16 @@ let contains total part =
      | Some _, None | None, _ -> true
 ;;
 
+type counter_boundary = Aligned of counts | Discontinuous | Unverified
+
+let boundary_to_string = function
+  | Aligned _ -> "aligned"
+  | Discontinuous -> "discontinuous"
+  | Unverified -> "unverified"
+;;
+
 type source =
+  | Counter of counter_boundary
   | Client of counts option
   | Requests of { first : counts; total : counts; count : int }
   | Incomplete
@@ -44,37 +53,78 @@ let of_request (request : Runtime.request_context) =
   | (Measured_request | Context_estimate | Agent_held_context), _ -> None
 ;;
 
-(* The first counter can repeat an old count or include several calls. It
-   is not a request. Admit the accompanying measured request only if taking
-   it off that frame lands on the resolved starting count for both fields. *)
 let client_first (resolution : Usage.t) opening =
   let open Option.Syntax in
   let* delta = resolution.delta in
   let* total = of_sample delta in
-  let* first =
-    match resolution.basis, opening with
-    | Usage.Turn_total, Some (Runtime.Client_request request) -> of_request request
-    | Conversation_counter _, Some (Counter_request { first; next_distinct }) ->
-      let* observed = resolution.observation in
-      let* final = of_sample observed in
-      let base_input = final.input - total.input and base_read = final.read - total.read in
-      let* candidate =
-        if first.at_input = base_input && first.at_read = base_read then (
-          let* cursor = counts base_input (Some base_read) None in
-          let* previous = of_request first.request in
-          if contains cursor previous then next_distinct else None)
-        else Some first
-      in
-      let* measured = of_request candidate.request in
-      if candidate.at_input >= measured.input && candidate.at_read >= measured.read
-         && candidate.at_input - measured.input = base_input
-         && candidate.at_read - measured.read = base_read
-      then Some measured else None
-    | (Per_request | Unavailable), (None | Some (Client_request _ | Counter_request _))
-    | Turn_total, (None | Some (Counter_request _))
-    | Conversation_counter _, (None | Some (Client_request _)) -> None
+  let* first = match opening with
+    | Some (Runtime.Client_request request) -> of_request request
+    | None | Some (Counter_request _) -> None
   in
   if contains total first then Some first else None
+;;
+
+let write_difference total part =
+  match total, part with
+  | Some total, Some part -> Some (total - part)
+  | None, _ | Some _, None -> None
+;;
+
+(* The session increase is durable spend even when it crosses an
+   interruption. Only the response that supplied the final counter can
+   show where its own requests began. An echoed cursor is not a request. *)
+let opening_boundary ~base ~output ~total ~outputs (first : Runtime.counter_request) next =
+  let write_matches written =
+    match base.write, written with
+    | Some expected, Some value -> expected = value
+    | None, _ | _, None -> true
+  in
+  let candidate (frame : Runtime.counter_request) =
+    match of_request frame.request, frame.request.output_tokens with
+    | Some measured, Some produced
+      when produced >= 0 && produced <= outputs
+           && frame.at_input - measured.input = base.input
+           && frame.at_read - measured.read = base.read
+           && frame.at_output - produced = output
+           && write_matches (write_difference frame.at_write measured.write)
+           && contains total measured -> Aligned measured
+    | Some _, Some _ -> Discontinuous
+    | None, _ | _, None -> Unverified
+  in
+  if first.at_input = base.input && first.at_read = base.read then
+    match of_request first.request, first.request.output_tokens, next with
+    | Some previous, Some produced, Some frame
+      when first.at_output = output && write_matches first.at_write
+           && produced >= 0 && produced <= output && contains base previous ->
+      candidate frame
+    | Some _, Some _, Some _ -> Discontinuous
+    | None, _, _ | _, None, _ | _, _, None -> Unverified
+  else candidate first
+;;
+
+let counter_boundary (winner : Spend.resolved) opening =
+  let open Option.Syntax in
+  let r = winner.resolution in
+  let evidence =
+    let* observed = r.observation in
+    let* delta = r.delta in
+    let* final = of_sample observed in
+    let* total = of_sample delta in
+    let* base = counts (final.input - total.input) (Some (final.read - total.read))
+        (write_difference final.write total.write) in
+    let output = observed.output_tokens - delta.output_tokens in
+    match r.basis, opening with
+    | Usage.Conversation_counter counter,
+      Some (Runtime.Counter_request { conversation_id; response_id; first; next_distinct })
+      when String.equal counter.runtime_id winner.runtime_id
+           && String.equal counter.conversation_id conversation_id
+           && String.equal winner.reading.response_id response_id
+           && String.trim response_id <> "" && String.trim conversation_id <> ""
+           && output >= 0 ->
+      Some (opening_boundary ~base ~output ~total ~outputs:delta.output_tokens first next_distinct)
+    | (Conversation_counter _ | Per_request | Turn_total | Unavailable), _ -> None
+  in
+  Option.value evidence ~default:Unverified
 ;;
 
 let add left right =
@@ -143,9 +193,12 @@ let capture ~attempt_count ~(resolved : Spend.turn_resolution)
      | Per_request ->
        let source = requests ~runtime_id:winner.runtime_id (earlier @ [ winner ]) in
        Some { source; excluded_attempts; excluded_readings = 0 }
-     | Turn_total | Conversation_counter _ ->
-       let first = client_first winner.resolution runtime.opening_request in
-       Some { source = Client first; excluded_attempts; excluded_readings = List.length earlier })
+     | Turn_total ->
+       let source = Client (client_first winner.resolution runtime.opening_request) in
+       Some { source; excluded_attempts; excluded_readings = List.length earlier }
+     | Conversation_counter _ ->
+       let source = Counter (counter_boundary winner runtime.opening_request) in
+       Some { source; excluded_attempts; excluded_readings = List.length earlier })
   | None, _ | Some _, _ -> None
 ;;
 
@@ -160,6 +213,13 @@ let counts_to_json c =
 let to_json t =
   let fields =
     match t.source with
+    | Counter boundary ->
+      let first = match boundary with
+        | Aligned first -> counts_to_json first
+        | Discontinuous | Unverified -> `Null
+      in
+      [ "kind", `String "counter"; "turn_boundary", `String (boundary_to_string boundary)
+      ; "first", first ]
     | Client opening ->
       [ "kind", `String "client"
       ; "first", (match opening with None -> `Null | Some c -> counts_to_json c)
@@ -209,6 +269,15 @@ let of_json json =
   let* kind = field "kind" in
   let* source =
     match kind with
+    | `String "counter" ->
+      let* _ = shape [ "turn_boundary"; "first" ] in
+      let* state = field "turn_boundary" in
+      let* first = field "first" in
+      (match state, first with
+       | `String "aligned", value -> let+ c = decode value in Counter (Aligned c)
+       | `String "discontinuous", `Null -> Ok (Counter Discontinuous)
+       | `String "unverified", `Null -> Ok (Counter Unverified)
+       | _ -> Error "inconsistent counter boundary")
     | `String "client" ->
       let* _ = shape [ "first" ] in
       let* first = field "first" in

@@ -149,6 +149,23 @@ let render_batch ~render ~ledger ~index_stats rows =
   let* rendered_prompt = render input |> Result.map_error (fun detail -> Render_failed detail) in
   Ok { rows; selected = List.map (fun (row : row) -> row.fact) rows; input; rendered_prompt; ids; index_stats }
 
+(* Retain the ranked prefix. Rebuild the local ids and membership tables
+   from what the classifier will actually see, including previous claims. *)
+let with_neighbors ~render ~ledger ~index_stats row neighbors =
+  let omitted_neighbors = row.omitted_neighbors + List.length row.neighbors - List.length neighbors in
+  render_batch ~render ~ledger ~index_stats [ { row with neighbors; omitted_neighbors } ]
+;;
+
+let reduce_evidence ~render ~ledger (batch : batch) =
+  match batch.rows with
+  | [] | _ :: _ :: _ | [ { neighbors = []; _ } ] -> Ok None
+  | [ row ] ->
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
+    let keep, _ = Workspace_memory_narrowing_laws.halves row.neighbors in
+    let+ smaller = with_neighbors ~render ~ledger ~index_stats:batch.index_stats row keep in
+    Some smaller
+;;
+
 let selected_ids batch = batch.ids.selected_ids
 let other_sources batch = batch.ids.other_sources
 let claim_ids batch = batch.ids.claim_ids
@@ -322,10 +339,7 @@ let prepare ~search ~render ~ledger ~current ~previous_claims ~pending ~size ~fr
         | [ { neighbors = []; _ } ] -> exceeds batch bytes
         | [ ({ neighbors; _ } as row) ] ->
           let attempt_neighbors count =
-            let trimmed =
-              { row with neighbors = List.take count neighbors
-                       ; omitted_neighbors = List.length neighbors - count } in
-            let* batch = render_batch ~render ~ledger ~index_stats:unranked [ trimmed ] in
+            let* batch = with_neighbors ~render ~ledger ~index_stats:unranked row (List.take count neighbors) in
             let* bytes = measure batch |> Result.map_error (fun detail -> Measure_failed detail) in
             Ok (batch, bytes)
           in

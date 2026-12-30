@@ -168,35 +168,33 @@ let bodies : rejection Visit.bodies =
   { Visit.empty_or_partial = Empty_or_partial; not_json = Not_json }
 ;;
 
-(* What one slot said to a classification request, as the curator reads the
-   slot outcome table (RFC curator-narrows-a-refused-batch-and-sets-a-refused-
-   fact-aside §4.1). *)
-let word : rejection Outcome.unanswered -> Narrowing.word = function
-  | Outcome.Refused
-      (Outcome.Sized (Outcome.Input_too_large | Outcome.Output_over_reserve | Outcome.Window_reached))
-    -> Narrowing.Sized
-  | Outcome.Refused Outcome.Unsized -> Narrowing.Unsized
-  | Outcome.Silent (Outcome.Unusable (_ : rejection)) -> Narrowing.Unusable
-  | Outcome.Silent Outcome.Overdue -> Narrowing.Overdue
-  | Outcome.Silent (Outcome.Not_called | Outcome.Unavailable | Outcome.Busy | Outcome.Lost) ->
-    Narrowing.Quiet
+(* Only the host's refusal to send an oversized input can still
+   admit a shorter frame. A provider's 413 has the same outcome, but
+   the request has already left and the refusal must stand. *)
+type reply = Before_dispatch_overflow | Final of Narrowing.word
+
+let reply ~before_dispatch : rejection Outcome.unanswered -> reply = function
+  | Outcome.Refused (Sized Input_too_large) ->
+    if before_dispatch then Before_dispatch_overflow else Final Sized
+  | Outcome.Refused (Sized (Output_over_reserve | Window_reached)) -> Final Sized
+  | Outcome.Refused Unsized -> Final Unsized
+  | Outcome.Silent (Unusable (_ : rejection)) -> Final Unusable
+  | Outcome.Silent Overdue -> Final Overdue
+  | Outcome.Silent (Not_called | Unavailable | Busy | Lost) -> Final Quiet
 ;;
 
-(* What each slot an exhausted walk passed said, by the id the lane declares it
-   by. [Error] is a flow that ended on masc's own failure
-   ({!Visit.of_passed}). *)
-let heard passed =
-  let rec read said = function
-    | [] -> Ok (List.rev said)
-    | one :: rest ->
-      (match Visit.of_passed one with
-       | Error stopped -> Error stopped
-       | Ok (Visit.Http_visit (slot, http)) ->
-         read ((slot, word (Visit.classify_unanswered bodies (Visit.Http http))) :: said) rest
-       | Ok (Visit.Cli_visit (slot, cli)) ->
-         read ((slot, word (Visit.classify_unanswered bodies (Visit.Cli cli))) :: said) rest)
+let heard one =
+  let+ visit = Visit.of_passed one in
+  let id, before_dispatch, visit = match visit with
+    | Visit.Http_visit (id, http) ->
+      let before = match http with
+        | Rejected_before_dispatch _ -> true
+        | Held | Execution_failed _ | Answer_rejected _ -> false
+      in
+      id, before, Visit.Http http
+    | Visit.Cli_visit (id, cli) -> id, false, Visit.Cli cli
   in
-  read [] passed
+  id, reply ~before_dispatch (Visit.classify_unanswered bodies visit), one
 ;;
 
 type answer = Searches of Search.t | Assignments of Ledger.plan
@@ -689,6 +687,78 @@ let record_current_answer ~base_path ~(owner : owner) ~scope ~pass ~stores ~sent
       Ok (Either.Right (ledger, continuation)))
 ;;
 
+type step_result =
+  | Retired of withdrawal
+  | Planned of Search.t
+  | Classified of Request.batch * Ledger.plan
+  | Unanswered of (string * Narrowing.word) list * Exact_lane_walk.standing
+
+(* One final result for each eligible slot. Earlier preflight failures
+   cannot veto a subject after a shorter input was admitted. Conversely
+   no slot that was sent a generation request is offered another input. *)
+let finish_walk replies =
+  let said (id, reply, _) =
+    match reply with
+    | Before_dispatch_overflow -> id, Narrowing.Sized
+    | Final result -> id, result
+  in
+  let passed = List.map (fun (_, _, one) -> one) replies in
+  Unanswered (List.map said replies, Exact_lane_walk.standing ~rests:Slots.rests passed)
+;;
+
+let run_step ~base_path ~owner ~check ~render ~ledger ~candidates batch step =
+  (* Keep the first read guard for the whole operation, including the
+     sources already seen at measurement. Only the classifier's actual
+     input supplies its reply decoder and recorded coverage. *)
+  let rec offer prior slots (batch : Request.batch) =
+    let visit = match step with
+      | Request.Plan_search _ -> Choosing_queries
+      | Classify -> Classifying { other_sources = Request.other_sources batch; coverage = coverage batch }
+    in
+    let facts = List.length batch.selected in
+    let observe stage =
+      set_activity owner (Walking_lane { since = Time_compat.now (); facts; visit; stage })
+    in
+    let response = ask_step ~base_path ~check ~changed:owner.changed ~observe ~slots batch step in
+    match step, response with
+    | _, Error (Interrupted (Superseded why)) -> Ok (Retired why)
+    | _, Error (Interrupted (Reader_unavailable detail)) -> Error (Reading, detail)
+    | Request.Plan_search _, (Error (Lane_unavailable _) | Ok (Exhausted _ | Stopped _)) ->
+      (* A failed expansion says nothing about classification capacity
+         or refusal. Preserve lane holds. Never fall back on cancellation,
+         lost read authority, or a superseded request. *)
+      Ok (Planned (Search.originals batch.selected))
+    | Classify, Error (Lane_unavailable detail) -> Error (Walking, detail)
+    | Classify, Ok (Stopped { slot = _; stop; passed = _ }) -> Error (Walking, stop_detail stop)
+    | _, Ok (Answered { slot = _; value; passed = _ }) ->
+      let answer = match value with
+        | Http_answered { slot_id = _; success } -> success.accepted
+        | Cli_answered { runtime_id = _; accepted } -> accepted
+      in
+      (match answer with
+       | Searches added -> Ok (Planned added)
+       | Assignments plan -> Ok (Classified (batch, plan)))
+    | Classify, Ok (Exhausted { passed; standing = _ }) ->
+      let* replies = Masc_result_list.map heard passed
+        |> Result.map_error (fun stopped -> Walking, flow_detail stopped) in
+      let over, final = List.partition_map (fun ((id, reply, _) as observation) ->
+        match reply with
+        | Before_dispatch_overflow -> Either.Left id
+        | Final _ -> Either.Right observation) replies in
+      let* shorter =
+        if over = [] then Ok None
+        else Request.reduce_evidence ~render ~ledger batch
+          |> Result.map_error (fun error -> Preparing, Request.error_to_string error)
+      in
+      match shorter with
+      | None -> Ok (finish_walk (prior @ replies))
+      | Some smaller ->
+        let eligible = List.filter (fun slot -> List.mem (Slots.id slot) over) slots in
+        offer (prior @ final) eligible smaller
+  in
+  offer [] candidates batch
+;;
+
 (* One classification pass (RFC curator §4.1 to §4.4). The owner's memory
    names each request and reads what the slots said; the pass asks until the
    memory names none. A failure of masc's own ends the pass: what the memory
@@ -791,65 +861,36 @@ let classify ~base_path ~(owner : owner) ~scope ~woken_by ~unavailable
          let sent = List.map (fun (fact : Ledger.pending_fact) -> fact.fact) batch.selected in
          let stores = inputs batch in
          let check = request_check ~owner ~pass ~stores ~scope in
-         let visit = match step with
-           | Request.Plan_search _ -> Choosing_queries
-           | Classify -> Classifying { other_sources = Request.other_sources batch; coverage = coverage batch }
+         let* result =
+           run_step ~base_path ~owner ~check ~render ~ledger ~candidates batch step
          in
-         let facts = List.length sent in
-         let observe stage =
-           set_activity owner (Walking_lane { since = Time_compat.now (); facts; visit; stage })
-         in
-         let continue added =
+         match result with
+         | Retired why -> Ok (Withdrawn why)
+         | Planned added ->
            let plans = Ledger.Fact_map.union (fun _ _ fresh -> Some fresh) plans added in
            ask ledger plans pass
-         in
-         let response =
-           ask_step ~base_path ~check ~changed:owner.changed ~observe
-             ~slots:candidates batch step
-         in
-         (match step, response with
-          | _, Error (Interrupted (Superseded why)) -> Ok (Withdrawn why)
-          | _, Error (Interrupted (Reader_unavailable detail)) -> Error (Reading, detail)
-          | Request.Plan_search _, (Error (Lane_unavailable _) | Ok (Exhausted _ | Stopped _)) ->
-            (* A failed expansion says nothing about classification capacity
-               or refusal. Preserve lane holds. Never fall back on cancellation,
-               lost read authority, or a superseded request. *)
-            continue (Search.originals batch.selected)
-          | Classify, Error (Lane_unavailable detail) -> Error (Walking, detail)
-          | _, Ok (Answered { slot = _; value; passed = _ }) ->
-            let answer =
-              match value with
-              | Http_answered { slot_id = _; success } -> success.accepted
-              | Cli_answered { runtime_id = _; accepted } -> accepted
-            in
-            (match answer with
-             | Searches added -> continue added
-             | Assignments plan ->
-               set_activity owner
-                 (Recording_answer { since = Time_compat.now (); facts = List.length sent });
-               let* result = record_current_answer ~base_path ~owner ~scope ~pass ~stores ~sent ~batch plan in
-               (match result with
-                | Either.Left why -> Ok (Withdrawn why)
-                | Either.Right (ledger, continuation) ->
-                  Mcp_server_eio_resource.notify_world_memory_updated ();
-                  World_memory.fold_shared_claims ~base_path;
-                  let plans = List.fold_left (Fun.flip Ledger.Fact_map.remove) plans sent in
-                  let shown = compute (fun () -> Operator.ledger scope ledger) in
-                  ask shown plans continuation))
-          | Classify, Ok (Exhausted { passed; standing }) ->
-            (match heard passed with
-             | Error stopped -> Error (Walking, flow_detail stopped)
-             | Ok said ->
-               let* pass =
-                 decide (fun memory -> Narrowing.unanswered memory pass ~sent ~heard:said)
-               in
-               (match standing with
-                | Exact_lane_walk.Every_slot_resting
-                  when Narrowing.lane_at_rest ~exhausted:eligible ~held:resting slots ->
-                  Ok Lane_silent
-                | Exact_lane_walk.Every_slot_resting
-                | Exact_lane_walk.Not_every_slot_resting -> ask ledger plans pass))
-          | Classify, Ok (Stopped { slot = _; stop; passed = _ }) -> Error (Walking, stop_detail stop)))
+         | Classified (batch, plan) ->
+           set_activity owner
+             (Recording_answer { since = Time_compat.now (); facts = List.length sent });
+           let* result = record_current_answer ~base_path ~owner ~scope ~pass ~stores ~sent ~batch plan in
+           (match result with
+            | Either.Left why -> Ok (Withdrawn why)
+            | Either.Right (ledger, continuation) ->
+              Mcp_server_eio_resource.notify_world_memory_updated ();
+              World_memory.fold_shared_claims ~base_path;
+              let plans = List.fold_left (Fun.flip Ledger.Fact_map.remove) plans sent in
+              let shown = compute (fun () -> Operator.ledger scope ledger) in
+              ask shown plans continuation)
+         | Unanswered (said, standing) ->
+           let* pass =
+             decide (fun memory -> Narrowing.unanswered memory pass ~sent ~heard:said)
+           in
+           (match standing with
+            | Exact_lane_walk.Every_slot_resting
+              when Narrowing.lane_at_rest ~exhausted:eligible ~held:resting slots ->
+              Ok Lane_silent
+            | Exact_lane_walk.Every_slot_resting
+            | Exact_lane_walk.Not_every_slot_resting -> ask ledger plans pass))
   in
   match ask reconciliation.ledger Ledger.Fact_map.empty pass with
   | Error (step, detail) -> Host_failed (step, detail)

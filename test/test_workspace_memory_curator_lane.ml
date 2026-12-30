@@ -846,48 +846,58 @@ let test_in_process_pipeline_and_mcp_resources () =
         check bool "page2 advances strictly past cursor1" true (p2_seq > cursor1))))
 ;;
 
-(* Both statements have the same byte length and individually exceed the
-   packing target. The first measurement either refuses input by one token
-   or is unreadable. Only the latter may return on a tick. *)
-let test_singleton_admission ~unavailable () =
-  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+let measured_target catalog slot =
   let module Exact = Agent_core.Exact_output in
-  let module Budget = Llm_provider.Input_budget in
-  let slot = "measured-curator" in
-  let input_limit = Atomic.make None in
-  let count n = `OK, Yojson.Safe.to_string (`Assoc ["input_tokens", `Int n]) in
-  let reply index body =
-    let limit = Option.get (Atomic.get input_limit) in
-    match Curator.Status.read ~base_path with
-    | Ok (Some { activity = Walking_lane { stage = Measuring_input id; _ }; _ }) when id = slot ->
-      if index = 0 && unavailable then `OK, "{}"
-      else count (if index = 0 then limit + 1 else limit)
-    | Ok (Some { activity = Walking_lane { stage = Dispatching_http id; _ }; _ }) when id = slot ->
-      let input = classification_input (user_content body) in
-      let subject = member "new_facts" input |> Yojson.Safe.Util.to_list |> List.hd in
-      let value = Printf.sprintf "accepted %d" index in
-      let decision = `Assoc ["fact_id", member "id" subject; "kind", `String "create_claim"; "value", `String value] in
-      let text = Yojson.Safe.to_string (`Assoc ["decisions", `List [decision]]) in
-      `OK, Yojson.Safe.to_string (`Assoc [
-        "id", `String "curator-answer"; "type", `String "message"; "role", `String "assistant";
-        "model", `String slot; "stop_reason", `String "end_turn";
-        "content", `List [`Assoc ["type", `String "text"; "text", `String text]];
-        "usage", `Assoc ["input_tokens", `Int limit; "output_tokens", `Int 1]])
-    | _ -> fail "no current candidate at the measurement or generation endpoint"
-  in
-  let server = F.start_server ~sw ~net ~clock (F.Reply_with reply) in
-  let catalog = F.resolver_snapshot ~requires_token_measurement:true ~source:base_path
-      [{ F.id = slot; base_url = server.base_url }] in
   let target = Result.get_ok (Exact.admit_target_ref catalog slot) in
   let target = Exact.admitted_target_with_max_tokens target F.fixture_max_output_tokens in
-  let budget = Result.get_ok (Budget.resolve (Exact.projection_target target).config) in
-  Atomic.set input_limit (Some (Budget.to_int budget.max_input_tokens));
+  let budget = Result.get_ok (Llm_provider.Input_budget.resolve (Exact.projection_target target).config) in
   let observation : Runtime_exact_output_registry.runtime_observation =
     { candidate = Runtime_candidate_backpressure.create_candidate ~binding:(Http_binding_unavailable slot)
     ; quota_scope = Runtime_quota_window.scope_of_credential ~provider_id:slot None
     ; window = Some budget.max_context_tokens }
   in
-  ignore (F.publish_registry ~runtime_observations:[slot, observation] ~lane_id:curator_lane_id
+  budget, (slot, observation)
+;;
+
+let counted n = `OK, Yojson.Safe.to_string (`Assoc ["input_tokens", `Int n])
+
+let measured_answer ~slot ~limit result =
+  let text = Yojson.Safe.to_string result in
+  `OK, Yojson.Safe.to_string (`Assoc [
+    "id", `String "curator-answer"; "type", `String "message"; "role", `String "assistant";
+    "model", `String slot; "stop_reason", `String "end_turn";
+    "content", `List [`Assoc ["type", `String "text"; "text", `String text]];
+    "usage", `Assoc ["input_tokens", `Int limit; "output_tokens", `Int 1]])
+;;
+
+(* Both statements have the same byte length and individually exceed the
+   packing target. The first measurement either refuses input by one token
+   or is unreadable. Only the latter may return on a tick. *)
+let test_singleton_admission ~unavailable () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let module Budget = Llm_provider.Input_budget in
+  let slot = "measured-curator" in
+  let input_limit = Atomic.make None in
+  let reply index body =
+    let limit = Option.get (Atomic.get input_limit) in
+    match Curator.Status.read ~base_path with
+    | Ok (Some { activity = Walking_lane { stage = Measuring_input id; _ }; _ }) when id = slot ->
+      if index = 0 && unavailable then `OK, "{}"
+      else counted (if index = 0 then limit + 1 else limit)
+    | Ok (Some { activity = Walking_lane { stage = Dispatching_http id; _ }; _ }) when id = slot ->
+      let input = classification_input (user_content body) in
+      let subject = member "new_facts" input |> Yojson.Safe.Util.to_list |> List.hd in
+      let value = Printf.sprintf "accepted %d" index in
+      let decision = `Assoc ["fact_id", member "id" subject; "kind", `String "create_claim"; "value", `String value] in
+      measured_answer ~slot ~limit (`Assoc ["decisions", `List [decision]])
+    | _ -> fail "no current candidate at the measurement or generation endpoint"
+  in
+  let server = F.start_server ~sw ~net ~clock (F.Reply_with reply) in
+  let catalog = F.resolver_snapshot ~requires_token_measurement:true ~source:base_path
+      [{ F.id = slot; base_url = server.base_url }] in
+  let budget, observation = measured_target catalog slot in
+  Atomic.set input_limit (Some (Budget.to_int budget.max_input_tokens));
+  ignore (F.publish_registry ~runtime_observations:[observation] ~lane_id:curator_lane_id
     ~slot_ids:[slot] catalog);
   let keeper_id = "station" in
   let word = "측정" in
@@ -921,6 +931,125 @@ let test_singleton_admission ~unavailable () =
       check (list string) "one measurement and generation after recovery"
         [measure; measure; generate; measure; generate] (F.request_paths server);
       check int "both independent decisions reached the ledger" 2 (claim_count base_path))
+;;
+
+(* The first slot gets the full prompt and returns 413 or 503. Other
+   slots report excess before dispatch. Let the search itself supply
+   all four neighbors via a translation. *)
+let test_evidence_preflight scenario () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let authority run =
+    if scenario = `Revoked then
+      with_readers base_path (fun _ person set ->
+        set Authz_keeper_event.Shared_pool;
+        run person (fun () -> set Authz_keeper_event.Owner_only))
+    else
+      run "captain" (fun () -> commit_facts ~base_path ~keeper_id:"captain" [])
+  in
+  authority @@ fun keeper_id withdraw ->
+  let open Yojson.Safe.Util in
+  let sent = "delivered" and measured = "measured" in
+  let smallest = "narrowest" and extra = Atomic.make [] in
+  let subject = "야간 입항 허가" in
+  let peers = ["Harbor tide"; "Harbor lights"; "Harbor ferry"; "Harbor entry"] in
+  let depth = List.length peers in
+  let limit = Atomic.make None and recovered = Atomic.make false in
+  let readings = Atomic.make [] and dispatched = Atomic.make [] and plans = Atomic.make 0 in
+  let note log value = Atomic.set log (value :: Atomic.get log) in
+  let evidence input =
+    let row = member "new_facts" input |> to_list |> List.hd in
+    let shown = member "facts" input |> to_list
+        |> List.map (fun row -> member "id" row, member "claim" row |> to_string) in
+    let selected = List.assoc (member "id" row) shown in
+    let peers = member "neighbors" row |> to_list |> List.map (fun id -> List.assoc id shown) in
+    selected, peers, (member "omitted_neighbors" row |> to_int), List.length shown
+  in
+  let reply slot _ body =
+    let limit = Option.get (Atomic.get limit) in
+    let answer = measured_answer ~slot ~limit in
+    let input = classification_input (user_content body) in
+    let subjects = member "subjects" input in
+    let target = selected_claims body = [subject] in
+    match Curator.Status.read ~base_path with
+    | Ok (Some { activity = Walking_lane { stage = Measuring_input id; _ }; _ }) when id = slot ->
+      if not target || slot = sent then counted limit
+      else if slot = smallest then (
+        note extra (evidence input);
+        counted (limit + 1))
+      else (
+        let (_, kept, _, _) as record = evidence input in
+        note readings record;
+        match scenario, List.length kept with
+        | `Lost, _ when Atomic.get recovered -> counted limit
+        | `Lost, 2 -> `OK, "{}"
+        | (`Revoked | `Removed), 2 -> withdraw (); counted limit
+        | (`Fits | `Busy), 1 -> counted limit
+        | _ -> counted (limit + 1))
+    | Ok (Some { activity = Walking_lane { stage = Dispatching_http id; _ }; _ }) when id = slot ->
+      (match subjects with
+       | `List [item] ->
+         ignore (Atomic.fetch_and_add plans 1);
+         let search = `Assoc ["fact_id", member "id" item; "per_query", `Int depth;
+                              "alternatives", `List [`String "Harbor"]] in
+         answer (`Assoc ["searches", `List [search]])
+       | `Null ->
+         if target then note dispatched (slot, evidence input);
+         if slot = sent && target then (if scenario = `Busy then overloaded else too_large)
+         else answer (classification_response body)
+       | _ -> fail "unexpected plan subjects")
+    | _ -> fail "measurement or dispatch should name the active candidate"
+  in
+  let start id =
+    let server = F.start_server ~sw ~net ~clock (F.Reply_with (reply id)) in
+    { F.id; base_url = server.base_url }
+  in
+  let slots = if scenario = `Refused then [sent; smallest; measured] else [sent; measured] in
+  let catalog = F.resolver_snapshot ~requires_token_measurement:true ~source:base_path
+      ~context_windows:(List.map (fun id -> id, 65_536) slots) (List.map start slots) in
+  let budgets, runtime_observations = List.split (List.map (measured_target catalog) slots) in
+  Atomic.set limit (Some (Llm_provider.Input_budget.to_int (List.hd budgets).max_input_tokens));
+  ignore (F.publish_registry ~runtime_observations ~lane_id:curator_lane_id ~slot_ids:slots catalog);
+  commit_facts ~base_path ~keeper_id:"pilot" peers;
+  run_scene ~sw ~clock ~base_path ~config @@ fun () ->
+    check int "the four originals are available" depth (claim_count base_path);
+    after_pass ~clock base_path (fun () -> commit_facts ~base_path ~keeper_id [subject]);
+    let frames = List.rev (Atomic.get readings) in
+    let _, order, _, _ = List.hd frames in
+    check (list string) "the plan found the other language" (List.sort String.compare peers)
+      (List.sort String.compare order);
+    let expected n = subject, List.take n order, depth - n, 1 + n in
+    let sizes = match scenario with
+      | `Fits | `Busy -> [4; 2; 1]
+      | `Refused -> [4; 2; 1; 0]
+      | `Lost | `Removed | `Revoked -> [4; 2] in
+    check bool "each measurement keeps the exact prefix and counts all omissions"
+      true (frames = List.map expected sizes);
+    if scenario = `Refused then
+      check bool "both unsent slots must reach the bare subject before a veto" true
+        (List.rev (Atomic.get extra) = frames);
+    check int "fitting never repeats the planner" 1 (Atomic.get plans);
+    let before = snapshot base_path in
+    if scenario <> `Revoked && scenario <> `Removed then
+      check bool "a lost measurement may return on a tick" (scenario = `Lost) before.observation_retry;
+    check int "only refusal of the irreducible subject can set it aside"
+      (if scenario = `Refused then 1 else 0) (List.length before.set_aside);
+    if scenario = `Lost then (
+      check int "lost measurement did not generate" depth (claim_count base_path);
+      Atomic.set recovered true;
+      tick ~clock base_path);
+    let generations = match scenario with
+      | `Fits | `Busy -> [measured, expected 1]
+      | `Refused | `Removed | `Revoked -> []
+      | `Lost -> [measured, expected depth]
+    in
+    check bool "no generation replay, even after a later tick" true
+      (List.rev (Atomic.get dispatched) = (sent, expected depth) :: generations);
+    check int "only the answered subject advanced" (depth + List.length generations) (claim_count base_path);
+    match Curator.Status.read ~base_path with
+    | Ok (Some { last_pass = Some pass; _ }) ->
+      check int "recorded omissions describe the admitted answer alone"
+        (if scenario = `Fits || scenario = `Busy then depth - 1 else 0) pass.coverage.omitted_neighbors
+    | _ -> fail "expected the end of the classification pass"
 ;;
 
 (* A size refusal narrows the batch, and the size it came down to is kept:
@@ -1838,6 +1967,18 @@ let () =
             (test_singleton_admission ~unavailable:false)
         ; test_case "a lost measurement keeps the large subject for the tick" `Quick
             (test_singleton_admission ~unavailable:true)
+        ; test_case "preflight retains the ranked evidence prefix without replaying a 413" `Quick
+            (test_evidence_preflight `Fits)
+        ; test_case "the bare subject exceeds the measured limit too" `Quick
+            (test_evidence_preflight `Refused)
+        ; test_case "losing a shorter measurement does not turn the previous one into a veto" `Quick
+            (test_evidence_preflight `Lost)
+        ; test_case "a second slot can admit a prefix when the full prompt got a 503" `Quick
+            (test_evidence_preflight `Busy)
+        ; test_case "removing the subject during a shorter measurement stops dispatch" `Quick
+            (test_evidence_preflight `Removed)
+        ; test_case "withdrawing the reader during a shorter measurement stops dispatch" `Quick
+            (test_evidence_preflight `Revoked)
         ; test_case "search reset, refusal and recovery leave classification independent" `Quick
             test_search_reset_and_retry
         ; test_case "a source committed during search replaces the old subject before assignment" `Quick

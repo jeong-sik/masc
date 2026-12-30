@@ -1789,8 +1789,8 @@ it('changes between versions of a bar while it plays, and keeps them through a s
 })
 
 it('goes on comparing when a save from elsewhere leaves the bars alone, and ends once they are changed there', async () => {
-  const later = track(1, 'Keys', 72).map(event => event.kind === 'channel' ? { ...event, tick: event.tick + 1920 } : event)
-  const kept = savedSong(midiSourceFromTracks([track(0, 'Bass', 60), later], { ppq: 480 }))
+  const [name, ...rest] = track(1, 'Keys', 72), later = rest.map(event => ({ ...event, tick: event.tick + 1920 }))
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Bass', 60), [name, ...later]], { ppq: 480 }))
   const { host, field, announce } = await studio(kept.open(), 'Bass', kept.reply), { pointer } = notesOf(field)
   const take = (name: string) => host.querySelector<HTMLButtonElement>('[data-take=' + name + ']')!
   const keeperSays = (index: number, pitch: number) => {

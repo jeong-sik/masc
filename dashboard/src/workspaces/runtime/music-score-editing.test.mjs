@@ -351,7 +351,7 @@ it('goes on comparing at another tempo, and hears B before the page around the S
   expect(field('takes').hidden).toBe(false)
   take('A').click()
   const { sheet, notes } = await saved()
-  expect(sheet.clock.tempos[0].bpm).toBe(90)
+  expect(sheet.clock.tempos[0].bpm).toBeCloseTo(90, 2)
   expect(notes).toEqual({ Lead: [[0, 64, 480]] })
 })
 

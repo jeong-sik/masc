@@ -280,7 +280,7 @@ let prepare_page ~store ~keeper captures =
       | _ when Target.is_empty missing -> Ok (current, damaged, missing)
       | path :: older ->
         match read_file ~project path (Files.find_opt path previous) with
-        | Error _ | Ok Dated_jsonl.Cursor_invalidated -> Error missing
+        | Error _ | Ok Dated_jsonl.Cursor_invalidated -> Error (current, missing)
         | Ok (Dated_jsonl.Appended ((rows, bad), cursor)) ->
           let missing = Target.fold (fun key reading acc ->
             if Target.mem key acc then Hashtbl.replace page key reading;
@@ -295,12 +295,17 @@ let prepare_page ~store ~keeper captures =
       with
       | Error _ -> fill wanted Retry_read
       | Ok paths ->
-        match visit Files.empty false wanted (List.rev paths) with
-        | Error missing -> fill missing Retry_read
-        | Ok (current, damaged, missing) ->
+        let remember current =
           (* Never keep a fold that omitted a then-future preparation. *)
           if Target.cardinal wanted = List.length captures
-          then ignore (Atomic.compare_and_set files previous current);
+          then ignore (Atomic.compare_and_set files previous current)
+        in
+        match visit Files.empty false wanted (List.rev paths) with
+        | Error (current, missing) ->
+          remember current;
+          fill missing Retry_read
+        | Ok (current, damaged, missing) ->
+          remember current;
           fill missing (if damaged then Unreadable else Unreported));
     page
 ;;

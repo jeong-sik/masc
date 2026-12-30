@@ -344,6 +344,7 @@ let test_captured_client_cache () =
     let open Yojson.Safe.Util in
     let previous_day = captured_at -. Masc_time_constants.day in
     append ~at:previous_day R.Turn_total (sample 50 (Some 40));
+    let older_path = latest_store_file store in
     Alcotest.(check string) "a prior day cannot supply a new preparation's reading"
       "unreported" (read () |> member "state" |> to_string);
     let check_unresolved reason =
@@ -504,7 +505,25 @@ let test_captured_client_cache () =
       (Client_cache.page_cacheable (refresh ()));
     replace "";
     append R.Turn_total (sample 19 (Some 7));
-    Alcotest.(check int) "recovery after a failed refresh" 7 (count 7))
+    Alcotest.(check int) "recovery after a failed refresh" 7 (count 7);
+    Fs_compat.save_file_atomic older_path "{pending" |> Result.get_ok;
+    let refresh_with_older = Client_cache.prepare_page ~store ~keeper
+        [turn_ref,captured_at; ref_for 6,previous_day] in
+    let check_refresh () =
+      let page = refresh_with_older () in
+      Alcotest.(check int) "latest file still answers the settled turn" 7
+        (result_for page 7 |> member "cache_read_input_tokens" |> to_int);
+      Alcotest.(check string) "the missing turn has no measurement" "unreadable"
+        (result_for page 6 |> member "state" |> to_string);
+      Alcotest.(check bool) "the page with the missing turn remains retryable" false
+        (Client_cache.page_cacheable page)
+    in
+    check_refresh ();
+    opened := false;
+    Dated_jsonl.For_testing.with_before_file_open ~path
+      ~before_open:(fun () -> opened := true) check_refresh;
+    Alcotest.(check bool) "older read failure does not reopen the latest file"
+      false !opened)
 ;;
 
 let test_timeline_cache_windows () =

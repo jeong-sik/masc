@@ -3,8 +3,8 @@
 // Keeper's container can reach the ports of its host.
 import { type ChildProcess, spawn } from 'node:child_process'
 import type { Readable, Writable } from 'node:stream'
-import { type Browser, type ConnectOverCDPTransport, chromium } from 'playwright-core'
 import { SdkError } from './errors.ts'
+import { type Message, Protocol } from './protocol.ts'
 
 const FLAGS = [
   '--no-first-run', '--no-default-browser-check', '--no-startup-window', '--remote-debugging-pipe',
@@ -17,31 +17,28 @@ const FLAGS = [
   '--disable-features=CalculateNativeWinOcclusion,MacWebContentsOcclusion',
 ]
 
-function pipes(write: Writable, read: Readable): ConnectOverCDPTransport {
+function pipes(write: Writable, read: Readable): Protocol {
   let rest: Buffer[] = []
-  const transport: ConnectOverCDPTransport = {
-    send: message => { write.write(JSON.stringify(message) + '\0') },
-    close: () => { write.end() },
-  }
+  const protocol = new Protocol(message => { write.write(JSON.stringify(message) + '\0') })
   read.on('data', (chunk: Buffer) => {
     let from = 0
     for (let end = chunk.indexOf(0); end >= 0; end = chunk.indexOf(0, from)) {
       const message = Buffer.concat([...rest, chunk.subarray(from, end)]).toString('utf8')
       rest = []
       from = end + 1
-      transport.onmessage?.(JSON.parse(message) as object)
+      protocol.arrived(JSON.parse(message) as Message)
     }
     if (from < chunk.length) rest.push(chunk.subarray(from))
   })
-  read.on('close', () => transport.onclose?.('the browser closed its pipe'))
-  write.on('error', () => transport.onclose?.('the browser closed its pipe'))
-  return transport
+  read.on('close', () => { protocol.ended() })
+  write.on('error', () => { protocol.ended() })
+  return protocol
 }
 
-export interface Running { browser: Browser; process: ChildProcess; ended: Promise<void> }
+export interface Running { protocol: Protocol; process: ChildProcess; ended: Promise<void> }
 
 /** Starts the program on a profile folder, which keeps its sign-ins from one start to the next. The signal ends the program. */
-export async function startChromium(options: { program: string; profile: string; headless: boolean; scratch: string; signal: AbortSignal }): Promise<Running> {
+export async function startChromium(options: { program: string; profile: string; headless: boolean; signal: AbortSignal }): Promise<Running> {
   const child = spawn(options.program, [...FLAGS, ...(options.headless ? ['--headless'] : []), `--user-data-dir=${options.profile}`],
     { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'], signal: options.signal })
   const ended = new Promise<void>(resolve => { child.once('exit', () => resolve()); child.once('error', () => resolve()) })
@@ -52,9 +49,9 @@ export async function startChromium(options: { program: string; profile: string;
   })
   failed.catch(() => undefined)
   try {
-    const transport = pipes(child.stdio[3] as Writable, child.stdio[4] as Readable)
-    const browser = await Promise.race([chromium.connectOverCDP(transport, { isLocal: true, artifactsDir: options.scratch }), failed])
-    return { browser, process: child, ended }
+    const protocol = pipes(child.stdio[3] as Writable, child.stdio[4] as Readable)
+    await Promise.race([protocol.send('Browser.getVersion'), failed])
+    return { protocol, process: child, ended }
   } catch (error) {
     // Left alone it would keep the lock of the profile, and no other could start.
     child.kill()

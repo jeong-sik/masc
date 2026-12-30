@@ -190,10 +190,10 @@ jobs:
         if: always()
       - name: Without a window
         if: always()
-        run: node cli.ts --version && pnpm test
+        run: pnpm test && node dist/masc-browser --version
       - name: As it is installed, with a window
         if: always()
-        run: ../../scripts/build-masc-browser.sh && ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} node test/contract.test.ts --built --window
+        run: ../../scripts/build-masc-browser.sh && ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} node test/contract.test.ts --window
 
   excel-keeps:
     if: inputs.target == 'excel-keeps'

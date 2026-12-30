@@ -1,51 +1,39 @@
 // The process that holds the browser. Scripts come and go, and each has its
-// own connection; the browser, its spaces and its sign-ins stay.
+// own connection; the browser, its spaces and its sign-ins stay. To the ego SDK
+// in a script this is what the browser of ego lite is: it answers the calls of
+// `globalThis.ego` (docs/native-bindings-api.md of citrolabs/ego-lite) and
+// carries the script's protocol messages. It has no session in a page, other
+// than for the time a snapshot takes.
 import { createHash } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { type Server, type Socket, createServer } from 'node:net'
-import { homedir } from 'node:os'
-import { basename, extname, join } from 'node:path'
+import { platform } from 'node:os'
+import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { type Download, type FileChooser, errors } from 'playwright-core'
 import { type Running, startChromium } from './chromium.ts'
 import { type Fields, type Json, SdkError, reason, toWire } from './errors.ts'
-import { pageWork, screenshot } from './page-work.ts'
 import { type Home, findChromium, hasScreen } from './place.ts'
-import { registerSelectors } from './selectors.ts'
-import { PROFILE, Space, type Stored, stored } from './space.ts'
-import { type Tab, Tabs } from './tab.ts'
-import { type Answer, type Place, type Request, lines } from './wire.ts'
+import type { Channel, Message } from './protocol.ts'
+import { type Options, snapshot } from './snapshot.ts'
+import { PROFILE, Space, type Stored, type Tab, stored } from './space.ts'
+import { type Asked, type Told, lines } from './wire.ts'
 
-const fields = (value: Json | undefined): Fields => value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {}
-const EVENT_MS = 30_000
 // How long the browser has to outlive a closed tab for the tab to count as closed.
 const OUTLIVED_MS = 2_000
-// How long a page that is opened again may hold up the first script.
-const RETURN_MS = 5_000
 // How long the browser may take to write its profile down and end.
 const END_MS = 10_000
-const limitOf = (given: Json | undefined) => { const { timeout } = fields(given); return typeof timeout === 'number' ? timeout : EVENT_MS }
+/** How long the first window may take to show something. */
+const FIRST_FRAME_MS = 10_000
+/** Less than the SDK waits for an answer of the browser, so that the reason reaches it. */
+const SNAPSHOT_MS = 14_000
+/** How long a page may take to say whether it is shown. One that a dialog stops does not say it. */
+const SHOWN_MS = 500
+const BLANK = 'about:blank'
 
-/** What a script gets to know of a page. */
-const face = (space: Space, tab: Tab): Fields => ({ spaceId: space.id, ...(tab.label === undefined ? {} : { label: tab.label }), targetId: tab.targetId, openedBy: tab.openedBy })
-const READ_WITHOUT_CONTROL = new Set(['url', 'title', 'info'])
+const within = <T>(limit: number, work: Promise<T>, late: () => T): Promise<T> => Promise.race([work, delay(limit, undefined, { ref: false }).then(late)])
 
-type Handle = { download: Download } | { chooser: FileChooser; tab: Tab }
-/** One script's process, and the files it was handed. */
-class Caller {
-  readonly handles = new Map<number, Handle>()
-  #next = 1
-  keep(handle: Handle): number { this.handles.set(this.#next, handle); return this.#next++ }
-}
-
-/** An event of a page, or the contract's error for one that did not come. */
-async function event<T>(name: string, given: Json | undefined, wait: (timeout: number) => Promise<T>): Promise<T> {
-  const timeout = limitOf(given)
-  return wait(timeout).catch((error: unknown) => {
-    if (error instanceof errors.TimeoutError) throw new SdkError(`no ${name} came within ${timeout}ms`, { code: 'EGO_EVENT_TIMEOUT', timeoutMs: timeout }, 'TimeoutError')
-    throw new SdkError(`no ${name} came: ${reason(error)}`)
-  })
-}
+/** One script's process: the space it works in and its way to the browser. */
+interface Caller { space: number | undefined; channel: Channel | undefined; tell: (told: Told) => void }
 
 /** The file that this process runs. An install puts another one in its place. */
 interface Program { replaced: () => Promise<boolean> }
@@ -59,51 +47,95 @@ async function program(): Promise<Program> {
 
 export class Host {
   readonly #spaces = new Map<number, Space>()
+  readonly #tabs = new Map<string, Tab>()
   readonly #callers = new Set<Caller>()
-  /** The tabs that a person opened in a window of their own. */
-  readonly #outside = new Set<Tab>()
+  /** The page that a download of another tab belongs to. */
+  readonly #downloads = new Map<string, string>()
   readonly #program: Program
   readonly #running: Running
   readonly #place: Home
   readonly #headless: boolean
   #nextSpace = 1
-  #tabs!: Tabs
   #saving: Promise<void> = Promise.resolve()
   #held = true
   #ending: Promise<undefined> | undefined
+  #firstFrame: Promise<unknown> | undefined
 
   private constructor(running: Running, place: Home, headless: boolean, program: Program) {
     this.#running = running; this.#place = place; this.#headless = headless; this.#program = program
   }
+  get #protocol() { return this.#running.protocol }
 
   static async start(running: Running, place: Home, headless: boolean, program: Program): Promise<Host> {
     const host = new Host(running, place, headless, program)
-    host.#tabs = await Tabs.of(running.browser, tab => { host.#came(tab) }, tab => { host.#left(tab) })
+    host.#protocol.hear((method, params) => { host.#heard(method, params) })
+    await host.#protocol.send('Target.setDiscoverTargets', { discover: true })
+    await host.#protocol.send('Browser.setDownloadBehavior', { behavior: 'default', eventsEnabled: true })
     await host.#restore()
     host.#held = false
     host.#save()
     return host
   }
 
-  #came(tab: Tab): void {
-    if (tab.space) tab.space.join(tab); else this.#outside.add(tab)
-    // What a person downloads goes where they look for it. A script's downloads go to the script.
-    tab.page.on('download', download => { if (tab.space?.ownership !== 'agent') void toPerson(download).catch((error: unknown) => { console.error(`a download was not saved: ${reason(error)}`) }) })
-    tab.page.on('framenavigated', frame => {
-      if (frame !== tab.page.mainFrame()) return
-      if (/^https?:/.test(frame.url())) tab.returning = undefined
-      this.#save()
-    })
-    this.#save()
+  #heard(method: string, params: Fields): void {
+    const info = params['targetInfo'] as { targetId: string; type: string; url: string; title: string; openerId?: string } | undefined
+    if (method === 'Target.targetCreated' && info?.type === 'page') {
+      const tab: Tab = { targetId: info.targetId, opener: info.openerId, space: undefined, url: info.url, title: info.title, returning: undefined, used: false, spare: false, closing: false, alone: false }
+      this.#tabs.set(tab.targetId, tab)
+      const opener = info.openerId === undefined ? undefined : this.#tabs.get(info.openerId)
+      if (opener) { opener.space?.join(tab); this.#save() }
+      // One that this process opens is given its space there.
+      else void this.#sharing(tab).then(space => { if (space && !tab.space && this.#tabs.has(tab.targetId)) { space.join(tab); this.#save() } }, () => undefined)
+    } else if (method === 'Target.targetInfoChanged' && info) {
+      const tab = this.#tabs.get(info.targetId)
+      if (tab === undefined) return
+      const moved = tab.url !== info.url
+      tab.url = info.url
+      tab.title = info.title
+      if (/^https?:/.test(info.url)) tab.returning = undefined
+      if (moved) this.#save()
+    } else if (method === 'Target.targetDestroyed') {
+      const tab = this.#tabs.get(String(params['targetId']))
+      if (tab === undefined) return
+      this.#tabs.delete(tab.targetId)
+      tab.space?.leave(tab)
+      // The SDK leaves an empty tab when a script closes the last page.
+      const [last, ...more] = tab.space?.tabs ?? []
+      if (!tab.spare && last && more.length === 0 && !last.used && last.url === BLANK && !last.returning) last.spare = true
+      // A browser that ends closes its tabs one by one first. They are what the
+      // next one opens again, so a tab that no script closed is written down
+      // once the browser has outlived it.
+      if (tab.closing) this.#save(); else setTimeout(() => { this.#save() }, OUTLIVED_MS).unref()
+    } else if (method === 'Browser.downloadWillBegin') {
+      // Chromium tells the tab that a link opened for its download, and closes
+      // that tab. The script waits at the page that it pressed.
+      const opener = this.#tabs.get(String(params['frameId']))?.opener
+      if (opener === undefined) return
+      this.#downloads.set(String(params['guid']), opener)
+      this.#tell(opener, 'Page.downloadWillBegin', params)
+    } else if (method === 'Browser.downloadProgress') {
+      const guid = String(params['guid']), opener = this.#downloads.get(guid)
+      if (opener === undefined) return
+      if (params['state'] !== 'inProgress') this.#downloads.delete(guid)
+      this.#tell(opener, 'Page.downloadProgress', params)
+    }
   }
 
-  // A browser that ends closes its tabs one by one first. They are what the
-  // next one opens again, so a closed tab is written down once the browser has
-  // outlived it.
-  #left(tab: Tab): void {
-    tab.space?.leave(tab)
-    this.#outside.delete(tab)
-    setTimeout(() => { this.#save() }, OUTLIVED_MS).unref()
+  /** Tells the scripts that work in a page of something that happened beside it. */
+  #tell(targetId: string, method: string, params: Fields): void { for (const { channel } of this.#callers) channel?.happened(targetId, { method, params }) }
+
+  /** The titles as they are now. Chromium tells of a page as it opens, and not again when its title is read. */
+  async #titles(): Promise<void> {
+    const { targetInfos } = await this.#protocol.send('Target.getTargets') as { targetInfos?: { targetId: string; title: string }[] }
+    for (const { targetId, title } of targetInfos ?? []) { const tab = this.#tabs.get(targetId); if (tab) tab.title = title }
+  }
+
+  #windowOf(tab: Tab): Promise<Json | undefined> { return this.#protocol.send('Browser.getWindowForTarget', { targetId: tab.targetId }).then(found => found['windowId'], () => undefined) }
+  /** The space whose window a person opened this tab in. */
+  async #sharing(tab: Tab): Promise<Space | undefined> {
+    const here = await this.#windowOf(tab)
+    if (here !== undefined) for (const other of [...this.#tabs.values()]) if (other !== tab && other.space && await this.#windowOf(other) === here) return other.space
+    return undefined
   }
 
   #save(): void {
@@ -123,219 +155,199 @@ export class Host {
     if (text === undefined) return
     const { nextSpace, spaces } = JSON.parse(text) as { nextSpace: number; spaces: Stored[] }
     this.#nextSpace = nextSpace
-    const returned: Promise<unknown>[] = []
-    for (const { id, name, ownership, nextLabel, pages } of spaces) {
-      const space = new Space(id, name, ownership, nextLabel)
+    const again: [string, string][] = []
+    for (const { id, name, ownership, pages } of spaces) {
+      const space = new Space(id, name, ownership)
       this.#spaces.set(id, space)
-      for (const { label, openedBy, url } of pages) {
+      for (const { targetId, url } of pages) {
         if (!/^https?:/.test(url)) continue
-        const tab = await this.#tabs.open(space)
-        tab.openedBy = openedBy
-        tab.label = label ?? undefined
+        const tab = await this.#open(space, url)
         tab.returning = url
-        returned.push(tab.page.goto(url, { waitUntil: 'commit' }).catch(() => undefined))
+        again.push([targetId, tab.targetId])
       }
-      space.nextLabel = nextLabel
     }
-    await Promise.race([Promise.all(returned), delay(RETURN_MS)])
+    // The SDK knows a page by the browser's name for its tab, and that is a new one now.
+    if (again.length > 0) for (const file of await readdir(this.#place.ledger).catch(() => [])) {
+      if (!/^space-.*\.json$/.test(file)) continue
+      const path = join(this.#place.ledger, file), before = await readFile(path, 'utf8')
+      const after = again.reduce((ledger, [old, now]) => ledger.replaceAll(old, now), before)
+      if (after !== before) await writeFile(path, after)
+    }
   }
 
-  #space(id: number): Space {
-    const space = this.#spaces.get(id)
-    if (space === undefined) throw new SdkError(`there is no task space ${id}`)
-    return space
-  }
-  /** The space of a name or a number. */
-  #named(which: Json | undefined): Space | undefined {
-    if (typeof which === 'number') return this.#spaces.get(which)
-    const named = [...this.#spaces.values()].filter(space => space.name === which)
-    if (named.length > 1) throw new SdkError(`${named.length} task spaces are named ${JSON.stringify(which)}; use an id`)
-    return named[0]
-  }
-  #opened(space: Space): Json {
-    return { spaceId: space.id, name: space.name, ownership: space.ownership, ...(space.active ? { userPage: face(space, space.active) } : {}) }
-  }
-  #tab(space: Space, wanted: { label?: string; targetId?: string }): Tab {
-    const tab = [...space.tabs].find(tab => wanted.targetId === undefined ? tab.label === wanted.label : tab.targetId === wanted.targetId)
-    if (tab === undefined) throw new SdkError(`Page ${wanted.label ?? wanted.targetId ?? ''} is not in task space ${space.id}`)
+  /** Every page of a space has a window, so that showing one to a person does not hide what another keeper reads. */
+  async #open(space: Space, url: string): Promise<Tab> {
+    const { targetId } = await this.#protocol.send('Target.createTarget', { url, newWindow: true, background: true })
+    // The browser tells of a new tab before it answers.
+    const tab = this.#tabs.get(String(targetId))
+    if (tab === undefined) throw new SdkError('the new tab closed before it could be used', 'EGO_WEB_CONTENTS_UNAVAILABLE')
+    if (tab.space !== space) { tab.space?.leave(tab); space.join(tab) }
+    tab.alone = true
+    // Chromium starts the process that draws with its first window. On a machine
+    // that has not run it lately that takes seconds, and no page has a frame before
+    // it. A click waits for its element to stand still from one frame to the next.
+    await (this.#firstFrame ??= within(FIRST_FRAME_MS, this.#ask(tab, 'new Promise(done => { requestAnimationFrame(() => { done(true) }) })'), () => undefined).catch(() => undefined))
+    this.#save()
     return tab
   }
-  #agentHas(space: Space): void {
-    if (space.ownership !== 'agent') throw new SdkError(`task space ${space.id} is in the user's control`, { code: 'EGO_TASK_SPACE_USER_IN_CONTROL', ownership: space.ownership })
+  #ask(tab: Tab, expression: string): Promise<Json | undefined> {
+    return this.#protocol.within(tab.targetId, async send => ((await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }))['result'] as Fields | undefined)?.['value'])
   }
+  /** Puts content into the browser's clipboard, from an empty page that no site sees. */
+  async #copy(content: Fields): Promise<void> {
+    const { targetId } = await this.#protocol.send('Target.createTarget', { url: BLANK, newWindow: true, background: true }), page = String(targetId)
+    try {
+      const { result } = await this.#protocol.within(page, async send => {
+        // A page copies only while it has the focus, and this one stays behind.
+        await send('Emulation.setFocusEmulationEnabled', { enabled: true })
+        return send('Runtime.evaluate', { userGesture: true, returnByValue: true, expression: `(content => {
+          document.body.innerHTML = '<textarea>x</textarea>'
+          document.body.firstChild.select()
+          document.addEventListener('copy', event => {
+            event.preventDefault()
+            event.clipboardData.setData('text/plain', content.text)
+            if (content.html !== undefined) event.clipboardData.setData('text/html', content.html)
+          }, { once: true })
+          return document.execCommand('copy')
+        })(${JSON.stringify(content)})` })
+      }) as { result?: Fields }
+      if (result?.['value'] !== true) throw new SdkError('the browser did not take the content into its clipboard')
+    } finally { await this.#protocol.send('Target.closeTarget', { targetId: page }).catch(() => undefined) }
+  }
+  #close(tab: Tab): Promise<unknown> { tab.space?.leave(tab); return this.#protocol.send('Target.closeTarget', { targetId: tab.targetId }).catch(() => undefined) }
 
-  async #browserWork(method: string, [which, given]: Json[]): Promise<Json | undefined> {
+  /** The space a script works in, while it is the agent's. */
+  #controlled(caller: Caller): Space {
+    if (caller.space === undefined) throw new SdkError('no task space is selected', 'EGO_TASK_SPACE_NOT_SELECTED')
+    const space = this.#spaces.get(caller.space)
+    if (space === undefined) throw new SdkError(`Task space not found: ${caller.space}`, 'EGO_TASK_SPACE_NOT_FOUND')
+    if (space.ownership === 'user') throw new SdkError(`task space ${space.id} is not assigned to the agent`, 'EGO_TASK_SPACE_INACTIVE')
+    // The key by which the SDK chooses what it tells the script.
+    if (space.ownership === 'agentDelegatedToUser') throw new SdkError('manual_takeover', 'EGO_TASK_SPACE_USER_IN_CONTROL')
+    return space
+  }
+  #found(id: Json | undefined): Space {
+    const space = typeof id === 'number' ? this.#spaces.get(id) : undefined
+    if (space === undefined) throw new SdkError(`Task space not found: ${String(id)}`, 'EGO_TASK_SPACE_NOT_FOUND')
+    return space
+  }
+  #descriptor = ({ id, name, ownership }: Space): Json => ({ taskId: name, id, name, ownership })
+
+  async #work(caller: Caller, method: string, [first, second]: Json[]): Promise<Json | undefined> {
     switch (method) {
-      case 'profiles': return [{ ...PROFILE }]
-      case 'listTaskSpaces': return [...this.#spaces.values()].map(space => ({
-        id: space.id, name: space.name, createdBy: 'agent', ownership: space.ownership, profileId: PROFILE.id, profileName: PROFILE.name }))
-      case 'taskSpace': {
-        const { profileId } = fields(given), known = this.#named(which)
-        if (known) {
-          if (profileId !== undefined) throw new SdkError(`task space ${JSON.stringify(known.name)} exists; a profile is chosen only for a new one`)
-          if (known.ownership === 'user') throw new SdkError(`task space ${JSON.stringify(known.name)} belongs to the user; claim it first`)
-          return this.#opened(known)
-        }
-        if (typeof which !== 'string' || which.trim() === '') throw new SdkError(`there is no task space ${String(which)}`)
-        if (profileId !== undefined && profileId !== PROFILE.id) throw new SdkError(`there is no profile ${JSON.stringify(profileId)}`)
-        const space = new Space(this.#nextSpace++, which)
+      case 'quit': return this.end()
+      case 'stepAside': return this.#stepAside()
+      case 'listProfiles': return { profiles: [{ ...PROFILE }] }
+      case 'listTaskSpaces': await this.#titles(); return { taskSpaces: [...this.#spaces.values()].map(space => space.listed()) }
+      case 'useTaskSpace': caller.space = this.#found(first).id; return undefined
+      case 'createTaskSpace': {
+        if (typeof first !== 'string' || first === '') throw new SdkError('a task space needs a name', 'EGO_INVALID_ARGUMENT')
+        if (second !== undefined && second !== null && second !== '' && second !== 'default' && second !== PROFILE.id) throw new SdkError('Profile not found', 'EGO_PROFILE_NOT_FOUND')
+        const space = new Space(this.#nextSpace++, first)
+        const tab = await this.#open(space, BLANK)
+        tab.spare = true
         this.#spaces.set(space.id, space)
         this.#save()
-        return this.#opened(space)
+        return this.#descriptor(space)
       }
-      case 'claimTaskSpace': case 'takeOverTaskSpace': {
-        const space = this.#named(which), from = method === 'claimTaskSpace' ? 'user' : 'agentDelegatedToUser'
-        if (space === undefined) throw new SdkError(`there is no task space ${String(which)}`)
-        if (space.ownership !== from) throw new SdkError(`task space ${space.id} is held as ${space.ownership}, not as ${from}`)
-        space.give('agent')
+      case 'claimTaskSpace': {
+        const space = this.#found(first)
+        if (typeof second === 'string' && second !== '') space.name = second
+        space.ownership = 'agent'
         this.#save()
-        return this.#opened(space)
+        return this.#descriptor(space)
       }
-      default: throw new SdkError(`unknown method ${method}`)
-    }
-  }
-
-  async #spaceWork(space: Space, method: string, [first, second]: Json[]): Promise<Json | undefined> {
-    switch (method) {
-      case 'tabs': {
-        // The browser answers this also while a dialog or a busy script stops the page.
-        const { targetInfos } = await this.#tabs.root.send('Target.getTargets')
-        return [...space.tabs].flatMap(tab => {
-          const info = targetInfos.find(info => info.targetId === tab.targetId)
-          return info ? [{ ...face(space, tab), title: info.title, url: tab.page.url(), active: space.active === tab }] : []
-        })
-      }
-      case 'waitForControl': {
-        const limit = limitOf(first)
-        if (!await space.returned(limit)) throw new SdkError(`the user kept control of task space ${space.id} for ${limit}ms`, { timeoutMs: limit }, 'TimeoutError')
-        return undefined
+      case 'takeOverTaskSpace': {
+        const space = this.#found(caller.space)
+        if (space.ownership === 'user') return this.#descriptor(this.#controlled(caller))
+        space.ownership = 'agent'
+        this.#save()
+        return `${space.id} has been taken over by the agent.`
       }
     }
-    this.#agentHas(space)
+    const space = this.#controlled(caller)
     switch (method) {
-      case 'cdp': {
-        const params = fields(second), answer = await this.#tabs.root.send(first as never, params as never) as Json
-        if (first === 'Target.activateTarget') space.active = [...space.tabs].find(tab => tab.targetId === params['targetId']) ?? space.active
-        return answer
+      case 'listTabs': await this.#titles(); return { tabs: space.listTabs() }
+      case 'createTab': {
+        const spares = [...space.tabs].filter(tab => tab.spare)
+        const { targetId } = await this.#open(space, typeof first === 'string' ? first : BLANK)
+        for (const tab of spares) if (tab.spare) await this.#close(tab)
+        return { targetId }
       }
-      case 'newPage': return face(space, await this.#tabs.open(space))
-      case 'adopt': {
-        const tab = this.#tab(space, { targetId: String(first) }), { as: wanted } = fields(second)
-        if (tab.label !== undefined) throw new SdkError(`the tab is already ${tab.label}`)
-        if (wanted !== undefined && (typeof wanted !== 'string' || wanted.trim() === '' || space.managed(wanted))) throw new SdkError(`the label ${JSON.stringify(wanted)} cannot be given`)
-        space.manage(tab, wanted)
-        this.#save()
-        return face(space, tab)
+      case 'snapshot': {
+        const options = (first ?? {}) as Options, tab = space.active
+        // The SDK asks for one character to learn who has control.
+        if (options.maxResultLength === 1) return { content: '', refs: [] }
+        if (tab === undefined) throw new SdkError('the task space has no page', 'EGO_WEB_CONTENTS_UNAVAILABLE')
+        return await within(SNAPSHOT_MS, snapshot(tab.targetId, (targetId, work) => this.#protocol.within(targetId, work), options),
+          () => { throw new SdkError(`the page did not answer within ${SNAPSHOT_MS}ms`, 'EGO_SNAPSHOT_FAILED') }) as unknown as Json
       }
-      case 'release': {
-        const tab = space.managed(String(first))
-        if (tab === undefined || tab.openedBy !== 'unknown') throw new SdkError('only a Page that was adopted can be released')
-        tab.label = undefined
-        this.#save()
-        return face(space, tab)
-      }
-      case 'handOff': {
+      case 'copy':
+        // On macOS the window's clipboard is the person's, and the SDK minds what is in it.
+        if (!this.#headless && platform() === 'darwin') return false
+        await this.#copy(typeof first === 'string' ? { text: first } : (first ?? {}) as Fields)
+        return true
+      case 'handOffTaskSpace':
         if (this.#headless) throw new SdkError('this browser runs without a window, so there is nothing to hand to a person')
-        if (space.active) await this.#tabs.root.send('Target.activateTarget', { targetId: space.active.targetId })
-        space.give('agentDelegatedToUser')
+        if (space.active) await this.#protocol.send('Target.activateTarget', { targetId: space.active.targetId })
+        space.ownership = 'agentDelegatedToUser'
         this.#save()
-        return undefined
-      }
-      case 'finish': return this.#finish(space, first)
-      default: throw new SdkError(`unknown method ${method}`)
-    }
-  }
-
-  /** Ends the task. What stays open goes to the person, and a space that holds nothing more goes away. */
-  async #finish(space: Space, keep: Json | undefined): Promise<Json> {
-    const managed = [...space.tabs].flatMap(tab => tab.label === undefined ? [] : [{ tab, label: tab.label }])
-    const kept = keep === 'all' ? managed.map(({ label }) => label) : Array.isArray(keep) ? keep.map(String) : []
-    const missing = kept.filter(label => !space.managed(label))
-    if (missing.length > 0) throw new SdkError(`no Page is named ${missing.join(', ')}`)
-    const ending = managed.filter(({ label }) => !kept.includes(label))
-    // An adopted tab is the person's. It loses its label and stays.
-    const closing = ending.filter(({ tab }) => tab.openedBy === 'agent')
-    for (const { tab } of ending) if (tab.openedBy === 'unknown') tab.label = undefined
-    await Promise.all(closing.map(({ tab }) => tab.page.close()))
-    for (const { tab } of closing) space.leave(tab)
-    const preserved = [...space.tabs].filter(tab => tab.label === undefined).length
-    const closed = keep !== 'all' && space.tabs.size === 0
-    if (closed) this.#spaces.delete(space.id); else space.give('user')
-    this.#save()
-    return { spaceId: space.id, closedSpace: closed, keptManagedLabels: kept, closedManagedLabels: closing.map(({ label }) => label), preservedUnmanagedCount: preserved }
-  }
-
-  async #pageWork(caller: Caller, space: Space, tab: Tab, method: string, args: Json[]): Promise<Json | undefined> {
-    if (!READ_WITHOUT_CONTROL.has(method)) this.#agentHas(space)
-    switch (method) {
-      case 'close':
-        await tab.page.close()
-        space.leave(tab)
+        return `${space.id} has been handed off to the user.`
+      case 'completeTaskSpace':
+        space.ownership = 'user'
         this.#save()
-        return undefined
-      case 'screenshot': return screenshot(tab, args[0], this.#place.scratch)
-      case 'waitForFileChooser': {
-        if (tab.choosing) throw new SdkError('this Page is already waiting for a file chooser')
-        tab.choosing = true
-        try {
-          const chooser = await event('file chooser', args[0], timeout => tab.page.waitForEvent('filechooser', { timeout }))
-          return { handle: caller.keep({ chooser, tab }), multiple: chooser.isMultiple() }
-        } finally { tab.choosing = false }
+        return `${space.id} task space completed.`
+      case 'closeTaskSpace':
+        this.#spaces.delete(space.id)
+        await Promise.all([...space.tabs].map(tab => this.#close(tab)))
+        this.#save()
+        return `${space.id} task space closed.`
+      default: throw new SdkError(`unknown method ${method}`, 'EGO_INVALID_ARGUMENT')
+    }
+  }
+
+  /** A message of a script to the browser. */
+  async #carry(caller: Caller, message: Message): Promise<void> {
+    const { method, params = {}, sessionId } = message
+    try {
+      const space = this.#controlled(caller), tab = sessionId === undefined ? this.#tabs.get(String(params['targetId'])) : undefined
+      if (tab && method === 'Target.attachToTarget') { tab.used = true; tab.spare = false }
+      if (tab && method === 'Target.closeTarget') tab.closing = true
+      if (tab && method === 'Target.activateTarget') {
+        if (tab.space === space) space.active = tab
+        // The SDK does this before each step. Chromium would raise the window
+        // over what the person works in, and a tab that is shown in its window
+        // needs nothing. A popup can lie over the tab that opened it.
+        const covered = [...space.tabs].some(other => !other.alone) && await within(SHOWN_MS, this.#ask(tab, 'document.visibilityState').catch(() => undefined), () => undefined) === 'hidden'
+        if (!covered) { caller.channel?.answer(message, { result: {} }); return }
       }
-      case 'waitForEvent': switch (args[0]) {
-        case 'popup': return face(space, await this.#tabs.of(await event('popup', args[1], timeout => tab.page.waitForEvent('popup', { timeout }))))
-        case 'download': {
-          const download = await event('download', args[1], timeout => tab.page.waitForEvent('download', { timeout }))
-          return { handle: caller.keep({ download }), url: download.url(), suggestedFilename: download.suggestedFilename() }
-        }
-        default: throw new SdkError(`there is no event ${JSON.stringify(args[0])} to wait for`)
-      }
-    }
-    const work = Object.hasOwn(pageWork, method) ? pageWork[method] : undefined
-    if (work === undefined) throw new SdkError(`unknown method page.${method}`)
-    space.active = tab
-    return work(tab, args, this.#tabs)
+      caller.channel?.send(message)
+    } catch (error) { caller.tell({ refused: toWire(error) }) }
   }
 
-  async #handleWork(handle: Handle | undefined, method: string, [first]: Json[]): Promise<Json | undefined> {
-    if (handle === undefined) throw new SdkError('the file handle is no longer there')
-    if ('chooser' in handle) {
-      if (method !== 'setFiles') throw new SdkError(`unknown method ${method}`)
-      const done = await handle.tab.untilDialog(() => handle.chooser.setFiles(first as string | string[]))
-      return 'dialog' in done ? { dialog: done.dialog } : {}
-    }
-    const { download } = handle
-    switch (method) {
-      case 'saveAs': await download.saveAs(String(first)); return undefined
-      case 'path': return download.path()
-      case 'failure': return download.failure()
-      case 'cancel': await download.cancel(); return undefined
-      case 'delete': await download.delete(); return undefined
-      default: throw new SdkError(`unknown method ${method}`)
-    }
-  }
-
-  async #answer(caller: Caller, place: Place, method: string, args: Json[]): Promise<Json | undefined> {
-    switch (place.on) {
-      case 'browser': return method === 'quit' ? this.end() : method === 'stepAside' ? this.#stepAside() : this.#browserWork(method, args)
-      case 'space': return this.#spaceWork(this.#space(place.space), method, args)
-      case 'page': { const space = this.#space(place.space); return this.#pageWork(caller, space, this.#tab(space, place), method, args) }
-      case 'handle': return this.#handleWork(caller.handles.get(place.handle), method, args)
-    }
-  }
-
-  serve(socket: Socket): void {
-    const caller = new Caller()
+  async serve(socket: Socket): Promise<void> {
+    const caller: Caller = { space: undefined, channel: undefined, tell: told => { if (socket.writable) socket.write(JSON.stringify(told) + '\n') } }
     this.#callers.add(caller)
-    socket.once('close', () => { this.#callers.delete(caller) })
     socket.on('error', () => undefined)
+    socket.once('close', () => {
+      this.#callers.delete(caller)
+      if (caller.channel) void this.#protocol.close(caller.channel).catch(() => undefined)
+    })
+    const opened = this.#protocol.channel(cdp => { caller.tell({ cdp }) }).then(channel => {
+      caller.channel = channel
+      if (socket.destroyed) void this.#protocol.close(channel).catch(() => undefined)
+    }, () => undefined)
+    // Messages reach the browser in the order they were sent, so a wait that was asked for before a click is there before the click.
+    let turn: Promise<unknown> = opened
     lines(socket, line => {
-      const { id, place, method, args } = JSON.parse(line) as Request
-      const say = (answer: Answer) => { if (socket.writable) socket.write(JSON.stringify(answer) + '\n') }
-      // Requests start in the order they came, so a wait that was asked for before a click is there before the click.
-      void this.#answer(caller, place, method, args).then(
-        value => { say({ id, ok: true, ...(value === undefined ? {} : { value }) }) },
-        (error: unknown) => { say({ id, ok: false, error: toWire(error) }) })
+      const asked = JSON.parse(line) as Asked
+      if ('cdp' in asked) { turn = turn.then(() => this.#carry(caller, asked.cdp)); return }
+      const { id, method, args } = asked
+      const answered = turn.then(() => this.#work(caller, method, args)).then(
+        value => { caller.tell({ id, ok: true, ...(value === undefined ? {} : { value }) }) },
+        (error: unknown) => { caller.tell({ id, ok: false, error: toWire(error) }) })
+      // What follows a change of the space has to find it changed. A snapshot changes nothing.
+      if (method !== 'snapshot' && method !== 'quit') turn = answered
     })
   }
 
@@ -347,7 +359,7 @@ export class Host {
   async #stepAside(): Promise<boolean> {
     const replaced = await this.#program.replaced()
     if (this.#ending) return true
-    const persons = this.#outside.size > 0 || [...this.#spaces.values()].some(space => space.ownership !== 'agent' && space.tabs.size > 0)
+    const persons = [...this.#tabs.values()].some(({ space }) => space?.ownership !== 'agent')
     if (!replaced || this.#callers.size > 1 || persons) return false
     void this.end()
     return true
@@ -362,23 +374,10 @@ export class Host {
     // for this process as for one that starts, and then starts the next.
     await writeFile(this.#place.starting, String(process.pid)).catch(() => undefined)
     await rm(this.#place.socket, { force: true })
-    void this.#tabs.root.send('Browser.close').catch(() => undefined)
+    void this.#protocol.send('Browser.close').catch(() => undefined)
     await Promise.race([this.#running.ended, delay(END_MS, undefined, { ref: false })])
     this.#running.process.kill('SIGKILL')
     return undefined
-  }
-}
-
-async function toPerson(download: Download): Promise<void> {
-  const folder = join(homedir(), 'Downloads'), name = basename(download.suggestedFilename()) || 'download', end = extname(name)
-  await mkdir(folder, { recursive: true })
-  for (let copy = 0; ; copy++) {
-    const path = join(folder, copy === 0 ? name : `${name.slice(0, name.length - end.length)} (${copy})${end}`)
-    // `wx` claims the name, so a file that is there is never written over.
-    try { await writeFile(path, '', { flag: 'wx' }) }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue; throw error }
-    await download.saveAs(path).catch(async (error: unknown) => { await rm(path, { force: true }); throw error })
-    return
   }
 }
 
@@ -386,22 +385,20 @@ async function toPerson(download: Download): Promise<void> {
 export async function serve(place: Home, settings: { browser?: string; headless: boolean }, ready: () => void): Promise<void> {
   await mkdir(place.folder, { recursive: true, mode: 0o700 })
   await chmod(place.folder, 0o700)
-  await rm(place.scratch, { recursive: true, force: true })
-  await mkdir(place.scratch, { recursive: true })
+  await mkdir(place.ledger, { recursive: true })
   const file = await program()
-  await registerSelectors()
   const headless = settings.headless || !hasScreen()
   // Whoever ends this process ends the browser with it, also while it starts.
   const starting = new AbortController()
   let host: Host | undefined
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => { if (host) void host.end(); else starting.abort() })
-  const running = await startChromium({ program: await findChromium(settings.browser), profile: place.profile, headless, scratch: place.scratch, signal: starting.signal })
+  const running = await startChromium({ program: await findChromium(settings.browser), profile: place.profile, headless, signal: starting.signal })
   let server: Server | undefined
   try {
     const started = host = await Promise.race([Host.start(running, place, headless, file), running.ended.then(() => { throw new SdkError('the browser ended at its start') })])
     // The browser holds the lock of its profile, so whatever lies at this path is left from one that ended.
     await rm(place.socket, { force: true })
-    const listening = server = createServer(socket => { started.serve(socket) })
+    const listening = server = createServer(socket => { void started.serve(socket) })
     await new Promise<void>((resolve, reject) => { listening.once('error', reject).listen(place.socket, resolve) })
     await rm(place.starting, { force: true })
     ready()

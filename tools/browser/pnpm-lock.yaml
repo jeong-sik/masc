@@ -185,9 +185,9 @@ importers:
 
   .:
     dependencies:
-      playwright-core:
-        specifier: 1.66.1
-        version: 1.66.1
+      ego-browser-v2:
+        specifier: github:citrolabs/ego-lite#98d33c9de9d3a3d5dcfe1fe9cea64c8cf0feb29f&path:/package/ego-browser
+        version: https://codeload.github.com/citrolabs/ego-lite/tar.gz/98d33c9de9d3a3d5dcfe1fe9cea64c8cf0feb29f#path:/package/ego-browser
     devDependencies:
       '@types/node':
         specifier: 26.6.12
@@ -360,14 +360,20 @@ packages:
   '@types/node@26.6.12':
     resolution: {integrity: sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg==}
 
+  acorn@8.19.2:
+    resolution: {integrity: sha512-UlXz1bm+5jr58+6wbIbp2doUeFW8j+aQzLQjdP5o3jymYJ4GzQcYgqEKrMXG+4GSaQ3UB6pF6TmtxQwLmLq6gA==}
+    engines: {node: '>=0.4.0'}
+    hasBin: true
+
+  ego-browser-v2@https://codeload.github.com/citrolabs/ego-lite/tar.gz/98d33c9de9d3a3d5dcfe1fe9cea64c8cf0feb29f#path:/package/ego-browser:
+    resolution: {gitHosted: true, integrity: sha512-GkVsDWsSwtpzMPnGVL6IXroL5FP0f3Ek5KJtUFNkrXFvv4xQRzhxODGn4EL7gXXZKdrzIIZLmld8M06jWyVE1A==, path: /package/ego-browser, tarball: https://codeload.github.com/citrolabs/ego-lite/tar.gz/98d33c9de9d3a3d5dcfe1fe9cea64c8cf0feb29f}
+    version: 0.1.0
+    engines: {node: '>=22'}
+    hasBin: true
+
   esbuild@0.28.2:
     resolution: {integrity: sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==}
     engines: {node: '>=18'}
-    hasBin: true
-
-  playwright-core@1.66.1:
-    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
-    engines: {node: '>=20'}
     hasBin: true
 
   typescript@6.0.3:
@@ -462,6 +468,12 @@ snapshots:
     dependencies:
       undici-types: 8.9.0
 
+  acorn@8.19.2: {}
+
+  ego-browser-v2@https://codeload.github.com/citrolabs/ego-lite/tar.gz/98d33c9de9d3a3d5dcfe1fe9cea64c8cf0feb29f#path:/package/ego-browser:
+    dependencies:
+      acorn: 8.19.2
+
   esbuild@0.28.2:
     optionalDependencies:
       '@esbuild/aix-ppc64': 0.28.2
@@ -490,8 +502,6 @@ snapshots:
       '@esbuild/win32-arm64': 0.28.2
       '@esbuild/win32-ia32': 0.28.2
       '@esbuild/win32-x64': 0.28.2
-
-  playwright-core@1.66.1: {}
 
   typescript@6.0.3: {}
 

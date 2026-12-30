@@ -1,9 +1,8 @@
 // Runs scripts the way masc does: each in a process of its own, against a
 // browser that goes on between them. The program can be masc's own browser or
 // ego, so both answer the same checks:
-//   pnpm test                               masc's own, without a window
-//   node test/contract.test.ts --window     masc's own, on this screen
-//   node test/contract.test.ts --built      the one file that is installed (add --window for this screen)
+//   pnpm test                               masc's own, bundled anew, without a window
+//   node test/contract.test.ts --window     masc's own as it was last bundled, on this screen
 //   node test/contract.test.ts ego-browser  the ego that is installed here
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -15,9 +14,9 @@ import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import type { Sdk } from '../src/sdk.ts'
+import type { Sdk } from './sdk.ts'
 
-const CLI = fileURLToPath(new URL('../cli.ts', import.meta.url)), BUILT = fileURLToPath(new URL('../dist/masc-browser', import.meta.url))
+const BUILT = fileURLToPath(new URL('../dist/masc-browser', import.meta.url))
 const MARK = 'answer of the script '
 const LIMIT_MS = 60_000
 
@@ -41,13 +40,13 @@ export interface Program {
 }
 
 export async function program(): Promise<Program> {
-  const { values: { window, built }, positionals: [named] } = parseArgs({ allowPositionals: true, options: { window: { type: 'boolean' }, built: { type: 'boolean' } } })
+  const { values: { window }, positionals: [named] } = parseArgs({ allowPositionals: true, options: { window: { type: 'boolean' } } })
   const own = named === undefined, shown = !own || window === true
   // A short path: a Unix socket goes into it.
-  const folder = await mkdtemp(join(tmpdir(), 'mb-')), installed = built ? join(folder, 'masc-browser') : CLI, copy = join(folder, 'copy')
+  const folder = await mkdtemp(join(tmpdir(), 'mb-')), installed = join(folder, 'masc-browser'), copy = join(folder, 'copy')
   let cli = installed
   // Away from the sources, as where it is installed.
-  if (built) for (const file of [installed, copy]) await copyFile(BUILT, file)
+  if (own) for (const file of [installed, copy]) await copyFile(BUILT, file)
   const start = (...args: string[]) => {
     const [file, first] = own ? [process.execPath, [cli, '--home', join(folder, 'home'), ...(shown ? [] : ['--headless'])]] : [named, []]
     return spawn(file, [...first, ...args], { stdio: ['ignore', 'pipe', 'pipe'], timeout: LIMIT_MS })
@@ -84,7 +83,7 @@ export async function program(): Promise<Program> {
       for (let tries = 0; tries < 100; tries++, await pause(20)) try { process.kill(pid, 0) } catch { return true }
       return false
     },
-    upgrade: built ? async () => {
+    upgrade: own ? async () => {
       await writeFile(`${installed}.new`, `${await readFile(installed, 'utf8')}// another build\n`, { mode: 0o755 })
       await rename(`${installed}.new`, installed)
     } : undefined,

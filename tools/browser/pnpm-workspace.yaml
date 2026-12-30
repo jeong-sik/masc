@@ -1,4 +1,6 @@
 # pnpm 11 and later stop an install when a dependency with a build script is
-# not listed here. The bundler runs without esbuild's postinstall.
+# not listed here. The bundler runs without the postinstall of esbuild, and
+# takes the ego SDK from its sources, so that one builds nothing either.
 allowBuilds:
+  ego-browser-v2: false
   esbuild: false

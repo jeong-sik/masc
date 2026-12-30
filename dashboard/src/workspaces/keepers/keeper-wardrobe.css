@@ -69,7 +69,7 @@
 .kp-wardrobe-grid[data-landscape="true"] .kp-portrait-preview {
   width: min(100%, 960px);
   aspect-ratio: 16 / 9;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   box-shadow: none;
 }
 

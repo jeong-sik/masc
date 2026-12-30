@@ -25,7 +25,7 @@
   --frame-cord: var(--fg-3);
   --frame-pin: var(--brass-1);
   background: var(--look-paper, none), var(--bg-1);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   box-shadow: var(--look-shadow, var(--shadow-1));
   color: var(--fg-1);
@@ -97,8 +97,8 @@ button.kp-shopkeeper-wall:focus-visible { outline: 2px solid var(--focus); outli
   gap: var(--sp-2);
   margin-inline: calc(-1 * var(--sp-3));
   padding: var(--sp-2) var(--sp-3);
-  background: var(--look-panel, none), var(--bg-2);
-  border-block-start: 1px solid var(--line-2);
+  background: var(--bg-2);
+  border-block-start: 1px solid var(--line-quiet);
   color: var(--fg-1);
   font: 600 var(--fs-12) / 1.3 Georgia, var(--font-sans);
   letter-spacing: .04em;

@@ -95,7 +95,7 @@
   padding: var(--sp-0) var(--sp-2);
   border-radius: var(--radius-pill);
   background: var(--bg-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   color: var(--fg-2);
   font-size: var(--fs-12);
   font-weight: 600;
@@ -164,7 +164,7 @@
 
 .ct-chat-surface {
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-1);
   overflow: hidden;
@@ -178,7 +178,7 @@
 }
 
 .ct-burst + .ct-burst {
-  border-top: 1px solid color-mix(in oklch, var(--line-1) 55%, transparent);
+  border-top: 1px solid var(--line-quiet);
 }
 
 .ct-burst[data-flow="out"] {
@@ -205,7 +205,7 @@
   position: absolute;
   inset-inline-start: calc(var(--sp-4) + 14px);
   inset-block: calc(var(--sp-3) + 32px) calc(-1 * var(--sp-3) + 3px);
-  border-inline-start: 1px solid var(--line-2);
+  border-inline-start: 1px solid var(--line-quiet);
   pointer-events: none;
 }
 .ct-conversation[data-service="discord"] .ct-burst + .ct-burst { border-block-start-color: transparent; }
@@ -373,7 +373,7 @@
   gap: var(--sp-2);
   padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-2);
   min-height: 30px;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-1);
   color: var(--info-fg);
@@ -383,7 +383,7 @@
   transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 
-.ct-conversation-toggle:hover { background: var(--bg-2); border-color: var(--line-2); }
+.ct-conversation-toggle:hover { background: var(--bg-2); border-color: var(--line-1); }
 .ct-conversation-toggle svg { flex: none; transition: transform var(--t-fast) var(--ease); }
 .ct-conversation-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 

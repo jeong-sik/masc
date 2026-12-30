@@ -1,7 +1,7 @@
 .co-log {
   min-width: 0;
   background: var(--bg-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   font-size: var(--fs-13);
 }
@@ -16,7 +16,7 @@
 .co-log header button {
   border-radius: var(--radius-sm);
   color: var(--err-fg);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   padding-inline: var(--sp-2);
   min-height: 32px;
   cursor: pointer;
@@ -31,7 +31,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.co-log li { padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--line-1); overflow-wrap: anywhere; }
+.co-log li { padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--line-quiet); overflow-wrap: anywhere; }
 .co-log li[data-tone="error"] { box-shadow: inset 3px 0 var(--err-fg); }
 .co-log li[data-tone="error"] strong { color: var(--err-fg); }
 .co-log li[data-tone="warn"] strong { color: var(--warn-fg); }
@@ -59,7 +59,7 @@
   align-items: center;
   gap: var(--sp-2);
   padding: var(--sp-2) 0;
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   overflow-wrap: anywhere;
 }
 .co-steps small { font-size: var(--fs-12); color: var(--fg-2); }
@@ -72,7 +72,7 @@
 .connector-row .connector-meta [data-tone] {
   color: var(--tone);
   background: color-mix(in oklab, var(--tone) 9%, var(--bg-1));
-  border-color: color-mix(in oklab, var(--tone) 24%, var(--line-1));
+  border-color: color-mix(in oklab, var(--tone) 24%, var(--line-quiet));
 }
 .co-steps li > :is(svg,span) { color: var(--tone, var(--fg-2)); }
 .connector-meta [data-field="commit"] { font-family: var(--font-mono); }
@@ -84,7 +84,7 @@
   height: 100%;
   gap: 1px;
   background: var(--bg-2);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
 }
 .co-histogram span { flex: 1; display: flex; align-items: end; }
 .co-histogram i { width: 100%; background: var(--source-color); border-radius: 2px 2px 0 0; }

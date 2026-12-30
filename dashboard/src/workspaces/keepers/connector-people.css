@@ -38,7 +38,7 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
   align-items: center;
   gap: var(--sp-2);
   max-width: min(100%, 16rem);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   padding: var(--sp-2);
   background: var(--bg-1);
@@ -115,7 +115,7 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
   min-height: 32px;
   color: var(--info-fg);
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
 }
 .cr-photo-actions { flex-wrap: wrap; }

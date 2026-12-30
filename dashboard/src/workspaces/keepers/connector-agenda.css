@@ -8,8 +8,8 @@
   --agenda-accent: var(--info-fg);
   overflow-wrap: anywhere;
 }
-.connector-results ul:has(> .cg-event) { border: 1px solid var(--line-1); overflow: hidden; }
-.cg-event + .cg-event { border-top: 1px solid var(--line-1); }
+.connector-results ul:has(> .cg-event) { border: 1px solid var(--line-quiet); overflow: hidden; }
+.cg-event + .cg-event { border-top: 1px solid var(--line-quiet); }
 .cg-event[data-state="cancelled"] { --agenda-accent: var(--err-fg); }
 .cg-event[data-state="cancelled"] .cg-heading :is(a, strong) { text-decoration: line-through; }
 .cg-day {
@@ -49,7 +49,7 @@
   min-height: 34px;
 }
 .cg-actions a { color: var(--agenda-accent); background: color-mix(in oklab, var(--agenda-accent) 10%, var(--bg-1)); }
-.cg-actions button { color: var(--fg-1); border: 1px solid var(--line-1); }
+.cg-actions button { color: var(--fg-1); border: 1px solid var(--line-quiet); }
 .cg-actions button[aria-expanded="true"] svg { transform: rotate(180deg); }
 .cg-actions :is(a,button):hover { box-shadow: inset 0 0 0 1px currentColor; }
 @media (forced-colors: active) {
@@ -58,11 +58,11 @@
     outline-offset: -1px;
   }
 }
-.cg-details { border-block-start: 1px solid var(--line-1); padding-top: var(--sp-2); display: grid; gap: var(--sp-2); }
+.cg-details { border-block-start: 1px solid var(--line-quiet); padding-top: var(--sp-2); display: grid; gap: var(--sp-2); }
 /* A plain description, set like the .cp-prose that draws an HTML one in the same place. */
 .cg-note { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-14); line-height: 1.7; color: var(--fg-1); }
 .cg-details li { padding: var(--sp-2) var(--sp-3); }
-.cg-details li + li { border-top: 1px solid var(--line-1); }
+.cg-details li + li { border-top: 1px solid var(--line-quiet); }
 .cg-details li bdi { color: var(--fg-1); }
 .cg-details li span { margin-inline-start: auto; }
 @container connector-list (max-width: 26rem) {

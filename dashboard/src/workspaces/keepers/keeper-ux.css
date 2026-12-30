@@ -18,7 +18,7 @@
   padding: var(--sp-1) var(--sp-2);
   font-size: var(--fs-12);
   color: var(--fg-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-sm);
   background: var(--bg-2);
 }
@@ -26,7 +26,7 @@
 .kp-roster-expand-btn:hover {
   color: var(--fg-1);
   background: var(--bg-3);
-  border-color: var(--line-2);
+  border-color: var(--line-1);
 }
 
 .kp-roster-expand-btn:focus-visible {
@@ -63,7 +63,7 @@
   gap: var(--sp-1);
   flex: none;
   padding: var(--sp-1) var(--sp-2);
-  border: 1px dashed var(--line-2);
+  border: 1px dashed var(--line-quiet);
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--fg-2);

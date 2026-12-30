@@ -12,7 +12,7 @@
 }
 .ct-original pre {
   margin-block: var(--sp-1);
-  border-inline-start: 2px solid var(--line-1);
+  border-inline-start: 2px solid var(--line-quiet);
   padding-inline-start: var(--sp-3);
   font-family: inherit;
   line-height: 1.6;

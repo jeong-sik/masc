@@ -14,7 +14,7 @@
 }
 
 .kp-schedule + .kp-schedule {
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
 }
 
 .kp-schedule summary {

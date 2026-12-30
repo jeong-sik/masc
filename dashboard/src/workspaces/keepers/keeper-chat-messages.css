@@ -30,7 +30,7 @@
   }
   .kp-chat-shell[data-companion-open="true"] .kp-companion {
     border-left: none;
-    border-top: 1px solid var(--line-1);
+    border-top: 1px solid var(--line-quiet);
   }
 }
 
@@ -49,7 +49,7 @@
   justify-content: space-between;
   gap: var(--sp-2);
   padding: var(--sp-2) var(--ws-pad, var(--sp-4));
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   background: var(--bg-1);
   min-width: 0;
 }
@@ -128,20 +128,19 @@
   gap: var(--sp-2);
   max-width: min(var(--chat-measure, 78ch), 100%);
   padding: var(--sp-3) var(--sp-4);
-  border: 1px solid color-mix(in oklch, var(--line-1) 68%, transparent);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xl) var(--radius-sm);
   box-shadow: var(--shadow-1);
   --card-fill: var(--card-bg);
   --subbar-underlay: transparent;
   background: var(--card-fill);
-  background-image: var(--look-panel, none);
   min-width: 0;
 }
 
 .kp-msg[data-role="user"] {
   align-self: flex-end;
   border-radius: var(--radius-xl) var(--radius-xl) var(--radius-sm) var(--radius-xl);
-  border-color: color-mix(in oklab, var(--focus) 22%, var(--line-1));
+  border-color: color-mix(in oklab, var(--focus) 22%, var(--line-quiet));
   --card-fill: var(--card-bg-raised);
 }
 
@@ -199,7 +198,7 @@
   justify-items: start;
   margin-top: var(--sp-2);
   padding-top: var(--sp-2);
-  border-top: 1px solid var(--line-2);
+  border-top: 1px solid var(--line-quiet);
 }
 
 .kp-discord-reply .kp-msg-head,
@@ -235,7 +234,7 @@
 
 .kp-block-card {
   padding: var(--sp-2);
-  border: 1px solid color-mix(in oklch, var(--line-1) 68%, transparent);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--card-inset-radius);
   --subbar-underlay: transparent;
   background: var(--card-inset-bg);
@@ -290,7 +289,7 @@
 .kp-delegation-list .kp-delegate-prompt {
   margin-top: var(--sp-2);
   padding-top: var(--sp-2);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
 }
 
 .kp-delegate-prompt {
@@ -313,7 +312,7 @@
 .kp-sub-details {
   margin-top: var(--sp-1);
   padding-top: var(--sp-1);
-  border-top: 1px dashed var(--line-1);
+  border-top: 1px dashed var(--line-quiet);
 }
 
 .kp-sub-summary {
@@ -362,7 +361,7 @@
 .kp-collapsible-details[open] + .kp-collapsible-actions {
   flex-basis: 100%;
   padding-top: var(--sp-1);
-  border-top: 1px dashed var(--line-1);
+  border-top: 1px dashed var(--line-quiet);
 }
 
 :where(:root[data-mobile="true"]) {

@@ -10,7 +10,7 @@
   padding: clamp(var(--sp-3), 2cqi, var(--sp-5));
 }
 .ca-content { display: grid; align-content: start; min-width: 0; gap: var(--sp-3); }
-.ca-row + .ca-row { border-top: 1px solid var(--line-1); }
+.ca-row + .ca-row { border-top: 1px solid var(--line-quiet); }
 .ca-head, .ca-foot, .ca-tags, .ca-path, .ca-title a, .ca-facts, .ca-facts > span, .ca-path span {
   display: flex;
   align-items: center;
@@ -58,7 +58,7 @@
   gap: var(--sp-1);
   background: var(--bg-2);
   color: var(--fg-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   font-size: var(--fs-12);
   line-height: 1.25;
   padding: var(--sp-0) var(--sp-2);
@@ -103,7 +103,7 @@
 .ca-status[data-category="new"] {
   background: var(--bg-2);
   color: var(--fg-2);
-  border-color: var(--line-1);
+  border-color: var(--line-quiet);
 }
 .ca-title, .ca-title a { color: var(--fg-1); font-size: inherit; font-weight: 650; line-height: 1.45; }
 .ca-title { font-size: var(--fs-16); }
@@ -131,7 +131,7 @@
 .ca-detail dl {
   margin: 0;
   padding-block-start: var(--sp-3);
-  border-top: 1px solid var(--line-1);
+  border-top: 1px solid var(--line-quiet);
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-2) var(--sp-5);
@@ -209,7 +209,7 @@
 .ca-body--preview .ca-table-scroll { overflow-x: hidden; }
 .ca-body .ca-table-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--radius-sm); }
 .ca-body table { border-collapse: collapse; min-width: 60%; }
-.ca-body :is(td,th) { border: 1px solid var(--line-1); padding: var(--sp-1) var(--sp-2); text-align: start; }
+.ca-body :is(td,th) { border: 1px solid var(--line-quiet); padding: var(--sp-1) var(--sp-2); text-align: start; }
 .ca-body th { background: var(--bg-2); }
 @container connector-list (min-width: 48rem) {
   .ca-row:has(.cr-files):not(:has([data-large="true"])) {
@@ -233,12 +233,12 @@
 .ca-thread h4, .ca-comment-by { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); }
 .ca-thread h4 { margin: 0; font-size: var(--fs-14); }
 .ca-thread h4 small, .ca-comment-by time { color: var(--fg-2); font-size: var(--fs-12); font-weight: 450; }
-.ca-comment { margin-top: var(--sp-3); border-top: 1px solid var(--line-1); padding-block-start: var(--sp-3); }
+.ca-comment { margin-top: var(--sp-3); border-top: 1px solid var(--line-quiet); padding-block-start: var(--sp-3); }
 .ca-comment-by .cr-avatar { width: 28px; height: 28px; }
 .ca-row > .ca-comment { margin-top: 0; border: 0; padding: 0; min-width: 0; }
 .ca-comment[data-reply="true"] {
   margin-inline-start: var(--sp-4);
-  border-inline-start: 2px solid var(--line-2);
+  border-inline-start: 2px solid var(--line-quiet);
   padding-inline-start: var(--sp-3);
 }
 .ca-comment-by a { margin-inline-start: auto; color: var(--info-fg); }

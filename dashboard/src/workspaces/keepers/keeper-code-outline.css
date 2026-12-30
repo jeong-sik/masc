@@ -20,7 +20,7 @@
 .kp-outline {
   max-height: 28rem;
   overflow: auto;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-1);
 }

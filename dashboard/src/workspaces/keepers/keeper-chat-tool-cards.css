@@ -110,7 +110,7 @@ details[open] > .kp-sub-summary::before {
 .kp-block-pre {
   margin: 0;
   padding: var(--sp-2) var(--sp-3);
-  border: 1px solid color-mix(in oklch, var(--line-1) 70%, transparent);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--card-inset-radius);
   background: var(--card-inset-bg);
   color: var(--fg-2);
@@ -139,7 +139,7 @@ details[open] > .kp-sub-summary::before {
   gap: var(--sp-2);
   padding: var(--sp-2);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-2);
   min-width: 0;
 }
@@ -172,7 +172,7 @@ details[open] > .kp-sub-summary::before {
   gap: var(--sp-2);
   padding: var(--sp-3);
   border-radius: var(--radius-lg);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   background: var(--bg-1);
   min-width: 0;
 }

@@ -20,7 +20,7 @@
   grid-column: 1 / -1;
   margin: 0;
   background: var(--bg-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   display: grid;
   justify-items: center;

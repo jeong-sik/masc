@@ -37,7 +37,7 @@
   padding: 0;
   border-radius: var(--radius-md);
   background: var(--bg-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
 }
 
 .connector-results .connector-label { margin-bottom: var(--sp-2); }
@@ -65,14 +65,14 @@
 .cp-replies > summary { color: var(--info-fg); font-size: var(--fs-12); cursor: pointer; }
 .cp-replies[open] > summary { margin-bottom: var(--sp-2); }
 
-.connector-row + .connector-row { border-top: 1px solid var(--line-1); }
+.connector-row + .connector-row { border-top: 1px solid var(--line-quiet); }
 
 .connector-icon {
   display: grid;
   place-items: center;
   padding: var(--sp-2);
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
 }
 
@@ -148,11 +148,11 @@
   min-width: 0;
   max-width: 12rem;
   padding: var(--sp-1) var(--sp-2);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--radius-sm);
   font: inherit;
-  background: var(--bg-1);
-  color: var(--fg-1);
+  background: var(--input-bg);
+  color: var(--input-fg);
 }
 
 /* This is an explicit choice of columns. Keep headers in the narrow drawer. */
@@ -160,7 +160,7 @@
 .connector-grid a { color: var(--info-fg); text-underline-offset: 2px; }
 .connector-grid .dtable td { white-space: normal; overflow-wrap: anywhere; }
 .connector-summary, .connector-note {
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   padding: var(--sp-3);
   background: var(--bg-2);
@@ -206,7 +206,7 @@
 .connector-meta [data-field="status"] {
   padding: 0 var(--sp-2);
   background: var(--bg-3);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   color: var(--fg-1);
   border-radius: var(--radius-md);
 }
@@ -217,7 +217,7 @@
 .connector-row[data-kind="message"] .connector-icon { border-radius: 50%; }
 .connector-row[data-kind="mail"] p { -webkit-line-clamp: 4; }
 .connector-reader {
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-2);
   padding: var(--sp-1) var(--sp-3) var(--sp-3);
@@ -258,7 +258,7 @@
   position: relative;
   min-width: 0;
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   padding: var(--sp-3) var(--sp-2);
 }
@@ -278,9 +278,9 @@
   grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr));
   gap: 1px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   overflow: hidden;
-  background: var(--line-1);
+  background: var(--line-quiet);
   margin: var(--sp-2) 0;
 }
 .connector-statistics div { padding: var(--sp-2) var(--sp-3); background: var(--bg-2); }
@@ -295,12 +295,12 @@
 .connector-swatches { flex-wrap: wrap; }
 .connector-swatches span {
   font-size: var(--fs-12);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   padding-inline-end: var(--sp-2);
   border-radius: var(--radius-sm);
   overflow: hidden;
 }
-.connector-swatches i { width: 1.75rem; height: 1.75rem; border-inline-end: 1px solid var(--line-1); }
+.connector-swatches i { width: 1.75rem; height: 1.75rem; border-inline-end: 1px solid var(--line-quiet); }
 .connector-snippet {
   background: var(--bg-1);
   border-radius: var(--radius-sm);
@@ -317,7 +317,7 @@
   height: calc(var(--clip-lanes) * var(--clip-height));
   flex: 1;
   background-color: var(--bg-1);
-  background-image: linear-gradient(to right, var(--line-1) 1px, transparent 1px);
+  background-image: linear-gradient(to right, var(--line-quiet) 1px, transparent 1px);
   background-size: 12.5% 100%;
   border-radius: var(--radius-sm);
 }
@@ -354,7 +354,7 @@
   overflow: hidden;
   color: var(--fg-1);
   background: var(--bg-2);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   cursor: zoom-in;
 }
@@ -427,7 +427,7 @@
 .connector-enlarge, .connector-local {
   padding: var(--sp-1) var(--sp-2);
   min-height: 2rem;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-1);
   color: var(--fg-2);
@@ -465,7 +465,7 @@
   grid-template-rows: auto minmax(0, 1fr);
   box-sizing: border-box;
   min-height: 0;
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-lg);
   background: var(--bg-1);
   box-shadow: var(--shadow-3);
@@ -476,7 +476,7 @@
   justify-content: space-between;
   gap: var(--sp-3);
   padding: var(--sp-3) var(--sp-4);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
 }
 .connector-window-content {
   min-width: 0;
@@ -510,7 +510,7 @@
   gap: var(--sp-2) var(--sp-3);
   padding: var(--sp-3);
   background: var(--bg-1);
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   margin: var(--sp-2) 0 0;
 }
@@ -668,7 +668,7 @@
 
 .connector-results .cp-quote {
   margin: .25rem 0;
-  border-inline-start: 3px solid var(--line-2);
+  border-inline-start: 3px solid var(--line-quiet);
   padding-inline-start: var(--sp-3);
   font-size: .92em;
   overflow-wrap: anywhere;

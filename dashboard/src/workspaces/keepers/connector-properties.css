@@ -14,7 +14,7 @@
   display: grid;
   grid-template-columns: minmax(0, 33%) minmax(0, 1fr);
   align-items: start;
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   padding: var(--sp-2) 0;
   gap: var(--sp-2);
   overflow-wrap: anywhere;

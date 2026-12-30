@@ -5,7 +5,7 @@
   min-width: 0;
 }
 .ct-display .ct-layout { color: var(--ct-muted); }
-.ct-layout label { padding-left: var(--sp-3); border: 1px solid var(--line-1); border-radius: var(--radius-md); }
+.ct-layout label { padding-left: var(--sp-3); border: 1px solid var(--input-edge-border); border-radius: var(--radius-md); }
 .ct-layout label select { background: transparent; border: 0; padding-inline: var(--sp-0) var(--sp-1); min-height: 34px; color: var(--ct-ink); }
 .ct-view .ct-line .ct-keeper { gap: var(--sp-1); color: var(--ct-muted); }
 .ct-view .ct-line .ct-keeper:hover { color: var(--info-fg); }
@@ -41,7 +41,7 @@
   height: 28px;
   display: grid;
   place-items: center;
-  border: 1px solid var(--line-1);
+  border: 1px solid var(--line-quiet);
   border-radius: var(--radius-md);
   background: var(--bg-1);
 }
@@ -55,7 +55,7 @@
   overflow: auto;
   overscroll-behavior-x: contain;
   scroll-padding: 54px 0 0 var(--ct-axis);
-  border-block: 1px solid var(--line-1);
+  border-block: 1px solid var(--line-quiet);
   background: var(--bg-1);
 }
 .ct-column-scroll:focus-visible, .ct-column-info button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -72,7 +72,7 @@
   top: 0;
   z-index: 3;
   background: var(--bg-1);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
 }
 .ct-axis {
   position: sticky;

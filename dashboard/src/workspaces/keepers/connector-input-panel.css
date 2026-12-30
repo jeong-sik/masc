@@ -24,12 +24,12 @@
   color: var(--warn-fg);
   font-variant-numeric: tabular-nums;
 }
-.ct-input details { border-bottom: 1px solid var(--line-1); margin-bottom: var(--sp-3); padding-block: var(--sp-2) var(--sp-3); }
+.ct-input details { border-bottom: 1px solid var(--line-quiet); margin-bottom: var(--sp-3); padding-block: var(--sp-2) var(--sp-3); }
 .ct-input summary { list-style: none; width: fit-content; max-width: 100%; }
 .ct-input summary::-webkit-details-marker { display: none; }
 .ct-input details[open] summary svg { transform: rotate(90deg); }
 .ct-input summary:hover { color: var(--info-fg); }
-.ct-input .ci-part + .ci-part { border-top: 1px solid var(--line-1); padding-top: var(--sp-3); margin-top: var(--sp-3); }
+.ct-input .ci-part + .ci-part { border-top: 1px solid var(--line-quiet); padding-top: var(--sp-3); margin-top: var(--sp-3); }
 .ct-input .ci-message { font-weight: 630; white-space: pre-wrap; flex: 1 1 12rem; }
 .ct-input :is(.ci-skip, .ci-clear) { font-size: var(--fs-12); padding: var(--sp-1) var(--sp-2); color: var(--ct-muted); }
 .ct-input .ci-skip[aria-pressed="true"] { color: var(--err-fg); }

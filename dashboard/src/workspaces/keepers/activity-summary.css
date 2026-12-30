@@ -4,7 +4,7 @@
   display: grid;
   gap: var(--sp-3);
   padding: var(--sp-3) var(--sp-4);
-  border-bottom: 1px solid var(--line-1);
+  border-bottom: 1px solid var(--line-quiet);
   background: var(--bg-1);
   color: var(--fg-1);
 }

@@ -75,6 +75,9 @@ export interface Run {
   readonly raised?: number
 }
 
+/** How high a line of them is. */
+export const leadOf = (runs: readonly Run[]): number => Math.max(0, ...runs.map(run => run.type.lead))
+
 /** What something is, for whoever does not see it. */
 export interface Means {
   readonly heading?: number

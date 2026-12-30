@@ -13,13 +13,16 @@ export const quoted = (text: string): string => `'${text.replaceAll('\\', '\\\\'
 const isName = (key: string) => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(key)
 export function valued(value: Value): string {
   if (value instanceof Said) return value.code
-  if (typeof value === 'number') return String(Math.round(value * 100) / 100 || 0)
+  // The part of a ratio that a hundredth leaves out is a few points of a wide view.
+  if (typeof value === 'number') { const fine = Math.abs(value) < 10 ? 10000 : 100; return String(Math.round(value * fine) / fine || 0) }
   if (typeof value === 'string') return quoted(value)
   return Array.isArray(value) ? `[${value.map(valued).join(', ')}]` : `{ ${Object.entries(value).map(([key, one]) => `${isName(key) ? key : quoted(key)}: ${valued(one)}`).join(', ')} }`
 }
 
 /** Words between two elements. What means something there, or would be left out at the end of a line, is written as a string. */
 export const worded = (text: string): string => (/[{}<>&\n]|^\s|\s$|\s{2}/.test(text) ? `{${quoted(text)}}` : text)
+/** What is given to an element as text. */
+export const told = (text: string): string => (/["\\\n&]/.test(text) ? `{${quoted(text)}}` : `"${text}"`)
 const SHORT = 100
 /** An element with what stands in it: in one line where that is short. */
 export function element(name: string, given: readonly (string | false | undefined)[], held: Code = []): Code {

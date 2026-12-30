@@ -7,6 +7,8 @@ export const indented = (code: Code): string[] => code.map(line => (line ? STEP 
 export const block = (head: string, held: Code, end = '}'): string[] => [`${head} {`, ...indented(held), end]
 
 export const number = (n: number): string => String(Math.round(n * 100) / 100 || 0)
+/** A part of a whole, of which a hundredth is a few points of a wide view. */
+export const fine = (n: number): string => String(Math.round(n * 10000) / 10000 || 0)
 export const thousandth = (n: number): string => String(Math.round(n * 1000) / 1000 || 0)
 /** `padding(.leading, 4)`, without what says nothing. */
 export const call = (name: string, given: readonly (string | false | undefined)[]): string => `${name}(${given.filter(Boolean).join(', ')})`

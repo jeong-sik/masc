@@ -37,7 +37,7 @@ struct Flex: Layout {
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     let lines = lines(subviews, room: proposal.width), widest = lines.map(\.width).max() ?? 0, last = lines.last
-    let takesAll = lines.count > 1 || subviews.contains { $0[Key.self].grow > 0 } || [.between, .around, .evenly].contains(along)
+    let takesAll = lines.count > 1 || subviews.contains { $0[Key.self].grow > 0 || $0[Key.self].part != nil } || [.between, .around, .evenly].contains(along)
     return CGSize(width: takesAll ? proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? widest : widest, height: last.map { $0.y + $0.height } ?? 0)
   }
 

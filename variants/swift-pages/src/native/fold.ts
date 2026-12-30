@@ -1,6 +1,6 @@
 // Takes out what a page needs and a toolkit does not: a box around one thing
 // that shows nothing, and room between things that is the same everywhere.
-import { isBare, isStack, type Node, type Screen, type Sides, type Stack, turned, withEach } from './screen.ts'
+import { HUGS, isBare, isStack, leadOf, type Node, PLAINLY, type Screen, type Sides, type Stack, turned, withEach, type Words } from './screen.ts'
 
 const add = (a: Sides, b: Sides): Sides => ({ top: a.top + b.top, right: a.right + b.right, bottom: a.bottom + b.bottom, left: a.left + b.left })
 const isNone = (all: object): boolean => !Object.keys(all).length
@@ -29,8 +29,14 @@ function evened(node: Stack): Stack {
   return { ...node, gap: tenth(gap + more), kids: kids.map((kid, i) => (i ? { ...kid, apart: { ...kid.apart, [side]: 0 } } : kid)) }
 }
 
+/** Letters in a line that has no height stand around the middle of it. No toolkit has such a line, but each has such a box. */
+function centred({ runs, align, rows, straight, byWord, mostRows, ...placed }: Words): Stack {
+  const letters: Words = { ...PLAINLY, ...(placed.at ? { at: placed.at } : {}), width: placed.width.is === 'hug' ? HUGS : { is: 'fill', share: 1 }, height: HUGS, is: 'words', runs: runs.map(run => ({ ...run, type: { ...run.type, lead: Math.round(run.type.size * 1.2) } })), align, rows, straight, byWord, ...(mostRows === undefined ? {} : { mostRows }) }
+  return { ...placed, is: 'column', height: { is: 'fixed', px: placed.pad.top + placed.pad.bottom }, gap: 0, along: 'center', across: 'stretch', scrolls: false, kids: [letters] }
+}
+
 function foldedIn(node: Node): Node {
   const inside = withEach(node, foldedIn), kid = onlyIn(inside)
-  return kid ? unboxed(inside, kid) : isStack(inside) ? evened(inside) : inside
+  return kid ? unboxed(inside, kid) : isStack(inside) ? evened(inside) : inside.is === 'words' && !leadOf(inside.runs) ? centred(inside) : inside
 }
 export const folded = (screen: Screen): Screen => turned(screen, foldedIn)

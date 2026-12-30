@@ -6,7 +6,7 @@ import type { Loss } from '../loss.ts'
 import { folded } from './fold.ts'
 import { liesIn, tracksOf } from './grid.ts'
 import { colourOf, edgeWidths, fitOf, lookOf, type Miss, px } from './looks.ts'
-import { type Along, type Cell, type End, type Field, type FieldKind, FILLS, type Free, HUGS, type Means, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Stack } from './screen.ts'
+import { type Along, type Cell, type End, type Field, type FieldKind, FILLS, type Free, HUGS, leadOf, type Means, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Stack } from './screen.ts'
 import { acrossOf, alongOf, boundsOf, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf } from './sizes.ts'
 import { alignOf, displayOf, isFree, isInline, isSized, isWords, type Piece, piecesOf, tidied, typeOf } from './words.ts'
 
@@ -92,7 +92,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
     if (style['text-indent'] !== undefined) miss('a first line that begins further in', 'All of its lines begin at the same place.')
     if (!pieces.some(p => 'whole' in p)) {
       const runs = tidied(pieces.flatMap(p => ('run' in p ? [p.run] : [])))
-      const rows = runs.length ? rowsIn(pieces, runs[0]!.type.lead) : 0, wide = around(pieces.flatMap(p => ('run' in p && p.at ? [p.at] : [])))?.w ?? 0
+      const rows = runs.length ? rowsIn(pieces, leadOf(runs)) : 0, wide = around(pieces.flatMap(p => ('run' in p && p.at ? [p.at] : [])))?.w ?? 0
       return runs.length ? wordsFrom(runs, box, rows, rows === 1 && wide > inside.w + 0.5) : EMPTY
     }
     const nodes: Node[] = []
@@ -104,7 +104,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
     }
     const say = () => {
       const runs = tidied(some.flatMap(p => ('run' in p ? [p.run] : []))), at = around(some.flatMap(p => ('run' in p && p.at ? [p.at] : [])))
-      if (runs.length) put({ ...PLAINLY, ...(at ? { at } : {}), width: HUGS, height: HUGS, ...wordsFrom(runs, box, rowsIn(some, runs[0]!.type.lead)) })
+      if (runs.length) put({ ...PLAINLY, ...(at ? { at } : {}), width: HUGS, height: HUGS, ...wordsFrom(runs, box, rowsIn(some, leadOf(runs))) })
       some = []
     }
     for (const piece of pieces) if ('run' in piece) some.push(piece); else { say(); put(nodeOf(piece.whole, LINE)) }
@@ -142,7 +142,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt }: Given): { readon
         return [{ ...node, apart: { ...node.apart, top: tenth(gap) } }]
       }
       // A browser puts the letters of a line in the middle of it, on a whole px above that.
-      const inner = lineOf(group, box, { ...inside, y: below }), seen = around(group.flatMap(k => (k.at ? [k.at] : []))), lead = inner.is === 'words' ? inner.runs[0]!.type.lead : 0, h = inner.is === 'words' ? inner.rows * lead : seen?.h ?? 0
+      const inner = lineOf(group, box, { ...inside, y: below }), seen = around(group.flatMap(k => (k.at ? [k.at] : []))), lead = inner.is === 'words' ? leadOf(inner.runs) : 0, h = inner.is === 'words' ? inner.rows * lead : seen?.h ?? 0
       const y = !seen ? below : inner.is === 'words' ? seen.y - Math.floor((h - seen.h) / 2) : seen.y, gap = y - below
       below = y + h
       return [{ ...PLAINLY, at: { x: inside.x, y: tenth(y), w: inside.w, h: tenth(h) }, width: FILLS, height: HUGS, ...inner, apart: { ...NOWHERE, top: tenth(gap) } }]

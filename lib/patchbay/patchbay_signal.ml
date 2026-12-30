@@ -316,7 +316,7 @@ let utility_kind_of_spec : utility_spec -> FC.utility_kind = function
 
 let utility_out_ports : utility_spec -> FC.out_port list = function
   | `Panel_seat {Patchbay_panel.role=Output; _} -> []
-  | `Panel_seat {Patchbay_panel.role=(Input | Panel _ | First_judge _ | Final_judge _); _}
+  | `Panel_seat {Patchbay_panel.role=(Input | Model _ | Collect _ | Compare _); _}
   | `Gate (_ : gate_condition) -> [ FC.Out_utility_fire ]
   | `Switch branches ->
       List.map (fun (branch, (_ : cable_filter)) -> FC.Out_switch_branch branch)

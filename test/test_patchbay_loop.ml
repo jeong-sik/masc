@@ -314,16 +314,9 @@ preset = "r"
 
 [[utilities]]
 id = "speaker"
-kind = "panel_answer"
+kind = "model"
 preset = "r"
-seat = "expert"
 instructions = "Answer the question."
-
-[[utilities]]
-id = "judge"
-kind = "panel_final"
-preset = "r"
-instructions = "Assess the answer."
 
 [[utilities]]
 id = "answer"
@@ -336,13 +329,8 @@ from = "utility:question.out.fire"
 to = "utility:speaker.in.trigger"
 
 [[cables]]
-id = "assess"
-from = "utility:speaker.out.fire"
-to = "utility:judge.in.trigger"
-
-[[cables]]
 id = "reply"
-from = "utility:judge.out.fire"
+from = "utility:speaker.out.fire"
 to = "utility:answer.in.trigger"
 |}
 

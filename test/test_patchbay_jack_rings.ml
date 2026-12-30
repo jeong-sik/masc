@@ -570,21 +570,24 @@ preset = "review"
 
 [[utilities]]
 id = "speaker"
-kind = "panel_answer"
+kind = "model"
 preset = "review"
-seat = "expert"
 instructions = "Answer the question."
-
-[[utilities]]
-id = "judge"
-kind = "panel_final"
-preset = "review"
-instructions = "Assess the answer."
 
 [[utilities]]
 id = "output"
 kind = "panel_output"
 preset = "review"
+
+[[cables]]
+id = "ask"
+from = "utility:input.out.fire"
+to = "utility:speaker.in.trigger"
+
+[[cables]]
+id = "reply"
+from = "utility:speaker.out.fire"
+to = "utility:output.in.trigger"
 
 [[cables]]
 id = "notify"

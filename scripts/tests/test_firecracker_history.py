@@ -164,3 +164,25 @@ class UsageWindow(unittest.TestCase):
                 self.assertEqual(sample["since"], start)
                 self.assertEqual(sample["interrupted"], start)
                 self.assertFalse(sample["hours"])
+
+    def test_a_far_future_clock_does_not_keep_extending_the_gap_after_a_full_new_window(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        start = HOUR * 5000
+        with patch("workspace_history.time") as wall:
+            wall.time.return_value = start + 3 * 365 * 24 * HOUR
+            with closing(History(folder)) as history:
+                history.booted()
+                wall.time.return_value = start
+                history.handoff(0.12, probe=False)
+                sample = history.snapshot([])
+                assert sample is not None
+                self.assertEqual(sample["interrupted"], start)
+                self.assertEqual(sum(h["boots"] for h in sample["hours"]), 0)
+            wall.time.return_value = start + HOURS * HOUR
+            with closing(History(folder)) as history:
+                history.booted()
+                sample = history.snapshot([])
+                assert sample is not None
+                self.assertEqual(sample["interrupted"], start)
+                self.assertLess(sample["interrupted"], sample["as_of"] - (HOURS - 1) * HOUR)
+                self.assertEqual(sum(h["boots"] for h in sample["hours"]), 1)

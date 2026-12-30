@@ -22,6 +22,7 @@ USER = "masc-pool"
 HOME = Path("/home") / USER
 SERVICE = Path("/etc/systemd/system/masc-pool.service")
 STATE = HOME / "state"
+READY_SECONDS = 30
 PATH = f"{ROOT}:/usr/sbin:/usr/bin:/sbin:/bin"
 ASSETS = ("kernel", "firecracker", "worker.pyz", "shim", "workspace-image.py", "masc-init", "build-rootfs.sh")
 
@@ -255,8 +256,9 @@ def drain():
         time.sleep(0.1)
 
 
-def wait_ready():
-    deadline = time.monotonic() + 30
+def wait_ready(*, deadline=None):
+    if deadline is None:
+        deadline = time.monotonic() + READY_SECONDS
     while not (STATE / "pool.sock").is_socket():
         if time.monotonic() >= deadline:
             raise TimeoutError("workspace pool did not start")
@@ -278,13 +280,30 @@ def worker_output(account, *args, timeout, original=None, request=None):
     )
 
 
-def operator_reply(account, operation, **arguments):
+def operator_reply(account, operation, *, timeout=10, **arguments):
     request = dict(worker="masc-workspace", operation=operation, arguments=arguments)
-    report = json.loads(worker_output(account, "compute-operator", STATE, timeout=10,
+    report = json.loads(worker_output(account, "compute-operator", STATE, timeout=timeout,
                                       request=json.dumps(request).encode() + b"\n"))
     if report.get("ok") is not True or not isinstance(report.get("result"), dict):
         raise ValueError("workspace service did not answer the operator request")
     return report["result"]
+
+
+def confirm_previous_service(account, deadline):
+    # A failed daemon can leave pool.sock behind. Retry only the read from
+    # the operator socket, within the original service startup deadline.
+    pause = 0.2
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            operator_reply(account, "workspace_activity", timeout=min(remaining, 10))
+        except subprocess.SubprocessError:
+            time.sleep(min(pause, max(0, deadline - time.monotonic())))
+            pause = min(pause * 2, 2)
+        else:
+            if time.monotonic() < deadline:
+                return
+            break
+    raise TimeoutError("previous service did not confirm readiness")
 
 
 def prove_guest(account, source, *, worker=False):
@@ -347,14 +366,17 @@ def activate(config, before, after, account, source, *, service=None):
                 run("systemctl", "reset-failed", SERVICE.name)
             finally:
                 run("systemctl", "start", SERVICE.name)
-                wait_ready()
+                deadline = time.monotonic() + READY_SECONDS
+                wait_ready(deadline=deadline)
         # Only our own completed rollback can emit the receipt. Preserve
         # the non-zero exit, including when the old service came back.
-        if restored and protected(config) == before and (service is None or protected(package) == service[0]):
-            # An active unit with a leftover pool.sock is insufficient.
-            # Require a reply from the old daemon, without waking any VM.
-            operator_reply(account, "workspace_activity")
-            print("masc-pool-previous-service-ready-v1", flush=True)
+        def previous_files():
+            return protected(config) == before and (service is None or protected(package) == service[0])
+
+        if restored and previous_files():
+            confirm_previous_service(account, deadline)
+            if previous_files():
+                print("masc-pool-previous-service-ready-v1", flush=True)
         raise
 
 

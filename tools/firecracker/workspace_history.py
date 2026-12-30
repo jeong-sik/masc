@@ -78,6 +78,7 @@ class History:
         self.failed_hour: int | None = None
         self.since = 0
         self.latest = 0
+        self.interrupted = 0
         self._open(int(time.time()))
 
     def _open(self, now: int) -> None:
@@ -109,8 +110,8 @@ class History:
                     "SELECT since, interrupted FROM workspace_observation WHERE singleton=1"
                 ).fetchone()
                 last, = db.execute("SELECT MAX(hour) FROM workspace_hours").fetchone()
-                self.latest = max(checked(self.since), checked(prior) if prior is not None else 0,
-                                  checked(last) if last is not None else 0)
+                self.interrupted = checked(prior) if prior is not None else 0
+                self.latest = max(checked(self.since), self.interrupted, checked(last) if last is not None else 0)
                 self._window(db, now)
             self.failed_hour = None
         except sqlite3.Error:
@@ -122,10 +123,13 @@ class History:
         # affected interval in subsequent warnings, even if time jumps back.
         if now < self.latest:
             self.since = min(self.since, now)
+            # Remember the affected interval only if the two clocks have
+            # overlapping history. A bogus date years ahead must not keep
+            # advancing the warning after an entire new window is recorded.
+            end = max(self.interrupted, self.latest)
+            self.interrupted = now if oldest(end) > hour(now) else end
             db.execute("DELETE FROM workspace_hours WHERE hour > ?", (hour(now),))
-            db.execute("""
-                UPDATE workspace_observation SET since=?, interrupted=MAX(COALESCE(interrupted,0),?)
-            """, (self.since, self.latest))
+            db.execute("UPDATE workspace_observation SET since=?, interrupted=?", (self.since, self.interrupted))
         db.execute("DELETE FROM workspace_hours WHERE hour < ?", (oldest(now),))
         self.latest = now
 

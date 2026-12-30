@@ -157,6 +157,10 @@ idle_sec = 30
         self.probe = Mock(return_value=answer(NEW))
         self.operator = Mock(return_value=json.dumps({"ok": True, "result": {"capacity": {}}}).encode())
         self.service_state = Mock(return_value=("failed", 0))
+        self.elapsed = 0.0
+
+        def advance(seconds):
+            self.elapsed += seconds
 
         def worker(args, **kwargs):
             if "compute-operator" in args:
@@ -172,7 +176,9 @@ idle_sec = 30
         self.enterContext(patch.dict(
             self.update.__globals__, ROOT=self.root, HOME=self.home, STATE=self.state, SERVICE=self.unit,
             pwd=Mock(getpwnam=Mock(return_value=account)), drain=self.drain, run=service_control,
-            subprocess=Mock(check_output=worker), wait_ready=self.ready, service_state=self.service_state,
+            subprocess=Mock(check_output=worker, SubprocessError=subprocess.SubprocessError),
+            wait_ready=self.ready, service_state=self.service_state,
+            time=SimpleNamespace(monotonic=lambda: self.elapsed, sleep=advance),
         ))
         self.unit.write_bytes(linux["service_definition"]())
 
@@ -282,10 +288,45 @@ idle_sec = 30
         self.ready.side_effect = [TimeoutError("new service failed"), None]
         self.operator.side_effect = subprocess.CalledProcessError(1, "compute-operator")
         receipt = io.StringIO()
-        with redirect_stdout(receipt), self.assertRaises(subprocess.CalledProcessError):
+        with redirect_stdout(receipt), self.assertRaises(TimeoutError):
             self.update(self.bundle)
+        self.assertEqual(self.elapsed, self.ready.call_args.kwargs["deadline"])
         self.assertEqual(self.config.read_bytes(), self.before)
         self.assertEqual(self.started[-1], self.before)
+        self.assertFalse(receipt.getvalue())
+        self.probe.assert_not_called()
+
+    def test_a_delayed_operator_can_confirm_the_restored_service_without_replaying_the_update(self):
+        self.ready.side_effect = [TimeoutError("new service failed"), None]
+        self.operator.side_effect = [
+            subprocess.CalledProcessError(1, "compute-operator"),
+            subprocess.TimeoutExpired("compute-operator", 10),
+            b'{"ok":true,"result":{}}',
+        ]
+        receipt = io.StringIO()
+        with redirect_stdout(receipt), self.assertRaisesRegex(TimeoutError, "new service failed"):
+            self.update(self.bundle)
+        self.assertEqual(receipt.getvalue(), "masc-pool-previous-service-ready-v1\n")
+        self.assertLess(self.elapsed, self.ready.call_args.kwargs["deadline"])
+        self.assertEqual(self.started[-1], self.before)
+        self.assertEqual(len(self.started), 2)
+        self.assertTrue(all(json.loads(call.kwargs["input"])["operation"] == "workspace_activity"
+                            for call in self.operator.call_args_list))
+        self.probe.assert_not_called()
+
+    def test_an_edit_while_awaiting_the_old_daemon_is_not_mistaken_for_restoration(self):
+        self.ready.side_effect = [TimeoutError("new service failed"), None]
+        changed = self.before.replace(b"idle_sec = 30", b"idle_sec = 60")
+
+        def answer_after_edit(*_args, **_kwargs):
+            self.config.write_bytes(changed)
+            return b'{"ok":true,"result":{}}'
+
+        self.operator.side_effect = answer_after_edit
+        receipt = io.StringIO()
+        with redirect_stdout(receipt), self.assertRaises(TimeoutError):
+            self.update(self.bundle)
+        self.assertEqual(self.config.read_bytes(), changed)
         self.assertFalse(receipt.getvalue())
         self.probe.assert_not_called()
 
@@ -309,17 +350,23 @@ idle_sec = 30
         self.assertEqual(len(self.started), 2)
 
     def test_recovery_still_attempts_to_start_after_an_io_failure(self):
-        def lose_backup():
-            if self.ready.call_count > 1:
+        backup = self.root / "compute.previous.toml"
+
+        def lose_backup(*, deadline=None):
+            if deadline is not None:
                 return
-            (self.root / "compute.previous.toml").unlink()
+            backup.unlink()
             raise TimeoutError("service start failed")
 
         self.ready.side_effect = lose_backup
-        with self.assertRaises(OSError):
+        receipt = io.StringIO()
+        with redirect_stdout(receipt), self.assertRaises(FileNotFoundError) as failure:
             self.update(self.bundle)
+        self.assertEqual(failure.exception.filename, str(backup))
         self.assertEqual(len(self.started), 2)
         self.assertEqual(self.original.read_bytes(), binary(OLD))
+        self.assertFalse(receipt.getvalue())
+        self.operator.assert_not_called()
 
     def test_timed_out_channel_belongs_to_the_unprivileged_child_before_rollback(self):
         self.probe.side_effect = subprocess.TimeoutExpired("probe", 65)

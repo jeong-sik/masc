@@ -66,6 +66,8 @@ plugins = ["paint"]
   in
   plugin (root / "plugins/paint") "paint";
   skill (root / "plugins/paint/skills") "draw";
+  write (root / "plugins/paint/skills/empty/SKILL.md")
+    "---\nname: empty\ndescription: No workflow yet\n---\n\n";
   plugin (root / "plugins/other") "other";
   skill (root / "plugins/other/skills") "unselected";
   plugin (base_path / "outside") "escape";
@@ -122,8 +124,9 @@ plugins = ["paint"]
   let empty = register 200 initial "codex" root [] in
   let active names =
     let snapshot = snapshot base_path in
-    let actual = Snapshot.effective_entries snapshot
-      |> List.map (fun (e : Snapshot.entry) -> e.identity.name) |> List.sort String.compare in
+    let catalog, _ = Keeper_skill_catalog.of_snapshot snapshot in
+    let actual = Keeper_skill_catalog.skills catalog
+      |> List.map (fun (e : Keeper_skill_catalog.skill) -> e.name) |> List.sort String.compare in
     check (list string) "only the active Skills" names actual
   in
   active [];
@@ -135,6 +138,10 @@ plugins = ["paint"]
   check string "stale editor did not replace the file" registered (on_disk ());
   let painted = select 200 (field empty "revision") in
   active [ "draw" ];
+  check int "a blank body is not a usable Skill" 1
+    Json.(member "published" painted |> member "active" |> to_int);
+  check int "the empty entry is accounted for" 1
+    Json.(member "published" painted |> member "rejected" |> to_int);
   let scan = List.hd (Snapshot.sources (snapshot base_path)) in
   check bool "read-only directory" true (scan.source.source.access = Skill_source_config.Read_only);
   let written = register 200 (field painted "revision") "claude" notes [ "writing" ] in
@@ -143,6 +150,17 @@ plugins = ["paint"]
     Json.(member "published" written |> member "shadowed" |> to_int);
   let analyzed = register 200 (field written "revision") "antigravity" agy [ "insight" ] in
   active [ "analyze"; "draw"; "write" ];
+  (* A different installed plugin breaks after the operator chose insight.
+     Inspection must still report insight, and the next publication below
+     must leave the existing selection usable. *)
+  write (agy / "broken/plugin.json") "{";
+  let partial = send inspect 200 [ "provider", `String "antigravity"; "path", `String agy ] in
+  check bool "the malformed sibling is reported" true
+    (List.exists (fun diagnostic -> field diagnostic "entry" = "broken")
+       (rows partial "warnings"));
+  check bool "good plugin still selectable" true
+    (List.exists (fun p -> field p "name" = "insight" && field p "state" = "available")
+       (rows partial "plugins"));
   let reread = list_sources () in
   check string "saved revision is current" (field analyzed "revision") (field reread "revision");
   check bool "registration persisted" true (List.exists (fun row ->

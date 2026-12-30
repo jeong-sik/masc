@@ -19,7 +19,10 @@ const plugin = Schema.Struct({
   packages: strings,
   reason: Schema.NullOr(text),
 })
-const catalog = Schema.Struct({ title: text, plugins: Schema.Array(plugin) })
+const catalog = Schema.Struct({
+  title: text, plugins: Schema.Array(plugin),
+  warnings: Schema.Array(Schema.Struct({ entry: text, reason: text })),
+})
 const receipt = Schema.Struct({
   revision: text,
   published: Schema.NullOr(Schema.Struct({

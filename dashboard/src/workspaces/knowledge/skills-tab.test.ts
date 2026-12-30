@@ -195,6 +195,8 @@ describe('Knowledge › Skills', () => {
     expect(reads).toEqual([])
     expect(within(container).queryByRole('button', { name: '저장' })).toBeNull()
     expect(within(container).queryByRole('button', { name: '마켓플레이스' })).toBeNull()
+    act(() => { authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' }) })
+    expect(within(container).queryByRole('button', { name: '마켓플레이스' })).toBeNull()
   })
 
   it('keeps a refused marketplace selection with its original revision and clears it on account change', async () => {
@@ -215,7 +217,7 @@ describe('Knowledge › Skills', () => {
       })
       if (String(input) === api + '/inspect') {
         if (JSON.parse(String(init?.body)).path === read.path) return first.request
-        return jsonResponse({ title: 'tools', plugins: [
+        return jsonResponse({ title: 'tools', warnings: [], plugins: [
           { name: 'draw', state: 'available', reason: null, packages: ['drawing'] },
         ] })
       }
@@ -227,7 +229,7 @@ describe('Knowledge › Skills', () => {
     fireEvent.click(await view.findByRole('button', { name: /Codex.*tools/ }))
     const plugin = await view.findByRole<HTMLInputElement>('checkbox', { name: 'draw' })
     fireEvent.click(plugin)
-    await act(async () => first.answer(jsonResponse({ title: 'team', plugins: [] })))
+    await act(async () => first.answer(jsonResponse({ title: 'team', warnings: [], plugins: [] })))
     fireEvent.click(view.getByRole('button', { name: '등록하고 연결' }))
     await view.findByRole('alert')
     expect(saves).toEqual([{

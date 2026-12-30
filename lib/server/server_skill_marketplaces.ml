@@ -95,7 +95,12 @@ let inspect body =
   let* () = exact json [ "provider"; "path" ] in
   let* provider, path = location json in
   let+ catalog = Market.inspect ~provider ~path in
-  `Assoc [ "title", `String catalog.title; "plugins", `List (List.map plugin_json catalog.plugins) ]
+  let diagnostic (d : Market.diagnostic) =
+    `Assoc [ "entry", `String d.entry; "reason", `String d.reason ]
+  in
+  `Assoc [ "title", `String catalog.title
+         ; "plugins", `List (List.map plugin_json catalog.plugins)
+         ; "warnings", `List (List.map diagnostic catalog.warnings) ]
 ;;
 
 type error = Conflict | Invalid of string
@@ -226,12 +231,20 @@ let saved (receipt : Revision.config_commit_receipt) choices application =
       | Config_rejected _ | Config_unreadable _ ->
         `Null, "설정은 저장됐지만 Skill 목록을 구성하지 못했습니다." :: warnings
       | Configured _ ->
-        let active = count (fun (e : Snapshot.entry) -> includes e.identity.source_id)
-            (Snapshot.effective_entries snapshot) in
-        let shadowed = count (fun (s : Snapshot.shadow) -> includes s.shadowed.source_id)
-            (Snapshot.shadows snapshot) in
-        let rejected = count (fun (r : Snapshot.rejection) -> includes r.source_id)
+        (* A decoded document can still be unavailable to the Keeper, for
+           example when it has frontmatter but no instruction body. *)
+        let refused = count (fun (r : Snapshot.rejection) -> includes r.source_id)
             (Snapshot.rejections snapshot) in
+        let active, shadowed, rejected =
+          List.fold_left (fun ((active, shadowed, rejected) as totals)
+              (entry : Keeper_skill_catalog.projected_entry) ->
+            if not (includes entry.snapshot_entry.identity.source_id) then totals
+            else match entry.effective, entry.projection with
+              | false, _ -> active, shadowed + 1, rejected
+              | true, Projected _ -> active + 1, shadowed, rejected
+              | true, Entry_unavailable _ -> active, shadowed, rejected + 1)
+            (0, 0, refused) (Keeper_skill_catalog.project_snapshot snapshot)
+        in
         let problems = count (fun (s : Snapshot.source_scan) ->
           includes s.source.source.id && match s.observation with
           | Source_ready _ -> false

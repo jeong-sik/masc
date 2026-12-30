@@ -16,7 +16,8 @@ type obstruction =
 type availability = Available of directory list | Blocked of obstruction
 
 type plugin = private { name : string; availability : availability }
-type catalog = private { title : string; plugins : plugin list }
+type diagnostic = private { entry : string; reason : string }
+type catalog = private { title : string; plugins : plugin list; warnings : diagnostic list }
 
 val inspect :
   provider:Skill_marketplace_config.provider ->

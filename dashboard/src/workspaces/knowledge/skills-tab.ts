@@ -7,6 +7,7 @@
  */
 
 import { html } from '../../lib/html'
+import { canManageWorkspaceContent } from '../../core/auth'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { shouldIgnoreListShortcut } from '../../lib/list-keyboard-shortcuts'
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
@@ -216,7 +217,8 @@ export function SkillsTab() {
   const canEdit = canAccessAdmin(session)
   const epoch = sessionEpoch.value
   const [marketEpoch, setMarketEpoch] = useState<number | null>(null)
-  const marketsOpen = canEdit && marketEpoch === epoch
+  const canManageMarkets = canManageWorkspaceContent(session)
+  const marketsOpen = canManageMarkets && marketEpoch === epoch
   const errId = useId()
   const skillsSplitRef = useRef<HTMLDivElement>(null)
   const { size: skillsListWidth, setSize: setSkillsListWidth } = useSplitSize({
@@ -285,7 +287,7 @@ export function SkillsTab() {
   return html`
     <div ref=${rootRef} className="kn-scroll-body" data-testid="knowledge-skills-tab">
       <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.skills)}</h1>
-      ${canEdit && html`
+      ${canManageMarkets && html`
         <div className="sm-switch" role="group" aria-label="스킬 보기">
           <button type="button" className="btn-ghost" aria-pressed=${!marketsOpen}
             onClick=${() => setMarketEpoch(null)}><${BookOpen} size=${16} aria-hidden="true" /> 스킬 목록</button>

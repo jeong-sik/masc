@@ -46,7 +46,8 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
   })
   await page.route(url => url.pathname === endpoint + '/inspect', route => {
     const { provider } = route.request().postDataJSON()
-    return route.fulfill({ json: catalogs[provider] })
+    return route.fulfill({ json: { warnings: provider === 'antigravity'
+      ? [{ entry: 'archive', reason: '매니페스트 JSON 형식이 올바르지 않습니다.' }] : [], ...catalogs[provider] } })
   })
   await page.goto(origin + '/dashboard/#' + ROUTE.knowledgeSkills)
   const tab = page.getByTestId('knowledge-skills-tab')
@@ -57,6 +58,19 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
   await choose('glass')
   await press(button('마켓플레이스'))
   await box('docs').waitFor()
+  const visit = async name => {
+    const picker = tab.getByRole('combobox', { name: '출처 선택' })
+    if (await picker.isVisible()) {
+      const value = await picker.locator('option').filter({ hasText: name }).getAttribute('value')
+      assert(value)
+      await picker.selectOption(value)
+    } else {
+      await press(tab.getByRole('button').filter({ hasText: name }))
+    }
+  }
+  await visit('team-workflows')
+  await box('releases').waitFor()
+  await visit('openai-curated')
   await press(box('docs'))
   const search = tab.getByRole('searchbox')
   await search.fill('sprint-planning')
@@ -90,6 +104,7 @@ export async function checkSkillMarketplaces({ page, origin, size, capture, choo
   await tab.getByLabel('MASC 서버의 폴더 경로').fill('/srv/team/design')
   await press(button('목록 확인'))
   await press(box('studio'))
+  await press(tab.locator('.sm-warnings summary'))
   await capture(page, size + '-skill-marketplace-folder')
   await press(button('등록하고 연결'))
   await button('스킬 다시 적용').waitFor()

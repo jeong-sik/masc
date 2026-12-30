@@ -17,7 +17,8 @@ type obstruction =
 type availability = Available of directory list | Blocked of obstruction
 
 type plugin = { name : string; availability : availability }
-type catalog = { title : string; plugins : plugin list }
+type diagnostic = { entry : string; reason : string }
+type catalog = { title : string; plugins : plugin list; warnings : diagnostic list }
 type selection =
   { plugin : string
   ; source : Skill_source_config.source
@@ -176,6 +177,31 @@ let plugin ~provider ~root ~prefix entry =
 
 let availability read = match io read with Ok state -> state | Error e -> Blocked (Unavailable e)
 
+module Names = Set.Make (String)
+
+(* An unreadable child has no trustworthy plugin name. Keep a diagnostic
+   under its directory or index instead of attributing it to every plugin.
+   A duplicate name is ambiguous only for the selection of that name. *)
+let collect ~title rows =
+  let collect (seen, repeated, plugins, warnings) = function
+    | Error warning -> seen, repeated, plugins, warning :: warnings
+    | Ok None -> seen, repeated, plugins, warnings
+    | Ok (Some plugin) ->
+      if Names.mem plugin.name seen
+      then seen, Names.add plugin.name repeated, plugins, warnings
+      else Names.add plugin.name seen, repeated, plugin :: plugins, warnings
+  in
+  let _, repeated, plugins, warnings =
+    List.fold_left collect (Names.empty, Names.empty, [], []) rows
+  in
+  let unique plugin =
+    if Names.mem plugin.name repeated then
+      { plugin with availability = Blocked (Unavailable "한 출처에 이름이 같은 플러그인이 있습니다.") }
+    else plugin
+  in
+  { title; plugins = List.rev_map unique plugins; warnings = List.rev warnings }
+;;
+
 let indexed ~provider ~root ~wanted =
   let file =
     match provider with
@@ -193,64 +219,66 @@ let indexed ~provider ~root ~wanted =
       relative ~root (Option.value path ~default:".")
     | (Codex_index | Claude_index), _ -> Ok root
   in
-  let+ plugins =
-    Masc_result_list.map (fun entry ->
-      let+ name = identifier entry in
-      if wanted name then
-        let availability = availability (fun () -> plugin ~provider ~root ~prefix entry) in
-        Some { name; availability }
-      else None) entries
+  let item index entry =
+    let+ name = identifier entry
+      |> Result.map_error (fun reason -> { entry = Printf.sprintf "plugins[%d]" index; reason }) in
+    if wanted name then
+      let availability = availability (fun () -> plugin ~provider ~root ~prefix entry) in
+      Some { name; availability }
+    else None
   in
-  { title; plugins = List.filter_map Fun.id plugins }
+  Ok (collect ~title (List.mapi item entries))
 ;;
 
 let antigravity ~root ~wanted =
   let at directory =
     first_manifest ~root ~directory [ ".antigravity-plugin/plugin.json"; "plugin.json" ]
   in
-  let item directory json =
-    let+ name = identifier json in
+  let item directory name json =
     if wanted name then
       let availability = availability (fun () -> local ~root ~directory ~extra:[] json) in
       Some { name; availability }
     else None
   in
+  let child_entry child =
+    let directory = Filename.concat root child in
+    let read () =
+      match Fs_compat.exact_path_kind ~follow:false directory with
+      | Fs_compat.Exact_kind Unix.S_DIR ->
+        let* found = at directory in
+        (match found with
+         | None -> Ok None
+         | Some json ->
+           let+ name = identifier json in
+           item directory name json)
+      | Exact_kind S_LNK -> Error "심볼릭 링크는 읽지 않았습니다."
+      | Exact_missing | Exact_unknown
+      | Exact_kind (Unix.S_REG | S_CHR | S_BLK | S_FIFO | S_SOCK) -> Ok None
+    in
+    io read |> Result.map_error (fun reason -> { entry = child; reason })
+  in
   let* single = at root in
   match single with
   | Some json ->
-    let* title = identifier json in
-    let+ found = item root json in
-    { title; plugins = Option.to_list found }
+    let+ title = identifier json in
+    { title; plugins = Option.to_list (item root title json); warnings = [] }
   | None ->
-    let* plugins =
-      Fs_compat.read_dir root |> List.sort String.compare
-      |> Masc_result_list.map (fun child ->
-        let directory = Filename.concat root child in
-        match Fs_compat.exact_path_kind ~follow:false directory with
-        | Fs_compat.Exact_kind Unix.S_DIR ->
-          let* found = at directory in
-          (match found with None -> Ok None | Some json -> item directory json)
-        | Fs_compat.Exact_missing | Exact_unknown
-        | Exact_kind (Unix.S_REG | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK) -> Ok None)
-    in
-    (match List.filter_map Fun.id plugins with
-     | [] -> Error "Antigravity 플러그인의 plugin.json 파일을 찾지 못했습니다."
-     | plugins -> Ok { title = Filename.basename root; plugins })
+    let rows = Fs_compat.read_dir root |> List.map child_entry in
+    let catalog = collect ~title:(Filename.basename root) rows in
+    match catalog.plugins, catalog.warnings with
+    | [], [] -> Error "Antigravity 플러그인의 plugin.json 파일을 찾지 못했습니다."
+    | [], warnings ->
+      Error (String.concat "\n" (List.map (fun d -> d.entry ^ " · " ^ d.reason) warnings))
+    | _ :: _, _ -> Ok catalog
 ;;
 
 let read ~provider ~path ~wanted =
   io @@ fun () ->
   let* root = Config.root path in
-  let* catalog =
-    match provider with
-    | Config.Antigravity -> antigravity ~root ~wanted
-    | Codex -> indexed ~provider:Codex_index ~root ~wanted
-    | Claude -> indexed ~provider:Claude_index ~root ~wanted
-  in
-  let names = List.map (fun plugin -> plugin.name) catalog.plugins in
-  if List.length names <> List.length (List.sort_uniq String.compare names)
-  then Error "한 출처 안에 이름이 같은 플러그인이 있습니다."
-  else Ok catalog
+  match provider with
+  | Config.Antigravity -> antigravity ~root ~wanted
+  | Codex -> indexed ~provider:Codex_index ~root ~wanted
+  | Claude -> indexed ~provider:Claude_index ~root ~wanted
 ;;
 
 let inspect ~provider ~path = read ~provider ~path ~wanted:(Fun.const true)

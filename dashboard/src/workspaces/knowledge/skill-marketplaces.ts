@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { FolderPlus, RefreshCw, Unplug } from 'lucide-react'
 import { html } from '../../lib/html'
-import { authSession, canAccessAdmin, isEpochCurrent } from '../../core'
+import { authSession, isEpochCurrent } from '../../core'
+import { canManageWorkspaceContent } from '../../core/auth'
 import { MarketplacePlugins } from './skill-marketplace-plugins'
 import {
   inspectMarket, listMarkets, providers, saveMarket,
@@ -11,7 +12,7 @@ import './skill-marketplaces.css'
 
 type Source = Registered | Location
 const identity = (source: Source) => JSON.stringify([source.provider, source.path])
-const current = (epoch: number) => isEpochCurrent(epoch) && canAccessAdmin(authSession.peek())
+const current = (epoch: number) => isEpochCurrent(epoch) && canManageWorkspaceContent(authSession.peek())
 const folderHints = {
   codex: '루트에 .agents/plugins/marketplace.json이 있는 폴더',
   claude: '루트에 .claude-plugin/marketplace.json이 있는 폴더',
@@ -116,6 +117,14 @@ function MarketEditor({ source, epoch, busy, save, dirty }: EditorProps) {
             <span role="alert">${reading.message}</span>
             <button type="button" className="btn-ghost" onClick=${() => setReload(value => value + 1)}>다시 읽기</button>
           </div>
+        `}
+        ${reading.phase === 'ready' && reading.catalog.warnings.length > 0 && html`
+          <details className="sm-warnings">
+            <summary>읽지 못한 항목 ${reading.catalog.warnings.length}개</summary>
+            <ul>${reading.catalog.warnings.map(warning => html`
+              <li key=${warning.entry}><code>${warning.entry}</code> · ${warning.reason}</li>
+            `)}</ul>
+          </details>
         `}
         ${reading.phase === 'ready' && !registered && html`
           <label className="sm-id">출처 ID
@@ -226,6 +235,16 @@ export function SkillMarketplaces({ epoch, refreshSkills }: Props) {
     `
   }
 
+  function option(item: Inventory['discovered'][number] | Registered) {
+    const key = identity(item)
+    return html`<option key=${key} value=${key}>
+      ${providers[item.provider]} · ${'id' in item ? item.id : item.label}
+    </option>`
+  }
+
+  const items = inventory ? [...inventory.registered, ...inventory.discovered] : []
+  const picked = source ? identity(source) : ''
+
   return html`
     <section className="skill-marketplace" aria-label="스킬 마켓플레이스">
       <div className="sm-head">
@@ -243,6 +262,19 @@ export function SkillMarketplaces({ epoch, refreshSkills }: Props) {
       ${!inventory && !error && html`<p role="status">서버의 출처를 확인하고 있습니다.</p>`}
       ${inventory && html`<div className="sm-grid">
         <aside className="sm-list" aria-label="마켓플레이스 출처">
+          <select className="sm-picker" aria-label="출처 선택" value=${picked}
+            disabled=${busy || dirty} onChange=${(event: SyntheticEvent<HTMLSelectElement>) =>
+              select(items.find(item => identity(item) === event.currentTarget.value) ?? null)}>
+            ${!items.some(item => identity(item) === picked) && html`
+              <option value=${picked}>${source ? '직접 입력한 경로' : '출처 선택'}</option>
+            `}
+            ${inventory.registered.length > 0 && html`
+              <optgroup label="등록한 출처">${inventory.registered.map(option)}</optgroup>
+            `}
+            ${inventory.discovered.length > 0 && html`
+              <optgroup label="이 서버에서 발견">${inventory.discovered.map(option)}</optgroup>
+            `}
+          </select>
           <button type="button" className="btn-ghost" aria-pressed=${!source} disabled=${busy || dirty}
             onClick=${() => select(null)}><${FolderPlus} size=${16} aria-hidden="true" /> 직접 등록</button>
           <h3>등록한 출처 · ${inventory.registered.length}</h3>

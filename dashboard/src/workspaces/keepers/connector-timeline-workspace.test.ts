@@ -2237,7 +2237,7 @@ describe('Keeper workspace connector timeline', () => {
     stage = 'received'
     fireEvent.click(check.getByRole('button', { name: '수발신 새로고침' }))
     const recovered = await view.findByText('Slack 멘션 · 재접수 확인')
-    fireEvent.click(recovered)
+    expect(recovered.closest('details')!.open).toBe(true)
     expect(within(recovered.closest('details')!).getByText(/같은 멘션 접수/)).toBeTruthy()
     expect(view.queryByRole('button', { name: '수발신 새로고침' })).toBeNull()
     expect(view.getAllByText('#product-reviews')).toHaveLength(1)

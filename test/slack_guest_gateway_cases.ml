@@ -563,7 +563,7 @@ let a_listed_bot_keeps_its_authorship () =
   let module Input = Server_keeper_chat_operation_input in
   let module Payload = Keeper_chat_operation_payload in
   let module Law = Outside_text_laws in
-  let base_path = Env_config_core.base_path () and keeper_name = Rig.keeper in
+  let base_path = rig.gateway_base_path and keeper_name = Rig.keeper in
   let ok = function Ok value -> value | Error detail -> fail detail in
   let submit event = Rig.receipt_label (rig.with_bot event) in
   let ts = "1710000000.000811" in
@@ -624,7 +624,7 @@ let a_held_answer_does_not_reopen_the_bot_thread () =
   let module J = Yojson.Safe.Util in
   (* Attention belongs to the gateway workspace. The fixture separately
      owns the account zone and stores its patches there. *)
-  let base_path = Env_config_core.base_path () and keeper_name = Rig.keeper in
+  let base_path = rig.gateway_base_path and keeper_name = Rig.keeper in
   let root = "1710000000.000760" in
   let ask thread ts = Rig.receipt_label (rig.with_bot (bot_mention ~thread ts)) in
   mention_patch rig ~enabled:true ~selection:"writer:guest;slack_mention:C123:U0ROBOT";
@@ -733,8 +733,14 @@ let listed_bot_uses_the_apps_channel_facts () =
     (judged_at_turn_start rig)
 ;;
 
-let last_mention_check () =
-  Keeper_slack_channel_names.last_check ~base_path:(Env_config_core.base_path ()) ~keeper_name:Rig.keeper
+let last_mention_check (rig : Rig.t) =
+  Keeper_slack_channel_names.last_check ~base_path:rig.gateway_base_path ~keeper_name:Rig.keeper
+;;
+
+let observed_check rig =
+  match last_mention_check rig with
+  | Some check -> check
+  | None -> fail "the open gateway did not report its channel check"
 ;;
 
 let late_channel_lookup_serves_redelivery () =
@@ -766,16 +772,16 @@ let late_channel_lookup_serves_redelivery () =
   check int "overlapping waiters share the unfinished request" 1 !calls;
   check (list string) "no premature ACK" [] !acks;
   check (pair int int) "nothing accepted" (0, 0) (rig.kept ());
-  let failed = Option.get (last_mention_check ()) in
+  let failed = observed_check rig in
   check bool "the failure was the channel deadline" true
     (failed.reason = Keeper_slack_channel_names.Deadline && Option.is_none failed.received_at);
   Eio.Promise.resolve answer ();
   rig.drain ();
   check (pair int int) "the lookup cannot admit an expired event" (0, 0) (rig.kept ());
-  check bool "the late channel fact alone is not a recovery" true (last_mention_check () = Some failed);
+  check bool "the late channel fact alone is not a recovery" true (observed_check rig = failed);
   check string "a redelivery can use the late answer" "durable" (receive "retry");
   rig.drain ();
-  let recovered = Option.get (last_mention_check ()) in
+  let recovered = observed_check rig in
   check bool "the same original was durably accepted" true
     (recovered.failed_at = failed.failed_at && Option.is_some recovered.received_at);
   check int "one request across deliveries" 1 !calls;
@@ -803,10 +809,10 @@ let channel_lookup_stays_with_its_opening () =
   in
   check string "temporary error" "retryable" (send ());
   check bool "a lookup error differs from a deadline" true
-    ((Option.get (last_mention_check ())).reason = Channels.Lookup_unavailable);
+    ((observed_check rig).reason = Channels.Lookup_unavailable);
   check string "replaced mid-read in the same workspace" "sender_not_allowed" (send ());
   check string "the old socket cannot reuse its result" "sender_not_allowed" (send ());
-  check bool "the replacement has no stale observation" true (Option.is_none (last_mention_check ()));
+  check bool "the replacement has no stale observation" true (Option.is_none (last_mention_check rig));
   check int "one fresh call after the error" 2 !calls;
   check bool "no evidence transferred" false
     (Channels.confirmed_channel (Option.get !replacement) ~channel_id:Rig.channel);
@@ -851,15 +857,15 @@ let channels_are_not_group_messages () =
     (ask ~channel_type:"mpim" "GGROUP" "1710000000.000741");
   check (list string) "neither case asks Slack" [] !reads;
   check bool "no channel check for other senders or explicit DMs" true
-    (Option.is_none (last_mention_check ()));
+    (Option.is_none (last_mention_check rig));
   check string "group DM" "sender_not_allowed" (ask "GGROUP" "1710000000.000742");
   check string "not enough evidence" "sender_not_allowed" (ask "GUNKNOWN" "1710000000.000743");
   check bool "incomplete facts are not a timeout" true
-    ((Option.get (last_mention_check ())).reason = Keeper_slack_channel_names.Unconfirmed);
+    ((observed_check rig).reason = Keeper_slack_channel_names.Unconfirmed);
   check string "the answer must identify the same channel" "sender_not_allowed"
     (ask "GOTHER" "1710000000.000744");
   check string "a temporary failure can recover" "retryable" (ask "GLATE" "1710000000.000745");
-  let outstanding = last_mention_check () in
+  let outstanding = observed_check rig in
   on_read := (fun () -> mention_patch rig ~enabled:true ~selection:"writer:guest");
   check string "revoked during the lookup" "sender_not_allowed"
     (ask "GPRIVATE" "1710000000.000746");
@@ -869,7 +875,7 @@ let channels_are_not_group_messages () =
   check string "old private channel with the same prefix" "durable"
     (ask "GPRIVATE" "1710000000.000746");
   check bool "another accepted mention cannot resolve a different message" true
-    (Option.is_some outstanding && outstanding = last_mention_check ());
+    (outstanding = observed_check rig);
   let person channel_id ts =
     Rig.receipt_label (rig.with_bot
       (Rig.message ~user_id:"U0NEW" ~channel_id ~conversation:None ~thread_ts:None

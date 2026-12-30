@@ -72,6 +72,9 @@ let of_no_workspace = "U0NOWHERE"
 
 type t =
   { fixture : F.t
+  ; gateway_base_path : string
+        (** The socket opening's root. Saving a Patchbay rule in the RBAC
+            fixture can change the test process's adopted workspace. *)
   ; clock : float Eio.Time.clock_ty Eio.Resource.t
   ; channels : Keeper_slack_channel_names.directory
   ; submit : Gw.slack_event -> receipt
@@ -255,6 +258,7 @@ let with_rig ?(on_lookup = fun () -> ()) ?(profile_id = Fun.id)
   in
   f
     { fixture
+    ; gateway_base_path = base_dir
     ; channels
     ; clock = (clock :> float Eio.Time.clock_ty Eio.Resource.t)
     ; submit =

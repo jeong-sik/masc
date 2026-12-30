@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { html } from '../../lib/html'
 import { keeperSlackBotPath } from '../../routes/paths'
 import { calendarDay, type TimelineFilters } from './connector-timeline-model'
@@ -12,11 +13,14 @@ function stamp(seconds: number) {
 // These checks precede a receipt, so they have no message, source,
 // operation, outcome or turn to match. Never turn them into timeline rows.
 export function SlackMentionChecks({ checks, filters, refresh }: {
-  checks: readonly SlackMentionCheck[]
+  checks?: readonly SlackMentionCheck[]
   filters: TimelineFilters
   refresh?: () => void
 }) {
-  if (filters.query?.trim() || filters.tool || filters.outcome || filters.scopes?.length || filters.period
+  // A first-page refresh discards the old observations before reading.
+  // Keep only the disclosure preference across that gap.
+  const [expanded, setExpanded] = useState(false)
+  if (!checks?.length || filters.query?.trim() || filters.tool || filters.outcome || filters.scopes?.length || filters.period
     || (filters.flow && filters.flow !== 'in')
     || (filters.services?.length && !filters.services.includes('slack'))) return null
   const shown = checks.filter(check => {
@@ -28,7 +32,8 @@ export function SlackMentionChecks({ checks, filters, refresh }: {
   }).sort((a, b) => b.failedAt - a.failedAt)
   if (!shown.length) return null
   const recovered = shown.every(check => check.receivedAt !== null)
-  return html`<details className="ct-mention-checks" data-recovered=${recovered ? 'true' : 'false'}>
+  return html`<details className="ct-mention-checks" data-recovered=${recovered ? 'true' : 'false'}
+    open=${expanded} onToggle=${(event: { currentTarget: HTMLDetailsElement }) => setExpanded(event.currentTarget.open)}>
     <summary>Slack 멘션 · ${recovered ? '재접수 확인' : '채널 확인 실패'}</summary>
     <div className="ct-mention-body">
       ${shown.map(check => html`<div className="ct-mention-event" key=${check.keeper}>
@@ -40,8 +45,11 @@ export function SlackMentionChecks({ checks, filters, refresh }: {
           : html`<span>같은 멘션 접수 · ${stamp(check.receivedAt)}. 답변 여부는 수발신 기록에서 확인하세요.</span>`}
       </div>`)}
       <div className="ct-mention-actions">
-        ${!recovered && html`<button type="button" disabled=${!refresh} onClick=${refresh}>수발신 새로고침</button>`}
-        <span>Patchbay 허용 목록을 통과한 뒤의 마지막 실패만 표시합니다. 앱을 다시 연결하면 초기화됩니다.</span>
+        ${!recovered && html`<button type="button" disabled=${!refresh} onClick=${() => {
+          setExpanded(true)
+          refresh?.()
+        }}>수발신 새로고침</button>`}
+        <span>Patchbay 허용 목록을 통과한 멘션 중 앱마다 마지막 채널 확인 실패 1건만 표시합니다. 앱을 다시 연결하면 지워집니다.</span>
       </div>
     </div>
   </details>`

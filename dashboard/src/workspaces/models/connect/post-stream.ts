@@ -21,13 +21,19 @@ export interface StreamOptions {
 /** The server writes something every 30 seconds while a stream is open. Once three of those stay away, nobody is there. */
 const IDLE_MS = 90_000
 
-const turnedDown = ({ message, code }: ApiError): StreamEnd => ({ kind: 'turned_down', message, code })
+// A bad gateway, an idle timeout or an unreadable success cannot prove the
+// upstream skipped the login or the paid question.
+const turnedDown = ({ status, message, code }: ApiError): StreamEnd =>
+  status !== null && status >= 400 && status < 500 && status !== 408
+    ? { kind: 'turned_down', message, code }
+    : { kind: 'cut' }
 
 /** `until` ends the read early: the server has said the last thing, but keeps the stream open. */
 export async function postStream(path: string, body: unknown, { signal, fetchImpl = fetch, onEvent, until }: StreamOptions & {
   readonly onEvent: (name: string, data: string) => void
   readonly until?: () => boolean
 }): Promise<StreamEnd> {
+  if (signal.aborted) return { kind: 'stopped' }
   const epoch = currentSessionEpoch()
   const stop = new AbortController()
   const abort = () => stop.abort()
@@ -53,11 +59,12 @@ export async function postStream(path: string, body: unknown, { signal, fetchImp
       response = await send()
       if (!response.ok) return turnedDown(await streamRefusal(response))
     }
-    if (!isSseResponse(response)) return { kind: 'turned_down', message: '', code: null }
+    if (stop.signal.aborted) return { kind: 'stopped' }
+    if (response.status !== 200 || !isSseResponse(response)) return { kind: 'cut' }
     await readSse(response.body, (name, data) => {
-      if (isEpochCurrent(epoch)) onEvent(name, data)
+      if (!stop.signal.aborted && isEpochCurrent(epoch)) onEvent(name, data)
     }, { signal: stop.signal, idleTimeoutMs: IDLE_MS, ...(until && { until }) })
-    return { kind: 'ended' }
+    return { kind: stop.signal.aborted ? 'stopped' : 'ended' }
   } catch {
     return { kind: stop.signal.aborted ? 'stopped' : 'cut' }
   } finally {

@@ -7,7 +7,7 @@ const settings = makeSettings({
   services: [makeService('codex', [makeAccount('work', 0)]), makeService('glm', [makeAccount('coding', 0)], { kind: 'API' })],
 })
 const steps = [makeStep('codex', 'sol'), makeStep('glm', 'glm')].map(({ service, model }, step): CheckedStep => (
-  { body: { service, model }, place: { kind: 'order', name: 'main', step } }
+  { firstAccount: step === 0 ? 'work' : 'coding', body: { service, model }, place: { kind: 'order', name: 'main', step } }
 ))
 const answered: StepAnswer = { kind: 'answered', account: 'work', model: null, seconds: 1.8 }
 const silentFor = (why: Silence): StepAnswer => ({ kind: 'silent', account: 'coding', why, message: '', detail: null })

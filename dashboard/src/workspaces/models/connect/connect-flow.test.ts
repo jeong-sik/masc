@@ -93,8 +93,9 @@ it('asks the new account by the whole step that calls it', async () => {
   const { settings, server, flow, row } = start(BEFORE, [connects(() => settings, AFTER)])
   await flow.connect(ROW, BY_KEY)
 
+  expect(vi.mocked(server.check).mock.calls[0]?.[1].revision).toBe(AFTER.revision)
   expect(vi.mocked(server.check).mock.calls[0]?.[0]).toEqual([
-    { body: { service: 'glm', model: 'glm-5.4', effort: 'high', accounts: ['glm-2'] }, place: { kind: 'order', name: 'main', step: 0 } },
+    { firstAccount: 'glm-2', body: { service: 'glm', model: 'glm-5.4', effort: 'high', accounts: ['glm-2'] }, place: { kind: 'order', name: 'main', step: 0 } },
   ])
   expect(row()?.account?.check).toEqual({ kind: 'over', heard: { model: 'glm-5.4', answer: { kind: 'answered', account: 'glm-2', model: null, seconds: 1.8 } } })
 })

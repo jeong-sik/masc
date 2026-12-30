@@ -128,9 +128,9 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     if (signal.aborted) return
     const step = settings && stepToAsk(settings, account.name, account.first)
     const say = (check: Check) => put({ account: { ...account, check } })
-    if (!step) return say(settings ? { kind: 'nothing' } : { kind: 'unasked', message: '' })
+    if (!settings || !step) return say(settings ? { kind: 'nothing' } : { kind: 'unasked', message: '' })
     const answers: StepAnswer[] = []
-    const end = await server.check([step], { signal, onAnswer: ({ answer }) => { answers.push(answer) } })
+    const end = await server.check([step], { revision: settings.revision, signal, onAnswer: ({ answer }) => { answers.push(answer) } })
     const [answer] = answers
     if (end.kind === 'stopped') return
     if (answer) return say({ kind: 'over', heard: { model: step.body.model, answer } })

@@ -12,6 +12,7 @@ it('asks the first step that calls the account with all it sends, through that a
   const settings = makeSettings({ services: [service], orders: [makeOrder('main', [makeStep('glm', 'other', { calls: [call('glm-1')] }), step])] })
 
   expect(stepToAsk(settings, 'glm-2', { model: 'suggested', effort: null })).toEqual({
+    firstAccount: 'glm-2',
     body: { service: 'glm', model: 'glm-5.4', effort: 'high', accounts: ['glm-2'], request: { temperature: 0.2 } },
     place: { kind: 'order', name: 'main', step: 1 },
   })
@@ -21,8 +22,8 @@ it('asks the model that goes first while nothing calls the account, or one a Kee
   const settings = makeSettings({ services: [service] })
   const place = { kind: 'order', name: 'main', step: 0 } as const
 
-  expect(stepToAsk(settings, 'glm-2', { model: 'suggested', effort: 'low' })).toEqual({ body: { service: 'glm', model: 'suggested', effort: 'low', accounts: ['glm-2'] }, place })
-  expect(stepToAsk(settings, 'glm-2', null)).toEqual({ body: { service: 'glm', model: 'glm-5.4', accounts: ['glm-2'] }, place })
+  expect(stepToAsk(settings, 'glm-2', { model: 'suggested', effort: 'low' })).toEqual({ firstAccount: 'glm-2', body: { service: 'glm', model: 'suggested', effort: 'low', accounts: ['glm-2'] }, place })
+  expect(stepToAsk(settings, 'glm-2', null)).toEqual({ firstAccount: 'glm-2', body: { service: 'glm', model: 'glm-5.4', accounts: ['glm-2'] }, place })
 })
 
 it('does not guess which models a server of this computer has', () => {

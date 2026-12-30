@@ -74,7 +74,8 @@ let frame_ascii_key = "frame_ascii"
 
 (* What every answer about the machine says. The mounted files are not here:
    they change when a machine is installed, so the load and the restore that
-   install one say them ([files_field]). Each key press repeated them before. *)
+   install one say them ([files_field]), and a screen read says them when asked
+   ([asked_files]). Each key press repeated them before. *)
 let observation_fields (o : Dos_lane.observation) =
   [ ("steps", `Int o.steps)
   ; ("video_mode", `String (Printf.sprintf "%02xh" o.video_mode))
@@ -1192,8 +1193,19 @@ let image_capture_failed ~tool_name ~start_time message =
    domain first -- same rule as every other lane call in this file. *)
 let int_trail_field () = ("ints", off_domain Dos_lane.int_trail_json)
 
+(* The mounted files, for a screen read that asks. A machine that resumed by
+   itself after a restart, or that was handed over, gave its player no load or
+   restore answer to read them from. *)
+let asked_files args observation =
+  if Tool_defaults.read get_bool args Tool_defaults.Masc_dos_screen.include_files
+  then [ files_field observation ]
+  else []
+;;
+
 let handle_screen ~tool_name ~start_time ~base_path args =
-  let extra () =
+  let extra observation =
+    asked_files args observation
+    @
     if Tool_defaults.read get_bool args Tool_defaults.Masc_dos_screen.include_ints then int_trail_field () :: [ core_field ]
     else [ core_field ]
   in
@@ -1201,7 +1213,7 @@ let handle_screen ~tool_name ~start_time ~base_path args =
   then
     match off_domain Dos_lane.screen with
     | Ok observation ->
-      of_lane ~base_path ~tool_name ~start_time ~extra:(extra ()) (Ok observation)
+      of_lane ~base_path ~tool_name ~start_time ~extra:(extra observation) (Ok observation)
     | Error error -> of_lane ~base_path ~tool_name ~start_time (Error error)
   else
     match capture_png () with
@@ -1209,7 +1221,7 @@ let handle_screen ~tool_name ~start_time ~base_path args =
     | Error (Encode message) -> image_capture_failed ~tool_name ~start_time message
     | Ok { observation; width; height; png } ->
       of_lane ~base_path ~tool_name ~start_time
-        ~extra:(png_fields ~width ~height ~png @ extra ())
+        ~extra:(png_fields ~width ~height ~png @ extra observation)
         ~png
         (Ok observation)
 ;;

@@ -443,7 +443,8 @@ let boot_then_stop_the_process ~base_path () =
       (Dos_lane.load ~who:"before-restart" ~ledger_dir:dos
          ~saves_dir:(Filename.concat (Filename.concat dos "saves") "hello.com")
          ~checkpoint_dir:checkpoints ~previous_autosave:Dos_lane.Keep_previous_autosave
-         ~program_name:"hello.com" ~program_bytes:hello_com ~files:[] ~announce:ignore)
+         ~program_name:"hello.com" ~program_bytes:hello_com ~files:[ ("NOTE.DAT", "note") ]
+         ~announce:ignore)
   in
   let files =
     Sys.readdir checkpoints |> Array.to_list |> List.map (Filename.concat checkpoints)
@@ -556,6 +557,18 @@ let test_a_worker_start_resumes_the_autosave () =
     check bool "the autosave's program" true (member "saves_name" screen = `String "hello.com");
     check bool "at the autosave's steps" true (member "steps" screen = `Int booted.Dos_lane.steps);
     check bool "with the controller free" true (member "controller" screen = `Null);
+    (* No load or restore answered anyone here, so this is where a player who
+       goes on with the machine can read the names. *)
+    check bool "the fixture mounted a file" true (booted.Dos_lane.files <> []);
+    List.iter
+      (fun include_frame ->
+        let asked =
+          call "masc_dos_screen"
+            (`Assoc ["include_frame", `Bool include_frame; "include_files", `Bool true]) in
+        check bool "a screen read that asks names the mounted files" true
+          (member "files" asked = `List (List.map (fun f -> `String f) booted.Dos_lane.files)))
+      [ true; false ];
+    check bool "one that does not ask leaves them out" true (member "files" screen = `Null);
     check bool "the lane holds the resumed machine" true
       (match Dos_lane.screen () with
        | Ok o -> o.Dos_lane.program = Some "hello.com" && o.Dos_lane.steps = booted.Dos_lane.steps

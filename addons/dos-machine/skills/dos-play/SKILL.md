@@ -36,7 +36,13 @@ own letters (Korean or Japanese menus, prompts) as pixels, so read the PNG:
 `masc_dos_screen` returns the PNG as an image block alongside its structured
 observation. Read that image; if the current model cannot interpret images,
 report the limitation rather than infer the prompt. `frame_ascii` shows where something is drawn, not
-what it says, and `frame_nonblack` only tells that the picture changed.
+what it says, and `frame_nonblack` only tells that the picture changed. An answer
+that carries the PNG leaves `frame_ascii` out: to get it, call `masc_dos_screen`
+with `include_frame: false`.
+
+`masc_dos_load` and `masc_dos_restore` answer with `files`, the names of the files
+the program has mounted. If the machine was already running when you came to it,
+call `masc_dos_screen` with `include_files: true` to read them.
 
 ## One answer, one call
 

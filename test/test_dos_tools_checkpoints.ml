@@ -126,8 +126,20 @@ let test_a_restored_machine_plays_on_as_if_never_stopped () =
     check string "and names its slot" "mid" (string_field "slot" saved);
     eject ();
     let restored = restore_as ~base_path "mid" in
-    check bool "the restore names the mounted files" true
-      (member "files" (Tool_result.data restored) <> None);
+    let files = member "files" (Tool_result.data restored) in
+    check bool "the restore names the mounted files" true (files <> None);
+    let screen_files ?(asked = []) include_frame =
+      member "files"
+        (Tool_result.data
+           (dispatch ~base_path "masc_dos_screen"
+              (("include_frame", `Bool include_frame) :: asked)))
+    in
+    List.iter
+      (fun include_frame ->
+        check bool "a screen read leaves the files out" true (screen_files include_frame = None);
+        check bool "and names the same ones when asked" true
+          (screen_files ~asked:[ ("include_files", `Bool true) ] include_frame = files))
+      [ true; false ];
     check bool "restore succeeds with no machine loaded" true (is_completed restored);
     check bool "the saved screen is back" true
       (contains "a" (string_field "screen_text" restored));

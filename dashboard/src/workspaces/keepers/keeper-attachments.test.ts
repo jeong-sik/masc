@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { storedUpload } from '../../test-support/attachment-upload'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -379,10 +380,7 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     const mockFetch = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(String(input), window.location.origin)
       if (url.pathname === '/api/v1/attachments' && init?.method === 'POST') {
-        return new Response(JSON.stringify({ ok: true, data: ATT_USER }), {
-          status: 201,
-          headers: { 'Content-Type': 'application/json' },
-        })
+        return storedUpload(init, ATT_USER)
       }
       if (url.pathname.startsWith('/api/v1/attachments/')) {
         return new Response(PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } })
@@ -484,10 +482,10 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
 
   it('keeps what is written to each Keeper while its chat is away, until the session ends', async () => {
     const file = new File(['%PDF-1.4'], 'note.pdf', { type: 'application/pdf' })
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const { pathname } = new URL(String(input), window.location.origin)
       return pathname === '/api/v1/attachments'
-        ? Response.json({ ...ATT_USER, filename: file.name, mime_type: file.type, kind: 'document', bytes: file.size })
+        ? storedUpload(init, { attachment_id: ATT_USER.attachment_id, filename: file.name, mime_type: file.type, kind: 'document' })
         : emptyChatRead(pathname)
     }))
     const open = (name: string) =>
@@ -528,12 +526,15 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
       },
       revokeObjectURL: (url: string) => shown.delete(url),
     }))
-    let finishUpload!: (response: Response) => void
-    const upload = new Promise<Response>((finish) => { finishUpload = finish })
+    let finishUpload!: () => void
+    const upload = new Promise<void>((finish) => { finishUpload = finish })
     let chatPostCount = 0
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const { pathname } = new URL(String(input), window.location.origin)
-      if (pathname === '/api/v1/attachments') return upload
+      if (pathname === '/api/v1/attachments') {
+        await upload
+        return storedUpload(init, ATT_USER)
+      }
       if (pathname === '/api/v1/keepers/chat/stream') {
         chatPostCount += 1
         return Response.json({ error: 'refused' }, { status: 403 })
@@ -554,7 +555,7 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     expect(view.queryByRole('alert')).toBeNull()
     expect(chatPostCount).toBe(0)
 
-    finishUpload(Response.json(ATT_USER))
+    finishUpload()
     await waitFor(() => expect(status()).toBe('ready'))
     expect(progress?.textContent?.trim()).toBe('')
     expect(view.queryByRole('alert')).toBeNull()

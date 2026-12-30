@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { storedUpload } from '../test-support/attachment-upload'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DOCUMENT_FORMATS,
@@ -102,10 +103,7 @@ describe('9-format closed document metadata & upload contract', () => {
       }
       const headers = init?.headers as Record<string, string>
       sentContentTypes.push(headers['Content-Type'] ?? '')
-      return new Response(JSON.stringify({ ok: true, data: makeDocRef() }), {
-        status: 201,
-        headers: { 'Content-Type': 'application/json' },
-      })
+      return storedUpload(init, makeDocRef({ mime_type: (init?.body as File).type }))
     })
 
     for (const fmt of DOCUMENT_FORMATS) {

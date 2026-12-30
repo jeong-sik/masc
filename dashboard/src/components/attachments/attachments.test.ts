@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { storedUpload } from '../../test-support/attachment-upload'
 import { readFileSync } from 'node:fs'
 import { performance as timing, PerformanceObserver } from 'node:perf_hooks'
 import { resolve } from 'node:path'
@@ -227,11 +228,8 @@ describe('attachment validation & boundary decoders', () => {
   it('uploads raw binary to POST /api/v1/attachments with Content-Type, encoded X-Filename, and cookie + CSRF auth', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'att-csrf-123' })
     const ref = makeAttachmentRef({ filename: '화면캡처.png' })
-    const fetchMock = vi.fn<typeof fetch>(async () =>
-      new Response(JSON.stringify({ ok: true, data: ref }), {
-        status: 201,
-        headers: { 'Content-Type': 'application/json' },
-      }),
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) =>
+      init?.method === 'POST' ? storedUpload(init, ref) : new Response(null, { status: 404 }),
     )
     const file = new File([PNG_BYTES], '화면캡처.png', { type: 'image/png' })
     const res = await uploadAttachment(file, { fetchImpl: fetchMock })
@@ -256,7 +254,9 @@ describe('attachment validation & boundary decoders', () => {
         return Response.json({ ok: true, data: { max_bytes: 40, max_video_bytes: 60 } })
       }
       sent.push(String(url))
-      return Response.json({ ok: true, data: makeAttachmentRef() }, { status: 201 })
+      const video = init.body instanceof Blob && init.body.type === 'video/mp4'
+      return storedUpload(init, { attachment_id: ATT_ID_A,
+        mime_type: video ? 'video/mp4' : 'application/pdf', kind: video ? 'video' : 'document' })
     })
     const upload = async (name: string, type: string, bytes: number) => {
       const result = await uploadAttachment(new File([new Uint8Array(bytes)], name, { type }), { fetchImpl })

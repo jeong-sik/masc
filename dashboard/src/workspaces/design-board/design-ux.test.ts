@@ -1,5 +1,6 @@
 // Unit and interaction tests for Design Board UX quick wins.
 
+import { storedUpload } from '../../test-support/attachment-upload'
 import { signal } from '@preact/signals-react'
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -248,7 +249,10 @@ describe('design-board UX interactions', () => {
       }
       const path = new URL(url, 'https://dashboard.invalid').pathname
       if (path === '/api/v1/attachments/limits') return Response.json({ data: { max_bytes: 4096, max_video_bytes: 4096 } })
-      if (path === '/api/v1/attachments') { options?.onUpload?.(init?.body); return Response.json(attachment) }
+      if (path === '/api/v1/attachments') {
+        options?.onUpload?.(init?.body)
+        return storedUpload(init, { ...attachment, kind: 'image' })
+      }
       if (path === '/api/v1/keepers/chat/stream') {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>
         options?.onChat?.(body)

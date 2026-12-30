@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { storedUpload } from '../../test-support/attachment-upload'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest'
 import { html } from '../../lib/html'
@@ -32,24 +33,10 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-function makeAttachmentResponse(sha: string, width = 320, height = 200): Response {
-  const id = `att_${sha}`
-  return jsonResponse({
-    ok: true,
-    data: {
-      id,
-      attachment_id: id,
-      sha256: sha,
-      url: `/api/v1/attachments/${id}`,
-      mime_type: 'image/png',
-      kind: 'image',
-      bytes: PNG_BYTES.byteLength,
-      width,
-      height,
-      origin: 'user_upload',
-      retention: 'durable',
-    },
-  }, 201)
+function makeAttachmentResponse(init: RequestInit | undefined, sha: string, width = 320, height = 200): Response {
+  return storedUpload(init, {
+    attachment_id: `att_${sha}`, mime_type: 'image/png', kind: 'image', width, height,
+  })
 }
 
 async function flushUi(ticks = 6): Promise<void> {
@@ -101,7 +88,7 @@ function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response>
     const url = String(input)
     if (url === '/api/v1/attachments' && init?.method === 'POST') {
       if (uploadHandler) return uploadHandler(init)
-      return makeAttachmentResponse(VALID_SHA)
+      return makeAttachmentResponse(init, VALID_SHA)
     }
     if (isPublishedArtifactsListGqlUrl(url)) {
       return jsonResponse(makePublishedArtifactsListingGqlEnvelope({
@@ -414,10 +401,10 @@ describe('WikiTab authoring productivity UX', () => {
     const sha1 = '1'.repeat(64)
     const sha2 = '2'.repeat(64)
     let uploadCallCount = 0
-    const fetchMock = makeWikiMocks(() => {
+    const fetchMock = makeWikiMocks(init => {
       uploadCallCount += 1
       const sha = uploadCallCount === 1 ? sha1 : sha2
-      return makeAttachmentResponse(sha, 100, 100)
+      return makeAttachmentResponse(init, sha, 100, 100)
     })
     globalThis.fetch = fetchMock
     const textarea = await enterWikiEditor()

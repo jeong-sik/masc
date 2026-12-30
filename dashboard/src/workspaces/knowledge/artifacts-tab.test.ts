@@ -1510,10 +1510,10 @@ describe('ArtifactsTab external sharing', () => {
         publishing = true
         await pause('receipt')
         return jsonResponse({
-          status: 'published', already_current: sameRevision,
+          status: 'published', already_current: sameRevision, artifact: published, draft_revision: 1,
           base_publication: published.revision, base_sha256: published.body._blob.sha256,
           rev: 1, target, next_request_id: '01950000-0000-7000-8000-0000000000e2',
-        }, 201)
+        }, sameRevision ? 200 : 201)
       }
       if (url.includes(`/api/v1/artifact-drafts/${idA}`)) {
         await pause('draft')

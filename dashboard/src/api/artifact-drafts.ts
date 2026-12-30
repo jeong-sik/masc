@@ -289,10 +289,17 @@ export interface DraftDiscussionResponse {
   readonly mention_deliveries: readonly DraftMentionReceipt[]
 }
 
+export interface DraftPublicationRecovery {
+  readonly target: DraftTarget
+  readonly draft_revision: number
+  readonly recover_publication: number
+}
+
 export type DraftPublishResult =
   | {
       readonly status: 'published'
       readonly already_current: boolean
+      readonly draft_revision: number
       readonly base_publication: number
       readonly base_sha256: string
       readonly rev: number
@@ -300,9 +307,8 @@ export type DraftPublishResult =
       readonly next_request_id: string
     }
   | { readonly status: 'publication_moved'; readonly latest: number; readonly message: string }
-  | { readonly status: 'base_uncertain'; readonly publication: number; readonly message: string }
+  | { readonly status: 'base_uncertain'; readonly recovery: DraftPublicationRecovery; readonly message: string }
   | { readonly status: 'generation_changed'; readonly target: DraftTarget; readonly message: string }
-  | { readonly status: 'error'; readonly message: string }
 
 export type DraftDiscussionCommand =
   | { readonly kind: 'comment'; readonly anchor: DraftAnchor; readonly body: string; readonly proposal?: string }
@@ -1441,63 +1447,76 @@ export async function publishArtifactDraft(
   payload: {
     readonly target: DraftTarget
     readonly draft_revision: number
+    readonly recover_publication?: number
     readonly title?: string
     readonly summary?: string
   },
   signal?: AbortSignal,
 ): Promise<Result<DraftPublishResult, ApiError>> {
-  const res = await apiMutate<unknown>(
+  const res = await apiMutate<{ status: number; body: unknown }>(
     'POST',
     `/api/v1/artifact-drafts/${encodeURIComponent(artifactId)}/publications`,
     payload,
-    { signal },
+    { signal, decode: (body, status) => ({ body, status }) },
   )
-  const raw = res.ok ? res.value : res.error.body
-  if (isRecord(raw)) {
-    if (raw.status === 'published') {
-      const target = decodeTarget(raw.target)
-      const base_publication = asSafeInt(raw.base_publication)
-      const base_sha256 = asStr(raw.base_sha256)
-      const rev = asSafeInt(raw.rev)
-      if (target && base_publication !== null && base_sha256 && rev !== null) {
+  const raw = res.ok ? res.value.body : res.error.body
+  const target = isRecord(raw) ? decodeTarget(raw.target) : null
+  const sameDraft = target?.artifact_id === artifactId && payload.target.artifact_id === artifactId
+    && target.generation === payload.target.generation
+  const samePublication = (revision: number) =>
+    payload.recover_publication === undefined || revision === payload.recover_publication
+
+  if (!res.ok) {
+    if (!isRecord(raw)) return res
+    const message = asStr(raw.error)
+    if (!message?.trim()) return res
+    if (res.error.status === 409 && raw.status === 'publication_moved' && raw.code === 'publication_moved') {
+      const latest = asCount(raw.latest)
+      if (latest) return ok({ status: 'publication_moved', latest, message })
+    }
+    if (res.error.status === 503 && raw.status === 'base_uncertain' && raw.code === 'base_uncertain'
+      && sameDraft && target && raw.draft_revision === payload.draft_revision) {
+      const publication = asCount(raw.publication)
+      if (publication && samePublication(publication)) {
         return ok({
-          status: 'published',
-          already_current: raw.already_current === true,
-          base_publication,
-          base_sha256,
-          rev,
-          target,
-          next_request_id: asStr(raw.next_request_id) ?? generateUuidV7(),
+          status: 'base_uncertain',
+          recovery: { target, draft_revision: payload.draft_revision, recover_publication: publication },
+          message: `r${publication} 발행은 끝났지만 초안의 기준 버전을 확인하지 못했습니다.`,
         })
       }
-    }
-    if (raw.status === 'publication_moved') {
-      return ok({
-        status: 'publication_moved',
-        latest: asSafeInt(raw.latest) ?? 0,
-        message: asStr(raw.error) ?? '외부에서 새 리비전이 발행되었습니다.',
-      })
     }
     if (raw.status === 'base_uncertain') {
-      return ok({
-        status: 'base_uncertain',
-        publication: asSafeInt(raw.publication) ?? 0,
-        message: asStr(raw.error) ?? '발행은 완료되었지만 초안 기준 갱신이 불확실합니다. 재시도해 복구하세요.',
-      })
+      return err(decodeFailed('발행이 반영됐을 수 있습니다. 공개 문서의 이력과 초안 버전을 확인하세요.'))
     }
-    if (raw.status === 'generation_changed') {
-      const target = decodeTarget(raw.target)
-      if (target) {
-        return ok({
-          status: 'generation_changed',
-          target,
-          message: asStr(raw.error) ?? '초안 세대가 변경되었습니다. 다시 열어주세요.',
-        })
-      }
+    if (res.error.status === 409 && raw.status === 'generation_changed' && raw.code === 'draft_generation_changed'
+      && target?.artifact_id === artifactId && target.generation !== payload.target.generation) {
+      return ok({ status: 'generation_changed', target, message })
     }
+    return res
   }
-  if (!res.ok) return res
-  return ok({ status: 'error', message: '산출물 발행 응답을 해석할 수 없습니다.' })
+  const invalid = () => err(decodeFailed('이 요청의 발행 결과를 확인할 수 없습니다. 공개 문서의 이력을 확인하세요.'))
+  if (!isRecord(raw) || raw.status !== 'published' || !sameDraft || !target
+    || typeof raw.already_current !== 'boolean' || res.value.status !== (raw.already_current ? 200 : 201)
+    || raw.draft_revision !== payload.draft_revision || !isCanonicalUuidV7(raw.next_request_id)
+    || raw.error !== undefined || raw.errors !== undefined || (raw.ok !== undefined && raw.ok !== true)) return invalid()
+  const base_publication = asCount(raw.base_publication)
+  const rev = asCount(raw.rev)
+  const artifact = raw.artifact
+  if (!base_publication || !samePublication(base_publication) || !isWorkspaceMediaSha256(raw.base_sha256)
+    || rev === null || rev < payload.draft_revision || !isRecord(artifact)
+    || artifact.id !== artifactId || artifact.revision !== base_publication || artifact.format !== 'markdown'
+    || !isRecord(artifact.body) || !isRecord(artifact.body._blob)
+    || artifact.body._blob.sha256 !== raw.base_sha256) return invalid()
+  return ok({
+    status: 'published',
+    already_current: raw.already_current,
+    draft_revision: payload.draft_revision,
+    base_publication,
+    base_sha256: raw.base_sha256,
+    rev,
+    target,
+    next_request_id: raw.next_request_id,
+  })
 }
 
 function extractStructuredErrorDetails(error: ApiError): {

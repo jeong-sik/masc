@@ -63,6 +63,7 @@ import {
   type DraftExportReceipt,
   type DraftFullView,
   type DraftMentionReceipt,
+  type DraftPublicationRecovery,
   type DraftThread,
   type MentionDeliveryStatus,
 } from '../../api/artifact-drafts'
@@ -520,10 +521,11 @@ export function ArtifactDraftEditor({
 
   // Publish state
   const [publishing, setPublishing] = useState(false)
+  const publishInFlight = useRef(false)
   const [publishNotice, setPublishNotice] = useState<
     | null
     | { readonly kind: 'moved'; readonly latest: number; readonly message: string }
-    | { readonly kind: 'base_uncertain'; readonly publication: number; readonly message: string }
+    | { readonly kind: 'base_uncertain'; readonly recovery: DraftPublicationRecovery; readonly message: string }
     | { readonly kind: 'error'; readonly message: string }
   >(null)
 
@@ -565,9 +567,12 @@ export function ArtifactDraftEditor({
       && cur.target.generation === next.target.generation
     if (cur && sameDraft && cur.rev > next.rev) return
     // Exports append to the ledger without advancing the draft revision.
-    const view = cur && sameDraft && cur.exports && cur.exports.length > (next.exports?.length ?? 0)
+    let view = cur && sameDraft && cur.exports && cur.exports.length > (next.exports?.length ?? 0)
       ? { ...next, exports: cur.exports }
       : next
+    if (cur && sameDraft && cur.base_publication > view.base_publication) {
+      view = { ...view, base_publication: cur.base_publication, base_sha256: cur.base_sha256 }
+    }
     draftRef.current = view
     setDraft(view)
   }, [])
@@ -1281,20 +1286,30 @@ export function ArtifactDraftEditor({
     }
   }, [commentTargetBlockId, commentQuote, commentBody, commentProposal, draft, runDiscussion])
 
-  const handlePublish = useCallback(async () => {
+  const handlePublish = useCallback(async (recovery?: DraftPublicationRecovery) => {
     const cur = draftRef.current
-    if (!cur) return
+    if (!cur || cur.target.artifact_id !== artifactId || publishInFlight.current || savingRef.current
+      || mediaUpload.uploading || Object.keys(dirtyRef.current).length > 0) return
+    if (recovery && (recovery.target.artifact_id !== artifactId
+      || recovery.target.generation !== cur.target.generation)) {
+      setPublishNotice({ kind: 'error', message: '초안 세대가 바뀌어 이전 발행 기록의 복구를 중단했습니다.' })
+      return
+    }
+    publishInFlight.current = true
     setPublishing(true)
     setPublishNotice(null)
     try {
-      const res = await publishArtifactDraft(artifactId, {
-        target: cur.target,
-        draft_revision: cur.rev,
+      const res = await publishArtifactDraft(artifactId, recovery ?? {
+        target: cur.target, draft_revision: cur.rev,
       })
       // The catalog belongs to the session, even if the reader has already
       // closed this editor. Only a live editor can sync or switch revisions.
-      if (res.ok && res.value.status === 'published') onRefreshPublishedList?.()
-      if (!mountedRef.current) return
+      if (res.ok && (res.value.status === 'published' || res.value.status === 'base_uncertain')) {
+        onRefreshPublishedList?.()
+      }
+      const latest = draftRef.current
+      if (!mountedRef.current || latest?.target.artifact_id !== artifactId
+        || latest.target.generation !== cur.target.generation) return
       if (!res.ok) {
         setPublishNotice({ kind: 'error', message: res.error.message })
         return
@@ -1302,12 +1317,12 @@ export function ArtifactDraftEditor({
       const outcome = res.value
       switch (outcome.status) {
         case 'published':
+          // A peer may have edited since the rendered snapshot. Only a read
+          // supplies the newer blocks, so sync from the revision on screen.
           applyDraftView({
-            ...cur,
-            target: outcome.target,
+            ...latest,
             base_publication: outcome.base_publication,
             base_sha256: outcome.base_sha256,
-            rev: outcome.rev,
             next_request_id: outcome.next_request_id,
           })
           pushShellToast(
@@ -1317,26 +1332,28 @@ export function ArtifactDraftEditor({
             'success',
           )
           await syncFromServer()
-          if (mountedRef.current) onPublished?.(outcome.base_publication)
+          if (mountedRef.current && draftRef.current?.target.generation === cur.target.generation
+            && draftRef.current.target.artifact_id === artifactId
+            && draftRef.current.base_publication === outcome.base_publication) {
+            onPublished?.(outcome.base_publication)
+          }
           break
         case 'publication_moved':
           setPublishNotice({ kind: 'moved', latest: outcome.latest, message: outcome.message })
           break
         case 'base_uncertain':
-          setPublishNotice({ kind: 'base_uncertain', publication: outcome.publication, message: outcome.message })
+          setPublishNotice({ kind: 'base_uncertain', recovery: outcome.recovery, message: outcome.message })
           break
         case 'generation_changed':
           setPublishNotice({ kind: 'error', message: outcome.message })
           await loadOrOpen()
           break
-        case 'error':
-          setPublishNotice({ kind: 'error', message: outcome.message })
-          break
       }
     } finally {
+      publishInFlight.current = false
       if (mountedRef.current) setPublishing(false)
     }
-  }, [artifactId, applyDraftView, loadOrOpen, onPublished, onRefreshPublishedList, syncFromServer])
+  }, [artifactId, applyDraftView, loadOrOpen, mediaUpload.uploading, onPublished, onRefreshPublishedList, syncFromServer])
 
   const handleExport = useCallback(async (format: DraftExportFormat) => {
     const cur = draftRef.current
@@ -1569,8 +1586,10 @@ export function ArtifactDraftEditor({
           <button
             type="button"
             className="btn-primary kn-btn-compact"
-            disabled=${publishing || hasDirty}
-            title=${hasDirty ? '먼저 미저장 블록을 저장하세요' : '현재 초안 리비전을 산출물로 발행'}
+            disabled=${publishing || hasDirty || saving || mediaUpload.uploading || publishNotice?.kind === 'base_uncertain'}
+            title=${publishNotice?.kind === 'base_uncertain'
+              ? '기존 발행 기록을 먼저 확인하세요.'
+              : hasDirty ? '먼저 미저장 블록을 저장하세요' : '현재 초안 리비전을 산출물로 발행'}
             onClick=${() => void handlePublish()}
             data-testid="artifact-draft-publish-btn"
           >
@@ -1676,9 +1695,10 @@ export function ArtifactDraftEditor({
               type="button"
               className="btn-primary kn-btn-compact"
               data-testid="artifact-draft-publish-retry"
-              onClick=${() => void handlePublish()}
+              disabled=${publishing || hasDirty || saving || mediaUpload.uploading}
+              onClick=${() => void handlePublish(publishNotice.recovery)}
             >
-              재시도 (멱등 복구)
+              발행 r${publishNotice.recovery.recover_publication} 기록 복구
             </button>
           `}
         </div>

@@ -101,6 +101,23 @@ async function checkContextMenu(page, app, { note, directory }) {
     assert.equal(await name(), before)
   }
   await page.setViewportSize({ width: 1440, height: 900 })
+  // A fret that is being typed waits for the menu. It goes in once a field outside is
+  // pressed, and that field then has the focus.
+  const el = key => app.locator('[data-el=' + key + ']'), before = await name()
+  await note(0).click()
+  await page.keyboard.press('i')
+  await note(0).click()
+  await page.keyboard.press('7')
+  await note(0).click({ button: 'right' })
+  await menu.waitFor()
+  assert.equal(await name(), before)
+  await el('velocity').click()
+  await menu.waitFor({ state: 'hidden' })
+  assert.notEqual(await name(), before)
+  assert(await el('velocity').evaluate(field => field === document.activeElement))
+  await el('undo').click()
+  assert.equal(await name(), before)
+  await el('cancelProperties').click()
 }
 
 // Two versions of a bar change places in the score and stay within reach on a phone.

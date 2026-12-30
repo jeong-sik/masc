@@ -1,6 +1,6 @@
 open Alcotest
 
-(* The panel split in Panel_fanout keys entirely on [is_official_client]: a true
+(* The panel split in Panel_model_call keys entirely on [is_official_client]: a true
    sends the panelist to the spawn path, a false sends it to build_agent. Before
    this existed, official-client panelists reached build_agent, failed provider
    resolution, and never answered — a panel made only of them ended in
@@ -8,7 +8,7 @@ open Alcotest
    silently empty.
 
    Pinning the predicate alone would not notice the split being dropped from
-   panel_fanout.ml, so the last test drives Panel_fanout.run for real and judges
+   panel_model_call.ml, so the last test drives Panel_model_call.run for real and judges
    by whether the client process was spawned, not by what the error said.
 
    The repo seed has its claude_code provider commented out, so the fixture
@@ -136,29 +136,23 @@ let test_unknown_runtime_is_not_claimed_by_the_spawn_path () =
     | Ok _ -> fail "unknown runtime answered")
 ;;
 
-let panel_group models : Panel_policy.panel_group =
-  { models
-  ; label = ""
-  ; system_prompt = "Answer in one word."
-  ; web_tools = false
-  ; max_output_tokens = None
-        ; timeout_s = None
-  }
+let model order : Panel_seat_graph.model =
+  { order; instructions = "Answer in one word."; web_tools = false
+  ; max_output_tokens = None; timeout_s = None }
 ;;
 
 (* Judged by the marker, not by the error text. The stub CLI emits no result
    event, so this panelist fails either way — what separates "routed to the
    spawn path" from "routed to build_agent" is whether the client ran at all.
-   Delete the official branch in panel_fanout.ml and the marker stops
+   Delete the official branch in panel_model_call.ml and the marker stops
    appearing. *)
 let test_official_client_panelist_reaches_its_client () =
   let base_dir = Filename.temp_dir "panel-official-client-run" "" in
   let marker = Filename.concat base_dir "spawned" in
   let claude_cli = Filename.concat base_dir "stub-claude" in
-  let observed_trace = ref None in
   write_file ~path:claude_cli ~perm:0o700 (stub_cli_script ~marker);
   with_initialized_runtime ~claude_cli (fun () ->
-    let outcomes =
+    let call =
       Eio_main.run (fun env ->
         Eio_context.set_env env;
         Eio.Switch.run (fun sw ->
@@ -168,34 +162,23 @@ let test_official_client_panelist_reaches_its_client () =
             ~mono_clock:(Eio.Stdenv.mono_clock env)
             ~sw
             (fun () ->
-               Masc.Panel_fanout.run
+               Masc.Panel_model_call.run
                  ~base_dir
                  ~sw
                  ~net:(Eio.Stdenv.net env)
-                 ~groups:[ panel_group [ official_client_order ] ]
-                 ~prompt:"ping"
-                 ~on_tool_trace:(fun trace -> observed_trace := Some trace)
-                 ())))
+                 ~id:"reader" ~model:(model official_client_order)
+                 ~prompt:"ping")))
     in
     check bool "the official client was executed" true (Sys.file_exists marker);
-    (* One declared panelist stays one reported outcome. A panelist dropped
-       rather than run is the failure mode that survives a quorum. *)
-    check int "the panelist is accounted for in the outcomes" 1 (List.length outcomes);
-    match !observed_trace with
-    | Some
-        { Panel_types.observed_actors = []
-        ; events = []
-        ; dropped_events = 0
-        ; gaps =
-            [ { actor = Panel_types.Panel_actor actor
-              ; reason = Panel_types.Official_client_uninstrumented
-              }
-            ]
-        } ->
-      check string "official-client trace gap names the actor"
-        official_client_order actor
-    | Some _ -> fail "official-client execution must publish one explicit trace gap"
-    | None -> fail "official-client execution did not publish Tool trace coverage")
+    (match call.outcome with
+     | Panel_types.Failed failure -> check string "failed node" "reader" failure.failed_model
+     | Panel_types.Answered _ -> fail "a stub with no result cannot supply an answer");
+    match call.traces with
+    | [ { Panel_types.observed_actors = []; events = []; dropped_events = 0
+        ; gaps = [ { actor = Panel_types.Panel_actor actor
+                   ; reason = Panel_types.Official_client_uninstrumented } ] } ] ->
+      check string "official-client trace gap names the node" "reader" actor
+    | _ -> fail "official-client execution must publish one explicit trace gap")
 ;;
 
 (* A judge seat is routed by the same predicate as a panel seat. Judged by the
@@ -210,7 +193,7 @@ let test_official_client_judge_reaches_its_client () =
   let observed_trace = ref None in
   let actor =
     Panel_types.Judge_actor
-      { role = Panel_types.Single; identity = official_client_order }
+      { role = (Panel_types.Comparison "review"); identity = official_client_order }
   in
   write_file ~path:claude_cli ~perm:0o700 (stub_cli_script ~marker);
   with_initialized_runtime ~claude_cli (fun () ->
@@ -831,7 +814,7 @@ let run_single_judge ~base_dir ~route ~on_route =
       ~question:"ping"
       ~panel:sample_panel
       ~web_tools:false
-      ~seat_route:(Panel_types.Single, on_route)
+      ~seat_route:((Panel_types.Comparison "review"), on_route)
       ())
 ;;
 
@@ -858,7 +841,7 @@ let test_judge_lane_walks_candidates_in_order () =
      | Error _ -> ());
     match !recorded with
     | Some
-        { Panel_types.seat = Panel_types.Judge_seat Panel_types.Single
+        { Panel_types.seat = Panel_types.Judge_seat (Panel_types.Comparison "review")
         ; route
         ; answered_by = None
         ; failed_attempts
@@ -883,33 +866,23 @@ let test_panel_lane_walks_candidates_in_order () =
   let claude_cli = Filename.concat base_dir "stub-claude" in
   write_file ~path:claude_cli ~perm:0o700 (appending_cli_script ~log);
   with_initialized_runtime ~claude_cli (fun () ->
-    let run_panel route on_routes =
+    let run_panel order =
       with_eio (fun ~sw ~net ->
-        Masc.Panel_fanout.run
-          ~base_dir
-          ~sw
-          ~net
-          ~groups:[ panel_group [ route ] ]
-          ~prompt:"ping"
-          ~on_seat_routes:on_routes
-          ())
+        Masc.Panel_model_call.run ~base_dir ~sw ~net
+          ~id:"reader" ~model:(model order) ~prompt:"ping")
     in
-    let _baseline = run_panel official_client_order ignore in
+    let _baseline = run_panel official_client_order in
     let per_candidate = count_lines log in
     check bool "a one-candidate seat runs its client" true (per_candidate > 0);
-    let routes = ref [] in
-    let outcomes = run_panel judge_lane (fun seat_routes -> routes := seat_routes) in
+    let call = run_panel judge_lane in
     check int "both lane candidates ran their client" (3 * per_candidate) (count_lines log);
-    (match outcomes with
-     | [ Panel_types.Failed { failed_model; _ } ] ->
-       check string "the seat identity is the lane name" judge_lane failed_model
-     | other ->
-       failf "expected one failed seat, got [%s]"
-         (String.concat "; " (List.map Panel_types.show_panel_outcome other)));
-    match !routes with
-    | [ { Panel_types.seat = Panel_types.Panel_seat seat; answered_by = None; failed_attempts; _ } ]
-      ->
-      check string "the route names the seat" judge_lane seat;
+    (match call.outcome with
+     | Panel_types.Failed { failed_model; _ } -> check string "same node" "reader" failed_model
+     | other -> failf "expected failed call, got %s" (Panel_types.show_panel_outcome other));
+    match call.route with
+    | { Panel_types.seat = Panel_types.Panel_seat seat; route; answered_by = None; failed_attempts } ->
+      check string "the route names the node" "reader" seat;
+      check string "the order is separate" judge_lane route;
       check
         (list string)
         "candidates are tried in lane order"
@@ -917,45 +890,26 @@ let test_panel_lane_walks_candidates_in_order () =
         (List.map
            (fun (attempt : Panel_types.seat_attempt) -> attempt.attempt_runtime)
            failed_attempts)
-    | other ->
-      failf "expected one seat route, got [%s]"
-        (String.concat "; " (List.map Panel_types.show_seat_route other)))
+    | other -> failf "unexpected seat route: %s" (Panel_types.show_seat_route other))
 ;;
 
 (* A seat on a name no order has fails without an
    attempt, and says so in the typed reason rather than as a build error. *)
 let test_unknown_route_fails_without_an_attempt () =
   with_classification_runtime (fun () ->
-    let routes = ref [] in
-    let outcomes =
+    let call =
       with_eio (fun ~sw ~net ->
-        Masc.Panel_fanout.run
-          ~base_dir:(Filename.get_temp_dir_name ())
-          ~sw
-          ~net
-          ~groups:[ panel_group [ "nope.not-configured" ] ]
-          ~prompt:"ping"
-          ~on_seat_routes:(fun seat_routes -> routes := seat_routes)
-          ())
+        Masc.Panel_model_call.run ~base_dir:(Filename.get_temp_dir_name ()) ~sw ~net
+          ~id:"reader" ~model:(model "nope.not-configured") ~prompt:"ping")
     in
-    (match outcomes with
-     | [ Panel_types.Failed
-            { reason = Panel_types.Unknown_route "nope.not-configured"
-            ; usage
-            ; _
-            } ] ->
-       check bool "an unattempted seat burnt nothing"
-         true
-         (Panel_types.equal_usage usage Panel_types.not_invoked)
-     | other ->
-       failf "expected one Unknown_route failure, got [%s]"
-         (String.concat "; " (List.map Panel_types.show_panel_outcome other)));
-    match !routes with
-    | [ { Panel_types.route = "nope.not-configured"; answered_by = None; failed_attempts = []; _ } ]
-      -> ()
-    | other ->
-      failf "expected one unattempted seat route, got [%s]"
-        (String.concat "; " (List.map Panel_types.show_seat_route other)))
+    (match call.outcome with
+     | Panel_types.Failed { reason = Panel_types.Unknown_route "nope.not-configured"; usage; _ } ->
+         check bool "an unattempted seat burnt nothing" true
+           (Panel_types.equal_usage usage Panel_types.not_invoked)
+     | other -> failf "expected Unknown_route failure, got %s" (Panel_types.show_panel_outcome other));
+    match call.route with
+    | { Panel_types.route = "nope.not-configured"; answered_by = None; failed_attempts = []; _ } -> ()
+    | other -> failf "expected an unattempted route, got %s" (Panel_types.show_seat_route other))
 ;;
 
 (* The walk stops at the first answer and never calls a later candidate. *)

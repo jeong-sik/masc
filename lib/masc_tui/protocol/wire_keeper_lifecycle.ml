@@ -155,8 +155,9 @@ let decode_clear_failure ~keeper ~status body =
   let* detail = required_object_field body "detail" in
   match status, ok, disposition with
   | 400, false, "proven_pre_effect" ->
-      let* () = absent detail [ "official_client_session_cleared"; "cleared_message_count";
-                                "undecodable_checkpoint_removed" ] in
+      let* () = absent detail [ "official_client_session_cleared"; "official_client_session_clear";
+                                "cleared_message_count"; "undecodable_checkpoint_removed"; "recovery" ] in
+      let* () = if has_field detail "name" then require_string_value detail "name" keeper else Ok () in
       let* reason = required_nonblank_string body "error" in
       Ok (Rejected reason)
   | 500, false, ("proven_post_effect" | "effect_outcome_unknown") ->

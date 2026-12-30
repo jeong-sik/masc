@@ -111,7 +111,9 @@ export function clearFailure(body: unknown, status: number, keeper: string): Cle
   }
   const detail = body.detail
   if (status === 400 && body.effect_disposition === 'proven_pre_effect'
-    && !('official_client_session_cleared' in detail || 'cleared_message_count' in detail
+    && (!('name' in detail) || detail.name === keeper)
+    && !('official_client_session_cleared' in detail || 'official_client_session_clear' in detail
+      || 'cleared_message_count' in detail || 'recovery' in detail
       || 'undecodable_checkpoint_removed' in detail)) return 'refused'
   if (status !== 500 || detail.name !== keeper || detail.official_client_session_cleared !== true) return 'unconfirmed'
   if (body.effect_disposition === 'proven_post_effect') {

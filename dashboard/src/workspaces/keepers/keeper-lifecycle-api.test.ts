@@ -160,6 +160,8 @@ describe('Keeper control receipts', () => {
 
   it.each([
     [400, 'proven_pre_effect', 'alpha', /거절.*failed/, 0, undefined],
+    [400, 'proven_pre_effect', 'other', /결과 미확인/, 1, undefined],
+    [400, 'proven_pre_effect', 'alpha', /결과 미확인/, 1, 'restore_session_record'],
     [500, 'proven_post_effect', 'alpha', /재시도로 복구되지 않습니다.*백업/, 1, 'restore_session_record'],
     [500, 'proven_post_effect', 'alpha', /일시 정지 상태를 저장하지 못했습니다/, 1, 'check_paused_state'],
     [400, undefined, 'alpha', /결과 미확인/, 1, undefined],
@@ -172,7 +174,7 @@ describe('Keeper control receipts', () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       if (!String(input).endsWith('/clear')) return Response.json({}, { status: 404 })
       write()
-      const detail = disposition === 'proven_pre_effect' ? { name } : { name, official_client_session_cleared: true, recovery }
+      const detail = disposition === 'proven_pre_effect' ? { name, recovery } : { name, official_client_session_cleared: true, recovery }
       return Response.json({ ok: false, name: 'alpha', action: 'clear', effect_disposition: disposition, error: 'failed', detail }, { status })
     })
     const view = render(html`<${KeeperDebugCompanion} keeperName="alpha" ownership=${{ kind: 'operator' }}

@@ -12,7 +12,7 @@ import type { PictureAt } from './grounds.ts'
 import { fitOf, lookOf, ringOf, UNSAID_OF_WORDS } from './looks.ts'
 import { aloud, isUnseen, meansOf } from './means.ts'
 import { type Along, EMPTY, endOf, FILLS, FILLS_FROM_CONTENT, type Free, HUGS, type Inner, leadOf, NARROWEST, type Node, NOWHERE, type Placed, PLAINLY, type Run, type Screen, type Sides, type Size } from './screen.ts'
-import { acrossOf, alongOf, boundsOf, FLOW, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf, standsIn } from './sizes.ts'
+import { acrossOf, alongOf, boundsOf, FLOW, FREE, insetsOf, padOf, type Place, ratioOf, sitsIn, sizeOf, standsIn } from './sizes.ts'
 import { colourOf, edgeWidths, type Miss, px } from './styles.ts'
 import { tableOf } from './table.ts'
 import { goingWithWidth } from './widths.ts'
@@ -24,7 +24,7 @@ export interface Given { readonly frame: Frame; readonly pictureAt: PictureAt; r
 
 interface Holder { readonly at: Area; readonly edges: Sides; readonly hung: { readonly z: number; readonly order: number; readonly free: Free }[] }
 
-const LINE: Place = { among: 'line', x: 'start', y: 'baseline' }, FREE: Place = { among: 'free', x: 'start', y: 'start' }
+const LINE: Place = { among: 'line', x: 'start', y: 'baseline' }
 
 const isBlank = (kid: Kid): boolean => isWords(kid) && !kid.text.trim()
 const flipped = (along: Along): Along => (along === 'start' ? 'end' : along === 'end' ? 'start' : along)
@@ -76,7 +76,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     for (const [property, what] of UNSAID_OF_WORDS) if (style[property] !== undefined) unsay(what, box)
     const clamp = Number(style['-webkit-line-clamp']), dots = style['text-overflow'] === 'ellipsis', straight = style['text-wrap-mode'] === 'nowrap', isOver = rows === 1 && wide > room + 0.5
     // One line here can be two on the narrowest phone.
-    const breaks = !straight && !isOver && (rows > 1 || wide > room - (frame.width - NARROWEST)), isBalanced = breaks && rows <= MOST_BALANCED && style['text-wrap-style'] === 'balance'
+    const breaks = !straight && !isOver && (rows > 1 || wide > room - (frame.width - NARROWEST)), isBalanced = breaks && rows <= MOST_BALANCED && style['text-wrap-style'] === 'balance' && !runs.some(run => run.text.includes('\n'))
     if (breaks && style['text-wrap-style'] === 'pretty') unsay('no last line of one short word', box, 'Each line ends where the toolkit ends it.', 'approximated')
     return { is: 'words', runs, align: alignOf(style), rows, wide: tenth(wide), straight: straight || isOver, ...(isBalanced ? { balanced: true } : {}), byWord: style['word-break'] === 'keep-all', ...(clamp ? { mostRows: clamp } : straight && dots ? { mostRows: 1 } : {}) }
   }

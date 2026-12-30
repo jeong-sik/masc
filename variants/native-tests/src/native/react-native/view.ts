@@ -165,7 +165,9 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, sheet, c
   /** Its edges are told from inside the border of what holds it. */
   const freeOf = ({ from, node }: Free, { look: { edges } }: Pick<Node, 'look'>): Code => {
     const at = Object.fromEntries(PLACES.flatMap((side): readonly (readonly [string, Value])[] => { const far = from[side]; return far === undefined ? [] : [[side, 'px' in far ? far.px - (edges[side]?.width ?? 0) : `${Math.round(far.part * 10000) / 100}%`]] }))
-    return viewOf(node, { in: 'free', across: 'start', hugs: false }, { position: 'absolute', ...at })
+    // Between two sides it is that by itself.
+    const whole = ([['width', from.left && from.right], ['height', from.top && from.bottom]] as const).flatMap(([side, isBetween]) => (node[side].is === 'fill' && !isBetween ? [[side, '100%'] as const] : []))
+    return viewOf(node, { in: 'free', across: 'start', hugs: false }, { position: 'absolute', ...at, ...Object.fromEntries(whole) })
   }
 
   /** So much of a page as is easier to read under a name of its own has one. The fields that are in it are kept there. */

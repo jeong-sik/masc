@@ -1,10 +1,12 @@
 // What Compose calls the places where something can stand, and what tells the row,
 // the column or the grid around it how to set it there.
 import { fine, number } from '../code.ts'
-import type { Across, End, Node, Stack } from '../screen.ts'
+import { endOf, pushedBy } from '../ends.ts'
+import { baseOf } from '../rows.ts'
+import type { End, Node } from '../screen.ts'
 import { hasLine, isFill } from '../seen.ts'
 import { dp, type Links } from './code.ts'
-import { baseOf, partOf, type Place } from './room.ts'
+import { partOf, type Place } from './room.ts'
 
 export const ACROSS_ROW = { start: 'Top', center: 'CenterVertically', end: 'Bottom' } as const, ACROSS_COLUMN = { start: 'Start', center: 'CenterHorizontally', end: 'End' } as const
 export const ACROSS_FLEX = { start: 'Start', center: 'Center', end: 'End', stretch: 'Stretch', baseline: 'Baseline' } as const
@@ -12,11 +14,7 @@ export const ACROSS_FLEX = { start: 'Start', center: 'Center', end: 'End', stret
 const LOWER = '{ it.measuredHeight }'
 const X = { start: 'Start', center: 'Center', end: 'End' } as const, Y = { start: 'Top', center: 'Center', end: 'Bottom' } as const
 
-export const endOf = (at: Across): End => (at === 'center' || at === 'end' ? at : 'start')
-export const alongEnd = (along: Stack['along']): End => (along === 'center' || along === 'end' ? along : 'start')
 export const cornerOf = (x: End, y: End): string => `Alignment.${x === 'center' && y === 'center' ? 'Center' : Y[y] + X[x]}`
-/** Where something stands across, with what its margins take. */
-export const pushedBy = (low: boolean | undefined, high: boolean | undefined, usual: End): End => (low && high ? 'center' : low ? 'end' : high ? 'start' : usual)
 /** What tells the row, the column or the grid around it how to set it. */
 export const placedBy = (node: Node, { in: way, across, hugs }: Place, isSoft: boolean): Links => {
   const { width, height, self, pushes } = node, at = self ?? across

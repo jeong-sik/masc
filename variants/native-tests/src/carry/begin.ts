@@ -3,6 +3,7 @@
 import { picture } from '../compose.ts'
 import { typeFor } from '../native/code.ts'
 import { packageFor } from '../native/compose/code.ts'
+import { packageFor as pubFor, snaked } from '../native/flutter/code.ts'
 import { moduleFor } from '../native/swift/package.ts'
 import { attributeOf, isElement, nodesOf, partOf, written } from '../tree.ts'
 import { type Component, type Components, PAGE, partAt, withNeeds } from './components/part.ts'
@@ -47,7 +48,7 @@ export interface Begins {
 /** The page in an app: it scrolls by itself, and what is to happen where somebody taps is still to be written. */
 function inApps(name: string, parts: readonly Component[], files: ReadonlySet<string>): string[] {
   const screen = `${typeFor(name)}Screen`, isDrawn = files.has('react-native/drawings.ts'), part = parts.map(one => typeFor(one.name)).find(one => files.has(`swift/${one}.swift`))
-  const own = (what: string, folder: string, ending: string) => (part ? `Each part of the design is ${what} of its own, such as \`${part}\` in \`${folder}/${part}.${ending}\`, and the page shows them in use. ` : '')
+  const own = (what: string, folder: string, ending: string, file = part) => (part ? `Each part of the design is ${what} of its own, such as \`${part}\` in \`${folder}/${file}.${ending}\`, and the page shows them in use. ` : ''), pub = pubFor(name)
   const waits = (what: string, takes: string) => `Every \`${what}\`${part ? ` and every part that takes an \`${takes}\`` : ''} still waits for what it does.`
   return [
     '### On iOS, in SwiftUI',
@@ -62,6 +63,11 @@ function inApps(name: string, parts: readonly Component[], files: ReadonlySet<st
     `Put this folder into the app. The page keeps clear of the bars of the phone with \`react-native-safe-area-context\`, which needs its \`SafeAreaProvider\` around the app.${isDrawn ? ' Its drawings need \`react-native-svg\`.' : ''} The fonts are loaded once, before the first screen:`,
     fenced('tsx', ["import { useFonts } from 'expo-font'", `import { ${screen} } from './${name}/react-native/${screen}'`, `import { fontFiles } from './${name}/react-native/theme'`, '', 'const [loaded] = useFonts(fontFiles)', `return loaded ? <${screen} /> : null`]),
     `${own('a component', 'react-native', 'tsx')}${waits('Pressable', 'onPress')}`,
+    '### In Flutter',
+    'Put this folder into the app, which needs Flutter 3.47 or later, and name it in `pubspec.yaml` of the app. It brings its fonts and pictures.',
+    fenced('yaml', ['dependencies:', `  ${pub}:`, `    path: ${name}`]),
+    fenced('dart', [`import 'package:${pub}/${pub}.dart';`, '', `const ${screen}()`]),
+    `${own('a widget', 'lib/src', 'dart', part && snaked(part))}${waits('Press', 'onPressed')}`,
   ]
 }
 

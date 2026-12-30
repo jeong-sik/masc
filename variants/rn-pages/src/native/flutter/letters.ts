@@ -1,0 +1,324 @@
+// The Dart that sets the words of a design as a browser does. It goes with
+// every screen, beside design_views.dart.
+import { type Dart, made, quoted, written } from './code.ts'
+
+/** `ko`, `zh-Hant` or `en-US`, as Flutter has them. */
+function localeOf(lang: string): Dart {
+  const [language = '', ...more] = lang.split('-'), script = more.find(one => /^[A-Za-z]{4}$/.test(one)), country = more.find(one => /^(?:[A-Za-z]{2}|\d{3})$/.test(one))
+  if (!/^[A-Za-z]{2,3}$/.test(language)) return 'null'
+  if (script) return made('Locale.fromSubtags', { languageCode: quoted(language.toLowerCase()), scriptCode: quoted(script[0]!.toUpperCase() + script.slice(1).toLowerCase()), countryCode: country !== undefined && quoted(country.toUpperCase()) })
+  return made('Locale', {}, [quoted(language.toLowerCase()), ...(country ? [quoted(country.toUpperCase())] : [])])
+}
+/** `lang` is the language of the page, by which a phone chooses among the letters of a font. */
+export const lettersFor = (pack: string, lang: string): string => `// The words of the design, set as a browser sets them. This file goes with every screen of it.
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+
+import 'design_views.dart';
+
+/// The language of the design.
+${written(localeOf(lang), { before: 'const Locale? _language = ', after: ';', isConst: true }).join('\n')}
+
+/// The package that the fonts of the design are in.
+const _package = ${quoted(pack)};
+
+/// One font of the design, or that of the phone where it has no file. [others] are asked for the letters that it does not have.
+class Face {
+  const Face(this.family, {this.weight = 400, this.others = const []});
+
+  final String? family;
+  final int weight;
+  final List<String> others;
+}
+
+/// A number that a text shows, without a point where it needs none.
+String plain(double number) => number == number.truncateToDouble() ? number.toStringAsFixed(0) : '$number';
+
+/// How letters look. Those of a line stand in the middle of its height.
+TextStyle lettering(
+  Face face,
+  double size,
+  double line,
+  Color ink, {
+  double tracking = 0,
+  TextDecoration lined = TextDecoration.none,
+  Color? linedInk,
+  bool even = false,
+  bool italic = false,
+}) {
+  final family = face.family;
+  return TextStyle(
+    inherit: false,
+    color: ink,
+    fontFamily: family,
+    fontFamilyFallback: face.others.isEmpty ? null : face.others,
+    package: family == null ? null : _package,
+    // Each file of the design has one weight and looks like that by itself.
+    fontWeight: family == null ? FontWeight(face.weight) : null,
+    fontStyle: italic ? FontStyle.italic : FontStyle.normal,
+    fontSize: size,
+    letterSpacing: tracking,
+    textBaseline: TextBaseline.alphabetic,
+    height: line / size,
+    leadingDistribution: TextLeadingDistribution.even,
+    locale: _language,
+    fontFeatures: even ? const [FontFeature.tabularFigures()] : null,
+    decoration: lined,
+    decorationColor: linedInk,
+  );
+}
+
+/// Some words among others, with what is different about them.
+class Run {
+  const Run(
+    this.text, {
+    this.face,
+    this.size,
+    this.ink,
+    this.tracking,
+    this.lined,
+    this.linedInk,
+    this.even,
+    this.italic,
+    this.ground,
+    this.raised = 0,
+  });
+
+  final String text;
+  final Face? face;
+  final double? size;
+  final Color? ink;
+  final double? tracking;
+  final TextDecoration? lined;
+  final Color? linedInk;
+  final bool? even;
+  final bool? italic;
+
+  /// The colour behind them.
+  final Color? ground;
+
+  /// How far they stand above the line of the others.
+  final double raised;
+}
+
+const _wholes = r'\\p{Script=Hangul}\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}';
+
+/// Where Flutter ends a line inside of a word of Korean, Chinese or Japanese.
+final _inside = RegExp('(?<=[$_wholes])(?=[\\\\p{L}\\\\p{N}])|(?<=[\\\\p{L}\\\\p{N}])(?=[$_wholes])', unicode: true);
+
+/// Between two letters it keeps them in one line. Nobody sees it.
+const _joiner = '\\u{2060}';
+
+/// Words the way the design sets them. [even] gives all digits the same width, [straight] words never go on in a new
+/// line, [balanced] lines are about as long as each other, and without [byWord] a line can end after any letter of
+/// Korean, Chinese or Japanese. A [heading] is one for whoever hears it as well.
+class Words extends StatelessWidget {
+  const Words(
+    String this.text,
+    this.face, {
+    super.key,
+    required this.size,
+    required this.line,
+    required this.ink,
+    this.tracking = 0,
+    this.lined = TextDecoration.none,
+    this.linedInk,
+    this.even = false,
+    this.italic = false,
+    this.align = TextAlign.start,
+    this.rows,
+    this.straight = false,
+    this.balanced = false,
+    this.byWord = true,
+    this.heading = false,
+  }) : runs = const [];
+
+  /// Words of which some look different.
+  const Words.of(
+    this.runs,
+    this.face, {
+    super.key,
+    required this.size,
+    required this.line,
+    required this.ink,
+    this.tracking = 0,
+    this.lined = TextDecoration.none,
+    this.linedInk,
+    this.even = false,
+    this.italic = false,
+    this.align = TextAlign.start,
+    this.rows,
+    this.straight = false,
+    this.balanced = false,
+    this.byWord = true,
+    this.heading = false,
+  }) : text = null;
+
+  final String? text;
+  final List<Run> runs;
+  final Face face;
+  final double size;
+  final double line;
+  final Color ink;
+  final double tracking;
+  final TextDecoration lined;
+  final Color? linedInk;
+  final bool even;
+  final bool italic;
+  final TextAlign align;
+
+  /// No more lines than this. The last of them says that there is more.
+  final int? rows;
+  final bool straight;
+  final bool balanced;
+  final bool byWord;
+  final bool heading;
+
+  TextStyle _styleOf(Run run) => lettering(
+    run.face ?? face,
+    run.size ?? size,
+    line,
+    run.ink ?? ink,
+    tracking: run.tracking ?? tracking,
+    lined: run.lined ?? lined,
+    linedInk: run.linedInk ?? linedInk,
+    even: run.even ?? even,
+    italic: run.italic ?? italic,
+  ).copyWith(backgroundColor: run.ground);
+
+  @override
+  Widget build(BuildContext context) {
+    final text = this.text;
+    final runs = text == null ? this.runs : [Run(text)];
+    final all = runs.map((run) => run.text).join();
+    final joints = byWord && !straight ? {for (final found in _inside.allMatches(all)) found.start} : const <int>{};
+    // The largest letters say where the line is that all of them stand on.
+    var tallest = _styleOf(runs.first);
+    var from = 0;
+    final spans = <InlineSpan>[];
+    for (final run in runs) {
+      final style = _styleOf(run);
+      if (style.fontSize! > tallest.fontSize!) tallest = style;
+      final cuts = [for (var i = 0; i < run.text.length; i++) if (joints.contains(from + i)) i, run.text.length];
+      from += run.text.length;
+      var last = 0;
+      final pieces = <String>[];
+      for (final cut in cuts) {
+        pieces.add(run.text.substring(last, cut));
+        last = cut;
+      }
+      if (run.raised != 0) {
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: Transform.translate(
+              offset: Offset(0, -run.raised),
+              child: Text(run.text, style: style, textScaler: TextScaler.noScaling),
+            ),
+          ),
+        );
+      } else if (style.letterSpacing == 0) {
+        spans.add(TextSpan(text: pieces.join(_joiner), style: style));
+      } else {
+        // What nobody sees gets no room between it and the next letter.
+        spans.add(
+          TextSpan(
+            style: style,
+            children: [
+              for (final (i, piece) in pieces.indexed) ...[
+                if (i > 0) const TextSpan(text: _joiner, style: TextStyle(letterSpacing: 0)),
+                TextSpan(text: piece),
+              ],
+            ],
+          ),
+        );
+      }
+    }
+    final rows = this.rows;
+    Widget shown = Text.rich(
+      TextSpan(children: spans),
+      style: lettering(face, size, line, ink),
+      strutStyle: StrutStyle.fromTextStyle(tallest, forceStrutHeight: true),
+      textAlign: align,
+      softWrap: !straight,
+      overflow: rows == null ? TextOverflow.visible : TextOverflow.ellipsis,
+      maxLines: rows,
+      semanticsLabel: joints.isEmpty ? null : all,
+    );
+    if (straight) shown = _Straight(child: shown);
+    if (balanced) shown = _Balanced(align: align, line: MediaQuery.textScalerOf(context).scale(size) / size * line, child: shown);
+    return heading ? Semantics(header: true, child: shown) : shown;
+  }
+}
+
+/// One line needs all of its width, also where somebody asks for the least.
+class _Straight extends SingleChildRenderObjectWidget {
+  const _Straight({super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderStraight();
+}
+
+class _RenderStraight extends RenderProxyBox {
+  @override
+  double computeMinIntrinsicWidth(double height) => computeMaxIntrinsicWidth(height);
+}
+
+/// Has no line much shorter than the others.
+class _Balanced extends SingleChildRenderObjectWidget {
+  const _Balanced({required this.align, required this.line, super.child});
+
+  final TextAlign align;
+  final double line;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderBalanced((align: align, line: line));
+
+  @override
+  void updateRenderObject(BuildContext context, RenderObject renderObject) {
+    (renderObject as _RenderBalanced).how = (align: align, line: line);
+  }
+}
+
+class _RenderBalanced extends RenderFitted<({TextAlign align, double line})> {
+  _RenderBalanced(super.how);
+
+  /// A browser leaves more lines than this as they are.
+  static const _most = 6;
+
+  int _linesIn(double height) => (height / how.line).round();
+
+  @override
+  BoxConstraints roomIn(BoxConstraints constraints) {
+    final child = this.child;
+    if (child == null || !constraints.hasBoundedWidth) return constraints;
+    double highIn(double width) => child.getDryLayout(BoxConstraints(maxWidth: width)).height;
+    final high = highIn(constraints.maxWidth);
+    if (_linesIn(high) < 2 || _linesIn(high) > _most) return constraints;
+    var least = child.getMinIntrinsicWidth(double.infinity);
+    var most = constraints.maxWidth;
+    // The narrowest that needs no more lines.
+    while (most - least > 0.5) {
+      final width = (least + most) / 2;
+      if (highIn(width) > high + 0.5) {
+        least = width;
+      } else {
+        most = width;
+      }
+    }
+    return BoxConstraints(minHeight: constraints.minHeight, maxWidth: most, maxHeight: constraints.maxHeight);
+  }
+
+  @override
+  Size sizeOf(Size held, BoxConstraints constraints) =>
+      constraints.constrain(_linesIn(held.height) > 1 && constraints.hasBoundedWidth ? Size(constraints.maxWidth, held.height) : held);
+
+  @override
+  Offset placeOf(Size held, Size size) => Offset(switch (how.align) {
+    TextAlign.center => (size.width - held.width) / 2,
+    TextAlign.end || TextAlign.right => size.width - held.width,
+    _ => 0,
+  }, 0);
+}
+`

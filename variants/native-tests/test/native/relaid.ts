@@ -83,7 +83,10 @@ function sized(node: Node, way: Way, across: Across): string[] {
 const inset = (at: Inset, edge: Edge | undefined) => ('px' in at ? px(at.px - (edge?.width ?? 0)) : `${at.part * 100}%`)
 /** `turns` is left out where only the places are read: a page tells of what is turned by the box around it. */
 export function laidAgain(screen: Screen, turns: boolean): string {
-  const free = ({ from, node, held }: Free, z: number, edges: Edges = {}): string => element(node, 'free', 'start', [`position:${held ? 'fixed' : 'absolute'}`, `z-index:${z}`, ...Object.entries(from).map(([side, at]) => `${side}:${inset(at, edges[side as keyof Edges])}`)])
+  const free = ({ from, node, held }: Free, z: number, edges: Edges = {}): string => {
+    const { width, height } = node, whole = [...(width.is === 'fill' && !(from.left && from.right) ? ['width:100%'] : []), ...(height.is === 'fill' && !(from.top && from.bottom) ? ['height:100%'] : [])]
+    return element(node, 'free', 'start', [`position:${held ? 'fixed' : 'absolute'}`, `z-index:${z}`, ...whole, ...Object.entries(from).map(([side, at]) => `${side}:${inset(at, edges[side as keyof Edges])}`)])
+  }
   const inner = (node: Node): readonly [styles: string[], held: string] => {
     switch (node.is) {
       case 'row': case 'column': return [

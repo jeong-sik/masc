@@ -1,7 +1,8 @@
 // The room that something takes and what it keeps free, as links of a modifier,
 // and what can be seen of that.
 import { call, fine, number } from '../code.ts'
-import { type Across, NARROWEST, type Node, type Part, type Sides, type Stack, type Words } from '../screen.ts'
+import { canBreak, isBroken, isShared } from '../rows.ts'
+import { type Across, NARROWEST, type Node, type Part, type Sides, type Stack } from '../screen.ts'
 import { begins, isEmpty, isFill, isHighSeen, isOutlined, kidsOf } from '../seen.ts'
 import { dp, type Links } from './code.ts'
 
@@ -11,11 +12,6 @@ export interface Room { readonly w: number; readonly least: number; readonly h?:
 export interface Place { readonly in: 'column' | 'flex column' | 'row' | 'flex' | 'grid' | 'box' | 'free' | 'own'; readonly across: Across; readonly hugs: boolean; readonly alone?: true; readonly room?: Room }
 /** What there is inside of something. The narrowest phone is as wide as this frame times `narrow`. */
 export const roomIn = ({ at, pad, width, height }: Node, narrow: number): Pick<Place, 'room'> => (at ? { room: { w: at.w - pad.left - pad.right, least: at.w * (width.is === 'fixed' ? 1 : narrow) - pad.left - pad.right, ...(height.is === 'fixed' ? { h: at.h - pad.top - pad.bottom } : {}) } } : {})
-
-/** It has words that took more than one line, so its width was not its own to choose. */
-export const isBroken = (node: Node): boolean => (node.is === 'words' ? node.rows > 1 && !node.straight : node.width.is !== 'fixed' && kidsOf(node).some(isBroken))
-const hasBreak = (node: Words): boolean => !node.straight && /\s/.test(node.runs.map(run => run.text).join('').trim())
-const canBreak = (node: Node): boolean => (node.is === 'words' ? hasBreak(node) : node.width.is !== 'fixed' && kidsOf(node).some(canBreak))
 
 /** In a column whose things begin at one side it is not seen whether this is as wide as the column, so nothing is said of it. */
 export function isLoose(node: Node, { in: way, across, alone }: Place): boolean {
@@ -31,17 +27,6 @@ const isReached = (node: Node): boolean => node.height.is === 'hug' && (node.is 
   : node.is === 'column' ? node.least.height !== undefined && node.kids.some(kid => isFill(kid.height) && (node.kids.length > 1 || isHighSeen(kid)))
   : node.is === 'grid' && node.least.height !== undefined)
 
-/** Things above each other that share what is left of a height, some of them on top of what they need. In a Column they would all be as high as each other. */
-export const isHeaped = ({ is, kids }: Stack): boolean => { const all = kids.flatMap(kid => (isFill(kid.height) ? [kid.height.from] : [])); return is === 'column' && all.length > 1 && all.includes('content') }
-
-/** What it has before the room is shared. */
-export const baseOf = ({ width, pad, apart }: Node): 'content' | number | Part => { const from = isFill(width) ? width.from ?? 0 : 0, beside = apart.left + apart.right; return typeof from === 'number' ? Math.max(from, pad.left + pad.right) + beside : from }
-/** A Row asks one after the other what it takes, and shares what is left. In a browser things give way to each other, which only a FlexBox does as well. */
-export function isShared({ kids, wraps, along, gap }: Stack): boolean {
-  const grow = kids.flatMap(kid => (isFill(kid.width) ? [{ share: kid.width.share, base: baseOf(kid) }] : [])), [first] = grow, broken = kids.filter(kid => !isFill(kid.width) && isBroken(kid)).length, pushed = kids.some(({ pushes }) => pushes.left || pushes.right)
-  const isEven = grow.every(one => typeof one.base === 'number' && one.base === first!.base && (one.share === first!.share || !one.base))
-  return wraps !== undefined || (gap > 0 && (along === 'around' || along === 'evenly')) || kids.some(kid => kid.width.is === 'part' || (kid.width.is === 'fixed' && kid.width.gives)) || (grow.length > 1 && !isEven) || broken > 1 || (broken > 0 && (grow.length > 0 || pushed))
-}
 /** The one that waits until the others of a row have what they ask for, on this frame or on the narrowest phone. The last one does so by itself. */
 export function softIn({ kids, gap, at, pad, width }: Stack, frame: number): Node | undefined {
   if (kids.some(kid => isFill(kid.width) || kid.pushes.left || kid.pushes.right)) return undefined

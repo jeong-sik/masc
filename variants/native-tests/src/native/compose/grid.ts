@@ -1,10 +1,11 @@
 // A grid in the words of Compose, whose tracks are not all that a browser has.
 import { call, type Code, fine, number } from '../code.ts'
+import { endOf } from '../ends.ts'
 import { ungridded } from '../plain.ts'
 import { type Cell, FILLS, type Grid, type Node, type Row, type Track } from '../screen.ts'
 import type { Miss } from '../styles.ts'
 import { dp, type Links } from './code.ts'
-import { cornerOf, endOf } from './ends.ts'
+import { cornerOf } from './ends.ts'
 
 /** Lines that come more than twice are written once. */
 function again(lines: readonly string[]): string[] {

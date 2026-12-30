@@ -14,10 +14,13 @@ export const TICK = 13
 /** It is as high as it is wide, whatever room it has. */
 export const sideOf = ({ at }: Pick<Placed, 'at'>): number => (at ? Math.min(at.w, at.h) : TICK)
 
+/** The colour of a slider in a browser, where its page does not say one. Every toolkit has another. */
+const BLUE = '#0075ff'
+
 export const isField = ({ tag }: Pick<LayoutBox, 'tag'>): boolean => /^(input|select|textarea)$/.test(tag)
 export function fieldOf({ tag, attributes, style }: LayoutBox, miss: Miss): Omit<Field, keyof Placed> {
   const { min, max, step, value = '', placeholder = '' } = attributes, kind: FieldKind = tag === 'textarea' ? 'long text' : tag === 'select' ? 'choice' : KINDS[attributes['type'] ?? 'text'] ?? 'text', from = numberIn(min, FROM), to = numberIn(max, TO)
   if (kind === 'range' && step !== undefined && step !== 'any') miss('the steps of a slider', `On the page it moves by ${step} at a time, and here it stops anywhere.`, 'approximated')
-  const type = typeOf(style, undefined), accent = kind === 'check' || kind === 'one of' || kind === 'range' ? colourOf(attributes['accent-color']) : undefined
+  const type = typeOf(style, undefined), accent = kind === 'check' || kind === 'one of' ? colourOf(attributes['accent-color']) : kind === 'range' ? colourOf(attributes['accent-color']) ?? BLUE : undefined
   return { is: 'field', kind, type, value, hint: placeholder, hintInk: colourOf(attributes['placeholder-color']) ?? type.ink, on: attributes['checked'] !== undefined, ...(kind === 'range' && to > from ? { ends: [from, to] as const } : {}), ...(accent ? { accent } : {}) }
 }

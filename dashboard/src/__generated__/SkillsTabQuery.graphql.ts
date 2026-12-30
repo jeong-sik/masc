@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<494dd8547284c5113c1af6c73a3bfc3e>>
- * @relayHash a23111bcd9f2597a4068c0872b4d5e1f
+ * @generated SignedSource<<bb7aa5226bdbcfe5fc862520b0c0b685>>
+ * @relayHash 8068e970f3d275828f531ee70da4009a
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID e2d25c7784e3ddbb6fdf4744c2121d1bb9b948d53f621f20a93aa23817422c81
+// @relayRequestID 88638d813c49a10ccc8707daf2950390edd0a1a663560b2bb77c128a9a073592
 
 import { ConcreteRequest } from 'relay-runtime';
 export type SkillCatalogUnreadyState = "INVALID_WORKSPACE" | "NOT_REGISTERED" | "UNINITIALIZED" | "%future added value";
@@ -22,6 +22,13 @@ export type SkillsTabQuery$data = {
       readonly kind: SkillRejectionKind;
       readonly packageId: string | null | undefined;
       readonly sourceId: string;
+    }>;
+    readonly shadows: ReadonlyArray<{
+      readonly winner: {
+        readonly name: string;
+        readonly packageId: string;
+        readonly sourceId: string;
+      };
     }>;
     readonly snapshotRevision: string;
     readonly surfaces: ReadonlyArray<{
@@ -87,7 +94,18 @@ v2 = {
   "name": "packageId",
   "storageKey": null
 },
-v3 = {
+v3 = [
+  (v1/*:: as any*/),
+  (v2/*:: as any*/),
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "name",
+    "storageKey": null
+  }
+],
+v4 = {
   "alias": null,
   "args": null,
   "concreteType": "SkillReference",
@@ -102,17 +120,7 @@ v3 = {
       "kind": "LinkedField",
       "name": "identity",
       "plural": false,
-      "selections": [
-        (v1/*:: as any*/),
-        (v2/*:: as any*/),
-        {
-          "alias": null,
-          "args": null,
-          "kind": "ScalarField",
-          "name": "name",
-          "storageKey": null
-        }
-      ],
+      "selections": (v3/*:: as any*/),
       "storageKey": null
     },
     {
@@ -125,7 +133,7 @@ v3 = {
   ],
   "storageKey": null
 },
-v4 = [
+v5 = [
   {
     "alias": null,
     "args": null,
@@ -157,7 +165,7 @@ v4 = [
               {
                 "kind": "InlineFragment",
                 "selections": [
-                  (v3/*:: as any*/),
+                  (v4/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -172,7 +180,7 @@ v4 = [
               {
                 "kind": "InlineFragment",
                 "selections": [
-                  (v3/*:: as any*/),
+                  (v4/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -183,6 +191,27 @@ v4 = [
                 ],
                 "type": "SkillUnavailableSurface",
                 "abstractKey": null
+              }
+            ],
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "SkillShadow",
+            "kind": "LinkedField",
+            "name": "shadows",
+            "plural": true,
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "SkillIdentity",
+                "kind": "LinkedField",
+                "name": "winner",
+                "plural": false,
+                "selections": (v3/*:: as any*/),
+                "storageKey": null
               }
             ],
             "storageKey": null
@@ -242,7 +271,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "SkillsTabQuery",
-    "selections": (v4/*:: as any*/),
+    "selections": (v5/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -251,19 +280,19 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "SkillsTabQuery",
-    "selections": (v4/*:: as any*/)
+    "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "a23111bcd9f2597a4068c0872b4d5e1f",
-    "id": "e2d25c7784e3ddbb6fdf4744c2121d1bb9b948d53f621f20a93aa23817422c81",
+    "cacheID": "8068e970f3d275828f531ee70da4009a",
+    "id": "88638d813c49a10ccc8707daf2950390edd0a1a663560b2bb77c128a9a073592",
     "metadata": {},
     "name": "SkillsTabQuery",
     "operationKind": "query",
-    "text": "query SkillsTabQuery {\n  skills {\n    __typename\n    ... on SkillCatalogReady {\n      snapshotRevision\n      surfaces {\n        __typename\n        ... on SkillInstructionSurface {\n          reference {\n            identity {\n              sourceId\n              packageId\n              name\n            }\n            contentRevision\n          }\n          bodyBytes\n        }\n        ... on SkillUnavailableSurface {\n          reference {\n            identity {\n              sourceId\n              packageId\n              name\n            }\n            contentRevision\n          }\n          error\n        }\n      }\n      rejections {\n        sourceId\n        packageId\n        kind\n        diagnostics\n      }\n    }\n    ... on SkillCatalogUnready {\n      state\n    }\n  }\n}\n"
+    "text": "query SkillsTabQuery {\n  skills {\n    __typename\n    ... on SkillCatalogReady {\n      snapshotRevision\n      surfaces {\n        __typename\n        ... on SkillInstructionSurface {\n          reference {\n            identity {\n              sourceId\n              packageId\n              name\n            }\n            contentRevision\n          }\n          bodyBytes\n        }\n        ... on SkillUnavailableSurface {\n          reference {\n            identity {\n              sourceId\n              packageId\n              name\n            }\n            contentRevision\n          }\n          error\n        }\n      }\n      shadows {\n        winner {\n          sourceId\n          packageId\n          name\n        }\n      }\n      rejections {\n        sourceId\n        packageId\n        kind\n        diagnostics\n      }\n    }\n    ... on SkillCatalogUnready {\n      state\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "4f2400228bb4427e7545d82c7bef322a";
+(node as any).hash = "3707217d0198ace1b8068882df7dce92";
 
 export default node;

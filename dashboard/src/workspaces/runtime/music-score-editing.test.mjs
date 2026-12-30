@@ -262,3 +262,48 @@ it('sets a key by name from a bar to the end, and keeps it for bars that are add
   expect(sheet.sections).toEqual([{ startTick: 1920, endTick: 5760, tonic: 'G', scale: 'major', chord: null }])
   expect(notes).toEqual({ Lead: [[0, 64, 480], [1920, 66, 480]] })
 })
+
+it('plays a scale over and over in time, lights the fret that sounds, and stops for an edit of the song', async () => {
+  const players = []
+  const createPlayer = listener => {
+    const player = { listener, play: vi.fn(), change: vi.fn(), move() {}, stop: vi.fn(), close() {} }
+    players.push(player)
+    return player
+  }
+  const { host, field, edit, bar } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)])], { createPlayer })
+  const before = players.length
+  const drill = name => host.querySelector('[data-el=scalePractice] [data-scale=' + name + ']')
+  field('scales').click()
+  drill('tonic').value = 'A'
+  drill('scale').value = 'minor pentatonic'
+  drill('scale').dispatchEvent(new Event('change'))
+  expect(drill('tones').textContent).toBe('A C D E G')
+  expect(drill('place').selectedOptions[0].textContent).toContain('5–8프렛')
+  drill('run').click()
+  const player = players[before]
+  // A new speed while the bar is counted counts a whole bar again.
+  drill('faster').click()
+  expect(player.play).toHaveBeenCalledTimes(2)
+  expect(player.change).not.toHaveBeenCalled()
+  const [, wish, from] = player.play.mock.lastCall
+  expect([wish.metronome, wish.countIn, wish.repeat, from]).toEqual([true, true, { startTick: 0, endTick: 3840 }, 0])
+  const lit = () => [...host.querySelectorAll('[data-el=scalePractice] .is-sounding')].map(cell => [cell.dataset.string, cell.dataset.fret])
+  player.listener.place(250)
+  expect(lit()).toEqual([['6', '8']])
+  // A new speed goes on from the same note.
+  drill('faster').click()
+  expect(player.change).toHaveBeenCalledOnce()
+  expect(player.play).toHaveBeenCalledTimes(2)
+  // The player goes on after a change that failed. The exercise that it plays has to stop with the form.
+  player.stop.mockClear()
+  player.listener.failed(new Error('악기를 받지 못했습니다.'), true)
+  expect(player.stop).toHaveBeenCalled()
+  expect(drill('run').textContent).toBe('따라 치기')
+  drill('run').click()
+  player.stop.mockClear()
+  bar(2)
+  edit('cut').click()
+  expect(player.stop).toHaveBeenCalled()
+  expect(lit()).toEqual([])
+  expect(drill('run').textContent).toBe('따라 치기')
+})

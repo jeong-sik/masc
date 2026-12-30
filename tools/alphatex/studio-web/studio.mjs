@@ -151,7 +151,7 @@ export function mountStudio(host, bridge) {
         <output class="ms-position" data-el="time" aria-label="재생 위치 (마디.박)"></output>
         <span class="ms-tempo" data-el="meter" title="악보의 빠르기와 박자"></span><input data-el="seek" type="range" aria-label="재생 위치" min="0">
         <div class="ms-practice"><label>빠르기<select data-el="speed" aria-label="재생 빠르기"><option value="1">100%</option><option value=".9">90%</option><option value=".8">80%</option><option value=".7">70%</option><option value=".6">60%</option><option value=".5">50%</option></select></label>
-          <button data-el="metronome" aria-pressed="false">메트로놈</button><button data-el="countIn" aria-pressed="false" title="재생하기 전에 한 마디를 셉니다">한 마디 세기</button></div>
+          <button data-el="scales" title="음계를 골라 지판을 보며 메트로놈에 맞춰 칩니다">스케일 연습</button><button data-el="metronome" aria-pressed="false">메트로놈</button><button data-el="countIn" aria-pressed="false" title="재생하기 전에 한 마디를 셉니다">한 마디 세기</button></div>
         <div class="ms-loop"><button data-el="loop" aria-pressed="false">구간 반복</button>
           <label>A<input data-el="loopA" type="number" min="0" step=".25" value="0" aria-label="반복 시작 (4분음표)"></label>
           <label>B<input data-el="loopB" type="number" min=".25" step=".25" value="4" aria-label="반복 끝 (4분음표)"></label><span>박</span></div>
@@ -219,6 +219,7 @@ export function mountStudio(host, bridge) {
       </section>
       <div class="ms-collaboration">
         <details data-el="inputTools" hidden></details>
+        <details class="ms-scale-drill" data-el="scalePractice" hidden></details>
         <div data-el="composition"></div>
         <details class="ms-score-coach" data-el="coach" hidden></details>
         <details class="ms-arrange-panel" data-el="arrangePanel" hidden></details>
@@ -332,6 +333,7 @@ export function mountStudio(host, bridge) {
     },
   })
   function stopTake() {
+    notation.stopScales()
     samples.stop()
     takePlayer?.stop()
     proposals?.listening(null)
@@ -889,6 +891,12 @@ export function mountStudio(host, bridge) {
         'B · ' + reference.title + '의 비슷한 구간 듣는 중')
     },
     stopSample: samples.stop,
+    practice: {
+      quiet() { stop(false); notePlayer.stop() },
+      preview: note => previewNote({ velocity: insertionPoint().velocity, ...note }),
+      sound: () => soundAt(track(), track(), insertionPoint().tick),
+      fail,
+    },
     place: note => placeEntry(note.tick, note.pitch, insertionPoint().velocity, note.string),
     insert(note) {
       if (busy || !track() || sourceOnly()) return
@@ -2641,6 +2649,7 @@ export function mountStudio(host, bridge) {
     })
   }
   listen(ui.save, save)
+  listen(ui.scales, () => notation.openScales())
   listen(ui.copy, () => {
     const title = window.prompt('새 프로젝트 제목', song.title + ' (편집본)')?.trim()
     if (title) return operation(() => open({ op: 'save-as', ...body(), title }))

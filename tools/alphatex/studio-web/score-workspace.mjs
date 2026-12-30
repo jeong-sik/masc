@@ -5,6 +5,8 @@ import { scoreSurface } from './score-surface.mjs'
 import { scoreTools } from './score-tools.mjs'
 import { scoreEditBar } from './score-edit-bar.mjs'
 import { compositionPanel } from './composition-panel.mjs'
+import { scalePractice } from './scale-practice.mjs'
+import { activeKeys } from './score-numbered.mjs'
 import { scoreCoach } from './score-coach.mjs'
 import { keyOnward } from './section-keys.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
@@ -45,6 +47,7 @@ export function scoreWorkspace(ui, bridge, actions) {
     open: (id, signal) => bridge.command({ op: 'open', id }, signal),
     ask: bridge.arrangements?.question && bridge.keeperAccess ? coach.ask : undefined,
   })
+  const scales = scalePractice(ui.scalePractice, { createPlayer: bridge.createPlayer, ...actions.practice })
   let current, timing, pages, sounding
   // The bar that the cursor opens past the end is already in the key of the end.
   let drawn = {}
@@ -91,6 +94,7 @@ export function scoreWorkspace(ui, bridge, actions) {
       tools(null)
       editBar(null)
       compose.update(null)
+      scales.update(null)
       return
     }
     const { track, song, tick, view, playing } = state
@@ -102,6 +106,8 @@ export function scoreWorkspace(ui, bridge, actions) {
       sections: sheet?.sections ?? emptySections, values: [...ui.snap.options] }
     tools(current)
     editBar(current)
+    const key = activeKeys(song, current.sections).findLast(row => row.tick <= (state.range?.startTick ?? tick))
+    scales.update({ ...current, key: key && (key.fromFile || current.sections.includes(key.key)) ? key.key : null })
     if (view === 'score') drawScore()
     else hideScore()
     if (playing) position(tick, true)
@@ -115,6 +121,6 @@ export function scoreWorkspace(ui, bridge, actions) {
     sounding = selectionBar(current.song, tick, current.horizon)
     if (sounding) harmony({ ...sounding, firstBar: sounding.bar, lastBar: sounding.bar }, tick, true)
   }
-  return { draw, position, stringOf: surface.stringOf,
-    destroy() { releaseBelow(); compose.destroy(); coach.destroy(); surface.destroy() } }
+  return { draw, position, stringOf: surface.stringOf, openScales: scales.open, stopScales: scales.stop,
+    destroy() { releaseBelow(); scales.close(); compose.destroy(); coach.destroy(); surface.destroy() } }
 }

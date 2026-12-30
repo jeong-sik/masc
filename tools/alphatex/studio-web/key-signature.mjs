@@ -1,6 +1,7 @@
 // The sharps or flats that a key puts at the start of the staff, counted in
 // fifths from C: G major is 1, F major is -1.
 import { scaleOf } from './harmony.mjs'
+import { scaleLabel } from './scale-names.mjs'
 import { keyNames, parentScale } from './score-numbered.mjs'
 
 const sharps = ['F', 'C', 'G', 'D', 'A', 'E', 'B']
@@ -38,7 +39,7 @@ export function signsFor(fifths, before = 0) {
 const written = tonic => tonic.replace('b', '♭').replace('#', '♯')
 const count = fifths => fifths ? ' · ' + (fifths < 0 ? '♭' : '♯') + Math.abs(fifths) : ''
 export function keyLabel({ tonic, scale }) {
-  const mode = scale === 'major' ? '장조' : scale === 'minor' ? '단조' : ' ' + scale
+  const mode = scale === 'major' ? '장조' : scale === 'minor' ? '단조' : ' ' + scaleLabel(scale)
   return written(tonic) + mode
 }
 // Every major and minor key, those with few sharps or flats first.

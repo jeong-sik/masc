@@ -750,6 +750,13 @@ that remain readable, pending and eligible. A newly unreadable part can
 wait separately without blocking a readable sibling. A generation change
 clears the places and their order together.
 
+A fresh request that received only silence also waits for a tick. If
+that tick's input changes, a commit may observe those waiting subjects
+before the next tick can ask them. The waiting entries keep their order
+through such observations. At a tick the Curator separates the unchanged
+or unasked subjects from the changed ones only when both remain eligible.
+Taking the request consumes the saved turns, even on another silent reply.
+
 The Curator assigns each selected source once. To start a group it chooses
 one source to create the claim or conflict. Each additional member points
 directly to that creator's request-local fact ID with `join_new_claim` or

@@ -397,6 +397,37 @@ let test_withdrawal_keeps_waiting_evidence () =
     (start ~wake:N.Tick observed [5; 1; 3; 4])
 ;;
 
+let test_quiet_turns () =
+  let pending = [1; 2; 3] in
+  let quiet, pass = start (fresh ()) pending in
+  let quiet, _ = run quiet pass ~reply:(fun _ _ -> Heard []) in
+  let interrupt memory row =
+    let memory, tick = start ~wake:N.Tick memory pending in
+    let sent = facts [row] in
+    let memory, _ = accepted (N.input_changed memory tick ~sent ~affected:sent) in
+    let memory, pass = start memory pending in
+    Alcotest.(check bool) "commit spends no quiet turn" true (Option.is_none (N.next memory pass));
+    N.reconcile_pending memory ~pending:(facts pending)
+  in
+  let memory = interrupt (interrupt quiet 1) 2 in
+  let drive label expected (memory, pass) =
+    let _, sent = run memory pass ~reply:(fun _ _ -> Answered) in
+    check_batches label expected sent
+  in
+  let observed, tick = start ~wake:N.Tick memory pending in
+  drive "both intervening commits preserved the third turn" [[3]; [1]; [2]] (observed, tick);
+  drive "a tick without a walk consumes nothing" [[3]; [1]; [2]]
+    (start ~wake:N.Tick observed pending);
+  let quiet, _ = run observed tick ~reply:(fun _ _ -> Heard []) in
+  drive "new silence consumes the prior turns" [pending] (start ~wake:N.Tick quiet pending);
+  drive "no split for a missing retry" [[1; 3; 4]] (start ~wake:N.Tick memory [1; 3; 4]);
+  drive "no split for an unreadable retry" [[1; 3; 4]]
+    (N.start memory ~generation:first_lane ~slots:["a"] ~wake:N.Tick
+       ~unavailable:(fun f -> Ledger.compare_fact_ref f (fact 2) = 0) ~pending:(facts [1; 2; 3; 4]));
+  drive "reset forgets both the wait and the turns" [pending]
+    (start ~generation:{first_lane with requests = 1} memory pending)
+;;
+
 let test_place_turns () =
   let refuse (memory, pass) rows =
     accepted (N.unanswered memory pass ~sent:(facts rows) ~heard:["a", N.Unsized])
@@ -557,6 +588,7 @@ let () =
         ; Alcotest.test_case "an input withdrawal preserves eligibility and generation boundaries" `Quick
             test_withdrawal_keeps_waiting_evidence
         ; Alcotest.test_case "withdrawn places wait their turn" `Quick test_place_turns
+        ; Alcotest.test_case "quiet subjects keep their turn across commits" `Quick test_quiet_turns
         ; Alcotest.test_case "response is single use" `Quick test_response_is_single_use
         ; Alcotest.test_case "sent cannot exceed size" `Quick test_sent_cannot_exceed_size
         ; Alcotest.test_case "unique pending" `Quick test_unique_pending

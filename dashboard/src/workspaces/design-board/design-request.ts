@@ -57,10 +57,18 @@ async function deliver<T extends Writing>(request: Signal<RequestState<T>>, orig
 
 export async function send<T extends Writing>(
   request: Signal<RequestState<T>>, original: T, keeper: string, message: string, file?: File,
+  /** What has to be so when the message arrives. Says why it could not be done, and then nothing goes. */
+  prepare?: () => Promise<string | null>,
 ) {
   if (request.peek() !== original) return
   const epoch = currentSessionEpoch()
   request.value = { kind: 'sending', keeper }
+  const trouble = await prepare?.() ?? null
+  if (!isEpochCurrent(epoch)) return
+  if (trouble !== null) {
+    request.value = { ...original, error: `요청을 보내지 않았습니다. ${trouble}` }
+    return
+  }
   const attachments: AttachmentRef[] = []
   if (file) {
     const uploaded = await uploadAttachment(file, { mimeType: resolveAttachmentMimeType(file) })

@@ -241,6 +241,13 @@
   cursor: pointer;
 }
 
+/* Who revises the draft, and who looks at it. */
+.db-revision-who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-6);
+}
+
 .db-revision input {
   flex: none;
   width: 20px;

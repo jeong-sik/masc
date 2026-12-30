@@ -124,7 +124,7 @@ describe('design-board pure UX logic', () => {
     expect(pinLabel(both)).toBe('390 · h1.title 「오늘 경기」 · 더 크게')
     expect(pinLabel(bare)).toBe('390 · 여백 늘리기')
 
-    const message = revisionMessageOf('game-time', 2, [both, bare], '간격 정리', null)
+    const message = revisionMessageOf('game-time', 2, [both, bare], '간격 정리', null, null)
     expect(message).toContain('• 390 화면 (24, 80)에 남긴 메모 (h1.title 「오늘 경기」) — 더 크게')
     expect(message).toContain('• 390 화면 (5, 6)에 남긴 메모 — 여백 늘리기')
     expect(message).toContain('간격 정리')
@@ -365,6 +365,58 @@ describe('design-board UX interactions', () => {
     expect(messages).toHaveLength(1)
     expect(messages[0]?.name).toBe('flour')
     expect(String(messages[0]?.message)).toContain('header.hero 「아침 빵」')
+  })
+
+  it('lets the Keeper that gives its opinion in before the request for it goes', async () => {
+    const messages: Record<string, unknown>[] = []
+    const kept = { ...draftWithReader(), readers: [] as readonly string[] }
+    const seen: unknown[] = []
+    const { installation } = setupBoard([kept], {
+      onChat: (body) => {
+        seen.push(kept.readers)
+        messages.push(body)
+      },
+    })
+    resetRouterForTests(designDraftLink(installation, 'slow-bread', 2))
+    render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${installation} />`)
+
+    fireEvent.click(await screen.findByRole('button', { name: '수정 요청' }))
+    await waitFor(() => expect(screen.getByRole<HTMLOptionElement>('option', { name: /bakery/ }).disabled).toBe(false))
+    fireEvent.change(screen.getByLabelText('받는 Keeper'), { target: { value: 'bakery' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /아침 빵/ }))
+    // Nothing to say, and nobody to hear: there is no request yet.
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '수정 요청 보내기' }).disabled).toBe(true)
+    const critic = screen.getByLabelText<HTMLSelectElement>('의견을 줄 Keeper')
+    expect([...critic.options].map(({ value }) => value)).not.toContain('bakery')
+    fireEvent.change(critic, { target: { value: 'flour' } })
+    fireEvent.click(screen.getByRole('button', { name: '수정 요청 보내기' }))
+
+    await screen.findByText(/서버가 접수했습니다/)
+    expect(messages).toMatchObject([{ name: 'bakery', message: expect.stringContaining('flour') }])
+    expect(seen).toEqual([['flour']])
+  })
+
+  it('keeps the request when the Keeper that gives its opinion cannot be let in', async () => {
+    const messages: Record<string, unknown>[] = []
+    const { installation, studio } = setupBoard([{ ...draftWithReader(), readers: [] }], { onChat: body => messages.push(body) })
+    const answer = studio.fetch.bind(studio)
+    vi.spyOn(studio, 'fetch').mockImplementation(async (url, init) => String(init?.body).includes('"kind":"reader"')
+      ? Response.json({ status: 'failed_before_effect', result: { code: 'unavailable', message: '저장된 기록을 쓰지 못했습니다.' } })
+      : answer(url, init))
+    resetRouterForTests(designDraftLink(installation, 'slow-bread', 2))
+    render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${installation} />`)
+
+    fireEvent.click(await screen.findByRole('button', { name: '수정 요청' }))
+    await waitFor(() => expect(screen.getByRole<HTMLOptionElement>('option', { name: /bakery/ }).disabled).toBe(false))
+    fireEvent.change(screen.getByLabelText('받는 Keeper'), { target: { value: 'bakery' } })
+    fireEvent.change(screen.getByLabelText('의견을 줄 Keeper'), { target: { value: 'flour' } })
+    fireEvent.input(screen.getByLabelText('수정할 내용'), { target: { value: '위치를 옮겨 주세요' } })
+    fireEvent.click(screen.getByRole('button', { name: '수정 요청 보내기' }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('저장된 기록을 쓰지 못했습니다.')
+    expect(messages).toHaveLength(0)
+    expect(screen.getByLabelText<HTMLTextAreaElement>('수정할 내용').value).toBe('위치를 옮겨 주세요')
+    expect(screen.getByLabelText<HTMLSelectElement>('의견을 줄 Keeper').value).toBe('flour')
   })
 
   it('does not repeat an unconfirmed revision to a reader removed from this design', async () => {

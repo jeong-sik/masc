@@ -14,6 +14,12 @@ class Limits:
     integrated: tuple[float, float] | None
     peak: float | None
     durations: dict[str, float]
+    channel_silence: float | None = None
+    mono_loss: float | None = None
+
+    @property
+    def channel_meter(self) -> bool:
+        return self.channel_silence is not None or self.mono_loss is not None
 
 
 def add_options(parser: argparse.ArgumentParser, windows: dict[str, float]) -> None:
@@ -22,6 +28,10 @@ def add_options(parser: argparse.ArgumentParser, windows: dict[str, float]) -> N
                        help="Accept this inclusive interval on each received audio track")
     group.add_argument("--max-true-peak-dbtp", type=float, metavar="MAX",
                        help="Maximum true peak on each received audio track")
+    group.add_argument("--max-channel-silence-seconds", type=float, metavar="SECONDS",
+                       help="Longest quiet interval on any individual audio channel (minimum 0.5 s)")
+    group.add_argument("--max-mono-loss-db", type=float, metavar="DB",
+                       help="Maximum level loss when averaging stereo to mono in half-second windows")
     for kind, minimum in windows.items():
         group.add_argument(f"--max-{kind}-seconds", type=float, metavar="SECONDS",
                            help=f"Longest acceptable detected {kind} interval (meter minimum {minimum} s)")
@@ -32,7 +42,9 @@ def requested(args: argparse.Namespace, windows: dict[str, float]) -> Limits | N
     peak = args.max_true_peak_dbtp
     durations = {kind: value for kind in windows
                  if (value := getattr(args, f"max_{kind}_seconds")) is not None}
-    if pair is None and peak is None and not durations:
+    silence = args.max_channel_silence_seconds
+    loss = args.max_mono_loss_db
+    if pair is None and peak is None and not durations and silence is None and loss is None:
         return None
     if not (args.out or args.analyze):
         raise ValueError("Programme limits require --out or --analyze")
@@ -43,7 +55,11 @@ def requested(args: argparse.Namespace, windows: dict[str, float]) -> Limits | N
     for kind, seconds in durations.items():
         if not math.isfinite(seconds) or seconds < windows[kind]:
             raise ValueError(f"--max-{kind}-seconds requires a finite limit of at least {windows[kind]} seconds")
-    return Limits((pair[0], pair[1]) if pair is not None else None, peak, durations)
+    if silence is not None and (not math.isfinite(silence) or silence < windows["silence"]):
+        raise ValueError("--max-channel-silence-seconds requires a finite limit of at least 0.5 seconds")
+    if loss is not None and (not math.isfinite(loss) or loss < 0):
+        raise ValueError("--max-mono-loss-db requires a finite nonnegative limit")
+    return Limits((pair[0], pair[1]) if pair is not None else None, peak, durations, silence, loss)
 
 
 def length(pair: list[float]) -> Decimal:
@@ -52,13 +68,20 @@ def length(pair: list[float]) -> Decimal:
     return Decimal(str(pair[1])) - Decimal(str(pair[0]))
 
 
+def position(offset: Fraction, rate: int, first: int, last: int) -> list[float]:
+    return [float(offset + Fraction(n, rate)) for n in (first, last)]
+
+
 def check(limits: Limits, report: dict) -> dict:
     """Keep the content verdict separate from the evidence of transport."""
     rows = []
 
     def record(stream: str, metric: str, value: float | None, maximum: float,
-               minimum: float | None = None, interval: list[float] | None = None) -> None:
-        if value is None or not math.isfinite(value):
+               minimum: float | None = None, interval: list[float] | None = None,
+               reason: str | None = None) -> None:
+        if reason == "cancelled":
+            outcome = "outside"
+        elif value is None or not math.isfinite(value):
             value = None
             outcome = "unavailable"
         elif value > maximum or (minimum is not None and value < minimum):
@@ -66,7 +89,8 @@ def check(limits: Limits, report: dict) -> dict:
         else:
             outcome = "within"
         rows.append({"stream": stream, "metric": metric, "value": value,
-                     "minimum": minimum, "maximum": maximum, "outcome": outcome, "interval_s": interval})
+                     "minimum": minimum, "maximum": maximum, "outcome": outcome, "interval_s": interval,
+                     **({"reason": reason} if reason else {})})
 
     for key in ("tv", "radio"):
         media = report[key]
@@ -87,4 +111,23 @@ def check(limits: Limits, report: dict) -> dict:
                 rate = Fraction(picture["avg_frame_rate"])
                 duration = float(round(duration * rate) / rate)
             record(key, kind, duration, limit, interval=longest)
+        if not limits.channel_meter:
+            continue
+        levels = media["channel_levels"]
+        audio = next(s for s in media["streams"] if s["codec_type"] == "audio")
+        offset = Fraction(audio["start_time"])
+        rate = levels["rate"]
+
+        if limits.channel_silence is not None:
+            labels = ("mono_silence",) if audio["channels"] == 1 else ("left_silence", "right_silence")
+            for side, (first, last) in zip(labels, levels["quiet_frames"], strict=True):
+                length_s = (last - first) / rate
+                hit = length_s >= .5
+                record(key, side, length_s if hit else 0., limits.channel_silence,
+                       interval=position(offset, rate, first, last) if hit else None)
+        if limits.mono_loss is not None:
+            mono = levels["mono"]
+            record(key, "mono_loss_db", mono["loss_db"], limits.mono_loss,
+                   interval=position(offset, rate, *mono["interval"]) if mono["interval"] else None,
+                   reason=None if mono["status"] == "measured" else mono["status"])
     return {"within_limits": all(row["outcome"] == "within" for row in rows), "measurements": rows}

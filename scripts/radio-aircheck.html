@@ -71,7 +71,9 @@
   <summary></summary>
   <div class="measures"></div>
   <p>운영자가 이 녹화에 지정한 기준입니다. 송신자 확인과 두 파일의 소리 비교는 별도입니다.
-    가장 긴 구간만 표시합니다. 무음 0.5초, 검은 화면 1초, 정지 화면 2초부터 검출합니다.</p>
+    무음은 0.5초, 검은 화면은 1초, 정지 화면은 2초 이상 이어진 구간 중 가장 긴 구간을 표시합니다.</p>
+  <p id="mono-note" hidden>왼쪽과 오른쪽의 평균을 모노로 들을 때 음량이 가장 많이 줄어드는 0.5초 구간입니다.
+    두 채널의 평균 전력이 −60 dBFS 미만인 구간은 제외합니다. 구간 이동은 원본의 스테레오 소리를 유지합니다.</p>
 </details>
 <main>
   <div>
@@ -205,6 +207,13 @@
     if (rest > 0) add(list, "li", "겹치는 입력 기록 없음 " + (rest / 48000).toFixed(3) + "초");
     add(card, "p", "입력 상태는 녹화에서 확인한 무음과 겹친 시간만 표시합니다.");
   }
+  function seek(player, start) {
+    id("tv").pause();
+    id("radio").pause();
+    player.currentTime = Math.max(start - .5, 0);
+    player.scrollIntoView({block:"center"});
+    player.focus({preventScroll:true});
+  }
   for (const [key, name] of [["tv", "영상과 소리"], ["radio", "소리 전용"]]) {
     const info = data[key], player = id(key), panel = add(id("meters"), "section");
     add(panel, "h2", name);
@@ -253,11 +262,7 @@
         for (const item of timeline.querySelectorAll('[aria-current="true"]')) item.setAttribute("aria-current", "false");
         if (matches) button.setAttribute("aria-current", "true");
         showInput(name, start, end, matches);
-        id("tv").pause();
-        id("radio").pause();
-        player.currentTime = Math.max(start - .5, 0);
-        player.scrollIntoView({block:"center"});
-        player.focus({preventScroll:true});
+        seek(player, start);
       };
     }
     if (!events.length) add(list, "small", "설정한 기준에 해당하는 구간이 없습니다.");
@@ -272,7 +277,11 @@
     const group = id("programme-limits");
     const status = { within:"충족", outside:"범위 밖", unavailable:"측정 불가" };
     const labels = { integrated_lufs:["통합 음량", " LUFS"], true_peak_dbtp:["트루 피크", " dBTP"],
-      silence:["무음", "초"], black:["검은 화면", "초"], freeze:["정지 화면", "초"] };
+      silence:["무음", "초"], black:["검은 화면", "초"], freeze:["정지 화면", "초"],
+      mono_silence:["단일 채널 무음", "초"], left_silence:["왼쪽 무음", "초"], right_silence:["오른쪽 무음", "초"],
+      mono_loss_db:["모노 합산 손실", " dB"] };
+    const reasons = { mono:"원본이 단일 채널", short:"0.5초 미만", quiet:"측정할 신호 없음", cancelled:"합산 시 완전 상쇄" };
+    id("mono-note").hidden = !policy.measurements.some(row => row.metric === "mono_loss_db");
     const missed = policy.measurements.filter(row => row.outcome !== "within").length;
     group.hidden = false;
     group.open = !policy.within_limits;
@@ -290,14 +299,25 @@
         const line = add(list, "li");
         line.dataset.outcome = row.outcome;
         const words = add(line, "div");
-        const shown = row.value === null ? "" : unit === "초" && !row.interval_s ? "검출 없음" : row.value + unit;
+        const shown = row.value === null ? reasons[row.reason] || ""
+          : unit === "초" && !row.interval_s ? "검출 없음" : Number(row.value.toFixed(6)) + unit;
         add(words, "span", title + (shown ? " · " + shown : ""));
         const range = row.minimum === null ? row.maximum + unit + " 이하" : row.minimum + " ~ " + row.maximum + unit;
         add(words, "small", range + " · " + status[row.outcome]);
         if (row.interval_s) {
           const jump = add(line, "button", "구간 이동");
           jump.setAttribute("aria-label", name + " · " + title + " 구간으로 이동");
-          jump.onclick = () => id([key, row.metric, ...row.interval_s].join("-")).click();
+          jump.onclick = () => {
+            const event = id([key, row.metric, ...row.interval_s].join("-"));
+            if (event) return event.click();
+            // Channel checks refer to decoded samples. They need not
+            // coincide with a whole-track event on the timeline.
+            for (const item of id("timelines").querySelectorAll('[aria-current="true"]')) {
+              item.setAttribute("aria-current", "false");
+            }
+            showInput(name, 0, 0, null);
+            seek(id(key), row.interval_s[0]);
+          };
         }
       }
     }

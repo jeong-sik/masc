@@ -306,11 +306,13 @@ async def check_programme_limits(script: Path, recording: Path, limits: Path) ->
 
     original = json.loads((recording / "measurement.json").read_bytes())
     assert original["programme_check"]["within_limits"] and original["capture_verified"]
-    report = await analyze("--max-silence-seconds", "1")
+    report = await analyze("--max-silence-seconds", "1", "--max-channel-silence-seconds", "5",
+                           "--max-mono-loss-db", "6")
     assert report == json.loads((limits / "measurement.json").read_bytes())
     assert report["capture_verified"] and not report["programme_check"]["within_limits"]
     assert report["capture_sha256"] == original["capture_sha256"]
-    rows = report["programme_check"]["measurements"]
+    measures = report["programme_check"]["measurements"]
+    rows = [r for r in measures if r["metric"] == "silence"]
     assert len(rows) == 2 and {row["stream"] for row in rows} == {"tv", "radio"}
     for row in rows:
         stream = row["stream"]
@@ -318,6 +320,17 @@ async def check_programme_limits(script: Path, recording: Path, limits: Path) ->
         assert row["metric"] == "silence" and row["outcome"] == "outside"
         assert row["interval_s"] == report[stream]["intervals_s"]["silence"][0]
         assert row["value"] > 3.5
+        assert report[stream]["pcm_s16le_sha256"] == original[stream]["pcm_s16le_sha256"]
+        channel = {r["metric"]: r for r in measures if r["stream"] == stream}
+        if len(report[stream]["channel_levels"]["quiet_frames"]) == 2:
+            # The declared local master has only a left channel. Its
+            # neighbours are silent, so the right side stays quiet longer.
+            assert channel["left_silence"]["outcome"] == "within", channel
+            assert channel["right_silence"]["outcome"] == "outside", channel
+            assert channel["mono_loss_db"]["outcome"] == "within", channel
+        else:
+            assert channel["mono_silence"]["outcome"] == "within", channel
+            assert channel["mono_loss_db"]["reason"] == "mono", channel
 
 
 async def check_rolling(script: Path, port: int, folder: Path) -> None:

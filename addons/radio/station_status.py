@@ -20,9 +20,11 @@ from song_choices import song_choices
 
 
 def _followup_call(ch: ChannelConfig, ask: dict, revision: str, *, prepared: bool) -> dict:
-    """Leave the question, decision to continue and consent to the presenter."""
+    """Leave the spoken invitation and consent to the presenter."""
     return {
         "basis": "prepared" if prepared else "aired",
+        "guidance": ("Invite the guest to pick up a thought, or wait for the prepared reply to air."
+                     if prepared else "Use this only to invite a reply. A thought can give the guest a turn."),
         "reply_segment_id": ask["reply_segment_id"],
         "suggested_call": {
             "tool": "radio_speak", "channel": ch.id, "thread_id": ask["thread_id"],

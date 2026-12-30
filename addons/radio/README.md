@@ -3808,12 +3808,14 @@ Zero disables reports during these waits. Listener requests and the answer
 to a question already on air keep their priority. The presenter retains the
 turn after a report.
 
-Send the opening question with `ask_guest`. Repeat `ask_guest` alongside the
-returned `thread_id` for every follow-up. Include the question in `text`.
-If the guest asks you a question, put your own answer and your follow-up
-in the same `text`. Reserve `no_reply=true` for a line that gives the floor
-back to the programme. Automatic music may resume after that line. Each
-guest still decides whether to reply. A reply ready by the question's end
+Use `ask_guest` to invite someone into the conversation. Put the whole
+spoken line in `text`. A guest can pick up a thought or disagree with it.
+The optional `question` is a private prompt. Repeat `ask_guest` alongside the
+returned `thread_id` whenever you want another reply. If the guest asks
+you a question, your answer can stand on its own. After the reply airs,
+`panel_comment` can offer a reviewed response with `no_reply=true` and no
+song. Automatic music may resume after that line. Each guest still
+decides whether to reply. A reply ready by the invitation's end
 can follow it directly even when the host has already cued the song.
 
 With a dedicated dialogue model and FFmpeg, the station adds a 120 ms

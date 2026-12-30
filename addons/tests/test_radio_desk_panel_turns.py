@@ -2039,12 +2039,13 @@ class PanelTurns(ScriptDeskCase):
         detail = await self.call(EDITOR, "radio_scripts", grant=grant)
         self.assertNotIn(answer, str(detail))
 
-    async def test_reviewed_invitation_allows_another_question_to_the_same_guest_after_the_reply(self):
+    async def test_guest_can_take_the_floor_twice_after_reviewed_statements(self):
         self.music_review_show()
         self.air.prepare_panel = True
         self.air.wired_outputs.update({"mic-host-a", "mic-host-b"})
         await self.air.play_track(actor=None, channel="main", track_id=self._second_cinema_song())
-        ref = await self.draft(track_id=None, text="혼자 오면 어디 앉으세요?", ask_guest="guest-c")
+        opening = "비 오는 날은 제가 창가에 앉을게요."
+        ref = await self.draft(track_id=None, text=opening, ask_guest="guest-c")
         await self.review(EDITOR, **ref, decision="approve")
 
         async def guests(actor, channel):
@@ -2053,17 +2054,27 @@ class PanelTurns(ScriptDeskCase):
 
         self.assertNotIn("guest-c", await guests("host-a", "main"))
         q, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertEqual(q["host_text"], opening)
         await self.call("guest-c", "radio_panel_reply", ask_id=q["ask_id"], decision="accept",
-                        text="창가에 앉아요.", consent=True)
+                        text="좋아요. 저는 저쪽에서 우산 말리는 소리를 들을게요.", consent=True)
         self.assertIn("guest-c", await guests("host-a", "main"))
         self.assertNotIn("guest-c", await guests("host-b", "cinema"))
-        follow = await self.draft(track_id=None, text="그런데 왜 하필 창가예요?", ask_guest="guest-c",
+        invitation = "아, 그쪽도 비가 오네요. 우산 끝에서요."
+        follow = await self.draft(track_id=None, text=invitation, ask_guest="guest-c",
                                   thread_id=q["thread_id"])
         await self.review(EDITOR, **follow, decision="approve")
         again, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertEqual(again["host_text"], invitation)
         self.assertEqual(again["thread_id"], q["thread_id"])
         self.assertNotEqual(again["ask_id"], q["ask_id"])
         self.assertNotIn("guest-c", await guests("host-a", "main"))
+        await self.call("guest-c", "radio_panel_reply", ask_id=again["ask_id"], decision="accept",
+                        text="여기는 곧 그치겠는데요.", consent=True)
+        played = [await self.next_daily_item() for _ in range(4)]
+        self.assertEqual([item["speaker"] for item in played], ["host-a", "guest-c", "host-a", "guest-c"])
+        self.assertEqual([item["text"] for item in played[::2]], [opening, invitation])
+        self.assertTrue(all(item["thread_id"] == q["thread_id"] for item in played))
+        self.assertEqual(self.store.count_open_panel_asks(), 0)
 
     async def test_panel_break_retraction_releases_an_unapprovable_music_break(self):
         self.music_review_show()

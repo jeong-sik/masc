@@ -661,7 +661,8 @@ let test_native_response_capture () =
       { id = "response"; model = "fixture-model"; unreadable_tool_uses = []
       ; stop_reason = StopToolUse
       ; content = [ ToolUse { id = "call"; name = "masc_status"; input = `Assoc [] } ]
-      ; telemetry = None
+      ; telemetry = Some (Agent_core.Types.with_reported_cache_usage
+          ~cache_creation_input_tokens:(Some 0) ~cache_read_input_tokens:(Some 150) None)
       ; usage = Some { input_tokens = 200; output_tokens = 7; cache_creation_input_tokens = 0
                      ; cache_read_input_tokens = 150; cost_usd = None } }
     in
@@ -682,12 +683,15 @@ let test_native_response_capture () =
       ~serialized:(Some final_wire)
       ~projected_messages:(Some [ Agent_core.Types.text_message User "final input" ]);
     let final_response =
-      { response with id = "final-response"; stop_reason = EndTurn; content = [ Text "done" ] }
+      (* Same compatibility counts, no wire-reported cache fields. *)
+      { response with id = "final-response"; stop_reason = EndTurn
+                    ; content = [ Text "done" ]; telemetry = None }
     in
     ignore (after_turn (Agent_core.Hooks.AfterTurn
       { turn = 1; response = final_response; tool_source_map = None }));
     let row = latest_row () in
     let fields = Result.get_ok (Keeper_hooks_agent_core_cost_events.request_cache_fields_of_json row) in
+    check (option int) "a compatibility count alone cannot attest a read" None fields.cache_read_tokens;
     let reserved = match fields.request_capture with
       | Some capture -> Keeper_request_prefix.id capture
       | None -> fail "the response must name this serialization"

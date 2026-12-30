@@ -85,7 +85,7 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
     | Ok (Refused reason) -> say (Reply_mcp_action_refused { modal; reason })
     | Error err -> acknowledged (Error err)
   in
-  let decided ?attention_id ?keeper ?(send = ack) ~target_id decision_kind label =
+  let decided ?attention_id ?keeper ~send ~target_id decision_kind label =
     say
       (Reply_work_mutation
          {

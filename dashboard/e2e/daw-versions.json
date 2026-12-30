@@ -1,0 +1,87 @@
+{
+  "base": "95994384d880e7babac9ae0129b1a51a60c77712",
+  "head": "4c07e76fa60267eeaf425f1087a038f3dc35359c",
+  "files": {
+    "studio-web/menu-place.mjs": {
+      "base": "be25d3d851948cca1eabe3a51f5ba9b5db08fa36",
+      "change": "63545c8830e3828cd04cd1e5a73ea3716cce780b",
+      "table": [
+        [
+          3,
+          17
+        ]
+      ]
+    },
+    "studio-web/roll-readout.css": {
+      "base": "830f566f38b3fa7381f197dc94aa5fee4b8e3d80",
+      "change": "2c45d38d1a6b1566c7afec044a22232f15ea3b89",
+      "table": [
+        [
+          0,
+          0,
+          "/* Fit fractional beats such as 1023.75 alongside the native number controls. */",
+          ".music-studio .ms-loop input {min-width:calc(7.5ch + 2.25em);padding-inline:4px}",
+          "@container (max-width:365px) {",
+          "  .ms-transport > div.ms-loop {",
+          "    display:grid;grid-template-columns:auto auto auto;gap:4px 6px",
+          "  }",
+          "  .ms-loop > button {grid-area:1/1/3/2}",
+          "  .ms-loop > label {justify-content:space-between}",
+          "  .ms-loop > span {grid-area:1/3/3/4}",
+          "}"
+        ]
+      ]
+    },
+    "studio-web/score-edit-bar.mjs": {
+      "base": "e0bb07dff71cf11b8be454d8e7c5ad3adfb2e14c",
+      "change": "0467cce4cfff87230da72e93540aa027f5ea4445",
+      "table": [
+        [
+          229,
+          1,
+          "  host.addEventListener('focusout', event => { if (event.relatedTarget && !host.contains(event.relatedTarget)) close() })"
+        ],
+        [
+          4,
+          1
+        ]
+      ]
+    },
+    "studio-web/score-tools.mjs": {
+      "base": "bbec2418a4591b85198f42c86ad5d2da7146ce06",
+      "change": "d445ff9b12a8848aadce1b2447af11c867a28700",
+      "table": [
+        [
+          132,
+          1,
+          "  host.addEventListener('focusout', event => { if (event.relatedTarget && !host.contains(event.relatedTarget)) close() })"
+        ],
+        [
+          6,
+          1
+        ]
+      ]
+    },
+    "studio-web/studio.css": {
+      "base": "c1e049c68cd0ec67e0cd05e9606534f7cdb56a27",
+      "change": "0c2b9de346b4201a82a33486f2f2e570d015bc56",
+      "table": [
+        [
+          170,
+          2,
+          ".ms-loop input {width:4em}"
+        ]
+      ]
+    },
+    "studio-web/studio.mjs": {
+      "base": "35200e7509cedaf656ccd1d0d6e1d392aa5a7a3d",
+      "change": "fbfc155c466b41f4eba1794b525f5b45b3a7775c",
+      "table": [
+        [
+          2909,
+          3
+        ]
+      ]
+    }
+  }
+}

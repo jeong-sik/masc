@@ -1,12 +1,17 @@
 import { inJack, moduleAddrKey, outJack, panelPorts } from '../../../lib/patchbay-address'
-import { panelWirings, type PatchbayTemplate } from '../../../patchbay/patchbay-model'
+import { collectionInputs, panelWirings, type PatchbayTemplate } from '../../../patchbay/patchbay-model'
 
 /** Borrow one panel without copying any surrounding sources, recipients,
  * tools or controls. A draft may have unplugged seats. */
 function choices({ templateId, patch }: PatchbayTemplate) {
   return panelWirings(patch.utilities, patch.cables).flatMap(graph => {
-    const { preset, seats, inside, input, output, final, onPath, capacity } = graph
-    if (!final || !input || !output) return []
+    const { preset, seats, inside, input, output, onPath } = graph
+    if (!input || !output) return []
+    const collections = seats.flatMap(step => {
+      if (step.kind !== 'COLLECT') return []
+      const { answers, original } = collectionInputs(step, seats, inside)
+      return [{ id: step.id, minimum: step.minAnswered, answers, original }]
+    })
     const address = moduleAddrKey({ kind: 'panel', id: preset })
     return [{
       // Opaque select value. The same panel name can occur in several templates.
@@ -15,7 +20,7 @@ function choices({ templateId, patch }: PatchbayTemplate) {
       input: inJack(address, panelPorts.input),
       settled: outJack(address, panelPorts.settled),
       degraded: outJack(address, panelPorts.degraded),
-      onPath, capacity, minimum: final.modelSeat.minAnswered,
+      onPath, collections, outputId: output.id,
     }]
   })
 }
@@ -40,7 +45,7 @@ export interface PanelChoice {
   readonly key: Panel['key']
   /** Several paths can carry the request. Wait for an explicit choice. */
   readonly route: number | null
-  /** Null sends a missing synthesis to the original recipient. */
+  /** Null routes failures to the same recipient as successful outputs. */
   readonly failureTarget: string | null
 }
 

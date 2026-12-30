@@ -18,7 +18,8 @@ type problem =
 module Problems = Set.Make (struct type t = problem let compare = Stdlib.compare end)
 
 type query =
-  { alternatives : string list
+  { original : string
+  ; alternatives : string list
   ; per_query : int
   ; problems : Problems.t
   }
@@ -37,12 +38,28 @@ let input selected =
   `Assoc [ "subjects", `List (List.map subject selected); "limits_per_subject", limits ]
 ;;
 
-let originals ~because:(first, rest) selected =
-  let query =
-    { alternatives = []; per_query = Limits.default_limit; problems = Problems.of_list (first :: rest) }
+(* Model text uses Unicode White_Space. The index splits ASCII whitespace.
+   Translate separators only in the query, keeping the exact statements
+   and every other byte for the reader. Most inputs need no copy. *)
+let for_index text =
+  let bytes = lazy (Bytes.of_string text) in
+  let rec walk at =
+    if at < String.length text then (
+      let decoded = String.get_utf_8_uchar text at in
+      let width = Uchar.utf_decode_length decoded in
+      if text.[at] <> ' ' && Uucp.White.is_white_space (Uchar.utf_decode_uchar decoded)
+      then Bytes.fill (Lazy.force bytes) at width ' ';
+      walk (at + width))
   in
-  List.fold_left (fun plans (f : Ledger.pending_fact) -> Ledger.Fact_map.add f.fact query plans)
-    Ledger.Fact_map.empty selected
+  walk 0;
+  if Lazy.is_val bytes then Bytes.to_string (Lazy.force bytes) else text
+;;
+
+let originals ~because:(first, rest) selected =
+  let problems = Problems.of_list (first :: rest) in
+  List.fold_left (fun plans (f : Ledger.pending_fact) ->
+    let query = { original = for_index f.claim; alternatives = []; per_query = Limits.default_limit; problems } in
+    Ledger.Fact_map.add f.fact query plans) Ledger.Fact_map.empty selected
 ;;
 
 (* Charge the raw alternatives against the input limits before coalescing
@@ -54,7 +71,7 @@ let alternatives items =
       if String.contains text '\000'
       then Error "invalid search terms"
       else
-        let terms = String_util.query_tokens text in
+        let terms = String_util.query_tokens (for_index text) in
         let count = List.length terms in
         if count > left then Error "too many words in a subject's searches"
         else collect (bytes - String.length text) (left - count) (String.concat " " terms :: acc) rest
@@ -85,12 +102,13 @@ let resolve selected rows =
         | None -> Error "unknown or repeated search subject"
       in
       let* terms = alternatives terms in
-      let alternatives = distinct ~original:subject.claim terms in
+      let original = for_index subject.claim in
+      let alternatives = distinct ~original terms in
       (* The original shares the result allowance with all the probes. *)
       if per_query > Limits.max_limit / (1 + List.length alternatives)
       then Error "searches exceed a subject's total result allowance"
       else
-        let query = { per_query; alternatives; problems = Problems.empty } in
+        let query = { original; per_query; alternatives; problems = Problems.empty } in
         collect (Ids.remove id remaining) (Ledger.Fact_map.add subject.fact query plan) rest
   in
   collect (Ids.of_list selected) Ledger.Fact_map.empty rows

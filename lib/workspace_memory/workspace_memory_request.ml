@@ -225,7 +225,7 @@ let retrieve ~search ~rank ~sources fresh =
       | Some (q : Plan.query) ->
         let owner = keeper_id fact.fact in
         let probe position text = (fact.fact, position), { Index.owner; text; limit = q.per_query } in
-        Ok (fact.fact, q.problems, List.mapi probe (fact.claim :: q.alternatives))
+        Ok (fact.fact, q.problems, List.mapi probe (q.original :: q.alternatives))
     in
     let* jobs = Masc_result_list.map job fresh in
     let* groups = rank ~init:Fact_map.empty ~visit:(remember sources)

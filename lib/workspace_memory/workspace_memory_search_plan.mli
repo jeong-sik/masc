@@ -17,10 +17,14 @@ type problem =
 module Problems : Set.S with type elt = problem
 
 type query = private
-  { alternatives : string list
+  { original : string
+  ; alternatives : string list
   ; per_query : int
   ; problems : Problems.t
   }
+(** Index inputs in lookup order. Unicode whitespace separates words in
+    both the original query and the alternatives. The subject itself
+    remains the exact stored statement. *)
 
 type t = query Workspace_memory_ledger.Fact_map.t
 

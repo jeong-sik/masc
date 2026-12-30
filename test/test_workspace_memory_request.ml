@@ -163,6 +163,42 @@ let test_query_identity_at_the_result_limit () =
   Alcotest.(check bool) "duplicate input still consumes the word allowance" true
     (refused 1 (List.init (Limits.max_words + 1) (fun _ -> "pier")))
 
+let test_curator_query_spaces () =
+  let module Limits = Masc.World_memory_search in
+  let subject = pending "port" "야간\u{3000}부두" in
+  let peer = pending "pilot" "부두 폐쇄" and translation = pending "dock" "Berthing permitted" in
+  let selected = ["new", subject] in
+  let run search =
+    let batch = get (Request.prepare ~search ~render ~ledger:Ledger.empty
+        ~current:[subject; peer; translation] ~pending:[subject] ~previous_claims:Ledger.Fact_map.empty
+        ~size:Request.Fill_frame ~frame:max_int ~measure:(fun _ -> Ok 0)) in
+    let item = member "facts" batch.input |> to_list |> List.find (fun row ->
+        member "id" row = `String (local_id batch subject)) in
+    Alcotest.check json "the classifier still sees the exact statement" (`String subject.claim)
+      (member "claim" item);
+    match batch.rows with
+    | [row] -> batch.index_stats.queries_executed, row.neighbors
+    | _ -> Alcotest.fail "expected one selected subject"
+  in
+  let expanded = searches selected
+      [lookup "new" (Limits.max_limit / 2)
+        ["야간 부두"; "야간\u{202F}부두"; "night\u{00A0}berthing"; "NIGHT berthing"]] in
+  Alcotest.(check bool) "two ranked probes recover both peer facts" true
+    (run expanded = (2, [peer; translation]));
+  let fallback = Search.originals ~because:(Search.Walk_unavailable, []) [subject] in
+  Alcotest.(check bool) "the original-only lookup recovers the same Korean peer" true
+    (run (Request.Planned fallback) = (1, [peer]));
+  let accepted expression = Result.is_ok (decode selected [lookup "new" 1 [expression]]) in
+  let words n = String.concat "\u{3000}" (List.init n (fun _ -> "a")) in
+  Alcotest.(check bool) "the last word is within the allowance" true (accepted (words Limits.max_words));
+  Alcotest.(check bool) "a wide separator cannot hide an extra word" false
+    (accepted (words (Limits.max_words + 1)));
+  let suffix = "\u{3000}c" in
+  let bytes n = String.make (n - String.length suffix) 'b' ^ suffix in
+  Alcotest.(check bool) "original UTF-8 bytes at the boundary fit" true (accepted (bytes Limits.max_query_bytes));
+  Alcotest.(check bool) "a separator costs all its original bytes" false
+    (accepted (bytes (Limits.max_query_bytes + 1)))
+
 let test_searches_reach_sources_by_identity () =
   let dock = pending "port" "야간 계류 허용" and signal = pending "port" "등대 수리" in
   let local = pending "port" "overnight berthing" in
@@ -665,6 +701,8 @@ let () =
                          test_searches_reach_sources_by_identity
                        ; Alcotest.test_case "equivalent searches leave room for a translation" `Quick
                          test_query_identity_at_the_result_limit
+                       ; Alcotest.test_case "Unicode spacing agrees across planning and retrieval" `Quick
+                           test_curator_query_spaces
                        ; Alcotest.test_case "selected sources leave search depth to other evidence" `Quick
                          test_selected_do_not_consume_search_depth
                        ; Alcotest.test_case "one available neighbor carries the distinctive evidence" `Quick

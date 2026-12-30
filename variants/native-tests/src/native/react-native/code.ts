@@ -9,7 +9,7 @@ export type Style = Readonly<Record<string, Value>>
 const RESERVED = new Set('await break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof let new null package return static super switch this throw true try typeof var void while with yield styles'.split(' '))
 export const nameFor = (called: string): string | undefined => { const name = camel(called); return name !== undefined && RESERVED.has(name) ? `${name}View` : name }
 
-export const quoted = (text: string): string => `'${text.replaceAll('\\', '\\\\').replaceAll("'", "\\'").replaceAll('\n', '\\n').replace(UNSEEN, space => `\\u${space.codePointAt(0)!.toString(16).padStart(4, '0')}`)}'`
+export const quoted = (text: string): string => `'${text.replaceAll('\\', '\\\\').replaceAll("'", "\\'").replaceAll('\n', '\\n').replace(UNSEEN, space => `\\u{${space.codePointAt(0)!.toString(16)}}`)}'`
 const isName = (key: string) => /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(key)
 export function valued(value: Value): string {
   if (value instanceof Said) return value.code

@@ -48,9 +48,9 @@ function inApps(name: string, files: ReadonlySet<string>): string[] {
   const screen = `${typeFor(name)}Screen`, isDrawn = files.has('react-native/drawings.ts')
   return [
     '### On iOS, in SwiftUI',
-    'In Xcode, choose File, Add Package Dependencies, Add Local, and then this folder. It brings its fonts and pictures, and runs from iOS 18 on.',
+    'In Xcode 26 or later, choose File, Add Package Dependencies, Add Local, and then this folder. It brings its fonts and pictures, and runs from iOS 18 on.',
     fenced('swift', [`import ${moduleFor(name)}`, '', `${screen}()`]),
-    `Every \`Button {}\` in \`swift/${screen}.swift\` still waits for what it does.`,
+    `Every \`Button {}\` in \`swift/${screen}.swift\` still waits for what it does. A link is one of them, and \`screen.json\` has where it leads.`,
     '### In React Native',
     `Put this folder into the app.${isDrawn ? ' Its drawings need `react-native-svg`.' : ''} The fonts are loaded once, before the first screen:`,
     fenced('tsx', ["import { useFonts } from 'expo-font'", `import { ${screen} } from './${name}/react-native/${screen}'`, `import { fontFiles } from './${name}/react-native/theme'`, '', 'const [loaded] = useFonts(fontFiles)', `return loaded ? <${screen} /> : null`]),

@@ -7,16 +7,19 @@ import SwiftUI
 
 // MARK: - Words
 
-/// A font of the design, by the name that its file has.
-struct Face {
-  var name: String?
-  var weight: Font.Weight = .regular
+/// A font of the design, by its file. Nothing else in the app can take one of the same name for it. What it holds never changes, so any thread can read it.
+struct Face: @unchecked Sendable {
+  private var letters: CTFontDescriptor?
+  private var weight: Font.Weight = .regular
 
-  init(_ name: String) { self.name = name }
+  init(file: String) {
+    let url = Bundle.design.url(forResource: file, withExtension: nil), all = url.flatMap { CTFontManagerCreateFontDescriptorsFromURL($0 as CFURL) }
+    letters = (all as? [CTFontDescriptor])?.first
+  }
   private init(weight: Font.Weight) { self.weight = weight }
   static func system(_ weight: Font.Weight) -> Face { Face(weight: weight) }
 
-  func made(_ size: CGFloat) -> CTFont? { name.map { CTFontCreateWithName($0 as CFString, size, nil) } }
+  func made(_ size: CGFloat) -> CTFont? { letters.map { CTFontCreateWithFontDescriptor($0, size, nil) } }
   func font(_ size: CGFloat) -> Font { made(size).map { Font($0) } ?? .system(size: size, weight: weight) }
 }
 

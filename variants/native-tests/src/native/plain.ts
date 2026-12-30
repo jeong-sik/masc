@@ -3,14 +3,13 @@
 // Columns that are as wide as what stands in them stay as wide as they came out,
 // because rows of their own would not know of each other.
 import { tenth } from './areas.ts'
-import { type Along, type Cell, type End, FILLS, type Free, type Grid, type Node, NOWHERE, PLAINLY, type Placed, type Size, type Stack, type Track } from './screen.ts'
+import { type Along, type Cell, type End, FILLS, FILLS_FROM_CONTENT, type Free, type Grid, type Node, NOWHERE, PLAINLY, type Placed, type Row, type Size, type Stack, type Track } from './screen.ts'
 
 /** Something that comes out a little different from the page. */
 export type Say = (what: string, say: string) => void
 
 const sum = (all: readonly number[]) => all.reduce((a, b) => a + b, 0)
 const isShare = (track: Track): boolean => track.is === 'fill' && track.share > 0
-const FILLS_FROM_CONTENT: Size = { is: 'fill', share: 1, from: 'content' }
 
 /** The cells in groups that lie beside each other, from the first on. None reaches out of its group. */
 function groupsOf(cells: readonly Cell[], from: 'column' | 'row', many: 'across' | 'down'): readonly (readonly Cell[])[] {
@@ -81,8 +80,15 @@ function pinned(cells: readonly Cell[]): Cell {
 }
 
 type Own = Omit<Stack, keyof Placed>
+interface Rows extends Pick<Grid, 'gapX' | 'gapY'> { readonly rows: readonly Row[]; /** How high the ones that share came out, for a share of one. */ readonly unit: number }
+/** How high some rows above each other are together, with the room between them. `isHigh` says that there is a height to give to them: to those that share it, or else to all that hug. */
+function heightOf(rows: readonly Row[], { rows: all, gapY, unit }: Rows, isHigh: boolean): Pick<Placed, 'height' | 'least'> {
+  const px = tenth(gapY * (rows.length - 1) + sum(rows.map(row => (row.is === 'fixed' ? row.px : row.is === 'fill' && !isHigh ? Math.max(row.share * unit, row.least ?? 0) : row.least ?? 0)))), share = sum(rows.map(row => (row.is === 'fill' ? row.share : 0)))
+  if (rows.length && rows.every(row => row.is === 'fixed')) return { height: { is: 'fixed', px }, least: {} }
+  return { height: !isHigh || (!share && all.some(row => row.is === 'fill')) ? { is: 'hug' } : share ? { is: 'fill', share, from: 'content' } : FILLS_FROM_CONTENT, least: rows.some(row => row.is !== 'hug' || row.least !== undefined) && px ? { height: px } : {} }
+}
 /** The cells of some columns, as rows above each other. */
-function rowsOf(cells: readonly Cell[], first: number, tracks: readonly Track[], came: readonly number[], grid: Pick<Grid, 'gapX' | 'gapY'>, isHigh: boolean, say: Say): Own {
+function rowsOf(cells: readonly Cell[], first: number, tracks: readonly Track[], came: readonly number[], grid: Rows, isHigh: boolean, say: Say): Own {
   const rows = groupsOf(cells, 'row', 'down'), row = (group: readonly Cell[]): Own => {
     const kids: Node[] = []
     let at = first
@@ -103,12 +109,15 @@ function rowsOf(cells: readonly Cell[], first: number, tracks: readonly Track[],
     upTo(first + tracks.length)
     return { is: 'row', gap: grid.gapX, along: 'start', across: 'stretch', scrolls: false, kids: evened(kids) }
   }
+  /** By itself a row says nothing of its height where that is what stands in it, or what the grid has. */
+  const highOf = (group: readonly Cell[]) => { const top = Math.min(...group.map(c => c.row)), high = heightOf(grid.rows.slice(top, Math.max(...group.map(c => c.row + c.down))), grid, isHigh); return { ...high, isSaid: high.height.is === 'fixed' || high.least.height !== undefined } }
   const [only, second] = rows
-  if (only && !second) return row(only)
+  if (only && !second && !highOf(only).isSaid) return row(only)
   return {
     is: 'column', gap: grid.gapY, along: 'start', across: 'stretch', scrolls: false,
     kids: rows.map((group): Node => {
-      const inner = row(group), [kid, more] = inner.kids, height = isHigh ? FILLS_FROM_CONTENT : { is: 'hug' } as const
+      const inner = row(group), [kid, more] = inner.kids, { height, least, isSaid } = highOf(group)
+      if (isSaid) return { ...PLAINLY, width: FILLS, height, least, ...inner }
       // One that reaches from the first column to the last needs no row around it.
       return kid && !more ? { ...kid, height: isHigh && kid.height.is === 'fill' ? height : kid.height.is === 'fill' ? { is: 'hug' } : kid.height } : { ...PLAINLY, width: FILLS, height, ...inner }
     }),
@@ -116,6 +125,9 @@ function rowsOf(cells: readonly Cell[], first: number, tracks: readonly Track[],
 }
 
 export function ungridded(grid: Grid, say: Say): Stack {
-  const { columns, came, gapX, gapY, cells, ...placed } = grid
-  return { ...placed, ...rowsOf(cells, 0, settled(grid, say), came, { gapX, gapY }, grid.height.is !== 'hug', say) }
+  const { columns, came, rows = [], gapX, gapY, cells, ...placed } = grid, isHigh = grid.height.is !== 'hug' || grid.least.height !== undefined
+  // The highest thing in a row that shares says how high each of them came out.
+  const unit = Math.max(0, ...cells.map(({ row, down, node: { at } }) => { const one = rows[row]; return down === 1 && at && one?.is === 'fill' && one.share ? at.h / one.share : 0 }))
+  if (unit && !isHigh) say('rows that are as high as the highest of them', 'They stay as high as they came out on this frame, or get higher one by one.')
+  return { ...placed, ...rowsOf(cells, 0, settled(grid, say), came, { gapX, gapY, rows, unit }, isHigh, say) }
 }

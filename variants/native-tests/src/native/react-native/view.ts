@@ -71,9 +71,9 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
   const calledOf = (node: Node, usual: string): string => nameFor(node.called ?? '') ?? usual
   /** What it is for whoever does not see it, and its name for a test. */
   const toldBy = ({ is, means, mark }: Node): Given => {
-    const isPressed = means.button === true || means.link !== undefined, role = means.button ? 'button' : isPressed ? 'link' : means.label !== undefined && (is === 'drawing' || is === 'picture') ? 'img' : undefined
-    // Without that nobody hears the name of a picture. On a view that holds others it would hide them.
-    return [role === 'img' && 'accessible', role && `role="${role}"`, means.label !== undefined && `aria-label=${told(means.label)}`, means.silent && 'aria-hidden', tells && mark !== undefined && `testID="${mark}"`]
+    const isPressed = means.button === true || means.link !== undefined, role = means.button ? 'button' : isPressed ? 'link' : means.done !== undefined ? 'progressbar' : means.label !== undefined && (is === 'drawing' || is === 'picture') ? 'img' : undefined
+    // Without that nobody hears the name of a picture. On a view that holds others it hides them.
+    return [(role === 'img' || means.whole || means.done !== undefined) && 'accessible', role && `role="${role}"`, means.label !== undefined && `aria-label=${told(means.label)}`, ...(means.done === undefined ? [] : ['aria-valuemin={0}', 'aria-valuemax={100}', `aria-valuenow={${Math.round(means.done * 100)}}`]), means.silent && 'aria-hidden', tells && mark !== undefined && `testID="${mark}"`]
   }
 
   // -- Words --
@@ -180,7 +180,7 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
     // The first thing in what opens and closes is its title, so nothing else can stand there with it.
     const folds = isStack(node) ? node.folds : undefined, isOpen = folds === 'open' && 'open', isFolding = folds !== undefined && !beside && !isPressed, isInside = folds !== undefined && !isFolding
     // Its own style comes before those of what it holds, as in the code.
-    const head = isStack(node) && node.scrolls ? scrolled(node, room) : [styled(calledOf(node, USUAL[node.is]), { ...(isStack(node) && !isInside ? stackBy(node) : {}), ...room, ...padded(node), ...wornBy(look, ink) }), isFolding && isOpen, ...toldBy(node)]
+    const head = isStack(node) && node.scrolls ? scrolled(node, room) : [styled(calledOf(node, USUAL[node.is]), { ...(isStack(node) && !isInside ? stackBy(node) : {}), ...(node.is === 'words' && node.down && (node.height.is !== 'hug' || node.least.height !== undefined) ? { justifyContent: said(node.down) } : {}), ...room, ...padded(node), ...wornBy(look, ink) }), isFolding && isOpen, ...toldBy(node)]
     const behind = beside?.behind() ?? [], inside = isInside && isStack(node) ? element(use('Folds'), [styled('folds', stackBy(node)), isOpen], holds(node)) : holds(node)
     const code = element(use(isPressed ? 'Pressable' : isStack(node) && node.scrolls ? 'ScrollView' : isFolding ? 'Folds' : 'View'), head, [...behind, ...inside, ...(beside?.above() ?? [])])
     if (code.length <= LONG || whole === body || whole === page) return code

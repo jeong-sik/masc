@@ -5,6 +5,9 @@ import type { Type } from '../screen.ts'
 import { faceKey, type Typeface } from '../typeface.ts'
 import { nameFor, quoted, Said, type Value } from './code.ts'
 
+/** An app asks for a font by the name of its file. */
+const nameOf = ({ file }: Typeface): string => file.replace(/\.\w+$/, '')
+
 export interface Theme { readonly ink: (colour: Hex) => Value; readonly face: (type: Type) => string | undefined; readonly code: () => Code; readonly worn: () => readonly Typeface[] }
 export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap<Hex, string>): Theme {
   const inks = new Map<Hex, string>(), inkOnce = naming(), used = new Map<string, { readonly name: string; readonly face: Typeface }>(), faceOnce = naming()
@@ -15,11 +18,11 @@ export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap
     return new Said(`colors.${inks.get(hex)}`)
   }
   const face = (type: Type): string | undefined => {
-    const one = faces.get(faceKey(type)), known = one && used.get(one.postscript)
+    const one = faces.get(faceKey(type)), known = one && used.get(one.file)
     if (known) return `fonts.${known.name}`
     if (!one) return undefined
     const name = faceOnce(`${nameFor(one.family) ?? 'text'}${one.style.replace('Regular', '')}`)
-    used.set(one.postscript, { name, face: one })
+    used.set(one.file, { name, face: one })
     return `fonts.${name}`
   }
   const code = (): Code => [
@@ -27,9 +30,9 @@ export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap
     ...(inks.size ? ['export const colors = {', ...[...inks].toSorted(([, a], [, b]) => (a < b ? -1 : 1)).map(([hex, name]) => `  ${name}: ${quoted(hex)},`), '} as const', ''] : []),
     '/** `family` is the name of its file, and `tall` is how high it has a line by itself, for letters of one px. */',
     'export interface Face { readonly family: string; readonly tall: number }',
-    'export const fonts = {', ...[...used.values()].map(({ name, face: one }) => `  ${name}: { family: ${quoted(one.postscript)}, tall: ${thousandth(one.tall)} },`), '} as const satisfies Record<string, Face>',
+    'export const fonts = {', ...[...used.values()].map(({ name, face: one }) => `  ${name}: { family: ${quoted(nameOf(one))}, tall: ${thousandth(one.tall)} },`), '} as const satisfies Record<string, Face>',
     '/** For `useFonts` of expo-font, or copy the files to where the app keeps its fonts. */',
-    'export const fontFiles = {', ...[...new Map([...used.values()].map(({ face: one }) => [one.postscript, one.file]))].map(([name, file]) => `  ${quoted(name)}: require(${quoted(`../fonts/${file}`)}),`), '}', '',
+    'export const fontFiles = {', ...[...used.values()].map(({ face: one }) => `  ${quoted(nameOf(one))}: require(${quoted(`../fonts/${one.file}`)}),`), '}', '',
     '/** Words in a font of the design, each line so high. */',
     'export const set = ({ family, tall }: Face, size: number, line: number): TextStyle => {',
     '  // iOS has the letters in the middle of a line only where that is as high as the font would have it. In a lower one they stand too high.',

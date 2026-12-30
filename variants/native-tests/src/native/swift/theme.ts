@@ -21,22 +21,17 @@ export function theming(faces: ReadonlyMap<string, Typeface>, named: ReadonlyMap
     return `Colors.${inks.get(hex)}`
   }
   const face = (type: Type): string => {
-    const one = faces.get(faceKey(type)), known = one && used.get(one.postscript)
+    const one = faces.get(faceKey(type)), known = one && used.get(one.file)
     if (known) return `Faces.${known.name}`
     if (!one) return `Face.system(.${OWN[weightName(type.weight)]})`
     const name = faceOnce(`${nameFor(one.family) ?? 'text'}${one.style.replace('Regular', '')}`)
-    used.set(one.postscript, { name, face: one })
+    used.set(one.file, { name, face: one })
     return `Faces.${name}`
   }
   const code = (): Code => [
-    '// The colours and the fonts of this design.', ...(used.size ? ['import CoreText'] : []), 'import SwiftUI', '',
+    '// The colours and the fonts of this design.', 'import SwiftUI', '',
     ...(inks.size ? [...block('enum Colors', [...inks].toSorted(([, a], [, b]) => (a < b ? -1 : 1)).map(([hex, name]) => `static let ${name} = ${literal(hex)}`)), ''] : []),
-    ...(used.size ? [...block('enum Faces', [
-      ...[...used.values()].map(({ name, face: one }) => `static let ${name} = Face(${quoted(one.postscript)})`), '',
-      '/// Takes the files of the fonts into the app, once.',
-      'static func load() { files }',
-      ...block('private static let files: Void =', block(`for file in [${[...new Set([...used.values()].map(({ face: one }) => quoted(one.file)))].join(', ')}]`, ['if let url = Bundle.design.url(forResource: file, withExtension: nil) { CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) }']), '}()'),
-    ]), ''] : []),
+    ...(used.size ? [...block('enum Faces', [...used.values()].map(({ name, face: one }) => `static let ${name} = Face(file: ${quoted(one.file)})`)), ''] : []),
     '/// Where the fonts, the drawings and the pictures lie. Outside of a package that is `Bundle.main`.',
     'extension Bundle { static let design = Bundle.module }',
   ]

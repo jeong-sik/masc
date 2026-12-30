@@ -7,6 +7,7 @@ import type { WholeFonts } from '../fonts.ts'
 import type { Foundation } from '../foundation.ts'
 import type { Loss } from '../loss.ts'
 import { PACKAGE, packageFile } from '../native/swift/package.ts'
+import { SCREEN_JSON } from '../native/tree.ts'
 import { stillText } from '../still.ts'
 import { partOf } from '../tree.ts'
 import type { Values } from '../values.ts'
@@ -108,8 +109,8 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   if (isPage) files.set(SHEET, opens.page)
   const native = release.phone && await nativeOf({
     name, phone: release.phone, values: foundation?.values, pictures: new Map(shown.map(({ name: asset, type, data }) => [dataUrl(type, data), pictures.get(asset)!])), svgs,
-    licenceOf: family => files.get(`fonts/${inPath(family)}.licence.txt`)?.toString(),
   })
+  if (isPage && !native) lost.push({ in: SCREEN_JSON, what: 'the page as code for apps', outcome: 'dropped', say: 'It has a size of its own, as a poster, a card or a slide has, and no app shows that as its screen.' })
   for (const [file, data] of native?.files ?? []) files.set(file, data)
   for (const { frame, picture } of release.drawings) files.set(`drawings/${inPath(frame)}.webp`, picture)
   if (story.length) files.set('story.txt', `${story.join('\n')}\n`)

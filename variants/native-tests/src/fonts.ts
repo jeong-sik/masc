@@ -83,8 +83,8 @@ export interface FontStore {
   wear(used: Used, letters: ReadonlySet<string>, axes: readonly string[], over?: AbortSignal): Promise<Worn>
 }
 
-/** A font as it came, only packed for the web, and the text that has to go wherever it goes. */
-export interface Whole { readonly data: Buffer; readonly licence: Buffer }
+/** A font as it came, only packed for the web, and the text that has to go wherever it goes. A page can call its family by another name than this one. */
+export interface Whole { readonly family: string; readonly data: Buffer; readonly licence: Buffer }
 /** Where a design that leaves takes its fonts from. */
 export interface WholeFonts {
   /** None when the font or its licence is not there. */
@@ -96,6 +96,7 @@ export interface FontFolder extends FontStore, WholeFonts {
   /** A missing, damaged or unreadable font can be fetched again. */
   find(family: Family, style: Style): Promise<Font | undefined>
   add(family: Family, style: Style, font: Font, licence: string | undefined): Promise<void>
+  licence(family: Family): Promise<Buffer | undefined>
   /** Why a family did not come, for whoever asks for it next. */
   miss(family: Family, why: string): void
 }
@@ -178,7 +179,7 @@ function parseWeightBounds(weight: string): readonly [number, number] {
   return [low, high]
 }
 
-function pickCustomFace(faces: readonly ParsedCustomFace[], wanted: Pick<Used, 'weight' | 'italic'>): ParsedCustomFace {
+function pickCustomFace<Face extends ParsedCustomFace>(faces: readonly Face[], wanted: Pick<Used, 'weight' | 'italic'>): Face {
   const byStyle = faces.filter(f => f.italic === wanted.italic)
   const pool = byStyle.length ? byStyle : faces
   const covering = pool.find(f => wanted.weight >= f.low && wanted.weight <= f.high)
@@ -337,17 +338,20 @@ export function withCustomFonts(
 
 const CUSTOM_LICENCE = Buffer.from('Custom font asset supplied by the design author.\n', 'utf8')
 
-/** Finds a family by the name that a page has for it, and then its files. */
-export interface Finder { familyOf(name: string): Family | undefined; find(family: Family, style: Style): Promise<Font | undefined> }
+/** A font as it lies in its folder or as somebody uploaded it, and the text that has to go wherever it goes. */
+export interface Found { readonly font: Font; readonly licence: Buffer | undefined }
+/** Finds a family by the name that a page has for it, and then the file that draws its words in some weight. */
+export interface Finder { familyOf(name: string): Family | undefined; find(family: Family, wanted: Pick<Used, 'weight' | 'italic'>): Promise<Found | undefined> }
 /** Finds uploaded custom fonts ahead of the others, each as a family of its own. */
-export function withCustomFound(base: Pick<FontFolder, 'find'>, customFonts: readonly CustomFontAsset[]): Finder {
-  const all = Map.groupBy(customFonts.flatMap((asset): ParsedCustomFace[] => {
+export function withCustomFound(base: Pick<FontFolder, 'find' | 'licence'>, customFonts: readonly CustomFontAsset[]): Finder {
+  type Opened = ParsedCustomFace & { readonly font: Font }
+  const all = Map.groupBy(customFonts.flatMap((asset): Opened[] => {
     const font = customFontOf(asset.data, asset.type)
     if (!font) return []
     const weight = asset.weight ?? weightRangeOf(font), [low, high] = parseWeightBounds(weight)
     return [{ asset, font, weight, low, high, italic: asset.italic ?? false }]
   }), face => face.asset.family.toLowerCase())
-  const own = new Map([...all].map(([key, faces]): readonly [string, { readonly family: Family; readonly faces: readonly ParsedCustomFace[] }] => {
+  const own = new Map([...all].map(([key, faces]): readonly [string, { readonly family: Family; readonly faces: readonly Opened[] }] => {
     const low = Math.min(...faces.map(f => f.low)), high = Math.max(...faces.map(f => f.high))
     return [key, { faces, family: {
       family: faces[0]!.asset.family, category: 'sans serif', korean: false, italic: faces.some(f => f.italic), weights: [...new Set(faces.map(f => f.low))].sort((a, b) => a - b),
@@ -356,9 +360,11 @@ export function withCustomFound(base: Pick<FontFolder, 'find'>, customFonts: rea
   }))
   return {
     familyOf: name => own.get(name.toLowerCase())?.family ?? families.get(name.toLowerCase()),
-    async find(family, style) {
+    async find(family, wanted) {
       const mine = own.get(family.family.toLowerCase())
-      return mine?.family === family ? pickCustomFace(mine.faces, { weight: parseWeightBounds(style.weight)[0], italic: style.italic }).font : base.find(family, style)
+      if (mine?.family === family) return { font: pickCustomFace(mine.faces, wanted).font, licence: CUSTOM_LICENCE }
+      const font = await base.find(family, styleFor(family, wanted))
+      return font && { font, licence: await base.licence(family) }
     },
   }
 }
@@ -383,7 +389,7 @@ export function withCustomWhole(base: WholeFonts, customFonts: readonly CustomFo
         const exact = faces.find(f => same({ weight: f.weight, italic: f.italic }, style))
         const chosen = exact ?? pickCustomFace(faces, { weight: parseWeightBounds(style.weight)[0], italic: style.italic })
         const data = chosen.asset.type === 'font/woff2' ? chosen.asset.data : await toWoff2Aside(chosen.font!.bytes)
-        return { data, licence: CUSTOM_LICENCE }
+        return { family: chosen.asset.family, data, licence: CUSTOM_LICENCE }
       }
       return base.whole(family, style)
     },
@@ -426,6 +432,7 @@ export function openFonts(folder: string): FontFolder {
     // An error page saved under its own digest also passes the name check.
     return data && kept.file === `${digest(data)}.ttf` ? fontOf(data) : undefined
   }
+  const textFor = (family: Family) => `${family.family}.licence.txt`, there = (file: string) => readFile(join(folder, file)).catch(() => undefined)
 
   // A sheet is set in many weights that come from one file. The letters are
   // those of one drawing, and what was cut for it goes when they do.
@@ -446,9 +453,10 @@ export function openFonts(folder: string): FontFolder {
       const file = `${digest(data)}.ttf`
       await mkdir(folder, { recursive: true })
       await write(file, data)
-      if (licence) await write(`${family.family}.licence.txt`, licence)
+      if (licence) await write(textFor(family), licence)
       await enter(family.family, { ...style, file })
     },
+    licence: family => there(textFor(family)),
     miss(family, why) { missed.set(family.family, why) },
     async wear(used, letters, axes, over) {
       const cuts: Cut[] = [], unfetched: Unfetched[] = [], lacking: Lacking[] = []
@@ -474,13 +482,12 @@ export function openFonts(folder: string): FontFolder {
       return { cuts, unfetched, lacking, unheld: unheldIn(used, left, { cuts, unfetched }) }
     },
     async whole(name, style) {
-      const at = (file: string) => readFile(join(folder, file)).catch(() => undefined), family = families.get(name.toLowerCase())
-      const font = family && await find(family, style), licence = family && await at(`${family.family}.licence.txt`)
+      const family = families.get(name.toLowerCase()), font = family && await find(family, style), licence = family && await there(textFor(family))
       if (!font || !licence) return undefined
       // Packing takes seconds, so it is done once for each font.
-      const file = `${digest(font.bytes)}.woff2`, before = await at(file), data = before ?? await toWoff2Aside(font.bytes)
+      const file = `${digest(font.bytes)}.woff2`, before = await there(file), data = before ?? await toWoff2Aside(font.bytes)
       if (!before) await write(file, data)
-      return { data, licence }
+      return { family: family.family, data, licence }
     },
   }
 }

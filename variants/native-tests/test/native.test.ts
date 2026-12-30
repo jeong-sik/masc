@@ -8,17 +8,19 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { transform } from 'esbuild'
+import { nativeOf } from '../src/carry/native.ts'
 import { compose } from '../src/compose.ts'
-import { heldFont } from '../src/cut.ts'
+import { heldFont, toWoff2 } from '../src/cut.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
 import type { Area, LayoutBox, Style } from '../src/eyes/layout.ts'
 import { draw } from '../src/eyes/look.ts'
 import type { Pixels } from '../src/eyes/png.ts'
 import type { Family } from '../src/faces.ts'
+import { withCustomFound } from '../src/fonts.ts'
 import { around } from '../src/native/areas.ts'
 import { ownFont } from '../src/native/own-font.ts'
 import { ungridded } from '../src/native/plain.ts'
-import { type Node, type Screen, turned, withEach } from '../src/native/screen.ts'
+import { type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
 import { spaceOf } from '../src/native/spaces.ts'
 import { screenOf } from '../src/native/tree.ts'
 import { dressed } from '../src/native/typeface.ts'
@@ -61,6 +63,18 @@ const PAGE = `<style>
   summary { display: flex; justify-content: space-between; font-weight: 700 }
   details p { margin-top: 8px; padding-left: 12px; border-left: 3px solid #b06c34 }
   footer { padding: 20px; background: #2b1a10; color: #faf3e6 }
+  .tall, .even { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+  .tall { grid-auto-rows: minmax(64px, auto) }
+  .even { grid-auto-rows: 1fr }
+  .head { display: grid; grid-template-rows: 48px auto }
+  .both { display: grid; gap: 4px; height: 100px }
+  .chip, .tag { display: grid; place-items: center }
+  .chip { height: 44px }
+  .tag { min-height: 44px }
+  .mid { display: grid; place-content: center; min-height: 120px }
+  .half { align-content: center; height: 90px }
+  button { min-height: 44px; padding: 0 16px; border: 0; font: inherit }
+  :is(.tall, .even, .head, .both, .mid, .half) p, .chip, .tag { background: #fff }
 </style>
 <main>
   <header><h1>밤새 부푼 빵을 아침 여덟 시에 엽니다</h1><p>오늘은 식빵 마흔 개와 바게트 스무 개를 구웠습니다. 남은 빵은 저녁에 반값으로 팝니다.</p></header>
@@ -82,6 +96,13 @@ const PAGE = `<style>
     <details open><summary>몇 시에 여나요?<b>−</b></summary><p>아침 여덟 시에 엽니다.</p></details>
     <details><summary>맡아 두나요?<b>+</b></summary><p>오후 두 시까지 맡아 둡니다. 그 뒤에는 저녁 손님에게 반값으로 팝니다.</p><p>단체는 사흘 전에 알려 주세요.</p></details>
   </section>
+  <div class="tall"><p>호밀빵</p><p>식빵</p><p>바게트</p></div>
+  <div class="even"><p>하나</p><p>둘<br>셋</p><p>넷<br>다섯<br>여섯</p></div>
+  <div class="head"><p>식빵</p><p>바게트</p></div>
+  <div class="both"><p>하나</p><p>둘</p></div>
+  <div class="chip">오늘</div><div class="tag">내일</div><button>예약하기</button>
+  <div class="mid"><p>가운데</p><p>그 아래</p></div>
+  <div class="half"><p>가운데</p><p>그 아래</p></div>
 </main><footer><p>화요일은 쉽니다</p></footer>`
 
 const wordsIn = (box: LayoutBox): readonly Area[] => box.kids.flatMap(kid => (!isWords(kid) ? wordsIn(kid) : kid.at ? [kid.at] : []))
@@ -133,7 +154,23 @@ test('a line goes along the words that have it, and along no space beside them',
   assert.deepEqual(runs, [['빵 목록', 'under', undefined], [' ', undefined, undefined], ['4,500원', 'through', '#b06c34'], [' 4,000원', undefined, undefined]])
 })
 
-/** What lies behind things: a band at one end, lines and points that come again, and a light that begins somewhere. */
+test('a control keeps its name and its state, and words that nobody sees are said by what they are for or told of', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390'), marks = new Map<string, string>()
+  t.after(() => eyes.close())
+  const read = await openHand(eyes, noFonts).layout(jobOf(`<style>.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }</style>
+    <label for="many">빵 개수</label><input id="many" type="range" min="5" max="40" step="5" value="20"><label><input type="checkbox" checked>포장</label>
+    <p id="phone">전화번호</p><input aria-labelledby="phone" placeholder="010-0000-0000"><button><span class="unseen">장바구니에서</span>빼기</button>
+    <section><h2 class="unseen">화덕</h2><p>오늘은 쉽니다</p></section><video width="320" height="180"></video>`), frame)
+  const walk = (box: LayoutBox): void => { marks.set(box.tag, box.mark!); if (box.attributes['type'] === 'range') marks.set('range', box.mark!); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
+  walk(read)
+  const { screen, lost } = screenOf(read, { frame, pictureAt: () => undefined }), nodes = nodesOf(screen)
+  assert.deepEqual(nodes.flatMap(node => (node.is === 'field' ? [[node.kind, node.means.label, node.value, node.on, node.ends]] : [])), [['range', '빵 개수', '20', false, [5, 40]], ['check', '포장', 'on', true, undefined], ['text', '전화번호', '', false, undefined]])
+  assert.deepEqual(nodes.flatMap(({ means }) => (means.button ? [means.label] : [])), ['장바구니에서 빼기'])
+  // The steps of the slider, a title that no other says, and a film.
+  assert.deepEqual(lost.map(({ what }) => what.split(':')[0]).toSorted(), ['range', 'h2', 'video'].map(tag => marks.get(tag)!).toSorted())
+})
+
+/** What lies behind things: a band at one end, lines and points that come again, a light that begins somewhere, and bars that are filled as far as something is. */
 const GROUNDS = `<style>
   * { box-sizing: border-box; margin: 0 }
   main { display: grid; gap: 12px; padding: 20px }
@@ -144,12 +181,15 @@ const GROUNDS = `<style>
   .marks { background: linear-gradient(90deg, #2b1a10 1px, #0000 1px) 0 0 / 25% 100% }
   .light { background: radial-gradient(circle at 20% 30%, #b06c34, #faf3e6 60%) }
   .strip { background: repeating-linear-gradient(45deg, #dca 0 6px, #fff 6px 12px) }
-</style><main>${'band paper dots marks light strip'.replace(/\w+/g, '<i class="$&"></i>')}</main>`
+  progress { appearance: none; width: 100%; height: 72px; border: 2px solid #2b1a10; border-radius: 20px; overflow: hidden }
+  progress::-webkit-progress-bar { background: #dca }
+  progress::-webkit-progress-value { border-radius: 0 20px 20px 0; background: linear-gradient(90deg, #b06c34, #2b1a10) }
+</style><main>${'band paper dots marks light strip'.replace(/\w+/g, '<i class="$&"></i>')}<progress max="50" value="31"></progress><progress></progress></main>`
 
 test('what lies behind things is laid on every phone as the page has it there', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390'), job = jobOf(GROUNDS)
   t.after(() => eyes.close())
-  const { screen, lost } = screenOf(await hand.layout(job, frame), { frame, pictureAt: () => undefined }), THINGS = 6, TOP = 20, HIGH = 72, EVERY = 84, SEEN = 32
+  const { screen, lost } = screenOf(await hand.layout(job, frame), { frame, pictureAt: () => undefined }), THINGS = 8, TOP = 20, HIGH = 72, EVERY = 84, SEEN = 32
   assert.deepEqual(lost, [])
   const pointsOf = async (html: string, width: number): Promise<Pixels> => {
     const drawn = await draw(eyes, html)
@@ -177,14 +217,25 @@ const tag = (name: string): number[] => [name.charCodeAt(0) << 8 | name.charCode
 const EM = 1000, LETTER = 500
 /** A glyph for nothing, a space, the space of Korean, and then its letters. */
 const NOTHING = 0, SPACE = 1, KOREAN_SPACE = 2, FIRST = 3
-interface Kind { readonly letters: string; readonly above: number; readonly below: number; readonly space: number; readonly koreanSpace: number }
-const fontWith = ({ letters, above, below, space, koreanSpace }: Kind): Font => {
+interface Kind { readonly letters: string; readonly above: number; readonly below: number; readonly space: number; readonly koreanSpace: number; readonly postscript?: string }
+const POSTSCRIPT = 6, FAMILY = 16, STYLE = 17, LICENCE = 13
+/** What a font says of itself, in English for Windows. */
+function nameTable(all: Readonly<Record<number, string>>): Buffer {
+  const rows = Object.entries(all).map(([id, text]) => ({ id: Number(id), text: Buffer.from(text, 'utf16le').swap16() }))
+  let from = 0
+  return Buffer.concat([words(0, rows.length, 6 + 12 * rows.length, ...rows.flatMap(({ id, text }) => { const row = [3, 1, 0x409, id, text.length, from]; from += text.length; return row })), ...rows.map(({ text }) => text)])
+}
+function namesIn({ bytes, tables }: Font): ReadonlyMap<number, string> {
+  const name = tables.get('name')!, at = (offset: number) => bytes.readUInt16BE(name + offset)
+  return new Map(Array.from({ length: at(2) }, (_, i) => { const row = 6 + 12 * i, from = name + at(4) + at(row + 10); return [at(row + 6), Buffer.from(bytes.subarray(from, from + at(row + 8))).swap16().toString('utf16le')] as const }))
+}
+const fontWith = ({ letters, above, below, space, koreanSpace, postscript }: Kind): Font => {
   const widths = [LETTER, space, koreanSpace, ...Array<number>(letters.length).fill(LETTER)], told = [{ code: 0x20, glyph: SPACE }, ...[...letters].map((letter, i) => ({ code: letter.codePointAt(0)!, glyph: FIRST + i }))].toSorted((a, b) => a.code - b.code), codes = [...told.map(one => one.code), 0xffff]
   return openFont(fontOf({
     // A table of format 4, with a row for each letter.
     'cmap': words(0, 1, 3, 1, 0, 12, 4, 16 + 8 * codes.length, 0, 2 * codes.length, 0, 0, 0, ...codes, 0, ...codes, ...told.map(({ code, glyph }) => glyph - code), 1, ...codes.map(() => 0)),
     'head': Buffer.concat([words(1, 0, 1, 0, 0, 0, 0x5f0f, 0x3cf5, 0, EM), Buffer.alloc(34)]), 'OS/2': Buffer.alloc(96), 'hhea': words(1, 0, above, -below, 0, LETTER, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, widths.length), 'hmtx': words(...widths.flatMap(width => [width, 0])),
-    'name': Buffer.concat([words(0, 1, 18, 3, 1, 0x409, 13, 8, 0), Buffer.from('OFL!', 'utf16le').swap16()]),
+    'name': nameTable({ ...(postscript === undefined ? {} : { [POSTSCRIPT]: postscript }), [LICENCE]: 'OFL!' }),
     // For Korean the feature `locl` sets the one space in the place of the other.
     'GSUB': words(
       1, 0, 10, 36, 50, 1, ...tag('hang'), 8, 0, 1, ...tag('KOR '), 10, 0, 0xffff, 1, 0,
@@ -201,11 +252,10 @@ function setAtOne({ bytes, tables }: Font): readonly string[] {
 test('a file for a phone is called by its weight, has the space of Korean, stands as high as the page has it, and is a whole font', () => {
   const font = fontWith({ letters: '', above: 900, below: 300, space: 224, koreanSpace: 280 })
   assert.deepEqual([spaceOf(font, true), spaceOf(font, false)], [0.28, 0.224])
-  const made = openFont(ownFont(font, { names: { family: 'Slow Bread', style: 'Bold', postscript: 'SlowBread-Bold' }, scale: 1.1, above: 0.99, below: 0.33, space: 0.28 })), { bytes, tables } = made, at = (name: string, offset: number) => bytes.readUInt16BE(tables.get(name)! + offset)
+  const made = openFont(ownFont(font, { names: { family: 'Slow Bread', style: 'Bold', postscript: 'SlowBread-Bold' }, scale: 1.1, above: 0.99, below: 0.33, space: 0.28 })), { bytes } = made, names = namesIn(made)
   assert.deepEqual(setAtOne(made), ['1.10', '0.99', '-0.33', '0.99', '-0.33', '0.28', '0.50'])
-  const names = new Map(Array.from({ length: at('name', 2) }, (_, i) => { const row = 6 + 12 * i, from = tables.get('name')! + at('name', 4) + at('name', row + 10); return [at('name', row + 6), Buffer.from(bytes.subarray(from, from + at('name', row + 8))).swap16().toString('utf16le')] as const }))
   // The licence stays what it was.
-  assert.deepEqual([names.get(6), names.get(16), names.get(17), names.get(13)], ['SlowBread-Bold', 'Slow Bread', 'Bold', 'OFL!'])
+  assert.deepEqual([POSTSCRIPT, FAMILY, STYLE, LICENCE].map(id => names.get(id)), ['SlowBread-Bold', 'Slow Bread', 'Bold', 'OFL!'])
   let sum = 0
   for (let from = 0; from < bytes.length; from += 4) sum = (sum + bytes.readUInt32BE(from)) >>> 0
   assert.equal(sum, 0xb1b0afba, 'the sum of a font is told in its head')
@@ -222,18 +272,41 @@ test('a font that weighs as much as the largest ones keeps its letters when it i
   assert.deepEqual([bytes.length > heavy, bytes.subarray(tables.get('glyf')!).subarray(0, box.length)], [true, box])
 })
 
+/** A page of paragraphs without a browser, each in a list of fonts. */
+function pageOf(all: readonly (readonly [fonts: string, text: string])[]): LayoutBox {
+  const at: Area = { x: 0, y: 0, w: 390, h: 24 }, box = (tag: string, style: Style, kids: LayoutBox['kids']): LayoutBox => ({ tag, at, style, asked: {}, attributes: tag === 'html' ? { lang: 'ko' } : {}, kids })
+  return box('html', {}, [box('body', {}, all.map(([fonts, text]) => box('p', { 'font-family': fonts, 'font-size': '16px', 'line-height': '24px', 'color': '#2b1a10' }, [{ text, rows: 1, at, tall: 24 }])))])
+}
+/** Every piece of words in a screen, with the font that draws it. */
+const drawnIn = (screen: Screen) => nodesOf(screen).flatMap(node => (node.is === 'words' ? node.runs.map(({ text, type }) => [text, type.families[0]]) : []))
+
 test('words in the second font of a list stand in lines of the first one, with its spaces between them', async () => {
   const family = (name: string, level: Family['level']): Family => ({ family: name, category: 'sans serif', korean: false, italic: false, weights: [400], axes: {}, level })
   const all = new Map([
     ['Rye', { family: family('Rye', undefined), font: fontWith({ letters: 'a', above: 800, below: 200, space: 300, koreanSpace: 300 }) }],
     ['Loaf', { family: family('Loaf', { hangul: 0.43, capital: 0.4, middle: 0.2 }), font: fontWith({ letters: '빵', above: 900, below: 300, space: 224, koreanSpace: 280 }) }],
   ])
-  const at: Area = { x: 0, y: 0, w: 390, h: 24 }, box = (tag: string, style: Style, kids: LayoutBox['kids']): LayoutBox => ({ mark: tag, tag, at, style, asked: {}, attributes: tag === 'html' ? { lang: 'ko' } : {}, kids })
-  const page = box('html', {}, [box('body', { 'font-family': 'Rye, Loaf', 'font-size': '16px', 'line-height': '24px', 'color': '#2b1a10' }, [{ text: '빵 빵 a', rows: 1, at, tall: 24 }])])
-  const { screen } = screenOf(page, { frame: frameOf('390'), pictureAt: () => undefined }), { faces, screen: said } = await dressed(screen, { familyOf: name => all.get(name)?.family, find: async ({ family: name }) => all.get(name)?.font })
+  const { screen } = screenOf(pageOf([['Rye, Loaf', '빵 빵 a']]), { frame: frameOf('390'), pictureAt: () => undefined }), licence = Buffer.from('OFL')
+  const { faces, screen: said } = await dressed(screen, { familyOf: name => all.get(name)?.family, find: async ({ family: name }) => { const font = all.get(name)?.font; return font && { font, licence } } }, () => new Map())
   const files = new Map([...faces.values()].map(face => [face.family, setAtOne(face.font)]))
   assert.deepEqual(files.get('Loaf'), ['2.00', '0.80', '-0.20', '0.80', '-0.20', '0.30', '0.50'])
-  assert.deepEqual(said.body.is === 'words' && said.body.runs.map(({ text, type }) => [text, type.families[0]]), [['빵 빵 ', 'Loaf'], ['a', 'Rye']])
+  assert.deepEqual(drawnIn(said), [['빵 빵 ', 'Loaf'], ['a', 'Rye']])
+})
+
+test('each font of the code for apps is a file that a phone opens, under a name that it may have, and with its licence', async () => {
+  const kind = { above: 800, below: 200, space: 300, koreanSpace: 300 }, uploaded = (family: string, letters: string, postscript: string) => ({ family, type: 'font/ttf', weight: '400', data: fontWith({ ...kind, letters, postscript }).bytes } as const)
+  // One came in the form for web pages, one calls itself what is a path out of the folder, and two call themselves the same.
+  const own = [{ family: 'Woven', type: 'font/woff2', weight: '400', data: toWoff2(fontWith({ ...kind, letters: 'a' }).bytes) } as const, uploaded('Crumb', 'a', '../../Crumb'), uploaded('Crust', 'b', 'Loaf-Regular'), uploaded('Loaf', 'c', 'Loaf-Regular')]
+  const reserved = Buffer.from("Copyright 2021, with Reserved Font Name 'Pretendard'."), fonts = withCustomFound({ find: async () => fontWith({ ...kind, letters: '빵' }), licence: async ({ family }) => (family === 'Pretendard' ? reserved : undefined) }, own)
+  const { files, asks, lost } = await nativeOf({ name: 'slow-bread', phone: { frame: frameOf('390'), layout: pageOf([['Woven, Crumb', 'a'], ['Crust', 'b'], ['Loaf', 'c'], ['Pretendard Variable', '빵'], ['Gowun Batang, Pretendard', '빵']]), fonts }, values: undefined, pictures: new Map(), svgs: new Map() })
+  assert.deepEqual(drawnIn(JSON.parse(files.get('screen.json') as string) as Screen), [['a', 'Crumb'], ['b', 'Crust'], ['c', 'Loaf'], ['빵', 'Pretendard'], ['빵', 'Pretendard']])
+  const made = [...files].filter(([file]) => file.startsWith('fonts/') && !file.endsWith('.txt')), called = made.map(([, data]) => namesIn(openFont(data as Buffer)))
+  assert.deepEqual([made.length, asks.filter(file => !files.has(file)), made.filter(([file]) => !/^fonts\/[\w-][\w.-]*\.ttf$/.test(file))], [4, [], []])
+  // Its letters were made level with the others, so it is another font than the one of that name.
+  assert.deepEqual([called.filter(names => /pretendard/i.test([...names.values()].join(' '))), files.get('fonts/pretendard.licence.txt')], [[], reserved])
+  assert.deepEqual(['crumb', 'crust', 'loaf'].filter(family => !files.has(`fonts/${family}.licence.txt`)), [])
+  // One stays for its form, and one because nobody knows its licence.
+  assert.deepEqual(lost.filter(one => one.in === 'fonts/').map(({ what }) => what).toSorted(), ['Gowun Batang 400', 'Woven 400'])
 })
 
 const LOAF = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 32" onload="alert(1)"><path d="M4 28C4 12 12 4 24 4s20 8 20 24z" fill="#b06c34"/></svg>'

@@ -11,8 +11,9 @@ import { reactNativeFiles } from '../native/react-native/files.ts'
 import type { Screen } from '../native/screen.ts'
 import { swiftFiles } from '../native/swift/files.ts'
 import { SCREEN_JSON, screenOf } from '../native/tree.ts'
-import { dressed } from '../native/typeface.ts'
+import { dressed, type Names } from '../native/typeface.ts'
 import type { Values } from '../values.ts'
+import { licenceFile } from './fonts.ts'
 import { endingsOf, handed, SVG } from './pictures.ts'
 
 export const SWIFT = 'swift/', REACT_NATIVE = 'react-native/'
@@ -42,16 +43,16 @@ function namedIn(screen: Screen, values: Values): ReadonlyMap<Hex, string> {
 
 const RESERVES = /reserved font names?\s+([^\n]+)/gi, QUOTED = /(?<=["'“‘])[^"'“”‘’]+(?=["'”’])/g
 const KINDS: Readonly<Record<Family['category'], string>> = { 'sans serif': 'Sans', 'serif': 'Serif', 'display': 'Display', 'handwriting': 'Hand', 'monospace': 'Mono' }
-/** SIL lets nobody call a changed font by a name that its licence reserves: openfontlicense.org/ofl-faq, 2.6 and 2.8. One weight of a font that varies is such a font, and has the name of the design. */
-function callsBy(design: string, licenceOf: (family: string) => string | undefined): (family: Family) => string {
-  const given = new Map<string, string>()
-  return ({ family, category, korean }) => {
-    const words = ` ${family.toLowerCase()} `, reserved = [...(licenceOf(family) ?? '').matchAll(RESERVES)].flatMap(([, all = '']) => all.match(QUOTED) ?? [all.replace(/[.,;].*$/, '')])
-    if (!reserved.some(name => name.trim() && words.includes(` ${name.trim().toLowerCase()} `))) return family
-    const known = given.get(family), plain = `${typeFor(design)} ${KINDS[category]}${korean ? ' KR' : ''}`, same = [...given.values()].filter(name => name.startsWith(plain)).length
-    if (known === undefined) given.set(family, same ? `${plain} ${same + 1}` : plain)
-    return given.get(family)!
-  }
+const isReserved = (family: string, licence: string): boolean => [...licence.matchAll(RESERVES)].flatMap(([, all = '']) => all.match(QUOTED) ?? [all.replace(/[.,;].*$/, '')]).some(name => name.trim() && ` ${family.toLowerCase()} `.includes(` ${name.trim().toLowerCase()} `))
+/** SIL lets nobody call a changed font by a name that its licence reserves: openfontlicense.org/ofl-faq, 2.6 and 2.8. One weight of a font that varies is such a font, and has the name of the design. So has one whose own name has no letter that a font file can be called by. */
+const namesFor = (design: string): Names => worn => {
+  const given = new Map<string, number>()
+  return new Map(worn.map(([one, licence]) => {
+    const { family, category, korean } = one, plain = `${typeFor(design)} ${KINDS[category]}${korean ? ' KR' : ''}`, before = given.get(plain) ?? 0
+    if (/[A-Za-z]/.test(family) && !isReserved(family, licence.toString())) return [one, family]
+    given.set(plain, before + 1)
+    return [one, before ? `${plain} ${before + 1}` : plain]
+  }))
 }
 
 /** A picture that is written out in the styles themselves. */
@@ -66,11 +67,10 @@ interface Given {
   readonly pictures: ReadonlyMap<string, string>
   /** The text of those that are drawings, by their files. */
   readonly svgs: ReadonlyMap<string, string>
-  readonly licenceOf: (family: string) => string | undefined
 }
 /** `asks` are the fonts and the pictures that the code for iOS needs. */
 export interface Native { readonly files: ReadonlyMap<string, string | Buffer>; readonly asks: readonly string[]; readonly lost: readonly Loss[] }
-export async function nativeOf({ name, phone: { frame, layout, fonts }, values, pictures, svgs: own, licenceOf }: Given): Promise<Native> {
+export async function nativeOf({ name, phone: { frame, layout, fonts }, values, pictures, svgs: own }: Given): Promise<Native> {
   const known = new Map(pictures), svgs = new Map(own), files = new Map<string, string | Buffer>(), found: Loss[] = []
   const pictureAt = (address: string): string | undefined => {
     const before = known.get(address), [, type, how = '', text = ''] = INLINE.exec(address) ?? []
@@ -85,15 +85,15 @@ export async function nativeOf({ name, phone: { frame, layout, fonts }, values, 
     known.set(address, file)
     return file
   }
-  const { screen: read, lost } = screenOf(layout, { frame, pictureAt }), { screen, faces, lost: unset } = await dressed(read, fonts, callsBy(name, licenceOf))
+  const { screen: read, lost } = screenOf(layout, { frame, pictureAt }), { screen, faces, lost: unset } = await dressed(read, fonts, namesFor(name))
   const given = { name, screen, faces, named: values ? namedIn(screen, values) : new Map<Hex, string>(), svgs }, swift = swiftFiles(given), native = reactNativeFiles(given)
   files.set(SCREEN_JSON, `${JSON.stringify(screen, null, 1)}\n`)
   for (const [file, data] of swift.files) files.set(`${SWIFT}${file}`, data)
   for (const [file, data] of native.files) files.set(`${REACT_NATIVE}${file}`, data)
   const made = new Map([...faces.values()].map(face => [`fonts/${face.file}`, face]))
-  for (const [file, { font }] of made) files.set(file, font.bytes)
+  for (const [file, { family, font, licence }] of made) files.set(file, font.bytes).set(licenceFile(family), licence)
   const at = (folder: string) => (one: Loss): Loss => (one.in.includes('/') ? one : { ...one, in: `${folder}${one.in}` })
-  const renamed = [...made].flatMap(([file, { family, isMade, postscript }]): Loss[] => (isMade && !postscript.startsWith(`${family.replace(/[^A-Za-z\d]/g, '')}-`) ? [{ in: file, what: family, outcome: 'approximated', say: 'This file was made of that font, and the licence keeps the name for the font itself.' }] : []))
+  const renamed = [...made].flatMap(([file, { family, called }]): Loss[] => (called === family ? [] : [{ in: file, what: family, outcome: 'approximated', say: `This file was made of that font and is called ${called}. A licence can keep the name of a font for the font as it was.` }]))
   const night: Loss[] = values && !frame.dark && [...values.values()].some(value => value.dark) ? [{ in: SCREEN_JSON, what: 'the colours of a dark screen', outcome: 'dropped', say: 'The code for apps has those of a light one, and shows them on a dark phone as well.' }] : []
   return {
     files, asks: [...new Set([...swift.fonts.map(face => `fonts/${face.file}`), ...swift.pictures.map(file => `pictures/${file}`)])],

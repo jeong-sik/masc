@@ -12,5 +12,5 @@ export function around(all: readonly Area[]): Area | undefined {
 export const within = ({ x, y, w, h }: Area, { top, right, bottom, left }: Sides): Area => ({ x: tenth(x + left), y: tenth(y + top), w: tenth(w - left - right), h: tenth(h - top - bottom) })
 /** With what it keeps free above and below itself. */
 export const taken = ({ x, y, w, h }: Area, { top, bottom }: Pick<Sides, 'top' | 'bottom'>): Area => ({ x, y: y - top, w, h: h + top + bottom })
-/** The lines that letters stand in. A browser puts the letters in the middle of theirs, on a whole px above that. */
-export const lined = (at: Area, h: number): Area => ({ ...at, y: at.y - Math.floor((h - at.h) / 2), h })
+/** The lines that letters stand in. A browser puts the letters in the middle of theirs, on a whole px above that. What is a hair less than nothing is nothing, and not a whole px. */
+export const lined = (at: Area, h: number): Area => ({ ...at, y: at.y - Math.floor(tenth(h - at.h) / 2), h })

@@ -35,6 +35,7 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
   ], sheet = [...own, ...styles]
   const themed = [...THEMED.filter(([, says]) => sheet.some(line => says.test(line))).map(([word]) => word), ...(isKorean ? ['Words'] : [])]
   if (isKorean) lost.set('Words', { in: file, what: 'Korean words that stay whole at the end of a line', outcome: 'approximated', say: 'They do on iOS, and on Android from React Native 0.89 and Android 14 on, where Korean is the language of the phone. Elsewhere a line can end inside a word.' })
+  if (nodesOf(screen).some(({ means }) => means.link !== undefined)) lost.set('links', { in: file, what: 'where the links lead', outcome: 'dropped', say: 'Each does nothing yet when it is pressed. screen.json has their addresses.' })
   if (nodesOf(screen).some(node => node.is === 'words' && node.balanced)) lost.set('balanced', { in: file, what: 'lines about as long as each other', outcome: 'approximated', say: 'They are on Android. On iOS a line of theirs ends where there is no more room.' })
   const files = new Map<string, string>([
     [file, written([

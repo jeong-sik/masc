@@ -91,6 +91,10 @@ export interface Means {
   readonly button?: true
   readonly link?: string
   readonly label?: string
+  /** The label says all that it holds, so nothing of that is told by itself. */
+  readonly whole?: true
+  /** How far something is, from 0 to 1. */
+  readonly done?: number
   /** It only decorates. */
   readonly silent?: true
 }
@@ -127,6 +131,8 @@ export interface Free { readonly from: { readonly top?: Inset; readonly right?: 
 export type Inset = { readonly px: number } | { readonly part: number }
 
 export type Track = Size
+/** How high a row is. One that hugs is as high as what stands in it. Those that fill share the height of the grid, and where that hugs they are as high for their shares as the one that needs most. None but a fixed one is lower than `least`. */
+export type Row = Size & { readonly least?: number }
 export interface Cell { readonly column: number; readonly row: number; readonly across: number; readonly down: number; readonly x: Across; readonly y: Across; readonly node: Node }
 
 export type Stack = Placed & {
@@ -139,8 +145,8 @@ export type Stack = Placed & {
   readonly folds?: 'open' | 'closed'
   readonly kids: readonly Node[]
 }
-/** `came` is how wide each column was on this frame. */
-export type Grid = Placed & { readonly is: 'grid'; readonly columns: readonly Track[]; readonly came: readonly number[]; readonly gapX: number; readonly gapY: number; readonly cells: readonly Cell[] }
+/** `came` is how wide each column was on this frame. Without `rows` all of them hug. A grid that is higher than they are together gives them what is left, as far as none has a share of it. */
+export type Grid = Placed & { readonly is: 'grid'; readonly columns: readonly Track[]; readonly came: readonly number[]; readonly rows?: readonly Row[]; readonly gapX: number; readonly gapY: number; readonly cells: readonly Cell[] }
 export type Words = Placed & {
   readonly is: 'words'; readonly runs: readonly Run[]; readonly align: End; readonly rows: number
   /** How wide the lines came out on this frame. */
@@ -152,11 +158,13 @@ export type Words = Placed & {
   readonly mostRows?: number
   /** A line ends only between words, also in Korean. */
   readonly byWord: boolean
+  /** Where they stand in a box that is higher than they are, unless that is its top. */
+  readonly down?: Exclude<End, 'start'>
 }
 export type Picture = Placed & { readonly is: 'picture'; readonly picture: string | undefined; readonly fit: Fit }
 export type Drawing = Placed & { readonly is: 'drawing'; readonly svg: string }
 export type FieldKind = 'text' | 'long text' | 'choice' | 'check' | 'one of' | 'range' | 'other'
-export type Field = Placed & { readonly is: 'field'; readonly kind: FieldKind; readonly type: Type; readonly value: string; readonly hint: string; readonly on: boolean }
+export type Field = Placed & { readonly is: 'field'; readonly kind: FieldKind; readonly type: Type; readonly value: string; readonly hint: string; readonly on: boolean; /** What a slider goes from and to. */ readonly ends?: readonly [from: number, to: number] }
 export type Node = Stack | Grid | Words | Picture | Drawing | Field
 
 export interface Screen {
@@ -175,7 +183,7 @@ export interface Screen {
 /** As wide as the narrowest phone. */
 export const NARROWEST = 320
 export const NOWHERE: Sides = { top: 0, right: 0, bottom: 0, left: 0 }
-export const HUGS: Size = { is: 'hug' }, FILLS: Size = { is: 'fill', share: 1 }
+export const HUGS: Size = { is: 'hug' }, FILLS: Size = { is: 'fill', share: 1 }, FILLS_FROM_CONTENT: Size = { is: 'fill', share: 1, from: 'content' }
 export const BARE: Look = { ground: [], edges: {}, corners: [0, 0, 0, 0], shades: [], opacity: 1, cuts: false }
 export const isBare = ({ ground, edges, corners, shades, opacity, cuts, turn }: Look): boolean =>
   !ground.length && !Object.keys(edges).length && corners.every(r => !r) && !shades.length && opacity === 1 && !cuts && !turn
@@ -183,6 +191,11 @@ export const isBare = ({ ground, edges, corners, shades, opacity, cuts, turn }: 
 /** What a node is where nothing was asked of it. */
 export const PLAINLY = { least: {}, most: {}, apart: NOWHERE, pushes: {}, look: BARE, pad: NOWHERE, means: {}, over: [], under: [] } as const
 export const isStack = (node: Node): node is Stack => node.is === 'row' || node.is === 'column'
+type Own<N> = N extends Node ? Omit<N, keyof Placed> : never
+/** What a kind of node has beside what all of them have. */
+export type Inner = Own<Node>
+export const ownOf = (node: Node): Inner => { const { mark, called, at, width, height, least, most, ratio, apart, pushes, self, look, pad, means, over, under, ...own } = node; return own }
+export const EMPTY: Own<Stack> = { is: 'column', gap: 0, along: 'start', across: 'stretch', scrolls: false, kids: [] }
 
 const kidsOf = (node: Node): readonly Node[] => (isStack(node) ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : [])
 const heldBy = (node: Node): readonly Node[] => [...kidsOf(node), ...node.under.map(one => one.node), ...node.over.map(one => one.node)]

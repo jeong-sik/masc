@@ -17,7 +17,9 @@
     - [GET /dashboard] and [GET /dashboard/<spa-deep-link>]: the unified
       dashboard [index.html] from the dashboard bundle, never stored or
       transformed, under {!policy} with the answer's own nonce added to
-      [style-src] and {!Server_page_frame.path} in [frame-src]. The same nonce
+      [style-src], and {!Server_page_frame.path} and the Excel editor that is
+      set up ({!Server_routes_http_routes_office_editor.editor_for_dashboard})
+      in [frame-src]. The same nonce
       is in [<meta property="csp-nonce">] at the
       end of the page's head: the dashboard puts it on the [<style>] elements
       of an artifact preview, an iframe [srcdoc] that runs under the page's
@@ -41,7 +43,7 @@ val console_redirect_target : string
 
 (** Strict zero-inline-script content security policy of the served
     dashboard assets, and of the dashboard page apart from the page's style
-    nonce and its single sandboxed page frame URL: scripts, stylesheets,
+    nonce and the addresses it may frame: scripts, stylesheets,
     fonts, images (plus [data:] URIs), and
     same-origin connections only, with WebAssembly but no [eval]
     (['wasm-unsafe-eval'], for the music player), [script-src-attr 'none'],

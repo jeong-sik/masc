@@ -43,6 +43,12 @@ let connection_for_dashboard () =
   | ((Connected _ | Not_set_up | Misconfigured _) as connection), (Some _ | None) -> connection
 ;;
 
+let editor_for_dashboard () =
+  match connection_for_dashboard () with
+  | Connected { editor; masc = _; secret = _ } -> Some editor
+  | Not_set_up | Misconfigured _ -> None
+;;
+
 let answer ?(status = `OK) request reqd json =
   Server_no_store.json_with_cors ~status request reqd json
 ;;

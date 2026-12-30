@@ -32,4 +32,8 @@ val connection : unit -> connection
 (** Read from the settings at each call, so a saved address holds at the next
     request. *)
 
+val editor_for_dashboard : unit -> Public_base_url.t option
+(** The editor a member of this request can open, and so the one its dashboard
+    may frame: the address while the state is [ready]. *)
+
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

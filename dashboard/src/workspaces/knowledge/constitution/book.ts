@@ -14,6 +14,7 @@ import type { WorkspaceViewProps } from '../../types'
 import { useSnapshot } from '../use-snapshot'
 import { BindingPicker } from './binding'
 import { Chronicle } from './chronicle'
+import { PageTurn } from './page-turn'
 import { Proceedings } from './proceedings'
 import { LedgerNotes, Passage, readingLabel } from './reading'
 import { bindBook, readBook, type Book, type BookSnapshot, type Edition } from './world-constitution'
@@ -114,7 +115,7 @@ function Reader({ book, route, onNavigate, artwork }: Navigation & { book: Book;
   const { requested, pages, page, index, past } = locationIn(book, route)
   const { ledger } = book
   const [closed, fold] = useState(false)
-  const position = useRef({ index, past, closed })
+  const wasClosed = useRef(false)
   const leaf = useRef<HTMLDivElement>(null)
   const ribbon = useRef<HTMLDivElement>(null)
   const cover = useRef<HTMLButtonElement>(null)
@@ -123,16 +124,9 @@ function Reader({ book, route, onNavigate, artwork }: Navigation & { book: Book;
   const next = page ? pages[index + 1] : undefined
   const label = past ? '지난 문안' : '현행 조항'
   const folio = `${label} · ${index + 1} / ${pages.length}`
-  // Animate only a committed move. History links and the arrow buttons can
-  // both change pages, and the router may publish the same address twice.
   useLayoutEffect(() => {
-    const from = position.current
-    position.current = { index, past, closed }
-    if (leaf.current && from.index >= 0) {
-      if (from.closed) leaf.current.dataset.turn = 'open'
-      else if (from.past !== past) leaf.current.dataset.turn = past ? 'back' : 'next'
-      else if (from.index !== index) leaf.current.dataset.turn = index < from.index ? 'back' : 'next'
-    }
+    if (wasClosed.current && leaf.current) leaf.current.dataset.turn = 'open'
+    wasClosed.current = closed
     // A link at the foot of a long discussion must land at the new text
     // before the first paint, without first showing the bottom of that page.
     const target = closed ? cover.current : ribbon.current
@@ -197,6 +191,7 @@ function Reader({ book, route, onNavigate, artwork }: Navigation & { book: Book;
         aria-label=${folio} aria-keyshortcuts="ArrowLeft ArrowRight">
         <${ArticleText} page=${page} label=${folio} />
         <${Proceedings} key=${`evidence-${page.sequence}`} book=${book} page=${page} chamber=${chamber} />
+        <${PageTurn} index=${index} past=${past} />
         <div key=${`leaf-${page.sequence}`} ref=${leaf} className="cb-leaf" aria-hidden="true"><${Imprint} /></div>
       </article>`}
   </section>`

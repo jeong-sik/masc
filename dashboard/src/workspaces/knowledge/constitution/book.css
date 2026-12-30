@@ -109,7 +109,9 @@
   position: relative;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
-  perspective: 150rem;
+  /* Both pages have one vanishing point, directly above the spine. */
+  perspective: 210rem;
+  perspective-origin: center min(25cqi, 50%);
   isolation: isolate;
   padding: .55rem;
 }
@@ -204,7 +206,7 @@
 }
 .cb-thread details[open] { max-height: 28rem; }
 .cb-thread details blockquote p { max-height: none; }
-.cb-leaf { display: none; }
+.cb-leaf, .cb-outgoing { display: none; }
 
 /* Seats curve toward the open book. Names and roles remain in reading order. */
 .cb-assembly { grid-column: 1 / -1; text-align: center; padding: 2.5rem 0 1rem; }
@@ -340,44 +342,119 @@
 }
 .cb-root[data-illustration="dusk"] .cb-landscape { border-radius: 50%; }
 
-/* On an open spread only the crease catches the light. An opaque leaf
-   would hide the new text a second time as it landed across the gutter. */
+/* Each printed side travels only as far as the binding. Hold it edge-on
+   for the other half of the turn so its ink can never face us backwards.
+   The live page follows the same path in reverse and lands in place. */
 @keyframes cb-turn {
-  0% { transform: rotateY(0); opacity: 0; }
-  25%, 65% { opacity: 1; }
-  100% { transform: rotateY(var(--cb-angle)); opacity: 0; }
+  0% {
+    transform: rotateY(0deg) skewY(0deg);
+    animation-timing-function: cubic-bezier(.42,.02,.72,.46);
+  }
+  50%, 100% {
+    transform: rotateY(calc(var(--cb-side) * 90deg)) skewY(calc(var(--cb-side) * 2deg));
+    border-radius: var(--cb-bend);
+  }
+}
+@keyframes cb-paper-light {
+  0%, 100% { opacity: 0; }
+  45%, 55% { opacity: 1; }
+}
+@keyframes cb-page-shadow {
+  from { transform: scaleX(1); opacity: 0; }
+  30% { transform: scaleX(1); opacity: .8; }
+  40% { transform: scaleX(.84); opacity: 1; }
+  50% { transform: scaleX(.28); opacity: .85; }
+  58%, to { transform: scaleX(0); opacity: 0; }
+}
+@keyframes cb-settle {
+  0%, 65% { height: var(--cb-from); }
+  100% { height: var(--cb-to); }
 }
 @keyframes cb-open {
   from { transform: rotateY(0); }
   to { transform: rotateY(-90deg); }
 }
-@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+@media screen and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   @container (min-width: 48rem) {
-    :where(.cb-root[data-motion="true"]) .cb-leaf[data-turn] {
-      --cb-angle: -180deg;
-      display: grid;
-      /* An absolutely positioned leaf needs both ends. An auto edge
-         would reach the benches below the book or the opposite page. */
-      grid-area: 1 / 2 / 2 / 3;
-      inset: 0;
+    :where(.cb-root[data-motion="true"]) .cb-outgoing { display: contents; }
+    .cb-spread { --cb-duration: .56s; }
+    .cb-left { --cb-side: 1; --cb-hinge: right; --cb-bend: 24% 0 0 15% / 7% 0 0 3%; }
+    .cb-right { --cb-side: -1; --cb-hinge: left; --cb-bend: 0 24% 15% 0 / 0 7% 3% 0; }
+    .cb-reserve {
+      grid-area: 1 / 1 / 2 / -1;
+      animation: cb-settle var(--cb-duration) ease-in-out both;
+    }
+    /* Absolute grid areas end above the seats. Old pages never receive
+       clicks or take the reader's focus. */
+    .cb-outgoing > .cb-paper {
       position: absolute;
+      inset: 0;
+      min-height: 0;
+      overflow: clip;
+      z-index: 1;
+      pointer-events: none;
+    }
+    .cb-outgoing > .cb-left { grid-area: 1 / 1 / 2 / 2; }
+    /* A shorter destination must not compress the illustration or move
+       the lines of the article that's still visible beside the hinge. */
+    .cb-outgoing > .cb-left > * { flex-shrink: 0; }
+    .cb-outgoing > .cb-right { grid-area: 1 / 2 / 2 / 3; }
+    :where(.cb-root[data-motion="true"]) .cb-spread[data-turn] {
+      & > .cb-paper { pointer-events: none; }
+      &[data-turn="next"] > .cb-outgoing > .cb-right,
+      &[data-turn="back"] > .cb-outgoing > .cb-left,
+      &[data-turn="next"] > .cb-left,
+      &[data-turn="back"] > .cb-right {
+        z-index: 3;
+        transform-origin: var(--cb-hinge) center;
+        backface-visibility: hidden;
+        animation: cb-turn var(--cb-duration) both;
+        /* The light moves over the ink. The stock itself stays opaque. */
+        &::before {
+          content: "";
+          position: absolute;
+          inset: 0;
+          border-radius: inherit;
+          pointer-events: none;
+          z-index: 1;
+          background: linear-gradient(var(--cb-flow, to right),
+            oklch(0% 0 0 / .34), transparent 18%, oklch(100% .02 85 / .13) 43%,
+            transparent 65%, oklch(8% .01 50 / .19) 96%, oklch(100% .02 85 / .38));
+          animation: cb-paper-light var(--cb-duration) both;
+        }
+      }
+      &[data-turn="next"] > .cb-left,
+      &[data-turn="back"] > .cb-right { animation-direction: reverse; }
+      /* Cast a contracting shadow onto the page being revealed, then a
+         growing one onto the page about to be covered. */
+      &::after, & > .cb-outgoing::after {
+        content: "";
+        grid-area: 1 / 2 / 2 / 3;
+        position: absolute;
+        inset: 0;
+        transform-origin: left center;
+        pointer-events: none;
+        z-index: 2;
+        background: linear-gradient(to right, oklch(0% 0 0 / .35), oklch(0% 0 0 / .12) 77%, transparent);
+        animation: cb-page-shadow var(--cb-duration) linear both;
+      }
+      & > .cb-outgoing::after { animation-direction: reverse; }
+      &[data-turn="back"]::after, &[data-turn="next"] > .cb-outgoing::after {
+        grid-area: 1 / 1 / 2 / 2;
+        transform-origin: right center;
+        background: linear-gradient(to left, oklch(0% 0 0 / .35), oklch(0% 0 0 / .12) 77%, transparent);
+      }
+    }
+    :where(.cb-root[data-motion="true"]) .cb-leaf[data-turn="open"] {
+      display: grid;
+      grid-area: 1 / 2 / 2 / 3;
+      position: absolute;
+      inset: 0;
       z-index: 1;
       place-items: center;
       transform-origin: left center;
       pointer-events: none;
-      background: linear-gradient(var(--cb-flow, to right), transparent 78%,
-        oklch(8% 0 0 / .1) 93%, oklch(100% 0 0 / .16) 98%, transparent);
       border-radius: var(--cb-curve);
-      animation: cb-turn .4s ease-in-out both;
-    }
-    .cb-leaf:not([data-turn="open"]) .cb-imprint { display: none; }
-    .cb-leaf[data-turn="back"] {
-      --cb-flow: to left;
-      --cb-angle: 180deg;
-      grid-area: 1 / 1 / 2 / 2;
-      transform-origin: right center;
-    }
-    .cb-leaf[data-turn="open"] {
       background: var(--look-vignette, none) center / cover, var(--cb-binding);
       backface-visibility: hidden;
       animation: cb-open .55s cubic-bezier(.25,.64,.35,1) both;

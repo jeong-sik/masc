@@ -2,7 +2,7 @@
 // The gallery owns the browser, the isolated contexts and the example world.
 import assert from 'node:assert/strict'
 import { PICTURE_IDS } from '../src/lib/picture-names.ts'
-import { contrastRatio } from '../src/lib/srgb-contrast.ts'
+import { checkPaper, finishTurn, pauseTurn } from './theme-constitution-turn.mjs'
 import { ROUTE } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 
@@ -62,62 +62,9 @@ async function readIllustration(layer) {
   })
 }
 
-// Test the actual rotating paper. Its starting rectangle must cover one
-// page without covering the people below it, in either direction.
-async function pauseTurn(reader, side) {
-  return reader.locator('.cb-leaf').evaluate((leaf, side) => {
-    const motion = leaf.getAnimations().find(a => a instanceof CSSAnimation)
-    if (!motion) return null
-    motion.pause()
-    motion.currentTime = 0
-    const page = leaf.parentElement.querySelector(side).getBoundingClientRect()
-    const start = leaf.getBoundingClientRect()
-    for (const edge of ['left', 'right', 'top', 'bottom']) {
-      if (Math.abs(start[edge] - page[edge]) > 1) throw new Error('Turning paper misses the ' + edge + ' edge')
-    }
-    motion.currentTime = motion.effect.getComputedTiming().endTime * .25
-    return new DOMMatrixReadOnly(getComputedStyle(leaf).transform).m13
-  }, side)
-}
-
-// The leaf deliberately ignores pointer events. A hit test would still
-// find the paragraph through a completely opaque sheet. Measure the ink
-// in the browser's painted first line on both sides of the spine.
-async function checkTurningText({ page, reader, capture, direction }) {
-  const article = reader.locator('.cb-article')
-  const heading = reader.locator('.cb-right > h2')
-  const sides = direction === 'next' ? [heading, article] : [article, heading]
-  for (const [index, progress] of [0.1, 0.75].entries()) {
-    await reader.locator('.cb-leaf').evaluate((leaf, fraction) => {
-      const motion = leaf.getAnimations().find(a => a instanceof CSSAnimation)
-      motion.currentTime = motion.effect.getComputedTiming().endTime * fraction
-    }, progress)
-    const frame = await capture(page, `desktop-constitution-${direction}-${index}`, { keepMotion: true })
-    const pixels = await sides[index].evaluate(async (element, png) => {
-      const range = document.createRange()
-      range.selectNodeContents(element)
-      const rect = range.getClientRects()[0]
-      const image = new Image()
-      image.src = 'data:image/png;base64,' + png
-      await image.decode()
-      const scale = image.naturalWidth / innerWidth
-      const canvas = document.createElement('canvas')
-      canvas.width = rect.width * scale
-      canvas.height = rect.height * scale
-      const ctx = canvas.getContext('2d')
-      ctx.drawImage(image, -rect.left * scale, -rect.top * scale)
-      return Array.from(ctx.getImageData(0, 0, canvas.width, canvas.height).data)
-    }, frame.toString('base64'))
-    let lightest = 0, darkest = Infinity
-    for (let i = 0; i < pixels.length; i += 4) {
-      const light = contrastRatio([0, 0, 0], [pixels[i] / 255, pixels[i + 1] / 255, pixels[i + 2] / 255])
-      lightest = Math.max(lightest, light)
-      darkest = Math.min(darkest, light)
-    }
-    const ratio = lightest / darkest
-    console.info('Constitution text contrast during turn', direction, progress, ratio)
-    assert(ratio >= 4.5, `The ${direction} turn covered the text at ${progress}`)
-  }
+function debateRequest(req) {
+  const request = parseGraphqlRequest(req.url(), { body: req.postData() })
+  return request?.op === 'WorldConstitutionDebateQuery' ? request : null
 }
 
 // The authenticated observer can replace any Board event with this opaque
@@ -137,9 +84,8 @@ async function checkDiscussionUpdate({ page, origin, reader, seats, notifyBoard 
   await viewport.evaluate(el => { el.scrollTop = 0 })
   const update = '교대할 때 마지막 점검 시각도 알려 주세요.'
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
-    const req = route.request()
-    const request = parseGraphqlRequest(req.url(), { body: req.postData() })
-    if (request?.op !== 'WorldConstitutionDebateQuery') return route.fallback()
+    const request = debateRequest(route.request())
+    if (!request) return route.fallback()
     const data = constitutionFixture(request)
     data.node.post.body = update
     return route.fulfill({ json: { data } })
@@ -166,9 +112,10 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
   }
   const cited = reader.getByRole('link', { name: /rain/ })
   await cited.waitFor()
+  assert.equal(await pauseTurn(reader, '.cb-right'), null, 'Entering the book must not turn a cover')
   assert.equal(await cited.getAttribute('href'), `#/knowledge/board/${postId}?comment=${commentId}`)
   const hit = name => reader.getByRole('button', { name, exact: true }).click()
-  const paper = reader.locator('.cb-article')
+  const paper = reader.locator('.cb-spread > .cb-left .cb-article')
   const details = reader.locator('.cb-origin')
   const notes = reader.getByText('원장 정보', { exact: true })
   assert(!await details.isVisible())
@@ -192,11 +139,12 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
   assert(!await entries.isVisible())
   await reader.getByRole('link', { name: /후속 문안/ }).click()
   await cited.waitFor()
+  await finishTurn(reader)
   await page.locator('.cb-root').evaluate(el => { el.scrollTop = 0 })
   const panoramas = new Map()
   for (const id of PICTURE_IDS) {
     await choose(id)
-    const art = page.locator(`[data-illustration="${id}"] .cb-landscape`)
+    const art = page.locator(`[data-illustration="${id}"] .cb-spread > .cb-left .cb-landscape`)
     await art.waitFor()
     panoramas.set(id, await readIllustration(art))
     assert(await reader.evaluate(el => el.scrollWidth <= el.clientWidth), `${id} overflows ${size}`)
@@ -220,7 +168,7 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
   assert(!new URL(page.url()).hash.includes('picture='))
   for (const id of PICTURE_IDS) {
     await bind(id)
-    const art = page.locator(`[data-illustration="${id}"] .cb-landscape`)
+    const art = page.locator(`[data-illustration="${id}"] .cb-spread > .cb-left .cb-landscape`)
     assert.equal(await readIllustration(art), panoramas.get(id))
     assert.equal(await page.locator('html').getAttribute('data-theme-preset'), PICTURE_IDS.at(-1))
     assert(await cited.isVisible(), 'Changing the binding lost the open page')
@@ -231,7 +179,7 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
   await paper.filter({ hasText: last.article.text }).waitFor()
   await page.reload()
   await paper.filter({ hasText: last.article.text }).waitFor()
-  assert.equal(await readIllustration(reader.locator('.cb-landscape')), panoramas.get('ink'))
+  assert.equal(await readIllustration(reader.locator('.cb-spread > .cb-left .cb-landscape')), panoramas.get('ink'))
   await hit('이전 조항')
   await cited.waitFor()
   await bind('')
@@ -249,25 +197,54 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
   await hit('목차')
   await search.fill('moon')
   await reader.getByRole('region', { name: '헌법 목차' }).getByRole('button', { name: /moon/ }).click()
-  await paper.filter({ hasText: last.article.text }).waitFor()
+  await paper.filter({ hasText: last.article.text }).waitFor({ state: 'attached' })
   const contents = reader.getByRole('button', { name: '목차', exact: true })
   assert(await contents.evaluate(el => document.activeElement === el))
+  // Reverse in mid-air. The new sheet must capture the current text
+  // without inheriting the interrupted turn or its unmount callback.
+  if (size === 'desktop') assert(await pauseTurn(reader, '.cb-right'))
   await page.keyboard.press('ArrowLeft')
-  await cited.waitFor()
+  await cited.waitFor({ state: 'attached' })
+  if (size === 'desktop') {
+    assert(await pauseTurn(reader, '.cb-left'))
+    assert.equal(await reader.locator('.cb-outgoing .cb-article').innerText(), last.article.text)
+    assert.equal(await reader.getByRole('region', { name: '조문' }).count(), 1)
+    await finishTurn(reader)
+  }
+  assert.equal(await paper.innerText(), second.article.text)
   await hit('표지 보기')
   await readIllustration(reader.locator('.cb-cover'))
   await capture(page, size + '-constitution-cover')
   await hit('펼치기')
   await cited.waitFor()
   const opening = await pauseTurn(reader, '.cb-right')
-  const finishTurn = () => reader.locator('.cb-leaf').evaluate(leaf => {
-    for (const animation of leaf.getAnimations()) animation.finish()
-  })
   if (size === 'desktop') {
     assert(opening, 'Opening the binding should turn one leaf')
     await capture(page, size + '-constitution-opening', { keepMotion: true })
-    await finishTurn()
+    await finishTurn(reader)
   } else assert.equal(opening, null, 'Reduced motion should keep the paper still')
+  const paperPosition = paragraph => paragraph.evaluate(el => ({ top: el.offsetTop, height: el.parentElement.offsetHeight }))
+  async function checkTurn(direction, { measureInk = false, before } = {}) {
+    const next = direction === 'next'
+    const rotation = await pauseTurn(reader, next ? '.cb-right' : '.cb-left')
+    if (size !== 'desktop') return assert.equal(rotation, null)
+    assert(next ? rotation * opening > 0 : rotation * opening < 0,
+      next ? 'The next page must turn from the right' : 'The previous page must turn from the left')
+    if (before) {
+      const { top: originalTop, height: originalHeight } = before
+      const { top: printedTop, height: printedHeight } = await paperPosition(reader.locator('.cb-outgoing .cb-article'))
+      console.info('Constitution outgoing article', { originalTop, printedTop })
+      console.info('Constitution outgoing paper', { originalHeight, printedHeight })
+      assert.equal(printedTop, originalTop, 'A shorter spread squeezed the old illustration and displaced the text')
+      assert.equal(printedHeight, originalHeight, 'The bottom border moved through the old signature')
+    }
+    if (measureInk) {
+      assert.equal(await reader.locator('.cb-outgoing .cb-article').innerText(),
+        next ? second.article.text : last.article.text)
+      await checkPaper({ page, reader, capture, direction })
+    }
+    await finishTurn(reader)
+  }
   await reader.getByText(/기록 뒤 이 조항 ID를 언급한 댓글/).click()
   const mention = reader.getByRole('link', { name: /tide/ })
   assert.equal(await mention.getAttribute('href'), `#/knowledge/board/${postId}?comment=${noticeId}`)
@@ -289,24 +266,26 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
     return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
   }), 'Opening a seat should reveal its current Candle record')
   await capture(page, size + '-constitution-seats')
-  const landscape = await reader.locator('.cb-landscape').elementHandle()
+  const landscape = await reader.locator('.cb-spread > .cb-left .cb-landscape').elementHandle()
+  const before = await paperPosition(paper)
   await hit('다음 조항')
-  await paper.filter({ hasText: last.article.text }).waitFor()
+  // The incoming face is edge-on until the front reaches the spine.
+  // Seek the turn as soon as React has committed the destination.
+  await paper.filter({ hasText: last.article.text }).waitFor({ state: 'attached' })
   assert.equal(new URL(page.url()).hash, `#${ROUTE.knowledgeConstitution}/${last.article.articleId}?record=3`)
   assert(await landscape.evaluate(el => el.isConnected), 'Turning replaced the painted illustration')
-  const forward = await pauseTurn(reader, '.cb-right')
+  await checkTurn('next', { measureInk: true, before })
   if (size === 'desktop') {
-    assert(forward * opening > 0, 'The next page must turn from the right')
-    await checkTurningText({ page, reader, capture, direction: 'next' })
-    await finishTurn()
-  } else assert.equal(forward, null)
+    const settled = await paperPosition(paper)
+    console.info('Constitution settled height', settled.height)
+    assert(settled.height < before.height, 'The shorter spread did not settle')
+  }
   const gate = Promise.withResolvers()
   const replies = []
   const graphql = url => url.origin === origin && url.pathname === '/graphql'
   const delayDebate = async route => {
-    const req = route.request()
-    const request = parseGraphqlRequest(req.url(), { body: req.postData() })
-    if (request?.op !== 'WorldConstitutionDebateQuery') return route.fallback()
+    const request = debateRequest(route.request())
+    if (!request) return route.fallback()
     const data = constitutionFixture(request)
     // A short reply can fit on the facing page without stretching the spread.
     data.node.content = Array.from({ length: 12 }, (_, i) =>
@@ -317,20 +296,18 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
   }
   await page.route(graphql, delayDebate)
   const textTop = () => paper.evaluate(el => el.getBoundingClientRect().top)
-  const debateHeight = () => reader.locator('.cb-right').evaluate(el => el.getBoundingClientRect().height)
+  const debateHeight = () => reader.locator('.cb-spread > .cb-right').evaluate(el => el.getBoundingClientRect().height)
   let waitingTop, waitingHeight
   try {
-    await reader.getByRole('article').press('ArrowLeft')
-    await reader.locator('.cb-right [role=status]').waitFor()
+    await Promise.all([
+      page.waitForRequest(req => debateRequest(req) !== null),
+      reader.getByRole('article').press('ArrowLeft'),
+    ])
+    await reader.locator('.cb-spread > .cb-right [role=status]').waitFor({ state: 'attached' })
     assert(await landscape.evaluate(el => el.isConnected))
+    await checkTurn('back', { measureInk: true })
     waitingTop = await textTop()
     waitingHeight = await debateHeight()
-    const returning = await pauseTurn(reader, '.cb-left')
-    if (size === 'desktop') {
-      assert(returning * opening < 0, 'The previous page must turn the other way')
-      await checkTurningText({ page, reader, capture, direction: 'back' })
-      await finishTurn()
-    } else assert.equal(returning, null)
   } finally {
     gate.resolve()
     // unroute passes on a request that has no answer yet, and answering it
@@ -339,12 +316,20 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
     await page.unroute(graphql, delayDebate)
   }
   await cited.waitFor()
-  assert(await debateHeight() > waitingHeight, 'The delayed discussion did not stretch its page')
-  assert(Math.abs(await textTop() - waitingTop) <= 1, 'A late discussion moved the article')
-  await reader.locator('.cb-changes summary').click()
+  const settledHeight = await debateHeight()
+  const settledTop = await textTop()
+  console.info('Constitution discussion', size, { waitingHeight, settledHeight, waitingTop, settledTop })
+  assert(settledHeight > waitingHeight, 'The delayed discussion did not stretch its page')
+  assert(Math.abs(settledTop - waitingTop) <= 1, 'A late discussion moved the article')
+  // Both editions occupy the first slot of their own shelf. Only the
+  // change of shelf tells us which page should turn.
+  await reader.locator('.cb-spread > .cb-right .cb-changes summary').click()
   await reader.getByRole('link', { name: /mist/ }).click()
-  await paper.filter({ hasText: first.article.text }).waitFor()
+  await paper.filter({ hasText: first.article.text }).waitFor({ state: 'attached' })
+  await checkTurn('back')
   await reader.getByRole('link', { name: /후속 문안/ }).click()
+  await cited.waitFor({ state: 'attached' })
+  await checkTurn('next')
   await cited.waitFor()
   await checkDiscussionUpdate({ page, origin, reader, seats, notifyBoard })
   await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' })

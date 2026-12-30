@@ -81,7 +81,8 @@ let resolved_entry_file ~snapshot (entry : SS.entry) =
       match scan.source.resolution with
       | Skill_source_config.Resolved root ->
         let directory = Filename.concat root entry.directory in
-        Some (root, Filename.concat directory "SKILL.md")
+        let ownership_root = Option.value scan.source.source.marketplace_root ~default:root in
+        Some (ownership_root, Filename.concat directory "SKILL.md")
       | Skill_source_config.Anchor_unavailable _
       | Skill_source_config.Anchor_invalid _
       | Skill_source_config.Path_rejected _ -> None)
@@ -218,7 +219,7 @@ let handle_get ~base_path ~id ~name ~expected_sha256 ~expected_size snapshot =
     | None ->
       refusal ~id ~reason:File_unreadable ~data:[ "name", `String name ]
         (Printf.sprintf "Skill '%s' has no resolved source in this snapshot" name)
-    | Some (root, file) ->
+    | Some (ownership_root, file) ->
       let path = public_file_path ~base_path file in
       let unreadable () =
         refusal ~id ~reason:File_unreadable
@@ -227,7 +228,7 @@ let handle_get ~base_path ~id ~name ~expected_sha256 ~expected_size snapshot =
       in
       (match
          Fs_compat.load_owned_regular_file_prefix
-           ~ownership_root:root ~max_bytes:entry.byte_size file
+           ~ownership_root ~max_bytes:entry.byte_size file
        with
        | Error error ->
          Log.Misc.warn "MCP skills/get: could not read published Skill %S: %s" name

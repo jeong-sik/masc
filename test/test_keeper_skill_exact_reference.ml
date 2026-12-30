@@ -574,7 +574,13 @@ plugins = ["authoring"]
     let fields = Reference.to_yojson reference |> Yojson.Safe.Util.to_assoc in
     run_skill_tool tool (`Assoc (("file", `String "references/PROOF.md") :: fields))
   in
+  let get () =
+    Masc.Mcp_skill_methods.handle ~base_path ~id:(`Int 1) Get
+      (Some (`Assoc [ "name", `String "guide" ]))
+  in
   check string "resource is initially available" "public" (read ());
+  check bool "MCP can initially verify the published file" true
+    (Yojson.Safe.Util.member "result" (get ()) <> `Null);
   check bool "editor can open the same document" true
     (Result.is_ok (Server_skill_editor.load ~base_path reference));
   Unix.rename plugin (base_path / "moved");
@@ -583,7 +589,10 @@ plugins = ["authoring"]
   check bool "the frozen tool cannot follow a replaced plugin" false
     (String_util.contains_substring output "private-payload");
   check bool "even a byte-identical document behind the link is refused" true
-    (Result.is_error (Server_skill_editor.load ~base_path reference))
+    (Result.is_error (Server_skill_editor.load ~base_path reference));
+  let refusal = Yojson.Safe.Util.(get () |> member "error" |> member "data") in
+  check string "MCP rejects the replaced parent before verifying the bytes" "file_unreadable"
+    Yojson.Safe.Util.(member "reason" refusal |> to_string)
 ;;
 
 let test_resource_over_inline_boundary_returns_a_handle () =

@@ -35,8 +35,11 @@ let authorize_document m ~workspace ~access (document : Lane_addon_declaration.d
         |> Result.map_error (fun message -> {Lane_addon_declaration.code=Invalid_request;message;current=None})
 
 let read_declaration ?(access = Lane_addon_sources.Unauthenticated) ~config json = Eio_context.run_on_owner_domain (fun () ->
-  let* source_path = Lane_addon_declaration.read_request json in
   let directory = configuration_directory config in
+  let operator_directory = match access with
+    | Lane_addon_sources.Operator_configuration -> Some directory
+    | Keeper _ | Unauthenticated -> None in
+  let* source_path = Lane_addon_declaration.read_request ?operator_directory json in
   let m = Lane_addon_instance.manager config in
   Eio.Mutex.use_ro m.Lane_addon_instance.configuration_mutex (fun () ->
     let denied = {Lane_addon_declaration.code=Invalid_request;

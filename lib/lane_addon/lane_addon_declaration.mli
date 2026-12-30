@@ -42,7 +42,11 @@ type receipt = private {
   state : write_state; durability : durability;
 }
 
-val read_request : Yojson.Safe.t -> (string, error) result
+val read_request : ?operator_directory:string -> Yojson.Safe.t -> (string, error) result
+(** Return the exact [source_path]. An operator checking the result of
+    a create may instead supply its single direct-child [file_name].
+    Only the server supplies [operator_directory]. *)
+
 val write_request : Yojson.Safe.t -> (write_request, error) result
 
 val source_revision_of_text : string -> (Agent_core_sha256.t, string) result

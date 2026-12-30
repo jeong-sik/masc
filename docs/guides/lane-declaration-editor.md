@@ -66,13 +66,20 @@ Keeper는 기존 도구 선택 경로에서 `masc_lane_declaration_read`와
 
 | 작업 | HTTP | 요청 |
 |---|---|---|
-| 읽기 | `GET /api/v1/lane-addons/declaration` | `source_path` query: 설정 목록에 표시된 정확한 선언 경로 |
+| 읽기 | `GET /api/v1/lane-addons/declaration` | 설정 목록의 정확한 `source_path` 또는 운영자가 생성한 `file_name` 중 하나 |
 | 생성 | `POST /api/v1/lane-addons/declaration` | `mode="create"`, `file_name`, `source_text` |
 | 수정 | 같은 POST | `mode="save"`, `file_name`, `source_text`, 읽기 결과의 `expected_source_revision` |
 | 삭제 | 같은 POST | `mode="remove"`, `file_name`, 읽기 결과의 `expected_source_revision` |
 | 입력 항목 하나 고친 글 받기 | `POST /api/v1/lane-addons/declaration/edit` | `source_text`, `change` |
 
 마지막 행은 Dashboard가 쓰는 길이다. Keeper 도구로는 내보내지 않는다.
+
+운영자는 생성 응답을 받지 못했을 때 요청에 넣었던 `file_name`으로 같은 파일을
+조회할 수 있다. 서버는 현재 설정 디렉터리에서 직접 읽으므로 목록 갱신을 기다릴
+필요가 없다. 이 조회가 HTTP 404와 `code="not_found"`를 함께 반환하면 조회 시점에
+파일이 없다. 조회 실패나 목록에서 보이지 않는다는 이유로 파일이 없다고 판단하지
+않는다. 생성 재시도에도 같은 파일명을 사용한다. 먼저 도착한 생성이 있으면 나중
+요청은 충돌로 거절된다. Keeper의 조회에는 기존대로 `source_path`를 사용한다.
 
 `file_name`은 설정 디렉터리 바로 아래의 `.toml` 파일 이름이다. 임의의 호스트 파일이나
 패키지 구현 파일을 편집하는 통로가 아니다. 생성 요청에는 revision을 넣지 않는다.

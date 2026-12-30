@@ -568,6 +568,28 @@ let test_request_paths_and_create_are_exact () = with_fixture (fun _clock config
    | Ok _ -> fail "create replaced an existing declaration");
   let outside = Filename.concat root "outside.toml" in write outside bytes;
   Unix.symlink outside (Filename.concat directory "link.toml");
+  let by_name name = `Assoc ["file_name", `String name] in
+  let observe args = Runtime.read_declaration ~config args in
+  let observed = observe (by_name "a.toml") |> unwrap in
+  check string "a lost create can be read before the next scan" bytes (text "source_text" observed);
+  check string "the resolved path is the original file" (Filename.concat directory "a.toml")
+    (text "source_path" observed);
+  check string "both forms name the same revision" (read config directory "a.toml" |> text "source_revision")
+    (text "source_revision" observed);
+  (match observe (by_name "absent.toml") with
+   | Error {Editor.code=Editor.Not_found;_} -> ()
+   | _ -> fail "an absent create needs an authoritative not-found result");
+  let invalid = function
+    | Error {Editor.code=Editor.Invalid_request;_} -> ()
+    | _ -> fail "invalid or non-operator filename lookup accepted" in
+  List.iter (fun args -> invalid (observe args))
+    [by_name "link.toml"; by_name outside; by_name "../outside.toml";
+     by_name "nested/a.toml"; by_name "a.json";
+     `Assoc ["file_name", `String "a.toml"; "source_path", `String (Filename.concat directory "a.toml")];
+     `Assoc ["file_name", `String "a.toml"; "file_name", `String "a.toml"]];
+  List.iter (fun access -> List.iter (fun name ->
+    invalid (Runtime.read_declaration ~access ~config (by_name name))) ["a.toml"; "absent.toml"])
+    [Lane_addon_sources.Keeper "editor-keeper"; Lane_addon_sources.Unauthenticated];
   List.iter (fun source_path ->
     check bool "read has no arbitrary filesystem path escape" true
       (Result.is_error (Runtime.read_declaration ~access:Lane_addon_sources.Operator_configuration ~config (`Assoc ["source_path",`String source_path]))))

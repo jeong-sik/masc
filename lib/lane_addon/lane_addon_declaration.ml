@@ -101,7 +101,14 @@ let file_name name =
   if name <> Filename.basename name || String.contains name '\\' || String.contains name '\000'
     || String.length name < String.length ".toml" || not (Filename.check_suffix name ".toml")
   then reject Invalid_request "file_name must be one direct-child .toml filename" else Ok name
-let read_request json = let* fields = fields ["source_path"] json in text fields "source_path"
+let read_request ?operator_directory json =
+  match operator_directory, json with
+  | Some directory, `Assoc ["file_name", `String name] ->
+      let+ name = file_name name in
+      Filename.concat directory name
+  | _ ->
+      let* fields = fields ["source_path"] json in
+      text fields "source_path"
 let source_revision_of_text text =
   Agent_core_sha256.of_hex text |> Result.map_error (fun error ->
     "expected_source_revision: " ^ Agent_core_sha256.hex_error_to_string error)

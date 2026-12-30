@@ -26,7 +26,7 @@ template_variables: []
 
 - `units:` 줄과 `memory:` 줄이 함께 오면 일반 읽기입니다. `memory: []`도 일반 읽기입니다. `molt`를 제외한 아래 연산으로 관측을 반영하세요.
 - `units:` 줄이 있고 `memory:` 줄이 없으면 한 항목을 따로 읽습니다. `add`와 `remember_personal`만 쓸 수 있고 `working_state`는 `null`입니다. 기존 기억을 볼 수 없으므로 추측해서 고치지 마세요.
-- `units` 대신 `make_room` 또는 `molt_trigger`가 오면 정리입니다. 새 관측이 없으므로 `add`, `remember_personal`, `seen`을 쓰지 말고 `from` 필드가 있으면 `[]`를 넣으세요. 이때만 `molt`로 대체된 기록이나 끝난 일의 세부를 보관할 수 있습니다. 필요한 제약을 유지하세요. 수량이나 크기 목표는 없습니다.
+- `units` 대신 `make_room` 또는 `molt_trigger`가 오면 정리입니다. 새 관측이 없으므로 `add`, `remember_personal`, `seen`을 쓰지 말고 `from` 필드가 있으면 `[]`를 넣으세요. 이때만 `molt`로 대체된 기록이나 끝난 일의 세부를 보관할 수 있습니다. `molt_trigger`일 때는 여러 기억을 함께 봐야 드러나는 교훈을 `synthesize`로 정리하고, 다른 Keeper도 다시 쓸 경험·판단·합의는 아래 「공유 기억과 기존 제안」의 기준에 맞으면 `promote_to_world`로 제안하세요. 필요한 제약을 유지하세요. 수량이나 크기 목표는 없습니다.
 
 ## 어떤 기억을 바꿀지 판단하세요
 

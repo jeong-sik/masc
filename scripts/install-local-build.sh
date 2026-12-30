@@ -91,12 +91,19 @@
 # running server starts the new station at once, which pauses its programme for
 # about half a minute, so install between presenter turns.
 #
+# The Docker image that turns documents and artifacts into Word, Excel, PDF and
+# the other formats goes with masc as well: the server refuses an image of
+# another build. An image that is already this build's is left as it is. Without
+# Docker the install goes on with a warning.
+#
 # Usage: scripts/install-local-build.sh [--prefix DIR]
 #                                       [--from REF]
 #                                       [--skip-build] [--build-dir DIR] [--base-path DIR]
 #                                       [--guest-shim-artifact DIR]
 #                                       [--no-browser-addon]
 #                                       [--machine-workers]
+#                                       [--no-document-image]
+#                                       [--verbose]
 #                                       [--print-build-targets]
 #   --prefix        where masc, masc-tui, the browser Add-on programs, the
 #                   machine workers, SSH bootstrap and deployment preflight
@@ -146,6 +153,13 @@
 #                   follow the server. With no worker installed and without
 #                   the option neither is built, and --print-build-targets
 #                   keeps listing the release inputs
+#   --no-document-image leave the image that exports documents as it is. Every
+#                   masc on this computer uses the same one, so a trial install
+#                   beside a running server names this
+#   --verbose       print everything the build and each step print. On a
+#                   terminal the install otherwise shows one line for each step
+#                   and keeps the rest in a log it names. Without a terminal it
+#                   always prints everything
 #   --print-build-targets print the exact Dune inputs for this install and exit
 #                   without locking, building, checking or changing a workspace
 #
@@ -168,6 +182,7 @@ browser_addon_asset_names=(masc-native-addon-launcher masc-browser-addon-worker)
 # an earlier install left them in the prefix.
 machine_workers=false
 machine_worker_programs=(masc_dos_addon_worker masc_msx_addon_worker)
+document_image=true
 print_build_targets=false
 from_ref=""
 build_dir_given=false
@@ -205,6 +220,8 @@ while [ $# -gt 0 ]; do
     --no-browser-addon) browser_addon=false; shift ;;
     --machine-workers) machine_workers=true; shift ;;
     --skip-build) skip_build=true; shift ;;
+    --no-document-image) document_image=false; shift ;;
+    --verbose) export MASC_INSTALL_VIEW=plain; shift ;;
     --print-build-targets) print_build_targets=true; shift ;;
     --base-path) base_path=${2:?--base-path needs a directory}; shift 2 ;;
     --guest-shim-artifact) guest_shim_artifact=${2:?--guest-shim-artifact needs a directory}; shift 2 ;;
@@ -231,6 +248,46 @@ if [ "$machine_workers" = true ] && [ "$browser_addon" = false ]; then
   echo "install-local-build: --machine-workers needs masc-native-addon-launcher, which --no-browser-addon leaves out" >&2
   exit 2
 fi
+
+install_event() {
+  if [ "${MASC_INSTALL_VIEW:-}" = events ]; then printf '\036%s\t%s\n' "$1" "$2"; fi
+}
+
+# Each step reports its wall-clock seconds, so a slow install names the step
+# that took the time. Bash's SECONDS counts whole seconds from this process's
+# start. With --from, that is the start of the installer the commit carries, so
+# the deploy worktree checkout is not counted. A step that exits early prints no
+# line.
+step_name=""
+step_started=$SECONDS
+step() {
+  step_name=$1
+  step_started=$SECONDS
+  install_event step "$step_name"
+}
+step_done() {
+  if [ "${MASC_INSTALL_VIEW:-}" = events ]; then
+    install_event done "$step_name"
+  else
+    echo "install-local-build: $step_name took $((SECONDS - step_started))s"
+  fi
+}
+# Something the operator can do once the workspace is ready for it.
+left_to_operator() {
+  if [ "${MASC_INSTALL_VIEW:-}" = events ]; then
+    install_event next "$1"
+  else
+    echo "install-local-build: $1"
+  fi
+}
+# Something is left undone and the install goes on.
+warn() {
+  if [ "${MASC_INSTALL_VIEW:-}" = events ]; then
+    install_event warn "$1"
+  else
+    echo "install-local-build: WARN $1" >&2
+  fi
+}
 
 # Include new source files even when status.showUntrackedFiles hides them.
 checkout_changes() {
@@ -479,6 +536,24 @@ if [ -n "$from_ref" ]; then
   lock_repo=$deploy
 fi
 
+# Somebody at a terminal sees the steps as a list (scripts/lib/install_progress.py),
+# which runs this script again and draws the events it writes. Every other run
+# prints as it goes. A commit from before the list writes no events, so all it
+# prints stays on the terminal. The commit is named to the second run, so a
+# branch that moves meanwhile cannot bring in an installer of the other kind.
+if [ -z "${MASC_INSTALL_VIEW:-}" ] && [ "$print_build_targets" = false ] &&
+   [ -t 1 ] && [ -t 2 ] && [ "${TERM:-dumb}" != dumb ]; then
+  if [ -z "$from_ref" ]; then
+    exec python3 -I "$repo/scripts/lib/install_progress.py" \
+      bash "$repo/scripts/install-local-build.sh" ${install_args[@]+"${install_args[@]}"}
+  elif git -C "$repo" cat-file -e "$commit:scripts/lib/install_progress.py" 2>/dev/null; then
+    exec python3 -I "$repo/scripts/lib/install_progress.py" \
+      bash "$repo/scripts/install-local-build.sh" ${install_args[@]+"${install_args[@]}"} --from "$commit"
+  else
+    export MASC_INSTALL_VIEW=plain
+  fi
+fi
+
 # Use the same lock as dune-local.sh for the complete installation transaction.
 # Releasing it after build permits a concurrent wrapper clean to remove our input
 # while preflight, binary copies or browser refresh are still using it.
@@ -488,8 +563,26 @@ if [ "${MASC_DUNE_LOCK_HELD:-0}" != 1 ] && [ "${MASC_DUNE_DRY_RUN:-0}" != 1 ]; t
   # lockf/flock and Python use the same advisory lock on this file. Keep
   # the descriptor in this shell so its PID still owns the publish/rollback
   # traps when an operator cancels the install.
-  if ! { exec 7>>"$install_lock" &&
-         python3 -I -c 'import fcntl; fcntl.flock(7, fcntl.LOCK_EX)'; }; then
+  if ! exec 7>>"$install_lock"; then
+    echo "install-local-build: could not take the shared build lock $install_lock" >&2
+    exit 1
+  fi
+  lock_status=0
+  lock_is_held=3
+  python3 -I -c '
+import fcntl, sys
+try:
+    fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(int(sys.argv[1]))' "$lock_is_held" || lock_status=$?
+  if [ "$lock_status" -eq "$lock_is_held" ]; then
+    echo "install-local-build: another build or install holds $install_lock; waiting for it to finish"
+    step "waiting for another build or install"
+    lock_status=0
+    python3 -I -c 'import fcntl; fcntl.flock(7, fcntl.LOCK_EX)' || lock_status=$?
+    [ "$lock_status" -ne 0 ] || step_done
+  fi
+  if [ "$lock_status" -ne 0 ]; then
     echo "install-local-build: could not take the shared build lock $install_lock" >&2
     exit 1
   fi
@@ -523,26 +616,24 @@ if [ -n "$from_ref" ]; then
   while [ $# -gt 0 ]; do
     case "$1" in
       --from) shift 2 ;;
+      --verbose) shift ;;
+      --no-document-image)
+        # A commit from before the list builds no such image and refuses the option.
+        if [ -f "$deploy/scripts/lib/install_progress.py" ]; then
+          forward+=("$1")
+        fi
+        shift ;;
+      --prefix|--base-path|--guest-shim-artifact|--workspace-pool) forward+=("$1" "$2"); shift 2 ;;
       *) forward+=("$1"); shift ;;
     esac
   done
   echo "install-local-build: installing $commit from $deploy"
+  install_event source "$(git -C "$deploy" log -1 --format='%h %s')"
   # make install exports the caller's absolute _build path. The selected
   # installer reads binaries under its own checkout, so Dune must write there.
   unset DUNE_BUILD_DIR
   exec bash "$deploy/scripts/install-local-build.sh" ${forward[@]+"${forward[@]}"}
 fi
-
-# Each step reports its wall-clock seconds, so a slow install names the step
-# that took the time. Bash's SECONDS counts whole seconds from this process's
-# start, which is after the install lock was taken. With --from, that start is
-# the re-exec above, so the deploy worktree checkout is not counted. A step that
-# exits early prints no line.
-step_started=$SECONDS
-step_done() {
-  echo "install-local-build: $1 took $((SECONDS - step_started))s"
-  step_started=$SECONDS
-}
 
 if [ "$skip_build" = false ]; then
   # The installer also builds Rust and frontend tools outside dune-local.sh.
@@ -556,15 +647,17 @@ if [ "$skip_build" = false ]; then
   # dune carries the page and the programs of Music Studio and the program that
   # draws for Design Studio, so they come first. Without Node.js or pnpm the
   # install goes on, and masc says what this build does not have.
+  step "Music Studio build"
   if "$repo/scripts/build-music-studio.sh"; then
-    step_done "Music Studio build"
+    step_done
   else
-    echo "install-local-build: WARN Music Studio was not built; it needs Node.js 22 and pnpm" >&2
+    warn "Music Studio was not built; it needs Node.js 22 and pnpm"
   fi
+  step "Design Studio build"
   if "$repo/scripts/build-design-studio.sh"; then
-    step_done "Design Studio build"
+    step_done
   else
-    echo "install-local-build: WARN Design Studio was built without the program that draws; that needs Node.js 22.18 and pnpm" >&2
+    warn "Design Studio was built without the program that draws; that needs Node.js 22.18 and pnpm"
   fi
   # Built through dune-local.sh, which stops before Dune runs when the active
   # switch's OCaml is not the one dune-project names, when an external pin
@@ -573,8 +666,9 @@ if [ "$skip_build" = false ]; then
   # went out on OCaml 5.5.0 after the repo moved to 5.5.1, and with an ocaml-dos
   # older than the pin. --root: a worktree under .worktrees sits inside the
   # parent checkout's dune project, which excludes that directory.
+  step "server and terminal build"
   (cd "$repo" && MASC_DUNE_OPERATIONAL_BUILD=1 scripts/dune-local.sh build --root "$repo" "${build_targets[@]}")
-  step_done build
+  step_done
   # Build each cargo companion listed in scripts/release-companions.json (e.g.
   # masc-result-filter). Without a cargo that can build it the install goes on,
   # and a filter call says the program is missing. An earlier build's copy is
@@ -584,21 +678,23 @@ if [ "$skip_build" = false ]; then
     cargo_target="${cargo_companion_targets[$i]}"
     cargo_exe="${cargo_companion_exes[$i]}"
     cargo_crate_dir="${cargo_target%%/target/release/*}"
+    if [ "$cargo_asset" = "masc-result-filter" ]; then
+      step "result filter build"
+    else
+      step "$cargo_asset build"
+    fi
     rm -f "$build_dir/$cargo_exe"
     if command -v cargo >/dev/null 2>&1 &&
        (cd "$repo/$cargo_crate_dir" && cargo build --release --locked --target-dir target) &&
        install -m 755 "$repo/$cargo_target" "$build_dir/$cargo_exe"; then
-      if [ "$cargo_asset" = "masc-result-filter" ]; then
-        step_done "result filter build"
-      else
-        step_done "$cargo_asset build"
-      fi
+      step_done
     else
-      echo "install-local-build: $cargo_asset was not built; it needs cargo and the toolchain $cargo_crate_dir/rust-toolchain.toml names" >&2
+      warn "$cargo_asset was not built; it needs cargo and the toolchain $cargo_crate_dir/rust-toolchain.toml names"
     fi
   done
 fi
 
+step "preflight checks"
 # Validate the browser Add-on programs before preflight, guest-shim replacement
 # or any installed binary changes. --skip-build needs the same complete inputs.
 if [ "$browser_addon" = true ]; then
@@ -790,7 +886,7 @@ PY
       ;;
   esac
 fi
-step_done "preflight checks"
+step_done
 
 # The deployment preflight pair goes with the server, not behind it. The gate
 # resolves its helper beside itself first (check-runtime-deployment-preflight.sh
@@ -1234,20 +1330,23 @@ if [ "$skip_build" = false ] && [ "$build_dir_given" = false ] &&
    [ -f "$repo/dashboard/package.json" ] &&
    server_source=$(source_identity_of "$build_dir/$primary_exe" 2>/dev/null) &&
    [ "$(dashboard_bundle_source_identity "$prefix/assets/dashboard")" != "$server_source" ]; then
+  step "Dashboard build"
   if ! checkout_source=$(dashboard_checkout_source_identity "$repo"); then
-    echo "install-local-build: WARN could not determine checkout source identity; the Dashboard is built from the checkout" >&2
+    warn "could not determine checkout source identity; the Dashboard is built from the checkout"
   elif [ "$checkout_source" != "$server_source" ]; then
-    echo "install-local-build: WARN checkout source changed during build (server: $server_source, checkout: $checkout_source); the Dashboard is built from the checkout" >&2
+    warn "checkout source changed during build (server: $server_source, checkout: $checkout_source); the Dashboard is built from the checkout"
   fi
   if "$repo/scripts/build-dashboard-if-needed.sh"; then
-    step_done "Dashboard build"
+    step_done
   else
-    echo "install-local-build: WARN the Dashboard build failed; the server is installed beside the Dashboard already in $prefix, if any" >&2
+    warn "the Dashboard build failed; the server is installed beside the Dashboard already in $prefix, if any"
     dashboard_bundle=""
   fi
 fi
+step "server, Dashboard and exec shim"
 install_server_and_dashboard "$dashboard_bundle" "$prefix" "$build_dir/$primary_exe" prepare_server_workspace
-step_done "server, Dashboard and exec shim"
+step_done
+step "binary copy"
 installed_names=("$primary_asset")
 for i in ${core_dune_companion_assets[@]+"${!core_dune_companion_assets[@]}"}; do
   companion_asset="${core_dune_companion_assets[$i]}"
@@ -1268,7 +1367,7 @@ else
   # operator's call.
   for companion_asset in ${browser_addon_assets[@]+"${browser_addon_assets[@]}"}; do
     if [ -e "$prefix/$companion_asset" ]; then
-      echo "install-local-build: WARN $prefix/$companion_asset is from an earlier install, not from this build; remove it, or install without --no-browser-addon" >&2
+      warn "$prefix/$companion_asset is from an earlier install, not from this build; remove it, or install without --no-browser-addon"
     fi
   done
 fi
@@ -1284,9 +1383,9 @@ else
   for program in "${machine_worker_programs[@]}"; do
     if [ -e "$prefix/${program//_/-}" ]; then
       if [ "$browser_addon" = false ]; then
-        echo "install-local-build: WARN $prefix/${program//_/-} is from an earlier install, not from this build; install without --no-browser-addon, or remove it" >&2
+        warn "$prefix/${program//_/-} is from an earlier install, not from this build; install without --no-browser-addon, or remove it"
       else
-        echo "install-local-build: WARN $prefix/${program//_/-} appeared while this install ran and is not from this build; install again to replace it, or remove it" >&2
+        warn "$prefix/${program//_/-} appeared while this install ran and is not from this build; install again to replace it, or remove it"
       fi
     fi
   done
@@ -1298,9 +1397,9 @@ for i in ${cargo_companion_assets[@]+"${!cargo_companion_assets[@]}"}; do
     install -m 755 "$build_dir/$companion_exe" "$prefix/$companion_asset"
     echo "installed $companion_asset into $prefix"
   elif [ "$companion_asset" = "masc-result-filter" ]; then
-    echo "install-local-build: WARN $build_dir has no $companion_exe, so keeper_artifact_read's filter is unavailable or stays at an earlier build" >&2
+    warn "$build_dir has no $companion_exe, so keeper_artifact_read's filter is unavailable or stays at an earlier build"
   else
-    echo "install-local-build: WARN $build_dir has no $companion_exe, so $companion_asset is unavailable or stays at an earlier build" >&2
+    warn "$build_dir has no $companion_exe, so $companion_asset is unavailable or stays at an earlier build"
   fi
 done
 for i in ${script_companion_assets[@]+"${!script_companion_assets[@]}"}; do
@@ -1321,7 +1420,10 @@ if [ "$machine_workers" = true ]; then
 fi
 echo "install-local-build: a running server keeps its old build; masc restart replaces it with this one"
 echo "install-local-build: stored history was not audited; for storage-format changes, follow docs/guides/DURABLE-STORE-HARD-CUT.md before restarting"
-step_done "binary copy"
+install_event installed "$prefix"
+install_event next "masc restart: replaces a running server with this build"
+install_event next "docs/guides/DURABLE-STORE-HARD-CUT.md: follow it before the restart when a storage format changed; stored history was not audited"
+step_done
 
 # The TUI draws graphs and charts with the masc-pele that PATH finds, and drops
 # an answer without the protocol receipt it expects. An install that replaced
@@ -1329,17 +1431,18 @@ step_done "binary copy"
 # ran scripts/install-pele.sh by hand (#47301). The step never fails the
 # install: the binaries are in place by now.
 if [ -e "$prefix/masc-pele" ]; then
+  step Pele
   pele_status=0
   sh "$repo/scripts/install-pele.sh" --prefix "$prefix" || pele_status=$?
   if [ "$pele_status" -eq 0 ]; then
     echo "install-local-build: refreshed Pele in $prefix from $repo/tools/pele"
   else
-    echo "install-local-build: WARN Pele in $prefix was not refreshed: scripts/install-pele.sh exited with status $pele_status; run it again once the cause above is fixed" >&2
+    warn "Pele in $prefix was not refreshed: scripts/install-pele.sh exited with status $pele_status; run it again once the cause above is fixed"
   fi
+  step_done
 else
   echo "install-local-build: no Pele in $prefix; none installed (scripts/install-pele.sh installs it)"
 fi
-step_done Pele
 
 # The terminal edits, plays and records songs with the masc-alphatex that PATH
 # finds, a bundle of tools/alphatex that scripts/install-alphatex.sh builds
@@ -1349,26 +1452,28 @@ step_done Pele
 # to refresh. The step never fails the install: the binaries are in place by
 # now.
 if [ -L "$prefix/masc-alphatex" ] || [ -e "$prefix/masc-alphatex" ]; then
+  step "terminal music programs"
   alphatex_status=0
   sh "$repo/scripts/install-alphatex.sh" --prefix "$prefix" || alphatex_status=$?
   if [ "$alphatex_status" -eq 0 ]; then
     echo "install-local-build: refreshed masc-alphatex in $prefix from $repo/tools/alphatex"
   else
-    echo "install-local-build: WARN the refresh of masc-alphatex in $prefix did not finish: scripts/install-alphatex.sh exited with status $alphatex_status; run it again once the cause above is fixed" >&2
+    warn "the refresh of masc-alphatex in $prefix did not finish: scripts/install-alphatex.sh exited with status $alphatex_status; run it again once the cause above is fixed"
   fi
+  step_done
 else
   echo "install-local-build: no masc-alphatex in $prefix; none installed (scripts/install-alphatex.sh installs it)"
 fi
-step_done "terminal music programs"
 
 # A build brings the Skills that describe its tools. The first server start of a
 # workspace that does not exist yet installs them, so that one needs nothing here.
 if [ "$workspace_kind" = directory ]; then
+  step "builtin Skills"
   skills_update=("$prefix/masc" init --skills-only --base-path "$workspace_root")
   "${skills_update[@]}" ||
-    echo "install-local-build: WARN a builtin Skill of $workspace_root is not the one of this build; the lines above say why, and$(printf ' %q' "${skills_update[@]}") tries again" >&2
+    warn "a builtin Skill of $workspace_root is not the one of this build; the lines above say why, and$(printf ' %q' "${skills_update[@]}") tries again"
+  step_done
 fi
-step_done "builtin Skills"
 
 # The masc just installed writes the browser Add-on package it carries into
 # the workspace and declares it when the workspace has none, so the server
@@ -1381,17 +1486,19 @@ addon_no_config_root_status=3
 if [ "$browser_addon" = false ]; then
   echo "install-local-build: the browser Add-on is left as it is (--no-browser-addon)"
 elif [ "$workspace_kind" = directory ]; then
+  step "browser Add-on"
   addon_status=0
   "$prefix/masc" browser-lane-setup --mode addon --base-path "$workspace_root" || addon_status=$?
   if [ "$addon_status" -eq "$addon_no_config_root_status" ]; then
-    echo "install-local-build: the browser Add-on is not declared yet: $workspace_root has no config root; the first server start writes one, then run masc browser-lane-setup --mode addon --base-path $workspace_root"
+    left_to_operator "the browser Add-on is not declared yet: $workspace_root has no config root; the first server start writes one, then run masc browser-lane-setup --mode addon --base-path $workspace_root"
   elif [ "$addon_status" -ne 0 ]; then
     addon_failed=true
+    install_event warn "the browser Add-on of $workspace_root is not set up"
   fi
+  step_done
 else
-  echo "install-local-build: the browser Add-on is not declared: workspace $workspace_root does not exist yet; run masc browser-lane-setup --mode addon --base-path $workspace_root once it does"
+  left_to_operator "the browser Add-on is not declared: workspace $workspace_root does not exist yet; run masc browser-lane-setup --mode addon --base-path $workspace_root once it does"
 fi
-step_done "browser Add-on"
 
 # The masc just installed writes the Lane Add-on packages it carries into the
 # workspace and builds the images of those that run in a container, so a
@@ -1408,21 +1515,38 @@ if [ "$machine_workers" = true ]; then
   carried_setup+=(--host-packages)
 fi
 if [ "$workspace_kind" = directory ]; then
+  step "carried Add-on packages"
   "${carried_setup[@]}" ||
-    echo "install-local-build: a carried Add-on package of $workspace_root is not installed; the lines above say which, and ${carried_setup[*]} tries again" >&2
+    warn "a carried Add-on package of $workspace_root is not installed; the lines above say which, and ${carried_setup[*]} tries again"
+  step_done
 else
-  echo "install-local-build: the carried Add-on packages are not installed: workspace $workspace_root does not exist yet; run ${carried_setup[*]} once it does"
+  left_to_operator "the carried Add-on packages are not installed: workspace $workspace_root does not exist yet; run ${carried_setup[*]} once it does"
 fi
-step_done "carried Add-on packages"
 
 # A running server starts the published station at once, so the station is
 # replaced now and starts again with the server's own restart.
 if [ -f "$repo/scripts/install-radio.py" ] && [ -f "$workspace_root/.masc/config/lane-addons/radio.toml" ]; then
+  step "radio station"
   python3 "$repo/scripts/install-radio.py" upgrade --base-path "$workspace_root" \
     --decide "$build_dir/masc_radio_decide.exe" --recording "$build_dir/masc_radio_recording.exe" ||
-    echo "install-local-build: WARN the radio station of $workspace_root was not replaced by the one of this build; the lines above say why" >&2
+    warn "the radio station of $workspace_root was not replaced by the one of this build; the lines above say why"
+  step_done
 fi
-step_done "radio station"
+
+# The server exports documents only with an image of its own build. An image
+# that is this build's is left as it is, so most installs only look at it.
+if [ "$document_image" = true ]; then
+  step "document export image"
+  echo "install-local-build: checking the document export image; a new one is built with Docker, which takes minutes"
+  if "$prefix/masc" document-renderer-setup; then
+    left_to_operator "The document image is shared. A running server from a different build may be unable to export until it restarts with this build."
+  else
+    warn "documents cannot be exported yet; the lines above say why, and $prefix/masc document-renderer-setup, which needs Docker, tries again"
+  fi
+  step_done
+else
+  echo "install-local-build: the document export image is left as it is (--no-document-image)"
+fi
 
 if [ "$addon_failed" = true ]; then
   echo "install-local-build: the browser Add-on of $workspace_root is not set up; the programs above are installed" >&2
@@ -1430,8 +1554,9 @@ if [ "$addon_failed" = true ]; then
 fi
 
 setup_workspace_pool() {
+  step "workspace pool"
   if "$prefix/masc" setup --base-path "$workspace_root" --workspace-pool "$workspace_pool"; then
-    step_done "workspace pool"
+    step_done
     return 0
   fi
   printf 'install-local-build: MASC installed in %ss. Workspace pool setup is incomplete.\n' "$SECONDS" >&2
@@ -1439,7 +1564,10 @@ setup_workspace_pool() {
   printf ' %q' "$prefix/masc" setup --base-path "$workspace_root" --workspace-pool "$workspace_pool" >&2
   printf '\n' >&2
   # The automatic offer is optional. Explicit choices must report failure.
-  [ "$workspace_pool" = auto ] && exit 0
+  if [ "$workspace_pool" = auto ]; then
+    install_event warn "the lines above say how to resume it"
+    exit 0
+  fi
   exit 1
 }
 
@@ -1449,7 +1577,7 @@ case "$workspace_pool" in
       if [ -x "$workspace_shim_dir/masc-exec-shim" ]; then
         setup_workspace_pool
       else
-        echo "install-local-build: workspace pool skipped. Use --guest-shim-artifact with this build's clean Linux arm64 shim." >&2
+        left_to_operator "workspace pool skipped. Use --guest-shim-artifact with this build's clean Linux arm64 shim."
       fi
     fi ;;
   firecracker|off)

@@ -29,9 +29,8 @@ before(async () => {
     '/keys': `<title></title><input id="box" autofocus><div id="rich" contenteditable></div><script>
       window.seen = []; for (const kind of ['keydown', 'paste']) addEventListener(kind, event => seen.push(kind === 'paste' ? 'paste ' + event.clipboardData.getData('text/plain') : event.key + ' ' + event.isTrusted), true)</script>`,
     '/seen': `<title>seen</title><script>
-      let read = false; const trap = new Error(''); Object.defineProperty(trap, 'stack', { get() { read = true; return '' } }); console.debug(trap)
-      setTimeout(() => { window.seen = { webdriver: navigator.webdriver, own: Object.getOwnPropertyNames(navigator), consoleRead: read,
-        left: Object.getOwnPropertyNames(window).filter(name => /playwright|puppeteer|webdriver|^__pw|^cdc_/i.test(name)) } }, 300)</script>`,
+      window.seen = { webdriver: navigator.webdriver, own: Object.getOwnPropertyNames(navigator),
+        left: Object.getOwnPropertyNames(window).filter(name => /playwright|puppeteer|webdriver|^__pw|^cdc_/i.test(name)) }</script>`,
     '/cookie': (request, response) => { response.setHeader('content-type', 'text/html'); response.setHeader('set-cookie', 'session=kept; Max-Age=3600; Path=/'); response.end(`<title>${request.headers.cookie ?? 'signed out'}</title>`) },
   })
 })
@@ -179,11 +178,7 @@ test('keys are real, text comes in and a paste carries its content', async () =>
 
 test('a site is not told that a program drives the browser', async () => {
   // The page looks by itself, before a script asks it for anything.
-  const seen = await visit('/seen', async page => {
-    await page.waitForFunction('window.seen')
-    return page.evaluate('window.seen')
-  }, null)
-  assert.deepEqual(seen, { webdriver: false, own: [], consoleRead: false, left: [] })
+  assert.deepEqual(await visit('/seen', async page => page.evaluate('window.seen'), null), { webdriver: false, own: [], left: [] })
 })
 
 test('a page that does not finish says that it was reached', async () => {

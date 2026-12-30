@@ -9,7 +9,7 @@ import { SdkError } from './errors.ts'
 const FLAGS = [
   '--no-first-run', '--no-default-browser-check', '--no-startup-window', '--remote-debugging-pipe',
   // The pipe alone makes Chromium tell every site that it is under automation.
-  // This is a person's browser with their sign-ins, as ego lite is, and says so.
+  // To a site this is the ordinary browser of the person who signed in, as ego lite is.
   '--disable-blink-features=AutomationControlled',
   // A window that lies behind others keeps drawing and running its page.
   // Otherwise a screenshot waits for a picture that is not made.

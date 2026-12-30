@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Trace explicit Keeper review wake request runs for one PR. Read only."""
+"""Trace GitHub pull_request webhook deliveries for one PR. Read only."""
 from __future__ import annotations
 
 import argparse
@@ -11,28 +11,9 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_common import gh, sibling
-from wake_records import EvidenceError, read_local, require
+from wake_records import EvidenceError, PullIdentity, read_local, require
 
 reviews = sibling("github-reviews")
-REQUEST = ".github/workflows/keeper-review-wake-request.yml"
-
-
-def request_run(repo, pr, run_id):
-    run = gh(["api", f"repos/{repo}/actions/runs/{run_id}"])
-    require(reviews.positive_id(run["id"], "run ID") == run_id
-            and run["path"] == REQUEST and run["event"] == "pull_request"
-            and run["repository"]["full_name"] == repo
-            and run["head_repository"]["full_name"] == repo,
-            "wrong workflow, run or repository")
-    # GitHub may no longer list a closed PR. A branch or a common SHA is
-    # insufficient to associate an unretained delivery with the requested PR.
-    listed = [reviews.positive_id(p["number"], "PR number") for p in run["pull_requests"]]
-    return {"repo": repo, "pr": pr, "run_id": run_id,
-            "delivery_id": f"github-actions-{run_id}-{pr}",
-            "head": reviews.sha(run["head_sha"], "request head"),
-            "pr_listed_by_github": pr in listed, "conclusion": run["conclusion"],
-            "attempt": reviews.positive_id(run["run_attempt"], "attempt"),
-            "created_at": reviews.submitted_at(run["created_at"]).timestamp()}
 
 
 def review_records(repo, pr):
@@ -42,7 +23,9 @@ def review_records(repo, pr):
         pull = gh(["api", endpoint])
         number, author, head = reviews.pr_identity(pull)
         require(number == pr and pull["base"]["repo"]["full_name"] == repo, "wrong PR")
-        return author, head, pull["base"]["sha"], pull["state"], pull["updated_at"]
+        target = PullIdentity(repo, reviews.positive_id(pull["base"]["repo"]["id"], "repository ID"),
+                              number, reviews.positive_id(pull["id"], "PR ID"))
+        return target, head, author, pull["base"]["sha"], pull["state"], pull["updated_at"]
 
     before = identity()
     pages = gh(["api", "--paginate", "--slurp", f"{endpoint}/reviews"])
@@ -64,7 +47,7 @@ def review_records(repo, pr):
                     "head": reviews.sha(review["commit_id"], "review commit"),
                     "submitted_at": reviews.submitted_at(review["submitted_at"]).timestamp(),
                 })
-    return before[1], result
+    return before[0], before[1], result
 
 
 def intervals(requests, turns):
@@ -74,13 +57,13 @@ def intervals(requests, turns):
         if receipt is None:
             continue
         at = receipt["observed_at"]
-        observed[request["run_id"]] = at
-        request["request_to_receipt_s"] = round(at - request["created_at"], 3)
+        observed[request["delivery_id"]] = at
         for passage in receipt["passages"]:
             passage["receipt_to_passage_ms"] = round((passage["at"] - at) * 1000, 3)
     for turn in turns:
         turn["receipt_to_open_s"] = {
-            str(run): round(turn["opened_at"] - observed[run], 3) for run in turn["run_ids"]
+            delivery: round(turn["opened_at"] - observed[delivery], 3)
+            for delivery in turn["delivery_ids"]
         }
 
 
@@ -88,32 +71,35 @@ def trace(args):
     repo, pr = args.repo, reviews.positive_id(args.pr, "PR number")
     require(reviews.REPO.fullmatch(repo) and not {".", ".."}.intersection(repo.split("/")),
             "invalid repository")
-    require(len(set(args.run)) == len(args.run), "supply each request ID only once")
+    require(len(set(args.delivery)) == len(args.delivery), "supply each delivery ID only once")
+    require(all(value and all("!" <= char <= "~" for char in value) for value in args.delivery),
+            "invalid delivery ID")
     require(args.installation.strip() and args.binding.strip(), "missing webhook scope")
-    requests = [request_run(repo, pr, reviews.positive_id(run, "run ID")) for run in args.run]
-    current, decisions = review_records(repo, pr)
+    requests = [{"delivery_id": value} for value in args.delivery]
+    target, current, decisions = review_records(repo, pr)
     # All remote reads end before any private input is opened.
-    turns = read_local(args.base_path / ".masc", args.installation, args.binding, requests)
+    turns = read_local(args.base_path / ".masc", args.installation, args.binding, target, requests)
     intervals(requests, turns)
 
     # A review appears once per GitHub ID, even across several wakes and
     # receiving attempts. A commit link does not identify the posting turn.
     by_head = defaultdict(list)
     for request in requests:
-        if request["receipt"] or request["pr_listed_by_github"]:
-            by_head[request["head"]].append(request)
+        receipt = request["receipt"]
+        if receipt is not None:
+            head = reviews.sha(receipt["head"], "received PR head")
+            by_head[head].append(request)
     heads = []
     for head, group in by_head.items():
         formal = [r for r in decisions if r["head"] == head]
-        heads.append({"head": head, "run_ids": [r["run_id"] for r in group], "reviews": formal})
+        heads.append({"head": head, "delivery_ids": [r["delivery_id"] for r in group], "reviews": formal})
         for request in group:
-            if request["receipt"] is not None:
-                # GitHub timestamps have second precision. Preserve ties.
-                second = int(request["receipt"]["observed_at"])
-                request["reviews_before_receipt"] = [
-                    r["id"] for r in formal if int(r["submitted_at"]) < second]
-                request["reviews_in_receipt_second"] = [
-                    r["id"] for r in formal if int(r["submitted_at"]) == second]
+            # GitHub timestamps have second precision. Preserve ties.
+            second = int(request["receipt"]["observed_at"])
+            request["reviews_before_receipt"] = [
+                r["id"] for r in formal if int(r["submitted_at"]) < second]
+            request["reviews_in_receipt_second"] = [
+                r["id"] for r in formal if int(r["submitted_at"]) == second]
     return {"repo": repo, "pr": pr, "current_head": current,
             "installation": args.installation, "binding": args.binding, "requests": requests,
             "receiving_turns": turns, "by_commit": heads,
@@ -124,8 +110,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repo", help="OWNER/REPO")
     parser.add_argument("pr", type=int)
-    parser.add_argument("--run", action="extend", type=int, nargs="+", required=True,
-                        help="IDs from Keeper review wake request, not the sender workflow")
+    parser.add_argument("--delivery", action="extend", nargs="+", required=True,
+                        help="X-GitHub-Delivery values from the repository webhook")
     parser.add_argument("--base-path", type=Path, required=True, help="parent of .masc")
     parser.add_argument("--installation", required=True)
     parser.add_argument("--binding", required=True)

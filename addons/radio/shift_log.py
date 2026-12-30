@@ -110,10 +110,24 @@ def on_air_today(store, station, channel: str, now: float, feeds) -> dict:
     return result
 
 
+def _spoken(line):
+    return {k: line[k] for k in ("voice_segment_id", "aired_text", "ended_at")}
+
+
 def recent_host_lines(store, channel: str, start: int, end: int, programme: str, host: str, now: float,
-                      *, for_author: bool = False) -> dict | None:
-    """Three finished mic turns. Only the author gets the approving editor's comments."""
-    return _host_lines(store, channel, start, end, programme, host, now, for_author=for_author, archived=False)
+                      *, for_author: bool = False, with_first: bool = False) -> dict | None:
+    """Three finished turns plus an optional earlier reading for the current script."""
+    args = store, channel, start, end, programme, host, now
+    recent = _host_lines(*args, for_author=for_author, archived=False)
+    if recent and with_first and len(recent["lines"]) == HOST_LINE_WINDOW:
+        first = _host_lines(*args, for_author=False, archived=False, first=True)
+        if first:
+            line = first["lines"][0]
+            if all(item["voice_segment_id"] != line["voice_segment_id"] for item in recent["lines"]):
+                # Cite only what went out. Exclude the original working notes,
+                # review feedback and any song the presenter introduced.
+                recent["first_line"] = _spoken(line)
+    return recent
 
 
 def review_line(store, channel, start, end, programme, host, now, segment):
@@ -121,24 +135,27 @@ def review_line(store, channel, start, end, programme, host, now, segment):
     view = _host_lines(store, channel, start, end, programme, host, now, for_author=False, archived=False,
                        reference=segment)
     if view:
-        return {k: view["lines"][0][k] for k in ("voice_segment_id", "aired_text", "ended_at")}
+        return _spoken(view["lines"][0])
     return None
 
 
 def _host_lines(store, channel, start, end, programme, host, now, *, for_author, archived, reference=None,
-                bounds=(0, None)):
+                bounds=(0, None), first=False):
     # The playout sequence survives a clock correction. Older rows without
     # that evidence cannot establish what was actually heard most recently.
     params = {"channel": channel, "host": host, "key": programme, "start": start, "end": end,
-              "line_window": HOST_LINE_WINDOW,
+              "line_window": 1 if first else HOST_LINE_WINDOW,
               "now": now, "archived": archived, "reference": reference,
               "floor": bounds[0] if archived else int(store.get_meta(f"host_lines_through:{channel}", "0")),
               "ceiling": bounds[1]}
-    # Only the newest three lines can survive. A later interruption rules
-    # out the line and everything older, so look no further back than those three.
+    # For the first complete turn, bound the search to this channel and
+    # time slot before ordering by playout sequence. A later interruption
+    # invalidates even an apparent opening in the same scheduled slot.
+    index = "INDEXED BY idx_segments_airtime" if first else ""
+    order = "ASC" if first else "DESC"
     rows = store.db.execute(
-        """WITH lines AS (
-               SELECT id, text, ends_at, duration, start_seq FROM segments s
+        f"""WITH lines AS (
+               SELECT id, text, ends_at, duration, start_seq FROM segments s {index}
                 WHERE channel=:channel AND programme_key=:key AND speaker=:host AND kind='voice'
                   AND started_at>=:start AND started_at<:end AND start_seq>:floor
                   AND (:ceiling IS NULL OR s.start_seq<=:ceiling)
@@ -147,7 +164,7 @@ def _host_lines(store, channel, start, end, programme, host, now, *, for_author,
                   AND NOT is_panel AND NOT station_fill
                   AND NULLIF(TRIM(text),'') IS NOT NULL AND NULLIF(TRIM(audio_file),'') IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=s.id)
-                ORDER BY start_seq DESC LIMIT :line_window
+                ORDER BY start_seq {order} LIMIT :line_window
            ), songs AS (
                SELECT i.intro_segment_id, MAX(t.start_seq) AS start_seq, c.artist, c.title
                  FROM segments t JOIN track_intros i ON i.track_segment_id=t.id

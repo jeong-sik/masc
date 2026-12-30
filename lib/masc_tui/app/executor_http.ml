@@ -74,8 +74,9 @@ let graphql_forbidden_error_of_json (json : Yojson.Safe.t) : string option =
       None
 
 let decode_raw_json_body ?(is_graphql = false) ~decode raw_body =
-  match Yojson.Safe.from_string raw_body with
-  | json -> (
+  match Wire_common.parse_response_json raw_body with
+  | Error message -> Error (Msg.Decode_error message)
+  | Ok json -> (
       match
         if is_graphql then graphql_forbidden_error_of_json json else None
       with
@@ -89,8 +90,6 @@ let decode_raw_json_body ?(is_graphql = false) ~decode raw_body =
           | Error msg -> Error (Msg.Decode_error msg)
           | exception (Eio.Cancel.Cancelled _ as ex) -> raise ex
           | exception ex -> Error (Msg.Decode_error (Printexc.to_string ex))))
-  | exception Yojson.Json_error msg ->
-      Error (Msg.Decode_error ("invalid JSON: " ^ msg))
 
 let decode_raw_json ?(is_graphql = false) t ~decode raw_body =
   let work () = decode_raw_json_body ~is_graphql ~decode raw_body in
@@ -184,86 +183,21 @@ let post_mcp_and_decode ~wait t ~method_ ~tool_name ~path ~body ~decode =
           let id = Yojson.Safe.Util.member "id" body in
           Result.bind
             (Mcp_transport_protocol.decode_http_response ~id ~headers:response.headers response.body)
-            decode
+            (fun json ->
+              Result.bind (Wire_common.validate_response_json json) (fun () -> decode json))
           |> Result.map_error (fun msg -> Msg.Decode_error msg))
 
-let parse_post_ack_body raw =
-  let trimmed = String.trim raw in
-  if String.equal trimmed "" then Ok ()
-  else
-    match Yojson.Safe.from_string trimmed with
-    | exception Yojson.Json_error _ -> Ok ()
-    | `Assoc fields -> (
-        let ok_false =
-          match List.assoc_opt "ok" fields with
-          | Some (`Bool false) -> true
-          | Some
-              ( `Bool true
-              | `Null
-              | `Int _
-              | `Intlit _
-              | `Float _
-              | `String _
-              | `List _
-              | `Assoc _ )
-          | None ->
-              false
-        in
-        let err_str key =
-          match List.assoc_opt key fields with
-          | Some (`String s) when not (String.equal (String.trim s) "") ->
-              Some (String.trim s)
-          | Some
-              ( `String _
-              | `Null
-              | `Bool _
-              | `Int _
-              | `Intlit _
-              | `Float _
-              | `List _
-              | `Assoc _ )
-          | None ->
-              None
-        in
-        match (ok_false, err_str "error", err_str "error_code") with
-        | true, Some e, _ -> Error (Msg.Decode_error e)
-        | true, None, Some code -> (
-            let detail =
-              match err_str "detail" with
-              | Some d -> code ^ ": " ^ d
-              | None -> code
-            in
-            Error (Msg.Decode_error detail))
-        | true, None, None -> (
-            let proj =
-              match err_str "projection" with
-              | Some p -> "operation incomplete: " ^ p
-              | None -> "server reported ok=false"
-            in
-            Error (Msg.Decode_error proj))
-        | false, _, Some code -> (
-            let detail =
-              match err_str "detail" with
-              | Some d -> code ^ ": " ^ d
-              | None -> code
-            in
-            Error (Msg.Decode_error detail))
-        | false, Some e, None -> Error (Msg.Decode_error e)
-        | false, None, None -> Ok ())
-    | `Null
-    | `Bool _
-    | `Int _
-    | `Intlit _
-    | `Float _
-    | `String _
-    | `List _ ->
-        Ok ()
+(* Some older endpoints return their resource directly. Even there the
+   answer must be a nonempty object and cannot report a failure. *)
+let decode_post_ack = function
+  | `Assoc (_ :: _ as fields) as json ->
+      if List.mem_assoc "ok" fields then Wire_common.require_write_ok json
+      else if List.mem_assoc "error" fields || List.mem_assoc "error_code" fields
+              || (List.mem_assoc "success" fields && List.assoc_opt "success" fields <> Some (`Bool true))
+      then Error "operation not acknowledged"
+      else Ok ()
+  | `Assoc [] | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+      Error "missing response object"
 
 let post_ack ~wait t ~path ~body =
-  let ep = Executor_state.current_endpoint t in
-  let body_str = Yojson.Safe.to_string body in
-  match post_raw_for ~wait t ~body:body_str ep ~path with
-  | Error err -> Error (msg_error_of_http err)
-  | Ok raw ->
-      run_cpu_if_large t ~name:"tui_post_ack_decode"
-        ~bytes:(String.length raw) (fun () -> parse_post_ack_body raw)
+  post_and_decode ~wait t ~path ~body ~decode:decode_post_ack

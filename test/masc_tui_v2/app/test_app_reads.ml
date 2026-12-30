@@ -1630,6 +1630,36 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
     (Cmd_streams.chat_reattach_delay ~acceptance:running ~terminal_seen:false
        ~reattaches:1 stream_idle_timeout)
 
+let test_ambiguous_http_responses () =
+  let calls = ref 0 in
+  let decode _ = incr calls; Ok () in
+  let rejected label = function
+    | Error (Msg.Decode_error _) when !calls = 0 -> ()
+    | Error _ | Ok () -> Alcotest.fail (label ^ " reached a decoder")
+  in
+  List.iter (fun (label, is_graphql, raw) ->
+    rejected label (Executor_http.decode_raw_json_body ~is_graphql ~decode raw))
+    [ "empty body", false, ""
+    ; "truncated", false, {|{"ok":true|}
+    ; "opposite outcomes", false, {|{"ok":true,"\u006fk":false}|}
+    ; "two copies of the same field", false, {|{"r":{"id":"a","id":"a"}}|}
+    ; "nested list", true, {|{"data":{"rows":[{"id":1},{"id":2,"id":3}]}}|}
+    ; "invalid number", false, {|{"records":[1e999]}|}
+    ];
+  let response =
+    `Assoc [ "jsonrpc", `String "2.0"; "id", `Int 1;
+             "result", `Assoc [ "isError", `Bool false; "isError", `Bool true ] ]
+  in
+  with_loopback_executor ~respond:(fun ~meth:_ ~path:_ -> 200, response) (fun _ _ exec ->
+    rejected "ambiguous tool reply"
+      (Executor_http.post_mcp_and_decode ~wait:(Cmd.Within 5.) exec
+         ~method_:"tools/call" ~tool_name:(Some "test") ~path:"/mcp"
+         ~body:(`Assoc [ "id", `Int 1 ]) ~decode));
+  let raw = {|{"rows":[{"id":1},{"id":2}],"comment":"\"id\":3","ID":true,"id":4}|} in
+  match Executor_http.decode_raw_json_body ~decode raw with
+  | Ok () when !calls = 1 -> ()
+  | Error _ | Ok () -> Alcotest.fail "different objects may reuse the same name"
+
 let test_graphql_forbidden_code_maps_to_403_and_latches () =
   (* 1. Path predicate covers /graphql and /graphql?... only. *)
   Alcotest.(check bool) "/graphql is graphql" true
@@ -1828,6 +1858,8 @@ let suites =
             `Quick test_roster_replies_survive_an_older_epoch_finishing_last
       ; Alcotest.test_case "Harness follow-up keeps the last settled read"
             `Quick test_harness_followup_preserves_undrained_sample
+      ; Alcotest.test_case "ambiguous HTTP responses never reach the operation decoder"
+            `Quick test_ambiguous_http_responses
       ; Alcotest.test_case "GraphQL FORBIDDEN extensions.code maps to HTTP 403 and latches auth_denied"
             `Quick test_graphql_forbidden_code_maps_to_403_and_latches
       ; Alcotest.test_case "exhaustive per-endpoint timeout budgets & Timeout_detail chat reattach"

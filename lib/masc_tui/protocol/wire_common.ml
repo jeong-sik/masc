@@ -5,6 +5,42 @@ open Result.Syntax
 
 let max_error_json_parse_bytes = 65_536
 
+let validate_response_json json =
+  let rec visit (value : Yojson.Safe.t) =
+    match value with
+    | `Assoc [] -> Ok ()
+    | `Assoc [ _, value ] -> visit value
+    | `Assoc fields ->
+        let seen = Hashtbl.create ~random:true 8 in
+        let rec object_fields = function
+          | [] -> Ok ()
+          | (key, value) :: rest ->
+              if Hashtbl.mem seen key then Error "duplicate JSON response field"
+              else begin
+                Hashtbl.add seen key ();
+                let* () = visit value in
+                object_fields rest
+              end
+        in
+        object_fields fields
+    | `List items -> elements items
+    | `Float f when not (Float.is_finite f) -> Error "non-finite JSON response number"
+    | `Float _ | `Null | `Bool _ | `Int _ | `Intlit _ | `String _ -> Ok ()
+  and elements = function
+    | [] -> Ok ()
+    | item :: rest ->
+        let* () = visit item in
+        elements rest
+  in
+  visit json
+
+let parse_response_json raw =
+  match Yojson.Safe.from_string raw with
+  | json ->
+      let* () = validate_response_json json in
+      Ok json
+  | exception Yojson.Json_error _ -> Error "invalid JSON response"
+
 type envelope_meta = {
   schema_version : int;
   instance_id : string;

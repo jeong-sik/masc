@@ -14,7 +14,7 @@ val decode_raw_json_body :
   decode:(Yojson.Safe.t -> ('a, string) result) ->
   string ->
   ('a, Msg.http_error) result
-(** Parse [raw_body] and decode it. When [is_graphql] is [true] and the JSON
+(** Reject invalid or ambiguous JSON before handing it to [decode]. When [is_graphql] is [true] and the JSON
     body carries an [errors] entry with [extensions.code = "FORBIDDEN"],
     return [Error (Msg.Http_error { status = 403; body = <message>; api_error = None })]
     before running [decode], discarding any partial [data]. *)

@@ -52,8 +52,12 @@ let decisions () =
       (recorded after = [] && toast Model.Toast_error after
        && cmds = [ Cmd.Http_get { epoch = m.epoch; req = refresh } ])
   in
+  let conflicting =
+    let fields = Yojson.Safe.Util.to_assoc (response ()) in
+    `Assoc (fields @ [ "decision", `String "reject" ])
+  in
   List.iter (unknown approve Cmd.Get_gate_pending)
-    [ `Null; `Assoc []; response ~target:"other" (); response ~decision:"reject" () ];
+    [ conflicting; `Null; `Assoc []; response ~target:"other" (); response ~decision:"reject" () ];
   let ask = Cmd.Post_ask_answer { keeper = "alpha"; ask_id = "q";
                                   answers = [ "part-1", Ask_wrote "ok"; "part-2", Ask_skipped ] } in
   let answer ?(recorded = true) ?(count = 2) ?(ask_id = "q") () =

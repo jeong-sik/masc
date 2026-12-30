@@ -43,7 +43,12 @@ class Refused(SetupError):
 
     def connected(self):
         """The account that gets in the same way already, or None."""
-        return next((row['account'] for row in self.refusals if row['code'] == 'already_connected'), None)
+        if len(self.refusals) != 1:
+            return None
+        row = self.refusals[0]
+        if row.get('code') == 'already_connected' and nonblank(row.get('account')):
+            return row['account']
+        return None
 
 
 def color_enabled():
@@ -624,6 +629,16 @@ def columns(rows):
 
 def with_tools(models):
     """The models a Keeper can work with. One that does not say is asked once it is loaded."""
+    if not isinstance(models, list):
+        raise SetupError('Could not read the list of models.')
+    seen = set()
+    for row in models:
+        if (not isinstance(row, dict) or not nonblank(row.get('model')) or row['model'] in seen
+                or 'window' not in row or 'takes_tools' not in row
+                or (row['window'] is not None and (type(row['window']) is not int or row['window'] <= 0))
+                or (row['takes_tools'] is not None and type(row['takes_tools']) is not bool)):
+            raise SetupError('Could not identify each model and its capabilities.')
+        seen.add(row['model'])
     return [model for model in models if model['takes_tools'] is not False]
 
 
@@ -765,11 +780,16 @@ class ModelStep:
             raise SetupError('masc models ' + command + ' did not answer with JSON')
         if code:
             answer = answers[-1] if answers else {}
-            if command == 'connect' and (not nonblank(answer.get('error')) or 'revision' in answer
-                                         or 'accounts' in answer or answer.get('ok') is True):
+            refusals = answer.get('refusals', [])
+            if (not isinstance(refusals, list)
+                    or not all(isinstance(row, dict) and nonblank(row.get('code')) for row in refusals)):
+                raise SetupError('Could not read the reason masc models ' + command + ' stopped.')
+            if command == 'connect' and (code != 1 or len(answers) != 1 or not nonblank(answer.get('error'))
+                                         or 'revision' in answer or 'accounts' in answer or answer.get('ok') is True
+                                         or (refusals and answer.get('code') != 'model_settings_refused')):
                 raise SetupError('The connection may have been saved. Check the account list before trying again.')
             raise Refused(answer.get('error') or said or 'masc models ' + command + ' stopped',
-                          refusals=answer.get('refusals', ()))
+                          refusals=refusals)
         return answers
 
     # --- What is here
@@ -891,6 +911,29 @@ class ModelStep:
             'change': 'describe_model', 'service': service, 'model': model,
             'max_context': context, 'tools_support': True})
 
+    def selected_server(self, name, address):
+        """Use the entered endpoint, allowing only the API suffix added by MASC."""
+        account = self.accounts.get(name)
+        base = address.rstrip('/')
+        endpoints = [base] if base.endswith('/v1') else [base, base + '/v1']
+        if (not account or not nonblank(account.get('address'))
+                or account['address'].rstrip('/') not in endpoints):
+            raise SetupError('The saved server does not match that address. Check the account list before continuing.')
+        return account
+
+    def listed(self, name, label):
+        revision, listing_id = self.found['revision'], model_request_id()
+        replies = self.models('listed', {
+            'account': name, 'listing_id': listing_id, 'expected_revision': revision},
+            waiting=lambda: 'Asking ' + label)
+        if len(replies) == 1:
+            answer = replies[0]
+            if (answer.keys() == {'ok', 'account', 'listing_id', 'source_revision', 'models'}
+                    and answer['ok'] is True and answer['account'] == name
+                    and answer['listing_id'] == listing_id and answer['source_revision'] == revision):
+                return answer['models']
+        raise SetupError('Could not confirm the model list for this account. Read the settings again.')
+
     def own_server(self):
         address = ask_text('Address of the server, such as http://192.168.0.10:8000/v1')
         label = host_and_port(address)
@@ -903,9 +946,11 @@ class ModelStep:
             name = refused.connected()
             if name is None:
                 raise
-            [answer] = self.models('listed', {'account': name}, waiting=lambda: 'Asking ' + label)
-            models = answer['models']
-        account, models = self.accounts[name], with_tools(models)
+            account = self.selected_server(name, address)
+            models = self.listed(name, label)
+        else:
+            account = self.selected_server(name, address)
+        models = with_tools(models)
         if not models:
             raise Refused(account['label'] + ' lists no model that uses tools.')
         row = models[0] if len(models) == 1 else models[pick(

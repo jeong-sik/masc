@@ -5,47 +5,7 @@ module StringSet = Set_util.StringSet
 module StringMap = Set_util.StringMap
 module Query_match = Keeper_memory_search_match
 module Observation = Keeper_memory_observation
-
-
-(* Issue #8484: Variant SSOT for memory search scope. Adding a new
-   constructor forces compilation in [memory_search_source_to_string]
-   AND extends [valid_memory_search_source_strings]; the schema in
-   [tool_shard.ml] mirrors the SSOT (cycle: Tool_shard ->
-   Keeper_tool_memory_runtime -> ... -> Tool_shard prevented via local mirror,
-   sync test catches drift). The previous code used a string match
-   with a wildcard `_ -> current` branch which silently routed any
-   unknown source to the current-memory search. Now unknown values are rejected at the
-   tool boundary. *)
-type memory_search_source =
-  | Current
-  | Absorbed
-  | Dropped
-  | History
-  | All
-
-let memory_search_source_to_string = function
-  | Current -> "current"
-  | Absorbed -> "absorbed"
-  | Dropped -> "dropped"
-  | History -> "history"
-  | All -> "all"
-;;
-
-let memory_search_source_of_string_opt raw =
-  match String.trim (String.lowercase_ascii raw) with
-  | "current" -> Some Current
-  | "absorbed" -> Some Absorbed
-  | "dropped" -> Some Dropped
-  | "history" -> Some History
-  | "all" -> Some All
-  | _ -> None
-;;
-
-let all_memory_search_sources = [ Current; Absorbed; Dropped; History; All ]
-
-let valid_memory_search_source_strings =
-  List.map memory_search_source_to_string all_memory_search_sources
-;;
+module Request = Keeper_memory_search_request
 
 (* --- Durable fact search (Memory OS store) --- *)
 
@@ -600,7 +560,7 @@ let emitted_all_match = function
   | All_dropped matched -> Keeper_memory_left.dropped_to_json matched, None
   | All_history said ->
     `Assoc
-      (("source", `String (memory_search_source_to_string History)) :: said_fields said),
+      (("source", `String (Request.source_name History)) :: said_fields said),
     None
 ;;
 
@@ -682,31 +642,6 @@ type search_answer =
   ; observed_search : observed_search option
   }
 
-(* The cursor names a current corpus and a position in its ordered answer.
-   It carries no fact bodies and never authorizes mutation. *)
-let current_cursor_of_json = function
-  | None -> Ok None
-  | Some (`String raw) ->
-    (match Base64.decode ~pad:false ~alphabet:Base64.uri_safe_alphabet raw with
-     | Error _ -> Error Cursor_invalid
-     | Ok bytes ->
-       (match Yojson.Safe.from_string bytes with
-        | exception Yojson.Json_error _ -> Error Cursor_invalid
-        | json ->
-          (match
-             Json_decode_fields.object_fields
-               ~context:"memory search cursor"
-               ~required:[ "revision"; "offset" ]
-               json
-           with
-           | Error _ -> Error Cursor_invalid
-           | Ok fields ->
-             (match List.assoc "revision" fields, List.assoc "offset" fields with
-              | `String previous, `Int offset when offset > 0 -> Ok (Some (previous, offset))
-              | _ -> Error Cursor_invalid))))
-  | _ -> Error Cursor_invalid
-;;
-
 let ranking_coverage_fields = function
   | Query_match.Complete -> []
   | Query_match.Index_unavailable -> ["ranking_unavailable", `Bool true]
@@ -730,59 +665,6 @@ let current_page_offset ~revision ~count ~verification = function
     else Ok offset
 ;;
 
-let current_page_cursor ~revision ~offset =
-  Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet
-    (Yojson.Safe.to_string
-       (`Assoc [ "revision", `String revision; "offset", `Int offset ]))
-;;
-
-(* A blank query deliberately browses the stores. Treating a missing or
-   malformed query as blank could revalidate and withdraw unrelated files. *)
-let search_request args =
-  let open Result.Syntax in
-  let invalid message =
-    error_json ~fields:[ "error_kind", `String "invalid_memory_search_arguments" ] message
-  in
-  let* fields =
-    Json_decode_fields.object_fields ~context:"keeper_memory_search"
-      ~required:[ "query" ] ~optional:[ "source"; "limit"; "cursor" ] args
-    |> Result.map_error invalid
-  in
-  let* query =
-    match List.assoc "query" fields with
-    | `String text -> Ok (String.trim text)
-    | _ -> Error (invalid "query must be a string")
-  in
-  let* limit =
-    match List.assoc_opt "limit" fields with
-    | None -> Ok 5
-    | Some (`Int n) when n >= 1 && n <= 10 -> Ok n
-    | Some _ -> Error (invalid "limit must be an integer from 1 through 10")
-  in
-  let* source =
-    match List.assoc_opt "source" fields with
-    | None -> Ok Current
-    | Some value ->
-      let parsed, raw =
-        match value with
-        | `String text -> memory_search_source_of_string_opt text, text
-        | _ -> None, Yojson.Safe.to_string value
-      in
-      (match parsed with
-       | Some scope -> Ok scope
-       | None ->
-         Error
-           (error_json
-              ~fields:
-                [ "error_kind", `String "invalid_memory_search_source"
-                ; "provided_source", `String raw
-                ; "supported_sources", `List (List.map (fun s -> `String s) valid_memory_search_source_strings)
-                ]
-              "invalid keeper_memory_search source"))
-  in
-  Ok (query, limit, source, List.assoc_opt "cursor" fields)
-;;
-
 let keeper_memory_search_with_outcome
       ?turn_ref
       ~(config : Workspace.config)
@@ -791,12 +673,12 @@ let keeper_memory_search_with_outcome
       ~(args : Yojson.Safe.t)
       ()
   =
-  match search_request args with
+  match Request.parse args with
   | Error message -> Keeper_tool_execution.refused message
-  | Ok (query, limit, source, cursor_arg) ->
+  | Ok ({ query; limit; source; cursor } as request) ->
     let binding = Keeper_memory_writers.binding ~base_path:config.base_path in
     let keepers_dir = binding.keepers_dir in
-    let source_label = memory_search_source_to_string source in
+    let source_label = Request.source_name source in
     let durable_answer ?journal read ~fact_jsons ~fact_total ~coverage ~read_errors ~read_error_fields
         ~matched_memory_ids ~verification_report ~observed_search =
       let match_count = List.length fact_jsons in
@@ -889,7 +771,7 @@ let keeper_memory_search_with_outcome
              [ "truncated", `Bool truncated; "revision", `String revision
              ; "selection_evidence", selection_evidence ]
              @ (if truncated then
-                  [ "next_cursor", `String (current_page_cursor ~revision ~offset:next_offset) ]
+                  [ "next_cursor", `String (Request.current_page_cursor ~revision ~offset:next_offset) ]
                 else []) in
            let verification_report = report verification in
            let matched_memory_ids = List.filter_map (fun (matched : fact_match) ->
@@ -996,9 +878,10 @@ let keeper_memory_search_with_outcome
              ~matched_memory_ids:memory_ids ~verification_report:Keeper_memory_search_verification.empty ~observed_search:None)
     in
     let result =
-      match source, cursor_arg with
-      | (Absorbed | Dropped | History | All), Some _ -> Error Cursor_scope_unsupported
-      | Current, _ | (Absorbed | Dropped | History | All), None ->
+      match cursor with
+      | Error Request.Unsupported_scope -> Error Cursor_scope_unsupported
+      | Error Request.Invalid -> Error Cursor_invalid
+      | Ok cursor ->
       match source with
       | History ->
         let history = search_history ~config ~meta ~ctx_work ~query ~limit in
@@ -1036,10 +919,7 @@ let keeper_memory_search_with_outcome
           , List.map (fun (row : Keeper_memory_left.absorbed) -> Keeper_memory_os_types.memory_id row.left.fact) rows
           , List.length left.absorbed
           , coverage ))
-      | Current ->
-        (match current_cursor_of_json cursor_arg with
-         | Error _ as error -> error
-         | Ok cursor -> current_stores cursor)
+      | Current -> current_stores cursor
     in
     let record_search_outcome outcome =
       Otel_metric_store.inc_counter
@@ -1108,8 +988,8 @@ let keeper_memory_search_with_outcome
        | true, (true | false) -> Matched
        | false, false -> No_match
        | false, true -> No_match_partial_read);
-    (* Each memory the model was shown, current or one that left, is a
-       retrieval: the event is what later says this memory was used. An
+    (* Record results produced here, including claims that left Memory.
+       Delivery and subsequent decisions need independent evidence. An
        ordinary current fact also carries the version it was read at, joined
        by [retrieval_id] to this search. A sidecar that cannot be written does
        not take the results away from the model; it is said in the log. *)
@@ -1142,11 +1022,7 @@ let keeper_memory_search_with_outcome
     in
     let recorded_at = Time_compat.now () in
     let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
-    let kind =
-      if String.equal query ""
-      then Keeper_memory_os_events.Browsed
-      else Keeper_memory_os_events.Retrieved { query }
-    in
+    let kind = Request.event_kind request in
     let events =
       List.map
         (fun memory_id : Keeper_memory_os_events.event ->

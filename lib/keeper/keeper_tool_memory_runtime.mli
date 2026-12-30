@@ -1,25 +1,5 @@
 (** Agent memory tool runtime — search, context status, write. *)
 
-(** Issue #8484: Variant SSOT for memory search scope.  The memory search tool
-    schema lists the same strings by hand (cycle avoidance); the sync regression
-    test catches drift. *)
-type memory_search_source =
-  | Current
-      (** Ordinary and source-bound facts that are current now. This is the
-          default and excludes absorbed history. *)
-  | Absorbed
-      (** Facts that left for another fact: merged, revised or superseded,
-          read from the Memory commit log ({!Keeper_memory_left}). *)
-  | Dropped
-      (** Facts that left with nothing in their place, with the reason, read
-          from the same log. These are not current claims or authority to
-          restore them. *)
-  | History
-  | All
-
-val memory_search_source_of_string_opt : string -> memory_search_source option
-val valid_memory_search_source_strings : string list
-
 val ordinary_fact_version : Keeper_memory_os_types.fact -> string option
 (** The same fingerprint emitted in search results, for proving a replayed
     fact matches the captured version. Personal facts have no fingerprint. *)

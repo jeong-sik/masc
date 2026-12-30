@@ -691,7 +691,7 @@ let test_automatic_digest_requires_the_fresh_carrier_and_bound_reply () =
     let messages = [ message; historical; outside ] in
     let carrier = bind messages in
     check bool "the exact, unique fresh carrier binds" true (Option.is_some carrier);
-    let write absolute_turn reply_request_node_id =
+    let write ?(wire = wire) absolute_turn reply_request_node_id =
       ignore (Snapshot.write_best_effort ~config ~keeper ~trace_id:"trace-provider-input"
         ~absolute_turn ~runtime_profile:"local" ~reply_request_node_id ~wire
         ~automatic_memory_digest:carrier ~system_prompt:"fixture system prompt"
@@ -701,7 +701,20 @@ let test_automatic_digest_requires_the_fresh_carrier_and_bound_reply () =
     write 2 (Some "native-reply");
     check bool "serialization observation alone publishes no digest" true
       (Option.is_none (read config 1).mf_snapshot.automatic_memory_digest);
+    let with_rows source_indices_by_wire_row =
+      {wire with message_rows = Some {input_message_count = 3; source_indices_by_wire_row}} in
+    write ~wire:(with_rows [[0; 1]]) 3 (Some "omitted-context");
+    write ~wire:(with_rows [[0]; [1; 2]]) 4 (Some "merged-context");
+    check bool "the serialized body omitted the digest's message" true
+      (Option.is_none (read config 3).mf_snapshot.automatic_memory_digest);
+    check bool "a merged row retains its source occurrence" true
+      (Option.is_some (read config 4).mf_snapshot.automatic_memory_digest);
     let manifest = read config 2 in
+    let wrong_origin = {manifest.mf_snapshot with messages =
+      List.map (fun (row : Snapshot.message) -> {row with msg_origin = Some Conversation})
+        manifest.mf_snapshot.messages} in
+    check bool "another origin cannot own the digest" true
+      (Result.is_error (Snapshot.of_json (Snapshot.to_json wrong_origin)));
     let evidence =
       match manifest.mf_snapshot.automatic_memory_digest with
       | None -> fail "bound digest missing"

@@ -12,6 +12,7 @@ import json
 import logging
 import math
 from pathlib import Path
+import re
 import secrets
 from string import Formatter
 
@@ -110,6 +111,43 @@ class Recording:
     listen_for: str | None
     script: str
     revision: int
+    channel: str | None
+
+
+_UPLOAD_LABEL = (
+    r"(?:official(?:\s+(?:hd|music|lyrics?))?\s+video|"
+    r"(?:official\s+)?(?:audio|music\s+video|lyrics?(?:\s+video)?|m/?v|visuali[sz]er))"
+)
+_BRACKETED_UPLOAD_LABEL = re.compile(rf"\(\s*{_UPLOAD_LABEL}\s*\)|\[\s*{_UPLOAD_LABEL}\s*\]", re.I)
+_UPLOAD_TAIL = re.compile(rf"(?:(?:\s+[-–—|]\s*|\s+|^){_UPLOAD_LABEL})+\s*$", re.I)
+
+
+def _introduction_credit(song: Recording, plan: Policy | None) -> Credit | None:
+    match = f"{song.artist} - {song.title}"
+    credit = plan.credits.get(song.track_id) if plan else None
+    if credit and credit.match == match:
+        return credit
+    artist, title = song.artist, song.title
+    channel = " ".join((song.channel or "").split()).casefold()
+    if channel and " ".join(artist.split()).casefold() == channel:
+        return None
+    if song.source == TrackSource.YOUTUBE:
+        # Some uploaders append a promotion after a disclosure marker. In the
+        # artist prefix of that format, the Japanese quotation is the song name.
+        artist, promotion, _ = artist.partition("▼")
+        if promotion:
+            artist = re.sub(r"\s*「[^」]+」\s*$", "", artist)
+        title = title.partition("▼")[0]
+        artist = _UPLOAD_TAIL.sub("", _BRACKETED_UPLOAD_LABEL.sub("", artist))
+        title = _UPLOAD_TAIL.sub("", _BRACKETED_UPLOAD_LABEL.sub("", title))
+    try:
+        artist = spoken(speech_label(artist), 120)
+        title = spoken(speech_label(title, maximum=180), 180)
+    except ValueError:
+        return None
+    if channel and artist.casefold() == channel:
+        return None
+    return Credit(match, artist, title)
 
 
 @dataclass(frozen=True)
@@ -170,7 +208,7 @@ def _approved(store, channel, before, script=None):
     # A search hit, a review receipt or a partially played song alone is insufficient.
     rows = store.db.execute("""
         SELECT t.id, t.source, t.artist, t.title, t.seconds, s.started_at,
-               s.text, c.script_id, c.revision
+               s.text, c.script_id, c.revision, t.channel
         FROM radio_scripts c
         JOIN radio_script_versions v USING (script_id, revision)
         JOIN track_intros i ON i.track_segment_id=c.track_segment_id AND i.intro_segment_id=c.voice_segment_id
@@ -346,7 +384,7 @@ class MusicReserve:
                                          file_ready=lambda *_: False)
         return {k for k, options in sources.items() if TrackSource.YOUTUBE in options}
 
-    def inventory(self, air, channel, now, day, minimum: int) -> Inventory:
+    def inventory(self, air, channel, now, day, minimum: int, *, plan: Policy | None = None) -> Inventory:
         """Use the same reviewed takes, rotation and receiver checks as playout."""
         blocked = self._held(air, channel, now)
         reviewed = {}
@@ -354,7 +392,10 @@ class MusicReserve:
             reviewed.setdefault(song.track_id, song)
         free = {k: song for k, song in reviewed.items() if k not in blocked}
         long_enough = {k: song for k, song in free.items() if song.seconds >= minimum}
-        playable = self._playable(air, long_enough)
+        if plan is None:
+            plan = self.current_policy()
+        playable = self._playable(air, {k for k, song in long_enough.items()
+                                        if _introduction_credit(song, plan) is not None})
         return Inventory({k: song for k, song in long_enough.items() if k in playable},
                          len(reviewed) - len(free), len(free) - len(long_enough),
                          len(long_enough) - len(playable))
@@ -365,7 +406,8 @@ class MusicReserve:
         if not plan or channel not in plan.channels:
             return set()
         return self._playable(air, {song.track_id for song in _approved(air.store, channel, now)
-                                    if song.seconds >= plan.min_seconds})
+                                    if song.seconds >= plan.min_seconds
+                                    and _introduction_credit(song, plan) is not None})
 
     def status(self, air, ch, now, *, actor=None, include_desk=False, panel_return=False):
         # A status read must never withdraw an introduction or reset preparation retries.
@@ -377,7 +419,8 @@ class MusicReserve:
             return error or None
         st = air.config.station
         day, _ = st.broadcast_day(now)
-        counts = {**self.inventory(air, ch.id, now, day, plan.min_seconds).counts(plan.min_seconds), **error}
+        inventory = self.inventory(air, ch.id, now, day, plan.min_seconds, plan=plan)
+        counts = {**inventory.counts(plan.min_seconds), **error}
         if include_desk and plan.curator and not counts["available"]:
             if view := reserve_desk.view(air, ch, now, plan, actor, panel_return=panel_return):
                 counts["curation"] = view
@@ -385,7 +428,8 @@ class MusicReserve:
 
     def _choose(self, air, channel, now, opening: Window) -> tuple[Recording, float | None] | None:
         day, deadline = opening.day, opening.deadline
-        songs = self.inventory(air, channel, now, day, self.plan.min_seconds).fitting(now, deadline)
+        plan = self.plan
+        songs = self.inventory(air, channel, now, day, plan.min_seconds, plan=plan).fitting(now, deadline)
         for track_id in opening.wanted:
             if track_id in songs:
                 return songs[track_id], None
@@ -406,7 +450,8 @@ class MusicReserve:
         songs = {}
         for song in _approved(air.store, channel, day):
             if (song.track_id not in booked and song.seconds >= self.plan.min_seconds
-                    and now + song.seconds + AIR_TICK_SECONDS < deadline):
+                    and now + song.seconds + AIR_TICK_SECONDS < deadline
+                    and _introduction_credit(song, self.plan) is not None):
                 songs.setdefault(song.track_id, song)
         songs = {k: songs[k] for k in self._playable(air, songs)}
         aired = air.store.last_track_starts(channel)
@@ -475,18 +520,18 @@ class MusicReserve:
                 continue
             song, last_heard = choice
             when = datetime.fromtimestamp(song.heard, st.tz())
-            credit = plan.credits.get(song.track_id)
-            if credit and credit.match != f"{song.artist} - {song.title}":
-                credit = None
+            credit = _introduction_credit(song, plan)
+            if credit is None:
+                continue
             # Most openings close before the song can start. The same words under the same name are
             # recorded once. A stand-in voice may have made that file, so the next day records again.
             wording = int(identity("reserve-introduction", song.script, day)[:8], 16) % len(plan.introductions)
             text = plan.introductions[wording].format(
-                artist=credit.artist if credit else speech_label(song.artist),
-                title=credit.title if credit else speech_label(song.title, maximum=180),
+                artist=credit.artist,
+                title=credit.title,
                 month=when.month, day=when.day,
             )
-            text = spoken(text + (" " + credit.note if credit and credit.note else ""))
+            text = spoken(text + (" " + credit.note if credit.note else ""))
 
             def eligible():
                 self._configure()

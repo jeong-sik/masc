@@ -57,7 +57,8 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 # 62 that failed, none did.
 NOT_BUILD_INPUTS = (
     ".agents/", ".github/", "addons/", "changelog.d/", "dashboard/", "docs/", "knowledge/",
-    "proofs/", "scripts/", "skills/", "tools/alphatex/", "tools/design/", "tools/firecracker/",
+    "proofs/", "scripts/", "skills/", "tools/alphatex/", "tools/browser/", "tools/design/",
+    "tools/firecracker/",
 )
 # What the `type-check` job itself runs. No rule reads these, and only a run of
 # the job shows that a change to them works.

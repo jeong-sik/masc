@@ -2,7 +2,7 @@
  * The Pulse tab's reads, started by the navigation that opens the tab.
  *
  * The tab starts the same three when it mounts: the Pulse bundle, the Keeper
- * roster that its Quotas line reads through `useRunningTurns`, and the
+ * roster whose turns its cards read through `useOpenTurns`, and the
  * verification loop of the page's time window. Started here they go out with
  * the tab's code, not after it, and the tab's own reads find them: a read that
  * is still out is joined, and a value within its TTL is used again

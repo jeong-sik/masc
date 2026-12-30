@@ -6,9 +6,15 @@ import { makePendingAsk } from '../../test-support/pending-ask'
 import { describe, expect, it, vi, beforeEach, afterEach, onTestFinished } from 'vitest'
 import {
   isKeepersRosterGqlUrl,
+  isKeepersTurnsGqlUrl,
   makeKeepersRosterGqlEnvelope,
+  makeKeepersTurnsGqlEnvelope,
 } from '../../test-support/keepers-graphql'
 import { unreadBoardNote } from '../../lib/board-sources'
+import { keeperTurnSeen } from '../../lib/keeper-activity'
+import { makeRosterKeeper } from '../keepers/keeper-screens.test-fixture'
+import { buildLanesList } from '../lanes/lanes-model'
+import type { KeeperTurnRead } from '../runtime/running-turns-view'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { render, act, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
@@ -16,8 +22,10 @@ import {
   formatObserved,
   observedAbsent,
   observedFailed,
+  observedLoading,
   observedValue,
   resourceCache,
+  type Observed,
 } from '../../core/resource-cache'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
 import { resetTimeWindowForTests, setTimeWindow, timeWindow } from '../../core/time-window'
@@ -39,6 +47,7 @@ import {
   buildPulseKpis,
   buildTeamHandoffPulse,
   failingStreakLabel,
+  keeperActivities,
   formatCompactCount,
   formatRelativeAge,
   observeKeeperContextPct,
@@ -237,6 +246,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
         groups: [],
       }),
       keepers: observedValue([makeKeeper(), makeKeeper({ name: 'e-masc-the-leader', health: 'failing' })]),
+      activities: observedValue(new Map()),
       costs: observedValue([
         { keeper_name: 'code-reviewer-sister', records_missing: false, total_cost_usd: null, cost_reported_samples: 0, cost_unreported_samples: 5, total_tokens: 63_200_000, sample_count: 5 },
       ]),
@@ -246,6 +256,55 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(kpis.map((k) => k.id)).toEqual(['active_keepers', 'tasks_24h', 'turns_24h'])
     expect(formatObserved(kpis[2]!.value)).toBe('400k')
     expect(kpis[2]!.secondary).toBe('63.2M tokens')
+  })
+
+  it('counts the Keepers that run a turn now as Lanes does, and says apart how many are on', () => {
+    const turn = (active: boolean): KeeperTurnRead => ({
+      status: 'ok',
+      active: active ? { lane: 'autonomous', owner_key: 'o', started_at_unix: 100, preview: null } : null,
+    })
+    const rows = [
+      makeKeeper({ name: 'works' }),
+      makeKeeper({ name: 'waits' }),
+      makeKeeper({ name: 'blocked-and-works', attention: { state: 'blocked', summary: 'sign in again' } }),
+      makeKeeper({ name: 'paused', paused: true, keepalive_running: false }),
+      makeKeeper({ name: 'never-started', keepalive_running: false, declared_only: true }),
+    ]
+    const read = new Map([
+      ['works', turn(true)], ['waits', turn(false)], ['blocked-and-works', turn(true)], ['paused', turn(false)],
+    ])
+    const card = (turns: Observed<ReadonlyMap<string, KeeperTurnRead>>) => buildPulseKpis({
+      shell: observedLoading(),
+      keepers: observedValue(rows),
+      activities: keeperActivities(rows, turns),
+      costs: observedLoading(),
+    })[0]!
+    const lanes = (turns: ReadonlyMap<string, KeeperTurnRead>) => buildLanesList({
+      keepers: rows.map((row) => makeRosterKeeper({
+        name: row.name,
+        paused: row.paused,
+        keepalive_running: row.keepalive_running,
+        attention: row.attention,
+        active_turn: turns.get(row.name)?.active ?? null,
+        ...(keeperTurnSeen(turns.get(row.name), row.declared_only === true) === 'unread' && { turn_unread: true as const }),
+      })),
+      tasks: [], goals: [], rack: null,
+    }).summary
+
+    // Two run a turn. Three are on, one of which waits for its next turn.
+    expect(formatObserved(card(observedValue(read)).value)).toBe('2 / 5')
+    expect(card(observedValue(read)).secondary).toBe('켜짐 3 · 1 주의 필요')
+    expect(lanes(read)).toMatchObject({ runningKeeperCount: 2, unreadTurnCount: 0 })
+
+    // A Keeper the read left out may run one too, so the count is the least there can be.
+    const partial = new Map([['works', turn(true)], ['paused', turn(false)]])
+    expect(formatObserved(card(observedValue(partial)).value)).toBe('1+ / 5')
+    expect(lanes(partial)).toMatchObject({ runningKeeperCount: 1, unreadTurnCount: 2 })
+
+    // Without the turns the card does not fall back on who is on.
+    expect(card(observedLoading()).value.kind).toBe('loading')
+    const refused = { kind: 'server', status: 500, code: null, message: 'boom', retryable: true } as const
+    expect(card(observedFailed(refused))).toMatchObject({ value: { kind: 'failed' }, tone: 'bad' })
   })
 
   it('keeps unknown task totals unknown when only the other task metric is reported', () => {
@@ -270,6 +329,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
     const makeKpis = (done: number | null, awaiting: number | null, rejected: number | null = 0) => buildPulseKpis({
       shell: makeShell(done, awaiting, rejected),
       keepers: observedAbsent(),
+      activities: observedAbsent(),
       costs: observedAbsent(),
     })
 
@@ -379,6 +439,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(gap.sparklineData[1]![1]).toBe(0)
     expect(group(makeKeeper({ name: 'a' })).observedTurns).toBeNull()
     const keepers = observedValue([a])
+    const activities = observedAbsent()
     const costs = observedAbsent()
     const shell = {
       generated_at: null, version: null, project: null, configured_keepers: 2, groups: [],
@@ -389,16 +450,16 @@ describe('Pulse Workspace — Model & Formatters', () => {
         turns_coverage: { ...completeCoverage(0), targetKeepers: 2, latestKnownSince: nowSec - 600, completeKeepers: 0 },
       },
     }
-    const card = buildPulseKpis({ shell: observedValue(shell), keepers, costs })[2]!
+    const card = buildPulseKpis({ shell: observedValue(shell), keepers, activities, costs })[2]!
     expect(card.tone).toBe('warn')
     expect(formatObserved(card.value)).toBe('0')
     expect(card.exactTooltip).toContain('1/2')
     expect(card.exactTooltip).toContain('10분')
     const error = { kind: 'server' as const, status: 503, code: null, message: 'unavailable', retryable: true }
-    const failed = buildPulseKpis({ shell: observedFailed(error), keepers, costs })[2]!
+    const failed = buildPulseKpis({ shell: observedFailed(error), keepers, activities, costs })[2]!
     expect(failed.value.kind).toBe('failed')
     const retained = buildPulseKpis({
-      shell: { kind: 'value', data: shell, stale: true, updatedAt: 1, refreshError: error }, keepers, costs,
+      shell: { kind: 'value', data: shell, stale: true, updatedAt: 1, refreshError: error }, keepers, activities, costs,
     })[2]!
     expect(retained.value).toMatchObject({ kind: 'value', stale: true, updatedAt: 1 })
   })
@@ -455,7 +516,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
     }
     type KpiInput = Parameters<typeof buildPulseKpis>[0]
     const build = (costs: KpiInput['costs']) => {
-      const kpis = buildPulseKpis({ shell, keepers: observedValue([makeKeeper()]), costs })
+      const kpis = buildPulseKpis({ shell, keepers: observedValue([makeKeeper()]), activities: observedAbsent(), costs })
       return { turns: kpis[2]! }
     }
 
@@ -592,7 +653,8 @@ describe('Pulse Workspace — Model & Formatters', () => {
       nowSec: now,
     })
     const restGroup = groups.find((g) => g.keepers.some((k) => k.name === 'resting-keeper'))!
-    expect(restGroup.activeCount).toBe(1)
+    // The failing one goes on trying and the resting one waits for its model: both are on.
+    expect(restGroup.onCount).toBe(2)
     expect(restGroup.restingCount).toBe(1)
     expect(restGroup.okTurnsInWindow).toBe(1)
     expect(restGroup.restedTurnsInWindow).toBe(3)
@@ -1242,6 +1304,11 @@ describe('PulseWorkspace DOM Integration', () => {
           ],
         }))
       }
+      if (isKeepersTurnsGqlUrl(url, init)) {
+        return json(makeKeepersTurnsGqlEnvelope({
+          keepers: [{ keeper_name: 'code-reviewer-sister', status: 'ok', turn: { lane: 'autonomous', started_at_unix: 100, owner_key: 'o' } }],
+        }))
+      }
       return quietPulseResponse(input, init)
     })
     vi.stubGlobal('fetch', mockFetch)
@@ -1272,12 +1339,15 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataWorldMemoryQuery')).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/memory/world'))).toBe(false)
     expect(requestedUrls.some((u) => graphqlOperation(u) === 'RuntimeMetricsReadQuery')).toBe(false)
-    // The operator accounts are an Admin read: a worker sends none and sees
-    // the open turns alone on the Quotas line.
+    // The operator accounts are an Admin read: a worker sends none and has
+    // no Quotas line. Who runs a turn is on the first card for everyone.
     expect(requestedUrls.some(isRuntimeAccountsGqlUrl)).toBe(false)
     expect(requestedUrls.some((u) => isProviderUsageHistoryGqlUrl(u))).toBe(false)
-    const parts = view.container.querySelectorAll('[data-testid="pulse-quotas-line"] [data-part]')
-    expect(Array.from(parts, (el) => el.getAttribute('data-part'))).toEqual(['open_turns'])
+    expect(view.container.querySelector('[data-testid="pulse-quotas-line"]')).toBeNull()
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-kpi-id="active_keepers"] .pulse-kpi-value')?.textContent?.trim()).toBe('1 / 1')
+      expect(view.getByTestId('pulse-group-running').textContent?.replace(/\s+/g, ' ').trim()).toBe('1명 중 1명 실행')
+    })
   })
 
   it('says how many attention rows the closed queue leaves out, opens all of them, and closes again', async () => {
@@ -1927,15 +1997,14 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'admin' })
   })
 
-  it('ends on the open turns alone when the role re-check after a 403 finds the session lost Admin', async () => {
+  it('takes the Quotas line away when the role re-check after a 403 finds the session lost Admin', async () => {
     vi.stubGlobal('fetch', refusedAccountsFetch('worker'))
     const view = render(
       html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     await waitFor(() => {
       expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'worker' })
-      const parts = view.container.querySelectorAll('[data-testid="pulse-quotas-line"] [data-part]')
-      expect(Array.from(parts, (el) => el.getAttribute('data-part'))).toEqual(['open_turns'])
+      expect(view.container.querySelector('[data-testid="pulse-quotas-line"]')).toBeNull()
     })
     expect(view.container.textContent).not.toContain(ACCOUNTS_REFUSAL)
   })

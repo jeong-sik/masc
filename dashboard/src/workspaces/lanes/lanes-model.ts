@@ -10,7 +10,7 @@
 
 import { isKeeperPathResting } from '../../api/keeper-diagnostics'
 import type { Observed } from '../../core/resource-cache'
-import { countActivity, type KeeperActivity } from '../../lib/keeper-activity'
+import { activityOf, countActivity, type KeeperActivity } from '../../lib/keeper-activity'
 import { keeperGroupName } from '../../lib/keeper-group'
 import { isWaitingUnavailable, startReasonLabel, waitingBreakdown } from '../keepers/turn-context'
 import { listedOpenWork, turnDoing, TURN_RUNNING_PHRASE, type TurnDoing } from '../keepers/turn-doing'
@@ -73,11 +73,12 @@ export function keeperActivity(k: ActivityFields, turns: TurnView): LaneActivity
   if (k.roster === null) return 'unobserved'
   // Without a turns read a row has no turn, and `running` and `offline` (which reads the turn) say nothing. What the
   // listing says by itself still holds: a paused Keeper, or one that waits for an operator, takes no turn.
-  if (!canReadTurn(k.roster, turns)) return k.paused || k.needsOperatorStart ? 'down' : 'unobserved'
-  if (k.running) return 'turning'
-  if (k.needsOperatorStart || k.offline || k.paused) return 'down'
-  if (k.resting) return 'resting'
-  return 'idle'
+  return activityOf({
+    turn: !canReadTurn(k.roster, turns) ? 'unread' : k.running ? 'open' : 'none',
+    stopped: k.paused || k.needsOperatorStart,
+    offline: k.offline,
+    resting: k.resting,
+  })
 }
 
 export type SpotlightStatusKind =

@@ -7,7 +7,7 @@
  * stream, kept here for every Keeper the way the Keeper screens keep them.
  */
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   authSession,
   canAccessMemberWorkspace,
@@ -34,16 +34,18 @@ export interface RunningTurnsRead {
  *  burst of frames reads once. */
 const REREAD_PAUSE_MS = 250
 
-export function useRunningTurns(): RunningTurnsRead {
+type TurnPreviewEvent = NonNullable<ReturnType<typeof parseKeeperTurnPreviewEvent>>
+
+const ignorePreview = (): void => {}
+
+/** The turns read, kept current. `onPreview` gets what a turn does in between, and must stay the same function. */
+function useTurnsRead(onPreview: (event: TurnPreviewEvent) => void): Observed<ReadonlyMap<string, KeeperTurnRead>> {
   const epoch = sessionEpoch.value
   // A session outside the member workspace reads nothing, like the tab's
   // other reads.
   const canRead = canAccessMemberWorkspace(authSession.value)
-  const [previews, setPreviews] = useState<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
 
   useEffect(() => {
-    // A preview belongs to the session that received it.
-    setPreviews(NO_FLEET_TURN_PREVIEWS)
     if (!canRead) return undefined
     void loadKeeperRoster('mount')
     // A turns signal rereads the open-turn census alone; the tab shows no
@@ -69,14 +71,7 @@ export function useRunningTurns(): RunningTurnsRead {
       if (!isEpochCurrent(epoch)) return
       const event = parseKeeperTurnPreviewEvent(frame.data)
       if (event !== null) {
-        setPreviews((held) =>
-          retainFleetTurnPreview(held, event.keeperName, {
-            ownerKey: event.ownerKey,
-            preview: event.preview,
-            receivedAt: Date.now(),
-            live: true,
-          }),
-        )
+        onPreview(event)
         return
       }
       if (extractObserverTopics(frame).includes(keeperRosterSources.turns)) rereadTurnsSoon()
@@ -89,10 +84,35 @@ export function useRunningTurns(): RunningTurnsRead {
       unsubReconnect()
       unsubResync()
     }
-  }, [epoch, canRead])
+  }, [epoch, canRead, onPreview])
 
   const sources = readKeeperRosterSources()
-  return { turns: shownTurns(sources.roster, sources.turns), previews }
+  return shownTurns(sources.roster, sources.turns)
+}
+
+/** The turns that run now, for a screen that says who runs and not what each
+ *  turn does. A preview frame does not draw such a screen again. */
+export function useOpenTurns(): Observed<ReadonlyMap<string, KeeperTurnRead>> {
+  return useTurnsRead(ignorePreview)
+}
+
+export function useRunningTurns(): RunningTurnsRead {
+  const epoch = sessionEpoch.value
+  const canRead = canAccessMemberWorkspace(authSession.value)
+  const [previews, setPreviews] = useState<FleetTurnPreviews>(NO_FLEET_TURN_PREVIEWS)
+  // A preview belongs to the session that received it.
+  useEffect(() => { setPreviews(NO_FLEET_TURN_PREVIEWS) }, [epoch, canRead])
+  const keepPreview = useCallback((event: TurnPreviewEvent) => {
+    setPreviews((held) =>
+      retainFleetTurnPreview(held, event.keeperName, {
+        ownerKey: event.ownerKey,
+        preview: event.preview,
+        receivedAt: Date.now(),
+        live: true,
+      }),
+    )
+  }, [])
+  return { turns: useTurnsRead(keepPreview), previews }
 }
 
 /** The turns read the tab shows. The roster holds turns back until a listing

@@ -1,0 +1,85 @@
+# sangokushi-3 — Reading the realm
+
+Part of the `sangokushi-3` Skill. Same caveat as the main file: these are observations
+from a real campaign state; apply them only when the visible prompt matches.
+
+Observed on 2026-12-30 in a 손소 campaign, 241년 3월, on a private copy of the
+running machine. The four screens below took 14 calls, closing them included. They
+spend no officer's order and show where the campaign can grow. They fit the first
+command prompt of a year and the prompt before an expedition.
+
+## Four screens
+
+Each row starts at the command prompt `<군주>님, <번호>.<도시>에 명령을(0-9)?`.
+
+| Screen | `keys`, one list per call | What to count |
+| --- | --- | --- |
+| 세력지도 | `["4","enter"]`, `["6","enter"]`, then `masc_dos_step` | cities of each colour; white is a city without a ruler |
+| 속령일람 | `["4","enter"]`, `["4","enter"]`, then `["0"]` | first page: people, gold, food; after `0`: soldiers and officers. `*` is a delegated city |
+| 이동 | `["1","enter"]`, `["1","enter"]` | arrows: where an officer of this city can go, empty cities included |
+| 전쟁 | `["1","enter"]`, `["4","enter"]` | arrows: which enemy cities this one can attack |
+
+The call that opens 세력지도 came back black with `settled: false`; one
+`masc_dos_step` drew the map. Any key closes it. At each of the other three, one
+empty `enter` led straight back to the command prompt.
+
+The small squares beside the city numbers on the ordinary map have the same colours
+as 세력지도, so a white square is visible at every command prompt.
+
+In that month the four screens said: 6 cities, 10 officers and 118,474 soldiers of
+ours; 31, 44 and 45 white; four of the six cities delegated with one officer each.
+
+## An empty city
+
+`["4","enter"]`, `["3","enter"]`, `["3","1","enter"]`, `["3","enter"]` opened
+31.영릉: `미통치상태`, 0 soldiers, 2,184,200 people. None of our six cities had as
+many. 44.건녕 was empty as well, with 29,063 gold and 478,767 food. An earlier note
+from this campaign says that 44 and 45 connect only through 41.성도.
+
+An officer who moves into an empty city takes it, with no battle. A city can also
+become empty: 46.남해 did when 송겸, its 태수, died.
+
+27.강릉 and 26.강하 had no arrow to 31, and 28.무릉, which borders it, was delegated
+and asked for no orders. Moving the ruler solved both, inside one month:
+
+1. At 27.강릉: `1` (군사), `1` (이동), `28`, officer `1` (손소, the ruler), an empty
+   `enter` to end the list, an empty `enter` at each amount, `y`.
+2. The next command prompt was 28.무릉, in the same month and no longer delegated.
+   Its other officer, 손낭, could still take an order.
+3. At 28.무릉: `1`, `1`, `31`, officer `2` (손낭), an empty `enter`, 1000 gold, 10000
+   food, `y`. 속령일람 then listed 31.영릉 with 손낭 and his 15,500 soldiers: 7 cities.
+
+29.장사 showed an arrow to 31 too. The price was on the same page: 27.강릉, which
+borders the enemy city 24, was left with one officer and 7,572 soldiers, delegated.
+
+## Delegated cities
+
+The city where the ruler stands takes direct orders, from the moment he arrives. The
+city he leaves becomes delegated when nobody there can hold it directly. In this
+campaign a 태수 who was 장군 also kept a city direct, and one who was 무관 did not.
+`2` (인사) → `5` (위임) → `3` (도시단위) only changes the kind of delegation.
+
+## An enemy city and its neighbours
+
+At `어느 곳의 정보를 보겠습니까(1-46)?` only our cities and the empty ones had
+arrows. 23, 24, 25, 37 and 42 were refused without a message: the soldiers of an
+enemy city are unknown until a spy reports. `4` → `1` (밀정) showed arrows on the
+enemy cities, and takes one officer away for the months he is sent.
+
+A siege is fought against the neighbours as well. Two from this campaign:
+
+| Attack | Defenders at the start | After help arrived |
+| --- | --- | --- |
+| 29.장사, 236년 | 27,100 | 75,900 on day 3 |
+| 24.양양, 240년 8월 | 28,386 | 90,156 on day 2, from 25 alone |
+
+Our army at 24 was 37,705 men, more than the defenders at the start. Before an
+expedition, 세력지도 shows how many cities of the target's colour touch it. Here help
+came to 48,800 soldiers the first time and to about 62,000 from one city the second.
+
+## What to keep
+
+Five lines are enough to compare one year with the next: our cities, officers and
+soldiers; the empty cities and the road to each; the enemy cities that touch us; the
+one target of this year; what would call the attack off. Keep them as one note and
+rewrite it, so that the newest reading is the one a later turn finds.

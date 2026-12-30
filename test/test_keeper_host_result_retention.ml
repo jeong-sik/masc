@@ -1214,13 +1214,10 @@ let test_maintenance_keeps_receipt_blobs_and_the_next_run_rewrites () =
   let first = Outbox.carrier ~base_path ~artifact_reader_available:true snapshot in
   switch first;
   let carried = carried_reference (carried_text first) in
-  for _pass = 1 to 2 do
-    match Tool_blob_maintenance.run ~base_path ~scope:Server_tool_blob_scope.scope
-            ~mode:Tool_blob_maintenance.Delete_previous_candidates with
-    | Ok _ -> ()
-    | Error error -> fail (Tool_blob_maintenance.error_to_string error)
-  done;
-  check (option string) "maintenance keeps the blob a retained receipt names" (Some body)
+  ignore
+    (Tool_result_sweep.sweep_ok ~base_path ~scope:Server_tool_blob_scope.scope
+     : Tool_blob_sweep.report * Tool_blob_sweep.deletion);
+  check (option string) "the sweep keeps the blob a retained receipt names" (Some body)
     (held store (Agent_core_sha256.digest_string body));
   let carried_hex = Agent_core_sha256.to_hex carried.Tool_output.sha256 in
   let path = Filename.concat

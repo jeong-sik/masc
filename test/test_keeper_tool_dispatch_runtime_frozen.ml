@@ -909,23 +909,20 @@ let test_direct_execute_artifact_manifest_survives_maintenance () =
         | Tool_output.Not_normalized_artifact_ref ->
           fail "direct Execute result has no stdout reference"
         | Tool_output.Invalid_normalized_artifact_ref { detail } -> fail detail);
-       let maintenance mode =
-         match Tool_blob_maintenance.run ~scope:Server_tool_blob_scope.scope ~base_path:config.base_path ~mode with
-         | Ok report -> report
-         | Error error -> fail (Tool_blob_maintenance.error_to_string error)
+       let report, _swept =
+         Tool_result_sweep.sweep_ok ~base_path:config.base_path
+           ~scope:Server_tool_blob_scope.scope
        in
-       let observed = maintenance Tool_blob_maintenance.Observe_only in
        check bool
          "direct checkpoint roots manifest and child streams"
          true
-         (observed.live_references >= 3);
-       ignore (maintenance Tool_blob_maintenance.Delete_previous_candidates);
+         (report.live_digests >= 3);
        check string
-         "direct Execute child survives both maintenance passes"
+         "direct Execute child survives the sweep"
          oversized
          (fetch_artifact_exn ~base_path:config.base_path output_ref);
        check bool
-         "manifest itself survives both maintenance passes"
+         "manifest itself survives the sweep"
          true
          (match
             Tool_blob_store.fetch

@@ -80,7 +80,7 @@ type call =
           infer concurrency from timing. *)
   ; typed_result : Tool_result.result option
       (** The producer's result. The row takes its disposition and names the
-          artifacts in it, so that offline maintenance keeps their blobs. *)
+          artifacts in it, so that the server keeps their blobs. *)
   ; disposition :
       (unit, unit, Tool_result.tool_failure_class) Tool_result.disposition option
       (** For a caller that has the disposition and not the whole result. *)

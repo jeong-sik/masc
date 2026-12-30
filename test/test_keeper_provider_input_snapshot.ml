@@ -367,7 +367,7 @@ let test_the_list_reads_no_blob () =
     let store = Tool_blob_store.create ~base_path:config.base_path in
     List.iter
       (fun sha256 -> Sys.remove (blob_path store sha256))
-      (Result.get_ok (Tool_blob_store.list_all store));
+      (Result.get_ok (Tool_blob_store.list_all_putting_back store));
     (match (read config 7).mf_parts with
      | [ { part_kind = Snapshot.System_prompt; _ }
        ; { part_index = 1
@@ -411,7 +411,7 @@ let test_repeated_history_is_content_deduplicated () =
     write config 7;
     let store = Tool_blob_store.create ~base_path:config.base_path in
     let artifact_set () =
-      Result.get_ok (Tool_blob_store.list_all store)
+      Result.get_ok (Tool_blob_store.list_all_putting_back store)
       |> List.map Agent_core_sha256.to_hex
       |> List.sort String.compare
     in
@@ -836,15 +836,10 @@ let test_a_snapshot_keeps_its_history_media_live () =
      | [ { Snapshot.msg_media = [ ("image/png", listed) ]; _ } ] ->
        check bool "the row lists the stored image" true (listed = stored)
      | _ -> fail "the snapshot row must list the message's stored media");
-    for _pass = 1 to 2 do
-      match
-        Tool_blob_maintenance.run ~base_path
-          ~scope:Server_tool_blob_scope.scope
-          ~mode:Tool_blob_maintenance.Delete_previous_candidates
-      with
-      | Ok _ -> ()
-      | Error error -> failf "maintenance: %s" (Tool_blob_maintenance.error_to_string error)
-    done;
+    let report, _swept =
+      Tool_result_sweep.sweep_ok ~base_path ~scope:Server_tool_blob_scope.scope
+    in
+    check (list string) "every fixture store is classified" [] report.unclassified;
     check bool "the snapshot image survives" true (media_store.get stored = Ok raw))
 ;;
 

@@ -66,8 +66,8 @@ that hash and a destination path relative to its own sandbox, such as
   silently converted into an empty successful list.
 - Stored IDs, versions, formats and references are validated at boundaries.
   JSON decoding rejects unknown formats or malformed metadata.
-- Published content has no automatic expiry. Existing offline blob maintenance
-  must preserve references from the artifact catalog.
+- Published content has no automatic expiry. The server's sweep of
+  unused tool results must keep what the artifact catalog references.
 
 ## HTTP and tool contracts
 

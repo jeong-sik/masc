@@ -284,26 +284,17 @@ type list_error =
   ; reason : string
   }
 
-val list_all : t -> (Agent_core_sha256.t list, list_error) result
-(** All sha256 hashes in the store. A store that is not there is empty; a
-    directory that cannot be read is an error. *)
-
 val list_all_putting_back : t -> (Agent_core_sha256.t list, list_error) result
-(** {!list_all}, after putting back each file that a {!delete_unused} set aside
-    and did not finish with, because the process ended. Call it only while no
-    {!delete_unused} runs. *)
+(** All sha256 hashes in the store, after putting back each file that a
+    {!delete_unused} set aside and did not finish with, because the process
+    ended. Call it only while no {!delete_unused} runs. A store that is not
+    there is empty; a directory that cannot be read is an error. *)
 
 type delete_error =
   { sha256 : Agent_core_sha256.t
   ; path : string
   ; reason : string
   }
-
-val delete : t -> sha256:Agent_core_sha256.t -> (bool, delete_error) result
-(** Delete one exact blob. [Ok false] means it is already absent; filesystem
-    failures remain typed and visible. For offline {!Tool_blob_maintenance}
-    under the BasePath process lease: a [put] that runs at the same time can
-    lose its file. *)
 
 type unused_deletion =
   | Deleted of { bytes : int }

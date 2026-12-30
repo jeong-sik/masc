@@ -7,12 +7,12 @@
       outcome.
     - Content-addressed: same bytes -> same sha -> idempotent put.
     - Sharding: blobs land under [<sha[0..1]>/<sha>].
-    - Maintenance: union-scanned live refs survive and stable dead refs are
-      deleted only on the second explicit retention pass.
+    - The server's sweep: what the records name stays, and what none names goes.
     - Concurrent put: simultaneous writes of same content do not corrupt. *)
 
 module B = Tool_blob_store
 module M = Tool_blob_maintenance
+module S = Tool_blob_sweep
 
 (* Maintenance reads each workspace's posts where Board writes them. *)
 let scope = Server_tool_blob_scope.scope
@@ -786,7 +786,7 @@ let test_idempotent_put () =
       in
       Alcotest.check digest
         "same content -> same sha" (sha_of r1) (sha_of r2);
-      Alcotest.(check int) "single entry" 1 (List.length (Result.get_ok (B.list_all store))))
+      Alcotest.(check int) "single entry" 1 (List.length (Result.get_ok (B.list_all_putting_back store))))
 
 (* The demotion puts every aged tool result on every provider request. A put
    of an address this process already wrote leaves the file alone, so the file
@@ -998,15 +998,18 @@ let test_sharding_layout () =
             "sharded path exists" true
             (Sys.file_exists (blob_path store sha256)))
 
-(* Fixtures here hold a handful of small files and compete with no startup
-   watchdog, so they scan unbounded; the budget path has its own tests. *)
-let maintenance_ok ~base_path ~mode =
-  match M.run ~base_path ~scope ~mode with
-  | Ok report -> report
-  | Error error ->
-    Alcotest.failf "maintenance failed: %s" (M.error_to_string error)
+let scan_ok ~base_path = Tool_result_sweep.scan_ok ~base_path ~scope
+let sweep_ok ~base_path = Tool_result_sweep.sweep_ok ~base_path ~scope
 
-let test_maintenance_keeps_live_and_deletes_stable_dead_after_restart () =
+(* Whether the server's scan can read the records, and what stopped it. *)
+let scan_records ~base_path =
+  match Tool_result_sweep.scan ~base_path ~scope with
+  | Ok (_ : S.report * S.unused) -> Ok ()
+  | Error (S.Scan_failed error) -> Error error
+  | Error ((S.Listing_failed _ | S.Marker_failed _) as error) ->
+    Alcotest.failf "the scan did not reach the records: %s" (S.error_to_string error)
+
+let test_maintenance_keeps_live_and_deletes_dead () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
       let live =
@@ -1049,23 +1052,16 @@ let test_maintenance_keeps_live_and_deletes_stable_dead_after_restart () =
              ; ( "outcome"
                , `String (O.encode_for_agent_core (O.Stored replay_live)) )
              ]));
-      let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
-      Alcotest.(check int) "union includes both consumers" 2 observed.live_references;
-      Alcotest.(check int) "three blobs observed" 3 observed.blobs_observed;
-      Alcotest.(check int) "one candidate" 1 observed.candidates_recorded;
-      Alcotest.(check int) "observe deletes none" 0 observed.deleted;
+      let observed = scan_ok ~base_path in
+      Alcotest.(check int) "union includes both consumers" 2 observed.live_digests;
+      Alcotest.(check int) "three blobs observed" 3 observed.blobs;
+      Alcotest.(check int) "one is named by nothing" 1 observed.unreferenced;
       Alcotest.(check bool)
-        "dead remains after observation"
+        "the scan deletes nothing"
         true
         (Option.is_some (fetch_ok store ~sha256:dead.sha256));
-      (* The second call deliberately uses only the durable candidate snapshot:
-         this is the restart boundary of the two-state retention policy. *)
-      let swept =
-        maintenance_ok
-          ~base_path
-          ~mode:M.Delete_previous_candidates
-      in
-      Alcotest.(check int) "stable dead blob deleted" 1 swept.deleted;
+      let _report, swept = sweep_ok ~base_path in
+      Alcotest.(check int) "dead blob deleted" 1 swept.deleted;
       Alcotest.(check (option string))
         "shared consumer reference remains live"
         (Some "live shared bridge output")
@@ -1131,9 +1127,9 @@ let test_maintenance_keeps_board_attachment_reference () =
                   ]
               ])
          ^ "\n");
-      let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
-      Alcotest.(check int) "Board and manifest child references are live" 3 observed.live_references;
-      let swept = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
+      let observed = scan_ok ~base_path in
+      Alcotest.(check int) "Board and manifest child references are live" 3 observed.live_digests;
+      let _report, swept = sweep_ok ~base_path in
       Alcotest.(check int) "only dead blob deleted" 1 swept.deleted;
       Alcotest.(check (option string))
         "Board artifact survives"
@@ -1161,11 +1157,9 @@ let test_maintenance_keeps_prepared_lane_broadcast () =
     Fs_compat.mkdir_p (Filename.dirname prepared);
     Fs_compat.save_file prepared (Yojson.Safe.to_string (`Assoc ["evidence",`Assoc [
       "keeper_artifact",O.normalized_artifact_ref_to_json manifest]]));
-    for _pass = 1 to 2 do
-      let result = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
-      Alcotest.(check int) "prepared manifest and child remain rooted" 2 result.live_references;
-      Alcotest.(check int) "prepared evidence is not swept" 0 result.deleted
-    done;
+    let report, swept = sweep_ok ~base_path in
+    Alcotest.(check int) "prepared manifest and child are rooted" 2 report.live_digests;
+    Alcotest.(check int) "prepared evidence is not swept" 0 swept.deleted;
     Alcotest.(check (option string)) "child remains readable for retry"
       (Some "prepared Lane evidence") (fetch_ok store ~sha256:child.sha256))
 
@@ -1175,8 +1169,8 @@ let media_put_ok (media_store : Agent_core.History.media_store) ~media_type ~raw
   | Error error -> Alcotest.fail (Agent_core.Error.to_string (Agent_core.Error.Media error))
 
 (* A checkpoint holds history media as a [Stored] source, which is
-   neither a Tool_output marker nor a [_blob] object. Two complete deletion
-   scans must still treat its blob as live. *)
+   neither a Tool_output marker nor a [_blob] object. The sweep must still
+   treat its blob as live. *)
 let test_maintenance_keeps_history_media_of_a_checkpoint () =
   with_temp_dir (fun base_path ->
     let store = B.create ~base_path in
@@ -1207,10 +1201,8 @@ let test_maintenance_keeps_history_media_of_a_checkpoint () =
         };
       Fs_compat.mkdir_p (Filename.dirname path);
       Fs_compat.save_file path (Agent_core.Checkpoint.to_string (Agent_core.Agent.checkpoint agent)));
-    for _pass = 1 to 2 do
-      let result = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
-      Alcotest.(check int) "the stored image is the only live reference" 1 result.live_references
-    done;
+    let report, _swept = sweep_ok ~base_path in
+    Alcotest.(check int) "the stored image is the only live reference" 1 report.live_digests;
     Alcotest.(check (option string)) "the checkpoint image survives" (Some raw)
       (fetch_ok store ~sha256:stored.sha256);
     Alcotest.(check (option string)) "the unreferenced blob is deleted" None
@@ -1228,7 +1220,7 @@ let test_maintenance_preserves_sole_snapshot_media_owner () =
     let store = B.create ~base_path in
     let media = media_put_ok (Tool_blob_media_store.create store) ~media_type:"image/png" ~raw:"snapshot-only image" in
     let message = B.put_durable store ~bytes:"snapshot message payload" ~mime:"application/json" in
-    let dead = B.put_durable store ~bytes:"snapshot candidate" ~mime:"text/plain" in
+    let dead = B.put_durable store ~bytes:"a blob the snapshot does not name" ~mime:"text/plain" in
     let module Snapshot = Masc.Keeper_provider_input_snapshot in
     let snapshot : Snapshot.t =
       {keeper="reviewer";trace_id="snapshot-media";absolute_turn=1;
@@ -1243,13 +1235,12 @@ let test_maintenance_preserves_sole_snapshot_media_owner () =
          msg_artifact={art_bytes=message.bytes;art_content_ref=O.encode_for_agent_core (O.Stored message)};
          msg_media=["image/png",media]}]} in
     ignore (save_maintenance_source base_path "keepers/reviewer/provider-input.jsonl" (Snapshot.to_json snapshot));
-    ignore (maintenance_ok ~base_path ~mode:M.Delete_previous_candidates);
-    let second = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
-    Alcotest.(check int) "only unrelated candidate is deleted" 1 second.deleted;
+    let _report, swept = sweep_ok ~base_path in
+    Alcotest.(check int) "only the unrelated blob is deleted" 1 swept.deleted;
     Alcotest.(check (option string)) "snapshot media list remains an ownership edge"
       (Some "snapshot-only image")
       (fetch_ok store ~sha256:media.sha256);
-    Alcotest.(check (option string)) "unrelated candidate is gone" None
+    Alcotest.(check (option string)) "the unrelated blob is gone" None
       (fetch_ok store ~sha256:dead.sha256))
 ;;
 
@@ -1296,12 +1287,10 @@ let test_maintenance_outbox_payloads_are_tool_data () =
     ignore (save_maintenance_source base_path "messages/outbox-media-owner.json"
       (Agent_core.History.content_block_to_json
         (Agent_core.Types.Image {media_type="image/png";source=Agent_core.Types.Stored media})));
-    let first = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
-    Alcotest.(check int) "only the data-named bytes become candidates" 1 first.candidates_recorded;
-    Alcotest.(check int) "the first scan does not delete" 0 first.deleted;
-    let second = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
-    Alcotest.(check int) "both receipt kinds permit collection of data-named media" 1 second.deleted;
-    Alcotest.(check int) "media sibling and both reserved artifact forms remain owners" 3 second.live_references;
+    let report, swept = sweep_ok ~base_path in
+    Alcotest.(check int) "no record names only the data-named bytes" 1 report.unreferenced;
+    Alcotest.(check int) "both receipt kinds permit collection of data-named media" 1 swept.deleted;
+    Alcotest.(check int) "media sibling and both reserved artifact forms remain owners" 3 report.live_digests;
     Alcotest.(check (option string)) "ordinary stored-looking data cannot pin a blob"
       None (fetch_ok store ~sha256:dead.sha256);
     List.iter (fun (sha256,bytes) ->
@@ -1334,10 +1323,8 @@ let test_maintenance_keeps_host_receipt_blob_addresses () =
     require (Outbox.retain_host_result producer ~invocation_index:0 ~call_id:"host-call"
       ~tool_name:"fixture" ~arguments:(Outbox.Known `Null) ~response);
     let unnamed = B.put_durable store ~bytes:"bytes no receipt names" ~mime:"text/plain" in
-    let first = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
-    Alcotest.(check int) "only the unnamed bytes become a candidate" 1 first.candidates_recorded;
-    let second = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
-    Alcotest.(check int) "only the unnamed bytes are collected" 1 second.deleted;
+    let _report, swept = sweep_ok ~base_path in
+    Alcotest.(check int) "only the unnamed bytes are collected" 1 swept.deleted;
     Alcotest.(check (option string)) "unnamed bytes are gone" None
       (fetch_ok store ~sha256:unnamed.sha256);
     List.iter (fun bytes ->
@@ -1384,10 +1371,8 @@ let test_maintenance_keeps_codex_receipt_blob_addresses () =
       (contains (B.make_preview image));
     Alcotest.(check bool) "an image named by URL stays" true (contains url);
     let unnamed = B.put_durable store ~bytes:"bytes no receipt names" ~mime:"text/plain" in
-    let first = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
-    Alcotest.(check int) "only the unnamed bytes become a candidate" 1 first.candidates_recorded;
-    let second = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
-    Alcotest.(check int) "only the unnamed bytes are collected" 1 second.deleted;
+    let _report, swept = sweep_ok ~base_path in
+    Alcotest.(check int) "only the unnamed bytes are collected" 1 swept.deleted;
     Alcotest.(check (option string)) "unnamed bytes are gone" None
       (fetch_ok store ~sha256:unnamed.sha256);
     List.iter (fun bytes ->
@@ -1401,10 +1386,6 @@ let test_maintenance_outbox_opacity_requires_complete_receipt_authority () =
   List.iter (fun shape -> with_temp_dir (fun base_path ->
     let store = B.create ~base_path in
     let survivor = B.put_durable store ~bytes:"preserve unconfirmed outbox owner" ~mime:"text/plain" in
-    ignore (maintenance_ok ~base_path ~mode:M.Observe_only);
-    let snapshot_path = M.candidate_snapshot_path ~base_path in
-    let snapshot () = In_channel.with_open_bin snapshot_path In_channel.input_all in
-    let before = snapshot () in
     let partial = `Assoc ["type",`String "stored";
       "sha256",`String (Agent_core_sha256.to_hex survivor.sha256)] in
     let vendor = Codec.to_json ~origin:(Keeper_continuation_channel.to_yojson (Keeper_continuation_channel.unrouted "test receipt")) {thread_id="thread";turn_id="turn";call_id="call";
@@ -1430,12 +1411,12 @@ let test_maintenance_outbox_opacity_requires_complete_receipt_authority () =
     let filename = match shape with `Wrong_filename -> "unbound.json" | _ -> Codec.filename json in
     ignore (save_maintenance_source base_path
       ("keepers/reviewer/official-client-runtime/undelivered-tools/" ^ filename) json);
-    (match M.run ~base_path ~scope ~mode:M.Delete_previous_candidates with
+    (match M.live_references ~base_path ~scope with
      | Error (M.Malformed_structured_artifact_reference _) -> ()
      | Error error -> Alcotest.fail (M.error_to_string error)
      | Ok _ -> Alcotest.fail "an invalid receipt made its arbitrary payload opaque");
-    Alcotest.(check string) "failed scan preserves candidate snapshot" before (snapshot ());
-    Alcotest.(check (option string)) "invalid authority cannot delete a candidate"
+    ignore (sweep_ok ~base_path : S.report * S.deletion);
+    Alcotest.(check (option string)) "the sweep keeps what an invalid receipt may name"
       (Some "preserve unconfirmed outbox owner") (fetch_ok store ~sha256:survivor.sha256)))
     [`Missing_identity;`Empty_identity;`Duplicate_identity;`Unknown_field;`Missing_origin;
      `Untagged_origin;`Invalid_producer;`Negative_invocation;`Negative_turn;`Wrong_filename]
@@ -1447,10 +1428,6 @@ let test_maintenance_outbox_payloads_preserve_reserved_reference_failures () =
     let require = function Ok value -> value | Error detail -> Alcotest.fail detail in
     let store = B.create ~base_path in
     let survivor = B.put_durable store ~bytes:"retain until reserved refs are valid" ~mime:"text/plain" in
-    ignore (maintenance_ok ~base_path ~mode:M.Observe_only);
-    let snapshot_path = M.candidate_snapshot_path ~base_path in
-    let snapshot () = In_channel.with_open_bin snapshot_path In_channel.input_all in
-    let before = snapshot () in
     let payload = `List [`List [`Assoc ["_blob",`Assoc [
       "sha256",`String (Agent_core_sha256.to_hex survivor.sha256)]]]] in
     if host then (
@@ -1460,12 +1437,12 @@ let test_maintenance_outbox_payloads_preserve_reserved_reference_failures () =
         ~tool_name:"fixture" ~arguments:(Outbox.Known `Null) ~response:payload))
     else require (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name:"reviewer"
       (outbox_vendor_receipt payload `Null));
-    (match M.run ~base_path ~scope ~mode:M.Delete_previous_candidates with
+    (match M.live_references ~base_path ~scope with
      | Error (M.Malformed_structured_artifact_reference _) -> ()
      | Error error -> Alcotest.fail (M.error_to_string error)
      | Ok _ -> Alcotest.fail "opaque tool data swallowed a malformed reserved reference");
-    Alcotest.(check string) "reserved reference failure preserves candidates" before (snapshot ());
-    Alcotest.(check (option string)) "reserved reference failure preserves bytes"
+    ignore (sweep_ok ~base_path : S.report * S.deletion);
+    Alcotest.(check (option string)) "the sweep keeps what a malformed reference names"
       (Some "retain until reserved refs are valid") (fetch_ok store ~sha256:survivor.sha256))) [false;true]
 ;;
 
@@ -1492,9 +1469,8 @@ let test_maintenance_receipt_shaped_messages_keep_history_ownership () =
     let json = Yojson.Safe.from_file (Filename.concat directory filename) in
     ignore (save_maintenance_source base_path ("messages/" ^ filename) json);
     require (Outbox.acknowledge snapshot);
-    ignore (maintenance_ok ~base_path ~mode:M.Delete_previous_candidates);
-    let second = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
-    Alcotest.(check int) "receipt-shaped message is still a generic media owner" 0 second.deleted;
+    let _report, swept = sweep_ok ~base_path in
+    Alcotest.(check int) "receipt-shaped message is still a generic media owner" 0 swept.deleted;
     Alcotest.(check (option string)) "source location prevents losing the sole owner"
       (Some raw) (fetch_ok store ~sha256:media.sha256))) [false;true]
 ;;
@@ -1526,10 +1502,9 @@ let test_maintenance_outbox_source_authority_is_exact_and_top_level () =
      | `Jsonl -> Fs_compat.save_file path
          (Yojson.Safe.to_string json ^ "\n" ^ Yojson.Safe.to_string json ^ "\n")
      | _ -> ());
-    ignore (maintenance_ok ~base_path ~mode:M.Delete_previous_candidates);
-    let second = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
-    Alcotest.(check int) "only a whole receipt at its actual source may become opaque" 0 second.deleted;
-    Alcotest.(check (option string)) "generic reference remains live after two scans"
+    let _report, swept = sweep_ok ~base_path in
+    Alcotest.(check int) "only a whole receipt at its actual source may become opaque" 0 swept.deleted;
+    Alcotest.(check (option string)) "the generic reference stays live"
       (Some raw) (fetch_ok store ~sha256:media.sha256)))
     [`Wrong_root;`Invalid_keeper;`Nested_keeper;`Wrong_runtime;`Wrong_outbox;
      `Nested_outbox;`Wrong_filename;`Nested_json;`Jsonl])
@@ -1610,21 +1585,17 @@ let test_maintenance_keeps_wire_capture_reference_within_retention () =
                , `String (O.encode_for_agent_core (O.Stored captured)) )
              ])
          ^ "\n");
-      let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
+      let observed = scan_ok ~base_path in
       Alcotest.(check int)
         "wire capture reference is live"
         1
-        observed.live_references;
+        observed.live_digests;
       Alcotest.(check int)
-        "only the unreferenced blob is a candidate"
+        "nothing names the other blob"
         1
-        observed.candidates_recorded;
-      let swept =
-        maintenance_ok
-          ~base_path
-          ~mode:M.Delete_previous_candidates
-      in
-      Alcotest.(check int) "stable unreferenced blob is deleted" 1 swept.deleted;
+        observed.unreferenced;
+      let _report, swept = sweep_ok ~base_path in
+      Alcotest.(check int) "the unreferenced blob is deleted" 1 swept.deleted;
       Alcotest.(check (option string))
         "wire capture blob remains readable"
         (Some "captured provider response")
@@ -1648,7 +1619,7 @@ let test_maintenance_malformed_reference_fails_closed () =
       in
       Fs_compat.mkdir_p (Filename.dirname source);
       Fs_compat.save_file source "{\"output\":\"[masc:blob sha256=garbage]\"}\n";
-      (match M.run ~base_path ~scope ~mode:M.Delete_previous_candidates with
+      (match scan_records ~base_path with
        | Error (M.Malformed_artifact_reference { path; line; _ }) ->
          Alcotest.(check string) "exact malformed source" source path;
          Alcotest.(check int) "exact malformed line" 1 line
@@ -1656,7 +1627,7 @@ let test_maintenance_malformed_reference_fails_closed () =
          Alcotest.failf
            "unexpected maintenance error: %s"
            (M.error_to_string error)
-       | Ok _ -> Alcotest.fail "malformed reference reached deletion");
+       | Ok () -> Alcotest.fail "malformed reference reached deletion");
       Alcotest.(check (option string))
         "blob retained on malformed reference"
         (Some "must survive malformed source")
@@ -1677,9 +1648,9 @@ let test_maintenance_keeps_a_blob_whose_marker_escapes_its_preview () =
     Fs_compat.mkdir_p (Filename.dirname source);
     Fs_compat.save_file source
       (Yojson.Safe.to_string (`Assoc [ "output", `String marker ]) ^ "\n");
-    let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
-    Alcotest.(check int) "the blob is referenced" 1 observed.live_references;
-    Alcotest.(check int) "and not a candidate" 0 observed.candidates_recorded)
+    let observed = scan_ok ~base_path in
+    Alcotest.(check int) "the blob is referenced" 1 observed.live_digests;
+    Alcotest.(check int) "and nothing is left unnamed" 0 observed.unreferenced)
 
 let test_maintenance_marker_with_trailing_text_fails_closed () =
   with_temp_dir (fun base_path ->
@@ -1699,7 +1670,7 @@ let test_maintenance_marker_with_trailing_text_fails_closed () =
         (Yojson.Safe.to_string
            (`String
              (O.encode_for_agent_core (O.Stored blob) ^ " trailing text")));
-      (match M.run ~base_path ~scope ~mode:M.Delete_previous_candidates with
+      (match scan_records ~base_path with
        | Error (M.Malformed_artifact_reference { path; line; offset; _ }) ->
          Alcotest.(check string) "exact noncanonical source" source path;
          Alcotest.(check int) "exact malformed line" 1 line;
@@ -1708,7 +1679,7 @@ let test_maintenance_marker_with_trailing_text_fails_closed () =
          Alcotest.failf
            "unexpected maintenance error: %s"
            (M.error_to_string error)
-       | Ok _ -> Alcotest.fail "noncanonical reference reached deletion");
+       | Ok () -> Alcotest.fail "noncanonical reference reached deletion");
       Alcotest.(check (option string))
         "blob retained on noncanonical reference"
         (Some "must survive noncanonical source")
@@ -1736,17 +1707,17 @@ let test_maintenance_ignores_marker_embedded_in_prose () =
                    ("documentation example: "
                     ^ O.encode_for_agent_core (O.Stored blob)) )
              ]));
-      let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
+      let observed = scan_ok ~base_path in
       Alcotest.(check int)
         "embedded marker is not a live reference"
         0
-        observed.live_references;
+        observed.live_digests;
       Alcotest.(check int)
         "prose does not claim blob ownership"
         1
-        observed.candidates_recorded;
+        observed.unreferenced;
       Alcotest.(check (option string))
-        "observe-only scan retains candidate"
+        "the scan deletes nothing"
         (Some "unreferenced output")
         (fetch_ok store ~sha256:blob.sha256))
 
@@ -1766,17 +1737,13 @@ let test_maintenance_does_not_scan_repository_mirrors () =
       Fs_compat.save_file
         repository_source
         "documentation example: [masc:blob not-a-reference]";
-      let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
+      let observed = scan_ok ~base_path in
       Alcotest.(check int)
         "repository source does not claim blob ownership"
         1
-        observed.candidates_recorded;
-      let swept =
-        maintenance_ok
-          ~base_path
-          ~mode:M.Delete_previous_candidates
-      in
-      Alcotest.(check int) "stable unowned blob is deleted" 1 swept.deleted;
+        observed.unreferenced;
+      let _report, swept = sweep_ok ~base_path in
+      Alcotest.(check int) "the unowned blob is deleted" 1 swept.deleted;
       Alcotest.(check (option string))
         "repository text did not retain the blob"
         None
@@ -1806,51 +1773,19 @@ let test_maintenance_does_not_scan_trajectory_previews () =
                     ^ "...") )
              ])
          ^ "\n");
-      let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
+      let observed = scan_ok ~base_path in
       Alcotest.(check int)
         "trajectory preview is not a live reference"
         0
-        observed.live_references;
+        observed.live_digests;
       Alcotest.(check int)
         "trajectory preview does not claim blob ownership"
         1
-        observed.candidates_recorded;
+        observed.unreferenced;
       Alcotest.(check (option string))
-        "observe-only scan retains trajectory candidate"
+        "the scan deletes nothing"
         (Some "not owned by a trajectory preview")
         (fetch_ok store ~sha256:blob.sha256))
-
-let test_maintenance_rechecks_candidate_referenced_before_startup () =
-  with_temp_dir (fun base_path ->
-      let store = B.create ~base_path in
-      let candidate =
-        B.put store ~bytes:"referenced before startup sweep" ~mime:"text/plain"
-        |> stored_ref_exn
-      in
-      let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
-      Alcotest.(check int) "one candidate observed" 1 observed.candidates_recorded;
-      let durable_consumer =
-        Filename.concat
-          (Common.masc_dir_from_base_path ~base_path)
-          "keepers/keeper-a/history.jsonl"
-      in
-      Fs_compat.mkdir_p (Filename.dirname durable_consumer);
-      Fs_compat.save_file
-        durable_consumer
-        (Yojson.Safe.to_string
-           (`Assoc
-             [ "output_ref", `String (O.encode_for_agent_core (O.Stored candidate)) ])
-         ^ "\n");
-      let swept =
-        maintenance_ok
-          ~base_path
-          ~mode:M.Delete_previous_candidates
-      in
-      Alcotest.(check int) "new live reference prevents deletion" 0 swept.deleted;
-      Alcotest.(check (option string))
-        "newly referenced candidate remains readable"
-        (Some "referenced before startup sweep")
-        (fetch_ok store ~sha256:candidate.sha256))
 
 let test_maintenance_keeps_normalized_tool_call_blob_reference () =
   with_temp_dir (fun base_path ->
@@ -1886,20 +1821,16 @@ let test_maintenance_keeps_normalized_tool_call_blob_reference () =
                    ] )
              ])
          ^ "\n");
-      let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
+      let observed = scan_ok ~base_path in
       Alcotest.(check int)
         "normalized tool-call reference is live"
         1
-        observed.live_references;
+        observed.live_digests;
       Alcotest.(check int)
-        "normalized live blob is not a candidate"
+        "nothing is left unnamed"
         0
-        observed.candidates_recorded;
-      let swept =
-        maintenance_ok
-          ~base_path
-          ~mode:M.Delete_previous_candidates
-      in
+        observed.unreferenced;
+      let _report, swept = sweep_ok ~base_path in
       Alcotest.(check int) "normalized live blob is not deleted" 0 swept.deleted;
       Alcotest.(check (option string))
         "normalized tool-call blob remains readable"
@@ -1963,19 +1894,19 @@ let test_maintenance_skips_open_tool_call_read_index_and_wal_sidecars () =
             true
             (Sys.file_exists (db_path ^ "-shm"));
           Fs_compat.save_file (db_path ^ "-journal") "\x00\xd9\xd5\x05\xf9\x20\xa1\x63";
-          let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
+          let observed = scan_ok ~base_path in
           Alcotest.(check int)
             "tool-call reference remains live across open WAL index scan"
             1
-            observed.live_references;
+            observed.live_digests;
           Alcotest.(check (list string))
             "no file the read index keeps counts as one MASC did not write"
             []
             observed.foreign_files;
           Alcotest.(check int)
-            "referenced blob is not marked as candidate"
+            "nothing is left unnamed"
             0
-            observed.candidates_recorded))
+            observed.unreferenced))
 
 let test_maintenance_skips_atomic_staging_files () =
   with_temp_dir (fun base_path ->
@@ -2012,19 +1943,19 @@ let test_maintenance_skips_atomic_staging_files () =
              )])
         ^ "\n");
       (* An interrupted atomic replace can leave an incomplete staging
-         payload beside the authoritative ledger. Offline maintenance skips
-         the unpublished payload and still reads the ledger reference. *)
+         payload beside the authoritative ledger. The scan skips the
+         unpublished payload and still reads the ledger reference. *)
       let staging_path = Filename.concat month_dir ".atomic_42.tmp" in
       Fs_compat.save_file staging_path "{\"half-written\":";
-      let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
+      let observed = scan_ok ~base_path in
       Alcotest.(check int)
         "ledger reference survives a staging file in the scanned directory"
         1
-        observed.live_references;
+        observed.live_digests;
       Alcotest.(check int)
-        "staging scan skips keep the referenced blob unmarked"
+        "nothing is left unnamed"
         0
-        observed.candidates_recorded)
+        observed.unreferenced)
 
 let test_maintenance_reads_chat_operation_store_and_prepared_gate_checkpoint () =
   with_temp_dir (fun base_path ->
@@ -2243,20 +2174,16 @@ let test_maintenance_reads_chat_operation_store_and_prepared_gate_checkpoint () 
                         })
                  | [] | [ _ ] -> Alcotest.fail "expected second batch candidate")
              |> ok);
-          let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
+          let observed = scan_ok ~base_path in
           Alcotest.(check int)
             "terminal outcome, batch leader original input, member input, and prepared gate checkpoint references are live"
             4
-            observed.live_references;
+            observed.live_digests;
           Alcotest.(check int)
-            "no blob is marked as candidate"
+            "nothing is left unnamed"
             0
-            observed.candidates_recorded;
-          let swept =
-            maintenance_ok
-              ~base_path
-              ~mode:M.Delete_previous_candidates
-          in
+            observed.unreferenced;
+          let _report, swept = sweep_ok ~base_path in
           Alcotest.(check int) "no live blob deleted" 0 swept.deleted;
           Alcotest.(check (option string))
             "terminal outcome blob survives"
@@ -2277,13 +2204,13 @@ let test_maintenance_reads_chat_operation_store_and_prepared_gate_checkpoint () 
           Keeper_chat_operation_store.close op_store |> ok;
           Sys.remove db_path;
           Fs_compat.save_file (db_path ^ "-wal") "\x37\x7f\x06\x82";
-          match M.run ~base_path ~scope ~mode:M.Observe_only with
+          match scan_records ~base_path with
           | Error (M.Durable_source_parse_failed _) -> ()
           | Error error ->
             Alcotest.failf
               "expected Durable_source_parse_failed for orphan WAL, got: %s"
               (M.error_to_string error)
-          | Ok _ ->
+          | Ok () ->
             Alcotest.fail "orphan chat-operations WAL without database succeeded"))
 
 let test_maintenance_follows_typed_result_manifest () =
@@ -2319,16 +2246,14 @@ let test_maintenance_follows_typed_result_manifest () =
            (`Assoc
              [ ( "tool_result"
                , `String (O.encode_for_agent_core (O.Stored manifest)) ) ]));
-      let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
+      let observed = scan_ok ~base_path in
       Alcotest.(check int)
         "checkpoint marker roots manifest and child"
         2
-        observed.live_references;
-      Alcotest.(check int) "manifest graph has no candidates" 0 observed.candidates_recorded;
-      let swept =
-        maintenance_ok ~base_path ~mode:M.Delete_previous_candidates
-      in
-      Alcotest.(check int) "manifest graph survives the second pass" 0 swept.deleted;
+        observed.live_digests;
+      Alcotest.(check int) "nothing is left unnamed" 0 observed.unreferenced;
+      let _report, swept = sweep_ok ~base_path in
+      Alcotest.(check int) "manifest graph survives the sweep" 0 swept.deleted;
       Alcotest.(check (option string))
         "manifest-owned child remains readable"
         (Some "manifest-owned child")
@@ -2382,16 +2307,14 @@ let test_maintenance_follows_inline_result_envelope () =
       Fs_compat.save_file
         checkpoint
         (Yojson.Safe.to_string (`Assoc [ "tool_result", `String envelope ]));
-      let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
+      let observed = scan_ok ~base_path in
       Alcotest.(check int)
         "the envelope roots manifest and child"
         2
-        observed.live_references;
-      Alcotest.(check int) "the graph has no candidates" 0 observed.candidates_recorded;
-      let swept =
-        maintenance_ok ~base_path ~mode:M.Delete_previous_candidates
-      in
-      Alcotest.(check int) "the graph survives the second pass" 0 swept.deleted;
+        observed.live_digests;
+      Alcotest.(check int) "nothing is left unnamed" 0 observed.unreferenced;
+      let _report, swept = sweep_ok ~base_path in
+      Alcotest.(check int) "the graph survives the sweep" 0 swept.deleted;
       Alcotest.(check (option string))
         "the child remains readable"
         (Some "child of an inline result")
@@ -2444,8 +2367,8 @@ let test_maintenance_reads_only_the_exact_inline_result_envelope () =
       ignore
         (checkpoint_holding ~base_path (`Assoc [ "tool_result", `String has_one_more_field ])
          : string);
-      let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
-      Alcotest.(check int) "nothing is rooted" 0 observed.live_references)
+      let observed = scan_ok ~base_path in
+      Alcotest.(check int) "nothing is rooted" 0 observed.live_digests)
 
 (* An exact envelope whose manifest field holds a [_blob] that is not a
    manifest reference is a malformed reference. The strict scan stops, as it
@@ -2466,7 +2389,7 @@ let test_maintenance_fails_closed_on_an_envelope_without_a_manifest_reference ()
     let checkpoint =
       checkpoint_holding ~base_path (`Assoc [ "tool_result", `String envelope ])
     in
-    match M.run ~base_path ~scope ~mode:M.Observe_only with
+    match M.live_references ~base_path ~scope with
     | Error (M.Malformed_structured_artifact_reference { path; _ }) ->
       Alcotest.(check string) (label ^ ": the scan names the file") checkpoint path
     | Error error ->
@@ -2575,12 +2498,12 @@ let test_maintenance_rejects_malformed_typed_result_manifest () =
         checkpoint
         (Yojson.Safe.to_string
            (`String (O.encode_for_agent_core (O.Stored manifest))));
-      (match M.run ~base_path ~scope ~mode:M.Delete_previous_candidates with
+      (match scan_records ~base_path with
        | Error (M.Artifact_manifest_invalid { sha256; _ }) ->
          Alcotest.check digest "exact malformed manifest" manifest.sha256 sha256
        | Error error ->
          Alcotest.failf "unexpected maintenance error: %s" (M.error_to_string error)
-       | Ok _ -> Alcotest.fail "malformed typed manifest reached deletion");
+       | Ok () -> Alcotest.fail "malformed typed manifest reached deletion");
       Alcotest.(check (option string))
         "malformed manifest abort preserves unrelated blobs"
         (Some "survive malformed manifest")
@@ -2611,7 +2534,7 @@ let test_maintenance_malformed_normalized_blob_fails_closed () =
                    ] )
              ])
          ^ "\n");
-      (match M.run ~base_path ~scope ~mode:M.Delete_previous_candidates with
+      (match M.live_references ~base_path ~scope with
        | Error
            (M.Malformed_structured_artifact_reference
              { path; line; _ }) ->
@@ -2621,9 +2544,10 @@ let test_maintenance_malformed_normalized_blob_fails_closed () =
          Alcotest.failf
            "unexpected normalized-reference error: %s"
            (M.error_to_string error)
-       | Ok _ -> Alcotest.fail "malformed normalized reference reached deletion");
+       | Ok _ -> Alcotest.fail "the strict scan passed a malformed normalized reference");
+      ignore (sweep_ok ~base_path : S.report * S.deletion);
       Alcotest.(check (option string))
-        "malformed normalized reference retains every blob"
+        "the sweep keeps what a malformed normalized reference names"
         (Some "survive malformed normalized ref")
         (fetch_ok store ~sha256:reference.sha256))
 
@@ -2673,15 +2597,15 @@ let test_maintenance_ignores_route_evidence_artifact_schema () =
                , `List [ O.normalized_artifact_ref_to_json reference ] )
              ])
          ^ "\n");
-      let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
+      let observed = scan_ok ~base_path in
       Alcotest.(check int)
         "route schema is not an artifact and the durable root remains live"
         1
-        observed.live_references;
+        observed.live_digests;
       Alcotest.(check int)
-        "live artifact is not recorded as a deletion candidate"
+        "nothing is left unnamed"
         0
-        observed.candidates_recorded)
+        observed.unreferenced)
 ;;
 
 let test_maintenance_truncated_normalized_blob_fails_closed () =
@@ -2691,11 +2615,6 @@ let test_maintenance_truncated_normalized_blob_fails_closed () =
         B.put store ~bytes:"survive truncated normalized ref" ~mime:"text/plain"
         |> stored_ref_exn
       in
-      let observed = maintenance_ok ~base_path ~mode:M.Observe_only in
-      Alcotest.(check int)
-        "unreferenced blob is first recorded"
-        1
-        observed.candidates_recorded;
       let tool_call_log =
         Filename.concat
           (Common.masc_dir_from_base_path ~base_path)
@@ -2709,7 +2628,7 @@ let test_maintenance_truncated_normalized_blob_fails_closed () =
       Fs_compat.save_file
         tool_call_log
         ("{\"output\":" ^ complete_reference);
-      (match M.run ~base_path ~scope ~mode:M.Delete_previous_candidates with
+      (match scan_records ~base_path with
        | Error
            (M.Durable_source_parse_failed
              { path; line; _ }) ->
@@ -2719,24 +2638,20 @@ let test_maintenance_truncated_normalized_blob_fails_closed () =
          Alcotest.failf
            "unexpected truncated-reference error: %s"
            (M.error_to_string error)
-       | Ok _ ->
+       | Ok () ->
          Alcotest.fail "truncated normalized reference reached deletion");
       Alcotest.(check (option string))
         "truncated normalized reference retains every blob"
         (Some "survive truncated normalized ref")
         (fetch_ok store ~sha256:reference.sha256))
 
-let test_maintenance_undecodable_rows_preserve_candidate_and_blob () =
+let test_maintenance_undecodable_rows_keep_every_blob () =
   List.iter
     (fun shape ->
       with_temp_dir (fun base_path ->
         let store = B.create ~base_path in
-        let payload = "retain this candidate until every source is readable" in
+        let payload = "keep this until every source is readable" in
         let reference = B.put_durable store ~bytes:payload ~mime:"text/plain" in
-        ignore (maintenance_ok ~base_path ~mode:M.Observe_only);
-        let snapshot_path = M.candidate_snapshot_path ~base_path in
-        let snapshot () = In_channel.with_open_bin snapshot_path In_channel.input_all in
-        let before = snapshot () in
         let marker = O.encode_for_agent_core (O.Stored reference) in
         let incomplete = match shape with
           | `Marker -> "{\"output_ref\":" ^ Yojson.Safe.to_string (`String marker)
@@ -2747,20 +2662,19 @@ let test_maintenance_undecodable_rows_preserve_candidate_and_blob () =
             "tool_calls/2026-10/17.jsonl" in
         Fs_compat.mkdir_p (Filename.dirname source);
         Fs_compat.save_file source ("{\"complete_prior_row\":true}\n" ^ incomplete ^ "\n");
-        (match M.run ~base_path ~scope ~mode:M.Delete_previous_candidates with
+        (match scan_records ~base_path with
          | Error (M.Durable_source_parse_failed { path; line; _ }) ->
            Alcotest.(check string) "exact unreadable source" source path;
            Alcotest.(check int) "exact unreadable row" 2 line
          | Error error -> Alcotest.fail (M.error_to_string error)
-         | Ok _ -> Alcotest.fail "unreadable source authorized deletion");
-        Alcotest.(check string) "failed scan preserves previous candidates" before (snapshot ());
-        Alcotest.(check (option string)) "failed scan preserves candidate bytes"
+         | Ok () -> Alcotest.fail "unreadable source authorized deletion");
+        Alcotest.(check (option string)) "a failed scan keeps the bytes"
           (Some payload) (fetch_ok store ~sha256:reference.sha256);
         Fs_compat.save_file source (Yojson.Safe.to_string
           (`Assoc ["output_ref", `String marker]) ^ "\n");
-        let repaired = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
-        Alcotest.(check int) "readable source roots the exact reference" 1 repaired.live_references;
-        Alcotest.(check int) "repair does not delete the referenced candidate" 0 repaired.deleted))
+        let report, swept = sweep_ok ~base_path in
+        Alcotest.(check int) "readable source roots the exact reference" 1 report.live_digests;
+        Alcotest.(check int) "and the sweep keeps it" 0 swept.deleted))
     [ `Marker; `Normalized; `No_reference ]
 
 let test_maintenance_accepts_canonical_marker_and_blank_rows () =
@@ -2772,28 +2686,9 @@ let test_maintenance_accepts_canonical_marker_and_blank_rows () =
     Fs_compat.mkdir_p (Filename.dirname source);
     Fs_compat.save_file source
       ("\n\t\n" ^ O.encode_for_agent_core (O.Stored reference) ^ "\n\n{\"other\":true}\n");
-    let report = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
-    Alcotest.(check int) "canonical marker remains an authoritative reference" 1 report.live_references;
-    Alcotest.(check int) "blank rows do not authorize deletion" 0 report.deleted)
-
-let test_maintenance_unlink_failure_is_typed () =
-  with_temp_dir (fun base_path ->
-      let store = B.create ~base_path in
-      let sha256 = digest_of_digit 'a' in
-      let path = blob_path store sha256 in
-      Fs_compat.mkdir_p (Filename.dirname path);
-      Unix.mkdir path 0o755;
-      ignore (maintenance_ok ~base_path ~mode:M.Observe_only);
-      match M.run ~base_path ~scope ~mode:M.Delete_previous_candidates with
-      | Error
-          (M.Blob_delete_failed
-            { Tool_blob_store.sha256 = actual; _ }) ->
-        Alcotest.check digest "exact failed blob" sha256 actual
-      | Error error ->
-        Alcotest.failf
-          "unexpected unlink error: %s"
-          (M.error_to_string error)
-      | Ok _ -> Alcotest.fail "unlink failure was silently skipped")
+    let report, swept = sweep_ok ~base_path in
+    Alcotest.(check int) "canonical marker remains an authoritative reference" 1 report.live_digests;
+    Alcotest.(check int) "blank rows do not authorize deletion" 0 swept.deleted)
 
 let test_maintenance_rejects_symbolic_link_shard () =
   with_temp_dir (fun base_path ->
@@ -2805,8 +2700,8 @@ let test_maintenance_rejects_symbolic_link_shard () =
         (Filename.concat outside (String.make 64 'a'))
         "outside";
       Unix.symlink outside (Filename.concat (B.root_dir store) "aa");
-      match M.run ~base_path ~scope ~mode:M.Observe_only with
-      | Error (M.Blob_listing_failed { Tool_blob_store.path; _ }) ->
+      match Tool_result_sweep.scan ~base_path ~scope with
+      | Error (S.Listing_failed { Tool_blob_store.path; _ }) ->
         Alcotest.(check string)
           "exact symbolic-link shard"
           (Filename.concat (B.root_dir store) "aa")
@@ -2814,7 +2709,7 @@ let test_maintenance_rejects_symbolic_link_shard () =
       | Error error ->
         Alcotest.failf
           "unexpected symbolic-link error: %s"
-          (M.error_to_string error)
+          (S.error_to_string error)
       | Ok _ -> Alcotest.fail "symbolic-link shard crossed blob ownership")
 
 let test_maintenance_rejects_symbolic_link_durable_source () =
@@ -2837,50 +2732,17 @@ let test_maintenance_rejects_symbolic_link_durable_source () =
       in
       Fs_compat.mkdir_p (Filename.dirname linked_source);
       Unix.symlink outside linked_source;
-      (match M.run ~base_path ~scope ~mode:M.Observe_only with
+      (match scan_records ~base_path with
        | Error (M.Durable_source_stat_failed { path; _ }) ->
          Alcotest.(check string) "exact linked source" linked_source path
        | Error error ->
          Alcotest.failf
            "unexpected linked-source error: %s"
            (M.error_to_string error)
-       | Ok _ -> Alcotest.fail "symbolic-link source was silently skipped");
+       | Ok () -> Alcotest.fail "symbolic-link source was silently skipped");
       Alcotest.(check (option string))
         "blob retained when source ownership is ambiguous"
         (Some "must survive linked source")
-        (fetch_ok store ~sha256:blob.sha256))
-
-let test_maintenance_rejects_symbolic_link_candidate_snapshot () =
-  with_temp_dir (fun base_path ->
-      let store = B.create ~base_path in
-      let blob =
-        B.put store ~bytes:"must survive linked snapshot" ~mime:"text/plain"
-        |> stored_ref_exn
-      in
-      ignore (maintenance_ok ~base_path ~mode:M.Observe_only);
-      let candidate_path = M.candidate_snapshot_path ~base_path in
-      let outside = Filename.concat base_path "outside-candidates.json" in
-      Fs_compat.save_file
-        outside
-        (Yojson.Safe.to_string
-           (`Assoc
-             [ "schema_version", `Int 1
-             ; ( "unreferenced_candidates"
-               , `List [ `String (Agent_core_sha256.to_hex blob.sha256) ] )
-             ]));
-      Sys.remove candidate_path;
-      Unix.symlink outside candidate_path;
-      (match M.run ~base_path ~scope ~mode:M.Delete_previous_candidates with
-       | Error (M.Candidate_snapshot_read_failed { path; _ }) ->
-         Alcotest.(check string) "exact linked snapshot" candidate_path path
-       | Error error ->
-         Alcotest.failf
-           "unexpected linked-snapshot error: %s"
-           (M.error_to_string error)
-       | Ok _ -> Alcotest.fail "symbolic-link candidate snapshot reached deletion");
-      Alcotest.(check (option string))
-        "blob retained when candidate snapshot ownership is ambiguous"
-        (Some "must survive linked snapshot")
         (fetch_ok store ~sha256:blob.sha256))
 
 (* --- Repeated put: documents the atomicity contract --- *)
@@ -2899,8 +2761,8 @@ let test_repeated_put_no_dup () =
       done;
       Alcotest.(check int)
         "single sha after 8 puts" 1
-        (List.length (Result.get_ok (B.list_all store)));
-      let sha = List.hd (Result.get_ok (B.list_all store)) in
+        (List.length (Result.get_ok (B.list_all_putting_back store)));
+      let sha = List.hd (Result.get_ok (B.list_all_putting_back store)) in
       Alcotest.(check (option string))
         "fetched content matches" (Some payload)
         (fetch_ok store ~sha256:sha))
@@ -3155,9 +3017,9 @@ let () =
       ( "gc",
         [
           Alcotest.test_case
-            "maintenance keeps live and deletes stable dead after restart"
+            "maintenance keeps live and deletes dead"
             `Quick
-            test_maintenance_keeps_live_and_deletes_stable_dead_after_restart;
+            test_maintenance_keeps_live_and_deletes_dead;
           Alcotest.test_case
             "maintenance keeps Board attachment artifact"
             `Quick
@@ -3217,10 +3079,6 @@ let () =
             `Quick
             test_maintenance_does_not_scan_trajectory_previews;
           Alcotest.test_case
-            "maintenance rechecks candidate referenced before startup"
-            `Quick
-            test_maintenance_rechecks_candidate_referenced_before_startup;
-          Alcotest.test_case
             "maintenance keeps normalized tool-call blob reference"
             `Quick
             test_maintenance_keeps_normalized_tool_call_blob_reference;
@@ -3273,17 +3131,13 @@ let () =
             `Quick
             test_maintenance_truncated_normalized_blob_fails_closed;
           Alcotest.test_case
-            "maintenance undecodable rows preserve candidates and blobs"
+            "maintenance undecodable rows keep every blob"
             `Quick
-            test_maintenance_undecodable_rows_preserve_candidate_and_blob;
+            test_maintenance_undecodable_rows_keep_every_blob;
           Alcotest.test_case
             "maintenance accepts canonical marker and blank rows"
             `Quick
             test_maintenance_accepts_canonical_marker_and_blank_rows;
-          Alcotest.test_case
-            "maintenance unlink failure is typed"
-            `Quick
-            test_maintenance_unlink_failure_is_typed;
           Alcotest.test_case
             "maintenance rejects symbolic-link shard"
             `Quick
@@ -3292,10 +3146,6 @@ let () =
             "maintenance rejects symbolic-link durable source"
             `Quick
             test_maintenance_rejects_symbolic_link_durable_source;
-          Alcotest.test_case
-            "maintenance rejects symbolic-link candidate snapshot"
-            `Quick
-            test_maintenance_rejects_symbolic_link_candidate_snapshot;
         ] );
       ( "atomicity",
         [

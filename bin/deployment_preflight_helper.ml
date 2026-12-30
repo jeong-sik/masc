@@ -338,45 +338,12 @@ let run_under_base_path_lease base_path command =
     Stdlib.exit (child_exit_code status)
 ;;
 
-let run_tool_blob_maintenance base_path delete_previous_candidates =
-  with_base_path_lease base_path (fun () ->
-    let mode =
-      if delete_previous_candidates
-      then Tool_blob_maintenance.Delete_previous_candidates
-      else Tool_blob_maintenance.Observe_only
-    in
-    (match
-       Tool_blob_maintenance.run ~scope:Server_tool_blob_scope.scope
-         ~base_path
-         ~mode
-     with
-     | Error error ->
-       errorf
-         "tool blob maintenance failed base_path=%s: %s"
-         base_path
-         (Tool_blob_maintenance.error_to_string error)
-     | Ok report ->
-       Yojson.Safe.to_channel
-         stdout
-         (`Assoc
-           [ "base_path", `String base_path
-           ; "live_references", `Int report.live_references
-           ; "blobs_observed", `Int report.blobs_observed
-           ; "candidates_recorded", `Int report.candidates_recorded
-           ; "deleted", `Int report.deleted
-           ; "foreign_files", `List (List.map (fun path -> `String path) report.foreign_files)
-           ]);
-       output_char stdout '\n';
-       flush stdout;
-       Ok ()))
-;;
-
 (* #39331 milestone B: the reference-based sweep for every Keeper's kept
-   vision store. It runs under the same exclusive BasePath lease as
-   [tool-blob-maintenance] so a sweep never races a live writer, and it
-   reports per-store counts so the operator can measure before/after. A
-   store whose scan cannot complete is reported and makes the command fail;
-   the sweep itself deletes nothing in that store. *)
+   vision store. It runs under the exclusive BasePath lease so a sweep
+   never races a live writer, and it reports per-store counts so the operator
+   can measure before/after. A store whose scan cannot complete is reported
+   and makes the command fail; the sweep itself deletes nothing in that
+   store. *)
 let run_vision_kept_maintenance base_path =
   with_base_path_lease base_path (fun () ->
     let consumer_paths =
@@ -729,31 +696,6 @@ let lease_run_cmd =
          $ command))
 ;;
 
-let delete_previous_candidates =
-  let doc =
-    "Delete blobs present in both the previous and current complete candidate snapshots."
-  in
-  Arg.(value & flag & info [ "delete-previous-candidates" ] ~doc)
-;;
-
-let tool_blob_maintenance_cmd =
-  let doc =
-    "scan tool-blob ownership under the exclusive BasePath lease; record candidates by default"
-  in
-  Cmd.v
-    (Cmd.info "tool-blob-maintenance" ~doc)
-    Term.(
-      ret
-        (const
-           (fun base_path delete_previous_candidates ->
-              cmdliner_result
-                (run_tool_blob_maintenance
-                   base_path
-                   delete_previous_candidates))
-         $ base_path
-         $ delete_previous_candidates))
-;;
-
 let vision_kept_maintenance_cmd =
   let doc =
     "sweep un-referenced kept vision artifacts under the exclusive BasePath lease"
@@ -860,7 +802,7 @@ let tool_blob_scope_scan_name = "tool blob scope"
 (* A file of a store this build removed is read by no scan of
    [validate_stores], and the blob sweep's scope classifies no such name.
    While one exists neither the blob sweep nor attachment garbage collection
-   deletes anything (the [unclassified] field of [Tool_blob_maintenance.report],
+   deletes anything (the [unclassified] field of [Tool_blob_sweep.report],
    [blocked_by_unclassified] of attachment collection), so each one is named
    here with the step that clears it. An unclassified entry does not refuse
    the deploy: no reader of this build opens the file. A scope that cannot be
@@ -1448,8 +1390,8 @@ let cut_run_registries_report ~execute reports =
 ;;
 
 (* The rewrite replaces the inode and drops rows that are Running on disk, so
-   it must not run under a live server. The lease is the same one
-   [tool-blob-maintenance] takes for its own destructive pass. *)
+   it must not run under a live server: it takes the exclusive BasePath
+   lease. *)
 let cut_run_registries base_path ~execute =
   let report () =
     cut_run_registries_report ~execute (scan_run_registries base_path ~execute)
@@ -1534,7 +1476,6 @@ let () =
           [ durable_filenames_cmd
           ; lease_run_cmd
           ; lease_handoff_cmd
-          ; tool_blob_maintenance_cmd
           ; vision_kept_maintenance_cmd
           ; media_reading_maintenance_cmd
           ; verify_lease_owner_cmd

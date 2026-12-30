@@ -1028,9 +1028,6 @@ let add_blob acc filename =
   | Ok sha256 -> sha256 :: acc
   | Error (_ : Agent_core_sha256.hex_error) -> acc
 
-let list_all t =
-  fold_files t ~init:[] ~f:(fun acc { filename; shard_dir = _ } -> Ok (add_blob acc filename))
-
 let list_all_putting_back t =
   fold_files t ~init:[] ~f:(fun acc { shard_dir; filename } ->
     match Filename.chop_suffix_opt ~suffix:set_aside_suffix filename with
@@ -1051,81 +1048,6 @@ type delete_error =
   ; path : string
   ; reason : string
   }
-
-let delete t ~sha256 =
-  let path = shard_path t sha256 in
-  remove_validated_snapshot path;
-  forget_written path;
-  let parent = Filename.dirname path in
-  match
-    Fs_compat.inspect_owned_directory_chain
-      ~ownership_root:t.ownership_root
-      parent
-  with
-  | Error rejection ->
-    Error
-      { sha256
-      ; path
-      ; reason =
-          Fs_compat.owned_directory_chain_rejection_to_string rejection
-      }
-  | Ok Fs_compat.Owned_directory_missing -> Ok false
-  | Ok (Fs_compat.Owned_directory parent_before) ->
-    (try
-       let target = Unix.lstat path in
-       if target.st_kind <> Unix.S_REG
-       then
-         Error
-           { sha256
-           ; path
-           ; reason =
-               Printf.sprintf
-                 "refusing to delete non-regular blob kind=%s"
-                 (Fs_compat.file_kind_to_string target.st_kind)
-           }
-       else
-         (match
-            Fs_compat.inspect_owned_directory_chain
-              ~ownership_root:t.ownership_root
-              parent
-          with
-          | Error rejection ->
-            Error
-              { sha256
-              ; path
-              ; reason =
-                  Fs_compat.owned_directory_chain_rejection_to_string
-                    rejection
-              }
-          | Ok Fs_compat.Owned_directory_missing ->
-            Error { sha256; path; reason = "blob parent disappeared" }
-          | Ok (Fs_compat.Owned_directory parent_after) ->
-            if
-              parent_before.st_dev <> parent_after.st_dev
-              || parent_before.st_ino <> parent_after.st_ino
-            then
-              Error
-                { sha256
-                ; path
-                ; reason = "blob parent identity changed before deletion"
-                }
-            else (
-              Unix.unlink path;
-              Ok true))
-     with
-     | Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
-     | Unix.Unix_error (code, fn, arg) ->
-       Error
-         { sha256
-         ; path
-         ; reason =
-             Printf.sprintf
-               "%s(%s): %s"
-               fn
-               arg
-               (Unix.error_message code)
-         }
-     | Sys_error reason -> Error { sha256; path; reason })
 
 type unused_deletion =
   | Deleted of { bytes : int }

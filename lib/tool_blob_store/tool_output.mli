@@ -95,8 +95,9 @@ val normalized_artifact_refs_in_json_strict :
 
     A tool result that itself contains normalized artifact references is
     stored as one typed manifest blob. The durable transcript owns the
-    manifest through an exact AGENT_CORE marker, while offline maintenance
-    follows only this explicit MIME/schema edge to the referenced child
+    manifest through an exact AGENT_CORE marker, while the scan of live
+    references ({!Tool_blob_maintenance}) follows only this explicit
+    MIME/schema edge to the referenced child
     artifacts. Arbitrary JSON blobs are never traversed. *)
 
 val artifact_manifest_mime : string

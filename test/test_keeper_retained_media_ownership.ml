@@ -38,15 +38,8 @@ let fixture_scope : Maintenance.scope =
 ;;
 
 let sweep ~base_path =
-  match
-    Maintenance.run
-      ~base_path
-      ~scope:fixture_scope
-      ~mode:Maintenance.Delete_previous_candidates
-  with
-  | Error error -> fail (Maintenance.error_to_string error)
-  | Ok report ->
-    check (list string) "every fixture store is classified" [] report.unclassified
+  let report, _swept = Tool_result_sweep.sweep_ok ~base_path ~scope:fixture_scope in
+  check (list string) "every fixture store is classified" [] report.unclassified
 ;;
 
 let fetch store reference =
@@ -107,7 +100,6 @@ let test_ack_preserves_original_media () =
   let store = Blob.create ~base_path in
   let expected = List.map Option.some originals in
   sweep ~base_path;
-  sweep ~base_path;
   check (list (option string)) "the retained receipt owns both blobs" expected
     (List.map (fetch store) references);
   require (Outbox.acknowledge loaded);
@@ -116,10 +108,7 @@ let test_ack_preserves_original_media () =
   check (list string) "ACK is idempotent and removes only the consumed receipt" []
     (Outbox.receipt_ids pending);
   sweep ~base_path;
-  check (list (option string)) "a first unowned sweep cannot delete original bytes" expected
-    (List.map (fetch store) references);
-  sweep ~base_path;
-  check (list (option string)) "accepted receipts retain their original media after two sweeps"
+  check (list (option string)) "accepted receipts keep their original media"
     expected (List.map (fetch store) references)
 ;;
 
@@ -198,9 +187,8 @@ let check_consumed fixture =
   check bool "consumed owner preserves complete original JSON" true
     (Yojson.Safe.equal fixture.original_json (read_json fixture.consumed_path));
   sweep ~base_path:fixture.base_path;
-  sweep ~base_path:fixture.base_path;
   let store = Blob.create ~base_path:fixture.base_path in
-  check (list (option string)) "original attachments survive two actual sweeps"
+  check (list (option string)) "original attachments survive the sweep"
     (List.map Option.some fixture.originals) (List.map (fetch store) fixture.references)
 ;;
 
@@ -336,7 +324,6 @@ let test_concurrent_ack_and_stable_retry () = with_fixture (fun fixture ->
   if Sys.file_exists fixture.consumed_path then
     check bool "concurrent publication keeps the exact original" true
       (Yojson.Safe.equal fixture.original_json (read_json fixture.consumed_path));
-  sweep ~base_path:fixture.base_path;
   sweep ~base_path:fixture.base_path;
   let store = Blob.create ~base_path:fixture.base_path in
   check (list (option string)) "concurrent ACK conserves originals before retry"

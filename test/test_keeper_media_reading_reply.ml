@@ -277,12 +277,9 @@ let test_opaque_reply_gc () =
        {Exec_ssh_protocol.v=V3;exit=None;signal=None;timed_out=false;
         shim_error=Some (Output.encode_for_agent_core (Output.Stored dead));observed_syscalls=[41;44]}) in
   let stored = owned (Owner.retain_transport ~store:fixture.store ~expected:stored ~observation) |> published in
-  let run mode = get Tool_blob_maintenance.error_to_string
-      (Tool_blob_maintenance.run ~base_path:fixture.base ~scope:Server_tool_blob_scope.scope ~mode) in
-  let observed = run Observe_only in
-  check (list string) "all actual consumer stores classified" [] observed.unclassified;
-  let swept = run Delete_previous_candidates in
-  check (list string) "no unknown store silently disables deletion" [] swept.unclassified;
+  let report, swept = Tool_result_sweep.sweep_ok ~base_path:fixture.base
+      ~scope:Server_tool_blob_scope.scope in
+  check (list string) "all actual consumer stores classified" [] report.unclassified;
   check int "both unrelated blobs actually deleted" 2 swept.deleted;
   let fetch sha256 = get Blob.fetch_error_to_string (Blob.fetch fixture.blob ~sha256) in
   check (option string) "untrusted nested artifact does not pin another blob" None (fetch dead.sha256);

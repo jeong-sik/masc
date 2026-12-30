@@ -40,7 +40,8 @@ let host_to_json ~producer_id ~runtime_label ~turn_count ~invocation_index
 
 (* The channel is decoded by the outbox, which owns its type; this library
    stays below it. Here the field only has to be the tagged object that type
-   writes, so offline maintenance refuses a receipt without one. *)
+   writes, so the scan of live tool-result references refuses a receipt
+   without one. *)
 let origin_shape_valid = function
   | `Assoc fields ->
     (match List.assoc_opt "kind" fields with

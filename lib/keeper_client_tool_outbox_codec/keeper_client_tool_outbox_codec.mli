@@ -1,5 +1,6 @@
 (** Pure codec for committed official-client tool-result receipts. The runtime
-    outbox and offline blob maintenance share this source authority. *)
+    outbox and the scan of live tool-result references share this source
+    authority. *)
 
 (** The call arguments a receipt echoes. [Unknown] is a receipt written for a
     call whose arguments were not recorded; no value stands in for them. On

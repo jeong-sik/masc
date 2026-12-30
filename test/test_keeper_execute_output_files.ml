@@ -80,7 +80,7 @@ let test_changed_eof_source_is_not_published () =
       (In_channel.with_open_bin stderr_path In_channel.input_all);
     Alcotest.(check (list string)) "failed publication issued no artifact address" []
       (List.map Agent_core_sha256.to_hex
-         (Result.get_ok (Tool_blob_store.list_all (Tool_blob_store.create ~base_path)))))
+         (Result.get_ok (Tool_blob_store.list_all_putting_back (Tool_blob_store.create ~base_path)))))
 
 let test_publication_retains_sources_until_release () =
   with_process_output (fun ~base_path ~redaction ~stdout_path ~stderr_path files ->

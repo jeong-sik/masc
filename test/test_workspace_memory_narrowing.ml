@@ -381,11 +381,11 @@ let test_withdrawal_keeps_waiting_evidence () =
     let _, sent = run memory pass ~reply:(fun _ _ -> Answered) in
     check_batches label expected sent
   in
-  drive [[3]; [5; 4]] "a commit does not spend a waiting fact or promote the unsent tail"
+  drive [[3]; [4]; [5]] "a commit skips waiting sources and keeps the older turn before arrivals"
     (start memory [5; 1; 3; 4]);
-  drive [[1; 3]; [5; 4]] "a tick may recover the waiting survivor"
+  drive [[1; 3]; [4]; [5]] "a tick may recover the waiting survivor"
     (start ~wake:N.Tick memory [5; 1; 3; 4]);
-  drive [[1; 3]; [5; 2; 4]] "a subject can remain pending with changed evidence"
+  drive [[1; 3]; [4]; [2]; [5]] "a subject with changed evidence follows those still waiting"
     (start ~wake:N.Tick memory [5; 1; 2; 3; 4]);
   drive [[5; 1; 3; 4]] "an unreadable store does not prove a replacement"
     (N.start memory ~generation:first_lane ~slots:["a"] ~wake:N.Tick

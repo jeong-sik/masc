@@ -1736,6 +1736,52 @@ let test_capacity_refusal_bisects_batch () =
         (List.length (List.filter (fun claims -> List.length claims > 1) (asked ())))))
 ;;
 
+(* The slot has already established a one-fact frame. Two successive
+   writes invalidate entire requests while all three claims stay pending.
+   A third claim must reach the ledger before either old request repeats. *)
+let test_withdrawn_frames_take_turns () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let pending = ["harbor entrance"; "canal ferry"; "foot bridge"] in
+  let write () = commit_facts ~base_path ~keeper_id:"pilot" pending in
+  let phase = Atomic.make `Warm in
+  let plans = ref [] in
+  let search subjects =
+    let statements = List.map Yojson.Safe.Util.(fun row -> member "statement" row |> to_string) subjects in
+    plans := statements :: !plans;
+    if Atomic.compare_and_set phase `Search `Classify then write ();
+    search_answer (fun _ -> []) subjects
+  in
+  let classify claims body =
+    match claims with
+    | [_] ->
+      if Atomic.compare_and_set phase `Classify `Finish then write ();
+      answered body
+    | [] | _ :: _ :: _ -> too_large
+  in
+  let server, assigned = scene_server ~sw ~net ~clock ~search classify in
+  publish_lane base_path [server.base_url];
+  commit_facts ~base_path ~keeper_id:"engineer" ["engine room"; "navigation log"];
+  run_scene ~sw ~clock ~base_path ~config @@ fun () ->
+  check int "the smaller requests were recorded" 2 (claim_count base_path);
+  let before = List.length (assigned ()) in
+  plans := [];
+  Atomic.set phase `Search;
+  after_pass ~clock base_path write;
+  (match List.rev !plans with
+   | [[first]; [second]; [third]; [again]; [last]] ->
+     check (list string) "all pending sources got a turn before any repeated"
+       (List.sort String.compare pending) (List.sort String.compare [first; second; third]);
+     check (pair string string) "the withdrawn frames were retried in order" (first, second) (again, last);
+     check (list (list string)) "the stale search was discarded and the stale classification was redone"
+       [[second]; [third]; [first]; [second]] (List.drop before (assigned ()))
+   | _ -> fail "expected two withdrawals and three fresh searches");
+  check int "no input interruption became a refusal" 0 (set_aside base_path);
+  check int "all three pending claims were classified" 5 (claim_count base_path);
+  let log = Log_store.recover_file ~path:(Log_store.log_path ~base_path)
+      |> Result.map_error Log_store.error_to_string |> get in
+  check int "the withdrawn answers added no decisions" 5 (List.length log.committed_changes)
+;;
+
 (* A 400 narrows the batch and its halves are answered. A refusal with no
    size keeps no size: the next commit's facts go as one batch. *)
 let test_unsized_refusal_keeps_no_size () =
@@ -2633,6 +2679,8 @@ let () =
             "a size refusal narrows the batch and the kept size holds the next one"
             `Quick
             test_capacity_refusal_bisects_batch
+        ; test_case "withdrawn frames leave the next source its turn" `Quick
+            test_withdrawn_frames_take_turns
         ; test_case
             "a refusal with no size narrows the batch and keeps no size"
             `Quick

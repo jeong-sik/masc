@@ -51,7 +51,10 @@ type item =
   ; as_is : bool
   }
 
-type prior_input = Unaffected | Needs_recheck
+(* The ordinal is the position of a remaining group in this pass. It is
+   neither a retry count nor a model ranking. *)
+type prior_input = Unaffected | Awaiting of int | Needs_recheck
+module Groups = Map.Make (Int)
 
 type memory =
   { generation : generation
@@ -191,19 +194,35 @@ let fresh_item = function
   | _ :: _ as members -> [ { group = { members; chain = Fresh }; as_is = false } ]
 ;;
 
-(* A subject may survive even though an input to its classification
-   changed. Asking for exactly the same group again lets one busy source
-   keep retiring every row. Separate the unaffected subjects for this
-   read only. The fresh pool already enforces eligibility and order.
-   No source leaves the inventory used for retrieval. *)
+(* A busy first frame can retire the whole selection. Preserve the turn
+   of each group still behind it: after A and then B are withdrawn, C
+   must not be sent back behind A. Only this read's eligible pool supplies
+   members and the order within a group. Retrieval still sees every source. *)
 let fresh_items ~interrupted ~pending ~unavailable pool =
-  let changed fact prior =
-    not (unavailable fact) && (prior = Needs_recheck || not (Fact_set.mem fact pending))
+  let changed fact = function
+    | Awaiting _ -> false
+    | Needs_recheck -> not (unavailable fact)
+    | Unaffected -> not (Fact_set.mem fact pending || unavailable fact)
   in
   if Fact_map.exists changed interrupted
   then (
     let prior, later = List.partition (fun fact -> Fact_map.find_opt fact interrupted = Some Unaffected) pool in
-    fresh_item prior @ fresh_item later)
+    let queued, retry, new_facts =
+      List.fold_left (fun (groups, retry, arrivals) fact ->
+        match Fact_map.find_opt fact interrupted with
+        | Some (Awaiting position) ->
+          let prepend members = Some (fact :: Option.value members ~default:[]) in
+          Groups.update position prepend groups, retry, arrivals
+        | Some Needs_recheck -> groups, fact :: retry, arrivals
+        | None | Some Unaffected -> groups, retry, fact :: arrivals)
+        (Groups.empty, [], []) later
+    in
+    (* Without a remaining group there is no turn to protect. Refill
+       the frame as usual, including any newly arrived facts. *)
+    if Groups.is_empty queued then fresh_item prior @ fresh_item later
+    else
+      let waiting = Groups.bindings queued |> List.concat_map (fun (_, rev) -> fresh_item (List.rev rev)) in
+      fresh_item prior @ waiting @ fresh_item (List.rev retry) @ fresh_item (List.rev new_facts))
   else fresh_item pool
 ;;
 
@@ -325,14 +344,19 @@ let input_changed memory pass ~sent ~affected =
   then Ok (memory, ended pass)
   else
     Result.map
-      (fun (_, asked, _, fixed) ->
+      (fun (_, asked, later, fixed) ->
          let interrupted =
            if fixed then Fact_map.empty
            else
              let failed = Fact_set.of_list affected in
-             List.fold_left (fun prior fact ->
-               let state = if Fact_set.mem fact failed then Needs_recheck else Unaffected in
-               Fact_map.add fact state prior) Fact_map.empty asked.members
+             let selected = List.fold_left (fun prior fact ->
+                 let state = if Fact_set.mem fact failed then Needs_recheck else Unaffected in
+                 Fact_map.add fact state prior) Fact_map.empty asked.members in
+             let remember (position, prior) item =
+               let queue prior fact = Fact_map.add fact (Awaiting position) prior in
+               position + 1, List.fold_left queue prior item.group.members
+             in
+             snd (List.fold_left remember (0, selected) later)
          in
          issue { memory with interrupted } [])
       (take memory pass ~sent)

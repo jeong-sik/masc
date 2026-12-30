@@ -20,6 +20,15 @@ import { routeQuery, routeResponse } from './theme-route-fixtures.mjs'
 const names = ['dawn', 'mist', 'noon', 'rain', 'sunset', 'tide', 'moon', 'star']
 export const missingPortraits = new Set(names.map(name => `/api/v1/keepers/${name}/portrait.png`))
 const instance = observerHeaders['x-masc-sse-instance-id']
+
+export function previewAccount(id) {
+  return {
+    session: { user_id: id, csrf_token: 'fixture-only', workspace_id: 'example' },
+    whoami: { principal: { kind: 'human', id }, role: 'admin', workspace_id: 'example', observer_instance_id: instance },
+  }
+}
+const account = previewAccount('example')
+
 const keepers = names.map((name, index) => ({
   name, status: 'active', phase: 'ready', health: 'ok', attention: { state: 'clear' },
   ownership: 'operator', keepalive_running: true, activation_mode: 'always', runtime_id: 'example',
@@ -268,10 +277,8 @@ async function answer(request, response, missing, observers, held) {
       })
     case '/health': return json({ account_mode: 'Multi_account', auth_methods: {} })
     case '/health/ready': return json({ ready: true })
-    case '/auth/session': return json({ user_id: 'example', csrf_token: 'fixture-only', workspace_id: 'example' })
-    case '/api/v1/auth/whoami': return json({
-      principal: { kind: 'human', id: 'example' }, role: 'admin', workspace_id: 'example', observer_instance_id: instance,
-    })
+    case '/auth/session': return json(account.session)
+    case '/api/v1/auth/whoami': return json(account.whoami)
     case '/api/v1/lane-addons/asks': return json({ asks: [] })
     case '/api/v1/models/metrics/stream':
     case '/api/v1/tool-metrics/series/stream':

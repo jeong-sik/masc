@@ -210,6 +210,10 @@ let submitted_modal ~modal_submission_id ~accept (m : Model.t) =
     then Some modal.kind
     else None)
 
+let publication_unknown_notice =
+  Say.make ~ko:"게시 결과 미확인 · 다시 올리기 전에 게시판을 확인하세요"
+    ~en:"Publication unconfirmed · check the board before resubmitting"
+
 let publication_notice label (receipt : Masc_tui_protocol.Wire_board_mutation.publication) =
   match receipt with
   | Published { unresolved = []; _ } -> Model.Toast_success, label
@@ -219,6 +223,7 @@ let publication_notice label (receipt : Masc_tui_protocol.Wire_board_mutation.pu
       let notice = Say.make ~ko:("알림 대상 찾지 못함 · " ^ names)
           ~en:("Unresolved recipients · " ^ names) in
       Model.Toast_warning, Say.concat ~sep:" · " [ label; notice ]
+  | Publication_unknown -> Model.Toast_warning, publication_unknown_notice
   | Committed_without_reply id ->
       let id = Text_util.sanitize_single_line id in
       Model.Toast_warning,
@@ -233,6 +238,14 @@ let board_create ~now ~modal_submission_id result m =
   in
   let ack_scope = Msg.Ack_close_modal_and_refresh in
   match result with
+  | Ok Masc_tui_protocol.Wire_board_mutation.Publication_unknown ->
+      let inline_modal = Option.map (fun (modal : Model.inline_modal_state) ->
+        if ack_matches_modal ~for_modal modal then
+          { modal with submitting = false;
+            error = Some "Publication unconfirmed. Check the board before resubmitting." }
+        else modal) m.inline_modal in
+      Model.with_toast ~now ~level:Model.Toast_warning publication_unknown_notice
+        { m with inline_modal }, []
   | Ok receipt ->
       let level, label = publication_notice
           (Say.make ~ko:"게시글 작성 완료" ~en:"Board post created") receipt in
@@ -243,9 +256,7 @@ let board_create ~now ~modal_submission_id result m =
       (match Msg.write_outcome err with
        | Msg.Write_refused -> next, cmds
        | Msg.Write_unknown ->
-           let notice = Say.make ~ko:"게시 결과 미확인 · 다시 올리기 전에 게시판을 확인하세요"
-               ~en:"Publication unconfirmed · check the board before resubmitting" in
-           Model.with_toast ~now ~level:Model.Toast_warning notice next, cmds)
+           Model.with_toast ~now ~level:Model.Toast_warning publication_unknown_notice next, cmds)
 
 let numbered_mcp ~now ~modal_submission_id ~kind ~label result m =
   let for_modal =

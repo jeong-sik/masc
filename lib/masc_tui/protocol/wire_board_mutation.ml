@@ -5,6 +5,7 @@ open Result.Syntax
 type publication =
   | Published of { id : string; unresolved : string list }
   | Committed_without_reply of string
+  | Publication_unknown
 
 type vote = Recorded | Already_voted
 
@@ -48,10 +49,16 @@ let post_after_error json =
   let* result = required_object_field json "result" in
   let* () = require_string_value result "tool_name" "masc_board_post" in
   let* () = require_string_value result "disposition" "failed" in
-  let* () = require_string_value result "effect_disposition" "proven_post_effect" in
-  let* data = required_object_field result "data" in
-  let* id = required_nonblank_string data "committed_post_id" in
-  if ok then Error "Contradictory post receipt" else Ok (Committed_without_reply id)
+  if ok then Error "Contradictory post receipt"
+  else
+    let* disposition = required_nonblank_string result "effect_disposition" in
+    match disposition with
+    | "effect_outcome_unknown" -> Ok Publication_unknown
+    | "proven_post_effect" ->
+        let* data = required_object_field result "data" in
+        let* id = required_nonblank_string data "committed_post_id" in
+        Ok (Committed_without_reply id)
+    | _ -> Error "Post failure has no committed or uncertain publication receipt"
 
 let comment ~post_id ~content ~parent_id json =
   let* result = completed_tool_result ~tool_name:"masc_board_comment" json in

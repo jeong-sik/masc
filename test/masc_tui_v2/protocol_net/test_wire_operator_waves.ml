@@ -1349,9 +1349,10 @@ let test_board_receipts () =
   let failure disposition = receipt ~ok:false ~state:"failed"
       ~extra:[ "effect_disposition", `String disposition ] tool
       (`Assoc [ "committed_post_id", `String "stored" ]) in
-  Alcotest.(check bool) "only a proven commit survives a response error" true
+  Alcotest.(check bool) "a response error distinguishes a proven commit from an unknown outcome" true
     (post_after_error (failure "proven_post_effect") = Ok (Committed_without_reply "stored")
-     && Result.is_error (post_after_error (failure "effect_outcome_unknown")));
+     && post_after_error (failure "effect_outcome_unknown") = Ok Publication_unknown
+     && Result.is_error (post_after_error (failure "before_effect")));
   let reply = comment ~post_id:"p" ~parent_id:(Some "reply-to") ~content:"comment" in
   let replied target parent text =
     receipt "masc_board_comment" (saved [ "post_id", `String target; "parent_id", parent;

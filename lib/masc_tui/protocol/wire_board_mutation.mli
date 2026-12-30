@@ -3,6 +3,7 @@
 type publication =
   | Published of { id : string; unresolved : string list }
   | Committed_without_reply of string
+  | Publication_unknown
 
 type vote = Recorded | Already_voted
 

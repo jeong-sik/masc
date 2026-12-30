@@ -1180,6 +1180,15 @@ let test_board_closes_during_reply () =
   let check_comments = Alcotest.(check (list (triple string (option string) string))) in
   let reason = Msg.Decode_error "generic refusal" in
   let declined, reads = reject posted reason in
+  let warned (m : Model.t) =
+    Option.exists (fun (toast : Model.toast) -> toast.level = Model.Toast_warning) m.toast in
+  Alcotest.(check bool) "decoding an unreadable reply warns that the comment is unconfirmed" true
+    (warned declined);
+  let unknown_post, _ = Update.step ~now:t2 posted (Msg.Http_reply {
+    epoch = posted.epoch;
+    reply = Msg.Reply_board_create { modal_submission_id = 0;
+      result = Ok Wire_board_mutation.Publication_unknown } }) in
+  Alcotest.(check bool) "a server-reported unknown publication is a warning" true (warned unknown_post);
   Alcotest.(check (list string)) "a refused reply reads its own post once"
     [closed.id] (thread_reads reads);
   check_comments "the failed send is never replayed" [] (comments reads);
@@ -1194,6 +1203,7 @@ let test_board_closes_during_reply () =
         ~post_id:closed.id ~read:prior_read posted.knowledge }
   in
   let lost, follow_up = reject already_reading (Msg.Transport (Health.Other_io "lost response")) in
+  Alcotest.(check bool) "a lost response warns that the comment is unconfirmed" true (warned lost);
   Alcotest.(check (list string)) "the earlier read cannot stand in for a later write"
     [closed.id] (thread_reads follow_up);
   check_comments "a lost response does not replay the write" [] (comments follow_up);
@@ -1601,7 +1611,7 @@ let test_uncached_knowledge_jumps () =
   in
   let undecided = pending Wire_board_mutation.Decision_pending in
   Alcotest.(check bool) "an undecided deletion keeps the visible thread" true
-    (undecided.nav.zoomed && undecided.knowledge.active_thread_target = Some "post-far");
+    (undecided.nav.zoomed && Knowledge_state.targets_post ~post_id:"post-far" undecided.knowledge);
   let applied = pending Wire_board_mutation.Persistence_pending in
   Alcotest.(check bool) "an applied deletion removes the thread while persistence is pending" true
     (not applied.nav.zoomed && Option.is_none applied.knowledge.active_thread_target);

@@ -162,6 +162,10 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
       next_request_id: generateUuidV7(),
     }
 
+    const finalBlocks = initialDraft.blocks.map(block => ({
+      ...block, rev: 3,
+      body: { kind: 'paragraph', text: [{ kind: 'text', text: block.id === b1 ? 'Alpha auto-merged' : 'Beta theirs' }] },
+    }))
     let saveCalls = 0
     const publications: unknown[] = []
     const since: (string | null)[] = []
@@ -213,7 +217,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
             status: 'saved',
             ...savedCommand(body),
             rev: 3,
-            blocks: initialDraft.blocks.map(block => ({ ...block, rev: 3 })),
+            blocks: finalBlocks,
             merged: [],
             next_request_id: generateUuidV7(),
           }),
@@ -260,7 +264,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         }
         const rev = saveCalls >= 2 ? 3 : 2
         return Promise.resolve(jsonResponse({
-          ...initialDraft, rev, blocks: initialDraft.blocks.map(block => ({ ...block, rev })),
+          ...initialDraft, rev, blocks: rev === 3 ? finalBlocks : initialDraft.blocks.map(block => ({ ...block, rev })),
         }))
       }
       return Promise.resolve(new Response(null, { status: 404 }))
@@ -789,7 +793,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
   it.each([
     'wrong request', 'different artifact', 'different generation', 'different base', 'stale rev',
     'no next request', 'same next request', 'no merged list', 'missing change', 'unrelated block',
-    'different block rev', 'duplicate change', 'unrelated merge', 'unrelated conflict merge',
+    'different block rev', 'different saved body', 'wrong block kind', 'duplicate change', 'unrelated merge', 'unrelated conflict merge',
     'conflict with wrong HTTP status', 'duplicate request key',
   ])('keeps the edited text and refuses to clear or expand the batch on %s', async (fault) => {
     const target = { artifact_id: ART_ID, generation: generateUuidV7() }
@@ -827,6 +831,8 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         case 'missing change': receipt.blocks = []; break
         case 'unrelated block': receipt.blocks = [unrelated]; break
         case 'different block rev': receipt.blocks = [{ ...changed, rev: 3 }]; break
+        case 'different saved body': receipt.blocks = [block(id, 'another edit', 4)]; break
+        case 'wrong block kind': receipt.blocks = [{ ...changed, body: { ...changed.body, kind: 'quote' } }]; break
         case 'duplicate change': receipt.blocks = [changed, changed]; break
         case 'unrelated merge': receipt.merged = [other]; break
         case 'unrelated conflict merge':
@@ -1526,16 +1532,17 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         {
           id: b1,
           parent: null,
-          body: { kind: 'code', language: 'txt', text: rev === 0 ? 'line one\nline two' : 'line one\nTHEIRS two' },
-          rev,
+          body: { kind: 'code', language: 'txt', text: rev === 0 ? 'line one\nline two'
+            : rev < 4 ? 'line one\nTHEIRS two' : 'MINE one more\nTHEIRS two' },
+          rev: rev === 3 ? 2 : rev,
           edited_by: 'peer',
           edited_at: '2026-12-01T10:00:00Z',
         },
         {
           id: b2,
           parent: null,
-          body: { kind: 'paragraph', text: [{ kind: 'text', text: rev === 0 ? 'base' : 'theirs' }] },
-          rev,
+          body: { kind: 'paragraph', text: [{ kind: 'text', text: rev === 0 ? 'base' : rev < 3 ? 'theirs' : 'ours' }] },
+          rev: Math.min(rev, 3),
           edited_by: 'peer',
           edited_at: '2026-12-01T10:00:00Z',
         },
@@ -1570,7 +1577,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
               rev: currentRev,
               blocks: makeFull(currentRev).blocks.filter(block =>
                 (parsed.ops as { id: string }[]).some(op => op.id === block.id)),
-              merged: [],
+              merged: currentRev === 4 ? [b1] : [],
               next_request_id: generateUuidV7(),
             }),
           )
@@ -3146,7 +3153,7 @@ describe('UnifiedDocEditor (SlashCommandMenu + ArtifactDraftEditor)', () => {
         if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${ART_ID}/saves`)) {
           const body = JSON.parse(String(init?.body)) as { expected: number; ops: { body: { text: string } }[] }
           saves.push({ expected: body.expected, text: body.ops[0]!.body.text })
-          rev += 1
+          rev += merged && saves.length === heldSave ? 2 : 1
           if (saves.length < heldSave) {
             text = 'peer edit'
             return Promise.resolve(jsonResponse({

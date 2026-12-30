@@ -12,7 +12,10 @@ import {
   parseDraftExportFormat,
   renderDraftBlockAnchorSource,
   renderDraftBlockToMarkdown,
+  saveArtifactDraft,
   validateAndBuildAuthorBodyPayload,
+  type DraftAuthorOp,
+  type DraftBlockBody,
   type DraftDeltaView,
   type DraftFullView,
 } from './artifact-drafts'
@@ -138,6 +141,64 @@ describe('artifact-drafts API helpers & decoders', () => {
     expect(isArtifactDraftInvalidation(matching, ART_ID)).toBe(true)
     expect(isArtifactDraftInvalidation(otherArtifact, ART_ID)).toBe(false)
     expect(isArtifactDraftInvalidation(otherTopic, ART_ID)).toBe(false)
+  })
+
+  it('confirms each inserted or updated body, including nested fields and actual intervening merges', async () => {
+    const id = generateUuidV7()
+    const target = { artifact_id: ART_ID, generation: generateUuidV7() }
+    const a = [{ kind: 'text', text: 'alpha' }] as const
+    const b = [{ kind: 'text', text: 'beta' }] as const
+    const attachment = 'att_' + '1'.repeat(64)
+    const cases: [unknown, DraftBlockBody, DraftBlockBody][] = [
+      [{ kind: 'paragraph', text: 'hello @desk' },
+        { kind: 'paragraph', text: [{ kind: 'text', text: 'hello ' }, { kind: 'mention', keeper: 'desk' }] },
+        { kind: 'paragraph', text: [{ kind: 'mention', keeper: 'other' }] }],
+      [{ kind: 'heading', level: 'h1', text: 'alpha' }, { kind: 'heading', level: 'h1', text: a },
+        { kind: 'heading', level: 'h2', text: a }],
+      [{ kind: 'quote', text: [{ kind: 'text', text: 'al' }, { kind: 'text', text: 'pha' }] },
+        { kind: 'quote', text: a }, { kind: 'quote', text: b }],
+      [{ kind: 'bullets', items: ['alpha', 'beta'] }, { kind: 'bullets', items: [a, b] }, { kind: 'bullets', items: [b, a] }],
+      [{ kind: 'numbered', items: ['alpha'] }, { kind: 'numbered', items: [a] }, { kind: 'bullets', items: [a] }],
+      [{ kind: 'table', header: ['alpha'], rows: [['beta']] },
+        { kind: 'table', header: [a], rows: [[b]] }, { kind: 'table', header: [a], rows: [[a]] }],
+      [{ kind: 'checklist', items: [{ checked: false, text: 'alpha' }] },
+        { kind: 'checklist', items: [{ checked: false, text: a }] }, { kind: 'checklist', items: [{ checked: true, text: a }] }],
+      [{ kind: 'toggle', summary: 'alpha' }, { kind: 'toggle', summary: a }, { kind: 'toggle', summary: b }],
+      [{ kind: 'code', text: 'alpha', language: 'ocaml' }, { kind: 'code', text: 'alpha', language: 'ocaml' },
+        { kind: 'code', text: 'alpha', language: 'txt' }],
+      [{ kind: 'callout', tone: 'note', text: 'alpha' }, { kind: 'callout', tone: 'note', text: a }, { kind: 'callout', tone: 'decision', text: a }],
+      [{ kind: 'media', attachment, caption: 'alpha' }, { kind: 'media', attachment, caption: a }, { kind: 'media', attachment, caption: b }],
+      [{ kind: 'youtube', id: 'abcdefghijk', start_sec: 2 }, { kind: 'youtube', id: 'abcdefghijk', start_sec: 2 },
+        { kind: 'youtube', id: 'abcdefghijk', start_sec: 20 }],
+      [{ kind: 'math', text: 'x' }, { kind: 'math', text: 'x' }, { kind: 'math', text: 'y' }],
+      [{ kind: 'divider' }, { kind: 'divider' }, { kind: 'paragraph', text: [] }],
+    ]
+    const save = async (ops: DraftAuthorOp[], body: DraftBlockBody, rev = 2, merged: string[] = []) => {
+      const request = generateUuidV7()
+      vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({
+        status: 'saved', target, expected: 1, request, next_request_id: generateUuidV7(), rev, merged,
+        blocks: [{ ...makeBlock(id, '', rev), body }],
+      })))
+      const answer = await saveArtifactDraft(ART_ID, { target, request, expected: 1, ops })
+      return answer.ok && answer.value.status === 'saved'
+    }
+    try {
+      for (const [body, kept, different] of cases) {
+        const insert: DraftAuthorOp = { op: 'insert', id, body, at: { parent: null, after: null } }
+        expect(await save([insert], kept), kept.kind).toBe(true)
+        expect(await save([insert], different), kept.kind).toBe(false)
+      }
+      const update: DraftAuthorOp = { op: 'update', id, body: { kind: 'paragraph', text: 'alpha' } }
+      const merged: DraftBlockBody = { kind: 'paragraph', text: b }
+      expect(await save([update], merged, 3)).toBe(false)
+      expect(await save([update], merged, 2, [id])).toBe(false)
+      expect(await save([update], merged, 3, [id])).toBe(true)
+      const insert: DraftAuthorOp = { op: 'insert', id, body: { kind: 'divider' }, at: { parent: null, after: null } }
+      expect(await save([insert, update], merged, 3, [id])).toBe(false)
+      expect(await save([insert, update], { kind: 'paragraph', text: a })).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('decodes conflict save results with diff3 hunks and resolves choices cleanly', () => {

@@ -11,6 +11,7 @@ import { isArtifactFormat, type ArtifactFormat } from './artifact-format'
 import type { ObserverFrame } from '../core/observer'
 import { type ApiError, apiGet, apiMutate, decodeFailed } from '../core/transport'
 import { confirmDiscussion, type DiscussionSubmission } from './draft-discussion-receipt'
+import { confirmsAuthorBody, inlineSpansToText } from './draft-block-content'
 import { err, ok, type Result } from '../lib/result'
 import {
   DOCUMENT_RENDERER_SETUP_COMMAND,
@@ -321,9 +322,7 @@ export type DraftDiscussionCommand =
 
 // ── Inline & Block Markdown helpers ───────────────────────────────────────
 
-export function inlineSpansToText(spans: readonly InlineSpan[]): string {
-  return spans.map((s) => (s.kind === 'mention' ? `@${s.keeper}` : s.text)).join('')
-}
+export { inlineSpansToText }
 
 /**
  * Escapes `\` and `|` inside a Markdown table cell for lossless editor
@@ -1315,17 +1314,27 @@ function confirmsSave(
   // Deleted blocks have no replacement body. Only updates can be auto-merged.
   const survivors = new Set<string>()
   const parents = new Map<string, string | null>()
+  const bodies = new Map<string, unknown>()
   const updates = new Set<string>()
+  const inserted = new Set<string>()
   for (const op of submitted.ops) {
     if (op.op === 'delete') survivors.delete(op.id)
     else survivors.add(op.id)
     if (op.op === 'insert' || op.op === 'move') parents.set(op.id, op.at.parent)
+    if (op.op === 'insert' || op.op === 'update') bodies.set(op.id, op.body)
     if (op.op === 'update') updates.add(op.id)
+    if (op.op === 'insert') inserted.add(op.id)
   }
+  // Artifact_draft merges only an existing block updated after the base
+  // revision. This commit itself advances the file by one.
+  const merged = new Set(receipt.merged)
+  if (merged.size > 0 && receipt.rev <= submitted.expected + 1) return false
   return receipt.blocks.length === survivors.size
     && receipt.blocks.every(block => survivors.has(block.id)
-      && (!parents.has(block.id) || block.parent === parents.get(block.id)))
-    && receipt.merged.every(id => updates.has(id))
+      && (!parents.has(block.id) || block.parent === parents.get(block.id))
+      && (merged.has(block.id)
+        ? updates.has(block.id) && !inserted.has(block.id)
+        : !bodies.has(block.id) || confirmsAuthorBody(bodies.get(block.id), block.body)))
 }
 
 function matchesRefusal(status: number | null, result: DraftSaveResult, submitted: DraftSaveCommand): boolean {

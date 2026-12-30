@@ -1346,13 +1346,14 @@ let test_board_receipts () =
       Alcotest.(check bool) "draft needs the same completed post" true (Result.is_error (posting body)))
     [ `Assoc [ "ok", `Bool true ]; receipt tool (posted "Other");
       receipt ~ok:false tool (posted "Body"); receipt ~state:"deferred" tool (posted "Body") ];
-  let failure disposition = receipt ~ok:false ~state:"failed"
-      ~extra:[ "effect_disposition", `String disposition ] tool
-      (`Assoc [ "committed_post_id", `String "stored" ]) in
-  Alcotest.(check bool) "a response error distinguishes a proven commit from an unknown outcome" true
-    (post_after_error (failure "proven_post_effect") = Ok (Committed_without_reply "stored")
-     && post_after_error (failure "effect_outcome_unknown") = Ok Publication_unknown
-     && Result.is_error (post_after_error (failure "before_effect")));
+  let failure disposition data = receipt ~ok:false ~state:"failed"
+      ~extra:[ "effect_disposition", `String disposition ] tool data in
+  let committed = `Assoc [ "committed_post_id", `String "stored" ] in
+  Alcotest.(check bool) "only a proven commit survives a response error" true
+    (post_after_error (failure "proven_post_effect" committed)
+       = Ok (Post_confirmed (Committed_without_reply "stored"))
+     && post_after_error (failure "effect_outcome_unknown" `Null) = Ok Post_unconfirmed
+     && Result.is_error (post_after_error (failure "proven_pre_effect" `Null)));
   let reply = comment ~post_id:"p" ~parent_id:(Some "reply-to") ~content:"comment" in
   let replied target parent text =
     receipt "masc_board_comment" (saved [ "post_id", `String target; "parent_id", parent;

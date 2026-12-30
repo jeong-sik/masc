@@ -1187,7 +1187,7 @@ let test_board_closes_during_reply () =
   let unknown_post, _ = Update.step ~now:t2 posted (Msg.Http_reply {
     epoch = posted.epoch;
     reply = Msg.Reply_board_create { modal_submission_id = 0;
-      result = Ok Wire_board_mutation.Publication_unknown } }) in
+      result = Ok Wire_board_mutation.Post_unconfirmed } }) in
   Alcotest.(check bool) "a server-reported unknown publication is a warning" true (warned unknown_post);
   Alcotest.(check (list string)) "a refused reply reads its own post once"
     [closed.id] (thread_reads reads);

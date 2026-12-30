@@ -269,28 +269,29 @@ let author ~now ~post_id ~modal_submission_id result (m : Model.t) =
   in
   next, reads @ commands
 
-let comment ~now ~post_id ~modal_submission_id result m =
-  let settled =
-    settle_if_pending Comment ~post_id ~modal_submission_id
-      (result |> Result.map (fun _ -> ()) |> Result.map_error Msg.http_error_detail) m
-  in
-  let m = Option.value ~default:m settled in
+let comment ~now ~post_id ~modal_submission_id result (m : Model.t) =
   match result with
   | Ok receipt ->
+      let m = settle_form Comment ~post_id ~modal_submission_id (Ok ()) m in
       let level, notice = Update_action_ack.publication_notice
           (Say.make ~ko:"댓글이 등록되었습니다" ~en:"Comment posted") receipt in
       let next = Model.with_toast ~now ~level notice m in
       next, [refresh_thread ~post_id next; refresh_feed next]
   | Error err ->
-      let next, cmds = failed ~now ~context:(Say.make ~ko:"댓글 등록" ~en:"Board comment") err m in
-      let failure =
+      let level, notice, detail =
         match Msg.write_outcome err with
-        | Msg.Write_refused -> next, cmds
+        | Msg.Write_refused -> Model.Toast_error, Msg.http_error_summary err, Msg.http_error_detail err
         | Msg.Write_unknown ->
-            let notice = Say.make ~ko:"댓글 등록 미확인 · 다시 올리기 전에 댓글 목록을 확인하세요"
+            let notice = Say.make ~ko:"댓글 등록 미확인 · 다시 보내기 전에 댓글을 확인하세요"
                 ~en:"Comment unconfirmed · check the thread before resubmitting" in
-            Model.with_toast ~now ~level:Model.Toast_warning notice next, cmds
+            Model.Toast_warning, notice, Say.resolve m.lang notice
       in
+      let settled = settle_if_pending Comment ~post_id ~modal_submission_id (Error detail) m in
+      let next, cmds =
+        Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+          ~context:(Say.make ~ko:"댓글 등록" ~en:"Board comment") err (Option.value ~default:m settled)
+      in
+      let failure = Model.with_toast ~now ~level notice next, cmds in
       (* A generic refusal cannot tell us whether the post has closed.
          Only the current submission can request a read for its draft. *)
       match settled, err with

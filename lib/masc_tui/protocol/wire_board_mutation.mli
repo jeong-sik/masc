@@ -3,7 +3,8 @@
 type publication =
   | Published of { id : string; unresolved : string list }
   | Committed_without_reply of string
-  | Publication_unknown
+
+type post_outcome = Post_confirmed of publication | Post_unconfirmed
 
 type vote = Recorded | Already_voted
 
@@ -13,7 +14,8 @@ val post :
   title:string -> body:string -> hearth:string option -> attachment_ids:string list ->
   Yojson.Safe.t -> (publication, string) result
 
-val post_after_error : Yojson.Safe.t -> (publication, string) result
+(** HTTP 400 can follow a commit, or leave the write indeterminate. *)
+val post_after_error : Yojson.Safe.t -> (post_outcome, string) result
 
 val comment :
   post_id:string -> content:string -> parent_id:string option ->

@@ -210,10 +210,6 @@ let submitted_modal ~modal_submission_id ~accept (m : Model.t) =
     then Some modal.kind
     else None)
 
-let publication_unknown_notice =
-  Say.make ~ko:"게시 결과 미확인 · 다시 올리기 전에 게시판을 확인하세요"
-    ~en:"Publication unconfirmed · check the board before resubmitting"
-
 let publication_notice label (receipt : Masc_tui_protocol.Wire_board_mutation.publication) =
   match receipt with
   | Published { unresolved = []; _ } -> Model.Toast_success, label
@@ -223,7 +219,6 @@ let publication_notice label (receipt : Masc_tui_protocol.Wire_board_mutation.pu
       let notice = Say.make ~ko:("알림 대상 찾지 못함 · " ^ names)
           ~en:("Unresolved recipients · " ^ names) in
       Model.Toast_warning, Say.concat ~sep:" · " [ label; notice ]
-  | Publication_unknown -> Model.Toast_warning, publication_unknown_notice
   | Committed_without_reply id ->
       let id = Text_util.sanitize_single_line id in
       Model.Toast_warning,
@@ -236,27 +231,32 @@ let board_create ~now ~modal_submission_id result m =
       Nav.equal_inline_action_kind kind Nav.Board_new_post
       || Nav.equal_inline_action_kind kind Nav.Board_goal_proposal)
   in
+  let label = Say.make ~ko:"게시글 작성" ~en:"Board post" in
   let ack_scope = Msg.Ack_close_modal_and_refresh in
+  let unconfirmed (next : Model.t) cmds =
+    let notice = Say.make ~ko:"게시 결과 미확인 · 다시 올리기 전에 게시판을 확인하세요"
+        ~en:"Publication unconfirmed · check the board before resubmitting" in
+    let inline_modal = Option.map (fun (modal : Model.inline_modal_state) ->
+      if ack_matches_modal ~for_modal modal then
+        { modal with submitting = false; error = Some (Say.resolve next.lang notice) }
+      else modal) next.inline_modal in
+    Model.with_toast ~now ~level:Model.Toast_warning notice { next with inline_modal }, cmds
+  in
   match result with
-  | Ok Masc_tui_protocol.Wire_board_mutation.Publication_unknown ->
-      let inline_modal = Option.map (fun (modal : Model.inline_modal_state) ->
-        if ack_matches_modal ~for_modal modal then
-          { modal with submitting = false;
-            error = Some "Publication unconfirmed. Check the board before resubmitting." }
-        else modal) m.inline_modal in
-      Model.with_toast ~now ~level:Model.Toast_warning publication_unknown_notice
-        { m with inline_modal }, []
-  | Ok receipt ->
+  | Ok (Masc_tui_protocol.Wire_board_mutation.Post_confirmed receipt) ->
       let level, label = publication_notice
           (Say.make ~ko:"게시글 작성 완료" ~en:"Board post created") receipt in
       apply_with_level ~level ~now ~label ~ack_scope ~for_modal (Ok ()) m
+  | Ok Post_unconfirmed -> unconfirmed m []
   | Error err ->
-      let label = Say.make ~ko:"게시글 작성" ~en:"Board post" in
-      let next, cmds = apply ~now ~label ~ack_scope ~for_modal (Error err) m in
       (match Msg.write_outcome err with
-       | Msg.Write_refused -> next, cmds
+       | Msg.Write_refused -> apply ~now ~label ~ack_scope ~for_modal (Error err) m
        | Msg.Write_unknown ->
-           Model.with_toast ~now ~level:Model.Toast_warning publication_unknown_notice next, cmds)
+           let next, cmds =
+             Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+               ~context:label err m
+           in
+           unconfirmed next cmds)
 
 let numbered_mcp ~now ~modal_submission_id ~kind ~label result m =
   let for_modal =

@@ -15,7 +15,7 @@ val publication_notice :
 
 val board_create :
   now:Clock.Mono.t -> modal_submission_id:int ->
-  (Masc_tui_protocol.Wire_board_mutation.publication, Msg.http_error) result ->
+  (Masc_tui_protocol.Wire_board_mutation.post_outcome, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 (** Only the form that issued this POST can close or display its retry error. *)
 

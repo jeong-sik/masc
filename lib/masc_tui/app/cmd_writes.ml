@@ -243,7 +243,8 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
            say (Reply_board_direct { modal_submission_id; result }))
   | Post_board_create { modal_submission_id; title; body; hearth; attachment_ids } ->
       let result = read_refusals
-          (Wire_board_mutation.post ~title ~body ~hearth ~attachment_ids)
+          (fun json -> Wire_board_mutation.post ~title ~body ~hearth ~attachment_ids json
+                       |> Result.map (fun receipt -> Wire_board_mutation.Post_confirmed receipt))
           ~refusal:(function 400 -> Some Wire_board_mutation.post_after_error | _ -> None)
       in
       say (Reply_board_create { modal_submission_id; result })

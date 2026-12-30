@@ -5,12 +5,12 @@ open Masc_tui_store
 
 (* Exercise the real POST, its decoder and the ordered update. The fixture
    replies locally and never contacts a Keeper. *)
-let with_writes run =
+let with_writes ?(status = 200) run =
   let responses = ref (`Null : Yojson.Safe.t) in
   let posts = ref [] in
   let exchange ~meth ~path ~request_body =
     posts := (meth, path, Yojson.Safe.from_string request_body) :: !posts;
-    Some (200, !responses)
+    Some (status, !responses)
   in
   Test_app_fixture.with_loopback_exchange ~exchange @@ fun clock bus exec ->
   let rec receive () =

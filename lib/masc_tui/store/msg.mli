@@ -290,7 +290,7 @@ type http_reply =
       modal_submission_id : int;
       result : (Wire_board.Direct.receipt, http_error) result;
     }
-  | Reply_board_create of { modal_submission_id : int; result : (Wire_board_mutation.publication, http_error) result }
+  | Reply_board_create of { modal_submission_id : int; result : (Wire_board_mutation.post_outcome, http_error) result }
   | Reply_goal_measure of {
       modal_submission_id : int;
       target : Nav.goal_measure_target;

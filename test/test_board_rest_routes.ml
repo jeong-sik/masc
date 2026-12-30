@@ -961,9 +961,9 @@ let test_board_write_routes_reject_foreign_workspace () =
    | Ok None -> ()
    | Ok (Some _) -> fail "refused workspace changed the comment vote"
    | Error error -> fail (Masc.Board.show_board_error error));
-  List.iter (fun (path, status, fields) ->
-    let actual, response = post path current fields in
-    check int (path ^ " accepts matching workspace") status actual;
+  List.iter (fun (endpoint, status, fields) ->
+    let actual, response = post endpoint current fields in
+    check int (endpoint ^ " accepts matching workspace") status actual;
     let open Yojson.Safe.Util in
     let result = member "result" response in
     check string "successful handler completed" "completed"
@@ -991,7 +991,7 @@ let test_board_write_routes_reject_foreign_workspace () =
           check bool "only the first vote changes the score" changed (vote |> member "changed" |> to_bool)
         in
         voted true response;
-        let again, duplicate = post path current fields in
+        let again, duplicate = post endpoint current fields in
         check int "repeating the same vote is idempotent" 200 again;
         voted false duplicate
     | name -> fail ("unexpected tool " ^ name)) writes;

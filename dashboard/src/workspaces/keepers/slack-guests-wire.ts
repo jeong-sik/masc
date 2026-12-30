@@ -80,6 +80,7 @@ export interface SlackGuests {
   readonly formerGuests: readonly SlackFormerGuest[]
   /** How many there are, which an unregistered owner reads too. */
   readonly formerGuestCount: number
+  /** The one let in last comes first. */
   readonly grants: readonly SlackGuestGrant[]
   /** Null when the server could not read them, which is not the same as none. */
   readonly invitations: readonly SlackInvitation[] | null
@@ -259,7 +260,7 @@ export function decodeSlackGuests(raw: unknown): SlackGuests {
       ? row.display_name.trim() || null
       : null
     return { grantId, ...account(row), displayName, letInAtMs: instant(row.let_in_at_ms), revocationPending: row.revocation_pending }
-  })
+  }).sort((a, b) => b.letInAtMs - a.letInAtMs)
   const formerGuests = raw.former_guests === undefined ? [] : decodeFormerGuests(raw.former_guests)
   const formerGuestCount = raw.former_guest_count ?? 0
   if (typeof formerGuestCount !== 'number' || !Number.isSafeInteger(formerGuestCount) || formerGuestCount < 0) {

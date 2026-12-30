@@ -1,8 +1,8 @@
 /**
  * The marks of a Keeper's attached outside services: one small glyph per service.
  *
- * A service that is switched off for the Keeper is dimmed, and one whose state the server could not read
- * is drawn in the warning tone. Pointing at a mark names the service and its state. With more services
+ * A mark has its service's colour. A service that is switched off for the Keeper is dimmed, and one whose state
+ * the server could not read is drawn in the warning tone with a ring around it. Pointing at a mark names the service and its state. With more services
  * than slots the last slot counts the rest, and takes the warning tone when one of them is unreadable.
  *
  * With `href` the marks are one link to the page that connects them. A roster row is itself a control,
@@ -57,7 +57,8 @@ export function KeeperIdentityChips({ connections, slots, size = 'sm', href }: K
           data-state=${connection.state.kind}
           title=${identityConnectionSays(connection)}
         >
-          <${IdentityMark} providerId=${connection.providerId} providerLabel=${connection.providerLabel} />
+          <${IdentityMark} brand=${connection.state.kind === 'unreadable' ? undefined : 'ink'}
+            providerId=${connection.providerId} providerLabel=${connection.providerLabel} />
         </span>
       `)}
       ${folded.length > 0 && html`

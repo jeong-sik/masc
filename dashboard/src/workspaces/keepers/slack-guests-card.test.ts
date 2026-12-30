@@ -134,6 +134,16 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
     expect(view.container.querySelectorAll('[data-action="revoke"]')).toHaveLength(2)
   })
 
+  it('lists the guest who was let in last first', async () => {
+    guestServer({ grants: [
+      { ...PERSON, let_in_at_ms: 2 },
+      { ...PERSON, grant_id: 'guest-b', slack_user_id: 'U0BBB', let_in_at_ms: 1 },
+      { ...PERSON, grant_id: 'guest-c', slack_user_id: 'U0CCC', let_in_at_ms: 3 },
+    ] })
+    const view = render(html`<${SlackGuestsCard} route=${cardRoute} keeperName="sangsu" />`)
+    await waitFor(() => expect(view.getAllByText(/^U0(AAA|BBB|CCC)$/).map(id => id.textContent)).toEqual(['U0CCC', 'U0AAA', 'U0BBB']))
+  })
+
   it('says who the owner, the guests and the members of the channel list are, beside their IDs', async () => {
     const { changed } = watchChanges()
     const profiles = vi.fn(() => jsonResp({ profiles: [

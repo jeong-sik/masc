@@ -1,4 +1,5 @@
 .lk-card, .lk-words {
+  color-scheme: dark;
   background-image: linear-gradient(110deg, color-mix(in oklab, var(--lk-accent) 7%, transparent), transparent 47%);
   border: 1px solid color-mix(in oklab, var(--lk-accent) 70%, var(--lk-ground));
   border-radius: var(--r-1);

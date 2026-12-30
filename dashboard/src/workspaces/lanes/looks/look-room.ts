@@ -171,7 +171,7 @@ export function LookRoom(props: LookRoomProps) {
     ${line !== null && html`<p className="lk-line" role="status" data-testid="lanes-look-line" title=${line.title || undefined}>${line.text}</p>`}
     ${keepers === null
       // A look counts the Keepers it is given. Before they are read it would say that there are none.
-      ? html`<div className="lk-frame" style=${dressOf(LOOKS[props.look])}></div>`
+      ? html`<div className="lk-frame" style=${dressOf(LOOKS[props.look], props.look)}></div>`
       : html`<${OpenRoom} ...${props} keepers=${keepers} asks=${asks} clock=${clock} nowSec=${nowSec} known=${known} />`}
   `
 }

@@ -7,16 +7,30 @@
 }
 
 .lk-ask .wk-section {
-  gap: var(--sp-3);
-  padding: 0;
+  gap: var(--sp-4);
+  padding: var(--sp-2);
+  margin: calc(-1 * var(--sp-2));
   border: 0;
+  border-radius: var(--radius-md);
   background: none;
+}
+
+.lk-ask .wk-section:focus-visible {
+  outline: 2px solid var(--lk-accent);
+  outline-offset: -2px;
 }
 
 .lk-ask .wk-section-head {
   justify-content: flex-start;
   color: var(--lk-soft);
   font-size: var(--fs-12);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.lk-ask .wk-section-head strong {
+  font: inherit;
+  color: inherit;
 }
 
 .lk-ask .wk-badge {
@@ -31,14 +45,16 @@
   display: none;
 }
 
-.lk-ask .wk-section > div > .wk-prose {
-  font-size: var(--fs-16);
-  font-weight: 600;
-  line-height: 1.5;
+.lk-ask .wk-section > div > .wk-prose,
+.lk-ask .wk-section > .wk-prose {
+  font-size: var(--font-size-md);
+  font-weight: 500;
+  line-height: 1.7;
 }
 
-.lk-ask[data-single] .wk-section > div > .wk-prose {
-  font-size: var(--fs-20);
+.lk-ask[data-single] .wk-section > div > .wk-prose,
+.lk-ask[data-single] .wk-section > .wk-prose {
+  font-size: var(--fs-16);
 }
 
 .lk-ask .wk-chips {
@@ -115,6 +131,10 @@
   position: relative;
   z-index: 1;
   color: inherit;
+}
+
+.lk-ask .wk-field {
+  gap: var(--sp-2);
 }
 
 .lk-ask .wk-field label {

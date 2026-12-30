@@ -1,0 +1,113 @@
+{
+  "base": "a062ca31f749c177b4c87447fd2661ad15c4dfe2",
+  "head": "d99db45d636f25c38427dd8413e5d73ebc0db3a9",
+  "files": {
+    "studio-web/piano-roll.mjs": {
+      "base": "162def0b864a115787845a9f3bd6837e3243610c",
+      "change": "5b09e4ac4d60ba0f5393c6ebdc20a43d22b8f248",
+      "table": [
+        [
+          906,
+          1
+        ],
+        [
+          621,
+          1,
+          "    band.hidden = !painted || !loop || loop.endTick <= state.first || loop.startTick >= end"
+        ]
+      ]
+    },
+    "studio-web/roll-readout.css": {
+      "base": "b6dc708c8dc4065b55bb21887e79a64e9fa078de",
+      "change": "fcd4a9159ddd5e0399d3801a7c49d800ec7efcde",
+      "table": [
+        [
+          56,
+          5
+        ],
+        [
+          0,
+          10
+        ]
+      ]
+    },
+    "studio-web/roll-readout.mjs": {
+      "base": "cbb70f86096b33533c5523e9894b7dc3b1f1619b",
+      "change": "2733eafe985a689ded1a9ef971965c1404f9e49a",
+      "table": [
+        [
+          137,
+          1,
+          "      else selection(state)"
+        ],
+        [
+          132,
+          1,
+          "    loop(state, range, moving) {",
+          "      if (!range) return show(state, '눈금자', null, moving",
+          "        ? '곡 안에서 한 칸 이상 끌어 주세요' : '클릭해 이동 · 끌어서 A–B 반복')",
+          "      label(moving ? '반복 설정' : '반복 구간')",
+          "      writeLabel(key, 'A ' + position(state, range.startTick))",
+          "      writeLabel(when, 'B ' + position(state, range.endTick))",
+          "      writeLabel(length, '')",
+          "      writeLabel(strength, '')",
+          "      writeLabel(hint, moving ? '놓아서 설정 · Esc 취소' : '끌어서 변경 · L 해제')",
+          "    },"
+        ],
+        [
+          125,
+          1,
+          "    const help = !state.writable ? '원본 트랙 · 새 파트에서 편집할 수 있습니다'"
+        ],
+        [
+          123,
+          1
+        ],
+        [
+          111,
+          10
+        ],
+        [
+          109,
+          1
+        ],
+        [
+          87,
+          2,
+          "  function label(action, edit = false) {"
+        ]
+      ]
+    },
+    "studio-web/studio.mjs": {
+      "base": "b51c6257a3168e0641f25e0730c3d7aa432fca9e",
+      "change": "c18efffa8ef97b6633b39b5b387b0260f0cf4b4e",
+      "table": [
+        [
+          1436,
+          3
+        ],
+        [
+          576,
+          1,
+          "    drawNotation()"
+        ],
+        [
+          565,
+          8,
+          "    if (fromStart && range) seek(range.startTick)",
+          "    else adjust()"
+        ],
+        [
+          490,
+          5,
+          "    if (!picked.length && (view !== 'roll' || first === page)) drawRoll()"
+        ],
+        [
+          484,
+          1,
+          "  function seek(value, follow = true) {"
+        ]
+      ]
+    }
+  }
+}

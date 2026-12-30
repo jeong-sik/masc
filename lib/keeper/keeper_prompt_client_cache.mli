@@ -7,7 +7,10 @@ type page
 
 val read_page : store:Dated_jsonl.t -> keeper:string -> (Ids.Turn_ref.t * float) list -> page
 (** One reverse scan for all requested (turn, capture timestamp) pairs.
-    A settlement that predates a new preparation cannot answer for it. *)
+    A settlement that predates a new preparation cannot answer for it.
+    Each lookup ends at its own row or the end of the requested day range.
+    Duplicate identity fields and conflicting preparation times for one
+    reference make that reading unreadable. *)
 
 val find : page -> Ids.Turn_ref.t -> t
 val page_cacheable : page -> bool

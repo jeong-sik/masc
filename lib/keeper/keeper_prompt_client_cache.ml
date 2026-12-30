@@ -164,67 +164,89 @@ let cacheable = function
   | Unreported | Unreadable | Unresolved _ | Incomplete_series | Measured _ -> true
 ;;
 
-module Turns = Map.Make (Int)
-
 type page = (string * int, t) Hashtbl.t
 
+let key_of_ref ref = Ids.Turn_ref.trace_id ref, Ids.Turn_ref.absolute_turn ref
+
 let find page ref =
-  let key = Ids.Turn_ref.trace_id ref, Ids.Turn_ref.absolute_turn ref in
-  Option.value (Hashtbl.find_opt page key) ~default:Unreported
+  Option.value (Hashtbl.find_opt page (key_of_ref ref)) ~default:Unreported
 ;;
 
 let page_cacheable page = Hashtbl.to_seq_values page |> Seq.for_all cacheable
 
+(* Only the named preparation can be settled by this row. The day file
+   orders appends. Seeing a lower turn number does not settle a missing
+   turn, and an ambiguous row cannot authorize either candidate. *)
 let read_page ~store ~keeper captures =
   let now = Time_compat.now () in
   let page = Hashtbl.create (List.length captures) in
-  let pending = Hashtbl.create 1 in
+  let pending = Hashtbl.create (List.length captures) in
+  let resolve key reading =
+    Hashtbl.remove pending key;
+    Hashtbl.replace page key reading
+  in
   let since =
     List.fold_left
       (fun since (ref, at) ->
-         let trace = Ids.Turn_ref.trace_id ref and turn = Ids.Turn_ref.absolute_turn ref in
-         if not (Float.is_finite at) || at < 0. || at > now then (
-           Hashtbl.replace page (trace, turn) (if at > now then Retry_read else Unreadable);
+         let key = key_of_ref ref in
+         if Hashtbl.mem page key
+            || Option.exists (fun old -> not (Float.equal old at)) (Hashtbl.find_opt pending key)
+         then (resolve key Unreadable; since)
+         else if not (Float.is_finite at) || at < 0. || at > now then (
+           resolve key (if at > now then Retry_read else Unreadable);
            since)
          else (
-           let turns = Option.value (Hashtbl.find_opt pending trace) ~default:Turns.empty in
-           Hashtbl.replace pending trace (Turns.add turn at turns);
+           Hashtbl.replace pending key at;
            Float.min since at))
       now captures
   in
   let gap = ref Unreported in
-  let record trace turn row =
-    match Hashtbl.find_opt pending trace with
+  let fields = ("name", `String keeper) :: Keeper_metrics_record.fields Turn in
+  let record row =
+    let values key = Keeper_metric_usage.values key row in
+    let rec identify unique = function
+      | [] -> Some unique
+      | (key, expected) :: rest ->
+        (match values key with
+         | [ value ] when Yojson.Safe.equal value expected -> identify unique rest
+         | candidates when List.exists (Yojson.Safe.equal expected) candidates ->
+           identify false rest
+         | _ -> None)
+    in
+    match identify true fields with
     | None -> ()
-    | Some turns ->
-      (* A Keeper runs one turn at a time. Only a turn row in this trace
-         closes gaps above it. Heartbeats can have older wall times. *)
-      let older, wanted, skipped = Turns.split turn turns in
-      Turns.iter (fun n _ -> Hashtbl.replace page (trace, n) !gap) skipped;
-      if Turns.is_empty older then Hashtbl.remove pending trace
-      else Hashtbl.replace pending trace older;
-      Option.iter
-        (fun captured_at ->
-           let reading =
-             match Json_util.get_float row "ts_unix" with
-             | Some at when Float.is_finite at && at >= captured_at -> of_turn row
-             | Some at when Float.is_finite at -> Unreported
-             | Some _ | None -> Unreadable
-           in
-           Hashtbl.replace page (trace, turn) reading)
-        wanted
+    | Some unique ->
+      match values "trace_id", values "keeper_turn_id" with
+      | [ `String trace ], [ `Int turn ] ->
+        let key = trace, turn in
+        Option.iter
+          (fun captured_at ->
+             let reading =
+               match unique, values "ts_unix" with
+               | true, [ `Float at ] when Float.is_finite at && at >= 0. ->
+                 if at >= captured_at then of_turn row else Unreported
+               | true, [ `Int at ] when at >= 0 ->
+                 if float_of_int at >= captured_at then of_turn row else Unreported
+               | _ -> Unreadable
+             in
+             resolve key reading)
+          (Hashtbl.find_opt pending key)
+      | [], _ | _, [] -> ()
+      | traces, turns ->
+        (* Do not pick the first duplicate, nor let a prior success for
+           any claimed identity leak through a conflicting settlement. *)
+        Hashtbl.filter_map_inplace
+          (fun ((trace, turn) as key) at ->
+             if List.mem (`String trace) traces && List.mem (`Int turn) turns then (
+               Hashtbl.replace page key Unreadable;
+               None)
+             else Some at)
+          pending
   in
   let select entry =
     (match entry with
      | Dated_jsonl.Malformed_json _ -> gap := Unreadable
-     | Dated_jsonl.Parsed row ->
-       match Keeper_metrics_record.kind_of_json row with
-       | Some Turn when Json_util.assoc_string_opt "name" row = Some keeper ->
-         (match Json_util.assoc_string_opt "trace_id" row,
-                Json_util.assoc_int_opt "keeper_turn_id" row with
-          | Some trace, Some turn -> record trace turn row
-          | None, _ | _, None -> ())
-       | Some (Turn | Heartbeat) | None -> ());
+     | Dated_jsonl.Parsed row -> record row);
     if Hashtbl.length pending = 0 then Some () else None
   in
   let rec visit = function
@@ -241,9 +263,7 @@ let read_page ~store ~keeper captures =
     with
     | Ok paths -> visit (List.rev paths)
     | Error _ -> gap := Retry_read);
-  Hashtbl.iter
-    (fun trace turns -> Turns.iter (fun turn _ -> Hashtbl.replace page (trace, turn) !gap) turns)
-    pending;
+  Hashtbl.iter (fun key _ -> Hashtbl.replace page key !gap) pending;
   page
 ;;
 

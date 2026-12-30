@@ -364,6 +364,29 @@ let test_captured_client_cache () =
     append ~trace:"other-trace" R.Turn_total (sample 123 (Some 5));
     append ~name:"other-keeper" R.Turn_total (sample 124 (Some 6));
     append ~turn:8 R.Turn_total (sample 125 (Some 7));
+    (* The lower turn is appended later, so both the one-turn lookup
+       and the reverse page walk encounter it first. *)
+    append ~turn:6 R.Turn_total (sample 42 (Some 4));
+    let ref_for absolute_turn = Ids.Turn_ref.make ~trace_id ~absolute_turn in
+    let page_for turns =
+      Client_cache.read_page ~store ~keeper (List.map (fun n -> ref_for n, captured_at) turns)
+    in
+    let result_for page n =
+      Client_cache.find page (ref_for n) |> Client_cache.to_json
+    in
+    let page = page_for [9;8;7;6] in
+    List.iter (fun (n, expected) ->
+      Alcotest.(check int) "a late lower turn does not hide a different settlement"
+        expected (result_for page n |> member "cache_read_input_tokens" |> to_int))
+      [6,4;7,75;8,7];
+    Alcotest.(check string) "a genuinely missing turn has no reading"
+      "unreported" (result_for page 9 |> member "state" |> to_string);
+    let different_times = [turn_ref,captured_at; turn_ref,captured_at -. 1.] in
+    List.iter (fun lookups ->
+      let conflicting = Client_cache.read_page ~store ~keeper lookups in
+      Alcotest.(check string) "one turn reference cannot identify two preparations"
+        "unreadable" (result_for conflicting 7 |> member "state" |> to_string))
+      [different_times; List.rev different_times];
     Dated_jsonl.append_at store ~ts:captured_at (`Assoc (Metrics.fields Heartbeat));
     let reading = read () in
     Alcotest.(check string) "the reading names its scope"
@@ -407,6 +430,21 @@ let test_captured_client_cache () =
       ; [projection ~extra:["cache_read_tokens", `Int 30] "trusted" 30]
       ; [projected; projected]; [projected; "usage_resolution", `Null]
       ; [projected; "cache_window", `Null; "cache_window", `Null] ];
+    List.iter (fun field ->
+      append ~extras:[projected] R.Turn_total settled;
+      append ~extras:[projected; field] R.Turn_total settled;
+      Alcotest.(check string) "ambiguous identity cannot expose either a new or older reading"
+        "unreadable" (read () |> member "state" |> to_string))
+      [ "schema", `String "other"; "record_kind", `String "heartbeat";
+        "name", `String "other-keeper"; "trace_id", `String "other-trace";
+        "keeper_turn_id", `Int 8; "ts_unix", `Float captured_at ];
+    append ~extras:[projected; "keeper_turn_id", `Int 8] R.Turn_total settled;
+    let page = page_for [6;7;8] in
+    List.iter (fun n ->
+      Alcotest.(check string) "a contradictory key cannot identify either turn" "unreadable"
+        (result_for page n |> member "state" |> to_string)) [7;8];
+    Alcotest.(check int) "no other turn is affected by those keys" 4
+      (result_for page 6 |> member "cache_read_input_tokens" |> to_int);
     append R.Per_request (sample 50 (Some 48));
     Alcotest.(check string) "a request cannot stand in for the client total"
       "unreported" (read () |> member "state" |> to_string);

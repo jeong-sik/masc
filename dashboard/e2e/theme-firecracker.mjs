@@ -13,7 +13,7 @@ export async function terminalFixture(page) {
       if (typeof frame !== 'string') {
         seen.keys += frame.toString()
         socket.send('written')
-        if (seen.keys === 'pwd\r') socket.send(Buffer.from('pwd\r\n/masc-work\r\n$ '))
+        if (seen.keys === 'pwd\r') socket.send(Buffer.from('pwd\r\n/masc-work/builder\r\n$ '))
         if (seen.keys.endsWith('\x03')) socket.send(Buffer.from('^C\r\n$ '))
         return
       }
@@ -34,7 +34,11 @@ export async function terminalFixture(page) {
     window.fetch = (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input), location.href)
       if (url.pathname !== '/api/v1/dashboard/execute-output/builder') return original(input, init)
-      const snapshot = { type: 'snapshot', lines: [{ seq: 1, stream: 'stdout', text: 'workspace verified' }] }
+      const snapshot = { type: 'snapshot', lines: [
+        { seq: 1, stream: 'cmd', text: 'pwd' },
+        { seq: 2, stream: 'stdout', text: '/masc-work/builder' },
+        { seq: 3, stream: 'stdout', text: 'workspace verified' },
+      ] }
       const stream = new ReadableStream({
         start(controller) {
           controller.enqueue(new TextEncoder().encode('event: snapshot\ndata: ' + JSON.stringify(snapshot) + '\n\n'))
@@ -61,6 +65,7 @@ async function exerciseTerminal({ page, size, capture, terminal, consoleView, da
     await capture(page, 'firecracker-' + size + '-terminal-' + label)
   }
   await dialog.getByText('workspace verified').waitFor()
+  assert.equal(await dialog.getByTestId('kst-host-logs-disclosure').count(), 0)
   await picture('read')
   await action('직접 입력')
   await picture('review')
@@ -75,7 +80,7 @@ async function exerciseTerminal({ page, size, capture, terminal, consoleView, da
   await rows('guest ready')
   await page.keyboard.type('pwd')
   await action('Enter')
-  await rows('/masc-work')
+  await rows('/masc-work/builder')
   await action('Ctrl+C')
   await rows('^C')
   await picture('shell')
@@ -84,8 +89,23 @@ async function exerciseTerminal({ page, size, capture, terminal, consoleView, da
   assert.equal(terminal.keys, 'pwd\r\x03')
   assert(terminal.sizes[0]?.cols > 10 && terminal.sizes[0].rows > 2)
   assert(terminal.acks >= 2)
-  await action('연결 종료')
+  if (size === 'phone') {
+    const initial = page.viewportSize()
+    await page.setViewportSize({ ...initial, height: 480 })
+    await page.waitForFunction(() => {
+      const group = document.querySelector('.fc-shell-keys')
+      return group && group.getBoundingClientRect().bottom <= window.visualViewport.height + 1
+    })
+    await picture('small')
+    assert(terminal.sizes.some(s => s.rows < terminal.sizes[0].rows))
+    await page.setViewportSize(initial)
+  }
+  await page.keyboard.press('Shift+Escape')
+  const finish = dialog.getByRole('button', { name: '연결 종료', exact: true })
+  assert(await finish.evaluate(el => el === document.activeElement))
+  await page.keyboard.press('Enter')
   await dialog.getByText('workspace verified').waitFor()
+  assert.equal(terminal.keys, 'pwd\r\x03')
   await action('터미널 닫기')
   await dialog.waitFor({ state: 'detached' })
   assert.equal(terminal.connections, 0)

@@ -16,6 +16,7 @@ type Screen = 'watch' | 'review' | 'shell'
 
 function Shell({ target, leave }: { target: Target; leave: () => void }) {
   const host = useRef<HTMLDivElement>(null)
+  const finish = useRef<HTMLButtonElement>(null)
   const channel = useRef<Connection | null>(null)
   const [status, setStatus] = useState<TerminalStatus>({ kind: 'connecting' })
   useLayoutEffect(() => {
@@ -40,7 +41,7 @@ function Shell({ target, leave }: { target: Target; leave: () => void }) {
         <span className="fc-term-mode" data-active=${ready} role="status">
           ${ready ? '직접 입력 중' : status.kind === 'connecting' ? '선택한 VM에 연결 중…' : '입력 연결 종료'}
         </span>
-        <button type="button" className="btn-ghost" onClick=${leave}>
+        <button type="button" ref=${finish} className="btn-ghost" onClick=${leave}>
           ${status.kind === 'closed' ? '출력 보기로 돌아가기' : ready ? '연결 종료' : '연결 취소'}
         </button>
       </div>
@@ -48,13 +49,20 @@ function Shell({ target, leave }: { target: Target; leave: () => void }) {
         ? html`<p className="fc-term-note">${status.reason} 입력이 자동으로 다시 전송되지는 않습니다.</p>`
         : html`
           <div className="fc-pty" ref=${host} role="group" aria-label="VM 셸"
-            onKeyDown=${(event: KeyboardEvent) => event.stopPropagation()}></div>
+            onKeyDown=${(event: KeyboardEvent) => event.stopPropagation()}
+            onKeyDownCapture=${(event: KeyboardEvent) => {
+              if (event.shiftKey && event.key === 'Escape') {
+                event.preventDefault()
+                event.stopPropagation()
+                finish.current?.focus()
+              }
+            }}></div>
           <div className="fc-term-bar">
             <div className="fc-shell-keys" role="group" aria-label="터미널 특수 키">
               ${keys.map(([label, data]) => html`<button key=${label} type="button" disabled=${!ready}
                 onClick=${() => channel.current?.key(data)}>${label}</button>`)}
             </div>
-            <small>연결 중에는 VM이 유지됩니다. 창을 닫으면 연결이 끝납니다.</small>
+            <small>연결 중에는 VM이 유지됩니다. Shift+Esc로 종료 버튼에 이동합니다.</small>
           </div>`}
     </div>
   `
@@ -85,12 +93,32 @@ interface Props {
 
 function Console({ target, guest, view, fresh, onClose }: Props) {
   const title = useId()
+  const viewport = useRef<HTMLDivElement>(null)
   const start = useRef<HTMLButtonElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
   const [screen, setScreen] = useState<Screen>('watch')
   const blocked = unavailable(view, guest, fresh)
   const leave = useCallback(() => setScreen('watch'), [])
   const previous = useRef(screen)
+  useLayoutEffect(() => {
+    const visible = window.visualViewport
+    const root = viewport.current
+    if (!visible || !root) return
+    // On phone browsers the software keyboard can cover the layout
+    // viewport. Resize the PTY along with the visible part of the screen.
+    const fit = () => {
+      if (visible.scale !== 1) return
+      root.style.setProperty('--fc-height', `${visible.height}px`)
+      root.style.setProperty('--fc-top', `${visible.offsetTop}px`)
+    }
+    fit()
+    visible.addEventListener('resize', fit)
+    visible.addEventListener('scroll', fit)
+    return () => {
+      visible.removeEventListener('resize', fit)
+      visible.removeEventListener('scroll', fit)
+    }
+  }, [])
   useEffect(() => {
     if (screen === 'review') cancel.current?.focus()
     if (screen === 'watch' && previous.current !== 'watch') start.current?.focus()
@@ -101,16 +129,15 @@ function Console({ target, guest, view, fresh, onClose }: Props) {
     return sessionEpoch.subscribe(next => { if (epoch !== next) onClose() })
   }, [onClose])
   return createPortal(html`
+    <div ref=${viewport}>
     <${DialogOverlay} labelledBy=${title} onClose=${screen === 'review' ? leave : onClose}
       overlayClass="fc-term-backdrop" panelClass="fc-term-dialog">
       <header className="fc-term-bar">
-        <div>
-          <h2 id=${title}>${target.keeper} · VM 터미널</h2>
-          <div className="fc-term-path"><span>${target.worker}</span><span aria-hidden="true">→</span>
-            <span>${guest.id ?? target.keeper}</span><code title=${target.generation}>${target.generation.slice(0, 12)}</code>
-          </div>
-        </div>
+        <h2 id=${title}>${target.keeper} · VM 터미널</h2>
         <button type="button" className="btn-ghost" onClick=${onClose} aria-label="터미널 닫기">닫기</button>
+        <div className="fc-term-path"><span>${target.worker}</span><span aria-hidden="true">→</span>
+          <span>${guest.id ?? target.keeper}</span><code title=${target.generation}>${target.generation.slice(0, 12)}</code>
+        </div>
       </header>
       ${screen === 'shell'
         ? html`<${Shell} target=${target} leave=${leave} />`
@@ -136,9 +163,10 @@ function Console({ target, guest, view, fresh, onClose }: Props) {
               </div>
               <p className="fc-term-note">Keeper가 실행한 명령의 출력입니다. 이전 VM의 기록이 포함될 수 있습니다.
                 ${blocked && html`<strong>${blocked}</strong>`}</p>
-              <${KeeperSandboxTerminal} keeperName=${target.keeper} ownership=${operator} sandboxBackend="remote_ssh" />
+              <${KeeperSandboxTerminal} keeperName=${target.keeper} ownership=${operator} inVmDialog=${true} />
             `}
-    </${DialogOverlay}>`, document.body)
+    </${DialogOverlay}>
+    </div>`, document.body)
 }
 
 export function TerminalButton({ view, guest, fresh }: {

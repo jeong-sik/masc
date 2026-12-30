@@ -67,7 +67,7 @@ type direct_line_role =
   | User of Outside_text_writer.identity list
       (** Who wrote the line ({!Keeper_surface_read.user_line_writers}). *)
   | Assistant of assistant_line
-  | Tool_call
+  | Tool_call (** One name or an ordered sequence from a single delivery. *)
   | Delegation_receipt (** A tool call with a verified lookup key. *)
 (** closed-sum role for a direct-conversation line, replacing the
     former [role_label : string]. The renderer derives the display label from
@@ -101,8 +101,10 @@ val preview_text : string -> string
     else the surface's lane label, else ["someone"]. *)
 val speaker_display : Keeper_chat_store.chat_message -> string
 
-(** The newest [limit] lines of the transcript, oldest first. Passive rows,
-    copies of addressed broadcasts and accepted user rows already supplied
+(** The newest [limit] lines of the transcript, oldest first. Contiguous
+    tool slots with verified identities in the same delivery and turn
+    share a line up to the preview byte limit, except delegations. Passive
+    rows, copies of addressed broadcasts and accepted user rows supplied
     in [current_input] are excluded before applying the limit. *)
 val recent_direct_conversation_of_messages
   :  ?current_input:Keeper_invocation_contract.direct_message

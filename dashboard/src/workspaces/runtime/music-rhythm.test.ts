@@ -730,7 +730,7 @@ it('puts played notes on the grid without joining two strikes of one key', async
   ])
 })
 
-it('records read-only and unsupported gestures while leaving the browser context menu available', async () => {
+it('records read-only and unsupported gestures, and offers what a track that is read only can do', async () => {
   const { clickNote, command, roll, field } = await editor({ ...source, kind: 'gp' })
   clickNote(68)
   pointer(roll, 'pointerup', 218, 150)
@@ -745,12 +745,13 @@ it('records read-only and unsupported gestures while leaving the browser context
   await vi.waitFor(() => expect(diagnostics()).toHaveLength(1))
   pointer(row, 'pointerdown', 30, 100)
   pointer(window, 'pointerup', 45, 140)
-  expect(row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))).toBe(true)
-  await vi.waitFor(() => expect(diagnostics()).toHaveLength(3))
+  await vi.waitFor(() => expect(diagnostics()).toHaveLength(2))
+  expect(row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))).toBe(false)
+  document.querySelector<HTMLButtonElement>('.ms-context-menu button')!.click()
+  expect(row.querySelector('[data-mix=mute]')!.getAttribute('aria-pressed')).toBe('true')
   expect(diagnostics()).toEqual([
     { op: 'record-diagnostic', event: 'note_drag', outcome: 'ignored', reason: 'read_only' },
     { op: 'record-diagnostic', event: 'track_drag', outcome: 'unsupported', reason: 'not_implemented' },
-    { op: 'record-diagnostic', event: 'context_menu', outcome: 'unsupported', reason: 'not_implemented' },
   ])
 })
 
@@ -1104,7 +1105,8 @@ it('sends the selected bars and reopens the approved take while protecting pendi
   Object.defineProperty(lane, 'setPointerCapture', { value() {} })
   pointer(lane, 'pointerdown', 112, 12)
   pointer(lane, 'pointerup', 388, 12)
-  lane.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 280 }))
+  lane.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 280 }))
+  Array.from(document.querySelectorAll<HTMLButtonElement>('.ms-context-menu button')).find(({ textContent }) => textContent!.startsWith('Keeper'))!.click()
   const panel = field('arrangePanel') as unknown as HTMLDetailsElement
   const k = (name: string) => panel.querySelector<HTMLButtonElement>('[data-k=' + name + ']')!
   // happy-dom does not dispatch the asynchronous details toggle in every version.

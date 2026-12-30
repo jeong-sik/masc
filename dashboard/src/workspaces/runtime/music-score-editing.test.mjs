@@ -380,6 +380,57 @@ it('ends the comparison where its bars become other ones, by an undo from before
   expect((await saved()).notes).toEqual({ Lead: [[0, 65, 480], [3840, 67, 480]] })
 })
 
+const rightClick = (target, at) => target.dispatchEvent(
+  new PointerEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, pointerType: 'mouse', ...at }))
+const entry = (host, name) => [...host.querySelectorAll('.ms-context-menu button')].find(button => button.firstChild.textContent === name)
+
+it('changes the note under a right click, or all picked notes when it is one of them', async () => {
+  const { host, saved } = await studio([lead([note('a', 0, 64), note('b', 480, 67), note('c', 960, 71)])])
+  const at = id => host.querySelector('[data-el=paper] [data-note-id=' + id + '] rect')
+  press(host, 'a')
+  // The browser does not open its own menu.
+  expect(rightClick(at('b'))).toBe(false)
+  entry(host, '반음 올리기').click()
+  expect(host.querySelector('.ms-context-menu').hidden).toBe(true)
+  host.querySelector('[data-el=paper]').dispatchEvent(new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', ctrlKey: true, bubbles: true }))
+  rightClick(at('c'))
+  entry(host, '길게').click()
+  expect((await saved()).notes).toEqual({ Lead: [[0, 64, 960], [480, 68, 960], [960, 71, 960]] })
+})
+
+it('pastes into the bar and the track under a right click while the song stays where it is', async () => {
+  const move = vi.fn()
+  const { host, field, bar, saved } = await studio([lead([note('a', 0, 64)]), second([])], {
+    createPlayer: () => ({ play() {}, change() {}, move, stop() {}, close() {} }),
+  })
+  bar(1)
+  field('copyNotes').click()
+  const lane = field('tracks').querySelectorAll('canvas[data-range]')[1]
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 35))
+  const before = field('seek').value
+  rightClick(lane, { clientX: 300 })
+  expect(field('seek').value).toBe(before)
+  entry(host, '붙여넣기').click()
+  expect((await saved()).notes).toEqual({ Lead: [[0, 64, 480]], Second: [[1920, 64, 480]] })
+})
+
+it('mutes the track under a right click, and lets the keyboard walk and leave the menu', async () => {
+  const { host, field } = await studio([lead([note('a', 0, 64)]), second([note('x', 0, 50)])])
+  const rows = field('tracks').querySelectorAll('.ms-track-row')
+  rightClick(rows[1])
+  entry(host, '음소거').click()
+  expect([...rows].map(row => row.querySelector('[data-mix=mute]').getAttribute('aria-pressed'))).toEqual(['false', 'true'])
+  rightClick(rows[1])
+  expect(entry(host, '음소거').getAttribute('aria-checked')).toBe('true')
+  const menu = host.querySelector('.ms-context-menu')
+  const key = name => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))
+  key('ArrowDown')
+  key('ArrowDown')
+  expect(document.activeElement).toBe(entry(host, '솔로'))
+  key('Escape')
+  expect(menu.hidden).toBe(true)
+})
+
 it('shows a button that somebody took out, also when the Studio is opened again', async () => {
   let kept = {}
   const buttons = { read: () => kept, write: chosen => { kept = chosen } }

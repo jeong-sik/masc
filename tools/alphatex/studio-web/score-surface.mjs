@@ -6,6 +6,7 @@ import { takeKeys } from './bar-takes.mjs'
 import { keyName } from './piano-roll.mjs'
 import { drumChannel } from './harmony.mjs'
 import { shifted } from './note-edits.mjs'
+import { isMenuKey, isMenuPress } from './context-menu.mjs'
 
 const constrain = (value, low, high) => Math.max(low, Math.min(value, high))
 const dragDistance = 5
@@ -296,13 +297,24 @@ export function scoreSurface(host, actions) {
     const pitch = pitchOn(instrument, target.string, fret)
     return { tick: target.tick, pitch: pitch > 127 ? openString(instrument, target.string) : pitch, string: target.string }
   }
+  // The handle at the end of a picked note can lie over the head of the next one.
+  const headBelow = ({ clientX, clientY }) =>
+    document.elementsFromPoint(clientX, clientY).map(el => el.closest('[data-note-id]')).find(Boolean)
+  const notesOf = head => head.dataset.part === 'slash'
+    ? page.compact.groups.get(Number(head.dataset.onset)) : [noteById(state.track.notes, head.dataset.noteId)]
+  // What was clicked is in view already.
+  function pickHead(notes, bar) {
+    const before = pointing
+    pointing = true
+    try { actions.pickAt({ ids: notes.map(note => note.id), startTick: bar.startTick, tick: notes[0].tick }) } finally { pointing = before }
+  }
   function selectBars(from, to) {
     actions.seek(Math.min(from, to))
     actions.selectRange(from, to)
   }
 
   on('pointerdown', e => {
-    if (e.button !== 0 || !state || state.busy || drag) return
+    if (e.button !== 0 || isMenuPress(e) || !state || state.busy || drag) return
     if (e.target === host) {
       // Let a native scrollbar own its pointer all the way through a drag.
       const rect = host.getBoundingClientRect()
@@ -324,8 +336,7 @@ export function scoreSurface(host, actions) {
     }
     const hit = e.target.closest('[data-note-id]')
     const note = hit && noteById(state.track.notes, hit.dataset.noteId)
-    const members = !note ? [] : hit.dataset.part === 'slash'
-      ? page.compact.groups.get(Number(hit.dataset.onset)) : [note]
+    const members = note ? notesOf(hit) : []
     const selected = note && members.every(n => state.picked.has(n.id))
     const notes = selected ? notesFor(state.track.notes, state.picked) : members
     const ids = selected ? [...state.picked].filter(id => id !== note.id).concat(note.id) : members.map(n => n.id)
@@ -356,7 +367,9 @@ export function scoreSurface(host, actions) {
     if (start.length) {
       const by = lengthTo(at) - endOf(start.note)
       cancel()
-      if (movedAway && by) actions.resize(start.ids, by)
+      if (movedAway) return by && actions.resize(start.ids, by)
+      const head = headBelow(e)
+      if (head) pickHead(notesOf(head), start.bar)
       return
     }
     cancel()
@@ -381,10 +394,7 @@ export function scoreSurface(host, actions) {
         return
       }
       if (start.note) {
-        if (!start.multi) {
-          actions.pickAt({ ids: start.members.map(n => n.id), startTick: start.bar.startTick, tick: start.note.tick })
-          return
-        }
+        if (!start.multi) return pickHead(start.members, start.bar)
         const picked = new Set(state.picked)
         for (const note of start.members) {
           if (start.selected) picked.delete(note.id)
@@ -412,9 +422,19 @@ export function scoreSurface(host, actions) {
     if (drag && drag.id === e.pointerId) cancel()
   })
   on('contextmenu', e => {
-    if (!actions.openRange || !state || state.busy) return
-    const at = point(e)
-    if (at && actions.openRange(at.tick)) e.preventDefault()
+    if (!state || state.busy) return
+    keepTyped()
+    cancel()
+    if (isMenuKey(e)) return actions.menu(e)
+    const grip = e.target.closest('[data-grip]'), head = grip ? headBelow(e) : e.target.closest('[data-note-id]'), at = point(e)
+    if (!head && !at) return
+    // What the pointer is on is in view already.
+    pointing = true
+    try {
+      actions.menu(e, head ? { ids: notesOf(head).map(note => note.id) }
+        : grip ? { ids: [...state.picked] }
+        : at.margin || at.part === 'ruler' ? { tick: at.bar.startTick } : placeAt(at))
+    } finally { pointing = false }
   })
   on('blur', () => {
     if (!drawing) return

@@ -4,6 +4,7 @@ import { shifted } from './note-edits.mjs'
 import { noteCandidates, notesFor } from './note-index.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
 import { rollReadout } from './roll-readout.mjs'
+import { isMenuKey, isMenuPress } from './context-menu.mjs'
 
 const RULER = 25
 // On a phone a finger presses the ruler to seek and draws a loop on it, so there it
@@ -134,7 +135,7 @@ export function observeStudioGestures(host, unsupported) {
   const trackRows = '.ms-track-row, .ms-cpr-heads li'
   let start
   function down(event) {
-    if (event.button !== 0 || !event.target?.closest?.(trackRows) || event.target.closest('button[aria-pressed], canvas[data-range]')) return
+    if (event.button !== 0 || isMenuPress(event) || !event.target?.closest?.(trackRows) || event.target.closest('button[aria-pressed], canvas[data-range]')) return
     start = { id: event.pointerId, x: event.clientX, y: event.clientY }
   }
   function up(event) {
@@ -247,6 +248,8 @@ export function arrangementView(root, ruler, palette, actions) {
     const select = button(track.name, track.name, () => actions.choose(track.id))
     const mute = button('M', track.name + ' 음소거', () => actions.mix(track.id, 'mute'))
     const solo = button('S', track.name + ' 솔로', () => actions.mix(track.id, 'solo'))
+    mute.dataset.mix = 'mute'
+    solo.dataset.mix = 'solo'
     const lane = document.createElement('div')
     lane.className = 'ms-track-lane'
     const canvas = document.createElement('canvas')
@@ -281,17 +284,17 @@ export function arrangementView(root, ruler, palette, actions) {
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
           event.preventDefault()
           actions.rangeKey(track.id, event.key === 'ArrowLeft' ? -1 : 1, event.shiftKey)
-        } else if ((event.key === 'Enter' || event.key === 'ContextMenu') && actions.rangeMenu?.(track.id)) {
+        } else if (event.key === 'Enter' && actions.rangeMenu?.(track.id)) {
           event.preventDefault()
         }
       }
-      if (actions.rangeMenu) row.oncontextmenu = event => {
-        const tick = event.target === canvas ? locate(event, canvas) : undefined
-        if (actions.rangeMenu(track.id, tick)) event.preventDefault()
+      row.oncontextmenu = event => {
+        drag = undefined
+        actions.menu(event, track.id, row, event.target === canvas ? locate(event, canvas) : undefined)
       }
     }
     canvas.onpointerdown = (e) => {
-      if (e.button !== 0 || drag) return
+      if (e.button !== 0 || isMenuPress(e) || drag) return
       const t = locate(e, canvas)
       // Let a vertical touch scroll the track list without moving the song.
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, tick: t, pending: e.pointerType === 'touch' }
@@ -717,7 +720,7 @@ export function pianoRoll(container, palette, actions) {
   }
   canvas.onpointerdown = (e) => {
     // Another finger leaves the drag alone.
-    if (!state || e.button !== 0 || drag && drag.id !== e.pointerId) return
+    if (!state || e.button !== 0 || isMenuPress(e) || drag && drag.id !== e.pointerId) return
     const grid = metrics(), p = point(e, grid), { gutter, ruler, bottom } = grid
     canvas.focus({ preventScroll: true })
     if (p.x < gutter) {
@@ -857,6 +860,16 @@ export function pianoRoll(container, palette, actions) {
   }
   canvas.onpointercancel = canvas.onlostpointercapture = (e) => {
     if (drag?.id === e.pointerId) endDrag()
+  }
+  // A finger that rests on the roll asks for the menu while it is still down.
+  canvas.oncontextmenu = e => {
+    if (!state) return
+    endDrag()
+    if (isMenuKey(e)) return actions.menu(e)
+    const grid = metrics(), p = point(e, grid)
+    if (p.x < grid.gutter) return
+    const strength = p.y >= grid.bottom, note = p.y < grid.ruler ? undefined : strength ? velocityAt(p, false, grid) : noteAt(p)
+    actions.menu(e, note ? { ids: [note.id] } : p.y < grid.ruler || strength ? { tick: p.time } : inputAt(p))
   }
   // Ordinary scroll and browser zoom belong to the surrounding page.
   // A trackpad can deliver many small deltas for a single zoom step.

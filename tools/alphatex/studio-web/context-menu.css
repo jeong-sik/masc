@@ -1,0 +1,8 @@
+.ms-context-menu { position: absolute; z-index: 7; box-sizing: border-box; min-width: 13rem; max-width: min(20rem, calc(100% - 16px)); max-height: min(100% - 16px, 100dvh - 16px); overflow: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--line-2); border-radius: 5px; background: var(--bg-2); box-shadow: var(--shadow-2); user-select: none }
+.music-studio .ms-context-menu:focus { outline: none }
+.ms-context-menu > div + div { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line-2) }
+.music-studio .ms-context-menu button { display: flex; align-items: center; gap: 14px; width: 100%; min-height: var(--ms-control); padding: 0 9px 0 22px; border: 0; background: none; text-align: start }
+.music-studio .ms-context-menu button:is(:hover, :focus-visible):not(:disabled) { background: var(--bg-4) }
+.music-studio .ms-context-menu button:focus-visible { outline-offset: -2px }
+.ms-context-menu [aria-checked=true]::before { content: '✓'; width: 0; margin-inline-start: -14px; color: var(--brass-1) }
+.ms-context-menu kbd { margin-inline-start: auto; color: var(--fg-3); font: inherit; font-size: 11px }

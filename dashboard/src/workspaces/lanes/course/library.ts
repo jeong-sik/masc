@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { html } from '../../../lib/html'
 import { patchbayCoursePath } from '../../../routes/paths'
 import { events, modules, recipes, referenceKinds, type Part, type Recipe, type Signal } from '../recipes/catalog'
@@ -59,11 +60,17 @@ export function PracticeList({ solved, filter, update, selection, compare }: {
 }) {
   const visible = findRecipes(filter)
   const { chosen, toggle, clear } = selection
+  const filters = useRef<HTMLDivElement>(null)
+  const clearSelection = () => {
+    // Both buttons and even "select all" can be disabled after clearing.
+    filters.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus()
+    clear()
+  }
   const included = visible.filter(r => chosen.has(r.id)).length
   const all = visible.length > 0 && included === visible.length
   return html`
     <div className="pc-browser">
-      <div>
+      <div ref=${filters}>
         <${RecipeFilters} filter=${filter} count=${visible.length} liveOutputs=${false}
           change=${(patch: Partial<typeof empty>) => update({ ...filter, ...patch })} />
       </div>
@@ -73,7 +80,7 @@ export function PracticeList({ solved, filter, update, selection, compare }: {
           <button type="button" className="pb-btn pb-btn--primary" disabled=${!chosen.size}
             onClick=${compare}>모듈 비교 →</button>
           <button type="button" className="pb-btn" disabled=${!chosen.size} aria-label="업무 선택 해제"
-            onClick=${clear}>해제</button>
+            onClick=${clearSelection}>해제</button>
         </div>
         <small>제목을 눌러 풀거나 여러 업무를 골라 필요한 모듈을 비교하세요. 검색을 바꿔도 선택은 유지됩니다.</small>
         <label className="pc-pick-all">

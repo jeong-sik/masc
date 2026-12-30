@@ -282,6 +282,12 @@ export async function checkCourse({ page, size, capture }) {
   assert.equal(await course.getByRole('region', { name: '외부 연동' }).count(), 1)
   await pick(button(/선택 해제하고 전체/))
   assert(await course.getByRole('checkbox', { name: '결과 대조 구현 가정' }).isChecked())
+  await pick(button(/업무를 골라 비교/))
+  await chooseJob('47', '이체 결과')
+  await course.getByTestId('recipe-search').fill('no-matching-job')
+  await button(/^업무 선택 해제$/).press('Enter')
+  assert(await course.getByTestId('recipe-search').evaluate(node => document.activeElement === node))
+  assert(await button(/모듈 비교/).isDisabled())
   assert.deepEqual(trialRequests, [])
   console.info('Patchbay course', size, 'graded a retry, preserved progress and kept example drafts local')
 }

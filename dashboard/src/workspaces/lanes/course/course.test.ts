@@ -385,6 +385,13 @@ describe('Patchbay course', () => {
     click(/^47 .* 선택 해제/)
     expect(page.queryByRole('list', { name: '선택한 업무' })).toBeNull()
     click(/업무별 실습/)
+    search('64')
+    fireEvent.click(all())
+    search('no-matching-job')
+    const clear = page.getByRole('button', { name: '업무 선택 해제' })
+    clear.focus()
+    fireEvent.click(clear)
+    expect(document.activeElement).toBe(page.getByTestId('recipe-search'))
     expect((page.getByRole('button', { name: /모듈 비교/ }) as HTMLButtonElement).disabled).toBe(true)
   })
 

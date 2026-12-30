@@ -484,6 +484,77 @@ describe('Keeper connections', () => {
     expect(writes).toHaveLength(1)
   })
 
+  it('does not let an in-flight secret write from a previous session epoch lock or delay the new epoch', async () => {
+    resetShellStateForTests()
+    resetRouterForTests('/keepers/alpha/config?section=secrets')
+    let resolveEpoch1Write!: (response: Response) => void
+    let resolveEpoch2Write!: (response: Response) => void
+    let writeCount = 0
+    let compositeReads = 0
+    const epoch2Secrets = {
+      secret_projection: {
+        error: null,
+        saved_env: [{ scope: 'keeper', name: 'WORKSPACE_TWO_KEY', source: 'file' }],
+      },
+    }
+    const view = setup((url) => {
+      if (url.endsWith('/composite')) {
+        compositeReads += 1
+        return json(compositeReads === 1 ? { secret_projection: { error: null, saved_env: [] } } : epoch2Secrets)
+      }
+      if (!url.endsWith('/secrets')) return json({ providers: [] })
+      writeCount += 1
+      return new Promise<Response>((resolve) => {
+        if (writeCount === 1) resolveEpoch1Write = resolve
+        else resolveEpoch2Write = resolve
+      })
+    })
+    const saveBtn = () => view.getByRole('button', { name: /^(시크릿 저장|저장 중…)$/ })
+    fireEvent.input(view.getByLabelText('시크릿 이름'), { target: { value: 'OLD_KEY' } })
+    fireEvent.input(view.getByLabelText('시크릿 값'), { target: { value: 'old-secret' } })
+    fireEvent.click(saveBtn())
+    expect(writeCount).toBe(1)
+
+    // Leave tab, switch session epoch (workspace change), and reopen secrets for the same Keeper name.
+    openKeeperSettings('alpha', 'services')
+    act(() => {
+      bumpSessionEpoch()
+    })
+    openKeeperSettings('alpha', 'secrets')
+
+    // New epoch card is immediately unlocked and reads its own secrets without waiting for epoch 1's write.
+    expect((view.getByLabelText('시크릿 값') as HTMLInputElement).readOnly).toBe(false)
+    expect((await view.findByRole('list', { name: '저장된 시크릿' })).textContent).toContain('WORKSPACE_TWO_KEY')
+
+    // Start a write in epoch 2; late settlement of epoch 1's write must not unlock epoch 2 or toast an error.
+    fireEvent.input(view.getByLabelText('시크릿 이름'), { target: { value: 'NEW_KEY' } })
+    fireEvent.input(view.getByLabelText('시크릿 값'), { target: { value: 'new-secret' } })
+    fireEvent.click(saveBtn())
+    expect(writeCount).toBe(2)
+    expect((view.getByLabelText('시크릿 값') as HTMLInputElement).readOnly).toBe(true)
+
+    await act(async () => {
+      resolveEpoch1Write(json({ error: { message: 'stale workspace failure' } }, 500))
+    })
+    expect((view.getByLabelText('시크릿 값') as HTMLInputElement).readOnly).toBe(true)
+    expect(shellToasts.value).toEqual([])
+
+    await act(async () => {
+      resolveEpoch2Write(json({
+        ok: true,
+        secret_projection: {
+          error: null,
+          saved_env: [
+            { scope: 'keeper', name: 'WORKSPACE_TWO_KEY', source: 'file' },
+            { scope: 'keeper', name: 'NEW_KEY', source: 'file' },
+          ],
+        },
+      }))
+    })
+    await waitFor(() => expect((view.getByLabelText('시크릿 값') as HTMLInputElement).readOnly).toBe(false))
+    expect(view.getByRole('list', { name: '저장된 시크릿' }).textContent).toContain('NEW_KEY')
+  })
+
   it('deletes a saved secret from its own row, and still can while the server refuses to give the Keeper its secrets', async () => {
     resetRouterForTests('/keepers/alpha/config?section=secrets')
     const row = (scope: string, name: string, source = 'file') => ({ scope, name, source })

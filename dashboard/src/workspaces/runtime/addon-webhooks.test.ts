@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { findNodeAtLocation, parseTree } from 'jsonc-parser'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { changeBody, type WebhookProtocol } from './addon-inputs'
 import { rackOf } from './addon-rack'
@@ -1579,5 +1579,166 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       expect(view.getByRole('alert').textContent).toContain('웹훅 연결 조회 실패')
     })
     expect(view.queryByTestId('keeper-webhooks-legacy')).toBeNull()
+  })
+
+  it('guards same-tick double submit, wipes plaintext on sessionEpoch & pagehide, exposes key a11y, and blocks key submit during pokeBusy', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-webhook-drawer' })
+    let installKeyPosts = 0
+    let keeperKeyPosts = 0
+    let keeperReads = 0
+    let resolveInstallPost!: (response: Response) => void
+    let resolveKeeperPost!: (response: Response) => void
+    let resolvePoke!: (response: Response) => void
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (url === '/graphql') {
+        return jsonResponse({ data: { laneAddonWebhookReceipts: [] } })
+      }
+      if (url === '/api/v1/lane-addons/webhook-credentials' && method === 'POST') {
+        installKeyPosts += 1
+        return new Promise<Response>((resolve) => { resolveInstallPost = resolve })
+      }
+      if (url === '/api/v1/lane-addons/webhook-poke' && method === 'POST') {
+        return new Promise<Response>((resolve) => { resolvePoke = resolve })
+      }
+      if (url === '/api/v1/keepers/maker/webhooks') {
+        keeperReads += 1
+        return jsonResponse({
+          keeper: 'maker',
+          complete: true,
+          connections: [keeperConnection('maker', 'inbound', 'standard_v1')],
+        })
+      }
+      if (url === '/api/v1/keepers/maker/webhook-credentials' && method === 'POST') {
+        keeperKeyPosts += 1
+        return new Promise<Response>((resolve) => { resolveKeeperPost = resolve })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    // 1. AddonWebhooksPanel: a11y attributes, pagehide wipe, same-tick double submit, pokeBusy lock, and epoch remount
+    const readyBinding = sampleBinding({ id: 'incoming', credentialStatus: 'ready' })
+    const panel = render(html`
+      <${AddonWebhooksPanel}
+        fileName="webhook.toml"
+        installationId="webhook"
+        runId="default"
+        inventory=${sampleInventory({ bindings: [readyBinding] })}
+        inventoryState="ready"
+        inventoryError=${null}
+        lockedReason=${null}
+        onEditDeclaration=${vi.fn(async () => true)}
+        onRefreshInventory=${vi.fn()}
+        onCredentialProvisioned=${vi.fn()}
+      />
+    `)
+
+    // Trigger WebhookReceipts load so we can observe it remount on bumpSessionEpoch()
+    await act(async () => {
+      fireEvent.click(panel.getByRole('button', { name: '영수증 조회' }))
+    })
+    await vi.waitFor(() => expect(panel.getByRole('button', { name: '영수증 새로고침' })).toBeTruthy())
+
+    fireEvent.click(panel.getByTestId('webhook-key-btn-incoming'))
+    const panelInput = panel.getByLabelText('incoming 서명 키') as HTMLInputElement
+    expect(panelInput.getAttribute('autocomplete')).toBe('new-password')
+    expect(panelInput.getAttribute('autocapitalize')).toBe('off')
+
+    const panelToggle = panel.getByRole('button', { name: '보기' })
+    expect(panelToggle.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(panelToggle)
+    expect(panel.getByRole('button', { name: '숨기기' }).getAttribute('aria-pressed')).toBe('true')
+    expect(panelInput.type).toBe('text')
+
+    fireEvent.click(panel.getByTestId('webhook-key-generate-incoming'))
+    const panelGenerated = panelInput.value
+    expect(panelGenerated.startsWith('whsec_')).toBe(true)
+
+    // pagehide wipes open key input and resets visibility
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    expect(panelInput.value).toBe('')
+    expect(panelInput.type).toBe('password')
+    expect(panel.getByRole('button', { name: '보기' }).getAttribute('aria-pressed')).toBe('false')
+
+    // pokeBusy blocks key form submission even if Enter / form submit fires
+    fireEvent.click(panel.getByTestId('webhook-key-generate-incoming'))
+    fireEvent.click(panel.getByTestId('webhook-poke-btn-incoming'))
+    fireEvent.submit(panel.getByTestId('webhook-poke-form-incoming'))
+    expect((panel.getByTestId('webhook-key-submit-incoming') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.submit(panel.getByTestId('webhook-key-form-incoming'))
+    expect(installKeyPosts).toBe(0)
+    await act(async () => {
+      resolvePoke(jsonResponse({
+        state: 'accepted',
+        installation_id: 'webhook',
+        binding_id: 'incoming',
+        port: 'received',
+        event_id: 'evt-1',
+        matched_cables: 1,
+      }))
+    })
+    await vi.waitFor(() => expect((panel.getByTestId('webhook-key-submit-incoming') as HTMLButtonElement).disabled).toBe(false))
+
+    // Same-tick double submit sends exactly 1 POST
+    const panelForm = panel.getByTestId('webhook-key-form-incoming')
+    act(() => {
+      panelForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      panelForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(installKeyPosts).toBe(1)
+
+    // bumpSessionEpoch() closes open key drawer, wipes plaintext, and remounts WebhookReceipts
+    act(() => {
+      bumpSessionEpoch()
+    })
+    await vi.waitFor(() => expect(panel.queryByTestId('webhook-key-form-incoming')).toBeNull())
+    expect(panel.container.textContent).not.toContain('whsec_')
+    expect(panel.getByRole('button', { name: '영수증 조회' })).toBeTruthy()
+    await act(async () => {
+      resolveInstallPost(jsonResponse({ state: 'provisioned', installation_id: 'webhook', binding_id: 'incoming' }))
+    })
+    panel.unmount()
+
+    // 2. KeeperWebhooksCard: generate button testid parity, a11y, pagehide, same-tick double submit, and epoch reset
+    const card = render(html`<${KeeperWebhooksCard} keeperName="maker" canManage=${true} />`)
+    const approve = await vi.waitFor(() => card.getByTestId('keeper-webhook-approve-webhook-maker:inbound'))
+    fireEvent.click(approve)
+    const keeperInput = card.getByLabelText('inbound 서명 키') as HTMLInputElement
+    expect(keeperInput.getAttribute('autocomplete')).toBe('new-password')
+    expect(keeperInput.getAttribute('autocapitalize')).toBe('off')
+    expect(card.getByRole('button', { name: '보기' }).getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(card.getByTestId('keeper-webhook-generate-webhook-maker:inbound'))
+    expect(keeperInput.value.startsWith('whsec_')).toBe(true)
+    expect(card.getByRole('button', { name: '숨기기' }).getAttribute('aria-pressed')).toBe('true')
+
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    expect(keeperInput.value).toBe('')
+    expect(keeperInput.type).toBe('password')
+
+    fireEvent.click(card.getByTestId('keeper-webhook-generate-webhook-maker:inbound'))
+    const keeperForm = card.getByTestId('keeper-webhook-form-webhook-maker:inbound')
+    act(() => {
+      keeperForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      keeperForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(keeperKeyPosts).toBe(1)
+
+    const readsBeforeBump = keeperReads
+    act(() => {
+      bumpSessionEpoch()
+    })
+    await vi.waitFor(() => expect(card.queryByTestId('keeper-webhook-form-webhook-maker:inbound')).toBeNull())
+    expect(card.container.textContent).not.toContain('whsec_')
+    await vi.waitFor(() => expect(keeperReads).toBeGreaterThan(readsBeforeBump))
+    await act(async () => {
+      resolveKeeperPost(jsonResponse({ state: 'provisioned', installation_id: 'webhook-maker', binding_id: 'inbound' }))
+    })
   })
 })

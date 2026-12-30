@@ -127,6 +127,33 @@ describe('link preview cache', () => {
     post.mockRejectedValue(new Error('network'))
     expect(await loadLinkPreview(URL)).toBeNull()
   })
+
+  it('clears cached previews and cached null failures when the session epoch advances', async () => {
+    post
+      .mockResolvedValueOnce({ previews: { [URL]: preview({ title: '첫 세션' }) }, errors: {} })
+      .mockResolvedValueOnce({ previews: { [URL]: preview({ title: '둘째 세션' }) }, errors: {} })
+
+    expect((await loadLinkPreview(URL))?.title).toBe('첫 세션')
+    expect((await loadLinkPreview(URL))?.title).toBe('첫 세션')
+    expect(post).toHaveBeenCalledTimes(1)
+
+    bumpSessionEpoch()
+    expect((await loadLinkPreview(URL))?.title).toBe('둘째 세션')
+    expect(post).toHaveBeenCalledTimes(2)
+
+    const missingUrl = 'https://example.com/previously-failed'
+    post
+      .mockResolvedValueOnce({ previews: {}, errors: { [missingUrl]: { cache_state: 'miss' } } })
+      .mockResolvedValueOnce({ previews: { [missingUrl]: preview({ url: missingUrl, title: '복구됨' }) }, errors: {} })
+
+    expect(await loadLinkPreview(missingUrl)).toBeNull()
+    expect(await loadLinkPreview(missingUrl)).toBeNull()
+    expect(post).toHaveBeenCalledTimes(3)
+
+    bumpSessionEpoch()
+    expect((await loadLinkPreview(missingUrl))?.title).toBe('복구됨')
+    expect(post).toHaveBeenCalledTimes(4)
+  })
 })
 
 describe('hydrateLinkPreviewSlots', () => {

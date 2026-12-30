@@ -9,11 +9,11 @@ import {
   type SyntheticEvent,
 } from 'react'
 import type { GateConnectorBinding, GateConnectorRow, ImessageConfig } from '../../api/schemas/gate-connectors'
-import { copyToClipboard } from '../../components/common/copyable-code'
+import { useCopyFeedback } from '../../components/common/use-copy-feedback'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
 import { html } from '../../lib/html'
-import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
+import { focusNavigationControl } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   bindRequestBody,
@@ -21,23 +21,42 @@ import {
   unbindRequestBody,
   type BindForm,
 } from '../runtime/connector-bindings'
-import { formatIsoTime } from '../runtime/types'
+import {
+  ConnectorBotTokenSection,
+  connectorCredentialBadge,
+  TELEGRAM_CREDENTIAL_BADGE_LABELS,
+  type ConnectorBotTokenCopy,
+} from './connector-bot-token-section'
 import { useConnectorSwitch } from './connector-switch'
 import {
+  collectAvailableKeepers,
+  ConnectorAuditList,
+  ConnectorKeeperPicker,
+  effectivePickedKeeper,
   useConnectorAudit,
-  type ConnectorAuditEntry,
   type ConnectorSectionProps,
 } from './connectors-shared'
-import { auditActionLabelKo, hasWhitespace } from './connector-discord-section'
 
 type SimpleConnectorKind = 'telegram' | 'imessage' | 'generic'
 type SimpleSubTab = 'bindings' | 'audit'
-type PillTone = 'ok' | 'warn' | 'bad' | 'info'
 type FeedbackBanner = { readonly kind: 'ok' | 'err'; readonly text: string }
 
-interface StatusBadge {
-  readonly label: string
-  readonly tone?: PillTone
+const TELEGRAM_BOT_TOKEN_COPY: ConnectorBotTokenCopy = {
+  cardTitle: '@BotFather 봇 토큰',
+  formTitleCreate: '+ @BotFather 봇 토큰 등록',
+  formTitleRotate: '@BotFather 봇 토큰 교체',
+  formHint: html`Telegram의 <code>@BotFather</code>에서 발급한 봇 토큰을 넣으세요.`,
+  inputLabel: 'Telegram 봇 토큰',
+  inputPlaceholder: '123456789:AA...',
+  whitespaceError: 'Telegram 봇 토큰은 공백 없이 입력해 주세요.',
+  saveFailurePrefix: 'Telegram 봇 토큰 저장 실패',
+  saveSuccessText: 'Telegram 봇 토큰을 저장했습니다.',
+  saveToast: 'Telegram 봇 토큰을 저장하고 바로 연결을 갱신했습니다.',
+  deleteConfirmAriaLabel: '저장된 Telegram 봇 토큰 삭제 확인',
+  deleteConfirmText: '저장된 Telegram 봇 토큰을 지웁니다. 환경변수에 토큰이 없으면 Telegram 연결이 끊깁니다.',
+  deleteSuccessText: '저장된 Telegram 봇 토큰 파일을 삭제했습니다.',
+  deleteToast: '저장된 Telegram 봇 토큰을 삭제했습니다.',
+  defaultSourceDesc: '설정된 Telegram 봇 토큰을 사용 중입니다.',
 }
 
 const IMESSAGE_MIN_POLL_SEC = 0.5
@@ -76,21 +95,6 @@ export function extractIMessageChatIdentifier(raw: string): string | null {
 }
 
 export { isSimpleConnectorDisabled }
-
-function telegramCredentialBadgeOf(row: GateConnectorRow): StatusBadge {
-  switch (row.credential_source) {
-    case 'file':
-      return { label: '파일 저장됨', tone: 'ok' }
-    case 'env':
-      return { label: '환경변수', tone: 'info' }
-    case 'none':
-      return { label: '미설정', tone: 'warn' }
-    case undefined:
-      return row.bot_token_present
-        ? { label: '토큰 설정됨', tone: 'ok' }
-        : { label: '미설정', tone: 'warn' }
-  }
-}
 
 function channelPlaceholderOf(kind: SimpleConnectorKind): string {
   switch (kind) {
@@ -247,47 +251,6 @@ function renderSetupGuide(
   }
 }
 
-function renderAuditList(audit: ReturnType<typeof useConnectorAudit>) {
-  if (audit.status === 'loading') {
-    return html`<div role="status" className="conn-muted">최근 변경 기록을 불러오는 중…</div>`
-  }
-  if (audit.status === 'error') {
-    return html`
-      <div role="alert" className="ap-error">
-        최근 변경 기록을 불러오지 못했습니다: ${audit.error ?? '알 수 없는 오류'}
-      </div>
-    `
-  }
-  if (audit.entries.length === 0) {
-    return html`<div className="conn-muted">기록된 변경 이력이 없습니다.</div>`
-  }
-  return html`
-    <div className="conn-row-list" data-testid="simple-audit-list">
-      ${audit.entries.map((entry: ConnectorAuditEntry, idx: number) => html`
-        <div
-          key=${`${entry.timestamp}:${entry.action}:${entry.targetId}:${idx}`}
-          className="conn-row"
-          data-testid="simple-audit-row"
-        >
-          <div className="conn-row-main">
-            <div className="conn-row-head">
-              <span className="kp-pill">${auditActionLabelKo(entry.action)}</span>
-              <strong className="mono">${entry.targetId}</strong>
-              <span>→ <strong>${entry.keeperName}</strong></span>
-              ${Boolean(entry.previousKeeper) && entry.previousKeeper !== entry.keeperName && html`
-                <span className="conn-muted">(이전: ${entry.previousKeeper})</span>
-              `}
-            </div>
-          </div>
-          <span className="conn-muted mono">
-            ${formatIsoTime(entry.timestamp)}${entry.actorName ? ` · ${entry.actorName}` : ''}
-          </span>
-        </div>
-      `)}
-    </div>
-  `
-}
-
 export function SimpleConnectorSection({
   row,
   canAdmin,
@@ -300,13 +263,10 @@ export function SimpleConnectorSection({
   const mountedRef = useRef(true)
   const inFlightRef = useRef(false)
   const mutationSeqRef = useRef(0)
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastEpochRef = useRef(epoch)
   const activeConnectorRef = useRef(row.connector_id)
   activeConnectorRef.current = row.connector_id
 
-  const tokenBusyRef = useRef(false)
-  const tokenFlightRef = useRef(0)
   const imessageBusyRef = useRef(false)
   const imessageFlightRef = useRef(0)
 
@@ -326,37 +286,13 @@ export function SimpleConnectorSection({
   )
 
   const [subTab, setSubTab] = useState<SimpleSubTab>('bindings')
-  const [lookupCopyState, setLookupCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const lookupCopy = useCopyFeedback<'lookup'>({ durationMs: 2000, recordFailure: true })
   const [channelId, setChannelId] = useState('')
   const [keeperName, setKeeperName] = useState(preselectedKeeper?.trim() ?? '')
   const [customKeeper, setCustomKeeper] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [unbindingKey, setUnbindingKey] = useState<string | null>(null)
   const [mutationError, setMutationError] = useState<string | null>(null)
-
-  // Telegram bot token state
-  const [telegramTokenInput, setTelegramTokenInput] = useState('')
-  const [showTelegramTokenForm, setShowTelegramTokenForm] = useState(false)
-  const [confirmDeleteTelegramToken, setConfirmDeleteTelegramToken] = useState(false)
-  const [telegramTokenSaving, setTelegramTokenSaving] = useState(false)
-  const [telegramTokenDeleting, setTelegramTokenDeleting] = useState(false)
-  const [telegramTokenFeedback, setTelegramTokenFeedback] = useState<FeedbackBanner | null>(null)
-  const telegramDeleteBtnRef = useRef<HTMLButtonElement>(null)
-  const restoreTelegramDeleteFocusRef = useRef(false)
-
-  useEffect(() => {
-    if (confirmDeleteTelegramToken || !restoreTelegramDeleteFocusRef.current) return
-    restoreTelegramDeleteFocusRef.current = false
-    if (telegramDeleteBtnRef.current?.isConnected) {
-      telegramDeleteBtnRef.current.focus()
-    }
-  }, [confirmDeleteTelegramToken])
-
-  const cancelTelegramDeleteConfirm = () => {
-    restoreTelegramDeleteFocusRef.current = true
-    setConfirmDeleteTelegramToken(false)
-    setTelegramTokenFeedback(null)
-  }
 
   // iMessage config form state (`imessageSelfChatGuid` is write-only so masked/env PII never round-trips)
   const [imessageReplyMode, setImessageReplyMode] = useState(serverImessageConfig.reply_mode)
@@ -382,14 +318,8 @@ export function SimpleConnectorSection({
       mountedRef.current = false
       mutationSeqRef.current += 1
       inFlightRef.current = false
-      tokenFlightRef.current += 1
-      tokenBusyRef.current = false
       imessageFlightRef.current += 1
       imessageBusyRef.current = false
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current)
-        copyTimerRef.current = null
-      }
     }
   }, [])
 
@@ -420,8 +350,6 @@ export function SimpleConnectorSection({
     const cfg = serverImessageConfigRef.current
     mutationSeqRef.current += 1
     inFlightRef.current = false
-    tokenFlightRef.current += 1
-    tokenBusyRef.current = false
     imessageFlightRef.current += 1
     imessageBusyRef.current = false
     setSubTab('bindings')
@@ -429,12 +357,6 @@ export function SimpleConnectorSection({
     setSubmitting(false)
     setUnbindingKey(null)
     setMutationError(null)
-    setTelegramTokenInput('')
-    setShowTelegramTokenForm(false)
-    setConfirmDeleteTelegramToken(false)
-    setTelegramTokenSaving(false)
-    setTelegramTokenDeleting(false)
-    setTelegramTokenFeedback(null)
     setImessageReplyMode(cfg.reply_mode)
     setImessagePollInterval(pollIntervalDraft(cfg))
     setImessageChatDbPath(cfg.chat_db_path)
@@ -461,19 +383,11 @@ export function SimpleConnectorSection({
     if (canAdmin && !epochChanged) return
     mutationSeqRef.current += 1
     inFlightRef.current = false
-    tokenFlightRef.current += 1
-    tokenBusyRef.current = false
     imessageFlightRef.current += 1
     imessageBusyRef.current = false
     setSubmitting(false)
     setUnbindingKey(null)
     setMutationError(null)
-    setTelegramTokenInput('')
-    setShowTelegramTokenForm(false)
-    setConfirmDeleteTelegramToken(false)
-    setTelegramTokenSaving(false)
-    setTelegramTokenDeleting(false)
-    setTelegramTokenFeedback(null)
     setImessageSaving(false)
     setImessageFeedback(null)
     if (epochChanged) {
@@ -490,57 +404,37 @@ export function SimpleConnectorSection({
     }
   }, [canAdmin, epoch, preselectedKeeper, serverImessageConfigKey])
 
-  useEffect(() => {
-    if (row.credential_source !== 'file') {
-      setConfirmDeleteTelegramToken(false)
-    }
-  }, [row.credential_source])
-
   const audit = useConnectorAudit(row.connector_id, refreshNonce)
   const statusBadge = simpleConnectionSummary(row)
   const visibleError = invalidReason ?? row.error.trim()
   const selfChatNote = selfChatNoteOf(row)
   const telegramTokenPresent = botTokenPresent(row)
-  const telegramCredBadge = telegramCredentialBadgeOf(row)
-  const telegramTokenBusy = telegramTokenSaving || telegramTokenDeleting
+  const telegramCredBadge = connectorCredentialBadge(row, TELEGRAM_CREDENTIAL_BADGE_LABELS)
   const bindingRows: readonly GateConnectorBinding[] =
     row.bindings?.kind === 'read' ? row.bindings.rows : []
 
-  const availableKeepers = useMemo(() => {
-    const names = new Set<string>()
-    for (const name of keeperNames) {
-      const trimmed = name.trim()
-      if (trimmed) names.add(trimmed)
-    }
-    const pre = preselectedKeeper?.trim()
-    if (pre) names.add(pre)
-    return [...names].sort((a, b) => a.localeCompare(b))
-  }, [keeperNames, preselectedKeeper])
+  const availableKeepers = useMemo(
+    () => collectAvailableKeepers(keeperNames, preselectedKeeper),
+    [keeperNames, preselectedKeeper],
+  )
 
-  const effectiveKeeperName =
-    availableKeepers.length > 0 && !customKeeper
-      ? availableKeepers.includes(keeperName)
-        ? keeperName
-        : ''
-      : keeperName
+  const effectiveKeeperName = effectivePickedKeeper(availableKeepers, keeperName, customKeeper)
 
   const extractedIMessageId = kind === 'imessage' ? extractIMessageChatIdentifier(channelId) : null
 
+  const lookupCopyState: 'idle' | 'copied' | 'failed' =
+    lookupCopy.feedback?.key === 'lookup'
+      ? (lookupCopy.feedback.ok ? 'copied' : 'failed')
+      : 'idle'
+
   const handleCopyIMessageLookup = () => {
-    void copyToClipboard(IMESSAGE_CHAT_LOOKUP_CMD).then((ok) => {
+    void lookupCopy.copy('lookup', IMESSAGE_CHAT_LOOKUP_CMD).then((ok) => {
       if (!mountedRef.current) return
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-      setLookupCopyState(ok ? 'copied' : 'failed')
       if (ok) {
         pushShellToast('읽기 전용 iMessage chat_identifier 조회 명령을 복사했습니다.', 'success')
       } else {
         pushShellToast('클립보드 복사 권한이 거부되었습니다.', 'error')
       }
-      copyTimerRef.current = setTimeout(() => {
-        copyTimerRef.current = null
-        if (!mountedRef.current) return
-        setLookupCopyState('idle')
-      }, 2000)
     })
   }
 
@@ -556,127 +450,6 @@ export function SimpleConnectorSection({
   }
   const busy = submitting || unbindingKey !== null
   const canSubmit = canAdmin && !busy && canSubmitBind(bindForm)
-
-  const handleTelegramTokenSubmit = async (ev: SyntheticEvent) => {
-    ev.preventDefault()
-    if (!canAdmin || kind !== 'telegram' || tokenBusyRef.current) return
-    const trimmed = telegramTokenInput.trim()
-    if (!trimmed || hasWhitespace(trimmed)) {
-      setTelegramTokenFeedback({ kind: 'err', text: 'Telegram 봇 토큰은 공백 없이 입력해 주세요.' })
-      return
-    }
-    const startEpoch = currentSessionEpoch()
-    const startConnectorId = row.connector_id
-    const flightId = ++tokenFlightRef.current
-    tokenBusyRef.current = true
-    setTelegramTokenSaving(true)
-    setTelegramTokenFeedback(null)
-    try {
-      const res = await apiMutate<{ readonly ok?: boolean; readonly error?: string }>(
-        'POST',
-        '/api/v1/gate/connector/telegram/credentials',
-        { bot_token: trimmed },
-      )
-      if (!isEpochCurrent(startEpoch)) return
-      const active =
-        mountedRef.current
-        && activeConnectorRef.current === startConnectorId
-        && tokenFlightRef.current === flightId
-      if (!res.ok) {
-        if (res.error.status === 503) {
-          onMutated()
-        }
-        if (!active) return
-        if (res.error.status === 503) {
-          setTelegramTokenInput('')
-        }
-        setTelegramTokenFeedback({ kind: 'err', text: `Telegram 봇 토큰 저장 실패: ${res.error.message}` })
-        return
-      }
-      if (res.value && typeof res.value === 'object' && res.value.ok === false) {
-        if (!active) return
-        const detail = typeof res.value.error === 'string' && res.value.error.trim()
-          ? res.value.error.trim()
-          : '서버가 요청을 완료하지 못했습니다.'
-        setTelegramTokenFeedback({ kind: 'err', text: `Telegram 봇 토큰 저장 실패: ${detail}` })
-        return
-      }
-      onMutated()
-      if (!active) return
-      setTelegramTokenInput('')
-      setShowTelegramTokenForm(false)
-      setConfirmDeleteTelegramToken(false)
-      setTelegramTokenFeedback({
-        kind: 'ok',
-        text: 'Telegram 봇 토큰을 저장했습니다.',
-      })
-      pushShellToast('Telegram 봇 토큰을 저장하고 바로 연결을 갱신했습니다.', 'success')
-    } finally {
-      if (
-        mountedRef.current
-        && isEpochCurrent(startEpoch)
-        && activeConnectorRef.current === startConnectorId
-        && tokenFlightRef.current === flightId
-      ) {
-        tokenBusyRef.current = false
-        setTelegramTokenSaving(false)
-      }
-    }
-  }
-
-  const handleTelegramTokenDelete = async () => {
-    if (!canAdmin || kind !== 'telegram' || tokenBusyRef.current) return
-    const startEpoch = currentSessionEpoch()
-    const startConnectorId = row.connector_id
-    const flightId = ++tokenFlightRef.current
-    tokenBusyRef.current = true
-    setTelegramTokenDeleting(true)
-    setTelegramTokenFeedback(null)
-    try {
-      const res = await apiMutate<{ readonly ok?: boolean; readonly error?: string }>(
-        'DELETE',
-        '/api/v1/gate/connector/telegram/credentials',
-        {},
-      )
-      if (!isEpochCurrent(startEpoch)) return
-      const active =
-        mountedRef.current
-        && activeConnectorRef.current === startConnectorId
-        && tokenFlightRef.current === flightId
-      if (!res.ok) {
-        if (!active) return
-        setConfirmDeleteTelegramToken(false)
-        setTelegramTokenFeedback({ kind: 'err', text: `저장된 토큰 삭제 실패: ${res.error.message}` })
-        return
-      }
-      if (res.value && typeof res.value === 'object' && res.value.ok === false) {
-        if (!active) return
-        setConfirmDeleteTelegramToken(false)
-        const detail = typeof res.value.error === 'string' && res.value.error.trim()
-          ? res.value.error.trim()
-          : '서버가 요청을 완료하지 못했습니다.'
-        setTelegramTokenFeedback({ kind: 'err', text: `저장된 토큰 삭제 실패: ${detail}` })
-        return
-      }
-      onMutated()
-      if (!active) return
-      setConfirmDeleteTelegramToken(false)
-      setTelegramTokenInput('')
-      setShowTelegramTokenForm(false)
-      setTelegramTokenFeedback({ kind: 'ok', text: '저장된 Telegram 봇 토큰 파일을 삭제했습니다.' })
-      pushShellToast('저장된 Telegram 봇 토큰을 삭제했습니다.', 'success')
-    } finally {
-      if (
-        mountedRef.current
-        && isEpochCurrent(startEpoch)
-        && activeConnectorRef.current === startConnectorId
-        && tokenFlightRef.current === flightId
-      ) {
-        tokenBusyRef.current = false
-        setTelegramTokenDeleting(false)
-      }
-    }
-  }
 
   const handleImessageConfigSubmit = async (ev: SyntheticEvent) => {
     ev.preventDefault()
@@ -889,17 +662,6 @@ export function SimpleConnectorSection({
     }
   }
 
-  let telegramSourceDesc = '설정된 Telegram 봇 토큰을 사용 중입니다.'
-  if (row.credential_source === 'file') {
-    telegramSourceDesc = '서버만 읽는 파일에 저장된 토큰을 씁니다.'
-  } else if (row.credential_source === 'env') {
-    telegramSourceDesc = '환경변수의 토큰을 씁니다. 여기서 토큰을 등록하면 등록한 것을 먼저 씁니다.'
-  }
-
-  let telegramSubmitLabel = '봇 토큰 등록'
-  if (telegramTokenSaving) telegramSubmitLabel = '저장 중…'
-  else if (telegramTokenPresent) telegramSubmitLabel = '토큰 교체'
-
   // The steps stay open for the person who can take them, until the last of them is done.
   const unset = canAdmin && !disabled && invalidReason === null
     && (kind === 'telegram' ? !telegramTokenPresent || (row.bindings?.kind === 'read' && bindingRows.length === 0) : row.imessage?.chat_db_readable === false)
@@ -946,152 +708,15 @@ export function SimpleConnectorSection({
           </div>
         `}
 
-        ${kind === 'telegram' && canAdmin && html`
-          ${telegramTokenPresent && html`
-            <div className="conn-row" data-testid="telegram-credential-card">
-              <div className="conn-row-main">
-                <div className="conn-row-head">
-                  <strong>@BotFather 봇 토큰</strong>
-                  <span className="kp-pill" data-tone=${telegramCredBadge.tone}>
-                    ${telegramCredBadge.label}
-                  </span>
-                </div>
-                <span className="conn-muted">${telegramSourceDesc}</span>
-              </div>
-              <div className="conn-row-actions">
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm"
-                  data-testid="telegram-token-rotate-toggle"
-                  aria-expanded=${showTelegramTokenForm}
-                  disabled=${telegramTokenBusy}
-                  onClick=${() => {
-                    setShowTelegramTokenForm((prev) => {
-                      if (prev) setTelegramTokenInput('')
-                      return !prev
-                    })
-                    setConfirmDeleteTelegramToken(false)
-                    setTelegramTokenFeedback(null)
-                  }}
-                >
-                  ${showTelegramTokenForm ? '닫기' : '토큰 교체'}
-                </button>
-                ${row.credential_source === 'file' && html`
-                  <button
-                    ref=${telegramDeleteBtnRef}
-                    type="button"
-                    className="btn-danger btn-sm"
-                    data-testid="telegram-token-delete-btn"
-                    disabled=${telegramTokenBusy}
-                    onClick=${() => {
-                      setConfirmDeleteTelegramToken(true)
-                      setShowTelegramTokenForm(false)
-                      setTelegramTokenInput('')
-                      setTelegramTokenFeedback(null)
-                    }}
-                  >
-                    저장된 토큰 삭제
-                  </button>
-                `}
-              </div>
-            </div>
-          `}
-
-          ${telegramTokenPresent && row.credential_source === 'file' && confirmDeleteTelegramToken && html`
-            <div
-              className="conn-confirm-bar"
-              role="region"
-              aria-label="저장된 Telegram 봇 토큰 삭제 확인"
-              data-testid="telegram-token-delete-confirm-bar"
-              onKeyDown=${(e: ReactKeyboardEvent) => {
-                if (!isDismissEscape(e) || telegramTokenBusy) return
-                e.preventDefault()
-                e.stopPropagation()
-                e.nativeEvent.stopPropagation()
-                cancelTelegramDeleteConfirm()
-              }}
-            >
-              <span className="conn-confirm-text">
-                저장된 Telegram 봇 토큰을 지웁니다. 환경변수에 토큰이 없으면 Telegram 연결이 끊깁니다.
-              </span>
-              <div className="conn-row-actions">
-                <button
-                  type="button"
-                  className="btn-danger btn-sm"
-                  data-testid="telegram-token-delete-confirm"
-                  disabled=${telegramTokenBusy}
-                  aria-busy=${telegramTokenDeleting}
-                  onClick=${() => void handleTelegramTokenDelete()}
-                >
-                  ${telegramTokenDeleting ? '삭제 중…' : '삭제 확인'}
-                </button>
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm"
-                  data-testid="telegram-token-delete-cancel"
-                  autoFocus=${true}
-                  disabled=${telegramTokenBusy}
-                  onClick=${cancelTelegramDeleteConfirm}
-                >
-                  취소
-                </button>
-              </div>
-            </div>
-          `}
-
-          ${telegramTokenFeedback !== null && html`
-            <div
-              role=${telegramTokenFeedback.kind === 'err' ? 'alert' : 'status'}
-              className=${telegramTokenFeedback.kind === 'err' ? 'ap-error' : 'conn-muted'}
-              data-testid="telegram-token-feedback"
-            >
-              ${telegramTokenFeedback.text}
-            </div>
-          `}
-
-          ${(!telegramTokenPresent || showTelegramTokenForm) && html`
-            <form
-              className="conn-form"
-              data-testid="telegram-token-form"
-              onSubmit=${(ev: SyntheticEvent) => void handleTelegramTokenSubmit(ev)}
-            >
-              <strong style=${{ fontSize: 'var(--fs-12)' }}>
-                ${telegramTokenPresent ? '@BotFather 봇 토큰 교체' : '+ @BotFather 봇 토큰 등록'}
-              </strong>
-              <p className="conn-muted">
-                Telegram의 <code>@BotFather</code>에서 발급한 봇 토큰을 넣으세요.
-              </p>
-              <div className="conn-field">
-                <label htmlFor="telegram-bot-token-input">Telegram 봇 토큰</label>
-                <input
-                  id="telegram-bot-token-input"
-                  type="password"
-                  autoComplete="new-password"
-                  spellCheck=${false}
-                  autoCapitalize="off"
-                  className="ap-input mono"
-                  aria-label="Telegram 봇 토큰"
-                  data-testid="telegram-bot-token-input"
-                  placeholder="123456789:AA..."
-                  value=${telegramTokenInput}
-                  disabled=${telegramTokenBusy}
-                  onChange=${(e: SyntheticEvent) =>
-                    setTelegramTokenInput((e.currentTarget as HTMLInputElement).value)
-                  }
-                />
-              </div>
-              <div className="conn-form-foot">
-                <button
-                  type="submit"
-                  className="btn-primary btn-sm"
-                  data-testid="telegram-token-submit"
-                  disabled=${telegramTokenBusy || telegramTokenInput.trim() === ''}
-                >
-                  ${telegramSubmitLabel}
-                </button>
-              </div>
-            </form>
-          `}
+        ${kind === 'telegram' && html`
+          <${ConnectorBotTokenSection}
+            connectorId="telegram"
+            row=${row}
+            canAdmin=${canAdmin}
+            copy=${TELEGRAM_BOT_TOKEN_COPY}
+            testIdPrefix="telegram"
+            onMutated=${onMutated}
+          />
         `}
 
         ${renderSetupGuide(kind, row.display_name, unset, handleCopyIMessageLookup, lookupCopyState)}
@@ -1430,64 +1055,15 @@ export function SimpleConnectorSection({
                   `}
                 </div>
 
-                <div className="conn-field">
-                  <div className="wka-h">
-                    <label htmlFor="simple-keeper-field">담당 Keeper</label>
-                    ${availableKeepers.length > 0 && html`
-                      <button
-                        type="button"
-                        className="btn-ghost btn-sm"
-                        data-testid="simple-keeper-custom-toggle"
-                        disabled=${busy}
-                        onClick=${() => {
-                          setCustomKeeper((prev) => {
-                            const next = !prev
-                            if (!next && !availableKeepers.includes(keeperName)) {
-                              setKeeperName('')
-                            }
-                            return next
-                          })
-                        }}
-                      >
-                        ${customKeeper ? '목록에서 선택' : '직접 입력'}
-                      </button>
-                    `}
-                  </div>
-                  ${availableKeepers.length > 0 && !customKeeper
-                    ? html`
-                        <select
-                          id="simple-keeper-field"
-                          className="ap-select"
-                          aria-label="담당 Keeper"
-                          data-testid="simple-keeper-select"
-                          value=${availableKeepers.includes(keeperName) ? keeperName : ''}
-                          disabled=${busy}
-                          onChange=${(e: SyntheticEvent) =>
-                            setKeeperName((e.currentTarget as HTMLSelectElement).value)
-                          }
-                        >
-                          <option value="">Keeper 선택…</option>
-                          ${availableKeepers.map((name) => html`
-                            <option key=${name} value=${name}>${name}</option>
-                          `)}
-                        </select>
-                      `
-                    : html`
-                        <input
-                          id="simple-keeper-field"
-                          type="text"
-                          className="ap-input"
-                          aria-label="담당 Keeper"
-                          data-testid="simple-keeper-input"
-                          placeholder="Keeper 이름 입력"
-                          value=${keeperName}
-                          disabled=${busy}
-                          onChange=${(e: SyntheticEvent) =>
-                            setKeeperName((e.currentTarget as HTMLInputElement).value)
-                          }
-                        />
-                      `}
-                </div>
+                <${ConnectorKeeperPicker}
+                  testIdPrefix="simple"
+                  availableKeepers=${availableKeepers}
+                  keeperName=${keeperName}
+                  customKeeper=${customKeeper}
+                  disabled=${busy}
+                  onKeeperNameChange=${setKeeperName}
+                  onCustomKeeperChange=${setCustomKeeper}
+                />
               </div>
 
               <div className="conn-form-foot">
@@ -1504,7 +1080,7 @@ export function SimpleConnectorSection({
           `}
         `}
 
-        ${subTab === 'audit' && renderAuditList(audit)}
+        ${subTab === 'audit' && html`<${ConnectorAuditList} audit=${audit} testIdPrefix="simple" />`}
       </div>
     </div>
   `

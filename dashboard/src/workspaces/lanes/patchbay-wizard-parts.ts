@@ -1,19 +1,9 @@
 /** The pieces more than one step of the trigger wizard draws. */
 
-import { useEffect, useEffectEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { html } from '../../lib/html'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import type { TriggerDirection } from './patchbay-wizard-draft'
-
-/** The browser can keep a page it left. `forget` empties what must not be found in it. */
-export function useForgetOnPageHide(forget: () => void): void {
-  const onHide = useEffectEvent(forget)
-  useEffect(() => {
-    const listener = () => onHide()
-    window.addEventListener('pagehide', listener)
-    return () => window.removeEventListener('pagehide', listener)
-  }, [])
-}
 
 const STEP_NAMES = ['신호 선택', '대상 설정', '결과 확인'] as const
 

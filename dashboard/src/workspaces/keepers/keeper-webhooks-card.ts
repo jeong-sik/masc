@@ -8,29 +8,27 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Webhook } from 'lucide-react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { authSession, canAccessAdmin, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { authSession, canAccessAdmin, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { addonSettingsPath, connectorTimelinePath, patchbayTriggersPath } from '../../routes/paths'
 import { copyWithToast } from '../../shell/copy-with-toast'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   fetchKeeperWebhooks,
   fullEndpointUrl,
-  generateWebhookKey,
-  parseWebhookKey,
   protocolShortLabel,
   protocolSignatureGuide,
   provisionKeeperWebhookKey,
   WEBHOOK_CREDENTIAL_STATUS_INFO,
   webhookGuide,
-  webhookKeyPrompt,
   webhookSelectionKey,
   type KeeperWebhookConnection,
   type KeeperWebhooksPayload,
   type WebhookKey,
 } from '../runtime/addon-webhooks'
+import { WebhookKeyDrawer } from '../runtime/webhook-key-drawer'
 
 export interface KeeperWebhooksCardProps {
   readonly keeperName: string
@@ -44,40 +42,29 @@ function keyTarget(keeper: string, conn: KeeperWebhookConnection) {
 
 export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
   const { keeperName, canManage } = props
+  const epoch = sessionEpoch.value
   const [payload, setPayload] = useState<KeeperWebhooksPayload | null>(null)
   const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'forbidden' | 'error'>('idle')
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const [activeKey, setActiveKey] = useState<string | null>(null)
-  const [keyInput, setKeyInput] = useState('')
-  const [keyVisible, setKeyVisible] = useState(false)
-  const [keyGenerated, setKeyGenerated] = useState(false)
   const [keyBusy, setKeyBusy] = useState(false)
-  const [keyError, setKeyError] = useState<string | null>(null)
-  const keyReasonId = useId()
-  const keyErrId = useId()
 
   const abortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
   const activeKeeperRef = useRef(keeperName)
   const canManageRef = useRef(canManage)
-  const submitGenRef = useRef(0)
   activeKeeperRef.current = keeperName
   canManageRef.current = canManage
 
   const closeKeyDrawer = useCallback(() => {
     setActiveKey(null)
-    setKeyInput('')
-    setKeyVisible(false)
-    setKeyGenerated(false)
-    setKeyError(null)
   }, [])
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      submitGenRef.current += 1
       abortRef.current?.abort()
     }
   }, [])
@@ -122,7 +109,6 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
   }, [keeperName, canManage])
 
   useEffect(() => {
-    submitGenRef.current += 1
     abortRef.current?.abort()
     closeKeyDrawer()
     setKeyBusy(false)
@@ -136,7 +122,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
     return () => {
       abortRef.current?.abort()
     }
-  }, [keeperName, canManage, load, closeKeyDrawer])
+  }, [keeperName, canManage, epoch, load, closeKeyDrawer])
 
   useEffect(() => {
     if (activeKey === null) return
@@ -156,43 +142,6 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
   const showQuickConnect = canOpenWizard && state !== 'forbidden'
   const connections = payload?.connections ?? []
   const unreadyCount = connections.filter((c) => c.credentialStatus !== 'ready').length
-
-  const handleSubmitKey = async (conn: KeeperWebhookConnection, key: WebhookKey) => {
-    if (keyBusy || activeKey !== keyTarget(keeperName, conn) || !conn.canProvision || !conn.enabled || !conn.operatorAuthority) return
-    const targetKeeper = keeperName
-    const startEpoch = currentSessionEpoch()
-    const gen = ++submitGenRef.current
-    setKeyBusy(true)
-    setKeyError(null)
-    const isStillCurrent = () =>
-      mountedRef.current
-      && activeKeeperRef.current === targetKeeper
-      && canManageRef.current
-      && submitGenRef.current === gen
-      && isEpochCurrent(startEpoch)
-    try {
-      const res = await provisionKeeperWebhookKey(targetKeeper, {
-        installationId: conn.installationId,
-        bindingId: conn.bindingId,
-        expectedSourceRevision: conn.sourceRevision,
-        key,
-      })
-      if (!isStillCurrent()) return
-      if (!res.ok) {
-        if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-        setKeyError(res.error.message)
-        if (res.error.kind === 'conflict_cas' || res.error.status === 409) {
-          void load()
-        }
-        return
-      }
-      closeKeyDrawer()
-      pushShellToast(`Keeper ${targetKeeper}의 Webhook "${conn.bindingId}" 서명 키를 승인했습니다.`, 'success')
-      void load()
-    } finally {
-      if (mountedRef.current && submitGenRef.current === gen) setKeyBusy(false)
-    }
-  }
 
   return html`
     <section className="kp-card" data-testid="keeper-webhooks-card">
@@ -256,11 +205,10 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
             ${connections.map((conn) => {
               const rowKey = `${conn.installationId}:${conn.bindingId}`
               const protoInfo = webhookGuide(conn.protocol, conn.direction)
-              const prompt = webhookKeyPrompt(protoInfo.keyMode)
               const statusInfo = WEBHOOK_CREDENTIAL_STATUS_INFO[conn.credentialStatus]
-              const isOpen = activeKey === keyTarget(keeperName, conn)
+              const target = keyTarget(keeperName, conn)
+              const isOpen = activeKey === target
               const canApproveNow = conn.canProvision && conn.enabled && conn.operatorAuthority
-              const key = keyInput !== '' ? parseWebhookKey(conn.protocol, keyInput) : null
               const fullUrl = conn.endpointPath !== null ? fullEndpointUrl(conn.endpointPath) : null
               return html`
                 <li key=${rowKey} className="rack-wh-item" data-keeper-webhook=${rowKey} data-credential-status=${conn.credentialStatus}>
@@ -314,13 +262,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                         disabled=${keyBusy}
                         onClick=${() => {
                           if (isOpen) closeKeyDrawer()
-                          else {
-                            setActiveKey(keyTarget(keeperName, conn))
-                            setKeyInput('')
-                            setKeyVisible(false)
-                            setKeyGenerated(false)
-                            setKeyError(null)
-                          }
+                          else setActiveKey(target)
                         }}
                       >${isOpen ? '닫기' : conn.credentialStatus === 'ready' ? '키 교체' : '키 승인 · 설정'}</button>
                     `}
@@ -334,76 +276,37 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                   </div>
 
                   ${isOpen && canApproveNow && html`
-                    <form
-                      className="rack-wh-key-drawer"
-                      data-testid=${`keeper-webhook-form-${rowKey}`}
-                      onSubmit=${(event: SyntheticEvent) => {
-                        event.preventDefault()
-                        if (key?.ok) void handleSubmitKey(conn, key.value)
+                    <${WebhookKeyDrawer}
+                      key=${JSON.stringify([epoch, target])}
+                      bindingId=${conn.bindingId}
+                      protocol=${conn.protocol}
+                      direction=${conn.direction}
+                      title=${`${conn.bindingId} 서명 키 승인 (Write-only)`}
+                      subtitle=${`현재 선언 리비전(${conn.sourceRevision.slice(0, 12)})에 대해 승인됩니다.`}
+                      submitLabel="키 저장 및 승인"
+                      submittingLabel="승인 중..."
+                      testIds=${{
+                        form: `keeper-webhook-form-${rowKey}`,
+                        generate: `keeper-webhook-generate-${rowKey}`,
+                        submit: `keeper-webhook-submit-${rowKey}`,
                       }}
-                    >
-                      <div className="rack-wh-key-head">
-                        <strong>${conn.bindingId} 서명 키 승인 (Write-only)</strong>
-                        <span className="rack-wh-key-note">현재 선언 리비전(${conn.sourceRevision.slice(0, 12)})에 대해 승인됩니다.</span>
-                      </div>
-                      <div className="rack-wh-key-note">${protoInfo.keyHint}</div>
-                      <div className="rack-wh-key-row">
-                        <input
-                          type=${keyVisible ? 'text' : 'password'}
-                          className="mono"
-                          autoComplete="off"
-                          spellCheck=${false}
-                          aria-label=${`${conn.bindingId} 서명 키`}
-                          aria-invalid=${key !== null && !key.ok ? 'true' : undefined}
-                          aria-describedby=${[
-                            key !== null && !key.ok ? keyReasonId : null,
-                            keyError !== null ? keyErrId : null,
-                          ].filter((id): id is string => id !== null).join(' ') || undefined}
-                          placeholder=${protoInfo.keyPlaceholder}
-                          value=${keyInput}
-                          disabled=${keyBusy}
-                          onInput=${(event: SyntheticEvent) => {
-                            setKeyInput((event.currentTarget as HTMLInputElement).value)
-                            setKeyGenerated(false)
-                            setKeyError(null)
-                          }}
-                        />
-                        <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => setKeyVisible((v) => !v)}>
-                          ${keyVisible ? '숨기기' : '보기'}
-                        </button>
-                        ${prompt.action && html`<button
-                          type="button"
-                          className="btn-ghost"
-                          disabled=${keyBusy}
-                          onClick=${() => {
-                            const generated = generateWebhookKey(conn.protocol)
-                            setKeyInput(generated)
-                            setKeyVisible(true)
-                            setKeyGenerated(true)
-                            setKeyError(null)
-                          }}
-                        >${prompt.action}</button>`}
-                        ${key?.ok && html`
-                          <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => void copyWithToast('서명 키', key.value)}>
-                            키 복사
-                          </button>
-                        `}
-                      </div>
-                      ${keyGenerated && html`
-                        <div className="rack-wh-key-note">${prompt.hint}</div>
-                      `}
-                      ${key !== null && !key.ok && html`<div id=${keyReasonId} className="rack-reason">${key.error}</div>`}
-                      ${keyError !== null && html`<div id=${keyErrId} className="ap-error" role="alert">${keyError}</div>`}
-                      <div className="rack-wh-key-foot">
-                        <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${closeKeyDrawer}>취소</button>
-                        <button
-                          type="submit"
-                          className="btn-primary"
-                          data-testid=${`keeper-webhook-submit-${rowKey}`}
-                          disabled=${keyBusy || !key?.ok}
-                        >${keyBusy ? '승인 중...' : '키 저장 및 승인'}</button>
-                      </div>
-                    </form>
+                      onProvision=${(key: WebhookKey) =>
+                        provisionKeeperWebhookKey(keeperName, {
+                          installationId: conn.installationId,
+                          bindingId: conn.bindingId,
+                          expectedSourceRevision: conn.sourceRevision,
+                          key,
+                        })
+                      }
+                      onProvisioned=${() => {
+                        closeKeyDrawer()
+                        pushShellToast(`Keeper ${keeperName}의 Webhook "${conn.bindingId}" 서명 키를 승인했습니다.`, 'success')
+                        void load()
+                      }}
+                      onConflict=${() => { void load() }}
+                      onBusyChange=${setKeyBusy}
+                      onClose=${closeKeyDrawer}
+                    />
                   `}
                 </li>
               `

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { fetchKeeperRosterRowsGql, mapRelayKeeperRosterNames } from '../../api/keeper-roster-names'
@@ -17,8 +17,10 @@ import {
 } from '../../core/auth'
 import { apiGet, type ApiError } from '../../core/transport'
 import { isDiscordSnowflake } from '../../lib/discord-wire'
+import { html } from '../../lib/html'
 import type { Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
+import { formatIsoTime } from '../runtime/types'
 
 // Slack names no person here: each Keeper's app has its own owner and invited guests.
 export type SlackTriggerPolicyMode = 'mention_or_thread' | 'mention_only' | 'all'
@@ -429,4 +431,183 @@ export async function fetchConnectorRosterApi(signal: AbortSignal): Promise<read
   const configured = await fetchConfiguredKeeperGroups(signal)
   if (!configured.ok) return null
   return [...new Set(configured.value.configuredKeeperNames.map(name => name.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b))
+}
+
+export function auditActionLabelKo(action: string): string {
+  switch (action) {
+    case 'bind':
+      return '연결'
+    case 'unbind':
+      return '연결 해제'
+    default:
+      return action
+  }
+}
+
+export interface ConnectorAuditListProps {
+  readonly audit: {
+    readonly status: 'loading' | 'ready' | 'error'
+    readonly entries: readonly ConnectorAuditEntry[]
+    readonly error: string | null
+  }
+  readonly testIdPrefix: 'discord' | 'simple'
+  readonly resolveTargetName?: (id: string) => string | undefined
+  readonly formatTargetId?: (id: string) => string
+}
+
+export function ConnectorAuditList({
+  audit,
+  testIdPrefix,
+  resolveTargetName,
+  formatTargetId,
+}: ConnectorAuditListProps): ReactElement {
+  if (audit.status === 'loading') {
+    return html`<div role="status" className="conn-muted">최근 변경 기록을 불러오는 중…</div>`
+  }
+  if (audit.status === 'error') {
+    return html`
+      <div role="alert" className="ap-error">
+        최근 변경 기록을 불러오지 못했습니다: ${audit.error ?? '알 수 없는 오류'}
+      </div>
+    `
+  }
+  if (audit.entries.length === 0) {
+    return html`<div className="conn-muted">기록된 변경 이력이 없습니다.</div>`
+  }
+  return html`
+    <div className="conn-row-list" data-testid=${`${testIdPrefix}-audit-list`}>
+      ${audit.entries.map((entry: ConnectorAuditEntry, idx: number) => {
+        const resolved = resolveTargetName?.(entry.targetId)
+        const idLabel = formatTargetId ? formatTargetId(entry.targetId) : entry.targetId
+        return html`
+          <div
+            key=${`${entry.timestamp}:${entry.action}:${entry.targetId}:${idx}`}
+            className="conn-row"
+            data-testid=${`${testIdPrefix}-audit-row`}
+          >
+            <div className="conn-row-main">
+              <div className="conn-row-head">
+                <span className="kp-pill">${auditActionLabelKo(entry.action)}</span>
+                ${resolved
+                  ? html`<strong>${resolved}</strong><span className="conn-muted mono">${idLabel}</span>`
+                  : html`<strong className="mono">${idLabel}</strong>`}
+                <span>→ <strong>${entry.keeperName}</strong></span>
+                ${Boolean(entry.previousKeeper) && entry.previousKeeper !== entry.keeperName && html`
+                  <span className="conn-muted">(이전: ${entry.previousKeeper})</span>
+                `}
+              </div>
+            </div>
+            <span className="conn-muted mono">
+              ${formatIsoTime(entry.timestamp)}${entry.actorName ? ` · ${entry.actorName}` : ''}
+            </span>
+          </div>
+        `
+      })}
+    </div>
+  `
+}
+
+export function collectAvailableKeepers(
+  keeperNames: readonly string[],
+  preselectedKeeper?: string,
+): readonly string[] {
+  const names = new Set<string>()
+  for (const name of keeperNames) {
+    const trimmed = name.trim()
+    if (trimmed) names.add(trimmed)
+  }
+  const pre = preselectedKeeper?.trim()
+  if (pre) names.add(pre)
+  return [...names].sort((a, b) => a.localeCompare(b))
+}
+
+export function effectivePickedKeeper(
+  availableKeepers: readonly string[],
+  keeperName: string,
+  customKeeper: boolean,
+): string {
+  if (availableKeepers.length > 0 && !customKeeper) {
+    return availableKeepers.includes(keeperName) ? keeperName : ''
+  }
+  return keeperName
+}
+
+export interface ConnectorKeeperPickerProps {
+  readonly testIdPrefix: 'discord' | 'simple'
+  readonly availableKeepers: readonly string[]
+  readonly keeperName: string
+  readonly customKeeper: boolean
+  readonly disabled: boolean
+  readonly onKeeperNameChange: (next: string) => void
+  readonly onCustomKeeperChange: (next: boolean) => void
+}
+
+export function ConnectorKeeperPicker({
+  testIdPrefix,
+  availableKeepers,
+  keeperName,
+  customKeeper,
+  disabled,
+  onKeeperNameChange,
+  onCustomKeeperChange,
+}: ConnectorKeeperPickerProps): ReactElement {
+  const fieldId = `${testIdPrefix}-keeper-field`
+  return html`
+    <div className="conn-field">
+      <div className="wka-h">
+        <label htmlFor=${fieldId}>담당 Keeper</label>
+        ${availableKeepers.length > 0 && html`
+          <button
+            type="button"
+            className="btn-ghost btn-sm"
+            data-testid=${`${testIdPrefix}-keeper-custom-toggle`}
+            disabled=${disabled}
+            onClick=${() => {
+              const next = !customKeeper
+              if (!next && !availableKeepers.includes(keeperName)) {
+                onKeeperNameChange('')
+              }
+              onCustomKeeperChange(next)
+            }}
+          >
+            ${customKeeper ? '목록에서 선택' : '직접 입력'}
+          </button>
+        `}
+      </div>
+      ${availableKeepers.length > 0 && !customKeeper
+        ? html`
+            <select
+              id=${fieldId}
+              className="ap-select"
+              aria-label="담당 Keeper"
+              data-testid=${`${testIdPrefix}-keeper-select`}
+              value=${availableKeepers.includes(keeperName) ? keeperName : ''}
+              disabled=${disabled}
+              onChange=${(e: SyntheticEvent) =>
+                onKeeperNameChange((e.currentTarget as HTMLSelectElement).value)
+              }
+            >
+              <option value="">Keeper 선택…</option>
+              ${availableKeepers.map((name) => html`
+                <option key=${name} value=${name}>${name}</option>
+              `)}
+            </select>
+          `
+        : html`
+            <input
+              id=${fieldId}
+              type="text"
+              className="ap-input"
+              aria-label="담당 Keeper"
+              data-testid=${`${testIdPrefix}-keeper-input`}
+              placeholder="Keeper 이름 입력"
+              value=${keeperName}
+              disabled=${disabled}
+              onChange=${(e: SyntheticEvent) =>
+                onKeeperNameChange((e.currentTarget as HTMLInputElement).value)
+              }
+            />
+          `}
+    </div>
+  `
 }

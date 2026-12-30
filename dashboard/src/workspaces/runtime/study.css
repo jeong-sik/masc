@@ -230,6 +230,7 @@
 .study-panel :is(button, input, textarea, select, summary, .study-scroll):focus-visible,
 .study-bar button:focus-visible { outline: 2px solid var(--focus); outline-offset: var(--sp-0); }
 .study-panel p.study-error, .study-error { color: var(--err-fg); }
+.study-round-issued { grid-column: 1 / -1; padding-block-start: var(--sp-1); line-height: 1.5; }
 .study-line, .study-switch, .study-steps {
   display: flex;
   align-items: center;

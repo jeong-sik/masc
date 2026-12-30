@@ -69,6 +69,7 @@ function feedback(graded, at) {
   return [
     row(address.sessions_lane, {
       session_id, opened_at: at, score, counts: { awaiting_judgment: graded ? 0 : 1, skipped: 0, void: 0 }, failure: null,
+      questions_requested: 5, posed: 2, rejected_drafts: [{ index: 1, reason: 'fixture citation' }],
     }),
     row(address.questions_lane, miss),
     row(address.questions_lane, {
@@ -361,17 +362,22 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     }
     await panel.locator('[data-verdict=awaiting_judgment]').waitFor()
     await panel.locator('.study-round .study-guide[data-pose=waiting]').waitFor()
+    const issued = panel.getByRole('note', { name: '출제 내역' })
+    await issued.waitFor()
+    assert.deepEqual((await issued.innerText()).match(/\d+/g), ['5', '2', '1'])
     await capture(page, size + '-study-waiting')
     assert.deepEqual(posts, [{ ...target, answers }])
     graded = true
     notify({ dataset: 'lane_addons', instance_id: address.instance_id })
     await panel.locator('[data-verdict=correct]').waitFor()
     await panel.locator('.study-round .study-guide[data-pose=review]').waitFor()
+    assert.deepEqual((await issued.innerText()).match(/\d+/g), ['5', '2', '1'])
     await fits(panel)
     await capture(page, size + '-study-grade')
     const roundReads = [[askId, 0], [askId, paged.round.split]]
     assert.deepEqual(paged.calls, roundReads)
     await press('전체 기록')
+    await issued.waitFor({ state: 'hidden' })
     const score = panel.getByRole('progressbar', { name: '정답 비율' }).first()
     assert.equal(await score.evaluate(el => el.value / el.max), 0.5)
     await capture(page, size + '-study-score')

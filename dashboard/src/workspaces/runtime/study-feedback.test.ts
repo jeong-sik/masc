@@ -22,7 +22,8 @@ it('reads the package score, recovery and open topics only from the named worker
   expect(results.measures).toEqual({ score: { n: 2, d: 5 }, participation: { n: 5, d: 8 }, recovery: { n: 0, d: 0 } })
   expect(results.answers.filter(entry => entry.askId === 's01-ask')).toHaveLength(3)
   expect(results.topics[0]).toMatchObject({ name: 'asks', open: 2 })
-  expect(results.rounds.get('s01')).toEqual({ score: { n: 1, d: 2 }, pending: 0, skipped: 1, voided: 1 })
+  // This session discarded an extra draft, yet posed every question it requested.
+  expect(results.rounds.get('s01')).toEqual({ score: { n: 1, d: 2 }, pending: 0, skipped: 1, voided: 1, shortfall: null })
   expect(results.review).toHaveLength(3)
   expect(results.answers.find(item => item.askId === 's02-ask')).toMatchObject({
     verdict: 'correct', expected: null, rationale: 'both are in the post',
@@ -76,6 +77,34 @@ it('waits for a published round and keeps partial results distinct from a perfec
   view.rerender(panel('s02-ask'))
   expect(pose()).toBe('done')
   expect(result().textContent).toContain('1 / 1')
+})
+
+it('shows a short round only for its own published questions without changing the grade', () => {
+  const session = (patch: Record<string, unknown>) => readStudyRows(rows.map(row => {
+    if (row.lane_id !== `${address.instance_id}/${address.sessions_lane}`
+      || !('fields' in row) || !isRecord(row.fields) || row.fields.session_id !== 's01') return row
+    return { ...row, fields: { ...row.fields, ...patch } }
+  }), address)
+  const short = session({ questions_requested: 5, rejected_drafts: [{ index: 0, reason: 'private reference' }] })
+  expect(short.rounds.get('s01')?.shortfall).toEqual({ requested: 5, posed: 3, rejected: 1 })
+  const panel = (data: typeof short, ask = 's01-ask') =>
+    html`<${StudyFeedback} data=${data} askId=${ask} onLeave=${vi.fn()} />`
+  const view = render(panel(short))
+  const notice = () => view.queryByRole('note', { name: '출제 내역' })
+  expect(notice()?.textContent?.match(/\d+/g)).toEqual(['5', '3', '1'])
+  expect(view.container.textContent).not.toContain('private reference')
+  expect(within(view.getByRole('status', { name: '이번 회차' })).getByRole('heading').textContent).toContain('1 / 2')
+  view.rerender(panel(short, 's02-ask'))
+  expect(notice()).toBeNull()
+  view.rerender(panel(session({ questions_requested: 5, rejected_drafts: undefined })))
+  expect(notice()?.textContent?.match(/\d+/g)).toEqual(['5', '3'])
+  for (const values of [{}, { questions_requested: '5' }, { questions_requested: 5, posed: 2 }]) {
+    view.rerender(panel(session(values)))
+    expect(notice()).toBeNull()
+  }
+  const answers = short.answers.filter(a => a.askId === 's01-ask')
+  view.rerender(panel({ ...short, answers: [answers[0]!, answers[1]!, { ...answers[2]!, sessionId: 's02' }] }))
+  expect(notice()).toBeNull()
 })
 
 it('repeats missed cards, finishes one practice pass and leaves the graded record intact', () => {

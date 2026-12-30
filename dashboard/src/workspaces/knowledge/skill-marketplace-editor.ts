@@ -74,11 +74,11 @@ export function MarketEditor({ source, busy, current, save, dirty, editPath }: E
       <header className="sm-editor-head">
         <${ProviderIcon} provider=${provider} />
         <div className="sm-identity">
-          <div className="sm-title">
+          <div className="sm-title" data-repeated=${'label' in source && name === source.label}>
             <h2 title=${name}><bdi>${name}</bdi></h2>
             ${registered && html`<span className="sm-registered">등록됨</span>`}
           </div>
-          <p>${providers[provider]}${catalog && ` · 플러그인 ${count(plugins.length)}개 · 스킬 폴더 ${count(folders)}개`}</p>
+          <p><span>${providers[provider]}${catalog && ' · '}</span>${catalog && `플러그인 ${count(plugins.length)}개 · 스킬 폴더 ${count(folders)}개`}</p>
         </div>
         <button type="button" className="sm-info btn-ghost" aria-haspopup="dialog"
           onClick=${() => setPanel('info')}><${Info} size=${15} aria-hidden="true" />출처 정보</button>

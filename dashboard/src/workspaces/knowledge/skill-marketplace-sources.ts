@@ -50,9 +50,9 @@ export function MarketSources({ inventory, active, busy, pick, refresh }: {
           </optgroup>
         `)}
       </select>
-      <button type="button" className="btn-ghost sm-add" aria-pressed=${!active}
+      <button type="button" className="btn-ghost sm-add" aria-label="직접 등록" title="직접 등록" aria-pressed=${!active}
         disabled=${busy} onClick=${() => pick(null)}>
-        <${FolderPlus} size=${16} aria-hidden="true" /> 직접 등록
+        <${FolderPlus} size=${16} aria-hidden="true" /> <span>직접 등록</span>
       </button>
       <div className="sm-source-list">
         ${groups.map(({ provider, entries }) => html`

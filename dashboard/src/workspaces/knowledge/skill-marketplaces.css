@@ -377,14 +377,33 @@
     border-bottom: 1px solid var(--line-1);
     overflow: visible;
   }
-  .sm-source-list, .sm-source-head h2, .sm-trust { display: none; }
+  .sm-source-list, .sm-source-head h2, .sm-trust, .sm-add > span { display: none; }
+  .sm-sources .sm-add { width: 44px; }
+  .sm-sources .sm-icon { width: 44px; }
+  .sm-sources .sm-add svg { width: 20px; height: 20px; }
+  .sm-title[data-repeated="true"], .sm-title[data-repeated="true"] + p > span { display: none; }
+  .sm-search { padding-block: 0; }
+  .sm-filters > button { min-height: 44px; }
+  .sm-dialog .sm-icon { width: 44px; }
   .sm-source-head { order: 1; }
   .sm-picker { min-width: 0; width: 100%; display: block; text-overflow: ellipsis; }
   .sm-editor, .sm-form { flex: auto; overflow: visible; padding: var(--sp-3); }
   .sm-editor { padding-bottom: 0; gap: var(--sp-3); }
   .sm-browser { display: flex; flex-direction: column; align-items: stretch; flex: auto; min-block-size: auto; }
   .sm-plugins { overflow: visible; gap: var(--sp-2); padding: 0; margin: var(--sp-3) 0 0; }
-  .sm-plugin { padding: var(--sp-3) var(--sp-3) var(--sp-1); gap: var(--sp-1); }
+  .sm-plugin {
+    --identity-mark-size: 22px;
+    display: grid;
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: var(--sp-2) var(--sp-3);
+    gap: 0 var(--sp-3);
+    contain-intrinsic-block-size: auto 6rem;
+  }
+  .sm-choice, .sm-reason { grid-column: 1 / -1; }
+  .sm-plugin-bottom { margin-top: 0; }
+  .sm-plugin-bottom:has(.sm-saved) { grid-column: 1 / -1; }
+  .sm-choice input[type="checkbox"] { width: 20px; height: 20px; }
   .sm-plugin :is(button, input) { scroll-margin-block-end: 7rem; }
   .sm-filters button { padding-inline: var(--sp-1); }
   .sm-editor-head { gap: var(--sp-2); }
@@ -402,7 +421,7 @@
 }
 @container (max-width: 23rem) {
   .sm-sources, .sm-actions { gap: var(--sp-1); }
-  .sm-add svg, .sm-registered { display: none; }
+  .sm-registered { display: none; }
   .sm-filters button, .sm-actions > button { font-size: var(--fs-12); }
   .sm-actions { flex-wrap: wrap; }
   .sm-actions .sm-total { flex: 1 0 100%; }

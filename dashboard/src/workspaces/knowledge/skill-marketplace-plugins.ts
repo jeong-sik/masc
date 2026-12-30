@@ -39,7 +39,7 @@ function Packages({ plugin, initialQuery, checked, toggle, close }: {
   return html`
     <${MarketDialog} title=${labelOf(plugin)} close=${close}>
       <div className="sm-package-info">
-        <code>${plugin.name}</code>
+        ${labelOf(plugin).toLowerCase() !== plugin.name.toLowerCase() && html`<code>${plugin.name}</code>`}
         ${plugin.description && html`<p>${plugin.description}</p>`}
         <p>이 플러그인을 선택하면 아래 폴더의 스킬을 함께 연결합니다.</p>
         <${SearchBox} label="포함된 스킬 검색" value=${query} update=${setQuery} />

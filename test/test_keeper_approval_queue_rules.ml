@@ -1485,7 +1485,16 @@ let test_gate_mode_rules_and_audit_settled_caches () =
        in
        record "cache-r1" (now_ts -. 10.0);
        Unix.sleepf 0.07;
-       let list_resolved () = last_hour_decisions ~base_path ~now_ts:(now_ts +. 1.0) () in
+       let list_resolved () =
+         match
+           Keeper_approval.Audit.list_recent_resolved_where ~base_path
+             ~now_ts:(now_ts +. 1.0) ~reads_keeper:(fun _ -> true) ~turn_ref:None
+             ~limit:Keeper_approval.Audit.recent_resolved_history_limit
+             ~window_minutes:60
+         with
+         | Ok history -> history
+         | Error error -> Alcotest.fail (Keeper_approval.Audit.read_error_to_string error)
+       in
        check int "first settled audit tail has 1 row" 1 (List.length (list_resolved ()).resolved_rows);
        check int "second settled audit tail has 1 row" 1 (List.length (list_resolved ()).resolved_rows);
        record "cache-r2" now_ts;

@@ -260,7 +260,8 @@ let office_editor_address_setting which =
     ~exposure:(Toml_only (Office_editor_setting.toml_key which))
     ~value_kind:String
     ~default:Setting_display.Unset
-    ~consumers:[ "Server_routes_http_routes_office_editor" ]
+    ~applies:On_save
+    ~consumers:[ "Server_routes_http_routes_office_editor"; "Server_request_authority" ]
     ~category:Dashboard
     (Office_editor_setting.description which)
 ;;

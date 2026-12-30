@@ -88,6 +88,7 @@ let test_latest_attempt_replaces_the_row_and_keeps_the_last_success () =
    order shows. *)
 let owners =
   [ Status.Unnamed
+  ; Status.Named ("alice", Status.Excluded Status.Not_the_operators)
   ; Status.Named ("no-meta", Status.Excluded Status.Without_meta)
   ; Status.Named ("broken-a", Status.Excluded (Status.Unreadable "toml: line 3"))
   ; Status.Named ("docker", Status.Excluded Status.No_step)
@@ -112,7 +113,8 @@ let switches (pass : Status.pass) =
 ;;
 
 let accounted (pass : Status.pass) =
-  pass.without_meta
+  pass.not_the_operators
+  + pass.without_meta
   + List.length pass.unreadable
   + pass.no_step
   + pass.switched_off
@@ -122,7 +124,8 @@ let accounted (pass : Status.pass) =
 
 let test_pass_counts_every_owner_once () =
   let pass, _ = conclude ~enabled:every owners in
-  Alcotest.(check int) "Owners looked at" 9 pass.owners;
+  Alcotest.(check int) "Owners looked at" 10 pass.owners;
+  Alcotest.(check int) "a person's Keeper" 1 pass.not_the_operators;
   Alcotest.(check int) "the unnamed Owner and the one with no stored meta" 2 pass.without_meta;
   Alcotest.(check (list (pair string string)))
     "unreadable Keepers keep their reasons, in the order met"
@@ -257,7 +260,7 @@ let test_the_query_answers_the_published_value () =
        {|{ "data": { "keeperCleanup": {
   "pass": {
     "startedAt": 30.0,
-    "owners": 9,
+    "owners": 10,
     "scheduled": 2,
     "stillRunning": [ "slow" ],
     "unreadable": [

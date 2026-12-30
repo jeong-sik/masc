@@ -1,10 +1,12 @@
 (** Sweeps a Remote_ssh Keeper's workspace root on its endpoint
-    (RFC-remote-keeper-workspace-entries-are-swept-on-their-endpoint).
+    (RFC-storage-cleanup-steps-come-from-one-list-and-leave-a-result).
 
     The rules live in the embedded payload
     [config/scripts/keeper-remote-workspace-cleanup.py]: an entry goes only
     when nobody touched it within the retention, no live process uses it,
-    and removing it loses no commit or stash. *)
+    and removing it loses no commit, stash or uncommitted change. The
+    endpoint's shim says which paths live processes use, because the payload
+    runs in a box where the kernel shows it no other process. *)
 
 type report = {
   removed : int;
@@ -18,7 +20,7 @@ type report = {
 
 val report_of_string : string -> (report, string) result
 (** Decode the payload's [--apply] report. A payload that refused to sweep
-    (it could not read [/proc]) returns its reason as an error, not as an
+    (the shim could not say which paths are in use) returns its reason as an error, not as an
     empty success. An entry result outside [removed | skipped | failed] is
     an invalid report. *)
 

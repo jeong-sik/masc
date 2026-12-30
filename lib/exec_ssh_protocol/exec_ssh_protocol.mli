@@ -95,6 +95,11 @@ val request_acceptance_capability : string
     sets [acceptance_frame]: ["request_acceptance_frame"]. The host reads an
     absent frame as evidence only from a shim that advertises this. *)
 
+val live_paths_env_name : string
+(** [MASC_LIVE_PATHS]: where a request that set [live_paths] finds the answer,
+    as JSON: [{"paths": ["/abs", ...]}], or [{"unreadable": "<why>"}] when a
+    process could not be read. *)
+
 val github_token_env_names : string list
 (** The environment names a GitHub token rides in: [GH_TOKEN], [GITHUB_TOKEN],
     [GH_ENTERPRISE_TOKEN], [GITHUB_ENTERPRISE_TOKEN]. The server strips them
@@ -173,6 +178,11 @@ type request =
         probe lists {!request_acceptance_capability}; absent on the wire
         when [false], so every request an older host sends reads as [false].
         Refused for a v2 frame, whose shim cannot answer it. *)
+  ; live_paths : bool
+    (** ask the shim to tell the payload, in {!live_paths_env_name}, which
+        paths below [remote_root] live processes use. Absent on the wire when
+        [false]. A shim that does not know the field leaves the variable out,
+        so the payload has to read a missing variable as "not known". *)
   }
 
 (** Wire layout (§4.2):

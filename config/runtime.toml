@@ -425,9 +425,10 @@ builds = true
 # Seconds the newest entry of a build folder may be old, above 0.
 builds_retention_sec = 86400.0
 # Whether entries under a remote_ssh Keeper's work root that nobody touched for
-# a while are removed there. An entry with a commit the remote does not have or
-# a stash, one whose name starts with a dot and one a live process uses are
-# kept. Uncommitted and untracked files are not.
+# a while are removed there. An entry is kept when a git repository in it has a
+# commit the remote does not have, a stash, a change that was not committed or
+# an untracked file, when its name starts with a dot and when a live process
+# uses it. Only the operator's Keepers are cleaned.
 remote = true
 # Seconds the newest file of an entry may be old, above 0.
 remote_retention_sec = 172800.0

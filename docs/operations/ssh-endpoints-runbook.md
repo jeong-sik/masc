@@ -211,15 +211,15 @@ with `--replace-host-key`. Never use that flag merely to clear a mismatch.
 
 Step 7 makes `remote_root/<keeper>` mode `0700`, owned by the endpoint user.
 The server's hourly workspace cleanup
-(`workspace_cleanup.remote`) depends on that mode. It runs as
+(`workspace_cleanup.remote`) depends on that mode. The shim runs as
 the endpoint user and reads `/proc` to find processes inside an entry. In a
-directory only that user can enter, it passes over the processes it cannot
-read, such as root's. When group or others can enter the directory, such a
+directory only that user can enter, it passes over the processes of other
+users, such as root's. When group or others can enter the directory, such a
 process could be inside, so the cleanup removes nothing for that Keeper and
 logs the reason:
 
 ```text
-Keeper workspace cleanup keeper=<name>: Keeper workspace cleanup skipped: process 1: [Errno 13] Permission denied: '/proc/1/cwd'; <root> has mode 0755, so another user's process can be inside it; rerun masc-exec-ssh-bootstrap for this Keeper or chmod go-rwx it
+Keeper workspace cleanup keeper=<name>: Keeper workspace cleanup skipped: process 1: Permission denied; <root> has mode 0755, so another user's process can be inside it; rerun masc-exec-ssh-bootstrap for this Keeper or chmod go-rwx it
 ```
 
 Rerun bootstrap with that `--keeper`; it resets the mode of an existing

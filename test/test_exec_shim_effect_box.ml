@@ -140,7 +140,8 @@ let drain out err =
 (* One Effect request, run for real by the shim binary. [while_running] sees
    the shim's pid once the request is written, while the shim waits on its
    payload. *)
-let run_shim ?(while_running = fun _pid -> ()) ?trace_dir ~endpoint ~root ~argv () =
+let run_shim ?(while_running = fun _pid -> ()) ?trace_dir ?(live_paths = false) ~endpoint ~root
+    ~argv () =
   let open Exec_ssh_protocol in
   let request =
     { v = newest
@@ -152,6 +153,7 @@ let run_shim ?(while_running = fun _pid -> ()) ?trace_dir ~endpoint ~root ~argv 
     ; stdin = Framed 0L
     ; mode = Effect
     ; acceptance_frame = false
+    ; live_paths
     }
   in
   let frame =
@@ -964,6 +966,23 @@ let test_probe_advertises_the_box () =
     check bool "the probe lists effect_box exactly where the box can be built" true
       (List.mem Exec_ssh_protocol.effect_box_capability probe.Exec_ssh_protocol.capabilities)
 
+(* Whether every process of this account can be read is up to the host. What
+   the shim owes its payload on any host is an answer, and only when asked. *)
+let test_the_payload_is_told_which_paths_are_in_use () =
+  need_box ();
+  with_endpoint (fun e ->
+      let name = Exec_ssh_protocol.live_paths_env_name in
+      let told ~live_paths =
+        let argv = [ "/bin/sh"; "-c"; Printf.sprintf "printf %%s \"${%s-unset}\"" name ] in
+        let run = run_shim ~live_paths ~endpoint:e ~root:e.a ~argv () in
+        check int "the payload ran" 0 run.exit;
+        run.out
+      in
+      check string "a request that did not ask" "unset" (told ~live_paths:false);
+      match Yojson.Safe.from_string (told ~live_paths:true) with
+      | `Assoc [ ("paths", `List _) ] | `Assoc [ ("unreadable", `String _) ] -> ()
+      | json -> fail (Yojson.Safe.to_string json))
+
 let () =
   match Array.to_list Sys.argv with
   | program :: shim_path :: rest ->
@@ -995,6 +1014,8 @@ let () =
               test_proc_of_the_other_keepers_process
           ; test_case "the payload cannot read its parent" `Quick
               test_the_payload_cannot_read_its_parent
+          ; test_case "the payload is told which paths are in use" `Quick
+              test_the_payload_is_told_which_paths_are_in_use
           ; test_case "the probe advertises the box" `Quick test_probe_advertises_the_box
           ] )
       ]

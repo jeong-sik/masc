@@ -1666,6 +1666,7 @@ let request_for ~remote_root ~cwd =
   ; stdin = Framed 0L
   ; mode = Exec_ssh_protocol.Effect
   ; acceptance_frame = false
+  ; live_paths = false
   }
 
 let config_for root =

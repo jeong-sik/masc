@@ -244,11 +244,7 @@ let start_maintenance_jobs ~sw ~clock ~(config : Workspace.config) ~goal_produce
 let start ~sw ~clock ~net ~env ~(config : Workspace.config) =
   let base_path = config.base_path in
   Server_cost_24h_refresh.install ~config ~sw ~clock;
-  (* It reclaims the build output of each Keeper, and a server of several people
-     must not walk another person's home
-     (docs/design/multi-account-host-maintenance.md section 3). *)
-  if not (Runtime_account_access.is_multi_account ())
-  then Server_keeper_build_maintenance.start ~sw ~clock ~config;
+  Server_keeper_build_maintenance.start ~sw ~clock ~config;
   Server_keeper_volume_maintenance.start ~sw ~clock ~config;
   Server_sandbox_volume_gc_report.start ~sw ~clock ~config;
   Server_tool_blob_sweep.start ~sw ~clock ~config;

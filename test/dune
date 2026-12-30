@@ -4225,7 +4225,7 @@
 (test
  (name test_exec_shim_effect_box)
  (modules test_exec_shim_effect_box)
- (libraries alcotest exec_ssh_protocol exec_shim unix)
+ (libraries alcotest exec_ssh_protocol exec_shim unix yojson)
  (enabled_if (= %{system} linux))
  (deps ../bin/masc_exec_shim.exe)
  (action (run %{test} %{dep:../bin/masc_exec_shim.exe})))
@@ -4262,6 +4262,11 @@
  (modules test_exec_shim_observe)
  (enabled_if (= %{system} linux))
  (libraries alcotest exec_shim unix eio eio_main fs_compat))
+
+(test
+ (name test_shim_live_paths)
+ (modules test_shim_live_paths)
+ (libraries alcotest shim_live_paths unix))
 
 (test
  (name test_exec_shim_fdpass)
@@ -5407,7 +5412,7 @@
 (test
  (name test_server_keeper_build_maintenance)
  (modules test_server_keeper_build_maintenance)
- (libraries alcotest masc masc_server masc_test_deps eio_main eio.mock unix))
+ (libraries alcotest masc masc.auth masc.runtime masc_server masc_test_deps eio eio_main eio.mock unix))
 
 (test
  (name test_server_bootstrap_loops_fiber)

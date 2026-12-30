@@ -51,10 +51,18 @@
   (language c)
   (names agent_stub)))
 
+; What live processes use below a request's root; a leaf library so that its
+; test can hand it a process table.
+(library
+ (name shim_live_paths)
+ (wrapped false)
+ (modules shim_live_paths)
+ (libraries exec_ssh_protocol unix yojson))
+
 (library
  (name exec_shim)
  (modules exec_shim shim_build_id)
- (libraries exec_ssh_protocol exec_shim_config shim_agent shim_clock shim_fdpass shim_stream unix uuidm)
+ (libraries exec_ssh_protocol exec_shim_config shim_agent shim_clock shim_fdpass shim_live_paths shim_stream unix uuidm)
  (foreign_stubs
   (language c)
   (names prctl_stub observe_stub)))

@@ -6,20 +6,27 @@
    terminated. *)
 module Keeper_set = Set.Make (String)
 
-type running = Keeper_set.t Atomic.t
+type running =
+  { keepers : Keeper_set.t Atomic.t
+  ; one_workspace : Eio.Mutex.t
+  }
 
-let create_running () : running = Atomic.make Keeper_set.empty
+let create_running () =
+  { keepers = Atomic.make Keeper_set.empty; one_workspace = Eio.Mutex.create () }
+
+let is_running running keeper_name = Keeper_set.mem keeper_name (Atomic.get running.keepers)
 
 let rec reserve running keeper_name =
-  let current = Atomic.get running in
+  let current = Atomic.get running.keepers in
   if Keeper_set.mem keeper_name current then false
-  else if Atomic.compare_and_set running current (Keeper_set.add keeper_name current)
+  else if Atomic.compare_and_set running.keepers current (Keeper_set.add keeper_name current)
   then true
   else reserve running keeper_name
 
 let rec release running keeper_name =
-  let current = Atomic.get running in
-  if not (Atomic.compare_and_set running current (Keeper_set.remove keeper_name current))
+  let current = Atomic.get running.keepers in
+  if not
+       (Atomic.compare_and_set running.keepers current (Keeper_set.remove keeper_name current))
   then release running keeper_name
 
 (* Reserve before forking so a second pulse cannot schedule the same Keeper.
@@ -83,12 +90,22 @@ let log_attempt ~keeper_name (attempt : Keeper_cleanup_status.attempt) =
   | Keeper_cleanup_status.Remote_workspace Keeper_cleanup_status.Not_running ->
     Log.Server.debug "%s keeper=%s: no running guest" label keeper_name
 
+(* The workspaces are directories on few endpoint disks, and a sweep reads
+   whole trees: one runs at a time. A guest cleans its own volume, when its
+   Keeper is idle, so guests do not wait for each other. *)
+let in_turn running step run =
+  match step with
+  | Keeper_cleanup_step.Guest_builds -> run ()
+  | Keeper_cleanup_step.Remote_workspace -> Eio.Mutex.use_ro running.one_workspace run
+
 (* One Keeper's steps, in list order. A step does not wait on the one before
    it: a deferred or failed step leaves its row and the next one still runs. *)
-let attempt_steps ~config ~keeper_name steps () =
+let attempt_steps ~running ~config ~keeper_name steps () =
   List.iter
     (fun step ->
-      let attempt = Keeper_cleanup_attempt.run ~config ~keeper_name step in
+      let attempt =
+        in_turn running step (fun () -> Keeper_cleanup_attempt.run ~config ~keeper_name step)
+      in
       log_attempt ~keeper_name attempt;
       publish ~config
         (Keeper_cleanup_status.record_attempt ~keeper:keeper_name
@@ -112,8 +129,8 @@ let log_pass (pass : Keeper_cleanup_status.pass) =
       Log.Server.warn "Keeper cleanup keeper=%s: %s" keeper reason)
     pass.unreadable;
   Log.Server.info
-    "Keeper cleanup pass owners=%d without_meta=%d unreadable=%d no_step=%d switched_off=%d %s scheduled=%d still_running=%d"
-    pass.owners pass.without_meta (List.length pass.unreadable) pass.no_step
+    "Keeper cleanup pass owners=%d not_the_operators=%d without_meta=%d unreadable=%d no_step=%d switched_off=%d %s scheduled=%d still_running=%d"
+    pass.owners pass.not_the_operators pass.without_meta (List.length pass.unreadable) pass.no_step
     pass.switched_off
     (String.concat " "
        (List.map
@@ -129,6 +146,9 @@ let sweep ~sw ~running ~(config : Workspace.config) ~enabled () =
     Log.Server.warn "Keeper cleanup pass: owner inventory unavailable: %s"
       (Keeper_owner_registry.lookup_error_to_string error)
   | Ok projections ->
+    let admission =
+      Runtime_account_access.(engine_keeper_admission_of (read_once ()))
+    in
     let owner (projection : Keeper_owner_reducer.projection) =
       match projection.meta with
       | None -> Keeper_cleanup_status.Unnamed
@@ -136,12 +156,12 @@ let sweep ~sw ~running ~(config : Workspace.config) ~enabled () =
         let keeper_name = meta.name in
         Keeper_cleanup_status.Named
           ( keeper_name
-          , match Keeper_cleanup_attempt.select ~config ~enabled ~keeper_name with
+          , match Keeper_cleanup_attempt.select ~config ~enabled ~admission ~keeper_name with
             | Error exclusion -> Keeper_cleanup_status.Excluded exclusion
             | Ok steps ->
               if schedule ~sw ~running ~keeper_name
                    ~ended:(attempt_ended ~config ~keeper_name)
-                   (attempt_steps ~config ~keeper_name steps)
+                   (attempt_steps ~running ~config ~keeper_name steps)
               then Keeper_cleanup_status.Scheduled steps
               else Keeper_cleanup_status.Still_running steps )
     in
@@ -150,7 +170,7 @@ let sweep ~sw ~running ~(config : Workspace.config) ~enabled () =
         (List.map owner projections)
     in
     publish ~config
-      (record ~is_running:(fun keeper -> Keeper_set.mem keeper (Atomic.get running)));
+      (record ~is_running:(is_running running));
     log_pass pass
 
 (* When passes run. [pass] returns the interval to wait before the next one.
@@ -168,13 +188,7 @@ let run_passes ~clock ~first_delay_sec pass =
   in
   tick ()
 
-(* This loop starts on no server: every server publishes [Multi_account]
-   access ([Runtime_account_access.publish]) before its maintenance starts,
-   and [start] forks nothing under that access. *)
 let start ~sw ~clock ~config =
-  if Runtime_account_access.is_multi_account ()
-  then ()
-  else
   let running = create_running () in
   Server_bootstrap_loops_fiber.fork_logged_fiber ~sw
     ~on_error:(Server_bootstrap_loops_fiber.log_server_fiber_crash "keeper_build_cleanup")

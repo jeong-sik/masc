@@ -13,7 +13,7 @@ let req = Exec_ssh_protocol.{ v = Exec_ssh_protocol.newest
                             ; timeout_sec = 300.0
                             ; stdin = Framed 0L
                             ; mode = Exec_ssh_protocol.Effect
-                            ; acceptance_frame = false }
+                            ; acceptance_frame = false; live_paths = false }
 
 let test_frame_roundtrip () =
   match Exec_ssh_protocol.encode_request req ~stdin:"" with
@@ -605,6 +605,15 @@ let test_acceptance_frame_is_opt_in_on_the_wire () =
   | Ok _ -> fail "a v2 frame asked for a frame its shim cannot write"
   | Error e -> check bool "named version error" true (contains "remote_ssh_version_error" e)
 
+let test_live_paths_are_asked_for () =
+  let read_back r =
+    match Result.bind (Exec_ssh_protocol.encode_request r ~stdin:"") Exec_ssh_protocol.decode_request with
+    | Ok (r, _) -> r.live_paths
+    | Error e -> fail e
+  in
+  check bool "a request that asks" true (read_back { req with live_paths = true });
+  check bool "a request that does not" false (read_back req)
+
 let test_acceptance_frame_roundtrip () =
   let open Exec_ssh_protocol in
   List.iter (fun v ->
@@ -955,6 +964,7 @@ let () =
                ; test_case "hostile bytes" `Quick test_hostile_bytes_roundtrip
                ; test_case "version gated" `Quick test_frame_version_gated
                ; test_case "mode roundtrip" `Quick test_mode_roundtrip
+               ; test_case "live paths are asked for" `Quick test_live_paths_are_asked_for
                ; test_case "mode outside the set is transport error" `Quick
                    test_mode_outside_the_set_is_a_transport_error
                ; test_case "mode strings are closed" `Quick test_mode_strings_are_closed

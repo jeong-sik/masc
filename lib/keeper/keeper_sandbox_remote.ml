@@ -1961,7 +1961,7 @@ module Stdio_request = struct
             let request : Exec_ssh_protocol.request =
               { v = Exec_ssh_protocol.V3; argv; env; cwd; remote_root;
                 timeout_sec; stdin = Exec_ssh_protocol.Interactive; mode;
-                acceptance_frame = false }
+                acceptance_frame = false; live_paths = false }
             in
             match Exec_ssh_protocol.encode_request request ~stdin:"" with
             | Error detail -> Error (Invalid_request detail)
@@ -2304,7 +2304,7 @@ let with_output_files capture_dir run =
 ;;
 
 let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
-      ?(mode = Exec_ssh_protocol.Effect)
+      ?(mode = Exec_ssh_protocol.Effect) ?(live_paths = false)
       ?capture_dir ?on_receipt ?deadline ~request_root ~timeout_sec t =
   (* A real remote exit/signal is [Ran]; a transport that failed before or
      instead of producing one is [Transport_failed]. Every arm below that
@@ -2463,6 +2463,7 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
         ; stdin = Exec_ssh_protocol.Framed (Int64.of_int (String.length stdin))
         ; mode
         ; acceptance_frame
+        ; live_paths
         }
       in
       (match Exec_ssh_protocol.encode_request request ~stdin with
@@ -2659,8 +2660,9 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
               | false, Wire_exit_chunk code -> by_trailer (Unix.WEXITED code))))))
 ;;
 
-let runner ?purpose ?stdout_mode ?mode ?capture_dir ?on_receipt ?deadline ~timeout_sec t =
-  runner_for_root ?purpose ?stdout_mode ?mode ?capture_dir ?on_receipt ?deadline
+let runner ?purpose ?stdout_mode ?mode ?live_paths ?capture_dir ?on_receipt ?deadline
+      ~timeout_sec t =
+  runner_for_root ?purpose ?stdout_mode ?mode ?live_paths ?capture_dir ?on_receipt ?deadline
     ~request_root:(workspace_root t) ~timeout_sec t
 ;;
 

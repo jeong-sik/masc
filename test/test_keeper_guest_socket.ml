@@ -88,6 +88,7 @@ let frame ~root argv =
       ; stdin = Exec_ssh_protocol.Framed 0L
       ; mode = Exec_ssh_protocol.Effect
       ; acceptance_frame = true
+      ; live_paths = false
       }
       ~stdin:""
   with
@@ -549,7 +550,7 @@ let interactive_frame () =
   match Exec_ssh_protocol.encode_request
       { Exec_ssh_protocol.v = V3; argv = ["/bin/cat"]; env = [];
         cwd = "/work"; remote_root = "/work"; timeout_sec = 10.;
-        stdin = Interactive; mode = Effect; acceptance_frame = false }
+        stdin = Interactive; mode = Effect; acceptance_frame = false; live_paths = false }
       ~stdin:"" with
   | Ok bytes -> bytes
   | Error detail -> fail detail

@@ -18,11 +18,30 @@ when `workspace_cleanup.remote` (default true) is on, with
 `workspace_cleanup.remote_retention_sec` (two days). Each Keeper's run
 on the endpoint stops after `workspace_cleanup.remote_timeout_sec`
 (five minutes); entries removed before then stay removed. The payload is
-`config/scripts/keeper-remote-workspace-cleanup.py` (with keep rules enforced
-directly in that script and `lib/keeper/keeper_remote_workspace_cleanup.ml`).
-This step does not take the Maintenance admission below: it runs beside the
-Keeper's turns, and the payload leaves alone entries a live process is inside
-or that were touched within the retention.
+`config/scripts/keeper-remote-workspace-cleanup.py`, which holds the keep
+rules. This step does not take the Maintenance admission below: it runs beside
+the Keeper's turns, one Keeper's workspace at a time.
+
+An entry goes only when all of this holds:
+
+- nothing in it changed within the retention;
+- no live process uses a path in it;
+- no git repository in it has a stash, a change that was not committed, an
+  untracked file, or a commit its origin does not hold. A linked worktree
+  answers for its own HEAD and files: its branches and stashes stay in the
+  main repository.
+
+A file outside every repository has only its age to go by. Ignored files do
+not keep a repository.
+
+The payload runs in a box where the kernel shows it no other process, so the
+endpoint's shim reads `/proc` and tells it which paths are in use. A process
+of the Keeper's account that the shim cannot read keeps the whole workspace,
+and the result names it. An endpoint whose shim is older than this answer
+removes nothing; the server replaces the shim when it starts.
+
+A pass cleans the operator's Keepers only. A person's Keeper is counted in the
+pass line as `not_the_operators` and its declaration is not read.
 
 The binary embeds `config/scripts/keeper-build-cleanup.py` and passes both the
 Keeper work root and the canonical build-volume root to its framed exec-shim
@@ -125,6 +144,16 @@ The work volume has a boot-time discard/trim path; the disposable build volume
 is recreated at a fresh boot and the baseline does not give it that discard
 default. Existing mounts do not change because source is merged. Cleanup never
 mounts a live volume in another VM or stops a Keeper to force host recovery.
+
+On a Remote_ssh endpoint MASC logs in as the Keeper's account only, so it can
+neither trim nor remount the volume. When the endpoint is a VM or container
+whose disk is an image on the host, let its own start-up give removed blocks
+back, as root:
+
+```sh
+mount -o remount,discard /path/to/the/workspace/volume
+fstrim /path/to/the/workspace/volume   # once, for what was removed before
+```
 
 ## Deployment boundary
 

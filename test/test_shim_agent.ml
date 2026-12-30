@@ -632,6 +632,7 @@ let request ?(stdin = Exec_ssh_protocol.Framed 0L) ?(timeout_sec = deadline_sec)
       ; stdin
       ; mode = Exec_ssh_protocol.Effect
       ; acceptance_frame = true
+      ; live_paths = false
       }
       ~stdin:""
   with

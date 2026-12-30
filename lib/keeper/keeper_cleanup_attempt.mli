@@ -20,10 +20,12 @@ val enabled : Keeper_cleanup_step.t -> bool
 val select :
   config:Workspace.config ->
   enabled:(Keeper_cleanup_step.t -> bool) ->
+  admission:(string -> Runtime_account_access.engine_keeper_admission) ->
   keeper_name:string ->
   (Keeper_cleanup_step.t list, Keeper_cleanup_status.exclusion) result
 (** The steps that apply to the Keeper's declared sandbox and that [enabled]
-    answers [true] for, in the order of the step list. Never [Ok []]. *)
+    answers [true] for, in the order of the step list. Never [Ok []]. Only a
+    Keeper [admission] knows as the operator's has any. *)
 
 val outcome_of_admission :
   ( [< `Ran of ('report option, string) result | `Busy of Keeper_turn_slot.autonomous_block ]

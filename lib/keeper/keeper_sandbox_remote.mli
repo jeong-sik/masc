@@ -654,6 +654,7 @@ val runner :
   ?purpose:dispatch_purpose ->
   ?stdout_mode:stdout_mode ->
   ?mode:Exec_ssh_protocol.mode ->
+  ?live_paths:bool ->
   ?capture_dir:string ->
   ?on_receipt:(execution_observation -> unit) ->
   ?deadline:Monotonic_deadline.t ->
@@ -666,6 +667,9 @@ val runner :
     answered yes for. Docker accepts only [Observe], even when called without
     an explicit mode. This Keeper microVM runner rejects [Guest_local] before sending a request;
     [Effect] and [Observe] retain their existing behavior.
+
+    [live_paths] asks the shim to tell the payload which paths below the
+    request root live processes use ({!Exec_ssh_protocol.live_paths_env_name}).
 
     An [Effect] request is sent only to a shim whose probe offers
     [effect_box]. A shim without it, or one whose probe failed, gets

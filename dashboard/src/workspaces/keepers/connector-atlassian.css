@@ -68,35 +68,36 @@
   white-space: nowrap;
 }
 .ca-status[data-category="done"] {
-  border-color: transparent;
-  color: light-dark(oklch(0.32 0.095 134), var(--ok-fg));
-  background: light-dark(oklch(0.915 0.075 130), color-mix(in oklab, var(--ok-fg) 18%, var(--bg-1)));
+  border-color: var(--ok-border);
+  color: var(--ok-fg);
+  background: color-mix(in oklab, var(--ok-fg) 14%, var(--bg-1));
 }
 .ca-status[data-category="resolved"] {
-  border-color: transparent;
-  color: light-dark(oklch(0.33 0.095 206), oklch(0.82 0.11 198));
-  background: light-dark(oklch(0.915 0.055 202), color-mix(in oklab, oklch(0.78 0.11 198) 18%, var(--bg-1)));
+  --ca-resolved: light-dark(oklch(0.33 0.095 206), oklch(0.82 0.11 198));
+  border-color: color-mix(in oklab, var(--ca-resolved) 34%, transparent);
+  color: var(--ca-resolved);
+  background: color-mix(in oklab, var(--ca-resolved) 14%, var(--bg-1));
 }
 .ca-status[data-category="progress"],
 .ca-status[data-category="indeterminate"] {
-  border-color: transparent;
-  color: light-dark(oklch(0.34 0.125 252), var(--info-fg));
-  background: light-dark(oklch(0.915 0.055 248), color-mix(in oklab, var(--info-fg) 18%, var(--bg-1)));
+  border-color: var(--info-border);
+  color: var(--info-fg);
+  background: color-mix(in oklab, var(--info-fg) 14%, var(--bg-1));
 }
 .ca-status[data-category="merged"] {
-  border-color: transparent;
-  color: light-dark(oklch(0.36 0.14 302), var(--stalled-fg));
-  background: light-dark(oklch(0.92 0.055 302), color-mix(in oklab, var(--stalled-fg) 20%, var(--bg-1)));
+  border-color: var(--stalled-border);
+  color: var(--stalled-fg);
+  background: color-mix(in oklab, var(--stalled-fg) 14%, var(--bg-1));
 }
 .ca-status[data-category="closed"] {
-  border-color: transparent;
-  color: light-dark(oklch(0.40 0.145 24), var(--err-fg));
-  background: light-dark(oklch(0.93 0.055 24), color-mix(in oklab, var(--err-fg) 18%, var(--bg-1)));
+  border-color: var(--err-border);
+  color: var(--err-fg);
+  background: color-mix(in oklab, var(--err-fg) 14%, var(--bg-1));
 }
 .ca-status[data-category="warn"] {
-  border-color: transparent;
-  color: light-dark(oklch(0.38 0.115 72), var(--warn-fg));
-  background: light-dark(oklch(0.935 0.065 85), color-mix(in oklab, var(--warn-fg) 18%, var(--bg-1)));
+  border-color: var(--warn-border);
+  color: var(--warn-fg);
+  background: color-mix(in oklab, var(--warn-fg) 14%, var(--bg-1));
 }
 .ca-status[data-category="open"],
 .ca-status[data-category="new"] {
@@ -141,11 +142,23 @@
 .ca-detail > p { white-space: pre-wrap; }
 .ca-body { min-width: 0; line-height: 1.75; font-size: var(--fs-14); overflow: auto; color: var(--fg-1); }
 .ca-body :not(pre) > code {
-  font-size: 0.92em;
-  background: var(--bg-2);
-  border: 1px solid var(--line-1);
-  padding: var(--sp-0) var(--sp-1);
+  font-family: var(--code-font-family, var(--font-mono));
+  font-size: 0.875em;
+  padding: 0.04em 0.32em;
+  border: 1px solid color-mix(in oklab, var(--fg-1) 14%, transparent);
   border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--fg-1) 7%, transparent);
+  color: var(--fg-1);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+:root[data-contrast="high"] .ca-body :not(pre) > code {
+  border-color: var(--line-2);
+}
+@media (prefers-contrast: more) {
+  :root:not([data-contrast="normal"]) .ca-body :not(pre) > code {
+    border-color: var(--line-2);
+  }
 }
 .ca-body--preview {
   color: var(--fg-2);
@@ -192,7 +205,6 @@
 }
 .ca-body :is(.udiff-toolbar,.rich-code-toolbar) { flex-wrap: wrap; }
 .ca-body pre:not(.rich-code-pre,.udiff-pre) { padding: var(--sp-3); white-space: pre-wrap; background: var(--bg-2); border-radius: var(--radius-md); }
-.ca-body :not(pre) > code { font: var(--fs-13) var(--font-mono); }
 .ca-body table { border-collapse: collapse; min-width: 60%; }
 .ca-body :is(td,th) { border: 1px solid var(--line-1); padding: var(--sp-1) var(--sp-2); text-align: start; }
 .ca-body th { background: var(--bg-2); }

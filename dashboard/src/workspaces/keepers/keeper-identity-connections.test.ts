@@ -229,10 +229,10 @@ describe('Keeper identity connections', () => {
     const view = renderRoster([keeper('alpha'), keeper('beta')])
 
     const alpha = view.container.querySelector('[data-keeper="alpha"]')
-    expect(chipsOf(alpha).map(([provider]) => provider)).toEqual(['atlassian', 'datadog', 'figma'])
+    expect(chipsOf(alpha).map(([provider]) => provider)).toEqual(['atlassian', 'datadog'])
     const more = alpha?.querySelector('.kp-identity-more')
-    expect(more?.textContent?.trim()).toBe('+3')
-    expect(more?.getAttribute('title')).toBe('github · 연결됨\ngmail · 연결됨\nnotion · 연결됨')
+    expect(more?.textContent?.trim()).toBe('+4')
+    expect(more?.getAttribute('title')).toBe('figma · 연결됨\ngithub · 연결됨\ngmail · 연결됨\nnotion · 연결됨')
     expect(more?.getAttribute('data-unreadable')).toBe('false')
     // An unreadable service the count hides gives the count the warning tone.
     const betaMore = view.container.querySelector('[data-keeper="beta"] .kp-identity-more')

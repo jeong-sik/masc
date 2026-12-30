@@ -175,7 +175,7 @@
   font-size: var(--font-size-md);
   line-height: 1.8;
 }
-.pb-book-text :is(p, ol, ul, li, table, .markdown-table-scroll) { margin-block: .65em; }
+.pb-book-text :is(p, ol, ul, table, .markdown-table-scroll) { margin-block: .65em; }
 .pb-book-text :is(h3, h4) { margin-block: 1.4em .5em; }
 .pb-book-text strong { color: var(--pb-ink); }
 .pb-book-text :is(th, td) { min-width: 7em; vertical-align: top; }

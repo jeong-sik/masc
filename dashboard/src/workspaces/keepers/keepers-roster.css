@@ -326,6 +326,12 @@
   overflow-wrap: anywhere;
 }
 
+.kp-roster-row .kp-roster-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .kp-roster-sub {
   font-family: var(--font-mono);
   font-size: var(--fs-10);
@@ -362,8 +368,12 @@
 .kp-roster-marks {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-2);
+  gap: var(--sp-1);
   flex: none;
+}
+
+.kp-roster-marks :is(.kp-channels + .kp-identity, .kp-channels + .kp-addons, .kp-identity + .kp-addons) {
+  padding-inline-start: var(--sp-1);
 }
 
 /* The state of a row: how long its turn has run, kept whole, then what the

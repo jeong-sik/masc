@@ -528,11 +528,11 @@
   color: var(--fg-1);
 }
 
-.ap-top-btn--live { background-color: var(--ok-soft); color: var(--ok-fg); }
-.ap-top-btn--synced { background-color: var(--info-soft); color: var(--info-fg); }
+.ap-top-btn--live { background-color: var(--ok-soft); border-color: var(--ok-border); color: var(--ok-fg); }
+.ap-top-btn--synced { background-color: var(--info-soft); border-color: var(--info-border); color: var(--info-fg); }
 .ap-top-btn--gap,
-.ap-top-btn--warn { background-color: var(--warn-soft); color: var(--warn-fg); }
-.ap-top-btn--err { background-color: var(--err-soft); color: var(--err-fg); }
+.ap-top-btn--warn { background-color: var(--warn-soft); border-color: var(--warn-border); color: var(--warn-fg); }
+.ap-top-btn--err { background-color: var(--err-soft); border-color: var(--err-border); color: var(--err-fg); }
 
 /* A top-bar status that takes no click is a chip (design-system chip-* tokens), not a button. */
 .ap-pill {
@@ -571,10 +571,11 @@
   text-align: center;
   padding: 0 var(--sp-1);
   border-radius: var(--radius-pill);
-  background: var(--bg-1);
+  background: color-mix(in oklab, var(--bg-0) 65%, transparent);
   font-family: var(--font-mono);
-  font-size: var(--fs-10);
+  font-size: var(--fs-11);
   font-variant-numeric: tabular-nums;
+  line-height: 1.3;
 }
 
 /* Popovers */

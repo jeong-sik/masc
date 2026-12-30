@@ -44,11 +44,31 @@
   border-inline-start: 3px solid var(--line-1);
   padding-inline-start: 1em;
 }
-.cp-prose :not(pre) > code, .cp-prose kbd {
-  font-size: .9em;
+.cp-prose :not(pre) > code {
+  font-size: 0.875em;
+  padding: 0.04em 0.32em;
+  border: 1px solid color-mix(in oklab, var(--fg-1) 14%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--fg-1) 7%, transparent);
+  color: var(--fg-1);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+:root[data-contrast="high"] .cp-prose :not(pre) > code {
+  border-color: var(--line-2);
+}
+@media (prefers-contrast: more) {
+  :root:not([data-contrast="normal"]) .cp-prose :not(pre) > code {
+    border-color: var(--line-2);
+  }
+}
+.cp-prose kbd {
+  font-size: 0.875em;
   background: var(--bg-2);
-  border: 1px solid var(--line-1);
-  padding: .05em .32em;
+  color: var(--fg-1);
+  border: 1px solid var(--line-2);
+  border-bottom-width: 2px;
+  padding: 0.04em 0.32em;
   border-radius: var(--radius-sm);
 }
 .cp-prose .cp-table { overflow: auto; max-width: 100%; margin-block: .7em; }

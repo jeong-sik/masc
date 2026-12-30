@@ -76,18 +76,15 @@ const marked = [
 const rosterReads = {
   KeeperIdentityConnectionsQuery: ({ keepers }) => ({ keeperIdentityConnections: keepers.map(name =>
     ({ keeper: name, connections: name === keeper ? marked : [] })) }),
-  KeeperChannelBindingsQuery: () => ({ gateConnectors: [{
-    connectorId: 'slack', displayName: 'Slack', connection: 'CONNECTED', bindings: null,
-    gateway: { slackApps: { apps: [{ keeperName: keeper, phase: 'OPEN', connected: true }], folderError: null } },
-  }] }),
+  KeeperChannelBindingsQuery: () => ({ gateConnectors: [] }),
 }
 
 /** Every theme leaves the coloured marks readable on the picked row, where they stand out least. */
 async function checkMarks(page, size, capture, choose) {
   const row = page.locator(`.kp-roster-row[data-keeper="${keeper}"][data-selected=true]`)
   const mark = provider => `.kp-identity-mark[data-provider="${provider}"]`
-  const rings = await row.locator('.kp-identity-mark').evaluateAll(marks => marks.map(node => getComputedStyle(node).outlineStyle))
-  assert.deepEqual(rings, ['none', 'none', 'solid'], 'Only the mark that warns has a ring')
+  const borders = await row.locator('.kp-identity-mark').evaluateAll(marks => marks.map(node => getComputedStyle(node).borderTopStyle))
+  assert.deepEqual(borders, ['none', 'none', 'solid'], 'Only the mark that warns has a border')
   for (const theme of THEME_PRESETS) {
     await choose(theme)
     // The list that has the focus tints its picked row the most.

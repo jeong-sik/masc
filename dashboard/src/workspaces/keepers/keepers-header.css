@@ -139,7 +139,8 @@
   gap: var(--sp-1) var(--sp-2);
   min-height: var(--chip-h);
   max-width: 100%;
-  padding: 0 var(--chip-pad-x);
+  padding: var(--sp-0) var(--chip-pad-x);
+  border: 1px solid color-mix(in oklab, var(--line-1) 75%, transparent);
   border-radius: var(--chip-radius);
   background: var(--chip-bg);
 }

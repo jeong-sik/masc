@@ -161,4 +161,18 @@ describe('Atlassian body', () => {
     view.rerender(element('https://other.atlassian.net'))
     expect(view.getByRole('link', { name: 'Issue' }).getAttribute('href')).toBe('https://other.atlassian.net/browse/ART-4')
   })
+
+  it('applies CJK range-tilde, tilde-adjacent codespan, and particle-flanked emphasis rules in Markdown bodies', () => {
+    const text = '2026-12-30T02:22Z~02:23Z / 11:22~11:23 KST (`02:22:52Z`~`02:23:09Z` 실측) · **`askda8cb91da9e36883`**을 · ~~구버전~~'
+    const view = render(html`<${AtlassianBody} href=${null} body=${{ format: 'markdown', text }} />`)
+    expect(Array.from(view.container.querySelectorAll('del'), el => el.textContent)).toEqual(['구버전'])
+    expect(Array.from(view.container.querySelectorAll('code'), el => el.textContent)).toEqual([
+      '02:22:52Z',
+      '02:23:09Z',
+      'askda8cb91da9e36883',
+    ])
+    expect(view.container.querySelector('strong > code')?.textContent).toBe('askda8cb91da9e36883')
+    expect(view.container.textContent).not.toContain('**')
+    expect(view.container.textContent).not.toContain('`')
+  })
 })

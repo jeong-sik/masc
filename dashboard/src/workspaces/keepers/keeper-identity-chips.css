@@ -34,11 +34,18 @@ a.kp-identity:focus-visible {
 }
 
 .kp-identity-more {
+  display: inline-flex;
+  align-items: center;
   flex: none;
   white-space: nowrap;
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklab, var(--fg-1) 8%, transparent);
+  color: var(--fg-2);
   font-family: var(--font-mono);
-  font-size: var(--fs-10);
-  line-height: 1;
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
 }
 
 /* Switched off for this Keeper: still attached, so the mark stays and fades. */
@@ -50,7 +57,11 @@ a.kp-identity:focus-visible {
 .kp-identity-more[data-unreadable="true"] {
   color: var(--warn-fg);
   /* Beside coloured marks the tone alone does not stand out. */
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-border);
   border-radius: var(--radius-xs);
-  outline: 1px solid currentColor;
-  outline-offset: 1px;
+}
+
+.kp-identity-mark[data-state="unreadable"] {
+  padding: var(--sp-0);
 }

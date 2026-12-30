@@ -44,9 +44,16 @@
 }
 
 .kp-addons-more {
+  display: inline-flex;
+  align-items: center;
   flex: none;
   white-space: nowrap;
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklab, var(--fg-1) 8%, transparent);
+  color: var(--fg-2);
   font-family: var(--font-mono);
-  font-size: var(--fs-10);
-  line-height: 1;
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
 }

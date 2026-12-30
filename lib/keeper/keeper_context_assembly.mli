@@ -159,7 +159,8 @@ val system_prompt_receipt_to_json : system_prompt -> Yojson.Safe.t
     or encoded-wire claim. *)
 
 val verifies_system_blocks :
-  text:string -> receipt:Yojson.Safe.t -> (Prompt_block_id.t * string) list -> bool
+  text:string -> receipt:Yojson.Safe.t -> base_text:string ->
+  (Prompt_block_id.t * string) list -> bool
 (** Reissue the partition for the proposed instructions and ordered suffix.
     Check all source names, offsets, lengths, digests and the full text.
     Equal bytes alone cannot prove the identity of a System observation. *)

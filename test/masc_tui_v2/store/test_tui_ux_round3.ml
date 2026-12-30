@@ -693,10 +693,19 @@ let test_prompt_block_placement () =
   Alcotest.(check bool) "the matching capture provides text and a separate placement state" true
     (S.block_text_in_capture capture record block = S.Block_text text
      && placement detailed block = Some W.Dest_unverified);
+  let first = List.hd capture.pc_blocks in
+  let located = {capture with pc_blocks=[{first with pcb_destination = W.Dest_extra_context}]} in
+  let verified = S.apply_prompt_capture ~keeper ~turn_ref ~observed_at:t2 located indexed in
+  Alcotest.(check bool) "matching bytes can use the verified destination" true
+    (placement verified block = Some W.Dest_extra_context);
+  let missing = {block with block = Prompt_block_id.Operator_note} in
+  Alcotest.(check bool) "a block absent from the capture has no destination" true
+    (placement indexed missing = None && placement verified missing = None);
   List.iter (fun other ->
-    Alcotest.(check bool) "the same id cannot assign a placement or explain different bytes" true
-      (placement indexed other = None && placement detailed other = None
-       && S.block_text_in_capture capture record other = S.Block_text_capture_only text))
+    Alcotest.(check bool) "same id and different bytes have an unverified placement" true
+      (placement indexed other = Some W.Dest_unverified
+       && placement verified other = Some W.Dest_unverified
+       && S.block_text_in_capture located record other = S.Block_text_capture_only text))
     [{ block with digest = String.make 64 'e' }; { block with bytes = bytes + 1 }];
   let different_owner = { capture with pc_keeper = "other" } in
   Alcotest.(check bool) "same turn and digest under another keeper" true

@@ -228,7 +228,9 @@ val selected_prompt_block : keeper_state -> Turn_record.prompt_block option
 
 val block_destination_for_selected :
   keeper_state -> Turn_record.prompt_block -> Wire_prompt_capture.prompt_block_destination option
-(** Attach a placement only to the same Keeper, turn, block id, size and digest. *)
+(** A placement requires the same Keeper, turn, block id, size and digest.
+    A matching id with different bytes has [Dest_unverified] placement.
+    [None] means there is no such block in a matching capture. *)
 
 type block_text =
   | Block_text of string

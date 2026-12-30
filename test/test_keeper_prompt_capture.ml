@@ -1051,6 +1051,30 @@ let test_system_observation_has_a_separate_physical_capture () =
     | Ok _ | Error _ -> Alcotest.fail "a system receipt must not claim another carrier")
 ;;
 
+let test_empty_system_base () =
+  let module A = Masc.Keeper_context_assembly in
+  List.iter (fun (observations, expected) ->
+    with_workspace (fun config ->
+      let assembly = extra [Block_id.Dynamic_context, "context"]
+        |> A.with_system_observations ~base_text:"" ~observations in
+      Capture.write ~ordinary_memory_ids:None ~config ~keeper
+        ~trace_id:"empty-system" ~absolute_turn:1 ~assembly;
+      let placements () =
+        let body = Capture.read ~config ~keeper |> Result.get_ok in
+        List.map (fun (b : Capture.block) -> b.destination) body.blocks
+      in
+      Alcotest.(check bool) "an empty base does not invent an instruction block" true
+        (placements () = expected);
+      let path, fields = read_single_row_json config keeper in
+      let blocks = List.assoc "blocks" fields |> Yojson.Safe.Util.to_list
+        |> List.map (fun b -> `Assoc (List.remove_assoc "destination" (Yojson.Safe.Util.to_assoc b))) in
+      write_single_row_fields path (("blocks", `List blocks) :: List.remove_assoc "blocks" fields);
+      Alcotest.(check bool) "an explicit empty prefix span verifies the same layout" true
+        (placements () = expected)))
+    [ [], [Capture.Extra_context]
+    ; [A.Active_goals "current goal"], [Capture.System_prompt; Capture.Extra_context] ]
+;;
+
 let test_placement_changes_need_two_sources () =
   with_workspace (fun config ->
     let module A = Masc.Keeper_context_assembly in
@@ -1293,6 +1317,7 @@ let () =
             test_secrets_are_redacted_before_persistence
         ; Alcotest.test_case "system Goal observations retain a separate carrier" `Quick
             test_system_observation_has_a_separate_physical_capture
+        ; Alcotest.test_case "empty base still needs a System receipt" `Quick test_empty_system_base
         ; Alcotest.test_case "placement changes require evidence on both sides" `Quick
             test_placement_changes_need_two_sources
         ; Alcotest.test_case "no blocks is None, not empty string" `Quick

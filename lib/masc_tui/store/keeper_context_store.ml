@@ -478,29 +478,28 @@ let selected_prompt_block ks =
       List.nth_opt blocks
         (Text_util.clamp_index (List.length blocks) ks.selected_block_idx)
 
-let same_block (block : Turn_record.prompt_block) ~id ~bytes ~sha256 =
-  Prompt_block_id.equal id block.block && Int.equal bytes block.bytes
-  && String.equal (Agent_core_sha256.to_hex sha256) block.digest
-
-let same_captured_block block (c : Wire_prompt_capture.prompt_captured_block) =
-  same_block block ~id:c.pcb_id ~bytes:c.pcb_bytes ~sha256:c.pcb_sha256
+let same_block_bytes (block : Turn_record.prompt_block) ~bytes ~sha256 =
+  Int.equal bytes block.bytes && String.equal (Agent_core_sha256.to_hex sha256) block.digest
 
 let captures_turn (capture : Wire_prompt_capture.prompt_capture) (record : Turn_record.t) =
   String.equal capture.pc_keeper record.keeper
   && String.equal capture.pc_turn_ref (Ids.Turn_ref.to_string record.turn_ref)
 
-let block_destination_for_selected ks block =
+let block_destination_for_selected ks (block : Turn_record.prompt_block) =
+  let placement id bytes sha256 destination =
+    if not (Prompt_block_id.equal id block.block) then None
+    else if same_block_bytes block ~bytes ~sha256 then Some destination
+    else Some Wire_prompt_capture.Dest_unverified
+  in
   match selected_turn_entry ks, prompt_capture_for_selected_turn ks with
   | Some { record; _ }, Some capture when captures_turn capture record ->
-      List.find_opt (same_captured_block block) capture.pc_blocks
-      |> Option.map (fun (b : Wire_prompt_capture.prompt_captured_block) -> b.pcb_destination)
+      List.find_map (fun (b : Wire_prompt_capture.prompt_captured_block) ->
+          placement b.pcb_id b.pcb_bytes b.pcb_sha256 b.pcb_destination) capture.pc_blocks
   | Some { record; _ }, None ->
       (match Observed.to_option ks.prompt_captures, selected_turn_capture_indexed ks with
        | Some page, Some idx when String.equal page.pci_keeper record.keeper ->
-           List.find_opt (fun (b : Wire_prompt_capture.prompt_index_block) ->
-             same_block block ~id:b.pib_id ~bytes:b.pib_bytes ~sha256:b.pib_sha256)
-             idx.pie_blocks
-           |> Option.map (fun (b : Wire_prompt_capture.prompt_index_block) -> b.pib_destination)
+           List.find_map (fun (b : Wire_prompt_capture.prompt_index_block) ->
+               placement b.pib_id b.pib_bytes b.pib_sha256 b.pib_destination) idx.pie_blocks
        | Some _, Some _ | Some _, None | None, _ -> None)
   | Some _, Some _ | None, _ -> None
 
@@ -520,7 +519,8 @@ let block_text_in_capture (capture : Wire_prompt_capture.prompt_capture)
         (fun (c : Wire_prompt_capture.prompt_captured_block) ->
            Prompt_block_id.equal c.pcb_id block.block) capture.pc_blocks with
     | None -> Block_text_not_captured
-    | Some c when same_captured_block block c -> Block_text c.pcb_text
+    | Some c when same_block_bytes block ~bytes:c.pcb_bytes ~sha256:c.pcb_sha256 ->
+        Block_text c.pcb_text
     | Some c -> Block_text_capture_only c.pcb_text
 
 let format_bytes_short n =

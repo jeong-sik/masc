@@ -218,11 +218,15 @@ let valid_system_prompt_partition = function
 (* --- Strict JSON Codecs for Persisted Rows --- *)
 
 let stored_block_to_json sb =
-  `Assoc
+  let fields =
     [ "id", `String (Prompt_block_id.to_string sb.sb_id)
     ; "artifact", artifact_to_json sb.sb_artifact
-    ; "destination", `String (block_destination_to_string sb.sb_destination)
     ]
+  in
+  match sb.sb_destination with
+  | Unverified -> `Assoc fields
+  | System_prompt | Extra_context ->
+    `Assoc (fields @ [ "destination", `String (block_destination_to_string sb.sb_destination) ])
 ;;
 
 let stored_block_of_json json =
@@ -639,26 +643,35 @@ let verify_rendering ~system_prompt ~system_prompt_partition ~assembled blocks =
   | Some system, { destination = Unverified; _ } :: _ ->
     let separator = Keeper_context_assembly.block_separator in
     let render blocks = String.concat separator (List.map (fun b -> b.text) blocks) in
+    (* An empty base can be absent from the block list. Its zero-length
+       span and the separator before the first observation must still be
+       present in the reissued receipt. *)
+    let base, base_text, rest =
+      match blocks with
+      | first :: rest when Prompt_block_id.equal first.id Keeper_instructions ->
+        [first], first.text, rest
+      | [] | _ :: _ -> [], "", blocks
+    in
     let rec split remaining before after =
-      match remaining, before, after with
-      | 0, _ :: _, _ -> Some (List.rev before, after)
-      | _, _, [] -> None
-      | _, _, block :: rest ->
-        let bytes = String.length block.text + (if before = [] then 0 else String.length separator) in
+      match remaining, after with
+      | 0, _ -> Some (List.rev before, after)
+      | _, [] -> None
+      | _, block :: rest ->
+        let bytes = String.length block.text + String.length separator in
         if bytes > remaining then None
         else split (remaining - bytes) (block :: before) rest
     in
-    (match split (String.length system) [] blocks with
-     | Some (prefix, extra)
+    (match split (String.length system - String.length base_text) [] rest with
+     | Some (suffix, extra)
        when Option.exists
               (fun receipt ->
-                 Keeper_context_assembly.verifies_system_blocks ~text:system ~receipt
-                   (List.map (fun b -> b.id, b.text) prefix))
+                 Keeper_context_assembly.verifies_system_blocks ~text:system ~receipt ~base_text
+                   (List.map (fun b -> b.id, b.text) suffix))
               system_prompt_partition
             && Option.equal String.equal
                  (match extra with [] -> None | _ :: _ -> Some (render extra)) assembled ->
        let place destination block = { block with destination } in
-       List.map (place System_prompt) prefix @ List.map (place Extra_context) extra
+       List.map (place System_prompt) (base @ suffix) @ List.map (place Extra_context) extra
      | Some _ | None -> blocks)
   | Some _, ({ destination = (System_prompt | Extra_context); _ } :: _ | [])
   | None, _ -> blocks

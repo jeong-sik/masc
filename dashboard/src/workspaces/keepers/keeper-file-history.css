@@ -1,0 +1,72 @@
+/* The commits of a file and what one of them changed (keeper-file-history.ts). */
+
+.kp-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--line-1);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.kp-history-head h3 {
+  margin: 0;
+  font: inherit;
+}
+
+.kp-history-list {
+  list-style: none;
+  margin: 0;
+  padding: var(--sp-1) 0;
+}
+
+.kp-history-row {
+  display: grid;
+  gap: var(--sp-0);
+  width: 100%;
+  padding: var(--sp-1) var(--sp-2);
+  border: 0;
+  background: transparent;
+  color: var(--fg-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kp-history-row:hover,
+.kp-history-row[aria-pressed='true'] {
+  background: color-mix(in oklch, var(--brass-1) 14%, transparent);
+}
+
+.kp-history-row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.kp-history-subject {
+  overflow-wrap: anywhere;
+}
+
+.kp-history-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-0) var(--sp-2);
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+
+.kp-history-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--sp-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+:root[data-mobile='true'] :is(.kp-history-row, .kp-history button) {
+  min-height: var(--mobile-touch-target-min);
+}

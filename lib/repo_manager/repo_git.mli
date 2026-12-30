@@ -213,6 +213,18 @@ val branch_status_at :
     caller remains responsible for proving that [local_path] is the requested
     scope's repository root. *)
 
+val no_commit_yet_at :
+  ?timeout_sec:float -> local_path:string -> unit -> (bool, string) result
+(** Whether the checked-out branch has no commit yet. [git log] exits 128 there
+    and where it cannot read the repository. This is [Ok false] or an [Error _]
+    for the second. *)
+
+val no_commit_yet_args : string list
+(** The Git command {!no_commit_yet_at} runs, for a checkout read elsewhere. *)
+
+val no_commit_yet_of_porcelain_v2_z : string -> (bool, string) result
+(** Reads what {!no_commit_yet_args} printed. *)
+
 val file_paths_at :
   ?timeout_sec:float -> local_path:string -> unit -> (string list, string) result
 (** Enumerate tracked and nonignored untracked paths relative to the checkout

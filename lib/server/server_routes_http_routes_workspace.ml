@@ -811,14 +811,23 @@ let sandbox_level_cache_put key nodes =
         Hashtbl.clear sandbox_level_cache);
     Hashtbl.replace sandbox_level_cache key (now +. sandbox_level_cache_ttl_s, nodes))
 
-(* A sandbox read that failed answers a fixed sentence. Its reason can name
-   the guest, the endpoint or a path there, so it goes to the server log
-   only, as a host read failure's does (#48500). *)
-let respond_sandbox_unreadable ~site ~path request reqd detail =
+(* A sandbox read that failed answers a code and its fixed sentence. The
+   reason can name the guest, the endpoint or a path there, so it goes to the
+   server log only, as a host read failure's does (#48500). *)
+let respond_sandbox_refusal ~site ~path ~code ~sentence request reqd detail =
+  let code = Server_refusal.Code.Workspace code in
   record_workspace_route_failure ~warn_on_failure:true ~site ~path
     (sanitize_log_value ~max_bytes:read_failure_log_max_bytes detail);
-  json_response ~status:`Service_unavailable request reqd
-    (json_error "The Keeper's sandbox could not be read")
+  json_response ~status:(Server_refusal.Code.default_status code) request reqd
+    (Server_refusal.json ~code ~fields:[ "ok", `Bool false ] sentence)
+
+let respond_sandbox_not_running =
+  respond_sandbox_refusal ~code:Server_refusal.Code.Workspace_sandbox_not_running
+    ~sentence:"The Keeper's sandbox is not running"
+
+let respond_sandbox_unreadable =
+  respond_sandbox_refusal ~code:Server_refusal.Code.Workspace_sandbox_not_read
+    ~sentence:"The Keeper's sandbox could not be read"
 
 let sandbox_keeper ~state name =
   let config = Mcp_server.workspace_config state in
@@ -855,6 +864,7 @@ let sandbox_children ~config ~meta ~base ~depth ~max_nodes dir =
   | Error (R.Refused R.Outside_root) -> Error `Invalid_path
   | Error (R.Refused ((R.Enter_failed | R.Unresolved | R.Root_moved) as refusal)) ->
     Error (`Unreadable (R.list_refusal_to_string refusal))
+  | Error (R.Not_running detail) -> Error (`Not_running detail)
   | Error (R.Unreadable detail) -> Error (`Unreadable detail)
   | Ok listing when not (sandbox_place_shown listing.entered) -> Error `Invalid_path
   | Ok listing -> Ok (nodes_of_listing ~base ~depth ~max_nodes ~dir listing)
@@ -889,6 +899,8 @@ let respond_sandbox_level ~state ~name ~base ~source ~depth ~max_nodes ~dir requ
           reply_ok nodes
         | Error `Invalid_path ->
           json_response ~status:`Bad_request request reqd (json_error "Invalid path")
+        | Error (`Not_running detail) ->
+          respond_sandbox_not_running ~site:"sandbox_children" ~path:dir request reqd detail
         | Error (`Unreadable detail) ->
           respond_sandbox_unreadable ~site:"sandbox_children" ~path:dir request reqd detail))
 
@@ -931,6 +943,8 @@ let respond_sandbox_file ~state ~name ~base ~source file request reqd =
             (B.read_error_of_refusal
                ~profile_label:(Keeper_types_profile.sandbox_profile_to_string meta.sandbox_profile)
                ~visible_path:file.lexical_path refusal))
+     | Error (R.Not_running detail) ->
+       respond_sandbox_not_running ~site:"sandbox_file" ~path:file.lexical_path request reqd detail
      | Error (R.Unreadable detail) -> unreadable detail)
 
 (* --- Git helpers --- *)
@@ -956,9 +970,9 @@ let git_printed_too_much ~path detail =
   observe_workspace_route_failure ~site:"git_run" ~path (Failure detail);
   `Payload_too_large, json_error detail
 
-(* A git that fails reads as no history: blame refuses a file it does not track
-   yet. One that ran out of time or printed too much says so instead. *)
-let git_history_answer ~cwd args answer =
+(* A blame that fails reads as no history: Git refuses to blame a file it does
+   not track yet. One that ran out of time or printed too much says so instead. *)
+let git_blame_answer ~cwd args answer =
   match git_read ~cwd args with
   | Ok lines -> `OK, answer lines
   | Error (Repo_git.Read_failed detail) ->
@@ -1336,6 +1350,7 @@ type sandbox_read_failure =
   | Sandbox_history_missing
       (** The checkout lacks earlier contents of the file that the view reads. *)
   | Sandbox_git_failed of string
+  | Sandbox_not_running of string
   | Sandbox_unreadable of string
 
 (* The catalog's byte bound: a hundred thousand files of a long path each.
@@ -1359,6 +1374,7 @@ let sandbox_failure_of_error = function
      | ( S.Enter_failed | S.Unresolved | S.Root_moved | S.Repository_unreadable
        | S.Check_failed ) as refusal ->
        Sandbox_unreadable (S.refusal_to_string refusal))
+  | Keeper_sandbox_tree_read.Not_running detail -> Sandbox_not_running detail
   | Keeper_sandbox_tree_read.Unreadable detail -> Sandbox_unreadable detail
 
 (* A file Git named in a sandbox checkout, as the base-relative path the file
@@ -1556,7 +1572,10 @@ let respond_sandbox_failure ~site ~path ~repository_message request reqd = funct
     json_response ~status:`Not_found request reqd (json_error repository_message)
   | Sandbox_no_git ->
     json_response ~status:`Service_unavailable request reqd
-      (json_error "The Keeper's sandbox has no git to read its checkout with")
+      (Server_refusal.json
+         ~code:Server_refusal.Code.(Workspace Workspace_sandbox_without_git)
+         ~fields:[ "ok", `Bool false ]
+         "The Keeper's sandbox has no git to read its checkout with")
   | Sandbox_keeper_unavailable ->
     json_response ~status:`Not_found request reqd (json_error "The selected workspace is unavailable")
   | Sandbox_file_missing -> json_response ~status:`Not_found request reqd (json_error "File not found")
@@ -1567,8 +1586,11 @@ let respond_sandbox_failure ~site ~path ~repository_message request reqd = funct
          ~fields:[ "ok", `Bool false ]
          "The Keeper's checkout was cloned without some of this file's earlier contents, \
           and they are not downloaded to show this view.")
-  | Sandbox_git_failed detail | Sandbox_unreadable detail ->
-    respond_sandbox_unreadable ~site ~path request reqd detail
+  | Sandbox_git_failed detail ->
+    respond_sandbox_refusal ~site ~path ~code:Server_refusal.Code.Workspace_git_failed
+      ~sentence:"Git could not read the Keeper's checkout" request reqd detail
+  | Sandbox_not_running detail -> respond_sandbox_not_running ~site ~path request reqd detail
+  | Sandbox_unreadable detail -> respond_sandbox_unreadable ~site ~path request reqd detail
 
 module For_testing_sandbox_git = struct
   let sandbox_vetted = sandbox_vetted
@@ -2300,7 +2322,8 @@ let handle_git_blame_get
        | Error
            (( Sandbox_invalid_path | Sandbox_directory_unavailable | Sandbox_repository_unavailable
             | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing
-            | Sandbox_history_missing | Sandbox_unreadable _ ) as failure) ->
+            | Sandbox_history_missing | Sandbox_not_running _ | Sandbox_unreadable _ ) as
+            failure) ->
          respond_sandbox_failure ~site:"sandbox_blame" ~path:file_path
            ~repository_message:"No git repository under this scope owns that path" request reqd
            failure)
@@ -2320,9 +2343,50 @@ let handle_git_blame_get
          let rel = rel_under repo_root safe.lexical_path in
          respond_work_with_source ~source request reqd
            (Pool_work.io ~name:__FUNCTION__ (fun () ->
-              git_history_answer ~cwd:repo_root [ "blame"; "--porcelain"; "--"; rel ]
+              git_blame_answer ~cwd:repo_root [ "blame"; "--porcelain"; "--"; rel ]
                 (fun lines ->
                    `List (group_blame_entries rel (parse_blame_porcelain lines)))))))
+
+let git_log_payload lines =
+  `Assoc [ ("ok", `Bool true); ("commits", `List (List.filter_map git_log_row_of_line lines)) ]
+
+(* The commits of one file in a sandbox checkout. Git's log fails both where
+   the branch has no commit yet, which is an empty history, and where it
+   cannot read the checkout, which is not. *)
+let sandbox_log_lines ~state ~name ~base ~path ~limit =
+  let open Result.Syntax in
+  match
+    sandbox_file_view ~state ~name ~base ~path ~must_exist:true ~max_bytes:sandbox_git_log_max_bytes
+      [ "log"; Printf.sprintf "-n%d" limit; "--no-show-signature"; git_log_pretty ]
+  with
+  | Ok (lines, _rel) -> Ok lines
+  | Error (Sandbox_git_failed _ as failure) ->
+    let* host_dir, _file_name = sandbox_file ~base path in
+    let* answer =
+      sandbox_git ~state ~name ~host_dir ~pathspec:Keeper_sandbox_tree_search.No_path
+        ~max_bytes:sandbox_git_list_max_bytes Repo_git.no_commit_yet_args
+    in
+    (match Repo_git.no_commit_yet_of_porcelain_v2_z answer.git_output with
+     | Ok true -> Ok []
+     | Ok false | Error _ -> Error failure)
+  | Error
+      (( Sandbox_invalid_path | Sandbox_directory_unavailable | Sandbox_repository_unavailable
+      | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing
+      | Sandbox_history_missing | Sandbox_not_running _ | Sandbox_unreadable _ ) as failure) ->
+    Error failure
+
+(* The same on this host. *)
+let host_log_answer ~cwd args =
+  match git_read ~cwd args with
+  | Ok lines -> `OK, git_log_payload lines
+  | Error (Repo_git.Read_failed detail) ->
+    (match Repo_git.no_commit_yet_at ~local_path:cwd () with
+     | Ok true -> `OK, git_log_payload []
+     | Ok false | Error _ ->
+       observe_workspace_route_failure ~site:"git_log" ~path:cwd (Failure detail);
+       `Internal_server_error, json_error Http_error_body.internal_server_error)
+  | Error (Repo_git.Read_timed_out detail) -> git_timed_out ~path:cwd detail
+  | Error (Repo_git.Read_too_large detail) -> git_printed_too_much ~path:cwd detail
 
 let handle_git_log_get
     (state : Server_route.state)
@@ -2348,21 +2412,9 @@ let handle_git_log_get
   | Some p ->
     match source with
     | `Sandbox name ->
-      let commits lines = `Assoc [ ("ok", `Bool true); ("commits", `List (List.filter_map git_log_row_of_line lines)) ] in
-      (match
-         sandbox_file_view ~state ~name ~base ~path:p ~must_exist:true
-           ~max_bytes:sandbox_git_log_max_bytes
-           [ "log"; Printf.sprintf "-n%d" limit; "--no-show-signature"; git_log_pretty ]
-       with
-       | Ok (lines, _rel) -> json_response_with_source ~status:`OK ~source request reqd (commits lines)
-       | Error (Sandbox_git_failed detail) ->
-         (* As on the host: a log Git cannot read has no commits. *)
-         observe_workspace_route_failure ~site:"sandbox_log" ~path:p (Failure detail);
-         json_response_with_source ~status:`OK ~source request reqd (commits [])
-       | Error
-           (( Sandbox_invalid_path | Sandbox_directory_unavailable | Sandbox_repository_unavailable
-            | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing
-            | Sandbox_history_missing | Sandbox_unreadable _ ) as failure) ->
+      (match sandbox_log_lines ~state ~name ~base ~path:p ~limit with
+       | Ok lines -> json_response_with_source ~status:`OK ~source request reqd (git_log_payload lines)
+       | Error failure ->
          respond_sandbox_failure ~site:"sandbox_log" ~path:p
            ~repository_message:"No git repository under this scope owns that path" request reqd
            failure)
@@ -2385,13 +2437,8 @@ let handle_git_log_get
             let rel = rel_under repo_root safe.lexical_path in
             respond_work_with_source ~source request reqd
               (Pool_work.io ~name:__FUNCTION__ (fun () ->
-                 git_history_answer ~cwd:repo_root
-                   [ "log"; Printf.sprintf "-n%d" limit; git_log_pretty; "--"; rel ]
-                   (fun lines ->
-                      `Assoc
-                        [ ("ok", `Bool true)
-                        ; ("commits", `List (List.filter_map git_log_row_of_line lines))
-                        ])))))
+                 host_log_answer ~cwd:repo_root
+                   [ "log"; Printf.sprintf "-n%d" limit; git_log_pretty; "--"; rel ]))))
 
 let handle_git_diff_get
     (state : Server_route.state)
@@ -2443,7 +2490,8 @@ let handle_git_diff_get
        | Error
            (( Sandbox_invalid_path | Sandbox_directory_unavailable | Sandbox_repository_unavailable
             | Sandbox_no_git | Sandbox_keeper_unavailable | Sandbox_file_missing
-            | Sandbox_history_missing | Sandbox_unreadable _ ) as failure) ->
+            | Sandbox_history_missing | Sandbox_not_running _ | Sandbox_unreadable _ ) as
+            failure) ->
          respond_sandbox_failure ~site:"sandbox_diff" ~path:file_path
            ~repository_message:"No git repository under this scope owns that path" request reqd
            failure)

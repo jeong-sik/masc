@@ -14,10 +14,14 @@
 
 type 'refusal error =
   | Refused of 'refusal
+  | Not_running of string
+      (** The Keeper's guest was observed absent or stopped. A read does not start it. *)
   | Unreadable of string
-      (** The lane did not run the read: the guest is stopped or
-          unreachable, the endpoint failed, the path is not in the Keeper's
+      (** The lane did not run the read: the guest or the endpoint could not
+          be reached, the endpoint failed, the path is not in the Keeper's
           tree, or the output was not the script's. *)
+
+val error_of_command_failure : Keeper_sandbox_read_backend.command_failure -> 'refusal error
 
 (** [components_under ~root path] is [path] as components below [root], or
     [None] when it is not [root] or below it. A root of [/] holds every

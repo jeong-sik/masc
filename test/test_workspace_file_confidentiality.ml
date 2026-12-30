@@ -886,13 +886,15 @@ let workspace_http_response ?(meth = "GET") ?(body = "") ?(headers = []) ~router
     status, Yojson.Safe.from_string
       (String.sub raw (boundary + 4) (String.length raw - boundary - 4)))
 
-(* The folder of a Docker Keeper called [name], with the declaration and the
-   metadata the server finds it by. Each case registers whose Keeper it is. *)
-let keeper_root ~(config : Masc.Workspace.config) name =
+let docker_sandbox = "sandbox_profile = \"docker\"\nsandbox_image = \"base\"\n"
+
+(* The folder of a Keeper called [name] on this host, with the declaration and
+   the metadata the server finds it by. Each case registers whose Keeper it is. *)
+let keeper_root ?(sandbox = docker_sandbox) ~(config : Masc.Workspace.config) name =
   let valid = function Ok value -> value | Error detail -> fail detail in
   write_file
     (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:config.base_path name)
-    "[keeper]\ninstructions = \"Scoped file read fixture\"\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n";
+    ("[keeper]\ninstructions = \"Scoped file read fixture\"\n" ^ sandbox);
   let meta = valid (Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String name])) in
   valid (Masc.Keeper_meta_store.replace_snapshot config meta);
   match Masc.Keeper_meta_store.read_effective_meta config name with
@@ -1233,6 +1235,72 @@ let test_failed_git_reads_answer_a_fixed_500 () =
           check bool (route ^ ": the withheld detail is logged") true
             (logged (lines ()) detail)))
       failures)
+
+(* Git's log exits 128 for a branch with no commit yet and for one it cannot
+   read. Only the first is an empty history. *)
+let test_a_log_that_failed_is_not_an_empty_history () =
+  with_workspace_read_routes (fun ~base_path ~get ->
+    let log () = get "/api/v1/git/log" [ ("path", "notes.txt") ] in
+    let check_commits label expected =
+      let status, body = log () in
+      check_workspace_http_status label 200 status body;
+      check int label expected
+        Yojson.Safe.Util.(member "commits" body |> to_list |> List.length)
+    in
+    catalog_git ~cwd:base_path [ "init"; "-b"; "main" ];
+    write_file (Filename.concat base_path "notes.txt") "one\n";
+    check_commits "before the first commit" 0;
+    commit_git ~cwd:base_path "another file's";
+    check_commits "a file no commit holds" 0;
+    catalog_git ~cwd:base_path [ "add"; "--"; "notes.txt" ];
+    commit_git ~cwd:base_path "the file's";
+    check_commits "the file's one commit" 1;
+    write_file (Filename.concat base_path ".git/refs/heads/main") "not a commit\n";
+    let status, body = log () in
+    check_fixed_internal_error "a branch that names no commit" status body)
+
+(* A guest that is not running and one whose runtime does not answer are two
+   facts, and every read of the Keeper's tree says which it met. *)
+let test_a_stopped_sandbox_is_told_from_one_not_read () =
+  with_workspace_routes (fun ~fx ~state ~get ->
+    let name = "guest-keeper" in
+    Masc_test_rbac_fixture.register_operator_keeper fx name;
+    let (_ : string) =
+      keeper_root ~config:(Masc.Mcp_server.workspace_config state) name
+        ~sandbox:
+          "sandbox_profile = \"microvm\"\nmicrovm_backend = \"apple_container\"\nsandbox_image = \"base\"\n"
+    in
+    with_temp_dir (fun bin ->
+      let runtime_answers = Filename.concat bin "runtime-answers" in
+      let cli = Filename.concat bin "container" in
+      write_file cli
+        (Printf.sprintf
+           "#!/bin/sh\nif [ \"$1\" = list ] && [ -e %s ]; then echo '[]'; exit 0; fi\nexit 1\n"
+           (Filename.quote runtime_answers));
+      Unix.chmod cli 0o755;
+      let search_path = bin ^ ":" ^ Option.value ~default:"" (Sys.getenv_opt "PATH") in
+      Masc_test_deps.with_process_env "PATH" (Some search_path) (fun () ->
+        let check_each guest code =
+          List.iter
+            (fun (route, path) ->
+              let label = guest ^ ", " ^ route in
+              let status, body =
+                get ~headers:(Masc_test_rbac_fixture.admin_headers fx) route
+                  [ "keeper", name; "path", path ]
+              in
+              check_workspace_http_status label 503 status body;
+              check string label
+                (Server_refusal.Code.to_string (Server_refusal.Code.Workspace code))
+                Yojson.Safe.Util.(member "code" body |> to_string))
+            [ "/api/v1/workspace/children", ""
+            ; "/api/v1/workspace/file", "repo/a.ml"
+            ; "/api/v1/git/log", "repo/a.ml"
+            ; "/api/v1/git/diff", "repo/a.ml"
+            ]
+        in
+        check_each "a runtime that does not answer" Server_refusal.Code.Workspace_sandbox_not_read;
+        write_file runtime_answers "";
+        check_each "no such guest" Server_refusal.Code.Workspace_sandbox_not_running)))
 
 (* A row of a diff does not say which file it is from, so a folder or a pattern
    as the path would show the lines of files the file reader refuses. *)
@@ -1848,6 +1916,12 @@ let () =
             test_failed_git_reads_answer_a_fixed_500
         ; test_case "a search stopped midway keeps found lines out" `Quick
             test_search_stopped_midway_keeps_found_lines_out
+        ; test_case "a log that failed is not an empty history" `Quick
+            test_a_log_that_failed_is_not_an_empty_history
+        ] )
+    ; ( "sandbox reads"
+      , [ test_case "a stopped sandbox is told from one not read" `Quick
+            test_a_stopped_sandbox_is_told_from_one_not_read
         ] )
     ; ( "git diff"
       , [ test_case "is of the asked file alone" `Quick

@@ -334,20 +334,28 @@ let run_docker ~base_path ~exits ~head_program ~timeout_sec ~capture request lau
     in
     Error (Keeper_sandbox_exec_failure.docker_exec_error ~head_program ~status ~output)
 
+type command_failure =
+  | Guest_not_running of string
+  | Command_failed of string
+
+let command_failure_to_string = function
+  | Guest_not_running detail | Command_failed detail -> detail
+
 let run_captured ?(purpose = Keeper_sandbox_remote.Keeper_command)
     ?read_authority ?turn_sandbox_factory
     ~exits
     ~config ~(meta : keeper_meta)
     ~(command_argv : string list) ~capture
-    ~(timeout_sec : float) () : (Unix.process_status * string, string) result =
+    ~(timeout_sec : float) () : (Unix.process_status * string, command_failure) result =
   let open Result.Syntax in
+  let failed result = Result.map_error (fun detail -> Command_failed detail) result in
   let* head_program =
     match command_argv with
-    | [] -> Error "run_command_with_status: command_argv is empty"
+    | [] -> Error (Command_failed "run_command_with_status: command_argv is empty")
     | program :: _ -> Ok program
   in
   let* () = match capture with
-    | Text limit when limit < 0 -> Error "negative read byte limit"
+    | Text limit when limit < 0 -> Error (Command_failed "negative read byte limit")
     | Text _ | Bytes _ -> Ok ()
   in
   let docker = run_docker ~base_path:config.Workspace.base_path
@@ -358,10 +366,11 @@ let run_captured ?(purpose = Keeper_sandbox_remote.Keeper_command)
       run_endpoint_command_with_status ~purpose
         ~acquire_endpoint:(fun ~cwd:_ -> Ok endpoint)
         ~exits ~config ~meta ~command_argv ~capture ~timeout_sec ())
+    |> failed
   | None ->
     let cwd = host_playground_root ~config ~meta in
     match resolve_read_dispatch ~turn_sandbox_factory ~meta ~cwd with
-    | Error _ as error -> error
+    | Error detail -> Error (Command_failed detail)
     | Ok Remote_dispatch ->
       (* The connection to an SSH endpoint belongs to the server's own domain,
          and a recall checks the sources of a Keeper's memory on a worker
@@ -373,6 +382,7 @@ let run_captured ?(purpose = Keeper_sandbox_remote.Keeper_command)
             Keeper_sandbox_remote_lane.endpoint ~purpose ?turn_sandbox_factory
               ~access:Keeper_sandbox_remote.Read_only ~config ~meta ~cwd ())
           ~exits ~config ~meta ~command_argv ~capture ~timeout_sec ())
+      |> failed
     | Ok Attached_guest ->
       (* Apple endpoint admission observes guest ownership and state before
          returning; other backends rely on exec. After an error, a separate
@@ -391,14 +401,16 @@ let run_captured ?(purpose = Keeper_sandbox_remote.Keeper_command)
             Keeper_turn_sandbox_runtime.microvm_guest_absence_reason
               ~timeout_sec:absence_timeout_sec ~config ~meta ()
           with
-          | Some reason -> Error reason
-          | None -> Error message))
+          | Some reason -> Error (Guest_not_running reason)
+          | None -> Error (Command_failed message)))
     | Ok (Turn_runtime { runtime; _ }) ->
+      failed @@
       let* request = Keeper_sandbox_read_docker.prepare ~exits command_argv in
       docker request (fun ~command_argv ->
         Keeper_turn_sandbox_runtime.exec_argv ~validate_cached_container:true
           ~timeout_sec runtime ~cwd ~command_argv)
     | Ok Docker_fallback ->
+      failed @@
       let* request = Keeper_sandbox_read_docker.prepare ~exits command_argv in
       match
         Keeper_sandbox_image_resolver.for_keeper ~base_path:config.Workspace.base_path meta
@@ -453,6 +465,7 @@ let run_command_with_status ?read_authority ?turn_sandbox_factory ?(exits = defa
     ~config ~meta ~command_argv ~max_bytes ~timeout_sec () =
   run_captured ?read_authority ?turn_sandbox_factory ~exits ~config ~meta
     ~command_argv ~capture:(Text max_bytes) ~timeout_sec ()
+  |> Result.map_error command_failure_to_string
 
 let run_command ?read_authority ?turn_sandbox_factory ?exits ~config ~meta
     ~command_argv ~max_bytes ~timeout_sec () =
@@ -623,7 +636,7 @@ let run_confined_read ?read_authority ?turn_sandbox_factory ~config ~(meta : kee
       ~command_argv:(confined_read_argv ~confined read)
       ~capture ~timeout_sec ()
   with
-  | Error detail -> Error (Read_failed detail)
+  | Error failure -> Error (Read_failed (command_failure_to_string failure))
   | Ok (Unix.WEXITED 0, body) -> Ok body
   | Ok (Unix.WEXITED code, _) ->
     (match confined_open_refusal_of_exit code with

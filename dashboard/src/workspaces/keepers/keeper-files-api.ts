@@ -3,8 +3,8 @@
  *
  * - GET /api/v1/workspace/children?keeper=<k>&path=<dir>&limit=<n> (flat
  *   list of tree nodes): one level of the Keeper's tree, `path=` for the top.
- *   A microVM or remote_ssh Keeper's tree is read in its sandbox (#57150); a
- *   guest that is not running answers 503 with a fixed sentence.
+ *   A microVM or remote_ssh Keeper's tree is read in its sandbox (#57150). A
+ *   guest that is not running and a read that failed are two 503 codes.
  * - GET /api/v1/workspace/file?keeper=<k>&path=<p> (`{ ok, content, revision }`).
  * - GET /api/v1/lsp/question?keeper=<k>&question=definition|hover|references
  *   &path=&line=&symbol=&occurrence= (CanAdmin, `{ ok, data }`): the Keeper's
@@ -128,30 +128,35 @@ export function loadFile(
 /* A 404 never reaches these: the cache keeps it as `absent` (see
    resource-cache.ts), and the tab says what is missing there. */
 
-/** A tree or file read the sandbox did not serve: the guest is not running
- *  or the endpoint failed. The server's own start-up refusal is also a 503,
- *  told apart by its code. */
-function sandboxUnreadable(error: ApiError): string | null {
-  if (error.code === SERVER_BOOTING_CODE) return error.message
-  if (error.status === 503) {
-    return 'Keeper의 샌드박스가 떠 있지 않거나 닿지 않습니다. Keeper가 턴을 돌면 다시 읽을 수 있습니다.'
+/** A read the sandbox did not serve, by the server's code: the guest is not
+ *  running, or it was not reached or failed. The server's own start-up refusal
+ *  is also a 503. `null` when the failure is about something else. */
+export function sandboxFailureText(error: ApiError): string | null {
+  switch (error.code) {
+    case SERVER_BOOTING_CODE:
+      return error.message
+    case 'workspace_sandbox_not_running':
+      return 'Keeper의 샌드박스가 꺼져 있습니다. Keeper가 턴을 돌면 다시 읽을 수 있습니다.'
+    case 'workspace_sandbox_not_read':
+      return 'Keeper의 샌드박스를 읽지 못했습니다. 까닭은 서버 로그에 있습니다.'
+    default:
+      return null
   }
-  return null
 }
 
 /** What a failed tree read says. A sandbox that is not running is a fact
  *  about the Keeper, not an empty tree. */
 export function treeFailureText(error: ApiError): string {
-  const unreadable = sandboxUnreadable(error)
-  if (unreadable !== null) return unreadable
+  const sandbox = sandboxFailureText(error)
+  if (sandbox !== null) return sandbox
   if (error.status === 400) return '경로가 올바르지 않습니다.'
   return error.message
 }
 
 /** What a failed file read says. */
 export function fileFailureText(error: ApiError): string {
-  const unreadable = sandboxUnreadable(error)
-  if (unreadable !== null) return unreadable
+  const sandbox = sandboxFailureText(error)
+  if (sandbox !== null) return sandbox
   if (error.status === 413) return '파일이 읽기 한도보다 큽니다.'
   if (error.status === 400) return '경로가 올바르지 않습니다.'
   return error.message

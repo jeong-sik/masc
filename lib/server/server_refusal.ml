@@ -18,6 +18,10 @@ module Code = struct
     | Workspace_tree_in_sandbox
     | Workspace_keeper_git_not_run
     | Workspace_history_not_in_checkout
+    | Workspace_sandbox_not_running
+    | Workspace_sandbox_not_read
+    | Workspace_sandbox_without_git
+    | Workspace_git_failed
   [@@deriving enumerate]
 
   type artifact =
@@ -350,6 +354,10 @@ module Code = struct
     | Workspace_tree_in_sandbox -> "workspace_tree_in_sandbox"
     | Workspace_keeper_git_not_run -> "workspace_keeper_git_not_run"
     | Workspace_history_not_in_checkout -> "workspace_history_not_in_checkout"
+    | Workspace_sandbox_not_running -> "workspace_sandbox_not_running"
+    | Workspace_sandbox_not_read -> "workspace_sandbox_not_read"
+    | Workspace_sandbox_without_git -> "workspace_sandbox_without_git"
+    | Workspace_git_failed -> "workspace_git_failed"
 
   let artifact_to_string = function
     | Invalid_artifact_request -> "invalid_artifact_request"
@@ -662,14 +670,15 @@ module Code = struct
     | Workspace_precondition_failed | Workspace_mismatch | Workspace_file_changed ->
       `Conflict
     | Workspace_file_too_large -> `Payload_too_large
-    | Workspace_file_save_uncertain | Workspace_file_save_failed ->
+    | Workspace_file_save_uncertain | Workspace_file_save_failed | Workspace_git_failed ->
       `Internal_server_error
     | Workspace_file_save_refused -> `Forbidden
     | Workspace_tree_in_sandbox -> `Not_implemented
     | Workspace_keeper_git_not_run -> `Not_implemented
     | Workspace_history_not_in_checkout -> `Conflict
-    | Server_booting | Workspace_file_read_failed | Workspace_file_save_unavailable ->
-      `Service_unavailable
+    | Server_booting | Workspace_file_read_failed | Workspace_file_save_unavailable
+    | Workspace_sandbox_not_running | Workspace_sandbox_not_read
+    | Workspace_sandbox_without_git -> `Service_unavailable
 
   let artifact_default_status : artifact -> Httpun.Status.t = function
     | Invalid_artifact_request | Invalid_artifact_share | Invalid_artifact_check ->

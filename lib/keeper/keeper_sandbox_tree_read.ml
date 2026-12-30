@@ -12,7 +12,13 @@
 
 type 'refusal error =
   | Refused of 'refusal
+  | Not_running of string
   | Unreadable of string
+
+let error_of_command_failure = function
+  | Keeper_sandbox_read_backend.Guest_not_running detail -> Not_running detail
+  | Keeper_sandbox_read_backend.Command_failed detail -> Unreadable detail
+;;
 
 let components_under ~root path =
   let parts value = String.split_on_char '/' value |> List.filter (fun part -> part <> "") in
@@ -170,7 +176,7 @@ let list ~config ~(meta : Keeper_meta_contract.keeper_meta) ~host_path ~max_byte
          ~timeout_sec
          ()
      with
-     | Error detail -> Error (Unreadable detail)
+     | Error failure -> Error (error_of_command_failure failure)
      | Ok (Unix.WEXITED 0, output) ->
        parse_listing ~root ~max_bytes output |> Result.map_error (fun detail -> Unreadable detail)
      | Ok (Unix.WEXITED code, _) ->
@@ -219,7 +225,7 @@ let read_prefix ~config ~(meta : Keeper_meta_contract.keeper_meta) ~host_path ~m
          ~timeout_sec
          ()
      with
-     | Error detail -> Error (Unreadable detail)
+     | Error failure -> Error (error_of_command_failure failure)
      | Ok (Unix.WEXITED 0, output) ->
        parse_opened ~root output |> Result.map_error (fun detail -> Unreadable detail)
      | Ok (Unix.WEXITED code, _) ->

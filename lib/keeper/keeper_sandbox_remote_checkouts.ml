@@ -473,7 +473,8 @@ let inspect_in_container ~timeout_sec ~config ~(meta : keeper_meta) ~catalog =
        Keeper_sandbox_read_backend.run_command_bytes ~config ~meta ~command_argv
          ~timeout_sec ()
      with
-     | Error reason ->
+     | Error failure ->
+       let reason = Keeper_sandbox_read_backend.command_failure_to_string failure in
        Error (Keeper_playground_checkouts.Root_probe_unreachable { root; reason })
      | Ok ((_ : Unix.process_status), stdout) ->
        parse_probe_json ~root stdout

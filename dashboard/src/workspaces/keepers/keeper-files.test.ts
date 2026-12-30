@@ -85,9 +85,12 @@ describe('decoders', () => {
 })
 
 describe('failure texts', () => {
-  it('says a sandbox that is not running is about the Keeper, not an empty tree', () => {
-    expect(treeFailureText(error({ status: 503 }))).toContain('샌드박스가 떠 있지 않거나')
-    expect(fileFailureText(error({ status: 503 }))).toContain('샌드박스가 떠 있지 않거나')
+  it('tells a sandbox that is not running from one that could not be read', () => {
+    const notRunning = error({ status: 503, code: 'workspace_sandbox_not_running' })
+    const notRead = error({ status: 503, code: 'workspace_sandbox_not_read' })
+    for (const text of [treeFailureText, fileFailureText]) {
+      expect(new Set([text(notRunning), text(notRead), text(error({ status: 503 }))]).size).toBe(3)
+    }
   })
 
   it('tells the server starting up from a sandbox that is not running', () => {
@@ -274,9 +277,10 @@ describe('KeeperFilesTab', () => {
     const absent = await waitFor(() => view.getByTestId('files-file-absent'))
     expect(absent.textContent).toContain(FILE_ABSENT_TEXT)
     expect(absent.textContent).not.toContain('File not found')
-    const before = asked.length
+    const fileReads = () => asked.filter((url) => url.startsWith('/api/v1/workspace/file?')).length
+    const before = fileReads()
     fireEvent.click(absent.querySelector('button')!)
-    await waitFor(() => expect(asked.length).toBe(before + 1))
+    await waitFor(() => expect(fileReads()).toBe(before + 1))
   })
 
   // The server says 404 to everybody the files are not for, and to its own people when the workspace is not there.
@@ -303,10 +307,12 @@ describe('KeeperFilesTab', () => {
   })
 
   it('shows a sandbox that is not running as a fact with a retry, not an empty tree', async () => {
-    serve(() => ({ status: 503, body: { ok: false, error: "The Keeper's sandbox could not be read" } }))
+    serve(() => ({
+      status: 503,
+      body: { ok: false, code: 'workspace_sandbox_not_running', error: "The Keeper's sandbox is not running" },
+    }))
     const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
-    await waitFor(() => expect(view.getByTestId('files-tree-failed').textContent).toContain('샌드박스가 떠 있지 않거나'))
-    const failed = view.getByTestId('files-tree-failed')
+    const failed = await waitFor(() => view.getByTestId('files-tree-failed'))
     expect(failed.getAttribute('role')).toBeNull()
     const failedAlert = failed.querySelector<HTMLElement>('[role="alert"]')
     const retryBtn = failed.querySelector<HTMLButtonElement>('button')

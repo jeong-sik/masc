@@ -1,0 +1,198 @@
+/**
+ * The commits of one file in a Keeper's tree, and what each changed.
+ *
+ * - GET /api/v1/git/log?keeper=<k>&path=<p>&limit=<n> (`{ ok, commits }`),
+ *   newest first. A file no commit holds has an empty list. A history that
+ *   could not be read is a refusal.
+ * - GET /api/v1/git/diff?keeper=<k>&path=<p>[&commit=<hash>]
+ *   (`{ unified, has_changes, no_hunk_change? }`): what one commit changed
+ *   against its first parent, or without `commit` the file as it is now
+ *   against HEAD.
+ */
+
+import { apiRequest, resourceCache, type ApiError, type Observed } from '../../core'
+import {
+  describeWireType,
+  expectRequiredNumberField,
+  expectRequiredStringField,
+  expectWireRecord,
+} from '../../lib/wire-decode'
+import { sandboxFailureText } from './keeper-files-api'
+
+const LOG_CONTEXT = 'GET /api/v1/git/log'
+const DIFF_CONTEXT = 'GET /api/v1/git/diff'
+
+/** The commits one read asks for. */
+export const FILE_HISTORY_LIMIT = 50
+
+const HISTORY_TTL_MS = 15_000
+const CHANGE_TTL_MS = 15_000
+
+export interface FileCommit {
+  readonly hash: string
+  /** When it was first written; a rebase keeps it. */
+  readonly authoredAtMs: number
+  readonly author: string
+  readonly subject: string
+}
+
+/** The two sides of a comparison: a commit and its first parent, or HEAD and
+ *  the file as it is now. */
+export type FileComparison =
+  | { readonly kind: 'commit'; readonly hash: string }
+  | { readonly kind: 'uncommitted' }
+
+export type FileChange =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'lines'; readonly diffText: string }
+  /** A change without a line to show. */
+  | { readonly kind: 'whole'; readonly what: WholeFileChange }
+
+export type WholeFileChange =
+  | { readonly kind: 'file_added' | 'file_deleted' | 'binary' | 'unnamed' }
+  | { readonly kind: 'mode_changed'; readonly oldMode: string; readonly newMode: string }
+
+function expectList(value: unknown, field: string, context: string): readonly unknown[] {
+  if (!Array.isArray(value)) {
+    throw new Error(`${context}: "${field}" 필드는 목록이어야 합니다 (${describeWireType(value)} 수신).`)
+  }
+  return value
+}
+
+export function decodeFileHistory(raw: unknown): readonly FileCommit[] {
+  const rec = expectWireRecord(raw, LOG_CONTEXT)
+  return expectList(rec['commits'], 'commits', LOG_CONTEXT).map((item) => {
+    const commit = expectWireRecord(item, LOG_CONTEXT)
+    return {
+      hash: expectRequiredStringField(commit, 'hash', LOG_CONTEXT),
+      authoredAtMs: expectRequiredNumberField(commit, 'timestamp_ms', LOG_CONTEXT),
+      author: expectRequiredStringField(commit, 'author', LOG_CONTEXT),
+      subject: expectRequiredStringField(commit, 'subject', LOG_CONTEXT),
+    }
+  })
+}
+
+/** One row of the server's diff as the line of a unified diff. */
+function diffLine(raw: unknown): string {
+  const row = expectWireRecord(raw, DIFF_CONTEXT)
+  const number = (field: string) => expectRequiredNumberField(row, field, DIFF_CONTEXT)
+  const text = () => expectRequiredStringField(row, 'text', DIFF_CONTEXT)
+  const kind = expectRequiredStringField(row, 'kind', DIFF_CONTEXT)
+  switch (kind) {
+    case 'hunk': {
+      const section = typeof row['section'] === 'string' ? ` ${row['section']}` : ''
+      return `@@ -${number('oldStart')},${number('oldCount')} +${number('newStart')},${number('newCount')} @@${section}`
+    }
+    case 'context':
+      return ` ${text()}`
+    case 'add':
+      return `+${text()}`
+    case 'delete':
+      return `-${text()}`
+    default:
+      throw new Error(`${DIFF_CONTEXT}: 모르는 줄 종류입니다 (kind=${kind}).`)
+  }
+}
+
+function decodeWholeFileChange(raw: unknown): WholeFileChange {
+  if (raw === undefined) return { kind: 'unnamed' }
+  const rec = expectWireRecord(raw, DIFF_CONTEXT)
+  const kind = expectRequiredStringField(rec, 'kind', DIFF_CONTEXT)
+  switch (kind) {
+    case 'file_added':
+    case 'file_deleted':
+    case 'binary':
+      return { kind }
+    case 'mode_changed':
+      return {
+        kind,
+        oldMode: expectRequiredStringField(rec, 'old_mode', DIFF_CONTEXT),
+        newMode: expectRequiredStringField(rec, 'new_mode', DIFF_CONTEXT),
+      }
+    default:
+      throw new Error(`${DIFF_CONTEXT}: 모르는 변경 종류입니다 (no_hunk_change=${kind}).`)
+  }
+}
+
+export function decodeFileChange(raw: unknown): FileChange {
+  const rec = expectWireRecord(raw, DIFF_CONTEXT)
+  const changed = rec['has_changes']
+  if (typeof changed !== 'boolean') {
+    throw new Error(`${DIFF_CONTEXT}: "has_changes" 필드는 필수 참/거짓입니다 (${describeWireType(changed)} 수신).`)
+  }
+  const rows = expectList(rec['unified'], 'unified', DIFF_CONTEXT)
+  if (!changed) return { kind: 'none' }
+  if (rows.length === 0) return { kind: 'whole', what: decodeWholeFileChange(rec['no_hunk_change']) }
+  return { kind: 'lines', diffText: rows.map(diffLine).join('\n') }
+}
+
+export const historyKey = (keeper: string, path: string): string => `keepers:files:history:${keeper}:${path}`
+
+const comparisonKey = (comparison: FileComparison): string =>
+  comparison.kind === 'commit' ? comparison.hash : 'uncommitted'
+
+export const changeKey = (keeper: string, path: string, comparison: FileComparison): string =>
+  `keepers:files:change:${keeper}:${comparisonKey(comparison)}:${path}`
+
+export function sameComparison(a: FileComparison | null, b: FileComparison): boolean {
+  return a !== null && comparisonKey(a) === comparisonKey(b)
+}
+
+export function loadFileHistory(
+  keeper: string,
+  path: string,
+  reason: 'mount' | 'manual',
+): Promise<Observed<readonly FileCommit[]>> {
+  const query =
+    `keeper=${encodeURIComponent(keeper)}&path=${encodeURIComponent(path)}&limit=${FILE_HISTORY_LIMIT}`
+  return resourceCache.fetch<readonly FileCommit[]>(
+    historyKey(keeper, path),
+    (signal) => apiRequest<readonly FileCommit[]>({
+      method: 'GET',
+      path: `/api/v1/git/log?${query}`,
+      envelope: 'flat',
+      decode: decodeFileHistory,
+      signal,
+    }),
+    { ttlMs: HISTORY_TTL_MS, reason },
+  )
+}
+
+export function loadFileChange(
+  keeper: string,
+  path: string,
+  comparison: FileComparison,
+  reason: 'mount' | 'manual',
+): Promise<Observed<FileChange>> {
+  const commit = comparison.kind === 'commit' ? `&commit=${encodeURIComponent(comparison.hash)}` : ''
+  const query = `keeper=${encodeURIComponent(keeper)}&path=${encodeURIComponent(path)}${commit}`
+  return resourceCache.fetch<FileChange>(
+    changeKey(keeper, path, comparison),
+    (signal) => apiRequest<FileChange>({
+      method: 'GET',
+      path: `/api/v1/git/diff?${query}`,
+      envelope: 'flat',
+      decode: decodeFileChange,
+      signal,
+    }),
+    { ttlMs: CHANGE_TTL_MS, reason },
+  )
+}
+
+/** What a failed history or comparison says. */
+export function gitReadFailureText(error: ApiError): string {
+  const sandbox = sandboxFailureText(error)
+  if (sandbox !== null) return sandbox
+  switch (error.code) {
+    case 'workspace_keeper_git_not_run':
+      return 'Docker 샌드박스에서는 커밋 이력과 전후 비교를 읽지 않습니다.'
+    case 'workspace_sandbox_without_git':
+      return '이 Keeper의 샌드박스에는 git이 없습니다.'
+    case 'workspace_git_failed':
+      return 'git이 이 저장소를 읽지 못했습니다. 까닭은 서버 로그에 있습니다.'
+    case 'workspace_history_not_in_checkout':
+      return '이 저장소는 파일의 옛 내용을 빼고 복제돼서 전후를 보여 줄 수 없습니다.'
+    default:
+      return error.message
+  }
+}

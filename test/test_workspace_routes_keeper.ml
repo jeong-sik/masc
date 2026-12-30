@@ -819,12 +819,12 @@ let failed_with what expected = function
   | Ok _ -> Alcotest.fail (what ^ ": expected a failure")
   | Error (Masc.Keeper_sandbox_tree_read.Refused refusal) ->
     Alcotest.(check string) what (S.refusal_to_string expected) (S.refusal_to_string refusal)
-  | Error (Masc.Keeper_sandbox_tree_read.Unreadable detail) ->
+  | Error (Masc.Keeper_sandbox_tree_read.(Not_running detail | Unreadable detail)) ->
     Alcotest.fail (what ^ ": unreadable, not refused: " ^ detail)
 
 let unreadable what = function
   | Error (Masc.Keeper_sandbox_tree_read.Unreadable _) -> ()
-  | Ok _ | Error (Masc.Keeper_sandbox_tree_read.Refused _) ->
+  | Ok _ | Error (Masc.Keeper_sandbox_tree_read.(Refused _ | Not_running _)) ->
     Alcotest.fail (what ^ ": expected the lane's failure")
 
 let test_the_bound_decides_before_the_exit () =
@@ -916,7 +916,8 @@ let catalog_paths ~root dir =
   match S.For_testing.files_with ~run:local_run ~root ~dir ~max_bytes:65536 with
   | Error (Masc.Keeper_sandbox_tree_read.Refused refusal) ->
     Alcotest.fail ("refused: " ^ S.refusal_to_string refusal)
-  | Error (Masc.Keeper_sandbox_tree_read.Unreadable detail) -> Alcotest.fail detail
+  | Error (Masc.Keeper_sandbox_tree_read.(Not_running detail | Unreadable detail)) ->
+    Alcotest.fail detail
   | Ok catalog ->
     (match W.For_testing_sandbox_git.catalog_answer ~base:root catalog with
      | Ok answer -> catalog, answer.catalog_paths
@@ -929,7 +930,8 @@ let search_rows ~root dir pattern =
   with
   | Error (Masc.Keeper_sandbox_tree_read.Refused refusal) ->
     Alcotest.fail ("refused: " ^ S.refusal_to_string refusal)
-  | Error (Masc.Keeper_sandbox_tree_read.Unreadable detail) -> Alcotest.fail detail
+  | Error (Masc.Keeper_sandbox_tree_read.(Not_running detail | Unreadable detail)) ->
+    Alcotest.fail detail
   | Ok found ->
     (match W.For_testing_sandbox_git.search_answer ~base:root found with
      | Ok answer ->
@@ -1102,7 +1104,8 @@ let viewed what = function
   | Ok (answer : S.git_answer) -> answer
   | Error (Masc.Keeper_sandbox_tree_read.Refused refusal) ->
     Alcotest.fail (what ^ ": refused: " ^ S.refusal_to_string refusal)
-  | Error (Masc.Keeper_sandbox_tree_read.Unreadable detail) -> Alcotest.fail (what ^ ": " ^ detail)
+  | Error (Masc.Keeper_sandbox_tree_read.(Not_running detail | Unreadable detail)) ->
+    Alcotest.fail (what ^ ": " ^ detail)
 
 (* The host's commands, run as the sandbox runs them, read by the host's
    readers. *)
@@ -1152,6 +1155,39 @@ let test_git_views_on_a_checkout () =
          [ "blame"; "--porcelain"; "--no-textconv" ]);
     failed_with "no repository under the root" S.No_repository
       (git_view ~root ~dir:(Filename.concat root "plain") Repo_git.worktree_list_args))
+
+(* Git's log exits 128 before the first commit and where the branch's ref
+   holds no commit name. The second is not an empty history. *)
+let test_no_commit_yet_is_told_from_a_broken_ref () =
+  with_git_fixture (fun ~root ~repo ~outside:_ ->
+    let log () =
+      git_view ~root ~dir:repo ~pathspec:(S.File { name = "a.ml"; must_exist = true })
+        [ "log"; "-n5"; "--pretty=format:%h" ]
+    in
+    let no_commit_yet what =
+      let answer = viewed what (git_view ~root ~dir:repo Repo_git.no_commit_yet_args) in
+      match Repo_git.no_commit_yet_of_porcelain_v2_z answer.git_output with
+      | Ok answer -> answer
+      | Error detail -> Alcotest.fail (what ^ ": " ^ detail)
+    in
+    failed_with "the log before the first commit" S.Git_failed (log ());
+    Alcotest.(check bool) "before the first commit" true (no_commit_yet "before the first commit");
+    git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "first" ];
+    ignore (viewed "the log after it" (log ()));
+    Alcotest.(check bool) "after it" false (no_commit_yet "after it");
+    let head =
+      In_channel.with_open_bin (Filename.concat repo ".git/HEAD") In_channel.input_all
+      |> String.trim
+    in
+    let ref_name =
+      match String.split_on_char ' ' head with
+      | [ "ref:"; name ] -> name
+      | _ -> Alcotest.fail ("HEAD names no branch: " ^ head)
+    in
+    Out_channel.with_open_bin (Filename.concat repo (Filename.concat ".git" ref_name)) (fun oc ->
+      output_string oc "not a commit\n");
+    failed_with "the log of a broken ref" S.Git_failed (log ());
+    Alcotest.(check bool) "with a broken ref" false (no_commit_yet "with a broken ref"))
 
 let test_history_arguments_and_missing_lines () =
   let module G = W.For_testing_sandbox_git in
@@ -1424,6 +1460,8 @@ let () =
         ; Alcotest.test_case "a directory link out is not shown" `Quick
             test_a_directory_link_out_is_not_shown
         ; Alcotest.test_case "a worktree gitfile is read" `Quick test_a_worktree_gitfile_is_read
+        ; Alcotest.test_case "no commit yet is told from a broken ref" `Quick
+            test_no_commit_yet_is_told_from_a_broken_ref
         ] )
     ; ( "endpoint_write_attribution"
       , [ Alcotest.test_case "canned answers" `Quick test_endpoint_attribution_from_canned_answers

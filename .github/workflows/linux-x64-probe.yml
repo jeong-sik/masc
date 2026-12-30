@@ -112,7 +112,7 @@ jobs:
         run: |
           gallery=(pnpm exec tsx e2e/theme-gallery.mjs --built --browser "$DASHBOARD_BROWSER" --journeys="$DASHBOARD_JOURNEYS")
           if [ "$DASHBOARD_BROWSER" = firefox ]; then
-            LIBGL_ALWAYS_SOFTWARE=1 xvfb-run --auto-servernum "${gallery[@]}" --headed
+            node e2e/hang-probe.mjs "${gallery[@]}" --headed
           else
             "${gallery[@]}"
           fi

@@ -1,0 +1,40 @@
+// Probe only: repeat the start of the studio journey and name the Playwright
+// call that never gets an answer.
+import { spawn, execFileSync } from 'node:child_process'
+import { createInterface } from 'node:readline'
+const command = process.argv.slice(2)
+let hung = 0
+for (let round = 1; round <= 14; round++) {
+  const child = spawn('xvfb-run', ['--auto-servernum', ...command], { detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, LIBGL_ALWAYS_SOFTWARE: '1', DEBUG: 'pw:api,pw:channel' } })
+  const open = new Map(), tail = []
+  let batch = 0, passed = false, last = Date.now()
+  const read = line => {
+    last = Date.now()
+    tail.push(new Date().toISOString().slice(11, 23) + ' ' + line.slice(0, 260)); if (tail.length > 70) tail.shift()
+    if (line.includes('Music batch reopens')) batch = Date.now()
+    if (line.includes('Music backing waveform')) passed = true
+    const at = line.indexOf('{"id":')
+    if (at < 0) return
+    const id = line.slice(at).match(/^\{"id":(\d+)/)?.[1]
+    if (line.includes('SEND ►')) open.set(id, line.slice(at, at + 400))
+    else if (line.includes('◀ RECV')) open.delete(id)
+  }
+  for (const stream of [child.stdout, child.stderr]) createInterface({ input: stream }).on('line', read)
+  let ended = false
+  child.on('exit', () => { ended = true })
+  const start = Date.now()
+  while (!passed && !ended && Date.now() - start < 150000 && !(batch && Date.now() - batch > 45000)) await new Promise(r => setTimeout(r, 500))
+  console.log('ROUND', round, passed ? 'passed' : ended ? 'ended' : 'HUNG', 'after', Math.round((Date.now() - start) / 1000) + 's', 'batch', batch ? Math.round((Date.now() - batch) / 1000) + 's ago' : 'never', 'quiet', Math.round((Date.now() - last) / 1000) + 's')
+  if (!passed) {
+    hung++
+    console.log('UNANSWERED', open.size); for (const call of open.values()) console.log('  OPEN', call)
+    for (const line of tail) console.log('  TAIL', line)
+    console.log(execFileSync('ps', ['-eo', 'pid,stat,pcpu,etimes,args', '--sort=-pcpu']).toString().split('\n').slice(0, 14).map(x => '  PS ' + x.slice(0, 170)).join('\n'))
+  }
+  try { process.kill(-child.pid, 'SIGKILL') } catch {}
+  for (const name of ['firefox', 'Xvfb']) try { execFileSync('pkill', ['-9', '-f', name]) } catch {}
+  await new Promise(r => setTimeout(r, 1500))
+  if (hung === 3) break
+}
+console.log('HUNG_ROUNDS', hung)

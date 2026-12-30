@@ -87,6 +87,6 @@ let eligible ~scripted ~inviting ~needs_report = function
     Error "Use a panel report only for the opening question of a programme that checks sources"
   | (None | Some (Copy.Checked _)) when needs_report ->
     Error "This programme requires a panel report on the first question"
-  | Some _ | None -> Ok ()
+  | Some (Copy.Checked _ | Copy.Panel _) | None -> Ok ()
 
 let listening_cue value = Text.spoken ~most:180 value

@@ -111,7 +111,7 @@ let producers : P.t list =
            S.Flaw_progress.all)
   @ List.map tool P.[ Succeeded; Failed ]
   @ List.map goal
-      (P.Criterion_reviewed
+      (P.Measured :: P.Criterion_reviewed
       :: List.map (fun phase -> P.Phase_moved phase) S.all_of_goal_phase)
   @ List.map
       (fun moment ->
@@ -231,6 +231,7 @@ let ports =
       Out_goal_blocked;
       Out_goal_paused;
       Out_goal_dropped;
+      Out_goal_measured;
       Out_goal_criterion_reviewed;
       Out_panel_settled;
       Out_panel_degraded;

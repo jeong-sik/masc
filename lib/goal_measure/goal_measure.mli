@@ -15,7 +15,8 @@
 
 type label = private string
 (** One non-empty line: a unit word ("층", "ms", "%") or a condition
-    sentence. It is drawn next to numbers and never compared. *)
+    sentence. Window observations check unit identity exactly.
+    Its words are never interpreted as rules or converted between units. *)
 
 type count = private int
 (** One or more. *)

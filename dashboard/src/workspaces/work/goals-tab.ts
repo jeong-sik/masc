@@ -1053,6 +1053,7 @@ export function GoalsTab(props: GoalsTabProps) {
             `}
             ${canWriteGoals && html`<${GoalMeasurementEntry}
               key=${draftKey(selectedGoal.id)} revision=${selectedGoal.criterionRevision}
+              unit=${selectedGoal.measure?.kind === 'quantity' ? selectedGoal.measure.unit : null}
               current=${goalsCurrent} busy=${actionBusy !== null}
               draft=${draft.measurement}
               setDraft=${(measurement: MeasurementDraft | null) => changeDraft(selectedGoal.id, { measurement })}

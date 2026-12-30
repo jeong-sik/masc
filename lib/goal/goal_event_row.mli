@@ -86,7 +86,7 @@ type t =
   | Measured of
       { measurement_id : string
       ; criterion_revision : string
-      ; observed_value : string
+      ; observed_value : Goal_reading.t
       ; evidence : string
       ; by : caller
       ; recorded_at : string
@@ -95,11 +95,8 @@ type t =
           keeps only the latest per Goal; the ledger keeps every one. *)
 
 val measurement_content_revision :
-  goal_id:string -> criterion_revision:string -> observed_value:string -> evidence:string -> string
+  goal_id:string -> criterion_revision:string -> observed_value:Goal_reading.t -> evidence:string -> string
 (** Content identity shared by the writer and ledger consumers; recorded time and row identity are excluded. *)
-
-val measurement_evidence_reference : string -> (string, string) result
-(** Trim and validate the reference used by the measurement writer, snapshot and ledger. *)
 
 val phase_changed :
   previous:Goal_document.goal -> Goal_document.goal -> cause ->
@@ -167,7 +164,7 @@ type recorded =
   | Updated_recorded
   | Edited_recorded
   | Proof_reopened_recorded
-  | Measured_recorded of { criterion_revision : string; observed_value : string; evidence : string }
+  | Measured_recorded of { criterion_revision : string; observed_value : Goal_reading.t; evidence : string; by : caller }
   | Phase_recorded of
       { phase : Goal_phase.t  (** The phase the Goal moved to. *)
       ; criterion_revision : string
@@ -199,7 +196,7 @@ val is_row_id : string -> bool
 
 type measurement_commit = {
   criterion_revision : string;
-  observed_value : string;
+  observed_value : Goal_reading.t;
   evidence : string;
   by : caller;
   recorded_at : string;

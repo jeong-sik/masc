@@ -70,11 +70,10 @@ let standing_in_backlog backlog ~task_id ~verification_id ~producer ~reason ~aut
   standing_of_relation backlog (relation backlog task_id)
     ~task_id ~verification_id ~producer ~reason ~authority
 
-let submission_predecessor backlog (task : D.task) =
-  let task_id = task.id in
+let current_rejection backlog ~task_id =
   let invalid why = D.Task (D.Task_error.InvalidState why) in
   match relation backlog task_id with
-  | Lifecycle.Missing -> Ok task.released_rejection_verification_id
+  | Lifecycle.Missing -> Ok None
   | Lifecycle.Ambiguous -> Error (invalid (undecided_to_string Rejection.Several_relations))
   | Lifecycle.Unique item as selected ->
     let* state = standing_of_relation backlog selected ~task_id
@@ -82,8 +81,14 @@ let submission_predecessor backlog (task : D.task) =
         ~reason:item.reason ~authority:item.authority
       |> Result.map_error invalid in
     match state with
-    | Current -> Ok (Some item.verification_id)
+    | Current -> Ok (Some item)
     | Obsolete -> Error (invalid "the selected Task rejection is no longer current")
+
+let submission_predecessor backlog (task : D.task) =
+  let* item = current_rejection backlog ~task_id:task.id in
+  match item with
+  | Some rejection -> Ok (Some rejection.verification_id)
+  | None -> Ok task.released_rejection_verification_id
 
 let retire (backlog : D.backlog) ~task_id =
   let keep (item : D.pending_completion_rejection) = not (String.equal item.task_id task_id) in

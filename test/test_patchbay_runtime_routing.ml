@@ -412,7 +412,7 @@ let _every_fact_has_a_row : S.trigger_fact -> unit = function
   | S.Tool_called _ | S.Tool_succeeded _ | S.Tool_failed _
   | S.Turn_closed | S.Approval _ | S.Task_submitted | S.Task_created
   | S.Task_transitioned _
-  | S.Goal_phase_changed _ | S.Goal_criterion_reviewed
+  | S.Goal_phase_changed _ | S.Goal_measured | S.Goal_criterion_reviewed
   | S.Verification_verdict _
   | S.Addon_output_committed _ | S.Addon_action_completed _ | S.Schedule_tick _
   | S.Group_all_idle
@@ -490,6 +490,8 @@ let test_every_fact_reads_as_work () =
         ]
     @ [ (S.Goal_criterion_reviewed, "goal-1", [ (FC.Goal_ref, "goal-1") ], None,
          "Goal goal-1 had its criterion reviewed.")
+      ; (S.Goal_measured, "goal-1", [ (FC.Goal_ref, "goal-1") ], Some "ana",
+         "Goal goal-1 has a new measurement by ana.")
       ; (S.Turn_closed, "gamma", [], Some "gamma", "gamma finished a turn." ^ look)
       ; (S.Approval { moment = S.Approval_requested; tool_name = "tool_execute" },
          "appr-1", task, Some "ana",

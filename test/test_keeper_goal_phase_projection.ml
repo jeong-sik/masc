@@ -452,7 +452,7 @@ let test_goal_measurement_tracks_current_revision_and_read_failure () =
   (match (summary ()).summary_measurement with
    | Ok (Some measured) ->
      check string "observed zero is preserved" "0 of 2 acceptance cases observed"
-       measured.observed_value;
+       (Goal_reading.display measured.observed_value);
      check string "evidence identity is preserved"
        "note:baseline execution, neither required result observed" measured.evidence;
      check string "measurement names the admitted criterion" goal.criterion_revision

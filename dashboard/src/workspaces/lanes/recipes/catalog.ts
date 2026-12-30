@@ -60,6 +60,7 @@ export const events = {
   'failed': '그룹 검사 실패',
   'stopped': '그룹 검사 멈춤',
   'invalid': '그룹 검사 판정 없음',
+  'measured': '목표 측정 기록 변경',
   'criteria': '목표 기준 심사',
   'executing': '목표 실행 중으로 전환',
   'verifying': '목표 검증 중으로 전환',
@@ -121,7 +122,7 @@ const sourceOf: Record<Signal, Part> = {
   create: 'Task', claim: 'Task', start: 'Task', submit: 'Task', done: 'Task', cancel: 'Task',
   pass: 'Task', reject: 'Task', stalled: 'Task',
   checked: '그룹 검사', failed: '그룹 검사', stopped: '그룹 검사', invalid: '그룹 검사',
-  criteria: 'Goal', confirm: 'Goal', block: 'Goal', complete: 'Goal',
+  measured: 'Goal', criteria: 'Goal', confirm: 'Goal', block: 'Goal', complete: 'Goal',
   executing: 'Goal', verifying: 'Goal', paused: 'Goal', dropped: 'Goal',
   ask: '도구 승인', allow: '도구 승인', deny: '도구 승인',
   success: '도구', error: '도구',
@@ -222,7 +223,7 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '07', area: '경영·전략', title: '전략 파일럿 확대',
-    when: '시범 매장 실험이 사람 확인 단계에 도착',
+    when: '시범 매장 실험의 측정 기록이 바뀌거나 검수가 끝남',
     parts: ['Goal', '결정표', '성과 원가'],
     steps: [
       ['D', '대조군과 실험군의 기간·매장 구성을 확인'],
@@ -232,7 +233,7 @@ const cases: readonly Recipe[] = [
     ],
     stop: '대조군이 바뀌었으면 해당 비교를 제외하고 재측정',
     proof: '지역별 실측표와 확대 결정 기록',
-    wires: [['confirm', '실험 검수'], ['complete', '확산 기획']],
+    wires: [['measured', '측정 근거 확인'], ['confirm', '실험 검수'], ['complete', '확산 기획']],
   },
   {
     id: '08', area: '경영·전략', title: '사내 혁신 제안 연결',
@@ -988,16 +989,16 @@ const cases: readonly Recipe[] = [
   },
   {
     id: '59', area: '제품·배포', title: '디자인 변경 검수',
-    when: '디자인 작업의 동작 검사 종료',
+    when: '화면 동작 그룹 검사가 끝났을 때',
     parts: ['그룹 검사', 'Task', '통과 기록'],
     steps: [
-      ['D', '입력·화면 크기·접근성 동작을 검사'],
-      ['M', '사용자 여정에서 어려운 지점을 설명'],
-      ['H', '디자이너가 원래 의도와 사용 결과 대조'],
+      ['D', '같은 버전·화면 크기·언어·데이터에서 잘림과 실제 이동을 검사'],
+      ['M', '구현에 참여하지 않은 검수자가 화면 결함과 취향, 미확인 항목을 구분'],
+      ['H', '현재 커밋에서 재현한 문제만 구현자에게 전달하고 수정 후 같은 조건으로 재검수'],
     ],
-    stop: '검사 실패와 실행 환경 고장을 각각 다른 담당에게 보냄',
-    proof: '해당 버전에서 완료한 사용자 행동과 검토 기록',
-    wires: [['checked', '디자인 검수'], ['failed', '구현 수정'], ['invalid', '검사 환경']],
+    stop: '버전이 다르거나 근거가 부족하면 판정 보류. 그룹 검사 없이 직접 의뢰하려면 화면 독립 검수 템플릿을 사용',
+    proof: '구현 Task와 커밋, 전후 화면, DOM 위치, 조작 결과와 독립 판독',
+    wires: [['checked', '디자인 검수'], ['failed', '실패 재현'], ['stopped', '검수 보류'], ['invalid', '검사 환경']],
   },
   {
     id: '60', area: '제품·배포', title: 'API 소비자 이관',

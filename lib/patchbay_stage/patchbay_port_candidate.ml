@@ -288,6 +288,7 @@ let candidate_out_options ~(place : cable_place) (ctx : Patchbay_drop_board.patc
         opt FC.Out_goal_blocked "차단됨 (blocked)";
         opt FC.Out_goal_paused "일시정지 (paused)";
         opt FC.Out_goal_dropped "중단 (dropped)";
+        opt FC.Out_goal_measured "측정 기록 변경 (measured)";
         opt FC.Out_goal_criterion_reviewed "성공 조건 심사 (criterion_reviewed)";
       ]
   | FC.Mod_tasks ->

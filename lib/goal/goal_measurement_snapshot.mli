@@ -4,7 +4,7 @@ type t = {
   id : string;
   goal_id : string;
   criterion_revision : string;
-  observed_value : string;
+  observed_value : Goal_reading.t;
   evidence : string;
   actor : string;
   recorded_at : string;

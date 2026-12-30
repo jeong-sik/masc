@@ -197,6 +197,7 @@ let read window = function
 type goal_fact = Patchbay_producer.goal_move =
   | Phase_moved of Patchbay_signal.goal_phase
   | Criterion_reviewed
+  | Measured
 
 type review_verdict = Verdict_viable | Verdict_needs_revision | Verdict_deferred
 [@@deriving enumerate, eq]
@@ -362,11 +363,23 @@ let route ~memory (row : Goal_event_row.ledger_row) =
               Some (rings row ~fact:Criterion_reviewed ~phase ~criterion_revision ~actor:None memory)
           ; memory = after_phase phase memory
           })
-  | Goal_event_row.Measured_recorded { criterion_revision; observed_value; evidence } ->
+  | Goal_event_row.Measured_recorded { criterion_revision; observed_value; evidence; by } ->
       let content_digest = Goal_event_row.measurement_content_revision ~goal_id:row.goal_id
           ~criterion_revision ~observed_value ~evidence in
       let last_measurement = Some { measured_criterion = criterion_revision; content_digest } in
-      { signal = None; memory = Remember { memory with last_measurement } }
+      (* A measurement has its own revision. Do not infer a phase or read a
+         newer snapshot: a replay must deliver the original Goal reference. *)
+      let signal =
+        if memory.last_measurement = last_measurement then None
+        else
+          let actor = match by with
+            | Goal_event_row.Keeper name -> Some name
+            | Goal_event_row.Person _ | Goal_event_row.Service _ -> None
+          in
+          Some { event_id = row.event_id; goal_id = row.goal_id; recorded_at = row.recorded_at;
+                 fact = Measured; revision_digest = content_digest; actor }
+      in
+      { signal; memory = Remember { memory with last_measurement } }
   | Goal_event_row.Created_recorded | Goal_event_row.Updated_recorded
   | Goal_event_row.Edited_recorded | Goal_event_row.Proof_reopened_recorded
   ->

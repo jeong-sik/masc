@@ -31,6 +31,13 @@ val standing_in_backlog :
     Conflicting payloads or an inconsistent Task are errors, so the intake
     keeps its source. *)
 
+val current_rejection :
+  Masc_domain.backlog -> task_id:string ->
+  Masc_domain.pending_completion_rejection option Masc_domain.masc_result
+(** The unique pending or delivered rejection whose producer still owns
+    this Task. A predecessor retained across release is not current.
+    Ambiguity and inconsistent ownership are errors. *)
+
 val submission_predecessor :
   Masc_domain.backlog -> Masc_domain.task -> string option Masc_domain.masc_result
 (** For the Task selected under the backlog lock, identify the rejection

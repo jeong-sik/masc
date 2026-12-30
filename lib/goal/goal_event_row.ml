@@ -8,34 +8,9 @@ type caller =
   | Service of string
 
 let measurement_content_revision ~goal_id ~criterion_revision ~observed_value ~evidence =
-  let content = `List (List.map (fun s -> `String s)
-      [goal_id; criterion_revision; observed_value; evidence]) in
+  let reading = Goal_reading.content observed_value in
+  let content = `List [`String goal_id; `String criterion_revision; reading; `String evidence] in
   Agent_core_sha256.hex (Yojson.Safe.to_string content)
-
-(* Evidence the verification store can read: its reference classifier, plus
-   the artifact path check its snapshotter applies (an [artifact:] path that
-   is empty, absolute, or has [.]/[..]/empty segments snapshots as an invalid
-   reference). Both are calls into Workspace_verification_store, not copies.
-   A row is only built after this passes, when a request records it and when
-   the store is read. *)
-let measurement_evidence_reference value =
-  let reference = String.trim value in
-  let refused () =
-    Error
-      ("goal_measurement: evidence must be one of "
-       ^ String.concat ", " Workspace_verification_store.resolvable_reference_forms)
-  in
-  match Workspace_verification_store.classify_evidence_reference reference with
-  | Workspace_verification_store.Artifact_reference path ->
-      if Workspace_verification_store.valid_producer_relative_path path
-      then Ok reference
-      else refused ()
-  | Workspace_verification_store.Note_reference _
-  | Workspace_verification_store.Collaboration_reference _ -> Ok reference
-  (* A check run speaks about the files of a Task submission. A measurement
-     has none. *)
-  | Workspace_verification_store.Check_reference _
-  | Workspace_verification_store.Unresolvable_reference -> refused ()
 
 let caller_id = function Person id | Keeper id | Service id -> id
 
@@ -83,7 +58,7 @@ type t =
   | Measured of
       { measurement_id : string
       ; criterion_revision : string
-      ; observed_value : string
+      ; observed_value : Goal_reading.t
       ; evidence : string
       ; by : caller
       ; recorded_at : string
@@ -212,7 +187,7 @@ let phase_changed ~(previous : Goal_document.goal) (goal : Goal_document.goal) c
 
 type measurement_commit = {
   criterion_revision : string;
-  observed_value : string;
+  observed_value : Goal_reading.t;
   evidence : string;
   by : caller;
   recorded_at : string;
@@ -226,8 +201,9 @@ let measured_payload ~measurement_id ~goal_id measurement =
         measurement.previous_bound)
     @ [ "goal_id", `String goal_id
       ; "criterion_revision", `String measurement.criterion_revision
-      ; "observed_value", `String measurement.observed_value
-      ; "evidence", `String measurement.evidence
+      ]
+    @ Goal_reading.fields measurement.observed_value
+    @ [ "evidence", `String measurement.evidence
       ; "actor", actor_to_yojson (Caller measurement.by)
       ; "recorded_at", `String measurement.recorded_at ]
     @ Option.to_list (Option.map (fun turn -> "turn_work", turn) measurement.turn_work))
@@ -252,6 +228,8 @@ let encode ~previous_measurement_bound ~(previous : Goal_document.goal) (goal : 
       Ok (Goal_document.Criterion_reviewed,
           review_payload ~phase:goal.phase ~request_id ~criterion_revision verdict)
   | Measured { measurement_id; criterion_revision; observed_value; evidence; by; recorded_at } ->
+      let open Result.Syntax in
+      let* () = Goal_reading.check ~recorded_at goal.measure observed_value in
       let measurement = {criterion_revision; observed_value; evidence; by; recorded_at;
                          turn_work=None; previous_bound=Some previous_measurement_bound} in
       Ok (Goal_document.Measured, measured_payload ~measurement_id ~goal_id:goal.id measurement)
@@ -293,7 +271,7 @@ type recorded =
   | Updated_recorded
   | Edited_recorded
   | Proof_reopened_recorded
-  | Measured_recorded of { criterion_revision : string; observed_value : string; evidence : string }
+  | Measured_recorded of { criterion_revision : string; observed_value : Goal_reading.t; evidence : string; by : caller }
   | Phase_recorded of
       { phase : Goal_phase.t
       ; criterion_revision : string
@@ -365,8 +343,8 @@ let measurement_of_event (event : Goal_document.pending_event) =
   let* by = caller_of_payload payload in
   let* recorded_at = text_field payload "recorded_at" in
   let* criterion_revision = text_field payload "criterion_revision" in
-  let* observed_value = text_field payload "observed_value" in
-  let* evidence = Result.bind (text_field payload "evidence") measurement_evidence_reference in
+  let* observed_value = Goal_reading.restore ~recorded_at payload in
+  let* evidence = Result.bind (text_field payload "evidence") Goal_reading.evidence_reference in
   let turn_work = Json_util.assoc_member_opt "turn_work" payload in
   let* previous_bound = match Json_util.assoc_member_opt "previous_measurement_bound" payload with
     | None -> Ok None
@@ -409,8 +387,8 @@ let ledger_row_of_event (event : Goal_document.pending_event) =
     | Goal_document.Edited -> Ok Edited_recorded
     | Goal_document.Proof_reopened -> Ok Proof_reopened_recorded
     | Goal_document.Measured ->
-        let+ {criterion_revision; observed_value; evidence; _} = measurement_of_event event in
-        Measured_recorded {criterion_revision; observed_value; evidence}
+        let+ {criterion_revision; observed_value; evidence; by; _} = measurement_of_event event in
+        Measured_recorded {criterion_revision; observed_value; evidence; by}
     | Goal_document.Phase ->
         let* phase = phase_field event.payload in
         let* criterion_revision = text_field event.payload "criterion_revision" in

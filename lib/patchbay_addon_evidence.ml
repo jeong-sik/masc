@@ -232,7 +232,7 @@ let subject_of (event : S.trigger_envelope) =
           Other_event)
   | S.Tool_called _ | S.Tool_succeeded _ | S.Tool_failed _ | S.Turn_closed
   | S.Approval _ | S.Task_submitted | S.Task_created | S.Task_transitioned _
-  | S.Goal_phase_changed _ | S.Goal_criterion_reviewed
+  | S.Goal_phase_changed _ | S.Goal_measured | S.Goal_criterion_reviewed
   | S.Verification_verdict _ | S.Schedule_tick _ | S.Group_all_idle
   | S.Board_post_published | S.Board_comment_published | S.Board_upvoted
   | S.Panel_settled | S.Panel_degraded | S.Walk_ended _ | S.Check_ended _

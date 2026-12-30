@@ -1,0 +1,14 @@
+[patch]
+name = "기간별 측정 검토"
+description = "측정 기록과 근거가 바뀌면 다음 턴에 담당자가 목표를 다시 읽습니다."
+enabled = false
+operator_authority = false
+archetype = "pipeline"
+
+[[cables]]
+id = "report-to-reviewer"
+from = "goal:daily-readers.out.measured"
+to = "keeper:reviewer.in.inbox"
+wake = "carry"
+when = "any"
+exclude_actor = true

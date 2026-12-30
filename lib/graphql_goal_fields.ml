@@ -607,7 +607,7 @@ let measurement_as_reported =
              ~typ:(Schema.non_null Schema.string)
              ~args:Arg.[]
              ~resolve:(fun _ (r : reported_measurement) ->
-               r.rm_measurement.observed_value)
+               Goal_reading.display r.rm_measurement.observed_value)
          ; Schema.field "evidence"
              ~typ:(Schema.non_null Graphql_evidence_references.evidence_reference_typ)
              ~args:Arg.[]

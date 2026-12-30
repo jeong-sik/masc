@@ -106,6 +106,7 @@ type trigger_fact =
   | Task_created
   | Task_transitioned of task_transition
   | Goal_phase_changed of goal_phase
+  | Goal_measured
   | Goal_criterion_reviewed
   | Verification_verdict of {
       verdict : verdict;
@@ -150,6 +151,7 @@ let schedule_tick_of_fact = function
   | Task_created
   | Task_transitioned _
   | Goal_phase_changed _
+  | Goal_measured
   | Goal_criterion_reviewed
   | Verification_verdict _
   | Addon_output_committed _
@@ -181,6 +183,7 @@ let trigger_fact_to_string = function
       "task_transitioned:" ^ task_transition_to_string transition
   | Goal_phase_changed phase ->
       "goal_phase_changed:" ^ goal_phase_to_string phase
+  | Goal_measured -> "goal_measured"
   | Goal_criterion_reviewed -> "goal_criterion_reviewed"
   | Verification_verdict { verdict; producer = _; flaw_progress = _ } ->
       "verification_verdict:" ^ verdict_to_string verdict
@@ -366,6 +369,7 @@ let out_ports_of_fact = function
   | Task_transitioned Task_cancelled -> [ FC.Out_task_cancelled ]
   | Task_transitioned Task_released -> []
   | Goal_phase_changed phase -> [ FC.Out_goal_phase_changed; out_port_of_goal_phase phase ]
+  | Goal_measured -> [ FC.Out_goal_measured ]
   | Goal_criterion_reviewed -> [ FC.Out_goal_criterion_reviewed ]
   | Verification_verdict
       { verdict = Verdict_approved; producer = _; flaw_progress = _ } ->
@@ -466,7 +470,7 @@ let heard_fact_class = function
   | Approval _ -> Patchbay_heard_at_laws.FK_Approval
   | Check_ended _ -> Patchbay_heard_at_laws.FK_Check_ended
   | Tool_called _ | Tool_succeeded _ | Tool_failed _
-  | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed
+  | Task_transitioned _ | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed
   | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
   | Group_all_idle | Board_post_published | Board_comment_published
   | Board_upvoted | Panel_settled | Panel_degraded | Walk_ended _
@@ -483,7 +487,7 @@ let heard_keeper_ref (env : trigger_envelope) =
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Approval _ | Task_submitted | Task_created
       | Task_transitioned _
-      | Goal_phase_changed _ | Goal_criterion_reviewed
+      | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed
       | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
@@ -497,7 +501,7 @@ let heard_keeper_ref (env : trigger_envelope) =
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Approval _ | Task_submitted | Task_created
       | Task_transitioned _
-      | Goal_phase_changed _ | Goal_criterion_reviewed
+      | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed
       | Verification_verdict _
       | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
@@ -568,7 +572,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Approval _ | Task_submitted | Task_created
       | Task_transitioned _ | Verification_verdict _
-      | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
+      | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed | Addon_output_committed _
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
@@ -580,7 +584,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Approval _ | Task_submitted | Task_created
       | Task_transitioned _ | Verification_verdict _
-      | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
+      | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed | Addon_output_committed _
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
@@ -591,7 +595,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Approval _ | Task_submitted | Task_created
       | Task_transitioned _ | Verification_verdict _
-      | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
+      | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed | Addon_output_committed _
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
@@ -603,7 +607,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
       | Turn_closed | Approval _ | Task_submitted | Task_created
       | Task_transitioned _
-      | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
+      | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed | Addon_output_committed _
       | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted
       | Panel_settled | Panel_degraded | Walk_ended _ | Check_ended _
@@ -620,7 +624,7 @@ let filter_matches_envelope filter (env : trigger_envelope) =
           String.equal expected tool_name
       | Turn_closed | Task_submitted | Task_created
       | Task_transitioned _
-      | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _
+      | Goal_phase_changed _ | Goal_measured | Goal_criterion_reviewed | Verification_verdict _
       | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
       | Group_all_idle
       | Board_post_published | Board_comment_published | Board_upvoted

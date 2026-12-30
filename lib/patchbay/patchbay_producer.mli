@@ -34,12 +34,13 @@ type tool_outcome =
   | Failed
 
 (** What a Goal ledger row says happened to its Goal: the Goal moved to a
-    phase, or a review of its criterion ended. [Patchbay_goal_source] reads
+    phase, its criterion was reviewed or its measurement changed. [Patchbay_goal_source] reads
     rows into this same type. *)
 type goal_move =
   | Phase_moved of Patchbay_signal.goal_phase
       (** Rings [out.phase_changed] and the port of the phase moved to. *)
   | Criterion_reviewed  (** Rings [out.criterion_reviewed]. *)
+  | Measured  (** Rings [out.measured] when the reading or its evidence changes. *)
 
 (** What happened to one Board post: it was written, a comment was added
     under it, or it got an upvote. *)

@@ -31,7 +31,7 @@ export const exampleInventory: Inventory = {
     ...offer(events.accepted, 'domain:verifier', 'verdict_approved'),
     ...offer(events.rejected, 'domain:verifier', 'verdict_rejected', 'verdict_stopped'),
     ...offer(events.criterion, 'goal:rollout', 'criterion_reviewed'),
-    ...offer(events.goal, 'goal:rollout', 'executing', 'verifying', 'paused', 'dropped', 'awaiting_confirmation', 'blocked', 'completed'),
+    ...offer(events.goal, 'goal:rollout', 'measured', 'executing', 'verifying', 'paused', 'dropped', 'awaiting_confirmation', 'blocked', 'completed'),
     ...offer(events.turn, 'keeper:coordinator', 'turn_closed'),
     ...offer(events.check, 'group:qa', 'check_passed', 'check_failed', 'check_stopped', 'check_invalid'),
     ...offer(events.approval, 'group:ops', 'approval_requested', 'approval_approved', 'approval_rejected'),

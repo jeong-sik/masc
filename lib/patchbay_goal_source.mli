@@ -124,6 +124,7 @@ type goal_fact = Patchbay_producer.goal_move =
   | Phase_moved of Patchbay_signal.goal_phase
       (** Rings [out.phase_changed] and the port of the phase moved to. *)
   | Criterion_reviewed  (** Rings [out.criterion_reviewed]. *)
+  | Measured  (** Rings [out.measured] when the reading or its evidence changes. *)
 
 (** How a criterion review that judged the Goal's criterion ended. A
     superseded review judged another criterion and has no verdict here. *)
@@ -188,7 +189,7 @@ type next_memory =
 type routed = {
   signal : signal option;
       (** [None] for a row the producer reads past: creation, update, edit,
-          proof reopen and measurement rows, and a superseded review, which
+          proof reopen, an identical consecutive measurement, and a superseded review, which
           judged a criterion the Goal no longer has. *)
   memory : next_memory;
 }

@@ -301,6 +301,7 @@ type out_port =
   | Out_goal_blocked
   | Out_goal_paused
   | Out_goal_dropped
+  | Out_goal_measured
   | Out_goal_criterion_reviewed
   | Out_panel_settled
   | Out_panel_degraded
@@ -352,6 +353,7 @@ let out_port_to_string = function
   | Out_goal_blocked -> "blocked"
   | Out_goal_paused -> "paused"
   | Out_goal_dropped -> "dropped"
+  | Out_goal_measured -> "measured"
   | Out_goal_criterion_reviewed -> "criterion_reviewed"
   | Out_panel_settled -> "settled"
   | Out_panel_degraded -> "degraded"
@@ -454,6 +456,7 @@ let produced_ref_kinds = function
   | Out_goal_blocked
   | Out_goal_paused
   | Out_goal_dropped
+  | Out_goal_measured
   | Out_goal_criterion_reviewed ->
       [ Goal_ref ]
   | Out_panel_settled | Out_panel_degraded -> [ Panel_run_ref ]
@@ -682,6 +685,7 @@ let parse_out_port_for_owner owner port_raw =
         | "blocked" -> Ok Out_goal_blocked
         | "paused" -> Ok Out_goal_paused
         | "dropped" -> Ok Out_goal_dropped
+        | "measured" -> Ok Out_goal_measured
         | "criterion_reviewed" -> Ok Out_goal_criterion_reviewed
         | other -> Error (Printf.sprintf "goal does not expose out.%s" other))
     | Mod_tasks -> (
@@ -1026,6 +1030,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_blocked
         | Out_goal_paused
         | Out_goal_dropped
+        | Out_goal_measured
         | Out_goal_criterion_reviewed
         | Out_panel_settled
         | Out_panel_degraded
@@ -1074,6 +1079,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_blocked
         | Out_goal_paused
         | Out_goal_dropped
+        | Out_goal_measured
         | Out_goal_criterion_reviewed
         | Out_panel_settled
         | Out_panel_degraded
@@ -1107,6 +1113,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_blocked
         | Out_goal_paused
         | Out_goal_dropped
+        | Out_goal_measured
         | Out_goal_criterion_reviewed ->
             []
         | Out_turn_closed
@@ -1174,6 +1181,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_blocked
         | Out_goal_paused
         | Out_goal_dropped
+        | Out_goal_measured
         | Out_goal_criterion_reviewed
         | Out_panel_settled
         | Out_panel_degraded
@@ -1225,6 +1233,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_blocked
         | Out_goal_paused
         | Out_goal_dropped
+        | Out_goal_measured
         | Out_goal_criterion_reviewed
         | Out_panel_settled
         | Out_panel_degraded
@@ -1277,6 +1286,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_blocked
         | Out_goal_paused
         | Out_goal_dropped
+        | Out_goal_measured
         | Out_goal_criterion_reviewed
         | Out_board_post_published
         | Out_board_comment_published
@@ -1330,6 +1340,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_blocked
         | Out_goal_paused
         | Out_goal_dropped
+        | Out_goal_measured
         | Out_goal_criterion_reviewed
         | Out_panel_settled
         | Out_panel_degraded
@@ -1378,6 +1389,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_blocked
         | Out_goal_paused
         | Out_goal_dropped
+        | Out_goal_measured
         | Out_goal_criterion_reviewed
         | Out_panel_settled
         | Out_panel_degraded
@@ -1434,6 +1446,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_blocked
         | Out_goal_paused
         | Out_goal_dropped
+        | Out_goal_measured
         | Out_goal_criterion_reviewed
         | Out_panel_settled
         | Out_panel_degraded
@@ -1483,6 +1496,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_blocked
         | Out_goal_paused
         | Out_goal_dropped
+        | Out_goal_measured
         | Out_goal_criterion_reviewed
         | Out_panel_settled
         | Out_panel_degraded
@@ -1536,6 +1550,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
             | Out_goal_blocked
             | Out_goal_paused
             | Out_goal_dropped
+            | Out_goal_measured
             | Out_goal_criterion_reviewed
             | Out_panel_settled
             | Out_panel_degraded
@@ -1590,6 +1605,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
                 | Out_goal_blocked
                 | Out_goal_paused
                 | Out_goal_dropped
+                | Out_goal_measured
                 | Out_goal_criterion_reviewed
                 | Out_panel_settled
                 | Out_panel_degraded
@@ -1653,6 +1669,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
                 | Out_goal_blocked
                 | Out_goal_paused
                 | Out_goal_dropped
+                | Out_goal_measured
                 | Out_goal_criterion_reviewed
                 | Out_panel_settled
                 | Out_panel_degraded
@@ -1711,6 +1728,7 @@ let validate_out_jack ?utilities ?(walks = []) (j : out_jack) =
         | Out_goal_blocked
         | Out_goal_paused
         | Out_goal_dropped
+        | Out_goal_measured
         | Out_goal_criterion_reviewed
         | Out_panel_settled
         | Out_panel_degraded
@@ -1913,7 +1931,7 @@ let allows_steer (source : out_jack) (destination : in_jack) =
   | Out_group_all_idle
   | Out_goal_phase_changed | Out_goal_executing | Out_goal_verifying
   | Out_goal_awaiting_confirmation | Out_goal_completed | Out_goal_blocked
-  | Out_goal_paused | Out_goal_dropped | Out_goal_criterion_reviewed
+  | Out_goal_paused | Out_goal_dropped | Out_goal_measured | Out_goal_criterion_reviewed
   | Out_panel_settled | Out_panel_degraded | Out_board_post_published
   | Out_board_comment_published | Out_board_upvoted | Out_schedule_tick
   | Out_addon_action_completed _ | Out_tool_called | Out_tool_succeeded
@@ -1939,6 +1957,7 @@ let path_source_of_port = function
   | Out_verdict_stopped | Out_group_all_idle | Out_goal_phase_changed
   | Out_goal_executing | Out_goal_verifying | Out_goal_awaiting_confirmation
   | Out_goal_completed | Out_goal_blocked | Out_goal_paused | Out_goal_dropped
+  | Out_goal_measured
   | Out_goal_criterion_reviewed | Out_panel_settled | Out_panel_degraded
   | Out_board_post_published | Out_board_comment_published | Out_board_upvoted
   | Out_schedule_tick | Out_addon_output _ | Out_addon_action_completed _

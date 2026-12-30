@@ -116,6 +116,8 @@ export function PresetSheet(props: PresetSheetProps) {
   const { panelRef, close } = sheet
   const { patch } = plan
   const bindsOutputs = preset.outputBinding !== null
+  const bindsGoals = plan.goalSlots.size > 0
+  const waitingForGoal = Array.from(plan.goalSlots.values()).some(id => !id)
 
   const dialogRef = useDialogWhileMounted(props.focusAfter)
   const backdrop = useBackdropPress(close)
@@ -175,14 +177,15 @@ export function PresetSheet(props: PresetSheetProps) {
           className="pb-sheet-diagram"
           testId="pb-preset-diagram"
           draw=${() => patch === null ? html`
-            <p className="pb-diagram-note" role="status">${outputs?.stale
-              ? '설치 상태를 다시 읽으면 그림이 보입니다.'
+            <p className="pb-diagram-note" role="status">${waitingForGoal
+              ? '목표를 고르면 그 목표에 연결된 경로가 보입니다.'
+              : outputs?.stale ? '설치 상태를 다시 읽으면 그림이 보입니다.'
               : '설치와 출력 연결을 고르면 그림이 보입니다.'}</p>
           ` : html`
             <${RackDiagram}
-              key=${bindsOutputs ? renderPatchToml(patch) : patch.id}
+              key=${bindsOutputs || bindsGoals ? renderPatchToml(patch) : patch.id}
               patch=${patch}
-              edited=${bindsOutputs || plan.savesCopy || plan.keptToolCables.length > 0 || props.draftEdited}
+              edited=${bindsOutputs || bindsGoals || plan.savesCopy || plan.keptToolCables.length > 0 || props.draftEdited}
               viewDraft=${props.viewDraft}
               groupNameById=${new Map([
                 ...preset.groups.map((g): [string, string] => [g.id, g.name]),
@@ -204,6 +207,26 @@ export function PresetSheet(props: PresetSheetProps) {
         ${plan.target !== null && plan.copyOnly === null
           && html`<${ConflictChoice} plan=${plan} sheet=${sheet} presetId=${preset.patch.id} saving=${saving} />`}
 
+        ${bindsGoals && html`
+          <section className="pb-output-binding" aria-label="목표 연결">
+            <h3>이 패치가 받을 목표</h3>
+            ${Array.from(plan.goalSlots, ([slot, id]) => html`
+              <label key=${slot}>
+                <span>목표 · ${slot}</span>
+                <select className="pb-select" value=${id} disabled=${saving || plan.goalTitles.size === 0}
+                  onChange=${(event: SyntheticEvent<HTMLSelectElement>) =>
+                    sheet.selectGoal(slot, event.currentTarget.value)}>
+                  <option value="">목표 선택</option>
+                  ${Array.from(plan.goalTitles, ([key, title]) =>
+                    html`<option key=${key} value=${key}>${title} · ${key}</option>`)}
+                </select>
+              </label>
+            `)}
+            <p className="pb-sheet-sub">${plan.goalTitles.size === 0
+              ? '선택 가능한 목표가 없습니다. 목표 목록과 접근 권한을 확인하세요.'
+              : '같은 목표를 지정한 케이블에 함께 적용하고 꺼진 상태로 저장합니다.'}</p>
+          </section>
+        `}
         ${outputs?.controls}
         ${patch !== null && (patch.outsideText ?? []).length > 0
           && html`<${SavedRules} patch=${patch} keptCount=${plan.keptRules.length} />`}
@@ -265,7 +288,7 @@ export function PresetSheet(props: PresetSheetProps) {
                 type="button"
                 className="pb-btn"
                 data-testid="pb-preset-sheet-skip"
-                disabled=${saving || groupReadBlocked || outputBlocked}
+                disabled=${saving || groupReadBlocked || patch === null}
                 onClick=${() => void apply(false)}
               >
                 배정 없이 적용
@@ -275,7 +298,7 @@ export function PresetSheet(props: PresetSheetProps) {
               type="button"
               className="pb-btn pb-btn--primary"
               data-testid="pb-preset-sheet-submit"
-              disabled=${saving || groupReadBlocked || outputBlocked || (roster !== null && roster.invalid.length > 0)}
+              disabled=${saving || groupReadBlocked || patch === null || (roster !== null && roster.invalid.length > 0)}
               onClick=${() => void apply(isAdmin)}
             >
               ${saving ? '적용 중…' : (roster !== null && roster.moves.length > 0 ? `${roster.moves.length}명 배정 후 적용` : '패치 적용')}

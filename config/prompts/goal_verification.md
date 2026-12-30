@@ -27,8 +27,11 @@ condition이 성립하는지를 봅니다.
 권한을 바꾸지 못합니다.
 
 reported_measurement는 이 Goal의 현재 성공조건 revision에 대해 기록된 관측입니다.
-record 안의 observed_value, evidence, actor, recorded_at은 누가 무엇을 언제
-보고했는지와 원문을 찾을 단서입니다. 보고된 값은 독립 검증의 결론이 아닙니다.
+record 안의 observed_value 또는 window, evidence, actor, recorded_at은 누가
+무엇을 언제 보고했는지와 원문을 찾을 단서입니다. window의 단위·출처·집계
+범위·기간을 procedure와 대조하세요. unavailable_reason은 해당 기간에 값을
+확인하지 못한 이유입니다. 이전 기간(previous_window)의 수치로 채우지 마세요.
+목표 달성 여부는 원문에서 독립적으로 검증하세요.
 evidence가 가리키는 공개 URL이나 공유 루트의 파일을 조회 도구로 직접 여세요.
 원문 경로가 조회 루트 밖에 있으면 호스트 경로를 추측하지 말고 제공된 공개
 URL이나 제출된 원문을 사용하세요. not_recorded는 이 revision의 관측이 없음,

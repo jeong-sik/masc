@@ -366,7 +366,7 @@ let test_measure_from_the_terminal () =
   unconfirmed input (`Assoc [ "result", `Assoc [ "isError", `Bool false ] ]);
   (match Goal_measurement.load config with
    | Ok [row] ->
-       Alcotest.(check string) "recorded value" "3" row.observed_value;
+       Alcotest.(check string) "recorded value" "3" (Goal_reading.display row.observed_value);
        Alcotest.(check string) "recorded evidence" "note:west shelf" row.evidence
    | Ok _ -> Alcotest.fail "expected one observation"
    | Error _ -> Alcotest.fail "could not read observations");

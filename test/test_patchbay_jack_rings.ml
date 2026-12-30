@@ -262,6 +262,8 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
       [ observer "goal paused" (FC.Mod_goal FC.All_goals) FC.Out_goal_paused ]
   | FC.Out_goal_dropped ->
       [ observer "goal dropped" (FC.Mod_goal FC.All_goals) FC.Out_goal_dropped ]
+  | FC.Out_goal_measured ->
+      [ observer "goal measured" (FC.Mod_goal FC.All_goals) FC.Out_goal_measured ]
   | FC.Out_goal_criterion_reviewed ->
       [
         observer "goal criterion_reviewed" (FC.Mod_goal FC.All_goals)
@@ -395,6 +397,7 @@ type kind =
   | K_goal_blocked
   | K_goal_paused
   | K_goal_dropped
+  | K_goal_measured
   | K_goal_criterion_reviewed
   | K_panel_settled
   | K_panel_degraded
@@ -446,6 +449,7 @@ let kind_of_port : FC.out_port -> kind = function
   | FC.Out_goal_blocked -> K_goal_blocked
   | FC.Out_goal_paused -> K_goal_paused
   | FC.Out_goal_dropped -> K_goal_dropped
+  | FC.Out_goal_measured -> K_goal_measured
   | FC.Out_goal_criterion_reviewed -> K_goal_criterion_reviewed
   | FC.Out_panel_settled -> K_panel_settled
   | FC.Out_panel_degraded -> K_panel_degraded
@@ -496,6 +500,7 @@ let sample_of_kind : kind -> FC.out_port = function
   | K_goal_blocked -> FC.Out_goal_blocked
   | K_goal_paused -> FC.Out_goal_paused
   | K_goal_dropped -> FC.Out_goal_dropped
+  | K_goal_measured -> FC.Out_goal_measured
   | K_goal_criterion_reviewed -> FC.Out_goal_criterion_reviewed
   | K_panel_settled -> FC.Out_panel_settled
   | K_panel_degraded -> FC.Out_panel_degraded

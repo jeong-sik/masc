@@ -9,6 +9,8 @@ open Masc
 module AR = Task.Anti_rationalization
 module U = Yojson.Safe.Util
 
+let reading s = match Goal_reading.text s with Ok value -> value | Error detail -> fail detail
+
 let with_workspace run =
   let directory = Filename.temp_dir "goal-ledger-rows-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.clear_fs (); Fs_compat.remove_tree directory;
@@ -642,7 +644,7 @@ let test_same_observation_while_previous_intent_is_pending () = with_workspace (
   check bool "repeat of the still-pending content creates no fresh progress" false same.changed_content;
   check bool "changed content earns a new revision" true changed.changed_content;
   check string "the same content uses the canonical revision"
-    (Goal_event_row.measurement_content_revision ~goal_id ~criterion_revision ~observed_value:"first reading"
+    (Goal_event_row.measurement_content_revision ~goal_id ~criterion_revision ~observed_value:(reading "first reading")
        ~evidence:"note:observed at source") (Goal_measurement.content_revision same.measurement);
   let measured = ledger_rows config ~goal_id "measured" in
   check int "every observed measurement reaches history" 3 (List.length measured);
@@ -670,7 +672,7 @@ let recover_measurement directory goal_id expected =
     Eio_context.set_clock (Eio.Stdenv.clock env);
     let config = Workspace.default_config directory in
     let before = read_latest config goal_id in
-    if before.observed_value <> expected then failwith "pending latest disagrees after restart";
+    if Goal_reading.display before.observed_value <> expected then failwith "pending latest disagrees after restart";
     (match Goal_store.flush_pending_events config with
      | Ok () -> () | Error detail -> failwith detail);
     let after = read_latest config goal_id in
@@ -683,7 +685,7 @@ let test_measurement_commit_survives_each_delivery_boundary () = with_workspace 
   check bool "first snapshot has not been written" false (Sys.file_exists (Goal_measurement.path config));
   check int "first ledger append has not occurred" 0 (List.length (rows config ~goal_id "measured"));
   let first = read_latest config goal_id in
-  check string "committed M1 is immediately readable" "M1" first.observed_value;
+  check string "committed M1 is immediately readable" "M1" (Goal_reading.display first.observed_value);
   (* M2 is committed before M1 has drained. The append writes both, and the
      pre-ack cancellation retains both original IDs. *)
   interrupt_measurement config ~goal_id ~value:"M2" After_ledger_append;
@@ -747,7 +749,7 @@ let test_a_pending_measurement_is_read_while_the_goal_lock_is_held () = with_wor
     Eio.Promise.await held;
     Fun.protect ~finally:(Eio.Promise.resolve release) (fun () ->
       check string "the committed measurement is read" "M1"
-        (read_latest config goal_id).observed_value)))
+        (Goal_reading.display (read_latest config goal_id).observed_value))))
 
 let test_measurement_owns_the_revision () = with_workspace (fun config ->
   let goal_id = create config (Person_client "planner") "Exclusive measurement revision" in
@@ -756,7 +758,7 @@ let test_measurement_owns_the_revision () = with_workspace (fun config ->
   let effects (current : Goal_store.goal) () =
     let criterion_revision = current.criterion_revision in
     [ Goal_event_row.Measured { measurement_id="observation"; criterion_revision;
-        observed_value="one"; evidence="note:seen"; by=Person "planner";
+        observed_value=reading "one"; evidence="note:seen"; by=Person "planner";
         recorded_at=current.updated_at };
       Goal_event_row.Criterion_reviewed {request_id="review";criterion_revision;verdict=Deferred} ] in
   (match Goal_store.transact_goal ~effects config ~goal_id (fun current -> Ok (current,())) with
@@ -766,7 +768,7 @@ let test_measurement_owns_the_revision () = with_workspace (fun config ->
   check string "an ambiguous transaction cannot change the primary" bytes (Fs_compat.load_file path);
   let effects (current : Goal_store.goal) () =
     [Goal_event_row.Measured {measurement_id="padded-reference";
-      criterion_revision=current.criterion_revision; observed_value="one";
+      criterion_revision=current.criterion_revision; observed_value=reading "one";
       evidence=" note:seen "; by=Person "planner"; recorded_at=current.updated_at}] in
   (match Goal_store.transact_goal ~effects config ~goal_id (fun current -> Ok (current,())) with
    | Error (Goal_store.Rejected _) -> ()

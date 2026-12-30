@@ -17,6 +17,7 @@ type tool_outcome =
 type goal_move =
   | Phase_moved of S.goal_phase
   | Criterion_reviewed
+  | Measured
 
 type board_move =
   | Post_published
@@ -178,6 +179,7 @@ let goal_voice ~goal_id move =
   let fact =
     match move with
     | Phase_moved phase -> S.Goal_phase_changed phase
+    | Measured -> S.Goal_measured
     | Criterion_reviewed -> S.Goal_criterion_reviewed
   in
   (FC.Mod_goal (FC.Specific_goal goal_id), fact)
@@ -511,7 +513,7 @@ let verdicts =
        S.Flaw_progress.all
 
 let goal_moves =
-  Criterion_reviewed :: List.map (fun phase -> Phase_moved phase) S.all_of_goal_phase
+  Measured :: Criterion_reviewed :: List.map (fun phase -> Phase_moved phase) S.all_of_goal_phase
 
 let tool_outcomes = [ Succeeded; Failed ]
 
@@ -548,7 +550,7 @@ let on_port ~output ~action ~other : FC.out_port -> _ = function
     | FC.Out_goal_phase_changed | FC.Out_goal_executing
     | FC.Out_goal_verifying | FC.Out_goal_awaiting_confirmation
     | FC.Out_goal_completed | FC.Out_goal_blocked | FC.Out_goal_paused
-    | FC.Out_goal_dropped | FC.Out_goal_criterion_reviewed
+    | FC.Out_goal_dropped | FC.Out_goal_measured | FC.Out_goal_criterion_reviewed
     | FC.Out_panel_settled | FC.Out_panel_degraded
     | FC.Out_board_post_published | FC.Out_board_comment_published
     | FC.Out_board_upvoted | FC.Out_schedule_tick | FC.Out_tool_called
@@ -822,7 +824,7 @@ let witness_events slug =
                  revision_digest = witness;
                  actor =
                    (match move with
-                   | Phase_moved _ -> Some witness
+                   | Phase_moved _ | Measured -> Some witness
                    | Criterion_reviewed -> None);
                })
            goal_moves;
@@ -1035,7 +1037,7 @@ let has_runtime_source ?utilities ?walks (jack : FC.out_jack) =
   | FC.Out_goal_phase_changed | FC.Out_goal_executing | FC.Out_goal_verifying
   | FC.Out_goal_awaiting_confirmation | FC.Out_goal_completed
   | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped
-  | FC.Out_goal_criterion_reviewed | FC.Out_panel_settled
+  | FC.Out_goal_measured | FC.Out_goal_criterion_reviewed | FC.Out_panel_settled
   | FC.Out_panel_degraded | FC.Out_board_post_published
   | FC.Out_board_comment_published | FC.Out_board_upvoted
   | FC.Out_schedule_tick | FC.Out_addon_output _

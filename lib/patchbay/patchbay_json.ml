@@ -180,6 +180,7 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
           ("kind", `String "goal_phase_changed");
           ("to_phase", `String (Patchbay_signal.goal_phase_to_string phase));
         ]
+  | Patchbay_signal.Goal_measured -> `Assoc [ ("kind", `String "goal_measured") ]
   | Patchbay_signal.Goal_criterion_reviewed ->
       `Assoc [ ("kind", `String "goal_criterion_reviewed") ]
   | Patchbay_signal.Verification_verdict { verdict; producer; flaw_progress } ->
@@ -409,6 +410,7 @@ let trigger_fact_of_yojson ~ctx j =
       let* keeper_name = require_non_blank_string ~ctx fields "keeper_name" in
       let+ message = require_string ~ctx fields "message" in
       Patchbay_signal.Schedule_tick { keeper_name; message }
+  | "goal_measured" -> only_kind fields Patchbay_signal.Goal_measured
   | "goal_criterion_reviewed" ->
       only_kind fields Patchbay_signal.Goal_criterion_reviewed
   | "group_all_idle" -> only_kind fields Patchbay_signal.Group_all_idle

@@ -17,7 +17,11 @@ let related ~verification_id row =
 ;;
 
 type link = Replacement of string | Correction of string
-type submission = { submitted_at : string; previous : link option }
+type submission =
+  { submitted_at : string
+  ; previous : link option
+  ; submitted_by : string option
+  }
 type source = Ledger of string | Verifier of string option
 type decision =
   { verdict : Verdict.t
@@ -127,7 +131,8 @@ let observe ~task_id ~verification_id progress row =
     when String.equal task task_id && Status.equal to_status Status.Awaiting_verification ->
       let* previous = predecessor row ~id ~from_status in
       if String.equal id verification_id then (
-        let* submission = record facts.submission { submitted_at = at; previous } in
+        let submitted_by = text row "agent" in
+        let* submission = record facts.submission { submitted_at = at; previous; submitted_by } in
         Some { facts with submission })
       else (
         (* Only the edge points back to the requested verification. Never
@@ -230,6 +235,72 @@ let successor_fields = function
   | None -> []
   | Some (Replacement id) -> [ "superseded_by_verification_id", `String id ]
   | Some (Correction id) -> [ "followed_by_verification_id", `String id ]
+;;
+
+(* Receipt order is independent of the Task's current assignment. A verdict
+   or a queue item alone never establishes that somebody should act on it. *)
+type standing =
+  | Pending of string
+  | Returned of string
+  | Inactive
+  | Unknown
+
+let pending (backlog : Masc_domain.backlog) t submitter =
+  match Workspace_task_lifecycle.find_for_update ~task_id:t.task_id backlog.tasks with
+  | Error _ -> Unknown
+  | Ok (Some { task_status = AwaitingVerification { verification_id; assignee; _ }; _ }) ->
+      if not (String.equal verification_id t.verification_id) then Inactive
+      else if String.equal assignee submitter then Pending submitter
+      else Unknown
+  | Ok (Some { task_status = (Todo | Claimed _ | InProgress _ | Done _ | Cancelled _); _ })
+  | Ok None -> Inactive
+;;
+
+let returned backlog t submitter decision =
+  match Workspace_task_rejection_outbox.current_rejection backlog ~task_id:t.task_id with
+  | Error _ -> Unknown
+  | Ok None -> Inactive
+  | Ok (Some item) ->
+      if not (String.equal item.verification_id t.verification_id) then Inactive
+      else if String.equal submitter item.producer
+           && String.equal decision.authority_actor (Masc_domain.completion_authority_actor item.authority)
+           && String.equal (Authority.to_string decision.authority_kind)
+                (Masc_domain.completion_authority_kind item.authority)
+      then Returned submitter
+      else Unknown
+;;
+
+let standing config t =
+  let observe classify =
+    match Workspace_backlog.read_backlog_r config with
+    | Error _ -> Unknown
+    | Ok backlog -> classify backlog
+  in
+  match t.observation with
+  | Not_observed | Indeterminate | Unconfirmed _ -> Unknown
+  | Correction_only _ | Observed { next = Some _; _ } -> Inactive
+  | Observed { submission = (None | Some { submitted_by = None; _ }); _ } -> Unknown
+  | Observed { submission = Some { submitted_by = Some producer; _ }; decision; next = None } ->
+      match decision with
+      | None -> observe (fun backlog -> pending backlog t producer)
+      | Some ({ verdict = Rejected; _ } as d) ->
+          observe (fun backlog -> returned backlog t producer d)
+      | Some { verdict = Approved; _ } -> Inactive
+;;
+
+let current_review config ~reader ~unreadable_rows t =
+  let active state name =
+    [ "state", `String state; "reader_is_submitter", `Bool (Workspace_task_classify.same_task_actor config reader name) ]
+  in
+  let view =
+    if unreadable_rows <> 0 || String.trim reader = "" then Unknown
+    else standing config t
+  in
+  `Assoc (match view with
+    | Pending name -> active "pending" name
+    | Returned name -> active "returned" name
+    | Inactive -> [ "state", `String "inactive" ]
+    | Unknown -> [ "state", `String "unknown" ])
 ;;
 
 let to_yojson ~include_reason t =

@@ -679,7 +679,7 @@ export interface PatchbaySnapshot {
 export type ParsedOutPort =
   | { readonly kind: 'all' }
   | { readonly kind: 'board_event'; readonly event: 'post_published' | 'comment_published' | 'upvoted' }
-  | { readonly kind: 'goal_event'; readonly event: GoalPhase | 'phase_changed' | 'criterion_reviewed' }
+  | { readonly kind: 'goal_event'; readonly event: GoalPhase | 'phase_changed' | 'criterion_reviewed' | 'measured' }
   | { readonly kind: 'task_submitted' }
   | { readonly kind: 'task_created' }
   | { readonly kind: 'task_claimed' | 'task_started' | 'task_done' | 'task_cancelled' }
@@ -798,7 +798,7 @@ export function parseOutJack(raw: string): ParsedOutJack | null {
 function parseOutPort(owner: ParsedModuleAddr, name: string): ParsedOutPort | null {
   if (isGoalSource(owner)) {
     if (name === 'all') return { kind: 'all' }
-    if (name === 'phase_changed' || name === 'criterion_reviewed') {
+    if (name === 'phase_changed' || name === 'criterion_reviewed' || name === 'measured') {
       return { kind: 'goal_event', event: name }
     }
     const phase = GOAL_PHASE_OPTIONS.find((option) => option.value === name)
@@ -2311,6 +2311,7 @@ export function outEventLabel(out: ParsedOutJack): string {
   if (out.port.kind === 'addon_action_completed') return `${out.port.actionId} 완료`
   if (out.port.kind !== 'goal_event') return portLabelOn(out.owner.kind, out.portName)
   const event = out.port.event
+  if (event === 'measured') return '측정 기록 변경'
   return event === 'criterion_reviewed' ? '성공조건 심사'
     : event === 'phase_changed' ? '단계 변경' : goalPhaseLabelKo(event)
 }

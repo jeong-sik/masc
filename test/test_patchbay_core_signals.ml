@@ -762,7 +762,7 @@ let fact_samples : Patchbay_signal.trigger_fact list =
         Goal_paused;
         Goal_blocked;
       ]
-  @ [ Goal_criterion_reviewed ]
+  @ [ Goal_measured; Goal_criterion_reviewed ]
   @ List.map
       (fun verdict ->
         Verification_verdict { verdict; producer = None; flaw_progress = None })
@@ -846,8 +846,9 @@ let fact_constructor_rank : Patchbay_signal.trigger_fact -> int = function
   | Patchbay_signal.Connector_answer _ -> 23
   | Patchbay_signal.Owner_mentioned _ -> 24
   | Patchbay_signal.Tool_input _ -> 25
+  | Patchbay_signal.Goal_measured -> 26
 
-let fact_constructor_count = 26
+let fact_constructor_count = 27
 
 let test_every_fact_constructor_has_a_sample () =
   Alcotest.(check (list int))

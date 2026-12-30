@@ -1,63 +1,19 @@
 import { graphqlOperation } from '../../test-support/graphql-request'
-import { fireEvent, render, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
+import { h } from '../../lib/html'
 import { dismissShellToast, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { GoalsTab } from '../../test-support/ready-goals-tab'
 import { routed } from '../../test-support/routed-screen'
 import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
+import { goal, quantityGoal, notRecorded, reported, revision } from '../../test-support/goal-measurement'
+import { GoalMeasurementEntry, type MeasurementDraft } from './goal-measurement-entry'
 
 type Fixture = Record<string, unknown>
-
-const revision = 'rev-current'
-
-function goal(id: string, parts: { readonly measurement: Fixture; readonly phase?: string; readonly verification?: Fixture }): Fixture {
-  return {
-    id: btoa(`Goal:${id}`),
-    goalId: id,
-    criterionRevision: revision,
-    title: `Goal ${id}`,
-    measure: { __typename: 'GoalDoneWhenMeasure', condition: 'Ready' },
-    procedure: 'Count the rows',
-    dueDate: null,
-    priority: 1,
-    phase: { kind: parts.phase ?? 'EXECUTING', resumePhase: null },
-    lastReviewNote: null,
-    createdAt: '2026-12-07T00:00:00Z',
-    updatedAt: '2026-12-07T00:00:00Z',
-    criterionReview: { __typename: 'GoalCriterionReviewUnchecked', unchecked: true },
-    verification: parts.verification ?? {
-      __typename: 'GoalVerificationRecord',
-      goalId: id,
-      completion: { __typename: 'GoalCompletionIdle', idle: true },
-    },
-    linkedTaskSummary: { total: 0 },
-    tasks: [],
-    pendingApprovalCount: 0,
-    activity: {
-      __typename: 'GoalActivityUnavailable',
-      unavailable: true,
-      detail: 'No timestamp candidate parsed for this goal',
-    },
-    measurement: parts.measurement,
-  }
-}
-
-function reported(evidence: Fixture): Fixture {
-  return {
-    __typename: 'GoalMeasurementReported',
-    criterionRevision: revision,
-    observedValue: '3',
-    actor: 'keeper-a',
-    recordedAt: '2026-12-08T01:00:00Z',
-    evidence,
-  }
-}
-
-const notRecorded: Fixture = { __typename: 'GoalMeasurementNotRecorded', criterionRevision: revision }
 
 function verdict(goalId: string, evidence: string): Fixture {
   return {
@@ -138,6 +94,8 @@ describe('Goals tab: the latest measurement and its evidence', () => {
   })
 
   afterEach(() => {
+    // Unsubscribe the open Goal and its materials before clearing the shared cache.
+    cleanup()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     for (const toast of shellToasts.peek()) dismissShellToast(toast.id)
@@ -167,6 +125,101 @@ describe('Goals tab: the latest measurement and its evidence', () => {
     await waitFor(() => expect(save.disabled).toBe(false))
     return { view, save }
   }
+
+  const quantity = quantityGoal('DAU')
+  const period = {
+    unit: 'DAU', source: 'Aggregate report', scope: 'Readers, excluding probes',
+    start_at: '2026-12-01T00:00:00Z', end_at: '2026-12-02T00:00:00Z',
+  }
+
+  async function periodForm(write: (params: unknown) => MeasurementResponse) {
+    const { view } = await openGoal([quantity], 'g', write)
+    fireEvent.click(view.getByText('측정값 기록'))
+    const enter = (label: string, value: string) => fireEvent.change(view.getByLabelText(label), { target: { value } })
+    enter('기록 방식', 'value')
+    enter('데이터 출처', period.source)
+    enter('집계 범위', period.scope)
+    enter('근거 메모', 'No parcels')
+    enter('시작 시각 (UTC, 포함)', '2026-12-01T00:00')
+    enter('종료 시각 (UTC, 제외)', '2026-12-01T00:00')
+    const save = view.getByRole('button', { name: '측정값 저장' }) as HTMLButtonElement
+    enter('측정값 (DAU)', '0')
+    expect(save.disabled).toBe(true)
+    enter('종료 시각 (UTC, 제외)', '2026-12-02T00:00')
+    await waitFor(() => expect(save.disabled).toBe(false))
+    return { view, enter, save }
+  }
+
+  it('uses the same UTC instant for the warning and the submitted window', () => {
+    // Supply the stored draft directly. A browser can shorten zero seconds
+    // when a datetime-local input is edited, masking the two spellings.
+    const request = vi.fn()
+    const form = (end: string) => h(GoalMeasurementEntry, {
+      unit: period.unit, revision, current: true, busy: false, request, setDraft: vi.fn(),
+      draft: {
+        revision, mode: 'value', value: '', source: { kind: 'note', label: '근거 메모' },
+        evidence: { note: { text: 'Aggregate', literal: false } },
+        period: { start: '2026-12-01T00:00', end, source: period.source, scope: period.scope, number: '0', reason: '' },
+      } satisfies MeasurementDraft,
+    })
+    const view = render(form('2026-12-01T00:00:00'))
+    fireEvent.click(view.getByText('측정값 기록'))
+    const save = view.getByRole('button', { name: '측정값 저장' }) as HTMLButtonElement
+    expect(view.getByRole('alert')).toBeTruthy()
+    expect(save.disabled).toBe(true)
+    fireEvent.click(save)
+    expect(request).not.toHaveBeenCalled()
+    view.rerender(form('2026-12-01T00:00:00.500'))
+    expect(view.getByRole('alert')).toBeTruthy()
+    expect(save.disabled).toBe(true)
+    view.rerender(form('2026-12-01T00:00:01'))
+    expect(view.queryByRole('alert')).toBeNull()
+    expect(save.disabled).toBe(false)
+    fireEvent.click(save)
+    expect(request).toHaveBeenCalledExactlyOnceWith({
+      action: 'measure', criterion_revision: revision, evidence: 'note:Aggregate',
+      window: { ...period, end_at: '2026-12-01T00:00:01Z', value: 0 },
+    })
+  })
+
+  it.each([
+    { mode: 'value', sample: { value: 0 } },
+    { mode: 'unavailable', sample: { unavailable_reason: 'No identity' } },
+  ])('records $mode for an explicit UTC window with evidence', async ({ mode, sample }) => {
+    const window = { ...period, ...sample }
+    const result = { ...saved, measurement: {
+      id: 'm', goal_id: 'g', criterion_revision: revision, actor: 'operator',
+      window, evidence: 'note:No parcels', recorded_at: '2026-12-02T01:00:00Z',
+    } }
+    const write = vi.fn(() => ({ goals: [quantity], result, isError: false }))
+    const { view, enter, save } = await periodForm(write)
+    if (mode === 'unavailable') {
+      enter('기록 방식', mode)
+      expect(save.disabled).toBe(true)
+      enter('미측정 사유', 'No identity')
+    }
+    fireEvent.click(save)
+    await waitFor(() => expect(write).toHaveBeenCalledOnce())
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'masc_goal_measure',
+      arguments: { goal_id: 'g', criterion_revision: revision, window, evidence: 'note:No parcels', expected_workspace: workspace },
+    }))
+    await waitFor(() => expect((view.getByLabelText('기록 방식') as HTMLSelectElement).value).toBe('text'))
+  })
+
+  it('keeps the draft when the server acknowledges a different population', async () => {
+    const { view, save } = await periodForm(() => ({
+      goals: [quantity], isError: false,
+      result: { ...saved, measurement: {
+        id: 'm', goal_id: 'g', criterion_revision: revision, actor: 'operator',
+        window: { ...period, value: 0, scope: 'All sessions' },
+        evidence: 'note:No parcels', recorded_at: '2026-12-02T01:00:00Z',
+      } },
+    }))
+    fireEvent.click(save)
+    await view.findByText(/저장 결과를 확인하지 못했습니다/)
+    expect((view.getByLabelText('집계 범위') as HTMLInputElement).value).toBe(period.scope)
+  })
 
   it('records zero with its evidence once and rereads the measurement without advancing the Goal', async () => {
     const recorded = goal('g', { measurement: {

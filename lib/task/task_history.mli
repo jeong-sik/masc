@@ -23,7 +23,8 @@ val read :
 
 val page :
   read_review:Task_verification_summary.reader ->
-  ?verification_id:string -> Workspace_core.config -> task_id:string -> limit:int ->
+  ?verification_id:string -> ?current_for:string ->
+  Workspace_core.config -> task_id:string -> limit:int ->
   (Yojson.Safe.t, Dated_jsonl.read_error) result
 (** The history tool's page. The minimum limit is zero. With an exact
     verification and zero rows,
@@ -32,8 +33,8 @@ val page :
     limit also returns [verification] and any rejection reason. Only ledger
     rows contribute to [changes] and [older_changes]. A successor is identified only by a
     recorded link on the same Task. It never contributes a verdict or a row
-    to [older_changes]. This read does not assert current Task ownership or
-    that an undecided submission is still active. *)
+    to [older_changes]. Only [current_for] together with an exact ID adds a point-in-time
+    [current_review] observation for that reader. It grants no authority. *)
 
 val read_with_positions :
   Workspace_core.config -> task_id:string ->

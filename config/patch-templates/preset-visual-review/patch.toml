@@ -1,0 +1,24 @@
+# Replace the Goal filter with a dedicated review Goal before enabling.
+[patch]
+name = "화면 독립 검수"
+description = "검수 전용 목표를 고르고 검수자와 보고를 받을 리더를 배정하세요. 보고서가 승인되면 리더가 다음 턴에 읽습니다. 제품 결함 여부는 보고서에서 확인하세요."
+enabled = false
+operator_authority = false
+archetype = "pipeline"
+cover = "design-atelier"
+
+[[cables]]
+id = "request-visual-review"
+from = "domain:tasks.out.task_created"
+to = "group:visual-reviewers.in.dispatch_one"
+wake = "now"
+when = "goal:visual-review"
+exclude_actor = true
+
+[[cables]]
+id = "report-ready"
+from = "group:visual-reviewers.out.verdict_approved"
+to = "group:visual-leads.in.dispatch_one"
+wake = "carry"
+when = "goal:visual-review"
+exclude_actor = false

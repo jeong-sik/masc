@@ -126,6 +126,7 @@ type out_port =
   | Out_goal_blocked
   | Out_goal_paused
   | Out_goal_dropped
+  | Out_goal_measured
   | Out_goal_criterion_reviewed
   | Out_panel_settled
   | Out_panel_degraded

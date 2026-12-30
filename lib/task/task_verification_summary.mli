@@ -41,6 +41,13 @@ val supplement : reader -> Workspace_core.config -> t -> t option
     An unverifiable review preserves any unambiguous submission and links
     read from the ledger. It cannot supply a verdict or a decision time. *)
 
+val current_review :
+  Workspace_core.config -> reader:string -> unreadable_rows:int -> t -> Yojson.Safe.t
+(** Join the exact history to a single primary backlog observation. Only an
+    active matching submission or rejection reports caller identity relative
+    to the producer. Returns no evidence, other version or owner names.
+    A read grants no permission to review, edit or close the Task. *)
+
 val to_yojson : include_reason:bool -> t -> Yojson.Safe.t
 (** A retained commit names its source and has no ledger decision time.
     Only an explicit detail read includes the retained rejection reason.

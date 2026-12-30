@@ -636,6 +636,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   /* ── What the reader can do to the patch, the groups and a preset ── */
 
   const presetApplication = usePresetApplication({
+    goalTitles: goalTitleById,
     sheet: presetSheet,
     store,
     desk,

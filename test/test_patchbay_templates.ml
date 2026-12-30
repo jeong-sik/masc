@@ -820,10 +820,10 @@ let task ?(goals = []) ~actor task_id move =
   let revision = task_id ^ "-" ^ move_name in
   P.Task_moved { event_id = "event-" ^ revision; task_id; move; goals = P.Goals_linked goals;
     revision_digest = "revision-" ^ revision; actor = Some actor }
-let judged ~task_id ~producer outcome =
+let judged ?(goals = []) ~task_id ~producer outcome =
   P.Verdict_given {event_id = "verdict-" ^ task_id; task_id;
     verification_id = "verification-" ^ task_id; verdict = outcome; flaw_progress = None;
-    goals = P.Goals_linked []; producer = Some producer; actor = Some "verifier-run"}
+    goals = P.Goals_linked goals; producer = Some producer; actor = Some "verifier-run"}
 let tool tool_name =
   P.Tool_settled {event_id = "tool-" ^ tool_name; tool_name; outcome = P.Succeeded; actor = Some "maker"}
 
@@ -934,6 +934,31 @@ let test_panel_templates_run_their_own_questions () =
     (List.is_empty (ask (slug "elsewhere") P.Post_published));
   Alcotest.(check bool) "a task submission does not start a panel" true
     (List.is_empty (trigger (task ~actor:"writer" "task-1" (P.Submitted None))))
+
+let test_visual_review_is_explicit_and_independent () =
+  let route people event =
+    route_preset "preset-visual-review"
+      [roster "visual-reviewers" people; roster "visual-leads" ["lead"]] event in
+  let request ?(goals = ["visual-review"]) move =
+    task ~goals ~actor:"maker" "task-review" move in
+  let send = route ["maker"; "critic"] in
+  check_wakes "a scoped request skips its creator" ["critic"] (send (request P.Created));
+  check_wakes "the requester alone cannot take the review" []
+    (route ["maker"] (request P.Created));
+  check_wakes "ordinary work is left alone" [] (send (request ~goals:[] P.Created));
+  check_wakes "a different goal does not opt in" []
+    (send (request ~goals:["product-growth"] P.Created));
+  check_wakes "submitting the report does not start a second review" []
+    (send (request (P.Submitted None)));
+  check_wakes "a rejected report does not trigger an implementation change" []
+    (send (judged ~goals:["visual-review"] ~task_id:"task-review" ~producer:"critic" S.Verdict_rejected));
+  check_wakes "only an accepted report reaches the lead" ["lead"]
+    (send (judged ~goals:["visual-review"] ~task_id:"task-review" ~producer:"critic" S.Verdict_approved));
+  check_wakes "a reviewer shipping a feature is not a report" []
+    (send (judged ~goals:["product-growth"] ~task_id:"feature" ~producer:"critic" S.Verdict_approved));
+  match wake_names (route ["critic"; "reader"; "maker"] (request P.Created)) with
+  | ["critic"] | ["reader"] -> ()
+  | _ -> Alcotest.fail "expected precisely one other reviewer"
 
 let test_starter_returns_the_producers_verdict () =
   let groups = [roster "builders" ["maker"]; roster "reviewers" ["reviewer"]] in
@@ -1119,6 +1144,8 @@ let () =
             test_templates_are_read_in_place;
         ] );
       ( "preset event paths", [
+          Alcotest.test_case "visual review of explicitly requested work" `Quick
+            test_visual_review_is_explicit_and_independent;
           Alcotest.test_case "starter returns producer verdict" `Quick test_starter_returns_the_producers_verdict;
           Alcotest.test_case "successful Board-post tool paths" `Quick test_board_post_success_notifies_audit_and_radar;
           Alcotest.test_case "music tools and mix task verdict" `Quick test_music_independent_tools_and_mix_task_verdict;

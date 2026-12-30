@@ -304,6 +304,7 @@ let signal_of (routed : Source.routed) =
 let fact (routed : Source.routed) =
   match (signal_of routed).fact with
   | Source.Phase_moved phase -> "phase_moved:" ^ Patchbay_signal.goal_phase_to_string phase
+  | Source.Measured -> "measured"
   | Source.Criterion_reviewed -> "criterion_reviewed"
 
 let remembered (routed : Source.routed) =
@@ -372,7 +373,7 @@ let test_a_criterion_review_rings_with_its_goal_revision () =
        ~review:(Source.Reviewed Source.Verdict_needs_revision))
     (signal_of routed).revision_digest
 
-(* Creation, update, edit, proof reopen and measurement rows ring nothing;
+(* Creation, update, edit and proof reopen rows ring nothing;
    the producer reads past them. *)
 let test_rows_the_producer_reads_past () =
   List.iter (fun (recorded, label) ->
@@ -382,7 +383,7 @@ let test_rows_the_producer_reads_past () =
       check (option string) (label ^ " keeps the outside move") (Some "outside-0")
         (remembered routed).outside_move)
     [ Row.Created_recorded, "created"; Row.Updated_recorded, "updated"; Row.Edited_recorded, "edited"
-    ; Row.Proof_reopened_recorded, "proof_reopened"; Row.Measured_recorded {criterion_revision="r1"; observed_value="1"; evidence="note:one"}, "measured" ]
+    ; Row.Proof_reopened_recorded, "proof_reopened"]
 
 (* Moves inside the loop that come back to a phase give it the digest it had;
    an outside resume and a new criterion revision give it a new one. *)

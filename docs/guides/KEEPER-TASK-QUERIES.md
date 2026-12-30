@@ -87,6 +87,24 @@ and request no change bodies.
 {"task_id":"task-123","verification_id":"vrf-example","limit":0}
 ```
 
+When acting on a delayed notification, include `"include_current": true` in
+that request. You can also use it with a positive limit. It returns the same
+`verification` history and a separate `current_review` observation.
+
+| `current_review.state` | Meaning at the time of the read |
+| --- | --- |
+| `pending` | The named submission is still awaiting a decision under its submitter. |
+| `returned` | The named rejection still belongs to its original producer in progress. |
+| `inactive` | The submission has a successor, has settled, or has no matching live assignment. |
+| `unknown` | The reader cannot establish the relation. Stop and check the missing evidence. |
+
+Only the first two states include `current_review.reader_is_submitter`.
+A different caller may still have helped implement the change. Confirm who
+worked on the revision before treating a review as independent. The read
+does not inspect the Git head, capture files or confer authority. A released
+rejection remains useful history, including for its next owner. It cannot
+authorize work from an older notification. Recheck after a handoff.
+
 Read `verification.state`. A submission can wake a Keeper before review
 finishes. Pass the same two IDs to the next Keeper so it can check again
 when a decision arrives. Reading history never starts or retries a review.

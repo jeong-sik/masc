@@ -9,6 +9,8 @@ the submission receipt. To read a retained rejection, use the same task_id \
 with follows_rejected_verification_id as verification_id. Before resubmission, \
 use released_rejection_verification_id from the Task or claim when present. \
 supersedes_verification_id identifies a replaced pending version. \
+With an exact verification_id, include_current also checks if the submission \
+or returned rejection is still active for this Task. \
 older_changes says how many more the limit left out."""
 
 [[params]]
@@ -21,6 +23,11 @@ description = "Task ID (e.g., 'task-001')"
 name = "verification_id"
 type = "string"
 description = "Filter to this exact submission and its verdict before applying the limit."
+
+[[params]]
+name = "include_current"
+type = "boolean"
+description = "With verification_id, add current_review and verification. Only pending or returned reports whether the caller is the submitter. An observation grants no authority."
 
 [[params]]
 name = "limit"
@@ -39,5 +46,8 @@ After rejection, use limit=1 for the verdict row or verification.reason \
 when verification.source is verifier_commit. A confirmed verifier decision \
 can survive with no ledger rows or decision time, until the server removes the \
 finished review (14 days by default). not_observed can mean that a decision is \
-that old. Request both rows for the handoff."""
+that old. Request both rows for the handoff. With include_current=true, \
+current_review.state is pending, returned, inactive or unknown. Check \
+reader_is_submitter only on pending or returned. An inactive or unknown \
+submission cannot justify a correction."""
 doc_refs = ["docs/guides/KEEPER-TASK-QUERIES.md#follow-one-submission-across-turns"]

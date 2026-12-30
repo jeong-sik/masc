@@ -196,7 +196,7 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
     match spec with
     | `Panel_seat {Patchbay_panel.role=Input; preset} ->
         Hashtbl.add panel_inputs (FC.slug_to_string preset) (FC.slug_to_string uid)
-    | `Panel_seat {Patchbay_panel.role=(Panel _ | First_judge _ | Final_judge _ | Output); _}
+    | `Panel_seat {Patchbay_panel.role=(Model _ | Collect _ | Compare _ | Output); _}
     | `Gate _ | `Switch _ -> ()) utilities;
   let outgoing = Hashtbl.create (List.length cables) in
   let walk = Queue.create () in

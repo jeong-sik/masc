@@ -11,9 +11,9 @@ type model = {
 
 type role =
   | Input
-  | Panel of string * model
-  | First_judge of string * model
-  | Final_judge of model * int
+  | Model of model
+  | Collect of int
+  | Compare of model
   | Output
 
 type t = {
@@ -21,10 +21,10 @@ type t = {
   role : role;
 }
 
-let panel = "panel_answer"
-let first = "panel_judge"
-let final = "panel_final"
 let input = "panel_input"
+let call = "model"
+let collect = "collect"
+let comparison = "compare"
 let output = "panel_output"
 
 let optional entries key read =
@@ -58,51 +58,48 @@ let seconds =
 
 let boolean = scalar (Otoml.get_boolean ~strict:true) (Fun.const true) "must be a boolean"
 
-type kind = In | Answer | Judge | Decide | Out
+type kind = In | Call | Gather | Comparison | Out
 
 let read kind entries =
-  let required key =
-    let* found = optional entries key text in
+  let required key read =
+    let* found = optional entries key read in
     Option.to_result ~none:("missing " ^ key) found
   in
   let fields extra =
     let keys = "id" :: "kind" :: "preset" :: extra in
     match List.find_opt (fun (k, _) -> not (List.mem k keys)) entries with
     | None -> Ok ()
-    | Some (key, _) -> Error ("unexpected seat field " ^ key)
+    | Some (key, _) -> Error ("unexpected utility field " ^ key)
   in
-  let model extra =
-    let* () = fields ("order" :: "instructions" :: "web_tools" ::
-                      "max_output_tokens" :: "timeout_s" :: extra) in
+  let model () =
+    let* () = fields ["order"; "instructions"; "web_tools"; "max_output_tokens"; "timeout_s"] in
     let* order = optional entries "order" text in
-    let* instructions = required "instructions" in
+    let* instructions = required "instructions" text in
     let* web_tools = optional entries "web_tools" boolean in
     let* max_output_tokens = optional entries "max_output_tokens" positive in
     let+ timeout_s = optional entries "timeout_s" seconds in
     { order; instructions;
       web_tools = Option.value ~default:false web_tools; max_output_tokens; timeout_s }
   in
-  let* id = required "id" in
-  let* _ = required "kind" in
-  let* raw = required "preset" in
+  let* id = required "id" text in
+  let* _ = required "kind" text in
+  let* raw = required "preset" text in
   let* preset = FC.validate_slug raw in
   let+ role =
     match kind with
     | In -> let+ () = fields [] in Input
     | Out -> let+ () = fields [] in Output
-    | Decide ->
-      let* seat = model ["min_answered"] in
-      let+ minimum = optional entries "min_answered" positive in
-      Final_judge (seat, Option.value ~default:Panel_policy.default_min_answered minimum)
-    | Answer | Judge ->
-      let* name = required "seat" in
-      let+ seat = model ["seat"] in
-      if kind = Answer then Panel (name, seat) else First_judge (name, seat)
+    | Call -> let+ settings = model () in Model settings
+    | Comparison -> let+ settings = model () in Compare settings
+    | Gather ->
+        let* () = fields ["min_answered"] in
+        let+ minimum = required "min_answered" positive in
+        Collect minimum
   in
   id, { preset; role }
 
 let parse ~kind entries =
-  List.assoc_opt kind [input, In; output, Out; panel, Answer; first, Judge; final, Decide]
+  List.assoc_opt kind [input, In; call, Call; collect, Gather; comparison, Comparison; output, Out]
   |> Option.map (fun role -> read role entries)
 
 let write buf { preset; role } =
@@ -113,19 +110,16 @@ let write buf { preset; role } =
     string "kind" kind;
     string "preset" (FC.slug_to_string preset)
   in
-  let model seat =
-    Option.iter (string "order") seat.order;
-    string "instructions" seat.instructions;
-    if seat.web_tools then line "web_tools" "true";
-    Option.iter (int "max_output_tokens") seat.max_output_tokens;
-    Option.iter (fun s -> line "timeout_s" (Printf.sprintf "%.16e" s)) seat.timeout_s
+  let model settings =
+    Option.iter (string "order") settings.order;
+    string "instructions" settings.instructions;
+    if settings.web_tools then line "web_tools" "true";
+    Option.iter (int "max_output_tokens") settings.max_output_tokens;
+    Option.iter (fun s -> line "timeout_s" (Printf.sprintf "%.16e" s)) settings.timeout_s
   in
   match role with
   | Input -> header input
   | Output -> header output
-  | Panel (name, seat) -> header panel; string "seat" name; model seat
-  | First_judge (name, seat) -> header first; string "seat" name; model seat
-  | Final_judge (seat, minimum) ->
-      header final;
-      model seat;
-      int "min_answered" minimum
+  | Model settings -> header call; model settings
+  | Compare settings -> header comparison; model settings
+  | Collect minimum -> header collect; int "min_answered" minimum

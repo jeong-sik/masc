@@ -84,12 +84,13 @@ let test_delta_sibling_insert_noop_move_and_sse () =
   in
   (* Sibling insert between b1 and b2 *)
   let mid_id = Draft_block.Block_id.(fresh () |> to_string) in
-  let save1_body =
+  let request_id = Random_id.uuid_v7 () in
+  let insert_body ~target ~expected =
     Yojson.Safe.to_string
       (`Assoc
          [ "target", target
-         ; "expected", `Int 0
-         ; "request", `String (Random_id.uuid_v7 ())
+         ; "expected", `Int expected
+         ; "request", `String request_id
          ; "ops",
            `List
              [ `Assoc
@@ -102,10 +103,26 @@ let test_delta_sibling_insert_noop_move_and_sse () =
              ]
          ])
   in
+  let save1_body = insert_body ~target ~expected:0 in
   let save1 =
     Routes.save ~config ~actor:"operator" ~artifact_id:artifact.id ~body:save1_body ()
   in
-  Alcotest.(check bool) "save1 200" true (save1.status = `OK);
+  let check_first_commit (response : Routes.response) =
+    Alcotest.(check bool) "accepted" true (response.status = `OK);
+    Alcotest.(check string) "committed" "saved" (member "status" response.json |> text);
+    let receipt = member "target" response.json in
+    Alcotest.(check string) "artifact" artifact.id (member "artifact_id" receipt |> text);
+    Alcotest.(check string) "generation" generation (member "generation" receipt |> text);
+    Alcotest.(check string) "acknowledged request" request_id (member "request" response.json |> text);
+    Alcotest.(check int) "requested base" 0 (member "expected" response.json |> int_of);
+    Alcotest.(check int) "original revision" 1 (member "rev" response.json |> int_of);
+    Alcotest.(check (list string)) "inserted block" [ mid_id ]
+      (member "blocks" response.json |> list_of |> List.map (fun b -> member "id" b |> text));
+    let next = member "next_request_id" response.json |> text in
+    Alcotest.(check bool) "fresh next request" true
+      (not (String.equal next request_id) && Result.is_ok (Draft_block.Draft_request_id.of_string next))
+  in
+  check_first_commit save1;
   let delta1 =
     Routes.read ~config ~artifact_id:artifact.id
       ~generation:(Some generation) ~since:(Some 0)
@@ -135,6 +152,21 @@ let test_delta_sibling_insert_noop_move_and_sse () =
     Routes.save ~config ~actor:"operator" ~artifact_id:artifact.id ~body:save2_body ()
   in
   Alcotest.(check bool) "save2 200" true (save2.status = `OK);
+  let resubmit body = Routes.save ~config ~actor:"operator" ~artifact_id:artifact.id ~body () in
+  check_first_commit (resubmit save1_body);
+  let check_refusal status tag (response : Routes.response) =
+    Alcotest.(check bool) "refused" true (response.status = status);
+    Alcotest.(check string) "reason" tag (member "status" response.json |> text);
+    let fields = Yojson.Safe.Util.to_assoc response.json in
+    List.iter (fun key ->
+      Alcotest.(check bool) ("no acknowledgement field " ^ key) false (List.mem_assoc key fields))
+      [ "next_request_id"; "request"; "expected" ]
+  in
+  check_refusal `Bad_request "invalid" (resubmit (insert_body ~target ~expected:2));
+  let other =
+    `Assoc [ "artifact_id", `String artifact.id; "generation", `String (Random_id.uuid_v7 ()) ]
+  in
+  check_refusal `Conflict "generation_changed" (resubmit (insert_body ~target:other ~expected:0));
   let delta2 =
     Routes.read ~config ~artifact_id:artifact.id
       ~generation:(Some generation) ~since:(Some 1)

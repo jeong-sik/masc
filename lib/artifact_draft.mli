@@ -261,4 +261,14 @@ val journal_undecodable_message : string
 val save_unavailable_message : save_unavailable -> string
 (** Public wording for a save refusal. Storage diagnostics stay internal. *)
 
+val saved_receipt_to_json :
+  submitted:save ->
+  next_request:Draft_block.Draft_request_id.t ->
+  rev:int ->
+  blocks:block list ->
+  merged:Draft_block.Block_id.t list ->
+  Yojson.Safe.t
+(** Bind the committed revision and changed blocks to the command accepted by
+    the store. Replaying that command acknowledges its original revision. *)
+
 val save_result_to_json : save_result -> Yojson.Safe.t

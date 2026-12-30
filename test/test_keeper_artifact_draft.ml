@@ -139,6 +139,14 @@ let test_full_keeper_draft_workflow () =
     |> success
   in
   Alcotest.(check int) "edited rev" 1 (member "rev" edited |> int_of);
+  Alcotest.(check int) "edited from" 0 (member "expected" edited |> int_of);
+  Alcotest.(check string) "accepted edit" req_id (member "request" edited |> text);
+  Alcotest.(check string) "same artifact" artifact.id
+    (member "target" edited |> member "artifact_id" |> text);
+  Alcotest.(check string) "same draft" (member "generation" target |> text)
+    (member "target" edited |> member "generation" |> text);
+  Alcotest.(check bool) "separate next command" false
+    (String.equal req_id (member "next_request_id" edited |> text));
   (* Read delta since rev 0 *)
   let delta_read =
     call

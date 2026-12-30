@@ -290,22 +290,17 @@ let save ?is_keeper ~config ~actor ~artifact_id ~body () =
               Store.save ~actor_is_keeper:false
                 ~base_path:config.Workspace.base_path ~actor save_req)
           in
-          let json = Draft.save_result_to_json res in
           (match res with
-           | Draft.Saved _ ->
-             let payload =
-               match json with
-               | `Assoc fields ->
-                 `Assoc
-                   (("next_request_id", `String (Random_id.uuid_v7 ())) :: fields)
-               | other -> other
-             in
-             ok payload
+           | Draft.Saved { rev; blocks; merged } ->
+             ok (Draft.saved_receipt_to_json ~submitted:save_req
+                   ~next_request:(Draft_block.Draft_request_id.fresh ())
+                   ~rev ~blocks ~merged)
            | Draft.Conflict _ | Draft.Generation_changed _ ->
-             { status = `Conflict; json }
-           | Draft.Invalid _ -> { status = `Bad_request; json }
+             { status = `Conflict; json = Draft.save_result_to_json res }
+           | Draft.Invalid _ ->
+             { status = `Bad_request; json = Draft.save_result_to_json res }
            | Draft.Unavailable _ | Draft.Commit_uncertain ->
-             { status = `Service_unavailable; json })
+             { status = `Service_unavailable; json = Draft.save_result_to_json res })
 
 let discuss ?is_keeper ~config ~actor ~artifact_id ~body () =
   if not (Published_artifact.valid_id artifact_id) then

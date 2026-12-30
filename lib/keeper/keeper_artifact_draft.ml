@@ -473,16 +473,12 @@ let handle ?is_keeper ?renderer ~base_path ~public_base ~keeper ~args () =
             ok_result ~base_path start_time (delta_view_json view)))
      | Edit save ->
        (match Store.save ~actor_is_keeper:true ~base_path ~actor:keeper save with
-        | Draft.Saved _ as res ->
+        | Draft.Saved { rev; blocks; merged } ->
           Eio.Cancel.protect (fun () ->
-            let payload =
-              match Draft.save_result_to_json res with
-              | `Assoc fields ->
-                `Assoc
-                  (("next_request_id", `String (Random_id.uuid_v7 ())) :: fields)
-              | other -> other
-            in
-            ok_result ~base_path start_time payload)
+            Draft.saved_receipt_to_json ~submitted:save
+              ~next_request:(Draft_block.Draft_request_id.fresh ())
+              ~rev ~blocks ~merged
+            |> ok_result ~base_path start_time)
         | Draft.Conflict _ as res ->
           fail_data
             ~class_:Tool_result.Workflow_rejection

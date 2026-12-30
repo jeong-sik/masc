@@ -155,9 +155,9 @@ describe('전달 조건', () => {
     })
   })
 
-  it('다시 저장하면 뜻이 달라지는 숫자와 모르는 비교를 거절한다', () => {
+  it('잘못된 목록, 뜻이 달라지는 숫자와 모르는 비교를 거절한다', () => {
     for (const invalid of [1, {}, { gte: '50000' }, { gt: 1.1 }, { lt: Number.MAX_SAFE_INTEGER + 1 },
-      { lt: 1, gte: 0 }, { min: 5 }, { constructor: 1 }]) {
+      { lt: 1, gte: 0 }, { min: 5 }, { constructor: 1 }, [], ['one', 'one'], ['one', false]]) {
       expect(() => readCondition({ '/amount': invalid })).toThrow()
     }
   })
@@ -1269,6 +1269,34 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     await submit()
     expect(saves).toMatchObject([{ body: { kind: 'add_webhook', fields: {
       protocol: 'github_v1', deliver_when: { '/issue/code': '0012' },
+    } } }])
+  })
+
+  it('수신 조건의 목록과 불리언이 온전할 때만 저장한다', async () => {
+    const { view, form, saves, submit } = editShop()
+    fireEvent.click(view.getByTestId('webhook-preset-github-in'))
+    function add(index: number, path: string, comparison: string) {
+      fireEvent.click(form.getByRole('button', { name: '조건 추가' }))
+      const row = within(form.getByRole('group', { name: `전달 조건 ${index}` }))
+      fireEvent.input(row.getByLabelText('본문 경로'), { target: { value: path } })
+      fireEvent.change(row.getByLabelText('비교 방법'), { target: { value: comparison } })
+      return row
+    }
+    const list = add(1, '/action', 'one-of').getByLabelText('문자열 목록 (JSON 배열)')
+    for (const value of ['[]', '["opened",false]', '["opened","opened"]', '"opened"']) {
+      fireEvent.input(list, { target: { value } })
+      await submit()
+      expect(saves).toEqual([])
+    }
+    const actions = ['opened', 'ready_for_review', 'review_requested']
+    fireEvent.input(list, { target: { value: JSON.stringify(actions) } })
+    const draft = add(2, '/pull_request/draft', 'boolean').getByLabelText('참 또는 거짓')
+    await submit()
+    expect(saves).toEqual([])
+    fireEvent.change(draft, { target: { value: 'false' } })
+    await submit()
+    expect(saves).toMatchObject([{ body: { kind: 'add_webhook', fields: {
+      protocol: 'github_v1', deliver_when: { '/action': actions, '/pull_request/draft': false },
     } } }])
   })
 

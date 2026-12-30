@@ -33,7 +33,7 @@ import { checkCustomPalettes } from './theme-palette-check.mjs'
 import { checkStudioPalettes } from './theme-studio.mjs'
 import { checkWorkshop } from './theme-workshop.mjs'
 import { checkWorkshopChoices } from './theme-workshop-choices.mjs'
-import { boardArticleSelector, checkRoutes } from './theme-routes.mjs'
+import { boardArticleSelector, checkRoutes, checkWebhookConditions } from './theme-routes.mjs'
 import { checkStudy } from './theme-study.mjs'
 import { checkWorld } from './theme-world.mjs'
 import { checkWorldAccess } from './world-access.mjs'
@@ -275,6 +275,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     if (journey === 'rack-handbook') return await checkRackHandbook({ page, size, capture, choose, visit })
     if (journey === 'approval-route') return await checkApprovalRoute({ page, origin, size, capture, choose, notify: fixtures.notifyDataset })
     if (journey === 'rack-names') return await checkRackNames({ page, origin, size, capture, choose })
+    if (journey === 'webhook-conditions') return await checkWebhookConditions({ page, size, capture, visit })
     if (journey === 'patchbay-course') return await checkCourse({ page, size, capture })
     if (journey === 'flows') return await checkFlowOrders(page, capture, addApprovalGate)
     if (journey === 'palettes') {
@@ -494,6 +495,7 @@ try {
   // Sandboxes preflight in the route tour without provisioning any worker.
   if (names.includes('firecracker')) journeys.push('firecracker')
   if (names.includes('skill-marketplaces')) journeys.push('skill-marketplaces')
+  if (names.includes('webhook-conditions')) journeys.push('webhook-conditions')
   assert.deepEqual(names.filter(name => !journeys.includes(name)), [],
     'Unknown journeys. Choose from ' + journeys.join(' '))
   const chosen = new Set(names.flatMap(name => [name, ...(sources[name] ?? [])]))

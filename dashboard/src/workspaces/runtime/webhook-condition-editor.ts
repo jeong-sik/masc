@@ -13,6 +13,8 @@ function valueField(comparison: ConditionDraft['comparison']) {
   switch (comparison) {
     case 'exact': return { label: '비교할 문자열', example: '비우면 빈 문자열' }
     case 'json-string': return { label: 'JSON 문자열', example: '"paid\\r\\n"' }
+    case 'one-of': return { label: '문자열 목록 (JSON 배열)', example: '["opened", "reopened"]' }
+    case 'boolean': return { label: '참 또는 거짓', example: '' }
     case 'gt':
     case 'gte':
     case 'lt':
@@ -72,10 +74,15 @@ export function WebhookConditionEditor({ rows, disabled, onChange }: Props) {
               <span>비교 방법</span>
               <select value=${row.comparison} onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
                 const comparison = e.currentTarget.value
-                if (isComparison(comparison)) change(index, { comparison })
+                if (isComparison(comparison)) {
+                  const reset = comparison === 'boolean' || row.comparison === 'boolean'
+                  change(index, reset ? { comparison, value: '' } : { comparison })
+                }
               }}>
                 <option value="exact">문자열 일치</option>
                 <option value="json-string">문자열 일치 (JSON 표기)</option>
+                <option value="one-of">목록 중 하나와 일치</option>
+                <option value="boolean">불리언 일치</option>
                 <option value="gt">정수 초과 (${'>'})</option>
                 <option value="gte">정수 이상 (≥)</option>
                 <option value="lt">정수 미만 (${'<'})</option>
@@ -84,9 +91,16 @@ export function WebhookConditionEditor({ rows, disabled, onChange }: Props) {
             </label>
             <label>
               <span>${field.label}</span>
-              <textarea className="mono" rows="1" spellCheck=${false} value=${row.value}
-                placeholder=${field.example}
-                onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => change(index, { value: e.currentTarget.value })} />
+              ${row.comparison === 'boolean'
+                ? html`<select value=${row.value}
+                    onChange=${(e: SyntheticEvent<HTMLSelectElement>) => change(index, { value: e.currentTarget.value })}>
+                    <option value="" disabled>선택하세요</option>
+                    <option value="true">참 (true)</option>
+                    <option value="false">거짓 (false)</option>
+                  </select>`
+                : html`<textarea className="mono" rows=${row.comparison === 'one-of' ? 3 : 1}
+                    spellCheck=${false} value=${row.value} placeholder=${field.example}
+                    onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => change(index, { value: e.currentTarget.value })} />`}
             </label>
             <button type="button" className="btn-ghost rack-wh-danger"
               aria-label=${`전달 조건 ${index + 1} 삭제`} onClick=${() => remove(index)}>삭제</button>

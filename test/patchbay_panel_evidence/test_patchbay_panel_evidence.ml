@@ -178,15 +178,28 @@ let test_explicit_outputs () =
     Alcotest.(check bool) "a comparison elsewhere cannot add a decision" true
       (raw = `Assoc ["outcome", `String "settled"; "resolved_answer", `String "yes"]);
     Alcotest.(check string) "only the selected model" "yes" text;
-    let batch, text = deliver "mixed" {example with output=T.Collected [comparison; model]} in
+    let collection ?(missing=[]) responses = T.Collected {responses; missing} in
+    let batch, text = deliver "mixed" {example with output=collection [comparison; model]} in
     let responses = `List [
       `Assoc ["id", `String "summary"; "answer", `String "adopt RFC 2.4";
               "decision", `Assoc ["kind", `String "answer"; "answer", `String "adopt RFC 2.4"]];
       `Assoc ["id", `String "model-b"; "answer", `String "yes"]] in
-    Alcotest.(check bool) "collection is an array of only the requested outputs" true
-      (batch = `Assoc ["outcome", `String "settled"; "responses", responses]);
-    Alcotest.(check bool) "same ordered values to a Keeper" true
-      (Yojson.Safe.equal responses (Yojson.Safe.from_string text));
+    let check_delivery missing_count batch text =
+      let fields = ["responses", responses; "missing_count", `Int missing_count] in
+      Alcotest.(check bool) "only the selected responses and direct omission count" true
+        (Yojson.Safe.equal batch (`Assoc (("outcome", `String "settled") :: fields)));
+      Alcotest.(check bool) "same ordered values and count to a Keeper" true
+        (Yojson.Safe.equal (`Assoc fields) (Yojson.Safe.from_string text))
+    in
+    check_delivery 0 batch text;
+    let lost = T.Panel_seat "unavailable" in
+    let missing : T.missing_input = {input_id="unavailable"; blocked_by=Failed_input lost} in
+    let panel = T.Failed {failed_model="unavailable"; reason=Provider_error "private";
+                          usage=T.unreported_usage} :: example.panel in
+    let partial = {example with panel; panel_usage=T.panel_total panel;
+                             output=collection ~missing:[missing] [comparison; model]} in
+    let batch, text = deliver "partial" partial in
+    check_delivery 1 batch text;
     let deferred = {(sample_synthesis "") with
       decision=Insufficient {missing_for_decision=["an observation"]}} in
     let _, text = deliver "insufficient" {example with
@@ -198,10 +211,14 @@ let test_explicit_outputs () =
       ignore (ES.terminal_record_to_yojson record |> ES.terminal_record_of_yojson
               |> expect_error "refuse invalid persisted output at read") in
     List.iter (fun output -> invalid {example with output})
-      [T.Collected []; T.Collected [model; model]; T.Returned (T.Panel_seat "summary");
+      [collection []; collection [model; model]; collection ~missing:[missing] [model];
+       T.Returned (T.Panel_seat "summary");
        T.Returned (T.Panel_seat "missing"); T.Blocked (T.Failed_input model);
        T.Blocked (T.Failed_input (T.Panel_seat "gone"));
        T.Blocked (T.Too_few_inputs {collector="model-b"; shortage=T.No_panel_answers {total=2}})];
+    List.iter (fun missing -> invalid {partial with output=collection ~missing [model]})
+      [[missing; missing]; [{missing with input_id="model-a"}];
+       [{missing with input_id="model-b"}]; [{missing with blocked_by=Failed_input comparison}]];
     invalid {example with panel_usage=T.empty_usage};
     invalid {example with judge_usage=T.unreported_usage};
     let duplicate = example.panel @ example.panel in

@@ -91,9 +91,10 @@ let ordered_collection () =
                collect "responses" 2 ["b"; "q"; "broken"; "a"]] in
   let result = evaluate calls (plan nodes "responses") "Q" in
   check_output "collection follows its cables"
-    (T.Collected [T.Panel_seat "b"; T.Panel_seat "a"]) result;
+    (T.Collected {responses=[T.Panel_seat "b"; T.Panel_seat "a"];
+                  missing=[{input_id="broken"; blocked_by=Failed_input (Panel_seat "broken")}]}) result;
   check bool "collection has no inferred decision or diagnostics" true
-    (public result = T.Responses ["b", T.Model_text "Q/b"; "a", T.Model_text "Q/a"]);
+    (public result = T.Responses {responses=["b", T.Model_text "Q/b"; "a", T.Model_text "Q/a"]; missing_count=1});
   let replies = `List [`Assoc ["id", `String "b"; "answer", `String "Q/b"];
                        `Assoc ["id", `String "a"; "answer", `String "Q/a"]] in
   let follow id prompt : (string, T.panel_failure) result =
@@ -108,6 +109,24 @@ let ordered_collection () =
   let result = evaluate (providers follow) (plan (model "next" "responses" :: nodes) "next") "Q" in
   check string "the collection feeds an ordinary call" "combined" (text result);
   check (option int) "all invocations counted" (Some 4) result.panel_usage.total_attempts
+
+let skipped_inputs () =
+  (* One failure blocks three calls. Exactly two are direct inputs of the
+     selected collection. Counting provider failures would understate it. *)
+  let graph = plan [
+    model "ok" "q"; model "broken" "q"; model "skipped" "broken";
+    model "left" "skipped"; model "right" "skipped";
+    collect "result" 1 ["q"; "left"; "ok"; "right"]] "result" in
+  let run id _ : (string, T.panel_failure) result = match id with
+    | "ok" -> Ok "available"
+    | "broken" -> Error (T.Provider_error "private")
+    | _ -> fail "a blocked model was invoked" in
+  let result = evaluate (providers run) graph "Q" in
+  check bool "count only unavailable direct inputs" true
+    (public result = T.Responses {responses=["ok", T.Model_text "available"]; missing_count=2});
+  let omission input_id : T.missing_input = {input_id; blocked_by=Failed_input (Panel_seat "broken")} in
+  check_output "retain both skipped inputs and the failure that stopped them"
+    (T.Collected {responses=[Panel_seat "ok"]; missing=[omission "left"; omission "right"]}) result
 
 let local_thresholds () =
   let run id prompt : (string, T.panel_failure) result = match id with
@@ -234,8 +253,9 @@ let comparison_prompts () =
     in
     let result = evaluate (providers ~compare run_model) graph "Q" in
     check bool "both recipients used the same comparison" true
-      (public result = T.Responses [
-        "direct", T.Model_text "direct result"; "via-brief", T.Model_text "collected result"])
+      (public result = T.Responses {
+        responses=["direct", T.Model_text "direct result"; "via-brief", T.Model_text "collected result"];
+        missing_count=0})
   in
   List.iter run [
     T.Answer "yes", "agreed";
@@ -265,7 +285,8 @@ let independent_progress () =
     | _ -> fail "unexpected call" in
   let result = evaluate (providers answer) graph "ask" in
   check bool "a follow-up can finish while an unrelated input is still pending" true
-    (public result = T.Responses ["follow", T.Model_text "ready"; "slow", T.Model_text "late"]);
+    (public result = T.Responses {
+      responses=["follow", T.Model_text "ready"; "slow", T.Model_text "late"]; missing_count=0});
   check (list string) "evidence follows graph order independently of completion order"
     ["slow";"fast";"follow"]
     (List.map (fun (row:T.panel_answer) -> row.model) (T.answered_of result.panel))
@@ -282,8 +303,9 @@ let concurrent_inputs () =
   check int "each connected call ran once for each request" 4 (List.length !started);
   List.iter2 (fun question evidence ->
     check bool "only this request in cable order" true
-      (public evidence = T.Responses ["b", T.Model_text (question ^ "/b");
-                                      "a", T.Model_text (question ^ "/a")]))
+      (public evidence = T.Responses {
+        responses=["b", T.Model_text (question ^ "/b"); "a", T.Model_text (question ^ "/a")];
+        missing_count=0}))
     ["left";"right"] results
 
 let wrong_identity () =
@@ -301,6 +323,7 @@ let () =
   run "Patchbay execution" ["wiring", [
     case "single calls and ordinary follow-ups" single_and_chained;
     case "collect and forward in cable order" ordered_collection;
+    case "one failure can block two directly connected inputs" skipped_inputs;
     case "each collection enforces its own minimum" local_thresholds;
     case "a comparison may only cite connected sources" comparisons;
     case "direct and collected comparison prompts use the comparison schema" comparison_prompts;

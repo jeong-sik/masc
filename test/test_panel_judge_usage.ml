@@ -87,7 +87,8 @@ let test_comparison_request () =
     | Ok value -> value
     | Error reason -> fail reason in
   let input : Panel_collection.t =
-    { question=Some untrusted; missing=["offline"];
+    { question=Some untrusted;
+      missing=[{input_id="offline"; blocked_by=Failed_input (Panel_seat "offline")}];
       replies=[Analysis ("first", prior); Text {original with model="direct"}] } in
   let prompt, scope = Panel_judge.compose_prompt input in
   let fields = read_frames prompt in

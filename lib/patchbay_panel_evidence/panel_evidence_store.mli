@@ -120,5 +120,7 @@ val selected_text : terminal_body -> (string, string) result
     A follow-up receives the same content as a Keeper. *)
 
 (** A settled delivery contains either [resolved_answer] (with a [decision]
-    for a comparison), or a [responses] array in cable order. *)
+    for a comparison), or a [responses] array in cable order together with
+    [missing_count], the number of unanswered direct inputs to this collector.
+    The original question is never counted. *)
 val selected_json : terminal_body -> (Yojson.Safe.t, string) result

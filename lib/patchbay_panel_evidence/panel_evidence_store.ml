@@ -384,6 +384,9 @@ let response_json (id, answer) =
   in
   `Assoc (("id", `String id) :: fields)
 
+let collection_fields ~responses ~missing_count =
+  ["responses", `List (List.map response_json responses); "missing_count", `Int missing_count]
+
 let delivery_of_body = function
   | Degraded_terminal reason ->
       let kind, fields = unavailable_fields reason in
@@ -405,8 +408,8 @@ let delivery_to_json = function
       `Assoc ["outcome", `String "degraded";
               "reason",
               `Assoc (("kind", `String kind) :: List.map (fun (key, v) -> key, value v) fields)]
-  | Delivery_settled (Responses responses) ->
-      `Assoc ["outcome", `String "settled"; "responses", `List (List.map response_json responses)]
+  | Delivery_settled (Responses {responses; missing_count}) ->
+      `Assoc (("outcome", `String "settled") :: collection_fields ~responses ~missing_count)
   | Delivery_settled (One (Model_text resolved_answer)) ->
       `Assoc ["outcome", `String "settled"; "resolved_answer", `String resolved_answer]
   | Delivery_settled (One (Compared {decision; resolved_answer})) ->
@@ -422,8 +425,8 @@ let delivery_to_text = function
       in
       String.concat " "
         (("Degraded: " ^ kind) :: List.map (fun (key, v) -> key ^ "=" ^ value v) fields)
-  | Delivery_settled (Responses responses) ->
-      Yojson.Safe.to_string (`List (List.map response_json responses))
+  | Delivery_settled (Responses {responses; missing_count}) ->
+      Yojson.Safe.to_string (`Assoc (collection_fields ~responses ~missing_count))
   | Delivery_settled (One (Model_text text)) -> text
   | Delivery_settled (One (Compared {decision; resolved_answer})) ->
       let detail =

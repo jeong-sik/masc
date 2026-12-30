@@ -2,6 +2,7 @@
 // that load it in a page or in a site of React. DESIGN.md has it before the rest.
 import { picture } from '../compose.ts'
 import { typeFor } from '../native/code.ts'
+import { packageFor } from '../native/compose/code.ts'
 import { moduleFor } from '../native/swift/package.ts'
 import { attributeOf, isElement, nodesOf, partOf, written } from '../tree.ts'
 import { type Component, type Components, PAGE, partAt, withNeeds } from './components/part.ts'
@@ -51,6 +52,10 @@ function inApps(name: string, files: ReadonlySet<string>): string[] {
     'In Xcode 26 or later, choose File, Add Package Dependencies, Add Local, and then this folder. It brings its fonts and pictures, and runs from iOS 18 on.',
     fenced('swift', [`import ${moduleFor(name)}`, '', `${screen}()`]),
     `Every \`Button {}\` in \`swift/${screen}.swift\` still waits for what it does. A link is one of them, and \`screen.json\` has where it leads.`,
+    '### On Android, in Jetpack Compose',
+    `Put this folder into the project of the app, which needs the Android Gradle plugin 9.3.1 or later. In \`settings.gradle.kts\` say \`include(":${name}")\`, and among the dependencies of the app \`implementation(project(":${name}"))\`. It brings its fonts and pictures, and runs from Android 7 on.`,
+    fenced('kotlin', [`import ${packageFor(name)}.${screen}`, '', `${screen}()`]),
+    `Every \`clickable(role = Role.Button) {}\` in \`compose/${screen}.kt\` still waits for what it does.`,
     '### In React Native',
     `Put this folder into the app. The page keeps clear of the bars of the phone with \`react-native-safe-area-context\`, which needs its \`SafeAreaProvider\` around the app.${isDrawn ? ' Its drawings need \`react-native-svg\`.' : ''} The fonts are loaded once, before the first screen:`,
     fenced('tsx', ["import { useFonts } from 'expo-font'", `import { ${screen} } from './${name}/react-native/${screen}'`, `import { fontFiles } from './${name}/react-native/theme'`, '', 'const [loaded] = useFonts(fontFiles)', `return loaded ? <${screen} /> : null`]),

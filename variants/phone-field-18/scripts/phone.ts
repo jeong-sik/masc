@@ -156,7 +156,8 @@ async function show({ name, id, folder, was }: App, phone: string): Promise<stri
   return line
 }
 
-const booting = startPhone(), sdk = await must(2, 'xcrun', '--sdk', 'iphonesimulator', '--show-sdk-path'), builders = crew(PAGES, async () => undefined, async () => undefined)
+// The first one that asks for it on a new machine waits until Xcode is up.
+const booting = startPhone(), sdk = await must(10, 'xcrun', '--sdk', 'iphonesimulator', '--show-sdk-path'), builders = crew(PAGES, async () => undefined, async () => undefined)
 booting.catch(() => undefined)
 let failed = 0
 try {

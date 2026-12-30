@@ -5912,7 +5912,7 @@ enum PatchbayLocalOutput {
 
 type PatchbayLocalSignal {
   output: PatchbayLocalOutput!
-  fields: PatchbaySignalFields!
+  signalCases: [PatchbaySignalFields!]!
 }
 
 type PatchbayLoopStep {
@@ -5972,7 +5972,7 @@ type PatchbayOperatorPatch implements PatchbayPatchAuthority {
 type PatchbayOutJack {
   jack: String!
   produced: Boolean!
-  signalFields: PatchbaySignalFields!
+  signalCases: [PatchbaySignalFields!]!
 }
 
 type PatchbayOutsideTextRule {

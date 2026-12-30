@@ -44,6 +44,7 @@ let fields () =
                ~args:Arg.[] ~resolve:(fun _ (s : P.signal_fields) -> s.references);
            ])
   in
+  let cases = Schema.non_null (Schema.list signal) in
   let output = enum "PatchbayLocalOutput" local_name P.all_of_local_output in
   let local =
     Schema.obj "PatchbayLocalSignal"
@@ -51,12 +52,12 @@ let fields () =
         [
           Schema.field "output" ~typ:(Schema.non_null output) ~args:Arg.[]
             ~resolve:(fun _ (name, _) -> name);
-          Schema.field "fields" ~typ:signal ~args:Arg.[]
+          Schema.field "signalCases" ~typ:cases ~args:Arg.[]
             ~resolve:(fun _ (_, fields) -> fields);
         ]
   in
-  ( Schema.field "signalFields" ~typ:signal ~args:Arg.[]
-      ~doc:"Observer event filters. Connector writers, mention channels and tool effects use host rules."
-      ~resolve:(fun _ (j : Patchbay_offered_jacks.out_jack_view) -> P.signal_fields j.jack),
+  ( Schema.field "signalCases" ~typ:cases ~args:Arg.[]
+      ~doc:"One field set per distinct observer event shape. Host paths use writer, channel or effect rules instead."
+      ~resolve:(fun _ (j : Patchbay_offered_jacks.out_jack_view) -> P.signal_cases j.jack),
     Schema.field "localSignals" ~typ:(Schema.non_null (Schema.list (Schema.non_null local)))
       ~args:Arg.[] ~resolve:(fun _ _ -> P.local_signals) )

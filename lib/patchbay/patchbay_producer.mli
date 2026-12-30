@@ -303,6 +303,7 @@ type signal_filter =
   | Goal_id
   | Verdict_approved
   | Verdict_rejected
+
 val all_of_signal_filter : signal_filter list
 
 type signal_fields = {
@@ -313,8 +314,10 @@ type signal_fields = {
   references : Patchbay_first_class.payload_ref_kind list;
 }
 
-val signal_fields : Patchbay_first_class.out_jack -> signal_fields
-(** The union of fields an observer event on this output can supply. References
+val signal_cases : Patchbay_first_class.out_jack -> signal_fields list
+(** Keep the fields of different events on one output separate. A filter can
+    select which cases a utility forwards before their fields are combined.
+    An empty list means no observer event, as on a host path. References
     are the valid [has_ref] choices, even when optional on a particular event.
     Availability of a specific installation is separate. Host paths use their
     own writer, channel and effect rules. Utility outputs forward their inputs. *)
@@ -326,9 +329,10 @@ type local_output =
   | Walk_answered
   | Walk_blocked
   | Walk_failed
+
 val all_of_local_output : local_output list
 
-val local_signals : (local_output * signal_fields) list
+val local_signals : (local_output * signal_fields list) list
 (** Outputs declared inside a patch, absent from the workspace's offered jacks.
     A draft can use these before a panel or a walk has an address on disk. *)
 

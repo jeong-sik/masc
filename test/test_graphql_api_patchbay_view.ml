@@ -320,7 +320,7 @@ let test_patchbay_available_addons_visibility () =
     exec_ok ~config ~caller:admin
       {|{ patchbay { availableAddons {
         installationId outputs inPorts outPorts
-        outJacks { jack signalFields { canNameActor references } }
+        outJacks { jack signalCases { canNameActor references } }
       } } }|}
     |> gql_member "data" |> gql_member "patchbay"
     |> gql_member "availableAddons" |> gql_list
@@ -331,12 +331,14 @@ let test_patchbay_available_addons_visibility () =
     gql_list (gql_member "outJacks" shared_row)
     |> List.find (fun row ->
            String.equal (gql_string (gql_member "jack" row)) "addon:r1/shared-addon.out.report")
-    |> gql_member "signalFields"
+    |> gql_member "signalCases" |> gql_list
   in
   Alcotest.(check bool) "an automatic report cannot identify a sender" false
-    (gql_bool (gql_member "canNameActor" report));
+    (List.exists (fun event -> gql_bool (gql_member "canNameActor" event)) report);
   Alcotest.(check (list string)) "the report carries only its published output"
-    [ "ADDON_OUTPUT" ] (List.map gql_string (gql_list (gql_member "references" report)));
+    [ "ADDON_OUTPUT" ]
+    (List.concat_map (fun event -> List.map gql_string (gql_list (gql_member "references" event))) report
+     |> List.sort_uniq String.compare);
   let strings field = List.map gql_string (gql_list (gql_member field shared_row)) in
   Alcotest.(check (list string))
     "every declared output is listed"
@@ -1128,9 +1130,9 @@ let test_patchbay_out_jacks_produced () =
     exec_ok ~config ~allow_mutations:false
       {|{
           patchbay {
-            outJacks { jack produced signalFields { canNameActor filters references } }
+            outJacks { jack produced signalCases { canNameActor filters references } }
             groups { id outJacks { jack produced } }
-            localSignals { output fields { canNameActor filters references } }
+            localSignals { output signalCases { canNameActor filters references } }
             patches { id cables { id fromJack fromJackProduced } }
           }
         }|}
@@ -1146,17 +1148,28 @@ let test_patchbay_out_jacks_produced () =
     | None -> Alcotest.failf "missing outJack %s" target
   in
   let out_jacks = gql_list (gql_member "outJacks" snap) in
-  let fields jack = jack_row out_jacks jack |> gql_member "signalFields" in
+  let fields jack = jack_row out_jacks jack |> gql_member "signalCases" |> gql_list in
   let local output =
     gql_list (gql_member "localSignals" snap)
     |> List.find (fun r -> String.equal (gql_string (gql_member "output" r)) output)
-    |> gql_member "fields"
+    |> gql_member "signalCases" |> gql_list
   in
-  let supports row field item =
+  let carries field item row =
     gql_member field row |> gql_list
     |> List.exists (fun v -> String.equal item (gql_string v))
   in
-  let can_exclude row = gql_member "canNameActor" row |> gql_bool in
+  let supports rows field item = List.exists (carries field item) rows in
+  let can_exclude = List.exists (fun row -> gql_member "canNameActor" row |> gql_bool) in
+  let group = fields "group:reviewers.out.all" in
+  let rejected = List.filter (carries "filters" "VERDICT_REJECTED") group in
+  Alcotest.(check bool) "some events heard by a group can identify an actor"
+    true (can_exclude group);
+  Alcotest.(check bool) "the rejection branch still carries a verification receipt"
+    true (supports rejected "references" "VERIFICATION");
+  Alcotest.(check bool) "filtering to rejections drops the submission actor"
+    false (can_exclude rejected);
+  Alcotest.(check bool) "a check run does not pass a verdict filter"
+    false (supports rejected "references" "CHECK");
   let submitted = fields "domain:tasks.out.task_submitted" in
   Alcotest.(check bool) "a contract can go to a reviewer other than its submitter"
     true (can_exclude submitted);

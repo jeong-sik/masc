@@ -895,16 +895,17 @@ type signal_filter =
   | Goal_id
   | Verdict_approved
   | Verdict_rejected
-[@@deriving enumerate]
+[@@deriving enumerate, eq]
 
 type signal_fields = {
   can_name_actor : bool;
   filters : signal_filter list;
   references : FC.payload_ref_kind list;
 }
+[@@deriving eq]
 
-let fields_for events =
-  let matches filter = List.exists (S.filter_matches_envelope filter) events in
+let fields_for (event : S.trigger_envelope) =
+  let matches filter = S.filter_matches_envelope filter event in
   let criterion = function
     | Tool_name -> S.Filter_tool_name witness
     | Goal_id -> S.Filter_goal_id witness
@@ -912,8 +913,7 @@ let fields_for events =
     | Verdict_rejected -> S.Filter_verdict S.Verdict_rejected
   in
   {
-    can_name_actor =
-      List.exists (fun (env : S.trigger_envelope) -> Option.is_some env.actor) events;
+    can_name_actor = Option.is_some event.actor;
     filters = List.filter (fun field -> matches (criterion field)) all_of_signal_filter;
     references =
       List.filter (fun kind -> matches (S.Filter_has_ref kind)) FC.all_payload_ref_kinds;
@@ -929,28 +929,26 @@ module Output = Hashtbl.Make (struct
 end)
 
 let signals =
-  let events = Output.create (List.length heard) in
+  let table = Output.create (List.length heard) in
   List.iter
     (fun (owner, (env : S.trigger_envelope)) ->
+      let fields = fields_for env in
       List.iter
         (fun port ->
           if S.out_port_matches_fact port env.fact then
             let key = (owner, port) in
-            let prior = Option.value (Output.find_opt events key) ~default:[] in
-            Output.replace events key (env :: prior))
+            let cases = Option.value (Output.find_opt table key) ~default:[] in
+            if not (List.exists (equal_signal_fields fields) cases) then
+              Output.replace table key (fields :: cases))
         (FC.Out_all :: S.out_ports_of_fact env.fact))
     heard;
-  let result = Output.create (Output.length events) in
-  Output.iter (fun key rows -> Output.add result key (fields_for rows)) events;
-  result
+  table
 
-let no_fields = fields_for []
-
-let fields_at key = Option.value (Output.find_opt signals key) ~default:no_fields
+let fields_at key = Option.value (Output.find_opt signals key) ~default:[]
 
 let output_key ({ owner; port } : FC.out_jack) = (kind_of owner, at_witness port)
 
-let signal_fields jack = fields_at (output_key jack)
+let signal_cases jack = fields_at (output_key jack)
 
 type local_output =
   | Panel_all

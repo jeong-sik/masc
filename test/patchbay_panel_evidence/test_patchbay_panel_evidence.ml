@@ -74,9 +74,9 @@ let sample_evidence ?(answer_text = "adopt RFC 2.4") ()
         [ Answered { model = "model-a"; answer = "yes"; usage = panel_usage }
         ; Answered { model = "model-b"; answer = "yes"; usage = panel_usage }
         ]
-    ; judge = Ok synth
+    ; output = Returned (Judge_seat (Comparison "summary"))
     ; judges =
-        [ Synthesized { role = Single; synthesis = synth; usage = judge_usage }
+        [ Synthesized { role = Comparison "summary"; synthesis = synth; usage = judge_usage }
         ]
     ; panel_usage = Panel_types.add_usage panel_usage panel_usage
     ; judge_usage
@@ -107,7 +107,7 @@ let test_settled_evidence_roundtrip () =
         ; target =
             Patchbay_signal_target
               { patch_id = "patch-alpha"; cable_id = "cable-1" }
-        ; body = Settled_evidence (sample_evidence ())
+        ; body = Run_evidence (sample_evidence ())
         }
     in
     let (stored : ES.stored_evidence) =
@@ -154,19 +154,58 @@ let test_settled_evidence_roundtrip () =
     ignore (ES.read_delivery_text ~masc_dir ~run_id:record.run_id ~expected_digest:"unrelated"
             |> expect_error "the text is read at the pointer's digest too"))
 
+let test_explicit_outputs () =
+  let module T = Panel_types in
+  with_temp_masc_dir (fun masc_dir ->
+    let example = sample_evidence () in
+    let record run_id evidence : ES.terminal_record =
+      {run_id; preset="review"; target=ES.Patchbay_signal_target {patch_id="p"; cable_id="review"};
+       body=ES.Run_evidence evidence} in
+    let deliver run_id evidence =
+      let stored = ES.write_terminal ~masc_dir (record run_id evidence) |> expect_ok "write" in
+      let expected_digest = stored.revision_digest in
+      ES.read_delivery_result ~masc_dir ~run_id ~expected_digest |> expect_ok "JSON",
+      ES.read_delivery_text ~masc_dir ~run_id ~expected_digest |> expect_ok "Keeper text" in
+    let model = T.Panel_seat "model-b" and comparison = T.Judge_seat (T.Comparison "summary") in
+    let raw, text = deliver "model" {example with output=T.Returned model} in
+    Alcotest.(check bool) "a comparison elsewhere cannot add a decision" true
+      (raw = `Assoc ["outcome", `String "settled"; "resolved_answer", `String "yes"]);
+    Alcotest.(check string) "only the selected model" "yes" text;
+    let batch, text = deliver "mixed" {example with output=T.Collected [comparison; model]} in
+    let responses = `List [
+      `Assoc ["id", `String "summary"; "answer", `String "adopt RFC 2.4";
+              "decision", `Assoc ["kind", `String "answer"; "answer", `String "adopt RFC 2.4"]];
+      `Assoc ["id", `String "model-b"; "answer", `String "yes"]] in
+    Alcotest.(check bool) "collection is an array of only the requested outputs" true
+      (batch = `Assoc ["outcome", `String "settled"; "responses", responses]);
+    Alcotest.(check bool) "same ordered values to a Keeper" true
+      (Yojson.Safe.equal responses (Yojson.Safe.from_string text));
+    let deferred = {(sample_synthesis "") with
+      decision=Insufficient {missing_for_decision=["an observation"]}} in
+    let _, text = deliver "insufficient" {example with
+      judges = [Synthesized {role=Comparison "summary"; synthesis=deferred; usage=example.judge_usage}]} in
+    Alcotest.(check string) "deferral carries its reason" "Missing: an observation" text;
+    let invalid evidence =
+      let record = record "bad" evidence in
+      ignore (ES.write_terminal ~masc_dir record |> expect_error "refuse invalid output at write");
+      ignore (ES.terminal_record_to_yojson record |> ES.terminal_record_of_yojson
+              |> expect_error "refuse invalid persisted output at read") in
+    List.iter (fun output -> invalid {example with output})
+      [T.Collected []; T.Collected [model; model]; T.Returned (T.Panel_seat "summary");
+       T.Returned (T.Panel_seat "missing"); T.Blocked (T.Failed_input model);
+       T.Blocked (T.Failed_input (T.Panel_seat "gone"));
+       T.Blocked (T.Too_few_inputs {collector="model-b"; shortage=T.No_panel_answers {total=2}})];
+    invalid {example with panel_usage=T.empty_usage};
+    invalid {example with judge_usage=T.unreported_usage};
+    let duplicate = example.panel @ example.panel in
+    invalid {example with panel=duplicate; panel_usage=T.panel_total duplicate};
+    let failed = [T.Failed {failed_model="model-b"; reason=T.Timeout; usage=example.panel_usage}] in
+    invalid {example with panel=failed; output=T.Returned model})
+
 let test_all_degrade_reasons_roundtrip () =
   with_temp_masc_dir (fun masc_dir ->
     let reasons =
-      [ ( "quorum-none"
-        , ES.Panel_quorum_skipped (Panel_types.No_panel_answers { total = 3 })
-        )
-      ; ( "quorum-shortfall"
-        , ES.Panel_quorum_skipped
-            (Panel_types.Quorum_shortfall { answered = 1; required = 2 }) )
-      ; ( "judge-timeout"
-        , ES.Judge_failed_terminal Panel_types.Timeout )
-      ; ( "judge-parse"
-        , ES.Judge_failed_terminal (Panel_types.Parse_error "bad schema") )
+      [ ( "invalid", ES.Invalid_seat_graph "missing input" )
       ; ( "ref-failed"
         , ES.Ref_resolution_failed
             { ref_kind = "task"
@@ -199,14 +238,6 @@ let test_all_degrade_reasons_roundtrip () =
              |> expect_ok ("read recipient result " ^ tag) in
          Alcotest.(check bool) ("delivered a typed failure " ^ tag) true
            (Yojson.Safe.Util.member "outcome" published = `String "degraded");
-         if String.equal tag "judge-parse" then (
-           Alcotest.(check bool) "provider diagnostics are removed from the public outcome" true
-             (Yojson.Safe.Util.member "reason" published =
-                `Assoc ["kind", `String "judge_failed_terminal"; "cause", `String "parse_error"]);
-           Alcotest.(check string) "and from the text a Keeper is told"
-             "Degraded: judge_failed_terminal cause=parse_error"
-             (ES.read_delivery_text ~masc_dir ~run_id ~expected_digest:stored.revision_digest
-              |> expect_ok "read the cause as text"));
          let loaded =
            expect_ok
              ("read " ^ tag)
@@ -222,6 +253,62 @@ let test_all_degrade_reasons_roundtrip () =
            (record = loaded.record))
       reasons)
 
+let test_blocked_output_recovery () =
+  let module T = Panel_types in
+  let cases : (string * T.blocked_cause * string) list =
+    [ "failed", Call_failed (Provider_error "private"), "model_call_failed cause=provider_error"
+    ; "timeout", Comparison_failed Timeout, "judge_failed_terminal cause=timeout"
+    ; "parse", Comparison_failed (Parse_error "private"), "judge_failed_terminal cause=parse_error"
+    ; "empty", Collection_shortfall (No_panel_answers {total=2}),
+      "panel_quorum_skipped cause=no_panel_answers total=2"
+    ; "short", Collection_shortfall (Quorum_shortfall {answered=1;required=2}),
+      "panel_quorum_skipped cause=quorum_shortfall answered=1 required=2" ] in
+  List.iter (fun (event_id, cause, public) ->
+    with_temp_masc_dir (fun masc_dir ->
+      let preset = "review" and patch_id = "p" and cable_id = "in" in
+      let request_id =
+        match FR.acquire_dispatch ~masc_dir ~patch_id ~cable_id ~preset_slug:preset
+                ~subject_key:"subject" ~event_id |> expect_ok "dispatch" with
+        | FR.Admit_new_dispatch receipt -> receipt.request_id
+        | _ -> Alcotest.fail "fresh dispatch required" in
+      let before = sample_evidence () in
+      let evidence = match cause with
+        | T.Call_failed reason ->
+            let failed_model = "attempt" in
+            let panel = T.Failed {failed_model;reason;usage=T.unreported_usage} :: before.panel in
+            {before with panel; panel_usage=T.panel_total panel;
+                         output=T.Blocked (T.Failed_input (T.Panel_seat failed_model))}
+        | T.Comparison_failed failure ->
+            let failed_role = T.Comparison "attempt" in
+            let judges = T.Judge_failed {failed_role;failure;usage=T.unreported_usage} :: before.judges in
+            {before with judges; judge_usage=T.judge_total judges;
+                         output=T.Blocked (T.Failed_input (T.Judge_seat failed_role))}
+        | T.Collection_shortfall shortage ->
+            {before with output=T.Blocked (T.Too_few_inputs {collector="inputs";shortage})} in
+      let body = ES.Run_evidence evidence in
+      let receipt, stored = FR.record_terminal ~masc_dir ~now:test_now ~request_id ~body
+          |> expect_ok "retain blocked execution" in
+      let expected_digest = stored.revision_digest in
+      (match receipt.phase with
+       | FR.Terminal_pending_emit {port=FR.Emit_degraded; _} -> ()
+       | _ -> Alcotest.fail "create a degraded receipt from the blocked output");
+      let actual = ES.read_terminal ~masc_dir ~run_id:request_id ~expected_digest ()
+        |> expect_ok "read blocked execution" in
+      Alcotest.(check bool) "all prior observations remain available for audit" true
+        (actual.record.body = body);
+      let text = ES.read_delivery_text ~masc_dir ~run_id:request_id ~expected_digest
+          |> expect_ok "blocked delivery" in
+      Alcotest.(check string) "only the public cause is sent" ("Degraded: " ^ public) text;
+      let json = ES.read_delivery_result ~masc_dir ~run_id:request_id ~expected_digest
+          |> expect_ok "blocked receiver" in
+      Alcotest.(check bool) "no earlier answer is sent" true
+        (match json with
+         | `Assoc ["outcome", `String "degraded"; "reason", `Assoc fields] ->
+             List.for_all (fun (key, _) -> List.mem key ["kind";"cause";"total";"answered";"required"]) fields
+         | _ -> false);
+      ignore (FR.mark_emitted ~masc_dir ~request_id |> expect_ok "mark emitted")))
+    cases
+
 let test_evidence_immutability_and_validation () =
   with_temp_masc_dir (fun masc_dir ->
     let record1 : ES.terminal_record =
@@ -229,7 +316,7 @@ let test_evidence_immutability_and_validation () =
       ; preset = "review"
       ; target =
           ES.Patchbay_signal_target { patch_id = "p1"; cable_id = "c1" }
-      ; body = ES.Settled_evidence (sample_evidence ~answer_text:"v1" ())
+      ; body = ES.Run_evidence (sample_evidence ~answer_text:"v1" ())
       }
     in
     let stored1 = expect_ok "first write" (ES.write_terminal ~masc_dir record1) in
@@ -242,7 +329,7 @@ let test_evidence_immutability_and_validation () =
       stored_again.revision_digest;
     let conflicting : ES.terminal_record =
       { record1 with
-        body = ES.Settled_evidence (sample_evidence ~answer_text:"v2" ())
+        body = ES.Run_evidence (sample_evidence ~answer_text:"v2" ())
       }
     in
     ignore
@@ -437,8 +524,8 @@ let test_three_phase_lifecycle () =
     let ev = sample_evidence () in
     let r1, stored =
       expect_ok
-        "record_settled"
-        (FR.record_settled ~masc_dir ~now:test_now ~request_id:r0.request_id ~evidence:ev)
+        "record_terminal"
+        (FR.record_terminal ~masc_dir ~now:test_now ~request_id:r0.request_id ~body:(ES.Run_evidence ev))
     in
     Alcotest.(check bool)
       "phase is Terminal_pending_emit(settled)"
@@ -452,8 +539,8 @@ let test_three_phase_lifecycle () =
     (* Recorded again later, the end keeps the time it was first recorded. *)
     let r1_retry, _ =
       expect_ok
-        "idempotent record_settled"
-        (FR.record_settled ~masc_dir ~now:(test_now +. 100.) ~request_id:r0.request_id ~evidence:ev)
+        "idempotent record_terminal"
+        (FR.record_terminal ~masc_dir ~now:(test_now +. 100.) ~request_id:r0.request_id ~body:(ES.Run_evidence ev))
     in
     Alcotest.(check bool)
       "idempotent receipt equal"
@@ -461,12 +548,12 @@ let test_three_phase_lifecycle () =
       (r1 = r1_retry);
     ignore
       (expect_error
-         "conflicting record_degraded after settled refused"
-         (FR.record_degraded
+         "a conflicting failure after a settled result is refused"
+         (FR.record_terminal
             ~masc_dir
             ~now:test_now
             ~request_id:r0.request_id
-            ~reason:ES.Interrupted_unknown_outcome));
+            ~body:(ES.Degraded_terminal ES.Interrupted_unknown_outcome)));
     let r2 =
       expect_ok
         "mark_emitted"
@@ -491,8 +578,8 @@ let test_three_phase_lifecycle () =
       (r2 = r2_retry);
     ignore
       (expect_error
-         "record_settled after Emitted refused"
-         (FR.record_settled ~masc_dir ~now:test_now ~request_id:r0.request_id ~evidence:ev));
+         "record_terminal after Emitted refused"
+         (FR.record_terminal ~masc_dir ~now:test_now ~request_id:r0.request_id ~body:(ES.Run_evidence ev)));
     let after_emit =
       expect_ok
         "acquire after Emitted"
@@ -621,7 +708,7 @@ let test_recover_dispatched_with_prewritten_settled_evidence () =
              ; target =
                  Patchbay_signal_target
                    { patch_id = r.FR.patch_id; cable_id = r.FR.cable_id }
-             ; body = Settled_evidence ev
+             ; body = Run_evidence ev
              })
     in
     let pending = (expect_ok "recover_all" (FR.recover_all ~masc_dir ~now:test_now)).FR.owed in
@@ -691,12 +778,12 @@ let test_recover_terminal_pending_emit_reemits_until_marked () =
     in
     let _, stored =
       expect_ok
-        "record_settled"
-        (FR.record_settled
+        "record_terminal"
+        (FR.record_terminal
            ~masc_dir
            ~now:test_now
            ~request_id:r.request_id
-           ~evidence:(sample_evidence ()))
+           ~body:(ES.Run_evidence (sample_evidence ())))
     in
     let reacquire =
       expect_ok
@@ -744,6 +831,9 @@ let () =
             "settled evidence roundtrip"
             `Quick
             test_settled_evidence_roundtrip
+        ; Alcotest.test_case "select one or many confirmed outputs" `Quick test_explicit_outputs
+        ; Alcotest.test_case "record blocked calls privately and deliver the cause"
+            `Quick test_blocked_output_recovery
         ; Alcotest.test_case
             "all 6 degrade reasons roundtrip"
             `Quick
@@ -775,7 +865,7 @@ let () =
             `Quick
             test_recover_dispatched_without_evidence
         ; Alcotest.test_case
-            "Dispatched with pre-written Settled_evidence preserves settled"
+            "Dispatched with pre-written Run_evidence preserves settled"
             `Quick
             test_recover_dispatched_with_prewritten_settled_evidence
         ; Alcotest.test_case

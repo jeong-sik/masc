@@ -69,7 +69,8 @@ let emit_port_of_string = function
   | other -> Error (Printf.sprintf "unknown emit_port %S" other)
 
 let port_of_terminal_body = function
-  | Panel_evidence_store.Settled_evidence _ -> Emit_settled
+  | Panel_evidence_store.Run_evidence {output = (Returned _ | Collected _); _} -> Emit_settled
+  | Panel_evidence_store.Run_evidence {output = Blocked _; _}
   | Panel_evidence_store.Degraded_terminal _ -> Emit_degraded
 
 type receipt_phase =
@@ -371,7 +372,8 @@ let acquire_dispatch
               { receipt = existing; port; evidence_revision_digest; ended_at })
        | Dispatched -> Ok (Interrupted_during_prior_run existing))
 
-let record_terminal ~masc_dir ~now ~request_id ~port ~body =
+let record_terminal ~masc_dir ~now ~request_id ~body =
+  let port = port_of_terminal_body body in
   let* existing_opt = read_receipt ~masc_dir ~request_id in
   match existing_opt with
   | None ->
@@ -424,22 +426,6 @@ let record_terminal ~masc_dir ~now ~request_id ~port ~body =
               "conflicting terminal_pending_emit transition for panel receipt \
                %s"
               request_id))
-
-let record_settled ~masc_dir ~now ~request_id ~evidence =
-  record_terminal
-    ~masc_dir
-    ~now
-    ~request_id
-    ~port:Emit_settled
-    ~body:(Panel_evidence_store.Settled_evidence evidence)
-
-let record_degraded ~masc_dir ~now ~request_id ~reason =
-  record_terminal
-    ~masc_dir
-    ~now
-    ~request_id
-    ~port:Emit_degraded
-    ~body:(Panel_evidence_store.Degraded_terminal reason)
 
 let mark_emitted ~masc_dir ~request_id =
   let* existing_opt = read_receipt ~masc_dir ~request_id in
@@ -567,11 +553,11 @@ let recover_one ~masc_dir ~now ~request_id =
                   ~ended_at:now))
         | None ->
           let* updated, stored =
-            record_degraded
+            record_terminal
               ~masc_dir
               ~now
               ~request_id:receipt.request_id
-              ~reason:Panel_evidence_store.Interrupted_unknown_outcome
+              ~body:(Panel_evidence_store.Degraded_terminal Interrupted_unknown_outcome)
           in
           Ok
             (Some

@@ -1268,7 +1268,7 @@ let test_journal_outcomes () =
       (decode (page ~returned:2 ~errors:1 ~extra:[ "activity", activity ] [ `Assoc good; bad ]))
   in
   (match j.entries, j.activity with
-   | [ Committed c; Undecodable u ], Some a ->
+   | [ Committed c; Undecodable u ], Activity_read a ->
        Alcotest.(check (triple int int int)) "counts come from arrays" (1, 1, 1)
          (c.added, c.removed, c.invalidated);
        Alcotest.(check (option int)) "unobserved retention" None c.retained;
@@ -1279,11 +1279,11 @@ let test_journal_outcomes () =
           | [ { after = [ { memory_id = "b"; claim = None } ]; _ } ] -> true
           | _ -> false)
    | ([], _ | [ _ ], _ | _ :: _ :: _ :: _, _ | [ Undecodable _; _ ], _
-     | [ Committed _; Committed _ ], _ | [ Committed _; Undecodable _ ], None) ->
+     | [ Committed _; Committed _ ], _ | [ Committed _; Undecodable _ ], (Activity_unreported | Activity_unreadable _)) ->
        Alcotest.fail "lost the distinction between commits and damaged entries");
   let empty = expect_ok "confirmed empty page" (decode (page ~returned:0 [])) in
   Alcotest.(check bool) "no activity projection was requested" true
-    (Option.is_none empty.activity && empty.returned = 0);
+    (empty.activity = Activity_unreported && empty.returned = 0);
   let reject name response =
     Alcotest.(check bool) name true (Result.is_error (decode response))
   in
@@ -1309,7 +1309,39 @@ let test_journal_outcomes () =
   reject "inconsistent returned" (page []);
   reject "unreported damage" (page [ bad ]);
   reject "duplicate entry" (page ~returned:2 [ `Assoc good; `Assoc good ]);
-  reject "unreadable activity" (page ~extra:[ "activity", `Assoc [] ] [ `Assoc good ])
+  let old = replace "recorded_at" (`Float (-1.)) good in
+  let historical =
+    parse_json
+      {|{"limit":50,"journal_lines":1,"events":[
+        {"identity":"ev-2","recorded_at":2,"revision":5,"kind":"removed",
+         "before":[{"memory_id":"b","claim":"old fact"}],"after":[],"reason":""}
+      ],"notes":[]}|}
+  in
+  List.iter
+    (fun stream ->
+      let page =
+        expect_ok "separate activity failure"
+          (decode (page ~returned:2 ~errors:1 ~extra:[ "activity", stream ] [ `Assoc old; bad ]))
+      in
+      Alcotest.(check bool) "malformed activity does not hide the original rows or change their clocks" true
+        (page.entries =
+           [ Committed { structural_id = "j-1"; recorded_at = -1.; revision = 5;
+                         source_kind = "explicit_write"; added = 1; removed = 1;
+                         retained = None; invalidated = 1 };
+             Undecodable { structural_id = "j-2"; error = "invalid JSON" } ]
+         && match page.activity with
+            | Activity_unreadable reason -> String.length reason > 0
+            | Activity_read _ | Activity_unreported -> false))
+    [ `Null; `Assoc []; historical ];
+  let stream = parse_json {|{"limit":50,"journal_lines":0,"events":[],"notes":[]}|} in
+  let reported = expect_ok "verified empty activity"
+      (decode (page ~returned:0 ~extra:[ "activity", stream ] [])) in
+  Alcotest.(check bool) "reported zero activity differs from omitted and unreadable" true
+    (match reported.activity with
+     | Activity_read a -> a.events = [] && a.journal_lines = 0
+     | Activity_unreadable _ | Activity_unreported -> false);
+  reject "valid activity cannot repair an invalid journal"
+    (page ~extra:[ "activity", stream ] [ `Assoc (List.remove_assoc "ok" good) ])
 
 let test_wave3_live_wire_codecs () =
   (* Surface 2: Harness health + strict 64-hex notes_hash + Verification Evidence/Summary/Rocq + Activity + Runtime Trace + Keeper Logs *)

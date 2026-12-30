@@ -186,12 +186,17 @@ type memory_journal_entry =
     }
   | Undecodable of { structural_id : string; error : string }
 
+type journal_activity =
+  | Activity_unreported
+  | Activity_read of Wire_keeper_memory.keeper_memory_activity
+  | Activity_unreadable of string
+
 type keeper_memory_journal = {
   keeper : string;
   returned : int;
   undecodable_lines : int;
   entries : memory_journal_entry list;
-  activity : Wire_keeper_memory.keeper_memory_activity option;
+  activity : journal_activity;
 }
 
 (* Changes contain stored facts, which have claims and categories, not the
@@ -228,7 +233,9 @@ let decode_memory_journal_entry json =
       if String.equal outcome "committed" && not (has_field json "error") then Ok ()
       else Error "journal entry does not confirm a commit"
     in
-    let* recorded_at = required_nonnegative_float json "recorded_at" in
+    (* Librarian_log_codec.time_field accepts finite instants before the
+       epoch. Activity projection has its own stricter clock constraint. *)
+    let* recorded_at = required_finite_float json "recorded_at" in
     let* revision = required_nonnegative_int_field json "revision" in
     let* source = required_object_field json "source" in
     let* source_kind = required_nonblank_string source "kind" in
@@ -274,9 +281,11 @@ let decode_keeper_memory_journal json =
       Error "duplicate journal entry"
     else Ok ()
   in
-  let* activity =
-    if has_field body "activity" then
-      Result.map Option.some (Wire_keeper_memory.decode_keeper_memory_activity body)
-    else Ok None
+  let activity =
+    if not (has_field body "activity") then Activity_unreported
+    else
+      match Wire_keeper_memory.decode_keeper_memory_activity body with
+      | Ok activity -> Activity_read activity
+      | Error reason -> Activity_unreadable reason
   in
   Ok { keeper; returned; undecodable_lines; entries; activity }

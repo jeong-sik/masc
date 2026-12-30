@@ -72,15 +72,21 @@ type memory_journal_entry =
     }
   | Undecodable of { structural_id : string; error : string }
 
+type journal_activity =
+  | Activity_unreported
+  | Activity_read of Wire_keeper_memory.keeper_memory_activity
+  | Activity_unreadable of string
+
 type keeper_memory_journal = {
   keeper : string;
   returned : int;
   undecodable_lines : int;
   entries : memory_journal_entry list;
-  activity : Wire_keeper_memory.keeper_memory_activity option;
+  activity : journal_activity;
 }
 
 val decode_keeper_memory_journal :
   Yojson.Safe.t -> (keeper_memory_journal, string) result
-(** A malformed response fails the read. A server-reported unreadable log
-    line remains visible alongside the committed entries in the same page. *)
+(** A malformed journal fails the read. A server-reported unreadable log
+    line remains visible alongside the committed entries in the same page.
+    The separately read activity stream can fail without hiding those entries. *)

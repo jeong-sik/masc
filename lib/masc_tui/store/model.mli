@@ -191,7 +191,6 @@ type correction_recovery =
   | Reviewed_label of {
       submitted : Wire_verification.harness_verdict_decision;
       observed : Wire_verification.correction_history option;
-      confirm_another : bool;
     }
 
 type inline_modal_state = {

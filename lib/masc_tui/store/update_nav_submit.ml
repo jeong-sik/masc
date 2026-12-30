@@ -18,7 +18,7 @@ let submit (form : Form.t) =
            ~prompt:(Form.text form "prompt") form.m)
   | Nav.Gate_reject id -> Work.reject_gate form id
   | Nav.Verification_reject id -> Work.reject_verification form id
-  | Nav.Harness_overrule notes_hash -> Work.overrule_harness form ~notes_hash
+  | Nav.Harness_overrule notes_hash -> Work.overrule_harness form ~notes_hash ~append:false
   | Nav.Task_create_form -> Work.create_task form
   | Nav.Task_transition_form { task_id } -> Work.change_task form ~task_id
   | Nav.Task_cancel task_id -> Work.cancel_task form ~task_id
@@ -109,5 +109,11 @@ let submit_with ~now send (m : Model.t) =
           Result.fold sent ~ok:Fun.id ~error:(Form.refuse form))
 
 let submit_inline_modal ~now m = submit_with ~now submit m
+
+let append_harness_judgment ~now m =
+  submit_with ~now (fun form ->
+    match form.modal.kind with
+    | Nav.Harness_overrule notes_hash -> Work.overrule_harness form ~notes_hash ~append:true
+    | _ -> Ok (form.m, [])) m
 
 let publish_direct ~now m = submit_with ~now Knowledge.publish_direct m

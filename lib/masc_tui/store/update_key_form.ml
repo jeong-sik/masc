@@ -144,6 +144,10 @@ let press ~now (m : Model.t) modal (norm : Keymap.Input.key_event) =
     let runtime = { m.runtime with skill_editor_preview = Observed.absent } in
     Update_actions.execute_action ~now { m with runtime }
       Keymap.Pop_back_or_close
+  else if (match modal.correction_recovery with
+    | Some (Model.Reviewed_label _) -> Update_key_text.holds_only_ctrl "p" norm
+    | Some (Model.Checking_label _) | None -> false)
+  then Update_nav_submit.append_harness_judgment ~now m
   else if Modal_form.is_editable m modal then edit ~now m modal norm
   else
     (match modal.kind with

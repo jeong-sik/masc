@@ -59,7 +59,7 @@ let reject_verification (form : Form.t) verification_id =
          notes = Form.optional_text form "notes";
        })
 
-let overrule_harness form ~notes_hash =
+let overrule_harness form ~notes_hash ~append =
   let* () =
     Form.require
       (Wire_verification.is_valid_notes_hash notes_hash)
@@ -71,17 +71,11 @@ let overrule_harness form ~notes_hash =
     | "reject" -> Ok Wire_verification.Harness_reject
     | _ -> Error "Verdict must be 'approve' or 'reject'"
   in
-  match form.modal.correction_recovery with
-  | Some (Model.Checking_label _) -> Ok (form.m, [])
-  | Some (Model.Reviewed_label ({ confirm_another = false; _ } as review)) ->
-      let notice = Say.make
-        ~ko:"Enter 한 번 더 · 같은 제출에 판정 한 건 추가"
-        ~en:"Enter again to append another judgment for this submission" in
-      let review = Model.Reviewed_label { review with confirm_another = true } in
-      let updated = { form.modal with correction_recovery = Some review;
-                        error = Some (Say.resolve form.m.lang notice) } in
-      Ok ({ form.m with inline_modal = Some updated }, [])
-  | Some (Model.Reviewed_label { confirm_another = true; _ }) | None ->
+  match form.modal.correction_recovery, append with
+  | Some (Model.Checking_label _), _
+  | Some (Model.Reviewed_label _), false
+  | None, true -> Ok (form.m, [])
+  | Some (Model.Reviewed_label _), true | None, false ->
       Form.post_numbered form (fun modal_submission_id ->
         Cmd.Post_harness_overrule
            { notes_hash; verdict; modal_submission_id; reason = Form.text form "reason" })

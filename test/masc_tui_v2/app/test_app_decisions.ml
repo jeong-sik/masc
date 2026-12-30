@@ -249,14 +249,26 @@ let harness_corrections () =
       (not (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds)
        && not md.submitting && md.fields = modal.fields && Option.is_some md.error
        && match md.correction_recovery with
-          | Some (Model.Reviewed_label { submitted; observed; confirm_another }) ->
-              submitted = Wire_verification.Harness_reject && observed = expected && not confirm_another
+          | Some (Model.Reviewed_label { submitted; observed }) ->
+              submitted = Wire_verification.Harness_reject && observed = expected
           | Some (Model.Checking_label _) | None -> false);
-    let armed, commands = Update_nav_submit.submit_inline_modal ~now:Clock.Mono.zero updated in
-    Alcotest.(check bool) "a new append requires a separate confirmation" true
-      (commands = [] && match armed.inline_modal with
-       | Some { correction_recovery = Some (Model.Reviewed_label { confirm_another = true; _ }); _ } -> true
-       | _ -> false)
+    let press m key mods =
+      Update.step ~now:Clock.Mono.zero m (Msg.Key_event { key; mods })
+    in
+    let enter m = press m Keymap.Input.Enter Keymap.Input.no_mods in
+    let after_enter, first = enter updated in
+    let after_repeat, second = enter after_enter in
+    Alcotest.(check bool) "repeated Enter never appends another judgment" true
+      (first = [] && second = [] && after_repeat.inline_modal = updated.inline_modal);
+    let append m = press m (Keymap.Input.Char "p") { Keymap.Input.no_mods with ctrl = true } in
+    let submitting, commands = append after_repeat in
+    Alcotest.(check bool) "Ctrl+P submits exactly one new judgment" true
+      (match commands with
+       | [ Cmd.Http_post { req = Cmd.Post_harness_overrule { notes_hash = hash; modal_submission_id; _ }; _ } ] ->
+           hash = notes_hash && modal_submission_id <> id
+       | _ -> false);
+    let _, repeated = append submitting in
+    Alcotest.(check bool) "the pending append cannot be sent again" true (repeated = [])
   in
   let open Wire_verification in
   let label decision = Operator_label { decision; shares_note = true; at = 1710000010. } in
@@ -326,7 +338,7 @@ let lost_correction_response () =
     (done_ = [] && !writes = [ notes_hash, "approve" ] && not md.submitting && md.fields = modal.fields
      && match md.correction_recovery with
         | Some (Model.Reviewed_label { observed = Some { latest = Wire_verification.Operator_label current;
-                                                           unreadable = 0 }; confirm_another = false; _ }) ->
+                                                           unreadable = 0 }; _ }) ->
             current.decision = Wire_verification.Harness_approve && not current.shares_note
         | _ -> false)
 

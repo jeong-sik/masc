@@ -1287,12 +1287,7 @@ let modal_update_active_field f modal =
         else fld)
       modal.Model.fields
   in
-  let correction_recovery = match modal.correction_recovery with
-    | Some (Model.Reviewed_label reviewed) ->
-        Some (Model.Reviewed_label { reviewed with confirm_another = false })
-    | (Some (Model.Checking_label _) | None) as previous -> previous
-  in
-  let next = { modal with fields; correction_recovery; Model.skill_preview_id = None; Model.note_prefill_id = None;
+  let next = { modal with fields; Model.skill_preview_id = None; Model.note_prefill_id = None;
                             Model.addon_check_failed_for = None; Model.error = None } in
   if Nav.equal_inline_action_kind modal.Model.kind Nav.Connector_form
      && connector_form_requested_scope modal <> connector_form_requested_scope next then

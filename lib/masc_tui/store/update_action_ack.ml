@@ -330,10 +330,10 @@ let harness_correction_read ~now ~notes_hash ~submission_id result (m : Model.t)
     when modal.submitting && modal.submission_id = submission_id
          && Nav.equal_inline_action_kind modal.kind (Nav.Harness_overrule notes_hash) ->
       let notice = Say.make
-          ~ko:"저장 미확인 · Enter로 새 기록 여부 확인"
-          ~en:"Save unconfirmed · Enter to review another submission" in
+          ~ko:"저장 미확인 · Ctrl+P로 새 판정 기록"
+          ~en:"Save unconfirmed · Ctrl+P to append a new judgment" in
       let reviewed = Model.Reviewed_label
-          { submitted; observed = Result.to_option result; confirm_another = false } in
+          { submitted; observed = Result.to_option result } in
       let modal = { modal with submitting = false; correction_recovery = Some reviewed;
                     error = Some (Say.resolve m.lang notice) } in
       let next = { m with inline_modal = Some modal } in

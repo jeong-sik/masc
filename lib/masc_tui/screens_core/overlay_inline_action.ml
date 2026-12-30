@@ -456,7 +456,7 @@ let correction_rows ~lang (modal : Model.inline_modal_state) =
     | None -> []
     | Some (Model.Checking_label _) ->
         [ `Waiting, say "이 제출물의 운영자 판정을 읽는 중…" "Reading this submission's operator judgment…" ]
-    | Some (Model.Reviewed_label { observed; submitted; confirm_another = _ }) ->
+    | Some (Model.Reviewed_label { observed; submitted }) ->
         let current = match observed with
           | None -> [ `Broken, say "운영자 판정 조회 실패" "Could not read operator judgments" ]
           | Some { latest; unreadable } ->
@@ -681,6 +681,11 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             (if modal.submitting then Say.make ~ko:"[Esc] 닫기" ~en:"[Esc] Close"
              else Say.make ~ko:"[Ctrl+Y] 이 칸 복사 · [Tab] 이동 · [Enter] 전송 · [Esc] 취소"
                     ~en:"[Ctrl+Y] Copy field · [Tab] Next · [Enter] Submit · [Esc] Cancel")
+      | Nav.Harness_overrule _ when
+          (match modal.correction_recovery with Some (Model.Reviewed_label _) -> true | _ -> false) ->
+          Say.resolve lang
+            (Say.make ~ko:"[Tab] 필드 · [Ctrl+P] 새 판정 기록 · [Esc] 닫기"
+               ~en:"[Tab] Field · [Ctrl+P] Append judgment · [Esc] Close")
       | Nav.Gate_reject _
       | Nav.Verification_reject _
       | Nav.Harness_overrule _

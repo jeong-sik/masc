@@ -700,7 +700,9 @@ let stored_kind mime =
   if matches Image_format.wire_mime Image_format.all then Ok Kind_image
   else if matches wire_mime [Mp3; Wav; Ogg; Midi; Mp4_audio; Webm_audio] then Ok Kind_audio
   else if matches wire_mime [Mp4_video; Webm_video; Quicktime] then Ok Kind_video
-  else if Option.is_some (Document_format.of_wire_mime mime)
+  (* Reuse can retain the original opaque format of a prior capture. *)
+  else if String.equal mime "application/octet-stream"
+          || Option.is_some (Document_format.of_wire_mime mime)
           || matches Text_format.wire_mime Text_format.all then Ok Kind_document
   else Error "unknown upload media format"
 

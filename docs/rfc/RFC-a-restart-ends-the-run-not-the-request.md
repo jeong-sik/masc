@@ -3,7 +3,7 @@ rfc: "a-restart-ends-the-run-not-the-request"
 title: "서버를 다시 켜면 실행만 끝나고 요청은 다시 돈다"
 status: Active
 created: 2026-12-28
-updated: 2026-12-29
+updated: 2026-12-30
 author: claude
 related: ["restart-resumes-running-chat-operations", "autonomous-tool-results-survive-restart", "retained-tool-results-wait-and-resend", "every-keeper-input-lands-in-one-inbox"]
 ---
@@ -155,6 +155,7 @@ OCaml은 증명에서 뽑은 함수를 그대로 부른다.
 
 **앞 실행이 한 일.** 대화에 저장된 것은 그대로 읽는다.
 공식 클라이언트에 준 MASC 도구의 결과는 [보관함](RFC-retained-tool-results-wait-and-resend.md)에 남아 첫 입력에 실린다.
+Claude Code와 Codex가 같은 대화를 이어 열면, 그 대화가 이미 읽은 결과는 싣지 않는다(같은 문서 5.5).
 클라이언트가 자기 도구로 한 일은 모델에게 적어 주지 않는다. 같은 세션을 이어 열면 모델이 그 기록을 볼 수 있다.
 새 세션을 열면 볼 수 없다. 위의 한 줄은 어느 쪽에서도 붙는다.
 
@@ -203,8 +204,9 @@ TUI와 대시보드는 새 서버에 요청의 상태를 묻고 따라간다.
 - 횟수 한도, 대기 시간, 「몇 번째 실행인지」를 적는 필드를 두지 않는다.
 - 정상 종료와 갑작스러운 종료를 다르게 다루지 않는다.
 - 끊긴 실행이 반쯤 쓴 글을 답으로 쓰지 않는다.
-- 공식 클라이언트의 세션을 잇는 방법은 바꾸지 않는다.
+- 공식 클라이언트의 세션을 잇는 방법은 여기서 정하지 않는다.
   정상으로 끈 뒤에는 같은 세션을 이어 열고, 갑자기 죽은 뒤에는 새 세션을 연다.
+  새 세션의 첫 턴이 멈춘 경우는 [보관함 RFC](RFC-retained-tool-results-wait-and-resend.md) 5.5가 정한다.
 - 공식 클라이언트의 체크포인트를 준비하다 끊긴 요청은 지금처럼 운영자의 재시도를 기다린다.
 
 ## 구현을 결정하는 시험

@@ -91,6 +91,10 @@ val mark_response_sent : host_delivery -> unit
 (** Pure per-producer state update, after complete original response write.
     A closed completion frontier excludes late marks. This never ACKs data. *)
 
+val sent_results : host_producer -> snapshot
+(** The results whose original response this producer's client has taken so
+    far. It freezes nothing: a later write enters a later answer. *)
+
 val close_delivery_frontier : host_producer -> snapshot
 (** Freeze exactly the writes observed before the client's terminal boundary.
     Idempotent: late writes cannot enter a previously frozen snapshot. Only a
@@ -413,12 +417,35 @@ val run_carrier_load : run_carrier -> (snapshot * carrier, string) result
     Cancellation during preparation publishes no cached carrier and performs
     no ACK. A run's attempts call it one after another. *)
 
+type attempt_results =
+  { rest : snapshot  (** What the attempt's conversation has not taken in. *)
+  ; held : snapshot
+      (** What it holds already. The request carries none of it, and it is
+          still unread for any other conversation. *)
+  ; rest_carrier : carrier  (** Carries [rest]. *)
+  }
+
+val run_carrier_start : run_carrier -> (attempt_results, string) result
+(** The run's snapshot for an attempt that starts a conversation: [held] is
+    empty, and [rest] and [rest_carrier] are what {!run_carrier_load}
+    returns. *)
+
+val run_carrier_resume :
+  run_carrier -> session_id:string -> held_receipt_ids:string list ->
+  (attempt_results, string) result
+(** The run's snapshot for an attempt that resumes the client's conversation
+    [session_id], which holds the receipts [held_receipt_ids] names. An id
+    that is not in the snapshot counts for nothing. [rest] and [held] together
+    are the snapshot {!run_carrier_load} returns, and when [held] is empty
+    this is {!run_carrier_start}. Later attempts that resume the same
+    conversation get the same carrier, as with {!run_carrier_load}. *)
+
 val run_carrier_reprojection :
   run_carrier ->
   then_:Keeper_memory_delivery_reprojection.t ->
   Keeper_memory_delivery_reprojection.t
-(** {!carrier_reprojection} of the loaded carrier; before the first load, [then_]
-    alone. *)
+(** {!carrier_reprojection} of the carrier the run's last attempt got; before
+    the first load, [then_] alone. *)
 
 val acknowledge : snapshot -> (unit, string) result
 (** Retire only the exact loaded receipts from pending delivery after the
@@ -450,6 +477,12 @@ val acknowledge : snapshot -> (unit, string) result
     This operation executes no tool and makes no replay decision. Newer
     receipts remain pending. Runtime callers use [settle_after_turn] so a
     successful checkpoint cannot acknowledge unfinished consumption. *)
+
+val acknowledge_held : ?turn_id:int -> snapshot -> (unit, string) result
+(** {!acknowledge} for receipts the resumed conversation holds
+    ([attempt_results.held]), once that conversation has answered again. It
+    waits for no turn to complete: the model read them in that conversation.
+    The Keeper log reports them as {!settle_after_turn} does. *)
 
 val settle_after_turn :
   ?turn_id:int ->

@@ -154,7 +154,10 @@ type meta =
   ; retention : retention
   }
 
+type metadata_fault = Missing_creator | Invalid_creation_time
+
 type put_error =
+  | Invalid_metadata of metadata_fault
   | Empty_payload
   | Payload_too_large of
       { actual : int
@@ -259,6 +262,8 @@ val put :
   bytes:string ->
   (meta, put_error) result
 (** Verify, deduplicate, and atomically persist raw attachment bytes + metadata.
+    Both write paths require a non-blank creator and a finite, nonnegative time.
+    Reused metadata must agree with the number of bytes just verified.
     [format_limit] can tighten the byte ceiling for the verified format,
     or return [None] to reject it. It is a pure function called on the
     storage worker before writing bytes or promoting any existing capture.
@@ -290,7 +295,8 @@ val put_opaque :
     Public HTTP uploads MUST call {!put}, never {!put_opaque}. *)
 
 val get_meta_by_sha256 : t -> sha256:Agent_core_sha256.t -> (meta option, get_error) result
-(** Read the verified metadata sidecar of the attachment with this digest. *)
+(** Read metadata for this digest. Reject ambiguous or contradictory fields.
+    Reading metadata alone does not read or validate the blob. *)
 
 type range_chunk =
   { chunk_data : string

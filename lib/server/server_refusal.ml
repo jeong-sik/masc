@@ -137,6 +137,7 @@ module Code = struct
     | Invalid_max_px
     | Invalid_multipart
     | Invalid_upload_id
+    | Invalid_upload_metadata
     | Invalid_page_number
     | Invalid_query
     | Mime_mismatch
@@ -468,6 +469,7 @@ module Code = struct
     | Invalid_max_px -> "invalid_max_px"
     | Invalid_multipart -> "invalid_multipart"
     | Invalid_upload_id -> "invalid_upload_id"
+    | Invalid_upload_metadata -> "invalid_upload_metadata"
     | Invalid_page_number -> "invalid_page_number"
     | Invalid_query -> "invalid_query"
     | Mime_mismatch -> "mime_mismatch"
@@ -787,7 +789,7 @@ module Code = struct
     | Not_a_document
     | Unsupported_format -> `Unsupported_media_type
     | Not_an_image -> `Code 422
-    | Store_io_failed | Transform_failed | Upload_read_failed -> `Internal_server_error
+    | Invalid_upload_metadata | Store_io_failed | Transform_failed | Upload_read_failed -> `Internal_server_error
     | Attachment_unreadable | Document_renderer_unavailable -> `Service_unavailable
 
   let hitl_default_status : hitl -> Httpun.Status.t = function

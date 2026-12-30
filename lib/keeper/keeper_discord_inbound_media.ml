@@ -61,7 +61,7 @@ let storage_failure ~id = function
   | Unsupported_or_unknown_format _ | Encrypted_document _ | Forbidden_mime _ -> Unsupported_format
   | Attachment_store.Stored_format_conflict -> Stored_format_conflict
   | Empty_payload | Mime_mismatch _ -> Invalid_attachment
-  | (Invalid_keeper_name _ | Store_io_failed _) as error ->
+  | (Invalid_metadata _ | Invalid_keeper_name _ | Store_io_failed _) as error ->
     Log.Server.warn "Discord file store failed (file=%s): %s" id
       (Keeper_request_failure.sanitize_person_text (Attachment_store.put_error_to_string error));
     Store_unavailable

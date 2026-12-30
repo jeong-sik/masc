@@ -405,6 +405,11 @@ let put_error_http = function
     , Server_refusal.Code.(Attachment Encrypted_document)
     , Attachment_store.put_error_to_string err
     , [] )
+  | Attachment_store.Invalid_metadata _ as err ->
+    ( `Internal_server_error
+    , Server_refusal.Code.(Attachment Invalid_upload_metadata)
+    , Attachment_store.put_error_to_string err
+    , [] )
   | Attachment_store.Invalid_keeper_name _ as err ->
     ( `Bad_request
     , Server_refusal.Code.(Attachment Invalid_keeper)
@@ -445,8 +450,9 @@ let handle_upload state request reqd =
     if is_multipart then max_upload + multipart_overhead_bytes else max_upload
   in
   let created_by =
-    sanitized_dashboard_actor_for_request request
-    |> Option.value ~default:"operator"
+    match dashboard_actor_resolution_for_request request with
+    | Authenticated_actor actor -> Ok actor
+    | Anonymous_actor_hint _ -> Error (Attachment_store.Invalid_metadata Missing_creator)
   in
   Http.Request.read_body_async_with_limit
     reqd
@@ -501,6 +507,8 @@ let handle_upload state request reqd =
            (* Public HTTP uploads ALWAYS enforce [User_upload] + [Durable],
               ignoring any untrusted client origin/retention/keeper headers. *)
            let result =
+             let open Result.Syntax in
+             let* created_by = created_by in
              Systhread_host.run ~label:__FUNCTION__ (fun () ->
                let store = Attachment_store.create ~base_path in
                Attachment_store.put

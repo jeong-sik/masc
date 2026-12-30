@@ -24,4 +24,5 @@
   fs_compat
   unix
   yojson
+  masc.json_field
   masc.json_encode))

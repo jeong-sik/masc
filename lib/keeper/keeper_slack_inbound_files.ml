@@ -189,7 +189,7 @@ let resolve ~retention ~token ~describe ~download ~store ~created_by (files : Pa
         | Error Attachment_store.Stored_format_conflict -> fail Stored_format_conflict
         | Error (Empty_payload | Mime_mismatch _) -> fail Invalid_file
         | Error (Encrypted_document _) -> fail Encrypted_document
-        | Error ((Invalid_keeper_name _ | Store_io_failed _) as error) ->
+        | Error ((Invalid_metadata _ | Invalid_keeper_name _ | Store_io_failed _) as error) ->
           fail (Not_stored (Attachment_store.put_error_to_string error))
         | Ok meta ->
           let name =

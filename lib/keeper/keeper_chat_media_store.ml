@@ -72,7 +72,7 @@ let put_attachment_meta ~base_dir ~media_type ~data =
        | Attachment_store.Payload_too_large _
        | Attachment_store.Forbidden_mime _
        | Attachment_store.Stored_format_conflict
-       | Attachment_store.Invalid_keeper_name _
+       | Attachment_store.Invalid_metadata _ | Attachment_store.Invalid_keeper_name _
        | Attachment_store.Store_io_failed _ ) as err) -> Error err
 
 let persist_result ~base_dir ~media_type ~data =
@@ -127,7 +127,7 @@ let persist_media_source_meta ~base_dir ~media_type ~source =
                 | Attachment_store.Mime_mismatch _
                 | Attachment_store.Encrypted_document _
                 | Attachment_store.Stored_format_conflict
-                | Attachment_store.Invalid_keeper_name _
+                | Attachment_store.Invalid_metadata _ | Attachment_store.Invalid_keeper_name _
                 | Attachment_store.Store_io_failed _ ) as err) ->
                Error (Write_failed (Attachment_store.put_error_to_string err))))
 

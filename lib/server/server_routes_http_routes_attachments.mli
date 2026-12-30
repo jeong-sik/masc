@@ -4,7 +4,8 @@
     - [POST /api/v1/attachments] ([CanBroadcast]): accepts raw binary body
       ([Content-Type], optional percent-encoded [X-Filename]) or
       [multipart/form-data] with a [file] part. Uploads request [User_upload]
-      and [Durable]. Reusing bytes keeps the original name and origin, and
+      and [Durable]. The authenticated caller supplies the creator. Reusing
+      bytes keeps the original creator, name and origin, and
       promotes ephemeral retention. Client origin, retention and keeper
       hints are ignored. Opaque binaries are refused. Returns [201 Created]
       [{ "ok": true, "data": <meta_wire_json> }]. A single optional

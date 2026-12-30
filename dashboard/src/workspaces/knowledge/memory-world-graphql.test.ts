@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 import { graphqlOperation } from '../../test-support/graphql-request'
-import { act, cleanup, fireEvent, within } from '@testing-library/react'
+import { cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
-import { rereadMountedViews } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests } from '../../core/time-window'
 import { html } from '../../lib/html'
 import { MEMORY_ANALYSIS_PATH, MEMORY_JOB_PATH, ROUTE } from '../../routes/paths'
-import { navigate, resetRouterForTests } from '../../routes/router'
+import { resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { isCuratorStatus, navigateMemory, openMemoryDetails, reconnectMemoryTab } from '../../test-support/memory-tab'
 import { renderInShell } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { fakeWorldLog } from '../../test-support/world-log-graphql'
@@ -28,9 +28,11 @@ describe('what the Memory tab says of the shared memory', () => {
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
     const log = fakeWorldLog()
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => isWorldMemoryGraphql(input)
-      ? new Response(JSON.stringify(answer()), { headers: { 'Content-Type': 'application/json' } })
-      : log.answer(input, init)))
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      if (isCuratorStatus(input)) return Response.json({ owner: null })
+      if (isWorldMemoryGraphql(input)) return Response.json(answer())
+      return log.answer(input, init)
+    }))
   })
 
   afterEach(() => {
@@ -44,13 +46,13 @@ describe('what the Memory tab says of the shared memory', () => {
   async function open(said: WorldMemorySaid) {
     answer = () => worldMemoryGraphqlBody(said)
     const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    fireEvent.click(await view.findByRole('button', { name: '관계와 상세' }))
+    await openMemoryDetails(view.container)
     const briefing = within(await view.findByRole('region', { name: '브리핑' }))
     return { view, briefing }
   }
   /** The memory job has a screen of its own, so it takes the place of what was open. */
-  function openMemoryJob(view: Awaited<ReturnType<typeof open>>['view']) {
-    act(() => { navigate(MEMORY_JOB_PATH) })
+  async function openMemoryJob(view: Awaited<ReturnType<typeof open>>['view']) {
+    await navigateMemory(MEMORY_JOB_PATH)
     return view.getByRole('region', { name: '기억 정리' })
   }
   const total = (view: Awaited<ReturnType<typeof open>>['view'], name: string) =>
@@ -67,7 +69,7 @@ describe('what the Memory tab says of the shared memory', () => {
     const table = await view.findByRole('region', { name: '기억 정리' })
     expect(table.textContent).toContain('beta')
     expect(view.queryByRole('button', { name: '관계와 상세' })).toBeNull()
-    act(() => { navigate(ROUTE.knowledgeMemory) })
+    await navigateMemory(ROUTE.knowledgeMemory)
     expect((await view.findByRole('link', { name: '정리 작업' })).getAttribute('href')).toBe('#' + MEMORY_JOB_PATH)
     expect(view.queryByRole('region', { name: '기억 정리' })).toBeNull()
   })
@@ -77,10 +79,10 @@ describe('what the Memory tab says of the shared memory', () => {
     const links = (view: HTMLElement) => view.querySelectorAll(`a[href="#${MEMORY_JOB_PATH}"]`).length
     answer = () => said(2)
     const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    await vi.waitFor(() => expect(links(view.container)).toBe(1))
+    await waitFor(() => expect(links(view.container)).toBe(1))
     answer = () => said(0)
-    rereadMountedViews()
-    await vi.waitFor(() => expect(links(view.container)).toBe(0))
+    await reconnectMemoryTab()
+    await waitFor(() => expect(links(view.container)).toBe(0))
   })
 
   it('gives the numbers and the state that the server gave', async () => {
@@ -97,7 +99,7 @@ describe('what the Memory tab says of the shared memory', () => {
     expect(total(view, '판 번호 · 관계 수')?.replace(/\s+/g, ' ')).toBe('r15 · 1')
     expect(briefing.getByText('Two decisions stand.')).toBeTruthy()
     expect(briefing.getByText('출처 2')).toBeTruthy()
-    const writers = openMemoryJob(view)
+    const writers = await openMemoryJob(view)
     for (const said of ['오류 1', '경고 2', 'beta', 'absent']) expect(writers.textContent).toContain(said)
   })
 
@@ -117,7 +119,7 @@ describe('what the Memory tab says of the shared memory', () => {
     for (const uncounted of ['Claims', '충돌']) expect(view.getByRole('tab', { name: uncounted })).toBeTruthy()
     expect(view.queryByRole('tab', { name: '관계도' })).toBeNull()
     expect(briefing.queryByText(/출처/)).toBeNull()
-    const writers = openMemoryJob(view)
+    const writers = await openMemoryJob(view)
     expect(within(writers).getByText('이 서버에서 돌지 않음')).toBeTruthy()
     expect(writers.textContent).not.toMatch(/오류|경고/)
   })
@@ -130,12 +132,12 @@ describe('what the Memory tab says of the shared memory', () => {
     expect(conflicts.textContent).not.toContain('0건')
 
     answer = () => worldMemoryGraphqlBody({})
-    rereadMountedViews()
-    await vi.waitFor(() => expect(conflicts.textContent).toContain('현재 충돌로 연결된 공개 기억이 없습니다.'))
+    await reconnectMemoryTab()
+    await waitFor(() => expect(conflicts.textContent).toContain('현재 충돌로 연결된 공개 기억이 없습니다.'))
 
     answer = () => ({ data: null, errors: [{ message: 'world memory db unavailable: locked' }] })
-    rereadMountedViews()
-    await vi.waitFor(() => expect(view.container.textContent).toContain('world memory db unavailable: locked'))
+    await reconnectMemoryTab()
+    await waitFor(() => expect(view.container.textContent).toContain('world memory db unavailable: locked'))
     expect(conflicts.textContent).toContain('현재 충돌 목록을 확인할 수 없습니다.')
     expect(conflicts.textContent).not.toContain('현재 충돌로 연결된 공개 기억이 없습니다.')
   })
@@ -150,6 +152,7 @@ describe('what the Memory tab says of the shared memory', () => {
     const log = fakeWorldLog()
     if (!historyAvailable) log.unavailable = 'history unavailable'
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      if (isCuratorStatus(input)) return Response.json({ owner: null })
       if (isWorldMemoryGraphql(input)) {
         return Response.json({ data: null, errors: [{ message: 'world memory db unavailable: locked' }] })
       }
@@ -157,11 +160,11 @@ describe('what the Memory tab says of the shared memory', () => {
     }))
 
     const view = renderInShell(html`<${RoutedScreen} screen=${MemoryTab} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(resourceCache.observe('kn:memory:world').value.kind).toBe('failed')
       expect(resourceCache.observe('kn:memory:diff:24h').value.kind).toBe(historyAvailable ? 'value' : 'failed')
     })
-    fireEvent.click(view.getByRole('button', { name: '관계와 상세' }))
+    await openMemoryDetails(view.container)
     fireEvent.click(await view.findByRole('tab', { name: '충돌' }))
     const panel = within(await view.findByRole('tabpanel', { name: '충돌' }))
     expect(readLedger).not.toHaveBeenCalled()

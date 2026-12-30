@@ -24,6 +24,20 @@ describe('presets at the wire boundary', () => {
     expect(committed.exact_output_registry.status).toBe('unpublished')
   })
 
+  it('refuses to hide a commit, lost comments or a retained registry under unchanged', () => {
+    for (const field of [
+      { commit: committedRuntime.commit },
+      { comments_lost: true },
+      { exact_output_registry: committedRuntime.exact_output_registry },
+    ]) {
+      expect(() => decodePresetRestored('default', restored('default', {
+        effect: 'runtime_commit', status: 'unchanged', ...field,
+      }))).toThrow('report.runtime')
+    }
+    const withMetadata = { ...restored('default'), request_id: 'trace' }
+    expect(decodePresetRestored('default', withMetadata).report.runtime).toEqual({ status: 'unchanged' })
+  })
+
   it('rejects an incomplete commit and a contradictory runtime application receipt', () => {
     const { source_revision: _revision, ...withoutRevision } = committedRuntime.commit
     expect(() => decodePresetRestored('default', restored('default', {

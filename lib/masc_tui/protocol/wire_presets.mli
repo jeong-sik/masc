@@ -69,7 +69,7 @@ type preset_detail = {
 type preset_runtime_warning =
   | Preset_disk_unconfirmed of string
       (** Whether the file lasts a crash is not known. *)
-  | Preset_commit_warning of { code : string; detail : string }
+  | Preset_lock_release_unconfirmed of string
   | Preset_jobs_kept of string
       (** The internal jobs go by the settings from before, and why. *)
   | Preset_jobs_idle of string  (** No internal job runs yet, and why. *)

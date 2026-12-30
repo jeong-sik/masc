@@ -9,8 +9,11 @@ let preset_runtime_warning_say : Wire_presets.preset_runtime_warning -> Say.t =
       Say.make
         ~ko:("runtime.toml이 디스크에 저장되었는지 확인하지 못했습니다: " ^ detail)
         ~en:("Could not verify whether runtime.toml was written to disk: " ^ detail)
-  | Preset_commit_warning { code; detail } ->
-      Say.literal (Printf.sprintf "%s: %s" code (of_server detail))
+  | Preset_lock_release_unconfirmed detail ->
+      let detail = of_server detail in
+      Say.make
+        ~ko:("runtime.toml 잠금이 해제되었는지 확인할 수 없습니다. " ^ detail)
+        ~en:("Could not confirm the runtime.toml lock was released. " ^ detail)
   | Preset_jobs_kept reason ->
       let reason = of_server reason in
       Say.make

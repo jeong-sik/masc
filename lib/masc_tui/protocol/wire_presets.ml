@@ -63,7 +63,7 @@ type preset_detail = {
 
 type preset_runtime_warning =
   | Preset_disk_unconfirmed of string
-  | Preset_commit_warning of { code : string; detail : string }
+  | Preset_lock_release_unconfirmed of string
   | Preset_jobs_kept of string
   | Preset_jobs_idle of string
 
@@ -248,41 +248,46 @@ let decode_preset_detail json =
       Error (Printf.sprintf "preset %S unavailable: %s" name reason)
 
 let preset_commit_warnings runtime =
-  let* commit = required_object_field runtime "commit" in
-  let* durability = required_nonblank_string commit "durability" in
-  let* unconfirmed =
-    match durability with
-    | "durable" -> Ok []
-    | "unconfirmed" ->
-        let* detail = required_nonblank_string commit "durability_detail" in
-        Ok [ Preset_disk_unconfirmed detail ]
-    | other -> Error (Printf.sprintf "commit.durability: unknown value %S" other)
+  let open Runtime_commit_wire in
+  let* commit = Commit.of_yojson (member "commit" runtime) in
+  let locks =
+    List.map
+      (fun (Config_lock_release_unconfirmed detail) ->
+        Preset_lock_release_unconfirmed detail)
+      commit.lock_warnings
   in
-  let* rows = required_list_field commit "warnings" in
-  let* warned =
-    decode_list "commit.warnings"
-      (fun row ->
-        let* code = required_nonblank_string row "code" in
-        let* detail = required_nonblank_string row "detail" in
-        Ok (Preset_commit_warning { code; detail }))
-      rows
-  in
-  Ok (unconfirmed @ warned)
+  match commit.durability with
+  | Durable -> Ok locks
+  | Durability_unconfirmed { detail } -> Ok (Preset_disk_unconfirmed detail :: locks)
+
+let exact_fields context required = function
+  | `Assoc fields -> object_members ~context ~required fields
+  | _ -> Error (context ^ ": expected an object")
 
 let preset_jobs_warnings runtime =
   let* registry = required_object_field runtime "exact_output_registry" in
-  let* status = required_nonblank_string registry "status" in
-  match status with
-  | "applied" -> Ok []
-  | "kept" ->
-      let* reason = required_nonblank_string registry "reason" in
-      Ok [ Preset_jobs_kept reason ]
-  | "unpublished" ->
-      (* A file without internal jobs has nothing to say. *)
-      let* reason = optional_string_field registry "reason" in
-      Ok (List.map (fun reason -> Preset_jobs_idle reason) (Option.to_list reason))
-  | other ->
-      Error (Printf.sprintf "exact_output_registry.status: unknown value %S" other)
+  let* status = required_string_field registry "status" in
+  let* restart = required_bool_field registry "requires_restart" in
+  let fields extra =
+    exact_fields "exact_output_registry" ("status" :: "requires_restart" :: extra) registry
+  in
+  if restart then Error "A restart cannot publish a different registry from this file"
+  else
+    match status with
+    | "applied" -> let* () = fields [] in Ok []
+    | "kept" ->
+        let* () = fields [ "reason"; "next_boot_publishes" ] in
+        let* publishes = required_bool_field registry "next_boot_publishes" in
+        let* reason = required_nonblank_string registry "reason" in
+        if publishes then Error "The retained registry is unavailable at next boot"
+        else Ok [ Preset_jobs_kept reason ]
+    | "unpublished" ->
+        (* A file without internal jobs has nothing to say. *)
+        let* () = fields [ "reason" ] in
+        let* reason = required_nullable_nonblank_string_field registry "reason" in
+        Ok (List.map (fun reason -> Preset_jobs_idle reason) (Option.to_list reason))
+    | other ->
+        Error (Printf.sprintf "exact_output_registry.status: unknown value %S" other)
 
 let preset_names obj key =
   let* items = required_string_list obj key in
@@ -311,10 +316,14 @@ let decode_preset_deleted ~name json =
 let preset_runtime_outcome rep =
   let* runtime = required_object_field rep "runtime" in
   let* () = require_string_value runtime "effect" "runtime_commit" in
-  let* status = required_nonblank_string runtime "status" in
+  let* status = required_string_field runtime "status" in
+  let fields extra = exact_fields "runtime" ("effect" :: "status" :: extra) runtime in
   match status with
-  | "unchanged" -> Ok Preset_runtime_unchanged
+  | "unchanged" ->
+      let* () = fields [] in
+      Ok Preset_runtime_unchanged
   | "committed" ->
+      let* () = fields [ "commit"; "exact_output_registry"; "comments_lost" ] in
       let* comments_lost = required_bool_field runtime "comments_lost" in
       let* of_commit = preset_commit_warnings runtime in
       let* of_jobs = preset_jobs_warnings runtime in

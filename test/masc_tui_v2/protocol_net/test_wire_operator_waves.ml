@@ -987,34 +987,61 @@ let test_wave4_layer3_wire_codecs () =
   ignore (expect_ok "delete" (delete (parse_json {|{"ok":true,"deleted":"baseline"}|})));
   Alcotest.(check bool) "another preset was deleted" true
     (Result.is_error (delete (parse_json {|{"ok":true,"deleted":"other"}|})));
+  let module R = Runtime_commit_wire in
+  let receipt durability lock_warnings =
+    R.Commit.make ~source_revision:(R.config_source_revision_of_text "[keeper]\n")
+      ~order:(R.next_config_commit_order None) ~durability ~lock_warnings
+    |> R.Commit.to_yojson
+  in
+  let commit =
+    receipt (R.Durability_unconfirmed { detail = "fsync: EIO" })
+      [ R.Config_lock_release_unconfirmed "not released" ]
+  in
+  let kept = parse_json {|{"status":"kept","reason":"busy","requires_restart":false,
+    "next_boot_publishes":false}|} in
+  let committed =
+    `Assoc [ "effect", `String "runtime_commit"; "status", `String "committed";
+      "comments_lost", `Bool true; "commit", commit; "exact_output_registry", kept ]
+  in
+  let with_commit value = replace "commit" value committed in
+  let with_registry value = replace "exact_output_registry" value committed in
+  let without key obj = `Assoc (List.remove_assoc key (Yojson.Safe.Util.to_assoc obj)) in
+  let applied = parse_json {|{"status":"applied","requires_restart":false}|} in
+  let idle = parse_json {|{"status":"unpublished","requires_restart":false,"reason":null}|} in
+  List.iter (fun runtime ->
+      Alcotest.(check bool) "reject missing or contradictory runtime evidence" true
+        (Result.is_error (decode (changed "runtime" runtime))))
+    [ replace "status" (`String "unchanged") committed;
+      replace "commit" commit (Yojson.Safe.Util.member "runtime" report);
+      without "commit" committed;
+      with_commit (without "order" commit);
+      with_commit (replace "order" (`String "0") commit);
+      with_commit (without "source_revision" commit);
+      with_commit (replace "source_revision" (`String "guess") commit);
+      with_commit (replace "durability" (`String "durable") commit);
+      with_commit (replace "warnings" (parse_json {|[{"code":"lock","detail":"busy"}]|}) commit);
+      with_registry (replace "requires_restart" (`Bool true) kept);
+      with_registry (replace "next_boot_publishes" (`Bool true) kept);
+      with_registry (without "next_boot_publishes" kept);
+      with_registry (without "requires_restart" applied);
+      with_registry (replace "reason" (`String "failed") applied);
+      with_registry (without "reason" idle);
+      with_registry (replace "reason" (`String "  ") idle) ];
+  List.iter (fun (registry, warnings) ->
+      let runtime = replace "commit" (receipt R.Durable []) (with_registry registry) in
+      let actual = expect_ok "durable" (decode (changed "runtime" runtime)) in
+      Alcotest.(check bool) "unpublished jobs carry only the reported warning" true
+        (actual.runtime_outcome =
+           Wire_presets.Preset_runtime_committed { comments_lost = true; warnings }))
+    [ applied, []; idle, [];
+      replace "reason" (`String "no slot") idle, [ Wire_presets.Preset_jobs_idle "no slot" ] ];
+  let instructions =
+    parse_json {|{"effect":"keeper_restart","applied":["alpha"],
+      "skipped":[{"key":"beta","reason":"no keeper TOML"}]}|}
+  in
+  let restored = report |> replace "runtime" committed |> replace "instructions" instructions in
   let prep =
-    expect_ok "decode_preset_restore_report"
-      (decode
-         (parse_json
-            {|{
-              "ok": true,
-              "report": {
-                "restored": "baseline",
-                "autosave": "_autosave",
-                "prompt_overrides": { "effect": "immediate", "applied": ["a"], "skipped": [] },
-                "instructions": {
-                  "effect": "keeper_restart",
-                  "applied": ["alpha"],
-                  "skipped": [{ "key": "beta", "reason": "no keeper TOML" }]
-                },
-                "runtime": {
-                  "effect": "runtime_commit",
-                  "status": "committed",
-                  "commit": {
-                    "durability": "unconfirmed",
-                    "durability_detail": "fsync: EIO",
-                    "warnings": [{ "code": "lock", "detail": "not released" }]
-                  },
-                  "exact_output_registry": { "status": "kept", "reason": "busy" },
-                  "comments_lost": true
-                }
-              }
-            }|}))
+    expect_ok "decode_preset_restore_report" (decode (replace "report" restored simple))
   in
   Alcotest.(check bool) "preset restore says what is not as it should be" true
     (prep.runtime_outcome
@@ -1024,7 +1051,7 @@ let test_wave4_layer3_wire_codecs () =
           warnings =
             [
               Preset_disk_unconfirmed "fsync: EIO";
-              Preset_commit_warning { code = "lock"; detail = "not released" };
+              Preset_lock_release_unconfirmed "not released";
               Preset_jobs_kept "busy";
             ];
         });

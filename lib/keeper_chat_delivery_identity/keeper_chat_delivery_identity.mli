@@ -107,6 +107,11 @@ val transcript_slot_of_yojson : Yojson.Safe.t -> (transcript_slot, string) resul
 val transcript_slot_equal : transcript_slot -> transcript_slot -> bool
 val transcript_slot_is_internal : transcript_slot -> bool
 
+val request_before_approval : delivery_provenance -> Request_id.t option
+(** Which operation's assistant words preceded an approval wait. Native
+    tool rows share the key shape but carry no such words. This identifies
+    what was said then, not the current state of the decision. *)
+
 (** The two JSON fields a row carries for {!delivery_provenance}, written
     together. *)
 val delivery_provenance_fields :

@@ -504,6 +504,16 @@ let delivery_provenance_of_fields fields =
     Ok (Some { delivery_key; transcript_slot })
 ;;
 
+let request_before_approval provenance =
+  if not (transcript_slot_equal provenance.transcript_slot Terminal_result)
+  then None
+  else
+    match provenance.delivery_key with
+    | Operation_native { operation_id; _ } -> Some operation_id
+    | Operation _ | Operation_checkpoint _ | Workspace_message _ | Connector_message _
+    | Approval_lifecycle _ | Autonomous_turn _ | Operator_reply _ -> None
+;;
+
 let delivery_provenance_equal left right =
   delivery_key_equal left.delivery_key right.delivery_key
   && transcript_slot_equal left.transcript_slot right.transcript_slot

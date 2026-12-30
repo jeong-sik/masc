@@ -230,16 +230,7 @@ let unreadable ~keeper_name source =
 let waiting_request ~keeper_name messages =
   let open Keeper_chat_delivery_identity in
   let native (message : Keeper_chat_store.chat_message) =
-    match message.delivery_provenance with
-    | Some { transcript_slot = Terminal_result;
-             delivery_key = Operation_native { operation_id; _ } } -> Some operation_id
-    | Some { transcript_slot = Terminal_result;
-             delivery_key = (Operation _ | Operation_checkpoint _ | Workspace_message _
-               | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _ | Operator_reply _) }
-    | Some { transcript_slot = (Accepted_user | Tool_call _ | Tool_delivery _ | Settled_failure
-               | Approval_request | Approval_resolution | Approval_replay | Approval_replay_correction
-               | Approval_continuation | Autonomous_input_binding _); _ }
-    | None -> None
+    Option.bind message.delivery_provenance request_before_approval
   in
   match List.filter_map native messages with
   | [id] ->

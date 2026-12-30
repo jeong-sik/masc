@@ -19,7 +19,8 @@
     with the cursor of the next page, and [load_placed_page_result] the same
     rows with the byte each starts at.
     [select] and the parser run on a worker with the read, so they may ask only
-    about the row. [fold_back]'s [f] runs in the caller's fiber.
+    about the row. [fold_back]'s [f] and [on_unreadable] run in the
+    caller's fiber. Without [on_unreadable] the read skips dropped rows.
     [purge_transcript] is
     {!Keeper_chat_store_transcript_index.purge_indexed_transcript}.
     [Keeper_chat_store] includes this module. *)

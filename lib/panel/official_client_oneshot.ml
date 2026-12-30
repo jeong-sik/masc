@@ -119,8 +119,7 @@ let codex_config ~codex_tools ~runtime ~system_prompt ~output_schema
 (* An ACP host without a system-prompt channel for one-shot turns gets the
    instructions at the head of the input in the frame a keeper turn uses
    ({!Antigravity_input_frame}). Without this frame
-   the panel or judge system prompt — for a judge-of-judges first judge, its
-   whole lens — can be lost. *)
+   the model's per-call instructions can be lost. *)
 let framed_prompt ~system_prompt ~prompt =
   match system_prompt with
   | None -> Ok prompt

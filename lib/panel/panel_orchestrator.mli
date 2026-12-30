@@ -9,9 +9,7 @@ type calls = {
   model : id:string -> model:Panel_seat_graph.model -> prompt:string ->
     Panel_model_call.seat_result;
   compare : id:string -> model:Panel_seat_graph.model ->
-    question:string option -> missing:string list -> input_order:string list ->
-    answers:Panel_types.panel_outcome list ->
-    priors:(string * Panel_attribution.checked) list ->
+    input:Panel_collection.t ->
     comparison * Panel_types.tool_trace list * Panel_types.seat_route list;
 }
 

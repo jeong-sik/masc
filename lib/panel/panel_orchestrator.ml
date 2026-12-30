@@ -9,9 +9,7 @@ type calls = {
   model : id:string -> model:Panel_seat_graph.model -> prompt:string ->
     Panel_model_call.seat_result;
   compare : id:string -> model:Panel_seat_graph.model ->
-    question:string option -> missing:string list -> input_order:string list ->
-    answers:Panel_types.panel_outcome list ->
-    priors:(string * Panel_attribution.checked) list ->
+    input:Panel_collection.t ->
     comparison * Panel_types.tool_trace list * Panel_types.seat_route list;
 }
 
@@ -20,20 +18,12 @@ module T = Panel_types
 module By_id = Map.Make (String)
 open Result.Syntax
 
-type response =
-  | Text of T.panel_answer
-  | Analysis of string * Panel_attribution.checked
-
-type collection = {
-  question : string option;
-  replies : response list;
-  missing : string list;
-}
+module C = Panel_collection
 
 type value =
   | Original of string
-  | Reply of response
-  | Batch of collection
+  | Reply of C.response
+  | Batch of C.t
   | Missing of T.blocked
 
 type observation =
@@ -49,28 +39,8 @@ type completed = {
 
 let pure value = {value; observed = None; traces = []; routes = []}
 
-let reference = function
-  | Text a -> T.Panel_seat a.model
-  | Analysis (id, _) -> T.Judge_seat (T.Comparison id)
-
-let response_json = function
-  | Text a -> `Assoc ["id", `String a.model; "answer", `String a.answer]
-  | Analysis (id, checked) ->
-      `Assoc ["id", `String id;
-              "comparison", Panel_judge_parse.synthesis_to_wire checked.synthesis]
-
-(* Only an explicit input cable puts the original question into the batch.
-   A failed predecessor contributes its ID, never private provider details. *)
-let context_fields question missing =
-  (match question with None -> [] | Some text -> ["question", `String text])
-  @ ["missing", `List (List.map (fun id -> `String id) missing)]
-
-let batch_prompt {question; replies; missing} =
-  Yojson.Safe.to_string
-    (`Assoc (context_fields question missing @ ["responses", `List (List.map response_json replies)]))
-
 let collect ~collector ~required parents =
-  let rec gather batch = function
+  let rec gather (batch:C.t) = function
     | [] ->
         let count = List.length batch.replies in
         if count >= required then Ok (pure (Batch batch))
@@ -104,17 +74,8 @@ let call_model calls ~id model prompt =
     Error (G.Invalid_declaration ("wrong model route for " ^ id))
   else Ok {value; observed = Some (Model_call outcome); traces; routes = [route]}
 
-let call_comparison calls ~id model batch =
-  let input_order = List.map (function
-    | Text a -> a.model
-    | Analysis (name, _) -> name) batch.replies in
-  let answers, priors = List.partition_map (function
-    | Text answer -> Either.Left (T.Answered answer)
-    | Analysis (name, checked) -> Either.Right (name, checked)) batch.replies
-  in
-  let result, traces, routes =
-    calls.compare ~id ~model ~question:batch.question ~missing:batch.missing ~input_order ~answers ~priors
-  in
+let call_comparison calls ~id model input =
+  let result, traces, routes = calls.compare ~id ~model ~input in
   let role = T.Comparison id in
   let value, node =
     match result with
@@ -149,8 +110,8 @@ let evaluate_step calls ~question prior (step:G.step) =
   | G.Model model, [_, Original prompt] -> call_model calls ~id model prompt
   | G.Model model, [_, Reply (Text answer)] -> call_model calls ~id model answer.answer
   | G.Model model, [_, Reply (Analysis _ as response)] ->
-      call_model calls ~id model (Yojson.Safe.to_string (response_json response))
-  | G.Model model, [_, Batch batch] -> call_model calls ~id model (batch_prompt batch)
+      call_model calls ~id model (Yojson.Safe.to_string (C.response_json response))
+  | G.Model model, [_, Batch batch] -> call_model calls ~id model (Yojson.Safe.to_string (C.to_yojson batch))
   | G.Compare model, [_, Batch batch] -> call_comparison calls ~id model batch
   | G.Compare _, [_, (Original _ | Reply _)] | G.Input, _ :: _
   | (G.Model _ | G.Compare _ | G.Output), ([] | _ :: _ :: _) ->
@@ -177,8 +138,8 @@ let evaluate ~calls ~plan:(plan:G.plan) ~question =
   let* terminal = await plan.output_id in
   let* output =
     match terminal.value with
-    | Reply answer -> Ok (T.Returned (reference answer))
-    | Batch batch -> Ok (T.Collected (List.map reference batch.replies))
+    | Reply answer -> Ok (T.Returned (C.reference answer))
+    | Batch batch -> Ok (T.Collected (List.map C.reference batch.replies))
     | Missing blocked -> Ok (T.Blocked blocked)
     | Original _ -> Error (G.Missing_input plan.output_id)
   in
@@ -205,21 +166,14 @@ let evaluate ~calls ~plan:(plan:G.plan) ~question =
 let compute_for_patch ~base_dir ~sw ~net ~plan
     ~(invocation:Patchbay_panel_receipt.patchbay_panel_invocation) =
   let model = Panel_model_call.run ~base_dir ~sw ~net in
-  let compare ~id ~model:(spec:G.model) ~question ~missing ~input_order ~answers ~priors =
+  let compare ~id ~model:(spec:G.model) ~input =
     let role = T.Comparison id in
     let traces = ref [] and routes = ref [] in
     let record cell entry = cell := entry :: !cell in
-    let run = match priors with
-      | [] -> Panel_judge.run
-      | _ :: _ -> Panel_judge.run_meta ~priors
-    in
-    let result = run ~base_dir ~sw ~net
+    let result = Panel_judge.run ~base_dir ~sw ~net ~input
         ?max_tokens:spec.max_output_tokens ?timeout_s:spec.timeout_s
         ~judge_system_prompt:spec.instructions ~judge_model:spec.order
-        ~question:(Yojson.Safe.to_string (`Assoc
-          (("input_order", `List (List.map (fun id -> `String id) input_order))
-           :: context_fields question missing)))
-        ~panel:answers ~web_tools:spec.web_tools
+        ~web_tools:spec.web_tools
         ~tool_trace:(T.Judge_actor {role; identity = id}, record traces)
         ~seat_route:(role, record routes) ()
     in

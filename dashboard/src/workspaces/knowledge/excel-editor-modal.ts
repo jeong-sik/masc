@@ -15,9 +15,11 @@ import { downloadAttachment, type AttachmentRef } from '../../api/attachments'
 import {
   fetchOfficeEditNews,
   startOfficeEdit,
+  trySave,
   type OfficeEdit,
   type OfficeEditNews,
   type OfficeSave,
+  type SaveLosses,
 } from '../../api/office-editor'
 import { formatAttachmentBytes } from '../../components/attachments/validation'
 import { authSession, canWriteWorkspaceContent, isEpochCurrent, sessionEpoch } from '../../core/auth'
@@ -26,6 +28,7 @@ import { isDismissEscape } from '../../lib/keyboard'
 import { isRecord } from '../../lib/type-guards'
 import { useFocusScope } from '../../lib/use-focus-scope'
 import { pushShellToast } from '../../shell/shell-state'
+import { ExcelSaveLosses } from './excel-save-losses'
 import type { PublishEditedCopy } from './hwp-editor-modal'
 
 /** masc's page beside the editor's `api.js` (`assets/excel-editor/masc.html`). */
@@ -34,6 +37,11 @@ const EDITOR_WAIT_MS = 20_000
 const SAVES_EVERY_MS = 2_000
 
 type EditorState =
+  /** The editor saves the file as it is, to see what a save loses. */
+  | { readonly kind: 'trying' }
+  /** Nothing opens until the person accepts what a save loses, or that nobody could tell. */
+  | { readonly kind: 'warned'; readonly losses: SaveLosses }
+  | { readonly kind: 'untried'; readonly detail: string }
   | { readonly kind: 'starting' }
   /** `slow`: the editor answered and has yet to show the file. */
   | { readonly kind: 'opening'; readonly slow: boolean }
@@ -85,7 +93,8 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
   const titleId = useId()
   const name = attachment.filename?.trim() || attachment.attachment_id
   const canEdit = canWriteWorkspaceContent(authSession.value)
-  const [state, setState] = useState<EditorState>({ kind: 'starting' })
+  const [state, setState] = useState<EditorState>({ kind: 'trying' })
+  const [accepted, setAccepted] = useState(false)
   const [edit, setEdit] = useState<OfficeEdit | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [changed, setChanged] = useState(false)
@@ -121,8 +130,25 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
   // An edit belongs to the account that opened it.
   useEffect(() => sessionEpoch.subscribe((now) => { if (now !== epoch) close() }), [epoch])
 
+  const accept = useCallback(() => {
+    setAccepted(true)
+    setState({ kind: 'starting' })
+  }, [])
+
   useEffect(() => {
-    if (!canEdit) return undefined
+    if (!canEdit || accepted) return undefined
+    const controller = new AbortController()
+    void trySave({ sha256 }, { signal: controller.signal, fetchImpl }).then((tried) => {
+      if (controller.signal.aborted || !isEpochCurrent(epoch)) return
+      if (!tried.ok) setState({ kind: 'untried', detail: tried.error.message })
+      else if (tried.value.features.length === 0 && tried.value.gone.length === 0) accept()
+      else setState({ kind: 'warned', losses: tried.value })
+    })
+    return () => controller.abort()
+  }, [accept, accepted, canEdit, epoch, fetchImpl, sha256])
+
+  useEffect(() => {
+    if (!canEdit || !accepted) return undefined
     const controller = new AbortController()
     void startOfficeEdit({ sha256 }, { signal: controller.signal, fetchImpl }).then((started) => {
       if (controller.signal.aborted || !isEpochCurrent(epoch)) return
@@ -134,7 +160,7 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
       }
     })
     return () => controller.abort()
-  }, [attempt, canEdit, epoch, fetchImpl, sha256])
+  }, [accepted, attempt, canEdit, epoch, fetchImpl, sha256])
 
   // Only the frame of the editor's origin is heard, and only it gets the configuration.
   // Listening starts before the frame can load.
@@ -359,6 +385,29 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
               ></iframe>
             `}
           </div>
+          ${state.kind === 'trying' && html`
+            <div className="hem-state-overlay" role="status">
+              <div className="hem-state-card">
+                <div className="hem-banner-title">저장하면 달라지는 것이 있는지 확인하는 중…</div>
+              </div>
+            </div>
+          `}
+          ${(state.kind === 'warned' || state.kind === 'untried') && html`
+            <div className="hem-state-overlay" data-testid="excel-editor-warning">
+              <div className="hem-state-card">
+                <div role="alert">
+                  <div className="hem-banner-title">
+                    ${state.kind === 'warned' ? '저장하면 이 파일에서 사라지거나 바뀌는 것이 있습니다' : '저장하면 무엇이 달라지는지 확인하지 못했습니다'}
+                  </div>
+                  ${state.kind === 'untried' && html`<div className="hem-banner-detail">${state.detail}</div>`}
+                </div>
+                ${state.kind === 'warned' && html`<${ExcelSaveLosses} losses=${state.losses} />`}
+                <div className="hem-banner-actions">
+                  <button type="button" className="hem-btn hem-btn--primary" data-testid="excel-editor-accept" onClick=${accept}>그래도 편집</button>
+                </div>
+              </div>
+            </div>
+          `}
           ${(state.kind === 'starting' || state.kind === 'opening') && html`
             <div className="hem-state-overlay" role="status">
               <div className="hem-state-card">

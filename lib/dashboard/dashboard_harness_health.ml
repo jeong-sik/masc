@@ -7,7 +7,27 @@ type label_request =
   ; selected_note : Harness_note.t option
   }
 
-type write_error = Note_changed | Source_unavailable
+type write_error = Note_changed | Source_unavailable | Write_unconfirmed
+
+type follow_up = Completed | Unconfirmed
+
+type label_receipt = {
+  recorded_hash : Eval_calibration.notes_hash;
+  recorded_verdict : Eval_calibration.label_verdict;
+  shares_submitted_note : bool;
+  follow_up : follow_up;
+}
+
+let label_receipt_to_yojson receipt =
+  `Assoc [
+    "ok", `Bool true;
+    "state", `String "recorded";
+    "notes_hash", `String (receipt.recorded_hash :> string);
+    "verdict", `String (Eval_calibration.label_verdict_to_string receipt.recorded_verdict);
+    "shares_submitted_note", `Bool receipt.shares_submitted_note;
+    "follow_up", `String (match receipt.follow_up with Completed -> "completed" | Unconfirmed -> "unconfirmed");
+  ]
+;;
 
 (* The label is the verdict the human holds, in the calibration vocabulary —
    not agreement with the machine. Divergence mining compares this against
@@ -77,7 +97,25 @@ let record_operator_label ~config ~labeler
     { label_notes_hash; label_verdict; label_reason; selected_note } =
   let open Result.Syntax in
   let* shared_note = checked_note ~config ~notes_hash:label_notes_hash selected_note in
-  Eval_calibration.record_human_label ~base_path:config.base_path ~shared_note
-    ~notes_hash:label_notes_hash ~human_verdict:label_verdict ~labeler ~reason:label_reason;
-  Ok ()
+  let committed = ref None in
+  let on_committed (row : Eval_calibration.label_record) =
+    committed := Some row
+  in
+  let follow_up =
+    match Eval_calibration.record_human_label_with_commit ~on_committed
+            ~base_path:config.base_path ~shared_note ~notes_hash:label_notes_hash
+            ~human_verdict:label_verdict ~labeler ~reason:label_reason with
+    | () -> Completed
+    | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn) ->
+        raise exn
+    | exception exn ->
+        Log.Dashboard.warn "harness label append or follow-up failed (committed=%b, exception=%s)"
+          (Option.is_some !committed) (Printexc.exn_slot_name exn);
+        Unconfirmed
+  in
+  match !committed with
+  | None -> Error Write_unconfirmed
+  | Some row ->
+      Ok { recorded_hash = row.notes_hash; recorded_verdict = row.human_verdict;
+           shares_submitted_note = Option.is_some row.shared_note; follow_up }
 ;;

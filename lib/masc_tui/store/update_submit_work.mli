@@ -5,7 +5,7 @@ module Form = Update_submit_form
 
 val reject_gate : Form.t -> string -> Form.sent
 val reject_verification : Form.t -> string -> Form.sent
-val overrule_harness : Form.t -> notes_hash:string -> Form.sent
+val overrule_harness : Form.t -> notes_hash:string -> append:bool -> Form.sent
 val create_task : Form.t -> Form.sent
 val change_task : Form.t -> task_id:string -> Form.sent
 val cancel_task : Form.t -> task_id:string -> Form.sent

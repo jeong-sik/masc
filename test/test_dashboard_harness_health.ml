@@ -129,6 +129,38 @@ let test_unreadable_store_is_not_cached_as_empty () =
   check int "retry sees the now empty directory without cache expiry" 0
     (recovered |> member "calibration" |> member "totalVerdicts" |> to_int)
 
+let test_label_commit_boundary () =
+  let module Labels = Dashboard_harness_health in
+  with_temp_dir "label-commit" @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let request =
+    match Labels.parse_label_body (Printf.sprintf
+        {|{"notes_hash":"%s","verdict":"approve","reason":"private"}|} sample_hash) with
+    | Ok request -> request
+    | Error detail -> fail detail
+  in
+  let record guard =
+    Dated_jsonl.set_append_guard guard;
+    Fun.protect ~finally:(fun () -> Dated_jsonl.set_append_guard (fun append -> append ()))
+      (fun () -> Labels.record_operator_label ~config ~labeler:"admin" request)
+  in
+  (match record (fun _ -> ()) with
+   | Error Labels.Write_unconfirmed -> ()
+   | Error _ | Ok _ -> fail "skipped append cannot acknowledge a correction");
+  (match record (fun append -> append (); raise (Sys_error "post-commit failure")) with
+   | Error _ -> fail "a committed label must not be requested again"
+   | Ok receipt ->
+       let field key = Yojson.Safe.Util.member key (Labels.label_receipt_to_yojson receipt) in
+       check bool "independent commit and follow-up" true
+         (field "state" = `String "recorded" && field "verdict" = `String "approve"
+          && field "follow_up" = `String "unconfirmed"));
+  match Calibration.read_evaluator_window ~base_path () with
+  | Ok { labels = [ label ]; unreadable_rows = 0; _ } ->
+      check bool "only the actual append is visible" true
+        (label.human_verdict = Calibration.Approve_label
+         && String.equal (label.notes_hash :> string) sample_hash)
+  | Ok _ | Error _ -> fail "expected one readable judgment"
+
 let test_label_body_approve_parses () =
   match
     Dashboard_harness_health.parse_label_body
@@ -226,7 +258,8 @@ let () =
             test_label_body_bad_hash_refused;
           test_case "an unknown verdict word is refused" `Quick
             test_label_body_unknown_verdict_refused;
-          test_case "an optional quotation is unambiguous" `Quick
+          test_case "skipped and committed label writes" `Quick test_label_commit_boundary;
+        test_case "an optional quotation is unambiguous" `Quick
             test_label_quotation_must_be_explicit;
         ] );
     ]

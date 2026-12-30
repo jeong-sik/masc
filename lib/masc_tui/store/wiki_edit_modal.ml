@@ -64,6 +64,7 @@ let open_wiki_edit_modal_for_detail (d : Wire_wiki.wiki_page_detail) m =
       submission_id = 0;
       board_draft = Model.Workspace_post Drafts.empty_board_attachments;
       schedule_draft_id = None;
+      correction_recovery = None;
       addon_preview_at_open = None;
       skill_target_at_open = None;
       skill_preview_id = None;

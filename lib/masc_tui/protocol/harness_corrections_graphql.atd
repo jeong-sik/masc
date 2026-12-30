@@ -1,0 +1,31 @@
+(* Admin-only recovery after an unconfirmed label write. Only the hash
+   and readable operator decision are needed. Do not select quotations
+   or turn the workspace-wide harness read into an admin query. *)
+type decision = [
+  | APPROVE <json name="APPROVE">
+  | REJECT <json name="REJECT">
+] <ocaml repr="classic">
+
+type submission = {
+  notes_hash <json name="notesHash"> : string;
+}
+
+type human_label = {
+  decision : decision;
+  timestamp : float;
+  shares_submitted_note <json name="sharesSubmittedNote"> : bool;
+}
+
+type correction = {
+  verdict : submission;
+  latest_readable_label <json name="latestReadableLabel"> : human_label nullable;
+}
+
+type corrections = {
+  unreadable_record_count <json name="unreadableRecordCount"> : int;
+  recent : correction list;
+}
+
+type query_root = {
+  harness_corrections <json name="harnessCorrections"> : corrections;
+}

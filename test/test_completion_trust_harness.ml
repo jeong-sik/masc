@@ -1126,10 +1126,17 @@ let test_a_shared_note_reaches_only_the_next_eligible_reviews () =
         in
         (match correction [ "shared_note", `String claim_text ] with
          | Error Labels.Note_changed -> ()
-         | Error _ | Ok () -> fail "sharing only part of the preview must be refused");
+         | Error _ | Ok _ -> fail "sharing only part of the preview must be refused");
         check int "no label on mismatch" 0 (List.length (window ()).labels);
-        check bool "explicit share" true
-          (Result.is_ok (correction [ "shared_note", `String preview ]));
+        (match correction [ "shared_note", `String preview ] with
+         | Error _ -> fail "explicit share was not recorded"
+         | Ok receipt ->
+             let json = Labels.label_receipt_to_yojson receipt in
+             let field name = Yojson.Safe.Util.member name json in
+             check bool "confirm the choice without reproducing the quote" true
+               (field "shares_submitted_note" = `Bool true && field "notes_hash" = `String key
+                && field "verdict" = `String "reject" && field "shared_note" = `Null
+                && field "labeler" = `Null && field "reason" = `Null));
         let contains = String_util.contains_substring in
         let check_review shared prompt =
           check bool "the corrected verdict reaches the reviewer" true

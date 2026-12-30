@@ -322,6 +322,21 @@ let harness_verdict_decision_to_string = function
   | Harness_approve -> "approve"
   | Harness_reject -> "reject"
 
+type harness_correction = Correction_recorded | Correction_follow_up_unconfirmed
+
+let decode_harness_correction ~notes_hash ~verdict json =
+  let* () = require_write_ok json in
+  let* () = require_string_value json "state" "recorded" in
+  let* () = require_string_value json "notes_hash" notes_hash in
+  let* () = require_string_value json "verdict" (harness_verdict_decision_to_string verdict) in
+  let* shared = required_bool_field json "shares_submitted_note" in
+  let* follow_up = required_string_field json "follow_up" in
+  if shared || not (is_valid_notes_hash notes_hash) then Error "Unexpected correction target or sharing choice"
+  else match follow_up with
+    | "completed" -> Ok Correction_recorded
+    | "unconfirmed" -> Ok Correction_follow_up_unconfirmed
+    | _ -> Error "Unknown correction follow-up status"
+
 let format_harness_verdict decision reason =
   match reason with
   | "" -> harness_verdict_decision_to_string decision
@@ -369,6 +384,51 @@ let decode_harness_verdict_row_graphql
         notes_hash = String.trim row.notes_hash;
         review_request_id;
       }
+
+type latest_label =
+  | Submission_outside_window
+  | No_readable_label
+  | Operator_label of {
+      decision : harness_verdict_decision;
+      shares_note : bool;
+      at : float;
+    }
+
+type correction_history = { latest : latest_label; unreadable : int }
+
+let harness_correction_path = Harness_corrections_graphql_query.get_path
+
+let decode_latest_harness_judgment ~notes_hash json =
+  let module G = Harness_corrections_graphql_t in
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : G.query_root) =
+    try Ok (Harness_corrections_graphql_j.query_root_of_string (Yojson.Safe.to_string data)) with
+    | Atdgen_runtime.Oj_run.Error _ | Yojson.Json_error _ -> Error "Invalid operator judgment history"
+  in
+  let { G.recent; unreadable_record_count = unreadable } = root.harness_corrections in
+  let matches (row : G.correction) = String.equal row.verdict.notes_hash notes_hash in
+  if unreadable < 0 || not (is_valid_notes_hash notes_hash)
+     || List.exists (fun (row : G.correction) -> not (is_valid_notes_hash row.verdict.notes_hash)) recent
+  then Error "Invalid operator history count or submission"
+  else
+    let* latest =
+      match List.filter matches recent with
+      | [] -> Ok Submission_outside_window
+      | row :: rest ->
+          let label = row.latest_readable_label in
+          if List.exists (fun (other : G.correction) -> other.latest_readable_label <> label) rest
+          then Error "Conflicting operator labels for one submission"
+          else match label with
+          | None -> Ok No_readable_label
+          | Some current ->
+              let* at = require_finite_float "timestamp" current.timestamp in
+              let decision = match current.decision with
+                | G.APPROVE -> Harness_approve
+                | G.REJECT -> Harness_reject
+              in
+              Ok (Operator_label { decision; shares_note = current.shares_submitted_note; at })
+    in
+    Ok { latest; unreadable }
 
 let decode_harness_health json =
   let* normalized = Planning_graphql_normalize.extract_normalized_data json in

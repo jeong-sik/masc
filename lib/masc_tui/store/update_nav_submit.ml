@@ -10,7 +10,7 @@ module Accounts = Update_submit_accounts
 module Addons = Update_submit_addons
 module Runtime = Update_submit_runtime
 
-let submit (form : Form.t) =
+let submit ~append (form : Form.t) =
   match form.modal.kind with
   | Nav.Btw_query ->
       Ok
@@ -18,7 +18,7 @@ let submit (form : Form.t) =
            ~prompt:(Form.text form "prompt") form.m)
   | Nav.Gate_reject id -> Work.reject_gate form id
   | Nav.Verification_reject id -> Work.reject_verification form id
-  | Nav.Harness_overrule notes_hash -> Work.overrule_harness form ~notes_hash
+  | Nav.Harness_overrule notes_hash -> Work.overrule_harness form ~notes_hash ~append
   | Nav.Task_create_form -> Work.create_task form
   | Nav.Task_transition_form { task_id } -> Work.change_task form ~task_id
   | Nav.Task_cancel task_id -> Work.cancel_task form ~task_id
@@ -108,6 +108,13 @@ let submit_with ~now send (m : Model.t) =
           in
           Result.fold sent ~ok:Fun.id ~error:(Form.refuse form))
 
-let submit_inline_modal ~now m = submit_with ~now submit m
+let submit_inline_modal ~now m = submit_with ~now (submit ~append:false) m
+
+let append_harness_judgment ~now (m : Model.t) =
+  let recovery = Option.bind m.inline_modal
+      (fun (modal : Model.inline_modal_state) -> modal.correction_recovery) in
+  match recovery with
+  | Some (Model.Reviewed_label _) -> submit_with ~now (submit ~append:true) m
+  | Some (Model.Checking_label _) | None -> (m, [])
 
 let publish_direct ~now m = submit_with ~now Knowledge.publish_direct m

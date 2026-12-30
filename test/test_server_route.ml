@@ -706,6 +706,15 @@ let test_admin_submission_quote () =
       check bool "the response omits private text and storage paths" false
         (String_util.contains_substring response.body text))
       [ quote; "private correction"; base_path ];
+    if response.status = 200 then begin
+      let json = Yojson.Safe.from_string response.body in
+      let member key = Yojson.Safe.Util.member key json in
+      check bool "confirmation identifies the saved decision and sharing choice" true
+        (member "ok" = `Bool true && member "state" = `String "recorded"
+         && member "notes_hash" = `String (key :> string) && member "verdict" = `String "reject"
+         && member "shares_submitted_note" = `Bool false && member "follow_up" = `String "completed"
+         && member "labeler" = `Null && member "reason" = `Null && member "shared_note" = `Null)
+    end;
     response.status
   in
   check int "requires authentication" 401 (post [] shared);

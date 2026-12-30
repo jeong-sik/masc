@@ -246,7 +246,7 @@ let record_review_verdict ~base_path ~original ~result =
   in
   append_verdict ~review_source:(Some source) ~base_path ~task_id:req.task_id ~req ~result ()
 
-let record_human_label
+let record_human_label_with_commit ~on_committed
     ~(base_path : string)
     ~shared_note
     ~(notes_hash : notes_hash)
@@ -262,8 +262,18 @@ let record_human_label
     shared_note;
     timestamp = Unix.gettimeofday ();
   } in
-  Dated_jsonl.append (store ~base_path) (label_record_to_json record);
-  (Atomic.get written_observer) ~base_path
+  let committed = ref false in
+  Fun.protect
+    ~finally:(fun () ->
+      if !committed then (Atomic.get written_observer) ~base_path)
+    (fun () ->
+      Dated_jsonl.append_notifying_commit ~ts:record.timestamp
+        (store ~base_path) (label_record_to_json record)
+        ~on_committed:(fun () ->
+          committed := true;
+          on_committed record))
+
+let record_human_label = record_human_label_with_commit ~on_committed:ignore
 
 (* ================================================================ *)
 (* JSON deserialization                                              *)

@@ -30,8 +30,9 @@ const query = graphql`
 type History = HarnessCorrectionsQuery['response']['harnessCorrections']
 type Decision = History['recent'][number]['verdict']['decision']
 type Choice = 'approve' | 'reject'
+type Submitted = { hash: string; choice: Choice; shared: boolean }
 type FollowUp =
-  | { kind: 'accepted'; hash: string; choice: Choice; shared: boolean }
+  | (Submitted & { kind: 'accepted'; followUp: 'completed' | 'unconfirmed' })
   | { kind: 'uncertain'; hash: string; reason: string }
   | { kind: 'refresh'; hash: string; reason: string }
 type Panel =
@@ -44,6 +45,15 @@ function decisionText(decision: Decision): string {
   if (decision === 'APPROVE') return '승인'
   if (decision === 'REJECT') return '반려'
   return '알 수 없는 판정'
+}
+
+function confirmation(value: unknown, sent: Submitted): FollowUp | null {
+  if (!isRecord(value) || value.ok !== true || value.state !== 'recorded'
+    || 'error' in value || 'error_code' in value || ('success' in value && value.success !== true)
+    || value.notes_hash !== sent.hash || value.verdict !== sent.choice
+    || value.shares_submitted_note !== sent.shared
+    || (value.follow_up !== 'completed' && value.follow_up !== 'unconfirmed')) return null
+  return { kind: 'accepted', ...sent, followUp: value.follow_up }
 }
 
 // Saving appends a row. It can move a verdict out of the window or race
@@ -62,6 +72,7 @@ function receiptText(panel: Panel, saved: FollowUp): string | null {
   }
   const expected = saved.choice === 'approve' ? 'APPROVE' : 'REJECT'
   const prefix = `${decisionText(expected)} 판정을 기록했습니다.`
+    + (saved.followUp === 'unconfirmed' ? ' 후속 처리 결과는 확인되지 않았습니다.' : '')
   if (panel.kind !== 'ready') return prefix
   const label = panel.history.recent.find(row => row.verdict.notesHash === saved.hash)?.latestReadableLabel
   if (!label) return `${prefix} 지금 보이는 기록에서는 이 제출의 판정을 확인할 수 없습니다.`
@@ -151,21 +162,22 @@ function CorrectionDialog({ epoch }: { epoch: number }) {
     event.preventDefault()
     if (!allowed() || !verdict || !choice || !reason.trim() || needsRead || note.loading) return
     const excerpt = note.selected(verdict.notesHash)
-    const saved: FollowUp = { kind: 'accepted', hash: verdict.notesHash, choice, shared: excerpt !== null }
+    const sent: Submitted = { hash: verdict.notesHash, choice, shared: excerpt !== null }
     void write.run('save', async wanted => {
       setFailure(null)
       setPanel(state => state?.kind === 'ready' ? { ...state, after: undefined } : state)
       const result = await apiMutate<unknown>('POST', '/api/v1/dashboard/harness-label', {
-        notes_hash: saved.hash, verdict: saved.choice, reason: reason.trim(),
+        notes_hash: sent.hash, verdict: sent.choice, reason: reason.trim(),
         ...(excerpt === null ? {} : { shared_note: excerpt }),
       }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
       if (!wanted() || !allowed()) return
-      if (result.ok && isRecord(result.value) && result.value.ok === true) {
+      const saved = result.ok && confirmation(result.value, sent)
+      if (saved) {
         load(saved)
       } else if (!result.ok && accessLost(result.error)) {
         resetDraft()
         setPanel({ kind: 'denied', accepted: false })
-      } else if (!result.ok && result.error.kind === 'conflict_cas' && saved.shared) {
+      } else if (!result.ok && result.error.kind === 'conflict_cas' && sent.shared) {
         note.clear()
         setFailure('changed')
       } else {

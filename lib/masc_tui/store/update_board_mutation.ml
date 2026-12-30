@@ -182,8 +182,24 @@ let settle_submission ~now ~modal_submission_id ~mode (attempt : Model.direct_at
   | Ok (Wire_board.Direct.Refused detail) -> retain ~refused:true detail
   | Ok (Wire_board.Direct.Unconfirmed detail) -> retain ~refused:false detail
   | Error (Msg.Workspace_mismatch _ as err) ->
+      let detail =
+        Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
+        |> Text_util.sanitize_single_line
+      in
+      let status =
+        match mode with
+        | `Publish ->
+            Model.Refused_direct
+              (Say.make ~ko:("게시하지 않았습니다 · " ^ detail)
+                 ~en:("Not posted · " ^ detail))
+        | `Recover ->
+            Model.Unconfirmed_direct
+              (Say.make ~ko:("게시 여부를 확인하지 못했습니다 · " ^ detail)
+                 ~en:("Post not confirmed · " ^ detail))
+      in
+      let next = { m with direct_attempt = Some { attempt with status } } in
       Update_incident.record_http_incident ~now ~source:Health.Source_client_http
-        ~context:(Say.make ~ko:"지정 글 게시" ~en:"Direct board post") err m
+        ~context:(Say.make ~ko:"지정 글 게시" ~en:"Direct board post") err next
   | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _) as err) ->
       (* A 2xx GraphQL envelope can itself report errors. An unreadable
          receipt cannot tell us whether the mutation took effect. *)

@@ -137,35 +137,39 @@ let refused_before_dispatch m request (state : Work.scene_result) reason =
   update m request {state with phase = Work.Scene_error reason; shown = None; attempt} []
 
 let failed ~now ~ko ~en m request (state : Work.scene_result) error =
-  let next, cmds =
-    let stop phase = update m request {state with phase; shown = None} [] in
-    match error_code error with
-    | Some "scene_changed" ->
-        let m, _ = stop (Loading_scene Checking) in
-        refresh m
-    | Some "scene_moment_retired" when Option.is_some request.moment && not state.rebased_after_eviction ->
-        let m, _ = stop (Loading_scene Checking) in
-        read ~new_moment:true ~recover_eviction:true m
-    | Some "generation_outcome_unknown" -> stop Work.Uncertain_scene
-    | Some "provider_account_busy" ->
-        (* Admission refused the account call before the renderer could reserve it. *)
-        refused_before_dispatch m request state (Say.make ~ko:"이미지 생성 계정이 사용 중입니다."
-          ~en:"The image generation account is busy.")
-    | Some "generator_temporarily_unavailable" ->
-        refused_before_dispatch m request state (Say.make ~ko:"이미지 생성 모델이 잠시 요청을 받을 수 없습니다."
-          ~en:"The image model is temporarily unable to take requests.")
-    | Some ("generator_unavailable" | "personal_generator_unavailable") ->
-        let phase = Work.Scene_error (Say.make ~ko:"사용할 수 있는 이미지 생성 모델이 없습니다."
-          ~en:"No image generation model is available.") in
-        update m {request with moment = None} {initial with phase} []
-    | Some _ | None -> stop (Work.Scene_error (Msg.http_error_summary error))
+  let stop phase = update m request {state with phase; shown = None} [] in
+  let record (next, cmds) =
+    let next, inc_cmds =
+      Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+        ~context:(Say.make ~ko ~en) error next
+    in
+    let cmds = if Epoch.equal next.epoch m.epoch then cmds else [] in
+    (next, inc_cmds @ cmds)
   in
-  let next, inc_cmds =
-    Update_incident.record_http_incident ~now ~source:Health.Source_client_http
-      ~context:(Say.make ~ko ~en) error next
-  in
-  let cmds = if Epoch.equal next.epoch m.epoch then cmds else [] in
-  (next, inc_cmds @ cmds)
+  match error_code error with
+  | Some "scene_changed" ->
+      let m, _ = stop (Loading_scene Checking) in
+      refresh m
+  | Some "scene_moment_retired" when Option.is_some request.moment && not state.rebased_after_eviction ->
+      let m, _ = stop (Loading_scene Checking) in
+      read ~new_moment:true ~recover_eviction:true m
+  | Some "generation_outcome_unknown" -> record (stop Work.Uncertain_scene)
+  | Some "provider_account_busy" ->
+      (* Admission refused the account call before the renderer could reserve it. *)
+      record
+        (refused_before_dispatch m request state
+           (Say.make ~ko:"이미지 생성 계정이 사용 중입니다."
+              ~en:"The image generation account is busy."))
+  | Some "generator_temporarily_unavailable" ->
+      record
+        (refused_before_dispatch m request state
+           (Say.make ~ko:"이미지 생성 모델이 잠시 요청을 받을 수 없습니다."
+              ~en:"The image model is temporarily unable to take requests."))
+  | Some ("generator_unavailable" | "personal_generator_unavailable") ->
+      let phase = Work.Scene_error (Say.make ~ko:"사용할 수 있는 이미지 생성 모델이 없습니다."
+        ~en:"No image generation model is available.") in
+      record (update m {request with moment = None} {initial with phase} [])
+  | Some _ | None -> record (stop (Work.Scene_error (Msg.http_error_summary error)))
 
 let waiting ~now m request (state : Work.scene_result) revision attempt =
   update m request {state with attempt = Some attempt;

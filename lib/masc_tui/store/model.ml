@@ -646,6 +646,9 @@ let target_keeper_key m =
 let is_personal_keepers_mode m =
   Nav.equal_keepers_fleet_mode m.fleet.fleet_mode Nav.Fleet_personal
 
+let shows_personal_keepers m =
+  Nav.equal_workspace m.nav.workspace Nav.Keepers && is_personal_keepers_mode m
+
 let can_zoom_current_view m =
   if
     is_too_small_viewport m.viewport

@@ -62,7 +62,7 @@ let comment ~post_id ~content ~parent_id json =
   let* () = require_string_value data "post_id" post_id in
   let* () = require_string_value data "content_sha256" (Agent_core_sha256.hex content) in
   let* parent = required_nullable_string_field data "parent_id" in
-  if Option.equal String.equal parent (Option.bind parent_id nonblank) then published data
+  if Option.equal String.equal parent (nonblank_opt_str parent_id) then published data
   else Error "The comment belongs to a different parent"
 
 let vote ~target ~direction json =

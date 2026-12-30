@@ -174,6 +174,73 @@ let addon_history ~now result (m : Model.t) =
             { model with runtime = { model.runtime with
               addon_history = settle_failed_read model.runtime.addon_history } }) err m
 
+let addon_detail_current (m : Model.t) started_at slot =
+  Addon_inspector_reads.visible m
+  && match slot with
+     | Observed.Loading read | Observed.Value { reading = Observed.Reading read; _ } ->
+         Clock.Mono.compare started_at read.since_ns >= 0
+     | Observed.Absent | Observed.Unreported | Observed.Failed _
+     | Observed.Value { reading = (Observed.Idle | Observed.Read_failed _); _ } -> false
+
+let addon_impact ~now ~target ~started_at result (m : Model.t) =
+  match m.runtime.addon_detail with
+  | Some (Impact (held, slot))
+    when m.runtime.addon_view = Installations && addon_detail_current m started_at slot
+         && Wire_addon_impact.equal_target held target
+         && Option.exists (Wire_addon_impact.equal_target target) (Runtime_addon_rows.target m.runtime) -> (
+      match result with
+      | Ok data ->
+          let addon_detail =
+            if Observed.noticed slot then None
+            else Some (Runtime_state.Impact (target, Observed.settle (Observed.answer ~observed_at:now data) slot))
+          in
+          ({ m with runtime = { m.runtime with addon_detail } }, [])
+      | Error err ->
+          Update_reply_failure.read_err_reply ~now
+            ~fail:(fun { settle_failed_read } (model : Model.t) ->
+              let addon_detail =
+                if Observed.noticed slot then None
+                else Some (Runtime_state.Impact (target, settle_failed_read slot))
+              in
+              { model with runtime = { model.runtime with addon_detail } })
+            ~source:(Health.Source_runtime "addon_impact")
+            ~ko:"설치 영향 조회" ~en:"Add-on impact" err m)
+  | Some (Impact _ | Journal _) | None -> (
+      match result with
+      | Ok _ -> (m, [])
+      | Error err ->
+          Update_reply_failure.stale_err_reply ~now
+            ~source:(Health.Source_runtime "addon_impact")
+            ~ko:"설치 영향 조회" ~en:"Add-on impact" err m)
+
+let addon_logs ~now ~target ~started_at result (m : Model.t) =
+  match m.runtime.addon_detail with
+  | Some (Journal (held, slot))
+    when Rbac.is_allowed m.auth_session Rbac.Admin_only && addon_detail_current m started_at slot
+         && target = held && Runtime_addon_rows.log_target m.runtime = Some target -> (
+      match result with
+      | Ok data ->
+          let addon_detail =
+            Some (Runtime_state.Journal (target, Observed.settle (Observed.answer ~observed_at:now data) slot))
+          in
+          ({ m with runtime = { m.runtime with addon_detail } }, [])
+      | Error err ->
+          Update_reply_failure.read_err_reply ~now
+            ~fail:(fun { settle_failed_read } (model : Model.t) ->
+              let addon_detail =
+                Some (Runtime_state.Journal (target, settle_failed_read slot))
+              in
+              { model with runtime = { model.runtime with addon_detail } })
+            ~source:(Health.Source_runtime "addon_logs")
+            ~ko:"설치별 로그 조회" ~en:"Installation logs" err m)
+  | Some (Impact _ | Journal _) | None -> (
+      match result with
+      | Ok _ -> (m, [])
+      | Error err ->
+          Update_reply_failure.stale_err_reply ~now
+            ~source:(Health.Source_runtime "addon_logs")
+            ~ko:"설치별 로그 조회" ~en:"Installation logs" err m)
+
 let lane_addons ~now
     (result : (Wire_lane_addons.lane_addons_snapshot, Msg.http_error) result) (m : Model.t) =
   match result with

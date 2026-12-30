@@ -182,7 +182,7 @@ let test_active_and_stale_workspace_mismatch_8_handlers () =
       work =
         {
           m0.work with
-          wardrobe = Some (target, Observed.Loading read);
+          wardrobe = Some (target, Observed.reserve read Observed.unreported);
           wardrobe_generation = 2;
         };
     }
@@ -333,7 +333,9 @@ let test_active_and_stale_workspace_mismatch_8_handlers () =
           m_addon_base.runtime with
           addon_view = Runtime_state.Installations;
           addon_detail =
-            Some (Runtime_state.Impact (addon_target, Observed.Loading impact_read));
+            Some
+              (Runtime_state.Impact
+                 (addon_target, Observed.reserve impact_read Observed.unreported));
         };
     }
   in
@@ -370,7 +372,9 @@ let test_active_and_stale_workspace_mismatch_8_handlers () =
           m_addon_base.runtime with
           addon_view = Runtime_state.Logs `Current;
           addon_detail =
-            Some (Runtime_state.Journal (log_target, Observed.Loading logs_read));
+            Some
+              (Runtime_state.Journal
+                 (log_target, Observed.reserve logs_read Observed.unreported));
         };
     }
   in
@@ -463,6 +467,29 @@ let test_active_and_stale_workspace_mismatch_8_handlers () =
   assert_stale_500_ignored ~label:"stale memory_scene metadata 500"
     ~before:m_scene_meta
     (deliver (Msg.Reply_memory_scene (stale_scene_req, Error err_500)) m_scene_meta);
+  let err_scene_changed =
+    Msg.Http_error
+      {
+        status = 409;
+        body = {|{"error":"scene_changed"}|};
+        api_error = None;
+      }
+  in
+  let m_scene_changed, cmds_scene_changed =
+    deliver
+      (Msg.Reply_memory_scene (scene_req, Error err_scene_changed))
+      m_scene_meta
+  in
+  Alcotest.(check int) "self-recovering scene_changed records 0 incidents"
+    (Incidents.count m_scene_meta.incidents)
+    (Incidents.count m_scene_changed.incidents);
+  Alcotest.(check bool) "self-recovering scene_changed emits refresh Get_memory_scene"
+    true
+    (List.exists
+       (function
+         | Cmd.Http_get { req = Cmd.Get_memory_scene _; _ } -> true
+         | _ -> false)
+       cmds_scene_changed);
 
   let m_scene_img =
     scene_model (Work_store.Loading_scene (Work_store.Fetching_image scene_edition))
@@ -599,7 +626,7 @@ let test_active_and_stale_workspace_mismatch_8_handlers () =
     | Ok (Wire_board.Direct.Unavailable e) | Error e -> Alcotest.fail e
   in
   let submission = Wire_board.Direct.new_submission checked in
-  let m_direct =
+  let m_direct_publish =
     let attempt : Model.direct_attempt =
       {
         submission;
@@ -610,21 +637,57 @@ let test_active_and_stale_workspace_mismatch_8_handlers () =
     in
     { m_recipients with direct_attempt = Some attempt }
   in
-  assert_mismatch_recovered ~label:"active board_direct Workspace_mismatch"
-    ~before:m_direct
-    (deliver
-       (Msg.Reply_board_direct { modal_submission_id = 9; result = Error err_ws_mismatch })
-       m_direct);
+  let active_direct_publish_ws =
+    deliver
+      (Msg.Reply_board_direct { modal_submission_id = 9; result = Error err_ws_mismatch })
+      m_direct_publish
+  in
+  assert_mismatch_recovered ~label:"active board_direct Publish Workspace_mismatch"
+    ~before:m_direct_publish active_direct_publish_ws;
+  Alcotest.(check bool)
+    "active board_direct Publish Workspace_mismatch transitions to Refused_direct (surviving leave_old_epoch)"
+    true
+    (match (fst active_direct_publish_ws).direct_attempt with
+    | Some { status = Model.Refused_direct _; _ } -> true
+    | Some { status = Model.Publishing_direct _ | Model.Recovering_direct _ | Model.Unconfirmed_direct _; _ }
+    | None ->
+        false);
+  let m_direct_recover =
+    let attempt : Model.direct_attempt =
+      {
+        submission;
+        status = Model.Recovering_direct 10;
+        draft_fields = [];
+        draft_focus = 0;
+      }
+    in
+    { m_recipients with direct_attempt = Some attempt }
+  in
+  let active_direct_recover_ws =
+    deliver
+      (Msg.Reply_board_direct { modal_submission_id = 10; result = Error err_ws_mismatch })
+      m_direct_recover
+  in
+  assert_mismatch_recovered ~label:"active board_direct Recover Workspace_mismatch"
+    ~before:m_direct_recover active_direct_recover_ws;
+  Alcotest.(check bool)
+    "active board_direct Recover Workspace_mismatch stays Unconfirmed_direct"
+    true
+    (match (fst active_direct_recover_ws).direct_attempt with
+    | Some { status = Model.Unconfirmed_direct _; _ } -> true
+    | Some { status = Model.Publishing_direct _ | Model.Recovering_direct _ | Model.Refused_direct _; _ }
+    | None ->
+        false);
   assert_mismatch_recovered ~label:"stale board_direct Workspace_mismatch"
-    ~before:m_direct
+    ~before:m_direct_publish
     (deliver
        (Msg.Reply_board_direct { modal_submission_id = 2; result = Error err_ws_mismatch })
-       m_direct);
+       m_direct_publish);
   assert_stale_500_ignored ~label:"stale board_direct 500"
-    ~before:m_direct
+    ~before:m_direct_publish
     (deliver
        (Msg.Reply_board_direct { modal_submission_id = 2; result = Error err_500 })
-       m_direct)
+       m_direct_publish)
 
 (* 2. turn_interrupt on Workspace_mismatch must NOT emit post-mismatch reads or Toast_error. *)
 let test_turn_interrupt_workspace_mismatch_no_corruption () =

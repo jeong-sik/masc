@@ -120,7 +120,13 @@ let apply_paste ~now (m : Model.t) text =
           , [] )
         else
           Notice.if_allowed ~now Rbac.Workspace_write m (fun m ->
-            if Model.is_personal_keepers_mode m then (m, [])
+            if Model.shows_personal_keepers m then
+              ( Model.with_toast ~now ~level:Model.Toast_warning
+                  (Say.make
+                     ~ko:"개인 Keeper 화면에서는 [s]로 메시지 창을 열어 붙여 넣으세요."
+                     ~en:"On Personal Keepers, press [s] to open the message form before pasting.")
+                  m
+              , [] )
             else
               match Wire_attachment.resolve_local_media_file text with
               | Some path ->

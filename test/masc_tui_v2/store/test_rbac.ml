@@ -1851,7 +1851,9 @@ let test_paste_and_upload_rbac_guards () =
           ("probing_health", Rbac.Probing_health);
         ];
 
-      (* 2. Personal_keepers mode paste / Ctrl+V must not focus or mutate workspace draft *)
+      (* 2. Active Personal_keepers screen rejects workspace paste / Ctrl+V / slash
+         uploads with warning feedback, while switching to another workspace with
+         Fleet_personal still selected allows paste and image uploads normally. *)
       let m_personal =
         let base =
           Model.initial ~auth_session:Rbac.worker_session ~cols:120 ~rows:36 ()
@@ -1866,6 +1868,8 @@ let test_paste_and_upload_rbac_guards () =
       let m_pk_txt, cmds_pk_txt =
         Update.step ~now:t0 m_personal (Msg.Paste_text "do not leak to fleet")
       in
+      Alcotest.(check bool) "Personal_keepers plain paste shows warning feedback" true
+        (is_warning_toast m_pk_txt);
       Alcotest.(check bool) "Personal_keepers plain paste keeps drafts unfocused" false
         (Drafts.is_focused m_pk_txt.drafts);
       Alcotest.(check string) "Personal_keepers plain paste leaves workspace draft empty" ""
@@ -1875,6 +1879,8 @@ let test_paste_and_upload_rbac_guards () =
       let m_pk_img, cmds_pk_img =
         Update.step ~now:t0 m_personal (Msg.Paste_text tmp_png)
       in
+      Alcotest.(check bool) "Personal_keepers media paste shows warning feedback" true
+        (is_warning_toast m_pk_img);
       Alcotest.(check int) "Personal_keepers media paste keeps uploading_count = 0" 0
         (Drafts.draft_for ~keeper:"alpha" m_pk_img.drafts).uploading_count;
       Alcotest.(check bool) "Personal_keepers media paste emits no upload cmd" false
@@ -1884,10 +1890,68 @@ let test_paste_and_upload_rbac_guards () =
           { m_personal with drafts = Drafts.set_focus true m_personal.drafts }
           (Msg.Key_event ctrl_v)
       in
+      Alcotest.(check bool) "Personal_keepers Ctrl+V shows warning feedback" true
+        (is_warning_toast m_pk_cv);
       Alcotest.(check int) "Personal_keepers Ctrl+V keeps uploading_count = 0" 0
         (Drafts.draft_for ~keeper:"alpha" m_pk_cv.drafts).uploading_count;
       Alcotest.(check bool) "Personal_keepers Ctrl+V emits no clipboard upload cmd" false
         (has_upload_cmd cmds_pk_cv);
+      let m_pk_attach, cmds_pk_attach =
+        Update.execute_slash ~now:t0 m_personal (Slash.Attach tmp_png)
+      in
+      Alcotest.(check bool) "Personal_keepers /attach shows warning feedback" true
+        (is_warning_toast m_pk_attach);
+      Alcotest.(check int) "Personal_keepers /attach keeps uploading_count = 0" 0
+        (Drafts.draft_for ~keeper:"alpha" m_pk_attach.drafts).uploading_count;
+      Alcotest.(check bool) "Personal_keepers /attach emits no upload cmd" false
+        (has_upload_cmd cmds_pk_attach);
+      let m_pk_paste_img, cmds_pk_paste_img =
+        Update.execute_slash ~now:t0 m_personal Slash.Paste_image
+      in
+      Alcotest.(check bool) "Personal_keepers /paste-image shows warning feedback" true
+        (is_warning_toast m_pk_paste_img);
+      Alcotest.(check int) "Personal_keepers /paste-image keeps uploading_count = 0" 0
+        (Drafts.draft_for ~keeper:"alpha" m_pk_paste_img.drafts).uploading_count;
+      Alcotest.(check bool) "Personal_keepers /paste-image emits no clipboard upload cmd" false
+        (has_upload_cmd cmds_pk_paste_img);
+
+      (* Switching away from Keepers (e.g. Work or Knowledge) while Fleet_personal
+         remains selected must NOT block workspace paste or Ctrl+V image upload. *)
+      List.iter
+        (fun (label, ws) ->
+          let m_other =
+            { m_personal with nav = { m_personal.nav with workspace = ws } }
+          in
+          Alcotest.(check bool) (label ^ ": is_personal_keepers_mode still true") true
+            (Model.is_personal_keepers_mode m_other);
+          Alcotest.(check bool) (label ^ ": shows_personal_keepers is false") false
+            (Model.shows_personal_keepers m_other);
+          let m_txt, _ =
+            Update.step ~now:t0 m_other (Msg.Paste_text "allowed on other screen")
+          in
+          Alcotest.(check bool) (label ^ ": plain paste focuses draft") true
+            (Drafts.is_focused m_txt.drafts);
+          Alcotest.(check string) (label ^ ": plain paste inserts text")
+            "allowed on other screen"
+            (Drafts.draft_for ~keeper:"alpha" m_txt.drafts).text;
+          let m_img, cmds_img =
+            Update.step ~now:t0 m_other (Msg.Paste_text tmp_png)
+          in
+          Alcotest.(check int) (label ^ ": media paste increments uploading_count") 1
+            (Drafts.draft_for ~keeper:"alpha" m_img.drafts).uploading_count;
+          Alcotest.(check bool) (label ^ ": media paste emits upload cmd") true
+            (has_upload_cmd cmds_img);
+          let m_cv, cmds_cv =
+            Update.step ~now:t0
+              { m_other with drafts = Drafts.set_focus true m_other.drafts }
+              (Msg.Key_event ctrl_v)
+          in
+          Alcotest.(check int) (label ^ ": Ctrl+V increments uploading_count") 1
+            (Drafts.draft_for ~keeper:"alpha" m_cv.drafts).uploading_count;
+          Alcotest.(check bool) (label ^ ": Ctrl+V emits clipboard upload cmd") true
+            (has_upload_cmd cmds_cv))
+        [ ("Work with Fleet_personal", Nav.Work);
+          ("Knowledge with Fleet_personal", Nav.Knowledge) ];
 
       (* 3. Defensive modal upload guards after permission downgrade: Board_new_post & Discord_reply_form *)
       let m_board_open, _ =

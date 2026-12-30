@@ -77,7 +77,13 @@ let press_popup ~now (m : Model.t) norm =
 
 let paste_image ~now (m : Model.t) =
   Notice.if_allowed ~now Rbac.Workspace_write m (fun m ->
-    if Model.is_personal_keepers_mode m then (m, [])
+    if Model.shows_personal_keepers m then
+      ( Model.with_toast ~now ~level:Model.Toast_warning
+          (Say.make
+             ~ko:"개인 Keeper 화면에서는 클립보드 이미지를 첨부할 수 없습니다."
+             ~en:"Clipboard image attachments are unavailable on Personal Keepers.")
+          m
+      , [] )
     else
       let keeper = Model.target_keeper_key m in
       let drafts =

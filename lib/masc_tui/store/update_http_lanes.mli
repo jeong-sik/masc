@@ -37,6 +37,22 @@ val addon_history :
   (Wire_lane_addons.lane_addons_snapshot, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
+val addon_impact :
+  now:Clock.Mono.t ->
+  target:Wire_addon_impact.target ->
+  started_at:Clock.Mono.t ->
+  (Wire_addon_impact.t, Msg.http_error) result ->
+  Model.t ->
+  Model.t * Cmd.t list
+
+val addon_logs :
+  now:Clock.Mono.t ->
+  target:Wire_addon_impact.log_target ->
+  started_at:Clock.Mono.t ->
+  (Wire_addon_impact.logs, Msg.http_error) result ->
+  Model.t ->
+  Model.t * Cmd.t list
+
 val lane_addons :
   now:Clock.Mono.t ->
   (Wire_lane_addons.lane_addons_snapshot, Msg.http_error) result ->

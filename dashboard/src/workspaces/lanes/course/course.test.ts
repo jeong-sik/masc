@@ -12,11 +12,12 @@ import { makeSignedInSession } from '../../../test-support/auth-session'
 import { routed } from '../../../test-support/routed-screen'
 import { workspaceEntry } from '../../registry'
 import { recipes } from '../recipes/catalog'
-import { activity, grade, ports } from './activity'
+import * as activities from './activity'
 import { buildLessonDiagram } from './diagram-model'
 import { PatchbayCourse } from './index'
 import { lessons } from './syllabus'
 
+const { activity, grade, ports } = activities
 const account = makeSignedInSession({ role: 'worker' })
 function mount(id?: string) {
   resetRouterForTests(patchbayCoursePath(id))
@@ -494,6 +495,38 @@ describe('Patchbay course', () => {
     expect(links()).toContain(path('55'))
     expect(counts().jobs).toBe(String(recipes.length))
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('excludes unreadable gate conditions and withholds the feature picker when no selected patch can be read', () => {
+    const page = mount()
+    const click = (name: RegExp) => fireEvent.click(page.getByRole('button', { name }))
+    click(/업무별 실습/)
+    for (const id of ['01', '55']) {
+      fireEvent.change(page.getByTestId('recipe-search'), { target: { value: id } })
+      fireEvent.click(page.getByRole('checkbox', { name: new RegExp('^' + id + ' .* 비교$') }))
+    }
+    click(/모듈 비교/)
+    const broken = vi.spyOn(activities, 'activity').mockImplementation(recipe => {
+      const task = activity(recipe)
+      if (!task.ok || recipe.id !== '01') return task
+      const patch = task.built.patch
+      const cables = patch.cables.map(cable => ({ ...cable, gate: 'not(' }))
+      return { ...task, built: { ...task.built, patch: { ...patch, cables } } }
+    })
+    click(/기본 배선에 쓰인 기능 보기/)
+    const inventory = within(page.getByRole('region', { name: '기본 배선 집계' }))
+    expect(inventory.getByRole('alert').textContent).toContain('01')
+    expect(inventory.getByRole('link').getAttribute('href')).toBe('#' + patchbayCoursePath('55'))
+    click(/^55 .* 선택 해제/)
+    expect(inventory.getByRole('alert').textContent).toContain('01')
+    expect(inventory.queryByRole('combobox')).toBeNull()
+    broken.mockRestore()
+    click(/기본 배선에 쓰인 기능 접기/)
+    click(/기본 배선에 쓰인 기능 보기/)
+    const restored = within(page.getByRole('region', { name: '기본 배선 집계' }))
+    expect(restored.queryByRole('alert')).toBeNull()
+    fireEvent.change(restored.getByRole('combobox'), { target: { value: 'idle' } })
+    expect(restored.getByRole('link').getAttribute('href')).toBe('#' + patchbayCoursePath('01'))
   })
 
   it('selects or releases only the matching jobs, including a partial selection, and never loses a hidden job', () => {

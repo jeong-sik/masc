@@ -49,7 +49,10 @@ function wiring(patch: PatchbayPatch) {
     if (!from || !to) return null
     uses.add(cable.wake)
     if (parseFilterExpr(cable.whenFilter).kind === 'goal') uses.add('goal')
-    for (const gate of gateLeaves(cable.gate)) {
+    // An absent condition parses as the constant true. An unreadable one has no leaves.
+    const conditions = gateLeaves(cable.gate)
+    if (!conditions.length) return null
+    for (const gate of conditions) {
       if (gate.kind === 'group_has_idle') uses.add('idle')
       if (gate.kind === 'goal_phase') uses.add('phase')
       if (gate.kind === 'approval_clear') uses.add('clear')
@@ -100,7 +103,7 @@ function inspect(chosen: ReadonlySet<string>) {
 
 function openLesson(recipe: Recipe, size?: number) {
   return html`<a key=${recipe.id} href=${'#' + patchbayCoursePath(recipe.id)} target="_blank" rel="noopener">
-    ${recipe.id} · ${recipe.title}${size !== undefined && ` · 케이블 ${size}개`} ↗
+    ${recipe.id} · ${recipe.title}${size !== undefined && ` · 케이블 ${size}개`}${'\u00a0↗'}
   </a>`
 }
 
@@ -108,6 +111,15 @@ function Summary({ chosen }: { readonly chosen: ReadonlySet<string> }) {
   const inventory = useMemo(() => inspect(chosen), [chosen])
   const { checked, failed, counts, total, modes, types, cases } = inventory
   const [filter, choose] = useState<Filter>('switch')
+  const warning = failed.length > 0 && html`<p role="alert">
+    배선을 읽지 못해 집계에서 제외한 업무 · ${failed.map(r => r.id).join(' · ')}
+  </p>`
+  if (!checked.length) return html`
+    <div className="pc-stack pc-inventory" role="region" aria-label="기본 배선 집계">
+      <strong>기본 배선을 확인할 수 없습니다.</strong>
+      ${warning}
+    </div>
+  `
   const matches = checked.filter(row => row.uses.has(filter))
   const note = featureKeys.find(k => k === filter)
   const advice = note && guidance[note]
@@ -121,7 +133,7 @@ function Summary({ chosen }: { readonly chosen: ReadonlySet<string> }) {
         전달 시점 · ${WAKE_OPTIONS.filter(o => modes.has(o.mode)).map(o => `${o.label} ${modes.get(o.mode)}개`).join(' · ')}
       </p>
       <small>각 강좌를 처음 열 때의 배선입니다. 케이블 수에는 분기 입구도 포함합니다. 직접 고친 초안, 구현 가정, 운영 설정은 반영하지 않습니다.</small>
-      ${failed.length > 0 && html`<p role="alert">배선을 읽지 못해 집계에서 제외한 업무 · ${failed.map(r => r.id).join(' · ')}</p>`}
+      ${warning}
       <label>기본 배선에서 찾을 기능
         <select aria-label="기본 배선에서 찾을 기능" value=${filter} onChange=${(event: ChangeEvent<HTMLSelectElement>) => {
           const next = filters.find(key => key === event.currentTarget.value)

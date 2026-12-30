@@ -1,7 +1,7 @@
 .connector-results[data-service="atlassian"] > ul { background: var(--bg-1); }
 :is(.ca-row, .cr-scan-detail) {
   --ca-blue: var(--info-fg);
-  --ca-soft: color-mix(in oklch, var(--ca-blue) 10%, var(--bg-1));
+  --ca-soft: color-mix(in oklab, var(--ca-blue) 10%, var(--bg-1));
 }
 .ca-row {
   display: grid;
@@ -40,7 +40,7 @@
 }
 .ca-row[data-kind="issue"] .ca-symbol {
   --ca-type: light-dark(oklch(0.48 0.12 292), oklch(0.76 0.11 295));
-  background: color-mix(in oklch, var(--ca-type) 14%, var(--bg-1));
+  background: color-mix(in oklab, var(--ca-type) 14%, var(--bg-1));
   color: var(--ca-type);
 }
 .ca-row[data-kind="issue"] .ca-symbol[data-issue-type="bug"] {
@@ -70,33 +70,33 @@
 .ca-status[data-category="done"] {
   border-color: transparent;
   color: light-dark(oklch(0.32 0.095 134), var(--ok-fg));
-  background: light-dark(oklch(0.915 0.075 130), color-mix(in oklch, var(--ok-fg) 18%, var(--bg-1)));
+  background: light-dark(oklch(0.915 0.075 130), color-mix(in oklab, var(--ok-fg) 18%, var(--bg-1)));
 }
 .ca-status[data-category="resolved"] {
   border-color: transparent;
   color: light-dark(oklch(0.33 0.095 206), oklch(0.82 0.11 198));
-  background: light-dark(oklch(0.915 0.055 202), color-mix(in oklch, oklch(0.78 0.11 198) 18%, var(--bg-1)));
+  background: light-dark(oklch(0.915 0.055 202), color-mix(in oklab, oklch(0.78 0.11 198) 18%, var(--bg-1)));
 }
 .ca-status[data-category="progress"],
 .ca-status[data-category="indeterminate"] {
   border-color: transparent;
   color: light-dark(oklch(0.34 0.125 252), var(--info-fg));
-  background: light-dark(oklch(0.915 0.055 248), color-mix(in oklch, var(--info-fg) 18%, var(--bg-1)));
+  background: light-dark(oklch(0.915 0.055 248), color-mix(in oklab, var(--info-fg) 18%, var(--bg-1)));
 }
 .ca-status[data-category="merged"] {
   border-color: transparent;
   color: light-dark(oklch(0.36 0.14 302), var(--stalled-fg));
-  background: light-dark(oklch(0.92 0.055 302), color-mix(in oklch, var(--stalled-fg) 20%, var(--bg-1)));
+  background: light-dark(oklch(0.92 0.055 302), color-mix(in oklab, var(--stalled-fg) 20%, var(--bg-1)));
 }
 .ca-status[data-category="closed"] {
   border-color: transparent;
   color: light-dark(oklch(0.40 0.145 24), var(--err-fg));
-  background: light-dark(oklch(0.93 0.055 24), color-mix(in oklch, var(--err-fg) 18%, var(--bg-1)));
+  background: light-dark(oklch(0.93 0.055 24), color-mix(in oklab, var(--err-fg) 18%, var(--bg-1)));
 }
 .ca-status[data-category="warn"] {
   border-color: transparent;
   color: light-dark(oklch(0.38 0.115 72), var(--warn-fg));
-  background: light-dark(oklch(0.935 0.065 85), color-mix(in oklch, var(--warn-fg) 18%, var(--bg-1)));
+  background: light-dark(oklch(0.935 0.065 85), color-mix(in oklab, var(--warn-fg) 18%, var(--bg-1)));
 }
 .ca-status[data-category="open"],
 .ca-status[data-category="new"] {

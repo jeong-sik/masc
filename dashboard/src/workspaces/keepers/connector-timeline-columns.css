@@ -212,3 +212,7 @@
   height: auto;
   touch-action: manipulation;
 }
+:root[data-mobile="true"] .ct-view :is(.ct-coverage-toggle, .ct-notice > .ct-coverage-toggle) {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}

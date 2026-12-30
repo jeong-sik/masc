@@ -12,7 +12,7 @@
 }
 .fc-inventory button, .fc-inventory select, .fc-inventory summary { cursor: pointer; }
 .fc-inventory button:focus-visible, .fc-inventory input:focus-visible, .fc-inventory select:focus-visible,
-.fc-inventory summary:focus-visible { outline: 2px solid var(--info-fg); outline-offset: 2px; }
+.fc-inventory summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .fc-inventory .fc-unknown, .fc-inventory .fc-label[data-warn="true"] { color: var(--warn-fg); }
 .fc-summary, .fc-host {
   border: 1px solid var(--line-1);
@@ -121,7 +121,7 @@
   grid-row: 2;
   grid-column: 1 / -1;
 }
-.fc-summary meter { grid-row: auto; margin-block: 7px; }
+.fc-summary meter { grid-row: auto; margin-block: var(--sp-2); }
 .fc-inventory meter::-webkit-meter-bar { background: var(--line-1); border: 0; height: 100%; }
 .fc-inventory meter::-webkit-meter-optimum-value { background: var(--info-fg); }
 .fc-inventory meter::-moz-meter-bar { background: var(--info-fg); }
@@ -199,7 +199,7 @@
   .fc-filters button, .fc-filters select { padding-inline: var(--sp-2); }
   .fc-flow { grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2); }
   .fc-flow > div { grid-column: 1 / -1; }
-  .fc-flow > i { width: 1px; height: 14px; border: 0; border-inline-start: 1px dashed; margin-left: 7px; }
+  .fc-flow > i { width: 1px; height: 14px; border: 0; border-inline-start: 1px dashed; margin-left: var(--sp-2); }
   .fc-route[data-running="true"] .fc-flow > i { border: 0; border-inline-start: 2px solid; }
   .fc-route[data-label-only="true"] .fc-flow > i:first-of-type { border: 0; border-inline-start: 1px dashed; }
   .fc-flow > i::after { transform: rotate(135deg); top: auto; bottom: 0; right: -3px; }
@@ -213,4 +213,26 @@
   .fc-grid { grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
   .fc-meter { grid-template-columns: auto auto minmax(0, 1fr); }
   .fc-meter span:last-child { grid-column: auto; text-align: end; }
+}
+
+:where(:root[data-mobile="true"]) .fc-filters :is(button, select, input) {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+:where(:root[data-mobile="true"]) .fc-inspect-toggle {
+  min-width: var(--mobile-touch-target-min);
+  min-height: var(--mobile-touch-target-min);
+  justify-content: center;
+  touch-action: manipulation;
+}
+:root[data-mobile="true"] .fc-route .fc-keeper,
+:root[data-mobile="true"] .fc-history {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+:where(:root[data-mobile="true"]) .fc-stopped summary,
+:where(:root[data-mobile="true"]) .fc-scope summary {
+  min-height: var(--mobile-touch-target-min);
+  padding-block: max(var(--sp-1), calc((var(--mobile-touch-target-min) - 1lh) / 2));
+  touch-action: manipulation;
 }

@@ -175,12 +175,12 @@ function WireStateTag({ wire, selected, checked }: {
   return html`<span className="pc-selected-tag">선택함</span>`
 }
 
-function wireAriaLabel(wire: DiagramWire, selected: boolean, checked: boolean): string {
+function wireAriaLabel(wire: DiagramWire, checked: boolean): string {
   const base = wire.viaSwitch
     ? `판정 분기 배선 ${wire.index}: ${wire.viaSwitch.branchLabel} → ${wire.role}`
     : `배선 ${wire.index}: ${wire.sourceLabel} → ${wire.role} (${wire.conditionSummary})`
   if (checked) return `${base}, 결과 ${verdictMeta[wire.verdict].label}`
-  return selected ? `${base}, 선택함` : base
+  return base
 }
 
 function SourceCard({ card, activeJacks, checked, openJacks }: {
@@ -346,7 +346,7 @@ function SwitchCard({ node, selected, selectionNote, checked, hoveredCableId, on
               data-highlighted=${isHighlighted ? 'true' : undefined}
               data-verdict=${checked ? wire.verdict : undefined}
               aria-pressed=${isSelected}
-              aria-label=${wireAriaLabel(wire, isSelected, checked)}
+              aria-label=${wireAriaLabel(wire, checked)}
               onClick=${() => onToggleCable(wire.cableId)}
               onMouseEnter=${() => onHoverCable(wire.cableId)}
               onMouseLeave=${() => onHoverCable(null)}
@@ -571,7 +571,7 @@ export function PatchDiagram({
                   data-highlighted=${isHighlighted ? 'true' : undefined}
                   data-verdict=${checked ? wire.verdict : undefined}
                   aria-pressed=${isSelected}
-                  aria-label=${wireAriaLabel(wire, isSelected, checked)}
+                  aria-label=${wireAriaLabel(wire, checked)}
                   onClick=${() => onToggleCable(wire.cableId)}
                   onMouseEnter=${() => onHoverCable(wire.cableId)}
                   onMouseLeave=${() => onHoverCable(null)}
@@ -642,7 +642,7 @@ export function PatchDiagram({
                     data-highlighted=${isHighlighted ? 'true' : undefined}
                     data-verdict=${checked ? wire.verdict : undefined}
                     aria-pressed=${isSelected}
-                    aria-label=${wireAriaLabel(wire, isSelected, checked)}
+                    aria-label=${wireAriaLabel(wire, checked)}
                     onClick=${() => onToggleCable(wire.cableId)}
                     onMouseEnter=${() => onHoverCable(wire.cableId)}
                     onMouseLeave=${() => onHoverCable(null)}

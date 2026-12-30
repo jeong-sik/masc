@@ -87,3 +87,8 @@
   .apt-bar { align-items: stretch; flex-direction: column; }
   .apt-bar a { align-self: end; }
 }
+
+:where(:root[data-mobile="true"]) .apt-panel :is(button, select) {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}

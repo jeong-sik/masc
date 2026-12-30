@@ -14,7 +14,7 @@
 .cg-event[data-state="cancelled"] .cg-heading :is(a, strong) { text-decoration: line-through; }
 .cg-day {
   color: var(--agenda-accent);
-  background: color-mix(in oklch, var(--agenda-accent) 8%, var(--bg-1));
+  background: color-mix(in oklab, var(--agenda-accent) 8%, var(--bg-1));
   display: grid;
   text-align: center;
   padding: var(--sp-2) var(--sp-1);
@@ -48,7 +48,7 @@
   text-decoration: none;
   min-height: 34px;
 }
-.cg-actions a { color: var(--agenda-accent); background: color-mix(in oklch, var(--agenda-accent) 10%, var(--bg-1)); }
+.cg-actions a { color: var(--agenda-accent); background: color-mix(in oklab, var(--agenda-accent) 10%, var(--bg-1)); }
 .cg-actions button { color: var(--fg-1); border: 1px solid var(--line-1); }
 .cg-actions button[aria-expanded="true"] svg { transform: rotate(180deg); }
 .cg-actions :is(a,button):hover { box-shadow: inset 0 0 0 1px currentColor; }
@@ -70,4 +70,9 @@
   .cg-day strong { font-size: 1.125rem; }
   .cg-actions, .cg-responses { gap: var(--sp-2); }
   .cg-line { row-gap: var(--sp-2); }
+}
+
+:where(:root[data-mobile="true"]) .cg-actions :is(a, button) {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
 }

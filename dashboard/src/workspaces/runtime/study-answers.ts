@@ -5,7 +5,7 @@ import { worldMemoryHash } from '../knowledge/world-memory-location'
 import type { Citation, Feedback, StudyResults, Verdict } from './study-results'
 
 export const verdicts: Record<Verdict, string> = {
-  correct: '✓ 맞혔어요', incorrect: '✗ 오답', skipped: '건너뜀',
+  correct: '✓ 정답', incorrect: '✗ 오답', skipped: '건너뜀',
   awaiting_judgment: '채점 대기', void: '무효 · 점수 제외',
 }
 

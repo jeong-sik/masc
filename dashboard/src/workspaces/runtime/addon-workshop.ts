@@ -566,7 +566,7 @@ function WorkshopSession(props: Props) {
             ${problem && html`<p className="lw-warning" role="alert">${problem}</p>`}
             <div className="lw-scope"><strong>모델 비용</strong><p>${costNote}</p>
               <strong>제출과 공개</strong><p>${offer.planning && offer.scope === 'external_review_and_submit'
-                ? '제작을 시작하면 제목과 작업 상태가 서버에 보이고, 반려 기록과 미리보기도 전송될 수 있어요. 통과한 완성본과 조사·설계 자료는 관리자가 공개를 선택한 뒤 보냅니다.'
+                ? '제작을 시작하면 제목과 작업 상태가 서버에 보이고, 반려 기록과 미리보기도 전송될 수 있습니다. 통과한 완성본과 조사·설계 자료는 관리자가 공개를 선택한 뒤 보냅니다.'
                 : submissionNote(offer.scope)}</p>
               <strong>결과 받기</strong><p>이 작업실에서 확인합니다. Discord로는 보내지 않습니다.</p>
             </div>

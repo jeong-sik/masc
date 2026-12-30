@@ -125,7 +125,23 @@ describe('handbook at the rack', () => {
       const document = parseToml(file.textContent!)
       expect(document.patch).toMatchObject({ enabled: false })
       expect(document.cables).toBeInstanceOf(Array)
+      const card = file.closest('details')!
+      const summary = card.querySelector('.pb-book-cables')!
+      expect(summary).not.toBeNull()
+      // Summary chips sit right above <pre> and never use <code> so raw TOML queries stay unambiguous.
+      expect(summary.nextElementSibling?.tagName).toBe('PRE')
+      expect(summary.querySelector('code')).toBeNull()
+      expect(summary.querySelectorAll('.pb-book-cable')).toHaveLength((document.cables as unknown[]).length)
     }
+    const card05 = container.querySelector('[data-testid="pb-book-cables-05"] [data-cable-id="c-task-done-coordinator"]')!
+    expect(card05.textContent).toContain('목표 release-1')
+    expect(card05.textContent).toContain('즉시 깨움')
+    const card06 = container.querySelector('[data-testid="pb-book-cables-06"] [data-cable-id="c-task-tick"]')!
+    expect(card06.textContent).toContain('주기마다 모아서')
+    const card07Req = container.querySelector('[data-testid="pb-book-cables-07"] [data-cable-id="c-approval-requested-audit"]')!
+    expect(card07Req.textContent).toContain('도구 masc_lane_act')
+    const card07Carry = container.querySelector('[data-testid="pb-book-cables-07"] [data-cable-id="c-approval-rejected-carry"]')!
+    expect(card07Carry.textContent).toContain('다음 턴에 동봉')
     // Earlier chapters cite chapter 10 and mention judges before the reader reaches them.
     for (const [term, id] of [['10장', 'save'], ['심판', 'judges']]) {
       fireEvent.input(search, { target: { value: term } })

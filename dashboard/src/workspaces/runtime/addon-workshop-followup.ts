@@ -307,12 +307,12 @@ function Actions({ target, run, askKey, subject, controls, sameScope, catalogRev
   function buttons() {
     return html`
       ${controls.replanRevision && admin && !ticket && offer.planning && catalogRevision !== controls.replanRevision
-        && html`<p className="lw-warning">의뢰할 때와 현재 기획 설정이 다릅니다. 기존 기획안은 다시 볼 수 있어요.</p>`}
+        && html`<p className="lw-warning">의뢰할 때와 현재 기획 설정이 다릅니다. 기존 기획안은 다시 볼 수 있습니다.</p>`}
       ${!sameScope && controls.operations.some(producing) && html`<p className="lw-warning">
         의뢰할 때와 제출 설정이 달라 수정하거나 이어서 제작할 수 없습니다.
       </p>`}
       ${kept && operations.some(producing) && html`<p role="status">
-        작업 기록이 바뀌었습니다. 쓰던 내용을 남겨 뒀어요. 다시 열어 확인해 주세요.
+        작업 기록이 바뀌었습니다. 쓰던 내용을 남겨 두었습니다. 다시 열어 확인해 주세요.
       </p>`}
       ${operations.length > 0 && html`<div className="lw-row lw-ops">
         ${operations.map(op => html`<button type="button" key=${op} className=${op === 'stop' ? 'lw-link' : 'btn-ghost'}
@@ -335,7 +335,7 @@ function Actions({ target, run, askKey, subject, controls, sameScope, catalogRev
       </div>
       ${answering() && html`<p role="status">이 질문의 답을 저장하고 있습니다. 저장 여부를 확인한 뒤 다시 선택하세요.</p>`}
       ${!charged && html`<p>${op === 'reopen' && controls.canCompare
-        ? '원안의 선택지만 다시 열어요. 다른 기획을 요청하거나 공개하기 전에 직접 고를 수 있어요.' : impact[op]}</p>`}
+        ? '원안의 선택지만 다시 엽니다. 다른 기획을 요청하거나 공개하기 전에 직접 고를 수 있습니다.' : impact[op]}</p>`}
       ${withNote && html`<textarea rows=${3} value=${note} required=${op === 'revise'}
         aria-label=${prompt} placeholder=${prompt} aria-describedby=${noteId + '-subject ' + noteId} aria-invalid=${tooLong}
         onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => {

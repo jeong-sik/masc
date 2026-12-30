@@ -101,7 +101,7 @@ function Recall({ entries, startAt, onLeave }: {
   const prompt = (answered: boolean) => html`
     <h3 tabIndex=${-1} ref=${heading} aria-live="polite">
       <${StudyGuide} pose=${!card ? 'done' : revealed ? 'review' : answered ? 'answer' : 'ask'} />
-      <span className="study-card-text">${card?.prompt ?? '이번에 고른 카드를 모두 확인했어요.'}</span>
+      <span className="study-card-text">${card?.prompt ?? '이번에 고른 카드를 모두 확인했습니다.'}</span>
     </h3>`
 
   if (entries.length === 0) return html`<h3 ref=${heading} tabIndex=${-1}>지금 다시 볼 오답이 없습니다.</h3>`
@@ -119,7 +119,7 @@ function Recall({ entries, startAt, onLeave }: {
           <${AnswerNote} entry=${card} onLeave=${onLeave} practice=${shown.answer} />
           <div className="study-line">
             <button type="button" className="btn-ghost" onClick=${() => move(1)}>한 번 더</button>
-            <button type="button" className="btn-primary" onClick=${remember}>기억났어요</button>
+            <button type="button" className="btn-primary" onClick=${remember}>기억했습니다</button>
           </div>
         ` : html`
           <${TryAgain} key=${key} card=${card} prompt=${prompt} canMove=${pending.length > 1} onMove=${move}

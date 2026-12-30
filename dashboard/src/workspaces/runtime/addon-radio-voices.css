@@ -205,3 +205,14 @@
   .rv-toggle span { display: none; }
   .rv-head > * { width: 100%; }
 }
+
+:where(:root[data-mobile="true"]) .radio-voices button {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+:where(:root[data-mobile="true"]) .rv-tools button,
+:where(:root[data-mobile="true"]) .rv-meta button {
+  min-width: var(--mobile-touch-target-min);
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}

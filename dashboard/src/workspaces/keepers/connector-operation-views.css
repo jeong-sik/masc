@@ -71,8 +71,8 @@
 :is(.connector-meta, .co-steps, .ct-breakdown, .connector-row) [data-tone="quiet"] { --tone: var(--fg-2); }
 .connector-row .connector-meta [data-tone] {
   color: var(--tone);
-  background: color-mix(in oklch, var(--tone) 9%, var(--bg-1));
-  border-color: color-mix(in oklch, var(--tone) 24%, var(--line-1));
+  background: color-mix(in oklab, var(--tone) 9%, var(--bg-1));
+  border-color: color-mix(in oklab, var(--tone) 24%, var(--line-1));
 }
 .co-steps li > :is(svg,span) { color: var(--tone, var(--fg-2)); }
 .connector-meta [data-field="commit"] { font-family: var(--font-mono); }

@@ -70,7 +70,7 @@ export function ReplanEditor({ target, run, sequence, subject, limit, restored, 
       if (signal.aborted || !currentAdmin(target.epoch)) return
       if (reply.opinion !== undefined) change(reply.opinion)
       else fail(reply.error)
-    }, () => { if (!signal.aborted) fail('의견을 읽을 수 없어요. 작업 기록을 다시 확인해 주세요.') })
+    }, () => { if (!signal.aborted) fail('의견을 읽을 수 없습니다. 작업 기록을 다시 확인해 주세요.') })
     return () => controller.abort()
   }, [target.epoch, target.instance.instance_id, target.instance.incarnation, target.instance.run_id, run, sequence, restored])
   useLayoutEffect(() => {
@@ -85,7 +85,7 @@ export function ReplanEditor({ target, run, sequence, subject, limit, restored, 
       ${loaded && html`<small id=${id} data-over=${tooLong || undefined}>${note.length} / ${limit}자</small>`}
     </div>
     ${error ? html`<p role="alert">${error}</p>` : !loaded
-      ? html`<p role="status">저장한 의견을 불러오고 있어요.</p>`
+      ? html`<p role="status">저장한 의견을 불러오고 있습니다.</p>`
       : html`
         <label htmlFor=${id + '-opinion'}>기획 담당자에게 전할 의견</label>
         <textarea ref=${field} id=${id + '-opinion'} rows=${3} required value=${note}
@@ -93,8 +93,8 @@ export function ReplanEditor({ target, run, sequence, subject, limit, restored, 
           onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => change(e.currentTarget.value)} />
         ${tooLong && html`<p className="lw-warning" role="alert">의견을 ${note.length - limit}자 줄여 주세요.</p>`}
         <dl id=${id + '-terms'} className="lw-terms">
-          <div><dt>기획 비용</dt><dd>기존 질문과 두 안, 위 의견을 외부 모델에 보내 새 기획 두 안을 받습니다. 모델 사용료가 발생할 수 있어요.</dd></div>
-          <div><dt>제작과 공개</dt><dd>직접 고른 뒤에만 제작해요. 지금은 작품을 제출하거나 대화에 알리지 않습니다.</dd></div>
+          <div><dt>기획 비용</dt><dd>기존 질문과 두 안, 위 의견을 외부 모델에 보내 새 기획 두 안을 받습니다. 모델 사용료가 발생할 수 있습니다.</dd></div>
+          <div><dt>제작과 공개</dt><dd>직접 고른 뒤에만 제작합니다. 지금은 작품을 제출하거나 대화에 알리지 않습니다.</dd></div>
         </dl>`}
     <div className="lw-row">
       <button type="button" className="btn-ghost" onClick=${cancel}>취소</button>

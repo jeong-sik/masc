@@ -213,4 +213,72 @@ describe('TokensSection', () => {
     })
     expect(document.activeElement).not.toBe(search)
   })
+
+  it('recovers from 0-match query or errorsOnly filter via 1-click reset CTA and restores search focus', async () => {
+    draw(readyMetrics())
+
+    const search = host.querySelector<HTMLInputElement>('[data-testid="qo-tokens-search"]')!
+    const errBtn = host.querySelector<HTMLButtonElement>('[data-testid="qo-tokens-errors-only"]')!
+
+    // 1. Search-only empty state offers "검색어 지우기" and restores focus to search.
+    act(() => {
+      fireEvent.change(search, { target: { value: 'does-not-exist' } })
+    })
+    const clearSearchBtn = host.querySelector<HTMLButtonElement>('[data-testid="qo-tokens-filter-reset"]')!
+    expect(clearSearchBtn).not.toBeNull()
+    expect(clearSearchBtn.textContent?.trim()).toBe('검색어 지우기')
+
+    clearSearchBtn.focus()
+    act(() => {
+      clearSearchBtn.click()
+    })
+    await Promise.resolve()
+    expect(search.value).toBe('')
+    expect(host.querySelector('[data-testid="qo-tokens-empty-filter"]')).toBeNull()
+    expect(host.querySelector('[data-testid="qo-runtime-rest"]')).not.toBeNull()
+    expect(document.activeElement).toBe(search)
+
+    // 2. Combined errorsOnly + 0-match query offers "필터 초기화" and clears both filters.
+    act(() => {
+      errBtn.click()
+      fireEvent.change(search, { target: { value: 'rt-0' } })
+    })
+    expect(errBtn.getAttribute('aria-pressed')).toBe('true')
+    const resetAllBtn = host.querySelector<HTMLButtonElement>('[data-testid="qo-tokens-filter-reset"]')!
+    expect(resetAllBtn).not.toBeNull()
+    expect(resetAllBtn.textContent?.trim()).toBe('필터 초기화')
+
+    resetAllBtn.focus()
+    act(() => {
+      resetAllBtn.click()
+    })
+    await Promise.resolve()
+    expect(search.value).toBe('')
+    expect(errBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(host.querySelector('[data-testid="qo-tokens-empty-filter"]')).toBeNull()
+    expect(host.querySelector('[data-testid="qo-runtime-rest"]')).not.toBeNull()
+    expect(document.activeElement).toBe(search)
+
+    // 3. Stale errorsOnly after error runtimes vanish offers "필터 초기화" and recovers cleanly.
+    act(() => {
+      errBtn.click()
+    })
+    draw(readyMetrics({
+      runtimes: [
+        { runtime_id: 'rt-clean', entry_count: 2, reading_count: 2, error_count: 0, total_input_tokens: 500 },
+      ],
+    }))
+    const staleResetBtn = host.querySelector<HTMLButtonElement>('[data-testid="qo-tokens-filter-reset"]')!
+    expect(staleResetBtn).not.toBeNull()
+    expect(staleResetBtn.textContent?.trim()).toBe('필터 초기화')
+
+    staleResetBtn.focus()
+    act(() => {
+      staleResetBtn.click()
+    })
+    await Promise.resolve()
+    expect(errBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(host.querySelector('[data-testid="qo-runtime-rt-clean"]')).not.toBeNull()
+    expect(document.activeElement).toBe(search)
+  })
 })

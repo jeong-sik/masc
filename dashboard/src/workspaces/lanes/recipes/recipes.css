@@ -170,8 +170,8 @@
   position: relative;
   font-weight: 600;
   color: var(--tone);
-  background: color-mix(in oklch, var(--tone) 8%, var(--pb-surface));
-  border: 1px solid color-mix(in oklch, var(--tone) 40%, var(--pb-hairline));
+  background: color-mix(in oklab, var(--tone) 8%, var(--pb-surface));
+  border: 1px solid color-mix(in oklab, var(--tone) 40%, var(--pb-hairline));
   border-radius: var(--radius-sm);
 }
 .pb-recipe-guide .pb-recipe-proof strong { color: var(--pb-green); }
@@ -182,6 +182,134 @@
 .pb-recipe-wires { padding-inline-start: var(--sp-4); }
 .pb-recipe-wires li::marker { color: var(--pb-blue); }
 .pb-recipe-wires li small { margin-inline-start: var(--sp-2); }
+.pb-recipe-wire-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.pb-recipe-switch-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--pb-blue);
+  background: color-mix(in oklab, var(--pb-blue) 12%, var(--pb-surface));
+  border: 1px solid color-mix(in oklab, var(--pb-blue) 42%, var(--pb-hairline-strong));
+  white-space: nowrap;
+}
+.pb-recipe-wire-map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.pb-recipe-wire-group {
+  --wire-tone: var(--pb-ochre);
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) auto minmax(0, 1.15fr);
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
+  background: var(--pb-surface-subtle);
+  border: 1px solid var(--pb-hairline-strong);
+  min-width: 0;
+}
+.pb-recipe-wire-group[data-ready="true"] {
+  --wire-tone: var(--pb-green);
+  border-color: color-mix(in oklab, var(--pb-green) 36%, var(--pb-hairline-strong));
+}
+.pb-recipe-wire-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-2);
+  border-radius: var(--radius-sm);
+  background: var(--pb-surface);
+  border: 1px solid var(--pb-hairline);
+  min-width: 0;
+}
+.pb-recipe-wire-signal {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--pb-ink);
+}
+.pb-recipe-wire-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+  color: var(--pb-ochre);
+  background: color-mix(in oklab, var(--pb-ochre) 14%, var(--pb-surface));
+  border: 1px solid color-mix(in oklab, var(--pb-ochre) 44%, var(--pb-hairline-strong));
+}
+.pb-recipe-wire-pill[data-ready="true"] {
+  color: var(--pb-green);
+  background: color-mix(in oklab, var(--pb-green) 14%, var(--pb-surface));
+  border-color: color-mix(in oklab, var(--pb-green) 44%, var(--pb-hairline-strong));
+}
+.pb-recipe-wire-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--wire-tone);
+  flex-shrink: 0;
+}
+.pb-recipe-wire-line {
+  width: 1.5rem;
+  border-top: 2px dashed var(--wire-tone);
+}
+.pb-recipe-wire-group[data-ready="true"] .pb-recipe-wire-line {
+  border-top-style: solid;
+}
+.pb-recipe-wire-arrow {
+  font-size: var(--fs-13);
+  font-weight: 700;
+  line-height: 1;
+}
+.pb-recipe-wire-roles {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-1);
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.pb-recipe-wire-group[data-fanout="true"] .pb-recipe-wire-roles {
+  padding-inline-start: var(--sp-2);
+  border-inline-start: 2px solid color-mix(in oklab, var(--wire-tone) 46%, var(--pb-hairline-strong));
+}
+.pb-recipe-wire-role {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  background: var(--pb-surface);
+  border: 1px solid var(--pb-hairline);
+  font-size: var(--fs-13);
+  color: var(--pb-ink);
+  min-width: 0;
+}
+.pb-recipe-wire-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--wire-tone);
+  flex-shrink: 0;
+}
 .pb-recipes details { min-width: 0; border-block-start: 1px solid var(--pb-hairline); }
 .pb-recipes summary { padding-block: var(--sp-2); }
 .pb-recipes summary span, .pb-recipe-check span { color: var(--pb-ink-soft); font-size: var(--fs-13); }
@@ -279,14 +407,40 @@
   .pb-recipe-actions .pb-btn { flex: 1 1 auto; }
   .pb-recipe-flow li, .pb-recipe-start, .pb-recipe-proof, .pb-recipe-exception { gap: var(--sp-2); }
   .pb-recipe-nav h3 { flex: 1; font-size: var(--fs-14); }
+  .pb-recipe-wire-group { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+  .pb-recipe-wire-link { justify-self: start; padding-inline-start: var(--sp-2); }
+  .pb-recipe-wire-line { display: none; }
+  .pb-recipe-wire-arrow { display: inline-block; transform: rotate(90deg); }
 }
 
 @container pb-recipes (width < 25rem) {
   .pb-recipe-pair:not(.pb-recipe-scope) { grid-template-columns: minmax(0, 1fr); }
   .pb-recipe-actions .pb-btn { padding-inline: var(--sp-2); }
+  .pb-recipe-wire-group { padding: var(--sp-2); }
 }
 
 @media (max-height: 34rem) {
   .pb-recipe-library, .pb-recipe-compose, .pb-recipe-detail { display: block; overflow: auto; }
   .pb-recipe-scroll, .pb-recipe-results { overflow: visible; }
+}
+
+@media (forced-colors: active) {
+  .pb-recipe-wire-group,
+  .pb-recipe-wire-source,
+  .pb-recipe-wire-role,
+  .pb-recipe-wire-pill,
+  .pb-recipe-switch-badge {
+    border-color: CanvasText;
+  }
+  .pb-recipe-wire-group[data-ready="true"],
+  .pb-recipe-wire-pill[data-ready="true"],
+  .pb-recipe-switch-badge {
+    border-color: Highlight;
+  }
+  .pb-recipe-wire-dot {
+    background: CanvasText;
+  }
+  .pb-recipe-wire-group[data-ready="true"] .pb-recipe-wire-dot {
+    background: Highlight;
+  }
 }

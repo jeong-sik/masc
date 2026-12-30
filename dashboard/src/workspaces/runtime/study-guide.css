@@ -3,7 +3,7 @@
 .study-guide {
   --guide-ink: #321a30;
   --guide-leaf: #fff7dc;
-  --guide-wax: color-mix(in oklch, var(--cta-bg) 27%, #fff0d3);
+  --guide-wax: color-mix(in oklab, var(--cta-bg) 27%, #fff0d3);
   --guide-flame: #ff7529;
   --guide-blush: #f88c85;
   display: block;

@@ -254,7 +254,8 @@
 }
 
 .pc-member-chip[data-status="idle"] .pc-member-state { color: var(--pb-green); }
-.pc-member-chip[data-status="busy"] .pc-member-state { color: var(--pb-ochre); }
+.pc-member-chip[data-status="busy"] .pc-member-state,
+.pc-member-chip[data-status="unknown"] .pc-member-state { color: var(--pb-ochre); }
 
 /* ── Jack Sockets (Emitter ● & Receptor ⊂) ──────────────────────────── */
 
@@ -413,6 +414,11 @@
   cursor: pointer;
   min-width: 0;
   transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+
+.pc-course .pc-compare .pc-diagram {
+  background: var(--pb-surface-subtle);
+  padding: var(--sp-3);
 }
 
 .pc-course .pc-wire-card:hover,

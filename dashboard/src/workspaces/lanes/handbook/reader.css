@@ -191,6 +191,67 @@
 .pb-book-file summary { cursor: pointer; padding-block: var(--sp-3); font-weight: 600; }
 .pb-book-file p { margin-bottom: var(--sp-2); }
 .pb-book-file [role="status"] { padding-inline-start: var(--sp-2); }
+.pb-book-cables {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-1);
+  margin: var(--sp-2) 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.pb-book-cable {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  background: var(--pb-surface-subtle);
+  border: 1px solid var(--pb-hairline);
+  font-size: var(--fs-12);
+  min-width: 0;
+}
+.pb-book-cable-from,
+.pb-book-cable-to {
+  font-weight: 600;
+  color: var(--pb-ink);
+}
+.pb-book-cable-hop {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.pb-book-cable-arrow {
+  color: var(--pb-blue);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.pb-book-cable-cond {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--pb-ochre) 12%, var(--pb-surface));
+  border: 1px solid color-mix(in oklab, var(--pb-ochre) 44%, var(--pb-hairline-strong));
+  color: var(--pb-ochre);
+  font-size: var(--fs-11);
+  font-weight: 600;
+}
+.pb-book-cable-wake {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--pb-blue) 10%, var(--pb-surface));
+  border: 1px solid color-mix(in oklab, var(--pb-blue) 38%, var(--pb-hairline-strong));
+  color: var(--pb-blue);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  white-space: nowrap;
+}
 .pb-book-file pre {
   background: var(--pb-chassis-bg);
   color: var(--pb-ink);
@@ -219,6 +280,7 @@
   .pb-book-launch span { text-wrap: balance; flex: 1 1 8rem; }
   .pb-book-turn .pb-btn { flex: 1 1 10rem; }
   .pb-book-text :is(td, th) { min-width: 6em; }
+  .pb-book-cable-wake { margin-inline-start: 0; }
 }
 @container pb-book (max-width: 260px) {
   .pb-book-flow { grid-template-columns: minmax(0, 1fr); }
@@ -239,5 +301,10 @@
 @media (forced-colors: active) {
   .pb-book-contents button[aria-current] {
     border-inline-start: 3px solid Highlight;
+  }
+  .pb-book-cable,
+  .pb-book-cable-cond,
+  .pb-book-cable-wake {
+    border-color: CanvasText;
   }
 }

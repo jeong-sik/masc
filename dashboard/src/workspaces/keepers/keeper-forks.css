@@ -138,3 +138,14 @@
   .kf-title { align-items: baseline; }
   .kf-legend { column-gap: var(--sp-3); }
 }
+
+:where(:root[data-mobile="true"]) .kf-toggle button {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
+
+:where(:root[data-mobile="true"]) .kf-detail summary {
+  min-height: var(--mobile-touch-target-min);
+  padding-block: max(0px, calc((var(--mobile-touch-target-min) - 1lh) / 2));
+  touch-action: manipulation;
+}

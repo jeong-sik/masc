@@ -12,7 +12,7 @@
 }
 
 .lk-filter-bar > [role="status"] {
-  color: var(--warn);
+  color: var(--warn-fg);
   margin-inline-start: var(--sp-2);
 }
 

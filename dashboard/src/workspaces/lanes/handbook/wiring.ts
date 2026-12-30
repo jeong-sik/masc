@@ -147,8 +147,8 @@ export function Wiring() {
           <input type="checkbox" checked=${busy} onChange=${() => { setBusy(!busy); clearSignal() }} />
           검수팀 모두 바쁨
         </label>
-        <button className="run" disabled=${!team} onClick=${send}>제출 신호 보내기</button>
-        ${team && html`<button onClick=${() => connect({ kind: 'empty' })}>연결 해제</button>`}
+        <button type="button" className="run" disabled=${!team} onClick=${send}>제출 신호 보내기</button>
+        ${team && html`<button type="button" onClick=${() => connect({ kind: 'empty' })}>연결 해제</button>`}
         <p>신호가 받음 잭까지 닿는지 미리 봅니다. 실제로 팀에 일을 맡기지는 않습니다.</p>
       </aside>
     </div>`

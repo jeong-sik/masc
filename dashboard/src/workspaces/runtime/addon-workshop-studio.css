@@ -14,7 +14,7 @@
 .lw-answer > .wk-notice { color: var(--fg-2); line-height: 1.55; }
 .lw-answer .wk-ask-choices {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-2);
 }
 .lw-answer .wk-ask-choice-card {

@@ -19,7 +19,7 @@
   background: radial-gradient(ellipse 45% 47% at 50% 34%, #ffa52eab, #ef17472e 76%, transparent);
 }
 .study-guide:is([data-picture="glass"], [data-picture="najeon"], [data-picture="city"]) {
-  --guide-wax: color-mix(in oklch, var(--focus) 33%, #f6f5ff);
+  --guide-wax: color-mix(in oklab, var(--focus) 33%, #f6f5ff);
   --guide-flame: var(--info-fg);
 }
 .study-guide[data-picture="btop"] {
@@ -35,7 +35,7 @@
   --guide-wax: var(--bg-2);
 }
 .study-guide:is([data-picture="machine"], [data-picture="metro"]) {
-  --guide-wax: color-mix(in oklch, var(--info-fg) 24%, white);
+  --guide-wax: color-mix(in oklab, var(--info-fg) 24%, white);
   --guide-flame: var(--focus);
 }
 .study-guide[data-picture="quiet"] { --guide-flame: var(--ok-fg); }
@@ -72,7 +72,7 @@
 .ap-shell[data-mobile="true"] .study-intro .study-guide { width: 1.375rem; }
 
 .study-panel :is(.wk-ask-prompt, .study-recall h3):has(> .study-guide) {
-  --speech-edge: color-mix(in oklch, var(--focus) 46%, var(--line-1));
+  --speech-edge: color-mix(in oklab, var(--focus) 46%, var(--line-1));
   display: grid;
   grid-template-columns: clamp(3.25rem, 19%, 5.25rem) minmax(0, 1fr);
   gap: var(--sp-3);

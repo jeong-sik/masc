@@ -773,6 +773,7 @@
 .masc-media-lightbox-portal[data-mobile="true"] button,
 .ap-shell[data-mobile="true"] .att-card-actions :is(button, a),
 .ap-shell[data-mobile="true"] .rich-code-btn,
+.ap-shell[data-mobile="true"] .rich-code-seg-btn,
 .ap-shell[data-mobile="true"] .rich-code-expand-bar {
   min-height: var(--mobile-touch-target-min, 44px);
   min-width: var(--mobile-touch-target-min, 44px);

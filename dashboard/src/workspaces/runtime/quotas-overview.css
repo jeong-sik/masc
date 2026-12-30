@@ -47,7 +47,7 @@
 }
 .qo-table-toggle:hover { color: var(--fg-1); }
 
-.qo-swatch { display: inline-block; width: 9px; height: 9px; border-radius: var(--radius-xs); margin-inline-end: var(--sp-1); vertical-align: -1px; }
+.qo-swatch { display: inline-block; flex-shrink: 0; width: 9px; height: 9px; border-radius: var(--radius-xs); margin-inline-end: var(--sp-1); vertical-align: -1px; }
 
 /* Status pills */
 
@@ -489,6 +489,18 @@ rect.qo-part-unsplit-fill { fill: url(#qo-hatch); stroke: var(--qo-unsplit); str
   .qo-rank-text { text-align: start; }
   .qo-acct-meta { justify-content: flex-start; flex-wrap: wrap; }
   .qo-pool-expander, .qo-table-toggle { min-height: var(--mobile-touch-target-min, 44px); }
+  .qo-acct-cells {
+    flex-wrap: wrap;
+    height: auto;
+    gap: var(--sp-2);
+  }
+  .qo-acct-cell {
+    min-width: var(--mobile-touch-target-min, 44px);
+    min-height: var(--mobile-touch-target-min, 44px);
+    width: var(--mobile-touch-target-min, 44px);
+    height: var(--mobile-touch-target-min, 44px);
+    touch-action: manipulation;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

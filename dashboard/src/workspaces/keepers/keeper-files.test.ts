@@ -466,4 +466,25 @@ describe('KeeperFilesTab', () => {
     await waitFor(() => expect(view.getByTestId('files-shared-revoked')).toBeTruthy())
     expect(view.queryByTestId('files-shared-binary')).toBeNull()
   })
+
+  it('selects a line via the keyboard line-jump form and asks the language server without clicking code rows', async () => {
+    serve(workspace)
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await waitFor(() => expect(view.container.querySelector('[data-path="a.py"]')).not.toBeNull())
+    fireEvent.click(view.container.querySelector('[data-path="a.py"]')!)
+    await waitFor(() => expect(view.getByTestId('files-line-jump')).toBeTruthy())
+    const input = view.getByLabelText('줄 선택') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '3' } })
+    fireEvent.submit(view.getByTestId('files-line-jump'))
+    await waitFor(() => expect(view.container.querySelector('.rich-code-row.is-marked')?.getAttribute('data-row')).toBe('2'))
+    expect(view.getByTestId('files-ask').textContent).toContain('3줄')
+    const names = Array.from(view.container.querySelectorAll<HTMLButtonElement>('.kp-files-name'))
+    expect(names.map((b) => b.textContent)).toEqual(['def', 'run'])
+    fireEvent.click(names[1]!)
+    fireEvent.click(view.container.querySelector<HTMLButtonElement>('[data-question="definition"]')!)
+    await waitFor(() => expect(view.getByTestId('files-answer-locations')).toBeTruthy())
+    expect(asked).toContain(
+      '/api/v1/lsp/question?keeper=ocaml-dev&question=definition&path=a.py&line=3&symbol=run&occurrence=1',
+    )
+  })
 })

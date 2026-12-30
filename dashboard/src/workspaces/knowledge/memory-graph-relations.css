@@ -14,7 +14,7 @@
 
 .mg-flow-current[data-directed='true'] {
   padding: .8rem .9rem;
-  background: color-mix(in oklch, var(--atlas-blue, var(--info-fg)) 7%, var(--atlas-surface, var(--bg-1)));
+  background: color-mix(in oklab, var(--atlas-blue, var(--info-fg)) 7%, var(--atlas-surface, var(--bg-1)));
 }
 
 .mg-flow-current > h4 {

@@ -155,6 +155,13 @@ a.pb-approval-node > [aria-hidden] { position: absolute; right: 8px; top: 5px; c
   color: var(--pb-ink);
   background: var(--pb-surface-subtle);
 }
+
+:root[data-mobile="true"] .pb-inspector-title button {
+  width: auto;
+  height: auto;
+  min-width: var(--mobile-touch-target-min);
+  min-height: var(--mobile-touch-target-min);
+}
 .pb-route-detail a {
   width: fit-content;
   max-width: 100%;

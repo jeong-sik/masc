@@ -1032,7 +1032,7 @@ body[data-resizing="row"] {
   border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--bg-2);
 }
 .rack-webhooks ul:not(.rack-wh-list) li {
-  display: grid; grid-template-columns: auto 1fr minmax(0, 45%); gap: var(--sp-2); align-items: baseline;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 45%); gap: var(--sp-2); align-items: baseline;
   padding: var(--sp-2);
 }
 .rack-webhooks li + li { border-top: 1px solid var(--line-2); }

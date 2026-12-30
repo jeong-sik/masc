@@ -21,7 +21,7 @@
 }
 
 .pb-bar2--active {
-  border-color: color-mix(in oklch, var(--pb-blue) 45%, var(--pb-hairline));
+  border-color: color-mix(in oklab, var(--pb-blue) 45%, var(--pb-hairline));
 }
 
 .pb-bar2--armed {
@@ -131,14 +131,14 @@
 
 .pb-flow-btn[data-state="live"] .pb-flow-state { color: var(--pb-pulse-ink); }
 .pb-flow-btn[data-state="warm"] .pb-flow-state {
-  color: color-mix(in oklch, var(--pb-blue) 71%, var(--pb-ink));
+  color: color-mix(in oklab, var(--pb-blue) 71%, var(--pb-ink));
 }
 .pb-flow-btn[data-state="undelivered"] .pb-flow-state {
   color: color-mix(in oklch, var(--pb-ochre) 55%, var(--pb-ink));
 }
 
 .pb-flow-num {
-  color: color-mix(in oklch, var(--pb-flow-color) 65%, var(--pb-ink));
+  color: color-mix(in oklab, var(--pb-flow-color) 65%, var(--pb-ink));
   font-weight: 600;
   font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
@@ -150,7 +150,7 @@
 .pb-flow-btn:hover,
 .pb-flow-btn[data-active="true"] {
   border-color: var(--pb-flow-color);
-  background: color-mix(in oklch, var(--pb-flow-color) 10%, var(--pb-surface));
+  background: color-mix(in oklab, var(--pb-flow-color) 10%, var(--pb-surface));
   color: var(--pb-ink);
 }
 
@@ -311,4 +311,9 @@
   .pb-flow-btn[data-active="true"] {
     border-color: Highlight;
   }
+}
+
+:root[data-mobile="true"] :is(.pb-flow-btn, .pb-flows-toggle) {
+  height: auto;
+  min-height: var(--mobile-touch-target-min);
 }

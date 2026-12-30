@@ -17,7 +17,7 @@
   min-width: 0;
   padding: 2px var(--sp-2);
   border: 1px solid var(--line-1);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: var(--fs-12);
 }
 

@@ -340,7 +340,7 @@
 
 .ln-pill[data-tone="ok"] { background: var(--ok-soft); color: color-mix(in oklch, var(--ok-fg) 88%, var(--fg-1)); }
 .ln-pill[data-tone="warn"] { background: var(--warn-soft); color: color-mix(in oklch, var(--warn-fg) 88%, var(--fg-1)); }
-.ln-pill[data-tone="info"] { background: var(--info-soft, var(--selection-bg)); color: color-mix(in oklch, var(--info-fg, var(--fg-1)) 88%, var(--fg-1)); }
+.ln-pill[data-tone="info"] { background: var(--info-soft, var(--selection-bg)); color: color-mix(in oklab, var(--info-fg, var(--fg-1)) 88%, var(--fg-1)); }
 .ln-pill[data-tone="bad"] { background: var(--err-soft); color: color-mix(in oklch, var(--err-fg) 88%, var(--fg-1)); }
 
 /* Module lamps (module-lamps.ts): ACT (is it running) and ERR (is it at fault) light apart, as on a synth panel. */

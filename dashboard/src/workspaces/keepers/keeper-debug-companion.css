@@ -56,7 +56,7 @@
 }
 
 .kp-companion:focus-within {
-  border-left-color: color-mix(in oklch, var(--focus) 55%, var(--line-2));
+  border-left-color: color-mix(in oklab, var(--focus) 55%, var(--line-2));
   box-shadow: inset 0 2px 0 0 color-mix(in oklch, var(--focus) 45%, transparent);
 }
 

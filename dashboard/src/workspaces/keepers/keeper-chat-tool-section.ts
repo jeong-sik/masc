@@ -299,8 +299,8 @@ export function ToolResultStatus({ tool, state, status, hasArgs, hasResult, hasS
       </div>
     `}
     ${state?.status === 'loaded' && state.storedError && html`
-      <div className="kp-block-status" role="alert">
-        ${state.storedError}
+      <div className="kp-block-status">
+        <span role="alert">${state.storedError}</span>
         ${!state.storedFinal && askAgain('다시 시도', 'tool-result-stored-retry')}
       </div>
     `}

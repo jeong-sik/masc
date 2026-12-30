@@ -120,7 +120,7 @@
   -webkit-line-clamp: 3;
   overflow: hidden;
 }
-.ca-tags > span, .ca-body mark { color: var(--ca-blue); background: var(--ca-soft); padding: var(--sp-0) var(--sp-2); border-radius: 4px; }
+.ca-tags > span, .ca-body mark { color: var(--ca-blue); background: var(--ca-soft); padding: var(--sp-0) var(--sp-2); border-radius: var(--radius-sm); }
 .ca-facts { gap: var(--sp-2) var(--sp-4); }
 .ca-facts:empty, .ca-detail dl:empty { display: none; }
 .ca-foot { justify-content: space-between; gap: var(--sp-2); }
@@ -145,7 +145,7 @@
   background: var(--bg-2);
   border: 1px solid var(--line-1);
   padding: var(--sp-0) var(--sp-1);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 .ca-body--preview {
   color: var(--fg-2);
@@ -167,7 +167,7 @@
   margin: .3em 0;
   padding: var(--sp-1) var(--sp-2);
   background: var(--bg-2);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: var(--fs-12);
   overflow: hidden;
   white-space: pre-wrap;

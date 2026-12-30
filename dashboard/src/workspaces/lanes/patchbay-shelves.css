@@ -98,6 +98,11 @@
 .pb-shelf-cue[data-edge="start"] .pb-shelf-more { left: var(--sp-2); }
 .pb-shelf-cue[data-edge="end"] .pb-shelf-more { right: var(--sp-2); }
 
+:root[data-mobile="true"] .pb-shelf-more {
+  height: auto;
+  min-height: var(--mobile-touch-target-min);
+}
+
 /* Railway-style bounded functional zones (headers strictly outside corridor) */
 .pb-zone {
   display: flex;

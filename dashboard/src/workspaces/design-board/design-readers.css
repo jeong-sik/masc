@@ -108,3 +108,8 @@
     background: var(--db-mat-line);
   }
 }
+
+:root[data-mobile="true"] .db-names > li > button {
+  min-width: var(--mobile-touch-target-min);
+  min-height: var(--mobile-touch-target-min);
+}

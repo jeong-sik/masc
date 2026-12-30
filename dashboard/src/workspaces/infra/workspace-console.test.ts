@@ -266,4 +266,24 @@ describe('Firecracker setup in the workspace', () => {
     await button('설치하고 기본값 저장')
     expect(attempts).toBe(1)
   })
+
+  it('keeps the Firecracker recovery guide link outside the failed update_shim alert region', async () => {
+    view = {
+      ...installed,
+      operation: {
+        ...accepted,
+        action: 'update_shim',
+        phase: 'failed',
+        finished_at: 1788504120,
+        progress: { step: 'updating' },
+      },
+    }
+    render(surface(0))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('게스트 실행 파일 업데이트')
+    expect(alert.querySelectorAll('a')).toHaveLength(0)
+    const guideLink = screen.getByRole('link', { name: /워커 서비스 점검과 복구 안내/ })
+    expect(alert.contains(guideLink)).toBe(false)
+    expect(guideLink.getAttribute('href')).toContain('docs/guides/FIRECRACKER.md')
+  })
 })

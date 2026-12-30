@@ -57,7 +57,7 @@
   display: block;
   width: var(--wm-share);
   height: 100%;
-  background: color-mix(in oklch, var(--territory, var(--info-fg)) 70%, var(--atlas-surface, var(--bg-1)));
+  background: color-mix(in oklab, var(--territory, var(--info-fg)) 70%, var(--atlas-surface, var(--bg-1)));
   content: '';
 }
 

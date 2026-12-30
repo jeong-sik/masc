@@ -121,7 +121,7 @@
 }
 
 /* The dialog gives its fields the whole line. These are as wide as what they hold. */
-.wk-when .wk-when-row .wk-input { width: auto; }
+.wk-when .wk-when-row .wk-input { width: auto; font-variant-numeric: tabular-nums; }
 
 /* The time is what the whole control sets, so it is the largest thing in it. After an interval the first run is not. */
 .wk-when .wk-when-row:not(.wk-when-first) :is(.wk-when-clock, .wk-when-amount) {

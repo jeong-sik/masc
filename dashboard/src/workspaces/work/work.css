@@ -934,7 +934,7 @@
 
 .wk-input-masked {
   margin: 0;
-  color: var(--warn);
+  color: var(--warn-fg);
   font-size: var(--fs-13);
 }
 

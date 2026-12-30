@@ -125,8 +125,8 @@
 }
 .pb-recipe-results button:hover { background-color: var(--pb-surface-hover); }
 .pb-recipe-results button[aria-current] {
-  background: color-mix(in oklch, var(--pb-blue) 10%, var(--pb-surface));
-  border-color: color-mix(in oklch, var(--pb-blue) 48%, var(--pb-hairline));
+  background: color-mix(in oklab, var(--pb-blue) 10%, var(--pb-surface));
+  border-color: color-mix(in oklab, var(--pb-blue) 48%, var(--pb-hairline));
 }
 .pb-recipe-results small { display: block; margin-top: var(--sp-1); }
 .pb-recipe-detail { grid-template-rows: minmax(0, 1fr) auto; }

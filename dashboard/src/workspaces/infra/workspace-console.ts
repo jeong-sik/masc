@@ -46,9 +46,11 @@ function retryHint({ action, progress: { step } }: PoolOperation): string {
 function Operation({ op }: { op: PoolOperation }) {
   const progress = op.progress
   if (op.phase === 'failed') return html`
-    <div className="fc-note" data-tone="warn" role="alert">
-      <strong>${actions[op.action]} · ${labels[progress.step]} 실패</strong>
-      <p>${retryHint(op)}</p>
+    <div className="fc-note" data-tone="warn">
+      <div role="alert">
+        <strong>${actions[op.action]} · ${labels[progress.step]} 실패</strong>
+        <p>${retryHint(op)}</p>
+      </div>
       ${op.action === 'update_shim' && html`
         <a href="https://github.com/jeong-sik/masc/blob/main/docs/guides/FIRECRACKER.md"
           target="_blank" rel="noopener noreferrer">워커 서비스 점검과 복구 안내 ↗</a>`}

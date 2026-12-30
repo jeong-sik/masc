@@ -120,7 +120,7 @@
   color: var(--fg-2);
   font-size: 0.75rem;
   padding: 0.24rem 0.56rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -198,7 +198,7 @@
   gap: 0.5rem;
   padding: 0.42rem 0.7rem;
   border-radius: var(--radius-md);
-  background: color-mix(in oklch, var(--info-fg) 12%, var(--bg-1));
+  background: color-mix(in oklab, var(--info-fg) 12%, var(--bg-1));
   border: 1px solid var(--info-border);
   font-size: 0.78rem;
   color: var(--fg-1);
@@ -267,7 +267,7 @@
   left: 10px;
   bottom: 10px;
   padding: 0.18rem 0.5rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line-1);
   background: color-mix(in oklch, var(--bg-0) 84%, transparent);
   color: var(--fg-3);
@@ -302,7 +302,7 @@
 .mg-cluster-box--ok { stroke: color-mix(in oklch, var(--ok-fg) 48%, var(--line-2)); }
 .mg-cluster-box--warn { stroke: color-mix(in oklch, var(--warn-fg) 62%, var(--line-2)); }
 .mg-cluster-box--err { stroke: color-mix(in oklch, var(--err-fg) 60%, var(--line-2)); }
-.mg-cluster-box--info { stroke: color-mix(in oklch, var(--info-fg) 52%, var(--line-2)); }
+.mg-cluster-box--info { stroke: color-mix(in oklab, var(--info-fg) 52%, var(--line-2)); }
 .mg-cluster-box--brass { stroke: color-mix(in oklch, var(--brass-1) 58%, var(--line-2)); }
 .mg-cluster-box--stalled { stroke: color-mix(in oklch, var(--stalled-fg) 55%, var(--line-2)); }
 
@@ -482,7 +482,7 @@
   flex-shrink: 0;
   width: 8px;
   height: 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   display: inline-block;
 }
 
@@ -764,7 +764,7 @@
 .mg-cat-bar {
   display: flex;
   height: 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   overflow: hidden;
   background: var(--bg-1);
   border: 1px solid var(--line-1);

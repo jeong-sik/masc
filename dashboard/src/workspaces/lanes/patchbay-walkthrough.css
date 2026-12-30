@@ -7,8 +7,8 @@
   min-width: 0;
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-lg);
-  background: color-mix(in oklch, var(--pb-blue) 8%, var(--pb-surface));
-  border: 1px solid color-mix(in oklch, var(--pb-blue) 36%, var(--pb-hairline-strong));
+  background: color-mix(in oklab, var(--pb-blue) 8%, var(--pb-surface));
+  border: 1px solid color-mix(in oklab, var(--pb-blue) 36%, var(--pb-hairline-strong));
   font-size: var(--fs-12);
 }
 
@@ -107,7 +107,7 @@
 
 .pb-wt-pill[data-state="active"] {
   color: var(--pb-ink);
-  background: color-mix(in oklch, var(--pb-blue) 14%, var(--pb-surface));
+  background: color-mix(in oklab, var(--pb-blue) 14%, var(--pb-surface));
 }
 
 .pb-wt-pill[data-state="done"] {

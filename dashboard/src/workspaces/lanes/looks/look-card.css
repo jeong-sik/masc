@@ -348,6 +348,13 @@
   translate: 24px 0;
 }
 
+:root[data-mobile="true"] .lk-switch::after {
+  content: "";
+  position: absolute;
+  inset-block: calc((34px - var(--mobile-touch-target-min)) / 2);
+  inset-inline: 0;
+}
+
 .lk-chooser {
   display: flex;
   flex-direction: column;

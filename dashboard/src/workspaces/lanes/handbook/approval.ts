@@ -155,7 +155,7 @@ export function Trace({ next }: { readonly next: ReactNode }) {
           ${records.map(row => html`<option key=${row.verdict} value=${row.verdict}>${verdictName(row)}</option>`)}
         </select></label>
         ${records.filter(row => !filtered || record === row).map(row => html`
-          <button key=${row.time} data-verdict=${row.verdict} aria-pressed=${record === row} onClick=${() => open(row)}>
+          <button key=${row.time} type="button" data-verdict=${row.verdict} aria-pressed=${record === row} onClick=${() => open(row)}>
             <time>${row.time}</time><span>${verdictName(row)}</span><strong>${label(row.effect)}</strong>
           </button>`)}
       </section>

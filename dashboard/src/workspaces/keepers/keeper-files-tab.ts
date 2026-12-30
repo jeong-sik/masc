@@ -19,7 +19,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { HighlightedCodeBlock } from '../../components/common/rich-code-preview'
 import { languageTagOfPath } from '../../components/common/source-payload'
 import { authSession, canAccessAdmin, resourceCache, sessionEpoch, type Observed } from '../../core'
@@ -418,8 +418,10 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
   const [expandedShared, setExpandedShared] = useState<ReadonlySet<string>>(() => new Set())
   const [openTarget, setOpenTarget] = useState<OpenFileTarget | null>(null)
   const [cursorLine, setCursorLine] = useState<number | null>(null)
+  const [lineDraft, setLineDraft] = useState('')
   const [pickedName, setPickedName] = useState<LineName | null>(null)
   const [ask, setAsk] = useState<NameAsk | null>(null)
+  const lineInputId = useId()
   // The file whose outline the operator asked for; another file shows the
   // button again.
   const [outlineAskedFor, setOutlineAskedFor] = useState<string | null>(null)
@@ -431,6 +433,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
 
   const pickLine = (line: number | null) => {
     setCursorLine(line)
+    setLineDraft(line === null ? '' : String(line))
     setPickedName(null)
     setAsk(null)
   }
@@ -523,6 +526,14 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
     const row = target.closest('[data-row]')
     const index = row === null ? Number.NaN : Number(row.getAttribute('data-row'))
     if (Number.isInteger(index)) pickLine(index + 1)
+  }
+
+  const onLineJumpSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (lines === null || lines.length === 0) return
+    const parsed = Number.parseInt(lineDraft.trim(), 10)
+    if (!Number.isInteger(parsed)) return
+    pickLine(Math.min(lines.length, Math.max(1, parsed)))
   }
 
   return html`
@@ -627,6 +638,23 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
               `}
               ${file.kind === 'unreported' && html`<p className="kp-files-note">${file.reason ?? '읽지 못했습니다.'}</p>`}
               ${file.kind === 'value' && html`
+                ${lines !== null && lines.length > 0 && html`
+                  <form className="kp-files-line-jump" onSubmit=${onLineJumpSubmit} data-testid="files-line-jump">
+                    <label htmlFor=${lineInputId}>줄 선택</label>
+                    <input
+                      id=${lineInputId}
+                      className="kp-files-line-input mono"
+                      type="number"
+                      inputMode="numeric"
+                      min=${1}
+                      max=${lines.length}
+                      value=${lineDraft}
+                      placeholder=${`1–${lines.length}`}
+                      onChange=${(event: Event) => setLineDraft((event.currentTarget as HTMLInputElement).value)}
+                    />
+                    <button type="submit" className="rich-code-btn">줄 이동</button>
+                  </form>
+                `}
                 <div className="kp-files-code" onClick=${onCodeClick} data-testid="files-code">
                   <${HighlightedCodeBlock}
                     source=${file.data.content}

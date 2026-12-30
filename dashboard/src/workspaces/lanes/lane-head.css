@@ -195,7 +195,7 @@
 
 .lh-arch-btn[aria-pressed="true"] {
   border-color: var(--info-fg);
-  background: color-mix(in oklch, var(--info-fg) 13%, var(--lh-pop-subtle));
+  background: color-mix(in oklab, var(--info-fg) 13%, var(--lh-pop-subtle));
   color: var(--lh-pop-fg);
 }
 
@@ -273,9 +273,9 @@
   gap: var(--sp-2);
   width: 100%;
   padding: var(--sp-2) var(--sp-3);
-  border: 1px solid color-mix(in oklch, var(--info-fg) 42%, var(--lh-pop-line));
+  border: 1px solid color-mix(in oklab, var(--info-fg) 42%, var(--lh-pop-line));
   border-radius: var(--radius-md);
-  background: color-mix(in oklch, var(--info-fg) 11%, var(--lh-pop-subtle));
+  background: color-mix(in oklab, var(--info-fg) 11%, var(--lh-pop-subtle));
   color: var(--lh-pop-fg);
   font: inherit;
   font-size: var(--fs-12);
@@ -284,7 +284,7 @@
 }
 
 .lh-ai-btn:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--info-fg) 18%, var(--lh-pop-subtle));
+  background: color-mix(in oklab, var(--info-fg) 18%, var(--lh-pop-subtle));
   border-color: var(--info-fg);
 }
 
@@ -332,6 +332,7 @@
   gap: var(--sp-1);
   max-height: 224px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 
@@ -429,4 +430,22 @@
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
+}
+
+:root[data-mobile="true"] .lh-pop-close {
+  width: var(--mobile-touch-target-min);
+  height: var(--mobile-touch-target-min);
+  min-width: var(--mobile-touch-target-min);
+  flex: none;
+}
+
+:root[data-mobile="true"] .lh-link-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--mobile-touch-target-min);
+  padding-inline: var(--sp-1);
+}
+
+:root[data-mobile="true"] :is(.lh-arch-btn, .lh-mode-btn, .lh-ai-btn, .lh-reset-btn) {
+  min-height: var(--mobile-touch-target-min);
 }

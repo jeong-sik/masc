@@ -134,17 +134,46 @@ it('keeps primary, danger, ok, and warn pressed button states distinct from rest
   }
 })
 
+function parseCssDeclarations(body: string): Record<string, string> {
+  const map: Record<string, string> = {}
+  for (const match of body.matchAll(/--([a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+    map[match[1]!] = match[2]!.trim()
+  }
+  return map
+}
+
 function parseLookTheme(look: PictureTheme): Record<string, string> {
   const css = readFileSync(resolve(__dirname, `../../src/styles/looks/${look}/theme.css`), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, '')
   const re = new RegExp(`:root\\[data-dashboard-look="${look}"\\]\\s*\\{([^}]*)\\}`)
   const body = re.exec(css)?.[1]
   if (!body) throw new Error(`Missing :root[data-dashboard-look="${look}"] block in looks/${look}/theme.css`)
-  const map: Record<string, string> = {}
-  for (const match of body.matchAll(/--([a-z0-9-]+)\s*:\s*([^;]+);/g)) {
-    map[match[1]!] = match[2]!.trim()
+  return parseCssDeclarations(body)
+}
+
+function parseLookAccentOverrides(look: PictureTheme, accent: 'brass' | 'steel' | 'jade' | 'rose' | 'iris'): Record<string, string> {
+  const css = readFileSync(resolve(__dirname, `../../src/styles/looks/${look}/theme.css`), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+  const re = new RegExp(`:root\\[data-dashboard-look="${look}"\\]\\[data-accent="${accent}"\\]\\s*\\{([^}]*)\\}`)
+  const body = re.exec(css)?.[1]
+  return body ? parseCssDeclarations(body) : {}
+}
+
+function parseUserPrefsAccent(
+  accent: 'brass' | 'steel' | 'jade' | 'rose' | 'iris',
+  scheme: 'dark' | 'light',
+): Record<string, string> {
+  const clean = userPrefsCss.replace(/\/\*[\s\S]*?\*\//g, '')
+  const baseBody = new RegExp(`:root\\[data-accent="${accent}"\\][^{]*\\{([^}]*)\\}`).exec(clean)?.[1] ?? ''
+  const lightBody = scheme === 'light'
+    ? (new RegExp(`:root\\[data-theme="light"\\]\\[data-accent="${accent}"\\][^{]*\\{([^}]*)\\}`).exec(clean)?.[1] ?? '')
+    : ''
+  const commonBody = /:root\[data-accent\]\s*\{([^}]*)\}/.exec(clean)?.[1] ?? ''
+  return {
+    ...parseCssDeclarations(baseBody),
+    ...parseCssDeclarations(lightBody),
+    ...parseCssDeclarations(commonBody),
   }
-  return map
 }
 
 it('keeps solid danger (rest/hover/pressed), subtle pressed, and ghost pressed buttons at >= 4.5:1 AA under real CSS cascade across all 7 themes & presets', () => {
@@ -215,12 +244,21 @@ it('keeps all 14 dashboard looks at >= 4.5:1 AA for text, status, button states,
 
     for (const panel of ['bg-0', 'bg-1', 'bg-2'] as const) {
       const bg = resolveColorOverBg(lookup(panel), [0, 0, 0], lookup)
-      for (const fgTok of ['fg-1', 'fg-2', 'fg-3', 'ok-fg', 'warn-fg', 'err-fg', 'info-fg', 'stalled-fg'] as const) {
+      for (const fgTok of ['fg-1', 'fg-2', 'fg-3', 'ok-fg', 'warn-fg', 'err-fg', 'info-fg', 'stalled-fg', 'idle-fg'] as const) {
         expect(
           contrastRatio(resolveColorOverBg(lookup(fgTok), bg, lookup), bg),
           `look:${look} ${fgTok} on ${panel}`,
         ).toBeGreaterThanOrEqual(4.5)
       }
+      const idleSoftBg = resolveColorOverBg(lookup('idle-soft'), bg, lookup)
+      expect(
+        contrastRatio(resolveColorOverBg(lookup('idle-fg'), bg, lookup), idleSoftBg),
+        `look:${look} idle-fg over idle-soft on ${panel}`,
+      ).toBeGreaterThanOrEqual(4.5)
+      expect(
+        contrastRatio(resolveColorOverBg(lookup('err'), bg, lookup), bg),
+        `look:${look} err on ${panel}`,
+      ).toBeGreaterThanOrEqual(4.5)
       for (const [fgTok, bgTok] of [
         ['button-primary-fg', 'button-primary-bg'],
         ['button-primary-fg', 'button-primary-bg-hover'],
@@ -356,6 +394,62 @@ it('keeps paper-sepia, ash, and midnight presets at >= 4.5:1 AA for Keeper chips
         const fgRgb = resolveColorOverBg(lookup(fgName), bg, lookup)
         const btnBg = resolveColorOverBg(lookup(bgName), bg, lookup)
         expect(contrastRatio(fgRgb, btnBg), `${preset} ${fgName} on ${bgName} (${panel})`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+    if (preset === 'ash' || preset === 'paper-sepia') {
+      const bg4 = oklchToSrgb(lookup('bg-4'))
+      expect(contrastRatio(oklchToSrgb(lookup('fg-3')), bg4), `${preset} fg-3 on bg-4`).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+})
+
+it('keeps brass-1 and brass-2 at >= 4.5:1 AA over brass-soft across the full 21 themes/looks x 5 accents matrix', () => {
+  const accents = ['brass', 'steel', 'jade', 'rose', 'iris'] as const
+  const surfaces: ReadonlyArray<{
+    readonly label: string
+    readonly base: 'dark' | 'light' | 'high-contrast-dark' | 'high-contrast-light'
+    readonly scheme: 'dark' | 'light'
+    readonly preset?: 'paper-sepia' | 'ash' | 'midnight'
+    readonly look?: PictureTheme
+  }> = [
+    { label: 'dark', base: 'dark', scheme: 'dark' },
+    { label: 'light', base: 'light', scheme: 'light' },
+    { label: 'high-contrast-dark', base: 'high-contrast-dark', scheme: 'dark' },
+    { label: 'high-contrast-light', base: 'high-contrast-light', scheme: 'light' },
+    { label: 'paper-sepia', base: 'light', scheme: 'light', preset: 'paper-sepia' },
+    { label: 'ash', base: 'dark', scheme: 'dark', preset: 'ash' },
+    { label: 'midnight', base: 'dark', scheme: 'dark', preset: 'midnight' },
+    ...PICTURE_THEMES.map((look) => ({
+      label: `look:${look}`,
+      base: THEMES[look].scheme,
+      scheme: THEMES[look].scheme,
+      look,
+    })),
+  ]
+
+  for (const surface of surfaces) {
+    const surfaceOverrides = surface.preset
+      ? parseUserPrefsPreset(surface.preset)
+      : surface.look
+        ? parseLookTheme(surface.look)
+        : {}
+    for (const accent of accents) {
+      const accentOverrides = parseUserPrefsAccent(accent, surface.scheme)
+      const lookAccentOverrides = surface.look ? parseLookAccentOverrides(surface.look, accent) : {}
+      const lookup = makeThemeLookup(surface.base, {
+        ...surfaceOverrides,
+        ...accentOverrides,
+        ...lookAccentOverrides,
+      })
+      for (const panel of ['bg-0', 'bg-1', 'bg-2'] as const) {
+        const bg = resolveColorOverBg(lookup(panel), [0, 0, 0], lookup)
+        const softBg = resolveColorOverBg(lookup('brass-soft'), bg, lookup)
+        for (const token of ['brass-1', 'brass-2'] as const) {
+          expect(
+            contrastRatio(resolveColorOverBg(lookup(token), bg, lookup), softBg),
+            `${surface.label}+${accent} ${token} over brass-soft on ${panel}`,
+          ).toBeGreaterThanOrEqual(4.5)
+        }
       }
     }
   }

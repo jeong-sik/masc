@@ -1,6 +1,7 @@
 /* ── Multi-Account Personal Keepers ── */
 
 .kp-ma-roster-sigil {
+  flex-shrink: 0;
   width: 32px;
   height: 32px;
   font-size: var(--fs-12);

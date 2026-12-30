@@ -113,11 +113,12 @@ let decode_keeper_run_next ~keeper ~request_id ~interrupt_token json =
   if not prioritized || has_field json "error" || contradicts "ok" || contradicts "success"
   then Error "Priority change not established"
   else
-    match sent_token interrupt_token, signalled, assoc_member_opt "error_code" json,
-          assoc_member_opt "incident_id" json with
-    | _, false, None, None -> Ok Prioritized
-    | Some _, true, None, None -> Ok Interrupt_signalled
-    | Some _, false, Some (`String "interrupt_failed"), Some _ ->
+    match sent_token interrupt_token, signalled, has_field json "error_code",
+          has_field json "incident_id" with
+    | _, false, false, false -> Ok Prioritized
+    | Some _, true, false, false -> Ok Interrupt_signalled
+    | Some _, false, true, true ->
+        let* () = require_string_value json "error_code" "interrupt_failed" in
         let* incident_id = required_nonblank_string json "incident_id" in
         Ok (Interrupt_failed { incident_id })
     | _ -> Error "Inconsistent interruption in queue priority receipt"

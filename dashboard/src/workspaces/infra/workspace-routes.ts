@@ -1,10 +1,11 @@
 import { useId, useState } from 'react'
 import { html } from '../../lib/html'
+import { entityPath, ROUTE } from '../../routes/paths'
 import { formatBinaryBytes as bytes } from './host-storage-card'
 import { formatUnixTs } from './types'
 import { WorkerMeters } from './workspace-resources'
-import type { Route, WorkerGroup } from './workspace-inventory'
-import type { WorkspaceGuest } from './workspace-pool'
+import { routeReceipts, type Route, type WorkerGroup } from './workspace-inventory'
+import type { WorkspaceGuest, WorkspaceReceipt } from './workspace-pool'
 
 const icons = {
   server: 'M4 4h16v6H4z M4 14h16v6H4z M7 7h1 M7 17h1',
@@ -33,6 +34,24 @@ function activity(guest: WorkspaceGuest) {
 
 const cores = (guest: WorkspaceGuest) => guest.cpu_cores == null ? '미측정' : `${guest.cpu_cores} 코어`
 const rss = (guest: WorkspaceGuest) => guest.rss_bytes == null ? '미측정' : bytes(guest.rss_bytes)
+
+function RequestPath({ call, current }: { call: WorkspaceReceipt; current: boolean }) {
+  const kind = call.turn_kind === 'direct' ? '직접 요청' : call.turn_kind === 'autonomous' ? '자율 실행' : '요청 유형 미확인'
+  return html`<div className="fc-origin">
+    <span className="sbx-pill" data-tone=${current ? 'info' : 'muted'}>${current ? '처리 중' : '마지막 실행 연결'}</span>
+    ${call.task_id && html`
+      ${call.goal_ids?.length
+        ? call.goal_ids.map(goal => html`<a key=${goal} href=${'#' + entityPath(ROUTE.workGoals, goal)}
+             title="이 Task에 현재 연결된 Goal">${goal}</a>`)
+        : html`<span>${call.goal_ids ? '연결된 Goal 없음' : 'Goal 미확인'}</span>`}
+      <span aria-hidden="true">→</span>
+      <a href=${'#' + entityPath(ROUTE.workTasks, call.task_id)}>${call.task_id}</a>
+      <span aria-hidden="true">→</span>`}
+    <strong>${call.tool ?? '도구 미확인'}</strong>
+    <span>${kind}${!call.task_id && ' · Task 미확인'}</span>
+    <time>${formatUnixTs(call.at)}</time>
+  </div>`
+}
 
 function Details({ guest, route, group }: { guest: WorkspaceGuest; route: Route; group: WorkerGroup }) {
   const running = guest.state === 'running'
@@ -66,6 +85,9 @@ function RouteLine({ route, group, onOpen }: {
   const location = kind === 'label' || kind === 'check'
   const endpoint = location ? group.host.name : binding?.pool.name ?? group.endpoints.join(' · ')
   const latest = binding?.pool.keeperDispatches.find(d => d.keeper === keeper && d.kind === 'observed')
+  const receipts = routeReceipts(group.managed, route)
+  const identified = receipts.length > 0
+  const missing = group.managed && running && guest.users !== undefined ? guest.users - (guest.requests?.length ?? 0) : 0
   const source = kind === 'check' ? '설치·실행 점검' : kind === 'label'
     ? (binding ? '배정 이름 일치 · 요청자 미확인' : guest?.state === 'stopped' ? '종료 기록의 VM 라벨' : 'VM 라벨 · 배정 확인 필요')
     : '배정 Keeper'
@@ -81,13 +103,13 @@ function RouteLine({ route, group, onOpen }: {
           ${binding && onOpen ? html`<button className="fc-keeper" type="button"
             aria-label=${`${keeper} Keeper 샌드박스 설정`} onClick=${() => onOpen(keeper)}>
               ${label}<span aria-hidden="true"> ↗</span></button>` : html`<strong>${label}</strong>`}
-          ${latest && html`<small>최근 명령 ${formatUnixTs(latest.event.atUnix)}</small>`}
+          ${latest && !identified && html`<small>Keeper 최근 명령 ${formatUnixTs(latest.event.atUnix)}</small>`}
         </div>
         <i aria-hidden="true"></i>
         <div>
           <span className="fc-label"><${Icon} name="server" />${location ? 'Linux 워커' : group.managed ? '관리 풀' : '워커의 SSH 연결'}</span>
           <strong>${endpoint || group.host.name}</strong>
-          ${kind === 'label' && running && html`<small>요청 경로 미확인</small>`}
+          ${running && kind !== 'check' && !identified && html`<small>요청 경로 미확인</small>`}
         </div>
         <i aria-hidden="true"></i>
         <div>
@@ -105,6 +127,8 @@ function RouteLine({ route, group, onOpen }: {
           <span aria-hidden="true">${expanded ? '⌃' : '⌄'}</span><span>상세</span>
         </button>`}
       </div>
+      ${receipts.map((call, index) => html`<${RequestPath} key=${index} call=${call} current=${!!guest?.requests?.length} />`)}
+      ${identified && missing > 0 && html`<small className="fc-unknown">처리 중인 요청 ${missing}건의 경로는 미확인입니다.</small>`}
       ${guest && html`<div className="fc-inspector" id=${id} hidden=${!expanded}>
         ${expanded && html`<${Details} guest=${guest} route=${route} group=${group} />`}
       </div>`}
@@ -115,6 +139,7 @@ export function WorkerRoutes({ group, automatic, searching, onOpen }: {
   group: WorkerGroup; automatic: boolean; searching: boolean; onOpen?: (keeper: string) => void
 }) {
   const { host, managed, routes, running, assigned } = group
+  const vcpus = host.usage.guests?.reduce((n, vm) => n + (vm.state === 'running' ? vm.cpus : 0), 0)
   const stopped = routes.filter(r => r.guest?.state === 'stopped')
   const standby = routes.filter(r => !r.guest)
   const fold = !searching && standby.length > 3
@@ -139,6 +164,9 @@ export function WorkerRoutes({ group, automatic, searching, onOpen }: {
         </div>
       </div>
       <${WorkerMeters} worker=${host} />
+      ${vcpus !== undefined && vcpus > host.cpus && html`<p className="fc-unknown">
+        VM에 총 ${vcpus} vCPU를 할당해 워커 ${host.cpus} vCPU를 공유합니다. 실제 CPU 사용률은 위 게이지에서 확인하세요.
+      </p>`}
       ${running === null && html`<p className="fc-unknown">VM 목록을 읽지 못했습니다. 다음 측정에서 다시 확인합니다.</p>`}
       ${visible.length > 0 && html`<ul className="fc-routes" role="list">${visible.map(row)}</ul>`}
       ${fold && html`<details className="fc-stopped">

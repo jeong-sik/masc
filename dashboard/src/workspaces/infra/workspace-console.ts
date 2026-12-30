@@ -12,6 +12,7 @@ const actions = {
   disable: '기본 배정 끄기',
   verify: '실행 점검',
   update_shim: '게스트 실행 파일 업데이트',
+  update_worker: '워커 서비스와 게스트 업데이트',
 } satisfies Record<PoolAction, string>
 
 const labels = {
@@ -19,16 +20,19 @@ const labels = {
   kernel: 'Linux 커널 다운로드', debian: 'Debian 이미지 다운로드', disk: '워커 디스크 준비',
   worker: 'Linux 워커 연결', image: '게스트 이미지 준비', identity: '워커 신원 및 서비스 확인',
   idle: '사용 중인 VM 확인', updating: '게스트 실행 파일 교체와 워커 서비스 재시작',
-  guest: '오프라인 VM 명령 실행', saving: '새 Keeper 기본 설정 저장',
+  guest: '오프라인 VM 명령 실행', saving: '새 Keeper 기본 설정 저장', replaced: '대상 워커 변경 확인',
 } satisfies Record<PoolOperation['progress']['step'], string>
 
+const upgrade = (action: PoolAction) => action === 'update_shim' || action === 'update_worker'
+
 function retryHint({ action, progress: { step } }: PoolOperation): string {
-  if (action === 'update_shim' && (step === 'updating' || step === 'guest')) {
+  if (upgrade(action) && (step === 'updating' || step === 'guest')) {
     return '워커에서 기존 작업을 마치거나 이전 설정을 복구하는 중일 수 있습니다. 워커를 강제로 끄지 마세요. 상태 확인을 눌러 빌드가 일치하면 실행 점검을 하세요.'
   }
   switch (step) {
     case 'preflight': return 'Mac의 지원 여부와 Lima, 설치된 게스트 실행 파일을 확인하세요.'
     case 'busy': return '다른 설치나 워커 시작이 진행 중입니다. 끝난 뒤 상태 확인을 누르세요.'
+    case 'replaced': return '확인한 뒤 워커 등록 정보가 바뀌어 중단했습니다. 상태 확인을 누르고 대상 워커를 다시 선택하세요.'
     case 'assets':
     case 'firecracker':
     case 'kernel':
@@ -46,13 +50,15 @@ function retryHint({ action, progress: { step } }: PoolOperation): string {
 
 function Operation({ op }: { op: PoolOperation }) {
   const progress = op.progress
+  const step = op.action === 'update_worker' && progress.step === 'updating'
+    ? '워커 서비스와 게스트 실행 파일 교체 및 연결 확인' : labels[progress.step]
   if (op.phase === 'failed') return html`
     <div className="fc-note" data-tone="warn">
       <div role="alert">
-        <strong>${actions[op.action]} · ${labels[progress.step]} 실패</strong>
+        <strong>${actions[op.action]} · ${step} 실패</strong>
         <p>${retryHint(op)}</p>
       </div>
-      ${op.action === 'update_shim' && html`
+      ${upgrade(op.action) && html`
         <a href="https://github.com/jeong-sik/masc/blob/main/docs/guides/FIRECRACKER.md"
           target="_blank" rel="noopener noreferrer">워커 서비스 점검과 복구 안내 ↗</a>`}
     </div>`
@@ -63,11 +69,11 @@ function Operation({ op }: { op: PoolOperation }) {
     </div>`
   return html`
     <div className="fc-note" role="status">
-      <strong>${actions[op.action]} · ${labels[progress.step]}</strong>
+      <strong>${actions[op.action]} · ${step}</strong>
       ${'received' in progress
         ? html`<progress aria-label=${labels[progress.step]} max=${progress.total} value=${progress.received} />
             <span>${bytes(progress.received)} / ${bytes(progress.total)} · ${Math.floor(100 * progress.received / progress.total)}%</span>`
-        : html`<progress aria-label=${labels[progress.step]} />`}
+        : html`<progress aria-label=${step} />`}
       <p>${formatUnixTs(op.started_at)} 시작 · 화면을 닫아도 서버에서 계속 진행합니다.</p>
     </div>`
 }
@@ -82,8 +88,10 @@ function enabledActions(view: PoolView): PoolAction[] {
     options.push('enable')
   }
   if (exists && ready) options.push('verify')
-  if (exists && w?.state === 'running' && w.local_shim && view.source
-    && w.usage.shim_source !== view.source && w.usage.guests?.length === 0) options.push('update_shim')
+  if (exists && w?.state === 'running' && w.local_shim && view.source && w.usage.guests?.length === 0) {
+    if (w.usage.worker_current === false && w.usage.worker_hash) options.push('update_worker')
+    else if (w.usage.shim_source !== view.source) options.push('update_shim')
+  }
   if (view.selection === 'default') options.push('disable')
   return options
 }
@@ -99,10 +107,14 @@ function Review({ action, view, onCancel, onConfirm }: {
       onKeyDown=${(ev: KeyboardEvent) => { if (ev.key === 'Escape') onCancel() }}>
       <h4 ref=${title} tabIndex="-1">${actions[action]} · 적용 내용 확인</h4>
       ${view.worker && 'name' in view.worker && html`<p>대상 워커 <strong>${view.worker.name}</strong></p>`}
-      ${action === 'update_shim' ? html`
+      ${upgrade(action) ? html`
         <ol>
           <li>사용 중인 VM이 있는지 다시 확인합니다. 남아 있으면 업데이트를 시작하지 않습니다.</li>
-          <li>서버와 같은 빌드의 실행 파일을 적용하고 Linux 워커의 작업 공간 서비스만 다시 시작합니다. 이때 새 요청이 잠시 실패할 수 있습니다.</li>
+          <li>${action === 'update_worker'
+            ? '서버에 포함된 작업 공간 서비스와 같은 빌드의 게스트 실행 파일을 함께 적용합니다.'
+            : '서버와 같은 빌드의 게스트 실행 파일을 적용합니다.'}
+            Linux 워커의 작업 공간 서비스만 다시 시작합니다. 새 요청이 잠시 실패할 수 있습니다.</li>
+          ${action === 'update_worker' && html`<li>새 서비스의 자원 보고와 게스트 연결을 확인합니다. 이 단계에서 실패하면 이전 파일 복구를 시도합니다.</li>`}
           <li>점검용 VM에서 명령을 실행합니다. 기존 Keeper의 배정, 이미지와 작업 파일은 그대로 유지합니다.</li>
         </ol>
       ` : action === 'disable' ? html`
@@ -121,7 +133,8 @@ function Review({ action, view, onCancel, onConfirm }: {
       <div className="fc-actions">
         <button type="button" className="btn-ghost" onClick=${onCancel}>취소</button>
         <button type="button" className="btn-primary" onClick=${onConfirm}>
-          ${action === 'update_shim' ? '업데이트 후 점검' : action === 'disable' ? '자동 배정만 끄기'
+          ${action === 'update_worker' ? '워커와 게스트 업데이트 후 점검'
+            : action === 'update_shim' ? '업데이트 후 점검' : action === 'disable' ? '자동 배정만 끄기'
             : action === 'verify' ? '점검 시작' : first ? '설치하고 기본값 저장' : '점검 후 기본값 저장'}
         </button>
       </div>
@@ -135,6 +148,9 @@ type Plan = {
   state: NonNullable<PoolView['worker']>['state'] | undefined
   workerName: string | null
   previous: string | null
+  packageHash: string | undefined
+  server: string | null
+  pid: number | undefined
 }
 
 export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpen }: Props) {
@@ -148,10 +164,12 @@ export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpe
   const applying = writing || view?.operation?.phase === 'running'
   const notice = view && !applying ? hostNotice(view) : null
   const previous = worker?.state === 'running' ? worker.usage.shim_source : null
+  const packageHash = worker?.state === 'running' ? worker.usage.worker_hash : undefined
   const workerName = worker && 'name' in worker ? worker.name : null
   const canConfirm = plan !== null && view?.revision === plan.revision
     && plan.state === worker?.state && plan.workerName === workerName && available.includes(plan.action)
-    && (plan.action !== 'update_shim' || plan.previous === previous)
+    && plan.server === view.source && plan.pid === view.server_pid
+    && (!upgrade(plan.action) || (plan.previous === previous && plan.packageHash === packageHash))
   useEffect(() => {
     if (plan && !canConfirm) {
       setPlan(null)
@@ -170,7 +188,8 @@ export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpe
         if (!view) return
         origin.current = ev.currentTarget
         setChanged(false)
-        setPlan({ revision: view.revision, state: worker?.state, action, previous, workerName })
+        setPlan({ revision: view.revision, state: worker?.state, action, previous, workerName,
+          packageHash, server: view.source, pid: view.server_pid })
       }}>${action === 'enable' && worker?.state === 'incomplete' ? '이어서 설정' : actions[action]}</button>
   `
   return html`
@@ -210,9 +229,9 @@ export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpe
       ${(worker?.state === 'lima_missing' || worker?.state === 'lima_version') && html`
         <a href="https://lima-vm.io/docs/installation/" target="_blank" rel="noopener noreferrer">Lima 설치 안내 ↗</a>`}
       ${worker?.state === 'running' && view && html`
-        <${WorkerResources} worker=${worker} source=${view.source}
+        <${WorkerResources} worker=${worker} view=${view}
           canManage=${!failure && !applying && (view.selection === 'default' || view.selection === 'manual')}
-          upgrade=${available.includes('update_shim') ? offer('update_shim', false) : null} />`}
+          upgrade=${available.filter(upgrade).map(action => offer(action, false))} />`}
       ${view && !applying && html`
         <div className="fc-line fc-choice">
           <div>
@@ -221,7 +240,7 @@ export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpe
             ${view.endpoint && html`<span>${view.endpoint}</span>`}
           </div>
           <div className="fc-actions">
-            ${available.filter(action => action !== 'update_shim')
+            ${available.filter(action => !upgrade(action))
               .map((action, index) => offer(action, index === 0 && action !== 'disable'))}
           </div>
         </div>

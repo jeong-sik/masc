@@ -50,6 +50,7 @@ import { checkExtension, inspect, checkButton, checkLanesControls, resizeDashboa
 import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 import { checkClosedWaitPush } from './wait-push-language.mjs'
+import { checkFirecracker } from './theme-firecracker.mjs'
 
 const { values } = parseArgs({ options: {
   constitution: { type: 'boolean' },
@@ -293,6 +294,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       return
     }
     if (route) return await route(page, choose)
+    if (journey === 'firecracker') return await checkFirecracker({ page, size, capture, choose })
     if (journey === 'studio' || journey === 'editor') {
       await visit(ROUTE.accountProfile, '[data-testid=account-appearance]')
       return await checkMusicScore(page, choose, directory, size, journey)
@@ -480,6 +482,9 @@ try {
   // The comparison shows the pictures that these take.
   const sources = { 'patchbay-comparison': ['approval-route', 'rack-names'] }
   const names = values.journeys.split(/\s+/).filter(Boolean)
+  // Targeted operator check. The scheduled gallery still covers the empty
+  // Sandboxes preflight in the route tour without provisioning any worker.
+  if (names.includes('firecracker')) journeys.push('firecracker')
   assert.deepEqual(names.filter(name => !journeys.includes(name)), [],
     'Unknown journeys. Choose from ' + journeys.join(' '))
   const chosen = new Set(names.flatMap(name => [name, ...(sources[name] ?? [])]))

@@ -6,13 +6,38 @@ const path = '/api/v1/infra/sandboxes/workspace-pool'
 const positive = Schema.Int.pipe(Schema.between(1, Number.MAX_SAFE_INTEGER))
 const count = Schema.NonNegativeInt.pipe(Schema.lessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
 const name = Schema.NonEmptyString
+const receipt = Schema.Struct({
+  at: Schema.Finite, tool: Schema.NullOr(name), turn_kind: Schema.NullOr(Schema.Literal('direct', 'autonomous')),
+  task_id: Schema.NullOr(name), goal_ids: Schema.NullOr(Schema.Array(name)),
+})
+const hourly = Schema.Struct({
+  at: count, boots: count, requests: count, probes: count, wait_ms: count, busy_ms: count, idle_ms: count,
+})
+const history = Schema.Struct({
+  since: positive, as_of: positive, interrupted: Schema.NullOr(positive), hours: Schema.Array(hourly),
+}).pipe(Schema.filter(h => h.since <= h.as_of && h.hours.length <= 168
+  && (h.interrupted === null || (h.since <= h.interrupted && h.interrupted <= h.as_of))
+  && h.hours.every(({ at }, i) => at % 3600 === 0 && at <= h.as_of && at + 3600 > h.since
+    && at > h.as_of - 168 * 3600 && (i === 0 || at > h.hours[i - 1]!.at))))
+const capacity = Schema.Struct({
+  max_cpus: positive, max_memory_mib: positive, guest_cpus: positive, guest_memory_mib: positive,
+  reserved_cpus: count, reserved_memory_mib: count, available_cpus: count, available_memory_mib: count,
+  starting: count, busy: count, idle: count, releasing: count, unconfirmed: count, stopping: Schema.Boolean,
+  queued_jobs: count, running_jobs: count, releasing_jobs: count,
+}).pipe(Schema.filter(c => c.guest_cpus <= c.max_cpus && c.guest_memory_mib <= c.max_memory_mib
+  && c.available_cpus <= Math.max(0, c.max_cpus - c.reserved_cpus)
+  && c.available_memory_mib <= Math.max(0, c.max_memory_mib - c.reserved_memory_mib)
+  && (!c.stopping || (!c.available_cpus && !c.available_memory_mib))))
+const scheduler = Schema.Struct({ capacity, history: Schema.NullOr(history) })
 const guest = Schema.Struct({
   keeper: name, state: Schema.Literal('running', 'stopped'), cpus: positive, memory: positive,
   id: Schema.optional(name), generation: Schema.optional(name),
   cpu_cores: Schema.optional(Schema.NullOr(Schema.Finite.pipe(Schema.between(0, Number.MAX_SAFE_INTEGER)))),
   rss_bytes: Schema.optional(count), age_sec: Schema.optional(count),
   users: Schema.optional(count), idle_left_sec: Schema.optional(count),
-}).pipe(Schema.filter(row => (row.users === 0) === (row.idle_left_sec !== undefined)))
+  requests: Schema.optional(Schema.Array(receipt)), last_request: Schema.optional(Schema.NullOr(receipt)),
+}).pipe(Schema.filter(row => (row.users === 0) === (row.idle_left_sec !== undefined)
+  && (row.requests?.length ?? 0) <= (row.users ?? 0)))
 const metrics = {
   cpu_percent: Schema.NullOr(Schema.Finite.pipe(Schema.between(0, 100))),
   memory_total: positive, memory_available: count, disk_total: positive, disk_available: count,
@@ -25,6 +50,8 @@ const usage = Schema.Struct({
   ...metrics,
   max_cpus: positive, max_memory_mib: positive, guest_cpus: positive, guest_memory_mib: positive,
   idle_sec: positive, shim_source: name,
+  worker_hash: Schema.optional(name), worker_current: Schema.optional(Schema.Boolean),
+  scheduler: Schema.optional(Schema.NullOr(scheduler)),
 }).pipe(Schema.filter(row => fits(row)
   && row.guest_cpus <= row.max_cpus && row.guest_memory_mib <= row.max_memory_mib))
 const host = { name, cpus: positive, memory: positive, disk: positive }
@@ -45,11 +72,11 @@ const worker = Schema.Union(
 )
 const operation = Schema.Struct({
   id: name,
-  action: Schema.Literal('enable', 'disable', 'verify', 'update_shim'),
+  action: Schema.Literal('enable', 'disable', 'verify', 'update_shim', 'update_worker'),
   phase: Schema.Literal('running', 'succeeded', 'failed'),
   started_at: Schema.Finite, finished_at: Schema.NullOr(Schema.Finite),
   progress: Schema.Union(
-    Schema.Struct({ step: Schema.Literal('preflight', 'busy', 'assets', 'disk', 'worker', 'image', 'identity', 'idle', 'updating', 'guest', 'saving') }),
+    Schema.Struct({ step: Schema.Literal('preflight', 'busy', 'assets', 'disk', 'worker', 'image', 'identity', 'idle', 'updating', 'guest', 'saving', 'replaced') }),
     Schema.Struct({ step: Schema.Literal('firecracker', 'kernel', 'debian'), received: count, total: positive })
       .pipe(Schema.filter(row => row.received <= row.total)),
   ),
@@ -57,11 +84,15 @@ const operation = Schema.Struct({
 const snapshot = Schema.Struct({
   selection: Schema.Literal('empty', 'disabled', 'default', 'manual', 'operator'),
   endpoint: Schema.NullOr(name), revision: name, source: Schema.NullOr(name),
+  server_started_at: Schema.optional(Schema.Finite), server_pid: Schema.optional(positive),
   refreshing: Schema.Boolean, observed_at: Schema.NullOr(Schema.Finite),
   operation: Schema.NullOr(operation), worker: Schema.NullOr(worker),
 })
 
 export type PoolView = Schema.Schema.Type<typeof snapshot>
+export type WorkspaceReceipt = Schema.Schema.Type<typeof receipt>
+export type WorkspaceHistory = Schema.Schema.Type<typeof history>
+export type WorkspaceCapacity = Schema.Schema.Type<typeof capacity>
 export type PoolOperation = Schema.Schema.Type<typeof operation>
 export type PoolAction = PoolOperation['action']
 export type RunningWorker = Extract<Schema.Schema.Type<typeof worker>, { state: 'running' }>

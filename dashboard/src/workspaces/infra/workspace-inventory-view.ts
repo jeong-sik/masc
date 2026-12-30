@@ -6,8 +6,11 @@ import type { SshPool } from './sandboxes-model'
 import type { PoolView } from './workspace-pool'
 import { addPoint, inventory, selectGroups, type Filter, type Inventory, type Order, type Point, type Query } from './workspace-inventory'
 import { WorkerRoutes } from './workspace-routes'
+import { WorkspaceCapacityView } from './workspace-capacity'
+import { WorkspaceUsageHistory } from './workspace-history'
 import { measurementHint } from './workspace-resources'
 import './workspace-inventory.css'
+import './workspace-operations.css'
 
 const initial: Query = { filter: 'all', text: '', order: 'state' }
 const options = [
@@ -27,13 +30,14 @@ function Capacity({ view }: { view: PoolView }) {
         worker?.state === 'empty' ? '미설치' : '측정 불가'}</small>
   </div>`
   const u = worker.usage
-  const slots = Math.min(Math.floor(u.max_cpus / u.guest_cpus), Math.floor(u.max_memory_mib / u.guest_memory_mib))
+  const limits = u.scheduler?.capacity ?? u
+  const slots = Math.min(Math.floor(limits.max_cpus / limits.guest_cpus), Math.floor(limits.max_memory_mib / limits.guest_memory_mib))
   const used = u.guests?.filter(g => g.state === 'running').length
   return html`<div>
     <span>${label}</span>
-    <strong>${used ?? '—'}<span> / ${slots}대</span></strong>
+    <strong>${used ?? '—'}<span>대 · 기본 크기 최대 ${slots}대</span></strong>
     ${used === undefined ? html`<small>목록 확인 중</small>` : html`
-      <meter aria-label="실행 중인 VM" min="0" max=${slots} value=${used} title=${`${label} ${used} / ${slots}대`} />
+      <meter aria-label="실행 중인 VM" min="0" max=${Math.max(slots, used)} value=${used} title=${`${label} ${used}대`} />
     `}
   </div>`
 }
@@ -114,7 +118,7 @@ function Controls({ data, query, set }: { data: Inventory; query: Query; set: (q
           <button key=${value} type="button" aria-pressed=${query.filter === value}
             onClick=${() => set({ ...query, filter: value })}>${label(value)}</button>`)}
       </div>
-      <input type="search" aria-label="워커, Keeper, VM 검색" placeholder="워커, Keeper, VM 검색" value=${query.text}
+      <input type="search" aria-label="워커, Keeper, VM, Goal, Task, 도구 검색" placeholder="워커, Keeper, VM, 작업 검색" value=${query.text}
         onChange=${(e: ChangeEvent<HTMLInputElement>) => set({ ...query, text: e.currentTarget.value })}
         onKeyDown=${(e: KeyboardEvent<HTMLInputElement>) => {
           if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
@@ -144,6 +148,7 @@ export function WorkspaceInventory({ view, pools = [], complete = false, onOpen 
   return html`
     <div className="fc-inventory">
       <${Summary} data=${data} view=${view} />
+      ${view.worker?.state === 'running' && html`<${WorkspaceCapacityView} worker=${view.worker} />`}
       ${data.groups.length > 0 && html`
         <${Controls} data=${data} query=${query} set=${set} />
         ${!complete && html`<p className="fc-unknown">Keeper 배정 목록을 확인하지 못했습니다. VM에 기록된 이름만 표시합니다.</p>`}
@@ -154,11 +159,14 @@ export function WorkspaceInventory({ view, pools = [], complete = false, onOpen 
         ${groups.map(g => html`<${WorkerRoutes} key=${g.host.name} group=${g} automatic=${view.selection === 'default'}
           searching=${searching} onOpen=${onOpen} />`)}
       `}
+      ${view.worker?.state === 'running' && view.worker.usage.scheduler && html`
+        <${WorkspaceUsageHistory} key=${view.worker.name} history=${view.worker.usage.scheduler.history} />`}
       <details className="fc-scope">
         <summary>집계 범위와 측정 기준</summary>
         <p>관리 풀과 등록된 로컬 Lima 워커의 실행 중인 VM을 합산합니다. 주소와 사용자, 호스트 키를 확인하고 같은 워커의 여러 연결을 한 번만 셉니다. 일반 원격 서버와 종료 기록은 제외합니다.</p>
         <p>CPU와 메모리, 디스크 게이지에는 Linux 워커 전체의 사용량이 나옵니다. VM 행에는 Firecracker 프로세스의 CPU 사용량과 상주 메모리(RSS)가 나옵니다.</p>
         <p>요청 수와 유휴 종료 시간은 측정 시점의 값입니다. 새 요청이 오면 종료 시간이 바뀔 수 있습니다. 최근 명령은 이 서버의 Keeper 기록이며 현재 VM보다 앞설 수 있습니다.</p>
+        <p>관리 풀의 요청 경로는 이 서버가 보낸 요청과 워커가 같은 VM에 연결한 기록이 맞을 때만 표시합니다. Task는 요청 당시 값이고 Goal은 현재 연결입니다. 서버를 다시 시작하면 이전 요청 경로를 확인할 수 없습니다.</p>
       </details>
     </div>`
 }

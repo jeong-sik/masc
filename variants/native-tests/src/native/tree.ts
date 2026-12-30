@@ -242,6 +242,8 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [] }: Giv
     if (tag === 'img') return { is: 'picture', picture: pictureAt(attributes['src'] ?? ''), fit: fitOf(style['object-fit']) }
     if (tag === 'input' && /^(submit|button|reset)$/.test(attributes['type'] ?? '')) return { ...wordsFrom([{ text: attributes['value'] ?? '', type: typeOf(style, undefined) }], box, 1, inside.w), down: 'center' } as Inner
     if (isField(box)) return fieldOf(box, missAt(box))
+    // Where nobody knows how far it is, only one that the browser draws in its own way has something in it: its edge.
+    if (tag === 'progress' && attributes['value'] === undefined && box.kids.some(part => !isWords(part) && part.kids.length)) missAt(box)('a bar that goes to and fro', 'It stands still and is empty.', 'approximated')
     if (isSized(box) && !/^(button|progress)$/.test(tag)) {
       missAt(box)(tag, 'Its place is here, and nothing shows in it.')
       return attributes['poster'] ? { is: 'picture', picture: pictureAt(attributes['poster']), fit: fitOf(style['object-fit'] ?? 'contain') } : EMPTY

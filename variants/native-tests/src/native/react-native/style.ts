@@ -54,6 +54,8 @@ export function padded({ pad, look: { edges } }: Pick<Node, 'pad' | 'look'>): St
 }
 
 const percent = (n: number) => `${Math.round(n * 1000) / 10}%`
+/** Whether it has the same line all around. */
+export const isEven = (edges: Look['edges']): boolean => { const all = Object.values(edges), first = all[0]; return all.length === 4 && all.every(({ width, colour, dashed }) => width === first!.width && colour === first!.colour && dashed === first!.dashed) }
 /** None for what is a view of its own there: a picture, and a gradient that comes again. */
 export const gradientOf = (paint: Paint): string | undefined =>
   (paint.is === 'linear' && paint.every === undefined ? `linear-gradient(${Math.round(paint.angle * 100) / 100}deg, ${paint.stops.map(s => `${s.colour} ${percent(s.at)}`).join(', ')})`
@@ -61,7 +63,7 @@ export const gradientOf = (paint: Paint): string | undefined =>
 
 export function wornBy({ ground, edges, corners, shades, opacity, cuts, turn }: Look, ink: Ink): Style {
   const [a, b, c, d] = corners, sides = Object.entries(edges) as readonly (readonly [string, Edge])[], first = sides[0]?.[1], colour = ground.findLast(one => one.is === 'colour'), images = ground.flatMap(one => gradientOf(one) ?? [])
-  const same = sides.length === 4 && sides.every(([, e]) => e.width === first!.width && e.colour === first!.colour), cap = (side: string) => side[0]!.toUpperCase() + side.slice(1)
+  const same = isEven(edges), cap = (side: string) => side[0]!.toUpperCase() + side.slice(1)
   return {
     ...(colour?.is === 'colour' ? { backgroundColor: ink(colour.colour) } : {}), ...(images.length ? { backgroundImage: images.join(', ') } : {}),
     ...(same ? { borderWidth: first!.width, borderColor: ink(first!.colour) } : Object.fromEntries(sides.flatMap(([side, e]) => [[`border${cap(side)}Width`, e.width], [`border${cap(side)}Color`, ink(e.colour)]]))), ...(sides.some(([, e]) => e.dashed) ? { borderStyle: 'dashed' } : {}),

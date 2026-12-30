@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { nativeOf, phoneAmong, SWIFT } from '../src/carry/native.ts'
+import { laidOn, nativeOf, phoneAmong, SWIFT } from '../src/carry/native.ts'
 import { handed, SVG } from '../src/carry/pictures.ts'
 import { type Asset, dataUrl } from '../src/compose.ts'
 import { crew, PAGES } from '../src/crew.ts'
@@ -99,10 +99,9 @@ const assetsOf = async (page: string): Promise<ReadonlyMap<string, Asset>> => {
 async function build(name: string, page: string, sdk: string): Promise<App | undefined> {
   const html = await readFile(page, 'utf8'), assets = await assetsOf(page), job = { html, lang: 'ko', foundation: undefined, parts: [], assets, frames: [] }, to = join(out, name), folder = join(made, name, 'Design.app'), id = `design.${name}`
   await fetcher.bring(wantedBy([html], new Map()))
-  const layout = await hand.layout(job, PHONE), others: LayoutBox[] = [], was: Record<string, Areas> = { [PHONE.width]: areasIn(layout) }
-  for (const width of OTHER_WIDTHS) { const other = await hand.layout(job, { ...PHONE, width }); others.push(other); was[width] = areasIn(other) }
+  const laid = await laidOn(PHONE, frame => hand.layout(job, frame)), was: Record<string, Areas> = Object.fromEntries([PHONE.width, ...OTHER_WIDTHS].map((width, n) => [width, areasIn([laid.layout, ...laid.others][n]!)]))
   const { files, lost } = await nativeOf({
-    name, phone: { frame: PHONE, layout, others, fonts: withCustomFound(fonts, []) }, values: undefined, tells: true,
+    name, phone: { ...laid, fonts: withCustomFound(fonts, []) }, values: undefined, tells: true,
     pictures: new Map([...assets.values()].map(({ name: file, type, data }) => [dataUrl(type, data), file])),
     svgs: new Map([...assets.values()].flatMap(one => (one.type === SVG ? [[one.name, handed(one.name, one).data.toString()] as const] : []))),
   })

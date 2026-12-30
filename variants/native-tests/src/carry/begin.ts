@@ -52,7 +52,7 @@ function inApps(name: string, files: ReadonlySet<string>): string[] {
     fenced('swift', [`import ${moduleFor(name)}`, '', `${screen}()`]),
     `Every \`Button {}\` in \`swift/${screen}.swift\` still waits for what it does. A link is one of them, and \`screen.json\` has where it leads.`,
     '### In React Native',
-    `Put this folder into the app.${isDrawn ? ' Its drawings need `react-native-svg`.' : ''} The fonts are loaded once, before the first screen:`,
+    `Put this folder into the app. The page keeps clear of the bars of the phone with \`react-native-safe-area-context\`, which needs its \`SafeAreaProvider\` around the app.${isDrawn ? ' Its drawings need \`react-native-svg\`.' : ''} The fonts are loaded once, before the first screen:`,
     fenced('tsx', ["import { useFonts } from 'expo-font'", `import { ${screen} } from './${name}/react-native/${screen}'`, `import { fontFiles } from './${name}/react-native/theme'`, '', 'const [loaded] = useFonts(fontFiles)', `return loaded ? <${screen} /> : null`]),
   ]
 }

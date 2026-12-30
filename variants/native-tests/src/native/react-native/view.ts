@@ -1,17 +1,19 @@
 // Writes the code of a screen for React Native from its tree.
 import { type Code, indented, naming, number, typeFor } from '../code.ts'
 import { ungridded } from '../plain.ts'
-import { BARE, type Drawing, type Field, type Fit, type Free, isBare, isStack, leadOf, type Node, type Paint, type Run, type Screen, type Sides, type Stack, type Type, type Words } from '../screen.ts'
+import { BARE, type Drawing, type Edge, type Field, type Fit, type Free, isBare, isStack, leadOf, type Node, type Paint, type Run, type Screen, type Sides, type Stack, type Type, type Words } from '../screen.ts'
 import type { Miss } from '../styles.ts'
 import { comesAgain, drawnAgain } from './again.ts'
 import { element, nameFor, type Style, told, type Value, valued, worded } from './code.ts'
-import { type Ink, padded, type Place, roomOf, said, wornBy } from './style.ts'
+import { type Ink, isEven, padded, type Place, roomOf, said, wornBy } from './style.ts'
 
 /** What the code calls the things that stand beside it. */
 export interface Names {
   readonly ink: Ink
   /** None for words in a font of the system. */
   readonly face: (type: Type) => string | undefined
+  /** How high its font has a line by itself. */
+  readonly tall: (type: Type) => number
   readonly drawing: (drawing: Pick<Drawing, 'svg' | 'called' | 'means'>) => string
   readonly picture: (file: string) => Shown
   /** Whether every view has a name for a test. */
@@ -51,19 +53,29 @@ const apartFrom = (own: Style, around: Style): Style => ({
 /** React Native gives a picture the size of its file where its style does not say another. */
 const ofRoom = (room: Style): Style => ({ ...(room['width'] === undefined ? { width: 'auto' } : {}), ...(room['height'] === undefined ? { height: 'auto' } : {}), ...room })
 const hasRoom = (pad: Sides): boolean => PLACES.some(side => pad[side] !== 0)
+const COVERS: Style = { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }
+const hasShare = ({ from, node: { width, height } }: Free): boolean => width.is === 'part' || height.is === 'part' || PLACES.some(side => { const far = from[side]; return far !== undefined && 'part' in far })
+/** Letters that stand out of their lines by less than that look as they should. */
+const FAINT = 0.5
+/** More room above and below, which the margins take back. `isTold` is for a style that has both already where nothing else sets a margin. */
+function roomier(room: Style, by: number, isTold: boolean): Style {
+  const { marginTop, marginBottom, ...rest } = room, back = (margin: Value | undefined): Value => (typeof margin === 'number' ? margin - by : margin ?? -by), isPlain = marginTop === undefined && marginBottom === undefined
+  const sized = Object.fromEntries(Object.entries(rest).map(([key, value]) => [key, /^(?:height|minHeight|maxHeight)$/.test(key) && typeof value === 'number' ? value + 2 * by : value]))
+  return { ...sized, ...(isPlain ? (isTold ? {} : { marginVertical: -by }) : { ...(isTold && marginTop === undefined ? {} : { marginTop: back(marginTop) }), ...(isTold && marginBottom === undefined ? {} : { marginBottom: back(marginBottom) }) }) }
+}
 
-export function writeScreen({ body, over, under }: Screen, { ink, face, drawing, picture, tells }: Names, missAt: (node: Node) => Miss): Written {
+export function writeScreen({ body, over, under }: Screen, { ink, face, tall, drawing, picture, tells }: Names, missAt: (node: Node) => Miss): Written {
   const sheet = new Map<string, { readonly name: string; readonly code: Code }>(), parts: Part[] = [], uses = new Set<string>(), once = naming(), oncePart = naming()
   /** The whole of it needs no name of its own either. */
   const page = isStack(body) && body.kids.length === 1 ? body.kids[0] : body
   for (const name of TAKEN) oncePart(name)
   // Those around all of them.
-  for (const name of ['screen', 'canvas', 'below']) once(name)
+  for (const name of ['screen', 'canvas', 'below', 'held']) once(name)
   const use = (name: string): string => { uses.add(name); return name }
 
   /** `style={styles.title}`. Views that wear the same share it. */
-  const styled = (called: string, style: Style, set?: string): string | undefined => {
-    const all = [...(set === undefined ? [] : [`...${set}`]), ...Object.entries(style).map(([key, value]) => `${key}: ${valued(value)}`)], key = all.join(', '), known = sheet.get(key)
+  const styled = (called: string, style: Style, ...sets: readonly (string | undefined)[]): string | undefined => {
+    const all = [...sets.flatMap(set => (set === undefined ? [] : [`...${set}`])), ...Object.entries(style).map(([key, value]) => `${key}: ${valued(value)}`)], key = all.join(', '), known = sheet.get(key)
     if (!all.length) return undefined
     if (known) return `style={styles.${known.name}}`
     const name = once(called), line = `${name}: { ${key} },`
@@ -83,7 +95,8 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
     const font = face(type), size = number(type.size), line: Style = lead === undefined ? {} : { lineHeight: lead }
     return font === undefined ? { style: { fontSize: type.size, fontWeight: String(type.weight), ...line } } : { set: lead === undefined ? `run(${font}, ${size})` : `set(${font}, ${size}, ${number(lead)})`, style: {} }
   }
-  const textOf = (node: Words, room: Style, called: string, given: Given): Code => {
+  /** `isLevel` is for words that stand on one line with others. */
+  const textOf = (node: Words, room: Style, called: string, given: Given, isLevel: boolean): Code => {
     const { runs, align, straight, balanced, mostRows, byWord } = node, main = runs.reduce((a, b) => (b.text.length > a.text.length ? b : a)), isLined = runs.every(run => JSON.stringify(run.type.lined) === JSON.stringify(main.type.lined))
     // A line with some of the words is not taken back for the others.
     const around = letters(isLined ? main.type : { ...main.type, lined: undefined }, ink)
@@ -93,11 +106,14 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
       const own = styled(run === main ? 'words' : type.weight > main.type.weight ? 'strong' : to === undefined ? 'part' : 'link', style, by.set)
       return own === undefined && to === undefined ? [worded(text)] : element('Text', [own, to !== undefined && 'role="link"'], [worded(text)])
     }
-    const { set, style } = setBy(main.type, leadOf(runs)), all: Style = { ...style, ...around, ...(align === 'start' ? {} : { textAlign: align === 'center' ? 'center' : 'right' }), ...room }
+    // A line that stays alone can be as high as its letters. React Native leaves the room above words out when it looks for the line that they stand on.
+    const lead = leadOf(runs), high = Math.max(...runs.map(run => tall(run.type))), over = high - lead, isLow = over > FAINT, isAlone = straight || (isLevel && node.rows === 1), by = isAlone ? over / 2 : Math.ceil(over)
+    const { set, style } = setBy(main.type, isLow && isAlone ? high : lead), sets = [set, isLow && !isAlone && `lowered(${number(over)})`].filter(one => typeof one === 'string')
+    const all: Style = { ...style, ...around, ...(align === 'start' ? {} : { textAlign: align === 'center' ? 'center' : 'right' }), ...(isLow ? roomier(room, by, !isAlone) : room) }
     // More of them than one end where their author ends them.
     const rows = mostRows ?? (straight && !runs.some(run => run.text.includes('\n')) ? 1 : undefined), isKorean = byWord && !straight && runs.some(run => HANGUL.test(run.text))
     return element(use(isKorean ? 'Words' : 'Text'), [
-      styled(called, all, set), node.means.heading !== undefined && 'role="heading"', ...given, rows !== undefined && `numberOfLines={${rows}}`, rows !== undefined && mostRows === undefined && 'ellipsizeMode="clip"', balanced && 'textBreakStrategy="balanced"',
+      styled(called, all, ...sets), node.means.heading !== undefined && 'role="heading"', ...given, rows !== undefined && `numberOfLines={${rows}}`, rows !== undefined && mostRows === undefined && 'ellipsizeMode="clip"', balanced && 'textBreakStrategy="balanced"',
     ], runs.length === 1 ? [worded(runs[0]!.text)] : runs.flatMap(inside))
   }
   const faceOf = (type: Type): string => face(type) ?? `${type.weight}`
@@ -148,42 +164,54 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
     if (fit === 'repeat') once?.()
     return element(use('View'), given, element('SvgXml', [`xml={${one.xml}}`, 'width="100%"', 'height="100%"', `preserveAspectRatio="${KEEPS[fit === 'repeat' ? 'none' : fit]}"`]))
   }
-  /** What of its ground is a view of its own: a picture, what comes again, and what lies on one of them. */
-  const parted = <N extends Node>(node: N): { readonly node: N; readonly upper: readonly Paint[] } => {
-    const { ground } = node.look, lowest = ground.findLastIndex(paint => paint.is === 'picture' || paint.is === 'tiles' || comesAgain(paint))
-    return lowest < 0 ? { node, upper: [] } : { node: { ...node, look: { ...node.look, ground: ground.slice(lowest + 1) } }, upper: ground.slice(0, lowest + 1) }
+  /** What of its look is a view of its own: a picture, what comes again, what lies on one of them, and dashes that are not on every side. */
+  const parted = <N extends Node>(node: N): { readonly node: N; readonly upper: readonly Paint[]; readonly dashes: Code } => {
+    const { ground, edges } = node.look, lowest = ground.findLastIndex(paint => paint.is === 'picture' || paint.is === 'tiles' || comesAgain(paint)), dashed = isEven(edges) ? [] : PLACES.filter(side => edges[side]?.dashed)
+    if (lowest < 0 && !dashed.length) return { node, upper: [], dashes: [] }
+    // What it keeps free inside has room for them already.
+    const others = Object.fromEntries(Object.entries(edges).filter(([side]) => !dashed.some(one => one === side)))
+    return { node: { ...node, look: { ...node.look, ground: ground.slice(lowest + 1), edges: others } }, upper: ground.slice(0, lowest + 1), dashes: dashed.flatMap(side => dashesOf(side, edges[side]!)) }
+  }
+  /** iOS draws dashes only on a view that has them on every side, so one side is cut out of such a view. */
+  const dashesOf = (side: keyof Sides, { width, colour }: Edge): Code => {
+    const [long, ends] = side === 'top' || side === 'bottom' ? ['height', ['left', 'right']] as const : ['width', ['top', 'bottom']] as const, at = (px: number): Style => ({ position: 'absolute', [side]: 0, ...Object.fromEntries(ends.map(end => [end, px])) })
+    return element(use('View'), [styled('dashes', { ...at(0), [long]: width, overflow: 'hidden' })], element('View', [styled('dash', { ...at(-width), [long]: 4 * width, borderWidth: width, borderStyle: 'dashed', borderColor: ink(colour) })]))
   }
   const layersOf = (node: Node, upper: readonly Paint[]): Code => {
-    const { look: { corners, edges }, at } = node, covers: Style = { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }, round = corners.some(Boolean) ? wornBy({ ...BARE, corners }, ink) : {}
+    const { look: { corners, edges }, at } = node, round = corners.some(Boolean) ? wornBy({ ...BARE, corners }, ink) : {}
     // They lie inside its border.
     const edge = (side: keyof typeof edges) => edges[side]?.width ?? 0, inside = at && { w: at.w - edge('left') - edge('right'), h: at.h - edge('top') - edge('bottom') }
-    const pictured = (file: string, fit: Fit | 'repeat', once?: () => void) => shown(file, fit, [styled('ground', { ...covers, width: '100%', height: '100%', ...round }), 'aria-hidden'], once)
+    const pictured = (file: string, fit: Fit | 'repeat', once?: () => void) => shown(file, fit, [styled('ground', { ...COVERS, ...ofRoom({}), ...round }), 'aria-hidden'], once)
     return upper.toReversed().flatMap(paint => {
       if (paint.is === 'picture') return pictured(paint.picture, paint.fit)
       if (comesAgain(paint)) {
-        const svg = drawnAgain(paint.is === 'tiles' ? { ...paint, x: paint.x - edge('left'), y: paint.y - edge('top') } : paint, inside)
-        return element(use('View'), [styled('shade', { ...covers, ...round, ...(corners.some(Boolean) ? { overflow: 'hidden' } : {}) })], element('SvgXml', [`xml={${drawing({ svg, called: paint.is === 'tiles' ? 'tiles' : 'stripes', means: {} })}}`, 'width="100%"', 'height="100%"']))
+        const { svg, left, top } = drawnAgain(paint.is === 'tiles' ? { ...paint, x: paint.x - edge('left'), y: paint.y - edge('top') } : paint, inside), isShifted = left !== 0 || top !== 0
+        const shown = element('SvgXml', [`xml={${drawing({ svg, called: paint.is === 'tiles' ? 'tiles' : 'stripes', means: {} })}}`, 'width="100%"', 'height="100%"'])
+        return element(use('View'), [styled('shade', { ...COVERS, ...round, ...(corners.some(Boolean) || isShifted ? { overflow: 'hidden' } : {}) })], isShifted ? element('View', [styled('shifted', { ...COVERS, top, left })], shown) : shown)
       }
       if (paint.is === 'tiles') {
         if (paint.size && paint.of.is === 'picture') missAt(node)('a picture in tiles of a size', 'They are as large as its file.', 'approximated')
         return paint.of.is === 'picture' ? pictured(paint.of.picture, 'repeat', () => missAt(node)('a drawing laid in tiles', 'It is there once.', 'approximated')) : []
       }
-      return element(use('View'), [styled('shade', { ...covers, ...round, ...wornBy({ ...BARE, ground: [paint] }, ink) })])
+      return element(use('View'), [styled('shade', { ...COVERS, ...round, ...wornBy({ ...BARE, ground: [paint] }, ink) })])
     })
   }
 
   function viewOf(whole: Node, place: Place, at: Style = {}): Code {
     if (whole.is === 'grid') return viewOf(ungridded(whole, (what, say) => missAt(whole)(what, say, 'approximated')), place, at)
-    const { node, upper } = parted(whole), { look, pad, over: above, under: below, means } = node, room: Style = { ...at, ...roomOf(node, place) }, isPressed = means.button === true || means.link !== undefined
-    const beside: Beside | undefined = upper.length || above.length || below.length ? { behind: () => [...layersOf(node, upper), ...below.flatMap(one => freeOf(one, node))], above: () => above.flatMap(one => freeOf(one, node)) } : undefined
+    const { node, upper, dashes } = parted(whole), { look, pad, over: above, under: below, means } = node, room: Style = { ...at, ...roomOf(node, place) }, isPressed = means.button === true || means.link !== undefined
+    // React Native takes a share for one of the room inside `padding`, and a page for one of all of it.
+    const free = (some: readonly Free[]): Code => { const code = some.flatMap(one => freeOf(one, node)); return some.some(hasShare) && Object.keys(padded(node)).length ? element(use('View'), [styled('cover', { ...COVERS, pointerEvents: 'box-none' })], code) : code }
+    const beside: Beside | undefined = upper.length || dashes.length || above.length || below.length ? { behind: () => [...layersOf(node, upper), ...dashes, ...free(below)], above: () => free(above) } : undefined
+    const isLevel = place.in === 'row' && (node.self ?? place.across) === 'baseline'
     if (node.is === 'field') return fieldOf(node, room, beside)
-    if (node.is === 'words' && isBare(look) && !beside && !hasRoom(pad) && !isPressed && place.in !== 'free') return textOf(node, room, calledOf(node, means.heading ? 'heading' : 'text'), toldBy(node))
+    if (node.is === 'words' && isBare(look) && !beside && !hasRoom(pad) && !isPressed && place.in !== 'free') return textOf(node, room, calledOf(node, means.heading ? 'heading' : 'text'), toldBy(node), isLevel)
     if (node.is === 'picture' && node.picture !== undefined && !beside && !hasRoom(pad) && !isPressed) return shown(node.picture, node.fit, [styled(calledOf(node, 'picture'), { ...ofRoom(room), ...wornBy(look, ink) }), ...toldBy(node)])
     // The first thing in what opens and closes is its title, so nothing else can stand there with it.
     const folds = isStack(node) ? node.folds : undefined, isOpen = folds === 'open' && 'open', isFolding = folds !== undefined && !beside && !isPressed, isInside = folds !== undefined && !isFolding
     // Its own style comes before those of what it holds, as in the code.
     const head = isStack(node) && node.scrolls ? scrolled(node, room) : [styled(calledOf(node, USUAL[node.is]), { ...(isStack(node) && !isInside ? stackBy(node) : {}), ...(node.is === 'words' && node.down && (node.height.is !== 'hug' || node.least.height !== undefined) ? { justifyContent: said(node.down) } : {}), ...room, ...padded(node), ...wornBy(look, ink) }), isFolding && isOpen, ...toldBy(node)]
-    const behind = beside?.behind() ?? [], inside = isInside && isStack(node) ? element(use('Folds'), [styled('folds', stackBy(node)), isOpen], holds(node)) : holds(node)
+    const behind = beside?.behind() ?? [], inside = isInside && isStack(node) ? element(use('Folds'), [styled('folds', stackBy(node)), isOpen], holds(node, isLevel)) : holds(node, isLevel)
     const code = element(use(isPressed ? 'Pressable' : isStack(node) && node.scrolls ? 'ScrollView' : isFolding ? 'Folds' : 'View'), head, [...behind, ...inside, ...(beside?.above() ?? [])])
     if (code.length <= LONG || whole === body || whole === page) return code
     const name = oncePart(typeFor(node.called ?? node.is))
@@ -196,10 +224,10 @@ export function writeScreen({ body, over, under }: Screen, { ink, face, drawing,
     return ['horizontal', 'showsHorizontalScrollIndicator={false}', styled(name, { ...room, flexGrow: 0, ...wornBy(node.look, ink) }), inside, ...toldBy(node)]
   }
   /** What stands in a view of its own. */
-  function holds(node: Exclude<Node, { is: 'grid' | 'field' }>): Code {
+  function holds(node: Exclude<Node, { is: 'grid' | 'field' }>, isLevel: boolean): Code {
     switch (node.is) {
       case 'row': case 'column': return kidsOf(node)
-      case 'words': return textOf(node, {}, `${calledOf(node, 'box')}Words`, [])
+      case 'words': return textOf(node, {}, `${calledOf(node, 'box')}Words`, [], isLevel)
       case 'drawing': return element('SvgXml', [`xml={${drawing(node)}}`, 'width="100%"', 'height="100%"'])
       case 'picture': return node.picture === undefined ? [] : shown(node.picture, node.fit, [styled('fills', { width: '100%', height: '100%' })])
     }

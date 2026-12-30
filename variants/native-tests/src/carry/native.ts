@@ -12,6 +12,7 @@ import type { Screen } from '../native/screen.ts'
 import { swiftFiles } from '../native/swift/files.ts'
 import { SCREEN_JSON, screenOf } from '../native/tree.ts'
 import { dressed, type Names } from '../native/typeface.ts'
+import { OTHER_WIDTHS } from '../native/widths.ts'
 import type { Values } from '../values.ts'
 import { licenceFile } from './fonts.ts'
 import { endingsOf, handed, SVG } from './pictures.ts'
@@ -27,6 +28,12 @@ export function phoneAmong(frames: readonly Frame[]): Frame | undefined {
   const pages = frames.filter(frame => !frame.fixed), offOf = (frame: Frame) => Math.abs(frame.width - USUAL.width)
   if (frames.length && !pages.length) return undefined
   return pages.filter(frame => frame.width <= WIDEST && !frame.dark).toSorted((a, b) => offOf(a) - offOf(b))[0] ?? USUAL
+}
+
+/** The page on this phone, and on the others that tell what goes with the width. */
+export async function laidOn(frame: Frame, layout: (frame: Frame) => Promise<LayoutBox>): Promise<Pick<Phone, 'frame' | 'layout' | 'others'>> {
+  const [here, ...others] = await Promise.all([frame.width, ...OTHER_WIDTHS].map(width => layout({ ...frame, width })))
+  return { frame, layout: here!, others }
 }
 
 const COLOUR = /#[\da-f]{6}(?:[\da-f]{2})?\b/g, STEP = 1

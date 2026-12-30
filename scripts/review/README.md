@@ -69,16 +69,20 @@ stored, and `keeper_artifact_read` with `filter` reads the parts you need.
 ## Tracing a review wake
 
 An operator with access to the receiving MASC installation can follow a
-[review wake from its request run to the Keeper turns](../../docs/guides/keeper-review-wake.md).
-Use the **Keeper review wake request** run IDs from the PR's checks.
+[review wake from a GitHub webhook delivery to the Keeper turns](../../docs/guides/keeper-review-wake.md).
+Copy the `X-GitHub-Delivery` header or the delivery's `guid` from the
+[repository webhook](../../docs/guides/lane-webhooks.md#find-the-sender-for-a-pr-review-wake).
+The numeric delivery row ID is a separate identifier.
 
 ```sh
-python3 -I scripts/review/wake-trace.py OWNER/REPO N --run RUN_ID OTHER_RUN_ID \
+python3 -I scripts/review/wake-trace.py OWNER/REPO N --delivery GUID OTHER_GUID \
   --base-path /path/to/workspace --installation INSTALLATION --binding BINDING
 ```
 
 The read-only report groups formal GitHub reviews by commit and lists each
-receiving turn once, including the request IDs it took together. A missing
+receiving turn once, including the delivery IDs it took together. The command
+reads only PR and review data from GitHub. It matches the repository and PR
+IDs in locally retained bodies before using the received head SHA. A missing
 receipt can reflect retention. A completed turn alone cannot establish which
 session posted a review. Keep the output with the operator's private records.
 

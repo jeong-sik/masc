@@ -80,6 +80,7 @@ import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
 import { SettingsLink } from '../settings/settings-link'
 import { canRestoreFocus, deepestActiveElement } from '../../lib/focus-scope'
 import { isDismissEscape, isEditableTarget, isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
+import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { TASK_STATUS_COPY, NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 
@@ -1123,7 +1124,7 @@ export function TasksTab(props: TasksTabProps) {
       if (event.defaultPrevented || isImeComposing(event)) return
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
       if (isEditableTarget(event.target)) return
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (hasOpenModalDialog()) return
       if (filteredTasks.length === 0) return
 
       const currentIdx = selectedTask ? filteredTasks.findIndex((t) => t.id === selectedTask.id) : -1

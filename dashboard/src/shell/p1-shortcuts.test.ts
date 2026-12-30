@@ -746,4 +746,161 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     await waitFor(() => { expect(question()).not.toBeNull() })
     expect(currentRoute.peek().path).toBe('/lanes')
   }, 60_000)
+
+  it('blocks FastApprovalStrip shortcuts while a native <dialog open> is open and resumes after close', async () => {
+    const clock = stillClock()
+    const ws = activeWorkspaceId.peek()
+    pendingApprovals.value = [
+      {
+        approvalId: 'appr-dialog-guard',
+        keeper: 'alpha',
+        toolCallId: 'tc-dialog-guard',
+        tool: 'bash',
+        args: '{}',
+        question: 'run command?',
+        because: 'guard',
+        askedAt: 1_700_000_000,
+        timeoutSec: 600,
+        workspaceId: ws,
+        pushedToOperator: null,
+        viewerCanAnswer: true,
+        revision: 'r1',
+      },
+    ]
+
+    const view = render(html`
+      <div>
+        <${FastApprovalStrip} />
+        <dialog open=${true} data-testid="native-sheet">
+          <button type="button" data-testid="native-sheet-btn">확인</button>
+          <input type="text" data-testid="native-sheet-input" />
+        </dialog>
+      </div>
+    `)
+    await act(async () => { await Promise.resolve() })
+    clock.pass(1_000)
+
+    const dialogBtn = view.getByTestId('native-sheet-btn')
+    const dialogInput = view.getByTestId('native-sheet-input')
+
+    // Non-editable control inside a bare native <dialog open> must NOT decide a background approval.
+    dialogBtn.focus()
+    await act(async () => {
+      fireEvent.keyDown(dialogBtn, { key: 'y', code: 'KeyY' })
+      fireEvent.keyDown(dialogBtn, { key: 'n', code: 'KeyN' })
+      fireEvent.keyDown(dialogBtn, { key: 'Y', code: 'KeyY', shiftKey: true })
+      await Promise.resolve()
+    })
+    // Even Alt+N inside an input inside <dialog open> must NOT decide a background approval.
+    dialogInput.focus()
+    await act(async () => {
+      fireEvent.keyDown(dialogInput, { key: 'Dead', code: 'KeyN', altKey: true })
+      await Promise.resolve()
+    })
+    expect(submitMock).not.toHaveBeenCalled()
+
+    // Once the native <dialog> closes, FastApprovalStrip accepts the shortcut normally.
+    view.getByTestId('native-sheet').removeAttribute('open')
+    document.body.focus()
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Y', code: 'KeyY', shiftKey: true, bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(submitMock).toHaveBeenCalledTimes(1)
+    expect(submitMock).toHaveBeenLastCalledWith(expect.objectContaining({ approvalId: 'appr-dialog-guard' }), 'approve')
+  })
+
+  it('blocks App shell shortcuts and QuickPeekDrawer while a native <dialog open> is open', async () => {
+    resetShellStateForTests()
+    window.location.hash = '#/lanes'
+    resetRouterForTests('/lanes')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/health') {
+        return new Response(JSON.stringify({ version: '0.83.0' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({ error: 'unexpected' }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+    const drawerClose = vi.fn()
+
+    try {
+      let view!: ReturnType<typeof render>
+      await act(async () => {
+        view = render(html`
+          <div>
+            <${App} />
+            <${QuickPeekDrawer} open=${true} mode="push" title="Inspect" onClose=${drawerClose}>
+              <p>background drawer</p>
+            <//>
+            <dialog open=${true} data-testid="native-sheet">
+              <button type="button" data-testid="native-sheet-btn">확인</button>
+            </dialog>
+          </div>
+        `)
+        await Promise.resolve()
+      })
+
+      const dialogBtn = view.getByTestId('native-sheet-btn')
+      const drawer = view.getByRole('complementary', { name: 'Inspect' })
+      const widthBefore = drawer.getAttribute('data-wide')
+
+      // Bare native <dialog open> (without role/aria-modal) blocks App shortcuts and push QuickPeekDrawer.
+      dialogBtn.focus()
+      await act(async () => {
+        fireEvent.keyDown(dialogBtn, { key: '1', code: 'Digit1' })
+        fireEvent.keyDown(dialogBtn, { key: 'k', code: 'KeyK', metaKey: true })
+        fireEvent.keyDown(dialogBtn, { key: 'k', code: 'KeyK', ctrlKey: true })
+        fireEvent.keyDown(dialogBtn, { key: '?', code: 'Slash', shiftKey: true })
+        fireEvent.keyDown(dialogBtn, { key: 'z', code: 'KeyZ' })
+        fireEvent.keyDown(dialogBtn, { key: 'Escape', code: 'Escape' })
+        await Promise.resolve()
+      })
+
+      expect(currentRoute.peek().path).toBe('/lanes')
+      expect(commandPaletteOpen.peek()).toBe(false)
+      expect(shortcutHelpOpen.peek()).toBe(false)
+      expect(drawerClose).not.toHaveBeenCalled()
+      expect(drawer.getAttribute('data-wide')).toBe(widthBefore)
+
+      // Overlay QuickPeekDrawer (which is itself role="dialog" aria-modal="true") still yields
+      // to a foreground <dialog open>, then self-dismisses once the <dialog> closes.
+      const overlayClose = vi.fn()
+      view.rerender(html`
+        <div>
+          <${QuickPeekDrawer} open=${true} mode="overlay" title="Inspect Overlay" onClose=${overlayClose}>
+            <p>overlay drawer</p>
+          <//>
+          <dialog open=${true} data-testid="native-sheet">
+            <button type="button" data-testid="native-sheet-btn">확인</button>
+          </dialog>
+        </div>
+      `)
+      const overlayDrawer = view.getByRole('dialog', { name: 'Inspect Overlay' })
+      const overlayWidthBefore = overlayDrawer.getAttribute('data-wide')
+      await act(async () => {
+        fireEvent.keyDown(overlayDrawer, { key: 'z', code: 'KeyZ' })
+        fireEvent.keyDown(overlayDrawer, { key: 'Escape', code: 'Escape' })
+        await Promise.resolve()
+      })
+      expect(overlayClose).not.toHaveBeenCalled()
+      expect(overlayDrawer.getAttribute('data-wide')).toBe(overlayWidthBefore)
+
+      view.getByTestId('native-sheet').removeAttribute('open')
+      await act(async () => {
+        fireEvent.keyDown(overlayDrawer, { key: 'Escape', code: 'Escape' })
+        await Promise.resolve()
+      })
+      expect(overlayClose).toHaveBeenCalledTimes(1)
+    } finally {
+      fetchSpy.mockRestore()
+      cleanup()
+      resetShellStateForTests()
+    }
+  })
 })

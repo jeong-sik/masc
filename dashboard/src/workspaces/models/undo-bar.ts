@@ -4,6 +4,7 @@ import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 import { html } from '../../lib/html'
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
 import { isNonEditableKeyCode, isShiftedNonEditableKeyCode, preventRepeatedEnter } from '../../lib/keyboard'
+import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import { ShellIcon } from '../../shell/icons'
 import { dropsSaid } from './context-drop'
 import type { ModelSettings } from './model-types'
@@ -216,8 +217,8 @@ function wayFor(event: KeyboardEvent): Way | null {
 
 /** Whether a key is for what is open over the screen, as it is for the other keys of the app. */
 const isForWhatIsOpen = ({ target }: KeyboardEvent): boolean =>
-  document.querySelector('[role="dialog"][aria-modal="true"]') !== null
-  || (target instanceof Element && target.closest('[role="menu"], [role="listbox"], [role="dialog"]') !== null)
+  hasOpenModalDialog()
+  || (target instanceof Element && target.closest('[role="menu"], [role="listbox"], [role="dialog"], dialog[open]') !== null)
 
 /** `hasWays`: the head of the screen keeps the buttons. Without them the keys go with the line, as nothing else says what they would do. */
 export function UndoBar({ hasWays = false }: { readonly hasWays?: boolean }) {

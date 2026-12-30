@@ -12,8 +12,22 @@ export const KBD_INTERACTIVE_ENTER_SELECTOR =
 export const KBD_NAV_CONTAINER_SELECTOR =
   'form, [role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
 
-export function hasOpenModalDialog(doc: Document | undefined = typeof document !== 'undefined' ? document : undefined): boolean {
-  return doc !== undefined && doc.querySelector('[role="dialog"][aria-modal="true"], dialog[open]') !== null
+export const MODAL_DIALOG_SELECTOR = '[role="dialog"][aria-modal="true"], dialog[open]'
+
+export function openModalDialogs(
+  doc: Document | undefined = typeof document !== 'undefined' ? document : undefined,
+): readonly Element[] {
+  return doc === undefined ? [] : Array.from(doc.querySelectorAll(MODAL_DIALOG_SELECTOR))
+}
+
+export function hasOpenModalDialog(
+  doc: Document | undefined = typeof document !== 'undefined' ? document : undefined,
+  options?: { readonly excluding?: Element | null },
+): boolean {
+  if (doc === undefined) return false
+  const excluded = options?.excluding
+  if (excluded == null) return doc.querySelector(MODAL_DIALOG_SELECTOR) !== null
+  return openModalDialogs(doc).some((el) => el !== excluded)
 }
 
 export interface ListShortcutGuardOptions {

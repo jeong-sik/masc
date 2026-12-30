@@ -21,6 +21,7 @@ import {
 import { KeeperBadge } from '../components/keeper-badge'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../lib/copy'
 import { isDismissEscape, isEditableTarget, preventRepeatedEnter } from '../lib/keyboard'
+import { hasOpenModalDialog } from '../lib/list-keyboard-shortcuts'
 import { useSettled } from '../lib/settled-press'
 import {
   activeWorkspaceId,
@@ -121,7 +122,7 @@ export function FastApprovalStrip(): ReactElement | null {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       if (commandPaletteOpen.peek() || mobileMoreOpen.peek()) return
-      if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (hasOpenModalDialog()) return
       if (event.metaKey || event.ctrlKey) return
       const codeKey =
         event.code === 'KeyY' ? 'y'

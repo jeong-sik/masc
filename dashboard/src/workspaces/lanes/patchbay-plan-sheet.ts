@@ -1,10 +1,11 @@
 /** Each conversation is tied to one editor base and personal runtime.
  * The rack owns the draft and all writes. */
 import { Sparkles } from 'lucide-react'
-import { useEffect, useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { isEpochCurrent } from '../../core/auth'
 import { accessLost, type ApiError } from '../../core/transport'
 import { html } from '../../lib/html'
+import { isDismissEscape } from '../../lib/keyboard'
 import { PATCH_SLUG_MAX_LEN, validatePatchSlug } from '../../lib/patchbay-slug'
 import { useFocusScope } from '../../lib/use-focus-scope'
 import { useOneWrite } from '../../lib/use-request'
@@ -277,8 +278,16 @@ function PlanSheet(props: SheetProps) {
     close(null)
   }
 
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDialogElement>) => {
+    if (!isDismissEscape(event)) return
+    event.stopPropagation()
+    event.preventDefault()
+    if (!event.repeat) pause()
+  }
+
   return html`
-    <dialog ref=${dialog} className="pb-sheet-backdrop" aria-label="AI로 연결"
+    <dialog ref=${dialog} className="pb-sheet-backdrop" role="dialog" aria-modal="true" aria-label="AI로 연결"
+      onKeyDown=${onKeyDown}
       onCancel=${(event: SyntheticEvent) => { event.preventDefault(); pause() }}>
       <div className="pb-role-sheet pb-plan-sheet" ref=${panel} tabIndex=${-1}>
         <header>

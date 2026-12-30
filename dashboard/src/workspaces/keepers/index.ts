@@ -78,6 +78,7 @@ import { connectorTimeline } from './connector-timeline-entry'
 import { useKeeperIdentityConnections } from './keeper-identity-connections'
 import type { KeeperOwnership, KeeperRosterItem } from './types'
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import './keepers.css'
 import './keeper-ux.css'
 import { ROUTE, keeperPath } from '../../routes/paths'
@@ -350,7 +351,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       if (event.code !== 'KeyB') return
       if (isEditableTarget(event.target)) return
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (hasOpenModalDialog()) return
       event.preventDefault()
       toggleRosterCollapsed()
     }

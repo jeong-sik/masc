@@ -479,3 +479,29 @@ it('does not publish a broken current reference as an empty constitution', async
   fireEvent.click(screen.getByRole('button', { name: '원장 다시 읽기' }))
   await screen.findByRole('link', { name: /dew/ })
 })
+
+it('ignores IME Escape in the contents drawer and stops Escape propagation while restoring focus', async () => {
+  fixture()
+  read()
+  await screen.findByRole('link', { name: /dew/ })
+  const contents = screen.getByRole('button', { name: '목차' })
+  fireEvent.click(contents)
+  const search = screen.getByRole('searchbox', { name: '조항 찾기' })
+  const windowKey = vi.fn()
+  window.addEventListener('keydown', windowKey)
+  try {
+    fireEvent.keyDown(search, { key: 'Escape', isComposing: true })
+    expect(screen.queryByRole('searchbox', { name: '조항 찾기' })).not.toBeNull()
+
+    fireEvent.keyDown(search, { key: 'Escape', keyCode: 229 })
+    expect(screen.queryByRole('searchbox', { name: '조항 찾기' })).not.toBeNull()
+
+    windowKey.mockClear()
+    fireEvent.keyDown(search, { key: 'Escape' })
+    expect(screen.queryByRole('searchbox', { name: '조항 찾기' })).toBeNull()
+    expect(document.activeElement).toBe(contents)
+    expect(windowKey).not.toHaveBeenCalled()
+  } finally {
+    window.removeEventListener('keydown', windowKey)
+  }
+})

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { h } from '../../lib/html'
@@ -11,6 +11,7 @@ import { goalPlan, reviewedConnections, type Proposal } from './patchbay-plan'
 import { PatchPlanAction, type PlanActionProps } from './patchbay-plan-sheet'
 import { readPlanAnswer, readPlanRuntimes, readReviewedSelection, type PatchPlanner, type PlanAnswer, type ReviewedSelection } from '../../api/patchbay-plan-wire'
 import { PatchbayRack } from './patchbay-rack'
+import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
 import { clonePatch } from './patchbay-rack-helpers'
 import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 
@@ -965,5 +966,46 @@ describe('planning a patch', () => {
     expect(() => readPlanAnswer({ ...wire, since_previous: { added: [], removed: [] } })).toThrow()
     expect(() => readPlanAnswer({ ...proposal })).toThrow()
     expect(readPlanAnswer({ kind: 'reply', message: '확인' })).toEqual({ kind: 'reply', message: '확인' })
+  })
+
+  it('keeps PatchbayWebhooksDrawer open when Escape dismisses PlanSheet above it and ignores IME Escape', async () => {
+    const onDrawerClose = vi.fn()
+    const props = inputs()
+    const view = render(h('div', null,
+      h(PatchbayWebhooksDrawer, {
+        open: true,
+        declarations: [],
+        loading: false,
+        error: null,
+        selectedInstallationId: null,
+        onSelectInstallation: vi.fn(),
+        onClose: onDrawerClose,
+        onRefreshAll: vi.fn(),
+      }),
+      h(PatchPlanAction, props),
+    ))
+
+    await act(async () => { fireEvent.click(view.getByTestId('pb-plan-open')) })
+    const dialog = view.getByRole('dialog', { name: 'AI로 연결' })
+    expect(dialog.tagName).toBe('DIALOG')
+    expect(dialog.hasAttribute('open')).toBe(true)
+    expect(dialog.getAttribute('aria-modal')).toBe('true')
+
+    // Korean IME Escape (isComposing and legacy keyCode 229) must close neither PlanSheet nor the drawer.
+    const imeEsc = createEvent.keyDown(dialog, { key: 'Escape', isComposing: true })
+    await act(async () => { fireEvent(dialog, imeEsc) })
+    const legacyImeEsc = createEvent.keyDown(dialog, { key: 'Escape', keyCode: 229 })
+    await act(async () => { fireEvent(dialog, legacyImeEsc) })
+    expect(view.queryByRole('dialog', { name: 'AI로 연결' })).not.toBeNull()
+    expect(onDrawerClose).not.toHaveBeenCalled()
+
+    // Normal Escape closes only PlanSheet and stops propagation so PatchbayWebhooksDrawer stays open.
+    await act(async () => { fireEvent.keyDown(dialog, { key: 'Escape' }) })
+    expect(view.queryByRole('dialog', { name: 'AI로 연결' })).toBeNull()
+    expect(onDrawerClose).not.toHaveBeenCalled()
+
+    // Next Escape with no foreground modal dialog closes PatchbayWebhooksDrawer.
+    await act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }) })
+    expect(onDrawerClose).toHaveBeenCalledTimes(1)
   })
 })

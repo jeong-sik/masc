@@ -18,6 +18,7 @@ import { useFocusScope } from '../lib/use-focus-scope'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
 import { NAV_ACCESS_COPY, currentUiLang, resolveCopy, tCommon } from '../lib/copy'
 import { focusNavigationControl } from '../lib/keyboard'
+import { hasOpenModalDialog } from '../lib/list-keyboard-shortcuts'
 import {
   WORKSPACE_NAV,
   currentRoute,
@@ -61,12 +62,7 @@ export function MobileNav(): ReactElement {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') {
-        if (typeof document !== 'undefined') {
-          const otherModalOpen = Array.from(
-            document.querySelectorAll('[role="dialog"][aria-modal="true"]'),
-          ).some((el) => el !== sheetRef.current)
-          if (otherModalOpen) return
-        }
+        if (hasOpenModalDialog(undefined, { excluding: sheetRef.current })) return
         event.preventDefault()
         event.stopPropagation()
         mobileMoreOpen.value = false

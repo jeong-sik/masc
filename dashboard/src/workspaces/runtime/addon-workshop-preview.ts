@@ -1,7 +1,9 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SyntheticEvent } from 'react'
 import { PageFrame } from '../../components/common/page-frame'
 import { authSession, canManageWorkspaceContent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
+import { isDismissEscape } from '../../lib/keyboard'
+import { useFocusScope } from '../../lib/use-focus-scope'
 import { callOperator, currentAdmin } from './addon-operator'
 import { MAX_PREVIEW_BASE64, previewSchema, type Progress, type WorkshopDelivery, type WorkshopRun } from './addon-workshop-model'
 import type { QuestionTarget } from './addon-workshop-request'
@@ -20,7 +22,7 @@ const messages = {
 
 interface Selection { run: string; revision: string; worker: string; views?: number }
 type Result = { document: string } | keyof typeof messages
-const Open = createContext<((run: string, revision: string, views?: number) => void) | null>(null)
+const Open = createContext<((run: string, revision: string, views?: number, opener?: HTMLElement | null) => void) | null>(null)
 
 export function WorkshopDeliverySteps({ delivery, failed, closed }: { delivery: WorkshopDelivery; failed: boolean; closed: boolean }) {
   const { page, gate, review, upload } = delivery
@@ -45,13 +47,15 @@ export function OriginalPreview({ progress, run }: { progress: Progress; run: st
   const open = useContext(Open)
   const { preview, views } = progress
   return open && preview ? html`<button className="lw-link" type="button" aria-haspopup="dialog"
-    onClick=${() => open(run, preview, views)}>원안 미리보기</button>` : null
+    onClick=${(event: ReactMouseEvent<HTMLButtonElement>) => open(run, preview, views, event.currentTarget)}>원안 미리보기</button>` : null
 }
 
 export function WorkshopLinks({ progress, run }: { progress: Progress; run: string | null }) {
   const open = useContext(Open)
   const { preview, delivery, href } = progress
-  const read = run && preview && open ? () => open(run, preview, progress.views) : null
+  const read = run && preview && open
+    ? (event: ReactMouseEvent<HTMLButtonElement>) => open(run, preview, progress.views, event.currentTarget)
+    : null
   if (!read && !delivery?.job && !delivery?.serviceRun && !href) return null
   return html`<div className="lw-links">
     ${read && html`<button type="button" className="btn-primary" aria-haspopup="dialog" onClick=${read}>
@@ -99,17 +103,31 @@ async function readPreview(target: QuestionTarget, { run, revision, views }: Sel
   } catch { return 'invalid' }
 }
 
-function PageDialog({ target, selection, close }: { target: QuestionTarget; selection: Selection; close: () => void }) {
+function PageDialog({ target, selection, close: unmount, focusAfter }: {
+  target: QuestionTarget
+  selection: Selection
+  close: () => void
+  focusAfter: () => HTMLElement | null
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const focusAfterRef = useRef(focusAfter)
+  focusAfterRef.current = focusAfter
   const [result, setResult] = useState<Result | null>(null)
   const [phone, setPhone] = useState(false)
   const [index, setIndex] = useState(0)
   const allowed = useCallback(() => currentAdmin(target.epoch), [target.epoch])
   const failed = useCallback(() => setResult('unavailable'), [])
+  useFocusScope({ containerRef: dialog, active: true, initialFocus: 'container', restoreFocus: false })
   useLayoutEffect(() => {
     const box = dialog.current!
     box.showModal()
-    return () => box.close()
+    return () => {
+      box.close()
+      const opener = focusAfterRef.current()
+      if (document.activeElement === document.body && opener?.isConnected) {
+        opener.focus({ preventScroll: true })
+      }
+    }
   }, [])
   useLayoutEffect(() => {
     setResult(null)
@@ -120,8 +138,22 @@ function PageDialog({ target, selection, close }: { target: QuestionTarget; sele
     void readPreview(target, selection, index, controller.signal).then(finish, () => finish('unavailable'))
     return () => controller.abort()
   }, [selection, index])
+  const close = () => {
+    dialog.current?.close()
+    const opener = focusAfterRef.current()
+    if (opener?.isConnected) opener.focus({ preventScroll: true })
+    unmount()
+  }
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDialogElement>) => {
+    if (!isDismissEscape(event)) return
+    event.stopPropagation()
+    event.preventDefault()
+    if (!event.repeat) close()
+  }
   return html`
-    <dialog className="lw-preview" aria-label="페이지 미리보기" ref=${dialog} onCancel=${close}>
+    <dialog className="lw-preview" role="dialog" aria-modal="true" aria-label="페이지 미리보기"
+      tabIndex=${-1} ref=${dialog} onKeyDown=${onKeyDown}
+      onCancel=${(event: SyntheticEvent) => { event.preventDefault(); close() }}>
       <div className="lw-preview-head">
         <b>전체 페이지 미리보기</b>
         ${selection.views && selection.views > 1 && html`
@@ -152,14 +184,21 @@ export function WorkshopPreviews({ target, runs, current, progress, children }: 
   target: QuestionTarget; runs: readonly WorkshopRun[]; current: string | null; progress: Progress | null; children: ReactNode
 }) {
   const [selection, select] = useState<Selection | null>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
   const { epoch, instance } = target
   const admin = sessionEpoch.value === epoch && canManageWorkspaceContent(authSession.value) && currentAdmin(epoch) && isServingWorker(instance)
-  const open = admin ? (run: string, revision: string, views?: number) => select({ run, revision, views, worker: instance.run_id }) : null
+  const open = admin
+    ? (run: string, revision: string, views?: number, opener?: HTMLElement | null) => {
+        openerRef.current = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+        select({ run, revision, views, worker: instance.run_id })
+      }
+    : null
   const visible = selection?.run === current ? progress : runs.find(r => r.id === selection?.run)?.progress
   const valid = admin && selection && selection.worker === instance.run_id && selection.revision === visible?.preview && selection.views === visible.views
   useLayoutEffect(() => { if (selection && !valid) select(null) }, [selection, valid])
   return html`<${Open.Provider} value=${open}>
     ${children}
-    ${valid && html`<${PageDialog} key=${JSON.stringify(selection)} target=${target} selection=${selection} close=${() => select(null)} />`}
+    ${valid && html`<${PageDialog} key=${JSON.stringify(selection)} target=${target} selection=${selection}
+      close=${() => select(null)} focusAfter=${() => openerRef.current} />`}
   <//>`
 }

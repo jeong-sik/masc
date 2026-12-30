@@ -15,6 +15,7 @@ import { resourceCache, type FetchReason } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { routedScheduleScope, schedulesRoute, type ScheduleViewScope } from '../../routes/work-tasks-view'
 import type { WorkspaceViewProps } from '../types'
@@ -494,7 +495,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
       if (event.defaultPrevented || isImeComposing(event)) return
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
       if (isEditableTarget(event.target)) return
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (hasOpenModalDialog()) return
       if (filteredRows.length === 0) return
 
       const currentIdx = selectedSchedule ? filteredRows.findIndex((s) => matches(s, selectedSchedule)) : -1

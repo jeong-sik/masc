@@ -21,6 +21,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { isImeComposing, isUnmodifiedKeyDown } from '../../lib/keyboard'
+import { openModalDialogs } from '../../lib/list-keyboard-shortcuts'
 import { positionPopover } from './position-popover'
 
 export interface PopoverMenuItem {
@@ -138,10 +139,10 @@ export function PopoverMenu(props: PopoverMenuProps): ReactElement {
       if (event.key === 'Escape') {
         const owner = event.target instanceof Element ? event.target.closest('.pm-popover') : null
         if (owner && owner !== popoverRef.current && event.target !== triggerRef.current) return
-        const activeModal = typeof document !== 'undefined'
-          ? document.querySelector('[role="dialog"][aria-modal="true"]')
-          : null
-        if (activeModal && (!wrapRef.current || !activeModal.contains(wrapRef.current))) {
+        const blockedByModal = openModalDialogs().some(
+          (modal) => !wrapRef.current || !modal.contains(wrapRef.current),
+        )
+        if (blockedByModal) {
           return
         }
         event.preventDefault()

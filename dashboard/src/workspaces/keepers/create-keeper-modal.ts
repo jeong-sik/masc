@@ -1,6 +1,7 @@
 import { useBackdropPress } from '../../lib/backdrop-press'
 import { configFieldChoiceWord } from '../../lib/config-choice-words'
 import { html } from '../../lib/html'
+import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import {
   useEffect,
   useId,
@@ -242,12 +243,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') {
-        if (typeof document !== 'undefined') {
-          const otherModalOpen = Array.from(
-            document.querySelectorAll('[role="dialog"][aria-modal="true"]'),
-          ).some((el) => el !== modalRef.current)
-          if (otherModalOpen) return
-        }
+        if (hasOpenModalDialog(undefined, { excluding: modalRef.current })) return
         event.preventDefault()
         event.stopPropagation()
         onCloseRef.current()

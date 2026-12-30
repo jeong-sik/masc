@@ -1,7 +1,8 @@
-import { useRef, useState, type SyntheticEvent } from 'react'
+import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { isEpochCurrent } from '../../../core/auth'
 import type { Rehearse } from '../../../api/patchbay-plan-wire'
 import { html } from '../../../lib/html'
+import { isDismissEscape } from '../../../lib/keyboard'
 import { useFocusScope } from '../../../lib/use-focus-scope'
 import { renderPatchToml, type PatchbayPatch, type PatchbaySnapshot } from '../../../patchbay/patchbay-model'
 import { useDialogWhileMounted } from '../patchbay-dialog'
@@ -71,7 +72,13 @@ export function RecipeSheet(props: RecipeSheetProps) {
     props.apply(patch, append)
   }
   return html`
-    <dialog ref=${dialog} className="pb-sheet-backdrop" aria-label="업무 조합"
+    <dialog ref=${dialog} className="pb-sheet-backdrop" role="dialog" aria-modal="true" aria-label="업무 조합"
+      onKeyDown=${(event: ReactKeyboardEvent<HTMLDialogElement>) => {
+        if (!isDismissEscape(event)) return
+        event.stopPropagation()
+        event.preventDefault()
+        if (!event.repeat) props.close()
+      }}
       onCancel=${(event: SyntheticEvent) => { event.preventDefault(); props.close() }}>
       <div ref=${panel} className="pb-recipe-panel" tabIndex=${-1}>
         <${RecipeBrowser} inventory=${props.snapshot} base=${base} taken=${taken} initialId=${props.initialId}

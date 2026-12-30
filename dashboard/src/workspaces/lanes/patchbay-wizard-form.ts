@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent as Reac
 import { ArrowLeft, ChevronDown, ChevronRight, Eye, EyeOff, KeyRound, RefreshCw, Sparkles } from 'lucide-react'
 import { html } from '../../lib/html'
 import { isDismissEscape, isImeComposing } from '../../lib/keyboard'
+import { useForgetOnPageHide } from '../../lib/page-hide'
 import { needsWebhookKey, WEBHOOK_PROTOCOL_INFO, webhookGuide, type WebhookDeclarationInventory } from '../runtime/addon-webhooks'
 import type { ConditionDraft } from '../runtime/webhook-condition'
 import { WebhookConditionEditor } from '../runtime/webhook-condition-editor'
@@ -27,7 +28,7 @@ import {
   type WizardInventory,
   type WizardTarget,
 } from './patchbay-wizard-draft'
-import { handleRadioGroupKeyDown, RadioChip, ToggleChip, useForgetOnPageHide, WizardSteps, WizardWireStage } from './patchbay-wizard-parts'
+import { handleRadioGroupKeyDown, RadioChip, ToggleChip, WizardSteps, WizardWireStage } from './patchbay-wizard-parts'
 import { wiringLabel, type WizardPatchTarget } from './patchbay-wizard-wire'
 
 const NEW_INSTALLATION = '__create_new__'

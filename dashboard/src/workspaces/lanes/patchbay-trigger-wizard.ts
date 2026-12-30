@@ -11,6 +11,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
+import { useForgetOnPageHide } from '../../lib/page-hide'
 import { useOneWrite } from '../../lib/use-request'
 import type { WebhookDeclarationInventory, WebhookInventoryRead, WebhookSource } from '../runtime/addon-webhooks'
 import { WIZARD_TRIGGER_CHOICES, type WizardCategory, type WizardTriggerChoice } from '../runtime/addon-trigger-choices'
@@ -30,7 +31,7 @@ import {
   type WizardSurroundings,
 } from './patchbay-wizard-connect'
 import { draftForTicket, keepTriggerTicket, makeTriggerTicket, observeTriggerTicket, readTriggerTicket, triggerTicketKey, type WriteTicket } from './patchbay-wizard-write-ticket'
-import { useForgetOnPageHide, WizardSteps } from './patchbay-wizard-parts'
+import { WizardSteps } from './patchbay-wizard-parts'
 import { WizardDone } from './patchbay-wizard-done'
 import {
   defaultTarget,

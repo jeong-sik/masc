@@ -951,6 +951,125 @@ describe('DiscordConnectorSection', () => {
     expect(view.queryByTestId('discord-credential-card')).toBeNull()
     expect(view.queryByTestId('discord-token-form')).toBeNull()
   })
+
+  it('refreshes on DELETE 503, blocks Escape while deleting, restores focus on delete error, links input a11y, and wipes unsent token on pagehide', async () => {
+    let deleteResolve!: (res: Response) => void
+    let deleteMode: 'hang' | '503' = '503'
+    let postStatus = 500
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        if (deleteMode === '503') {
+          return jsonResponse({ ok: false, error: 'reload failed after delete' }, 503)
+        }
+        return new Promise<Response>((resolve) => {
+          deleteResolve = resolve
+        })
+      }
+      if (init?.method === 'POST') {
+        return jsonResponse({ ok: false, error: 'backend unavailable' }, postStatus)
+      }
+      return jsonResponse({ ok: true }, 200)
+    }) as typeof fetch
+
+    const onMutated = vi.fn()
+    const parentKeyDown = vi.fn()
+    const renderSection = (row: GateConnectorRow) => html`
+      <div onKeyDown=${parentKeyDown}>
+        <${DiscordConnectorSection}
+          row=${row}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      </div>
+    `
+    const view = render(renderSection(sampleDiscordRow({ credential_source: 'file' })))
+
+    // DELETE 503 (file deleted, reload failed) must call onMutated, close confirm bar, and surface alert;
+    // when parent refreshes to credential_source='none', the newly mounted empty input must NOT carry
+    // aria-invalid or aria-describedby pointing to the delete error (and missing delete btn is handled cleanly).
+    fireEvent.click(view.getByTestId('discord-token-delete-btn'))
+    fireEvent.click(view.getByTestId('discord-token-delete-confirm'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(view.queryByTestId('discord-token-delete-confirm-bar')).toBeNull()
+    const alert503 = view.getByTestId('discord-token-feedback')
+    expect(alert503.getAttribute('role')).toBe('alert')
+
+    const base = sampleDiscordRow()
+    view.rerender(renderSection({
+      ...base,
+      status: 'disconnected',
+      credential_source: 'none',
+      gateway: { ...base.gateway!, bot_token_present: false, gateway_state: 'disconnected' },
+    }))
+    expect(view.queryByTestId('discord-token-delete-btn')).toBeNull()
+    const freshInput = view.getByTestId('discord-bot-token-input') as HTMLInputElement
+    expect(freshInput.value).toBe('')
+    expect(freshInput.getAttribute('aria-invalid')).toBeNull()
+    expect(freshInput.getAttribute('aria-describedby')).toBeNull()
+
+    // POST server error (500 / 503) links aria-describedby to the alert WITHOUT setting aria-invalid="true".
+    fireEvent.change(freshInput, { target: { value: 'valid-discord-token-001' } })
+    fireEvent.submit(view.getByTestId('discord-token-form'))
+    const postErr = await view.findByTestId('discord-token-feedback')
+    expect(postErr.getAttribute('role')).toBe('alert')
+    expect(freshInput.getAttribute('aria-invalid')).toBeNull()
+    expect(freshInput.getAttribute('aria-describedby')).toBe(postErr.id)
+
+    // Restore file-backed state for busy Escape and failed DELETE focus restoration checks.
+    view.rerender(renderSection(sampleDiscordRow({ credential_source: 'file' })))
+
+    // Escape while DELETE is in flight stops propagation without closing the confirm bar;
+    // failed DELETE closes confirm bar and restores focus to the delete button.
+    deleteMode = 'hang'
+    fireEvent.click(view.getByTestId('discord-token-delete-btn'))
+    const confirmBar = view.getByTestId('discord-token-delete-confirm-bar')
+    fireEvent.click(view.getByTestId('discord-token-delete-confirm'))
+    fireEvent.keyDown(confirmBar, { key: 'Escape' })
+    expect(parentKeyDown).not.toHaveBeenCalled()
+    expect(view.getByTestId('discord-token-delete-confirm-bar')).toBeTruthy()
+
+    await act(async () => {
+      deleteResolve(jsonResponse({ ok: false, error: 'disk busy' }, 500))
+    })
+    await waitFor(() => expect(view.queryByTestId('discord-token-delete-confirm-bar')).toBeNull())
+    expect(view.getByTestId('discord-token-feedback').getAttribute('role')).toBe('alert')
+    expect(document.activeElement).toBe(view.getByTestId('discord-token-delete-btn'))
+    expect(onMutated).toHaveBeenCalledTimes(1)
+
+    // Local whitespace input error sets aria-invalid="true" + aria-describedby; typing clears prior alert; pagehide wipes unsent token.
+    fireEvent.click(view.getByTestId('discord-token-rotate-toggle'))
+    const input = view.getByTestId('discord-bot-token-input') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'has space' } })
+    fireEvent.submit(view.getByTestId('discord-token-form'))
+    const errFeedback = await view.findByTestId('discord-token-feedback')
+    expect(errFeedback.id).toBeTruthy()
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(input.getAttribute('aria-describedby')).toBe(errFeedback.id)
+
+    // POST 503 clears input + triggers onMutated, linking aria-describedby without aria-invalid="true".
+    postStatus = 503
+    fireEvent.change(input, { target: { value: 'valid-rotate-token' } })
+    expect(view.queryByTestId('discord-token-feedback')).toBeNull()
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+    expect(input.getAttribute('aria-describedby')).toBeNull()
+
+    fireEvent.submit(view.getByTestId('discord-token-form'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
+    const post503Err = view.getByTestId('discord-token-feedback')
+    expect(post503Err.getAttribute('role')).toBe('alert')
+    expect(input.value).toBe('')
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+    expect(input.getAttribute('aria-describedby')).toBe(post503Err.id)
+
+    fireEvent.change(input, { target: { value: 'unsent-discord-token' } })
+    expect(view.queryByTestId('discord-token-feedback')).toBeNull()
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    expect(input.value).toBe('')
+  })
 })
 
 describe('SimpleConnectorSection', () => {
@@ -1450,6 +1569,119 @@ describe('SimpleConnectorSection', () => {
     expect(view.queryByTestId('telegram-credential-card')).toBeNull()
     expect(view.queryByTestId('telegram-token-form')).toBeNull()
     expect(view.queryByTestId('simple-disable-btn')).toBeNull()
+  })
+
+  it('handles Telegram DELETE 503 refresh, busy Escape, delete-error focus, input a11y, pagehide wipe, and gateway credential fallback', async () => {
+    let deleteResolve!: (res: Response) => void
+    let deleteMode: '503' | 'hang' = '503'
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        if (deleteMode === '503') {
+          return jsonResponse({ ok: false, error: 'reload failed after delete' }, 503)
+        }
+        return new Promise<Response>((resolve) => {
+          deleteResolve = resolve
+        })
+      }
+      return jsonResponse({ ok: true }, 200)
+    }) as typeof fetch
+
+    const onMutated = vi.fn()
+    const parentKeyDown = vi.fn()
+    const fileRow = sampleTelegramRow({
+      enabled: true,
+      status: 'connected',
+      error: '',
+      bot_token_present: true,
+      credential_source: 'file',
+    })
+    const view = render(
+      html`
+        <div onKeyDown=${parentKeyDown}>
+          <${SimpleConnectorSection}
+            row=${fileRow}
+            canAdmin=${true}
+            keeperNames=${['alpha']}
+            refreshNonce=${0}
+            onMutated=${onMutated}
+          />
+        </div>
+      `,
+    )
+
+    // DELETE 503 calls onMutated, closes confirm bar, and surfaces alert
+    fireEvent.click(view.getByTestId('telegram-token-delete-btn'))
+    fireEvent.click(view.getByTestId('telegram-token-delete-confirm'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(view.queryByTestId('telegram-token-delete-confirm-bar')).toBeNull()
+    expect(view.getByTestId('telegram-token-feedback').getAttribute('role')).toBe('alert')
+
+    // Escape while busy suppresses propagation without closing; failed DELETE restores focus to delete btn
+    deleteMode = 'hang'
+    fireEvent.click(view.getByTestId('telegram-token-delete-btn'))
+    const confirmBar = view.getByTestId('telegram-token-delete-confirm-bar')
+    fireEvent.click(view.getByTestId('telegram-token-delete-confirm'))
+    fireEvent.keyDown(confirmBar, { key: 'Escape' })
+    expect(parentKeyDown).not.toHaveBeenCalled()
+    expect(view.getByTestId('telegram-token-delete-confirm-bar')).toBeTruthy()
+
+    await act(async () => {
+      deleteResolve(jsonResponse({ ok: false, error: 'io failure' }, 200))
+    })
+    await waitFor(() => expect(view.queryByTestId('telegram-token-delete-confirm-bar')).toBeNull())
+    expect(view.getByTestId('telegram-token-feedback').getAttribute('role')).toBe('alert')
+    expect(document.activeElement).toBe(view.getByTestId('telegram-token-delete-btn'))
+    expect(onMutated).toHaveBeenCalledTimes(1)
+
+    // Typing clears error banner + a11y attributes; pagehide wipes unsent token
+    fireEvent.click(view.getByTestId('telegram-token-rotate-toggle'))
+    const tgInput = view.getByTestId('telegram-bot-token-input') as HTMLInputElement
+    fireEvent.change(tgInput, { target: { value: 'bad telegram token' } })
+    fireEvent.submit(view.getByTestId('telegram-token-form'))
+    const errFeedback = await view.findByTestId('telegram-token-feedback')
+    expect(tgInput.getAttribute('aria-invalid')).toBe('true')
+    expect(tgInput.getAttribute('aria-describedby')).toBe(errFeedback.id)
+
+    fireEvent.change(tgInput, { target: { value: 'unsent-tg-secret' } })
+    expect(view.queryByTestId('telegram-token-feedback')).toBeNull()
+    expect(tgInput.getAttribute('aria-invalid')).toBeNull()
+    expect(tgInput.getAttribute('aria-describedby')).toBeNull()
+
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    expect(tgInput.value).toBe('')
+
+    // When credential_source is omitted, badge follows row.gateway.bot_token_present
+    view.rerender(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleTelegramRow({
+            enabled: true,
+            status: 'connected',
+            error: '',
+            bot_token_present: false,
+            credential_source: undefined,
+            gateway: {
+              enabled: true,
+              config_state: { state: 'enabled' },
+              gateway_state: 'connected',
+              bot_token_present: true,
+              trigger_policy: 'mention_or_thread',
+              directory: null,
+              slackApps: null,
+            },
+          })}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    const pill = view.getByTestId('telegram-credential-pill')
+    expect(pill.textContent?.trim()).toBe('토큰 설정됨')
+    expect(pill.getAttribute('data-tone')).toBe('ok')
   })
 
   function imessageEditor(poll: number, onMutated: () => void, cursor = '', guid = '') {

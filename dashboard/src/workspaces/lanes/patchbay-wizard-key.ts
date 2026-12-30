@@ -4,6 +4,7 @@ import { useId, useState, type SyntheticEvent } from 'react'
 import { Copy, Eye, EyeOff, KeyRound, Trash2 } from 'lucide-react'
 import { isEpochCurrent } from '../../core/auth'
 import { html } from '../../lib/html'
+import { useForgetOnPageHide } from '../../lib/page-hide'
 import type { OneWrite } from '../../lib/use-request'
 import { copyWithToast } from '../../shell/copy-with-toast'
 import { needsWebhookKey, parseWebhookKey, WEBHOOK_PROTOCOL_INFO, type WebhookKey } from '../runtime/addon-webhooks'
@@ -27,7 +28,6 @@ import {
   type WizardCompletion,
   type WizardSurroundings,
 } from './patchbay-wizard-connect'
-import { useForgetOnPageHide } from './patchbay-wizard-parts'
 import type { BindingWrite } from './patchbay-wizard-remote'
 
 interface KeyActions {

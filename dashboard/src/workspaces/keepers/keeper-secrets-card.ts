@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { ConfirmButton } from '../../components/primitives/confirm-button'
-import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { isMoot } from '../../core/transport'
 import { html } from '../../lib/html'
 import { isSubmitEnter } from '../../lib/keyboard'
@@ -27,6 +27,8 @@ const LOST: Readonly<Record<SecretScope, string>> = {
 /** By Keeper, the change that has no answer yet. The card goes with its tab, and the next one waits for the change. */
 const underWay = new Map<string, { readonly key: string; readonly answered: Promise<unknown> }>()
 
+sessionEpoch.subscribe(() => underWay.clear())
+
 const rowKey = ({ scope, name, source }: SavedSecret): string => `${source}:${scope}:${name}`
 
 export function KeeperSecretsCard({ keeperName, mayChange }: {
@@ -34,6 +36,7 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
   /** Asks the session again at the press: it can change while the card is open. */
   readonly mayChange: () => boolean
 }) {
+  const epoch = sessionEpoch.value
   const [saved, setSaved] = useState<SavedSecrets | null>(null)
   const [readError, setReadError] = useState<string | null>(null)
   /** The server keeps no secret for a Keeper that never ran: it answers 404 to the read and to a save. It answers the
@@ -50,23 +53,36 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
 
   useEffect(() => {
     mountedRef.current = true
+    const startEpoch = currentSessionEpoch()
     const ctrl = new AbortController()
-    const read = () => fetchKeeperSecretsApi(keeperName, ctrl.signal)
     const before = underWay.get(keeperName)
-    if (before) setBusy(before.key)
+    setSaved(null)
+    setReadError(null)
+    setNeverRan(false)
+    setError(null)
+    setName('')
+    setValue('')
+    setScope('keeper')
+    setBusy(before ? before.key : null)
     // A read that overtakes the change lists the names from before it.
-    void (before ? before.answered.then(read) : read()).then((res) => {
-      if (ctrl.signal.aborted) return
+    const run = async () => {
+      if (before) {
+        await before.answered
+        if (ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
+      }
+      const res = await fetchKeeperSecretsApi(keeperName, ctrl.signal)
+      if (ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
       if (before) setBusy(null)
       if (res.ok) setSaved(res.value)
       else if (res.error.status === 404) setNeverRan(true)
       else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') setReadError(readFailureMessage(res.error))
-    })
+    }
+    void run()
     return () => {
       mountedRef.current = false
       ctrl.abort()
     }
-  }, [keeperName])
+  }, [keeperName, epoch])
 
   const send = async (key: string, payload: Parameters<typeof mutateKeeperSecretApi>[1]): Promise<boolean> => {
     const startEpoch = currentSessionEpoch()
@@ -93,7 +109,7 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
       return true
     } finally {
       if (underWay.get(keeperName) === change) underWay.delete(keeperName)
-      if (mountedRef.current) setBusy(null)
+      if (mountedRef.current && isEpochCurrent(startEpoch)) setBusy(null)
     }
   }
 

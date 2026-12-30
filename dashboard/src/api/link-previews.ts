@@ -5,7 +5,7 @@
 // callers that ask for the same URL at once.
 
 import { DEFAULT_POST_TIMEOUT_MS } from '../config/constants'
-import { currentSessionEpoch } from '../core/auth'
+import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../core/auth'
 import { apiReadOnce } from '../core/transport'
 import { isRecord } from '../lib/type-guards'
 
@@ -57,6 +57,8 @@ export function clearLinkPreviewCache(): void {
   inFlight.clear()
 }
 
+sessionEpoch.subscribe(clearLinkPreviewCache)
+
 function cached(entry: CacheEntry | undefined, now: number): LinkPreview | null | undefined {
   if (!entry) return undefined
   const ttl = entry.preview ? SUCCESS_TTL_MS : ERROR_TTL_MS
@@ -72,7 +74,8 @@ export function loadLinkPreview(url: string): Promise<LinkPreview | null> {
   const hit = cached(cache.get(url), Date.now())
   if (hit !== undefined) return Promise.resolve(hit)
   // A session change ends its requests, so a later caller does not join them.
-  const flight = `${currentSessionEpoch()} ${url}`
+  const startEpoch = currentSessionEpoch()
+  const flight = `${startEpoch} ${url}`
   const pending = inFlight.get(flight)
   if (pending) return pending
 
@@ -81,11 +84,13 @@ export function loadLinkPreview(url: string): Promise<LinkPreview | null> {
     { timeoutMs: DEFAULT_POST_TIMEOUT_MS },
   ).then(answer => {
     const preview = answer.ok ? parseLinkPreview(answer.value, url) : null
-    // An ended request says nothing about the page.
-    if (answer.ok || answer.error.kind !== 'epoch_stale') cache.set(url, { at: Date.now(), preview })
+    // An ended request says nothing about the page, and a reply from a prior session never seeds the new one.
+    if (isEpochCurrent(startEpoch) && (answer.ok || answer.error.kind !== 'epoch_stale')) {
+      cache.set(url, { at: Date.now(), preview })
+    }
     return preview
   }).finally(() => {
-    inFlight.delete(flight)
+    if (inFlight.get(flight) === request) inFlight.delete(flight)
   })
   inFlight.set(flight, request)
   return request

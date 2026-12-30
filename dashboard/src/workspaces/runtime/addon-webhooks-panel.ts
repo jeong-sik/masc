@@ -8,8 +8,8 @@
  */
 
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
-import { authSession, canAccessAdmin, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { authSession, canAccessAdmin, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { connectorTimelinePath, patchbayTriggersPath } from '../../routes/paths'
 import { copyWithToast } from '../../shell/copy-with-toast'
 import { pushShellToast } from '../../shell/shell-state'
@@ -19,10 +19,8 @@ import {
   buildWebhookCurlExample,
   DEFAULT_STANDARD_TOLERANCE_SECONDS,
   fullEndpointUrl,
-  generateWebhookKey,
   isLocalhostUrl,
   parsePokePayload,
-  parseWebhookKey,
   pokeInboundWebhook,
   pokeReceiptLabel,
   webhookConditionLabel,
@@ -37,7 +35,6 @@ import {
   WEBHOOK_PROTOCOL_INFO,
   webhookSupports,
   webhookGuide,
-  webhookKeyPrompt,
   webhookTolerance,
   uniqueWebhookName,
   webhookSelectionKey,
@@ -54,6 +51,7 @@ import {
 import { eventKeyLabel, eventKeyText, takesEventKey } from './webhook-event-key'
 import { conditionRows, type ConditionDraft } from './webhook-condition'
 import { WebhookConditionEditor } from './webhook-condition-editor'
+import { WebhookKeyDrawer } from './webhook-key-drawer'
 
 export interface AddonWebhooksPanelProps {
   readonly fileName: string
@@ -153,13 +151,14 @@ function initialDraft(
 
 export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
   const { inventory } = props
+  const epoch = sessionEpoch.value
   // Identical binding names can refer to a new owner, port or protocol after
-  // a reload. Keep drafts across refreshes only for the same declaration.
+  // a reload. Keep drafts across refreshes only for the same declaration and session.
   const revision = inventory ? webhookSelectionKey(inventory) : props.installationId
-  return html`<${WebhookEditor} key=${revision} ...${props} />`
+  return html`<${WebhookEditor} key=${JSON.stringify([epoch, revision])} epoch=${epoch} ...${props} />`
 }
 
-function WebhookEditor(props: AddonWebhooksPanelProps) {
+function WebhookEditor(props: AddonWebhooksPanelProps & { readonly epoch: number }) {
   const { inventory } = props
   const [formMode, setFormMode] = useState<'closed' | 'add' | 'edit'>('closed')
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -173,13 +172,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
   const [formBusy, setFormBusy] = useState(false)
 
   const [keyTargetId, setKeyTargetId] = useState<string | null>(null)
-  const [keyValue, setKeyValue] = useState('')
-  const [keyVisible, setKeyVisible] = useState(false)
-  const [keyGenerated, setKeyGenerated] = useState(false)
   const [keyBusy, setKeyBusy] = useState(false)
-  const [keyError, setKeyError] = useState<string | null>(null)
-  const keyFormatErrId = useId()
-  const keySaveErrId = useId()
 
   const [curlOpenId, setCurlOpenId] = useState<string | null>(null)
   const [pokeOpenId, setPokeOpenId] = useState<string | null>(null)
@@ -190,22 +183,16 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
 
   const mountedRef = useRef(true)
-  const provisionGenRef = useRef(0)
   const pokeGenRef = useRef(0)
 
   const closeKeyDrawer = useCallback(() => {
     setKeyTargetId(null)
-    setKeyValue('')
-    setKeyVisible(false)
-    setKeyGenerated(false)
-    setKeyError(null)
   }, [])
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      provisionGenRef.current += 1
       pokeGenRef.current += 1
     }
   }, [])
@@ -284,10 +271,6 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
 
   const openKeyDrawer = (bindingId: string) => {
     setKeyTargetId(bindingId)
-    setKeyValue('')
-    setKeyVisible(false)
-    setKeyGenerated(false)
-    setKeyError(null)
   }
 
   const openAddForm = (preset?: WebhookPresetTemplate) => {
@@ -378,40 +361,6 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
     }
   }
 
-  const handleProvisionKey = async (binding: WebhookBindingInventory, key: WebhookKey) => {
-    if (keyBusy || inventory === null) return
-    const startEpoch = currentSessionEpoch()
-    const gen = ++provisionGenRef.current
-    setKeyBusy(true)
-    setKeyError(null)
-    try {
-      const req = {
-        installationId: inventory.installationId,
-        bindingId: binding.id,
-        expectedSourceRevision: inventory.sourceRevision,
-        key,
-      }
-      const res = binding.identity.kind === 'installation'
-        ? await provisionInstallationWebhookKey(req)
-        : await provisionKeeperWebhookKey(binding.identity.keeper, req)
-      if (!mountedRef.current || provisionGenRef.current !== gen || !isEpochCurrent(startEpoch)) return
-      if (!res.ok) {
-        if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-        setKeyError(res.error.message)
-        if (res.error.kind === 'conflict_cas' || res.error.status === 409) {
-          props.onRefreshInventory()
-        }
-        return
-      }
-      closeKeyDrawer()
-      pushShellToast(`Webhook "${binding.id}" 서명 키를 저장했습니다.`, 'success')
-      props.onRefreshInventory()
-      props.onCredentialProvisioned()
-    } finally {
-      if (mountedRef.current && provisionGenRef.current === gen) setKeyBusy(false)
-    }
-  }
-
   const portChoices = draft.direction === 'inbound'
     ? (inventory?.availableOutputs ?? ['received'])
     : (inventory?.availableActions ?? ['send'])
@@ -436,7 +385,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
   return html`
     <div className="rack-webhooks" data-testid="addon-webhooks-panel">
       ${session !== null && props.installationId && props.runId && html`
-        <${WebhookReceipts} key=${JSON.stringify([currentSessionEpoch(), props.installationId, props.runId])}
+        <${WebhookReceipts} key=${JSON.stringify([props.epoch, props.installationId, props.runId])}
           installationId=${props.installationId} runId=${props.runId} />
       `}
       <div className="rack-webhooks-head">
@@ -538,14 +487,12 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
           ${bindings.map((binding) => {
             const statusInfo = WEBHOOK_CREDENTIAL_STATUS_INFO[binding.credentialStatus]
             const protoInfo = webhookGuide(binding.protocol, binding.direction)
-            const prompt = webhookKeyPrompt(protoInfo.keyMode)
             const activityLink = canAccessAdmin(session) && inventory
               ? '#' + connectorTimelinePath({ kind: 'webhook', installation: inventory.installationId, binding: binding.id })
               : null
             const keyOpen = keyTargetId === binding.id
             const curlOpen = curlOpenId === binding.id
             const canSaveKeyNow = binding.canProvision && inventory !== null && inventory.enabled && inventory.operatorAuthority
-            const key = keyValue !== '' ? parseWebhookKey(binding.protocol, keyValue) : null
             const fullUrl = binding.endpointPath !== null ? fullEndpointUrl(binding.endpointPath) : null
             const curlSnippet = fullUrl !== null
               ? buildWebhookCurlExample(binding.protocol, fullUrl, binding.timestampToleranceSeconds)
@@ -732,83 +679,44 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                   </div>
                 `}
 
-                ${keyOpen && canSaveKeyNow && (() => {
-                  const keyFormatInvalid = key !== null && !key.ok
-                  const keyDescribedBy = [
-                    keyFormatInvalid ? keyFormatErrId : null,
-                    keyError !== null ? keySaveErrId : null,
-                  ].filter((id): id is string => id !== null).join(' ') || undefined
-                  return html`
-                    <form
-                      className="rack-wh-key-drawer"
-                      data-testid=${`webhook-key-form-${binding.id}`}
-                      onSubmit=${(event: SyntheticEvent) => {
-                        event.preventDefault()
-                        if (key?.ok) void handleProvisionKey(binding, key.value)
-                      }}
-                    >
-                      <div className="rack-wh-key-head">
-                        <strong>${binding.id} 서명 키 저장 (Write-only)</strong>
-                        <span className="rack-wh-key-note">저장된 키는 다시 표시되지 않습니다.</span>
-                      </div>
-                      <div className="rack-wh-key-note">${protoInfo.keyHint}</div>
-                      <div className="rack-wh-key-row">
-                        <input
-                          type=${keyVisible ? 'text' : 'password'}
-                          className="mono"
-                          autoComplete="off"
-                          spellCheck=${false}
-                          aria-label=${`${binding.id} 서명 키`}
-                          aria-invalid=${keyFormatInvalid ? 'true' : undefined}
-                          aria-describedby=${keyDescribedBy}
-                          placeholder=${protoInfo.keyPlaceholder}
-                          value=${keyValue}
-                          disabled=${keyBusy}
-                          onInput=${(event: SyntheticEvent) => {
-                            setKeyValue((event.currentTarget as HTMLInputElement).value)
-                            setKeyGenerated(false)
-                            setKeyError(null)
-                          }}
-                        />
-                        <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => setKeyVisible((v) => !v)}>
-                          ${keyVisible ? '숨기기' : '보기'}
-                        </button>
-                        ${prompt.action && html`<button
-                          type="button"
-                          className="btn-ghost"
-                          data-testid=${`webhook-key-generate-${binding.id}`}
-                          disabled=${keyBusy}
-                          onClick=${() => {
-                            const generated = generateWebhookKey(binding.protocol)
-                            setKeyValue(generated)
-                            setKeyVisible(true)
-                            setKeyGenerated(true)
-                            setKeyError(null)
-                          }}
-                        >${prompt.action}</button>`}
-                        ${key?.ok && html`
-                          <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => void copyWithToast('서명 키', key.value)}>
-                            키 복사
-                          </button>
-                        `}
-                      </div>
-                      ${keyGenerated && html`
-                        <div className="rack-wh-key-note">${prompt.hint}</div>
-                      `}
-                      ${keyFormatInvalid && html`<div id=${keyFormatErrId} className="rack-reason">${key.error}</div>`}
-                      ${keyError !== null && html`<div id=${keySaveErrId} className="ap-error" role="alert">${keyError}</div>`}
-                      <div className="rack-wh-key-foot">
-                        <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${closeKeyDrawer}>취소</button>
-                        <button
-                          type="submit"
-                          className="btn-primary"
-                          data-testid=${`webhook-key-submit-${binding.id}`}
-                          disabled=${keyBusy || !key?.ok}
-                        >${keyBusy ? '저장 중...' : '키 저장'}</button>
-                      </div>
-                    </form>
-                  `
-                })()}
+                ${keyOpen && canSaveKeyNow && inventory !== null && html`
+                  <${WebhookKeyDrawer}
+                    key=${JSON.stringify([props.epoch, inventory.sourceRevision, binding.id])}
+                    bindingId=${binding.id}
+                    protocol=${binding.protocol}
+                    direction=${binding.direction}
+                    title=${`${binding.id} 서명 키 저장 (Write-only)`}
+                    subtitle="저장된 키는 다시 표시되지 않습니다."
+                    submitLabel="키 저장"
+                    submittingLabel="저장 중..."
+                    externalBusy=${formBusy || pokeBusy || !canSaveKeyNow}
+                    testIds=${{
+                      form: `webhook-key-form-${binding.id}`,
+                      generate: `webhook-key-generate-${binding.id}`,
+                      submit: `webhook-key-submit-${binding.id}`,
+                    }}
+                    onProvision=${(key: WebhookKey) => {
+                      const req = {
+                        installationId: inventory.installationId,
+                        bindingId: binding.id,
+                        expectedSourceRevision: inventory.sourceRevision,
+                        key,
+                      }
+                      return binding.identity.kind === 'installation'
+                        ? provisionInstallationWebhookKey(req)
+                        : provisionKeeperWebhookKey(binding.identity.keeper, req)
+                    }}
+                    onProvisioned=${() => {
+                      closeKeyDrawer()
+                      pushShellToast(`Webhook "${binding.id}" 서명 키를 저장했습니다.`, 'success')
+                      props.onRefreshInventory()
+                      props.onCredentialProvisioned()
+                    }}
+                    onConflict=${props.onRefreshInventory}
+                    onBusyChange=${setKeyBusy}
+                    onClose=${closeKeyDrawer}
+                  />
+                `}
               </li>
             `
           })}

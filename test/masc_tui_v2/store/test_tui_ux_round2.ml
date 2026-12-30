@@ -566,7 +566,7 @@ let test_single_slot_target_isolation_and_reserve () =
       returned = 0;
       undecodable_lines = 0;
       entries = [];
-      activity = None;
+      activity = Activity_unreported;
     }
   in
   let m_beta_journal, _ =

@@ -52,6 +52,18 @@ val startup_count_superseded_lanes : Mcp_server.server_state -> unit
     of the ones it keeps, and of [observations]. Sizes are read on a worker
     domain. Moves and deletes nothing. *)
 
+type review_prune =
+  { removed_reviews : int  (** Attempts whose record was removed. *)
+  ; left : string list  (** What should have gone and is still there, with why. *)
+  }
+
+val prune_finished_verifier_reviews :
+  ?now:float -> base_path:string -> days:int -> unit -> (review_prune, string) result
+(** Remove the completion reviews that ended more than [days] days ago
+    ({!Verifier_review_owner.remove_over}), each with its
+    [<base_path>/.masc/verifier-executions/<digest>] folder. Reads only the
+    records whose file is that old, and no request body. *)
+
 val prune_settled_verifier_executions :
   ?now:float ->
   base_path:string ->

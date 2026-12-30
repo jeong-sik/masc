@@ -227,6 +227,8 @@ let test_shipped_runtime_toml_supplies_promoted_and_extracted_keys () =
     (Shipped_runtime_toml.int "maintenance.runtime_manifest_retention_days");
   check int "maintenance.terminal_schedule_retention_days" 7
     (Shipped_runtime_toml.int "maintenance.terminal_schedule_retention_days");
+  check int "maintenance.completion_review_retention_days" 14
+    (Shipped_runtime_toml.int "maintenance.completion_review_retention_days");
   check string "sandbox.seccomp_profile" ""
     (Shipped_runtime_toml.string "sandbox.seccomp_profile");
   check bool "sandbox.require_rootless" false
@@ -269,6 +271,7 @@ let test_out_of_range_promoted_keys_fail_validation () =
     ; "attachments.max_video_bytes", "[attachments]\nmax_video_bytes = 0\n"
     ; "maintenance.runtime_manifest_retention_days", "[maintenance]\nruntime_manifest_retention_days = -1\n"
     ; "maintenance.terminal_schedule_retention_days", "[maintenance]\nterminal_schedule_retention_days = 0\n"
+    ; "maintenance.completion_review_retention_days", "[maintenance]\ncompletion_review_retention_days = 0\n"
     ; "shutdown.notify_delay_sec", "[shutdown]\nnotify_delay_sec = -0.1\n"
     ; "shutdown.cleanup_timeout_sec", "[shutdown]\ncleanup_timeout_sec = -0.1\n"
     ; "shutdown.force_timeout_sec", "[shutdown]\nforce_timeout_sec = 0.0\n"

@@ -225,6 +225,22 @@ val all_pending_commits :
     how many records are malformed. The records are listed without their
     request bodies, and only an unsettled one is read whole. *)
 
+type removal =
+  { removed_digests : string list
+        (** The digests of the originals whose record was removed. The digest
+            also names the review's folder ({!Verifier_review_execution}). *)
+  ; left : string list
+        (** Each old record that does not say which attempt it is, and each file
+            that could not be removed, with why. *)
+  }
+
+val remove_over : store:store -> written_before:float -> (removal, load_error) result
+(** Remove the reviews that are over and whose records were last written before
+    this time: every attempt, its record and its original. A review is over
+    when the Task was seen to hold its verdict and the run registry was told.
+    One that waits, was refused, or found the Task elsewhere stays whatever its
+    age. Only the records written before that time are read, and no body. *)
+
 val judgment_to_json : original:Verifier_review_original.t -> notes:string ->
   Task.Anti_rationalization.review_result -> (Yojson.Safe.t, string) result
 val judgment_of_json : original:Verifier_review_original.t -> Yojson.Safe.t ->

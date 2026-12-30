@@ -63,6 +63,10 @@ let checkpoint_history_retained =
   int "MASC_CHECKPOINT_HISTORY_RETAINED" Maintenance "checkpoint_history_retained"
 ;;
 
+let completion_review_retention_days =
+  int "MASC_COMPLETION_REVIEW_RETENTION_DAYS" Maintenance "completion_review_retention_days"
+;;
+
 let webhook_retention_days =
   int "MASC_WEBHOOK_RETENTION_DAYS" Maintenance "webhook_retention_days"
 ;;

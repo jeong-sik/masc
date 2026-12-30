@@ -71,6 +71,12 @@ val discover : store:Lane_addon_store.t -> scope:string -> (Record.t list, error
     serialized owner. *)
 type observation_issue = Malformed_owner_metadata
 type observation = private { records : Record.t list; issues : observation_issue list }
+val fold_observed : ?written_before:float -> store:Lane_addon_store.t -> scope:string ->
+  init:'a -> f:('a -> Record.t -> 'a) -> unit -> ('a * observation_issue list, error) result
+(** What {!observe} reads, given to [f] one record at a time, with the issues
+    beside the answer. [f] runs while the scope is held: it must not read or
+    write the store. With [written_before], a record whose file was written at
+    or after that time is not read. *)
 val observe : store:Lane_addon_store.t -> scope:string -> keep:(Record.t -> bool) ->
   (observation, error) result
 (** Observe individually valid metadata without reading request bodies.
@@ -82,6 +88,11 @@ val observe : store:Lane_addon_store.t -> scope:string -> keep:(Record.t -> bool
     sync or directory error rejects the whole observation. This partial,
     non-atomic view grants no execution authority and does not change the
     strict contract of {!discover}. Load each record again before using it. *)
+val remove : store:Lane_addon_store.t -> scope:string -> (string * string) list ->
+  (Lane_addon_store.tool_request_removal, error) result
+(** Remove requests that are over, each given as its request ID and request
+    digest ({!Lane_addon_store.remove_tool_requests}). Which ones are over is
+    their consumer's to say. *)
 val reload : store:Lane_addon_store.t -> retained -> (retained option, error) result
 (** The current record of [previous]'s ID, carrying [previous]'s request
     without reading the body again. Retain fixes the digest a record names its

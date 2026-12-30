@@ -137,7 +137,8 @@ Operational meaning:
   command. After a hand edit, have the Models screen read the file
   (`r` in the terminal), run `masc setup` once, or restart the server.
 - `[maintenance]` belongs to the Keeper runtime settings registry like the
-  other registry tables: `jsonl_retention_days`, `pulse_interval_sec` and
+  other registry tables: `jsonl_retention_days`,
+  `completion_review_retention_days`, `pulse_interval_sec` and
   `repo_sync_interval_sec` are read once at server start, so an edit takes a
   restart, and a value the registry refuses fails the start. The prunes, the
   orphan hygiene sweep and the tool metrics hydration read the same retention

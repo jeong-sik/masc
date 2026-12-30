@@ -66,6 +66,10 @@ Current `[keeper]` fields:
 
 Any other TOML key fails closed as `unknown keeper TOML keys`.
 
+`skills.names` and `tools.attached_allow` read an omitted key and an empty array
+as opposites. Omitted includes every available item and `[]` includes none. See
+[Edit one Keeper in the dashboard](KEEPER-USER-MANUAL.md#edit-one-keeper-in-the-dashboard).
+
 `owned_by_person` marks a Person Keeper owned by a specific account (managed
 by account/Person Keeper lifecycle paths rather than shared operator Keepers).
 

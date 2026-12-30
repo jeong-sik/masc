@@ -115,8 +115,14 @@ Keeper별 Skill 표면은 Keeper profile의 `[keeper.skills]`가 정한다.
 names = ["release-checklist", "memory-probe"]
 ```
 
-- `[keeper.skills]`가 없으면 발행된 모든 Skill을 쓴다.
-- `names = []`면 Skill을 하나도 싣지 않는다.
+| 설정 파일 | Keeper에게 보이는 Skill | 대시보드 「스킬」 |
+|---|---|---|
+| `names`가 없음 | 발행된 모든 Skill | 「목록으로 제한」을 끈다 |
+| `names = []` | 없음 | 「목록으로 제한」을 켜고 비워 둔다 |
+| `names = ["a", "b"]` | 적은 것만 | 「목록으로 제한」을 켜고 이름을 적는다 |
+
+**없는 것과 빈 목록은 뜻이 반대다.** 모두 보이게 하려면 목록을 비우지 말고 `names`를 지운다.
+
 - 이름은 canonical Skill 이름과 정확히 같아야 한다. 부분 문자열, 대소문자 보정, 별칭은 없다.
 - 설정에만 있고 발행된 turn catalog에는 없는 이름은 effective surface의
   `unavailable_skill_names`에 typed reason과 함께 남는다. 함께 지정한 알려진 이름은 계속

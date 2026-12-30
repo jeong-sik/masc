@@ -81,7 +81,10 @@ const keeperFields = new Map<string, FieldCopy>([
     label: 'Board 관심 주제',
     description: '멘션 없이도 읽을 주제를 쉼표로 구분하세요. 비우면 주제 검색을 끕니다.',
   }],
-  ['keeper.skills.names', { label: '스킬', description: '패키지 이름을 쉼표로 구분하세요.' }],
+  ['keeper.skills.names', {
+    label: '스킬',
+    description: '「목록으로 제한」을 끄면 모든 스킬이 Keeper에게 보입니다. 켜면 쉼표로 적은 스킬만 보이고, 비워 두면 하나도 보이지 않습니다. 보이지 않는 스킬도 Keeper가 정확한 이름을 알면 열 수 있습니다.',
+  }],
   ['keeper.sandbox_profile', { label: '실행 환경', description: 'Docker, microVM 또는 원격 SSH에서 명령을 실행합니다.' }],
   ['keeper.network_mode', {
     label: '인터넷 접근',
@@ -122,7 +125,10 @@ const keeperFields = new Map<string, FieldCopy>([
   ['keeper.tools.native', { label: 'CLI 내장 도구', description: 'Claude Code나 Codex가 처음부터 가진 도구입니다.' }],
   ['keeper.tools.masc_enabled', { label: 'MASC 도구 사용', description: '작업 공간 도구에 대한 접근을 허용합니다.' }],
   ['keeper.tools.deny', { label: '차단할 도구', description: '모델에서 숨길 도구 이름을 쉼표로 구분하세요.' }],
-  ['keeper.tools.attached_allow', { label: '허용할 연동 도구', description: '연결된 서비스의 도구 이름을 쉼표로 구분하세요.' }],
+  ['keeper.tools.attached_allow', {
+    label: '허용할 연동 도구',
+    description: '「목록으로 제한」을 끄면 연결된 서비스의 도구를 모두 쓸 수 있습니다. 켜면 쉼표로 적은 도구만 쓰고, 비워 두면 하나도 쓰지 못합니다.',
+  }],
   ['keeper.voice_always_allow', {
     label: '음성 출력 승인 생략',
     description: '켜면 승인 없이 재생합니다. 꺼도 「도구 승인 생략」이나 음성 설정 파일의 gate.always_allow가 켜져 있으면 승인 없이 재생합니다. 마이크 권한은 그대로입니다.',

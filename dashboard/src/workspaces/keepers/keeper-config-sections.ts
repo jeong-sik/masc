@@ -162,7 +162,7 @@ function renderFieldEditor(
           ${limited && input}
           ${!limited
             ? html`<span>${resolveCopy({ ko: '사용 가능한 항목 전체', en: 'All available items' })}</span>`
-            : currentText === '' && html`<span>${resolveCopy({ ko: '빈 목록 · 사용 안 함', en: 'Empty list · none allowed' })}</span>`}
+            : currentText === '' && html`<span>${resolveCopy({ ko: '빈 목록 · 하나도 포함하지 않음', en: 'Empty list · none included' })}</span>`}
         </div>
       `
     }

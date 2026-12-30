@@ -1599,11 +1599,15 @@ let keeper_schema_fields ~doc ~is_create ~keeper_name_opt ~runtime ~group_kind ~
     | Tools_attached_allow ->
       field key ~cat:Cat_sandbox_infra ~kind:Config_field_kind.String_list
         ~default_value:(Val_string_list [])
-        ~description:"Explicitly allowed attached connector/Add-on tools for this Keeper"
+        ~description:
+          "Attached connector/Add-on tools this Keeper may use. Without this setting it may \
+           use all of them; an empty list allows none."
     | Skills_names ->
       field key ~cat:Cat_keepers_autonomy ~kind:Config_field_kind.String_list
         ~default_value:(Val_string_list [])
-        ~description:"Ordered skill package names loaded into this Keeper's context"
+        ~description:
+          "Names of the Skills listed for this Keeper. Without this setting every Skill is \
+           listed; an empty list shows none. A Skill left out still opens by its exact name."
     | Voice_always_allow ->
       field key ~cat:Cat_economy_connectors ~kind:Config_field_kind.Boolean
         ~default_value:(Val_bool false)

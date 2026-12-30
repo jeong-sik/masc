@@ -131,7 +131,6 @@ def exercise_terminal(user, port, key, known_hosts, overview, stale):
         finally:
             proc.kill()
     await_result(lambda: not overview()["activity"], seconds=20)
-    print("Workspace PTY PASS: pinned shell, two-way I/O, resize, interrupt, exit, disconnect, stale refusal and idle release.")
 
 
 def exercise_workspace(root, temp, state, launcher, user, port, key, known_hosts, capacity, *, pool=False):
@@ -223,7 +222,11 @@ remote_root = "/masc-work"
     print("Workspace PASS: Keeper Write, idle release, Edit on another boot, Read and Execute, full capacity.")
     if pool:
         exercise_terminal(user, port, key, known_hosts, overview, second)
-        assert capacity() == before and not inventory()
+        # The READY lease disappears before disk sync and VMM teardown.
+        # Confirm release with the budget and the independent VMM list.
+        await_result(lambda: capacity() == before, seconds=20)
+        assert not inventory(), "terminal left a VM after its budget was returned"
+        print("Workspace PTY PASS: pinned shell, two-way I/O, resize, interrupt, exit, disconnect, stale refusal and full release.")
 
 
 def main():

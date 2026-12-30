@@ -501,10 +501,9 @@ let test_person_folder_leaves_sweep_classified () =
 
 let test_review_removal_keeps_sweep_classified () =
   with_temp_dir (fun base_path ->
-      let root =
-        Lane_addon_store.directory
-          ~masc_dir:(Common.masc_dir_from_base_path ~base_path)
-      in
+      let masc_dir = Common.masc_dir_from_base_path ~base_path in
+      Fs_compat.mkdir_p masc_dir;
+      let root = Lane_addon_store.directory ~masc_dir in
       let addons = Lane_addon_store.create ~root in
       let digest = Agent_core_sha256.hex "already removed review body" in
       (match Lane_addon_store.remove_tool_requests addons ~scope:"review-test"

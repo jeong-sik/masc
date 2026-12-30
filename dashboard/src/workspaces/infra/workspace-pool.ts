@@ -76,7 +76,8 @@ const operation = Schema.Struct({
   phase: Schema.Literal('running', 'succeeded', 'failed'),
   started_at: Schema.Finite, finished_at: Schema.NullOr(Schema.Finite),
   progress: Schema.Union(
-    Schema.Struct({ step: Schema.Literal('preflight', 'busy', 'assets', 'disk', 'worker', 'image', 'identity', 'idle', 'updating', 'guest', 'saving', 'replaced') }),
+    Schema.Struct({ step: Schema.Literal('preflight', 'busy', 'assets', 'disk', 'worker', 'image', 'identity', 'idle',
+      'updating', 'guest', 'saving', 'replaced', 'restored') }),
     Schema.Struct({ step: Schema.Literal('firecracker', 'kernel', 'debian'), received: count, total: positive })
       .pipe(Schema.filter(row => row.received <= row.total)),
   ),

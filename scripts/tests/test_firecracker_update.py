@@ -1,5 +1,6 @@
 """Exercise managed shim replacement with temporary files, never a real service."""
 
+from contextlib import redirect_stdout
 from hashlib import sha256
 import io
 import json
@@ -93,6 +94,27 @@ class Mac(unittest.TestCase):
             self.assertEqual(payload.read("previous_worker"), b"d" * 64)
         guest.assert_called_once_with(files, port)
 
+        # A non-zero exit may carry proof of restoration. Do not infer
+        # it from an unchanged sample, a timeout, or a different worker.
+        marker = b"masc-pool-previous-service-ready-v1\n"
+        for error, observed, restored in (
+            (subprocess.CalledProcessError(1, "shell", output=marker), current, True),
+            (subprocess.CalledProcessError(1, "shell", output=marker), {**current, "name": "different"}, False),
+            (subprocess.CalledProcessError(1, "shell", output=marker), upgraded, False),
+            (subprocess.CalledProcessError(1, "shell", output=b""), current, False),
+            (subprocess.TimeoutExpired("shell", 240, output=marker), current, False),
+        ):
+            event = Mock()
+            with self.subTest(error=error, observed=observed), patch.dict(
+                update.__globals__, inspect_worker=Mock(side_effect=[current, observed]), check_guest=guest,
+                capture=Mock(side_effect=error), report=event,
+                public_key=Mock(return_value=PUBLIC), sys=SimpleNamespace(argv=[program]),
+            ):
+                with self.assertRaises(type(error)):
+                    update(base, files, NEW, port, worker=True)
+                self.assertEqual(event.call_args.args[0], "restored" if restored else "updating")
+        guest.assert_called_once_with(files, port)
+
 
 class Linux(unittest.TestCase):
     def setUp(self):
@@ -163,10 +185,12 @@ idle_sec = 30
         self.probe.return_value = b"ready\n" + json.dumps({
             "source_identity": NEW, "capabilities": ["masc-workspace-ticket-v1"]}).encode()
         self.operator.return_value = b'{"ok":false}'
-        with self.assertRaises(ValueError):
+        receipt = io.StringIO()
+        with redirect_stdout(receipt), self.assertRaises(ValueError):
             self.update(self.bundle, worker=True)
         self.assertEqual(package.read_bytes(), b"original worker")
         self.assertEqual(self.config.read_bytes(), self.before)
+        self.assertEqual(receipt.getvalue(), "masc-pool-previous-service-ready-v1\n")
         self.operator.return_value = b'{"ok":true,"result":{"capacity":{}}}'
         self.update(self.bundle, worker=True)
         self.assertEqual(package.read_bytes(), b"new worker")
@@ -182,8 +206,10 @@ idle_sec = 30
         aligned = self.before.replace(OLD.encode(), NEW.encode())
         self.config.write_bytes(aligned)
         self.drain.side_effect = lambda: package.write_bytes(b"operator")
-        with self.assertRaises(ValueError):
+        receipt = io.StringIO()
+        with redirect_stdout(receipt), self.assertRaises(ValueError):
             self.update(self.bundle, worker=True)
+        self.assertFalse(receipt.getvalue())
         self.assertEqual(self.config.read_bytes(), aligned)
         self.assertEqual(package.read_bytes(), b"operator")
         self.probe.assert_not_called()
@@ -238,6 +264,14 @@ idle_sec = 30
         self.assertEqual(self.config.read_bytes(), self.before)
         self.assertEqual(self.original.read_bytes(), binary(OLD))
         self.assertEqual(len(self.started), 2)
+
+    def test_restored_files_alone_do_not_confirm_a_restart(self):
+        self.ready.side_effect = TimeoutError("service socket missing")
+        receipt = io.StringIO()
+        with redirect_stdout(receipt), self.assertRaises(TimeoutError):
+            self.update(self.bundle)
+        self.assertEqual(self.config.read_bytes(), self.before)
+        self.assertFalse(receipt.getvalue())
 
     def test_an_operator_edit_during_drain_is_preserved(self):
         operator = self.before.replace(b"idle_sec = 30", b"idle_sec = 60")

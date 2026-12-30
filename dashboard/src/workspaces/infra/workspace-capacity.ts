@@ -7,18 +7,24 @@ export function additionalGuests(c: WorkspaceCapacity): number {
   return Math.min(Math.floor(c.available_cpus / c.guest_cpus), Math.floor(c.available_memory_mib / c.guest_memory_mib))
 }
 
-function Budget({ label, max, used, free, unit }: {
-  label: string; max: number; used: number; free: number; unit: string
+export function withheld(max: number, used: number, free: number, stopping: boolean) {
+  const unavailable = Math.max(0, max - used - free)
+  return { queued: stopping ? 0 : unavailable, closed: stopping ? unavailable : 0 }
+}
+
+function Budget({ label, max, used, free, unit, stopping }: {
+  label: string; max: number; used: number; free: number; unit: string; stopping: boolean
 }) {
-  const queued = Math.max(0, max - used - free)
+  const { queued, closed } = withheld(max, used, free, stopping)
   return html`<div className="fc-budget">
     <div className="fc-line">
       <span>${label}</span><b>${int.format(free)} / ${int.format(max)} ${unit} 여유</b>
     </div>
     <div className="fc-budget-bar" aria-hidden="true">
-      <i style=${{ flex: Math.min(used, max) }}></i><i style=${{ flex: queued }}></i><i style=${{ flex: free }}></i>
+      <i style=${{ flex: Math.min(used, max) }}></i><i style=${{ flex: queued + closed }}></i><i style=${{ flex: free }}></i>
     </div>
-    <span>예약 ${int.format(used)}${queued > 0 && ` · 대기 작업 우선 ${int.format(queued)}`} ${unit}</span>
+    <span>예약 ${int.format(used)} ${unit}${queued > 0 && ` · 대기 작업 우선 ${int.format(queued)} ${unit}`}${closed > 0 &&
+      ` · 종료로 배정 중단 ${int.format(closed)} ${unit}`}</span>
   </div>`
 }
 
@@ -32,8 +38,10 @@ export function WorkspaceCapacityView({ worker }: { worker: RunningWorker }) {
   </div>`
   const additional = additionalGuests(c)
   const allocated = c.reserved_cpus > c.max_cpus || c.reserved_memory_mib > c.max_memory_mib
+  const priority = withheld(c.max_cpus, c.reserved_cpus, c.available_cpus, c.stopping).queued > 0
+    || withheld(c.max_memory_mib, c.reserved_memory_mib, c.available_memory_mib, c.stopping).queued > 0
   const detail = c.stopping ? '서비스 종료 중' : allocated ? '기존 예약이 현재 한도를 초과합니다.'
-    : !additional && c.unconfirmed ? '반환 확인 필요' : !additional && c.queued_jobs ? '대기 작업 우선'
+    : !additional && c.unconfirmed ? '반환 확인 필요' : !additional && priority ? '대기 작업 우선'
     : !additional && (c.releasing || c.releasing_jobs) ? '자원 반환 중' : !additional && c.idle ? '유휴 VM이 자원을 보유 중'
     : !additional ? '예약 한도 도달' : `한 대당 ${c.guest_cpus} vCPU · ${int.format(c.guest_memory_mib)} MiB`
   return html`<section className="fc-ops" aria-label="관리 풀 예약과 가용 자원">
@@ -43,8 +51,9 @@ export function WorkspaceCapacityView({ worker }: { worker: RunningWorker }) {
         <strong data-free=${additional > 0}>${additional}대</strong>
         <span>${detail}</span>
       </div>
-      <${Budget} label="CPU" unit="vCPU" max=${c.max_cpus} used=${c.reserved_cpus} free=${c.available_cpus} />
-      <${Budget} label="메모리" unit="MiB" max=${c.max_memory_mib}
+      <${Budget} label="CPU" unit="vCPU" stopping=${c.stopping}
+        max=${c.max_cpus} used=${c.reserved_cpus} free=${c.available_cpus} />
+      <${Budget} label="메모리" unit="MiB" max=${c.max_memory_mib} stopping=${c.stopping}
         used=${c.reserved_memory_mib} free=${c.available_memory_mib} />
     </div>
     <div className="fc-states">

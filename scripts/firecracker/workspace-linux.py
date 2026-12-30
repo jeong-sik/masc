@@ -317,6 +317,7 @@ def activate(config, before, after, account, source, *, service=None):
         wait_ready()
         prove_guest(account, source, worker=service is not None)
     except Exception:
+        restored = False
         try:
             restore_config = protected(config) == after and protected(backup) == before
             restore_worker = (service is not None and protected(package) == service[1]
@@ -328,8 +329,10 @@ def activate(config, before, after, account, source, *, service=None):
                 if (restore_worker and service is not None and protected(package) == service[1]
                         and protected(saved) == service[0]):
                     saved.replace(package)
+                    restored = True
                 if restore_config and protected(config) == after and protected(backup) == before:
                     backup.replace(config)
+                    restored = True
         finally:
             # Make a start attempt even after an I/O failure during
             # recovery. Never overwrite an intervening operator edit.
@@ -338,6 +341,10 @@ def activate(config, before, after, account, source, *, service=None):
             finally:
                 run("systemctl", "start", SERVICE.name)
                 wait_ready()
+        # Only our own completed rollback can emit the receipt. Preserve
+        # the non-zero exit, including when the old service came back.
+        if restored and protected(config) == before and (service is None or protected(package) == service[0]):
+            print("masc-pool-previous-service-ready-v1", flush=True)
         raise
 
 

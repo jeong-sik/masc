@@ -21,18 +21,20 @@ const labels = {
   worker: 'Linux 워커 연결', image: '게스트 이미지 준비', identity: '워커 신원 및 서비스 확인',
   idle: '사용 중인 VM 확인', updating: '게스트 실행 파일 교체와 워커 서비스 재시작',
   guest: '오프라인 VM 명령 실행', saving: '새 Keeper 기본 설정 저장', replaced: '대상 워커 변경 확인',
+  restored: '이전 서비스 복구 확인',
 } satisfies Record<PoolOperation['progress']['step'], string>
 
 const upgrade = (action: PoolAction) => action === 'update_shim' || action === 'update_worker'
 
 function retryHint({ action, progress: { step } }: PoolOperation): string {
   if (upgrade(action) && (step === 'updating' || step === 'guest')) {
-    return '워커에서 기존 작업을 마치거나 이전 설정을 복구하는 중일 수 있습니다. 워커를 강제로 끄지 마세요. 상태 확인을 눌러 빌드가 일치하면 실행 점검을 하세요.'
+    return '서비스 상태 확인이 필요합니다. 워커에서 작업이나 복구가 계속 진행 중일 수 있습니다. 워커를 강제로 끄지 마세요. 상태 확인을 눌러 빌드가 일치하면 실행 점검을 하세요.'
   }
   switch (step) {
     case 'preflight': return 'Mac의 지원 여부와 Lima, 설치된 게스트 실행 파일을 확인하세요.'
     case 'busy': return '다른 설치나 워커 시작이 진행 중입니다. 끝난 뒤 상태 확인을 누르세요.'
     case 'replaced': return '확인한 뒤 워커 등록 정보가 바뀌어 중단했습니다. 상태 확인을 누르고 대상 워커를 다시 선택하세요.'
+    case 'restored': return '이전 서비스가 다시 시작됐고 교체 전 패키지와 게스트 설정을 확인했습니다. 상태 확인을 누른 뒤 실행 점검으로 게스트 응답을 확인하세요.'
     case 'assets':
     case 'firecracker':
     case 'kernel':
@@ -55,7 +57,7 @@ function Operation({ op }: { op: PoolOperation }) {
   if (op.phase === 'failed') return html`
     <div className="fc-note" data-tone="warn">
       <div role="alert">
-        <strong>${actions[op.action]} · ${step} 실패</strong>
+        <strong>${actions[op.action]}${progress.step === 'restored' ? ` 실패 · ${step}` : ` · ${step} 실패`}</strong>
         <p>${retryHint(op)}</p>
       </div>
       ${upgrade(op.action) && html`
@@ -112,7 +114,7 @@ function Review({ action, view, onCancel, onConfirm }: {
           <li>사용 중인 VM이 있는지 다시 확인합니다. 남아 있으면 업데이트를 시작하지 않습니다.</li>
           <li>${action === 'update_worker'
             ? '서버에 포함된 작업 공간 서비스와 같은 빌드의 게스트 실행 파일을 함께 적용합니다.'
-            : '서버와 같은 빌드의 게스트 실행 파일을 적용합니다.'}
+            : '서버와 같은 빌드의 게스트 실행 파일을 적용합니다.'}${' '}
             Linux 워커의 작업 공간 서비스만 다시 시작합니다. 새 요청이 잠시 실패할 수 있습니다.</li>
           ${action === 'update_worker' && html`<li>새 서비스의 자원 보고와 게스트 연결을 확인합니다. 이 단계에서 실패하면 이전 파일 복구를 시도합니다.</li>`}
           <li>점검용 VM에서 명령을 실행합니다. 기존 Keeper의 배정, 이미지와 작업 파일은 그대로 유지합니다.</li>

@@ -3,7 +3,7 @@ open Result.Syntax
 
 type stage =
   | Preflight | Busy | Assets | Firecracker | Kernel | Debian | Disk
-  | Worker | Image | Identity | Idle | Updating | Guest | Saving | Replaced
+  | Worker | Image | Identity | Idle | Updating | Guest | Saving | Replaced | Restored
 
 type progress = { stage : stage; transfer : (int * int) option }
 
@@ -25,6 +25,7 @@ let wire = function
   | Guest -> "guest"
   | Saving -> "saving"
   | Replaced -> "replaced"
+  | Restored -> "restored"
 ;;
 
 let progress_json { stage; transfer } : Yojson.Safe.t =
@@ -50,6 +51,7 @@ let parse_progress line =
      | Some (`String "preflight") -> simple Preflight
      | Some (`String "busy") -> simple Busy
      | Some (`String "replaced") -> simple Replaced
+     | Some (`String "restored") -> simple Restored
      | Some (`String "assets") -> simple Assets
      | Some (`String "firecracker") -> download fields Firecracker
      | Some (`String "kernel") -> download fields Kernel

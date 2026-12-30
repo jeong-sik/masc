@@ -54,3 +54,77 @@ class UsageWindow(unittest.TestCase):
             with self.assertLogs(level="ERROR"):
                 history.handoff(1, probe=False)
             self.assertIsNone(history.snapshot([]))
+
+    def test_a_real_event_reopens_after_a_lock_without_dashboard_writes(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        start = HOUR * 5000
+        with patch("workspace_history.time") as wall:
+            wall.time.return_value = start
+            with closing(History(folder)) as history, closing(sqlite3.connect(history.path)) as other:
+                history.booted()
+                other.execute("BEGIN IMMEDIATE")
+                with self.assertLogs(level="ERROR"):
+                    history.handoff(0.3, probe=False)
+                other.rollback()
+                history.handoff(0.4, probe=False)
+                self.assertIsNone(history.snapshot([]))
+                wall.time.return_value += HOUR
+                self.assertIsNone(history.snapshot([]))
+                history.handoff(0.1, probe=False)
+                sample = history.snapshot([])
+                assert sample is not None
+                self.assertEqual(sample["interrupted"], start + HOUR)
+                self.assertEqual(sum(h["boots"] for h in sample["hours"]), 1)
+                self.assertEqual(sum(h["requests"] for h in sample["hours"]), 1)
+                self.assertEqual(sum(h["wait_ms"] for h in sample["hours"]), 100)
+
+    def test_corrupt_metadata_cannot_prevent_starting_and_serving(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        with closing(History(folder)) as original:
+            original.booted()
+        with closing(sqlite3.connect(original.path)) as other, other:
+            other.execute("UPDATE workspace_observation SET since='bad clock'")
+        with self.assertLogs(level="ERROR"), closing(History(folder)) as history:
+            history.handoff(0.1, probe=False)
+            self.assertIsNone(history.snapshot([]))
+
+    def test_clock_correction_detected_by_a_read_never_replays_future_counts(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        start = HOUR * 5000
+        with patch("workspace_history.time") as wall:
+            wall.time.return_value = start
+            with closing(History(folder)) as history:
+                history.booted()
+                wall.time.return_value += 2 * HOUR
+                history.handoff(10, probe=False)
+                assert history.db is not None
+                before = history.db.total_changes
+                wall.time.return_value -= HOUR
+                sample = history.snapshot([])
+                assert sample is not None
+                self.assertEqual(sample["interrupted"], start + HOUR)
+                self.assertEqual(sum(h["requests"] for h in sample["hours"]), 0)
+                self.assertEqual(history.db.total_changes, before)
+                wall.time.return_value += HOUR
+                history.handoff(0.1, probe=False)
+            with closing(History(folder)) as history:
+                sample = history.snapshot([])
+                assert sample is not None
+                self.assertEqual(sample["interrupted"], start + HOUR)
+                self.assertEqual(sum(h["wait_ms"] for h in sample["hours"]), 100)
+                self.assertEqual(sum(h["boots"] for h in sample["hours"]), 1)
+
+    def test_corrected_clock_at_clean_restart_bounds_the_observation_origin(self):
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        start = HOUR * 5000
+        with patch("workspace_history.time") as wall:
+            wall.time.return_value = start + 2 * HOUR
+            with closing(History(folder)) as history:
+                history.booted()
+            wall.time.return_value = start
+            with closing(History(folder)) as history:
+                sample = history.snapshot([])
+                assert sample is not None
+                self.assertEqual(sample["since"], start)
+                self.assertEqual(sample["interrupted"], start)
+                self.assertFalse(sample["hours"])

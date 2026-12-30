@@ -64,9 +64,10 @@ function Details({ guest, route, group }: { guest: WorkspaceGuest; route: Route;
       <div><dt>Linux 워커</dt><dd>${group.host.name}</dd></div>
       <div><dt>등록된 연결</dt><dd>${group.endpoints.join(', ') || '등록 정보 없음'}</dd></div>
     </dl>
-    ${route.kind === 'label' && html`<p>워커의 VM에 기록된 이름입니다. ${group.managed
-      ? '이 서버의 배정과 연결을 확인하지 못했습니다.'
-      : '같은 계정에 여러 작업 공간이 있을 수 있어 이름만으로 요청자를 확인할 수 없습니다.'}</p>`}
+    ${route.kind === 'label' && html`<p>${routeReceipts(group.managed, route).length
+      ? '이 서버가 보낸 요청과 VM 연결은 확인했습니다. 현재 Keeper 배정은 미확인입니다.'
+      : group.managed ? 'VM에 기록된 이름입니다. 현재 배정과 요청 경로를 확인하지 못했습니다.'
+      : '같은 계정에 여러 작업 공간이 있을 수 있어 VM 이름만으로 요청자를 확인할 수 없습니다.'}</p>`}
     ${running && guest.users === undefined && html`<p>이 VM은 요청 수를 보고하지 않았습니다. CPU 사용량만으로 작업 여부를 알 수 없습니다.</p>`}
   `
 }
@@ -82,19 +83,20 @@ function RouteLine({ route, group, onOpen }: {
   const label = kind === 'check' ? '설치 점검용 VM' : keeper
   // A VM label can belong to another workspace on the same Linux login.
   // Its location is known, but the SSH route that started it is not.
-  const location = kind === 'label' || kind === 'check'
-  const endpoint = location ? group.host.name : binding?.pool.name ?? group.endpoints.join(' · ')
   const latest = binding?.pool.keeperDispatches.find(d => d.keeper === keeper && d.kind === 'observed')
   const receipts = routeReceipts(group.managed, route)
   const identified = receipts.length > 0
+  const location = (kind === 'label' && !identified) || kind === 'check'
+  const endpoint = location ? group.host.name : binding?.pool.name ?? group.endpoints.join(' · ')
   const missing = group.managed && running && guest.users !== undefined ? guest.users - (guest.requests?.length ?? 0) : 0
   const source = kind === 'check' ? '설치·실행 점검' : kind === 'label'
-    ? (binding ? '배정 이름 일치 · 요청자 미확인' : guest?.state === 'stopped' ? '종료 기록의 VM 라벨' : 'VM 라벨 · 배정 확인 필요')
+    ? (identified ? '요청 Keeper · 배정 미확인' : binding ? '배정 이름 일치 · 요청자 미확인'
+      : guest?.state === 'stopped' ? '종료 기록의 VM 라벨' : 'VM 라벨 · 배정 확인 필요')
     : '배정 Keeper'
   const status = running ? '실행 중' : guest ? '종료됨' : unknown ? '대수 미확인'
     : group.managed ? '요청 대기' : '일치하는 VM 없음'
   return html`
-    <li className="fc-route" data-running=${running} data-label-only=${kind === 'label'}>
+    <li className="fc-route" data-running=${running} data-label-only=${kind === 'label' && !identified}>
       <div className="fc-flow">
         <div>
           <span className="fc-label" data-warn=${running && kind === 'label'}>

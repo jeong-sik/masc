@@ -3,7 +3,7 @@
 
 type stage =
   | Preflight | Busy | Assets | Firecracker | Kernel | Debian | Disk
-  | Worker | Image | Identity | Idle | Updating | Guest | Saving | Replaced
+  | Worker | Image | Identity | Idle | Updating | Guest | Saving | Replaced | Restored
 
 type progress = { stage : stage; transfer : (int * int) option }
 

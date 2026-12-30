@@ -181,6 +181,22 @@ describe('Firecracker setup in the workspace', () => {
     expect(writes).toHaveLength(1)
   })
 
+  it('never treats a verified rollback as a successful upgrade or repeats the previous request', async () => {
+    if (installed.worker?.state !== 'running') throw new Error('fixture')
+    const worker = { ...installed.worker, usage: { ...installed.worker.usage, guests: [],
+      worker_hash: 'a'.repeat(64), worker_current: false } }
+    view = { ...installed, worker, revision: 'fresh-confirmation', operation: { ...accepted, action: 'update_worker',
+      id: 'old-intent', phase: 'failed', finished_at: 1788504050, progress: { step: 'restored' } } }
+    render(surface(0))
+    await screen.findByRole('alert')
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(screen.queryByRole('group', { name: '적용 내용 확인' })).toBeNull()
+    expect(writes).toEqual([])
+    await click('워커 서비스와 게스트 업데이트')
+    await click('워커와 게스트 업데이트 후 점검')
+    await waitFor(() => expect(writes).toEqual([{ action: 'update_worker', revision: 'fresh-confirmation' }]))
+  })
+
   it('only offers an explicit shim update when the managed worker is idle and the matching binary is present', async () => {
     if (installed.worker?.state !== 'running') throw new Error('fixture')
     const w = installed.worker

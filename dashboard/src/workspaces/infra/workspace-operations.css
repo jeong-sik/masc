@@ -47,7 +47,7 @@
   border-radius: var(--radius-md);
   column-gap: var(--sp-2);
 }
-.fc-origin a { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.fc-origin a { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; min-height: 24px; align-content: center; }
 .fc-origin time { margin-inline-start: auto; }
 .fc-route > small { display: block; margin: 0 var(--sp-3) var(--sp-2); }
 .fc-usage .fc-line strong { font-size: var(--fs-14); }

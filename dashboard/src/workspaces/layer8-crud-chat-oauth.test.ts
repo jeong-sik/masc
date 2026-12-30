@@ -409,14 +409,14 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
         const stream = new ReadableStream<Uint8Array>({
           async start(controller) {
             controller.enqueue(encoder.encode(
-              `event: started\ndata: ${JSON.stringify({ login_id: 'login-77', integration_id: 'codex_subscription', status: 'running' })}\n\n`
+              `event: started\ndata: ${JSON.stringify({ login_id: 'login-77', integration_id: 'codex_subscription', status: 'running', invocation_verified: false })}\n\n`
               + `event: output\ndata: ${JSON.stringify({ stream: 'stdout', text: '\x1b[36mOpen https://auth.openai.com/device and enter code WXYZ-9876\x1b[0m\n' })}\n\n`
               + `event: auth_url\ndata: ${JSON.stringify({ login_id: 'login-77', url: 'https://auth.openai.com/device' })}\n\n`
               + `event: device_code\ndata: ${JSON.stringify({ login_id: 'login-77', code: 'WXYZ-9876', verification_uri: 'https://auth.openai.com/device' })}\n\n`,
             ))
             await streamGate
             controller.enqueue(encoder.encode(
-              `event: complete\ndata: ${JSON.stringify({ login_id: 'login-77', integration_id: 'codex_subscription', status: 'complete', account_ref: 'acct-ref-77' })}\n\n`,
+              `event: complete\ndata: ${JSON.stringify({ login_id: 'login-77', integration_id: 'codex_subscription', status: 'complete', account: 'linked', invocation_verified: false, authentication: 'authenticated' })}\n\n`,
             ))
             controller.close()
           },
@@ -433,14 +433,14 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
         return jsonResponse({
           verification: {
             schema: 'masc.runtime_verification.v1',
-            runtime_id: 'acct-ref-77.gpt-5-codex',
+            runtime_id: 'login-77.gpt-5-codex',
             model: 'gpt-5-codex',
             observed_model: 'gpt-5-codex',
             status: 'verified',
             checks: { response: true, tool_called: true, tool_roundtrip: true },
             failure: null,
           },
-          runtime: { runtime_id: 'acct-ref-77.gpt-5-codex', record: 'made' },
+          runtime: { runtime_id: 'login-77.gpt-5-codex', record: 'made' },
         })
       }
       return jsonResponse({})
@@ -479,7 +479,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     await flushUi(60)
 
     expect(inputBodies).toEqual([{ kind: 'text', text: 'paste-code-42' }])
-    expect(verifyBodies).toEqual([{ provider_account_id: 'acct-ref-77', model: 'gpt-5-codex', effort: null, thinking: null }])
+    expect(verifyBodies).toEqual([{ provider_account_id: 'login-77', model: 'gpt-5-codex', effort: null, thinking: null }])
 
     // 2) Premature EOF on setup login SSE invokes onError instead of silently stopping,
     //    typed `auth_url`/`device_code` hints arrive without asking for them,
@@ -492,13 +492,13 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       fetchImpl: (async (input: RequestInfo | URL) => {
         requestedHintUrls.push(String(input))
         return sseResponse([
-          { event: 'started', data: { login_id: 'login-hint', integration_id: 'codex_subscription', status: 'running' } },
+          { event: 'started', data: { login_id: 'login-hint', integration_id: 'codex_subscription', status: 'running', invocation_verified: false } },
           // The program's line can arrive in two pieces; the server reads the address from the whole line.
           { event: 'output', data: { stream: 'stdout', text: 'Open https://auth.openai.com/dev' } },
           { event: 'output', data: { stream: 'stdout', text: 'ice and enter code HINT-4321\n' } },
           { event: 'auth_url', data: { login_id: 'login-hint', url: 'https://auth.openai.com/device' } },
           { event: 'device_code', data: { login_id: 'login-hint', code: 'HINT-4321', verification_uri: 'https://auth.openai.com/device' } },
-          { event: 'complete', data: { login_id: 'login-hint', integration_id: 'codex_subscription', status: 'complete' } },
+          { event: 'complete', data: { login_id: 'login-hint', integration_id: 'codex_subscription', status: 'complete', account: 'linked', invocation_verified: false, authentication: 'login_completed' } },
         ])
       }) as unknown as typeof fetch,
       callbacks: {
@@ -515,7 +515,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     const eofResult = await streamSetupAccountLogin({
       integrationId: 'codex_subscription',
       fetchImpl: (async () => sseResponse([
-        { event: 'started', data: { login_id: 'login-cut', integration_id: 'codex_subscription', status: 'running' } },
+        { event: 'started', data: { login_id: 'login-cut', integration_id: 'codex_subscription', status: 'running', invocation_verified: false } },
         { event: 'output', data: { stream: 'stdout', text: 'Waiting…\n' } },
       ])) as unknown as typeof fetch,
       callbacks: {
@@ -648,6 +648,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
         streams.push(signal)
         const receipt = {
           login_id: `login-${streams.length}`,
+          invocation_verified: false,
           integration_id: 'codex_subscription',
           status: 'running',
         }
@@ -708,7 +709,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
 
   it.each(['complete', 'disconnect'] as const)('keeps the latest login receipt when the stream ends with %s', async (streamEnd) => {
     const encoder = new TextEncoder()
-    const receipt = { login_id: 'login-ordered', integration_id: 'codex_subscription' }
+    const receipt = { login_id: 'login-ordered', integration_id: 'codex_subscription', invocation_verified: false }
     let loginStream!: ReadableStreamDefaultController<Uint8Array>
     const reads: { signal: AbortSignal | null; respond: (response: Response) => void }[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -750,7 +751,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     await vi.waitFor(() => expect(reads).toHaveLength(1))
     refresh()
     await vi.waitFor(() => expect(reads).toHaveLength(2))
-    reads[1]!.respond(jsonResponse({ ...receipt, status: 'complete', authentication: 'verified' }))
+    reads[1]!.respond(jsonResponse({ ...receipt, status: 'complete', account: 'linked', authentication: 'authenticated' }))
     await vi.waitFor(() => expect(panel()?.textContent).toContain('상태: complete'))
     reads[0]!.respond(jsonResponse({ ...receipt, status: 'running' }))
     await flushUi()
@@ -761,7 +762,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     await vi.waitFor(() => expect(reads).toHaveLength(3))
     if (streamEnd === 'complete') {
       loginStream.enqueue(encoder.encode(
-        `event: complete\ndata: ${JSON.stringify({ ...receipt, status: 'complete', authentication: 'verified' })}\n\n`,
+        `event: complete\ndata: ${JSON.stringify({ ...receipt, status: 'complete', account: 'linked', authentication: 'authenticated' })}\n\n`,
       ))
     }
     loginStream.close()
@@ -770,7 +771,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     expect(reads[2]!.signal?.aborted).toBe(streamEnd === 'complete')
     reads[2]!.respond(streamEnd === 'complete'
       ? jsonResponse({ error: 'outdated receipt read' }, 503)
-      : jsonResponse({ ...receipt, status: 'complete', authentication: 'verified' }))
+      : jsonResponse({ ...receipt, status: 'complete', account: 'linked', authentication: 'authenticated' }))
     await flushUi()
     expect(panel()?.textContent).toContain('상태: complete')
     expect(panel()?.querySelector('[role="status"]')?.textContent).toContain('로그인 완료')

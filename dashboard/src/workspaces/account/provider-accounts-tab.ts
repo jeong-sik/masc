@@ -137,7 +137,9 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
 
   const offerOf = (integrationId: string) => checkOffer(integrationId, integrationsObs.kind === 'value' ? integrations : null)
 
-  const verify = async (providerId: string, providerAccountId: string | undefined, choice: CheckChoice) => {
+  const verify = async (
+    providerId: string, providerAccountId: string | undefined, choice: CheckChoice, loginOwner?: AbortSignal,
+  ) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
     const acctId = (providerAccountId ?? '').trim()
     const account = phraseOf(providerId, acctId)
@@ -165,6 +167,12 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
         },
       )
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (loginOwner?.aborted) {
+        // The account still needs a fresh observation. The banner and
+        // completion notification now belong to another login.
+        void loadProviderAccounts('manual')
+        return
+      }
       if (!res.ok) {
         if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
         const msg = resolveCopy({ ko: `${account}을 ${model} 모델로 검증하지 못했습니다: ${res.error.message}`, en: `${account} could not be checked with ${model}: ${res.error.message}` })
@@ -204,10 +212,10 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     allowed: canAccessMemberWorkspace,
     onFailure: setBanner,
     onClearFailure: () => setBanner(null),
-    onComplete: (integrationId, accountRef) => {
+    onComplete: (integrationId, accountRef, owner) => {
       void loadProviderAccounts('manual')
       const offer = offerOf(integrationId)
-      if (accountRef && offer.kind === 'models') void verify(integrationId, accountRef, firstCheck(offer.models))
+      if (accountRef && offer.kind === 'models') void verify(integrationId, accountRef, firstCheck(offer.models), owner)
     },
   })
 

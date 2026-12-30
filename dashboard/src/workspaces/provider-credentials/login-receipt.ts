@@ -44,8 +44,8 @@ export function receiptStarted(cur: LoginReceipt | null, started: SetupLoginRece
   const base = cur ?? startingReceipt(integrationId)
   return {
     ...base,
-    loginId: started.loginId || base.loginId,
-    integrationId: started.integrationId || integrationId,
+    loginId: started.loginId,
+    integrationId: started.integrationId,
     status: started.status,
     // The server accepts the first reply at "started". "input_ready"
     // acknowledges a subsequent write to the CLI.
@@ -69,11 +69,11 @@ export function receiptCompleted(cur: LoginReceipt | null, done: SetupLoginRecei
   const base = cur ?? startingReceipt(integrationId)
   return {
     ...base,
-    loginId: done.loginId || base.loginId,
-    integrationId: done.integrationId || integrationId,
+    loginId: done.loginId,
+    integrationId: done.integrationId,
     status: 'complete',
-    accountRef: done.accountRef ?? base.accountRef,
-    authentication: done.authentication ?? base.authentication,
+    accountRef: done.accountRef,
+    authentication: done.authentication,
     inputReady: false,
     streaming: false,
   }
@@ -94,12 +94,7 @@ export function receiptFailed(cur: LoginReceipt, message: string, failed: SetupL
 }
 
 /** A receipt read answers for one login; a read of an older login changes nothing. */
-export function receiptRead(cur: LoginReceipt | null, loginId: string, payload: Record<string, unknown>): LoginReceipt | null {
-  if (!cur || cur.loginId !== loginId) return cur
-  return {
-    ...cur,
-    status: typeof payload.status === 'string' ? payload.status : cur.status,
-    accountRef: typeof payload.account_ref === 'string' ? payload.account_ref : cur.accountRef,
-    authentication: typeof payload.authentication === 'string' ? payload.authentication : cur.authentication,
-  }
+export function receiptRead(cur: LoginReceipt | null, payload: SetupLoginReceipt): LoginReceipt | null {
+  if (!cur || cur.loginId !== payload.loginId || cur.integrationId !== payload.integrationId) return cur
+  return { ...cur, ...payload, inputReady: payload.status === 'running' && cur.inputReady }
 }

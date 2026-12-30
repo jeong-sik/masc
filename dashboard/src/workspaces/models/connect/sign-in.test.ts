@@ -3,7 +3,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { resolveCopy } from '../../../lib/copy'
 import { cancelSetupLogin } from '../../../core/setup-login-stream'
-import { readSignInEvent, sayTo, signIn, type SignInEvent } from './sign-in'
+import { sayTo, signIn, type SignInEvent } from './sign-in'
 import { OVERTAKEN } from './the-account-shown'
 
 const frames = (...events: readonly (readonly [string, unknown])[]) =>
@@ -11,10 +11,34 @@ const frames = (...events: readonly (readonly [string, unknown])[]) =>
 
 afterEach(() => vi.restoreAllMocks())
 
-it('takes the page only where a browser may open it', () => {
-  expect(readSignInEvent('auth_url', '{"url":"https://login.example.test/x"}')).toEqual({ kind: 'page', url: 'https://login.example.test/x' })
-  expect(readSignInEvent('auth_url', '{"url":"javascript:alert(1)"}')).toBeNull()
-  expect(readSignInEvent('complete', '{"status":"complete"}')).toBeNull()
+const started = {
+  login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false, account_ref: 'host-1',
+}
+const complete = { ...started, status: 'complete', authentication: 'authenticated' }
+
+it('takes a page and a delivered input only from the active login', async () => {
+  for (const [name, data] of [
+    ['started', { ...started, login_id: 'other' }],
+    ['auth_url', { url: 'https://login.example.test/x', login_id: 'other' }],
+    ['auth_url', { url: 'javascript:alert(1)', login_id: 'l1' }],
+    ['device_code', { code: 'AB-12', login_id: 'other' }],
+    ['input_ready', { login_id: 'other' }],
+    ['complete', { ...complete, account_ref: 'unrelated' }],
+    ['complete', { ...complete, integration_id: 'other' }],
+    ['complete', { ...complete, login_id: 'other' }],
+  ] as const) {
+    const seen: SignInEvent[] = []
+    const fetchImpl = vi.fn<typeof fetch>(async url => String(url).endsWith('/login/l1')
+      ? Response.json(started)
+      : new Response(frames(['started', started], [name, data], ['complete', complete]),
+        { headers: { 'Content-Type': 'text/event-stream' } }))
+    const end = await signIn({ service: 'made-up' }, {
+      signal: new AbortController().signal, fetchImpl, onEvent: e => seen.push(e),
+    })
+    expect(seen).toEqual([{ kind: 'started', id: 'l1' }])
+    expect(end).toEqual({ kind: 'unheard' })
+    expect(String(fetchImpl.mock.calls.at(-1)?.[0])).toContain('/login/l1')
+  }
 })
 
 it('tells the server to end the login that is out when it is stopped', async () => {
@@ -25,7 +49,7 @@ it('tells the server to end the login that is out when it is stopped', async () 
   const fetchImpl = vi.fn<typeof fetch>((_url, init) => {
     sent.push(String(init?.body))
     const body = new ReadableStream<Uint8Array>({
-      start: (stream) => stream.enqueue(new TextEncoder().encode(frames(['started', { login_id: 'l1' }]))),
+      start: (stream) => stream.enqueue(new TextEncoder().encode(frames(['started', started]))),
     })
     return Promise.resolve(new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }))
   })
@@ -80,9 +104,17 @@ it('ends with the login the account is connected by, or with the reason it did n
     return signIn({ account: 'a', scopeId: null }, { signal: new AbortController().signal, fetchImpl, onEvent: (event) => seen.push(event) }).then((end) => ({ end, seen }))
   }
 
-  const done = await run(frames(['started', { login_id: 'l1' }], ['device_code', { code: 'AB-12' }], ['input_ready', {}], ['complete', { login_id: 'l1' }]))
-  expect(done).toEqual({ end: { kind: 'done', id: 'l1' }, seen: [{ kind: 'started', id: 'l1' }, { kind: 'code', code: 'AB-12' }, { kind: 'delivered' }] })
-  expect((await run(frames(['started', { login_id: 'l1' }], ['error', { message: 'cancelled there' }]))).end).toEqual({ kind: 'failed', message: 'cancelled there' })
+  const row = { ...started, integration_id: 'a' }
+  const done = await run(frames(
+    ['started', row], ['auth_url', { login_id: 'l1', url: 'https://login.example.test/x' }],
+    ['device_code', { login_id: 'l1', code: 'AB-12' }], ['input_ready', {}],
+    ['complete', { ...complete, integration_id: 'a' }],
+  ))
+  expect(done).toEqual({ end: { kind: 'done', id: 'l1' },
+    seen: [{ kind: 'started', id: 'l1' }, { kind: 'page', url: 'https://login.example.test/x' },
+      { kind: 'code', code: 'AB-12' }, { kind: 'delivered' }] })
+  const failure = { ...row, status: 'cancelled', message: 'cancelled there' }
+  expect((await run(frames(['started', row], ['error', failure]))).end).toEqual({ kind: 'failed', message: 'cancelled there' })
   expect((await run('')).end).toEqual({ kind: 'failed', message: '' })
 })
 
@@ -97,14 +129,20 @@ it('asks the server how a login ended when the connection was cut before it said
   const endAs = (record: Response) => {
     const fetchImpl = vi.fn<typeof fetch>(async (url) => String(url).endsWith('/login/l1')
       ? record
-      : new Response(frames(['started', { login_id: 'l1' }]), { headers: { 'Content-Type': 'text/event-stream' } }))
+      : new Response(frames(['started', started]), { headers: { 'Content-Type': 'text/event-stream' } }))
     return signIn({ service: 'made-up' }, { signal: new AbortController().signal, fetchImpl, onEvent: () => {} })
   }
-  const saying = (status: string) => Response.json({ login_id: 'l1', status })
+  const saying = (status: string) => Response.json(status === 'complete' ? complete : { ...started, status })
 
   expect(await endAs(saying('complete'))).toEqual({ kind: 'done', id: 'l1' })
   expect(await endAs(saying('interrupted'))).toEqual({ kind: 'failed', message: '' })
-  expect(await endAs(Response.json({ login_id: 'other', status: 'complete' }))).toEqual({ kind: 'unheard' })
+  for (const value of [
+    { ...complete, login_id: 'other' }, { ...complete, integration_id: 'other' },
+    { ...complete, account_ref: 'other' }, { ...complete, account: 'linked' },
+    { ...complete, invocation_verified: true }, { ...started, status: 'complete' },
+  ]) expect(await endAs(Response.json(value))).toEqual({ kind: 'unheard' })
+  const duplicate = JSON.stringify(complete).replace('{', '{"status":"running",')
+  expect(await endAs(new Response(duplicate))).toEqual({ kind: 'unheard' })
   expect(await endAs(saying('running'))).toEqual({ kind: 'unheard' })
   expect(await endAs(new Response('{}', { status: 502 }))).toEqual({ kind: 'unheard' })
 })

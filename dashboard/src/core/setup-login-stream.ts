@@ -13,20 +13,17 @@ import {
   resolveWorkspaceUrl,
   sessionEpoch,
 } from './auth'
-import { apiMutate, ssePostHeaders } from './transport'
+import { apiGet, apiMutate, ssePostHeaders } from './transport'
 import { stripAnsi } from '../lib/ansi-sgr'
-import { parseUrl } from '../lib/parse-url'
+import {
+  decodeSetupLoginReceipt, parseLoginJson, readLoginEvent,
+  type LoginTarget, type SetupLoginReceipt, type SetupLoginScope,
+} from './setup-login-receipt'
 import { isSseResponse, readSse } from '../lib/sse-reader'
 import { isRecord } from '../lib/type-guards'
 import { asNonEmptyString } from '../lib/json-coerce'
 
-export interface SetupLoginReceipt {
-  readonly loginId: string
-  readonly integrationId: string
-  readonly status: string
-  readonly accountRef: string | null
-  readonly authentication: string | null
-}
+export { parseHttpsUrl, type SetupLoginReceipt, type SetupLoginScope } from './setup-login-receipt'
 
 export type SetupLoginInputPayload =
   | { readonly kind: 'text'; readonly text: string }
@@ -52,35 +49,21 @@ export interface StreamSetupLoginOutcome {
 
 export { stripAnsi }
 
-export function parseHttpsUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null
-  const trimmed = raw.trim()
-  if (!trimmed) return null
-  const parsed = parseUrl(trimmed)
-  return parsed?.protocol === 'https:' ? parsed.toString() : null
+export function readSetupLoginReceipt(
+  target: LoginTarget,
+  started: Pick<SetupLoginReceipt, 'loginId' | 'accountRef'>,
+  options: { readonly signal: AbortSignal; readonly timeoutMs?: number; readonly fetchImpl?: typeof fetch },
+) {
+  const path = `${setupLoginBasePath(target.scope)}/${encodeURIComponent(started.loginId)}`
+  return apiGet<SetupLoginReceipt>(path, {
+    ...options,
+    bodyFormat: 'text',
+    decode: (raw, status) => {
+      if (status !== 200) throw new Error('로그인 상태를 확인할 수 없습니다.')
+      return decodeSetupLoginReceipt(parseLoginJson(raw), target, started)
+    },
+  })
 }
-
-export function decodeSetupLoginReceipt(
-  raw: unknown,
-  fallbackIntegrationId: string,
-  fallbackLoginId = '',
-): SetupLoginReceipt {
-  const rec = isRecord(raw) ? raw : {}
-  const account = isRecord(rec.account) ? rec.account : null
-  const accountRef =
-    asNonEmptyString(rec.account_ref)
-    ?? asNonEmptyString(rec.provider_account_id)
-    ?? (account ? (asNonEmptyString(account.reference) ?? asNonEmptyString(account.account_ref)) : null)
-  return {
-    loginId: asNonEmptyString(rec.login_id) ?? fallbackLoginId,
-    integrationId: asNonEmptyString(rec.integration_id) ?? fallbackIntegrationId,
-    status: asNonEmptyString(rec.status) ?? 'running',
-    accountRef,
-    authentication: asNonEmptyString(rec.authentication),
-  }
-}
-
-export type SetupLoginScope = 'personal' | 'host'
 
 export function setupLoginBasePath(scope: SetupLoginScope = 'personal'): string {
   return scope === 'host'
@@ -122,75 +105,50 @@ export async function streamSetupAccountLogin(params: {
   let announcedUrl: string | null = null
   let announcedCode: string | null = null
 
+  const target: LoginTarget = { integrationId: params.integrationId, scope: 'personal' }
+  let started: SetupLoginReceipt | null = null
   const handleEvent = (eventName: string, rawData: string) => {
-    if (!isEpochCurrent(startEpoch) || controller.signal.aborted) return
-    let parsed: unknown = null
-    try {
-      parsed = JSON.parse(rawData)
-    } catch {
-      parsed = null
-    }
-
-    if (eventName === 'started') {
-      const receipt = decodeSetupLoginReceipt(parsed, params.integrationId)
-      if (receipt.loginId) currentLoginId = receipt.loginId
-      params.callbacks.onStarted?.(receipt)
-      return
-    }
-    if (eventName === 'output' && isRecord(parsed)) {
-      const stream = parsed.stream === 'stderr' ? 'stderr' : 'stdout'
-      const text = typeof parsed.text === 'string' ? stripAnsi(parsed.text) : ''
-      if (text) params.callbacks.onOutput?.(stream, text)
-      return
-    }
-    if (eventName === 'screen' && isRecord(parsed)) {
-      const text = typeof parsed.text === 'string' ? stripAnsi(parsed.text) : ''
-      if (text) params.callbacks.onScreen?.(text)
-      return
-    }
-    if (eventName === 'auth_url' && isRecord(parsed)) {
-      const url = parseHttpsUrl(parsed.url)
-      if (url && url !== announcedUrl) {
-        announcedUrl = url
-        params.callbacks.onAuthUrl?.(url)
+    if (terminal || !isEpochCurrent(startEpoch) || controller.signal.aborted) return
+    const event = readLoginEvent(eventName, rawData, target, started)
+    if (!event) return
+    switch (event.kind) {
+      case 'started':
+        started = event.receipt
+        currentLoginId = event.receipt.loginId
+        params.callbacks.onStarted?.(event.receipt)
+        return
+      case 'output':
+        params.callbacks.onOutput?.(event.stream, stripAnsi(event.text))
+        return
+      case 'screen':
+        params.callbacks.onScreen?.(stripAnsi(event.text))
+        return
+      case 'auth_url':
+      case 'device_code': {
+        const url = event.url ?? announcedUrl
+        if (url && url !== announcedUrl) {
+          announcedUrl = url
+          params.callbacks.onAuthUrl?.(url)
+        }
+        if (event.kind === 'device_code' && event.code !== announcedCode) {
+          announcedCode = event.code
+          params.callbacks.onDeviceCode?.(event.code, url)
+        }
+        return
       }
-      return
-    }
-    if (eventName === 'device_code' && isRecord(parsed)) {
-      const code = asNonEmptyString(parsed.code)
-      const url = parseHttpsUrl(parsed.verification_uri) ?? announcedUrl
-      if (url && url !== announcedUrl) {
-        announcedUrl = url
-        params.callbacks.onAuthUrl?.(url)
-      }
-      if (code && code !== announcedCode) {
-        announcedCode = code
-        params.callbacks.onDeviceCode?.(code, url)
-      }
-      return
-    }
-    if (eventName === 'input_ready') {
-      params.callbacks.onInputReady?.()
-      return
-    }
-    if (eventName === 'complete') {
-      const receipt = decodeSetupLoginReceipt(parsed, params.integrationId, currentLoginId ?? '')
-      if (receipt.loginId) currentLoginId = receipt.loginId
-      terminal = true
-      completed = true
-      params.callbacks.onComplete?.({ ...receipt, status: 'complete' })
-      return
-    }
-    if (eventName === 'error') {
-      const rec = isRecord(parsed) ? parsed : {}
-      const msg = asNonEmptyString(rec.message) ?? asNonEmptyString(rec.error) ?? 'CLI OAuth 로그인이 완료되지 않았습니다.'
-      const receipt = isRecord(parsed) && (rec.login_id || rec.status)
-        ? decodeSetupLoginReceipt(parsed, params.integrationId, currentLoginId ?? '')
-        : null
-      if (receipt?.loginId) currentLoginId = receipt.loginId
-      terminal = true
-      lastError = msg
-      params.callbacks.onError?.(msg, receipt)
+      case 'input_ready':
+        params.callbacks.onInputReady?.()
+        return
+      case 'complete':
+        terminal = true
+        completed = true
+        params.callbacks.onComplete?.(event.receipt)
+        return
+      case 'error':
+        terminal = true
+        currentLoginId = event.receipt.loginId
+        lastError = event.message
+        params.callbacks.onError?.(lastError, event.receipt)
     }
   }
 
@@ -213,14 +171,12 @@ export async function streamSetupAccountLogin(params: {
         const text = await res.text()
         let json: unknown = null
         try {
-          json = JSON.parse(text)
+          json = parseLoginJson(text)
         } catch {
           json = null
         }
         if (isRecord(json)) {
           msg = asNonEmptyString(json.error) ?? asNonEmptyString(json.message) ?? msg
-        } else if (text.trim()) {
-          msg = text.trim()
         }
       } catch {
         // keep HTTP status fallback
@@ -229,10 +185,10 @@ export async function streamSetupAccountLogin(params: {
       return { terminal: true, completed: false, loginId: null, error: msg }
     }
 
-    if (!isSseResponse(res)) {
+    if (res.status !== 200 || !isSseResponse(res)) {
       const msg = '로그인 SSE 스트림을 받을 수 없습니다.'
       params.callbacks.onError?.(msg, null)
-      return { terminal: true, completed: false, loginId: currentLoginId, error: msg }
+      return { terminal: false, completed: false, loginId: currentLoginId, error: msg }
     }
 
     await readSse(
@@ -240,7 +196,7 @@ export async function streamSetupAccountLogin(params: {
       (eventName, rawData) => {
         handleEvent(eventName, rawData)
       },
-      { signal: controller.signal },
+      { signal: controller.signal, until: () => terminal },
     )
 
     if (!terminal && !controller.signal.aborted && isEpochCurrent(startEpoch)) {
@@ -257,7 +213,7 @@ export async function streamSetupAccountLogin(params: {
     }
     const msg = e instanceof Error ? e.message : String(e)
     params.callbacks.onError?.(msg, null)
-    return { terminal: true, completed: false, loginId: currentLoginId, error: msg }
+    return { terminal: false, completed: false, loginId: currentLoginId, error: msg }
   } finally {
     params.signal?.removeEventListener('abort', onExternalAbort)
     unsubEpoch()

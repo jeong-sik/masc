@@ -82,7 +82,7 @@ val handle_tool_execute_with_outcome :
 module For_testing : sig
   val dispatch_override :
     (unit ->
-     ( Masc_exec.Exec_dispatch.dispatch_result
+     ( Masc_exec.Exec_dispatch.observed_result
      , Keeper_tooling.Execute_shell_ir.dispatch_error )
      result)
     option

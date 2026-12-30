@@ -3,17 +3,16 @@ module Patch_store = Patchbay_patch_store
 type utility_kind =
   | Utility_gate
   | Utility_switch
-  | Utility_panel_input | Utility_panel_answer | Utility_panel_judge
-  | Utility_panel_final | Utility_panel_output
+  | Utility_panel_input | Utility_model | Utility_collect | Utility_compare | Utility_panel_output
 [@@deriving enumerate]
 
 let utility_kind_name = function
   | Utility_gate -> "GATE"
   | Utility_switch -> "SWITCH"
   | Utility_panel_input -> "PANEL_INPUT"
-  | Utility_panel_answer -> "PANEL_ANSWER"
-  | Utility_panel_judge -> "PANEL_JUDGE"
-  | Utility_panel_final -> "PANEL_FINAL"
+  | Utility_model -> "MODEL"
+  | Utility_collect -> "COLLECT"
+  | Utility_compare -> "COMPARE"
   | Utility_panel_output -> "PANEL_OUTPUT"
 
 type lane_archetype =
@@ -40,17 +39,12 @@ type switch_branch_view = {
   branch_filter : string;
 }
 
-type model_seat = {
-  model : Patchbay_panel.model;
-  min_answered : int option;
-}
-
 type utility_view = {
   utility_id : string;
   utility_kind : utility_kind;
   panel_preset : string option;
-  panel_member : string option;
-  model_seat : model_seat option;
+  min_answered : int option;
+  model_seat : Patchbay_panel.model option;
   utility_gate : string option;
   branches : switch_branch_view list;
 }
@@ -362,22 +356,19 @@ let project_patch ~installed ~all_patches ~(passages : Graphql_cable_passages.pa
         let utility_id = Patchbay_first_class.slug_to_string utility_slug in
         match spec with
         | `Panel_seat (seat : Patchbay_panel.t) ->
-            let utility_kind, panel_member, model_seat =
+            let utility_kind, min_answered, model_seat =
               match seat.role with
               | Input -> Utility_panel_input, None, None
-              | Panel (id, model) ->
-                  Utility_panel_answer, Some id, Some { model; min_answered = None }
-              | First_judge (id, model) ->
-                  Utility_panel_judge, Some id, Some { model; min_answered = None }
-              | Final_judge (model, minimum) ->
-                  Utility_panel_final, None, Some { model; min_answered = Some minimum }
+              | Model model -> Utility_model, None, Some model
+              | Collect minimum -> Utility_collect, Some minimum, None
+              | Compare model -> Utility_compare, None, Some model
               | Output -> Utility_panel_output, None, None
             in
             {
               utility_id;
               utility_kind;
               panel_preset = Some (Patchbay_first_class.slug_to_string seat.preset);
-              panel_member;
+              min_answered;
               model_seat;
               utility_gate = None;
               branches = [];
@@ -387,7 +378,7 @@ let project_patch ~installed ~all_patches ~(passages : Graphql_cable_passages.pa
               utility_id;
               utility_kind = Utility_gate;
               panel_preset = None;
-              panel_member = None;
+              min_answered = None;
               model_seat = None;
               utility_gate = Some (Patchbay_toml.gate_to_string cond);
               branches = [];
@@ -406,7 +397,7 @@ let project_patch ~installed ~all_patches ~(passages : Graphql_cable_passages.pa
               utility_id;
               utility_kind = Utility_switch;
               panel_preset = None;
-              panel_member = None;
+              min_answered = None;
               model_seat = None;
               utility_gate = None;
               branches;

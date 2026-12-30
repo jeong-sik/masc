@@ -735,17 +735,15 @@ let make_fields (type ctx)
     Schema.obj "PatchbayModelSeat"
       ~fields:
         [ Schema.field "order" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.model.order)
+            ~resolve:(fun _ (s : Patchbay_panel.model) -> s.order)
         ; Schema.field "instructions" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.model.instructions)
+            ~resolve:(fun _ (s : Patchbay_panel.model) -> s.instructions)
         ; Schema.field "webTools" ~typ:(Schema.non_null Schema.bool) ~args:Arg.[]
-            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.model.web_tools)
+            ~resolve:(fun _ (s : Patchbay_panel.model) -> s.web_tools)
         ; Schema.field "maxOutputTokens" ~typ:Schema.int ~args:Arg.[]
-            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.model.max_output_tokens)
+            ~resolve:(fun _ (s : Patchbay_panel.model) -> s.max_output_tokens)
         ; Schema.field "timeoutS" ~typ:Schema.float ~args:Arg.[]
-            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.model.timeout_s)
-        ; Schema.field "minAnswered" ~typ:Schema.int ~args:Arg.[]
-            ~resolve:(fun _ (s : Graphql_patch_view.model_seat) -> s.min_answered)
+            ~resolve:(fun _ (s : Patchbay_panel.model) -> s.timeout_s)
         ]
   in
   let utility_typ =
@@ -763,10 +761,10 @@ let make_fields (type ctx)
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (u : Graphql_patch_view.utility_view) -> u.Graphql_patch_view.panel_preset)
-        ; Schema.field "panelMember"
-            ~typ:Schema.string
+        ; Schema.field "minAnswered"
+            ~typ:Schema.int
             ~args:Arg.[]
-            ~resolve:(fun _ (u : Graphql_patch_view.utility_view) -> u.Graphql_patch_view.panel_member)
+            ~resolve:(fun _ (u : Graphql_patch_view.utility_view) -> u.min_answered)
         ; Schema.field "modelSeat" ~typ:model_seat_typ ~args:Arg.[]
             ~resolve:(fun _ (u : Graphql_patch_view.utility_view) -> u.model_seat)
         ; Schema.field "gate"

@@ -21,6 +21,9 @@ val timeout_fields : Keeper_tool_execute_input.timeout_budget -> (string * Yojso
 val to_json : t -> Yojson.Safe.t
 (** Only the status, deadline, or receipt address. No command or output. *)
 
+val key : string
+(** The optional observation's field name for closed history records. *)
+
 val evidence_field : t -> string * Yojson.Safe.t
 
 val is_command : string -> bool

@@ -17,6 +17,7 @@ type tool_call_detail =
           documented as the truth -- had none. The receipt JSON still carries
           the rendering, produced here by
           [Tool_result.string_of_tool_call_outcome]. *)
+  ; command_result : Keeper_command_result.t option
   ; typed_outcome : Keeper_tool_outcome.t option
   ; latency_ms : float
   ; task_id : string option

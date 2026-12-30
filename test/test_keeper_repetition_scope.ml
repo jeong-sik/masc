@@ -14,7 +14,7 @@ let hash text = Agent_core_sha256.digest_string text
 
 let call : Masc.Keeper_agent_result.tool_call_detail =
   { tool_name = "Execute"; provider = "fixture"; execution_outcome = Tool_result.Ok
-  ; typed_outcome = None; latency_ms = 1.; task_id = None; route_evidence = None
+  ; command_result = None; typed_outcome = None; latency_ms = 1.; task_id = None; route_evidence = None
   ; input_fingerprint = Some (hash "same-input")
   ; output_fingerprint = Some (hash "same-output") }
 

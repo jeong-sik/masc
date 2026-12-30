@@ -149,6 +149,31 @@ describe('Atlassian body', () => {
     expect(view.getByRole('cell', { name: 'A B' }).textContent).toBe('A B')
   })
 
+  it.each(['adf', 'markdown', 'html'] as const)('wraps %s tables in a keyboard-scrollable container', format => {
+    const body = format === 'adf'
+      ? {
+          format: 'adf' as const,
+          content: [{
+            type: 'table',
+            content: [{
+              type: 'tableRow',
+              content: [{
+                type: 'tableCell',
+                content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Wide cell' }] }],
+              }],
+            }],
+          }],
+        }
+      : format === 'markdown'
+        ? { format: 'markdown' as const, text: '| Col 1 | Col 2 |\n| --- | --- |\n| Wide cell | Value |' }
+        : { format: 'html' as const, text: '<table><tbody><tr><td>Wide cell</td></tr></tbody></table>' }
+    const view = render(html`<${AtlassianBody} body=${body} href=${null} />`)
+    const table = view.getByRole('table')
+    const wrapper = table.parentElement
+    expect(wrapper?.classList.contains('ca-table-scroll')).toBe(true)
+    expect(wrapper?.getAttribute('tabindex')).toBe('0')
+  })
+
   it('reuses a parsed string across new body objects and updates changed links', () => {
     const sanitize = vi.spyOn(sanitizer, 'sanitizeHtml')
     const text = '[Issue](/browse/ART-4)'

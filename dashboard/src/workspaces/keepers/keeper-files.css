@@ -9,7 +9,7 @@
 
 .kp-files-pane {
   min-width: 0;
-  max-height: calc(100vh - 14rem);
+  max-height: calc(100dvh - 14rem);
   overflow: auto;
   border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
@@ -246,4 +246,12 @@
   .kp-files {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+:root[data-mobile="true"] .kp-files {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:root[data-mobile="true"] .kp-files-pane {
+  max-height: none;
 }

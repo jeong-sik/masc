@@ -157,3 +157,19 @@
   color: var(--brass-fg);
   border-color: var(--brass-border);
 }
+
+:root[data-mobile="true"] .kp-portrait-styles {
+  width: 100%;
+}
+
+:root[data-mobile="true"] .kp-portrait-styles .kp-modes {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+:root[data-mobile="true"] .kp-portrait-styles.kp-scene-selector .kp-modes {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+:root[data-mobile="true"] .kp-catalog .kp-field-row {
+  grid-template-columns: minmax(0, 1fr);
+}

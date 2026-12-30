@@ -224,8 +224,8 @@
 .kp-lifecycle-bar > .kp-btn-danger,
 .kp-lifecycle-bar > .pm-wrap > .pm-trigger {
   min-height: var(--btn-h, 32px);
-  height: var(--btn-h, 32px);
-  padding: 0 var(--sp-2);
+  height: auto;
+  padding: var(--sp-0) var(--sp-2);
   font-size: var(--fs-12);
   display: inline-flex;
   align-items: center;
@@ -366,11 +366,15 @@
 
   .kp-hero-top .pm-popover[data-align] {
     position: fixed;
-    inset: auto var(--sp-3) max(var(--sp-3), env(safe-area-inset-bottom));
+    inset: auto var(--sp-3) max(var(--sp-3), env(safe-area-inset-bottom, 0px));
     width: auto;
     max-width: 26rem;
     max-height: min(60dvh, 360px);
     margin-inline: auto;
+  }
+
+  .ap-shell[data-mobile="true"]:not([data-dive="true"]) .kp-hero-top .pm-popover[data-align] {
+    bottom: calc(var(--mobile-touch-target-min) + var(--sp-6) + env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -494,6 +498,27 @@
 
 .ap-shell[data-mobile="true"] .kp-lifecycle-bar {
   --btn-h: var(--mobile-touch-target-min);
+}
+
+.ap-shell[data-mobile="true"] .kp-hero:not([data-compact="true"]) {
+  gap: var(--sp-2);
+  padding-block: var(--sp-2);
+}
+
+.ap-shell[data-mobile="true"] .kp-hero:not([data-compact="true"]) .kp-hero-top,
+.ap-shell[data-mobile="true"] .kp-hero:not([data-compact="true"]) .kp-hero-id {
+  gap: var(--sp-2);
+}
+
+.ap-shell[data-mobile="true"] .kp-hero:not([data-compact="true"]) .kp-hero-portrait-ring {
+  width: 40px;
+  height: 40px;
+  box-shadow: 0 0 0 2px var(--brass-soft);
+}
+
+.ap-shell[data-mobile="true"] .kp-hero:not([data-compact="true"]) :is(.kp-hero-portrait-img, .kp-hero-portrait-sigil) {
+  width: 34px;
+  height: 34px;
 }
 
 .ap-shell[data-mobile="true"] .kp-hero :is(.pm-trigger, select) {

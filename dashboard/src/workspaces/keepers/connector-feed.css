@@ -5,10 +5,16 @@
   gap: var(--sp-5);
   padding-inline: var(--sp-4);
   border-bottom: 1px solid var(--line-1);
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+  min-width: 0;
 }
 /* The tabs sit on the screen below them. */
 .ct-pane:has(> .cf-tabs) { gap: 0; }
 .cf-tabs a {
+  flex: none;
+  white-space: nowrap;
   padding-block: var(--sp-3) var(--sp-2);
   border-bottom: 3px solid transparent;
   color: var(--fg-3);
@@ -294,7 +300,8 @@ div.cf-notice { display: flex; flex-wrap: wrap; gap: 0 var(--sp-4); }
 
 /* On a phone every control is a 44px target, which already keeps the lines of a post apart.
    What the list opened goes back to the list by the pane's own button. */
-:where(:root[data-mobile="true"]) {
+:root[data-mobile="true"] {
+  .cf-tabs { gap: var(--sp-4); padding-inline: var(--sp-3); }
   .cf-tabs a,
   .cf-view :is(button, .cf-foot a, .cf-subjects a, .cf-head a) { min-height: var(--mobile-touch-target-min); }
   .cf-tabs a, .cf-view .cf-foot a { display: inline-flex; align-items: center; }

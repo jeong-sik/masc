@@ -632,7 +632,7 @@ summary.kpt-diff-card-head {
 .kpt-diff-hunks {
   overflow-x: auto;
   overflow-y: auto;
-  max-height: 48vh;
+  max-height: 48dvh;
   background: var(--bg-0);
   font-size: var(--fs-12);
   line-height: 1.45;
@@ -687,6 +687,15 @@ summary.kpt-diff-card-head {
   text-align: center;
   font-weight: 700;
   user-select: none;
+}
+
+:root[data-mobile="true"] .kpt-diff-line {
+  grid-template-columns: 14px minmax(0, 1fr);
+  padding: 0 var(--sp-1);
+}
+
+:root[data-mobile="true"] .kpt-diff-ln {
+  display: none;
 }
 
 .kpt-stack-col {

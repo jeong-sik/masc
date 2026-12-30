@@ -82,6 +82,7 @@ function markup(source: string, base: string | null, preview = false): ReactNode
     }
     const children = Array.from(node.childNodes, render)
     if (tag === 'a') return link(children, element.getAttribute('href'), base, key)
+    if (tag === 'table') return html`<div key=${key} className="ca-table-scroll" tabIndex=${0}><table>${children}</table></div>`
     if (tag === 'th' || tag === 'td') {
       const spans = cellSpans(element.getAttribute('rowspan'), element.getAttribute('colspan'))
       return createElement(tag, { key, ...spans }, ...children)
@@ -144,7 +145,7 @@ function adf(nodes: readonly unknown[], base: string | null, preview = false): R
       return createElement('li', { key }, show(taskMark(attrs.state === 'DONE')), children)
     }
     const tag = node.type === 'heading' ? 'h3' : blockTags.get(asString(node.type, ''))
-    if (tag === 'table') return html`<table key=${key}><tbody>${children}</tbody></table>`
+    if (tag === 'table') return html`<div key=${key} className="ca-table-scroll" tabIndex=${0}><table><tbody>${children}</tbody></table></div>`
     if (tag === 'th' || tag === 'td') {
       return createElement(tag, { key, ...cellSpans(attrs?.rowspan, attrs?.colspan) }, children)
     }

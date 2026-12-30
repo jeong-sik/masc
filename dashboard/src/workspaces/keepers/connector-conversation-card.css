@@ -418,10 +418,10 @@
   }
 }
 
-:where(:root[data-mobile="true"]) {
+:root[data-mobile="true"] {
   .ct-conv-head { gap: var(--sp-1) var(--sp-2); }
   .ct-burst { grid-template-columns: 24px minmax(0, 1fr); gap: var(--sp-0) var(--sp-2); padding: var(--sp-2) var(--sp-3); }
-  .ct-chat-avatar {
+  .ct-burst > .ct-chat-avatar {
     width: 24px;
     height: 24px;
     margin-block-start: calc((var(--ct-hit) - 24px) / 2);
@@ -433,6 +433,7 @@
   .ct-conv-head .ct-conv-svc,
   .ct-conv-head .ct-keeper,
   .ct-conv-head .ct-ref,
+  .ct-conv-head button.ct-ref,
   .ct-conversation-toggle { min-height: var(--mobile-touch-target-min); }
   .ct-conv-head .ct-conv-action {
     width: auto;

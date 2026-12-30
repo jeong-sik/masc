@@ -5,7 +5,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--sp-4);
+  padding:
+    max(var(--sp-4), env(safe-area-inset-top, 0px))
+    max(var(--sp-4), env(safe-area-inset-right, 0px))
+    max(var(--sp-4), env(safe-area-inset-bottom, 0px))
+    max(var(--sp-4), env(safe-area-inset-left, 0px));
   background: var(--dialog-overlay-bg);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
@@ -24,7 +28,7 @@
   flex-direction: column;
   gap: var(--sp-3);
   width: min(640px, 100%);
-  max-height: 85vh;
+  max-height: 85dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--sp-4);
@@ -90,12 +94,14 @@
 
 @media (max-height: 28rem) {
   .kp-modal-backdrop:has(.kp-create-form) {
-    padding-block: var(--sp-2);
+    padding-block:
+      max(var(--sp-2), env(safe-area-inset-top, 0px))
+      max(var(--sp-2), env(safe-area-inset-bottom, 0px));
   }
 
   .kp-create-form {
     gap: var(--sp-2);
-    max-height: calc(100dvh - var(--sp-4));
+    max-height: calc(100dvh - var(--sp-4) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
     padding-block: var(--sp-2);
   }
 }
@@ -138,8 +144,6 @@
   min-width: 0;
 }
 
-:where(:root[data-mobile="true"]) {
-  .kp-field-row {
-    grid-template-columns: minmax(0, 1fr);
-  }
+:root[data-mobile="true"] .kp-field-row {
+  grid-template-columns: minmax(0, 1fr);
 }

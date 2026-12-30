@@ -101,7 +101,14 @@
 .cs-keeper a { color: var(--info-fg); background: var(--info-soft); border-color: var(--info-border); }
 .cs-keeper button:disabled { opacity: .6; cursor: default; }
 .cs-empty { flex-direction: column; padding-top: var(--sp-5); color: var(--fg-2); }
-:where(:root[data-mobile="true"]) {
+:root[data-mobile="true"] {
+  .cs-overlay { align-items: end; }
+  .cs-panel { width: 100%; height: 94dvh; border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
+  .cs-header {
+    padding-inline:
+      max(var(--cs-pad), env(safe-area-inset-left, 0px))
+      max(var(--cs-pad), env(safe-area-inset-right, 0px));
+  }
   .cs-title button,
   .cs-groups button,
   .cs-empty button {
@@ -110,6 +117,17 @@
   .cs-title button {
     min-width: var(--mobile-touch-target-min);
   }
+  .cs-groups { gap: 0; font-size: var(--fs-12); justify-content: space-between; }
+  .cs-groups button { flex: 1 1 auto; min-width: var(--mobile-touch-target-min); padding-inline: var(--sp-1); }
+  .cs-grid { grid-template-columns: minmax(0, 1fr); }
+  .cs-chat { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cs-search input { font-size: max(16px, var(--fs-16)); }
+  .cs-results {
+    padding-inline:
+      max(var(--cs-pad), env(safe-area-inset-left, 0px))
+      max(var(--cs-pad), env(safe-area-inset-right, 0px));
+    padding-bottom: calc(var(--cs-pad) + env(safe-area-inset-bottom, 0px));
+  }
 }
 @media (max-width: 36rem) {
   .cs-overlay { align-items: end; }
@@ -117,12 +135,13 @@
   .cs-groups { gap: 0; font-size: var(--fs-12); justify-content: space-between; }
   .cs-groups button { flex: 1 1 auto; min-width: var(--mobile-touch-target-min); padding-inline: var(--sp-1); }
   .cs-grid { grid-template-columns: minmax(0, 1fr); }
-  .cs-chat { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .cs-chat { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cs-search input { font-size: max(16px, var(--fs-16)); }
-  .cs-results { padding-bottom: calc(var(--cs-pad) + env(safe-area-inset-bottom)); }
+  .cs-results { padding-bottom: calc(var(--cs-pad) + env(safe-area-inset-bottom, 0px)); }
 }
 @media (max-height: 28rem) {
-  .cs-panel { height: 100dvh; border-radius: 0; }
+  .cs-panel,
+  :root[data-mobile="true"] .cs-panel { height: 100dvh; border-radius: 0; }
   .cs-header { padding-block: var(--sp-2); }
   .cs-search { margin-block: var(--sp-2); }
 }

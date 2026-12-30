@@ -4,11 +4,12 @@
 /* ── Sticky day headers for continuous vertical context ── */
 .ct-day {
   position: sticky;
-  top: 0;
+  top: var(--ct-controls-h, 0px);
   z-index: 2;
   background: var(--bg-0);
   padding-block: var(--sp-1);
   margin-block: var(--sp-2);
+  scroll-margin-top: var(--ct-controls-h, 0px);
 }
 
 .ct-row :is(a, button, summary) {
@@ -139,11 +140,27 @@
   padding-inline: var(--sp-1);
 }
 
-:where(:root[data-mobile="true"]) .ct-focus {
+:root[data-mobile="true"] .ct-controls {
+  position: relative;
+}
+
+:root[data-mobile="true"] .ct-panel {
+  position: static;
+  margin-top: var(--sp-2);
+  overscroll-behavior: auto;
+}
+
+:root[data-mobile="true"] .ct-day {
+  top: 0;
+  scroll-margin-top: 0;
+}
+
+:root[data-mobile="true"] .ct-view .ct-title button.ct-focus,
+:root[data-mobile="true"] .ct-focus {
   min-height: var(--mobile-touch-target-min);
   min-width: var(--mobile-touch-target-min);
 }
 
-:where(:root[data-mobile="true"]) .ct-focus-key {
+:root[data-mobile="true"] .ct-focus-key {
   display: none;
 }

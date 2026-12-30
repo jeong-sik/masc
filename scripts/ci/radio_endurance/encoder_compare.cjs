@@ -25,7 +25,7 @@ async function serve(){
           if(contexts.length===1){
             await ctx.addInitScript(method=>{
               const original=HTMLCanvasElement.prototype.toBlob
-              let serial=0,stage,worker,active=false
+              let serial=0,active=false
               window.captures=[]
               window.testFrames=[]
               window.blocks=[]
@@ -44,15 +44,15 @@ async function serve(){
               const bitmap=window.createImageBitmap
               const send=WebSocket.prototype.send
               const post=Worker.prototype.postMessage
-              window.opened=0
-              window.closed=0
+              window.encoderStarts=0
+              window.encoderEnds=0
               const Existing=window.Worker
               window.Worker=class extends Existing{
                 constructor(url,opts){
                   super(url,opts)
-                  if(opts?.name==="studio-jpeg") window.opened++
+                  if(opts?.name==="studio-jpeg") window.encoderStarts++
                 }
-                terminate(){ window.closed++; return super.terminate() }
+                terminate(){ window.encoderEnds++; return super.terminate() }
               }
               function enter(canvas){
                 if(active)throw Error("overlap")
@@ -126,7 +126,7 @@ async function serve(){
         await watch.locator('#studio-screen').screenshot({path:path.join(dest,seq+'.png')})
         await desk.click('#toggle')
         await desk.waitForSelector('#hls-tv[href]',{state:'detached'})
-        const lifecycle=await desk.evaluate(()=>[window.opened,window.closed,document.querySelector('#encoder-state').hidden,document.querySelector('#separate-jpeg').checked])
+        const lifecycle=await desk.evaluate(()=>[window.encoderStarts,window.encoderEnds,document.querySelector('#encoder-state').hidden,document.querySelector('#separate-jpeg').checked])
         assert.deepEqual(lifecycle,method==="worker"?[1,1,true,false]:[0,0,true,false])
         await Promise.all(contexts.map(c=>c.close()))
         contexts=[]

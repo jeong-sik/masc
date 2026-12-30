@@ -1,6 +1,4 @@
-"""Compare the studio JPEG encoder against a scratch bitmap and a separate worker.
-All stations, publishers and viewers are disposable and hosted. Only the request callback changes.
-"""
+"""Use the published Full HD control, then compare the HLS received in each window."""
 import asyncio,hashlib,importlib.util,json,math,os,statistics,subprocess,sys,tempfile,time
 from array import array
 from fractions import Fraction
@@ -52,7 +50,7 @@ def inspect(file,seconds):
     return dict(length=file.stat().st_size,sha256=hashlib.sha256(file.read_bytes()).hexdigest(),frames=len(v),
         sample_count=len(samples),energy=refer,raw_zero_crossings=abs(hz-500)<2,hz=round(hz,3),equal_neighbors=sum(x[5]==y[5] for x,y in zip(entries,entries[1:])))
 async def run():
-    browser=await asyncio.create_subprocess_exec("node",Path(__file__).with_name("encoding.cjs"),out,engine,
+    browser=await asyncio.create_subprocess_exec("node",Path(__file__).with_name("encoder_compare.cjs"),out,engine,
         stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE)
     async def message(cmd=None,**rest):
         if cmd:

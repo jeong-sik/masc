@@ -195,7 +195,7 @@ let observe ~base_path ~net ~clock ~slots ~check ~await_stop ~report scene =
   match verdict with
   | Evidence.Supported ->
     let+ () = check review.coverage |> Result.map_error (fun error -> Refused error) in
-    Evidence.publish ~selectors ~narrator ~reviewer draft
+    Evidence.publish scene ~selectors ~narrator ~reviewer draft
   | Evidence.Unsupported -> Error (Refused (withheld "해설과 인용한 기록이 맞지 않아 답을 표시하지 않았습니다."))
   | Evidence.Insufficient -> Error (Refused (withheld "인용한 기록만으로는 답을 뒷받침할 수 없습니다. 다른 근거를 골라 보세요."))
 ;;

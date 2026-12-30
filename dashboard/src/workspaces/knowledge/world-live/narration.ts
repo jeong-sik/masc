@@ -102,9 +102,13 @@ function omissions(scene: Scene, place: Place | undefined) {
   })
 }
 
+export function recordCaption(row: RecordView) {
+  return row.editions ? `${row.line} · ${row.editions}` : row.line
+}
+
 function excerpt(row: RecordView) {
   return [
-    row.line,
+    recordCaption(row),
     row.before && `이전 문장 «${row.before}»`,
     row.opposing && `충돌하는 주장 «${row.opposing}»`,
     row.detail,
@@ -181,6 +185,7 @@ export interface Story {
   readonly selected: readonly RecordView[]
   readonly sources: readonly RecordView[]
   readonly reviewedMemory: readonly RecordView[]
+  readonly editionsUnconfirmed: boolean
 }
 
 function positions(raw: unknown, rows: readonly RecordView[]) {
@@ -193,6 +198,24 @@ function positions(raw: unknown, rows: readonly RecordView[]) {
     if (!row) throw new Error('해설이 이 장면에 없는 기록을 가리킵니다.')
     return row
   })
+}
+
+// A selected change can still be in the log even though its relationship
+// to the current edition changed before the server admitted the question.
+function checkEditions(raw: unknown, rows: readonly RecordView[], selected: readonly RecordView[]) {
+  const pending = new Set(selected.filter(row => row.memory))
+  if (raw === undefined) return pending.size === 0
+  const changed = () => new Error('해설에 쓰인 판과 화면의 판을 대조할 수 없습니다. 기억을 다시 읽고 질문해 주세요.')
+  if (!Array.isArray(raw)) throw changed()
+  for (const value of raw) {
+    const edition = asRecord(value)
+    const n = asSafeInt(edition?.n)
+    const row = n === null ? undefined : rows[n - 1]
+    if (!edition || !row?.memory || !pending.delete(row) || row.memory.revision !== edition.revision
+      || row.memory.currentRevision !== edition.current_revision) throw changed()
+  }
+  if (pending.size) throw changed()
+  return true
 }
 
 function readStory(raw: unknown, rows: readonly RecordView[], pick: Selection | null, matches?: number): Story {
@@ -232,7 +255,8 @@ function readStory(raw: unknown, rows: readonly RecordView[], pick: Selection | 
       throw new Error('인용 외에 검토한 기억을 확인할 수 없습니다.')
     }
   }
-  return { text, model, reviewer, selectors, selected, sources, reviewedMemory }
+  const editionsUnconfirmed = !checkEditions(value?.memory_editions, rows, selected)
+  return { text, model, reviewer, selectors, selected, sources, reviewedMemory, editionsUnconfirmed }
 }
 
 // Task_status_tag on the server. Goal phases already use the same spelling

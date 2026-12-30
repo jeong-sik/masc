@@ -17,6 +17,14 @@ type link = private
 
 type context = Previous of string | Opposing of string
 
+type origin = private
+  | Current_fact of { id : string; revision : int }
+  | Claim_change of { seq : int; id : string; revision : int; current_revision : int option }
+  | Other_change of int
+(** A change keeps its recorded wording and revision. [current_revision]
+    is the active, readable revision of that same id at this read, if any.
+    Its absence does not prove a retraction. *)
+
 type item = private
   { state : string
   ; title : string
@@ -25,8 +33,7 @@ type item = private
   ; at_ms : int option
   ; actor : string option
   ; supporters : string list
-  ; sequence : int option
-  ; version : (string * int) option
+  ; origin : origin
   ; links : link list
   ; missing_relation : bool
   }

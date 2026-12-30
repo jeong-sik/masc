@@ -16,6 +16,10 @@ next는 턴 시작 당시 Task 또는 Task의 Goal 번호입니다. 활동이나
 성공이나 완료가 입증되지 않습니다. 작성자의 주장, 실제 관측, 인과관계를 구별하세요.
 건수는 자료 선택을 시작한 시점의 counts에만 적용됩니다. Board는 최근 목록입니다. memory의 scope가
 change면 기간 내 변경이고 current면 현재 공유 중인 기억입니다. supporters는 제안자입니다.
+변경 기록의 revision은 당시 판입니다. current_revision은 같은 기억에서 지금 읽을 수 있는
+판이고 null이면 현재 판을 확인할 수 없습니다. 두 판이 다르거나 현재 판을 확인할 수 없는데
+당시 문장을 현재 규칙으로 단정한 답, 판 번호만으로 현재 내용이나 철회를 추정한 답은 거절하세요.
+철회 기록의 문장은 그때 거둔 내용입니다. 같은 판이어도 사실 여부는 근거를 보고 판단하세요.
 memory_range의 from_unix와 to_unix는 조회 시작과 끝입니다(Unix 초). first_change_ms와
 last_change_ms는 그중 확인한 첫 변경과 마지막 변경 시각입니다(Unix 밀리초).
 보존된 기록만 검토할 수 있습니다. missing_evidence는 근거가 없어 빠진 변경 수입니다.

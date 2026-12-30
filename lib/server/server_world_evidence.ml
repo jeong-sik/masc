@@ -33,6 +33,7 @@ type request =
 type t =
   { context : (string * Yojson.Safe.t) list
   ; rows : record array
+  ; ledger : Ledger.t
   ; target : Ledger.target
   }
 
@@ -161,6 +162,10 @@ let record json =
   | Turn | Task | Goal | Board | Candle -> observation source json
 ;;
 
+let editions revision current_revision =
+  [ "revision", integer revision; "current_revision", Json_encode.option integer current_revision ]
+;;
+
 let memory (item : Ledger.item) =
   (* The store already bounds claims. The last clause may carry the
      exception to a rule, including on the opposing or previous side. *)
@@ -170,11 +175,16 @@ let memory (item : Ledger.item) =
       [ "from", integer link.source; "to", integer link.target
       ; "kind", string (World_memory_types.edge_kind_to_string link.kind) ]
   in
+  let recorded seq = [ "scope", string "change"; "ref", string ("r" ^ string_of_int seq) ] in
+  let origin = match item.origin with
+    | Ledger.Current_fact { revision; _ } -> [ "scope", string "current"; "revision", integer revision ]
+    | Other_change seq -> recorded seq
+    | Claim_change { seq; revision; current_revision; _ } ->
+      recorded seq @ editions revision current_revision
+  in
   let heading =
-    [ "kind", string (kind_name Memory); "state", string item.state; "title", field item.title
-    ; "scope", string (if Option.is_some item.sequence then "change" else "current") ]
-    @ optional "ref" (fun seq -> string ("r" ^ string_of_int seq)) item.sequence
-    @ optional "revision" (fun (_, revision) -> integer revision) item.version
+    [ "kind", string (kind_name Memory); "state", string item.state; "title", field item.title ]
+    @ origin
     @ (if item.missing_relation then [ "incomplete_relations", `Bool true ] else [])
     @ (match item.context with
        | None -> []
@@ -380,7 +390,7 @@ let prepare request ledger =
   let incomplete = "incomplete", `List (List.map (fun k -> string (kind_name k)) gaps) in
   if not (Array.for_all (linked rows) rows) then Error "invalid paths"
   else Ok { context = ("counts", `List (counts rows)) :: incomplete :: scope
-          ; rows; target = request.target }
+          ; rows; ledger; target = request.target }
 ;;
 
 let catalog (scene : t) =
@@ -538,7 +548,16 @@ let review scene draft =
       | _ -> Error "unknown verdict")
 ;;
 
-let publish ~selectors ~narrator ~reviewer draft =
+let publish scene ~selectors ~narrator ~reviewer draft =
+  (* A historical address can remain stable while its active revision
+     changes between the browser read and admission. Bind the answer to
+     exactly the comparison the providers saw, including uncited records. *)
+  let edition n =
+    match Ledger.find scene.ledger n with
+    | Some { origin = Claim_change { revision; current_revision; _ }; _ } ->
+      Some (`Assoc (("n", integer n) :: editions revision current_revision))
+    | Some { origin = (Current_fact _ | Other_change _); _ } | None -> None
+  in
   `Assoc
     [ "runtime_id", string narrator
     ; "selector_runtime_ids", `List (List.map string selectors)
@@ -546,6 +565,7 @@ let publish ~selectors ~narrator ~reviewer draft =
     ; "selected", numbers draft.selected
     ; "sources", numbers draft.sources
     ; "reviewed_memory", numbers (draft.objections @ draft.other_memory)
+    ; "memory_editions", `List (List.filter_map edition draft.selected)
     ; "text", string draft.text
     ]
 ;;

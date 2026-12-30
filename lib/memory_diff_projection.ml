@@ -794,24 +794,35 @@ let project_change ~current_ref (event : World_memory_types.change_event)
   | Private_change | Missing_change_evidence -> None
 ;;
 
-let world_change = project_change ~current_ref:(Fun.const None)
-
 let lacks_evidence : World_memory_changes.shared_change -> bool = function
   | Missing_change_evidence -> true
   | Claim_added _ | Claim_updated _ | Claim_retracted _
   | Shared_edge _ | Shared_index | Private_change -> false
 ;;
 
-let world_changes ?(current_ref = Fun.const None) filter (history : World_memory_changes.balance_snapshot) =
-  let in_range =
-    List.filter
-      (fun ((event : World_memory_types.change_event), _) ->
-         Librarian_history_window.includes filter ~at:event.recorded_at
-           ~revision:(Some event.seq))
-      history.changes
-  in
+(* History and the active, readable references come from one reader's
+   snapshot. The observer asks for the same projection as the chronology. *)
+let selected_changes includes (history : World_memory_changes.balance_snapshot) =
+  let references = Hashtbl.create (List.length history.active_facts) in
+  List.iter (fun (fact : World_memory_types.world_fact) ->
+    Hashtbl.replace references fact.fact_id
+      { current_id = fact.fact_id
+      ; current_revision = fact.revision
+      ; current_category = Keeper_memory_os_types.category_to_string fact.category
+      }) history.active_facts;
+  let project = project_change ~current_ref:(Hashtbl.find_opt references) in
+  let in_range = List.filter (fun (event, _) -> includes event) history.changes in
   let missing = List.length (List.filter (fun (_, change) -> lacks_evidence change) in_range) in
-  List.filter_map (fun (event, change) -> project_change ~current_ref event change) in_range, missing
+  List.filter_map (fun (event, change) -> project event change) in_range, missing
+;;
+
+let world_changes_by_seq ~selected history =
+  fst (selected_changes (fun event -> selected event.seq) history)
+;;
+
+let world_changes filter =
+  selected_changes (fun event ->
+    Librarian_history_window.includes filter ~at:event.recorded_at ~revision:(Some event.seq))
 ;;
 
 let world_changes_in_period ~from_unix ~to_unix =
@@ -845,15 +856,7 @@ let read_world ?(now = Time_compat.now ()) ~reads_keeper ~config ~range () =
       Librarian_history_window.Revisions (from_rev, to_rev), Some from_rev, to_rev
   in
   let from_unix, to_unix = window_bounds filter in
-  let active = history.active_facts in
-  let references = Hashtbl.create (List.length active) in
-  List.iter (fun (fact : World_memory_types.world_fact) ->
-    Hashtbl.replace references fact.fact_id
-      { current_id = fact.fact_id
-      ; current_revision = fact.revision
-      ; current_category = Keeper_memory_os_types.category_to_string fact.category
-      }) active;
-  let changes, missing_evidence = world_changes ~current_ref:(Hashtbl.find_opt references) filter history in
+  let changes, missing_evidence = world_changes filter history in
   let total_claims_now, end_total = World_balance.counts ~reads_fact ~range:filter history in
   Ok
     { store_state = history.store_state

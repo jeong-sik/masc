@@ -4,7 +4,7 @@ import { PERIOD_WORDS } from '../../../components/common/period-switch'
 import { formatTimeHmMs, formatTimestampKo } from '../../../lib/format-time'
 import { html } from '../../../lib/html'
 import { useLatestRead } from '../../../lib/use-request'
-import { description, endedTurns, materials, narrate, sameScene, type Mode, type Selection, type Story } from './narration'
+import { description, endedTurns, materials, narrate, recordCaption, sameScene, type Mode, type Selection, type Story } from './narration'
 import type { ObservationProgress } from './observation'
 import { bind, checkTarget, memoryRange, type Draft } from './question-target'
 import { observedChanges, PLACES, PLACES_IN_ORDER, type Place, type RecordView, type Scene } from './scene'
@@ -118,9 +118,10 @@ function Report({ edition, point, ended, scene }: Pointer & { edition: Edition; 
       <br />${observedChanges(memoryPeriod)}
       <br />보존 기록 중 읽을 수 있는 변경만 집계했습니다.${memoryPeriod.missing > 0 && ` 원문 근거 누락 ${memoryPeriod.missing}건.`}</small>`}
     <${Scope} gaps=${edition.gaps} />
+    ${story.editionsUnconfirmed && html`<small>해설 서버가 대조한 판은 확인할 수 없습니다. 판 번호는 화면을 읽은 시점 기준입니다.</small>`}
     <ol aria-label="해설의 근거">
       ${story.sources.map((row, i) => html`<li key=${row.key}>
-        <a href=${row.versionHref ?? row.href}>${PLACES[row.place]} · ${row.title}</a> <small>${row.line}</small>
+        <a href=${row.versionHref ?? row.href}>${PLACES[row.place]} · ${row.title}</a> <small>${recordCaption(row)}</small>
         ${!point ? null : ended.has(row.key) ? html`<small> · 턴 종료</small>`
           : html`<button type="button" className="btn-ghost btn-sm" aria-label=${`근거 ${i + 1} 지도에서 보기`}
             aria-disabled=${scene[row.place].state !== 'ready'}
@@ -137,7 +138,7 @@ function Report({ edition, point, ended, scene }: Pointer & { edition: Edition; 
         <small>빠진 조건이나 반대 관측이 있는지 함께 읽은 자료입니다. 답변의 인용 수에는 포함되지 않습니다.</small>
         <ul aria-label="인용 외에 검토한 기억">
           ${story.reviewedMemory.map(row => html`<li key=${row.key}>
-            <a href=${row.versionHref ?? row.href}>${row.title}</a> <small>${row.line}</small>
+            <a href=${row.versionHref ?? row.href}>${row.title}</a> <small>${recordCaption(row)}</small>
           </li>`)}
         </ul>
       </div>`}

@@ -12,6 +12,7 @@ from array import array
 out, tag = Path(sys.argv[1]), sys.argv[2]
 sys.path.insert(0, str(Path("addons/tests").resolve()))
 from test_radio_desk_panel_turns import PanelTurns, EDITOR
+from test_radio_desk_newsroom import SegmentKind,FillSource,_kst_ts
 
 
 def media(*args,source=None):
@@ -80,7 +81,7 @@ def listen(segments,voices):
 class Demonstration(PanelTurns):
     async def runTest(self):
         self.music_review_show()
-        self.cfg.write_text(self.cfg.read_text().replace(
+        self.cfg.write_text(self.cfg.read_text().replace("start_hour = 0","start_hour = 2",1).replace(
             "[station]", "[station]\nexplicit_panel_turns = true\nauto_dj_enabled = false"))
         self.cfg_live.reload_strict()
         voices = []
@@ -96,11 +97,46 @@ class Demonstration(PanelTurns):
         self.voice.synthesize = record
         self.air.prepare_panel = True
         self.air.wired_outputs.update({"mic-host-a", "mic-host-b"})
-        await self.air.play_track(actor=None,channel="main",track_id=self._second_cinema_song())
-        lines=["비 오는 날은 제가 창가에 앉을게요.", "저는 여기서 우산 말리는 소리를 들을게요.",
-               "아, 그쪽도 비가 오네요. 우산 끝에서요.", "여긴 곧 그치겠는데요.", "그럼 제가 그쪽으로 갈게요."]
+        zero=_kst_ts(2,0)
+        self.now=zero
+        snapshots=[]
+        def pick(delta,secs,track):
+            part=self.store.enqueue_segment(channel="main",kind=SegmentKind.TRACK,duration=secs,
+                                              speaker="station",track_id=track,now=zero+delta)
+            self.assertTrue(self.store.start_segment(part["id"],zero+delta,fill=FillSource.STANDBY))
+            return part["id"]
+        async def snapshot(total,ref):
+            quick=await self.call("host-a","radio_status",channel="main",discussion=True)
+            actual=quick["channel"].get("slot_progress")
+            grant=self.event(ref)
+            self.assertTrue(grant)
+            review=await self.call(EDITOR,"radio_scripts",grant=grant)
+            self.assertEqual(actual,review.get("slot_progress"))
+            self.assertNotIn("slot_progress",str(self.air.public_on_air("main")))
+            guest=await self.call("guest-c","radio_status",channel="main",discussion=True)
+            self.assertNotIn("slot_progress",guest["channel"])
+            if tag=="candidate":
+                self.assertEqual(actual,dict(slot_start=zero,as_of=self.now,elapsed_seconds=self.now-zero,
+                                             tracks_started=total))
+            else:
+                self.assertIsNone(actual)
+            snapshots.append(dict(at=self.now-zero,expected=total,host=actual,editor=review.get("slot_progress")))
+        a=pick(29,281,self.track["id"])
+        self.now=zero+71
+        lines=[
+            "미완성 클럽, 유진입니다. 지호 씨, 원고가 세 개예요. 최종, 진짜 최종, 진짜 진짜 최종. 전 자꾸 맨 앞에 게 눈에 밟혀요.",
+            "전 수정한 시간부터 볼래요. 진짜를 두 번이나 붙였다가 좀 민망해서, 도로 최종이라고 저장했을 수도 있잖아요.",
+            "아, 그게 맨 나중에 쓴 걸 수도 있겠다. 비치 하우스가 스페이스 송을 실은 다섯 번째 음반을 내면서 그랬어요. 멜로디와 악기 몇 개를 중심에 두고, 다시 단순하게 갔다고요.",
+            "전 그 다시가 좋아요. 처음부터 한 줄인 거랑, 열 줄 쓰고 한 줄 남긴 건 다르잖아요.",
+            "그럼 저도 한마디만 남길게요. 진짜."
+        ]
         first=await self.draft(track_id=None,text=lines[0],ask_guest="guest-c")
-        await self.review(EDITOR,**first,decision="approve",feedback="창가에 앉고 싶은 마음이 들려요.")
+        await snapshot(1,first)
+        self.store.finish_segment(a,now=zero+310)
+        pick(348,436,self._second_cinema_song())
+        self.now=zero+386
+        await snapshot(2,first)
+        await self.review(EDITOR,**first,decision="approve",feedback="저장한 순서를 단정하지 않아 손님이 뒤집을 수 있어요.")
         invite,=(await self.call("guest-c","radio_inbox"))["questions"]
         self.assertEqual(invite["host_text"],lines[0])
         await self.call("guest-c","radio_panel_reply",ask_id=invite["ask_id"],decision="accept",
@@ -112,7 +148,7 @@ class Demonstration(PanelTurns):
         call=prep["suggested_call"]
         draft=await self.call("host-a",**call,consent=True,text=lines[2])
         await self.review(EDITOR,script_id=draft["script_id"],revision=draft["revision"],
-                          decision="approve",feedback="창가에서 우산으로 빗소리가 옮겨 갑니다.")
+                          decision="approve",feedback="음반사가 올린 밴드의 소개 글과 대조했습니다.")
         second,=(await self.call("guest-c","radio_inbox"))["questions"]
         self.assertEqual(second["host_text"],lines[2])
         self.assertNotEqual(invite["ask_id"],second["ask_id"])
@@ -121,6 +157,7 @@ class Demonstration(PanelTurns):
                         text=lines[3],consent=True)
         played=[await self.next_daily_item() for _ in range(4)]
         self.assertEqual([item["text"] for item in played],lines[:4])
+        self.assertEqual(played[0]["started_at"],zero+784)
         self.assertNotIn("panel_comment",await self.panel_choices())
         self.now=played[-1]["ends_at"]
         await self.air.tick()
@@ -143,11 +180,15 @@ class Demonstration(PanelTurns):
         self.assertEqual([i["text"] for i in voices],lines)
         self.assertEqual(self.store.count_open_panel_asks(),0)
         self.assertFalse(self.store.queued_segments())
-        result={"version":tag,"prepared":prep.get("guidance"),"offers":sorted(k for k in options if k.startswith("panel_")),
+        result={"version":tag,"snapshots":snapshots,"spoken_at":played[0]["started_at"]-zero,
+                "scenario":"Whole seconds from the submitted, reviewed and aired opening. Two simulated station tracks, no music in the audio. New fictional dialogue.",
+                "source":"https://www.subpop.com/releases/beach_house/depression_cherry","prepared":prep.get("guidance"),"offers":sorted(k for k in options if k.startswith("panel_")),
                 "invited":2,"open":self.store.count_open_panel_asks(),"playing":[p["text"] for p in played],"status":states,
                 "recordings":voices,"same_thread":True,"song_paired":False,"script":"Original fixed Korean dialogue supplied by Codex. Neither a Keeper output nor live audio."}
         if tag=="candidate":
             old=json.loads((out/"previous.json").read_text())
+            self.assertIsNone(old["prepared"])
+            self.assertTrue(result["prepared"])
             self.assertEqual(old["recordings"],voices)
             result["listening_copy"]=listen(played,voices)
         print(json.dumps(result, ensure_ascii=False))

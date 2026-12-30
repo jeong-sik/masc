@@ -1,0 +1,151 @@
+// What a workflow asks the page about itself: what is moving on it, and what
+// took a click. The page is its document, the open shadow roots in it and the
+// documents of its same-origin frames. A frame from another origin is one box.
+const args = arguments[0], key = Symbol.for('masc.browser.watch');
+const kept = window[key] ??= {motion: null, click: null};
+// How a receipt names an element: what it is, then the words on it. What a
+// person typed into it is not among them.
+const nameLength = 60;
+const named = node => {
+  const element = node.nodeType === Node.ELEMENT_NODE ? node
+    : node.host ?? node.parentElement ?? node.defaultView?.frameElement;
+  if (!element) return 'the page';
+  const clean = text => (text ?? '').replace(/\s+/g, ' ').trim();
+  const attribute = name => clean(element.getAttribute(name));
+  const labelledBy = attribute('aria-labelledby').split(' ').filter(Boolean)
+    .map(id => clean(element.ownerDocument.getElementById(id)?.textContent)).join(' ');
+  const pushed = element.localName === 'input' && ['submit', 'button', 'reset'].includes(element.type);
+  const filled = element.isContentEditable || ['input', 'textarea', 'select'].includes(element.localName);
+  const words = Array.from(attribute('aria-label') || labelledBy || clean(element.labels?.[0]?.innerText)
+    || attribute('alt') || attribute('title') || attribute('placeholder')
+    || (pushed ? clean(element.value) : filled ? '' : clean(element.innerText)));
+  const kind = attribute('role') || element.localName;
+  if (words.length === 0) return element.id ? kind + '#' + element.id : kind;
+  return kind + ' "' + words.slice(0, nameLength).join('') + (words.length > nameLength ? '…' : '') + '"';
+};
+const eachRoot = (root, see) => {
+  see(root);
+  for (const element of root.querySelectorAll('*')) {
+    if (element.shadowRoot) eachRoot(element.shadowRoot, see);
+    if (element.contentDocument) eachRoot(element.contentDocument, see);
+  }
+};
+// Where the viewport of a frame begins in the viewport around it.
+const cornerOf = frame => {
+  const box = frame.getBoundingClientRect();
+  return {x: box.left + frame.clientLeft, y: box.top + frame.clientTop};
+};
+
+if (args.ask === 'motion') {
+  // One observer stays on the page from a wait's first look to its last.
+  if (args.first) kept.motion?.stop();
+  if (kept.motion === null) {
+    const roots = new Set();
+    const moved = (node, how) => { motion.at = performance.now(); motion.node = node; motion.how = how; };
+    const observer = new MutationObserver(records => moved(records[records.length - 1].target, 'changed'));
+    const scrolled = event => moved(event.target, 'scrolled');
+    const motion = kept.motion = {at: 0, node: null, how: '',
+      follow(root) {
+        if (roots.has(root)) return;
+        roots.add(root);
+        observer.observe(root, {subtree: true, childList: true, attributes: true, characterData: true});
+        root.addEventListener('scroll', scrolled, true);
+        moved(root, 'appeared');
+      },
+      stop() {
+        observer.disconnect();
+        for (const root of roots) root.removeEventListener('scroll', scrolled, true);
+        kept.motion = null;
+      }};
+  }
+  const motion = kept.motion, loading = [], animating = [];
+  eachRoot(document, root => {
+    motion.follow(root);
+    if (root.nodeType === Node.DOCUMENT_NODE && root.readyState !== 'complete') loading.push(root);
+    // An animation without an end, such as a spinner, moves whether or not
+    // anything is coming, so it does not hold the wait.
+    for (const {playState, effect} of root.getAnimations())
+      if (playState === 'running' && effect?.target && Number.isFinite(effect.getComputedTiming().endTime))
+        animating.push(effect.target);
+  });
+  const sentence = (nodes, how) => nodes.length === 0 ? []
+    : [named(nodes[0]) + ' is ' + how + (nodes.length > 1 ? ', and ' + (nodes.length - 1) + ' more' : '')];
+  const idle = performance.now() - motion.at;
+  const moving = [...sentence(loading, 'loading'), ...sentence(animating, 'animating'),
+    ...(idle < args.windowMs ? [named(motion.node) + ' ' + motion.how + ' ' + Math.round(idle) + ' ms ago'] : [])];
+  if (args.last || (args.alone && moving.length === 0)) motion.stop();
+  return moving;
+}
+
+if (args.ask === 'aim') {
+  if (args.viewport !== undefined) {
+    const seen = browserScene({mode: 'viewport'});
+    const moved = Object.keys(seen).filter(part => seen[part] !== args.viewport[part]);
+    if (moved.length > 0) return {moved: 'nothing was pressed: ' + (moved.includes('documentId')
+      ? 'the document was replaced after that viewport was read'
+      : moved.map(part => part + ' was ' + args.viewport[part] + ' and is now ' + seen[part]).join(', '))
+      + '; take a new screenshot'};
+  }
+  kept.click?.stop();
+  // A click on the words of a button is a click on the button.
+  const controls = 'a[href],button,input,select,textarea,summary,label,[contenteditable=true],[onclick]';
+  const actionRoles = new Set('button link checkbox radio switch menuitem menuitemcheckbox menuitemradio tab option combobox'.split(' '));
+  const control = target => {
+    for (let node = target; node; node = node.parentElement ?? node.getRootNode().host)
+      if (node.matches(controls) || actionRoles.has(node.getAttribute('role'))) return node;
+    return target;
+  };
+  // A click at a point has something under it before the press. What a
+  // selector finds is known to the SDK alone.
+  let under = null;
+  if (args.x !== undefined) {
+    let {x, y} = args, root = document;
+    while (root) {
+      let hit = root.elementFromPoint(x, y);
+      while (hit?.shadowRoot) {
+        const inner = hit.shadowRoot.elementFromPoint(x, y);
+        if (inner === null || inner === hit) break;
+        hit = inner;
+      }
+      if (hit === null) break;
+      under = hit;
+      root = hit.contentDocument;
+      if (root) {
+        const corner = cornerOf(hit);
+        x -= corner.x; y -= corner.y;
+      }
+    }
+  }
+  // The events of a frame stay in its own window, so every window listens.
+  const views = [], events = ['pointerdown', 'click', 'auxclick'];
+  eachRoot(document, root => { if (root.nodeType === Node.DOCUMENT_NODE) views.push(root.defaultView); });
+  const click = kept.click = {pressed: null, clicked: null, stop() {
+    for (const view of views) for (const type of events) view.removeEventListener(type, took, true);
+  }};
+  // Written down while the event passes: a handler may rename its button,
+  // remove it or scroll it away.
+  function took(event) {
+    if (!event.isTrusted) return;
+    const part = event.type === 'pointerdown' ? 'pressed' : 'clicked';
+    let x = event.clientX, y = event.clientY;
+    for (let view = event.currentTarget; view !== window; view = view.parent) {
+      const corner = cornerOf(view.frameElement);
+      x += corner.x; y += corner.y;
+    }
+    click[part] ??= {element: named(control(event.composedPath()[0])),
+      x: Math.round(x), y: Math.round(y), viewport: browserScene({mode: 'viewport'})};
+    if (part === 'clicked') click.stop();
+  }
+  for (const view of views) for (const type of events) view.addEventListener(type, took, true);
+  return {under: under === null ? null : named(control(under))};
+}
+
+if (args.ask === 'landed') {
+  const click = kept.click;
+  // A document that was not there at the press has nothing to say of it.
+  if (click === null) return null;
+  click.stop();
+  kept.click = null;
+  return {pressed: click.pressed, clicked: click.clicked};
+}
+throw new Error('unknown_page_question');

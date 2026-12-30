@@ -484,6 +484,22 @@ let inline_text (tr : Tool_result.result) =
 
 let fits_inline ~model_projection tr = within_ceiling ~model_projection (inline_text tr)
 
+(* A producer that shows media repeats its text among the blocks, and a model
+   given blocks does not read [content]. Over the ceiling, that block becomes
+   what [content] became. *)
+let blocks_within_ceiling ~model_projection ~text ~content blocks =
+  if within_ceiling ~model_projection text
+  then blocks
+  else
+    List.map
+      (fun (block : Llm_provider.Types.content_block) ->
+         match block with
+         | Text shown when String.equal shown text -> Llm_provider.Types.Text content
+         | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolResult _
+         | ToolReference _ | Image _ | Document _ | Audio _ -> block)
+      blocks
+;;
+
 let to_agent_core_typed_result
       ?base_path
       ?answer_reader
@@ -507,7 +523,12 @@ let to_agent_core_typed_result
       ~metadata:(Tool_result.metadata tr)
       text
       (fun content ->
-         Ok { Agent_core.Types.content; content_blocks = output.content_blocks; _meta = output.metadata })
+         Ok
+           { Agent_core.Types.content
+           ; content_blocks =
+               Option.map (blocks_within_ceiling ~model_projection ~text ~content) output.content_blocks
+           ; _meta = output.metadata
+           })
   | Tool_result.Deferred output ->
     let text = inline_text tr in
     let disposition_field =
@@ -528,7 +549,12 @@ let to_agent_core_typed_result
       ~metadata:(Tool_result.metadata tr)
       text
       (fun content ->
-         Ok { Agent_core.Types.content; content_blocks = output.content_blocks; _meta = Some metadata })
+         Ok
+           { Agent_core.Types.content
+           ; content_blocks =
+               Option.map (blocks_within_ceiling ~model_projection ~text ~content) output.content_blocks
+           ; _meta = Some metadata
+           })
   | Tool_result.Failed { effect_disposition; class_; message; data_source; metadata; _ } ->
     let data = Tool_result.data tr in
     let { failure_class; next_move; inline_diagnostic; text = message } =

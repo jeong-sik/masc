@@ -70,7 +70,7 @@ let () =
       Eio.Switch.on_release sw (fun () -> Sys.set_signal signal previous)) [Sys.sigint;Sys.sigterm];
     let until_stop () =
       match Eio.Fiber.first
-        (fun () -> Mcp_protocol_eio.Server.run (Masc.Browser_addon_service.mcp owner)
+        (fun () -> Mcp_protocol_eio.Server.run (Masc.Browser_addon_service.mcp ~max_reply_bytes:max_message_bytes owner)
           ~stdin:(Eio.Stdenv.stdin env) ~stdout:(Eio.Stdenv.stdout env)
           ~clock:(Eio.Stdenv.clock env) ())
         (fun () -> Eio.Condition.loop_no_mutex wake (fun () ->

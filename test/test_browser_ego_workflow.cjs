@@ -8,7 +8,10 @@ const test=require('node:test');
 const source=fs.readFileSync(path.join(__dirname,'../assets/browser/ego-workflow.js'),'utf8');
 const nativeErrorSource=fs.readFileSync(path.join(__dirname,'../assets/browser/ego-native-error.js'),'utf8');
 const pageEvents=require('./browser_ego_page_events_source.cjs')();
-const run=vm.runInNewContext(nativeErrorSource+'\n'+pageEvents+'\n('+source+')',{URL});
+// A click looks at the page before and after it. These pages cannot be asked,
+// which leaves the press itself as it was.
+const pageWatch=fs.readFileSync(path.join(__dirname,'../assets/browser/ego-page-watch.js'),'utf8');
+const run=vm.runInNewContext(nativeErrorSource+'\n'+pageEvents+'\n'+pageWatch+'\n('+source+')',{URL});
 const initial='https://fixture.test/start',destination='https://fixture.test/done';
 function fixture({fail,dialog,snapshot='native result'}={}) {
  const calls=[];let url=initial,value='';

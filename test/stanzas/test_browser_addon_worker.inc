@@ -7,7 +7,7 @@
  (name test_browser_addon_tool)
  (modules test_browser_addon_tool)
  (libraries masc masc.browser_lane masc.time_compat masc.lane_addon_call_context
-  masc.lane_addon_tool_result masc.tool_types mcp_protocol alcotest eio eio_main yojson))
+  masc.lane_addon_tool_result masc.lane_worker_reply masc.tool_types mcp_protocol alcotest eio eio_main yojson))
 
 (test
  (name test_browser_addon_owner)

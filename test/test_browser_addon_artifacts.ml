@@ -97,7 +97,7 @@ let scenario () = Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
   let route=B.Live_route (Some ego_id) and verb=B.Page_downloads {tab_id=7} in
   let arguments=`Assoc ["lane",`String "live";"clientId",`String (B.client_id_to_string ego_id);
     "command",B.verb_json verb] in
-  let command ()=Masc.Browser_addon_tool.invoke ~owner ~principal arguments in
+  let command ()=Masc.Browser_addon_tool.invoke ~owner ~max_reply_bytes:max_int ~principal arguments in
   let client=ok (Client.create ~socket_path:(Socket.socket_path socket) ~incarnation
     ~max_message_bytes:65536 ~control_timeout_sec:2. ~available:(fun () -> true)) in
   let store=Tool_blob_store.create ~base_path:base in

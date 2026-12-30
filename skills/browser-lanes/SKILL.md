@@ -68,6 +68,8 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
   `selector`에는 관측한 ref(`@12`), role·text locator, CSS를 쓸 수 있고 Ego SDK가 직접 해석한다.
 - 묶기: `BrowserInteract action=workflow`에 관측한 `clientId`·`tabId`·`expectedUrl`과 native `method`를 담은 `steps`를 준다.
   SDK가 순서대로 실행하고 마지막 snapshot을 돌려준다.
+  화면을 보며 하는 일은 `[조작, waitForQuiet, screenshot]`으로 묶는다. 페이지가 멈출 때까지 기다렸다가
+  찍은 그림이 같은 답에 붙고, 좌표 클릭의 영수증은 실제로 눌린 요소를 말한다.
 - snapshot 범위와 selector는 [읽기와 관측 복구](references/observation.md)에, workflow의 메서드별 필드와 대기는
   [여러 동작을 workflow로](references/workflow.md)에 있다.
 
@@ -78,7 +80,7 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
   프레임 안의 대상은 snapshot의 ref로 구분한다.
 - 조작 뒤에는 새 snapshot으로 실제 결과를 확인한다.
 - workflow는 시작 URL만 검사한다. 이동 뒤에는 `waitForURL`·`waitForSelector` 등으로 결과를 기다린다.
-  중간 화면을 보고 새 판단을 해야 하면 거기서 나눠 호출한다.
+  중간 화면을 보고 새 판단을 해야 하면 거기까지 `screenshot`으로 끝내고 나눠 호출한다.
 - scene/regions와 documentId/nodeId는 의미 영역을 고르거나 좌표가 필요할 때 쓴다.
   한 호출의 대상은 Ego ref와 documentId/nodeId 중 한 가지다.
 
@@ -86,7 +88,7 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
 
 - 페이지가 바뀌었거나 stale/unknown ref 오류가 나면 같은 탭에서 ref를 새로 읽는다.
 - workflow가 실패하면 응답의 `completed`가 이미 된 단계다. 남은 단계만 새 호출로 잇는다.
-  전체를 다시 돌리면 된 단계가 한 번 더 일어난다.
+  전체를 다시 돌리면 된 단계가 한 번 더 일어난다. 그때까지 찍은 그림은 `pictures`의 `attachment_id`로 연다.
 
 ## 필요한 것만 읽고 조작하기
 

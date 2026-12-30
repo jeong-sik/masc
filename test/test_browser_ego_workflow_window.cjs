@@ -8,8 +8,8 @@ const script = name => fs.readFileSync(path.join(__dirname, '../assets/browser/'
 // Both production scripts are unchanged. Only the documented native transport
 // is a stand-in; these cases make no real browser/runtime claims.
 const pageEvents = require('./browser_ego_page_events_source.cjs')();
-const run = vm.runInNewContext(script('ego-native-error.js') + '\n' + pageEvents + '\n' + script('ego-type-window.js') + '\n('
-  + script('ego-workflow.js') + ')', {URL});
+const run = vm.runInNewContext(script('ego-native-error.js') + '\n' + pageEvents + '\n' + script('ego-type-window.js') + '\n'
+  + script('ego-page-watch.js') + '\n(' + script('ego-workflow.js') + ')', {URL});
 const sentinel = 'PRIVATE_WORKFLOW_NATIVE_HEADER_SENTINEL';
 async function scenario(mode) {
   const calls = [], queues = new Map();

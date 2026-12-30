@@ -12,6 +12,7 @@ let arguments verb = `Assoc ["lane",`String "live";
   "clientId",`String (B.client_id_to_string client_id);"command",B.verb_json verb]
 let hover = B.Page_interact {tab_id=7;expected_url=Some "https://example.org/";
   action=B.Hover (B.Selector "#row")}
+let invoke ?(max_reply_bytes=max_int) ~owner ~principal input=Tool.invoke ~owner ~max_reply_bytes ~principal input
 let hook_contract () =
   let hooks=ok (Hooks.prepare ~hooks:[Validate_input;Validate_output] Tool.definition) in
   List.iter (fun verb ->
@@ -73,7 +74,7 @@ let control_identity ~sw ~owner =
       List.iter (fun (label,selection) ->
         let input=`Assoc (selection @ ["command",B.verb_json verb]) in
         let parsed=Tool.command input in
-        let result=Tool.invoke ~owner ~principal:(Context.Keeper "browser-tester") input in
+        let result=invoke ~owner ~principal:(Context.Keeper "browser-tester") input in
         check (option bool) (label ^ ": authenticated control is refused") (Some true) result.is_error;
         match parsed with
         | Error expected ->
@@ -100,7 +101,7 @@ let control_identity ~sw ~owner =
           "command",B.verb_json verb])));
       let polled=if index=0 then first_poll else poll () in
       let pending=Eio.Fiber.fork_promise ~sw (fun () ->
-        Tool.invoke ~owner ~principal:(Context.Keeper "browser-tester") (arguments verb)) in
+        invoke ~owner ~principal:(Context.Keeper "browser-tester") (arguments verb)) in
       let issued=match Eio.Promise.await_exn polled with
         | W.Poll_result {command=Some command;_} -> command
         | _ -> fail "expected explicitly selected ego control" in
@@ -131,23 +132,23 @@ let scenario () = Eio_main.run (fun env ->
     let poll=Eio.Fiber.fork_promise ~sw (fun () -> send (W.Poll {client;window_sec=2.})) in
     let rec registered ()=if B.connected_clients ()=[] then (Eio.Fiber.yield ();registered ()) in
     registered ();
-    let anonymous=Tool.invoke ~owner ~principal:Context.Anonymous (arguments hover) in
+    let anonymous=invoke ~owner ~principal:Context.Anonymous (arguments hover) in
     check (option bool) "direct model call cannot impersonate host" (Some true) anonymous.is_error;
-    let unnamed=Tool.invoke ~owner ~principal:(Context.Keeper "browser-tester")
+    let unnamed=invoke ~owner ~principal:(Context.Keeper "browser-tester")
       (`Assoc ["lane",`String "live";"command",B.verb_json (B.Page_act (B.Action.Open_tab "https://example.org/"))]) in
     check (option bool) "a live route names the client the host chose" (Some true) unnamed.is_error;
-    let automatic=Tool.invoke ~owner ~principal:(Context.Keeper "browser-tester")
+    let automatic=invoke ~owner ~principal:(Context.Keeper "browser-tester")
       (`Assoc ["command",B.verb_json B.Tabs_list]) in
     check (option bool) "the worker makes no automatic choice" (Some true) automatic.is_error;
     let other_client=ok (B.client_id_of_string "0c000000-0000-4000-8000-000000000009") in
-    let absent=Tool.invoke ~owner ~principal:(Context.Keeper "browser-tester")
+    let absent=invoke ~owner ~principal:(Context.Keeper "browser-tester")
       (`Assoc ["lane",`String "live";"clientId",`String (B.client_id_to_string other_client);
         "command",B.verb_json B.Tabs_list]) in
     check bool "a client not connected here is an absent browser, refused before dispatch" true
       (absent.is_error=Some true
        && Lane_addon_tool_result.failure absent=(Tool_result.Dependency_unavailable,Tool_result.Proven_pre_effect));
     let pending=Eio.Fiber.fork_promise ~sw (fun () ->
-      Tool.invoke ~owner ~principal:(Context.Keeper "browser-tester") (arguments hover)) in
+      invoke ~owner ~principal:(Context.Keeper "browser-tester") (arguments hover)) in
     let issued=match Eio.Promise.await_exn poll with
       | W.Poll_result {command=Some command;_} -> command
       | _ -> fail "expected one dispatched browser command" in
@@ -193,7 +194,7 @@ let scenario () = Eio_main.run (fun env ->
     List.iter (fun (label,phase,expected_class,expected) ->
       let read=B.Page_read {tab_id=Some 7;max_chars=Some 12000} in
       let pending=Eio.Fiber.fork_promise ~sw (fun () ->
-        Tool.invoke ~owner ~principal:(Context.Keeper "browser-tester") (arguments read)) in
+        invoke ~owner ~principal:(Context.Keeper "browser-tester") (arguments read)) in
       let issued=match send (W.Poll {client;window_sec=2.}) with
         | W.Poll_result {command=Some command;_} -> command
         | _ -> fail "expected one dispatched browser read" in
@@ -215,6 +216,42 @@ let scenario () = Eio_main.run (fun env ->
     check bool "failed reads are not silently replayed" true
       (match send (W.Poll {client;window_sec=0.001}) with
        | W.Poll_result {command=None;_} -> true | _ -> false);
+    (* A reply over the installation's bound closes the connection, so a picture
+       that does not fit stays behind and its entry says so. *)
+    let workflow=B.Page_native_workflow (ok (B.Native_workflow.of_json (`Assoc ["tabId",`Int 7;
+      "expectedUrl",`String "https://example.org/";"maxChars",`Int 1000;
+      "steps",`List [`Assoc ["method",`String "screenshot"];`Assoc ["method",`String "screenshot"]]]))) in
+    let entries=List.mapi (fun index pixel -> Masc.Browser_workflow_pictures.taken ~index
+      (Error "no place in this test") (Ok (String.make 3000 pixel))) ['a';'b'] in
+    let field key json=Yojson.Safe.Util.member key json in
+    let take max_reply_bytes=
+      let pending=Eio.Fiber.fork_promise ~sw (fun () ->
+        invoke ~max_reply_bytes ~owner ~principal:(Context.Keeper "browser-tester") (arguments workflow)) in
+      let issued=match send (W.Poll {client;window_sec=2.}) with
+        | W.Poll_result {command=Some command;_} -> command
+        | _ -> fail "expected one dispatched workflow" in
+      check bool "workflow receipt delivered" true (send (W.Deliver {client_id;id=issued.id;
+        payload=`Assoc ["ok",`Bool true;
+          "data",`Assoc (("tabId",`Int 7)::Masc.Browser_workflow_pictures.fields entries)]})=W.Receipt);
+      let result=Eio.Promise.await_exn pending in
+      let listed=field "answer" (Option.get result.structured_content) |> field "payload" |> field "data"
+        |> field "pictures" |> Yojson.Safe.Util.to_list in
+      result,listed,List.mapi (fun position (content:Mcp_protocol.Mcp_types.tool_content) -> match content with
+        | ImageContent {data;_} -> Some (`Int position,`String data)
+        | TextContent _|AudioContent _|ResourceContent _|ResourceLinkContent _ -> None) result.content
+        |> List.filter_map Fun.id in
+    let first,second=match List.map (field "data") entries with
+      | [first;second] -> first,second | _ -> fail "expected two pictures" in
+    let whole,listed,images=take max_int in
+    check bool "each entry names the block that its picture became" true
+      (List.combine (List.map (field "content") listed) [first;second]=images);
+    check bool "the receipt itself has no pixels" true (List.for_all (fun entry -> field "data" entry=`Null) listed);
+    let bound=Lane_worker_reply.bytes whole - 1 in
+    let cut,listed,images=take bound in
+    check bool "a reply keeps to its bound" true (Lane_worker_reply.bytes cut<=bound);
+    check bool "the picture that fits is sent" true (List.map snd images=[first]);
+    check bool "the one that does not says why" true
+      (List.map (fun entry -> field "unavailable" entry=`Null) listed=[true;false]);
     control_identity ~sw ~owner)))
 let ()=run "browser addon exported tool" ["contract",[
   test_case "selected hooks accept rich arguments and preserve closed boundaries" `Quick hook_contract];

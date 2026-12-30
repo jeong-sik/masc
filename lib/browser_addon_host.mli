@@ -90,9 +90,13 @@ val act_route : Browser_selection.preference -> Browser_lane.Action.t -> (unit, 
     attached, once its worker reported it ended or user-owned. {!issue} and the
     Keeper argument parser answer with this one rule. *)
 type receipt = {binding:Browser_binding.t;data:Yojson.Safe.t;
+  pictures:Llm_provider.Types.content_block list;
   raw_result:Mcp_protocol.Mcp_types.tool_result}
 (** The original successful MCP receipt remains available if a caller's
-    observation projection or persistence fails after command completion. *)
+    observation projection or persistence fails after command completion.
+    [pictures] shows the model what a workflow's screenshot steps took (see
+    {!Browser_workflow_pictures.receive}); [data] and [raw_result] hold no
+    pixels of theirs. *)
 val goal_space : t -> goal_id:string -> (Browser_goal_space.t option, Browser_goal_space.error) result
 val bind_goal_space : t -> goal_id:string -> client_id:Browser_lane.client_id ->
   (Browser_goal_space.commit, Browser_goal_space.error) result
@@ -102,6 +106,7 @@ val bind_goal_space : t -> goal_id:string -> client_id:Browser_lane.client_id ->
     installation retains its instance. No browser command, claim, takeover or
     Page read is issued. *)
 val issue : ?goal_space:Browser_goal_space.t -> ?upload_paths:string list -> ?required_actions:Browser_capabilities.operation list ->
+  ?store_picture:(string -> (Attachment_store.meta, string) result) ->
   t -> preference:Browser_selection.preference -> Browser_lane.verb ->
   (receipt, Tool_result.result) result
 (** [goal_space] applies only to initial automatic discovery/open. Its original
@@ -129,7 +134,9 @@ val issue : ?goal_space:Browser_goal_space.t -> ?upload_paths:string list -> ?re
     given, never sent to another browser. The selected schema hooks remain
     optional; wire decoding remains mandatory. Failed/partial replies preserve
     raw data and effect metadata. Malformed post-dispatch replies have unknown
-    effect. *)
+    effect. [store_picture] keeps each PNG a workflow took, whether the workflow
+    finished or stopped: a failure has no content blocks, and its receipt names
+    what was kept. *)
 
 (** [upload_paths] must be an exact pending host snapshot batch, not caller
     paths, and the selection an explicit live browser. The host prepares worker-owned copies over the original private

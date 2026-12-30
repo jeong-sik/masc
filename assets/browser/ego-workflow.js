@@ -43,6 +43,21 @@ async function nativeWorkflow(page, args, task, watchPage) {
   // Never eval, import, or compile a caller's source in this Node process.
   const pageExpression = step => step.argumentJson === undefined ? step.source
     : '(' + step.source + ')(JSON.parse(' + JSON.stringify(step.argumentJson) + '))';
+  // The part of the viewport a screenshot step asks for, or null for all of it
+  // as it is. The SDK's clip is in document pixels and brings its own scale.
+  // Past the viewport nothing is drawn, so a region is cut at its edges.
+  const visiblePart = async (page, {region, zoom}) => {
+    if (region === undefined && zoom === undefined) return null;
+    const frame = await page.evaluate(
+      '({x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, ratio: devicePixelRatio})');
+    const x = region?.x ?? 0, y = region?.y ?? 0;
+    const width = Math.min(region?.width ?? Infinity, frame.width - x);
+    const height = Math.min(region?.height ?? Infinity, frame.height - y);
+    if (!(width > 0 && height > 0))
+      throw new Error('the region is outside the ' + frame.width + 'x' + frame.height + ' viewport');
+    return {region: {x, y, width, height},
+      clip: {x: frame.x + x, y: frame.y + y, width, height, scale: (zoom ?? 1) / frame.ratio}};
+  };
   let effectStarted = false, completedEffect = false;
   let inputReleased = true;
   const thrownError = error => ({
@@ -88,6 +103,7 @@ async function nativeWorkflow(page, args, task, watchPage) {
     const options = step.options ?? {};
     const pointerOptions = {...options, label: args.cursor + (options.label ? ' · ' + options.label : '')};
     let receipt = null, nativeInputWindow = null, nativeInputError, effect = false, pageResult = false, holdingInput = false;
+    let aimed = null, landed = null;
     try {
       switch (step.method) {
         case 'clickAndWaitForPopup': {
@@ -128,9 +144,13 @@ async function nativeWorkflow(page, args, task, watchPage) {
           break;
         }
         case 'click':
+          // The SDK confirms the press on what the selector found, not that
+          // this was the element the caller meant.
+          aimed = await mascAim(page, args.watch, {});
           holdingInput = effect = effectStarted = true; inputReleased = false;
           receipt = await page.click(step.selector, pointerOptions); break;
         case 'dblclick':
+          aimed = await mascAim(page, args.watch, {});
           holdingInput = effect = effectStarted = true; inputReleased = false;
           receipt = await page.dblclick(step.selector, pointerOptions); break;
         case 'hover': effect = effectStarted = true; receipt = await page.hover(step.selector, pointerOptions); break;
@@ -139,6 +159,11 @@ async function nativeWorkflow(page, args, task, watchPage) {
           receipt = await page.dragAndDrop(step.selector, step.destination, pointerOptions);
           break;
         case 'mouse.click':
+          // The SDK confirms the press at a point, not what was there. The
+          // viewport the caller saw can refuse the press; the rest is evidence.
+          try { aimed = await mascAim(page, args.watch, step); }
+          catch (error) { return failure(index, 'viewportPreflight', error); }
+          if (aimed.moved !== undefined) return failure(index, 'viewportPreflight', aimed.moved);
           holdingInput = effect = effectStarted = true; inputReleased = false;
           receipt = await page.mouse.click(step.x, step.y, pointerOptions); break;
         case 'mouse.move': effect = effectStarted = true; receipt = await page.mouse.move(step.x, step.y, pointerOptions); break;
@@ -274,7 +299,19 @@ async function nativeWorkflow(page, args, task, watchPage) {
           receipt = await page.snapshot(options);
           if (typeof receipt !== 'string') throw new Error('ego returned a non-text snapshot');
           break;
+        case 'screenshot': {
+          // The page state on each side of the picture says whether its pixels
+          // belong to one viewport. The host reads the file and the states.
+          const state = pageCall(args.captureState, '{}');
+          const before = await page.evaluate(state);
+          const part = await visiblePart(page, step);
+          const path = await page.screenshot({path: args.pictures[index], ...(part === null ? {} : {clip: part.clip})});
+          const after = await page.evaluate(state);
+          receipt = {before, after, path, ...(step.region === undefined ? {} : {region: part.region})};
+          break;
+        }
         case 'waitForTimeout': await page.waitForTimeout(step.milliseconds); break;
+        case 'waitForQuiet': receipt = await mascQuiet(page, args.watch, step.milliseconds); break;
         case 'events':
           // Draining consumes observations even though it does not change the site.
           // Network events go to the tab's network log (Browser_ego_page_events).
@@ -309,8 +346,10 @@ async function nativeWorkflow(page, args, task, watchPage) {
         return failure(index, step.method,
           'Ego returned an undeclared native action receipt; input release remains unconfirmed. Never replay this step.');
     }
+    if (aimed !== null && inputReleased) landed = await mascLanded(page, args.watch, aimed);
     completedEffect ||= effect;
     completed.push({index, method: step.method, receipt: receipt ?? null,
+      ...(landed === null ? {} : {landed}),
       ...(nativeInputWindow === null ? {} : {nativeInputWindow})});
     if (nativeInputWindow !== null && nativeInputWindow.cleanup.kind !== 'returned')
       return failure(index + 1, 'nativeCleanup',

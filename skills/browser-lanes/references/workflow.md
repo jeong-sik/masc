@@ -10,8 +10,9 @@ Ego Lite 연결에서 이미 정해진 동작을 한 번에 보낼 때 읽는다
 | click, dblclick, hover | selector |
 | clickAndWaitForPopup | selector, 선택적 popupOptions(popup을 기다리는 timeout); 뒤 step은 popup에서 실행 |
 | dragAndDrop | selector, destination: 관측한 native locator |
-| mouse.click, mouse.move | x, y: 관측한 CSS 픽셀 좌표 |
-| mouse.wheel | x, y: 수평·수직 delta; 같은 호출에서 먼저 관측한 scroll container로 move/click |
+| mouse.click | x, y: 관측한 CSS 픽셀 좌표, 선택적 viewport: 그 좌표를 읽은 그림의 viewport |
+| mouse.move | x, y: 관측한 CSS 픽셀 좌표 |
+| mouse.wheel | x, y: 수평·수직 delta; 같은 호출에서 먼저 관측한 scroll container로 mouse.move/mouse.click. 선택자 클릭은 휠의 자리를 옮기지 않는다 |
 | fill | selector, text |
 | press | selector, key |
 | focus | selector |
@@ -30,8 +31,75 @@ Ego Lite 연결에서 이미 정해진 동작을 한 번에 보낼 때 읽는다
 | download.cancel | downloadId: `mode=downloads`가 돌려준 진행 중 다운로드의 ID |
 | url, title, info | 없음; native Page 상태를 step receipt로 반환 |
 | snapshot | 선택적 options: scope, root, includeActionMarks, includeStableLocator |
+| screenshot | 선택적 region: {x, y, width, height}, 선택적 zoom |
 | events | 없음; SDK 프로세스의 해당 Page 이벤트 버퍼를 읽고 비움 |
+| waitForQuiet | milliseconds: 가장 오래 기다릴 시간, 500 이상 |
 | waitForTimeout | milliseconds: 0 이상 유한한 밀리초 |
+
+## 조작하고, 기다리고, 보기
+
+화면을 보며 하는 일은 `[조작, waitForQuiet, screenshot]`을 한 묶음으로 보낸다.
+이미 정해진 조작이면 묶음을 여러 번 이어 붙인다.
+
+```json
+"steps": [
+  {"method": "mouse.click", "x": 246, "y": 148},
+  {"method": "waitForQuiet", "milliseconds": 5000},
+  {"method": "screenshot"},
+  {"method": "mouse.click", "x": 383, "y": 148},
+  {"method": "waitForQuiet", "milliseconds": 5000},
+  {"method": "screenshot", "region": {"x": 0, "y": 120, "width": 768, "height": 400}, "zoom": 2}
+]
+```
+
+`screenshot`은 그 단계의 화면을 찍는다. 그림은 결과 글 뒤에 단계 순서대로 붙고, 그림마다 몇 번째
+단계인지와 좌표를 읽는 식이 한 줄로 붙는다. 결과 맨 위 `pictures`에는 그림마다 단계 번호(`index`),
+`url`·`title`·`viewport`·`region`, 크기, `attachment_id`가 있다. `clicks`는 앞 그림 뒤에 클릭이 들어갔고
+그 자리가 이 그림에 보이는 단계들이다. 자리는 그 단계의 `landed`에 있다.
+
+- `region`은 화면 왼쪽 위에서 잰 CSS 픽셀이다. 화면 가장자리를 넘는 부분은 잘리고, 결과의
+  `region`이 실제로 찍은 부분이다. 통째로 화면 밖이면 그 단계에서 멈춘다.
+- `zoom`은 CSS 1픽셀을 그림 몇 픽셀로 찍을지이고 기본은 1이다. 화면 전체를 그대로 찍은 그림에서는
+  그림의 픽셀 위치가 곧 `mouse.click`의 x, y다. 작은 글자는 `region`과 `zoom: 2`로 읽는다.
+- 큰 그림을 줄여서 보는 모델은 눈으로 읽은 좌표가 실제와 어긋난다. 그때는 `region`을 나누거나
+  `zoom`을 1보다 작게 주고, 그림에 붙은 식으로 좌표를 구한다.
+- 찍는 동안 페이지가 움직였으면 `placeUnavailable`에 이유가 있다. 그 그림에서는 좌표를 읽지 않는다.
+- 이 그림들은 네가 보려고 찍은 것이라 Slack·Discord 답에 붙지 않는다. 사람에게 보여 줄 화면은
+  `BrowserRead mode=screenshot`으로 찍는다.
+- workflow가 중간에 멈춰도 그때까지 찍은 그림은 `pictures`에 남는다. 실패한 답에는 그림이 바로
+  붙지 않으므로 `keeper_image_read`의 `artifact`에 그 `attachment_id`를 주고 연다.
+
+`waitForQuiet`은 페이지가 500밀리초 동안 조용해질 때까지 기다린다. 그동안 내용이 바뀌거나
+스크롤되거나 애니메이션이 돌지 않고, 화면을 그리는 요청과 답이 안 온 XHR·fetch가 없어야 조용한 것이다.
+SDK 메서드가 아니라 MASC가 만든 단계다.
+
+- `milliseconds`가 지나도 움직이면 멈추지 않고 다음 단계로 간다. 영수증은 `quiet: false`이고
+  `still`에 무엇이 움직이고 있었는지 적혀 있다.
+- canvas·video와 다른 출처 iframe 안의 움직임은 보지 못한다.
+- 끝없이 도는 애니메이션은 세지 않는다. 스피너가 사라지기를 기다릴 때는 `waitForSelector`에
+  `state: "hidden"`을 준다.
+- 서버가 답을 한참 미루는 요청(long polling)이 있는 화면은 늘 끝까지 기다린다. 그런 화면에서는 나타날 요소를
+  `waitForSelector`로 기다린다.
+
+`mouse.click`에 그림의 `viewport`를 그대로 주면 누르기 직전에 문서·크기·스크롤이 그때와 같은지
+본다. 다르면 아무것도 누르지 않고 `viewportPreflight`로 멈춘다.
+
+`click`·`dblclick`·`mouse.click`의 영수증 옆 `landed`는 무엇이 눌렸는지다. 선택자가 다른 요소를 골랐거나
+화면이 밀렸으면 여기서 드러나므로, 뜻한 것이 눌렸는지 `element`를 본다.
+
+| landed.outcome | 뜻 |
+|---|---|
+| clicked | `element`가 화면의 `x`, `y`에서 클릭을 받았다 |
+| pressed | `element`가 그 자리에서 눌렸지만 클릭은 없었다. 오른쪽 버튼은 이렇게 끝날 수 있다 |
+| unseen | 페이지가 눌림을 못 봤다. 다른 출처 iframe을 누르면 이렇게 나온다 |
+| left | 누른 뒤 페이지가 다른 문서로 넘어갔다 |
+| unknown | 페이지에 묻지 못했다. `reason`에 이유가 있다 |
+
+`unseen`과 `left`에서 `mouse.click`은 누르기 직전 그 자리에 있던 것을 `element`에 적는다. 선택자 클릭은
+무엇을 골랐는지 SDK만 알아서 `element`가 없다. `landed`는 무엇이 눌렸는지만 말한다. 앱이 그 클릭으로
+무엇을 했는지는 다음 화면에서 확인한다.
+
+## 메서드별 입력
 
 `selector`는 관측한 native locator를 그대로 쓴다. workflow 메서드 이름은
 단일 조작의 `double_click`·`select_option` 대신 SDK의 `dblclick`·`selectOption`이다.
@@ -44,7 +112,8 @@ selectOption의 `selectionJson` 예시는 `"{\"label\":\"Beta\"}"`이며 `{value
 실행은 기존 호스트 권한과 명시적 취소를 따른다.
 
 `keyboard.type`·`keyboard.press`는 `options.delay`를 받는다. `evaluate`·`keyboard.insertText`·
-`keyboard.paste`·`download.cancel`·`url`·`title`·`info`·`events`·`waitForTimeout`은 options를 받지 않는다.
+`keyboard.paste`·`download.cancel`·`url`·`title`·`info`·`screenshot`·`events`·`waitForQuiet`·`waitForTimeout`은
+options를 받지 않는다.
 `label` 옵션은 포인터 동작에만 넣는다.
 현재 포커스가 입력 대상을 정하므로
 앞에서 관측한 selector로 `focus`를 실행한다. `keyboard.insertText`는 문자열을 직접 넣고,
@@ -78,15 +147,16 @@ subtree에만 같은 Page에서 관측한 현재 `root` ref를 넣고, subtree�
 `events`는 관측 버퍼를 읽고 비우므로 효과로 기록한다. 응답 유실이나 실패 뒤에 다시
 실행해도 이미 비워진 이벤트는 돌아오지 않는다. 버퍼는 SDK 프로세스 안에만 있다.
 네트워크 요청은 BrowserRead `mode=network`로 읽는다. `waitForTimeout`은 명시적
-고정 대기이며 화면 준비를 증명하지 않는다. 앱 준비 확인에는 상태 대기 메서드를 쓴다.
+고정 대기이며 화면 준비를 증명하지 않는다. 화면이 멈추기를 기다릴 때는 `waitForQuiet`,
+앱 준비 확인에는 상태 대기 메서드를 쓴다.
 
 `expectedUrl`은 실행을 시작할 때만 검사한다. 이후 이동이 일어나면 native wait로
 목적지·요소·로드 상태를 기다린다. 마지막에는 native snapshot이 돌아온다.
 최상위 `snapshotScope`는 viewport(기본) 또는 full_page이며, `maxChars`는 기존
 BrowserRead 크기 정책을 따른다. 반환된 url·title·snapshot·truncated로 실제 결과를 확인한다.
 
-현재 관측으로 결정 가능한 동작만 묶는다. 중간 결과에 새 판단이 필요하면 별도 호출로
-나누고, 이후 동작의 ref는 그 결과의 새 snapshot에서 읽는다. 단계 실패 시 뒤 단계는
+현재 관측으로 결정 가능한 동작만 묶는다. 중간 결과에 새 판단이 필요하면 거기까지 묶어
+`screenshot`으로 끝내고 별도 호출로 나누며, 이후 동작의 ref는 그 결과의 새 snapshot에서 읽는다. 단계 실패 시 뒤 단계는
 실행되지 않고 `completed`와 실패 위치가 남는다. `completed`가 이미 된 단계다. 실패 단계에도
 효과가 있었을 수 있으므로 같은 탭을 다시 읽고 남은 단계만 이어서 실행한다. 전체를 다시
 돌리면 된 단계가 한 번 더 일어난다.

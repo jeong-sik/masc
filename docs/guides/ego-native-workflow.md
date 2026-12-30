@@ -73,7 +73,7 @@ selection; MASC preserves the requested selection forms.
 | `snapshot` | scope, root, includeActionMarks, includeStableLocator |
 
 `evaluate`, `keyboard.insertText`, `keyboard.paste`, `url`, `title`, `info`,
-`events`, and `waitForTimeout` accept no options.
+`screenshot`, `events`, `waitForQuiet` and `waitForTimeout` accept no options.
 `keyboard.paste` accepts step `text` and optional `html`. Only pointer actions
 accept an option `label`; MASC prefixes it with the actor's identity.
 `waitForSelector` takes step `state`. `waitForLoadState` has an optional step
@@ -95,7 +95,9 @@ The SDK's function matcher form is not exposed by this workflow. Real installed
 SDK/Keeper execution of regex waits remains unverified.
 
 `mouse.click` and `mouse.move` take observed CSS-pixel `x`/`y` coordinates.
-`mouse.wheel` uses `x`/`y` as horizontal/vertical deltas: first move or click
+`mouse.click` also takes the `viewport` they were read in; see
+[Acting and looking in one run](#acting-and-looking-in-one-run).
+`mouse.wheel` uses `x`/`y` as horizontal/vertical deltas: first `mouse.move` or `mouse.click`
 over the observed scroll container within this same workflow invocation.
 `dragAndDrop` takes `selector` and `destination`, both observed locators.
 If a pointer click or drag fails, release stays unconfirmed. The SDK's
@@ -483,6 +485,85 @@ and selection steps plus five mouse/state-wait steps. Its
 receipts are SDK evidence with
 explicit routing and UI limits. Installed MASC, Keeper dispatch and visible UI
 behavior for this extension remain unverified.
+
+## Acting and looking in one run
+
+`screenshot`, `waitForQuiet` and the evidence of a click let one call act, wait
+for the page and show it, step after step:
+
+```json
+[
+  {"method":"mouse.click","x":246,"y":148},
+  {"method":"waitForQuiet","milliseconds":5000},
+  {"method":"screenshot"},
+  {"method":"screenshot","region":{"x":0,"y":120,"width":768,"height":400},"zoom":2}
+]
+```
+
+`screenshot` calls the SDK's `page.screenshot` for the viewport, or for a
+`region` of it in CSS pixels from its top left. The viewport's edges cut a
+region, and one that lies outside it stops the run at that step. `zoom` is
+picture pixels per CSS pixel. Without it a pixel of the whole viewport is a
+`mouse.click` coordinate on every display. The worker reads the page's URL and
+viewport before and after the picture: if they differ, the entry says why no
+coordinate can be read from it (`placeUnavailable`).
+
+The step's `receipt` is null. The run's result lists its pictures under
+`pictures`, in step order, whether it completed or stopped: `index`, `url`,
+`title`, `viewport`, the `region` that was photographed, the size and the
+attachment that keeps the bytes. The model sees each picture after the result
+text, under a line that names its step and says how its pixels are given to
+`mouse.click`. A failed result has no picture blocks; `keeper_image_read` opens
+the attachment. These pictures are the Keeper's own looks: a reply to Slack or
+Discord does not post them, as it posts a `BrowserRead` screenshot.
+
+An entry also lists in `clicks` the steps since the picture before it whose
+click the page took at a place that this one shows; `landed` in their rows says
+where. Once the page has scrolled or changed its size or its document, the place
+of an earlier click means something else, so its step is not listed.
+
+Between worker and server a picture is an MCP image block of the same reply,
+within `max_reply_bytes` of [`lane.toml`](../../addons/browser/ego/lane.toml).
+One that does not fit is left out with its reason (`unavailable`), and the run
+keeps its result.
+
+`waitForQuiet` is MASC's own step. The page is quiet when for 500 ms nothing in
+it changed, scrolled or ran an animation that ends, every document, stylesheet,
+script, image and font had finished, and every XHR and fetch had its response
+headers. It looks at the document, the open shadow roots in it and its
+same-origin frames. It does not see canvas, video, or inside a frame of another
+origin. `milliseconds` is the longest wait, at least 500. When it runs out the
+run goes on, and the receipt is `{"quiet":false,"waitedMs":…,"still":[…]}` with
+what was moving. While a new document is on its way the page is not asked
+anything, because the SDK [stops a navigation](https://github.com/citrolabs/ego-lite/blob/98d33c9de9d3a3d5dcfe1fe9cea64c8cf0feb29f/package/ego-browser/src/page-model.ts)
+that outlasts a page call.
+
+The SDK confirms a press and does not say what took it. At the point of a
+`mouse.click` there may be something else by then, and a selector may find
+another control than the one that was meant. The completed row of a `click`,
+`dblclick` or `mouse.click` therefore carries `landed`, read from the page's own
+trusted events:
+
+| `landed.outcome` | Meaning |
+| --- | --- |
+| `clicked` | `element` took the click at `x`, `y` of the viewport |
+| `pressed` | `element` took the press there and no click followed, as a right button may end |
+| `unseen` | the page saw no press, as when it went into a frame of another origin |
+| `left` | the page left its document after the press |
+| `unknown` | the page could not be asked; `reason` says why |
+
+After `unseen` and `left` a `mouse.click` names in `element` what was at its
+point right before the press. What a selector finds is known to the SDK alone,
+so the other two have no `element` then. An element is named by its role and its
+words, never by what was typed into it. `landed` is not evidence of what the
+application did with the click.
+
+With `viewport`, a `mouse.click` compares the document, size and scroll position
+right before the press. If one differs, nothing is pressed and the run stops with
+`viewportPreflight`. Without it the click goes on even when the page cannot be
+asked.
+
+Component checks cover these steps. A run on an installed ego is not recorded here.
 
 ## Popup continuation in one SDK process
 

@@ -756,13 +756,25 @@ let remove path = match Unix.unlink path with
   | exception Unix.Unix_error (code, _, _) ->
     Error (Printf.sprintf "the screenshot file %s was not removed: %s" path (Unix.error_message code))
 
-(* ego writes the screenshot to a file and answers its path. The page's URL
-   and viewport are read on each side of it. *)
+(* ego writes a picture to a file that is named here, before the run. *)
+let picture_path t =
+  t.captures <- t.captures + 1;
+  Filename.concat t.capture_directory (Printf.sprintf "ego-capture-%d-%d.png" t.space.id t.captures)
+let picture_at t path =
+  let* file=Fs_compat.load_owned_regular_file_prefix ~ownership_root:t.capture_directory
+    ~max_bytes:(Env_config_keeper.KeeperVision.max_image_bytes ()) path
+    |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string in
+  match file with
+  | Some file when file.truncated -> Error "screenshot exceeds Vision image size limit"
+  | Some file when String.starts_with ~prefix:png_signature file.content -> Ok file.content
+  | Some _ -> Error "ego wrote a screenshot that is not a PNG"
+  | None -> Error "ego wrote no screenshot file"
+
+(* The page's URL and viewport are read on each side of the screenshot. *)
 let capture t args =
   let* options=Browser_lane.Capture.of_optional_json (field "options" args) in
   let* label = target t args in
-  t.captures <- t.captures + 1;
-  let path = Filename.concat t.capture_directory (Printf.sprintf "ego-capture-%d-%d.png" t.space.id t.captures) in
+  let path = picture_path t in
   let taken = run_native_step t ~step:"page.capture"
       ~args:(obj (["label",label;"state",str (page_function Browser_page_script.capture_state);"path",str path]
         @ Option.to_list (Option.map (fun value -> "options",Browser_lane.Capture.to_json value) options)))
@@ -773,29 +785,16 @@ let capture t args =
          "    const after = await page.evaluate(state);";
          "    emit({ok: true, value: {label: tab.label, before, after, path, ...(args.options === undefined ? {} : {captureOptions: args.options})}});" ]))
       |> Result.map_error step_failure_message in
-  let image = match taken with
-    | Error _ -> Ok None
-    | Ok _ ->
-      let* image=Fs_compat.load_owned_regular_file_prefix ~ownership_root:t.capture_directory
-        ~max_bytes:(Env_config_keeper.KeeperVision.max_image_bytes ()) path
-        |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string in
-      (match image with
-       | Some image when image.truncated -> Error "screenshot exceeds Vision image size limit"
-       | Some image -> Ok (Some image.content)
-       | None -> Ok None) in
+  let image = picture_at t path in
   let* () = remove path in
   let* value = taken in
-  let* image = image in
   let* label = match field "label" value with Some (`String label) -> Ok label | _ -> Error "ego answered a capture without its page label" in
   let* () = if field "path" value = Some (str path) then Ok () else Error "ego wrote the screenshot somewhere else" in
   let* observed_options=Browser_lane.Capture.of_optional_json (field "captureOptions" value) in
   let* ()=if observed_options=options then Ok () else Error "ego answered different native screenshot options" in
   let* before = page_json (Option.value ~default:`Null (field "before" value)) in
   let* after = page_json (Option.value ~default:`Null (field "after" value)) in
-  let* image = match image with
-    | Some image when String.starts_with ~prefix:png_signature image -> Ok image
-    | Some _ -> Error "ego wrote a screenshot that is not a PNG"
-    | None -> Error "ego wrote no screenshot file" in
+  let* image = image in
   match field "url" before, field "url" after, field "viewport" before, field "viewport" after, field "title" after with
   | Some (`String url), Some (`String after_url), Some viewport, Some after_viewport, Some title ->
     if url <> after_url || viewport <> after_viewport then Error "viewport_changed_during_capture"
@@ -2776,6 +2775,33 @@ let act ?actor t args =
   | Ok (Browser_lane.Action.On_tab {tab_id; interaction = Browser_lane.Action.Delete_cookie name}) ->
     cookie_write t tab_id (`Delete name)
 
+(* A screenshot step's picture, and where on the page its pixels are when the
+   page held still around it. A picture of a moving page stays: it shows what
+   was happening. *)
+let picture_of_shot ~files (shot : Browser_ego_workflow.shot) =
+  let place =
+    let* before = page_json shot.before in
+    let* after = page_json shot.after in
+    match field "url" before, field "url" after, field "viewport" before, field "viewport" after, field "title" after with
+    | Some (`String url), Some (`String after_url), Some viewport, Some after_viewport, Some (`String title) ->
+      if url <> after_url || viewport <> after_viewport then Error "the page moved while the picture was taken"
+      else
+        let* viewport = Browser_lane.Pointer.viewport_of_json viewport in
+        let region = Option.value shot.region
+          ~default:{Browser_lane.Native_workflow.x=0.;y=0.;width=viewport.width;height=viewport.height} in
+        let shown (click : Browser_ego_workflow.click) =
+          click.viewport = viewport
+          && click.x >= region.x && click.x <= region.x +. region.width
+          && click.y >= region.y && click.y <= region.y +. region.height in
+        let clicks = List.filter shown shot.clicks
+          |> List.map (fun (click : Browser_ego_workflow.click) -> click.index) in
+        Ok {Browser_workflow_pictures.url;title;viewport;region;clicks}
+    | _ -> Error "the page state lacks the page URL, title or viewport" in
+  let png = match List.assoc_opt shot.index files with
+    | Some (path, png) when String.equal path shot.path -> png
+    | Some _ | None -> Error "ego wrote the screenshot somewhere else" in
+  Browser_workflow_pictures.taken ~index:shot.index place png
+
 let workflow ?actor t args =
   let pre result = Result.map_error (fun detail -> Live.Before_effect detail) result in
   let* request = pre (Browser_lane.Native_workflow.of_json args) in
@@ -2788,14 +2814,16 @@ let workflow ?actor t args =
     | Click _|Click_and_wait_for_popup _|Double_click _|Hover _|Drag_and_drop _|Mouse_click _|Mouse_move _|Mouse_wheel _
     | Fill _|Press _|Focus _|Reload|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
     | Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
-    | Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Events|Wait_for_timeout _ -> None)
+    | Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Screenshot _|Events|Wait_for_timeout _
+    | Wait_for_quiet _ -> None)
       (List.mapi (fun index step->index,step) request.steps) in
   let scope=if List.exists (fun (step:Browser_lane.Native_workflow.step) -> match step.action with
       | Click_and_wait_for_popup _ -> true
       | Click _|Double_click _|Hover _|Drag_and_drop _|Mouse_click _|Mouse_move _|Mouse_wheel _
       | Fill _|Press _|Focus _|Reload|Keyboard_type _|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
       | Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
-      | Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Events|Wait_for_timeout _ -> false) request.steps
+      | Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Screenshot _|Events|Wait_for_timeout _
+      | Wait_for_quiet _ -> false) request.steps
     then Input.Space_scope else Input.Page_scope in
   let* source=match scope,raw_indices with
     | Input.Page_scope,[] -> Ok None
@@ -2815,19 +2843,36 @@ let workflow ?actor t args =
     | (_::_),_,pending ->
       let* ()=match pending with None->Ok ()|Some pending->pre (Input.not_started t.input ~generation:pending.generation) in
       Error (Live.Before_effect "native workflow typing requires its exact input intent and source Page") in
+  let pictures = List.concat (List.mapi (fun index (step : Browser_lane.Native_workflow.step) ->
+    if Browser_lane.Native_workflow.takes_picture step.action then [index, picture_path t] else []) request.steps) in
   let arguments = match Browser_lane.Native_workflow.to_json request with
     | `Assoc fields ->
       let expected=match source with
         | None -> []
         | Some identity -> ["expectedSourcePage",source_page_json identity] in
       let native=match windows with None->[]|Some context->["nativeInputWindows",Raw_type.arguments context] in
-      obj (native @ expected @ ["inputReceiptContract",Browser_ego_release.receipt_contract;
+      let photographed=match pictures with
+        | [] -> []
+        | _::_ -> ["captureState",str (page_function Browser_page_script.capture_state);
+            "pictures",obj (List.map (fun (index,path) -> string_of_int index,str path) pictures)] in
+      let watched=if List.exists (fun (step : Browser_lane.Native_workflow.step) ->
+          Browser_lane.Native_workflow.watches_page step.action) request.steps
+        then ["watch",obj ["page",str (page_function Browser_ego_workflow.page_watch_script);
+          "windowMs",`Int Browser_lane.Native_workflow.still_ms;"everyMs",`Int Browser_ego_workflow.look_ms]]
+        else [] in
+      obj (native @ expected @ photographed @ watched @ ["inputReceiptContract",Browser_ego_release.receipt_contract;
         "label",str label;"cursor",str (cursor_label ~actor ~verb:"workflow")] @ fields)
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> args in
   let result = run_native_step t ~step:"page.native_workflow" ~args:arguments
-      (String.concat "\n" [Browser_ego_workflow.native_error_script;Page_events.script;Raw_type.script;Browser_ego_workflow.script;unblocked_managed_page;
+      (String.concat "\n" [Browser_ego_workflow.native_error_script;Page_events.script;Raw_type.script;page_call;Browser_ego_workflow.script;unblocked_managed_page;
         "    const outcome = await nativeWorkflow(managedPage, args, task, watchDownloads);";
         "    emit({ok: true, value: outcome});";"  }"]) in
+  (* The steps have run. A file that stays behind is in the worker's own
+     directory, which goes with the worker. *)
+  let files=List.map (fun (index,path) ->
+    let png=picture_at t path in
+    (match remove path with Ok () -> () | Error detail -> Log.Server.warn "browser Add-on %s" detail);
+    index,(path,png)) pictures in
   match result with
   | Error error ->
     let* () = input_after t pending error in
@@ -2839,7 +2884,7 @@ let workflow ?actor t args =
   | Ok value ->
     let unknown detail = Live.Outcome_unknown (detail ^ "; read the same tab and do not replay the workflow") in
     let* outcome=Browser_ego_workflow.decode ~windows request value |> Result.map_error unknown in
-    let pages=match outcome with Browser_ego_workflow.Completed {pages;_}|Stopped {pages;_} -> pages in
+    let pages,shots=match outcome with Browser_ego_workflow.Completed {pages;shots;_}|Stopped {pages;shots;_} -> pages,shots in
     let* ()=match pages with
       | None -> Ok ()
       | Some pages when source=Some pages.source -> Ok ()
@@ -2863,23 +2908,25 @@ let workflow ?actor t args =
                 "index",`Int transition.index;"source",page_json transition.source;
                 "popup",page_json transition.popup;"selected",`Bool transition.selected]) pages.transitions)] in
             ("sourceTabId",`Int request.tab_id)::("pages",observed)::List.remove_assoc "pages" fields in
-        Ok (obj (("tabId",`Int current_tab)::("action",str "workflow")::fields))
+        Ok (obj (("tabId",`Int current_tab)::("action",str "workflow")
+          ::Browser_workflow_pictures.fields (List.map (picture_of_shot ~files) shots) @ fields))
       | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Error (unknown "workflow receipt is not an object") in
     match outcome with
-    | Browser_ego_workflow.Completed {reply=value;input=_;pages=_} -> receipt_of value
-    | Browser_ego_workflow.Stopped {receipt=value;message=detail;effect_started;completed_effect;input=_;native_error;pages=_;
-        refused_before_press} ->
+    | Browser_ego_workflow.Completed {reply=value;input=_;pages=_;shots=_} -> receipt_of value
+    | Browser_ego_workflow.Stopped {receipt=value;message=detail;completed;effect_started;completed_effect;input=_;native_error;pages=_;
+        shots=_;refused_before_press} ->
       let message=head detail ^ "; read the same tab before continuing; never replay the workflow" in
       let observed disposition = let* receipt=receipt_of value in
         Error (Live.Observed_failure {disposition;message;receipt}) in
       match Outcome.after_a_stop completed_effect effect_started with
       | After_an_effect -> let* receipt=receipt_of value in Error (Live.Partial_failure {tab_id=current_tab;receipt;message})
       | In_an_effect ->
-        (* A refused step's receipt carries the SDK kind the caller needs to pick a narrower target. *)
-        if Option.is_some native_error || Option.is_some pages || Option.is_some refused_before_press
+        (* The receipt holds what the steps before this one saw. A refused step's receipt carries the
+           SDK kind the caller needs to pick a narrower target. *)
+        if completed>0 || Option.is_some native_error || Option.is_some pages || Option.is_some refused_before_press
         then observed Live.Uncertain else Error (Live.Outcome_unknown message)
       | Before_any_effect ->
-        if Option.is_some native_error then observed Live.Not_started else Error (Live.Before_effect message)
+        if completed>0 || Option.is_some native_error then observed Live.Not_started else Error (Live.Before_effect message)
 
 let dispatch_raw ?actor t ~verb args =
   let pre result = Result.map_error (fun detail -> Live.Before_effect detail) result in

@@ -20,7 +20,9 @@ hooks = ["validate_input", "validate_output"]
 all_lanes = true
 
 [resources]
-max_reply_bytes = 4194304
+# One answer carries every picture a workflow took. A screen is about 0.1 to 1 MiB as PNG, and base64 makes it
+# a third longer. A picture that does not fit is left out and the answer says so.
+max_reply_bytes = 50331648
 
 [interface]
 presentation = '''{

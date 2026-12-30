@@ -131,7 +131,8 @@ BrowserRead `mode=regions`는 화면의 의미 영역을 관측한다. 반환된
 4. 새 screenshot의 `viewport`와 그 컨트롤 위의 `point`로 `click_at` 한다.
 5. 다시 읽어 결과를 확인한다.
 
-화면 확인이 필요하면 관측된 `tabId`로 `BrowserRead mode=screenshot`을 호출한다.
+조작한 뒤의 화면은 그 조작을 보낸 workflow에 `screenshot` 단계를 넣어 같은 답에서 본다([workflow](workflow.md)).
+그 밖에 화면 확인이 필요하면 관측된 `tabId`로 `BrowserRead mode=screenshot`을 호출한다.
 현재 런타임에 `keeper_image_read`가 제공되면 Keeper 응답의 이미지 `artifact`를
 넘겨 현재 모델이 픽셀을 직접 읽는다. 현재 capability·도구 제공 정보에서 이미지
 입력 미지원으로 직접 읽기가 제외됐음이 확인되거나, 도구의 미지원 거절을 받았거나,

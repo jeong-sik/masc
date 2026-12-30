@@ -14,9 +14,10 @@ val serve :
     is held during request handling. The service owns a nested switch for its listener and every accepted flow;
     cancellation joins their cleanup. Invalid JSON and unexpected failures use
     fixed replies/log messages; private frame or exception text is not echoed. *)
-val mcp : Browser_addon_owner.t -> Mcp_protocol_eio.Server.t
+val mcp : max_reply_bytes:int -> Browser_addon_owner.t -> Mcp_protocol_eio.Server.t
 (** Snapshot observation, the browser command tool and, when selected, the
-    two private model request/result ports. Execution requires the
+    two private model request/result ports. [max_reply_bytes] is the
+    installation's bound on one reply line. Execution requires the
     host-owned caller-context control port; model arguments supply no identity.
     Poll/results remain on the independent concurrent private transport. *)
 

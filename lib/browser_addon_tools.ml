@@ -86,7 +86,7 @@ let retain_read_result ~base_path ~tool_name ~start_time args result =
       ("Browser observation received but could not be retained: " ^ detail
        ^ "; retry only the read, not preceding navigation or interaction.")
 type projection = Raw | Inventory | Scene of Browser_scene.request | Screenshot of int * B.Capture.t option
-  | Scoped_elements of B.elements_filter
+  | Scoped_elements of B.elements_filter | Workflow
 type prepared = {preference:Browser_selection.preference;verb:B.verb;
   required_actions:C.operation list;projection:projection}
 let fields allowed=Json_decode_fields.object_fields ~context:"browser tool arguments" ~required:[] ~optional:allowed
@@ -206,7 +206,7 @@ let prepare ~upload_paths tool json =
       let input=`Assoc (("maxChars",`Int max_chars)::List.filter (fun (key,_)->
         not (List.mem key ["clientId";"action";"maxChars"])) fields) in
       let* workflow=B.Native_workflow.of_json input in
-      Ok {preference=request.route;required_actions=[];projection=Raw;verb=B.Page_native_workflow workflow}
+      Ok {preference=request.route;required_actions=[];projection=Workflow;verb=B.Page_native_workflow workflow}
      | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _) ->
       let* _=fields (Browser_interaction.route_names @ Browser_interaction.wire_fields) json in
       let* request=Browser_interaction.parse json in
@@ -320,6 +320,8 @@ let restamp ~tool_name ~start_time : Tool_result.result -> Tool_result.result = 
   | Tool_result.Completed data -> Tool_result.Completed {data with tool_name;duration_ms=Tool_timing.elapsed_ms start_time}
   | Deferred data -> Tool_result.Deferred {data with tool_name;duration_ms=Tool_timing.elapsed_ms start_time}
   | Failed data -> Tool_result.Failed {data with tool_name;duration_ms=Tool_timing.elapsed_ms start_time}
+(* What the receipt becomes: the data, the media the model sees after it, and
+   the file a screenshot was stored as. *)
 let project ~base_path ~keeper_name ~started request (receipt:Host.receipt) =
   let annotate=Browser_binding.annotate receipt.binding in
   let capability_fields=["browserCapabilities",C.to_json (Browser_binding.transport receipt.binding)
@@ -331,9 +333,11 @@ let project ~base_path ~keeper_name ~started request (receipt:Host.receipt) =
     | `Assoc fields -> Ok (`Assoc (List.filter
         (fun (key,_) -> not (List.mem key ["browserCapabilities";"requiredActions"])) fields @ capability_fields))
     | _ -> Error "browser inventory response must be an object" in
-  let data value = Result.map (fun data -> data,None,[]) value in
+  let data value = Result.map (fun data -> data,[],[]) value in
+  let png image = Llm_provider.Types.Image {media_type="image/png";source=Llm_provider.Types.Base64 image} in
   match request.projection with
   | Raw -> data (Ok (annotate receipt.data))
+  | Workflow -> Ok (annotate receipt.data,receipt.pictures,[])
   | Inventory ->
       let inventory=match receipt.data with `List tabs -> `Assoc ["tabs",`List tabs] | value -> value in
       data (with_capabilities (annotate inventory))
@@ -348,34 +352,27 @@ let project ~base_path ~keeper_name ~started request (receipt:Host.receipt) =
       | Some keeper_name, `Assoc fields ->
           let* persisted, stored = Browser_screenshot.persist ?native_options:options ~base_path ~keeper_name capture in
           (match List.assoc_opt "data" fields with
-           | Some (`String image) ->
-               Ok (persisted,
-                 Some [Llm_provider.Types.Text (Yojson.Safe.to_string persisted);
-                   Llm_provider.Types.Image {media_type="image/png"; source=Llm_provider.Types.Base64 image}],
-                 [stored])
-           | Some _ | None -> Ok (persisted, None, [stored]))
+           | Some (`String image) -> Ok (persisted, [png image], [stored])
+           | Some _ | None -> Ok (persisted, [], [stored]))
       | Some keeper_name, _ ->
-          Result.map (fun (persisted, stored) -> persisted, None, [stored])
+          Result.map (fun (persisted, stored) -> persisted, [], [stored])
             (Browser_screenshot.persist ?native_options:options ~base_path ~keeper_name capture)
       (* A caller with no Keeper workspace gets the checked PNG back as an image
-         block of this result, and the observation fields without its bytes.
-         The content repeats the observation as text before the image, so a
-         client that reads only content keeps the viewport and selection. *)
+         block of this result, and the observation fields without its bytes. *)
       | None,`Assoc fields ->
           (match List.assoc_opt "data" fields with
-           | Some (`String image) ->
-               let observed=`Assoc (List.filter (fun (key,_) -> key<>"data") fields) in
-               Ok (observed,
-                 Some [Llm_provider.Types.Text (Yojson.Safe.to_string observed);
-                   Llm_provider.Types.Image {media_type="image/png";source=Llm_provider.Types.Base64 image}],
-                 [])
+           | Some (`String image) -> Ok (`Assoc (List.filter (fun (key,_) -> key<>"data") fields), [png image], [])
            | Some _|None -> Error "screenshot lacks its image")
       | None,_ -> Error "screenshot must be an object"
 let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved ~keeper_name ~tool ~tool_name ~start_time json =
   let started=Mtime_clock.elapsed_ns () in
   (* A screenshot is the one projection that stores a file; the call names it
-     beside its result. *)
+     beside its result, and a reply to Slack or Discord posts what a call names
+     there. A workflow's pictures are what the Keeper looked at on the way, so
+     only the result lists them. *)
   let made = ref [] in
+  let store_picture=Option.map (fun keeper_name ->
+    Keeper_vision_tool.store_frame ~base_path:config.Workspace.base_path ~keeper_name) keeper_name in
   let result=match prepare_request ~upload_paths tool json with
     | Error detail -> make_input_err ~tool_name ~start_time detail
     | Ok request ->
@@ -455,19 +452,25 @@ let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved 
             | Error error -> refuse error
             | Ok goal_space ->
             with_host (fun host ->
-            match Host.issue ?goal_space ?upload_paths ~required_actions:request.required_actions host ~preference:request.preference request.verb with
+            match Host.issue ?goal_space ?upload_paths ?store_picture ~required_actions:request.required_actions host ~preference:request.preference request.verb with
             | Error result -> result
             | Ok receipt ->
                 (match project ~base_path:config.Workspace.base_path ~keeper_name ~started request receipt with
-                 | Ok (data,content_blocks,stored) ->
+                 | Ok (data,media,stored) ->
                      made := stored;
-                     Tool_result.make_ok ~tool_name ~start_time ~data:(annotate_goal goal_space data) ?content_blocks ?metadata:receipt.raw_result._meta ()
+                     let data=annotate_goal goal_space data in
+                     (* A model that is given blocks reads no data, and a client
+                        may read only content, so the data comes before the media. *)
+                     let content_blocks=match media with
+                       | [] -> None
+                       | _::_ -> Some (Llm_provider.Types.Text (Yojson.Safe.to_string data)::media) in
+                     Tool_result.make_ok ~tool_name ~start_time ~data ?content_blocks ?metadata:receipt.raw_result._meta ()
                  | Error detail ->
                      let effect_disposition=Tool_result.Proven_pre_effect in
                      (* A refused scoped read does not pass on the unscoped answer. *)
                      let data=match request.projection with
                        | Scoped_elements _ -> `Assoc ["error",`String detail]
-                       | Raw|Inventory|Scene _|Screenshot _ ->
+                       | Raw|Inventory|Scene _|Screenshot _|Workflow ->
                            Mcp_protocol.Mcp_types.tool_result_to_yojson receipt.raw_result in
                      Tool_result.make_err ~tool_name ~start_time
                      ~class_:Tool_result.Runtime_failure ~effect_disposition

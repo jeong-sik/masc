@@ -71,12 +71,12 @@ let transferable verb upload_id = match verb,upload_id with
     | Page_goto _|Page_elements _|Page_act (Open_tab _|Control _
       |On_tab {interaction=Close_tab|Back|Forward|Reload|Stop_loading|Accept_dialog _|Dismiss_dialog|Set_cookie _|Delete_cookie _|Set_emulation _|Clear_emulation|Block_requests _|Unblock_requests;_})
     |Page_context _),Some _ -> Error "uploadId applies only to an upload command"
-let result ~start_time ~failure data message : S.tool_result =
+let result ?(images=[]) ~start_time ~failure data message : S.tool_result =
   let result=match failure with
     | Some (class_,effect_disposition) -> Tool_result.make_err ~tool_name:definition.name ~start_time
         ~class_ ~effect_disposition ~data message
     | None -> Tool_result.make_ok ~tool_name:definition.name ~start_time ~data () in
-  {content=[S.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}];
+  {content=S.TextContent {type_="text";text=Yojson.Safe.to_string data;annotations=None}::images;
    structured_content=Some data;is_error=Some (Option.is_some failure);_meta=Lane_addon_tool_result.metadata result}
 let refused ~start_time ~class_ detail = result ~start_time ~failure:(Some (class_,Tool_result.Proven_pre_effect))
   (W.reply_to_json (W.Service_refusal {message=detail;disposition=W.Not_started})) detail
@@ -111,7 +111,7 @@ let failure_of_reply = function
   | Issue_result (Ok (B.Answered _))
   | Snapshot_result _|Download_reply _|Poll_result _|Receipt ->
       Some (Tool_result.Runtime_failure,Tool_result.Effect_outcome_unknown)
-let invoke ~owner ~principal arguments =
+let invoke ~owner ~max_reply_bytes ~principal arguments =
   let start_time=Tool_timing.start () in
   let run () =
   let prepared=let* actor=match principal with
@@ -144,7 +144,18 @@ let invoke ~owner ~principal arguments =
     (* A read leaves browser content unchanged, but can still publish a host
        artifact. Keep the original receipt's evidence of partial or unknown
        effects instead of authorizing replay from the verb classification. *)
-    result ~start_time ~failure:(failure_of_reply reply) data "browser command failed; inspect its original receipt before further input" in
+    let answered data images=result ~images ~start_time ~failure:(failure_of_reply reply) data
+      "browser command failed; inspect its original receipt before further input" in
+    (match verb with
+     | B.Page_native_workflow _ ->
+         (* A reply line over the bound closes the connection, so the pictures
+            take only what the answer without them leaves. *)
+         let bare,_=Browser_workflow_pictures.send ~room:0 data in
+         let room=max_reply_bytes - Lane_worker_reply.bytes (answered bare []) in
+         let data,images=Browser_workflow_pictures.send ~room data in
+         answered data images
+     | Tabs_list|Page_read _|Page_document _|Page_downloads _|Page_cookies _|Page_network _|Page_console _|Page_capture _
+     | Page_scene _|Page_snapshot _|Page_interact _|Page_goto _|Page_elements _|Page_act _|Page_context _ -> answered data []) in
   match run () with
   | value -> value
   | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled

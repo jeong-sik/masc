@@ -406,14 +406,13 @@ let step t ~now_mono input =
     , Close_wss :: log `Error ("slack app closed: " ^ Slack_app.close_reason_to_string reason) )
   | Awaiting_hello, Envelope_received { kind = Hello_env _; _ } ->
     ({ t with state = Connected; reconnect_attempts = 0 }, log `Info "slack socket mode connected")
-  | Connected, Envelope_received
-      ({ kind = Events_api_env; event = Some (Ignored_event (Invalid_bot_identity coordinates)); _ } as env) ->
-    (t, ack_effect env @ [ Report_invalid_bot_identity coordinates ])
   | Connected, Envelope_received ({ kind = Events_api_env; event; envelope_id; _ } as env) ->
     let ack = ack_effect env in
-    let emit =
+    (* Deliveries carry the original envelope into host admission. Only
+       its receipt authorizes their ACK. Ignored events owe no host work. *)
+    let effects =
       match event with
-      | None -> []
+      | None -> ack
       | Some e -> (
         match admission t.config e with
         | Turn -> [ Emit_event { envelope_id; event = e } ]
@@ -430,6 +429,8 @@ let step t ~now_mono input =
              bot's own reaction is echo. *)
           | Reaction_added { user_id; _ } when not (is_self t.config.bot_user_id user_id) ->
             [ Emit_ambient { envelope_id; event = e } ]
+          | Ignored_event (Invalid_bot_identity coordinates) ->
+            ack @ [ Report_invalid_bot_identity coordinates ]
           | Message_create { bot_id = Some _; _ }
           | Reaction_added _
           | App_mention _
@@ -439,13 +440,10 @@ let step t ~now_mono input =
           | App_home_opened _
           | App_context_changed _
           | Agent_session_title_changed _
-          | Ignored_event _ ->
-            []))
+          | Ignored_event (Unhandled _) ->
+            ack))
     in
-    (* Emitted events carry their original envelope into host admission. Only
-       its durable receipt authorizes ACK; ignored/control events need no host
-       work. No seen set consumes a retry before host acceptance. *)
-    (t, match emit with [] -> ack | _ :: _ -> emit)
+    (t, effects)
   | Connected, Envelope_received ({ kind = Hello_env _; _ } as env) ->
     (* A mid-stream hello is unexpected; ack it and log, do not change state. *)
     (t, ack_effect env @ log `Warn "unexpected hello envelope while connected")

@@ -1296,7 +1296,7 @@ let test_a_recovered_direct_message_stays_a_direct_message () =
     let ambient = function
       | Gw.Emit_ambient delivery -> Some delivery
       | Apps_connections_open | Open_wss _ | Close_wss | Send_ack _ | Emit_event _
-      | Emit_thread_message _ | Schedule_backoff _ | Log _ -> None
+      | Emit_thread_message _ | Report_invalid_bot_identity _ | Schedule_backoff _ | Log _ -> None
     in
     match List.filter_map ambient effects with
     | [ delivery ] -> delivery

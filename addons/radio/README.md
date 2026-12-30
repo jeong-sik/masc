@@ -801,6 +801,18 @@ separates assignments, newsroom leads, review time, completed conversations,
 aired copy, song starts and credited introductions. A gap in the station log
 cannot establish what a listener heard through the independent receiver.
 
+For a completed scripted presenter line, **방송 원고** and `spoken.csv`
+show the aired revision and seconds from its submission to creation of
+the final review invitation, from creation to confirmed delivery, from
+delivery to the recording entering the queue, and from queue entry to
+the start of playout. A replacement invitation restarts the delivery clock. Delivery confirms
+receipt by Patchbay. The time to queue can include waiting for an editor,
+checking the draft and rendering speech. **제작 검수** shows when the
+decision was recorded, which can be after synthesis. The station never
+infers when someone read a draft. If the final invitation has no matching
+receipt, only the queue wait is shown. Inconsistent clock order, guest
+answers, listener requests and newsroom copy have no presenter timings.
+
 Use **송출 기록 공백** to find the longest continuous gaps in each programme,
 including readings. An announcement between two gaps separates them. Each
 card covers the elapsed part of the effective schedule and lists gaps of

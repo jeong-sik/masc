@@ -110,6 +110,14 @@ details[data-card] .tag{font-family:inherit;word-break:normal}
  .preview .actions{gap:4px}
  .preview .actions a{padding:7px 4px}
 }
+@media(max-width:420px){
+ .filters{grid-template-columns:minmax(0,1fr) auto}
+ .filters input{grid-column:1;grid-row:2}
+ .filters select{width:100%;min-width:0}
+ .filters button{grid-column:2}
+}
+/* Avoid moving a button under the pointer when a filtered page is resized. */
+html:has(.filters :focus){overflow-anchor:none}
 @media print{.actions,nav,#empty,.filters{display:none}}
 """
 SCRIPT = """const $=q=>document.querySelector(q), all=q=>Array.from(document.querySelectorAll(q));

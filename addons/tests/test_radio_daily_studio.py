@@ -14,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_news_handoff import NewsDeskCase
 import daily_studio
 from daily_page import source
-from models import AskState, SegmentKind, SegmentStatus, TrackSource
+from models import AskState, Delivery, SegmentKind, SegmentStatus, TrackSource
+from script_desk import Verdict
 from station_breaks import Rotation, StationBreaks, StationClip
 
 
@@ -124,6 +125,45 @@ class DailyTests(NewsDeskCase):
         self.assertNotIn("do-not-copy", playlist)
         self.assertNotIn("수정된 제목", playlist)
         self.assertNotIn("아직 비공개", (self.output / "index.html").read_text())
+
+    async def test_finished_script_separates_review_delivery_from_time_in_the_audio_queue(self):
+        self.enable()
+        desk = self.air.scripts
+        await self.air.speak(actor="host-a", channel="main", consent=True, delivery=Delivery.AD_LIB, text="앞선 발언")
+        draft = await self.air.speak(actor="host-a", channel="main", consent=True, delivery=Delivery.SCRIPTED,
+                                     text="환승할 때 뛸 필요가 없어졌대요.")
+        script = draft["script_id"]
+        original = draft["delivery"]["delivery_id"]
+        first = desk._get(script)["review_event_id"]
+        self.store.mark_signal_delivered(original, first, self.clock.advance(.125))
+        replacement = desk.redispatch("host-a", script, 1, original)
+        delivery = replacement["delivery"]["delivery_id"]
+        grant = desk._get(script)["review_event_id"]
+        self.assertNotEqual(grant, first)
+        self.store.mark_signal_delivered(delivery, grant, self.clock.advance(.25))
+        self.clock.advance(2.625)
+        await desk.review("news-ed", script, 1, Verdict.APPROVE, "사실 확인", None, grant, lambda: None)
+        self.clock.advance(5)
+        await self.air.tick()
+        await self.refresh()
+        self.assertEqual([row[5] for row in self.csv("spoken")[1:]], ["앞선 발언"])
+        self.clock.advance(8)
+        await self.air.tick()
+        await self.refresh()
+        current, earlier = self.csv("spoken")[1:]
+        self.assertEqual(current[8:], ["1", "0.125", "0.25", "2.625", "5.0"])
+        self.assertEqual(earlier[8:], ["", "", "", "", ""])
+        self.assertNotIn(grant, (self.output / "index.html").read_text())
+
+        # A withdrawn or unrelated review cannot supply the invitation times.
+        db = self.store.db
+        db.execute("UPDATE signals SET receipt_id='superseded' WHERE id=?", (delivery,))
+        await self.refresh()
+        self.assertEqual(self.csv("spoken")[1][8:], ["1", "", "", "", "5.0"])
+        db.execute("UPDATE segments SET created_at=started_at+1 WHERE id="
+                   "(SELECT voice_segment_id FROM radio_scripts WHERE script_id=?)", (script,))
+        await self.refresh()
+        self.assertEqual(self.csv("spoken")[1][8:], ["", "", "", "", ""])
 
     async def test_clock_correction_keeps_completed_dialogue_and_credited_intro(self):
         self.enable()

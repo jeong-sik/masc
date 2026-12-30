@@ -90,12 +90,12 @@ type panel_outcome =
 (** 성공한 답만 추출 (심판 입력 구성용). 입력 순서 보존. *)
 val answered_of : panel_outcome list -> panel_answer list
 
-(** 심판을 실행하지 않는 typed 사유. *)
+(** A collection did not receive enough successful inputs. *)
 type skip_reason =
   | No_panel_answers of { total : int }
   | Quorum_shortfall of
       { answered : int  (** 실제로 응답한 패널 수 *)
-      ; required : int  (** preset.min_answered 요구치 *)
+      ; required : int  (** The collecting utility's min_answered. *)
       }
       (** 응답은 있으나 런타임 quorum(min_answered) 미달 — N-of-M 정책.
           전멸([No_panel_answers])과 구분되는 사유다. *)
@@ -365,9 +365,8 @@ val judge_total : judge_outcome list -> usage
     typed failure that prevented the connected output. A collection retains
     cable order. It never exports its optional question or a private error. *)
 type blocked =
-  | Call_failed of panel_failure
-  | Comparison_failed of judge_failure
-  | Too_few_inputs of skip_reason
+  | Failed_input of seat
+  | Too_few_inputs of { collector : string; shortage : skip_reason }
 [@@deriving yojson, show, eq]
 
 type output =
@@ -391,9 +390,29 @@ type deliberation_evidence =
   }
 [@@deriving yojson, show, eq]
 
-val public_output : deliberation_evidence -> (string * judge_decision option, string) result
-(** Select only the output requested by the patch. Only a comparison can
-    carry a decision. Reject an absent, ambiguous or failed reference. *)
+type public_answer =
+  | Model_text of string
+  | Compared of { resolved_answer : string; decision : judge_decision }
+
+type public_output =
+  | One of public_answer
+  | Responses of (string * public_answer) list
+
+type blocked_cause =
+  | Call_failed of panel_failure
+  | Comparison_failed of judge_failure
+  | Collection_shortfall of skip_reason
+
+type resolved_output = Available of public_output | Unavailable of blocked_cause
+
+val validate_evidence : deliberation_evidence -> (unit, string) result
+(** Verify usage against the calls and resolve any selected output. A blocked
+    run still records the calls it made. *)
+
+val resolve_output : deliberation_evidence -> (resolved_output, string) result
+(** Look up the selected answers or the exact failed step. An ambiguous
+    reference or an inconsistent result is a record error. A model failure
+    is a valid observation whose private details must stay in the store. *)
 
 (** 앞 심판의 종합을 meta 심판 프롬프트에 실을 lossless 텍스트로 렌더한다.
     [judge_synthesis]의 7필드 + 닫힌 합 [decision]을 모두 보존한다(resolved_answer 한 줄로

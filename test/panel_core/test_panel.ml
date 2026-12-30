@@ -455,9 +455,7 @@ let test_render_empty_lists () =
   check_contains "blind spots header" "BLIND SPOTS:" r;
   check_contains "none placeholder" "(none)" r
 
-(* --- judge_outcome 관측 record yojson round-trip ---
-   판 노드 관측이 직렬화/역직렬화 무손실인지(board judges:[] emit + 디스크/SSE 호환).
-   First는 panelist_id를, decision 닫힌 합 3변형을, 성공/실패 노드를 모두 핀한다. *)
+(* Each comparison keeps its utility id, decision or failure, and usage. *)
 let test_judge_outcome_roundtrip () =
   let synth d : judge_synthesis =
     { consensus = [ { text = "c"; supporting_models = [ "m" ] } ]
@@ -474,7 +472,7 @@ let test_judge_outcome_roundtrip () =
         ; synthesis = synth (Answer "a")
         ; usage = reported_usage ~input:1 ~output:2 }
     ; Synthesized
-        { role = Comparison "skeptic (claude)"
+        { role = Comparison "skeptic"
         ; synthesis = synth (Recommend { action = "do"; rationale = "why" })
         ; usage = unreported_usage }
     ; Synthesized
@@ -512,8 +510,8 @@ let test_deliberation_evidence_roundtrip () =
   let evidence : Panel_types.deliberation_evidence =
     { question = "Which implementation is sound?"
     ; panel = []
-    ; output = Blocked (Comparison_failed Panel_types.Empty_result)
-    ; judges = []
+    ; output = Blocked (Failed_input (Judge_seat (Comparison "lens")))
+    ; judges = [Judge_failed {failed_role=Comparison "lens"; failure=Empty_result; usage=empty_usage}]
     ; panel_usage = empty_usage
     ; judge_usage = empty_usage
     ; tool_trace =
@@ -532,7 +530,7 @@ let test_deliberation_evidence_roundtrip () =
                 }
               ]
           }
-        ; { seat = Judge_seat (Comparison "lens (panel-judge)")
+        ; { seat = Judge_seat (Comparison "lens")
           ; route = "panel-judge"
           ; answered_by = None
           ; failed_attempts =

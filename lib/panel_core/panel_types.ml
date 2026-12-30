@@ -380,9 +380,8 @@ let judge_total rows =
   sum_usage (List.map (function Synthesized row -> row.usage | Judge_failed row -> row.usage) rows)
 
 type blocked =
-  | Call_failed of panel_failure
-  | Comparison_failed of judge_failure
-  | Too_few_inputs of skip_reason
+  | Failed_input of seat
+  | Too_few_inputs of { collector : string; shortage : skip_reason }
 [@@deriving yojson, show, eq]
 
 type output =
@@ -406,57 +405,96 @@ type deliberation_evidence =
 let seat_id = function
   | Panel_seat id | Judge_seat (Comparison id) -> id
 
-let public_output evidence =
+type public_answer =
+  | Model_text of string
+  | Compared of { resolved_answer : string; decision : judge_decision }
+
+type public_output =
+  | One of public_answer
+  | Responses of (string * public_answer) list
+
+type blocked_cause =
+  | Call_failed of panel_failure
+  | Comparison_failed of judge_failure
+  | Collection_shortfall of skip_reason
+
+type resolved_output = Available of public_output | Unavailable of blocked_cause
+
+module Observations = Map.Make (String)
+module Names = Set.Make (String)
+
+let resolve_output evidence =
   let open Result.Syntax in
+  let* () =
+    if equal_usage evidence.panel_usage (panel_total evidence.panel)
+       && equal_usage evidence.judge_usage (judge_total evidence.judges)
+    then Ok () else Error "panel totals differ from their seat observations" in
   let model = function
-    | Answered a -> a.model, Some (a.answer, None)
-    | Failed e -> e.failed_model, None
+    | Answered a -> Panel_seat a.model, Ok (Model_text a.answer)
+    | Failed e -> Panel_seat e.failed_model, Error (Call_failed e.reason)
   in
   let comparison = function
-    | Synthesized {role = Comparison id; synthesis; usage = _} ->
-        id, Some (synthesis.resolved_answer, Some synthesis.decision)
-    | Judge_failed {failed_role = Comparison id; _} -> id, None
-  in
-  let values =
-    List.map (fun row -> let id, value = model row in Panel_seat id, value) evidence.panel
-    @ List.map (fun row -> let id, value = comparison row in Judge_seat (Comparison id), value)
-        evidence.judges
+    | Synthesized {role; synthesis; usage = _} ->
+        Judge_seat role, Ok (Compared {
+            resolved_answer = synthesis.resolved_answer; decision = synthesis.decision })
+    | Judge_failed {failed_role; failure; _} -> Judge_seat failed_role, Error (Comparison_failed failure)
   in
   let present = function
-    | _, Some (Insufficient _) -> true
-    | text, (None | Some (Recommend _ | Answer _)) -> String.trim text <> ""
+    | Compared {decision = Insufficient _; _} -> true
+    | Model_text text | Compared {resolved_answer = text; decision = (Recommend _ | Answer _)} ->
+        String.trim text <> ""
   in
-  let select ref_ =
-    let id = seat_id ref_ in
-    match List.filter (fun (source, _) -> String.equal (seat_id source) id) values with
-    | [source, Some response]
-      when equal_seat ref_ source && present response -> Ok response
-    | [] | _ :: _ -> Error ("unconfirmed output of model step " ^ id)
+  let add view acc item =
+    let* known = acc in
+    let seat, answer = view item in
+    let id = seat_id seat in
+    if String.trim id = "" || Observations.mem id known then
+      Error ("missing or duplicate model step id " ^ id)
+    else if not (Result.fold ~ok:present ~error:(Fun.const true) answer) then
+      Error ("empty model step result " ^ id)
+    else Ok (Observations.add id (seat, answer) known)
+  in
+  let models = List.fold_left (add model) (Ok Observations.empty) evidence.panel in
+  let* known = List.fold_left (add comparison) models evidence.judges in
+  let select source =
+    let id = seat_id source in
+    match Observations.find_opt id known with
+    | Some (seat, Ok answer) when equal_seat source seat -> Ok answer
+    | None | Some _ -> Error ("unconfirmed output of model step " ^ id)
   in
   let rec collect seen acc = function
-    | [] -> Ok (Yojson.Safe.to_string (`List (List.rev acc)), None)
-    | ref_ :: rest ->
-        let id = seat_id ref_ in
-        if List.mem id seen then Error ("repeated output of model step " ^ id)
+    | [] -> Ok (Responses (List.rev acc))
+    | source :: rest ->
+        let id = seat_id source in
+        if Names.mem id seen then Error ("repeated output of model step " ^ id)
         else
-          let* text, decision = select ref_ in
-          let fields = match decision with
-            | None -> []
-            | Some value -> ["decision", judge_decision_to_yojson value] in
-          let item = `Assoc (["id", `String id; "answer", `String text] @ fields) in
-          collect (id :: seen) (item :: acc) rest
+          let* answer = select source in
+          collect (Names.add id seen) ((id, answer) :: acc) rest
   in
   match evidence.output with
-  | Blocked _ -> Error "no value reached the output"
-  | Returned ref_ -> select ref_
+  | Blocked (Failed_input source) ->
+      let id = seat_id source in
+      (match Observations.find_opt id known with
+       | Some (seat, Error cause) when equal_seat source seat -> Ok (Unavailable cause)
+       | None | Some _ -> Error ("unconfirmed failure of model step " ^ id))
+  | Blocked (Too_few_inputs {collector; shortage}) ->
+      let possible = match shortage with
+        | No_panel_answers {total} -> total > 0
+        | Quorum_shortfall {answered; required} -> answered > 0 && answered < required in
+      if String.trim collector = "" || Observations.mem collector known || not possible then
+        Error "invalid collection shortfall"
+      else Ok (Unavailable (Collection_shortfall shortage))
+  | Returned source -> let+ answer = select source in Available (One answer)
   | Collected [] -> Error "the output collection has no answers"
-  | Collected refs -> collect [] [] refs
+  | Collected refs -> let+ batch = collect Names.empty [] refs in Available batch
+
+let validate_evidence evidence = Result.map (fun _ -> ()) (resolve_output evidence)
 
 let deliberation_evidence_of_yojson json =
-  Result.bind (deliberation_evidence_of_yojson json) (fun saved ->
-    if equal_usage saved.panel_usage (panel_total saved.panel)
-       && equal_usage saved.judge_usage (judge_total saved.judges)
-    then Ok saved else Error "panel totals differ from their seat observations")
+  let open Result.Syntax in
+  let* evidence = deliberation_evidence_of_yojson json in
+  let+ () = validate_evidence evidence in
+  evidence
 
 (* 앞 심판의 종합을 meta 심판 프롬프트에 실어 보낼 lossless 텍스트 렌더. judge_synthesis의
    7필드 + 닫힌 합 decision을 모두 보존한다(CLAUDE.md 워크어라운드 #2 "두 개념을 한 string

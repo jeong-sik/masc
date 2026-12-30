@@ -316,13 +316,32 @@ describe('보기 and 편집', () => {
     await mountRack({ ...snapshot, patches: [{ ...patch, cables: [cable] }] }, { savedCalls })
     await press('pb-flow-chip-1')
     const panel = within(onRack('patchbay-cable-strip')!)
-    expect(panel.getByRole('combobox', { name: '필터 목표' })).toHaveProperty('value', 'archived-goal')
+    expect(panel.getByRole('combobox', { name: '필터 조건' })).toHaveProperty('value', 'goal:archived-goal')
     await act(async () => { fireEvent.click(panel.getByRole('button', { name: '이 연결 편집' })) })
     await press('pb-wake-CARRY')
     expect(within(panel.getByLabelText('선택한 목표')).getByTitle('archived-goal')).toBeTruthy()
     await press('pb-cable-save-patch')
     await waitFor(() => expect(savedCalls).toHaveLength(1))
     expect(parseToml(savedCalls[0]!.toml).cables).toMatchObject([{ when: 'goal:archived-goal', wake: 'carry' }])
+  })
+
+  it('reveals a preview on request without scrolling when revisiting the same settings', async () => {
+    await mountRack(handoffSnapshot())
+    await startEditing(container)
+    await press('pb-flow-chip-1')
+    const settings = within(onRack('patchbay-cable-strip')!)
+    const check = settings.getByTestId('pb-cable-pulse').closest<HTMLElement>('.pb-cable-check')!
+    const reveal = vi.fn()
+    check.scrollIntoView = reveal
+    await press('pb-cable-pulse')
+    expect(reveal).toHaveBeenCalledTimes(1)
+    await press('pb-wake-CARRY')
+    expect(settings.queryByRole('status')).toBeNull()
+    await press('pb-wake-NOW')
+    expect(settings.getByRole('status').dataset.result).toBe('open')
+    expect(reveal).toHaveBeenCalledTimes(1)
+    await press('pb-cable-pulse')
+    expect(reveal).toHaveBeenCalledTimes(2)
   })
 
   it('leaves preview available without offering edits to a read-only visitor', async () => {

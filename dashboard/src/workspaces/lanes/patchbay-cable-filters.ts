@@ -95,7 +95,7 @@ interface FilterProps {
 export function FilterField({ cable, locked, tools, gateChoices, onChange }: FilterProps) {
   const source = parseOutJack(cable.fromJack)
   const { goalFilterIds, goalTitleById } = gateChoices
-  const current = parseFilterExpr(cable.whenFilter).raw
+  const { kind, value, raw: current } = parseFilterExpr(cable.whenFilter)
   // Each option names one complete filter. Choosing a kind can never pick the
   // first goal or tool, or replace a missing choice with "any".
   const available = source === null ? [] : filtersFor(source)
@@ -121,6 +121,11 @@ export function FilterField({ cable, locked, tools, gateChoices, onChange }: Fil
     }
   }
   const existing = !options.some(o => o.filter === current)
+  const incompatible = source !== null && kind !== 'custom' && kind !== 'any' && (
+    !available.includes(kind)
+    || (kind === 'goal' && source.owner.kind === 'goal' && value !== source.owner.id)
+    || (kind === 'tool' && source.owner.kind === 'tool' && value !== source.owner.name)
+  )
   const show = (item: typeof options[number]) =>
     html`<option key=${item.filter} value=${item.filter}>${item.label}</option>`
   const targets = (kind: 'goal' | 'tool') => {
@@ -144,8 +149,10 @@ export function FilterField({ cable, locked, tools, gateChoices, onChange }: Fil
       ${targets('goal')}
       ${targets('tool')}
     </select>
-    ${existing
-      ? html`<span role="note" className="pb-cable-hint">현재 조건은 선택 목록에 없습니다. 직접 바꾸기 전까지 유지됩니다.</span>`
-      : source?.owner.kind === 'addon' && html`<span role="note" className="pb-cable-hint">이 신호에는 Add-on 출력만 첨부됩니다. 목표의 현재 단계는 통과 조건에서 지정하세요.</span>`}
+    ${incompatible
+      ? html`<span role="note" className="pb-cable-hint">이 출력의 신호는 현재 필터를 통과할 수 없습니다. 필터 조건을 바꿔 주세요.</span>`
+      : existing
+        ? html`<span role="note" className="pb-cable-hint">현재 조건은 선택 목록에 없습니다. 직접 바꾸기 전까지 유지됩니다.</span>`
+        : source?.owner.kind === 'addon' && html`<span role="note" className="pb-cable-hint">이 신호에는 Add-on 출력만 첨부됩니다. 목표의 현재 단계는 통과 조건에서 지정하세요.</span>`}
   </label>`
 }

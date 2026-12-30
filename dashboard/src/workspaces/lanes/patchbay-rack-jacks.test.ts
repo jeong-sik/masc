@@ -74,6 +74,27 @@ describe('plugging cables on the rack', () => {
     expect(parseToml(savedCalls[0]!.toml).cables).toMatchObject([{ from, when: 'has_ref:addon_output' }])
   })
 
+  it('identifies an impossible stored filter and waits for an explicit replacement', async () => {
+    const base = storedWithCable()
+    const patch = base.patches[0]!
+    const line = { ...patch.cables[0]!, fromJack: 'addon:run1/wkbl.out.task_submitted',
+      toJack: 'keeper:b-1.in.inbox', whenFilter: 'verdict:approved' }
+    const savedCalls: Array<{ id: string; toml: string }> = []
+    await mountRack({ ...base, patches: [{ ...patch, cables: [line] }] }, { savedCalls })
+    await startEditing(container)
+    const rack = within(container)
+    await act(async () => { fireEvent.click(rack.getByTestId('pb-flow-chip-1')) })
+    const filter = rack.getByTestId<HTMLSelectElement>('pb-cable-when-kind')
+    expect(filter.value).toBe('verdict:approved')
+    expect(rack.getByText(/현재 필터를 통과할 수 없습니다/)).toBeTruthy()
+    expect(saveButton().disabled).toBe(true)
+    await act(async () => { fireEvent.change(filter, { target: { value: 'any' } }) })
+    expect(rack.queryByText(/현재 필터를 통과할 수 없습니다/)).toBeNull()
+    await act(async () => { fireEvent.click(saveButton()) })
+    await waitFor(() => expect(savedCalls).toHaveLength(1))
+    expect(parseToml(savedCalls[0]!.toml).cables).toMatchObject([{ from: line.fromJack, when: 'any' }])
+  })
+
   it('preserves a stored goal unavailable in the picker when another option changes', async () => {
     const base = storedWithCable()
     const patch = base.patches[0]!
@@ -84,6 +105,7 @@ describe('plugging cables on the rack', () => {
     await startEditing(container)
     const rack = within(container)
     await act(async () => { fireEvent.click(rack.getByTestId('pb-flow-chip-1')) })
+    expect(rack.queryByText(/현재 필터를 통과할 수 없습니다/)).toBeNull()
     await act(async () => { fireEvent.click(rack.getByTestId('pb-wake-CARRY')) })
     await act(async () => { fireEvent.click(saveButton()) })
     await waitFor(() => expect(savedCalls).toHaveLength(1))

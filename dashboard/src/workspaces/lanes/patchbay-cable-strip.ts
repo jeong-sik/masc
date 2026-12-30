@@ -197,9 +197,10 @@ export function CableStrip(props: CableStripProps) {
   const check = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     // Keep the result and its trigger together across both scroll containers.
-    // A refresh or the end of the animation must not move the reader.
-    if (lastPreview) check.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
-  }, [lastPreview])
+    // Only clicking preview creates a result. Returning to an earlier
+    // setting can reveal an old result without moving the reader.
+    if (preview) check.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+  }, [preview])
   const previewLabels = {
     blocked: '통과 조건에서 멈춤',
     dynamic: '이 통과 조건은 실제 사건에서 확인합니다',

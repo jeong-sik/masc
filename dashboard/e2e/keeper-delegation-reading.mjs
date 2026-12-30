@@ -177,6 +177,9 @@ export async function checkDelegatedReplies({ page, origin, size, capture }) {
   await page.reload()
   const follow = evidence.getByRole('button', { name: '이 턴의 위임 보기' })
   await follow.waitFor()
+  const original = page.getByTestId('chat-delegate-card').locator('summary.kp-block-summary')
+  const unconfirmed = original.getByText('실행 미확인', { exact: true })
+  await unconfirmed.waitFor()
   const firstRead = { keeper, turn, followApproval: true }
   const nextRead = { keeper, turn: later, followApproval: false }
   assert.deepEqual(requests, [firstRead])
@@ -190,6 +193,8 @@ export async function checkDelegatedReplies({ page, origin, size, capture }) {
   await answer.waitFor()
   assert.deepEqual(replies, [{ keeper, turn: later, peer, operation, execution }])
   assert.equal(await answer.textContent(), text)
+  // A different turn ran the delegation. Its reply cannot confirm this delivery.
+  assert.ok(await unconfirmed.isVisible())
   await page.evaluate(() => document.fonts.ready)
   await answer.scrollIntoViewIfNeeded()
   const handoffLayout = await measure(evidence)

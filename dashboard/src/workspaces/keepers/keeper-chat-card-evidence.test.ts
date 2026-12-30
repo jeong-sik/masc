@@ -46,6 +46,15 @@ describe('what the original tool card can confirm', () => {
     expect(requested).toEqual([])
   })
 
+  it('can show a stored result without inferring success', async () => {
+    const { view, requested } = conversation({
+      ...input, tool_call_name: 'Read', tool_input: { path: 'example' }, tool_output: 'saved',
+    }, {})
+    const card = await view.findByTestId('chat-tool-card')
+    expect(card.querySelector('summary')?.textContent).toContain('결과 기록')
+    expect(requested).toEqual([])
+  })
+
   it.each([
     ['original', 'Queued'],
     ['different', '결과 미확인'],

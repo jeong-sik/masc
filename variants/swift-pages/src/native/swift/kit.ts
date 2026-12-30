@@ -241,35 +241,43 @@ struct Pinned: Layout {
 
 // MARK: - Words
 
-/// A font of the design. One font draws its letters larger than another at the same size, and higher in the line:
-/// \`scale\` brings them to the size that the design means, and \`down\` to their place, as a share of that size.
+/// A font of the design. One font draws its letters larger than another at the same size, and higher in the line. \`scale\`
+/// brings them to the size that the design means, and \`middle\` is how far above the baseline their middle stands then.
 struct Face {
-  var name: String
-  var weight: Font.Weight?
+  var name: String?
+  var axes: [FourCharCode: CGFloat] = [:]
+  var weight: Font.Weight = .regular
   var scale: CGFloat = 1
-  var down: CGFloat = 0
-  init(_ name: String, weight: Font.Weight? = nil, scale: CGFloat = 1, down: CGFloat = 0) { (self.name, self.weight, self.scale, self.down) = (name, weight, scale, down) }
-  /// It grows with the size that somebody has set for all text.
-  func font(_ size: CGFloat) -> Font { let font = Font.custom(name, size: size * scale, relativeTo: .body); return weight.map { font.weight($0) } ?? font }
-  /// How far its lines are apart where nothing sets that.
-  func natural(_ size: CGFloat) -> CGFloat {
-    let font = CTFontCreateWithName(name as CFString, size * scale, nil)
-    return CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)
+  var middle: CGFloat?
+
+  /// \`wght\` and \`wdth\` are for a font that has every weight or width in one file.
+  init(_ name: String, wght: CGFloat? = nil, wdth: CGFloat? = nil, scale: CGFloat = 1, middle: CGFloat? = nil) {
+    (self.name, self.scale, self.middle) = (name, scale, middle)
+    if let wght { axes[0x7767_6874] = wght }
+    if let wdth { axes[0x7764_7468] = wdth }
   }
+  private init(weight: Font.Weight) { self.weight = weight }
+  static func system(_ weight: Font.Weight) -> Face { Face(weight: weight) }
+
+  func made(_ size: CGFloat) -> CTFont? {
+    guard let name else { return nil }
+    let plain = CTFontDescriptorCreateWithNameAndSize(name as CFString, size * scale)
+    let varied = axes.isEmpty ? plain : CTFontDescriptorCreateCopyWithAttributes(plain, [kCTFontVariationAttribute: axes] as CFDictionary)
+    return CTFontCreateWithFontDescriptor(varied, size * scale, nil)
+  }
+  func font(_ size: CGFloat) -> Font { made(size).map { Font($0) } ?? .system(size: size, weight: weight) }
 }
 
 enum Lined { case under, through }
 
 /// Sets lines so far apart that each is \`line\` high, with its letters where the design has them.
 struct Lines: ViewModifier {
-  @ScaledMetric(relativeTo: .body) private var grown = 1.0
   var face: Face, size: CGFloat, line: CGFloat
   func body(content: Content) -> some View {
-    let room = line * grown, more = room - face.natural(size * grown)
-    Group {
-      if #available(iOS 26, macOS 26, *) { content.lineHeight(.exact(points: room)) } else { content.lineSpacing(more).padding(.vertical, more / 2) }
-    }
-    .offset(y: face.down * size * grown)
+    let font = face.made(size), above = font.map(CTFontGetAscent) ?? size * 0.95, below = font.map(CTFontGetDescent) ?? size * 0.24, natural = (above + below + (font.map(CTFontGetLeading) ?? 0)).rounded(), more = line - natural
+    // Its baseline is so far below the top of the line in the design, and the system would have it elsewhere.
+    let wanted = line / 2 + (face.middle.map { $0 * size } ?? (above - below) / 2)
+    content.lineSpacing(more).padding(.vertical, more / 2).offset(y: wanted - more / 2 - above.rounded())
   }
 }
 

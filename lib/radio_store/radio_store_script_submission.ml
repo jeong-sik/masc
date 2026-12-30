@@ -112,6 +112,8 @@ let submit writer (ctx : Clock.context) ~desk ~installation ~author ~scripted ~p
     let page = Pages.after_change db ~fits ~refusal:desk.actions.inputs.refusal in
     match prior with
     | Pending kept -> Result.map (fun result -> Repeated result) (page kept)
+    | Source_conflict ->
+      Command.refused "pending_script" "These words have different source details on file. Revise after feedback."
     | Awaiting_revision ->
       Command.refused "pending_script" "Revise the returned introduction with drop_track and new consent"
     | New ->
@@ -149,20 +151,21 @@ let present writer (ctx : Clock.context) ~desk ~installation ~author ~delivery ~
   if not consent then invalid "Explicit consent is required for spoken audio"
   else if not (desk.actions.current_settings && ctx.place.channel.air.ch_enabled && Option.is_some ctx.programme) then
     Command.refused "queue_changed" "Read the current station and programme again"
-  else if needs_report <> Option.is_some about.report then
-    invalid "Give a sourced report only for a new question in a programme that checks its sources"
   else if planned && Option.is_some about.song && not (Laws.planned_break scripted has_note question) then
     invalid "Submit a planned music break with a script and a private reason, after the guest has answered"
   else if not scripted && (has_note || Option.is_some reflection || Option.is_some about.excerpt) then
     invalid "Notes, excerpts and personal observations belong to scripted delivery"
   else
+    let* () = match Form.eligible ~scripted ~inviting:question ~needs_report about.citation with
+      | Error why -> invalid why
+      | Ok () -> Ok () in
     let* about = credit db desk about in
     let offered = Option.is_some (Option.bind about.song (fun song -> song.offer)) in
     let draft = Copy.Presents { about; words; reflection } in
     let* words = Result.map_error (fun reason -> Command.Refused { code = "invalid_input"; reason })
         (Form.spoken draft words) in
     let* about = Command.failed (Receipts.prepare db ctx ~author ~words ~reflection about) in
-    match Laws.destination_for scripted offered (Option.is_some about.report) (Option.is_some about.repeats) with
+    match Laws.destination_for scripted offered (Option.is_some about.citation) (Option.is_some about.repeats) with
     | Microphone ->
       let+ () = check_follow desk about in
       No_review

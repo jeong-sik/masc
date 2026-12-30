@@ -77,7 +77,7 @@ let needs_note ~prepared copy = match copy with
 
 let source_checked copy ~decision ~verified ~feedback =
   let cited = match copy with
-    | Copy.Presents { about; _ } -> Option.is_some about.report
+    | Copy.Presents { about; _ } -> Option.is_some about.citation
     | Copy.Reads { story = { origin = Of_the_desk { edition; _ }; _ }; _ } -> Option.is_some edition
     | Copy.Reads { story = { origin = Private _; _ }; _ } | Copy.Answers _ -> false in
   Laws.source_checked decision cited verified (Option.is_some feedback)

@@ -1,3 +1,4 @@
+module Copy = Radio_store_copy
 module Fields = Radio_store_fields
 module Text = Radio_station.Text
 
@@ -50,25 +51,42 @@ let reflection fields =
   let+ change = private_note raw.change in
   { Radio_store_copy.heard; observation; change }
 
-type citation = Radio_store_date.t * Radio_store_copy.report
+type citation = Radio_store_date.t * Copy.citation
 
-let report fields =
-  let* () = Fields.only [ "publisher"; "published_on"; "url"; "fact" ] fields in
-  let* raw = Radio_store_copy.report_of fields in
-  let* publisher = Text.plain ~most:80 raw.publisher in
-  let* published_on = Text.plain ~most:10 raw.published_on in
-  let* day = Radio_store_date.of_string published_on in
-  let* href = Text.plain ~most:400 raw.url in
-  let* url = Text.https_address href in
-  if String.exists (function '<' | '>' | '\\' -> true | _ -> false) url then
-    Error "Use the HTTPS address of the original report"
-  else
-    let+ fact = Text.plain ~most:240 raw.fact in
-    day, { Radio_store_copy.publisher; published_on; url; fact }
+let reference fields =
+  let check publisher date href fact make =
+    let* publisher = Text.plain ~most:80 publisher in
+    let* date = Text.plain ~most:10 date in
+    let* day = Radio_store_date.of_string date in
+    let* href = Text.plain ~most:400 href in
+    let* url = Text.https_address href in
+    if String.exists (function '<' | '>' | '\\' -> true | _ -> false) url then
+      Error "Use the HTTPS address of the original report"
+    else
+      let+ fact = Text.plain ~most:240 fact in
+      Some (day, make publisher date url fact) in
+  let* value = Copy.citation_of fields in
+  match value with
+  | None -> Ok None
+  | Some (Copy.Panel { publisher; published_on; url; fact }) ->
+    check publisher published_on url fact (fun publisher published_on url fact ->
+        Copy.Panel { publisher; published_on; url; fact })
+  | Some (Copy.Checked { publisher; checked_on; url; fact }) ->
+    check publisher checked_on url fact (fun publisher checked_on url fact ->
+        Copy.Checked { publisher; checked_on; url; fact })
 
-let citation ~today (published, report) =
-  if Radio_store_date.day published > Radio_store_date.day today then
-    Error "The publication date cannot be after today at the station"
-  else Ok report
+let citation ~today (day, source) =
+  if Radio_store_date.compare day today > 0 then
+    Error "The source date cannot be after today at the station"
+  else Ok source
+
+let eligible ~scripted ~inviting ~needs_report = function
+  | Some (Copy.Checked _) when not scripted || inviting ->
+    Error "A private source requires a scripted presenter line without a guest invitation"
+  | Some (Copy.Panel _) when not needs_report ->
+    Error "Use a panel report only for the opening question of a programme that checks sources"
+  | (None | Some (Copy.Checked _)) when needs_report ->
+    Error "This programme requires a panel report on the first question"
+  | Some _ | None -> Ok ()
 
 let listening_cue value = Text.spoken ~most:180 value

@@ -3299,6 +3299,11 @@ export function mountStudio(host, bridge) {
     }
     // Fields that take text keep these keys for it. A slider does not.
     if (typing) return
+    if (editor && e.key === 'F10' && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault()
+      if (free) focusTools(e.target)
+      return
+    }
     if (alone && keyName(e) === 'v' && song.kind !== 'audio' && track() && !e.target.matches('select')) {
       e.preventDefault()
       if (free) changeView(view !== 'roll' ? 'roll' : ui.sourceView.hidden ? 'score' : notationView, true)
@@ -3396,7 +3401,7 @@ export function mountStudio(host, bridge) {
         if (active()) bringNewParts()
       })
   } else bringNewParts()
-  toolChoice(ui.toolChoice, host.querySelector('.music-studio'), bridge.buttons)
+  const focusTools = toolChoice(ui.toolChoice, host.querySelector('.music-studio'), bridge.buttons)
   const releaseMenus = keepMenusInside(host.querySelector('.music-studio'))
   return () => {
     remember()

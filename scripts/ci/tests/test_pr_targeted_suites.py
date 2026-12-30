@@ -506,18 +506,27 @@ let _ = {tag|Keeper_invocation_contract|tag}
                 sources = {f"test_user_{n}": "let _ = Runtime_claude_code.value" for n in range(users)}
                 sources |= {"test_edited": "let () = ()", "test_unrelated": "let () = ()",
                             "test_verifier_official_client": "let () = ()"}
-                (tests / "dune").write_text(f"(tests (names {' '.join(sources)}))\n", encoding="utf-8")
-                for name, source in sources.items():
+                (tests / "dune").write_text(
+                    f"(tests (names {' '.join(sources)}))\n"
+                    "(test (name test_answers) (modules test_answers) (deps (glob_files fixtures/answers/*.json)))\n"
+                    "(rule (alias runtest-test_page) (deps test_page.cjs ../assets/page.js)"
+                    " (action (run node test_page.cjs)))\n"
+                    "(alias (name runtest) (deps (alias runtest-test_page)))\n",
+                    encoding="utf-8")
+                for name, source in (sources | {"test_answers": "let () = ()"}).items():
                     (tests / f"{name}.ml").write_text(source, encoding="utf-8")
+                (tests / "test_page.cjs").write_text("", encoding="utf-8")
                 result = subprocess.run(
                     [sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "pr_targeted_suites.py"),
                      "--repo-root", directory, *flags],
-                    input="lib/runtime_claude_code.ml\0test/test_edited.ml\0",
+                    input="lib/runtime_claude_code.ml\0test/test_edited.ml\0"
+                          "assets/page.js\0test/fixtures/answers/one.json\0",
                     env={**os.environ, "GITHUB_STEP_SUMMARY": ""}, capture_output=True, text=True, check=True)
                 return set(result.stdout.strip().split(","))
 
-        # The second of its own is declared for the changed module.
-        own = {"test_edited", "test_verifier_official_client"}
+        # The second of its own is declared for the changed module. The last two
+        # name the page and the expected answers that the change edits.
+        own = {"test_edited", "test_verifier_official_client", "test_page", "test_answers"}
         users = {f"test_user_{n}" for n in range(WIDEST_SELECTION)}
         self.assertEqual(printed(WIDEST_SELECTION, "--into-main"), own)
         self.assertEqual(printed(WIDEST_SELECTION), own | users)

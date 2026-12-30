@@ -100,10 +100,11 @@ including deletions and both names of a move. It reads the diff once, keeps
 paths in a NUL-delimited file and shares one checkout with the radio tests.
 Only the optional `targeted-ocaml` job needs a second runner for these suites.
 When a change into main reaches more than 60 suites (`WIDEST_SELECTION` in
-`scripts/ci/pr_targeted_suites.py`), the job runs the ones the PR edits and the
-ones declared for its modules. The job summary gives both numbers and the log of
-`changes` lists every selected suite. Main runs all of them at set times. To run
-the rest on the branch first, name them in a `test.yml` dispatch.
+`scripts/ci/pr_targeted_suites.py`), the job runs the ones the PR edits, the ones
+whose Dune stanza names a file it changes, and the ones declared for its modules.
+The job summary gives both numbers and the log of `changes` lists every selected
+suite. Main runs all of them at set times. To run the rest on the branch first,
+name them in a `test.yml` dispatch.
 At the top of a native stack targeting `main`, the diff starts at the commit
 GitHub merged the lowest remaining layer into. The selector follows first
 parents through the two-parent layer merges to the first single-parent

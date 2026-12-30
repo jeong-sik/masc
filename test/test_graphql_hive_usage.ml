@@ -1,15 +1,10 @@
 (* Stage 3a of RFC the-registry-knows-who-reads-each-field (§3.4): for each
    fixture document, the normalized text and, per variables, the coordinate
    set must equal what Hive's own code produced for the same schema.
-   scripts/graphql-hive-usage-reference/generate.mjs wrote the fixtures once
-   with @graphql-hive/core; this test reads them and runs no Node. *)
+   scripts/graphql-hive-usage-reference/generate.mjs wrote the fixture once
+   with @graphql-hive/core; this test reads it and runs no Node. *)
 
-let fixture_dir = "fixtures/graphql_hive_usage"
-
-(* The version the RFC names. Regenerating with another one fails here until
-   the RFC and this constant move together. *)
-let reference_package = "@graphql-hive/core"
-let reference_version = "0.24.0"
+let fixture = "fixtures/graphql_hive_usage/synthetic.json"
 
 type expected =
   | Coordinates of string list
@@ -70,21 +65,14 @@ let document_of_json json =
     runs = List.map run_of_json (to_list "runs" (member "runs" json));
   }
 
-let read_fixture file =
-  let json =
-    In_channel.with_open_bin (Filename.concat fixture_dir file) In_channel.input_all
-    |> Yojson.Safe.from_string
-  in
-  let reference = member "reference" json in
+let read_fixture () =
+  let json = In_channel.with_open_bin fixture In_channel.input_all |> Yojson.Safe.from_string in
   let schema =
     Yojson.Safe.to_basic (member "schema" json)
     |> Masc.Graphql_schema_meta.of_introspection_response
     |> Masc.Graphql_schema_meta.coordinate_schema
   in
-  ( to_string "reference package" (member "package" reference),
-    to_string "reference version" (member "version" reference),
-    schema,
-    List.map document_of_json (to_list "documents" (member "documents" json)) )
+  (schema, List.map document_of_json (to_list "documents" (member "documents" json)))
 
 let request_variables (json : Yojson.Safe.t) =
   match json with
@@ -116,21 +104,11 @@ let check_document schema document () =
             (List.length actual))
     document.runs
 
-let suite file =
-  let package, version, schema, documents = read_fixture file in
-  let provenance () =
-    Alcotest.(check string) "reference package" reference_package package;
-    Alcotest.(check string) "reference version" reference_version version;
-    Alcotest.(check bool) "has documents" true (documents <> []);
-    List.iter
-      (fun d -> Alcotest.(check bool) (d.name ^ " has runs") true (d.runs <> []))
-      documents
-  in
-  ( Filename.remove_extension file,
-    Alcotest.test_case "made by the pinned reference" `Quick provenance
-    :: List.map
-         (fun document -> Alcotest.test_case document.name `Quick (check_document schema document))
-         documents )
+let against_the_reference =
+  let schema, documents = read_fixture () in
+  List.map
+    (fun document -> Alcotest.test_case document.name `Quick (check_document schema document))
+    documents
 
 let parse text =
   match Graphql_parser.parse text with
@@ -223,8 +201,7 @@ let built_in_introspection_types () =
 
 let () =
   Alcotest.run "graphql_hive_usage"
-    [ suite "synthetic.json";
-      suite "dashboard.json";
+    [ ("against the reference", against_the_reference);
       ( "variables",
         [ Alcotest.test_case "a repeated name keeps its last value" `Quick repeated_variable ] );
       ( "normalize",

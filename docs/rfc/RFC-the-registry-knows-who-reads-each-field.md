@@ -178,9 +178,9 @@ usage_timeout_seconds = 10
 
 **참조 구현과 대조한다.** 좌표와 정규화는 손으로 옮긴 규칙이라 틀리기 쉽다.
 
-- 시험 입력은 Dashboard 의 Relay 문서 149개와 일부러 만든 문서 27개다. 일부러 만든 문서에는 fragment, union·interface 위의 inline fragment, alias, 변수, input object, enum, 리스트, `node(id:)` 가 든다.
+- 시험 입력은 규칙마다 일부러 만든 문서 27개다. fragment, union·interface 위의 inline fragment, alias, 변수, input object, enum, 리스트, `node(id:)` 가 든다.
 - 변수가 있는 문서는 변수 값과 짝으로 둔다. 같은 문서를 null 값, null 이 아닌 값, 값 없음으로 각각 넣어 `!` 좌표를 시험한다.
-- 고정한 `@graphql-hive/core` 판(0.24.0, graphql 16.15.0)으로 이 입력의 좌표 집합과 정규화한 문서를 만들어 fixture 로 둔다. fixture 는 그때의 스키마를 introspection 으로 같이 담는다. 그래서 `schema.graphql` 이나 Relay 문서가 바뀌어도 시험은 그대로다.
+- 고정한 `@graphql-hive/core` 판(0.24.0, graphql 16.15.0)으로 이 입력의 좌표 집합과 정규화한 문서를 만들어 fixture 로 둔다. fixture 는 시험용 스키마를 introspection 으로 같이 담는다. 실제 Dashboard 문서는 베껴 두지 않는다. 제품 이름을 바꾸는 PR 마다 사본이 어긋난다.
 - OCaml 시험은 둘이 같은지 본다(`test/test_graphql_hive_usage.ml`). 기대값을 다시 만드는 스크립트는 `scripts/graphql-hive-usage-reference/` 에 둔다. 시험은 Node 를 부르지 않는다.
 
 **모으기와 보내기.** 사용량은 제품 상태가 아니라 읽기의 관측이고, 필드를 지울 때 보는 참고 신호다. 그래서 메모리에만 모은다. 디스크에 쌓지 않고, 관측 때문에 GraphQL 응답을 기다리게 하지 않는다.

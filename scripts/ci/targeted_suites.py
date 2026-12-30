@@ -18,7 +18,8 @@ declarations:
     bundles in `test/dune` (and its includes) are enumerated, excluding
     unbundled opt-in/benchmark rules and non-suite helper `.py` files.
   - A suite is also selected by files it names in `(deps ...)`: every file when
-    a rule runs it without an OCaml driver, the scripts when it is OCaml.
+    a rule runs it without an OCaml driver, the scripts and the data in its own
+    directory when it is OCaml.
   - `(enabled_if ...)` predicates using `%{system}` are evaluated against the
     given platform so a disabled target (e.g. a macOS-only or Linux-only test)
     is never selected.
@@ -48,6 +49,7 @@ _SEARCH_ROOTS = ("test", "lib", "packages", "tools")
 _VAR_RE = re.compile(r"%\{")
 _TARGET_VAR_RE = re.compile(r"%\{(?:exe|dep):([^}]+)\}")
 _RUNTIME_SOURCE_SUFFIXES = frozenset({".cjs", ".css", ".html", ".js", ".mjs", ".py", ".sh"})
+_OCAML_SUFFIXES = frozenset({".ml", ".mli"})
 _ROOT_VARS = ("%{project_root}/", "%{workspace_root}/")
 _SANDBOX_SOURCE_MARKERS = ("live_sandbox_image_tag", "MASC_TEST_ALLOW_REAL_DOCKER")
 
@@ -334,8 +336,9 @@ def suites_naming(repo_root: pathlib.Path, changed: list[str]) -> dict[str, set[
 
     A suite in Python, Node or a shell runs from a `runtest-<name>` rule of
     `test/dune` and has no OCaml driver, so every file the rule depends on
-    counts. OCaml suites count their scripts and page sources. Shared data
-    such as prompts would select hundreds of unrelated suites.
+    counts. OCaml suites count their scripts, page sources and the data they
+    keep in their own directory: an edited expected value is an edited test.
+    Shared data such as prompts would select hundreds of unrelated suites.
 
     CHANGED is compared with the names themselves, not with the files they
     match in the checkout: a suite whose file the pull request removed has to
@@ -351,7 +354,12 @@ def suites_naming(repo_root: pathlib.Path, changed: list[str]) -> dict[str, set[
                 case "test" | "tests":
                     prefix = "" if directory == "test" else f"{directory}/"
                     suites = [prefix + name for name in stanza_test_names(form)]
-                    candidates = sources
+                    own_data = [
+                        path for path in changed
+                        if path.startswith(f"{directory}/")
+                        and os.path.splitext(path)[1] not in _OCAML_SUFFIXES
+                    ]
+                    candidates = [*sources, *own_data]
                 case "rule" if directory == "test":
                     suites = [
                         name[len("runtest-") :] for field in fields(form, "alias")

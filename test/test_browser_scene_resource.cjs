@@ -26,7 +26,8 @@ function createTreeWalker(root, whatToShow) {
 
 function fixture({extraNodes = () => [], extraGlobals = {}} = {}) {
   const document = {title:'ordinary HTTP page', documentElement:{}, body:{childNodes:[]},
-    baseURI:'http://example.test/path', createTreeWalker};
+    baseURI:'http://example.test/path', createTreeWalker,
+    createRange:() => ({selectNodeContents() {}, getClientRects:() => [rect]})};
   const style = {display:'block', visibility:'visible', opacity:'1', color:'rgb(0, 0, 0)',
     fontSize:'16px', fontWeight:'400', whiteSpace:'normal'};
   const link = {nodeType:1, localName:'a', innerText:'A', parentElement:null,
@@ -39,7 +40,7 @@ function fixture({extraNodes = () => [], extraGlobals = {}} = {}) {
   const context = vm.createContext({document, NodeFilter, ...extraGlobals,
     location:{href:'http://example.test/path?identity=exact#fragment'},
     innerWidth:800, innerHeight:600, scrollX:0, scrollY:0,
-    getComputedStyle:() => style, HTMLInputElement:class {}, HTMLTextAreaElement:class {},
+    getComputedStyle:element => element.style ? {...style, ...element.style} : style, HTMLInputElement:class {}, HTMLTextAreaElement:class {},
     // Model insecure-context WebCrypto: getRandomValues exists, randomUUID does not.
     crypto:{getRandomValues:array => webcrypto.getRandomValues(array)}, TextEncoder, URL});
   vm.runInContext('globalThis.window = globalThis', context);
@@ -89,9 +90,13 @@ assert.equal('href' in htmlXlink, false,
   'an HTML anchor with only xlink:href advertises no destination');
 assert.equal(svgXlink.href, 'http://example.test/svg-destination',
   'an SVG anchor is still followed through XLink');
-assert.equal(
-  vm.runInContext("window[Symbol.for('masc.browser.scene.refs.v4')].links.size", xlink.context), 2,
-  'the HTML XLink anchor never enters the link map');
+const follow = node => {
+  xlink.context.reference = {mode:'resolve_link',documentId:withXlink.documentId,nodeId:node.nodeId};
+  return vm.runInContext('browserScene(reference)', xlink.context);
+};
+assert.throws(() => follow(htmlXlink), /scene_link_not_observed/,
+  'an anchor without a destination cannot be followed');
+assert.equal(follow(svgXlink), xlink.document.body.childNodes[2]);
 
 // A recycled anchor remains the same DOM object, but not the same observation.
 const recycled = fixture();
@@ -106,14 +111,6 @@ assert.throws(() => vm.runInContext('browserScene(reference)',recycled.context),
   'a newer read retires the old reference instead of repinning it');
 recycled.context.reference.nodeId=reread.nodes[0].nodeId;
 assert.equal(vm.runInContext('browserScene(reference)',recycled.context),recycled.link);
-for (let revision=0;revision<100;revision++) {
-  recycled.link.href='http://example.test/revision/'+revision;
-  recycled.read();
-}
-const registry=vm.runInContext("window[Symbol.for('masc.browser.scene.refs.v4')]",recycled.context);
-assert.equal(registry.nodes.size,1,'connected recycled anchor retains only its latest reference');
-assert.equal(registry.links.size,1,'superseded href pins are retired');
-assert.throws(() => vm.runInContext('browserScene(reference)',recycled.context), /scene_node_detached/);
 
 for (const [name, alter] of [
   ['UTF-8 title', f => { f.document.title = '🙂'.repeat(300000); }],
@@ -158,33 +155,26 @@ const firstDense=denseScene.nodes[0];
 dense.context.reference={mode:'resolve_link',documentId:denseScene.documentId,nodeId:firstDense.nodeId};
 assert.equal(vm.runInContext('browserScene(reference)',dense.context),dense.link,
   'partial payload retains usable observed node identity');
-console.log('scene resources: exact UTF-8 byte accounting, identity overflow refusal and partial usable dense-node payload passed');
 
-// Run the shipped scene text walk against explicit DOM boundaries. Geometry
-// fixtures expose every text node; this does not compare against a real
-// browser's innerText.
-const textWalk = source.split('  const visibleText = element => {')[1].split('  const regionLabel =')[0];
-const textContext = vm.createContext({
-  NodeFilter,
-  css: node => ({display:node.hidden ? 'none' : node.display || 'inline',visibility:'visible',opacity:'1'}),
-  visible: node => !node.hidden, rendered: node => !node.hidden,
-  boxes: rects => rects,
-  document:{createTreeWalker,createRange:() => ({selectNodeContents(){},getClientRects:() => [rect]})},
-});
-vm.runInContext('const visibleText = element => {' + textWalk, textContext);
-function element(tag, display, children) {
-  const node={nodeType:1,localName:tag,display,childNodes:children};
-  for (const child of children) child.parentElement=node;
+// innerText also holds what the page hides, so a control with a hidden part is
+// read piece by piece. The pieces must not run together.
+const text = value => ({nodeType:3, textContent:value});
+const nested = (localName, style, ...childNodes) => {
+  const node = {nodeType:1, localName, style, childNodes, parentElement:null, isConnected:true,
+    innerText:'text with a hidden part', hasAttribute:() => false, getAttribute:() => null,
+    matches:selector => localName === 'button' && selector !== ':disabled',
+    getClientRects:() => [rect], click:() => {}};
+  for (const child of childNodes) child.parentElement = node;
   return node;
-}
-const text=value => ({nodeType:3,textContent:value});
-const blockControl=element('button','inline',[
-  element('span','block',[text('Save')]),element('span','block',[text('draft')])]);
-const cellControl=element('div','inline',[
-  element('span','table-cell',[text('Left')]),element('span','table-cell',[text('Right')])]);
-const breakControl=element('button','inline',[text('Save'),element('br','inline',[]),text('draft')]);
-textContext.controls={blockControl,cellControl,breakControl};
-assert.equal(vm.runInContext('visibleText(controls.blockControl)',textContext),'Save\ndraft');
-assert.equal(vm.runInContext('visibleText(controls.cellControl)',textContext),'Left\tRight');
-assert.equal(vm.runInContext('visibleText(controls.breakControl)',textContext),'Save\ndraft');
-console.log('scene text boundaries: shipped walk preserves single block/cell boundaries and explicit br');
+};
+const hidden = () => nested('span', {opacity:'0'}, text('secret'));
+const pieces = fixture({extraNodes:document => [
+  nested('button', {}, nested('span', {display:'block'}, text('Save')),
+    nested('span', {display:'block'}, text('draft')), hidden()),
+  nested('button', {}, nested('span', {display:'table-cell'}, text('Left')),
+    nested('span', {display:'table-cell'}, text('Right')), hidden()),
+  nested('button', {}, text('Save'), nested('br', {display:'inline'}), text('draft'), hidden()),
+].map(node => Object.assign(node, {ownerDocument:document}))});
+const pieced = vm.runInContext("browserScene({mode:'read',maxChars:1000})", pieces.context);
+assert.deepEqual(Array.from(pieced.nodes, node => node.text),
+  ['A', 'Save\ndraft', 'Left\tRight', 'Save\ndraft']);

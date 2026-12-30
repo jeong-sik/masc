@@ -298,6 +298,44 @@ val goal_links : t -> Patchbay_signal.goal_links
     event read all it carries. The engine takes it beside the envelope
     ({!Patchbay_engine.step_trigger}). *)
 
+type signal_filter =
+  | Tool_name
+  | Goal_id
+  | Verdict_approved
+  | Verdict_rejected
+
+val all_of_signal_filter : signal_filter list
+
+type signal_fields = {
+  can_name_actor : bool;
+      (** Whether a Keeper can be the event actor for [exclude_actor].
+          A verdict can name the producer of the work separately. *)
+  filters : signal_filter list;
+  references : Patchbay_first_class.payload_ref_kind list;
+}
+
+val signal_cases : Patchbay_first_class.out_jack -> signal_fields list
+(** Keep the fields of different events on one output separate. A filter can
+    select which cases a utility forwards before their fields are combined.
+    An empty list means no observer event, as on a host path. References
+    are the valid [has_ref] choices, even when optional on a particular event.
+    Availability of a specific installation is separate. Host paths use their
+    own writer, channel and effect rules. Utility outputs forward their inputs. *)
+
+type local_output =
+  | Panel_all
+  | Panel_settled
+  | Panel_degraded
+  | Walk_answered
+  | Walk_blocked
+  | Walk_failed
+
+val all_of_local_output : local_output list
+
+val local_signals : (local_output * signal_fields list) list
+(** Outputs declared inside a patch, absent from the workspace's offered jacks.
+    A draft can use these before a panel or a walk has an address on disk. *)
+
 val produces :
   ?walks:Patchbay_first_class.slug list -> Patchbay_first_class.out_jack -> bool
 (** Whether some constructor rings [jack] through {!Patchbay_signal.heard_at}

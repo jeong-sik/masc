@@ -711,7 +711,9 @@ let witness_events slug =
     Patch_walk_answer_store.answer_ref ~key
       ~digest:(Agent_core_sha256.hex witness)
   in
-  let goals = Goals_linked [] in
+  (* Include optional links and submission receipts so the same events
+     describe all the fields a filter can read, even on an out.all jack. *)
+  let goals = Goals_linked [ witness ] in
   let output_ref =
     pointer FC.Addon_output_ref ~id:witness ~revision_digest:witness
   in
@@ -729,7 +731,7 @@ let witness_events slug =
                  revision_digest = witness;
                  actor = Some witness;
                })
-           task_moves;
+           (Submitted (Some witness) :: task_moves);
          List.map
            (fun (verdict, flaw_progress) ->
              Verdict_given
@@ -740,8 +742,11 @@ let witness_events slug =
                  verdict;
                  flaw_progress;
                  goals;
+                 (* The producer is the Keeper whose work is judged. The
+                    actor is a verification run or a person, never that
+                    Keeper. Only supply a witness actor for a Keeper. *)
                  producer = Some witness;
-                 actor = Some witness;
+                 actor = None;
                })
            verdicts;
          List.map
@@ -773,7 +778,10 @@ let witness_events slug =
                  goal_id = witness;
                  move;
                  revision_digest = witness;
-                 actor = Some witness;
+                 actor =
+                   (match move with
+                   | Phase_moved _ -> Some witness
+                   | Criterion_reviewed -> None);
                })
            goal_moves;
          List.map
@@ -858,7 +866,7 @@ let witness_events slug =
    cable's filter and gate. Every Keeper of these events is in the group they
    name. The grammar takes [witness]; were it to refuse it, nothing would be
    heard and the producer suite would say so for every jack. *)
-let heard : (kind * S.trigger_fact) list =
+let heard : (kind * S.trigger_envelope) list =
   let heard =
     let* slug = FC.validate_slug witness in
     let* events = witness_events slug in
@@ -868,7 +876,7 @@ let heard : (kind * S.trigger_fact) list =
          (fun event ->
            let env = envelope event in
            List.map
-             (fun addr -> (kind_of addr, env.fact))
+             (fun addr -> (kind_of addr, env))
              (S.heard_at ~groups_of_keeper env))
          events)
   in
@@ -882,14 +890,88 @@ let at_witness =
     ~action:(fun _ -> FC.Out_addon_action_completed witness)
     ~other:Fun.id
 
-let produces ?walks ({ owner; port } as jack : FC.out_jack) =
-  Result.is_ok (FC.validate_out_jack ?walks jack)
-  &&
-  let kind = kind_of owner and port = at_witness port in
-  List.exists
-    (fun (hearer, fact) ->
-      equal_kind hearer kind && S.out_port_matches_fact port fact)
-    heard
+type signal_filter =
+  | Tool_name
+  | Goal_id
+  | Verdict_approved
+  | Verdict_rejected
+[@@deriving enumerate, eq]
+
+type signal_fields = {
+  can_name_actor : bool;
+  filters : signal_filter list;
+  references : FC.payload_ref_kind list;
+}
+[@@deriving eq]
+
+let fields_for (event : S.trigger_envelope) =
+  let matches filter = S.filter_matches_envelope filter event in
+  let criterion = function
+    | Tool_name -> S.Filter_tool_name witness
+    | Goal_id -> S.Filter_goal_id witness
+    | Verdict_approved -> S.Filter_verdict S.Verdict_approved
+    | Verdict_rejected -> S.Filter_verdict S.Verdict_rejected
+  in
+  {
+    can_name_actor = Option.is_some event.actor;
+    filters = List.filter (fun field -> matches (criterion field)) all_of_signal_filter;
+    references =
+      List.filter (fun kind -> matches (S.Filter_has_ref kind)) FC.all_payload_ref_kinds;
+  }
+
+(* Build one entry per module kind and port, never per workspace name.
+   [out.all] observes exactly the events heard at that module. *)
+module Output = Hashtbl.Make (struct
+  type t = kind * FC.out_port
+
+  let equal (a, p) (b, q) = equal_kind a b && FC.equal_out_port p q
+  let hash = Hashtbl.hash
+end)
+
+let signals =
+  let table = Output.create (List.length heard) in
+  List.iter
+    (fun (owner, (env : S.trigger_envelope)) ->
+      let fields = fields_for env in
+      List.iter
+        (fun port ->
+          if S.out_port_matches_fact port env.fact then
+            let key = (owner, port) in
+            let cases = Option.value (Output.find_opt table key) ~default:[] in
+            if not (List.exists (equal_signal_fields fields) cases) then
+              Output.replace table key (fields :: cases))
+        (FC.Out_all :: S.out_ports_of_fact env.fact))
+    heard;
+  table
+
+let fields_at key = Option.value (Output.find_opt signals key) ~default:[]
+
+let output_key ({ owner; port } : FC.out_jack) = (kind_of owner, at_witness port)
+
+let signal_cases jack = fields_at (output_key jack)
+
+type local_output =
+  | Panel_all
+  | Panel_settled
+  | Panel_degraded
+  | Walk_answered
+  | Walk_blocked
+  | Walk_failed
+[@@deriving enumerate]
+
+let local_signals =
+  let fields = function
+    | Panel_all -> fields_at (Panel, FC.Out_all)
+    | Panel_settled -> fields_at (Panel, FC.Out_panel_settled)
+    | Panel_degraded -> fields_at (Panel, FC.Out_panel_degraded)
+    | Walk_answered -> fields_at (Walk, FC.Out_walk_answered)
+    | Walk_blocked -> fields_at (Walk, FC.Out_walk_blocked)
+    | Walk_failed -> fields_at (Walk, FC.Out_walk_failed)
+  in
+  List.map (fun output -> (output, fields output)) all_of_local_output
+
+let produces ?walks jack =
+  Result.is_ok (FC.validate_out_jack ?walks jack) && Output.mem signals (output_key jack)
 
 let has_runtime_source ?utilities ?walks (jack : FC.out_jack) =
   Result.is_ok (FC.validate_out_jack ?utilities ?walks jack)

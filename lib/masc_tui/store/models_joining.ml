@@ -75,18 +75,22 @@ let nobody_in why login =
   let nobody = Say.make ~ko:"로그인하지 못했습니다." ~en:"Could not sign in." in
   Models_entry.failed (Say.concat ~sep:" " [ nobody; why ]) login
 
+let for_login id (login : Models_entry.login) =
+  Option.exists (fun (started : Wire_setup_login.setup_login_receipt) ->
+    String.equal started.login_id id) login.started
+
 let login_told ~attempt told : step =
  fun t ->
   match window ~attempt t, (told : Wire_model_login.told) with
   (* It was given up before the server said its name. *)
-  | None, Begun { login } -> (t, [ Models_request.Stop_login { attempt; login } ])
+  | None, Begun receipt -> (t, [ Models_request.Stop_login { attempt; login = receipt.login_id } ])
   | None, (Wrote _ | Page _ | Input_taken | Signed_in _ | Not_signed_in _) -> (t, [])
   | Some (into, login, behind), told -> (
       let now login = put (into, login, behind) t in
       match told with
-      | Begun { login = id } ->
-          (match login.id with
-           | None -> now (Models_entry.named id login)
+      | Begun started ->
+          (match login.started with
+           | None -> now (Models_entry.named started login)
            | Some _ -> (t, []))
       | Wrote { is_screen; text } -> now (Models_entry.wrote ~is_screen text login)
       | Page { address; code } -> (
@@ -97,7 +101,7 @@ let login_told ~attempt told : step =
           | None, None | Some _, (Some _ | None) -> (t, []))
       | Input_taken -> now { login with delivery = Ready_for_input }
       | Signed_in { login = id } ->
-          if Option.equal String.equal login.id (Some id) then signed_in into id t
+          if for_login id login then signed_in into id t
           else t, []
       | Not_signed_in why -> now (nobody_in (Say.literal why) login))
 
@@ -110,9 +114,9 @@ let login_ended ~attempt result : step =
  fun t ->
   match window ~attempt t with
   | None -> (t, [])
-  | Some (_, { id = Some login; _ }, _) ->
-      (t, [ Models_request.Look_up_login { attempt; login } ])
-  | Some (into, ({ id = None; _ } as login), behind) ->
+  | Some (_, { started = Some started; _ }, _) ->
+      (t, [ Models_request.Look_up_login { attempt; started } ])
+  | Some (into, ({ started = None; _ } as login), behind) ->
       let why = match result with Ok () -> hung_up | Error why -> why in
       let t, _ = put (into, nobody_in why login, behind) t in
       (t, [ Models_request.Settings Read ])
@@ -131,7 +135,7 @@ let login_known ~attempt ~login:id (state : (Wire_model_login.state, Say.t) resu
  fun t ->
   match window ~attempt t, state with
   | None, (Ok _ | Error _) -> (t, [])
-  | Some (_, active, _), (Ok _ | Error _) when not (Option.equal String.equal active.id (Some id)) ->
+  | Some (_, active, _), (Ok _ | Error _) when not (for_login id active) ->
       t, []
   | Some (into, _, _), Ok Somebody_got_in -> signed_in into id t
   | Some (into, login, behind), Ok Nobody_got_in ->
@@ -161,7 +165,7 @@ let login_took ~attempt ~login:id ~sequence admission : step =
   | Some (into, login, behind) ->
       match login.delivery with
       | Awaiting_admission input
-        when Int.equal login.sequence sequence && Option.equal String.equal login.id (Some id) ->
+        when Int.equal login.sequence sequence && for_login id login ->
           let save delivery = put (into, { login with delivery }, behind) t in
           (match admission with
            | Admitted -> save Awaiting_delivery
@@ -330,10 +334,10 @@ let lost ~reason t =
   let after (t, (_ : Models_request.t list)) = t in
   match t.panel with
   | Some (Connect (Reading _)) -> after (connections (Error reason) t)
-  | Some (Get_in { entry = { way = Login { attempt; id = None; _ }; _ }; _ }) ->
+  | Some (Get_in { entry = { way = Login { attempt; started = None; _ }; _ }; _ }) ->
       after (login_ended ~attempt (Error reason) t)
-  | Some (Get_in { entry = { way = Login { attempt; id = Some login; _ }; _ }; _ }) ->
-      after (login_known ~attempt ~login (Error reason) t)
+  | Some (Get_in { entry = { way = Login { attempt; started = Some receipt; _ }; _ }; _ }) ->
+      after (login_known ~attempt ~login:receipt.login_id (Error reason) t)
   | Some (Get_in { entry = { way = Key { attempt = Some attempt; _ }; into = Again _ }; _ })
     ->
       after (check_key_before_retry ~attempt reason t)

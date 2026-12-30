@@ -290,19 +290,19 @@ let test_sse_hub_stops_on_permanent_4xx () =
         (Atomic.get request_count))
 
 let test_setup_login_stream_error_and_single_delivery () =
-  let sse_frame json = "data: " ^ json ^ "\n\n" in
+  let sse_frame event json = "event: " ^ event ^ "\ndata: " ^ json ^ "\n\n" in
   let running_json =
-    {|{"login_id":"login-001","integration_id":"vibe_acp","status":"running","account":"keyring_host"}|}
+    {|{"login_id":"login-001","integration_id":"vibe_acp","status":"running","invocation_verified":false}|}
   in
   let complete_json =
-    {|{"login_id":"login-001","integration_id":"vibe_acp","status":"complete","account":"keyring_host","authentication":"login_completed"}|}
+    {|{"login_id":"login-001","integration_id":"vibe_acp","status":"complete","invocation_verified":false,"account":"linked","authentication":"login_completed"}|}
   in
   let failed_json =
-    {|{"login_id":"login-001","integration_id":"vibe_acp","status":"failed"}|}
+    {|{"login_id":"login-001","integration_id":"vibe_acp","status":"failed","invocation_verified":false,"message":"Login failed"}|}
   in
   let collect ~stream =
     let emitted = ref [] in
-    Cmd_streams.run_setup_login_stream
+    Cmd_streams.run_setup_login_stream ~integration_id:"vibe_acp"
       ~on_interrupted:(fun ~login_id:_ err -> emitted := Error err :: !emitted)
       ~publish:(fun res -> emitted := res :: !emitted)
       ~stream ();
@@ -311,7 +311,7 @@ let test_setup_login_stream_error_and_single_delivery () =
   (* 1. SSE error after non-terminal "running" receipt MUST propagate Error *)
   let err_after_running =
     collect ~stream:(fun ~on_chunk ->
-        on_chunk (sse_frame running_json);
+        on_chunk (sse_frame "started" running_json);
         Error (Msg.Transport (Health.Other_io "connection reset")))
   in
   Alcotest.(check int) "running + stream error emits 2 events" 2
@@ -327,8 +327,8 @@ let test_setup_login_stream_error_and_single_delivery () =
   (* 2. Normal "running" -> "complete" stream emits "complete" EXACTLY ONCE *)
   let normal =
     collect ~stream:(fun ~on_chunk ->
-        on_chunk (sse_frame running_json);
-        on_chunk (sse_frame complete_json);
+        on_chunk (sse_frame "started" running_json);
+        on_chunk (sse_frame "complete" complete_json);
         Ok ())
   in
   Alcotest.(check int) "running -> complete emits exactly 2 events (no duplicate complete)" 2
@@ -341,8 +341,8 @@ let test_setup_login_stream_error_and_single_delivery () =
   (* 3. Terminal receipt followed by post-terminal transport error preserves terminal receipt once *)
   let after_terminal_err =
     collect ~stream:(fun ~on_chunk ->
-        on_chunk (sse_frame running_json);
-        on_chunk (sse_frame failed_json);
+        on_chunk (sse_frame "started" running_json);
+        on_chunk (sse_frame "error" failed_json);
         Error (Msg.Transport Health.Stream_eof))
   in
   Alcotest.(check int) "terminal failed suppresses trailing EOF error" 2
@@ -352,6 +352,40 @@ let test_setup_login_stream_error_and_single_delivery () =
       Alcotest.(check string) "first is running" "running" r1.status;
       Alcotest.(check string) "second is terminal failed" "failed" r2.status
   | _ -> Alcotest.fail "expected [Ok running; Ok failed]");
+  (* A malformed event cannot replace the login to recover, open a page,
+     accept input or give a later completion authority. *)
+  let wrong name data =
+    let hints = ref 0 and inputs = ref 0 and interruptions = ref [] and states = ref [] in
+    Cmd_streams.run_setup_login_stream ~integration_id:"vibe_acp"
+      ~on_interrupted:(fun ~login_id err -> interruptions := (login_id, err) :: !interruptions)
+      ~on_output:(fun ~text:_ ~auth_url:_ ~device_code:_ -> incr hints)
+      ~on_input_ready:(fun ~login_id:_ -> incr inputs)
+      ~publish:(fun reply -> states := reply :: !states)
+      ~stream:(fun ~on_chunk ->
+        on_chunk (sse_frame "started" running_json);
+        on_chunk (sse_frame name data ^ sse_frame "complete" complete_json);
+        Ok ()) ();
+    Alcotest.(check bool) ("interrupted at " ^ name) true
+      (!hints = 0 && !inputs = 0
+       && match !states, !interruptions with
+          | [ Ok { status = "running"; _ } ], [ "login-001", Msg.Decode_error _ ] -> true
+          | _ -> false)
+  in
+  List.iter (fun (name, data) -> wrong name data)
+    [ "started", running_json;
+      "auth_url", {|{"login_id":"other","url":"https://example.test/"}|};
+      "auth_url", {|{"login_id":"login-001","text":"Open https://example.test/"}|};
+      "device_code", {|{"login_id":"login-001","text":"Enter code ABCD-1234"}|};
+      "device_code", {|{"login_id":"other","code":"ABCD-1234"}|};
+      "input_ready", "{";
+      "input_ready", {|{"login_id":"older"}|};
+      "input_ready", {|{"login_id":"login-001","login_id":"login-001"}|};
+      "complete", {|{"login_id":"other","integration_id":"vibe_acp","status":"complete","account":"linked","invocation_verified":false,"authentication":"authenticated"}|};
+      "complete", {|{"login_id":"login-001","integration_id":"other","status":"complete","account":"linked","invocation_verified":false,"authentication":"authenticated"}|};
+      "complete", {|{"login_id":"login-001","integration_id":"vibe_acp","invocation_verified":false,"authentication":"authenticated"}|};
+      "complete", failed_json;
+      "complete", {|{"login_id":"login-001","integration_id":"vibe_acp","status":"complete","account":"linked","invocation_verified":false,"authentication":"verified"}|};
+      "error", complete_json ];
   (* 4. Empty clean stream close emits Decode_error *)
   let empty_ok = collect ~stream:(fun ~on_chunk:_ -> Ok ()) in
   (match empty_ok with
@@ -423,14 +457,14 @@ let test_setup_login_interruption_closes_owned_input () =
     && !model.runtime.setup_login_input_ready
   in
   let event name data = "event: " ^ name ^ "\ndata: " ^ data ^ "\n\n" in
-  Cmd_streams.run_setup_login_stream ~on_interrupted:interrupted ~on_input_ready
+  Cmd_streams.run_setup_login_stream ~integration_id:"codex_cli" ~on_interrupted:interrupted ~on_input_ready
     ~publish:(fun result ->
       reply
         (Msg.Reply_setup_login_receipt
            { origin = Msg.Login_stream { attempt = !model.runtime.setup_login_attempt };
              result }))
     ~stream:(fun ~on_chunk ->
-      on_chunk (event "started" {|{"login_id":"one","integration_id":"codex_cli","status":"running"}|});
+      on_chunk (event "started" {|{"login_id":"one","integration_id":"codex_cli","status":"running","invocation_verified":false}|});
       on_chunk "event: input_";
       on_chunk "ready\r\ndata: {}\r\n\r\n";
       let open Masc_tui_keymap.Keymap.Input in
@@ -452,15 +486,15 @@ let test_setup_login_interruption_closes_owned_input () =
 let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
   let sse_event name json = "event: " ^ name ^ "\ndata: " ^ json ^ "\n\n" in
   let started_json =
-    {|{"login_id":"login-042","integration_id":"codex_cli","status":"running","account":"keyring_host"}|}
+    {|{"login_id":"login-042","integration_id":"codex_cli","status":"running","invocation_verified":false}|}
   in
   let complete_json =
-    {|{"login_id":"login-042","integration_id":"codex_cli","status":"complete","account":"keyring_host","authentication":"login_completed"}|}
+    {|{"login_id":"login-042","integration_id":"codex_cli","status":"complete","invocation_verified":false,"account":"linked","authentication":"login_completed"}|}
   in
   let receipts = ref [] in
   let outputs = ref [] in
   let inputs_ready = ref [] in
-  Cmd_streams.run_setup_login_stream
+  Cmd_streams.run_setup_login_stream ~integration_id:"codex_cli"
     ~on_interrupted:(fun ~login_id:_ err -> receipts := Error err :: !receipts)
     ~on_output:(fun ~text ~auth_url ~device_code ->
       let auth_url = (auth_url : External_url.t option :> string option) in
@@ -472,7 +506,7 @@ let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
       on_chunk (sse_event "started" started_json);
       on_chunk
         (sse_event "output"
-           {|{"stream":"stdout","text":"\u001b[36mVisit https://auth.openai (split) HTTP-4000 2026-1124\u001b[0m"}|});
+           {|{"stream":"stdout","text":"\u001b[36mVisit https://auth.openai.com and enter code ABCD-1234 HTTP-4000 2026-1124\u001b[0m"}|});
       on_chunk
         (sse_event "auth_url"
            {|{"login_id":"login-042","url":"https://auth.example.com/authorize?state=abc"}|});
@@ -480,10 +514,7 @@ let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
         (sse_event "device_code"
            {|{"login_id":"login-042","code":"ABCD-1234","verification_uri":"https://auth.example.com/verify"}|});
       on_chunk (sse_event "screen" {|{"text":"Paste code below:"}|});
-      on_chunk (sse_event "input_ready" "{");
-      on_chunk (sse_event "input_ready" {|{"login_id":"older"}|});
-      on_chunk (sse_event "input_ready" {|{"login_id":"login-042","login_id":"login-042"}|});
-      on_chunk (sse_event "input_ready" {|{"login_id":"login-042"}|});
+      on_chunk (sse_event "input_ready" "{}");
       on_chunk (sse_event "complete" complete_json);
       Ok ()) ();
   let outputs = List.rev !outputs in

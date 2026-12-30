@@ -44,35 +44,140 @@ type setup_login_status =
   | Setup_login_other of string
 
 let classify_setup_login_status status =
-  match String.lowercase_ascii (String.trim status) with
-  | "complete" | "completed" -> Setup_login_complete
+  match status with
+  | "complete" -> Setup_login_complete
   | "failed" -> Setup_login_failed
-  | "cancelled" | "canceled" | "interrupted" -> Setup_login_cancelled
-  | "pending" | "running" | "started" | "awaiting_input" -> Setup_login_pending
+  | "cancelled" | "interrupted" -> Setup_login_cancelled
+  | "running" -> Setup_login_pending
   | other -> Setup_login_other other
 
 let is_terminal_setup_login_status = function
   | Setup_login_complete | Setup_login_failed | Setup_login_cancelled -> true
   | Setup_login_pending | Setup_login_other _ -> false
 
-let decode_setup_login_receipt json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* login_id = required_nonblank_string body "login_id" in
-  let* integration_id = required_nonblank_string body "integration_id" in
-  let* account = optional_nonblank_string body "account" in
-  let* account_ref = optional_nonblank_string body "account_ref" in
-  let* authentication = optional_nonblank_string body "authentication" in
-  let* status =
-    match optional_nonblank_string body "status" with
-    | Ok (Some s) -> Ok s
-    | Ok None -> (
-        match optional_nonblank_string body "error" with
-        | Ok (Some _) -> Ok "failed"
-        | Ok None | Error _ ->
-            if Option.is_some authentication then Ok "complete" else Ok "running")
-    | Error _ as err -> err
+type scope = Personal | Host
+
+type event =
+  | Started of setup_login_receipt
+  | Completed of setup_login_receipt
+  | Login_error of setup_login_receipt * string
+  | Output of { is_screen : bool; text : string }
+  | Hint of { address : Masc_tui_core.External_url.t option; code : string option }
+  | Input_ready of string
+
+let same_login ~scope previous current =
+  String.equal previous.login_id current.login_id
+  && String.equal previous.integration_id current.integration_id
+  && match scope with
+     | Personal -> true
+     | Host ->
+         Option.equal String.equal previous.account_ref current.account_ref
+         && Option.equal String.equal previous.account current.account
+
+let identifier body key =
+  let* value = Json_decode_fields.required_nonempty_string_field body key in
+  if String.equal value (String.trim value) && value <> "." && value <> ".."
+  then Ok value else Error "Invalid login identifier"
+
+let decode_setup_login_receipt ~scope body =
+  let* fields =
+    Json_decode_fields.object_fields ~context:"login receipt"
+      ~required:["login_id"; "integration_id"; "status"; "invocation_verified"]
+      ~optional:["account"; "account_ref"; "authentication"] body
   in
-  Ok { login_id; integration_id; status; account; account_ref; authentication }
+  let* login_id = identifier body "login_id" in
+  let* integration_id = identifier body "integration_id" in
+  let* status = Json_decode_fields.required_string_field body "status" in
+  let* verified = Json_decode_fields.required_bool_field body "invocation_verified" in
+  let* authentication =
+    match status, List.assoc_opt "authentication" fields with
+    | "complete", Some (`String (("authenticated" | "login_completed") as value)) ->
+        Ok (Some value)
+    | ("running" | "cancelled" | "failed" | "interrupted"), None -> Ok None
+    | _ -> Error "Unconfirmed login status"
+  in
+  let* account, account_ref =
+    let reference = List.assoc_opt "account_ref" fields in
+    match scope, status, List.assoc_opt "account" fields, reference with
+    | Personal, "complete", Some (`String "linked"), None -> Ok (Some "linked", None)
+    | Personal, ("running" | "failed" | "interrupted" | "cancelled"), None, None -> Ok (None, None)
+    | Host, _, Some (`String "keyring_host"), None -> Ok (Some "keyring_host", None)
+    | Host, _, None, Some (`String _) ->
+        let* reference = identifier body "account_ref" in
+        Ok (None, Some reference)
+    | (Host | Personal), _, _, _ -> Error "Login account does not match its scope"
+  in
+  if verified then Error "A login receipt cannot verify model invocation"
+  else Ok { login_id; integration_id; status; account; account_ref; authentication }
+
+let login_address body key =
+  let* raw = Json_decode_fields.required_nonempty_string_field body key in
+  match Masc_tui_core.External_url.of_string raw with
+  | Some url when String.starts_with ~prefix:"https://" raw && String.length raw > String.length "https://" ->
+      Ok url
+  | None | Some _ -> Error "Invalid login address"
+
+let decode_event ~scope ~integration_id ~started ~event body =
+  let no_match = "Login event is not for the active login" in
+  let checked body =
+    let* receipt = decode_setup_login_receipt ~scope body in
+    if String.equal receipt.integration_id integration_id
+       && Option.fold ~none:true ~some:(fun prior -> same_login ~scope prior receipt) started
+    then Ok receipt else Error no_match
+  in
+  let current () = Option.to_result ~none:no_match started in
+  let addressed () =
+    let* prior = current () in
+    require_string_value body "login_id" prior.login_id
+  in
+  match event with
+  | "started" ->
+      let* receipt = checked body in
+      if Option.is_none started && String.equal receipt.status "running"
+      then Ok (Started receipt) else Error no_match
+  | "complete" ->
+      let* _ = current () in
+      let* receipt = checked body in
+      if String.equal receipt.status "complete" then Ok (Completed receipt) else Error no_match
+  | "error" ->
+      let* message = required_nonblank_string body "message" in
+      let* fields = Json_decode_fields.object_fields ~context:"login error"
+        ~required:["login_id"; "integration_id"; "status"; "invocation_verified"; "message"]
+        ~optional:["account"; "account_ref"] body in
+      let* receipt = checked (`Assoc (List.remove_assoc "message" fields)) in
+      (match receipt.status with
+       | "failed" | "cancelled" | "interrupted" -> Ok (Login_error (receipt, message))
+       | _ -> Error no_match)
+  | "output" | "screen" ->
+      let* _ = current () in
+      let* () = if has_field body "login_id" then addressed () else Ok () in
+      let* text = Json_decode_fields.required_string_field body "text" in
+      let is_screen = String.equal event "screen" in
+      let* () =
+        if is_screen then Ok ()
+        else
+          let* stream = Json_decode_fields.required_string_field body "stream" in
+          match stream with "stdout" | "stderr" -> Ok () | _ -> Error "Unknown output stream"
+      in
+      Ok (Output { is_screen; text })
+  | "auth_url" ->
+      let* () = addressed () in
+      let* address = login_address body "url" in
+      Ok (Hint { address = Some address; code = None })
+  | "device_code" ->
+      let* () = addressed () in
+      let* code = required_nonblank_string body "code" in
+      let* address =
+        if has_field body "verification_uri" then Result.map Option.some (login_address body "verification_uri")
+        else Ok None
+      in
+      Ok (Hint { address; code = Some code })
+  | "input_ready" ->
+      let* prior = current () in
+      (match body with
+       | `Assoc [] -> Ok (Input_ready prior.login_id)
+       | _ -> Error "Unexpected input delivery event")
+  | _ -> Error "Unknown login event"
 
 let clamp_setup_login_terminal_size ~rows ~columns =
   let max_dimension = 65535 in
@@ -137,118 +242,3 @@ let encode_setup_login_input = function
           ("kind", `String "key");
           ("key", `String (setup_login_key_to_string key));
         ]
-
-let strip_ansi_csi s =
-  let len = String.length s in
-  let buf = Buffer.create len in
-  let rec loop i =
-    if i >= len then Buffer.contents buf
-    else if s.[i] = '\027' && i + 1 < len && s.[i + 1] = '[' then
-      let rec skip j =
-        if j >= len then len
-        else
-          let c = s.[j] in
-          if c >= '@' && c <= '~' then j + 1 else skip (j + 1)
-      in
-      loop (skip (i + 2))
-    else (
-      Buffer.add_char buf s.[i];
-      loop (i + 1))
-  in
-  loop 0
-
-let extract_https_url raw =
-  let clean = strip_ansi_csi raw in
-  let len = String.length clean in
-  let prefix = "https://" in
-  let plen = String.length prefix in
-  let rec find_start i =
-    if i + plen > len then None
-    else if String.equal (String.sub clean i plen) prefix then Some i
-    else find_start (i + 1)
-  in
-  let is_url_stop = function
-    | ' ' | '\t' | '\n' | '\r' | '"' | '\'' | '<' | '>' | '\027' -> true
-    | c when Char.code c < 32 || Char.code c = 127 -> true
-    | _ -> false
-  in
-  let is_trailing_punct = function
-    | '.' | ',' | ';' | ')' | ']' | '}' | ':' -> true
-    | _ -> false
-  in
-  match find_start 0 with
-  | None -> None
-  | Some start ->
-      let rec find_end j =
-        if j >= len || is_url_stop clean.[j] then j else find_end (j + 1)
-      in
-      let rec trim_end j =
-        if j > start + plen && is_trailing_punct clean.[j - 1] then
-          trim_end (j - 1)
-        else j
-      in
-      let stop = trim_end (find_end (start + plen)) in
-      if stop > start + plen then Some (String.sub clean start (stop - start))
-      else None
-
-let contains_ascii_ci ~needle haystack =
-  let h = String.lowercase_ascii haystack in
-  let n = String.lowercase_ascii needle in
-  let hlen = String.length h in
-  let nlen = String.length n in
-  if nlen = 0 then true
-  else
-    let rec loop i =
-      if i + nlen > hlen then false
-      else if String.equal (String.sub h i nlen) n then true
-      else loop (i + 1)
-    in
-    loop 0
-
-let has_device_code_context s =
-  List.exists
-    (fun cue -> contains_ascii_ci ~needle:cue s)
-    [ "one-time"; "device"; "verify"; "verification"; "enter"; "code"; "oauth" ]
-
-let extract_device_code raw =
-  let clean = strip_ansi_csi raw in
-  if not (has_device_code_context clean) then None
-  else
-    let len = String.length clean in
-    let is_upper_alpha = function 'A' .. 'Z' -> true | _ -> false in
-    let is_upper_alnum = function 'A' .. 'Z' | '0' .. '9' -> true | _ -> false in
-    let is_boundary i =
-      i < 0 || i >= len
-      ||
-      match clean.[i] with
-      | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '_' | '/' | ':' -> false
-      | _ -> true
-    in
-    let has_letter s =
-      let slen = String.length s in
-      let rec check k =
-        if k >= slen then false
-        else if is_upper_alpha s.[k] then true
-        else check (k + 1)
-      in
-      check 0
-    in
-    let rec scan i =
-      if i >= len then None
-      else if is_upper_alnum clean.[i] && is_boundary (i - 1) then
-        let rec take_alnum j =
-          if j < len && is_upper_alnum clean.[j] then take_alnum (j + 1) else j
-        in
-        let j1 = take_alnum i in
-        let n1 = j1 - i in
-        if n1 >= 4 && n1 <= 6 && j1 < len && clean.[j1] = '-' then
-          let j2 = take_alnum (j1 + 1) in
-          let n2 = j2 - (j1 + 1) in
-          if n2 >= 4 && n2 <= 6 && is_boundary j2 then
-            let candidate = String.sub clean i (j2 - i) in
-            if has_letter candidate then Some candidate else scan (j2 + 1)
-          else scan (j1 + 1)
-        else scan (j1 + 1)
-      else scan (i + 1)
-    in
-    scan 0

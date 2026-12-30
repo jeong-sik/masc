@@ -110,7 +110,7 @@ type get_request =
   | Get_model_settings of int
   | Get_model_key_settings of { attempt : int; before : string }
   | Get_model_connections
-  | Get_model_login of { attempt : int; login : string }
+  | Get_model_login of { attempt : int; started : Wire_setup_login.setup_login_receipt }
   | Get_runtime_accounts
   | Get_setup_inventory
   | Get_setup_login_status of { login_id : string }
@@ -874,7 +874,7 @@ let get_request_path = function
   | Get_runtime_resolved -> Wire_runtime_resolved.runtime_resolved_path
   | Get_model_settings _ | Get_model_key_settings _ -> Wire_models_read.path
   | Get_model_connections -> Wire_model_connections.path
-  | Get_model_login { login; attempt = _ } -> Wire_model_login.state_path ~login
+  | Get_model_login { started; attempt = _ } -> Wire_model_login.state_path ~login:started.login_id
   | Get_runtime_accounts -> Wire_account_usage.runtime_accounts_path
   | Get_setup_inventory -> Wire_setup_inventory.setup_inventory_read_path
   | Get_setup_login_status { login_id } ->

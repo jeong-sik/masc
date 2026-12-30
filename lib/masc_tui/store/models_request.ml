@@ -14,7 +14,7 @@ type t =
       login : string;
       input : Wire_setup_login.setup_login_input;
     }
-  | Look_up_login of { attempt : int; login : string }
+  | Look_up_login of { attempt : int; started : Wire_setup_login.setup_login_receipt }
   | Stop_login of { attempt : int; login : string }
   | Replace_key of { attempt : int; account : string; key : string; revision : string }
   | Remove_login of { attempt : int; service : string; login : string }

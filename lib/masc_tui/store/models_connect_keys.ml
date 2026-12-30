@@ -277,8 +277,9 @@ let login (entry : Models_entry.t) ~behind : Models_entry.login -> Models_bindin
         give_up behind;
       ]
   (* It is stopped as soon as the server says its name. *)
-  | { failed = None; id = None; _ } -> [ give_up behind ]
-  | ({ failed = None; id = Some login; attempt; text; address; code; delivery; _ } as active) ->
+  | { failed = None; started = None; _ } -> [ give_up behind ]
+  | ({ failed = None; started = Some receipt; attempt; text; address; code; delivery; _ } as active) ->
+      let login = receipt.login_id in
       let send = submit entry ~behind ~login active in
       let press key = send (Setup_login_key key) in
       let page =

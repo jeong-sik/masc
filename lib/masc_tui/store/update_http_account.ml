@@ -523,7 +523,9 @@ let setup_login_receipt ~now ~(origin : Msg.setup_login_origin)
       (match origin with
        | Login_stream _ -> false
        | Login_status { login_id } ->
-           not (String.equal receipt.login_id login_id && current_login ~login_id m)) ->
+           not (String.equal receipt.login_id login_id && current_login ~login_id m
+                && Option.exists (fun original -> Wire_setup_login.same_login ~scope:Personal original receipt)
+                     m.runtime.setup_login)) ->
       m, []
   | Ok receipt ->
       let runtime = Runtime_accounts_store.apply_setup_login_receipt receipt m.runtime in

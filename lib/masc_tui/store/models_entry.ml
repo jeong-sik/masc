@@ -20,7 +20,7 @@ type login = {
   sequence : int;
   delivery : delivery;
   attempt : int;
-  id : string option;
+  started : Wire_setup_login.setup_login_receipt option;
   address : External_url.t option;
   code : string option;
   written : string;
@@ -47,7 +47,7 @@ let login ~attempt into =
           attempt;
           sequence = 0;
           delivery = Ready_for_input;
-          id = None;
+          started = None;
           address = None;
           code = None;
           written = "";
@@ -65,8 +65,8 @@ let takes_text t =
   match t.way with
   | Key { attempt; _ } -> Option.is_none attempt
   (* A code is written on the page, not here. *)
-  | Login { failed; id; code; _ } ->
-      Option.is_none failed && Option.is_some id && Option.is_none code
+  | Login { failed; started; code; _ } ->
+      Option.is_none failed && Option.is_some started && Option.is_none code
   | Command _ -> false
 
 let awaits_login t =
@@ -111,7 +111,7 @@ let not_taken (input : Wire_setup_login.setup_login_input) login =
 
 (* {1 What the server says of a login} *)
 
-let named id login = { login with id = Some id }
+let named started login = { login with started = Some started }
 
 (* A client asks its questions in the last lines of its screen. More is kept
    than is shown because many of them are blank. *)

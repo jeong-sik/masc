@@ -87,7 +87,7 @@ let shown : Models_request.t -> string = function
       Printf.sprintf "sign in %d: %s" attempt name
   | Hang_up -> "hang up"
   | Write_to_login { attempt; login; _ } -> Printf.sprintf "write to %d, %s" attempt login
-  | Look_up_login { attempt; login } -> Printf.sprintf "look %d up, %s" attempt login
+  | Look_up_login { attempt; started } -> Printf.sprintf "look %d up, %s" attempt started.login_id
   | Stop_login { attempt; login } -> Printf.sprintf "stop %d, %s" attempt login
   | Replace_key { attempt; account; _ } ->
       Printf.sprintf "replace %d: the key of %s" attempt account
@@ -448,6 +448,10 @@ let test_a_reason_stays_in_its_window () =
 let claude_login () =
   press (letters "claude" @ [ down; enter ]) (looking Fixture.settings)
 
+let started_login : Wire_setup_login.setup_login_receipt =
+  { login_id = "l1"; integration_id = "claude-code"; status = "running";
+    account = None; account_ref = Some "host-1"; authentication = None }
+
 let says told_ = told (Models_joining.login_told ~attempt:1 told_)
 let page = Option.get (External_url.of_string "https://example.test/login")
 
@@ -457,7 +461,7 @@ let test_a_login () =
     [ Sign_in { attempt = 1; into = New_account "claude-code" } ]
     sent;
   let store, _ = press (letters "early") store in
-  let store = says (Begun { login = "l1" }) store in
+  let store = says (Begun started_login) store in
   let address = Wire_model_login.Page { address = Some page; code = None } in
   let store, sent = Models_joining.login_told ~attempt:1 address store in
   Alcotest.check requests "its page is opened" [ Open_page page ] sent;
@@ -495,7 +499,7 @@ let test_a_login () =
      | _ -> false)
 
 let test_a_login_that_shows_a_code () =
-  let store = says (Begun { login = "l1" }) (fst (claude_login ())) in
+  let store = says (Begun started_login) (fst (claude_login ())) in
   Alcotest.(check bool) "what the client asks for can be written" true
     (Models_store.types_text store);
   let store = says (Page { address = Some page; code = Some "WXYZ-12345" }) store in
@@ -507,7 +511,7 @@ let test_a_login_that_shows_a_code () =
     sent
 
 let test_what_is_written_for_a_client () =
-  let store = says (Begun { login = "l1" }) (fst (claude_login ())) in
+  let store = says (Begun started_login) (fst (claude_login ())) in
   let store, _ = press (letters "ab-1" @ [ enter ]) store in
   let text store =
     match (entry store).way with
@@ -544,8 +548,8 @@ let test_a_login_that_is_given_up () =
   Alcotest.check requests "nothing can be stopped before it has a name" [] sent;
   Alcotest.check requests "so it is stopped when it gets one"
     [ Stop_login { attempt = 1; login = "l1" } ]
-    (snd (Models_joining.login_told ~attempt:1 (Begun { login = "l1" }) closed));
-  let store, sent = press [ escape ] (says (Begun { login = "l1" }) store) in
+    (snd (Models_joining.login_told ~attempt:1 (Begun started_login) closed));
+  let store, sent = press [ escape ] (says (Begun started_login) store) in
   Alcotest.check requests "and at once after that"
     [ Stop_login { attempt = 1; login = "l1" }; Hang_up ]
     sent;
@@ -587,9 +591,9 @@ let test_a_login_whose_end_is_lost () =
   let ends = Models_joining.login_ended ~attempt:1 (Ok ()) in
   Alcotest.(check bool) "nobody can be signed in before it began" true
     (is_over (told ends opening));
-  let store, sent = ends (says (Begun { login = "l1" }) opening) in
+  let store, sent = ends (says (Begun started_login) opening) in
   Alcotest.check requests "after that the server is asked"
-    [ Look_up_login { attempt = 1; login = "l1" } ]
+    [ Look_up_login { attempt = 1; started = started_login } ]
     sent;
   let known state = Models_joining.login_known ~attempt:1 ~login:"l1" state store in
   Alcotest.check requests "a status read for another login cannot connect this one" []
@@ -1423,7 +1427,7 @@ let test_a_new_connection () =
     (match open_now (lost (fst (press removes (looking Fixture.settings)))) with
      | Connect (Unread _) -> true
      | _ -> false);
-  let login = says (Begun { login = "l1" }) (fst (claude_login ())) in
+  let login = says (Begun started_login) (fst (claude_login ())) in
   Alcotest.(check bool) "nor somebody who signs in" true
     (match (entry (lost login)).way with
      | Login { failed = Some _; _ } -> true

@@ -525,13 +525,24 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
         "login_id": "login-vibe-1",
         "integration_id": "vibe_acp",
         "account": "keyring_host",
-        "account_ref": null,
+        "status": "complete",
+        "invocation_verified": false,
         "authentication": "login_completed"
       }|}
   in
   let recp = expect_ok "setup_login_receipt keyring_host SSE"
-      (Wire_setup_login.decode_setup_login_receipt receipt_json) in
-  Alcotest.(check string) "inferred status complete" "complete" recp.status;
+      (Wire_setup_login.decode_setup_login_receipt ~scope:Host receipt_json) in
+  Alcotest.(check string) "explicit status complete" "complete" recp.status;
+  let fields = Yojson.Safe.Util.to_assoc receipt_json in
+  let fails value = Result.is_error (Wire_setup_login.decode_setup_login_receipt ~scope:Host value) in
+  Alcotest.(check bool) "no inferred success or cross-scope account" true
+    (List.for_all fails
+       [ `Assoc (List.remove_assoc "status" fields);
+         `Assoc (List.remove_assoc "authentication" fields);
+         `Assoc (("status", `String "complete") :: fields);
+         `Assoc (("account_ref", `String "other") :: fields);
+         `Assoc (("error", `String "failed") :: fields) ]
+     && Result.is_error (Wire_setup_login.decode_setup_login_receipt ~scope:Personal receipt_json));
   Alcotest.(check (option string)) "account keyring_host" (Some "keyring_host") recp.account;
   Alcotest.(check (option string)) "account_ref None" None recp.account_ref
 

@@ -26,7 +26,7 @@ type login = {
   sequence : int;
   delivery : delivery;
   attempt : int;  (** The number the app gave this login. *)
-  id : string option;  (** Unknown until the server has begun it. *)
+  started : Wire_setup_login.setup_login_receipt option;  (** Unknown until the server has begun it. *)
   address : External_url.t option;  (** Where the person signs in. *)
   code : string option;  (** What the page there asks for. *)
   written : string;  (** The end of what the client wrote. *)
@@ -79,8 +79,8 @@ val not_taken : Wire_setup_login.setup_login_input -> login -> login
 
 (** {1 What the server says of a login} *)
 
-val named : string -> login -> login
-(** Its id. *)
+val named : Wire_setup_login.setup_login_receipt -> login -> login
+(** The running receipt for the account this login belongs to. *)
 
 val wrote : is_screen:bool -> string -> login -> login
 (** A whole screen takes the place of what stood there before, unless it is

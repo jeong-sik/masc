@@ -37,8 +37,29 @@ type setup_login_receipt = {
   authentication : string option;
 }
 
+type scope = Personal | Host
+
+type event =
+  | Started of setup_login_receipt
+  | Completed of setup_login_receipt
+  | Login_error of setup_login_receipt * string
+  | Output of { is_screen : bool; text : string }
+  | Hint of { address : Masc_tui_core.External_url.t option; code : string option }
+  | Input_ready of string
+
 val decode_setup_login_receipt :
-  Yojson.Safe.t -> (setup_login_receipt, string) result
+  scope:scope -> Yojson.Safe.t -> (setup_login_receipt, string) result
+(** Read the login record, including the distinction between a linked personal
+    account, a published host account and a host keyring. *)
+
+val decode_event :
+  scope:scope -> integration_id:string -> started:setup_login_receipt option ->
+  event:string -> Yojson.Safe.t -> (event, string) result
+(** Only the server's typed hints may supply an address or a device code. *)
+
+val same_login : scope:scope -> setup_login_receipt -> setup_login_receipt -> bool
+(** Personal login creates a link on completion. A host login must retain the
+    same account reference or host keyring throughout. *)
 
 type setup_login_key =
   | Login_key_enter
@@ -54,14 +75,6 @@ type setup_login_input =
 val encode_setup_login_input : setup_login_input -> Yojson.Safe.t
 (** Exact 2-field payload for [POST /api/v1/setup/accounts/login/:id/input]
     matching [Runtime_setup_login_session.input_of_json]. *)
-
-val extract_https_url : string -> string option
-(** Extract the first [https://...] URL from CLI login output/screen text,
-    stripping ANSI escapes and trailing punctuation. *)
-
-val extract_device_code : string -> string option
-(** Extract a hyphenated uppercase device code (e.g. [ABCD-1234]) when present
-    in CLI login output/screen text. *)
 
 val clamp_setup_login_terminal_size :
   rows:int -> columns:int -> (int * int) option

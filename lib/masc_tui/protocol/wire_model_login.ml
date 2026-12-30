@@ -1,4 +1,3 @@
-open Json_decode_fields
 open Masc_tui_core
 
 type into =
@@ -8,7 +7,7 @@ type into =
 type start = { into : into; rows : int; columns : int }
 
 type told =
-  | Begun of { login : string }
+  | Begun of Wire_setup_login.setup_login_receipt
   | Wrote of { is_screen : bool; text : string }
   | Page of { address : External_url.t option; code : string option }
   | Input_taken
@@ -40,50 +39,31 @@ let start_body { into; rows; columns } =
   in
   `Assoc (into @ size)
 
-let decode ~event json =
-  let login wrap =
-    let* login = required_nonempty_string_field json "login_id" in
-    Ok (wrap login)
-  in
-  let wrote ~is_screen =
-    let* text = required_string_field json "text" in
-    Ok (Wrote { is_screen; text })
-  in
+let integration_id { into; _ } =
+  match into with New_account service -> service | Account { account; _ } -> account
+
+let of_event (event : Wire_setup_login.event) =
   match event with
-  | "started" -> login (fun login -> Begun { login })
-  | "output" -> wrote ~is_screen:false
-  | "screen" -> wrote ~is_screen:true
-  | "auth_url" ->
-      let* address = required_nonempty_string_field json "url" in
-      Ok (Page { address = External_url.of_string address; code = None })
-  | "device_code" ->
-      let* code = required_nonempty_string_field json "code" in
-      let* address = optional_string_field json "verification_uri" in
-      Ok (Page { address = Option.bind address External_url.of_string; code = Some code })
-  | "input_ready" ->
-      (match json with
-       | `Assoc [] -> Ok Input_taken
-       | _ -> Error "Unexpected login input delivery event")
-  | "complete" -> login (fun login -> Signed_in { login })
-  | "error" ->
-      let* why = required_string_field json "message" in
-      Ok (Not_signed_in why)
-  | other -> Error (Printf.sprintf "event: unknown value %S" other)
+  | Started receipt -> Begun receipt
+  | Completed receipt -> Signed_in { login = receipt.login_id }
+  | Login_error (_, message) -> Not_signed_in message
+  | Output { is_screen; text } -> Wrote { is_screen; text }
+  | Hint { address; code } -> Page { address; code }
+  | Input_ready _ -> Input_taken
 
 let state_path ~login = base_path ^ "/" ^ Wire_common.percent_encode login
 
-let decode_state ~login json =
-  let* id = required_nonempty_string_field json "login_id" in
-  let* () =
-    if String.equal login id then Ok () else Error "Status for a different login"
-  in
-  let* status = required_nonempty_string_field json "status" in
-  match status with
-  | "running" -> Ok Still_runs
-  | "complete" -> Ok Somebody_got_in
-  | "failed" -> Ok Nobody_got_in
-  | "cancelled" | "interrupted" -> Ok Nobody_knows
-  | other -> Error (Printf.sprintf "status: unknown value %S" other)
+let decode_state ~started json =
+  let* receipt = Wire_setup_login.decode_setup_login_receipt ~scope:Host json in
+  if not (Wire_setup_login.same_login ~scope:Host started receipt)
+  then Error "Status for a different login"
+  else
+    match Wire_setup_login.classify_setup_login_status receipt.status with
+    | Setup_login_pending -> Ok Still_runs
+    | Setup_login_complete -> Ok Somebody_got_in
+    | Setup_login_failed -> Ok Nobody_got_in
+    | Setup_login_cancelled -> Ok Nobody_knows
+    | Setup_login_other _ -> Error "Unknown login status"
 
 let path ~login = function
   | Write _ -> state_path ~login ^ "/input"

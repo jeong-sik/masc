@@ -497,9 +497,9 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       reply (Reply_model_settings (generation, read Wire_models_read.decode))
   | Get_model_connections ->
       reply (Reply_model_connections (read Wire_model_connections.decode))
-  | Get_model_login { attempt; login } ->
-      let result = read (Wire_model_login.decode_state ~login) in
-      reply (Reply_model_login_state { attempt; login; result })
+  | Get_model_login { attempt; started } ->
+      let result = read (Wire_model_login.decode_state ~started) in
+      reply (Reply_model_login_state { attempt; login = started.login_id; result })
   | Get_runtime_accounts ->
       let now_unix = Eio.Time.now t.Executor_state.clock in
       reply
@@ -508,7 +508,7 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   | Get_setup_inventory ->
       reply (Reply_setup_inventory (read Wire_setup_inventory.decode_setup_inventory))
   | Get_setup_login_status { login_id } ->
-      let result = read Wire_setup_login.decode_setup_login_receipt in
+      let result = read (Wire_setup_login.decode_setup_login_receipt ~scope:Personal) in
       reply (Reply_setup_login_receipt { origin = Login_status { login_id }; result })
   | Get_exact_lane_runs _ ->
       reply (Reply_exact_lane_runs (read Wire_lane_runs.decode_exact_lane_runs))

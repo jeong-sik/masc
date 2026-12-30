@@ -4137,11 +4137,54 @@ let test_verification_requests_roundtrip () =
             true
             (Option.is_some snapshot.coverage.awaiting_unresolved_total))
 
+let test_login_receipts () =
+  let module Server = Runtime_setup_login_receipt in
+  let module Client = Masc_tui_protocol.Wire_setup_login in
+  let module Host = Masc_tui_protocol.Wire_model_login in
+  let encode account status =
+    Server.to_json { login_id = "login-1"; integration_id = "service"; account; status }
+  in
+  let event scope started name body =
+    match Client.decode_event ~scope ~started ~event:name ~integration_id:"service" body with
+    | Ok value -> value
+    | Error problem -> Alcotest.fail problem
+  in
+  let begin_login scope account =
+    match event scope None "started" (encode account Server.Running) with
+    | Client.Started receipt -> receipt
+    | _ -> Alcotest.fail "no running receipt"
+  in
+  let observed = Server.Complete Runtime_setup_login_client.Authenticated in
+  let person = begin_login Client.Personal Server.Unselected in
+  let linked = encode Server.Linked observed in
+  Alcotest.(check bool) "only the linked account ends the personal login" true
+    (Result.is_error (Client.decode_setup_login_receipt ~scope:Host linked)
+     && match event Client.Personal (Some person) "complete" linked with
+        | Client.Completed { account = Some "linked"; login_id; authentication = Some "authenticated"; _ } ->
+            String.equal login_id person.login_id
+        | _ -> false);
+  let published = match Runtime_setup_accounts.reference_of_string (Auth.generate_token ()) with
+    | Ok reference -> Server.Published reference
+    | Error _ -> Alcotest.fail "invalid host reference"
+  in
+  List.iter (fun account ->
+    let started = begin_login Client.Host account in
+    let body = encode account (Server.Complete Runtime_setup_login_client.Login_completed) in
+    let done_ = Host.of_event (event Client.Host (Some started) "complete" body) in
+    Alcotest.(check bool) "host stream and public status agree for the same account" true
+      (done_ = Host.Signed_in { login = started.login_id }
+       && Host.decode_state ~started body = Ok Host.Somebody_got_in
+       && Result.is_error (Client.decode_setup_login_receipt ~scope:Personal body)
+       && Result.is_error (Host.decode_state ~started linked)
+       && Host.decode_state ~started (encode account Server.Interrupted) = Ok Host.Nobody_knows))
+    [ published; Server.Keyring_host ]
+
 let () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Alcotest.run "server_wire_roundtrip"
     [
+      ( "login", [ Alcotest.test_case "personal and host login records" `Quick test_login_receipts ] );
       ( "config",
         [
           Alcotest.test_case "Add-on file publication and the submitted change" `Quick

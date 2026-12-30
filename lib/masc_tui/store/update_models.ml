@@ -37,7 +37,7 @@ let command (m : Model.t) : Models_request.t -> Cmd.t =
   | Hang_up -> Cmd.Hang_up_models
   | Write_to_login { attempt; login; sequence; input } ->
       post (Cmd.Post_model_login { attempt; login; request = Write { sequence; input } })
-  | Look_up_login { attempt; login } -> get (Cmd.Get_model_login { attempt; login })
+  | Look_up_login { attempt; started } -> get (Cmd.Get_model_login { attempt; started })
   | Stop_login { attempt; login } ->
       post (Cmd.Post_model_login { attempt; login; request = Stop })
   | Replace_key { attempt; account; key; revision } ->

@@ -239,7 +239,7 @@ gh api repos/jeong-sik/masc/stacks/<stack.number>    # 맨 아래층부터 나�
 1. 맨 아래층부터 위로 읽는다. 층마다 그 PR 의 diff 만 본다. base 는 바로 아래층이다.
 2. 아래층을 승인하기 전에 위층이 그 코드를 어떻게 부르는지 읽는다.
 3. 맨 위 head 에서 전체 동작을 한 번 따라간다. 아래층이 만든 것을 위층이 실제로 부르는지, 위층이 아래층의 일을 다시 하거나 덮어쓰지 않는지 본다.
-4. `type-check`·`rocq-proofs`·`dashboard`·`graphql-schema-check` 는 맨 위 PR 에서 돈다. 아래층의 `skipped` 는 실패가 아니다. 대시보드를 바꾼 스택은 맨 위 PR 의 `dashboard` 검사를 읽는다.
+4. `type-check`·`rocq-proofs`·`dashboard` 는 맨 위 PR 에서 돈다. 아래층의 `skipped` 는 실패가 아니다. 대시보드를 바꾼 스택은 맨 위 PR 의 `dashboard` 검사를 읽는다.
 
 ### 판정한다
 

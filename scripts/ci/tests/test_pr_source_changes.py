@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 # pyright: strict
-"""The `rocq-proofs`, `radio-web`, `graphql-schema` and `design-engine` answers
-of scripts/ci/pr_source_changes.py.
+"""The `rocq-proofs`, `radio-web` and `design-engine` answers of scripts/ci/pr_source_changes.py.
 
 The `rocq-proofs` job of .github/workflows/pr-type-check.yml runs only when
 this answer is `true`, so a path the verifier reads that answers `false`
 skips the proofs, and the skipped check still satisfies the ruleset. The
 radio web tests in the `changes` job are gated the same way by `radio-web`,
-the radio program tests in `type-check` by `radio-programs`, the
-`graphql-schema-check` job by `graphql-schema`, and the `design-engine` job by
-`design-engine`.
+the radio program tests in `type-check` by `radio-programs`, and the
+`design-engine` job by `design-engine`.
 """
 
 from __future__ import annotations
@@ -238,33 +236,6 @@ class RadioInputs(unittest.TestCase):
         return discovered
 
 
-class GraphqlSchemaInputs(unittest.TestCase):
-    def test_the_root_schema_and_the_pinned_cli_answer_true(self) -> None:
-        for path in (
-            "schema.graphql",
-            "scripts/ci/hive-cli/package.json",
-            "scripts/ci/hive-cli/package-lock.json",
-        ):
-            with self.subTest(path=path):
-                self.assertTrue(SOURCES.needs_graphql_schema_check([path]))
-        self.assertTrue(SOURCES.needs_graphql_schema_check(["lib/x.ml", "schema.graphql"]))
-
-    def test_paths_the_hive_check_does_not_send(self) -> None:
-        for path in (
-            "lib/graphql_api.ml",
-            "dashboard/src/__generated__/X.graphql.ts",
-            "dashboard/schema.graphql",
-            "docs/schema.graphql",
-            ".github/workflows/pr-type-check.yml",
-            "scripts/ci/pr_source_changes.py",
-            "scripts/ci/hive-cli.md",
-            "scripts/ci/tests/test_pr_source_changes.py",
-        ):
-            with self.subTest(path=path):
-                self.assertFalse(SOURCES.needs_graphql_schema_check([path]))
-        self.assertFalse(SOURCES.needs_graphql_schema_check([]))
-
-
 class DesignEngineInputs(unittest.TestCase):
     def test_paths_the_design_engine_job_checks(self) -> None:
         for path in (
@@ -440,7 +411,7 @@ class PullRequestChecks(unittest.TestCase):
                 stack = json.dumps({"number": 1, "position": size, "size": size,
                                     "base": {"sha": old, "ref": "main"}})
                 plan = self.decision(merge, stack)
-                self.assertIs(plan["graphql_schema"], True)
+                self.assertEqual(plan["dashboard_since"], target)
                 self.assertIs(plan["rocq"], False)
                 self.assertEqual(plan["suite_since"], target)
 
@@ -452,7 +423,7 @@ class PullRequestChecks(unittest.TestCase):
         self.shallow_fetch(merge)
         stack = json.dumps({"number": 1, "position": 3, "size": 3, "base": {"sha": target, "ref": "main"}})
         plan = self.decision(merge, stack)
-        self.assertIs(plan["graphql_schema"], True)
+        self.assertEqual(plan["dashboard_since"], target)
         self.assertIs(plan["radio_web"], False)
         self.assertEqual(plan["suite_since"], target)
         self.assertEqual(self.paths.read_bytes(), b"docs/guide.md\0schema.graphql\0")
@@ -467,7 +438,6 @@ class PullRequestChecks(unittest.TestCase):
         self.shallow_fetch(merge)
         stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": target, "ref": "main"}})
         plan = self.decision(merge, stack)
-        self.assertIs(plan["graphql_schema"], True)
         self.assertEqual(plan["dashboard_since"], target)
         self.assertEqual(self.paths.read_bytes(), b"docs/lower.md\0docs/top.md\0schema.graphql\0")
 
@@ -507,7 +477,7 @@ class PullRequestChecks(unittest.TestCase):
         self.assertEqual(plan["dashboard_since"], target)
         self.assertEqual(plan["suite_since"], target)
         self.assertEqual(self.paths.read_bytes(), b"dashboard/lower.ts\0dashboard/top.ts\0")
-        for check in ("graphql_schema", "rocq", "src", "binary_free", "design_engine"):
+        for check in ("rocq", "src", "binary_free", "design_engine"):
             self.assertIs(plan[check], False)
 
     def test_lower_proof_and_schema_revert_stay_in_scope_when_main_changes_radio(self) -> None:
@@ -523,7 +493,6 @@ class PullRequestChecks(unittest.TestCase):
         self.shallow_fetch(merge)
         stack = json.dumps({"number": 1, "position": 3, "size": 3, "base": {"sha": old, "ref": "main"}})
         plan = self.decision(merge, stack)
-        self.assertIs(plan["graphql_schema"], True)
         self.assertIs(plan["rocq"], True)
         self.assertEqual(plan["rocq_since"], target)
         self.assertIs(plan["radio_web"], False)
@@ -565,7 +534,6 @@ class PullRequestChecks(unittest.TestCase):
         plan = self.decision(change)
         self.assertEqual(plan["dashboard_since"], base)
         self.assertIs(plan["rocq"], False)
-        self.assertIs(plan["graphql_schema"], False)
 
     def test_dashboard_comparison_requires_the_requested_commit(self) -> None:
         path = "dashboard/view.ts"
@@ -726,7 +694,6 @@ class PullRequestChecks(unittest.TestCase):
                 plan = self.decision(self.commit(path, "updated\n"))
                 self.assertIs(plan["design_engine"], True)
                 self.assertIs(plan["rocq"], False)
-                self.assertIs(plan["graphql_schema"], False)
         for path in ("tools/design-other/file.ts", "docs/guides/design-studio.md", "lib/x.ml"):
             with self.subTest(path=path):
                 self.assertIs(self.decision(self.commit(path, "text\n"))["design_engine"], False)
@@ -1033,48 +1000,6 @@ class PullRequestChecks(unittest.TestCase):
         plan = self.decision(merge, json.dumps({"number": 1, "position": 1, "size": 2}))
         self.assertIs(plan["radio_web"], False)
         self.assertIs(plan["radio_programs"], False)
-
-    def test_a_schema_change_answers_true_for_graphql_schema_only(self) -> None:
-        merge = self.commit("schema.graphql", "type Query { ping: String }\n")
-        self.assertIs(self.decision(merge)["graphql_schema"], True)
-        self.assertIs(self.decision(merge)["rocq"], False)
-
-    def test_an_ordinary_source_change_answers_false_for_graphql_schema(self) -> None:
-        merge = self.commit("lib/graphql_api.ml", "let x = 1\n")
-        self.assertIs(self.decision(merge)["graphql_schema"], False)
-
-    def test_a_lower_stack_layer_answers_false_for_graphql_schema(self) -> None:
-        merge = self.commit("schema.graphql", "type Query { ping: String }\n")
-        stack = json.dumps({"number": 1, "position": 1, "size": 2})
-        self.assertIs(self.decision(merge, stack)["graphql_schema"], False)
-
-    def test_a_hive_cli_bump_answers_true_for_graphql_schema(self) -> None:
-        merge = self.commit("scripts/ci/hive-cli/package.json", "{}\n")
-        self.assertIs(self.decision(merge)["graphql_schema"], True)
-
-    def test_deleting_the_schema_answers_true_for_graphql_schema(self) -> None:
-        self.commit("schema.graphql", "type Query { ping: String }\n")
-        self.run_git("rm", "-q", "schema.graphql")
-        self.run_git("commit", "-q", "-m", "rm schema.graphql")
-        merge = self.run_git("rev-parse", "HEAD")
-        self.assertIs(self.decision(merge)["graphql_schema"], True)
-
-    def test_moving_the_schema_answers_true_for_graphql_schema(self) -> None:
-        # The script lists a move under both names (--no-renames).
-        self.commit("schema.graphql", "type Query { ping: String }\n")
-        self.run_git("mv", "schema.graphql", "api.graphql")
-        self.run_git("commit", "-q", "-m", "mv schema.graphql")
-        merge = self.run_git("rev-parse", "HEAD")
-        self.assertIs(self.decision(merge)["graphql_schema"], True)
-
-    def test_a_top_stack_layer_reads_the_schema_change_of_a_lower_layer(self) -> None:
-        self.run_git("remote", "add", "origin", self.git)
-        base = self.run_git("rev-parse", "HEAD")
-        self.commit("schema.graphql", "type Query { ping: String }\n")
-        merge = self.commit("lib/x.ml", "let x = 1\n")
-        stack = json.dumps({"number": 1, "position": 2, "size": 2, "base": {"sha": base}})
-        self.assertIs(self.decision(merge, stack)["graphql_schema"], True)
-        self.assertIs(self.decision(merge)["graphql_schema"], False)
 
     def test_a_top_stack_layer_runs_the_radio_tests(self) -> None:
         self.run_git("remote", "add", "origin", self.git)

@@ -147,8 +147,6 @@ DESIGN_ENGINE_DIRS = (
 )
 DESIGN_ENGINE_FILES = ("scripts/build-design-studio.sh",)
 GRAPHQL_SCHEMA = "schema.graphql"
-# The package files that pin the Hive CLI the schema check runs.
-HIVE_CLI = "scripts/ci/hive-cli/"
 # The Swift and ALSA programs, what compiles them and the helpers their probes
 # share. The probes also import modules from the package root. In 87 runs over
 # 38 hours whose pull request changed no native program, no probe failed,
@@ -338,15 +336,6 @@ def needs_alphatex_check(paths: Iterable[str]) -> bool:
     return any(path.startswith("tools/alphatex/") or path in ALPHATEX_NATIVE_FILES for path in paths)
 
 
-def needs_graphql_schema_check(paths: Iterable[str]) -> bool:
-    """The Hive check sends `schema.graphql` and nothing else, so that file
-    decides, and so does the CLI that sends it: a CLI bump runs the check
-    once, so a renamed flag fails there and not on the next schema change.
-    A change to the workflow or to this script does not run it: the check
-    reads the operator's Hive target."""
-    return any(path == GRAPHQL_SCHEMA or path.startswith(HIVE_CLI) for path in paths)
-
-
 def _field(value: object, name: str) -> object:
     """`value[name]` when `value` is a JSON object that has it, else None."""
     if not isinstance(value, dict):
@@ -526,7 +515,6 @@ class Checks:
     alphatex: bool
     alphatex_native: bool
     design_engine: bool
-    graphql_schema: bool
     binary_free: bool
     dashboard_since: str | None
     suite_since: str | None
@@ -545,7 +533,6 @@ def checks(found: Scope, *, rocq: bool, rocq_since: str | None, release: bool) -
         # The daily run on main says nothing about a release branch.
         alphatex_native=alphatex and (release or needs_alphatex_native_check(paths)),
         design_engine=needs_design_engine_check(paths),
-        graphql_schema=needs_graphql_schema_check(paths),
         binary_free=needs_binary_free(paths),
         dashboard_since=found.since if needs_dashboard_check(paths) else None,
         # Dune rules can name inputs with any extension, including removed files.

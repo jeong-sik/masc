@@ -82,11 +82,7 @@ A PR from or into a `release/` branch proves every suite, whatever it changes.
 Additions, deletions, moves, links and release branches keep the check.
 The top PR also checks the target branch of the whole stack. A missing
 stack target name keeps the proof check for documentation edits.
-When `schema.graphql` or `scripts/ci/hive-cli/`
-changed on a same-repository pull request, the non-required
-`graphql-schema-check` job asks Hive `schema:check` what the pull request itself
-changes in `schema.graphql` (skipped on forks; a native stack runs it once, at
-its top, against the stack's base). When a file under `dashboard/` or `schema.graphql` changed, the
+When a file under `dashboard/` or `schema.graphql` changed, the
 non-required `dashboard` job validates Relay compiler artifacts (`relay:check`),
 type-checks the dashboard, checks module reachability (`check:unreached`),
 checks text-size tokens (`check:text-sizes`) and phone media rules

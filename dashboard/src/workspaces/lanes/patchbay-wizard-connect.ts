@@ -5,7 +5,7 @@
  * when the key is refused or the cable cannot be drawn.
  */
 
-import type { ApiError } from '../../core'
+import { apiReadOnce, isMoot, type ApiError } from '../../core/transport'
 import type { DeclarationDocument, DeclarationWrite } from '../runtime/addon-declaration'
 import { readDeclaration, writeDeclaration } from '../runtime/addon-declaration-api'
 import {
@@ -16,7 +16,9 @@ import {
   type WebhookSpec,
 } from '../runtime/addon-inputs'
 import {
+  decodeWebhookInventoryPayload,
   isSafeWebhookComponent,
+  LANE_ADDON_WEBHOOKS_PATH,
   matchesWebhookSource,
   parseWebhookKey,
   provisionInstallationWebhookKey,
@@ -46,6 +48,7 @@ import {
   type WizardInventory,
   type WizardTarget,
 } from './patchbay-wizard-draft'
+import { readTriggerFile } from './patchbay-wizard-write-ticket'
 import { sameWiringTarget, type WizardPatchTarget, type WizardWireOutcome } from './patchbay-wizard-wire'
 
 export const BINDING_CHANGED = '연결 설정이나 권한이 바뀌었습니다. 저장된 모듈을 확인하고 다시 선택해 주세요.'
@@ -144,8 +147,10 @@ export function provisionWebhookKey(
   identity: WebhookIdentity,
   binding: Pick<WebhookSource, 'installationId' | 'sourceRevision'> & { readonly bindingId: string },
   key: WebhookKey,
+  createOnly = false,
 ) {
   const request = {
+    createOnly,
     installationId: binding.installationId,
     bindingId: binding.bindingId,
     expectedSourceRevision: binding.sourceRevision,
@@ -362,37 +367,43 @@ async function addToModule(
   )
 }
 
-/** Reconciliation observes the original write without attempting another mutation. */
+/** Only the active wizard owns this draft, key and original wiring choice. */
+export interface TriggerPlan {
+  readonly checked: CheckedDraft
+  readonly target: WizardTarget
+  readonly patch: WizardPatchTarget | undefined
+  readonly epoch: number
+}
+
+export interface ObservedTrigger {
+  readonly pending: PendingTrigger
+  readonly file: DeclarationDocument
+}
+
+export type TriggerObservation =
+  | { readonly kind: 'observed'; readonly trigger: ObservedTrigger }
+  | { readonly kind: 'not_applied' | 'changed' | 'unknown' }
+
+/** A complete webhook list can omit a file with an invalid declaration or a
+ * duplicate id. Only a direct file observation can authorize another create. */
 export async function observePendingTrigger(
   pending: PendingTrigger, checked: Pick<CheckedDraft, 'spec' | 'webhookId'>,
-  inventory: WizardInventory, refreshId: number | undefined,
-): Promise<'observed' | 'not_applied' | 'changed' | 'unknown'> {
+  inventory: WizardInventory,
+): Promise<TriggerObservation> {
   const { change, installationId, runId } = pending
   const fileName = change.mode === 'create' ? change.fileName : change.from.fileName
-  const listed = inventory.declarations.find(declaration => declaration.fileName === fileName)
-  const path = change.mode === 'save' ? change.from.sourcePath : listed?.sourcePath
-  if (path === undefined) {
-    const fresh = !inventory.loading && inventory.read?.complete === true
-      && refreshId !== undefined && inventory.read.id >= refreshId
-    if (!fresh) return 'unknown'
-    return inventory.declarations.some(declaration => declaration.installationId === installationId)
-      ? 'changed' : 'not_applied'
-  }
-
-  const read = await readDeclaration(path)
-  if (!read.ok) return 'unknown'
-  const document = read.value
+  const sourcePath = change.mode === 'save' ? change.from.sourcePath : null
+  const document = await readTriggerFile({ fileName, sourcePath, installationId, runId }, inventory)
+  if (typeof document === 'string') return { kind: document }
   const { spec, webhookId } = checked
   const port = spec.direction === 'inbound' ? spec.outputId : spec.actionId
-  if (document.fileName === fileName && document.installationId === installationId
-    && document.sourceText === change.sourceText && document.runId === runId
-    && document.enabled === true && document.messages.length === 0
+  if (document.sourceText === change.sourceText && document.enabled === true
     && document.webhookPorts?.some(binding =>
       binding.id === webhookId && binding.direction === spec.direction && binding.port === port,
-    ) === true) return 'observed'
+    ) === true) return { kind: 'observed', trigger: { pending, file: document } }
   if (change.mode === 'save' && document.sourceRevision === change.from.sourceRevision
-    && document.sourceText === change.from.sourceText) return 'not_applied'
-  return 'changed'
+    && document.sourceText === change.from.sourceText) return { kind: 'not_applied' }
+  return { kind: 'changed' }
 }
 
 export async function retryPendingTrigger(pending: PendingTrigger): Promise<string> {
@@ -406,6 +417,42 @@ export async function retryPendingTrigger(pending: PendingTrigger): Promise<stri
   }
 }
 
+/** Read again before using an in-memory key. A peer may have edited the
+ * declaration or registered a key after the operator inspected the file. */
+async function confirmTrigger(
+  checked: CheckedDraft, observed: ObservedTrigger, wanted: () => boolean, beforeWrite: BeforeTriggerWrite,
+): Promise<Saved | Stopped> {
+  const { pending, file } = observed
+  const { installationId, runId } = pending
+  const { identity, spec, webhookId } = checked
+  const hold = (notice: string): Stopped => ({ ...pending, kind: 'pending', notice })
+  const current = await apiReadOnce({
+    method: 'GET', cache: 'no-store',
+    path: `${LANE_ADDON_WEBHOOKS_PATH}?installation_id=${encodeURIComponent(installationId)}`,
+  }, { decode: raw => decodeWebhookInventoryPayload(raw) })
+  if (!wanted() || (!current.ok && isMoot(current.error))) return dropped(false)
+  if (!current.ok || !current.value.complete) return hold('현재 트리거 정보를 읽지 못했습니다. 모듈 목록을 확인하세요.')
+  const matches = current.value.declarations.filter(d => d.installationId === installationId)
+  const module = matches[0]
+  if (!module || matches.length !== 1 || !matchesWebhookSource(file, module)
+    || !module.operatorAuthority || !module.enabled || module.runId !== runId) return hold(BINDING_CHANGED)
+  const bindings = module.bindings.filter(b => b.id === webhookId)
+  const binding = bindings[0]
+  const port = spec.direction === 'inbound' ? spec.outputId : spec.actionId
+  if (!binding || bindings.length !== 1 || binding.direction !== spec.direction || binding.port !== port
+    || binding.identity.kind !== identity.kind
+    || (binding.identity.kind === 'keeper' && identity.kind === 'keeper' && binding.identity.keeper !== identity.keeper)
+    || binding.secretName !== spec.secretName || binding.protocol !== spec.protocol || !binding.canProvision
+    || binding.credentialStatus !== 'missing') {
+    return hold('연결이나 등록 권한이 다르거나 이미 키가 있습니다. 기존 키를 변경하지 않았습니다.')
+  }
+  // An unchanged CAS syncs the file and verifies ownership. It cannot append
+  // another binding or replace an intervening edit, even after a lost create.
+  const saved = await saveTrigger({ mode: 'save', from: file, sourceText: file.sourceText },
+    installationId, runId, '기존 설정 확인', wanted, beforeWrite)
+  return saved.kind === 'refused' ? hold(saved.refusal.message) : saved
+}
+
 /** The rack around the wizard. */
 export interface WizardSurroundings {
   readonly inventory: WizardInventory
@@ -416,8 +463,7 @@ export interface WizardSurroundings {
 }
 
 export async function connectTrigger(
-  checked: CheckedDraft,
-  target: WizardTarget,
+  plan: TriggerPlan,
   run: {
     readonly epoch: number
     readonly wanted: () => boolean
@@ -426,15 +472,20 @@ export async function connectTrigger(
     readonly say: (stage: string) => void
     readonly beforeWrite: BeforeTriggerWrite
   },
+  observed?: ObservedTrigger,
 ): Promise<ConnectResult> {
+  const { checked, target } = plan
   const { draft, key, identity, webhookId, spec, installation } = checked
   const { wanted, around, say } = run
-  const asked = around()
-  say('1/4 트리거 모듈 준비 중...')
-  const saved = installation === null
-    ? await createModule(checked, asked.inventory, wanted, say, run.beforeWrite)
-    : await addToModule(checked, installation, wanted, say, run.beforeWrite)
+  if (plan.epoch !== run.epoch || !wanted()) return dropped(false)
+  say(observed ? '저장한 트리거 확인 중…' : '1/4 트리거 모듈 준비 중...')
+  const saved = observed
+    ? await confirmTrigger(checked, observed, wanted, run.beforeWrite)
+    : installation === null
+      ? await createModule(checked, around().inventory, wanted, say, run.beforeWrite)
+      : await addToModule(checked, installation, wanted, say, run.beforeWrite)
   if (saved.kind !== 'saved') return saved
+  if (!wanted()) return dropped(true)
 
   const { document, installationId } = saved
   const source: WebhookSource = {
@@ -459,8 +510,17 @@ export async function connectTrigger(
   }
 
   say('3/4 서명 키 등록 중...')
-  const provisioned = await provisionWebhookKey(identity, { ...source, bindingId: webhookId }, key)
+  const recovering = observed !== undefined || draft.retry != null
+  const provisioned = await provisionWebhookKey(identity, { ...source, bindingId: webhookId }, key, recovering)
   if (!wanted()) return dropped(true)
+  if (recovering && (!provisioned.ok || replaced())) {
+    const code = provisioned.ok ? 'declaration_changed' : provisioned.error.code
+    const notice = code === 'credential_exists'
+      ? '다른 키가 먼저 등록됐습니다. 키를 바꾸거나 케이블을 연결하지 않았습니다.'
+      : code === 'declaration_changed' ? BINDING_CHANGED
+        : '키 등록 결과를 확인하지 못해 배선을 멈췄습니다. 기존 트리거 설정에서 키 상태를 확인하세요.'
+    return { kind: 'pending', change: saved.change, installationId, runId, notice }
+  }
   if (replaced()) return startOver()
   let keyError: string | null = null
   if (!provisioned.ok) {
@@ -476,7 +536,7 @@ export async function connectTrigger(
   const jacks = plannedJacks(draft, target, { runId, installationId, port })
   let wireOutcome: WizardWireOutcome = { state: 'skipped', reason: '직접 연결 선택' }
   const now = around()
-  if (jacks !== null && (!targetIsListed(target, now.keepers, now.groups) || !sameWiringTarget(asked.patch, now.patch))) {
+  if (jacks !== null && (!targetIsListed(target, now.keepers, now.groups) || !sameWiringTarget(plan.patch, now.patch))) {
     wireOutcome = { state: 'skipped', reason: '저장 중 패치 또는 대상이 바뀌어 자동 연결을 건너뛰었습니다.' }
   } else if (jacks !== null && now.wireCable !== undefined) {
     say('4/4 Patchbay 케이블 자동 연결 중...')

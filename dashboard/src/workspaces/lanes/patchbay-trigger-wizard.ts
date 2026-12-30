@@ -3,9 +3,9 @@
  * form. Saving the declaration, provisioning a key and wiring a patch have
  * independent outcomes. A test signal is a separate, explicit operation.
  *
- * Signing keys and local bridge tokens stay in component memory. Each step is
- * a component that holds its own, so leaving a step drops them. Displayed
- * commands use placeholders until the operator opts in.
+ * Signing keys and bridge tokens stay in the open wizard. Its recovery
+ * ticket records identifiers and revisions only. Displayed commands use
+ * placeholders until the operator opts in.
  */
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
@@ -22,6 +22,8 @@ import {
   observePendingTrigger,
   retryPendingTrigger,
   type CheckedDraft,
+  type ObservedTrigger,
+  type TriggerPlan,
   type HeldKeys,
   type PendingTrigger,
   type WizardCompletion,
@@ -29,6 +31,7 @@ import {
   type WizardSurroundings,
 } from './patchbay-wizard-connect'
 import { draftForTicket, keepTriggerTicket, makeTriggerTicket, observeTriggerTicket, readTriggerTicket, triggerTicketKey, type WriteTicket } from './patchbay-wizard-write-ticket'
+import { useForgetOnPageHide, WizardSteps } from './patchbay-wizard-parts'
 import { WizardDone } from './patchbay-wizard-done'
 import {
   defaultTarget,
@@ -71,7 +74,6 @@ export interface PatchbayTriggerWizardProps {
 }
 
 export interface WizardRecovery {
-  readonly at: 'pending'
   readonly pending: PendingTrigger
   readonly checked: Pick<CheckedDraft, 'spec' | 'webhookId'> & {
     readonly choice: WizardTriggerChoice
@@ -79,7 +81,6 @@ export interface WizardRecovery {
   }
   readonly target: WizardTarget
   readonly epoch: number
-  readonly refreshId: number | undefined
   readonly notice: string
   readonly canRetry: boolean
 }
@@ -87,9 +88,10 @@ export interface WizardRecovery {
 type Step =
   | { readonly at: 'pick'; readonly notice: string | null }
   | { readonly at: 'form'; readonly start: WizardDraft; readonly refusal: WizardRefusal | null; readonly resume?: WriteTicket }
-  | WizardRecovery
+  | { readonly at: 'pending'; readonly recovery: WizardRecovery; readonly plan: TriggerPlan | null }
   | { readonly at: 'restored'; readonly ticket: WriteTicket; readonly notice: string; readonly canRestart?: boolean }
-  | { readonly at: 'observed'; readonly installationId: string; readonly bindingId: string; readonly tab: 'webhooks' | 'signals' }
+  | { readonly at: 'observed'; readonly installationId: string; readonly bindingId: string; readonly tab: 'signals' | 'webhooks'
+      readonly continuation?: { readonly plan: TriggerPlan; readonly observation: ObservedTrigger } }
   | { readonly at: 'done'; readonly completion: WizardCompletion; readonly held: HeldKeys }
 
 export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
@@ -105,19 +107,23 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   latest.current = { props, inventory }
   const refresh = () => latest.current.props.onRefreshAll()
 
-  const [step, setStep] = useState<Step>(() => {
-    const recovery = props.recoveryRef?.current
-    if (recovery && isEpochCurrent(recovery.epoch)) return recovery
+  const restore = (): Step => {
     const ticket = readTriggerTicket(triggerTicketKey())
     return ticket ? { at: 'restored', ticket, notice: '이전 저장 요청의 결과를 확인해 주세요.' } : { at: 'pick', notice: null }
-  })
-  const setRecovery = (recovery: WizardRecovery | null) => {
-    if (props.recoveryRef) props.recoveryRef.current = recovery
-    if (recovery) setStep(recovery)
   }
-  const clearRecovery = (key: string | null) => {
-    setRecovery(null)
-    keepTriggerTicket(key, null)
+  const [step, setStep] = useState<Step>(() => {
+    const recovery = props.recoveryRef?.current
+    return recovery && isEpochCurrent(recovery.epoch)
+      ? { at: 'pending', recovery, plan: null } : restore()
+  })
+  // Switching tabs can retain the request to check, never a signing key,
+  // a local bridge token or an automatic wiring operation.
+  const remember = (recovery: WizardRecovery | null) => {
+    if (props.recoveryRef) props.recoveryRef.current = recovery
+  }
+  const hold = (recovery: WizardRecovery, plan: TriggerPlan | null) => {
+    remember(recovery)
+    setStep({ at: 'pending', recovery, plan })
   }
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState<WizardCategory>('popular')
@@ -152,18 +158,29 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
 
   const backToCatalog = (notice: string | null = null) => {
     connection.drop()
+    remember(null)
     setStep({ at: 'pick', notice })
   }
   /** Back to the catalog with nothing left of what was chosen before. */
   const startOver = (notice: string | null) => {
-    setRecovery(null)
     backToCatalog(notice)
     setSearch('')
     followedKeeper.current = preferredKeeper
     setTarget(defaultTarget(keepers, groups, preferredKeeper))
     setTargetPicked(false)
   }
-  useEpochAdvance(sessionEpoch.value, () => startOver(null))
+  const forgetPlan = () => {
+    startOver(null)
+    setStep(restore())
+  }
+  useEpochAdvance(sessionEpoch.value, forgetPlan)
+  useForgetOnPageHide(() => {
+    if (step.at === 'pending' || step.at === 'observed' || connection.inFlight()) forgetPlan()
+  })
+  const dismiss = (notice: string | null = null) => {
+    keepTriggerTicket(triggerTicketKey(), null)
+    startOver(notice)
+  }
 
   const targetListed = targetIsListed(target, keepers, groups)
   const patchReady = target.kind === 'none' || (wirePatch?.kind !== 'loading' && wirePatch?.kind !== 'unavailable')
@@ -178,16 +195,21 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       || (checked.value.installation?.sourcePath ?? null) !== resume.sourcePath)) {
       return { message: '이전 요청과 같은 파일과 트리거 ID를 선택하세요.', advanced: true }
     }
+    return submit({ checked: checked.value, target, patch: wirePatch, epoch: currentSessionEpoch() }, undefined, resume)
+  }
+
+  const submit = async (plan: TriggerPlan, observed?: ObservedTrigger, resume?: WriteTicket): Promise<WizardRefusal | null> => {
     let refusal: WizardRefusal | null = null
-    await connection.run(draft.choice.id, async (wanted) => {
+    await connection.run(plan.checked.draft.choice.id, async (wanted) => {
       const epoch = currentSessionEpoch()
       const ticketKey = triggerTicketKey()
-      const recovery = (pending: PendingTrigger, refreshId?: number): WizardRecovery => ({
-        at: 'pending', pending, target, epoch,
-        checked: { spec: checked.value.spec, webhookId: checked.value.webhookId, choice: draft.choice, port: draft.port },
-        notice: pending.notice, canRetry: false, refreshId,
+      const { checked } = plan
+      const recovery = (pending: PendingTrigger): WizardRecovery => ({
+        pending, target: plan.target, epoch,
+        checked: { spec: checked.spec, webhookId: checked.webhookId, choice: checked.draft.choice, port: checked.draft.port },
+        notice: pending.notice, canRetry: false,
       })
-      const result = await connectTrigger(checked.value, target, {
+      const result = await connectTrigger(plan, {
         epoch,
         wanted,
         say: setStage,
@@ -199,9 +221,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             refusal = { message: '파일이 바뀌었습니다. 원래 요청의 저장 결과를 다시 확인하세요.', advanced: false }
             return false
           }
-          const ticket = ticketKey === null ? null : await makeTriggerTicket(pending, checked.value)
+          const ticket = ticketKey === null ? null : await makeTriggerTicket(pending, checked)
           if (!wanted() || ticketKey !== triggerTicketKey()) return false
-          if (props.recoveryRef) props.recoveryRef.current = recovery(pending)
+          remember(recovery(pending))
           keepTriggerTicket(ticketKey, ticket)
           return true
         },
@@ -212,29 +234,31 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           patch: latest.current.props.wirePatch,
           wireCable: latest.current.props.onWireCable,
         }),
-      })
+      }, observed)
       switch (result.kind) {
         case 'dropped':
           // The module is saved, even if the wizard is gone. The rack around it has to show it.
           if (result.saved && isEpochCurrent(epoch)) refresh()
           return
         case 'refused':
-          if (!resume) clearRecovery(ticketKey)
+          if (!resume) {
+            remember(null)
+            keepTriggerTicket(ticketKey, null)
+          }
           refusal = result.refusal
           if (result.reread) refresh()
           return
         case 'start_over':
-          clearRecovery(ticketKey)
-          startOver(result.notice)
+          dismiss(result.notice)
           refresh()
           return
-        case 'pending': {
-          const readId = refresh()
-          setRecovery(recovery(result, typeof readId === 'number' ? readId : undefined))
+        case 'pending':
+          hold(recovery(result), plan)
+          refresh()
           return
-        }
         case 'connected':
-          clearRecovery(ticketKey)
+          remember(null)
+          keepTriggerTicket(ticketKey, null)
           finish(result.completion, result.held)
       }
     })
@@ -340,7 +364,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           setStep({ ...step, notice, canRestart: result === 'not_applied' })
           return
         }
-        clearRecovery(key)
+        keepTriggerTicket(key, null)
         latest.current.props.onSelectInstallation(ticket.installationId)
         const choice = WIZARD_TRIGGER_CHOICES.find(item => item.id === ticket.choiceId)
         setStep({ at: 'observed', installationId: ticket.installationId, bindingId: ticket.bindingId,
@@ -365,8 +389,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           <div className="pb-wiz-foot">
             <button type="button" className="pb-btn pb-btn--sm pb-btn--quiet" disabled=${busy}
               onClick=${() => {
-                clearRecovery(triggerTicketKey())
-                startOver('확인 기록을 닫았습니다. 새 트리거를 만들기 전에 기존 모듈을 확인하세요.')
+                dismiss('확인 기록을 닫았습니다. 새 트리거를 만들기 전에 기존 모듈을 확인하세요.')
               }}>확인 기록 닫기</button>
             ${step.canRestart && ticket.choiceId && html`
               <button type="button" className="pb-btn pb-btn--sm" disabled=${busy}
@@ -380,72 +403,93 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     }
 
     case 'pending': {
-      const { pending, checked } = step
+      const { recovery, plan } = step
+      const { pending, checked } = recovery
       const check = () => connection.run(checked.choice.id, async (wanted) => {
-        const epoch = currentSessionEpoch()
-        const observed = await observePendingTrigger(pending, checked, latest.current.inventory, step.refreshId)
-        if (!wanted() || !isEpochCurrent(epoch)) return
-        if (observed !== 'observed') {
-          if (observed === 'unknown') {
-            const readId = refresh()
-            setRecovery({
-              ...step, canRetry: false,
-              refreshId: typeof readId === 'number' ? readId : step.refreshId,
-              notice: '현재 선언을 읽지 못했습니다. 목록을 다시 불러온 뒤 확인하세요.',
-            })
-          } else {
-            setRecovery({
-              ...step, canRetry: observed === 'not_applied',
-              notice: observed === 'not_applied'
-                ? '최초 요청이 반영된 선언을 찾지 못했습니다. 같은 파일에 원래 설정을 다시 저장할 수 있습니다.'
-                : '현재 선언이 요청한 내용과 다릅니다. 기존 모듈 설정에서 내용을 확인하세요.',
-            })
-          }
+        if (!isEpochCurrent(recovery.epoch)) return
+        const observation = await observePendingTrigger(pending, checked, latest.current.inventory)
+        if (!wanted()) return
+        if (observation.kind === 'observed') {
+          latest.current.props.onSelectInstallation(pending.installationId)
+          remember({ ...recovery, canRetry: false })
+          setStep({
+            at: 'observed', installationId: pending.installationId, bindingId: checked.webhookId,
+            tab: checked.choice.signalKind === undefined ? 'webhooks' : 'signals',
+            ...(plan && { continuation: { plan, observation: observation.trigger } }),
+          })
           return
         }
-        clearRecovery(triggerTicketKey())
-        latest.current.props.onSelectInstallation(pending.installationId)
-        setStep({
-          at: 'observed', installationId: pending.installationId, bindingId: checked.webhookId,
-          tab: checked.choice.signalKind === undefined ? 'webhooks' : 'signals',
-        })
+        const notice = observation.kind === 'unknown'
+          ? '현재 파일을 읽지 못했습니다. 잠시 후 같은 선언을 다시 확인하세요.'
+          : observation.kind === 'changed'
+            ? '현재 선언이 요청한 내용과 다릅니다. 기존 모듈 설정에서 내용을 확인하세요.'
+            : '요청한 설정이 반영되지 않았습니다. 원래 파일과 입력으로 다시 저장할 수 있습니다.'
+        hold({ ...recovery, canRetry: observation.kind === 'not_applied', notice }, plan)
+        refresh()
       })
       const retry = () => connection.run(checked.choice.id, async (wanted) => {
-        setRecovery({ ...step, canRetry: false })
+        if (!recovery.canRetry || !isEpochCurrent(recovery.epoch)) return
+        hold({ ...recovery, canRetry: false }, plan)
         const notice = await retryPendingTrigger(pending)
         if (!wanted()) return
-        const readId = refresh()
-        setRecovery({
-          ...step, notice, canRetry: false,
-          refreshId: typeof readId === 'number' ? readId : step.refreshId,
-        })
+        hold({ ...recovery, notice, canRetry: false }, plan)
+        refresh()
       })
       return html`
-        <section data-testid="pb-wiz-pending">
-          <p role="status">${step.notice}</p>
-          <p>${pending.installationId} / ${checked.webhookId}</p>
-          ${step.canRetry && html`
-            <p>${checked.choice.shortLabel} · ${checked.port}
-              ${step.target.kind === 'keeper' ? step.target.name
-                : step.target.kind === 'group' ? step.target.id : '나중에 연결'}
-            </p>
-            <button type="button" disabled=${busy} onClick=${() => void retry()}>같은 파일에 다시 저장</button>
-          `}
-          <button type="button" disabled=${busy} onClick=${() => void check()}>저장한 선언 확인</button>
+        <section className="pb-wiz" data-testid="pb-wiz-pending">
+          <${WizardSteps} current=${2} />
+          <strong>${pending.installationId} / ${checked.webhookId}</strong>
+          <div className="pb-wiz-status-banner" data-tone="warn" role="status">${recovery.notice}</div>
+          <p className="pb-wiz-hint">${checked.choice.shortLabel} · ${checked.port} ·
+            ${recovery.target.kind === 'keeper' ? recovery.target.name
+              : recovery.target.kind === 'group' ? recovery.target.id : '나중에 연결'}
+          </p>
+          <p className="pb-wiz-hint">선언 확인은 원문과 연결만 읽습니다. 키 등록과 배선은 실행하지 않습니다.</p>
+          <div className="pb-wiz-foot">
+            <button type="button" className="pb-btn pb-btn--sm pb-btn--quiet" disabled=${busy}
+              onClick=${() => dismiss('입력한 초안과 키를 지웠습니다. 이미 저장된 파일은 모듈에서 확인하세요.')}>초안 닫기</button>
+            ${recovery.canRetry && html`
+              <button type="button" className="pb-btn pb-btn--sm" disabled=${busy}
+                onClick=${() => void retry()}>같은 파일에 다시 저장</button>
+            `}
+            <button type="button" className="pb-btn pb-btn--sm pb-btn--primary" disabled=${busy}
+              onClick=${() => void check()}>저장한 선언 확인</button>
+          </div>
         </section>
       `
     }
-    case 'observed':
+    case 'observed': {
+      const { continuation, tab } = step
+      const target = continuation?.plan.target
+      const destination = target?.kind === 'keeper' ? '@' + target.name
+        : target?.kind === 'group' ? target.id : '나중에 연결'
       return html`
-        <section data-testid="pb-wiz-observed">
-          <p role="status">${step.installationId} / ${step.bindingId} 선언을 확인했습니다.</p>
-          <p>이 모듈에서 서명 키와 Patchbay 연결을 확인하세요.</p>
-          ${props.onOpenAdvancedTab && html`
-            <button type="button" onClick=${() => props.onOpenAdvancedTab?.(step.tab)}>기존 트리거 설정 열기</button>
+        <section className="pb-wiz" data-testid="pb-wiz-observed">
+          <${WizardSteps} current=${2} />
+          <strong role="status">${step.installationId} / ${step.bindingId} 선언을 확인했습니다.</strong>
+          ${continuation && html`
+            <span>${continuation.observation.file.fileName} · ${continuation.observation.pending.runId}
+              · ${continuation.plan.checked.draft.port} · ${destination}</span>
           `}
-          <button type="button" onClick=${() => backToCatalog()}>트리거 목록</button>
+          <p className="pb-wiz-hint">${continuation
+            ? '이어가면 같은 원문과 버전으로 저장을 확인하고, 키가 비어 있을 때만 입력한 키를 등록합니다. 선택한 패치와 대상이 그대로면 케이블도 연결합니다.'
+            : '화면을 떠날 때 입력한 키를 지웠습니다. 기존 트리거 설정에서 키와 배선을 확인하세요.'}</p>
+          <div className="pb-wiz-foot">
+            <button type="button" className="pb-btn pb-btn--sm pb-btn--quiet" disabled=${busy}
+              onClick=${() => dismiss()}>트리거 목록</button>
+            ${props.onOpenAdvancedTab && html`
+              <button type="button" className="pb-btn pb-btn--sm" disabled=${busy}
+                onClick=${() => { dismiss(); props.onOpenAdvancedTab?.(tab) }}>기존 트리거 설정 열기</button>
+            `}
+            ${continuation && html`
+              <button type="button" className="pb-btn pb-btn--sm pb-btn--primary" disabled=${busy}
+                onClick=${() => void submit(continuation.plan, continuation.observation)}>${busy ? stage : '기존 설정으로 이어가기'}</button>
+            `}
+          </div>
         </section>
       `
+    }
+
     case 'done':
       return html`
         <${WizardDone}

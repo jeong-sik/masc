@@ -894,12 +894,19 @@ describe('workspaces/knowledge', () => {
     await act(async () => { fireEvent.click(resumeBtn) })
     expect(actPosts[0]).toEqual({ url: '/api/v1/keepers/sangsu/memory/act', body: { action: 'resume' } })
 
+    // This POST succeeds. The manual GraphQL read resolves with a failed observation.
+    worldAvailable = false
     const adoptBtn = await within(container).findByRole('button', { name: '지금 파일 그대로 쓰기' })
     await act(async () => { fireEvent.click(adoptBtn) })
     expect(actPosts[1]).toEqual({
       url: '/api/v1/keepers/sangsu/memory/act',
       body: { action: 'adopt', observed: 'snapsha999' },
     })
+    await vi.waitFor(() => expect(within(container).getAllByRole('alert').some(
+      node => node.textContent?.includes('복구 작업은 처리됐지만 상태를 다시 읽지 못했습니다.'),
+    )).toBe(true))
+    expect(within(container).queryByRole('button', { name: '지금 파일 그대로 쓰기' })).toBeNull()
+    expect(actPosts).toHaveLength(2)
   })
 
   it('keeps Wiki filters and links compact and shares the Memory time window', async () => {

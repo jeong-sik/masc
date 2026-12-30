@@ -12,7 +12,7 @@ import { html } from '../../lib/html'
 import {
   buildMemoryRecoveryPayload, type MemoryRecoveryAct, type MemoryRecoveryActPayload,
 } from '../../lib/memory-recovery'
-import { isRecord } from '../../lib/type-guards'
+import { isCount, isNonBlank, isRecord } from '../../lib/type-guards'
 import { pushShellToast } from '../../shell/shell-state'
 import { say } from '../models/words'
 import './knowledge.css'
@@ -53,33 +53,54 @@ const REFUSALS: ReadonlyMap<string, BilingualCopy> = new Map([
   ['turn_log_unread', { ko: '대화 기록을 읽지 못했습니다. 바뀐 것은 없습니다.', en: 'The turn log could not be read. Nothing changed.' }],
   ['not_the_head', { ko: '지금 막힌 곳이 아닙니다.', en: 'That is not where it is stuck now.' }],
   ['not_the_faulted_line', { ko: '지금 막힌 줄이 아닙니다.', en: 'That is not the line it is stuck at now.' }],
-  ['turn_log_stopped_on_line', { ko: '대화 기록 파일도 이 줄에서 멈춰 있어 건너뛸 수 없습니다. 서버를 멈추고 그 파일을 지운 뒤, 서버를 켜고 대화를 처음부터 다시 읽게 하세요.', en: 'The turn log itself is stuck at this line, so it cannot be skipped. Stop the server, delete that file, start the server, then read the conversation again from the start.' }],
+  ['turn_log_stopped_on_line', { ko: '대화 기록도 이 줄에서 멈춰 건너뛸 수 없습니다. 대화 기록을 먼저 복구하세요.', en: 'The turn log stopped at this line too. Recover the log before trying to skip this line.' }],
   ['content_unread', { ko: '필요한 파일을 읽지 못했습니다. 바뀐 것은 없습니다.', en: 'A file it needs could not be read. Nothing changed.' }],
   ['keeper_not_registered', { ko: '이 Keeper가 돌고 있지 않습니다.', en: 'This Keeper is not running.' }],
   ['no_writer_in_process', { ko: '이 서버는 기억 정리를 돌리지 않습니다.', en: 'This server does not run this job.' }],
 ])
 
-function refusalWords(error: ApiError): string {
-  const body = isRecord(error.body) ? error.body : {}
-  if (error.code === 'store_stopped' && typeof body.stopped === 'string') return stopWords(body.stopped)
-  const words = REFUSALS.get(error.code ?? '')
-  if (words === undefined) return error.message
-  const now = error.code === 'not_the_head' && isRecord(body.now) ? body.now : null
-  if (now === null) return resolveCopy(words)
-  const item = 'store' in now ? ` · ${String(now.store)} ${String(now.at)}` : ''
-  return `${resolveCopy(words)} ${say('지금은', 'It is at')} ${String(now.turn_log)} · ${say('줄', 'line')} ${String(now.line)}${item}`
+function unconfirmed(): string {
+  return say('복구 결과를 확인하지 못했습니다. 다시 실행하기 전에 기록기 상태를 확인하세요.',
+    'Recovery could not be confirmed. Check the writer before submitting again.')
 }
 
-/** How the memory stands once the server has taken an act. An act it took can leave it stopped again. */
-type After = { readonly kind: 'going' } | { readonly kind: 'no_keeper' } | { readonly kind: 'stopped'; readonly reason: string }
+function refusalWords(error: ApiError, keeper: string, action: MemoryRecoveryAct): string {
+  const body = error.body
+  if (error.status === 401 || error.status === 403) return error.message
+  if (!isRecord(body) || body.ok !== false || 'store' in body) return unconfirmed()
+  if (error.status === 400 && body.code === 'invalid_request' && isNonBlank(body.error)
+    && !('keeper' in body) && !('action' in body)) return body.error
+  if (body.keeper !== keeper || body.action !== action || 'error' in body
+    || !isNonBlank(body.code) || body.code !== error.code) return unconfirmed()
+  if (body.code === 'no_writer_in_process') {
+    if (error.status !== 503 || 'stopped' in body) return unconfirmed()
+  } else if (error.status !== 409) return unconfirmed()
+  if (body.code === 'store_stopped') return isNonBlank(body.stopped) ? stopWords(body.stopped) : unconfirmed()
+  const words = REFUSALS.get(body.code)
+  if (words === undefined) return unconfirmed()
+  const now = body.now
+  if (body.code !== 'not_the_head' || !isRecord(now) || !isNonBlank(now.turn_log) || !isCount(now.line)) return resolveCopy(words)
+  const position = `${now.turn_log} · ${say('줄', 'line')} ${now.line}`
+  const at = now.kind === 'head_item' && isNonBlank(now.store) && isCount(now.at)
+    ? `${position} · ${now.store} ${now.at}`
+    : now.kind === 'unreadable_unit' ? position : null
+  return at === null ? resolveCopy(words) : `${resolveCopy(words)} ${say('지금은', 'It is at')} ${at}`
+}
 
-function decodeAfter(raw: unknown, keeper: string, action: MemoryRecoveryAct): After {
-  if (isRecord(raw) && raw.ok === true && raw.keeper === keeper && raw.action === action) {
-    if (raw.store === 'open' || raw.store === 'booting') return { kind: 'going' }
-    if (raw.store === 'no_writer') return { kind: 'no_keeper' }
-    if (raw.store === 'stopped' && typeof raw.stopped === 'string') return { kind: 'stopped', reason: raw.stopped }
+/** Applying an act and observing an open writer are separate results. */
+type After =
+  | { readonly kind: 'open' | 'booting' | 'no_writer' }
+  | { readonly kind: 'stopped'; readonly reason: string }
+
+function decodeAfter(raw: unknown, status: number, keeper: string, action: MemoryRecoveryAct): After {
+  if (status === 200 && isRecord(raw) && raw.ok === true && raw.keeper === keeper && raw.action === action) {
+    const fields = ['ok', 'keeper', 'action', 'store']
+    if (raw.store === 'stopped') fields.push('stopped', 'expected_snapshot', 'observed_snapshot', 'raised')
+    if (!Object.keys(raw).every(key => fields.includes(key))) throw new Error(unconfirmed())
+    if (raw.store === 'open' || raw.store === 'booting' || raw.store === 'no_writer') return { kind: raw.store }
+    if (raw.store === 'stopped' && isNonBlank(raw.stopped)) return { kind: 'stopped', reason: raw.stopped }
   }
-  throw new Error(say('서버의 답을 읽지 못해 어떻게 되었는지 모릅니다.', 'The answer could not be read, so what became of it is not known.'))
+  throw new Error(unconfirmed())
 }
 
 function actWords(act: MemoryRecoveryAct): BilingualCopy {
@@ -135,7 +156,8 @@ export interface MemoryActs {
 /** One act at a time. The component that holds this is remounted for each session, so nothing of one is sent or shown in the next. */
 export function useMemoryActs({ canAct, onActed }: {
   readonly canAct: (session: AuthSession) => boolean
-  readonly onActed: () => Promise<unknown>
+  /** True only when the writer read returned fresh data. Cache reads can resolve with a failure. */
+  readonly onActed: () => Promise<boolean>
 }): MemoryActs {
   const epoch = sessionEpoch.value
   const [asked, setAsked] = useState<Asked | null>(null)
@@ -147,27 +169,39 @@ export function useMemoryActs({ canAct, onActed }: {
     const act = actWords(payload.action)
     setRefusal(null)
     const sent = await apiMutate<After>('POST', `/api/v1/keepers/${encodeURIComponent(keeper)}/memory/act`, payload, {
-      decode: (raw) => decodeAfter(raw, keeper, payload.action),
+      decode: (raw, status) => decodeAfter(raw, status, keeper, payload.action),
     })
     if (!isEpochCurrent(epoch)) return
     if (!sent.ok) {
-      setRefusal(`${keeper} · ${resolveCopy(act)}: ${refusalWords(sent.error)}`)
+      setRefusal(`${keeper} · ${resolveCopy(act)}: ${refusalWords(sent.error, keeper, payload.action)}`)
       return
     }
     setAsked(null)
     const after = sent.value
+    const restored = await Promise.resolve().then(onActed).catch(() => false)
+    if (!isEpochCurrent(epoch)) return
+    const missed = say('복구 작업은 처리됐지만 상태를 다시 읽지 못했습니다.', 'The recovery was applied but the writer could not be reloaded.')
+    if (!restored) {
+      const message = `${keeper} · ${missed}`
+      // Losing the read can remove this Keeper's panel from the page.
+      pushShellToast(message, 'warning')
+      setRefusal(after.kind === 'stopped' ? `${message} ${stopWords(after.reason)}` : message)
+      return
+    }
     switch (after.kind) {
-      case 'going':
-        pushShellToast(say(`${keeper} · 기억 정리를 다시 시작했습니다.`, `${keeper}: started the memory job again.`), 'success')
+      case 'open':
+        pushShellToast(say(`${keeper} 기억 기록기가 열렸습니다.`, `${keeper} memory writer is open.`), 'success')
         break
-      case 'no_keeper':
-        setRefusal(`${keeper} · ${resolveCopy(act)}: ${say('그 사이 이 Keeper가 멈췄습니다.', 'This Keeper stopped meanwhile.')}`)
+      case 'booting':
+        pushShellToast(say(`${keeper} 기억 기록기가 시작 중입니다.`, `${keeper} memory writer is starting.`), 'info')
+        break
+      case 'no_writer':
+        setRefusal(`${keeper} · ${resolveCopy(act)} · ${say('작업 후 활성 기억 기록기가 없습니다.', 'There is no active memory writer after the operation.')}`)
         break
       case 'stopped':
         setRefusal(`${keeper} · ${resolveCopy(act)}: ${say('했지만 다시 멈췄습니다.', 'Done, but it stopped again.')} ${stopWords(after.reason)}`)
         break
     }
-    await onActed()
   }
 
   const send = async (keeper: string, payload: MemoryRecoveryActPayload) => {

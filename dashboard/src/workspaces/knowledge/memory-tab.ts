@@ -581,9 +581,10 @@ function MemoryJobs() {
         <${CuratorStatus} />
       <//>
       ${world.kind === 'value' && html`
-        <${MemoryJobState} writers=${world.data.world.writers} onActed=${() => {
+        <${MemoryJobState} writers=${world.data.world.writers} fresh=${!world.stale && !world.refreshError} onActed=${async () => {
           resourceCache.invalidateTopics(['memory', ...WORLD_MEMORY_TOPICS])
-          return loadWorld('manual')
+          const read = await loadWorld('manual')
+          return read?.kind === 'value' && !read.stale && !read.refreshError
         }} />
       `}
       <${ReadState} reads=${[{ label: 'Keeper별 기억 정리', observation: world, late }]}

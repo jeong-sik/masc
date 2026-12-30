@@ -14,7 +14,7 @@ const keeper = (name: string, over: Partial<LibrarianWriterRow> = {}): Librarian
 })
 
 const sent = vi.fn<(url: string, body: unknown) => Response>()
-const onActed = vi.fn(() => Promise.resolve())
+const onActed = vi.fn(() => Promise.resolve(true))
 
 beforeEach(() => {
   authSession.value = makeSignedInSession({ role: 'admin' })
@@ -32,7 +32,7 @@ afterEach(() => {
 /** The rows of the table in the order they are drawn, without the head. */
 function show(...keepers: readonly LibrarianWriterRow[]) {
   const writers: LibrarianWriters = { errorCount: 0, warnCount: 0, keepers }
-  render(html`<${MemoryJobState} writers=${writers} onActed=${onActed} />`)
+  render(html`<${MemoryJobState} writers=${writers} fresh=${true} onActed=${onActed} />`)
   return screen.getAllByRole('row').slice(1)
 }
 
@@ -72,7 +72,7 @@ it('asks for what an act has to name, and sends that for the Keeper of the row',
 })
 
 it('keeps the form and says why when the server refuses', async () => {
-  sent.mockImplementation(() => Response.json({ ok: false, code: 'not_the_faulted_line' }, { status: 409 }))
+  sent.mockImplementation(() => Response.json({ ok: false, keeper: 'stuck', action: 'skip_line', code: 'not_the_faulted_line' }, { status: 409 }))
   const [row] = show(keeper('stuck', { state: 'resting', availableActs: ['skip_line'] }))
   fireEvent.click(row!.querySelector('.kn-actions button')!)
   const form = document.querySelector('form')!

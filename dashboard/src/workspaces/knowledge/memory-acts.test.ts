@@ -4,11 +4,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, canManageWorkspaceContent, resetAuthStateForTests } from '../../core/auth'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { dismissShellToast, shellToasts } from '../../shell/shell-state'
 import { memoryActAnswer } from '../../test-support/memory-act'
 import { MemoryActButtons, MemoryActPanel, useMemoryActs, type MemoryActTarget } from './memory-acts'
 
 const sent = vi.fn<(url: string, body: unknown) => Response>()
-const onActed = vi.fn(() => Promise.resolve())
+const onActed = vi.fn(() => Promise.resolve(true))
 
 function Stuck({ target }: { readonly target: MemoryActTarget }) {
   const acts = useMemoryActs({ canAct: canManageWorkspaceContent, onActed })
@@ -38,6 +39,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  for (const toast of shellToasts.peek()) dismissShellToast(toast.id)
   vi.unstubAllGlobals()
   resetAuthStateForTests()
 })
@@ -75,9 +77,73 @@ it('sends one POST for two submissions in one turn and accepts a correction afte
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
+it.each([
+  ['open', 'success'],
+  ['booting', 'info'],
+] as const)('reports the actual %s state after applying recovery', async (store, tone) => {
+  sent.mockImplementation((url, body) => Response.json(memoryActAnswer(url, body, { store })))
+  choose({ keeper: 'moon', acts: ['resume'], file: { kind: 'not_read' } })
+  await waitFor(() => expect(onActed).toHaveBeenCalledOnce())
+  expect(shellToasts.peek().map(t => t.tone)).toEqual([tone])
+  expect(sent).toHaveBeenCalledOnce()
+})
+
+it('refreshes after the writer disappeared without reporting a successful restart', async () => {
+  sent.mockImplementation((url, body) => Response.json(memoryActAnswer(url, body, { store: 'no_writer' })))
+  choose({ keeper: 'moon', acts: ['resume'], file: { kind: 'not_read' } })
+  await screen.findByRole('alert')
+  expect(onActed).toHaveBeenCalledOnce()
+  expect(shellToasts.peek().some(t => t.tone === 'success')).toBe(false)
+})
+
+it.each([
+  { status: 202, replace: {} },
+  { status: 200, replace: { keeper: 'other' } },
+  { status: 200, replace: { action: 'resume' } },
+  { status: 200, replace: { ok: false } },
+  { status: 200, replace: { store: 'stopped', stopped: ' ' } },
+  { status: 200, replace: { stopped: 'store_stopped_raised' } },
+  { status: 200, replace: { code: 'snapshot_mismatch' } },
+])('keeps the requested action and argument after an unconfirmed receipt %j', async ({ status, replace }) => {
+  sent.mockImplementation((url, body) => Response.json({
+    ...memoryActAnswer(url, body, { store: 'open' }), ...replace,
+  }, { status }))
+  choose({ keeper: 'moon', acts: ['adopt'], file: { kind: 'not_read' } })
+  fill({ observed: 'abcd' })
+  await screen.findByRole('alert')
+  expect(screen.getByDisplayValue('abcd')).toBeTruthy()
+  expect(onActed).not.toHaveBeenCalled()
+  expect(shellToasts.peek()).toHaveLength(0)
+  expect(sent).toHaveBeenCalledOnce()
+})
+
+it('never shows the turn log of a refusal for another Keeper', async () => {
+  sent.mockImplementation(() => Response.json({
+    ok: false, keeper: 'other', action: 'skip_item', code: 'not_the_head',
+    now: { kind: 'unreadable_unit', turn_log: 'unrelated', line: 42 },
+  }, { status: 409 }))
+  choose({ keeper: 'moon', acts: ['skip_item'], file: { kind: 'not_read' } })
+  fill({ turnLog: 'my-log', line: '12' })
+  expect((await screen.findByRole('alert')).textContent).not.toContain('unrelated')
+  expect(screen.getByDisplayValue('my-log')).toBeTruthy()
+  expect(onActed).not.toHaveBeenCalled()
+})
+
+it('distinguishes a confirmed recovery from failure to reload and never submits it again', async () => {
+  sent.mockImplementation((url, body) => Response.json(memoryActAnswer(url, body, { store: 'open' })))
+  onActed.mockRejectedValueOnce(new Error('offline'))
+  choose({ keeper: 'moon', acts: ['adopt'], file: { kind: 'not_read' } })
+  fill({ observed: 'abcd' })
+  await screen.findByRole('alert')
+  expect(document.querySelector('form')).toBeNull()
+  expect(shellToasts.peek().map(t => t.tone)).toEqual(['warning'])
+  expect(sent).toHaveBeenCalledOnce()
+  expect(onActed).toHaveBeenCalledOnce()
+})
+
 it('keeps a direct act busy until the new list of available acts arrives', async () => {
   let finish!: () => void
-  const refresh = new Promise<void>(resolve => { finish = resolve })
+  const refresh = new Promise<boolean>(resolve => { finish = () => resolve(true) })
   onActed.mockReturnValueOnce(refresh)
   sent.mockImplementation((url, body) => Response.json(memoryActAnswer(url, body, { store: 'open' })))
   const target: MemoryActTarget = { keeper: 'moon', acts: ['resume'], file: { kind: 'not_read' } }

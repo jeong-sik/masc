@@ -366,7 +366,18 @@ let test_the_declaration_edit_answers_a_text () =
       if not (Sys.file_exists path) then (make_directory (Filename.dirname path); Unix.mkdir path 0o700) in
     make_directory directory;
     let file = Filename.concat directory "consumer.toml" in
+    let lookup = "/api/v1/lane-addons/declaration?file_name=consumer.toml" in
+    let absent, refusal = call lookup in
+    check int "an unpublished name has an HTTP absence result" 404 absent;
+    check string "absence is a declaration error" "not_found" (text "code" refusal);
+    check int "a worker cannot inspect a missing name" 403 (fst (call ~headers:worker lookup));
     Out_channel.with_open_bin file (fun channel -> output_string channel declaration);
+    let found, document = call lookup in
+    check int "a file waiting for its package is visible by name" 200 found;
+    check string "the server resolved the direct path" file (text "source_path" document);
+    check string "the operator can compare the exact bytes" declaration (text "source_text" document);
+    check int "a worker cannot inspect an existing name" 403 (fst (call ~headers:worker lookup));
+    check int "ambiguous HTTP query refused" 400 (fst (call (lookup ^ "&file_name=consumer.toml")));
     let request source_text kind fields =
       `Assoc [ "source_text", `String source_text
              ; "change", `Assoc ([ "kind", `String kind; "source_id", `String "first" ] @ fields) ] in

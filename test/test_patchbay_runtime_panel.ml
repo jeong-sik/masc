@@ -237,6 +237,14 @@ let test_only_public_output_crosses_an_external_cable () =
          | Ok prompt -> Alcotest.(check string) "no private input or error flows into another run"
                           ("Next\n\n" ^ expected) prompt
          | Error _ -> Alcotest.fail "the next flow can read the output");
+        let wrong_port = if fact = S.Panel_settled then S.Panel_degraded else S.Panel_settled in
+        List.iter (fun other ->
+          match Brief.read ~config ~headline:"Next" ~event:other pointer [] with
+          | Error {cause=Brief.Record_unreadable; _} -> ()
+          | _ -> Alcotest.fail "another event may not claim these bytes")
+          [ {event with subject_key="other"}; {event with fact=wrong_port};
+            {event with event_id="unrelated"}; {event with source=FC.Mod_panel (slug "other")};
+            {event with refs=[pointer;pointer]} ];
         (match ES.read_terminal ~masc_dir:(Workspace.masc_dir config) ~run_id:pointer.id
                  ~expected_digest:pointer.revision_digest () with
          | Ok {record={body=ES.Run_evidence evidence; _}; _} ->

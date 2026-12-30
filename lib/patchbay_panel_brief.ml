@@ -170,6 +170,26 @@ let board_cause ~(pointer : FC.payload_ref) = function
         (Board.show_board_read_error error);
       Record_unreadable
 
+let panel_result ~masc_dir (event:Patchbay_signal.trigger_envelope) (pointer:FC.payload_ref) =
+  let module R = Patchbay_panel_receipt in
+  let open Result.Syntax in
+  let* preset_slug, port =
+    match event.source, event.fact, event.refs with
+    | FC.Mod_panel slug, Patchbay_signal.Panel_settled, [ref_] when ref_ = pointer ->
+        Ok (FC.slug_to_string slug, R.Emit_settled)
+    | FC.Mod_panel slug, Patchbay_signal.Panel_degraded, [ref_] when ref_ = pointer ->
+        Ok (FC.slug_to_string slug, R.Emit_degraded)
+    | _ -> Error "the event does not identify a single model flow result"
+  in
+  let* receipt = R.read_receipt ~masc_dir ~request_id:pointer.id in
+  match receipt with
+  | None -> Ok None
+  | Some receipt ->
+      let* body = R.delivery_body ~masc_dir ~receipt ~event_id:event.event_id
+          ~preset_slug ~subject_key:event.subject_key ~port ~expected_digest:pointer.revision_digest in
+      let+ answer = Panel_evidence_store.selected_text body in
+      Some answer
+
 let read_pointer ~(config : Workspace.config) ~rejection
     ~(event : Patchbay_signal.trigger_envelope) (pointer : FC.payload_ref) :
     (part, cause) result =
@@ -203,21 +223,11 @@ let read_pointer ~(config : Workspace.config) ~rejection
           | Error error -> Error (board_cause ~pointer error)
           | Ok comments -> Ok (Text (post_text ~post_id post comments))))
   | FC.Panel_run_ref -> (
-      match
-        Panel_evidence_store.read_terminal_opt
-          ~masc_dir:(Workspace.masc_dir config) ~run_id:pointer.id
-          ~expected_digest:pointer.revision_digest ()
-      with
-      | Ok (Some stored) -> (
-          match Panel_evidence_store.selected_text stored.record.body with
-          | Ok answer -> Ok (Text answer)
-          | Error detail ->
-              Log.Keeper.warn "patchbay_panel_brief: invalid output %s: %s" pointer.id detail;
-              Error Record_unreadable)
+      match panel_result ~masc_dir:(Workspace.masc_dir config) event pointer with
+      | Ok (Some answer) -> Ok (Text answer)
       | Ok None -> Error Record_absent
       | Error detail ->
-          Log.Keeper.warn "patchbay_panel_brief: panel run %s not read: %s"
-            pointer.id detail;
+          Log.Keeper.warn "patchbay_panel_brief: panel run %s not read: %s" pointer.id detail;
           Error Record_unreadable)
   (* A signed webhook's event points at the body it received. An output an
      Add-on committed and an action it finished point at a record of the

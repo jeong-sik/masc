@@ -21,7 +21,7 @@
 
 (** Publishes the end of a deliberation to the patch that asked. [happened_at]
     is when the end was recorded, as the receipt holds it. [outcome] is what
-    it concluded ({!Panel_evidence_store.read_delivery_text}): the Keepers a
+    it concluded ({!Panel_evidence_store.selected_text}): the Keepers a
     cable tells of the end get it with the event. [Error] leaves the receipt
     owing the signal, and {!publish_owed} publishes it again. *)
 type emit =

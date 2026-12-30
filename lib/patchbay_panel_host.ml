@@ -127,12 +127,12 @@ let finished_envelope (owed : FR.pending_emission) =
    and goes with the signal to the Keepers a cable tells: the stored evidence
    also holds the prompts and every panel answer, and no Keeper tool reads a
    run by its id. An outcome that cannot be read leaves the receipt owing. *)
-let publish ~masc_dir ~(emit : emit) (owed : FR.pending_emission) =
+let publish ~masc_dir ~(emit : emit) ~receipt (owed : FR.pending_emission) =
   let* envelope = finished_envelope owed in
-  let* outcome =
-    ES.read_delivery_text ~masc_dir ~run_id:owed.panel_run_id
-      ~expected_digest:owed.evidence_revision_digest
-  in
+  let* body = FR.delivery_body ~masc_dir ~receipt ~event_id:envelope.event_id
+      ~preset_slug:owed.preset_slug ~subject_key:owed.subject_key ~port:owed.port
+      ~expected_digest:owed.evidence_revision_digest in
+  let* outcome = ES.selected_text body in
   let* () = emit ~patch_id:owed.patch_id ~happened_at:owed.ended_at ~outcome envelope in
   let* (_ : FR.receipt) =
     with_ledger (fun () ->
@@ -152,7 +152,7 @@ let publish_receipt ~masc_dir ~emit ~request_id =
            FR.Terminal_pending_emit { port; evidence_revision_digest; ended_at }
        ; _
        } as receipt) ->
-      publish ~masc_dir ~emit
+      publish ~masc_dir ~emit ~receipt
         (owed receipt ~port ~evidence_revision_digest ~ended_at)
 
 let report ~request_id = function

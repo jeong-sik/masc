@@ -65,10 +65,24 @@ export interface WizardDoneProps {
   readonly onStartOver: (notice: string) => void
 }
 
+function keyStatus({ registration, providerKeyPending, choice }: WizardCompletion, label: string) {
+  switch (registration.kind) {
+    case 'replacement_unconfirmed': return '서명 키 교체 결과가 불확실합니다. 아래에서 키 상태를 확인하세요.'
+    case 'occupied': return `${label} 선언을 저장했습니다. 기존 키를 확인하세요.`
+    case 'missing': return `${label} 선언을 저장했습니다. 키를 등록하세요.`
+    case 'retry': return `${label} 선언은 저장했지만 서명 키 등록을 확인하지 못했습니다.`
+    case 'registered':
+      if (providerKeyPending) return `${choice.shortLabel} 수신 주소 생성됨 · 발급된 키 등록 필요`
+      if (registration.replaced) return '새 서명 키를 저장했습니다. 발신자도 같은 키를 쓰는지 확인하세요.'
+      return `${label} 설정과 서명 키를 저장했습니다`
+  }
+}
+
 export function WizardDone(props: WizardDoneProps) {
   const { inventory, onRefresh, completion, held, onChange: change } = props
   const { choice, direction, protocol, endpointPath, registration, providerKeyPending } = completion
   const keyProvisioned = registration.kind === 'registered'
+  const replacing = registration.kind === 'replacement_unconfirmed'
   const receivesWebhook = direction === 'inbound' && choice.source === 'webhook'
   // The wizard step owns the keys. The example retains only the user's opt-in.
   const [fillExample, setFillExample] = useState(false)
@@ -179,15 +193,7 @@ export function WizardDone(props: WizardDoneProps) {
       <div className="pb-wiz-done-banner" data-tone=${keyProvisioned && !providerKeyPending && summary.tone === 'ok' ? 'ok' : 'warn'}>
         <${keyProvisioned && !providerKeyPending ? CheckCircle2 : CircleAlert} size=${18} aria-hidden="true" />
         <div className="pb-wiz-done-copy">
-          <strong role="status">
-            ${registration.kind === 'occupied'
-              ? `${words.label} 선언을 저장했습니다. 기존 키를 확인하세요.`
-              : registration.kind === 'missing' ? `${words.label} 선언을 저장했습니다. 키를 등록하세요.`
-              : !keyProvisioned ? `${words.label} 선언은 저장했지만 서명 키 등록을 확인하지 못했습니다.`
-              : providerKeyPending
-                ? `${choice.shortLabel} 수신 주소 생성됨 · 발급된 키 등록 필요`
-                : `${words.label} 설정과 서명 키를 저장했습니다`}
-          </strong>
+          <strong role="status">${keyStatus(completion, words.label)}</strong>
           <span className="mono">
             모듈 ${completion.installationId} · ID ${completion.bindingId} · 잭 ${completion.patchbayJack}
           </span>
@@ -218,7 +224,7 @@ export function WizardDone(props: WizardDoneProps) {
         </span>
       `}
 
-      ${!keyProvisioned && html`
+      ${!keyProvisioned && !replacing && html`
         <${UnregisteredKey}
           completion=${completion}
           secret=${held.secret}
@@ -279,11 +285,18 @@ export function WizardDone(props: WizardDoneProps) {
           writes=${writes}
           onReplaced=${replaced}
           onForget=${forgetKeys}
+          onUnconfirmed=${() => {
+            // The old key and any remote receipt no longer attest to the current value.
+            // Only the masked input in the replacement form keeps the proposed key.
+            setFillExample(false)
+            remote.forget()
+            change({ registration: { kind: 'replacement_unconfirmed' } }, NO_KEYS)
+          }}
           onKey=${(key: WebhookKey) => {
             setFillExample(false)
             remote.forget()
             change({
-              registration: { kind: 'registered' }, providerKeyPending: false,
+              registration: { kind: 'registered', replaced: true }, providerKeyPending: false,
               wireOutcome: withoutPendingCable(),
             }, { ...held, secret: key })
             onRefresh()

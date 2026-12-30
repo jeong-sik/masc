@@ -487,12 +487,13 @@ export async function connectTrigger(
     registration = { kind: 'occupied', notice: KEY_EXISTS }
   } else if (provisioned.ok) {
     registration = { kind: 'registered' }
-  } else if (provisioned.error.kind === 'decode') {
-    registration = { kind: 'retry', notice: KEY_RECEIPT_UNKNOWN }
   } else {
     const error = provisioned.error
     switch (credentialFailure(error)) {
       case 'ignore': return dropped(true)
+      case 'unconfirmed':
+        registration = { kind: 'retry', notice: KEY_RECEIPT_UNKNOWN }
+        break
       case 'retry':
         registration = { kind: 'retry', notice: error.message }
         break

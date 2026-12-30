@@ -14,7 +14,8 @@ import {
 import type { TriggerDirection } from './patchbay-wizard-draft'
 
 export type KeyRegistration =
-  | { readonly kind: 'registered' }
+  | { readonly kind: 'registered'; readonly replaced?: true }
+  | { readonly kind: 'replacement_unconfirmed' }
   | { readonly kind: 'retry' | 'occupied' | 'missing'; readonly notice: string }
 
 export const KEY_EXISTS = '이미 키가 있습니다. 기존 키를 변경하지 않았습니다. 앞선 요청이 저장한 키이거나 예전 키일 수 있습니다. 값을 모르면 이 화면의 키로 교체하세요.'
@@ -31,11 +32,12 @@ export interface KeyTarget extends WebhookSource {
   readonly secretName: string
 }
 
-type CredentialFailure = 'ignore' | 'retry' | 'edit' | 'reselect'
+type CredentialFailure = 'ignore' | 'unconfirmed' | 'retry' | 'edit' | 'reselect'
 
-/** What the operator can do about a key the server did not take. */
+/** An unusable receipt can follow a successful write to the original binding. */
 export function credentialFailure(error: ApiError): CredentialFailure {
   if (error.kind === 'aborted' || error.kind === 'epoch_stale') return 'ignore'
+  if (error.kind === 'decode') return 'unconfirmed'
   if (error.retryable || error.status === 408 || error.status === 429) return 'retry'
   return error.kind === 'validation' ? 'edit' : 'reselect'
 }

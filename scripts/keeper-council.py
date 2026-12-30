@@ -22,7 +22,7 @@ import masc_base_path
 from masc_operator import LocalOperator
 from mcp_http_wire import sse_data
 from council_evidence import (
-    Submission, encode, final_turn, fusion, measurement, nonempty, operation, packet, read_submission,
+    FusionReceipt, Submission, encode, final_turn, fusion, measurement, nonempty, operation, packet, read_submission,
     recipient_receipt, require, route, slug,
 )
 
@@ -286,7 +286,7 @@ class Case:
         record(self.work / "post.json", encode({"post_id": post_id, "revision": post["authorRevision"]}))
         return {"post_id": post_id, "case_id": self.spec["case_id"]}
 
-    def outcome(self, post_id: str) -> dict | None:
+    def fusion_receipt(self, post_id: str) -> FusionReceipt | None:
         return fusion(self.client.base / ".masc", self.spec, self.wiring["cable"], post_id,
                       nonempty(self.client.user_id), self.body)
 
@@ -307,8 +307,11 @@ class Case:
                     "refusals": len(tuple(self.work.glob("refused-*.json")))}
         post_id = read(self.work / "post.json")["post_id"]
         post = self.thread(post_id)
-        review = self.outcome(post_id)
-        detail = {**info, "post_id": post_id, "fusion": review, "closed": post["closed"],
+        receipt = self.fusion_receipt(post_id)
+        emitted = receipt.emitted if receipt else None
+        review = emitted.report() if emitted else None
+        source = {"run_id": receipt.run_id, "state": receipt.state} if receipt else None
+        detail = {**info, "post_id": post_id, "fusion_receipt": source, "fusion": review, "closed": post["closed"],
                   "comments": post["comments"]}
         verdict = self.work / "verdict.json"
         if not verdict.exists() or not post["closed"]:
@@ -316,10 +319,11 @@ class Case:
         decision = read(verdict)
         require(post["closed"] == {"closedBy": self.client.user_id, "summary": decision["summary"]},
                 "Board closure differs from this verdict")
-        require(review is not None and decision["digest"] == review["digest"], "Fusion result changed")
-        comment = self.final(post, review, decision["comment_id"])
+        require(emitted is not None and decision["digest"] == emitted.proof["digest"], "Fusion result changed")
+        comment = self.final(post, emitted.proof, decision["comment_id"])
+        turn = final_turn(self.client.base, comment, emitted.proof["run_id"])
         return {**detail, "verdict": decision, "measurement": measurement(
-            self.client.base, self.replies, review, post["createdAtIso"], comment)}
+            self.client.base, self.replies, review["usage"], post["createdAtIso"], comment, turn)}
 
     def final(self, post: dict, review: dict, comment_id: str) -> dict:
         reporter = self.wiring[review["outcome"]]
@@ -338,8 +342,12 @@ class Case:
         post_id = read(self.work / "post.json")["post_id"]
         post = self.thread(post_id)
         require(post["closed"] is None, "Post already closed")
-        review = self.outcome(post_id)
-        if review is None or review["outcome"] != verdict["outcome"]:
+        receipt = self.fusion_receipt(post_id)
+        emitted = receipt.emitted if receipt else None
+        if emitted is None:
+            raise ValueError("No emitted Fusion result for this post")
+        review = emitted.proof
+        if review["outcome"] != verdict["outcome"]:
             raise ValueError("No matching terminal Fusion result")
         require(post["authorRevision"] == read(self.work / "post.json")["revision"],
                 "Board revision changed after publication")

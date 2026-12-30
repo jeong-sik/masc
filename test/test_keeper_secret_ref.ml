@@ -225,7 +225,10 @@ let test_token_under_secrets_is_refused () =
   check int "op never ran" 0 (List.length (lines calls));
   match entries ~base_path with
   | Ok _ -> fail "a misplaced token must refuse the Keeper"
-  | Error reason -> check bool "says why" true (contains ~sub:"Keeper sandboxes read" reason)
+  | Error reason ->
+    List.iter
+      (fun sub -> check bool ("names " ^ sub) true (contains ~sub reason))
+      [ "service_account_token_file"; Filename.concat base_path ".masc/secrets" ]
 ;;
 
 let test_no_refs_runs_nothing () =

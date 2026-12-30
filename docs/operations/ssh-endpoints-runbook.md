@@ -284,8 +284,8 @@ service_account_token_file = "/absolute/path/op-token"
 ```
 
 The token file holds a 1Password service account token that opens one vault
-for masc. It must not sit under the config root or `.masc/secrets`, which
-Keeper sandboxes read. A name in both `env/` and `refs.toml` of one scope, or a
+for masc. It must not sit under the config root or `.masc/secrets`, whose files
+go into Docker Keepers. A name in both `env/` and `refs.toml` of one scope, or a
 reference the server could not read, refuses that Keeper's commands with the
 name and the reason. To read a reference again, restart the server.
 

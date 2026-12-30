@@ -6,8 +6,8 @@
 import { type Fields, SdkError } from './errors.ts'
 
 type Send = (method: string, params?: Fields) => Promise<Fields>
-/** How to reach the process that draws a frame of another site. */
-export type Within = <T>(targetId: string, work: (send: Send) => Promise<T>) => Promise<T>
+/** How to reach the process that draws a frame of another site, and how many milliseconds it has. */
+export type Within = <T>(targetId: string, work: (send: Send) => Promise<T>, limit?: number) => Promise<T>
 export interface Options { scope?: 'full_page' | 'only_within_viewport' | 'subtree'; root?: number; frameId?: string; includeActionMarks?: boolean; includeStableLocator?: boolean; interactiveOnly?: boolean; maxResultLength?: number }
 export interface Ref { refId: number; backendNodeId: number; role: string; name: string; loc?: string; frameId?: string }
 
@@ -64,6 +64,9 @@ class Node {
 /** One document and its place on the page. */
 interface Page { top: Node; frameId: string | undefined; url: string; base: string; labels: Map<string, Node>; ids: Map<string, Node>; height: number; seen: number; from: number }
 
+/** How long a frame of another site may take. One inside it has half of that, so that it alone is left out. */
+const FRAME_MS = 4_000
+
 const ELEMENT = 1, TEXT = 3, FRAGMENT = 11
 const WORDLESS = new Set(['script', 'style', 'noscript', 'template', 'head'])
 const UNSEEN = new Set([...WORDLESS, 'option', 'optgroup', 'datalist'])
@@ -72,7 +75,7 @@ const PLAIN = new Set(['html', 'body', 'thead', 'tbody', 'tfoot'])
 const clean = (text: string) => text.replace(/[\s\u200b-\u200d\u2060\ufeff]+/gu, ' ').trim()
 
 /** The documents of one process, joined at their frames, with the frames of other processes read from those. */
-async function read(send: Send, within: Within, frameId: string | undefined, origin: { x: number; y: number }): Promise<Page> {
+async function read(send: Send, within: Within, frameId: string | undefined, origin: { x: number; y: number }, limit = FRAME_MS): Promise<Page> {
   const { strings, documents } = await send('DOMSnapshot.captureSnapshot', { computedStyles: [...STYLES], includeDOMRects: true }) as unknown as Captured
   const said = (at: number | undefined) => at === undefined || at < 0 ? '' : strings[at] ?? ''
   const pages: Page[] = [], abroad: Node[] = [], joined: [Node, number][] = []
@@ -129,15 +132,18 @@ async function read(send: Send, within: Within, frameId: string | undefined, ori
   }
   move(first.top, origin)
   await Promise.all(abroad.filter(node => node.frame === undefined).map(async node => {
-    const { node: described } = await send('DOM.describeNode', { backendNodeId: node.id }) as { node?: { frameId?: string } }
-    const target = described?.frameId, box = node.box
-    if (target === undefined || box === undefined) return
-    // A frame that has gone or does not answer is left out. The page around it is still worth reading.
-    node.frame = await within(target, async inner => {
-      const { layoutViewport: view } = await inner('Page.getLayoutMetrics') as unknown as { layoutViewport: { pageX: number; pageY: number } }
-      return read(inner, within, target, { x: box.x - view.pageX, y: box.y - view.pageY })
-    }).catch(() => undefined)
-    if (node.frame) node.frame.seen = box.height
+    const { box } = node
+    if (box === undefined) return
+    try {
+      const { node: described } = await send('DOM.describeNode', { backendNodeId: node.id }) as { node?: { frameId?: string } }
+      const target = described?.frameId
+      if (target === undefined) return
+      node.frame = await within(target, async inner => {
+        const { layoutViewport: view } = await inner('Page.getLayoutMetrics') as unknown as { layoutViewport: { pageX: number; pageY: number } }
+        return read(inner, within, target, { x: box.x - view.pageX, y: box.y - view.pageY }, limit / 2)
+      }, limit)
+      node.frame.seen = box.height
+    } catch { /* A frame that has gone or does not answer is left out. The page around it is still worth reading. */ }
   }))
   return first
 }
@@ -152,8 +158,13 @@ const FIELDS = new Set(['textbox', 'searchbox', 'combobox', 'listbox', 'slider',
 /** The roles whose name is the text in them. */
 const NAMED_BY_TEXT = new Set(['link', 'button', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'switch', 'treeitem', 'checkbox', 'radio'])
 
+/** The roles of WAI-ARIA. A browser passes over any other word in the attribute. */
+const ROLES = new Set(('alert alertdialog application article banner blockquote button caption cell checkbox code columnheader combobox complementary contentinfo definition deletion dialog directory document emphasis feed figure form generic grid gridcell group '
+  + 'heading img image insertion link list listbox listitem log main mark marquee math menu menubar menuitem menuitemcheckbox menuitemradio meter navigation none note option paragraph presentation progressbar radio radiogroup region row rowgroup rowheader '
+  + 'scrollbar search searchbox separator slider spinbutton status strong subscript suggestion superscript switch tab table tablist tabpanel term textbox time timer toolbar tooltip tree treegrid treeitem').split(' '))
+
 function roleOf(node: Node): string | undefined {
-  const [given] = (node.get('role') ?? '').split(/\s+/)
+  const given = (node.get('role') ?? '').toLowerCase().split(/\s+/).find(word => ROLES.has(word))
   if (given && node.tag !== 'iframe') return given === 'none' || given === 'presentation' || given === 'generic' ? undefined : given === 'heading' ? `h${node.get('aria-level') ?? 2}` : given === 'img' ? 'image' : given
   if (node.tag === 'a') return node.attributes.has('href') ? 'link' : undefined
   if (node.tag === 'input') return node.attributes.has('list') ? 'combobox' : INPUTS[node.get('type')?.toLowerCase() ?? ''] ?? 'textbox'
@@ -326,7 +337,8 @@ export async function snapshot(targetId: string, within: Within, options: Option
   const locators = options.includeStableLocator ? new Locators(page) : undefined
   let top: Item[]
   if (scope === 'subtree') {
-    const root = find(page.top, node => node.id === options.root && (options.frameId === undefined || node.page.frameId === options.frameId))
+    // Two processes can give the same number. One without a frame is of the page itself.
+    const root = find(page.top, node => node.id === options.root && node.page.frameId === options.frameId)
     if (root === undefined) throw new SdkError(`there is no element ${options.root ?? ''} in the page`, 'EGO_SNAPSHOT_FAILED')
     top = itemsOf(root, undefined)
   } else top = [{ ...frameItem(page, undefined), marks: [] }]

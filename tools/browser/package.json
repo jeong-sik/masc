@@ -8,7 +8,7 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "node scripts/bundle.ts && node test/contract.test.ts",
+    "test": "node scripts/bundle.ts && node --test 'test/**/*.test.ts'",
     "typecheck": "tsc -p ."
   },
   "dependencies": {

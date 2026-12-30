@@ -2,8 +2,8 @@
 // own connection; the browser, its spaces and its sign-ins stay. To the ego SDK
 // in a script this is what the browser of ego lite is: it answers the calls of
 // `globalThis.ego` (docs/native-bindings-api.md of citrolabs/ego-lite) and
-// carries the script's protocol messages. It has no session in a page, other
-// than for the time a snapshot takes.
+// carries the script's protocol messages. Its own session in a page only hears
+// of dialogs: one can stay open after the script that caused it has ended.
 import { createHash } from 'node:crypto'
 import { chmod, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { type Server, type Socket, createServer } from 'node:net'
@@ -80,8 +80,9 @@ export class Host {
   #heard(method: string, params: Fields): void {
     const info = params['targetInfo'] as { targetId: string; type: string; url: string; title: string; openerId?: string } | undefined
     if (method === 'Target.targetCreated' && info?.type === 'page') {
-      const tab: Tab = { targetId: info.targetId, opener: info.openerId, space: undefined, url: info.url, title: info.title, returning: undefined, used: false, spare: false, closing: false, alone: false }
+      const tab: Tab = { targetId: info.targetId, opener: info.openerId, space: undefined, url: info.url, title: info.title, returning: undefined, used: false, spare: false, closing: false, alone: false, watched: Promise.resolve(undefined), dialog: undefined }
       this.#tabs.set(tab.targetId, tab)
+      tab.watched = this.#watch(tab).catch(() => undefined)
       const opener = info.openerId === undefined ? undefined : this.#tabs.get(info.openerId)
       if (opener) { opener.space?.join(tab); this.#save() }
       // One that this process opens is given its space there.
@@ -119,6 +120,16 @@ export class Host {
       if (params['state'] !== 'inProgress') this.#downloads.delete(guid)
       this.#tell(opener, 'Page.downloadProgress', params)
     }
+  }
+
+  async #watch(tab: Tab): Promise<string> {
+    const sessionId = await this.#protocol.watch(tab.targetId, ({ method, params }) => {
+      if (method === 'Page.javascriptDialogOpening') tab.dialog = params ?? {}
+      if (method === 'Page.javascriptDialogClosed') tab.dialog = undefined
+    })
+    // In force once the browser has read it, which is before anything that is sent later.
+    void this.#protocol.send('Page.enable', {}, sessionId).catch(() => undefined)
+    return sessionId
   }
 
   /** Tells the scripts that work in a page of something that happened beside it. */
@@ -183,6 +194,7 @@ export class Host {
     if (tab === undefined) throw new SdkError('the new tab closed before it could be used', 'EGO_WEB_CONTENTS_UNAVAILABLE')
     if (tab.space !== space) { tab.space?.leave(tab); space.join(tab) }
     tab.alone = true
+    await tab.watched
     // Chromium starts the process that draws with its first window. On a machine
     // that has not run it lately that takes seconds, and no page has a frame before
     // it. A click waits for its element to stand still from one frame to the next.
@@ -279,7 +291,7 @@ export class Host {
         // The SDK asks for one character to learn who has control.
         if (options.maxResultLength === 1) return { content: '', refs: [] }
         if (tab === undefined) throw new SdkError('the task space has no page', 'EGO_WEB_CONTENTS_UNAVAILABLE')
-        return await within(SNAPSHOT_MS, snapshot(tab.targetId, (targetId, work) => this.#protocol.within(targetId, work), options),
+        return await within(SNAPSHOT_MS, snapshot(tab.targetId, (targetId, work, limit) => this.#protocol.within(targetId, work, limit), options),
           () => { throw new SdkError(`the page did not answer within ${SNAPSHOT_MS}ms`, 'EGO_SNAPSHOT_FAILED') }) as unknown as Json
       }
       case 'copy':
@@ -308,9 +320,12 @@ export class Host {
 
   /** A message of a script to the browser. */
   async #carry(caller: Caller, message: Message): Promise<void> {
-    const { method, params = {}, sessionId } = message
+    const { method, params = {}, sessionId } = message, { channel } = caller
     try {
+      if (channel === undefined) throw new SdkError('the browser gave this script no session', 'EGO_BROWSER_UNAVAILABLE')
       const space = this.#controlled(caller), tab = sessionId === undefined ? this.#tabs.get(String(params['targetId'])) : undefined
+      const page = sessionId === undefined ? undefined : this.#tabs.get(channel.pageOf(sessionId) ?? '')
+      if (page?.dialog && await this.#beside(channel, message, page, page.dialog)) return
       if (tab && method === 'Target.attachToTarget') { tab.used = true; tab.spare = false }
       if (tab && method === 'Target.closeTarget') tab.closing = true
       if (tab && method === 'Target.activateTarget') {
@@ -319,10 +334,34 @@ export class Host {
         // over what the person works in, and a tab that is shown in its window
         // needs nothing. A popup can lie over the tab that opened it.
         const covered = [...space.tabs].some(other => !other.alone) && await within(SHOWN_MS, this.#ask(tab, 'document.visibilityState').catch(() => undefined), () => undefined) === 'hidden'
-        if (!covered) { caller.channel?.answer(message, { result: {} }); return }
+        if (!covered) { channel.answer(message, { result: {} }); return }
       }
-      caller.channel?.send(message)
+      channel.send(message)
     } catch (error) { caller.tell({ refused: toWire(error) }) }
+  }
+  /** Does what a dialog keeps a page from doing, and says whether it did. The page answers nothing until the dialog is gone. */
+  async #beside(channel: Channel, message: Message, tab: Tab, dialog: Fields): Promise<boolean> {
+    const { method, params = {}, sessionId } = message
+    switch (method) {
+      case 'Page.enable':
+        // A script that came after the dialog opened hears of it here, and then sends nothing that would wait.
+        channel.send(message)
+        channel.happened(tab.targetId, { method: 'Page.javascriptDialogOpening', params: dialog })
+        return true
+      case 'Page.handleJavaScriptDialog': {
+        // Chromium takes the answer in a session that was there as the dialog opened.
+        const watched = await tab.watched
+        if (watched === undefined) return false
+        this.#protocol.ask({ method, params, sessionId: watched }, ({ result, error }) => { channel.answer(message, error ? { error } : { result: result ?? {} }) })
+        return true
+      }
+      case 'Page.setInterceptFileChooserDialog':
+        // The SDK sends this before a press and waits for it. After it comes what tells the script of the dialog.
+        this.#protocol.ask({ method, params, ...(sessionId === undefined ? {} : { sessionId }) }, () => undefined)
+        channel.answer(message, { result: {} })
+        return true
+      default: return false
+    }
   }
 
   async serve(socket: Socket): Promise<void> {

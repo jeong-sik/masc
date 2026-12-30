@@ -101,7 +101,13 @@ export function over(socket: Socket): Line {
   })
   socket.on('error', () => undefined)
   const ended = new Promise<void>(resolve => { socket.once('close', () => { resolve() }) })
-  socket.once('close', () => { gone = true; for (const { reject } of waiting.values()) reject(new SdkError('the browser ended before it answered', 'EGO_BROWSER_UNAVAILABLE')); waiting.clear() })
+  socket.once('close', () => {
+    gone = true
+    const message = 'the browser ended before it answered', code = 'EGO_BROWSER_UNAVAILABLE'
+    for (const { reject } of waiting.values()) reject(new SdkError(message, code))
+    waiting.clear()
+    listener?.({ refused: { message, code } })
+  })
   return {
     call: (method, args) => new Promise((resolve, reject) => {
       if (gone) { reject(new SdkError('the browser has ended', 'EGO_BROWSER_UNAVAILABLE')); return }

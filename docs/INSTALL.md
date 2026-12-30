@@ -694,6 +694,10 @@ below; run it after setup, once a Keeper needs the tool.
   MASC server ends. An installed update reaches it at the next browser command, once
   no script runs in it and no person has one of its windows. A page that a Keeper
   left open for a person counts as one; `masc-browser quit` makes it so at once.
+  A paste goes through the clipboard when the browser has a window. On macOS that is
+  your clipboard, and what was in it is put back afterwards, unless you copied
+  something meanwhile. On Linux it is the clipboard of that screen, and what was
+  pasted stays in it.
 
 ```bash
 # ego lite: a task space in your ego lite

@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { SdkError } from './errors.ts'
 
 export const home = (folder: string) => ({
-  folder, socket: join(folder, 's'), starting: join(folder, 'starting'), profile: join(folder, 'profile'), spaces: join(folder, 'spaces.json'),
+  folder, socket: join(folder, 's'), starting: join(folder, 'starting'), profile: join(folder, 'profile'), spaces: join(folder, 'task-spaces.json'),
   /** Where the SDK writes down the pages of a space and puts downloads. */
   ledger: join(folder, 'sdk'),
 })

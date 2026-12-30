@@ -4,7 +4,10 @@ import type { Socket } from 'node:net'
 import type { Code, Json, WireError } from './errors.ts'
 import type { Message } from './protocol.ts'
 
-/** A script asks this process for something, or speaks to the browser. */
+/**
+ * A script asks this process for something, or speaks to the browser. An update
+ * reaches a browser that runs by `stepAside` and `quit`, so these two keep their form.
+ */
 export type Asked = { id: number; method: string; args: Json[] } | { cdp: Message }
 /** An answer, what the browser said, or why a message did not go to the browser. */
 export type Told = { id: number; ok: true; value?: Json } | { id: number; ok: false; error: WireError } | { cdp: Message } | { refused: { message: string; code: Code } }

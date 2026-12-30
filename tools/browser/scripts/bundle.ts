@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 
 const here = fileURLToPath(new URL('..', import.meta.url)), target = resolve(process.argv[2] ?? join(here, 'dist', 'masc-browser'))
 const sdk = await realpath(join(here, 'node_modules/ego-browser-v2'))
-const { engines } = JSON.parse(await readFile(join(here, 'package.json'), 'utf8')) as { engines: { node: string } }
+const { engines, dependencies } = JSON.parse(await readFile(join(here, 'package.json'), 'utf8')) as { engines: { node: string }; dependencies: Record<string, string> }
 const [, major, minor] = /^>=(\d+)\.(\d+)$/.exec(engines.node) ?? []
 if (major === undefined || minor === undefined) throw new Error(`the package names its Node.js as ${engines.node}`)
 
@@ -53,14 +53,25 @@ if (output === undefined) throw new Error('esbuild wrote nothing')
 const PACKAGE = /^.*\/node_modules\/(?:@[^/]+\/)?[^/]+(?=\/)/
 const used = Object.values(metafile.outputs).flatMap(({ inputs }) => Object.entries(inputs)).filter(([, { bytesInOutput }]) => bytesInOutput > 0).map(([input]) => resolve(here, input))
 const packages = new Set(used.flatMap(file => PACKAGE.exec(file)?.[0] ?? []))
+const taken = new Set<string>()
+/** Where a package comes from: npm, or a commit on GitHub that package.json names. */
+function sourceOf(name: string, version: string): string {
+  const named = dependencies[name]
+  if (named === undefined || /^[\d^~]/.test(named)) return `https://www.npmjs.com/package/${name}/v/${version}`
+  const [, repository, commit, path] = /^github:([^#]+)#([0-9a-f]{40})&path:(\/.+)$/.exec(named) ?? []
+  if (repository === undefined) throw new Error(`the source of ${name} is not known: ${named}`)
+  return `https://github.com/${repository}/tree/${commit}${path}`
+}
 // One whose package leaves its notice out has it in `licenses` here.
 const notices = await Promise.all([...packages].sort().map(async folder => {
   const { name, version, license } = JSON.parse(await readFile(join(folder, 'package.json'), 'utf8')) as { name: string; version: string; license: string }
   const files = (await readdir(folder, { recursive: true })).filter(file => !file.includes('node_modules') && /(^|\/|\.)(licen[cs]e|notice|thirdpartynotices)(\.(md|txt))?$/i.test(file)).sort()
   const found = files.length > 0 ? files.map(file => join(folder, file)) : [join(here, 'licenses', `${name}.txt`)]
   const texts = await Promise.all(found.map(async file => `${relative(files.length > 0 ? folder : here, file)}\n\n${(await readFile(file, 'utf8')).trim()}`))
-  return `${name} ${version} (${license})\nhttps://www.npmjs.com/package/${name}/v/${version}\n\n${texts.join('\n\n')}`
+  taken.add(name)
+  return `${name} ${version} (${license})\n${sourceOf(name, version)}\n\n${texts.join('\n\n')}`
 }))
+for (const name of Object.keys(dependencies)) if (!taken.has(name)) throw new Error(`the bundle has no notice of ${name}`)
 const program = `${output.text}/*\n${notices.join(`\n\n${'-'.repeat(72)}\n\n`).replaceAll('*/', '* /')}\n*/\n`
 
 await mkdir(dirname(target), { recursive: true })

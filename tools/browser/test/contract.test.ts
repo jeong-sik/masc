@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -16,6 +17,11 @@ const SPACE = `masc contract ${process.pid}`
 const looks = new Map<string, unknown>()
 const button = (id: string, script = '', more = '') => `<button id="${id}" onclick="${script}" ${more}>${id}</button>`
 
+/** The same pages as another site, which another process draws. */
+const abroad = () => pages.at.replace('127.0.0.1', 'localhost')
+/** Longer than a snapshot waits for a frame. */
+const BUSY_MS = 9_000
+
 before(async () => {
   browser = await program()
   pages = await site({
@@ -24,9 +30,13 @@ before(async () => {
       <p class="row">first row ${button('one', "document.title = 'one'")}</p><p class="row">second row ${button('two', "document.title = 'two'")}</p>
       <a href="/next">Go on</a><iframe src="/inside" width="300" height="80"></iframe><div style="height:3000px"></div>${button('far')}`,
     '/inside': button('inner', "parent.document.title = 'inner'"),
-    '/frames': (_, response) => { response.setHeader('content-type', 'text/html'); response.end(`<!doctype html><title>frames</title><iframe title="abroad" src="${pages.at.replace('127.0.0.1', 'localhost')}/told" width="300" height="80"></iframe>
+    '/frames': (_, response) => { response.setHeader('content-type', 'text/html'); response.end(`<!doctype html><title>frames</title><iframe title="abroad" src="${abroad()}/told" width="300" height="80"></iframe>
       <script>addEventListener('message', event => { document.title = event.data })</script>`) },
     '/told': button('told', "parent.postMessage('told by the frame', '*')"),
+    '/parts': (_, response) => { response.setHeader('content-type', 'text/html'); response.end(`<!doctype html><title>parts</title><iframe src="${abroad()}/crowd" width="300" height="80"></iframe><p>beside</p>${button('mine')}<button role="unheard">odd</button>`) },
+    '/crowd': Array.from({ length: 400 }, (_, place) => button(`theirs${place}`)).join(''),
+    '/hung': (_, response) => { response.setHeader('content-type', 'text/html'); response.end(`<!doctype html><title>hung</title><p>around it</p>${button('outer')}<iframe src="${abroad()}/busy" width="300" height="80"></iframe>`) },
+    '/busy': `<p>busy</p><script>addEventListener('load', () => { setTimeout(() => { for (const until = Date.now() + ${BUSY_MS}; Date.now() < until;); }, 50) })</script>`,
     '/next': '<title>Next</title><h1>Next page</h1>',
     '/covered': `<title>untouched</title>${button('under', "document.title = 'pressed'", 'style="position:absolute;left:0;top:0"')}
       <div id="veil" style="position:absolute;inset:0;background:#eee"></div>`,
@@ -124,6 +134,27 @@ test('a frame of another site is read and pressed as well', async () => {
   assert.equal(seen.title, 'told by the frame')
 })
 
+test('a part of a page is read from the page itself, whatever a frame of another site numbers the same', async () => {
+  const { whole, part } = await visit('/parts', async page => {
+    const whole = String(await page.snapshot({ scope: 'full_page' })), ref = /@\d+(?= role:button\[name="mine"\])/.exec(whole)?.[0]
+    return { whole, part: ref === undefined ? 'no ref' : String(await page.snapshot({ scope: 'subtree', root: ref })) }
+  }, null)
+  assert.match(whole, /theirs399/)
+  assert.match(part, /mine/)
+  assert.doesNotMatch(part, /theirs/)
+  // A role that no browser knows leaves the element what it is.
+  assert.match(whole, /@\d+ role:button\[name="odd"\]/)
+})
+
+test('a frame that does not answer is left out of the page', async () => {
+  const read = await visit('/hung', async page => {
+    await new Promise(done => setTimeout(done, 300))
+    return String(await page.snapshot({ scope: 'full_page' }))
+  }, null)
+  assert.match(read, /around it/)
+  assert.match(read, /outer/)
+})
+
 test('every form of target finds its element, also in a frame', async () => {
   const titles = await visit('/form', async page => {
     const seen: unknown[] = []
@@ -177,6 +208,33 @@ test('a dialog cuts a press short, stops the page and is answered', async () => 
   assert.deepEqual([seen.info, seen.hover], [seen.receipt, seen.receipt])
   assert.deepEqual(seen.blocked, { code: 'EGO_PAGE_DIALOG_OPENED', type: 'prompt' })
   assert.deepEqual([seen.answered, seen.title, seen.again], [true, 'Kim', false])
+})
+
+test('a dialog that a script left open is there for the next one', async t => {
+  const name = `${SPACE} left`
+  const opened = await browser.script(async ({ taskSpace }, { name, url }) => {
+    const page = await (await taskSpace(name)).newPage()
+    await page.goto(url)
+    return { label: page.label, receipt: await page.click('#ask') }
+  }, { name, url: `${pages.at}/dialog` }) as { label: string; receipt: { dialog: { message: string } } }
+  assert.equal(opened.receipt.dialog.message, 'Your name?')
+  const next = await browser.script(async ({ taskSpace }, { name, label, own }) => {
+    const task = await taskSpace(name), page = task.page(label), at = performance.now()
+    const refused = (work: Promise<unknown>) => work.then(() => 'done', (error: { code?: string }) => error.code)
+    // ego lite waits for a page that does not answer here, and its press is refused after 15 seconds.
+    const info = own ? await page.info() as { dialog?: { message?: string } } : null
+    const presses = own ? [await refused(page.click('#ask')), await refused(page.press('#ask', 'a')), await refused(page.mouse.click(5, 5)), await refused(page.keyboard.press('a'))] : []
+    const took = performance.now() - at
+    const answered = await page.acceptDialog('Lee'), title = await page.title(), after = await refused(page.click('#ask'))
+    await page.dismissDialog()
+    await task.finish({ keep: [] })
+    return { message: info?.dialog?.message, presses, took, answered, title, after }
+  }, { name, label: opened.label, own: browser.own })
+  assert.deepEqual([next.answered, next.title, next.after], [true, 'Lee', 'done'])
+  if (!browser.own) { t.diagnostic('only the answer: ego lite does not tell the next script of the dialog'); return }
+  assert.equal(next.message, 'Your name?')
+  assert.deepEqual(next.presses, Array(4).fill('EGO_PAGE_DIALOG_OPENED'))
+  assert.ok(next.took < 5_000, `a page with a dialog kept the script for ${Math.round(next.took)}ms`)
 })
 
 test('files go into a page and come out of it', async () => {
@@ -300,9 +358,10 @@ test('a finished space goes to the person with what it keeps, and can be claimed
 })
 
 test('a space that a person has is theirs until it is taken back', async t => {
-  await visit('/next', async () => null, null)
+  await visit('/form', async () => null, null)
   const owner = () => browser.script(async ({ listTaskSpaces }, name) => (await listTaskSpaces() as { name: string; ownership: string }[]).find(space => space.name === name)?.ownership, SPACE)
-  const press = () => browser.script(async ({ taskSpace }, name) => { await (await (await taskSpace(name)).tabs())[0]?.page.click('h1'); return 'pressed' }, SPACE)
+  const press = () => browser.command('nodejs', '-e', `const [first] = await (await taskSpace(${JSON.stringify(SPACE)})).tabs(); await first.page.click('#one')`)
+  const title = () => browser.script(async ({ taskSpace }, name) => await (await (await taskSpace(name)).tabs())[0]?.page.title(), SPACE)
   const { handed, kept } = await browser.script(async ({ taskSpace }, name) => {
     const task = await taskSpace(name), handed = await task.handOff().then(() => true, () => false)
     return { handed, kept: handed && await task.waitForControl({ timeout: 300, interval: 100 }).then(() => false, () => true) }
@@ -311,11 +370,14 @@ test('a space that a person has is theirs until it is taken back', async t => {
   assert.deepEqual([handed, kept], [browser.shown, browser.shown])
   if (!handed) { assert.equal(await owner(), 'agent'); return }
   assert.equal(await owner(), 'agentDelegatedToUser')
-  // ego ends such a script, and leaves of it only what is to be said to the person.
-  await assert.rejects(press())
+  // Such a script ends there, with what is to be said to the person.
+  const { output } = await press()
+  assert.notEqual(output.trim(), '')
   assert.equal(await owner(), 'agentDelegatedToUser')
   await browser.script(async ({ takeOverTaskSpace }, name) => { await (await takeOverTaskSpace(name)).waitForControl({ timeout: 300 }); return null }, SPACE)
-  assert.deepEqual([await owner(), await press()], ['agent', 'pressed'])
+  assert.deepEqual([await owner(), await title()], ['agent', 'Form'])
+  await press()
+  assert.equal(await title(), 'one')
 })
 
 test('sign-ins and spaces outlive the browser, and no port is open to drive it', async t => {
@@ -345,6 +407,18 @@ test('sign-ins and spaces outlive the browser, and no port is open to drive it',
     await task.finish({ keep: [] })
     return title
   }, { name: empty, url: `${pages.at}/next` }), 'Next')
+})
+
+test('a process that does not take `quit` is told of, and not waited for', async t => {
+  if (!browser.own) { t.skip('ego lite has no command to end it'); return }
+  await browser.command('quit')
+  const refuses = createServer(socket => { socket.on('data', () => { socket.write(`${JSON.stringify({ id: 1, ok: false, error: { message: 'what is quit?', code: 'EGO_OPERATION_FAILED' } })}\n`) }).on('error', () => undefined) })
+  await new Promise<void>(resolve => { refuses.listen(join(browser.folder, 'home', 's'), resolve) })
+  try {
+    const { code, output } = await browser.command('quit')
+    assert.equal(code, 1)
+    assert.match(output, /what is quit\?/)
+  } finally { await new Promise(resolve => { refuses.close(resolve) }) }
 })
 
 test('a browser goes on starting when the script that started it is stopped', async t => {

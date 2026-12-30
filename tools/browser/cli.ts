@@ -62,7 +62,8 @@ async function quit(): Promise<void> {
   const running = await reach(place.socket)
   if (running === undefined) { console.log('no browser runs'); return }
   const { call, ended } = over(running)
-  void call('quit', []).catch(() => undefined)
+  // It ends without an answer.
+  await call('quit', []).catch((error: unknown) => { if (!(error instanceof SdkError) || error.code !== 'EGO_BROWSER_UNAVAILABLE') throw new SdkError(`the browser did not end: ${reason(error)}`) })
   await ended()
 }
 

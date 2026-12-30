@@ -50,7 +50,7 @@ jobs:
       - name: Build masc-browser once
         run: |
           scripts/build-masc-browser.sh
-          # `--version` loads no Playwright, so the file also opens a page once.
+          # `--version` starts no browser, so the file also opens a page once.
           browser=(tools/browser/dist/masc-browser --home "$(mktemp -d)" --headless)
           "${browser[@]}" --version
           "${browser[@]}" nodejs -e 'const page = await (await taskSpace("release")).newPage(); if (await page.evaluate("6 * 7") !== 42) throw new Error("the page did not answer")'

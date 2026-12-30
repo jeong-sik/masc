@@ -2,6 +2,7 @@
 // every script send through it. Each script has a session of the browser to
 // itself, in which its sessions of pages live: it hears its own events, cannot
 // speak into another script's session, and leaves nothing behind when it ends.
+import { setTimeout as delay } from 'node:timers/promises'
 import { type Fields, SdkError } from './errors.ts'
 
 export interface Message { id?: number; method?: string; params?: Fields; sessionId?: string; result?: Fields; error?: { code: number; message: string } }
@@ -15,6 +16,8 @@ export class Protocol {
   /** Whose session it is. */
   readonly #channels = new Map<string, Channel>()
   readonly #heard = new Set<(method: string, params: Fields) => void>()
+  /** Sessions of this process's own, and who hears what they say. */
+  readonly #watched = new Map<string, (message: Message) => void>()
   #next = 1
   #over = false
 
@@ -44,9 +47,14 @@ export class Protocol {
       return
     }
     if (method === undefined) return
-    if (sessionId === undefined) { for (const listener of this.#heard) listener(method, params); return }
-    const channel = this.#channels.get(sessionId), other = String(params['sessionId'])
-    if (channel === undefined) return
+    const other = String(params['sessionId'])
+    if (sessionId === undefined) {
+      if (method === 'Target.detachedFromTarget') this.#watched.delete(other)
+      for (const listener of this.#heard) listener(method, params)
+      return
+    }
+    const channel = this.#channels.get(sessionId)
+    if (channel === undefined) { this.#watched.get(sessionId)?.(message); return }
     if (method === 'Target.attachedToTarget') this.#channels.set(other, channel)
     channel.event(message)
     if (method === 'Target.detachedFromTarget') this.#channels.delete(other)
@@ -72,10 +80,18 @@ export class Protocol {
     await this.send('Target.detachFromTarget', { sessionId: channel.root })
   }
 
-  /** Work in a session of this process's own on one target, which ends with it. */
-  async within<T>(targetId: string, work: (send: (method: string, params?: Fields) => Promise<Fields>) => Promise<T>): Promise<T> {
-    const sessionId = String((await this.send('Target.attachToTarget', { targetId, flatten: true }))['sessionId'])
-    try { return await work((method, params) => this.send(method, params, sessionId)) }
+  async #attach(targetId: string): Promise<string> { return String((await this.send('Target.attachToTarget', { targetId, flatten: true }))['sessionId']) }
+  /** A session of this process's own on one target, for as long as the target is there. */
+  async watch(targetId: string, heard: (message: Message) => void): Promise<string> {
+    const sessionId = await this.#attach(targetId)
+    this.#watched.set(sessionId, heard)
+    return sessionId
+  }
+  /** Work in a session of this process's own on one target, which ends with it, or after so many milliseconds. */
+  async within<T>(targetId: string, work: (send: (method: string, params?: Fields) => Promise<Fields>) => Promise<T>, limit?: number): Promise<T> {
+    const sessionId = await this.#attach(targetId)
+    const late = limit === undefined ? [] : [delay(limit, undefined, { ref: false }).then(() => { throw new SdkError(`no answer within ${limit}ms`) })]
+    try { return await Promise.race([work((method, params) => this.send(method, params, sessionId)), ...late]) }
     finally { void this.send('Target.detachFromTarget', { sessionId }).catch(() => undefined) }
   }
 }
@@ -108,6 +124,8 @@ export class Channel {
   }
   /** Something that this process says of a page, if the script works in it. */
   happened(targetId: string, message: Message): void { const sessionId = this.#pages.get(targetId); if (sessionId !== undefined) this.#heard({ ...message, sessionId }) }
+  /** The page that a session of this script is in. */
+  pageOf(sessionId: string): string | undefined { for (const [targetId, session] of this.#pages) if (session === sessionId) return targetId; return undefined }
   #withheld(sessionId: string, method: string, params: Fields = {}): boolean {
     if (method === 'Runtime.executionContextCreated') {
       const told = this.#listening.get(sessionId), context = String((params['context'] as Fields | undefined)?.['uniqueId'])

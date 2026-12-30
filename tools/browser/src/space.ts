@@ -1,12 +1,12 @@
 // A task space: the tabs of one goal, under one name, and who has control.
 // What the pages are called is the SDK's to remember (its page ledger).
-import type { Json } from './errors.ts'
+import type { Fields, Json } from './errors.ts'
 
 /** `agent` works in it, `agentDelegatedToUser` was handed over while its task runs, `user` was left to the person. */
 export type Ownership = 'agent' | 'agentDelegatedToUser' | 'user'
 export const PROFILE = { id: 'Default', name: 'masc', isDefault: true } as const
 
-/** One tab, as the browser tells of it. This process has no session in it. */
+/** One tab, as the browser tells of it. */
 export interface Tab {
   readonly targetId: string
   /** The tab that opened it. */
@@ -24,6 +24,10 @@ export interface Tab {
   closing: boolean
   /** It was opened in a window of its own, and not beside another by a page or a person. */
   alone: boolean
+  /** This process's own session in it, which hears of its dialogs. */
+  watched: Promise<string | undefined>
+  /** The dialog that is open in it. */
+  dialog: Fields | undefined
 }
 
 export class Space {

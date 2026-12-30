@@ -53,6 +53,7 @@ plugins = ["paint"]
   write marketplace {|{
     "name": "design",
     "plugins": [
+      {"source":{"source":"local","path":"./plugins/other"}},
       {"name":"paint","source":{"source":"local","path":"./plugins/paint"}},
       {"name":"other","source":{"source":"local","path":"./plugins/other"}},
       {"name":"remote","source":{"source":"git","url":"https://example.invalid/repo"}},
@@ -68,6 +69,9 @@ plugins = ["paint"]
   skill (root / "plugins/paint/skills") "draw";
   write (root / "plugins/paint/skills/empty/SKILL.md")
     "---\nname: empty\ndescription: No workflow yet\n---\n\n";
+  write (root / "plugins/paint/skills/oversized/SKILL.md")
+    ("---\nname: oversized\ndescription: Beyond the file limit\n---\n"
+     ^ String.make Skill_source_config.skill_file_max_bytes 'x');
   plugin (root / "plugins/other") "other";
   skill (root / "plugins/other/skills") "unselected";
   plugin (base_path / "outside") "escape";
@@ -78,9 +82,14 @@ plugins = ["paint"]
   write (claude / "plugins/known_marketplaces.json")
     (Yojson.Safe.to_string (`Assoc [ "notes", `Assoc [ "installLocation", `String notes ] ]));
   write (notes / ".claude-plugin/marketplace.json")
-    {|{"name":"notes","plugins":[{"name":"writing","source":"./"}]}|};
+    {|{"name":"notes","plugins":[
+        {"name":"writing","source":"./","strict":false,"skills":["./skills/draw","./skills/write"]},
+        {"name":"private","source":"./","strict":false,"skills":["./skills/private"]},
+        {"name":"../invalid","source":"./"}
+      ]}|};
   skill (notes / "skills") "draw";
   skill (notes / "skills") "write";
+  skill (notes / "skills") "private";
   write (agy / "insight/.antigravity-plugin/plugin.json")
     {|{"name":"insight","skills":["./extra"]}|};
   skill (agy / "insight/extra") "analyze";
@@ -101,6 +110,12 @@ plugins = ["paint"]
     answer status (post path (Yojson.Safe.to_string (`Assoc fields)))
   in
   let preview = send inspect 200 [ "provider", `String "codex"; "path", `String root ] in
+  check bool "a malformed Codex sibling is reported" true (rows preview "warnings" <> []);
+  let shared = send inspect 200 [ "provider", `String "claude"; "path", `String notes ] in
+  check bool "a malformed Claude sibling is reported" true (rows shared "warnings" <> []);
+  let writing = List.find (fun row -> field row "name" = "writing") (rows shared "plugins") in
+  check (list string) "only the two named folders are offered"
+    [ "draw"; "write" ] (Json.filter_string (rows writing "packages"));
   let state name =
     rows preview "plugins" |> List.find (fun p -> field p "name" = name) |> fun p -> field p "state"
   in
@@ -140,12 +155,15 @@ plugins = ["paint"]
   active [ "draw" ];
   check int "a blank body is not a usable Skill" 1
     Json.(member "published" painted |> member "active" |> to_int);
-  check int "the empty entry is accounted for" 1
+  check int "empty and oversized documents are rejected" 2
     Json.(member "published" painted |> member "rejected" |> to_int);
   let scan = List.hd (Snapshot.sources (snapshot base_path)) in
   check bool "read-only directory" true (scan.source.source.access = Skill_source_config.Read_only);
   let written = register 200 (field painted "revision") "claude" notes [ "writing" ] in
   active [ "draw"; "write" ];
+  check bool "no reference can reach the other plugin in the same folder" false
+    (List.exists (fun (e : Snapshot.entry) -> e.identity.name = "private")
+       (Snapshot.entries (snapshot base_path)));
   check int "first source wins the duplicate name" 1
     Json.(member "published" written |> member "shadowed" |> to_int);
   let analyzed = register 200 (field written "revision") "antigravity" agy [ "insight" ] in

@@ -141,7 +141,7 @@ let inspect_package_link ~directory package_path =
     -> None
 ;;
 
-let inspect_skill_package root directory =
+let inspect_skill_package ~ownership_root root directory =
   let package_path = Filename.concat root directory in
   match
     protect_io
@@ -152,9 +152,13 @@ let inspect_skill_package root directory =
     Some (candidate_unavailable ~directory ~path:package_path detail)
   | Ok (Fs_compat.Exact_kind Unix.S_DIR) ->
     let skill_path = Filename.concat package_path "SKILL.md" in
-    (match Fs_compat.load_owned_regular_file ~ownership_root:root skill_path with
+    let max_bytes = Skill_source_config.skill_file_max_bytes in
+    (match Fs_compat.load_owned_regular_file_prefix ~ownership_root ~max_bytes skill_path with
      | Ok None -> None
-     | Ok (Some source_text) ->
+     | Ok (Some { truncated = true; file_size; _ }) ->
+       Some (candidate_unavailable ~directory ~path:skill_path
+               (Printf.sprintf "SKILL.md size %d exceeds %d bytes" file_size max_bytes))
+     | Ok (Some { content = source_text; truncated = false; _ }) ->
        Some (Skill_catalog_snapshot.Candidate_document { directory; source_text })
      | Error error ->
        Some
@@ -175,7 +179,7 @@ let inspect_skill_package root directory =
   | Ok (Fs_compat.Exact_kind (Unix.S_SOCK)) -> None
 ;;
 
-let scan_resolved_source (resolved : Skill_source_config.resolved_source) =
+let scan_resolved_source ?packages (resolved : Skill_source_config.resolved_source) =
   match resolved.resolution with
   | Skill_source_config.Resolved resolved_path ->
     (match
@@ -199,7 +203,10 @@ let scan_resolved_source (resolved : Skill_source_config.resolved_source) =
        (match
           protect_io
             ~label:"read Skill source directory"
-            (fun () -> Fs_compat.read_dir resolved_path)
+            (fun () ->
+              match packages with
+              | Some directories -> directories
+              | None -> Fs_compat.read_dir resolved_path)
         with
         | Error detail ->
           { source = resolved
@@ -209,15 +216,14 @@ let scan_resolved_source (resolved : Skill_source_config.resolved_source) =
           ; candidates = []
           }
         | Ok directories ->
-          (* Directory enumeration is path-based, but file contents are not.
-             Every candidate is read through [load_owned_regular_file], which
-             revalidates the no-symlink parent chain and file identity before
-             and after the descriptor read. A replaced source may expose names,
-             but cannot redirect Skill bytes outside [resolved_path]. *)
+          (* The owned read revalidates the parent chain and file identity
+             before and after reading. For marketplaces the boundary starts
+             above the plugin, at the directory the operator registered. *)
+          let ownership_root = Option.value resolved.source.marketplace_root ~default:resolved_path in
           let candidates =
             directories
             |> List.sort String.compare
-            |> List.filter_map (inspect_skill_package resolved_path)
+            |> List.filter_map (inspect_skill_package ~ownership_root resolved_path)
           in
           { source = resolved
           ; observation =
@@ -248,7 +254,7 @@ let scan_resolved_source (resolved : Skill_source_config.resolved_source) =
     }
 ;;
 
-let scan_additional_source ~base_path ~user_home addition =
+let scan_additional_source ?packages ~base_path ~user_home addition =
   let resolved = Skill_source_config.resolve ~base_path ~user_home addition.source in
   match resolved.resolution with
   | Skill_source_config.Resolved resolved_path ->
@@ -265,7 +271,7 @@ let scan_additional_source ~base_path ~user_home addition =
            { Skill_catalog_snapshot.source = resolved;
              observation = Source_missing {resolved_path}; candidates = [] }
        | Ok (Ok (Owned_directory before)) ->
-           let scan = scan_resolved_source resolved in
+           let scan = scan_resolved_source ?packages resolved in
            (match inspect () with
             | Ok (Ok (Owned_directory after))
               when before.Unix.st_dev = after.Unix.st_dev && before.Unix.st_ino = after.Unix.st_ino -> scan
@@ -281,10 +287,10 @@ let scan_marketplaces ~base_path ~user_home config =
   let open Result.Syntax in
   let scan (market : Skill_marketplace_config.t) (choice : Skill_marketplace.selection) =
     let source = choice.source in
-    match choice.problem with
-    | None ->
-      scan_additional_source ~base_path ~user_home { source; ownership_root = market.path }
-    | Some detail ->
+    match choice.packages with
+    | Ok packages ->
+      scan_additional_source ~packages ~base_path ~user_home { source; ownership_root = market.path }
+    | Error detail ->
       { Skill_catalog_snapshot.source = Skill_source_config.resolve ~base_path ~user_home source
       ; observation = Source_unavailable
           { resolved_path = market.path; operation = Inspect_source; detail }
@@ -331,7 +337,9 @@ let build_snapshot ~base_path ~additional_sources { user_home; observation; conf
            |> scan_resolved_source)
         original.sources
     in
-    let additional_scans = List.rev_map (scan_additional_source ~base_path ~user_home) accepted in
+    let additional_scans =
+      List.rev_map (fun addition -> scan_additional_source ~base_path ~user_home addition) accepted
+    in
     let scan_diagnostics = List.filter_map (fun (scan : Skill_catalog_snapshot.source_scan) ->
       match scan.observation with
       | Source_unavailable {detail; _} -> Some {source_id = scan.source.source.id; message = detail}

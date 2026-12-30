@@ -20,6 +20,9 @@ type source = private
   ; anchor : anchor
   ; configured_path : string
   ; access : access
+  ; marketplace_root : string option
+        (** When present, recheck every path component from the registration,
+            including the plugin and the directory containing its Skills. *)
   }
 
 type available_list =
@@ -145,6 +148,9 @@ val validate_text : string -> (unit, diagnostic list) result
 val read_only_absolute_source :
   id:source_id -> path:string -> (source, path_rejection) result
 (** Typed source for an explicitly declared package export. *)
+val read_only_marketplace_source :
+  market:Skill_marketplace_config.t -> id:source_id -> path:string ->
+  (source, path_rejection) result
 val append_sources : t -> source list -> (t, diagnostic list) result
 (** Preserve source order and the configured read policy. Package sources
     require a [skills] policy; absent policies and duplicate IDs are errors. *)

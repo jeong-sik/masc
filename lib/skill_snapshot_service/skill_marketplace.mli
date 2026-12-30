@@ -29,9 +29,9 @@ val unavailable_reason : obstruction -> string
 type selection = private
   { plugin : string
   ; source : Skill_source_config.source
-  ; problem : string option
+  ; packages : (string list, string) result
   }
 
 val selected : Skill_marketplace_config.t -> (selection list, string) result
-(** In the order the operator chose. An unavailable plugin stays represented
-    with a [problem] and must never be scanned. *)
+(** In the order the operator chose. Only the named package directories are
+    eligible. A plugin with an error must never be scanned. *)

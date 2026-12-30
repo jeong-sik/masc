@@ -171,7 +171,9 @@ let plan text change =
         not (Option.fold ~none:false ~some:(fun (old : Config.t) -> List.mem choice.plugin old.plugins) existing)
       in
       let* () = match List.find_map (fun (c : Market.selection) ->
-        if added c then Option.map (fun detail -> c.plugin ^ " · " ^ detail) c.problem else None) choices with
+        match c.packages with
+        | Error detail when added c -> Some (c.plugin ^ " · " ^ detail)
+        | Ok _ | Error _ -> None) choices with
         | Some detail -> Error detail
         | None -> Ok ()
       in

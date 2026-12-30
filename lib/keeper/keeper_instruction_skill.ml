@@ -4,6 +4,7 @@ let skill_reference_input_schema = skill_tool_schema.input_schema
 
 type resource_location =
   { source_root : string
+  ; ownership_root : string
   ; directory : string
   ; resource_read_max_bytes : Skill_source_config.resource_read_max_bytes
   }
@@ -28,11 +29,12 @@ let instruction_skills_of_catalog skill_catalog =
            match skill.provenance with
            | Some
                { source_root = Some source_root
+               ; marketplace_root
                ; resource_read_max_bytes = Some resource_read_max_bytes
                ; directory
-               ; _
                } ->
-             Some { source_root; directory; resource_read_max_bytes }
+             let ownership_root = Option.value marketplace_root ~default:source_root in
+             Some { source_root; ownership_root; directory; resource_read_max_bytes }
            | Some { source_root = None; _ }
            | Some { resource_read_max_bytes = None; _ }
            | None ->
@@ -243,7 +245,7 @@ let load_instruction_resource location relative_path =
     Skill_source_config.resource_read_max_bytes_to_int location.resource_read_max_bytes
   in
   Fs_compat.load_owned_regular_file_prefix
-    ~ownership_root:location.source_root
+    ~ownership_root:location.ownership_root
     ~max_bytes
     path
   |> Result.map (function

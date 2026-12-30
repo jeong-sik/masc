@@ -22,7 +22,7 @@ type catalog = { title : string; plugins : plugin list; warnings : diagnostic li
 type selection =
   { plugin : string
   ; source : Skill_source_config.source
-  ; problem : string option
+  ; packages : (string list, string) result
   }
 
 let unavailable_reason = function
@@ -89,33 +89,47 @@ let folders json =
   | _ -> Error "skills에는 폴더 경로나 경로 배열이 필요합니다."
 ;;
 
-let inspect_directory ~root (position, path) =
+let inspect_directory ~root position path =
   match Fs_compat.inspect_owned_directory_chain ~ownership_root:root path with
   | Error _ -> Error "Skill 폴더에 심볼릭 링크 또는 잘못된 경로가 있습니다."
   | Ok Fs_compat.Owned_directory_missing -> Ok None
   | Ok (Fs_compat.Owned_directory _) ->
-    let packages =
-      Fs_compat.read_dir path
-      |> List.filter (fun name ->
-        let package = Filename.concat path name in
-        Fs_compat.exact_path_kind ~follow:false package = Fs_compat.Exact_kind Unix.S_DIR
-        && Fs_compat.exact_path_kind ~follow:false (Filename.concat package "SKILL.md")
-           = Fs_compat.Exact_kind Unix.S_REG)
-      |> List.sort String.compare
-    in
-    if packages = [] then Ok None else Ok (Some { position; path; packages })
+    let document dir = Fs_compat.exact_path_kind ~follow:false (Filename.concat dir "SKILL.md") in
+    match document path with
+    | Exact_kind Unix.S_REG ->
+      (* A path may name one package. Its parent is the source needed by
+         the Skill catalog, but no sibling of this package was selected. *)
+      if String.equal root path then Error "출처 자체를 단일 스킬로 연결할 수 없습니다."
+      else Ok (Some { position; path = Filename.dirname path; packages = [ Filename.basename path ] })
+    | Exact_missing ->
+      let packages =
+        Fs_compat.read_dir path
+        |> List.filter (fun name ->
+          let package = Filename.concat path name in
+          Fs_compat.exact_path_kind ~follow:false package = Fs_compat.Exact_kind Unix.S_DIR
+          && document package = Fs_compat.Exact_kind Unix.S_REG)
+      in
+      if packages = [] then Ok None else Ok (Some { position; path; packages })
+    | Exact_unknown | Exact_kind (S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK) ->
+      Error "SKILL.md가 일반 파일이 아닙니다."
 ;;
 
-let local ~root ~directory ~extra manifest =
-  let* declared = folders manifest in
-  let* paths = Masc_result_list.map (relative ~root:directory) ("skills" :: declared @ extra) in
-  let unique =
-    List.fold_left (fun seen path -> if List.mem path seen then seen else path :: seen) [] paths
-    |> List.rev
+module Names = Set.Make (String)
+
+let local ~root ~directory folders =
+  (* A compact manifest can expand one long root thousands of times.
+     Bound the distinct resolved paths by the same byte limit as the
+     manifest, before starting the directory reads. *)
+  let rec expand seen bytes paths = function
+    | [] -> Ok (List.rev paths)
+    | raw :: rest ->
+      let* path = relative ~root:directory raw in
+      if Names.mem path seen then expand seen bytes paths rest
+      else if String.length path > bytes then Error "플러그인의 전체 스킬 경로가 파일 크기 제한을 초과합니다."
+      else expand (Names.add path seen) (bytes - String.length path) (path :: paths) rest
   in
-  let+ found =
-    Masc_result_list.map (inspect_directory ~root) (List.mapi (fun i path -> i, path) unique)
-  in
+  let* paths = expand Names.empty Skill_source_config.skill_file_max_bytes [] folders in
+  let+ found = Masc_result_list.mapi (inspect_directory ~root) paths in
   match List.filter_map Fun.id found with
   | [] -> Blocked No_skills
   | directories -> Available directories
@@ -168,16 +182,31 @@ let plugin ~provider ~root ~prefix entry =
       | Claude_index -> [ ".claude-plugin/plugin.json" ]
     in
     let* found = first_manifest ~root ~directory files in
+    let* declared =
+      match found, provider with
+      | None, Codex_index -> Error "로컬 플러그인 매니페스트가 없습니다."
+      | None, Claude_index -> Ok []
+      | Some manifest, (Codex_index | Claude_index) -> folders manifest
+    in
     let* extra = folders entry in
-    (match found, provider with
-     | None, Codex_index -> Error "로컬 플러그인 매니페스트가 없습니다."
-     | None, Claude_index -> local ~root ~directory ~extra (`Assoc [])
-     | Some manifest, (Codex_index | Claude_index) -> local ~root ~directory ~extra manifest)
+    (* Claude Code's manifest reference, "How entry fields combine with
+       plugin.json": a marketplace-root entry can expose a subset of a
+       shared skills/ directory. A plugin manifest alone adds to defaults. *)
+    let* paths =
+      match provider with
+      | Codex_index -> Ok ("skills" :: declared @ extra)
+      | Claude_index ->
+        let* strict = Fields.optional_bool_field entry "strict" in
+        let has_skills = Result.is_ok (Fields.required_member entry "skills") in
+        if Option.is_some found && strict = Some false && has_skills
+        then Error "Claude Code의 플러그인과 목록에 스킬 설정이 충돌합니다."
+        else if String.equal directory root && has_skills then Ok extra
+        else Ok ("skills" :: declared @ extra)
+    in
+    local ~root ~directory paths
 ;;
 
 let availability read = match io read with Ok state -> state | Error e -> Blocked (Unavailable e)
-
-module Names = Set.Make (String)
 
 (* An unreadable child has no trustworthy plugin name. Keep a diagnostic
    under its directory or index instead of attributing it to every plugin.
@@ -236,7 +265,9 @@ let antigravity ~root ~wanted =
   in
   let item directory name json =
     if wanted name then
-      let availability = availability (fun () -> local ~root ~directory ~extra:[] json) in
+      let availability = availability (fun () ->
+        let* declared = folders json in
+        local ~root ~directory ("skills" :: declared)) in
       Some { name; availability }
     else None
   in
@@ -288,21 +319,21 @@ let selected (market : Config.t) =
   let catalog = read ~provider:market.provider ~path:market.path
                   ~wanted:(fun name -> List.mem name market.plugins) in
   let choose plugin =
-    let selection position path problem =
+    let selection position path packages =
       let id = Config.source_prefix market ^ string_of_int position ^ "." ^ plugin in
       let* id = Skill_source_config.source_id_of_string id in
-      let+ source = Skill_source_config.read_only_absolute_source ~id ~path
+      let+ source = Skill_source_config.read_only_marketplace_source ~market ~id ~path
         |> Result.map_error Skill_source_config.path_rejection_to_string in
-      { plugin; source; problem }
+      { plugin; source; packages }
     in
-    let unavailable detail = Result.map (fun s -> [ s ]) (selection 0 market.path (Some detail)) in
+    let unavailable detail = Result.map (fun s -> [ s ]) (selection 0 market.path (Error detail)) in
     match catalog with
     | Error detail -> unavailable detail
     | Ok { plugins; _ } ->
       match List.find_opt (fun p -> String.equal p.name plugin) plugins with
       | None -> unavailable "목록에서 플러그인을 찾지 못했습니다."
       | Some { availability = Available directories; _ } ->
-        Masc_result_list.map (fun d -> selection d.position d.path None) directories
+        Masc_result_list.map (fun d -> selection d.position d.path (Ok d.packages)) directories
       | Some { availability = Blocked reason; _ } -> unavailable (unavailable_reason reason)
   in
   Result.map List.concat (Masc_result_list.map choose market.plugins)

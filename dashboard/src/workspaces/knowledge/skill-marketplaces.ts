@@ -230,7 +230,7 @@ export function SkillMarketplaces({ epoch, refreshSkills }: Props) {
         disabled=${busy || (dirty && !selected)} onClick=${() => select(item)} title=${item.path}>
         <span>${providers[item.provider]}</span>
         <strong>${'id' in item ? item.id : item.label}</strong>
-        ${'id' in item && html`<span className="sm-count">${item.plugins.length}개 연결</span>`}
+        ${'id' in item && html`<span className="sm-count">${item.plugins.length}개 선택</span>`}
       </button>
     `
   }

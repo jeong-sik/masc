@@ -70,7 +70,7 @@
 .sm-source:disabled { cursor: default; }
 .sm-source strong { grid-column: 1 / -1; overflow-wrap: anywhere; white-space: normal; }
 .sm-source span, .sm-reason, .sm-list p, .sm-path { color: var(--fg-2); font-size: var(--fs-13); }
-.sm-source .sm-count { grid-column: 2; grid-row: 1; color: var(--ok-fg); }
+.sm-source .sm-count { grid-column: 2; grid-row: 1; }
 .sm-detail {
   min-width: 0;
   background: var(--bg-1);

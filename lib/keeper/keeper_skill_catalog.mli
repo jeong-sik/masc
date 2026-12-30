@@ -6,6 +6,7 @@
 
 type provenance = private
   { source_root : string option
+  ; marketplace_root : string option
   ; resource_read_max_bytes : Skill_source_config.resource_read_max_bytes option
   ; directory : string
   }

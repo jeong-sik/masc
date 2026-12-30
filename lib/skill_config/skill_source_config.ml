@@ -16,6 +16,7 @@ type source =
   ; anchor : anchor
   ; configured_path : string
   ; access : access
+  ; marketplace_root : string option
   }
 
 type available_list =
@@ -394,7 +395,7 @@ let parse_source ~index fields =
     (match id, anchor, access with
      | Ok id, Ok anchor, Ok access ->
        (match path_rejection anchor configured_path with
-        | None -> Ok { id; anchor; configured_path; access }
+        | None -> Ok { id; anchor; configured_path; access; marketplace_root = None }
         | Some rejection -> Error [ Invalid_source_path { index; rejection } ])
      | Error _, _, _ | Ok _, Error _, _ | Ok _, Ok _, Error _ ->
        let diagnostics =
@@ -584,7 +585,12 @@ let validate_text content = Result.map (fun _ -> ()) (parse_text content)
 let read_only_absolute_source ~id ~path =
   match absolute_path_rejection path with
   | Some rejection -> Error rejection
-  | None -> Ok { id; anchor = Absolute; configured_path = path; access = Read_only }
+  | None -> Ok { id; anchor = Absolute; configured_path = path; access = Read_only; marketplace_root = None }
+;;
+
+let read_only_marketplace_source ~(market : Skill_marketplace_config.t) ~id ~path =
+  read_only_absolute_source ~id ~path
+  |> Result.map (fun source -> { source with marketplace_root = Some market.path })
 ;;
 
 let append_sources config additions =

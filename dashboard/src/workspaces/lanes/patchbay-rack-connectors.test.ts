@@ -178,6 +178,9 @@ describe('connector paths and walks on the rack', () => {
     it.each([
       ['a patch that is off', { enabled: false, cables: guestCables('writer:guest') }],
       ['a path for linked people alone', { cables: guestCables('writer:linked_person') }],
+      ['a message sent to another Keeper’s turn', {
+        cables: [connectorCable('crossed', 'keeper:imp.out.connector_message', 'keeper:b-1.in.connector_turn')],
+      }],
       ['a patch with no connector cable', {
         cables: [connectorCable('task', 'domain:tasks.out.task_submitted', 'keeper:imp.in.inbox')],
       }],
@@ -481,6 +484,25 @@ describe('connector paths and walks on the rack', () => {
       outside_text: [existing, { keeper: 'imp', writers: ['bot'], ask: ['posts_elsewhere'] }],
       cables: [{ when: 'writer:guest;slack_mention:C123:U123' }, { when: 'writer:guest' }],
     })
+  })
+
+  it('does not save an inbound guest list on the answer and keeps its writer choice on removal', async () => {
+    const saved: Array<{ id: string; toml: string }> = []
+    const receive = connectorCable('receive', 'keeper:imp.out.connector_message', 'keeper:imp.in.connector_turn')
+    const reply = connectorCable('reply', 'keeper:imp.out.connector_answer', 'keeper:imp.in.connector_reply')
+    const whenFilter = 'writer:guest;slack_mention:C123:U123'
+    const rack = await mountConnectorPatch({
+      enabled: false, revision: 'a1', walks: [], cables: [receive, { ...reply, whenFilter }],
+    }, { saved })
+    await startEditing(container)
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-toggle-enabled')) })
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    expect(rack.getByTestId('patchbay-error').textContent).toContain('메시지를 받는 연결에서만')
+    expect(saved).toEqual([])
+    await act(async () => { fireEvent.click(rack.getByRole('button', { name: '허용 목록 끄기' })) })
+    await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(parseToml(saved[0]!.toml).cables).toMatchObject([{ when: 'any' }, { when: 'writer:guest' }])
   })
 
   it('can stop an existing oversized selection but cannot smuggle an edited list into the same save', async () => {

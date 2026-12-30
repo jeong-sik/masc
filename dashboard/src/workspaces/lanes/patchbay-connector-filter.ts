@@ -46,13 +46,15 @@ interface Props {
   readonly value: string
   readonly writers: readonly string[]
   readonly disabled: boolean
-  readonly allowMentions: boolean
+  readonly direction: 'message' | 'answer'
+  readonly canListSlackGuests: boolean
   readonly channels: SlackAppChannels | undefined
   readonly replySettings?: ReplySettings
   readonly onChange: (value: string) => void
 }
 
-export function ConnectorFilter({ value, writers, disabled, onChange, allowMentions, channels, replySettings }: Props) {
+export function ConnectorFilter({ value, writers, disabled, onChange, direction, canListSlackGuests, channels, replySettings }: Props) {
+  const allowMentions = canListSlackGuests && direction === 'message'
   const choices = [...new Set(writers.filter(isChannelWriter))]
   const { selection, filter, mentions, error, invalidMembers } = writerDraft(value)
   const guests = selectsGuests(filter) === true
@@ -63,6 +65,15 @@ export function ConnectorFilter({ value, writers, disabled, onChange, allowMenti
     </span>`
   }
 
+  if (direction === 'answer' && mentions) {
+    return html`
+      <fieldset className="pb-connector-filter" disabled=${disabled || !canListSlackGuests}>
+        <legend>답변의 원문 작성자 · ${writerFilterLabel(selection)}</legend>
+        <p>이 연결은 답변을 보냅니다. 멘션 허용 목록은 메시지를 받는 연결에 지정하세요.</p>
+        <button type="button" className="pb-btn" onClick=${() => onChange(selection)}>허용 목록 끄기</button>
+      </fieldset>
+    `
+  }
   return html`
     <fieldset className="pb-connector-filter" data-testid="pb-cable-writers" disabled=${disabled}>
       <legend>원문 작성자 · 하나라도 일치</legend>

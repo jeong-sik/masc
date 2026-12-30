@@ -1,7 +1,7 @@
 (** Post-turn memory write series for [Keeper_agent_run.run_turn].
 
-    Extracts deterministic writes, LLM current-memory selection, and quality metrics
-    from Step 8 behind [run ~config ~meta ...]. It does not rewrite or delete
+    Signals completed history to the Librarian and records post-turn
+    metrics. It does not rewrite or delete
     durable Memory OS records: semantic supersession requires a separate,
     explicit typed Memory operation, never a storage-pressure survival rule.
 

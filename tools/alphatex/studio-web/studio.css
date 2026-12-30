@@ -64,13 +64,31 @@
   margin:0;padding:12px;background:var(--bg-2);border-radius:5px;
 }
 .ms-gp-text :is(ol,dd) {margin:0}
-.ms-gp-text ol {max-height:25dvh;overflow:auto;padding-inline-start:2em}
+.ms-gp-text ol {max-height:25dvh;overflow:auto;padding-inline-start:2em;list-style:decimal}
 .ms-gp-text output {color:var(--err-fg)}
 .ms-gp-text output:empty {display:none}
 .ms-gp-text footer {display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
-.ms-appbar,.ms-transport,.ms-editor-bar,.ms-inspector,.ms-group,.ms-practice,.ms-loop,.ms-controls,.ms-tools,.ms-view-tabs {display:flex;align-items:center}
-.ms-appbar,.ms-transport {flex:none;flex-wrap:wrap}
-.ms-appbar {gap:7px;min-height:47px;padding:6px 12px;background:var(--bg-1);border-radius:4px 4px 0 0;border-bottom:1px solid var(--line-1)}
+/* Every bar has the same height, text size and space for its buttons, fields
+   and menus, so that they stand on one line. */
+.music-studio > * {--ms-control:28px}
+.ms-appbar,.ms-transport,.ms-editor-bar,.ms-score-tools,.ms-edit-row,.ms-edit-bar,.ms-inspector,.ms-practice,.ms-note-values,.ms-tools {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.ms-group,.ms-controls,.ms-view-tabs {display:flex;align-items:center;gap:4px}
+.ms-edit-always {display:flex;align-items:center;gap:6px}
+.ms-appbar,.ms-transport,.ms-score-tools,.ms-edit-row {flex:none}
+.music-studio :where(.ms-appbar,.ms-transport,.ms-editor-bar,.ms-score-tools,.ms-edit-row,.ms-inspector) :is(button,summary,select,input:not([type=range])) {
+  min-height:var(--ms-control);padding-block:0;font-size:12px;
+}
+/* Buttons that belong together are joined, with one line between two of them. */
+@container (min-width:781px) or (max-width:480px) {
+  .ms-joined {gap:0}
+  .ms-joined > * {--start:0;--end:0;margin-inline-start:-1px}
+  .ms-joined > :nth-child(1 of :not([hidden])) {--start:3px;margin-inline-start:0}
+  .ms-joined > :nth-last-child(1 of :not([hidden])) {--end:3px}
+  .music-studio .ms-joined > :is(button,select),.music-studio .ms-joined > details > summary {border-radius:var(--start) var(--end) var(--end) var(--start)}
+  /* Without a z-index: one would hold a menu in this group down to the level of the buttons below it. */
+  .ms-joined > :is(:hover,:focus-visible,[aria-pressed=true],.is-lesson-target) {position:relative}
+}
+.ms-appbar {min-height:47px;padding:6px 12px;background:var(--bg-1);border-radius:4px 4px 0 0;border-bottom:1px solid var(--line-1)}
 .ms-appbar h2 {font-size:15px;font-weight:650;white-space:nowrap}
 .ms-appbar h3 {font-size:14px;color:var(--fg-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ms-app-rule {height:17px;width:1px;background:var(--line-1);margin:0 3px}
@@ -82,6 +100,16 @@
 .ms-popover[open] summary {background:var(--bg-4)}
 .ms-popover > div {position:absolute;right:0;top:calc(100% + 5px);z-index:5;padding:10px;display:grid;gap:7px;min-width:10rem;max-width:90vw;border:1px solid var(--line-2);border-radius:4px;background:var(--bg-2);box-shadow:var(--shadow-2)}
 .ms-popover button {white-space:nowrap}
+/* The manual hangs from the whole bar, so that it fits a phone too. */
+.ms-appbar {position:relative}
+.ms-manual {position:static}
+.ms-manual > div {right:12px;top:calc(100% - 4px);width:min(27rem,calc(100% - 24px));max-width:none;box-sizing:border-box;max-height:min(36rem,70dvh);overflow:auto;overscroll-behavior:contain;gap:14px;line-height:1.55}
+.ms-manual h4 {font-size:12px;color:var(--brass-1);margin:0 0 6px}
+.ms-manual dl {display:grid;gap:10px;margin:0}
+.ms-manual dt {display:flex;align-items:center;gap:8px;color:var(--fg-1);font-weight:600}
+.ms-manual dt button {margin-inline-start:auto}
+.ms-manual kbd {font:500 11px/1.4 var(--font-mono,monospace);color:var(--fg-2);border:1px solid var(--line-2);border-radius:3px;padding:1px 5px;white-space:nowrap}
+.ms-manual dd {margin:2px 0 0;color:var(--fg-2)}
 .ms-library > div {min-width:15rem}
 .ms-keeper > div {width:17rem;font-size:12px;line-height:1.5}
 .ms-keeper p {color:var(--fg-2)}
@@ -96,39 +124,51 @@
 .ms-library form {display:flex;gap:4px;flex-wrap:wrap}
 .ms-library form input {width:9rem}
 .ms-files button {text-align:left;border-color:transparent;background:transparent}
-.ms-message:not(:empty){padding:8px 12px;color:var(--warn-fg);background:var(--warn-soft);border-bottom:1px solid var(--warn-border);font-size:13px}
-.ms-message:empty{display:none}
+/* A message lies over the page and never moves what is under the pointer.
+   Only its own button takes a click, and it stays above the lesson. */
+.ms-notice {position:sticky;bottom:12px;height:0;flex:none;z-index:6;pointer-events:none}
+.ms-notice > div {
+  position:absolute;inset:auto 12px 10px;margin-inline:auto;width:fit-content;max-width:min(44rem,100% - 24px);
+  display:flex;align-items:center;gap:10px;box-sizing:border-box;padding:7px 8px 7px 14px;
+  background:var(--bg-3);border:1px solid var(--line-3);border-radius:5px;box-shadow:var(--shadow-2);font-size:13px;line-height:1.5
+}
+.ms-notice.is-error > div {color:var(--err-fg);border-color:var(--err-fg)}
+.ms-notice button {pointer-events:auto;flex:none;border-color:transparent;background:transparent}
+.ms-document[hidden] ~ .ms-lesson {display:none}
 .ms-start {display:grid;grid-template-columns:minmax(12rem,24rem) minmax(12rem,20rem);align-content:center;justify-content:center;gap:clamp(1rem,4vw,4rem);position:relative;isolation:isolate;flex:1;padding:3rem;min-height:min(33rem,65dvh)}
 .ms-start-grid {position:absolute;z-index:-1;inset:0;background-color:var(--bg-1);background-image:linear-gradient(90deg,var(--line-1) 1px,transparent 1px),linear-gradient(var(--line-1) 1px,transparent 1px);background-size:80px 100%,100% 27px;mask-image:linear-gradient(0deg,black,transparent 85%)}
 .ms-start-pane,.ms-start-library {background:var(--bg-1);border:1px solid var(--line-1);border-radius:5px;padding:20px;align-self:start}
 .ms-start-pane h3,.ms-start-library h3,.ms-cpr h3 {font-size:20px;margin-bottom:15px}
 .ms-start-pane form,.ms-start-pane label,.ms-start-library > div {display:grid;gap:8px}
 .ms-start-pane form {margin-bottom:8px}
-.ms-start-pane input {width:100%;font-size:15px;min-height:36px}
+.ms-start {--ms-control:36px}
+.ms-start-pane :is(button,input) {min-height:var(--ms-control)}
+.ms-start-pane input {width:100%;font-size:15px}
 .ms-start-pane button {width:100%}
-.ms-start-pane button.ms-primary {min-height:34px}
+.ms-start-pane > button + button {margin-top:8px}
 .ms-start-library {max-height:22rem;overflow:auto}
 .ms-start-library > div {color:var(--fg-3);font-size:13px;gap:3px}
 .ms-start-library button {border:0;text-align:left;background:transparent;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 /* The track list is limited to half the editor height. Its old height must
    not enlarge that limit when a collapsed list opens in a smaller window. */
 .ms-document {display:flex;flex:1;min-height:0;flex-direction:column;container-type:size;overflow:auto;overflow-anchor:none}
-.ms-transport {min-height:49px;gap:12px;padding:6px 12px;background:var(--bg-2);border-bottom:1px solid var(--line-2)}
-.ms-controls,.ms-group,.ms-view-tabs {gap:1px}
-.ms-controls button {background:var(--bg-1);height:30px}
+.ms-transport {min-height:47px;padding:6px 12px;background:var(--bg-2);border-bottom:1px solid var(--line-2)}
+.ms-controls button {background:var(--bg-1)}
 .ms-controls button::before {display:inline-block;font-size:10px;margin-right:5px;vertical-align:1px}
 .ms-controls [data-el=play]::before {content:'▶';color:var(--brass-1)}
 .ms-controls [data-el=play][data-mode=playing] {background:var(--ok-soft);border-color:var(--ok-border)}
 .ms-controls [data-el=play][data-mode=playing]::before {content:'Ⅱ';color:var(--ok-fg)}
 .ms-controls [data-el=stop]::before {content:'■';color:var(--fg-2)}
-.ms-position {font:600 19px/1.4 var(--font-mono, monospace);letter-spacing:.06em;color:var(--fg-1);background:var(--bg-0);border:1px solid var(--line-2);border-radius:3px;text-align:center;min-width:6.4ch;padding:2px 7px}
+.ms-position {display:grid;place-content:center;box-sizing:border-box;min-height:var(--ms-control);font:600 16px/1 var(--font-mono, monospace);letter-spacing:.06em;color:var(--fg-1);background:var(--bg-0);border:1px solid var(--line-2);border-radius:3px;min-width:6.4ch;padding:0 8px}
 .ms-tempo,.ms-loop input,.ms-note-name {font-family:var(--font-mono,monospace);font-variant-numeric:tabular-nums}
-.ms-tempo {font-size:12px;color:var(--fg-3);white-space:nowrap}
+.music-studio .ms-tempo {font-family:var(--font-mono,monospace);color:var(--fg-2);background:transparent;white-space:nowrap}
 .ms-transport [data-el=seek] {margin:0;flex:1;min-width:4rem;max-width:25rem;padding:0;accent-color:var(--brass-1);background:transparent}
-.ms-practice,.ms-loop {gap:6px;white-space:nowrap;color:var(--fg-3);font-size:11px}
-.ms-practice {margin-left:auto}
-.ms-practice select {margin-left:6px;min-height:25px}
-.ms-loop input {width:4em;min-height:25px}
+.ms-practice {white-space:nowrap;color:var(--fg-3)}
+.ms-loop {white-space:nowrap}
+.ms-loop summary {gap:5px}
+.ms-loop > div {min-width:13rem;font-size:12px;line-height:1.5}
+.ms-loop.is-on summary {color:var(--brass-1);border-color:var(--selection-border);background:var(--selection-bg)}
+.ms-loop input {width:4em}
 .ms-practice [aria-pressed=true],.ms-loop [aria-pressed=true] {color:var(--brass-1);border-color:var(--selection-border);background:var(--selection-bg)}
 .ms-arrangement {display:grid;grid-template-columns:var(--track-width) minmax(0,1fr);background:var(--bg-1);border-bottom:1px solid var(--line-2);flex:none}
 .ms-arr-title,.ms-arr-ruler {height:32px;background:var(--bg-2);position:relative}
@@ -173,33 +213,28 @@
    the score paper scrolls inside the editor, never across the next panel. */
 .ms-edit-zone,.ms-editor {flex:1 0 auto;min-height:0;display:flex;flex-direction:column}
 .ms-editor-bar,.ms-inspector {flex:none}
-.ms-editor-bar {flex-wrap:wrap;gap:4px 10px;min-height:39px;background:var(--bg-2);border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-1);padding:4px 9px}
+.ms-editor-bar {background:var(--bg-2);border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-1);padding:5px 12px}
 .ms-editor-bar h3 {display:flex;align-items:center;gap:7px;font-size:13px;flex:none;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ms-editor-bar h3::before {content:'';width:3px;height:16px;background:var(--track);flex:none}
-.ms-editor-bar h3 select {min-width:0;max-width:calc(100% - 10px);min-height:25px;padding-block:2px;font:inherit;text-overflow:ellipsis}
+.ms-editor-bar h3 select {min-width:0;max-width:calc(100% - 10px);font-weight:600;text-overflow:ellipsis}
 .ms-editor-bar h3 span {overflow:hidden;text-overflow:ellipsis}
-.ms-view-tabs button,.ms-tools button,.ms-tools select,.ms-sound select,.ms-editor-bar > select {min-height:23px;font-size:11px}
 .ms-sound {display:flex;align-items:center;gap:4px 9px}
-.ms-sound select {width:11rem;padding-block:2px}
-.ms-sound label {font-size:11px;white-space:nowrap}
+.ms-sound select {width:11rem}
+.ms-sound label {white-space:nowrap}
 .ms-sound input {width:5rem;min-height:0;padding:0}
 .ms-sound output {min-width:4em;color:var(--fg-2);font-variant-numeric:tabular-nums}
-.ms-view-tabs button {background:transparent;border-color:transparent;white-space:nowrap}
-.ms-view-tabs button[aria-pressed=true] {background:var(--selection-bg);border-color:var(--selection-border);color:var(--fg-1)}
-.ms-tools {margin-left:auto;gap:10px;flex-wrap:wrap}
-.ms-tools :is(select,input) {padding-block:2px}
-.ms-tools label {font-size:11px}
-.ms-tools .ms-group button {padding-inline:7px}
+.ms-view-tabs button {background:var(--bg-1);color:var(--fg-2)}
+.ms-view-tabs button[aria-pressed=true] {position:relative;background:var(--selection-bg);border-color:var(--selection-border);color:var(--fg-1)}
 .ms-roll {flex:1 0 16rem;min-height:0;position:relative;overflow:hidden}
 .ms-roll canvas {display:block;width:100%;height:100%;position:absolute;inset:0;touch-action:none}
 .ms-entry-cursor {position:absolute;box-sizing:border-box;border:2px dashed var(--fg-1);pointer-events:none}
 .ms-roll-frame {position:absolute;box-sizing:border-box;border:1px solid var(--selection-border);background:color-mix(in srgb,var(--selection-border) 18%,transparent);pointer-events:none}
 .ms-roll-head {width:1px;top:25px;background:var(--fg-1);box-shadow:0 0 0 1px var(--bg-1)}
-.ms-inspector {position:relative;gap:5px 8px;padding:5px 9px;flex-wrap:wrap;border-top:1px solid var(--line-1);background:var(--bg-2);min-height:36px}
-.ms-inspector [data-el=timeUnit] {min-height:24px;min-width:3.5rem;font-size:12px;padding-block:2px}
+.ms-inspector {position:relative;padding:5px 12px;border-top:1px solid var(--line-1);background:var(--bg-2)}
+.ms-inspector input {width:5em;font-family:var(--font-mono,monospace)}
 .ms-note-position {flex-basis:100%;font-size:11px;color:var(--fg-2);font-variant-numeric:tabular-nums}
 /* Use the roll's hint area for the typed location on wide screens. On
-   paper or a narrow editor it stays with the fields as the page scrolls. */
+   paper it ends the row, or has a line of its own in a narrow editor. */
 @container (min-width:721px) {
   .ms-roll:not([hidden]) ~ .ms-inspector .ms-note-position {display:none}
   .ms-roll-readout:has(+ .ms-inspector:focus-within) .ms-roll-hint {visibility:hidden}
@@ -207,12 +242,11 @@
     display:block;position:absolute;bottom:calc(100% + 1px);right:10px;line-height:27px;
     max-width:43%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none
   }
+  .is-scoring .ms-note-position {order:1;flex-basis:auto}
 }
-.ms-inspector label {font-size:11px}
-.ms-inspector input {width:4.8em;padding:2px 4px;min-height:24px;font:11px var(--font-mono,monospace)}
-.ms-inspector button {min-height:23px;font-size:11px}
-.ms-note-name {min-width:3rem;font-size:12px;color:var(--brass-1);border-right:1px solid var(--line-1);margin-right:2px}
-.ms-inspector [data-el=insert] {margin-left:auto}
+.ms-note-name {min-width:3rem;padding-inline-end:9px;white-space:nowrap;font-size:12px;color:var(--brass-1);border-right:1px solid var(--line-1);margin-right:2px}
+.ms-inspector [data-el=entryHint] {color:var(--fg-2);font-size:12px}
+.ms-note-values {gap:inherit;flex-wrap:wrap}
 .ms-score {flex:1 0 15rem;contain:size;min-height:0;overflow:auto;background:var(--bg-1);position:relative}
 /* The original has a fixed viewport. A new staff changes only its contents. */
 .ms-score[data-el=score] {contain:strict}
@@ -259,38 +293,46 @@
 .ms-cpr .ms-primary {justify-self:start}
 @media(max-width:780px){
   .music-studio {--track-width:145px}
-  .ms-transport {gap:5px}
-  .ms-practice {margin-left:0}
-  .ms-tools {gap:5px}
   .ms-editor-bar h3 {max-width:10rem}
-  .ms-library>div,.ms-files>div {right:0}
   .ms-add>div {left:auto}
   .ms-start {padding:1rem;gap:12px}
 }
 @media(max-width:540px){
   .music-studio {--track-width:118px}
-  .ms-appbar {gap:4px;padding:5px}
-  .ms-appbar h2 {font-size:13px}
-  .ms-appbar h3 {max-width:8rem}
   .ms-start {grid-template-columns:1fr;align-content:start}
-  .ms-transport [data-el=seek] {min-width:8rem}
-  .ms-editor-bar {gap:4px}
-  .ms-tools {width:100%;margin:0;justify-content:space-between}
   .ms-track-number {display:none}
   .ms-arr-title {padding-left:5px}
-  .ms-inspector {gap:4px}
 }
 /* The left navigation takes a large share of a small laptop display. Size
    the editing controls against the workbench, independent of the outer rail. */
 .music-studio { container-type:inline-size }
 @container (max-width:780px) {
   .ms-arrangement { --track-width:145px }
-  .ms-editor-bar { gap:5px }
-  .ms-tools {gap:4px}
-  .ms-transport {gap:6px}
-  .ms-transport [data-el=seek] {min-width:3rem}
-  .ms-inspector {gap:5px}
-  .ms-inspector input {width:4.2em}
+}
+/* On a phone each bar is one line that slides sideways, so the score keeps the
+   screen. A menu opens over the page and not inside its bar, which would cut it. */
+@container (max-width:480px) {
+  .music-studio > * {--ms-control:var(--mobile-touch-target-min,44px)}
+  .ms-appbar:not(:has([data-el=name]:empty)) h2,.ms-app-rule {display:none}
+  .ms-appbar::after {content:'';order:1;flex-basis:100%;margin-top:-6px}
+  .ms-appbar > :is(button,details) {order:2;flex:1 1 auto}
+  .ms-appbar h3 {flex:0 1 auto;max-width:70%}
+  .ms-appbar .ms-popover {position:static}
+  .ms-appbar .ms-popover > div {left:8px;right:8px;top:calc(100% - 4px);width:auto;max-width:none;box-sizing:border-box}
+  .music-studio :where(.ms-appbar,.ms-transport,.ms-editor-bar,.ms-score-tools,.ms-edit-row,.ms-inspector) :is(button,summary) {min-width:var(--ms-control)}
+  .ms-document {position:relative}
+  .ms-transport,.ms-editor-bar,.ms-score-tools,.ms-edit-always,.ms-edit-bar,.ms-inspector {flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
+  .ms-document :is(.ms-transport,.ms-editor-bar,.ms-score-tools,.ms-edit-always,.ms-edit-bar,.ms-inspector) > * {flex:none}
+  .music-studio .ms-document :is(.ms-transport,.ms-score-tools,.ms-edit-row,.ms-edit-bar,.ms-practice) {position:static}
+  .music-studio .ms-document :is(.ms-transport,.ms-score-tools,.ms-edit-bar) .ms-popover > div {left:8px;right:auto;top:auto;margin-top:5px;max-width:calc(100% - 16px);box-sizing:border-box;white-space:normal}
+  .ms-practice,.ms-note-values,.ms-tools,.ms-edit-bar .ms-group {flex-wrap:nowrap}
+  /* The score shows the numbers of a note only when they are asked for, so then all of them. */
+  .ms-document.is-scoring .ms-inspector:has(.ms-note-values:not([hidden])) {flex-wrap:wrap}
+  .ms-document.is-scoring .ms-note-values {flex:1 1 100%;flex-wrap:wrap}
+  /* The roll's row moves sideways. The typed location has the line above it and does not move off with the fields. */
+  .ms-roll:not([hidden]) ~ .ms-inspector {padding-top:23px}
+  .ms-roll:not([hidden]) ~ .ms-inspector .ms-note-position {position:sticky;left:0;flex:none;align-self:flex-start;width:0;height:0;margin:-19px -6px 0 0;line-height:16px}
+  .ms-transport [data-el=seek] {width:9rem}
 }
 @media(max-height:740px){
   .ms-arr-rows {max-height:min(20dvh,120px)}
@@ -353,18 +395,14 @@
 }
 
 @container (max-width:540px) {
-  .ms-appbar:has(.ms-keeper[open]) {position:relative}
   .ms-keeper {position:static}
   .ms-keeper > div {right:4px;max-width:calc(100% - 8px)}
-  .ms-sound {order:1;width:100%;flex-wrap:wrap}
-  .ms-sound select {flex:1 1 9rem;width:auto}
-  .ms-sound input {width:4rem}
+  .ms-sound {order:1}
   .ms-tools {order:2}
 }
 .ms-lane-selection {position:absolute;inset-block:0;pointer-events:none;background:color-mix(in srgb,var(--selection-border) 18%,transparent);border-inline:1px solid var(--selection-border)}
 .ms-track-lane canvas[data-range]{touch-action:pan-y}
-.ms-arrange-panel {border-bottom:1px solid var(--line-2);background:var(--bg-1);font-size:12px}
-.ms-arrange-panel > summary {display:list-item;padding:6px 12px;border:0;background:var(--bg-2);font-weight:600}
+.ms-arrange-panel {background:var(--bg-1);font-size:12px}
 .ms-proposal-body {display:grid;gap:6px;padding:8px 12px;color:var(--fg-2)}
 .ms-proposal-body form,.ms-proposal-list,.ms-proposal-actions {display:flex;flex-wrap:wrap;align-items:end;gap:7px}
 .ms-proposal-body form label {display:grid;gap:3px}

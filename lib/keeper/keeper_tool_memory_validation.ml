@@ -266,21 +266,19 @@ let memory_write_rejection_fields error_kind =
   | Supersedes_self ->
     at
       "supersedes"
-      "This claim has the same bytes as the fact it names, so it is already \
-       current. Drop supersedes, or change the claim."
+      "This exact claim is already current. Leave it in place unless its \
+       content needs a correction."
   | Supersedes_not_current ->
     at
       "supersedes"
-      "No current fact has this memory_id, and this claim is not current \
-       either. Search memory for the fact you mean to replace and pass the \
-       memory_id it returns, or drop supersedes to write the claim beside \
-       what is current."
+      "Neither claim is current. Search current Memory and verify which \
+       claim still needs correction before retrying with its exact memory_id. \
+       Do not turn a failed replacement into a new standalone write."
   | Supersedes_premise_of_successor ->
     at
       "premise_ids"
-      "A premise under missing_premise_ids is the fact supersedes removes, and a \
-       claim cannot rest on the fact it replaces. Drop that premise, or drop \
-       supersedes to keep both facts."
+      "The replacement would remove a premise it relies on. Verify an \
+       independent set of current premises before correcting this claim."
   | Content_empty
   | Source_path_invalid
   | Source_read_failed _

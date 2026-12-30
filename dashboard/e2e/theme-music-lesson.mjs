@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+
+// In a bar the buttons, fields and menus are equally high, those on one line have
+// one middle, and none lies over the next.
+const checkBars = (app, width) => app.evaluate((root, width) => {
+  for (const bar of root.querySelectorAll('.ms-appbar,.ms-transport,.ms-editor-bar,.ms-score-tools,.ms-edit-row,.ms-inspector')) {
+    const boxes = [...bar.querySelectorAll('button,summary,select,input:not([type=range])')]
+      .filter(el => el.checkVisibility() && !el.closest('.ms-popover > div'))
+      .map(el => ({ name: el.dataset.el ?? el.dataset.tool ?? el.dataset.edit ?? el.textContent.trim(), box: el.getBoundingClientRect() }))
+      .filter(({ box }) => box.width && box.height)
+      .sort((a, b) => Math.abs(a.box.top - b.box.top) > 0.5 ? a.box.top - b.box.top : a.box.left - b.box.left)
+    const wrong = boxes.filter(({ box }, i) => {
+      const before = boxes[i - 1]?.box
+      if (Math.abs(box.height - boxes[0].box.height) > 0.5) return true
+      // A finger needs a phone's button to be as wide as it is high.
+      if (width < 480 && box.width < box.height - 0.5) return true
+      if (!before || box.top >= before.bottom) return false
+      return Math.abs(box.top - before.top) > 0.5 || box.left < before.right - 1.5
+    })
+    if (wrong.length) throw new Error(width + ' ' + bar.className + ' ' + JSON.stringify(wrong))
+  }
+}, width)
+
+// Each menu opens inside the screen, and what is in it stays in it and is not squeezed.
+const checkMenus = (app, width) => app.evaluate(async (root, width) => {
+  for (const menu of root.querySelectorAll('.ms-popover')) {
+    if (!menu.querySelector(':scope > summary')?.checkVisibility()) continue
+    menu.open = true
+    // It fills its fields once the browser has reported it open.
+    await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve)))
+    const panel = menu.querySelector(':scope > div').getBoundingClientRect()
+    const wrong = [...menu.querySelectorAll(':scope > div :is(button,select,input,label,output)')]
+      .filter(el => el.checkVisibility())
+      .map(el => ({ name: el.textContent.trim() || el.ariaLabel, box: el.getBoundingClientRect() }))
+      .filter(({ name, box }) => box.left < panel.left - 0.5 || box.right > panel.right + 0.5 || name?.length > 1 && box.width < 16)
+    menu.open = false
+    if (panel.left < 0 || panel.right > innerWidth + 0.5 || wrong.length)
+      throw new Error(width + ' ' + menu.textContent.trim().slice(0, 20) + ' ' + JSON.stringify({ panel, wrong }))
+  }
+}, width)
+
+// Follow the whole lesson with a real pointer and keyboard. It reaches note
+// entry, dragging a length, ties, bars, meter, keys, playback and the scales.
+export async function checkLesson(page, app, directory) {
+  const el = key => app.locator('[data-el="' + key + '"]')
+  const edit = key => app.locator('[data-edit="' + key + '"]')
+  const lesson = key => app.locator('[data-lesson="' + key + '"]')
+  const tool = key => app.locator('[data-tool="' + key + '"]')
+  const shot = name => app.screenshot({ path: join(directory, 'desktop-music-' + name + '.png'), animations: 'disabled' })
+  const reach = number => lesson('title').filter({ hasText: number + '/10' }).waitFor()
+  const note = index => el('paper').locator('[data-note-id]').nth(index)
+  // The browser reports an opened menu a moment later, and only then does the menu
+  // fill its fields from the score. What is typed before that is lost.
+  const open = async menu => {
+    const filled = menu.evaluate(el => new Promise(resolve => el.addEventListener('toggle', function opened() {
+      if (!el.open) return
+      el.removeEventListener('toggle', opened)
+      resolve()
+    })))
+    await menu.locator('summary').click()
+    await filled
+  }
+  const bar = async number => {
+    await open(tool('jump'))
+    await tool('from').fill(String(number))
+    await tool('until').fill('')
+    await tool('chooseBars').locator('button[type=submit]').click()
+    await tool('scope').filter({ hasText: number + '마디' }).waitFor()
+    assert(!await tool('jump').evaluate(menu => menu.open))
+  }
+  await el('startLesson').click()
+  await reach(1)
+  for (const key of ['3', 'Enter', '5', 'Enter']) await page.keyboard.press(key)
+  await reach(2)
+  await note(0).click()
+  await edit('longer').waitFor()
+  assert(await edit('longer').evaluate(button => button.classList.contains('is-lesson-target')))
+  await shot('note-picked')
+  const grip = await el('paper').locator('[data-grip]').first().boundingBox()
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(grip.x + 40, grip.y + grip.height / 2, { steps: 5 })
+  await page.mouse.move(grip.x + 90, grip.y + grip.height / 2, { steps: 5 })
+  await page.mouse.up()
+  await reach(3)
+  await page.keyboard.press('Control+z')
+  await reach(4)
+  await note(0).click()
+  // Pressing the same button again must hit the same button, also once a message is shown.
+  const still = await edit('hold').boundingBox()
+  for (let presses = 0; presses < 8 && (await lesson('title').textContent()).includes('4/10'); presses++) await edit('hold').click()
+  await reach(5)
+  assert(await el('message').isVisible())
+  assert.deepEqual(await edit('hold').boundingBox(), still)
+  await shot('tied-over-the-bar')
+  await bar(1)
+  await edit('after').click()
+  await reach(6)
+  await bar(1)
+  await el('copyNotes').click()
+  await bar(2)
+  await el('pasteNotes').click()
+  await reach(7)
+  await open(edit('meterMenu'))
+  await edit('meterChoices').getByRole('button', { name: '3/4', exact: true }).click()
+  await shot('meter')
+  await edit('meterOn').click()
+  await reach(8)
+  await bar(1)
+  await open(edit('signMenu'))
+  await edit('sign').selectOption('G major')
+  await edit('signOn').click()
+  await reach(9)
+  assert(await el('paper').locator('[data-key-sign]').count() > 0)
+  await shot('key-and-meter')
+  await el('play').click()
+  await reach(10)
+  await el('stop').click()
+  await el('scales').click()
+  // The page moves as the panel opens. Playwright misses a button that moves under
+  // the pointer, and then scrolls the page to another place to press it again.
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('[data-el=scalePractice]'), view = panel.closest('[data-el=document]')
+    return panel.open && panel.getBoundingClientRect().bottom <= view.getBoundingClientRect().bottom + 1
+  })
+  await app.locator('[data-scale=run]').click()
+  const lit = app.locator('[data-el=scalePractice] .is-sounding').first()
+  await lit.waitFor()
+  // The neck has to be in sight, clear of the lesson that lies under it.
+  const [place, coach] = [await lit.boundingBox(), await el('lesson').boundingBox()]
+  assert.ok(place.y >= 0 && place.y + place.height <= coach.y, 'the place to play is in sight')
+  await lesson('skip').waitFor({ state: 'hidden' })
+  await shot('scale-practice')
+  await app.locator('[data-scale=run]').click()
+  await app.locator('[data-el=scalePractice] .is-sounding').waitFor({ state: 'detached' })
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    await checkBars(app, width)
+    await checkMenus(app, width)
+  }
+  await tool('clear').click()
+  // Between the row above the score and the lesson below it.
+  await note(0).evaluate(el => el.scrollIntoView({ block: 'center' }))
+  // The row above the score has other buttons now. A click must not move the note.
+  const pressed = await note(0).boundingBox()
+  await page.mouse.click(pressed.x + pressed.width / 2, pressed.y + pressed.height / 2)
+  await edit('longer').waitFor()
+  const held = await note(0).boundingBox()
+  assert(Math.abs(held.y - pressed.y) < 2, JSON.stringify({ pressed, held }))
+  await checkBars(app, 390)
+  await app.screenshot({ path: join(directory, 'phone-music-note-picked.png'), animations: 'disabled' })
+  await lesson('close').click()
+  await el('lesson').waitFor({ state: 'hidden' })
+  // The manual fits the screen of a phone, and one task of it can be tried.
+  await el('manualMenu').locator('summary').click()
+  const sheet = await el('manualMenu').locator(':scope > div').boundingBox()
+  assert(sheet.x >= 0 && sheet.x + sheet.width <= 390 && sheet.y + sheet.height <= 844, JSON.stringify(sheet))
+  await app.screenshot({ path: join(directory, 'phone-music-manual.png'), animations: 'disabled' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await shot('manual')
+  await app.locator('[data-step=hold]').click()
+  await reach(4)
+  await lesson('close').click()
+  await el('lesson').waitFor({ state: 'hidden' })
+}

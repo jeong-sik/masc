@@ -1,4 +1,5 @@
 import { type ReactElement, useEffect, useRef, useState } from 'react'
+import { isHtmlFormat, type ArtifactFormat } from '../../api/artifact-format'
 import { DOCUMENT_RENDERER_MISSING_MESSAGE, DOCUMENT_RENDERER_SETUP_COMMAND } from '../../api/attachments'
 import {
   ARTIFACT_EXPORT_FORMATS,
@@ -40,11 +41,16 @@ function failureMessage(error: ApiError, label: string): string {
   }
 }
 
-/** Converts the shown revision. Its own format is left out: 「다운로드」 saves that. */
+/** What 「다운로드」 saves already. An exported HTML file would also run the scripts of a page that carries them. */
+function downloadedAs(format: ArtifactFormat): ArtifactExportFormat {
+  return isHtmlFormat(format) ? 'html' : 'markdown'
+}
+
+/** Converts the shown revision to the formats that 「다운로드」 does not give. */
 export function ArtifactExportMenu(props: {
   readonly artifactId: string
   readonly revision: number
-  readonly format: 'markdown' | 'html'
+  readonly format: ArtifactFormat
 }): ReactElement {
   const [exporting, setExporting] = useState<ArtifactExportFormat | null>(null)
   const mounted = useRef(true)
@@ -72,7 +78,7 @@ export function ArtifactExportMenu(props: {
       triggerWaits=${exporting !== null}
       popoverTestId="artifact-export-menu"
       ariaLabel="다른 형식으로 내보내기"
-      items=${ARTIFACT_EXPORT_FORMATS.filter((format) => format !== props.format).map((format) => ({
+      items=${ARTIFACT_EXPORT_FORMATS.filter((format) => format !== downloadedAs(props.format)).map((format) => ({
         id: `export-${format}`,
         testId: `artifact-export-${format}`,
         ...FORMAT_COPY[format],

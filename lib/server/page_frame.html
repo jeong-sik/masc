@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>페이지 미리보기</title>
+<body><script>
+if (window.parent !== window && /^#[0-9a-f-]{36}$/.test(location.hash)) {
+  const {port1, port2} = new MessageChannel();
+  port1.onmessage = event => {
+    port1.close();
+    if (typeof event.data !== 'string' || !event.data) return;
+    document.open();
+    document.write(event.data);
+    document.close();
+  };
+  // To any origin: a shared page has none to name, and this says nothing.
+  parent.postMessage({kind:'masc-page-frame-v1', id:location.hash.slice(1)}, '*', [port2]);
+}
+</script>

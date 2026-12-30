@@ -137,8 +137,11 @@ val private_scope_owner : scope -> string option
     workspace-shared digests, FTS indices, or sibling Keeper views. *)
 val is_private_scope : scope -> bool
 
-(** True when [id] is a World Memory fact identifier ([wf-...]), as opposed to
-    a Keeper-local Memory OS fact ID. *)
+val is_indexable_fact : world_fact -> bool
+(** Active and shared. A reader still needs permission from all proponents. *)
+
+(** The exact public form of a World fact ID, [wf-] followed by the
+    24 lowercase hex digits emitted by the fact ID constructors. *)
 val is_world_fact_id : string -> bool
 
 (** Whether a reader gets the fact. Its text is what every proposing Keeper
@@ -304,5 +307,5 @@ type search_hit =
   }
 
 val search_hit_fields : search_hit -> (string * Yojson.Safe.t) list
-(** Public lexical result fields. Keep the proposers' local identities out
-    of the wire representation. *)
+(** Public lexical result fields. Keep the proposers' local identities
+    and the ranking score of the full corpus out of the response. *)

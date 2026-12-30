@@ -76,6 +76,8 @@ async function checkScoreControls(studio) {
     await document.fonts.ready
     const controls = node.querySelectorAll('[data-tool=pick], [data-tool=palette] button')
     const blocked = [...controls].filter(control => {
+      // On a phone the row slides sideways.
+      control.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       const { left, top, width, height } = control.getBoundingClientRect()
       return !control.contains(document.elementFromPoint(left + width / 2, top + height / 2))
     })

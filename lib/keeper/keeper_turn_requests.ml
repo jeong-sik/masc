@@ -72,8 +72,7 @@ let begin_attempt t attempt =
   t.runtime_attempt <- Some attempt;
   t.evidence <- Evidence.empty;
   t.reply <- None;
-  t.accumulator.issued_ordinary_digest <- None;
-  t.accumulator.issued_world_recall <- None
+  t.accumulator.issued_ordinary_digest <- None
 ;;
 
 let checkpoint_owner t =
@@ -225,9 +224,6 @@ let keep_body t ~runtime_id ~body_bytes ~serialized ~tools projected_messages =
                ~outside_text
                proof
                messages)
-       ; wire_world_recall =
-           bound accumulator.issued_world_recall (fun (system_text, facts) messages ->
-             Keeper_provider_input_snapshot.bind_world_recall ~system_text facts messages)
        ; wire_system_prompt =
            Option.bind assembly (fun (assembly : Keeper_context_assembly.t) ->
              Option.map
@@ -430,7 +426,6 @@ let save_input t visible_reply =
       ; wire_observation
       ; wire_schema_observation_scope
       ; wire_ordinary_digest
-      ; wire_world_recall
       ; wire_tools
       } ->
     let reply_request_node_id = node_of_reply t visible_reply wire in
@@ -445,7 +440,6 @@ let save_input t visible_reply =
           ~wire
           ~reply_request_node_id
           ~automatic_memory_digest:wire_ordinary_digest
-          ~automatic_world_recall:wire_world_recall
           ~system_prompt
           ~messages
           ~tools:wire_tools)

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { importMidiSource, midiSourcePattern } from '../../tools/alphatex/midi-source.mjs'
+import { openTab } from './theme-music-tabs.mjs'
 
 const rate = 44100
 const bytesPerFrame = 4
@@ -17,7 +18,6 @@ function energy(bytes, from, to) {
 
 export async function checkPedalAndPulse(page, app, gp, wave, directory) {
   const panel = app.locator('.ms-gp-editor[open]')
-  const tab = key => panel.locator('[data-panel="' + key + '"]')
   const field = key => panel.locator('[data-gp-field="' + key + '"]')
   const action = key => panel.locator('[data-gp-action="' + key + '"]')
   const practice = key => gp('practice').locator('[data-practice="' + key + '"]')
@@ -39,12 +39,12 @@ export async function checkPedalAndPulse(page, app, gp, wave, directory) {
 
   // Use a continuous organ tone. Its release can be heard in the three
   // rests after this quarter at 100 BPM, even without a live MIDI device.
-  await tab('track').click()
+  await openTab(panel, 'track')
   await field('trackProgram').selectOption('19')
   await action('setTrack').click()
   assert.equal(await field('trackProgram').inputValue(), '19')
   const dry = await audio()
-  await tab('text').click()
+  await openTab(panel, 'text')
   for (const [position, value] of [['75', 'up'], ['0', 'down']]) {
     await field('position').fill(position)
     await field('position').press('Tab')
@@ -65,7 +65,7 @@ export async function checkPedalAndPulse(page, app, gp, wave, directory) {
   assert(on > off && on > after, JSON.stringify({ on, off, after }))
   console.info('GP pedal WAV RMS before, held and released', { off, on, after })
 
-  await tab('practice').click()
+  await openTab(panel, 'practice')
   await practice('settings').locator('summary').press('Space')
   await practice('clickVolume').press('Home')
   assert.equal(await practice('clickVolume').inputValue(), '0')
@@ -88,7 +88,7 @@ export async function checkPedalAndPulse(page, app, gp, wave, directory) {
   await phase('playing').waitFor()
   assert.equal(await practice('pulse').getAttribute('aria-valuemax'), '4')
   await panel.screenshot({ path: join(directory, 'desktop-gp-pulse.png') })
-  await tab('text').click()
+  await openTab(panel, 'text')
   await field('tempo').fill('60')
   await action('tempo').click()
   assert.equal(await transport('tempo').textContent(), '♩60')
@@ -96,7 +96,7 @@ export async function checkPedalAndPulse(page, app, gp, wave, directory) {
   assert.equal(await transport('tempo').textContent(), '♩100')
   assert.equal(await gp('transport').getAttribute('data-state'), 'playing')
   assert.deepEqual(await position(), selected)
-  await tab('practice').click()
+  await openTab(panel, 'practice')
   await phase('playing').waitFor()
   await transport('pause').click()
   await phase('paused').waitFor()

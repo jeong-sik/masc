@@ -3,8 +3,12 @@ import { selectionBar } from './proposal-audition.mjs'
 import { scorePages } from './score-bars.mjs'
 import { scoreSurface } from './score-surface.mjs'
 import { scoreTools } from './score-tools.mjs'
+import { scoreEditBar } from './score-edit-bar.mjs'
 import { compositionPanel } from './composition-panel.mjs'
+import { scalePractice } from './scale-practice.mjs'
+import { activeKeys } from './score-numbered.mjs'
 import { scoreCoach } from './score-coach.mjs'
+import { keyOnward } from './section-keys.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
 
 // Keep the playback cursor moving without re-engraving the score on each
@@ -12,9 +16,24 @@ import { updateControl, writeLabel } from './studio-labels.mjs'
 const pageBars = 12
 const emptySections = []
 
+// The row above the score takes more lines on a narrow screen once something is
+// picked. Scrolling by what it gains or loses leaves the note under the pointer.
+function holdBelow(row) {
+  const view = row.closest('[data-el=document]')
+  let height = row.offsetHeight
+  const observer = new ResizeObserver(() => {
+    const next = row.offsetHeight
+    if (height && next) view.scrollTop += next - height
+    height = next
+  })
+  observer.observe(row)
+  return () => observer.disconnect()
+}
+
 export function scoreWorkspace(ui, bridge, actions) {
   const surface = scoreSurface(ui.paper, actions)
-  const tools = scoreTools(ui.scoreTools, actions)
+  const tools = scoreTools(ui.scoreTools, actions), editBar = scoreEditBar(ui.editTools, actions)
+  const releaseBelow = holdBelow(ui.editRow)
   const coach = scoreCoach(ui.coach, {
     ...bridge, access: bridge.keeperAccess, arrange: actions.arrange,
     revision: (id, signal) => bridge.command({ op: 'revision', id }, signal),
@@ -28,7 +47,16 @@ export function scoreWorkspace(ui, bridge, actions) {
     open: (id, signal) => bridge.command({ op: 'open', id }, signal),
     ask: bridge.arrangements?.question && bridge.keeperAccess ? coach.ask : undefined,
   })
+  const scales = scalePractice(ui.scalePractice, { createPlayer: bridge.createPlayer, ...actions.practice })
   let current, timing, pages, sounding
+  // The bar that the cursor opens past the end is already in the key of the end.
+  let drawn = {}
+  function drawnSections() {
+    const { sections, songEnd, horizon } = current
+    if (drawn.sections !== sections || drawn.songEnd !== songEnd || drawn.horizon !== horizon)
+      drawn = { sections, songEnd, horizon, onward: keyOnward(sections, songEnd, horizon) }
+    return drawn.onward
+  }
   function drawScore() {
     const { horizon, song } = current
     if (!timing || timing.bars !== song.bars || timing.meters !== song.meters ||
@@ -41,7 +69,7 @@ export function scoreWorkspace(ui, bridge, actions) {
       ? '일부 마디선이 MIDI 틱 사이에 있어 해당 마디는 표시하지 않았습니다. 피아노 롤에서 확인하세요.'
       : '이 곡의 마디 경계를 표시할 수 없습니다. 피아노 롤에서 편집하세요.')
     updateControl(ui.paper, { hidden: !pages })
-    if (pages) surface.draw({ ...current, pages })
+    if (pages) surface.draw({ ...current, sections: drawnSections(), pages })
   }
   function hideScore() {
     updateControl(ui.paper, { hidden: true })
@@ -64,7 +92,9 @@ export function scoreWorkspace(ui, bridge, actions) {
       current = null
       hideScore()
       tools(null)
+      editBar.draw(null)
       compose.update(null)
+      scales.update(null)
       return
     }
     const { track, song, tick, view, playing } = state
@@ -75,6 +105,9 @@ export function scoreWorkspace(ui, bridge, actions) {
     current = { ...state, canSetSection, canStructure, fretboard, instrument: fretboard.instrument,
       sections: sheet?.sections ?? emptySections, values: [...ui.snap.options] }
     tools(current)
+    editBar.draw(current)
+    const key = activeKeys(song, current.sections).findLast(row => row.tick <= (state.range?.startTick ?? tick))
+    scales.update({ ...current, key: key && (key.fromFile || current.sections.includes(key.key)) ? key.key : null })
     if (view === 'score') drawScore()
     else hideScore()
     if (playing) position(tick, true)
@@ -88,5 +121,6 @@ export function scoreWorkspace(ui, bridge, actions) {
     sounding = selectionBar(current.song, tick, current.horizon)
     if (sounding) harmony({ ...sounding, firstBar: sounding.bar, lastBar: sounding.bar }, tick, true)
   }
-  return { draw, position, stringOf: surface.stringOf, destroy() { compose.destroy(); coach.destroy(); surface.destroy() } }
+  return { draw, position, stringOf: surface.stringOf, openScales: scales.open, stopScales: scales.stop, openMeter: editBar.openMeter,
+    destroy() { releaseBelow(); scales.close(); compose.destroy(); coach.destroy(); surface.destroy() } }
 }

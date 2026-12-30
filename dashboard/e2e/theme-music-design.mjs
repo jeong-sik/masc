@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
+import { openTab } from './theme-music-tabs.mjs'
 
 export async function checkDesign(page, studio, dialog, pick, download, directory, size) {
   const paper = pick('paper')
@@ -19,7 +20,7 @@ export async function checkDesign(page, studio, dialog, pick, download, director
   }
   await pick('bar').fill('1')
   await pick('bar').press('Tab')
-  await dialog.locator('[data-panel=view]').click()
+  await openTab(dialog, 'view')
   await view('design').click()
   assert.equal(await view('layout').inputValue(), 'source')
   const initial = await read()

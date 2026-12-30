@@ -311,7 +311,7 @@ let shared_markdown_renderer =
 
 let render_document (selected : Published_artifact.revision) content =
   match selected.format with
-  | Html -> Server_artifact_foundation.inject content
+  | Html | Html_with_scripts -> Server_artifact_foundation.inject content
   | Markdown ->
     let title = Buffer.create (String.length selected.title) in
     Cmarkit_html.buffer_add_html_escaped_string title selected.title;
@@ -336,8 +336,11 @@ let view_shared state request reqd =
   | Error response -> respond_operation request reqd response
   | Ok `Private -> respond_private request reqd
   | Ok (`Allowed (_, _, selected, content)) ->
-    Http.Response.html ~headers:shared_view_headers
-      (render_document selected content) reqd
+    let page = render_document selected content in
+    (match selected.Published_artifact.format with
+     | Html_with_scripts ->
+       Server_shared_scripted_page.respond ~title:selected.Published_artifact.title ~page reqd
+     | Markdown | Html -> Http.Response.html ~headers:shared_view_headers page reqd)
 
 let export_prefix = "/api/v1/published-artifact-exports/"
 
@@ -374,6 +377,15 @@ let export_format_param request =
         ("format must be one of "
          ^ String.concat ", " (List.map Page_export_format.to_string Page_export_format.all)))
 
+(* The renderer keeps a page's scripts in the HTML it answers with, and a saved
+   file has no frame to hold them. *)
+let saves_live_scripts (written : Published_artifact.format) (asked : Page_export_format.t) =
+  match written, asked with
+  | Published_artifact.Html_with_scripts, Page_export_format.Html -> true
+  | Published_artifact.Html_with_scripts, Page_export_format.(Markdown | Document _)
+  | ( Published_artifact.(Markdown | Html)
+    , Page_export_format.(Html | Markdown | Document _) ) -> false
+
 let exporting_mu = Stdlib.Mutex.create ()
 let exporting : (string, unit) Hashtbl.t = Hashtbl.create 16
 
@@ -409,6 +421,11 @@ let export ?runner ~host_detail ~base_path ~actor ~request () =
     match read_document ~prefix:export_prefix ~host_detail ~base_path ~allow_private:true request with
     | Error response -> Export_refused response
     | Ok `Private -> Export_private
+    | Ok (`Allowed (_, _, selected, _))
+      when saves_live_scripts selected.Published_artifact.format format ->
+      Export_refused
+        (artifact_error
+           (Store.Invalid "a page that carries scripts is not exported as html"))
     | Ok (`Allowed (_, artifact, selected, _)) ->
       (* The request may wait for others, so the body is read again in its turn. *)
       let page () =
@@ -469,6 +486,8 @@ let add_routes router =
     | Response response -> respond_operation request reqd response
     | Private -> respond_private request reqd))
   |> Server_route.prefix_get Server_route.Ready_read_anyone shared_view_prefix view_shared
+  |> Server_route.get Server_route.Always_public Server_page_frame.shared_path
+       (fun _ reqd -> Server_page_frame.respond_shared reqd)
   |> Server_route.prefix_get Server_route.Ready_read_signed_in export_prefix (capability_read (fun state ~host_detail actor request reqd ->
     let base_path = (Mcp_server.workspace_config state).base_path in
     match export ~host_detail ~base_path ~actor ~request () with

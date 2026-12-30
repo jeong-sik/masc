@@ -1,7 +1,10 @@
 import { applySourceEdits, trackSounds, validatePartRoutes } from '../studio-performance.mjs'
 import { scoredPerformance } from '../studio-clock.mjs'
 import { dynamicChanges } from '../studio-dynamics.mjs'
-import { emptySheet, instrumentFor, keepStaves, playable, stringsFor, withStaff } from '../studio-sheet.mjs'
+import { emptySheet, instrumentFor, keepStaves, playable, stringsFor, withSection, withStaff } from '../studio-sheet.mjs'
+import { drumChannel, movedHarmony, movedTonic } from './harmony.mjs'
+import { withKey } from './section-keys.mjs'
+import { editOverlaps } from './note-edits.mjs'
 import { noteCandidates } from './note-index.mjs'
 
 export const fields = ['tick', 'duration', 'pitch', 'velocity']
@@ -101,4 +104,46 @@ export function transformed(notes, kind, amount) {
       default: throw new Error('지원하지 않는 음표 변환입니다.')
     }
   })
+}
+
+// Replaces notes of several tracks in one step. Each track is checked among the
+// others as they will be, since two staves of a piano can share their keys.
+export function rewritten(draft, edits) {
+  const put = track => {
+    const changes = edits.get(track)
+    if (!changes) return track
+    const after = new Map(changes.filter(([before]) => before))
+    return { ...track, notes: [...track.notes.flatMap(note => after.has(note) ? after.get(note) ?? [] : note),
+      ...changes.filter(([before]) => !before).map(([, note]) => note)] }
+  }
+  const next = { ...draft, tracks: draft.tracks.map(put), parts: draft.parts.map(put) }
+  for (const [track, changes] of edits) {
+    const among = (before, after) => before.map((item, i) => item === track ? item : after[i])
+    if (editOverlaps({ tracks: among(draft.tracks, next.tracks), parts: among(draft.parts, next.parts) }, track, changes))
+      throw new Error(track.name + ' 트랙에서 같은 높이의 음과 겹칩니다. 앞뒤 음의 길이를 확인하세요.')
+  }
+  return next
+}
+
+// Another key for the bars of every track with a pitch, and for the sections there.
+// `keys` are those in effect. One from the file gives the bars a section in the new key.
+export function inAnotherKey(draft, range, semitones, writable, keys = []) {
+  const edits = new Map()
+  for (const track of [...draft.tracks, ...draft.parts]) {
+    if (track.channel === drumChannel || !writable(track)) continue
+    const notes = notesIn(track, range)
+    if (notes.length) edits.set(track, transformed(notes, 'transpose', semitones))
+  }
+  const within = (startTick, endTick) => ({ startTick: Math.max(startTick, range.startTick), endTick: Math.min(endTick, range.endTick) })
+  let sheet = draft.sheet ?? emptySheet
+  for (const section of sheet.sections) {
+    const part = within(section.startTick, section.endTick)
+    if (part.startTick < part.endTick) sheet = withSection(sheet, part, movedHarmony(section, semitones))
+  }
+  for (const [i, { tick, key, fromFile }] of keys.entries()) {
+    const part = within(tick, keys[i + 1]?.tick ?? range.endTick)
+    if (fromFile && key && part.startTick < part.endTick)
+      sheet = withKey(sheet, part, { tonic: movedTonic(key.tonic, semitones, key.scale), scale: key.scale })
+  }
+  return { ...rewritten(draft, edits), sheet: sheet === emptySheet ? draft.sheet : sheet }
 }

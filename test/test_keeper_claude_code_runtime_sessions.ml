@@ -367,10 +367,19 @@ let test_sessionless_input_starts_unsaved_and_never_resumes () =
          ]
          (fun cli_path ->
            let run input_source =
-             match run_keeper_turn ~input_source ~base_path ~cli_path ~goal:"UNSAVED" () with
+             let observed = ref None in
+             let on_runtime_observation (o : Runtime_observation.runtime_observation) =
+               observed := o.client_session
+             in
+             match run_keeper_turn ~input_source ~on_runtime_observation
+                     ~base_path ~cli_path ~goal:"UNSAVED" () with
              | Error error -> fail (Agent_core.Error.to_string error)
              | Ok turn ->
-               check string "response" "MASC_CLAUDE_UNSAVED" (keeper_response_text turn)
+               check string "response" "MASC_CLAUDE_UNSAVED" (keeper_response_text turn);
+               let mode = if input_source = history then Runtime_prompt_delivery.Start
+                          else Runtime_prompt_delivery.Start_unsaved in
+               check bool "the completed attempt distinguishes a temporary conversation" true
+                 (!observed = Some (Runtime_observation.Claude_code_session { mode; compacted = false }))
            in
            List.iter run [ history; sessionless; sessionless ];
            let launches =
@@ -1093,6 +1102,73 @@ let test_whole_carrier_supersedes_held_blocks () =
       .prompt
 ;;
 
+let assembly_hooks assembly =
+  let module A = Keeper_context_assembly in
+  {Agent_core.Hooks.empty with before_turn_params=Some (function
+    | Agent_core.Hooks.BeforeTurnParams {current_params;_} ->
+      Agent_core.Hooks.AdjustParams {current_params with
+        extra_system_context=assembly.A.extra_system_context;
+        system_prompt_override=A.system_prompt_override
+          ~previous:current_params.system_prompt_override assembly}
+    | BeforeTurn _ | AfterTurn _ | AfterRestoredTurn _ | PreToolUse _ | PostToolUse _ | PostToolUseFailure _
+    | OnStop _ | OnError _ | OnToolError _ -> Agent_core.Hooks.Continue)}
+;;
+
+(* Compare the observed delivery with the actual two inputs to the client.
+   A compaction during the second turn invalidates the next holding and
+   cannot retroactively change what was sent on the second. *)
+let test_recall_across_compaction () =
+  let module D = Runtime_prompt_delivery in
+  let base_path = temp_workspace () in
+  Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
+    let marker = "ORIGINAL-MEMORY-ITEM" in
+    let assembly =
+      Keeper_context_assembly.assemble ~dynamic_context_partition:None
+        ~existing_extra_system_context:None ~blocks:[ Prompt_block_id.Memory_os_recall, marker ]
+    in
+    let send turn_id ~compact =
+      let path part = Filename.concat base_path (turn_id ^ part) in
+      let system_marker = path ".system" and prompt_marker = path ".input" in
+      let events =
+        (if compact then [ Emit compact_boundary ] else [])
+        @ [ Emit (assistant ~turn_id "ANSWER"); Emit (result ~turn_id "ANSWER") ]
+      in
+      with_fixture ~system_marker ~prompt_marker events (fun cli_path ->
+        let attempt =
+          run_direct_attempt ~hooks:(assembly_hooks assembly)
+            ~librarian_front:Keeper_turn_continuity.No_read_end
+            ~composed_context:(fun () -> Some assembly)
+            ~system_prompt:"BASE" ~base_path ~cli_path ~goal:"OWNER" ~tools:[] ()
+        in
+        match attempt.result with
+        | Error error -> fail (Agent_core.Error.to_string error)
+        | Ok result ->
+          let receipt =
+            match (Option.get result.runtime_observation).client_session with
+            | Some (Claude_code_session delivery) -> delivery
+            | Some (Codex_resume _ | Codex_start _) | None -> fail "no Claude Code delivery"
+          in
+          let system = In_channel.with_open_bin system_marker In_channel.input_all in
+          let user = In_channel.with_open_bin prompt_marker input_line |> content_of_wire_message in
+          check bool "only the turn with a boundary recorded one" compact receipt.compacted;
+          let carries text = String_util.contains_substring text marker in
+          receipt.mode, carries system, carries user)
+    in
+    (match send "first" ~compact:false with
+     | D.Start, true, false -> ()
+     | _ -> fail "the start must put the new memory in System");
+    let resume turn_id ~compact expected =
+      match send turn_id ~compact with
+      | D.Resume blocks, false, sent ->
+        check bool "User transmission and memory decision agree" true
+          (List.assoc_opt Prompt_block_id.Memory_os_recall blocks = Some expected
+           && sent = (expected = D.Whole))
+      | _ -> fail "expected a resume without memory in the System file"
+    in
+    resume "second" ~compact:true D.Held;
+    resume "third" ~compact:false D.Whole)
+;;
+
 (* Capture the actual first-launch System file and stdin User packet at the
    official process boundary. The fixture CLI does not model vendor System
    retention: avoiding the standing event is proved by the submitted bytes. *)
@@ -1113,14 +1189,7 @@ let test_start_authority_is_user_context_not_standing_system () =
             (Option.map (fun text -> Prompt_block_id.Completion_authority, text) event))
         |> A.with_system_observations ~base_text:"BASE" ~observations:[A.Active_goals goal_text] in
       let reads = ref 0 in
-      let hooks = {Agent_core.Hooks.empty with before_turn_params=Some (function
-        | Agent_core.Hooks.BeforeTurnParams {current_params;_} ->
-          Agent_core.Hooks.AdjustParams {current_params with
-            extra_system_context=assembly.A.extra_system_context;
-            system_prompt_override=A.system_prompt_override
-              ~previous:current_params.system_prompt_override assembly}
-        | BeforeTurn _ | AfterTurn _ | AfterRestoredTurn _ | PreToolUse _ | PostToolUse _ | PostToolUseFailure _
-        | OnStop _ | OnError _ | OnToolError _ -> Agent_core.Hooks.Continue)} in
+      let hooks = assembly_hooks assembly in
       with_fixture ~system_marker ~prompt_marker
         [Emit (assistant ~turn_id:(string_of_int index) "ANSWER");
          Emit (result ~turn_id:(string_of_int index) "ANSWER")]
@@ -1219,29 +1288,12 @@ context_review = true
   | _ -> fail "the label returned by the official client was not the decision"
 ;;
 
-(* A context-limit refusal and an empty history leave no smaller view to try,
-   so the attempt ends on the overflow. No answer or tool activity was
-   observed, so the attempt must report no effect: that is what lets
-   the lane move to its next runtime instead of fencing the turn. *)
-let test_memory_capacity_reprojection_reaches_cli_input () =
+(* After a size refusal the previous proposal can give way to its reference.
+   Observe both actual requests on the CLI. *)
+let test_fork_capacity_reprojection_reaches_cli_input () =
   let base_path = temp_workspace () in
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
-    let module Host = Keeper_workspace_memory_host_recall in
-    let module IO = Keeper_workspace_memory_selection_io in
-    let config = Workspace.default_config base_path in
-    let destination : System_one_client.destination =
-      {endpoint="https://fixture.invalid/evaluate";model="fixture";api_key="fixture"} in
-    let adapter = IO.create ~config ~keeper_id:"claude-pre-dispatch" ~destinations:(Masc_test_deps.direct_decision_servers (destination, [])) in
-    let row id = `Assoc ["id",`String id;"use",`String "comparison";
-      "sources",`String ("MEMORY-" ^ id ^ "-" ^ String.make 2000 'x')] in
-    let payload = `Assoc ["selection_id",`String (IO.selection_id adapter);
-      "status",`String "selected";"selected",`List (List.map row ["A";"B";"C";"D"])] in
-    let prepared = Host.For_testing.prepare_projection ~payload
-      ~validate:(fun _ -> Ok ()) ~retain:(IO.retain_projection adapter) in
-    let hooks = {Agent_core.Hooks.empty with before_turn_params=Some (function
-      | Agent_core.Hooks.BeforeTurnParams {current_params;_} ->
-        AdjustParams {current_params with extra_system_context=Some (Host.render_prepared prepared)}
-      | _ -> Continue)} in
+    let hooks, on_memory_capacity_refusal = Fork_history_retry_fixture.create () in
     let first_system_marker = Filename.concat base_path "memory-first-system" in
     let second_system_marker = Filename.concat base_path "memory-second-system" in
     let first_prompt_marker = Filename.concat base_path "memory-first-input" in
@@ -1253,7 +1305,7 @@ let test_memory_capacity_reprojection_reaches_cli_input () =
        Emit (result ~turn_id:"memory-recovered" "RECOVERED")]
       (fun cli_path ->
         let attempt = run_direct_attempt ~hooks
-            ~on_memory_capacity_refusal:(Host.defer_for_capacity prepared)
+            ~on_memory_capacity_refusal
             ~base_path ~cli_path ~goal:"MEMORY_CAPACITY_GOAL" ~tools:[] () in
         match attempt.result with
         | Ok _ -> () | Error error -> fail (Agent_core.Error.to_string error));
@@ -1263,21 +1315,14 @@ let test_memory_capacity_reprojection_reaches_cli_input () =
     let first = read first_system_marker and second = read second_system_marker in
     let second_input = read second_prompt_marker in
     check bool "the CLI received a strictly smaller system context" true (String.length second < String.length first);
-    List.iter (fun id -> check bool (id ^ " originally transmitted") true
-      (String_util.contains_substring first ("MEMORY-" ^ id ^ "-"))) ["A";"B";"C";"D"];
-    List.iter (fun id -> check bool (id ^ " retained whole on the wire") true
-      (String_util.contains_substring second ("MEMORY-" ^ id ^ "-" ^ String.make 2000 'x'))) ["A";"B"];
-    List.iter (fun id -> check bool (id ^ " deferred from the wire") false
-      (String_util.contains_substring second ("MEMORY-" ^ id ^ "-"))) ["C";"D"];
-    check bool "the retry tells the model evidence is incomplete" true
-      (String_util.contains_substring second "capacity_deferred_count");
-    check bool "the user's goal survives memory reduction" true
-      (String_util.contains_substring second_input "MEMORY_CAPACITY_GOAL");
-    let receipts = read (IO.journal_path adapter) |> String.split_on_char '\n'
-      |> List.filter (fun row -> row<>"") |> List.map Yojson.Safe.from_string in
-    check (list string) "one retained memory projection, no new selection"
-      ["delivery_projection_prepared"]
-      (List.map (fun row -> Yojson.Safe.Util.(row |> member "status" |> to_string)) receipts))
+    check bool "the first CLI request carries the previous proposal" true
+      (String_util.contains_substring first Fork_history_retry_fixture.original);
+    check bool "only the reference survives alongside the current proposal" true
+      (String_util.contains_substring second Fork_history_retry_fixture.reduced);
+    check bool "the retired text does not survive on retry" false
+      (String_util.contains_substring second Fork_history_retry_fixture.previous);
+    check bool "the user's goal survives the reduction" true
+      (String_util.contains_substring second_input "MEMORY_CAPACITY_GOAL"))
 ;;
 
 let test_provider_terminal_after_repeated_reads_keeps_root_context () =
@@ -1924,6 +1969,7 @@ let suites =
             test_start_authority_is_user_context_not_standing_system
       ; test_case "actual argument Start and held Resume" `Quick test_actual_start_demotes_arguments_but_resume_keeps_them_held
       ; test_case "settles and resumes" `Quick test_keeper_settles_and_resumes
+      ; test_case "recall before and after a client compaction" `Quick test_recall_across_compaction
       ; test_case "a changed tool list keeps the conversation" `Quick
             test_a_changed_tool_list_keeps_the_conversation
       ; test_case "blank completion completes and keeps the session" `Quick
@@ -1974,8 +2020,8 @@ let suites =
             test_operator_interrupt_preserves_previous_native_settlement
       ; test_case "a decision order asks an official client without a decision key" `Quick
             test_decision_order_asks_the_official_client
-      ; test_case "memory reprojection reaches the real CLI fixture input" `Quick
-            test_memory_capacity_reprojection_reaches_cli_input
+      ; test_case "fork reprojection reaches the real CLI fixture input" `Quick
+            test_fork_capacity_reprojection_reaches_cli_input
       ; test_case
             "explicit provider terminal follows repeated reads"
             `Quick

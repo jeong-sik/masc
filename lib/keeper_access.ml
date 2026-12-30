@@ -430,6 +430,16 @@ let caller_of_person id =
   | Error (_ : Authz_id.error) -> Unresolved_turn
 ;;
 
+let turn_caller state keeper_name =
+  match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper_name with
+  | Some Authz_keeper_state.Operator -> Operator_keeper_turn
+  | Some (Authz_keeper_state.Person (owner, _)) when Authz_state.acts state owner ->
+    (match Authz_types.Engine_name.of_string keeper_name with
+     | Ok en -> Person_keeper_turn en
+     | Error (_ : Authz_id.error) -> Unresolved_turn)
+  | None | Some (Authz_keeper_state.Person _) -> Unresolved_turn
+;;
+
 let caller_of_keeper_turn keeper_name =
   match Runtime_account_access.keeper_access_environment () with
   | Runtime_account_access.Test_operator_access -> Operator_keeper_turn
@@ -437,18 +447,7 @@ let caller_of_keeper_turn keeper_name =
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
      | Error (_ : Authz_zone.uncertain) -> Unresolved_turn
-     | Ok trusted ->
-       let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-       (match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper_name with
-        | Some Authz_keeper_state.Operator -> Operator_keeper_turn
-        | Some (Authz_keeper_state.Person (owner, (_ : Authz_types.Keeper_id.t))) ->
-          if Authz_state.acts state owner
-          then (
-            match Authz_types.Engine_name.of_string keeper_name with
-            | Ok en -> Person_keeper_turn en
-            | Error (_ : Authz_id.error) -> Unresolved_turn)
-          else Unresolved_turn
-        | None -> Unresolved_turn))
+     | Ok trusted -> turn_caller (trusted :> Authz_zone.snapshot).Authz_zone.state keeper_name)
 ;;
 
 let reads_in_turn_of turn_keeper =
@@ -456,18 +455,26 @@ let reads_in_turn_of turn_keeper =
   fun keeper -> check_in_process ~caller ~scope:Private_read ~keeper
 ;;
 
-let operator_reader () =
-  let caller = Operator_keeper_turn and scope = Private_read in
+let private_reader resolve =
+  let scope = Keeper_access_scope.Private_read in
   match Runtime_account_access.keeper_access_environment () with
   | Runtime_account_access.No_keeper_access -> Error "Keeper access is unavailable"
-  | Test_operator_access -> Ok (fun keeper -> check_in_process ~caller ~scope ~keeper)
+  | Test_operator_access ->
+    Ok (fun keeper -> check_in_process ~caller:Operator_keeper_turn ~scope ~keeper)
   | Multi_account_zone zone ->
     match Authz_zone.read zone with
     | Error reason -> Error (refusal_to_string (Unjudged reason))
     | Ok trusted ->
       let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-      Ok (fun keeper -> check ~state ~caller ~scope ~keeper)
+      let caller = resolve state in
+      match caller with
+      | Unresolved_turn -> Error "Keeper access is unavailable"
+      | Operator_keeper_turn | Person_keeper_turn _ | Caller _ | Slack_linked_person _ ->
+        Ok (fun keeper -> check ~state ~caller ~scope ~keeper)
 ;;
+
+let turn_reader name = private_reader (fun state -> turn_caller state name)
+let operator_reader () = private_reader (fun _ -> Operator_keeper_turn)
 
 type definition_refusal =
   | Persons_keeper

@@ -150,9 +150,10 @@ let execute t = function
       { epoch; id; revision; filename_stem; ext; content_opt; open_after } ->
       let requested_at = Clock.Mono.now () in
       Executor_state.fork_safe t (fun () ->
+          let refusal reason = Msg.Transport (Health.Other_io reason) in
           let content_res =
             match content_opt with
-            | Some body -> Ok body
+            | Some content -> Result.map_error refusal content
             | None -> (
                 let path =
                   Wire_artifacts.published_artifact_detail_path ~id ?revision ()
@@ -171,7 +172,7 @@ let execute t = function
                            reply =
                              Msg.Reply_artifact_detail { id; requested_at; result = Ok detail };
                          });
-                    Ok detail.content
+                    Result.map_error refusal (Wire_artifacts.content_to_save detail)
                 | Error err -> Error err)
           in
           match content_res with

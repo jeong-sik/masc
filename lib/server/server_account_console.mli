@@ -12,13 +12,12 @@
     authorization zone ({!Server_account_dashboard_bridge},
     {!Server_login_http}).
 
-    - [GET /dashboard/workshop-preview-frame]: a static sandboxed document
-      with no user data. It transfers a one-use message port to the embedding
-      dashboard and displays the submitted HTML in a second sandbox.
+    - [GET /dashboard/page-frame]: {!Server_page_frame}, a static sandboxed
+      document with no user data, in which a page with scripts runs.
     - [GET /dashboard] and [GET /dashboard/<spa-deep-link>]: the unified
       dashboard [index.html] from the dashboard bundle, never stored or
       transformed, under {!policy} with the answer's own nonce added to
-      [style-src] and the admitted preview URL in [frame-src]. The same nonce
+      [style-src] and {!Server_page_frame.path} in [frame-src]. The same nonce
       is in [<meta property="csp-nonce">] at the
       end of the page's head: the dashboard puts it on the [<style>] elements
       of an artifact preview, an iframe [srcdoc] that runs under the page's
@@ -42,7 +41,7 @@ val console_redirect_target : string
 
 (** Strict zero-inline-script content security policy of the served
     dashboard assets, and of the dashboard page apart from the page's style
-    nonce and its single sandboxed preview frame URL: scripts, stylesheets,
+    nonce and its single sandboxed page frame URL: scripts, stylesheets,
     fonts, images (plus [data:] URIs), and
     same-origin connections only, with WebAssembly but no [eval]
     (['wasm-unsafe-eval'], for the music player), [script-src-attr 'none'],

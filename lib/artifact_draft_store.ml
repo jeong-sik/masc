@@ -495,7 +495,7 @@ let open_draft ?is_keeper ~base_path ~actor ~artifact_id ~revision () =
     in
     let* () =
       match base.Published_artifact.format with
-      | Published_artifact.Html -> Error Html_publication
+      | Published_artifact.(Html | Html_with_scripts) -> Error Html_publication
       | Published_artifact.Markdown -> Ok ()
     in
     let latest_rev_of (artifact : Published_artifact.t) fallback =

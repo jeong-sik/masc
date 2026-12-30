@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { unzipSync } from 'fflate'
+import { openTab } from './theme-music-tabs.mjs'
 
 const rate = 44100
 const bytesPerFrame = 4
@@ -74,7 +75,7 @@ export async function checkAudioFiles(page, app, wave, gp, mixed, directory) {
   console.info('Music encoders reopened', JSON.stringify({ aiff: aiff.length, ...summary }))
 
   await wave('close').click()
-  await app.locator('.ms-gp-editor [data-panel=track]').click()
+  await openTab(app, 'track')
   await app.locator('[data-gp-action=duplicateTrack]').click()
   assert.equal(await gp('track').locator('option').count(), 2)
   await gp('download').click()

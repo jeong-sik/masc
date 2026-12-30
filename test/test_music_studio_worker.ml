@@ -108,10 +108,10 @@ let share ?(enabled = true) worker =
   check "shared" "confirmed" (status (musician worker "set_keeper_access"
                                         [ song; "keeper", `String "scout"; "enabled", `Bool enabled ]))
 
-let ask ?(id = "bass") ?(last = 960) worker =
+let ask ?(id = "bass") ?(last = 960) ?(source = [ "part_id", `String "keys" ]) worker =
   musician worker "request_arrangement"
-    [ song; "request_id", `String id; "expected_revision", `String "r1"; "part_id", `String "keys"; "start_tick", `Int 0;
-      "end_tick", `Int last; "keeper", `String "scout"; "instruction", `String "A bass line" ]
+    ([ song; "request_id", `String id; "expected_revision", `String "r1"; "start_tick", `Int 0;
+       "end_tick", `Int last; "keeper", `String "scout"; "instruction", `String "A bass line" ] @ source)
 
 let phrase ?(tick = 0) () = [
   "new_part", `Assoc [ "name", `String "Bass"; "program", `Int 33 ];
@@ -210,6 +210,29 @@ let what_a_keeper_may_not_hand_in songs =
   Alcotest.check json "the request of another looks like none" of_nobody of_another;
   check "let go" "discarded" (state (musician worker "discard_arrangement" request));
   check "too late" "conflict" (code (hand_in worker))
+
+(* The bars that the song was asked to try the last phrase in the place of. *)
+let tried_in_place_of studio =
+  get "replaces" (List.find (fun question -> get "kind" question = `String "validate_phrase") studio.asked)
+
+let a_phrase_for_the_bars_is_tried_in_their_place songs =
+  let studio = a_studio () in
+  let worker = with_a_phrase studio songs in
+  Alcotest.check json "a part of its own" `Null (tried_in_place_of studio);
+  let source = [ "part_id", `String "keys"; "replace", `Bool true ] in
+  check "the same bars, to be replaced" "conflict" (code (ask ~source worker));
+  check "let go" "discarded" (state (musician worker "discard_arrangement" request));
+  check "asked for" "requested" (state (ask ~id:"other" ~source worker));
+  let other = [ song; "request_id", `String "other" ] in
+  Alcotest.check json "its Keeper is told" (`Bool true)
+    (get "replace" (result (body (call worker "music_get_arrangement" other))));
+  check "handed in" "proposed" (state (body (call worker "music_propose_arrangement" (other @ phrase ()))));
+  Alcotest.check json "with the bars"
+    (`Assoc [ "part_id", `String "keys"; "start_tick", `Int 0; "end_tick", `Int 960 ]) (tried_in_place_of studio);
+  Alcotest.check json "still so when read again" (`Bool true)
+    (get "replace" (result (musician worker "get_arrangement" other)));
+  check "an audio track has no notes to replace" "invalid"
+    (code (ask ~id:"audio" ~source:[ "track_index", `Int 1; "replace", `Bool true ] worker))
 
 let a_lost_answer_is_not_told_as_nothing_happened songs =
   let studio = a_studio () in
@@ -428,6 +451,7 @@ let () =
     "a request for a phrase", [
       test "from the request to the song" a_phrase_goes_from_the_request_to_the_song;
       test "what is not taken" what_a_keeper_may_not_hand_in;
+      test "in the place of bars" a_phrase_for_the_bars_is_tried_in_their_place;
       test "a lost answer is in doubt" a_lost_answer_is_not_told_as_nothing_happened;
       test "a save that never was" a_save_that_never_was_gives_the_phrase_back;
       test "two workers" another_worker_sees_the_same_request;

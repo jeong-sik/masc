@@ -506,8 +506,7 @@ let open_external ~now (m : Model.t) =
       if String.trim a.title <> "" then a.title else a.id
     in
     let content_opt =
-      Option.map
-        (fun (d : Wire_artifacts.published_artifact_detail) -> d.content)
+      Option.map Wire_artifacts.content_to_save
         (Knowledge_documents_store.artifact_detail_for_entry a m.knowledge)
     in
     ( Model.with_toast ~now ~level:Model.Toast_info

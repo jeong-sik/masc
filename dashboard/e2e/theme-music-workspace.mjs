@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
 import { palettes } from './theme-music-canvases.mjs'
+import { openTab } from './theme-music-tabs.mjs'
 
 async function checkColors(app) {
   const samples = await app.evaluate(async ({ host, blackHead }, colors) => {
@@ -134,7 +135,7 @@ export async function checkWorkspace(page, app, dialog, pick, action, control, d
   await pick('undo').click()
   assert.equal(await pick('undo').isDisabled(), true)
 
-  await dialog.locator('[data-panel=track]').click()
+  await openTab(dialog, 'track')
   await control('copyName').fill('Second guitar')
   await action('duplicateTrack').click()
   assert.equal(await pick('track').locator('option').count(), 2)
@@ -203,7 +204,7 @@ export async function checkWorkspace(page, app, dialog, pick, action, control, d
 
   // The reverse selection ends at the opening bar. Inserting before
   // that cursor and undoing should restore both selected bars.
-  await dialog.locator('[data-panel=measures]').click()
+  await openTab(dialog, 'measures')
   await control('blankBars').fill('2')
   await action('insertBeforeBar').click()
   assert.equal(await pick('bar').inputValue(), '1')

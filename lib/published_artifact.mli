@@ -1,6 +1,11 @@
 (** Standalone reports. Pure wire validation and projections; storage lives in
     [Published_artifact_store]. Revision bodies remain content-addressed. *)
-type format = Markdown | Html
+type format =
+  | Markdown
+  | Html  (** Its scripts never run. *)
+  | Html_with_scripts
+      (** Reads as [Html] until the reader starts its scripts in the frame of
+          [Server_page_frame]. No other place runs them. *)
 type update = Create | Revise of { id : string; expected_revision : int }
 (** In a publication request, an omitted link is [Unspecified], JSON null is
     [Clear], and a valid string is [Set]. Stored revisions use [string option]. *)

@@ -473,6 +473,9 @@ let test_a_target_that_already_left () =
     (string_field "memory_id" again);
   Alcotest.(check bool) "and no rows written" true (json_field "rows_written" again = `Int 0);
   check_nothing_written env ~keeper_id was "the same call again";
+  let stale = write env meta ~supersedes:first_id "deploy window: tuesday" in
+  check_refused ~error_kind:"supersedes_not_current" "the original bytes have also left" stale;
+  check_nothing_written env ~keeper_id was "the old bytes cannot restore the replaced fact";
   let other = write env meta ~supersedes:first_id "deploy window: friday" in
   check_refused ~error_kind:"supersedes_not_current" "another claim for the gone target" other;
   Alcotest.(check bool) "the refusal carries no removal record" false

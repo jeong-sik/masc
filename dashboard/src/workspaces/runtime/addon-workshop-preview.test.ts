@@ -273,7 +273,7 @@ it('loads only after an administrator clicks and verifies the exact target befor
   expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer')
   const url = new URL((frame as HTMLIFrameElement).src)
   expect(url.origin).toBe(location.origin)
-  expect(url.pathname).toBe('/dashboard/workshop-preview-frame')
+  expect(url.pathname).toBe('/dashboard/page-frame')
   expect(url.search).toBe('')
   expect(url.hash).toMatch(/^#[0-9a-f-]{36}$/)
   expect(frame.getAttribute('srcdoc')).toBeNull()
@@ -282,7 +282,7 @@ it('loads only after an administrator clicks and verifies the exact target befor
   const port = { postMessage: vi.fn(), close: vi.fn() }
   const deliver = (id: string, origin: string, target: Window | null) => {
     const event = new Event('message')
-    Object.assign(event, { source: target, origin, ports: [port], data: { kind: 'masc-workshop-frame-v1', id } })
+    Object.assign(event, { source: target, origin, ports: [port], data: { kind: 'masc-page-frame-v1', id } })
     window.dispatchEvent(event)
   }
   const id = url.hash.slice(1)

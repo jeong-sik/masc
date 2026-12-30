@@ -642,7 +642,6 @@ board_attention = true
 board_attention_confidence_floor = 0.3
 context_review = false
 skill_applicability = false
-workspace_memory_selection_enabled = false
 excluded_keepers = []
 
 [skills]

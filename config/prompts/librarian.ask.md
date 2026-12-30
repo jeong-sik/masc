@@ -44,9 +44,9 @@ template_variables: []
 
 ### 모드별 허용 범위
 
-- **`Read_range`**: `add`, `remember_personal`, `seen`, `revise`, `merge`, `drop`, `synthesize`, `molt`, `promote_to_world`와 `working_state` 변경을 허용합니다.
-- **`Read_item_alone`**: `add`, `remember_personal`, `"working_state": null`을 허용합니다.
-- **`Make_room` / `Molt_and_synthesize`**: 단위가 없으므로 `"from": []`를 쓰는 기존 Memory 정리·교차 합성·탈피·세계 승격(`merge`·`revise`·`drop`·`synthesize`·`molt`·`promote_to_world`)과 `working_state` 정리만 합니다. 다시 본 근거가 없으니 `seen` 을, 새로 읽은 것이 없으니 `add` 를 쓰지 마세요. 상시 제약·정체성 결정·쓸 날이 남은 기록은 지우지 마세요.
+- **`Read_range`**에서 새 관측을 기록하거나 기존 기억을 확인·교정하고 `working_state`를 갱신하세요. 이때 `molt`를 제안하지 마세요.
+- **`Read_item_alone`**에서는 `add`와 `remember_personal`만 제안하고 `working_state`를 `null`로 두세요.
+- **`Make_room`과 `Molt_and_synthesize`**에서만 `molt`로 기억을 보관할 수 있습니다. 새로 읽은 단위가 없으므로 `from`이 필요한 연산에는 빈 배열을 쓰고, 새 관측을 추가하거나 `seen`으로 확인하지 마세요. 계속 지켜야 할 제약과 필요한 기록은 유지하세요.
 
 ## 출력 와이어 계약 (`Librarian_answer`)
 
@@ -108,19 +108,19 @@ template_variables: []
    {"op": "synthesize", "refs": ["m1", "m3"], "claim": "...", "category": "lesson", "rule_id": "cross_category_synthesis", "from": ["u1"]}
    ```
    - `merge`와 달리 전제 기억(`m1`, `m3`)을 삭제하지 않고 보존하며, 새 fact의 `basis`를 `Derived` 증명 경로로 자동 연결합니다.
-7. **`molt`** — **정리 라운드(압축 에포크 전진, 또는 커밋이 기억 크기를 기준 너머로 키움)에서 대체되었거나 일시적 잡음인 기억을 능동적으로 차가운 아카이브로 탈피(Ship-of-Theseus Molting)** (필드: `op`, `refs`, `reason`)
+7. **`molt`** — 정리할 때 현재 기억에서 항목을 빼고 보관소에 원문과 사유를 남깁니다. 필요한 필드는 `op`, `refs`, `reason`입니다.
    ```json
    {"op": "molt", "refs": ["m6", "m7"], "reason": "압축 에포크 전진 시 이미 통합 완료된 일시적 작업 상태 정리"}
    ```
-   - `Make_room` 용량 초과를 기다리지 않고 구조적 경계에서 선제적으로 불필요한 잡음을 덜어냅니다. 시간 경과(TTL)나 숫자 점수를 이유로 탈피하지 마세요.
+   - 시간이 지났거나 사용 횟수가 적다는 이유로 보관하지 마세요.
 8. **`promote_to_world`** — **여러 Keeper와 공유할 가치가 검증된 지역 기억을 MASC World Memory 후보로 승격 제안** (필드: `op`, `refs`, `scope`, `claim`, `category`, `facets`)
    ```json
    {"op": "promote_to_world", "refs": ["m1", "m4"], "scope": "workspace", "claim": "...", "category": "validated_approach", "facets": ["compaction", "sqlite_wal"]}
    ```
-   - 지역 기억은 삭제되지 않으며, 검증된 `source_fact_ids` 출처와 함께 비동기 `World_curator`에 전달됩니다.
-   - `claim`은 UTF-8로 2,048바이트까지입니다. 한글은 한 글자가 3바이트라 한글만으로는 682자입니다.
-   - `scope`는 128바이트까지입니다. `keeper:`나 `private:`로 시작하는 `scope`에는 이 Memory의 Keeper 이름만 쓸 수 있습니다.
-   - `facets`는 16개까지, 하나에 64바이트까지입니다. 한 응답의 승격은 4개까지입니다. 이 한도를 넘긴 승격은 반영되지 않습니다.
+   - `claim`에 적용 조건과 예외를 남기세요. 실제로 한 일과 조건부 권고를 구분할 수 없으면 승격하지 마세요.
+   - 지역 기억은 유지합니다. `World_curator`에 전달하는 `source_fact_ids`는 원본을 가리킵니다.
+   - UTF-8 기준 `claim`은 2,048바이트, `scope`는 128바이트까지입니다. `keeper:`와 `private:`에는 이 Keeper의 이름만 씁니다.
+   - `facets`는 16개까지, 각각 64바이트까지입니다. 한 응답에서 승격은 4개까지 반영합니다.
 
 ### 와이어·계획 거부 방지 규칙
 

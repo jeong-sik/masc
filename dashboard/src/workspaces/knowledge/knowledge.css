@@ -750,6 +750,17 @@
   flex: 1 0 auto;
 }
 
+.kn-scripts-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.kn-scripts-bar > button {
+  flex: none;
+}
+
 .kn-artifact-frame {
   flex: 1 0 auto;
   width: 100%;
@@ -759,7 +770,7 @@
   background: var(--bg-0);
 }
 
-.kn-artifact-frame[data-color-preserving="true"] {
+.kn-artifact-frame--author-colors {
   background: oklch(0.985 0.004 80);
 }
 

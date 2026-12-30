@@ -883,6 +883,37 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
           ; "no referrer", "referrer-policy: no-referrer"
           ; "no cache", "cache-control: no-store"
           ];
+        let moving =
+          "<!doctype html><p title=\"a\">움직임</p><script>const s = '</iframe>'; run()</script>" in
+        ignore (publish ~base_path
+          (publication_request ~id:artifact.id ~expected_revision:2 ~format:"html_with_scripts" moving));
+        let view_status, rendered = request [] view in
+        check "shared page with scripts is anonymous" 200 view_status;
+        let body =
+          match String_util.find_substring rendered "\r\n\r\n" with
+          | Some index -> String.sub rendered (index + 4) (String.length rendered - index - 4)
+          | None -> Alcotest.fail "expected an HTTP response body" in
+        let elements name = Markup_document.(elements_named name (parse_html_text body)) in
+        (match elements "iframe" with
+         | [ frame ] ->
+           Alcotest.(check (option string)) "it opens still" (Some "") (Markup_document.attribute "sandbox" frame);
+           let page = Option.value ~default:"" (Markup_document.attribute "srcdoc" frame) in
+           Alcotest.(check bool) "the frame holds the whole page" true
+             (String.ends_with ~suffix:"run()</script>" page)
+         | frames -> Alcotest.failf "expected one frame, got %d" (List.length frames));
+        Alcotest.(check int) "the page's own script is not one of the document" 1
+          (List.length (elements "script"));
+        let headers = String.lowercase_ascii rendered in
+        List.iter (fun (label, text) -> Alcotest.(check bool) label true (has text headers))
+          [ "a document without an origin", "content-security-policy: sandbox allow-scripts;"
+          ; "it may frame only the page frame", "frame-src http://127.0.0.1:8935/shared/page-frame;"
+          ; "it is not framed itself", "frame-ancestors 'none'"
+          ];
+        let frame_status, frame = request [] "/shared/page-frame" in
+        check "an anonymous reader gets the frame" 200 frame_status;
+        let frame = String.lowercase_ascii frame in
+        Alcotest.(check bool) "the frame connects to nothing" true
+          (has "connection-allowlist: ()" frame && has "connect-src 'none'" frame);
         check "Player token does not bypass its permission even for a shared document" 403 (status player doc);
         check "Service token cannot read shared document as member" 403 (status service doc);
         check "invalid token does not become an anonymous shared read" 401 (status invalid doc);

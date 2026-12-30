@@ -8,6 +8,7 @@ import { checkPassages } from './theme-music-passage.mjs'
 import { checkVoiceWindows } from './theme-music-voice.mjs'
 import { checkEngraving } from './theme-music-engraving.mjs'
 import { checkPerformance } from './theme-music-performance.mjs'
+import { openTab } from './theme-music-tabs.mjs'
 
 // Exercise real archive editing, renderer bounds and playback expansion with
 // an in-memory project. No library, hardware access or Keeper is involved.
@@ -157,7 +158,7 @@ async function checkPublication(page, studio, directory, size) {
     assert.equal(first.notes[0].isPalmMute, true)
     assert.equal(first.notes[0].realValue, 64)
   }
-  await studio.locator('[data-panel=track]').click()
+  await openTab(studio, 'track')
   await studio.locator('[data-gp-field=copyName]').fill('Study part')
   await studio.locator('[data-gp-action=duplicateTrack]').click()
   assert.equal(await pick('track').inputValue(), '1')
@@ -255,7 +256,7 @@ async function checkBarSelection(page, app, dialog, pick, action, control, direc
 async function checkWriting(page, studio, dialog, pick, action, control, directory, size) {
   await pick('bar').fill('1')
   await pick('bar').press('Tab')
-  await dialog.locator('[data-panel=effects]').click()
+  await openTab(dialog, 'effects')
   await pick('paper').focus()
   await page.keyboard.type('12')
   assert.match(await pick('entry').textContent(), /12프렛/)
@@ -272,7 +273,7 @@ async function checkWriting(page, studio, dialog, pick, action, control, directo
   await page.keyboard.press('p')
   assert.equal(await action('PalmMuted').getAttribute('aria-pressed'), 'false')
   for (let i = 0; i < 2; i++) await pick('undo').click()
-  await dialog.locator('[data-panel=transpose]').click()
+  await openTab(dialog, 'transpose')
   await control('semitones').fill('2')
   await action('transposePreview').click()
   assert.match(await pick('entry').textContent(), /0프렛/)
@@ -281,7 +282,7 @@ async function checkWriting(page, studio, dialog, pick, action, control, directo
   await dialog.screenshot({ path: join(directory, size + '-gp-writing.png') })
   await pick('undo').click()
   const harmony = name => dialog.locator('[data-compose="' + name + '"]')
-  await dialog.locator('[data-panel=compose]').click()
+  await openTab(dialog, 'compose')
   await harmony('tonic').selectOption('C')
   await harmony('scale').selectOption('major')
   await harmony('chord').fill('C')
@@ -318,7 +319,7 @@ async function checkWriting(page, studio, dialog, pick, action, control, directo
   assert.equal(await pick('note').locator('option').count(), 2)
   await pick('undo').click()
   await pick('undo').click()
-  await dialog.locator('[data-panel=track]').click()
+  await openTab(dialog, 'track')
   await control('newTrackKind').selectOption('piano')
   await action('addTrack').click()
   assert.equal(await pick('staff').locator('option').count(), 2)
@@ -402,7 +403,7 @@ async function checkLineInput(page, dialog, path) {
 
 async function checkMixer(page, app, dialog, pick, directory, size) {
   const curve = key => dialog.locator('[data-curve="' + key + '"]')
-  await dialog.locator('[data-panel=mix]').click()
+  await openTab(dialog, 'mix')
   const handle = pick('divider')
   await handle.focus()
   await page.waitForFunction(() => document.querySelector('.ms-gp-editor [data-gp=divider]').hasAttribute('aria-valuenow'))
@@ -457,7 +458,7 @@ async function checkMixer(page, app, dialog, pick, directory, size) {
   const edits = size === 'desktop' ? 5 : 4
   for (let i = 0; i < edits; i++) await pick('undo').click()
   assert.equal(await pick('undo').isDisabled(), true)
-  await dialog.locator('[data-panel=practice]').click()
+  await openTab(dialog, 'practice')
   const practice = key => pick('practice').locator('[data-practice="' + key + '"]')
   await pick('paper').press('Control+a')
   await practice('from').fill('45')
@@ -548,7 +549,7 @@ export async function checkGpEditor(page, url, directory, size, { prefix, serveS
     await pick('redo').click()
     assert.equal(await action('PalmMuted').getAttribute('aria-pressed'), 'true')
     await dialog.screenshot({ path: join(directory, size + '-gp-effects.png') })
-    await dialog.locator('[data-panel=measures]').click()
+    await openTab(dialog, 'measures')
     await control('start').check()
     await action('repeat').click()
     await pick('after').click()

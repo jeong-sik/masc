@@ -655,40 +655,6 @@ let test_invalid_write_is_proven_pre_effect () =
      = Tool_result.Proven_pre_effect)
 ;;
 
-(* Only a missing source takes the default. A present string must name
-   a supported store. Non-string arguments are rejected by search_request. *)
-let test_source_parser_accepts_every_supported_value () =
-  List.iter
-    (fun s ->
-      match Runtime.memory_search_source_of_string_opt s with
-      | Some _ -> ()
-      | None -> Alcotest.failf "supported source %S rejected" s)
-    Runtime.valid_memory_search_source_strings
-;;
-
-let test_source_parser_rejects_unknown_value () =
-  Alcotest.(check bool)
-    "misspelled source is not a source"
-    true
-    (Runtime.memory_search_source_of_string_opt "currnt" = None)
-;;
-
-let test_source_parser_rejects_removed_memory_alias () =
-  Alcotest.(check bool)
-    "the ambiguous memory alias is a hard-cut rejection"
-    true
-    (Runtime.memory_search_source_of_string_opt "memory" = None)
-;;
-
-let test_source_parser_rejects_json_rendering_of_a_non_string () =
-  Alcotest.(check bool)
-    "a rendered JSON array is not a source"
-    true
-    (Runtime.memory_search_source_of_string_opt
-       (Yojson.Safe.to_string (`List [ `String "current" ]))
-     = None)
-;;
-
 (* A successful retract records removal in its own journal row, which
    outlives the fact; it writes no sidecar event (#37433). A retract of an id
    no fact has records nothing. *)
@@ -1476,21 +1442,5 @@ let suites =
             "folded history marks every count as a lower bound"
             `Quick
             test_of_history_marks_folded_history_as_lower_bounds
-      ; tool_case
-            "source parser accepts every supported value"
-            `Quick
-            test_source_parser_accepts_every_supported_value
-      ; tool_case
-            "source parser rejects unknown value"
-            `Quick
-            test_source_parser_rejects_unknown_value
-      ; tool_case
-            "source parser rejects removed memory alias"
-            `Quick
-            test_source_parser_rejects_removed_memory_alias
-      ; tool_case
-            "source parser rejects a non-string rendering"
-            `Quick
-            test_source_parser_rejects_json_rendering_of_a_non_string
       ] )
   ]

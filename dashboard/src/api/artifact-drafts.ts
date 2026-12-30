@@ -7,6 +7,7 @@
  * Zero Yjs / zero browser Office bundle bloat.
  */
 
+import { isArtifactFormat, type ArtifactFormat } from './artifact-format'
 import type { ObserverFrame } from '../core/observer'
 import { type ApiError, apiGet, apiMutate, decodeFailed } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
@@ -202,7 +203,7 @@ export interface PublishedArtifactSummary {
   readonly revision: number
   readonly title: string
   readonly summary: string
-  readonly format: 'markdown' | 'html'
+  readonly format: ArtifactFormat
   readonly author: string
   readonly created_at: string
   readonly sha256: string
@@ -964,7 +965,7 @@ export function decodePublishedArtifactSummary(raw: unknown): PublishedArtifactS
   const title = asStr(raw.title)?.trim() ?? ''
   const revision = asSafeInt(raw.revision)
   if (!id || !title || revision === null || revision < 1) return null
-  if (raw.format !== 'markdown' && raw.format !== 'html') return null
+  if (!isArtifactFormat(raw.format)) return null
   const bodyObj = isRecord(raw.body) ? raw.body : null
   const blobObj = bodyObj && isRecord(bodyObj._blob) ? bodyObj._blob : bodyObj
   const sha256 = (blobObj ? asStr(blobObj.sha256)?.trim() : null) || asStr(raw.sha256)?.trim() || ''

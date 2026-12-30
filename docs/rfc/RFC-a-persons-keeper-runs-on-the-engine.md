@@ -301,7 +301,7 @@ related: []
 | 나중에 불러오기(`defer_loading`) | 하지 않는다. 불러오는 도구가 셋에 없어서, 미룬 도구는 부를 수 없게 된다 |
 | 도구 목록 화면(`Keeper_effective_tool_surface`) | 셋만 보인다 |
 | 붙인 서비스의 도구(identity), Skill, 선언한 MCP 서버 | 없다 |
-| 작업 공간 기억을 턴에 넣기(host recall) | 넣지 않는다. 운영자 작업 공간의 기억이다 |
+| 작업 공간 기억 조회 | 해당 Keeper가 읽을 수 있는 사실만 제공한다. 운영자 전용 기억은 제외한다. |
 | 갈라진 대화(fork)와 라디오 초대 | 받지 않는다 |
 | 파일을 건넬 상대 목록(`Keeper_storage.assignable_uid`) | 들지 않는다. 받은 파일을 읽을 도구가 없다 |
 

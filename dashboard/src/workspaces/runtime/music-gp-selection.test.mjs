@@ -760,3 +760,23 @@ it('resolves a played window without including a skipped first ending', () => {
   expect(() => playedSelection({ first: 1, last: 2 }, bars)).toThrow()
   expect(() => playedSelection({ first: 4, last: 4 }, bars)).toThrow()
 })
+
+it('writes a key signature chosen by name, and goes from the chosen bars to transposing them', () => {
+  const { host, field, action, pick, key, current } = editor()
+  key('ArrowRight', { shiftKey: true })
+  host.querySelector('[data-panel=measures]').click()
+  const named = [...field('key').options].find(option => option.textContent.includes('C단조'))
+  field('key').value = named.value
+  field('minor').checked = true
+  action('meter').click()
+  const written = current().tracks[0].staves[0].bars.map(bar => [bar.keySignature, bar.keySignatureType])
+  expect(written).toContainEqual([-3, engine.model.KeySignatureType.Minor])
+  host.querySelector('[data-panel=range]').click()
+  action('transposeBars').click()
+  expect(host.querySelector('[data-panel=transpose]').getAttribute('aria-pressed')).toBe('true')
+  // Folding the other tools does not close the one in use.
+  pick('moreTabs').click()
+  pick('moreTabs').click()
+  expect(pick('moreTabs').getAttribute('aria-expanded')).toBe('false')
+  expect(host.querySelector('[data-panel=transpose]').getAttribute('aria-pressed')).toBe('true')
+})

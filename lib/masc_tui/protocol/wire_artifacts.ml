@@ -18,6 +18,7 @@ let published_artifact_checks_read_path =
 let published_artifact_shares_path = "/api/v1/published-artifact-shares"
 
 type artifact_format = [ `Html | `Markdown ]
+type revision_format = [ artifact_format | `Html_with_scripts ]
 
 type artifact_body = {
   sha256 : string;
@@ -39,7 +40,7 @@ type artifact_revision_summary = {
   revision : int;
   title : string;
   summary : string;
-  format : artifact_format;
+  format : revision_format;
   author : string;
   created_at_unix : float option;
   sha256 : string;
@@ -174,6 +175,7 @@ let decode_gql_artifact_revision
   let format =
     match row.rev_format with
     | Published_artifact_graphql_t.Format_html -> `Html
+    | Published_artifact_graphql_t.Format_html_with_scripts -> `Html_with_scripts
     | Published_artifact_graphql_t.Format_markdown -> `Markdown
   in
   Ok
@@ -223,6 +225,19 @@ let decode_artifacts_list_read json =
       Ok (Artifact_store_unavailable ("publishedArtifacts unavailable: " ^ unavail.message))
 
 let decode_artifacts_list json = Result.bind (decode_artifacts_list_read json) artifact_value
+
+let content_to_save (detail : published_artifact_detail) =
+  match
+    List.find_opt
+      (fun (revision : artifact_revision_summary) ->
+        Int.equal revision.revision detail.artifact.revision)
+      detail.revisions
+  with
+  | Some { format = `Html | `Markdown; _ } -> Ok detail.content
+  | Some { format = `Html_with_scripts; _ } ->
+      Error "this page carries scripts; download it from the dashboard, which turns them off"
+  | None ->
+      Error (Printf.sprintf "the server did not list revision %d of this artifact" detail.artifact.revision)
 
 let decode_published_artifact_detail_read json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in

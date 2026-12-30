@@ -127,7 +127,7 @@ it('uses the final insertion port when a draft note is moved across a port chang
   pointer(roll, 'pointerup', 68, 150)
   field('tick').value = String(320 / 480)
   field('apply').click()
-  expect(field('tie').disabled).toBe(false)
+  expect(document.querySelector<HTMLButtonElement>('[data-edit=hold]')!.disabled).toBe(false)
   key('t')
   field('save').click()
   expect(command.mock.calls.map(([r]) => r).find(r => r.op === 'save')).toMatchObject({
@@ -217,7 +217,7 @@ it('enters a note on the key of a part that has an instrument, and so a channel,
   expect(savedBy(command)).toMatchObject({ edits: [{ kind: 'insert', tick: 0, pitch: 60 }] })
 })
 
-it('refuses a dotted length, inspector change or nudge into an adjacent note on an authored part', async () => {
+it('pushes an adjacent note for a dotted length and refuses an inspector change or nudge into it', async () => {
   const track = source.tracks[0]!
   const part = { ...track, notes: [
     { ...track.notes[0]!, port: 0, tick: 0, duration: 240 },
@@ -228,7 +228,12 @@ it('refuses a dotted length, inspector change or nudge into an adjacent note on 
   select('feel', 'dotted')
   clickNote(68)
   field('setLength').click()
-  expect(field('message').textContent).toContain('겹칩니다')
+  expect(field('duration').value).toBe('0.75')
+  key('t')
+  expect(field('duration').value).toBe('1.25')
+  field('undo').click()
+  field('undo').click()
+  clickNote(68)
   expect(field('duration').value).toBe('0.5')
   key('ArrowRight')
   expect(field('tick').value).toBe('0')
@@ -266,7 +271,7 @@ it('keeps both source attacks when another track shares the tied key and port', 
     { ...track, id: 'sibling', index: 1, notes: [{ ...track.notes[0]!, id: 'c', tick: 80 }] },
   ] })
   clickNote(68)
-  expect(field('tie').disabled).toBe(true)
+  expect(document.querySelector<HTMLButtonElement>('[data-edit=hold]')!.disabled).toBe(true)
   key('t')
   expect(field('message').textContent).toContain('겹치지')
   expect(Number(field('duration').value) * 480).toBe(160)
@@ -305,7 +310,7 @@ it('updates the current bar in place and restores editable fields after clearing
   const notes = track.notes.map((note, index) => index === 0 ? note : { ...note, duration: 240 })
   const { field, clickNote, roll, key } = await editor({ ...source, tracks: [{ ...track, notes }], ticks: 3840 })
   const tool = (id: string) => field('scoreTools').querySelector<HTMLButtonElement>('[data-tool=' + id + ']')!
-  const scope = field('scoreTools').querySelector('output[data-tool=scope]')!
+  const scope = field('scoreTools').querySelector('[data-tool=scope]')!
   const bar = scope.firstChild
   const harmony = field('composition').querySelector('[data-compose=scope]')!.firstChild
   const first = bar?.textContent
@@ -551,7 +556,7 @@ const shiftClickOn = (roll: Element) => (x: number, y: number) =>
 it('lets go of a chord note by note where all its handles are in one place', async () => {
   const { roll, field, key } = await editor({ ...source, tracks: [{ ...source.tracks[0]!, notes: chord.map(note => ({ ...note, velocity: 80 })) }] })
   key('a', { metaKey: true })
-  for (const left of ['2개 음', 'G♯4', '새 음']) {
+  for (const left of ['2개 음', 'G♯4', '고른 음 없음']) {
     shiftClickOn(roll)(65, barAt(80))
     expect(field('noteName').textContent).toBe(left)
   }
@@ -657,7 +662,7 @@ it('lets go of several notes with a click beside them, and one undo takes back t
   expect(field('save').disabled).toBe(true)
   expect(field('noteName').textContent).toBe('2개 음')
   drag(roll, [400, 60], [400, 60])
-  expect(field('noteName').textContent).toBe('새 음')
+  expect(field('noteName').textContent).toBe('고른 음 없음')
   expect(field('save').disabled).toBe(true)
   drag(roll, [400, 60], [400, 60])
   expect(field('save').disabled).toBe(false)

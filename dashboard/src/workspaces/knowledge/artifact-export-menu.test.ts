@@ -2,6 +2,7 @@
 
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ArtifactFormat } from '../../api/artifact-format'
 import { authSession } from '../../core/auth'
 import { html } from '../../lib/html'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
@@ -34,7 +35,7 @@ describe('ArtifactExportMenu', () => {
     resetShellStateForTests()
   })
 
-  function open(format: 'markdown' | 'html') {
+  function open(format: ArtifactFormat) {
     const view = render(html`<${ArtifactExportMenu} artifactId=${ID} revision=${3} format=${format} />`)
     fireEvent.click(view.getByTestId('artifact-export-trigger'))
     return view
@@ -88,5 +89,11 @@ describe('ArtifactExportMenu', () => {
     await waitFor(() => expect(shellToasts.value.some((toast) => toast.message.includes(said))).toBe(true))
     expect(saved).toHaveLength(0)
     expect(view.getByTestId('artifact-export-trigger').getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it('offers no HTML file of a page that carries scripts', () => {
+    const view = open('html_with_scripts')
+    expect(view.queryByTestId('artifact-export-html')).toBeNull()
+    expect(view.getByTestId('artifact-export-pdf')).toBeTruthy()
   })
 })

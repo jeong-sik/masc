@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { importer } from '@coderline/alphatab'
+import { openTab } from './theme-music-tabs.mjs'
 
 const notation = staff => [staff.showStandardNotation, staff.showTablature, staff.showSlash, staff.showNumbered]
 const firstBeat = staff => staff.bars[0].voices[0].beats[0]
 const notes = staff => firstBeat(staff).notes.map(n => [n.string, n.fret, n.realValue])
 
 export async function checkTrackNotation(page, app, studio, dialog, pick, action, control, download, directory, size) {
-  const tab = key => dialog.locator('[data-panel="' + key + '"]')
   const read = async (track = 0) => {
     const bytes = new Uint8Array(await download(page, pick('download'), 'gp'))
     return importer.ScoreLoader.loadScoreFromBytes(bytes).tracks[track].staves[0]
@@ -20,7 +20,7 @@ export async function checkTrackNotation(page, app, studio, dialog, pick, action
   assert.deepEqual(notation(initial), [true, true, false, false])
 
   await pick('profile').selectOption('tab')
-  await tab('track').click()
+  await openTab(dialog, 'track')
   await control('trackSlash').check()
   await control('trackNumbered').check()
   await action('setTrack').click()
@@ -42,7 +42,7 @@ export async function checkTrackNotation(page, app, studio, dialog, pick, action
   await pick('redo').click()
   assert(!(await control('trackTab').isChecked()))
 
-  await tab('notes').click()
+  await openTab(dialog, 'notes')
   await control('string').selectOption({ value: '3' })
   await control('fret').fill('2')
   await action('addNote').click()
@@ -74,12 +74,12 @@ export async function checkTrackNotation(page, app, studio, dialog, pick, action
   const after = await read()
   assert.deepEqual(notes(after), notes(initial))
   assert.deepEqual(notation(after), notation(initial))
-  await tab('track').click()
+  await openTab(dialog, 'track')
   await control('newTrackKind').selectOption('keyboard')
   await control('newTrackNotation').selectOption('numbered')
   await action('addTrack').click()
   assert.equal(await pick('track').inputValue(), '1')
-  await tab('notes').click()
+  await openTab(dialog, 'notes')
   await control('duration').selectOption({ value: 'Whole' })
   await action('addBeat').click()
   const rest = await read(1)

@@ -191,7 +191,7 @@ let carried_after_refusal (why : Effects.why_not) (claim : Answer.new_fact optio
   match why with
   | Effects.Promotion_refused | Source_reserved_for_personal_memory -> None
   | Unknown_ref | Ref_used_twice | Source_outside_question | Removed_during_flight _
-  | Not_valid_alone | Not_valid_in_room | Successor_unsupported
+  | Not_valid_alone | Not_valid_in_range | Not_valid_in_room | Successor_unsupported
   | Refused_by_world_memory _ | Too_many_promotions -> claim
 ;;
 
@@ -240,19 +240,13 @@ let screen
       number
       op
   =
-  let* table =
-    match shown, op with
-    | ( Read (Item_alone _)
-      , (Answer.Drop _ | Merge _ | Revise _ | Seen _ | Synthesize _ | Molt _ | Promote_to_world _) )
-      -> Error Effects.Not_valid_alone
-    | Read (Item_alone _), (Add _ | Remember_personal _) -> Ok []
-    | (Room _ | Molt _), (Add _ | Remember_personal _ | Seen _) -> Error Effects.Not_valid_in_room
-    | ( (Room { memory } | Molt { memory; _ })
-      , (Drop _ | Merge _ | Revise _ | Synthesize _ | Molt _ | Promote_to_world _) )
-    | ( Read (Range { memory; _ })
-      , (Add _ | Remember_personal _ | Drop _ | Merge _ | Revise _ | Seen _ | Synthesize _ | Molt _ | Promote_to_world _) )
-      -> Ok memory
+  let mode, table, refusal =
+    match shown with
+    | Read (Item_alone _) -> Answer.Single_item, [], Effects.Not_valid_alone
+    | Read (Range { memory; _ }) -> Answer.Reading, memory, Effects.Not_valid_in_range
+    | Room { memory } | Molt { memory; _ } -> Answer.Cleanup, memory, Effects.Not_valid_in_room
   in
+  let* () = if Answer.permits mode op then Ok () else Error refusal in
   let* mutating_named = resolve_all table (mutating_named_facts op) ~missing:Effects.Unknown_ref in
   let* readonly_named = resolve_all table (read_only_named_facts op) ~missing:Effects.Unknown_ref in
   let all_named = mutating_named @ readonly_named in

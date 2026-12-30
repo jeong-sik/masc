@@ -1,0 +1,601 @@
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { midiSourceFromTracks } from '../../../../tools/alphatex/midi-source.mjs'
+import { describePerformance } from '../../../../tools/alphatex/studio-performance.mjs'
+import { scoreFretboard } from '../../../../tools/alphatex/studio-web/score-fingering.mjs'
+import { scorePage, staffY, xAt } from '../../../../tools/alphatex/studio-web/score-layout.mjs'
+import { scoreLesson } from '../../../../tools/alphatex/studio-web/score-lesson.mjs'
+import { scoreSurface } from '../../../../tools/alphatex/studio-web/score-surface.mjs'
+import { mountStudio } from '../../../../tools/alphatex/studio-web/studio.mjs'
+
+const note = (id, tick, pitch, duration = 480) => ({ id, tick, pitch, duration, velocity: 90 })
+
+beforeEach(() => {
+  vi.stubGlobal('Option', function (text, value) {
+    const option = document.createElement('option')
+    option.text = text
+    option.value = value
+    return option
+  })
+})
+afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals() })
+
+/** One staff on its own, with what it asks the editor to do. */
+function staff(notes, picked = []) {
+  const track = { id: 'part', notes, channel: 0, program: 0 }
+  const fretboard = scoreFretboard(undefined, track)
+  const bars = [{ bar: 1, startTick: 0, endTick: 1920 }, { bar: 2, startTick: 1920, endTick: 3840 }]
+  const state = { song: { id: 'piece', ppq: 480, meters: [{ tick: 0, numerator: 4, denominator: 4 }] }, track, fretboard,
+    instrument: fretboard.instrument, bars, sections: [], profile: 'score', tick: 0, step: 240, scale: 1,
+    picked: new Set(picked), writable: true }
+  const actions = Object.fromEntries(['move', 'resize', 'lengthen', 'select', 'selectRange', 'seek', 'place', 'pickAt',
+    'clearSelection', 'insert', 'preview', 'message', 'command', 'copy', 'cut', 'paste', 'repeat'].map(name => [name, vi.fn()]))
+  const host = document.createElement('div')
+  Object.defineProperties(host, {
+    clientWidth: { value: 900 }, clientHeight: { value: 500 }, setPointerCapture: { value() {} },
+  })
+  document.body.append(host)
+  const surface = scoreSurface(host, actions)
+  onTestFinished(() => surface.destroy())
+  surface.draw(state)
+  const row = scorePage(state, 900).rows[0]
+  const place = (tick, degree = 0) => [xAt(row.bars.find(bar => tick < bar.endTick), tick), staffY(row, degree)]
+  const drag = (target, from, to) => {
+    // The pointer is captured, so the staff gets everything after the press.
+    for (const [node, type, [clientX, clientY]] of [[target, 'pointerdown', from], [host, 'pointermove', to], [host, 'pointerup', to]])
+      node.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX, clientY }))
+  }
+  return { host, actions, place, drag }
+}
+
+it('pulls the end of the picked note to a longer length on the grid, also into the next bar', () => {
+  const { host, actions, place, drag } = staff([note('a', 960, 64), note('b', 0, 60)], ['a'])
+  drag(host.querySelector('[data-grip]'), place(1440), place(1700))
+  expect(actions.resize).toHaveBeenLastCalledWith(['a'], 240)
+  drag(host.querySelector('[data-grip]'), place(1440), place(2400))
+  expect(actions.resize).toHaveBeenLastCalledWith(['a'], 960)
+  // Pulled back past its start, the note keeps one step of the grid.
+  drag(host.querySelector('[data-grip]'), place(1440), place(0))
+  expect(actions.resize).toHaveBeenLastCalledWith(['a'], -240)
+  expect(actions.move).not.toHaveBeenCalled()
+})
+
+it('picks the notes that a drag passes within one bar, and whole bars once it leaves the bar', () => {
+  const { host, actions, place, drag } = staff([note('a', 0, 64), note('b', 480, 65), note('c', 960, 67), note('d', 2400, 67)])
+  drag(host, place(240, -3), place(1200, -3))
+  expect(actions.pickAt).toHaveBeenCalledWith({ ids: ['b', 'c'], startTick: 0, tick: 480 })
+  expect(actions.selectRange).not.toHaveBeenCalled()
+  drag(host, place(240, -3), place(2400, -3))
+  expect(actions.selectRange).toHaveBeenCalledWith(0, 1920)
+})
+
+const press = (host, id) => {
+  host.querySelector('[data-el=paper] [data-note-id=' + id + '] rect').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }))
+  host.querySelector('[data-el=paper]').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }))
+}
+
+/** The whole Studio with two guitar parts of two bars. */
+async function studio(parts, bridge = {}) {
+  const midi = midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+  const sheet = { clock: null, endTick: 3840, sections: [], staves: [] }
+  const song = { id: 'duo', title: 'Duo', revision: 'r1', kind: 'phrase', midi, ...describePerformance({ kind: 'phrase', sheet }, midi),
+    tracks: [], parts, sheet }
+  const command = vi.fn(async request => request.op === 'list' ? { projects: [song] }
+    : request.op === 'save' ? { ...song, ...request, revision: 'r2' } : song)
+  const host = document.createElement('main')
+  document.body.append(host)
+  onTestFinished(mountStudio(host, { command, recordDiagnostic: async () => {}, signal: new AbortController().signal, project: song.id,
+    remember() {}, recall() {}, createPlayer: () => ({ play() {}, change() {}, move() {}, stop() {}, close() {} }), ...bridge }))
+  const field = id => host.querySelector('[data-el=' + id + ']')
+  await vi.waitFor(() => expect(field('trackName').textContent).toBe(parts[0].name))
+  Object.defineProperty(field('paper'), 'setPointerCapture', { value() {} })
+  field('scoreView').click()
+  const edit = name => host.querySelector('[data-edit=' + name + ']')
+  const bar = number => {
+    host.querySelector('[data-tool=jump]').open = true
+    host.querySelector('[data-tool=from]').value = String(number)
+    host.querySelector('[data-tool=until]').value = ''
+    host.querySelector('[data-tool=chooseBars]').requestSubmit()
+  }
+  const choose = name => [...field('tracks').querySelectorAll('button')].find(button => button.textContent === name).click()
+  const saved = async () => {
+    field('save').click()
+    await vi.waitFor(() => expect(command.mock.calls.some(([request]) => request.op === 'save')).toBe(true))
+    const { parts, sheet } = command.mock.calls.findLast(([request]) => request.op === 'save')[0]
+    return { sheet, notes: Object.fromEntries(parts.map(part => [part.name,
+      part.notes.toSorted((a, b) => a.tick - b.tick).map(n => [n.tick, n.pitch, n.duration])])) }
+  }
+  return { host, field, edit, bar, choose, saved, command }
+}
+const lead = notes => ({ id: 'lead', name: 'Lead', channel: 0, program: 27, notes })
+const second = notes => ({ id: 'second', name: 'Second', channel: 1, program: 27, notes })
+
+it('copies a bar of one track over a bar of another track, and undoes that in one step', async () => {
+  const { field, bar, choose, saved } = await studio([
+    lead([note('a', 0, 64), note('b', 960, 67)]), second([note('x', 1920, 50, 1920), note('y', 0, 52)]),
+  ])
+  bar(1)
+  field('copyNotes').click()
+  choose('Second')
+  bar(2)
+  field('pasteNotes').click()
+  field('undo').click()
+  expect(field('save').disabled).toBe(true)
+  field('redo').click()
+  expect((await saved()).notes).toEqual({
+    Lead: [[0, 64, 480], [960, 67, 480]], Second: [[0, 52, 480], [1920, 64, 480], [2880, 67, 480]],
+  })
+})
+
+it('copies what sounds in a bar, and leaves what sounds past the bar that it goes over', async () => {
+  const { field, bar, choose, saved } = await studio([lead([note('a', 960, 64, 1920)]), second([note('x', 960, 50, 1920)])])
+  bar(2)
+  field('copyNotes').click()
+  choose('Second')
+  bar(1)
+  field('pasteNotes').click()
+  expect((await saved()).notes).toEqual({ Lead: [[960, 64, 1920]], Second: [[0, 64, 960], [1920, 50, 960]] })
+})
+
+it('pastes every copied track or none of them', async () => {
+  const { host, field, bar, choose, saved } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)]), second([note('x', 0, 50)])])
+  bar(1)
+  field('copyTracks').value = 'every'
+  field('copyNotes').click()
+  choose('Second')
+  host.querySelector('[data-tool=drop]').click()
+  bar(2)
+  field('pasteNotes').click()
+  expect(field('message').textContent).toContain('Second')
+  expect((await saved()).notes).toEqual({ Lead: [[0, 64, 480], [1920, 67, 480]] })
+})
+
+it('cuts bars to rests and pastes them between other bars of every track', async () => {
+  const { field, edit, bar, saved } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)]), second([note('x', 0, 50), note('y', 1920, 52)])])
+  bar(2)
+  field('copyTracks').value = 'every'
+  field('cutNotes').click()
+  bar(1)
+  edit('pasteBetween').click()
+  expect((await saved()).notes).toEqual({ Lead: [[0, 67, 480], [1920, 64, 480]], Second: [[0, 52, 480], [1920, 50, 480]] })
+})
+
+it('cuts only the picked note when the button is pressed twice, and pastes it at the place that it came from', async () => {
+  const { host, field, saved } = await studio([lead([note('a', 0, 64), note('b', 960, 67)])])
+  press(host, 'a')
+  field('cutNotes').click()
+  field('cutNotes').click()
+  expect([...field('paper').querySelectorAll('[data-note-id]')].every(({ dataset }) => dataset.noteId === 'b')).toBe(true)
+  expect(field('paper').querySelector('[data-note-id=b]')).toBeTruthy()
+  field('pasteNotes').click()
+  expect((await saved()).notes).toEqual({ Lead: [[0, 64, 480], [960, 67, 480]] })
+})
+
+it('marks the note value of the picked note, and a rhythm changes that note from the value that it has', async () => {
+  const { host, field, saved } = await studio([lead([note('a', 0, 64, 480), note('b', 1920, 67)])])
+  const value = () => [...host.querySelectorAll('[data-tool=palette] button')].findIndex(button => button.getAttribute('aria-pressed') === 'true')
+  const next = value()
+  press(host, 'a')
+  expect([1, 2, 4, 8][value()]).toBe(4)
+  expect(value()).not.toBe(next)
+  expect(host.querySelector('[data-tool=palette]').contains(field('feel'))).toBe(true)
+  field('rollView').click()
+  expect(field('rollTools').contains(field('feel'))).toBe(true)
+  field('scoreView').click()
+  press(host, 'a')
+  field('feel').value = 'dotted'
+  field('feel').dispatchEvent(new Event('change'))
+  expect((await saved()).notes).toEqual({ Lead: [[0, 64, 720], [1920, 67, 480]] })
+})
+
+it('repeats the bars that are selected, and opens the meter of the selected note from the transport', async () => {
+  const change = vi.fn()
+  const { host, field, edit, bar } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)])], {
+    createPlayer: () => ({ play() {}, change, move() {}, stop() {}, close() {} }),
+  })
+  bar(2)
+  field('loop').click()
+  expect(change.mock.lastCall[1].repeat).toEqual({ startTick: 1920, endTick: 3840 })
+  // Another selection does not change what repeats.
+  bar(1)
+  expect([field('loopA').value, field('loopB').value]).toEqual(['4', '8'])
+  field('loop').click()
+  expect(change.mock.lastCall[1].repeat).toBeNull()
+  // The bar was selected while another one repeated. Selecting it again takes it over.
+  bar(1)
+  expect([field('loopA').value, field('loopB').value]).toEqual(['0', '4'])
+  press(host, 'b')
+  field('meter').click()
+  expect([edit('meterMenu').open, edit('notes').hidden]).toEqual([true, true])
+})
+
+it('makes the picked note longer from the row of buttons, pushing the next note of the same pitch and then tying it', async () => {
+  const { host, field, edit, bar, saved } = await studio([lead([note('a', 0, 64), note('b', 480, 64), note('c', 1920, 60)])])
+  bar(1)
+  expect(edit('notes').hidden).toBe(true)
+  press(host, 'a')
+  expect(edit('notes').hidden).toBe(false)
+  expect(edit('scope').textContent).toBe('음 1개')
+  edit('longer').click()
+  expect(field('message').textContent).toContain('1개를 함께 밀었습니다')
+  edit('hold').click()
+  expect((await saved()).notes).toEqual({ Lead: [[0, 64, 1440], [1920, 60, 480]] })
+})
+
+it('saves, asks a Keeper for a variation of the selected bars, and puts the answer in their place as one edit', async () => {
+  let record
+  const action = vi.fn(async (kind, fields) => {
+    if (kind === 'list_arrangements') return { items: record ? [record] : [], next_offset: null }
+    if (kind === 'request_arrangement') record = { ...fields, state: 'requested' }
+    return record
+  })
+  const notify = vi.fn(async () => {})
+  const { host, field, edit, bar, saved } = await studio([lead([note('a', 0, 64), note('b', 960, 67), note('c', 1920, 60), note('d', 2880, 62)])], {
+    arrangements: { action, notify }, keeperAccess: { list: async () => ({ items: ['music-sensei'], next_offset: null }) },
+  })
+  bar(2)
+  field('cutNotes').click()
+  bar(1)
+  edit('varyMenu').open = true
+  await vi.waitFor(() => expect(edit('keeper').value).toBe('music-sensei'))
+  edit('wish').value = '셋잇단을 넣어 줘'
+  edit('varyForm').requestSubmit()
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledOnce())
+  const request = notify.mock.calls[0][0]
+  expect(request).toMatchObject({ project_id: 'duo', expected_revision: 'r2', part_id: 'lead', start_tick: 0, end_tick: 1920,
+    replace: true, keeper: 'music-sensei', instruction: '셋잇단을 넣어 줘' })
+  expect(edit('varyMenu').open).toBe(false)
+
+  record = { ...record, state: 'proposed', channel: 3, new_part: { name: 'Variation', program: 0 },
+    notes: [{ tick: 0, duration: 960, pitch: 72, velocity: 80 }, { tick: 960, duration: 960, pitch: 71, velocity: 80 }] }
+  const panel = name => host.querySelector('[data-el=arrangePanel] [data-k=' + name + ']')
+  panel('refresh').click()
+  await vi.waitFor(() => expect(panel('put').closest('[hidden]')).toBeNull())
+  panel('put').click()
+  field('undo').click()
+  expect(field('save').disabled).toBe(true)
+  field('redo').click()
+  expect((await saved()).notes).toEqual({ Lead: [[0, 72, 960], [960, 71, 960]] })
+  expect(action.mock.calls.some(([kind]) => kind === 'apply_arrangement')).toBe(false)
+})
+
+it('has a Keeper vary bars of drums, and offers the answer only in their place', async () => {
+  let record
+  const action = vi.fn(async (kind, fields) => {
+    if (kind === 'list_arrangements') return { items: record ? [record] : [], next_offset: null }
+    if (kind === 'request_arrangement') record = { ...fields, state: 'proposed', channel: 9, new_part: { name: 'Beat', percussion: true },
+      notes: [{ tick: 0, duration: 240, pitch: 38, velocity: 80 }, { tick: 480, duration: 240, pitch: 42, velocity: 80 }] }
+    return record
+  })
+  const kit = { id: 'kit', name: 'Kit', channel: 9, notes: [note('a', 0, 38), note('b', 960, 36), note('c', 1920, 38)] }
+  const { host, edit, bar, saved } = await studio([kit], {
+    arrangements: { action, notify: vi.fn() }, keeperAccess: { list: async () => ({ items: ['music-sensei'], next_offset: null }) },
+  })
+  bar(1)
+  expect(edit('varyMenu').hidden).toBe(false)
+  edit('varyMenu').open = true
+  await vi.waitFor(() => expect(edit('keeper').value).toBe('music-sensei'))
+  edit('wish').value = '마지막 박에 필인'
+  edit('varyForm').requestSubmit()
+  const panel = name => host.querySelector('[data-el=arrangePanel] [data-k=' + name + ']')
+  await vi.waitFor(() => expect(panel('put').closest('[hidden]')).toBeNull())
+  // A second set of drums would clash with the one that stays.
+  expect([panel('swap').hidden, panel('take').hidden, panel('apply').hidden]).toEqual([false, true, true])
+  panel('put').click()
+  expect((await saved()).notes).toEqual({ Kit: [[0, 38, 240], [480, 42, 240], [1920, 38, 480]] })
+})
+
+it('does not send the bars when the song could not be saved first', async () => {
+  const action = vi.fn(async () => ({ items: [], next_offset: null }))
+  const { field, edit, bar, command } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)])], {
+    arrangements: { action, notify: vi.fn() }, keeperAccess: { list: async () => ({ items: ['music-sensei'], next_offset: null }) },
+  })
+  bar(2)
+  field('cutNotes').click()
+  bar(1)
+  edit('varyMenu').open = true
+  await vi.waitFor(() => expect(edit('keeper').value).toBe('music-sensei'))
+  command.mockRejectedValueOnce(new Error('디스크가 가득 찼습니다.'))
+  edit('wish').value = '더 단순하게'
+  edit('varyForm').requestSubmit()
+  await vi.waitFor(() => expect(edit('varyHint').textContent).toContain('저장을 마치지 못해'))
+  expect(action.mock.calls.some(([kind]) => kind === 'request_arrangement')).toBe(false)
+  expect(edit('wish').value).toBe('더 단순하게')
+  expect(field('save').disabled).toBe(false)
+})
+
+it('keeps the wish and the menu until the request is there, and sends the same one again', async () => {
+  const asked = []
+  const action = vi.fn(async (kind, fields) => {
+    if (kind === 'list_arrangements') return { items: [], next_offset: null }
+    if (kind === 'request_arrangement') asked.push(fields)
+    if (asked.length === 1) throw new Error('서버에 닿지 못했습니다.')
+    return { ...fields, state: 'requested' }
+  })
+  const { edit, bar } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)])], {
+    arrangements: { action, notify: vi.fn(async () => {}) }, keeperAccess: { list: async () => ({ items: ['music-sensei'], next_offset: null }) },
+  })
+  bar(1)
+  edit('varyMenu').open = true
+  await vi.waitFor(() => expect(edit('keeper').value).toBe('music-sensei'))
+  edit('wish').value = '더 단순하게'
+  edit('varyForm').requestSubmit()
+  await vi.waitFor(() => expect(edit('varyHint').textContent).toBe('서버에 닿지 못했습니다.'))
+  expect([edit('wish').value, edit('varyMenu').open]).toEqual(['더 단순하게', true])
+  edit('varyForm').requestSubmit()
+  await vi.waitFor(() => expect(edit('varyMenu').open).toBe(false))
+  expect(edit('wish').value).toBe('')
+  expect(asked[1]).toEqual(asked[0])
+})
+
+it('sets a key by name from a bar to the end, and keeps it for bars that are added there', async () => {
+  const { host, edit, bar, saved } = await studio([lead([note('a', 0, 64), note('b', 1920, 66)])])
+  bar(2)
+  edit('signMenu').open = true
+  expect(edit('sign').value).toBe('C major')
+  edit('sign').value = 'G major'
+  edit('signForm').requestSubmit(edit('signOn'))
+  expect(edit('signNow').textContent).toBe('G장조')
+  expect(host.querySelectorAll('[data-el=paper] [data-key-sign]').length).toBe(1)
+  bar(2)
+  edit('after').click()
+  const { sheet, notes } = await saved()
+  expect(sheet.sections).toEqual([{ startTick: 1920, endTick: 5760, tonic: 'G', scale: 'major', chord: null }])
+  expect(notes).toEqual({ Lead: [[0, 64, 480], [1920, 66, 480]] })
+})
+
+it('plays a scale over and over in time, lights the fret that sounds, and stops for an edit of the song', async () => {
+  const players = []
+  const createPlayer = listener => {
+    const player = { listener, play: vi.fn(), change: vi.fn(), move() {}, stop: vi.fn(), close() {} }
+    players.push(player)
+    return player
+  }
+  const { host, field, bar } = await studio([lead([note('a', 0, 64), note('b', 1920, 67)])], { createPlayer })
+  const before = players.length
+  const drill = name => host.querySelector('[data-el=scalePractice] [data-scale=' + name + ']')
+  field('scales').click()
+  drill('tonic').value = 'A'
+  drill('scale').value = 'minor pentatonic'
+  drill('scale').dispatchEvent(new Event('change'))
+  expect(drill('tones').textContent).toBe('A C D E G')
+  expect(drill('place').selectedOptions[0].textContent).toContain('5–8프렛')
+  drill('run').click()
+  const player = players[before]
+  // A new speed while the bar is counted counts a whole bar again.
+  drill('faster').click()
+  expect(player.play).toHaveBeenCalledTimes(2)
+  expect(player.change).not.toHaveBeenCalled()
+  const [, wish, from] = player.play.mock.lastCall
+  expect([wish.metronome, wish.countIn, wish.repeat, from]).toEqual([true, true, { startTick: 0, endTick: 3840 }, 0])
+  const lit = () => [...host.querySelectorAll('[data-el=scalePractice] .is-sounding')].map(cell => [cell.dataset.string, cell.dataset.fret])
+  player.listener.place(250)
+  expect(lit()).toEqual([['6', '8']])
+  // A new speed goes on from the same note.
+  drill('faster').click()
+  expect(player.change).toHaveBeenCalledOnce()
+  expect(player.play).toHaveBeenCalledTimes(2)
+  // The player goes on after a change that failed. The exercise that it plays has to stop with the form.
+  player.stop.mockClear()
+  player.listener.failed(new Error('악기를 받지 못했습니다.'), true)
+  expect(player.stop).toHaveBeenCalled()
+  expect(drill('run').textContent).toBe('따라 치기')
+  drill('run').click()
+  player.stop.mockClear()
+  bar(2)
+  field('cutNotes').click()
+  expect(player.stop).toHaveBeenCalled()
+  expect(lit()).toEqual([])
+  expect(drill('run').textContent).toBe('따라 치기')
+})
+
+it('teaches one edit at a time on the practice score, and goes on only when it has been done', async () => {
+  onTestFinished(() => window.localStorage.clear())
+  const listeners = []
+  const createPlayer = listener => {
+    listeners.push(listener)
+    return { play() { listener.began() }, change() {}, move() {}, stop() {}, close() {} }
+  }
+  const { host, field, edit, bar, choose, command } = await studio([lead([]), second([])], { createPlayer })
+  const lesson = name => host.querySelector('[data-lesson=' + name + ']')
+  const at = () => Number(lesson('title').textContent.match(/(\d+)\/\d+/)?.[1])
+  const marked = () => [...host.querySelectorAll('.is-lesson-target')]
+  field('learn').click()
+  await vi.waitFor(() => expect(field('lesson').hidden).toBe(false))
+  expect(command.mock.calls.some(([request]) => request.op === 'new' && request.instrument === 'guitar')).toBe(true)
+  field('insert').click()
+  expect(at()).toBe(1)
+  field('insert').click()
+  expect(at()).toBe(2)
+  // A change that was not asked for does not count.
+  const first = () => host.querySelector('[data-el=paper] [data-note-id] rect')
+  const pick = () => {
+    first().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }))
+    field('paper').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }))
+  }
+  pick()
+  expect(marked()).toEqual([edit('longer')])
+  edit('up').click()
+  expect(at()).toBe(2)
+  edit('longer').click()
+  expect(at()).toBe(3)
+  field('undo').click()
+  expect(at()).toBe(4)
+  pick()
+  for (let presses = 0; presses < 8 && at() === 4; presses++) edit('hold').click()
+  expect(at()).toBe(5)
+  // Bars go in only once bars are selected. A picked note has to be let go of first.
+  expect(marked()).toEqual([edit('toBars')])
+  // The note over the bar line is cut in two by the bar that goes between.
+  bar(1)
+  edit('after').click()
+  expect(at()).toBe(6)
+  bar(1)
+  expect(marked()).toEqual([field('copyNotes')])
+  field('copyNotes').click()
+  expect(marked()).toEqual([field('pasteNotes')])
+  choose('Second')
+  bar(2)
+  expect(at()).toBe(6)
+  field('pasteNotes').click()
+  expect(at()).toBe(7)
+  edit('beats').value = '3'
+  edit('unit').value = '4'
+  edit('meterForm').requestSubmit()
+  expect(at()).toBe(8)
+  edit('sign').value = 'G major'
+  edit('signForm').requestSubmit()
+  expect(at()).toBe(9)
+  field('play').click()
+  expect(at()).toBe(10)
+  field('scales').click()
+  host.querySelector('[data-scale=run]').click()
+  expect(lesson('skip').hidden).toBe(true)
+  expect(marked()).toEqual([])
+  lesson('close').click()
+  expect(field('lesson').hidden).toBe(true)
+  expect(host.querySelector('[data-scale=run]').textContent).toBe('따라 치기')
+  // The same practice score opens the next time.
+  command.mockClear()
+  field('learn').click()
+  await vi.waitFor(() => expect(field('lesson').hidden).toBe(false))
+  const operations = command.mock.calls.map(([request]) => request.op)
+  expect([operations.includes('open'), operations.includes('new')]).toEqual([true, false])
+  expect(at()).toBe(1)
+})
+
+it('opens the manual beside the score, and tries one task from it on a practice score with notes', async () => {
+  onTestFinished(() => window.localStorage.clear())
+  const { host, field, edit } = await studio([lead([]), second([])])
+  const at = () => Number(host.querySelector('[data-lesson=title]').textContent.match(/(\d+)\/\d+/)?.[1])
+  const ask = (target, more) => target.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true, cancelable: true, ...more }))
+  ask(field('paper'))
+  expect(field('manualMenu').open).toBe(true)
+  ask(field('paper'), { repeat: true })
+  expect(field('manualMenu').open).toBe(true)
+  // The score has a use for Escape as well, and gets it once the manual is closed.
+  ask(field('paper'), { key: 'Escape' })
+  expect(field('manualMenu').open).toBe(false)
+  // After a click beside the controls the page holds the focus.
+  ask(document.body)
+  expect(field('manualMenu').open).toBe(true)
+  ask(document.body, { key: 'Escape' })
+  expect(field('manualMenu').open).toBe(false)
+  ask(field('paper'))
+  const name = field('manualMenu').querySelector('summary')
+  field('learn').focus()
+  ask(field('learn'), { key: 'Escape' })
+  expect(field('manualMenu').open).toBe(false)
+  expect(document.activeElement).toBe(name)
+  ask(name)
+  // A question mark in a title is only a letter.
+  ask(field('title'))
+  expect(field('manualMenu').open).toBe(true)
+  host.querySelector('[data-step=hold]').click()
+  await vi.waitFor(() => expect(field('lesson').hidden).toBe(false))
+  expect(field('manualMenu').open).toBe(false)
+  expect(at()).toBe(4)
+  host.querySelector('[data-el=paper] [data-note-id] rect')
+    .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }))
+  field('paper').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }))
+  for (let presses = 0; presses < 8 && at() === 4; presses++) edit('hold').click()
+  expect(at()).toBe(5)
+})
+
+it('takes back one thing for each press of Escape, however long it is held', async () => {
+  const { host, field, edit, bar } = await studio([lead([note('a', 0, 67)]), second([])])
+  const ask = (key, target = document.body, more) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }))
+  press(host, 'a')
+  ask('?')
+  ask('Escape')
+  ask('Escape', document.body, { repeat: true })
+  ask('Escape', field('paper'), { repeat: true })
+  expect([field('manualMenu').open, edit('scope').textContent]).toEqual([false, '음 1개'])
+  ask('Escape')
+  expect(edit('scope').textContent).toBe('')
+  // A menu that has the focus goes before the manual does.
+  bar(1)
+  ask('?')
+  edit('meterMenu').open = true
+  ask('Escape', edit('beats'))
+  expect([edit('meterMenu').open, field('manualMenu').open]).toEqual([false, true])
+  ask('Escape')
+  expect([field('manualMenu').open, edit('scope').textContent]).toEqual([false, '1마디'])
+})
+
+it('opens the numbers of a picked note in the score for one edit, and folds them again', async () => {
+  const { host, field, saved } = await studio([lead([note('a', 0, 67)])])
+  const ask = (key, target) => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  press(host, 'a')
+  expect(field('noteValues').hidden).toBe(true)
+  ask('i', field('paper'))
+  expect([field('noteValues').hidden, document.activeElement]).toEqual([false, field('pitch')])
+  // Nothing has been typed yet. It can still be put away without a keyboard.
+  field('cancelProperties').click()
+  expect([field('noteValues').hidden, field('undo').disabled]).toEqual([true, true])
+  host.querySelector('[data-tool=properties]').click()
+  field('pitch').value = '69'
+  field('pitch').dispatchEvent(new Event('input', { bubbles: true }))
+  ask('Enter', field('pitch'))
+  expect([field('noteValues').hidden, document.activeElement]).toEqual([true, field('paper')])
+  expect((await saved()).notes).toEqual({ Lead: [[0, 69, 480]] })
+})
+
+it('saves the fret that is being typed, without another key to put it in', async () => {
+  const { host, field, command } = await studio([lead([note('a', 0, 67)])])
+  const saves = () => command.mock.calls.filter(([request]) => request.op === 'save')
+  const ask = (key, more) => field('paper').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }))
+  press(host, 'a')
+  ask('5')
+  ask('s', { metaKey: true })
+  await vi.waitFor(() => expect(saves()).toHaveLength(1))
+  expect(saves()[0][0].parts[0].notes).toMatchObject([{ tick: 0, pitch: 69 }])
+})
+
+it('goes on with the practice score as it was left when another task is tried', async () => {
+  onTestFinished(() => window.localStorage.clear())
+  const kept = new Map()
+  const { host, field, edit, saved } = await studio([lead([]), second([])],
+    { remember: (id, state) => kept.set(id, state), recall: id => kept.get(id) })
+  const attempt = async (step, number) => {
+    host.querySelector('[data-step=' + step + ']').click()
+    await vi.waitFor(() => expect(host.querySelector('[data-lesson=title]').textContent).toMatch(new RegExp('^' + number + '/')))
+  }
+  await attempt('hold', 4)
+  host.querySelector('[data-el=paper] [data-note-id] rect')
+    .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }))
+  field('paper').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }))
+  edit('up').click()
+  await attempt('insert', 5)
+  expect(field('undo').disabled).toBe(false)
+  expect((await saved()).notes.Lead).toEqual([[0, 68, 480], [960, 69, 480]])
+})
+
+it('has something to change in a practice score that is in 3/4 and G already, and marks nothing in another song', () => {
+  const bar = document.createElement('section'), root = document.createElement('div')
+  root.innerHTML = '<button data-el="play"></button>'
+  document.body.append(root, bar)
+  const lesson = scoreLesson(bar, root, { closed() {} })
+  const state = { numerator: 3, tonic: 'G', id: 'practice', playing: false }
+  const show = next => {
+    const { numerator, tonic, id, playing } = Object.assign(state, next)
+    lesson.update({ song: { id, ppq: 480, meters: [{ tick: 0, numerator, denominator: 4 }],
+      sheet: { sections: [{ startTick: 0, endTick: 3840, tonic, scale: 'major', chord: null }] } },
+      track: { id: 'solo', notes: [] }, songEnd: 3840, undone: 0, playing })
+  }
+  const at = () => Number(bar.querySelector('[data-lesson=title]').textContent.match(/(\d+)\/\d+/)?.[1])
+  show()
+  lesson.start('practice')
+  for (let step = 1; step < 7; step++) bar.querySelector('[data-lesson=skip]').click()
+  show()
+  expect(at()).toBe(7)
+  show({ numerator: 4 })
+  expect(at()).toBe(8)
+  show({ tonic: 'D' })
+  expect(at()).toBe(9)
+  expect(root.querySelectorAll('.is-lesson-target').length).toBe(1)
+  show({ id: 'other', playing: true })
+  expect([bar.hidden, root.querySelectorAll('.is-lesson-target').length]).toEqual([true, 0])
+  show({ id: 'practice' })
+  expect(at()).toBe(10)
+})

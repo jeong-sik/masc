@@ -1,4 +1,4 @@
-type format = Markdown | Html
+type format = Markdown | Html | Html_with_scripts
 type update = Create | Revise of { id : string; expected_revision : int }
 type link_update = Unspecified | Clear | Set of string
 type request =
@@ -11,12 +11,18 @@ type revision =
 type t = { id : string; revisions : revision list }
 
 open Result.Syntax
-let format_name = function Markdown -> "markdown" | Html -> "html"
-let media_type = function Markdown -> "text/markdown" | Html -> "text/html"
+let format_name = function
+  | Markdown -> "markdown"
+  | Html -> "html"
+  | Html_with_scripts -> "html_with_scripts"
+let media_type = function
+  | Markdown -> "text/markdown"
+  | Html | Html_with_scripts -> "text/html"
 let format_of_json = function
   | `String "markdown" -> Ok Markdown
   | `String "html" -> Ok Html
-  | _ -> Error "format must be markdown or html"
+  | `String "html_with_scripts" -> Ok Html_with_scripts
+  | _ -> Error "format must be markdown, html or html_with_scripts"
 
 let valid_id = Shared_types.Published_artifact_id.valid
 let fresh_id = Shared_types.Published_artifact_id.fresh
@@ -24,7 +30,7 @@ let invalid_id_message = Shared_types.Published_artifact_id.invalid_message
 
 let extract_media_refs format content =
   match format with
-  | Html -> Media_ref_scan.extract_html_media_refs content
+  | Html | Html_with_scripts -> Media_ref_scan.extract_html_media_refs content
   | Markdown -> Media_ref_scan.extract_markdown_media_refs content
 
 let url ?revision id = Dashboard_link.(path (Artifact { id; revision }))

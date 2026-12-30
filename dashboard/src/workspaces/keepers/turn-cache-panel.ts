@@ -2,7 +2,7 @@ import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
 import { formatSharePercent } from '../../lib/format-metrics'
 import { html } from '../../lib/html'
 import { BLOCK_NAMES } from './keeper-prompt-blocks'
-import type { CodexResume, CodexStart, PromptCacheReading } from './prompt-capture-wire'
+import type { ClaudeDelivery, CodexResume, CodexStart, PromptCacheReading } from './prompt-capture-wire'
 import { type CachePoint, describeCachePoint, promptCacheReading } from './prompt-cache-reading'
 import { turnCacheHitPromptBadgeTone } from './turn-cache-hit'
 
@@ -69,20 +69,38 @@ const actionLabel: Record<CodexResume['blocks'][number]['action'], string> = {
   held: '이전 전달로 생략',
 }
 
-function ResumeDelivery({ delivery }: { readonly delivery: CodexResume }) {
+const claudeLabel: Record<ClaudeDelivery['mode'], string> = {
+  start: 'Claude Code 새 대화',
+  start_unsaved: 'Claude Code 임시 대화',
+  resume: 'Claude Code 재개 시 맥락 전달',
+}
+
+function ClientDelivery({ delivery }: { readonly delivery: CodexResume | ClaudeDelivery }) {
+  const refresh = 'system_refresh' in delivery ? delivery.system_refresh : undefined
+  const claude = 'mode' in delivery ? delivery : undefined
+  const blocks = 'blocks' in delivery ? delivery.blocks : undefined
   return html`
-    <details className="kpt-resume" data-codex-resume=${delivery.system_refresh}>
-      <summary>Codex 재개 시 맥락 전달</summary>
-      <dl>
-        <div><dt>System</dt><dd>${refreshLabel[delivery.system_refresh]}</dd></div>
-        ${delivery.blocks.map(({ id, action }) => html`
-          <div key=${id} data-block=${id} data-action=${action}>
-            <dt>${BLOCK_NAMES[id].label}</dt><dd>${actionLabel[action]}</dd>
-          </div>
-        `)}
-      </dl>
-      ${delivery.blocks.length === 0 && html`<p>블록별 전달 기록이 없습니다.</p>`}
-      <p>System은 별도 Developer 입력으로 보낸 갱신 내역입니다. 다른 행은 호스트가 User 입력을 만들 때 구분한 블록입니다. 블록별 캐시 적중 여부는 알 수 없습니다.</p>
+    <details className="kpt-resume" data-codex-resume=${refresh} data-claude-mode=${claude?.mode}>
+      <summary>${claude ? claudeLabel[claude.mode] : 'Codex 재개 시 맥락 전달'}</summary>
+      ${blocks && html`
+        <dl>
+          ${refresh && html`<div><dt>System</dt><dd>${refreshLabel[refresh]}</dd></div>`}
+          ${blocks.map(({ id, action }) => html`
+            <div key=${id} data-block=${id} data-action=${action}>
+              <dt>${BLOCK_NAMES[id].label}</dt><dd>${actionLabel[action]}</dd>
+            </div>
+          `)}
+        </dl>
+        ${blocks.length === 0 && html`<p>블록별 전달 기록이 없습니다.</p>`}
+        ${refresh && html`<p>System은 별도 Developer 입력으로 보낸 갱신 내역입니다.</p>`}
+        <p>블록별 기록은 호스트가 User 입력을 만들 때 내린 결정입니다. 블록별 캐시 적중 여부는 알 수 없습니다.</p>
+      `}
+      ${claude && !blocks && html`<p>첫 입력에는 재개할 때의 블록별 전달 기록이 없습니다.</p>`}
+      ${claude?.compacted && html`
+        <p data-claude-compaction="observed">이번 턴에 클라이언트가 대화를 압축했습니다.
+          ${claude.mode !== 'start_unsaved' && '이전 전달 기록은 다음 재개에 사용하지 않습니다.'}
+        </p>
+      `}
     </details>
   `
 }
@@ -92,7 +110,7 @@ type TurnCacheSource =
   | { readonly turnRef: string; readonly cache: ReturnType<typeof promptCacheReading> }
 
 export function TurnCachePanel(source: TurnCacheSource) {
-  const { record, main, aggregate, first, last, note, start, resume } = 'cache' in source
+  const { record, main, aggregate, first, last, note, start, delivery } = 'cache' in source
     ? source.cache : promptCacheReading(source.record, source.reading)
   if (!record && !main && !note) return null
   const turnRef = 'turnRef' in source ? source.turnRef : source.record.turn_ref
@@ -131,7 +149,7 @@ export function TurnCachePanel(source: TurnCacheSource) {
           <span>${startExplanation[start]}</span>
         </div>
       `}
-      ${resume && html`<${ResumeDelivery} key=${turnRef} delivery=${resume} />`}
+      ${delivery && html`<${ClientDelivery} key=${turnRef} delivery=${delivery} />`}
       ${note && html`<span role="note" className="kpt-note-muted">${note}</span>`}
     </div>
   `

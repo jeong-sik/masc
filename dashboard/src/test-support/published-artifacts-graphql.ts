@@ -26,6 +26,7 @@ function asRecord(v: unknown): Record<string, unknown> {
 
 function toFormatEnum(format: unknown): string {
   if (format === 'html' || format === 'HTML') return 'HTML'
+  if (format === 'html_with_scripts' || format === 'HTML_WITH_SCRIPTS') return 'HTML_WITH_SCRIPTS'
   if (format === 'markdown' || format === 'MARKDOWN') return 'MARKDOWN'
   return typeof format === 'string' ? format : 'MARKDOWN'
 }

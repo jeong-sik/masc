@@ -207,6 +207,13 @@ let guard_repetition_before_turn_params repetition_execution hook event =
   | None -> hook event
 ;;
 
+let on_fork_capacity_refusal history ~refusal =
+  if Keeper_context_overflow.is_size_refusal refusal
+     && Keeper_request_tool_access.omit_previous history
+  then Ok Keeper_memory_delivery_reprojection.Reprojected
+  else Ok Keeper_memory_delivery_reprojection.Unchanged
+;;
+
 (* The source prepared before tool selection may contain an unavailable-reader
    placeholder. Measure the request's projection only after its offered tools
    are known. Defer publication until the caller finishes assembling the hook:
@@ -215,7 +222,7 @@ let guard_repetition_before_turn_params repetition_execution hook event =
 let prepare_request_dynamic_context
       ~meta ~turn_kind ~system_prompt ~user_message ~post_tool_round
       ~dynamic_context ~dynamic_context_for_tools
-      ?(deferred_names = []) ?(loader_alive = false) ?(request_only_context = false) ?host_recall
+      ?(deferred_names = []) ?(loader_alive = false) ?(request_only_context = false)
       (tools : Agent_core.Tool.t list) =
   let access =
     Keeper_request_tool_access.create ~offered:tools ~deferred_names ~loader_alive
@@ -225,13 +232,6 @@ let prepare_request_dynamic_context
     match dynamic_context_for_tools with
     | Some project when not post_tool_round -> project access
     | Some _ | None -> Keeper_context_layers.unattributed Unprojected_input dynamic_context
-  in
-  let dynamic_context =
-    match post_tool_round, Keeper_request_tool_access.route access
-        ~name:"keeper_workspace_memory_read", host_recall with
-    | false, Unavailable, Some recall -> Keeper_context_layers.append_unattributed dynamic_context Host_workspace_recall
-        (recall ~context:(Keeper_context_layers.text dynamic_context))
-    | true, _, _ | false, (Direct | Discoverable), _ | false, Unavailable, None -> dynamic_context
   in
   let emit_metrics () =
     match turn_kind with
@@ -329,7 +329,6 @@ let assemble_hooks
     let active_tool_surface_enabled = ref false in
     let active_checkpoint_owner = ref None in
     let request_only_context = ref false in
-    let host_memory = ref None in
     (* The queue is read when a turn starts, so a row that arrives while this
        run goes on waits for it to end. A round that follows tool results lists
        the rows that arrived since the run began, once each
@@ -378,14 +377,7 @@ let assemble_hooks
             "waiting chat requests unavailable; this round carries none: %s" detail)
     in
     let fork_history = Keeper_request_tool_access.fork_history () in
-    let on_memory_capacity_refusal ~refusal =
-      if Keeper_context_overflow.is_size_refusal refusal
-         && Keeper_request_tool_access.omit_previous fork_history
-      then Ok Keeper_memory_delivery_reprojection.Reprojected
-      else match !host_memory with
-      | None -> Ok Keeper_memory_delivery_reprojection.Unchanged
-      | Some prepared -> Keeper_workspace_memory_host_recall.defer_for_capacity prepared ~refusal
-    in
+    let on_memory_capacity_refusal = on_fork_capacity_refusal fork_history in
     let usage_attempt = ref None in
     let usage_report_of_attempt = ref None in
     let client_reported_in_attempt = ref false in
@@ -403,7 +395,6 @@ let assemble_hooks
           reading_name
     in
     let on_runtime_attempt (attempt : Keeper_turn_driver.runtime_attempt) =
-      host_memory := None;
       waiting_tracker := Keeper_waiting_operations.create_tracker ();
       Keeper_run_tools_hook_accumulator.clear_delivered_source_invalidations acc;
       active_tool_surface_enabled := attempt.tool_surface_enabled;
@@ -594,7 +585,6 @@ let assemble_hooks
               | Agent_core.Hooks.BeforeTurnParams
                   { turn; current_params; messages; last_tool_results; _ } ->
                 acc.issued_ordinary_digest <- None;
-                acc.issued_world_recall <- None;
                 (match !active_checkpoint_owner with
                  | None -> Agent_core.Hooks.HookFailed
                      { stage = Before_turn_params
@@ -689,26 +679,6 @@ let assemble_hooks
                   List.exists (fun (tool : Agent_core.Tool.t) ->
                     String.equal tool.schema.name name) offered_tools
                 in
-                let host_world_recall = ref None in
-                let host_recall ~context =
-                    let purpose = `Assoc
-                      ["current_input",`String user_message;
-                       "request_context",`String context;
-                       "keeper_instructions",`String meta.instructions;
-                       "turn_ref",Ids.Turn_ref.to_yojson (Ids.Turn_ref.make
-                         ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-                         ~absolute_turn:ctx.keeper_turn_id)] in
-                    let prepared = match !host_memory with
-                      | Some prepared -> prepared
-                      | None ->
-                        let prepared = Keeper_workspace_memory_host_recall.prepare
-                            ~config ~keeper_id:meta.name ~purpose in
-                        host_memory := Some prepared;
-                        prepared in
-                    let rendered =
-                      Keeper_workspace_memory_host_recall.render_prepared_with_evidence prepared in
-                    host_world_recall := Some rendered;
-                    rendered.text in
                 let recall_permitted =
                   Keeper_masc_tools.is_full (Keeper_meta_contract.masc_tools meta)
                 in
@@ -724,7 +694,6 @@ let assemble_hooks
                     ~deferred_names:deferred_tool_names
                     ~loader_alive:attempt_surface.loader_alive
                     ~request_only_context:!request_only_context
-                    ?host_recall:(if recall_permitted then Some host_recall else None)
                     offered_tools in
                 let dynamic_context_partition = dynamic_context in
                 let dynamic_context = Keeper_context_layers.text dynamic_context in
@@ -760,8 +729,6 @@ let assemble_hooks
                         file instead of starving the main Eio domain. *)
                      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                        Keeper_memory_os_recall.render_if_enabled_for_workspace_with_delivered
-                         ~memory_select_route:(Keeper_request_tool_access.route personal_recall_access
-                           ~name:"keeper_memory_select")
                          ~memory_search_route:(Keeper_request_tool_access.route personal_recall_access
                            ~name:"keeper_memory_search")
                          ~artifact_reader_available:
@@ -1065,18 +1032,6 @@ let assemble_hooks
                                extra_system_context_assembly.blocks ->
                      Some (outside, proof)
                    | Some _, Some _ | None, _ | Some _, None -> None);
-                acc.issued_world_recall <-
-                  (match !host_world_recall, extra_system_context,
-                         extra_system_context_assembly.dynamic_context_partition with
-                   | Some { world_facts = (_ :: _ as facts); text }, Some system_text, Some partition
-                     when not carries_personal_memory && checkpoint_owner = Runtime_execution.Masc_agent_core ->
-                     let sections = Keeper_context_layers.sections partition
-                       |> List.filter (fun (section : Keeper_context_layers.section) ->
-                            section.section_source = Unattributed Host_workspace_recall) in
-                     (match sections with
-                      | [ section ] when String.equal section.section_text text -> Some (system_text, facts)
-                      | _ -> None)
-                   | _, _, _ -> None);
                 Agent_core.Hooks.AdjustParams
                   { current_params with
                     extra_system_context

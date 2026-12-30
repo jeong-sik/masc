@@ -719,7 +719,7 @@ type t =
       revision : int option;
       filename_stem : string;
       ext : string;
-      content_opt : string option;
+      content_opt : (string, string) result option;
       open_after : bool;
     }
   | Upload_attachment_file of {

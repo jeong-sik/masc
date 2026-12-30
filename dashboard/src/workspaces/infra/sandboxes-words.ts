@@ -191,24 +191,6 @@ export function networkWord(network: CodeRead<NetworkMode>): Word {
   return wordOf(network, NETWORK_WORDS, `인터넷 접근 ${NOT_REPORTED}`)
 }
 
-/** Whether a row can change the internet access of its Keeper. The rows of these tell what the Keeper's file says. A
- *  Firecracker row tells what its running guest has, and opening that one needs a network that the operator made first.
- *  Microsandbox starts with no internet only. */
-const INTERNET_FROM_THE_ROW: Record<MicroVmBackend, boolean> = {
-  apple_container: true,
-  nerdctl_kata: true,
-  firecracker: false,
-  microsandbox: false,
-  unresolved: false,
-}
-
-/** The choices of internet access that a row offers, and none where it only tells. An allowed list needs its addresses,
- *  which stand in the Keeper's settings, so a row offers it only where it is in use. `backend` is null for Docker. */
-export function internetChoices(now: NetworkMode, backend: MicroVmGuest['backend'] | null): readonly NetworkMode[] {
-  if (backend !== null && !(backend.kind === 'known' && INTERNET_FROM_THE_ROW[backend.code])) return []
-  return now === 'policy' ? ['none', 'inherit', 'policy'] : ['none', 'inherit']
-}
-
 /** Backend and size on one line, e.g. "Apple 컨테이너 · 2코어 · 2048MiB". The code goes to the tooltip. */
 export function guestSpecWord(guest: MicroVmGuest): Word {
   const backend = wordOf(guest.backend, BACKEND_WORDS, `백엔드 ${NOT_REPORTED}`)

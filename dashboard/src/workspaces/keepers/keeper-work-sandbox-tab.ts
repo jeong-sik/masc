@@ -38,10 +38,14 @@ import { SandboxToolUsage } from './sandbox-tool-usage'
 import { KeeperSandboxTerminal } from './keeper-sandbox-terminal'
 import { KeeperToolCallInspector, toolDurationLabel } from './keeper-tool-call-inspector'
 import { fetchKeeperSandbox } from '../../api/sandboxes-relay'
+import { sshInternetWord } from '../../lib/config-choice-words'
 import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
 import { fetchKeeperLinkedTasksApi } from './keeper-linked-tasks-api'
 import { fetchKeeperToolCallsApi, fetchKeeperToolStatsApi } from './keeper-turn-evidence-api'
 import type { KeeperOwnership, KeeperRetainedProjection, KeeperToolCallEntry, KeeperToolSource } from './types'
+import { InternetSwitch } from '../infra/internet-switch'
+import { useInternetAccess } from '../infra/keeper-internet-access'
+import type { Word } from '../infra/sandboxes-words'
 import { ROUTE, keeperPath } from '../../routes/paths'
 import { openScreenLabel } from '../../routes/screen-name'
 
@@ -61,6 +65,8 @@ function observedCount(received: boolean, count: number | null | undefined, limi
   if (!limited) return count
   return count > 0 ? `관측 ${count}` : '—'
 }
+
+const tellInternet = ({ text }: Pick<Word, 'text'>) => html`<span className="kp-kv-v">${text}</span>`
 
 function RetainedNotice({ observation }: { observation?: KeeperRetainedProjection | null }) {
   if (!observation) return null
@@ -110,6 +116,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
     const resync = subscribeObserverResync(refresh)
     return () => { frames(); reconnect(); resync() }
   }, [canSandbox, refreshSandbox])
+  const internet = useInternetAccess(sandbox && sandbox !== 'pending' ? sandbox.measuredAt : null)
   const scope = tasks?.workspaceScope
   const sampled = scope != null && scope.shown < scope.total
   const limited = sampled || tasks?.retained != null
@@ -217,6 +224,20 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                           <span className="kp-kv-k">점검 상태</span>
                           <span className="kp-kv-v">${sandbox.probe_kind}</span>
                         </div>
+                        ${sandbox.internet && html`
+                          <div className="kp-kv-box" data-testid="keeper-internet">
+                            <span className="kp-kv-k">인터넷 접근</span>
+                            ${sandbox.internet.from === 'setting'
+                              ? html`<${InternetSwitch}
+                                  keeper=${keeperName}
+                                  network=${sandbox.internet.network}
+                                  backend=${sandbox.internet.backend}
+                                  access=${adminLocked ? null : internet}
+                                  tell=${tellInternet}
+                                />`
+                              : tellInternet({ text: sshInternetWord(sandbox.internet.from) })}
+                          </div>
+                        `}
                       </div>
                       <${SandboxToolUsage} observation=${sandbox.toolMetrics} />
                       <details className="ap-disclosure kst-sandbox-details" data-testid="keeper-sandbox-details-disclosure">

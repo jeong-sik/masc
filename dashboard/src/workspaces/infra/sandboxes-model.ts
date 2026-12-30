@@ -50,6 +50,19 @@ export type BindingState = typeof BINDING_STATES[number]
 export type VolumeGcOutcome = typeof VOLUME_GC_OUTCOMES[number]
 export type UnobservedScope = typeof UNOBSERVED_SCOPES[number]
 
+/** Where the commands of a Keeper's sandbox have the internet from. */
+export type SandboxInternet =
+  /** The Keeper's own setting. `backend` is null for Docker. */
+  | {
+      readonly from: 'setting'
+      readonly network: CodeRead<NetworkMode>
+      readonly backend: CodeRead<MicroVmBackend> | null
+    }
+  /** The machine reached over SSH, whatever that one has. */
+  | { readonly from: 'machine' }
+  /** A managed Firecracker workspace, whose guests have no network card. */
+  | { readonly from: 'nowhere' }
+
 // ── The decoded read ────────────────────────────────────────────────────
 
 export interface ProbeState {
@@ -324,7 +337,7 @@ function decodeGuestPresence(presence: SandboxGuestPresence): CodeRead<GuestPres
   }
 }
 
-function decodeNetworkMode(mode: SandboxNetworkMode): CodeRead<NetworkMode> {
+export function decodeNetworkMode(mode: SandboxNetworkMode): CodeRead<NetworkMode> {
   switch (mode) {
     case 'NONE':
       return knownCode('none')
@@ -339,6 +352,10 @@ function decodeNetworkMode(mode: SandboxNetworkMode): CodeRead<NetworkMode> {
       return readCode(raw.toLowerCase(), NETWORK_MODES)
     }
   }
+}
+
+export function decodeMicroVmBackend(backend: string): CodeRead<MicroVmBackend> {
+  return readCode(backend, MICROVM_BACKENDS)
 }
 
 function decodeBindingState(state: SandboxSshBindingState): CodeRead<BindingState> {
@@ -586,7 +603,7 @@ export function decodeSandboxFleetResult(
             presence: decodeGuestPresence(guest.presence),
             socket: decodeAgentSocket(guest.agentSocket),
             shim: decodeShimParity(guest.shimParity),
-            backend: readCode(guest.backend, MICROVM_BACKENDS),
+            backend: decodeMicroVmBackend(guest.backend),
             network: decodeNetworkMode(guest.networkMode),
             cpus: asFiniteNumber(guest.guestSize.cpus),
             memoryMib: asFiniteNumber(guest.guestSize.memoryMib),

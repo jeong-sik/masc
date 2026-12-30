@@ -2317,6 +2317,27 @@ describe('KeeperConfigTab categories', () => {
     await waitFor(() => expect(api.patchBodies[0]?.changes).toHaveLength(2))
   })
 
+  it('does not call the internet of an SSH machine or of an offline workspace unlimited', async () => {
+    const profile = { ...keeperField('sandbox_profile', 'enum', 'docker'), enum_values: ['docker', 'remote_ssh'] }
+    const network = { ...keeperField('network_mode', 'enum', 'inherit'), policy_backends: [], enum_values: ['none', 'inherit', 'policy'] }
+    const endpoint = { ...keeperField('remote_endpoint', 'enum', 'office'), enum_values: ['office', 'builder'], workspace_pools: ['builder'] }
+    stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('sandbox_infra', [profile, network, endpoint])],
+    }) })
+    const { view } = renderAlpha()
+    const words = async () => {
+      const select = await view.findByLabelText(nameOf(network)) as HTMLSelectElement
+      return select.selectedOptions[0]?.textContent
+    }
+    const seen = [await words()]
+    fireEvent.change(view.getByLabelText(nameOf(profile)), { target: { value: 'remote_ssh' } })
+    seen.push(await words())
+    fireEvent.change(view.getByLabelText(nameOf(endpoint)), { target: { value: 'builder' } })
+    seen.push(await words())
+    expect(new Set(seen).size).toBe(3)
+  })
+
   it.each(['firecracker', 'apple_container'])('saves policy on %s and opens the separate allowed hosts editor', async runtime => {
     const profile = { ...keeperField('sandbox_profile', 'enum', 'microvm'), enum_values: ['microvm'] }
     const network = { ...keeperField('network_mode', 'enum', 'none'), policy_backends: ['firecracker', 'apple_container'], enum_values: ['none', 'inherit', 'policy'] }

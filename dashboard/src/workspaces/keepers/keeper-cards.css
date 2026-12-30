@@ -65,6 +65,11 @@
   color: var(--fg-3);
 }
 
+.kp-kv-box > .ap-switch {
+  align-self: flex-start;
+  margin-inline-start: calc(-1 * var(--sp-1));
+}
+
 .kp-kv-v {
   font-family: var(--font-mono);
   font-size: var(--fs-13);

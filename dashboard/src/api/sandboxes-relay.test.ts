@@ -136,6 +136,21 @@ describe('fetchSandboxFleet', () => {
 })
 
 describe('fetchKeeperSandbox & decodeKeeperSandboxResult', () => {
+  it.each([
+    [{ backend: 'microvm', guestBackend: 'apple_container', networkMode: 'INHERIT' },
+      { from: 'setting', network: { kind: 'known', code: 'inherit' }, backend: { kind: 'known', code: 'apple_container' } }],
+    [{ backend: 'docker' }, { from: 'setting', network: { kind: 'known', code: 'none' }, backend: null }],
+    [{ backend: 'ssh_bound', channel: 'SHELL' }, { from: 'machine' }],
+    [{ backend: 'ssh_bound', channel: 'FIRECRACKER_DEFAULT' }, { from: 'nowhere' }],
+    [{ backend: 'ssh_bound', channel: 'FIRECRACKER_POOL' }, { from: 'nowhere' }],
+    [{ backend: 'ssh_unbound' }, null],
+  ] as const)('tells where the commands of %j have the internet from', async (sandbox, internet) => {
+    const res = await fetchKeeperSandbox('alpha', {
+      fetchImpl: async () => jsonResponse(keeperSandboxFoundGqlBody({ keeper: 'alpha', ...sandbox })),
+    })
+    expect(res).toMatchObject({ ok: true, value: { internet, measuredAt: 1_700_000_000 } })
+  })
+
   it('handles Found (all 4 backends), Pending, NotFound, InvalidName, Unavailable, FORBIDDEN, and %other', async () => {
     for (const backend of ['microvm', 'docker', 'ssh_bound', 'ssh_unbound'] as const) {
       const fetchMock = vi.fn(async (input: RequestInfo | URL) => {

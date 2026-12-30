@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
-import { entityPath, ROUTE } from '../src/routes/paths.ts'
+import { observerHeaders } from '../fixtures/observer/headers.ts'
+import { entityPath, keeperPath, ROUTE } from '../src/routes/paths.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
-import { isSandboxesFleetGqlUrl, sandboxesFleetFromLegacy } from '../src/test-support/sandboxes-graphql.ts'
+import {
+  isKeeperSandboxGqlUrl, isSandboxesFleetGqlUrl, keeperSandboxFoundGqlBody, sandboxesFleetFromLegacy,
+} from '../src/test-support/sandboxes-graphql.ts'
 
 // Confine both transports to this isolated page. The normal terminal
 // renderer, keyboard events and WebSocket protocol still run in the browser.
@@ -164,6 +167,32 @@ async function exerciseTerminal({ page, size, capture, terminal, consoleView, da
   assert.equal(terminal.keys, 'pwd\r\x03')
 }
 
+/** The rest of what a Keeper's work tab reads, for one that has done nothing yet. */
+async function restOfWorkTab(page, keeper, now) {
+  const headers = { 'x-masc-sse-instance-id': observerHeaders['x-masc-sse-instance-id'] }
+  const reads = {
+    [`/api/v1/keepers/${keeper}/forks`]: {
+      schema: 'masc.keeper-forks.dashboard.v2', keeper, view: 'recent', journal: 'absent',
+      outstanding: { total: 0, awaiting_snapshot: 0, waiting: 0, occupied: 0, awaiting_handoff: 0, held_destinations: 0 },
+      sampled_at: now, first_waiting_at: null, turn_log: 'not_needed', rows: [], next_before: null,
+    },
+    [`/api/v1/keepers/${keeper}/operator-note`]: { keeper, pending: true, note: {
+      text: '빌드 결과를 먼저 알려 주세요.', created_by: 'example', created_at: now, consumed_at: null, consumed_turn: null,
+    } },
+    [`/api/v1/keepers/${keeper}/tool-calls`]: { keeper, count: 0, entries: [] },
+    [`/api/v1/keepers/${keeper}/tool-stats`]: { keeper, window_hours: 24, tools: [] },
+  }
+  await page.route(url => url.pathname in reads, route =>
+    route.fulfill({ headers, json: reads[new URL(route.request().url()).pathname] }))
+  await page.route(url => url.pathname === '/api/v1/dashboard/execute-output/' + keeper, route =>
+    route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ type: 'no_task', keeper })}\n\n` }))
+  await page.route(url => graphqlOperation(url.href) === 'KeeperLinkedTasksApiQuery', route =>
+    route.fulfill({ headers, json: { data: { tasks: {
+      __typename: 'TasksSnapshot', currentTasks: [],
+      backlog: { todo: 0, claimed: 0, inProgress: 0, awaitingVerification: 0, done: 0, cancelled: 0 },
+    } } } }))
+}
+
 // Only builder has a declared binding. Researcher's request lineage still
 // needs to be visible when the independent fleet has no matching Keeper.
 export async function checkFirecracker({ page, size, capture, choose, terminal }) {
@@ -268,11 +297,36 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
     route.fulfill({ json: { schema_version: 1, data: { accepted: true, refresh_started: true, scope: 'all' } } }))
   await page.getByRole('button', { name: '다시 재기' }).click()
   for (const [table, keeper] of [['sandbox-microvm', 'builder'], ['sandbox-docker', 'writer']]) {
-    const choice = page.getByTestId(table).getByRole('combobox', { name: keeper + ' 인터넷 접근' })
-    await choice.waitFor()
-    await choice.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }))
+    const toggle = page.getByTestId(table).getByRole('switch', { name: keeper + ' 인터넷 접근' })
+    await toggle.waitFor()
+    await toggle.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }))
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
     assert(overflow <= 1, size + ' ' + table + ' overflow ' + overflow)
     await capture(page, 'firecracker-' + size + '-' + table)
+  }
+
+  // The same switch on the Keeper's own page, and what a workspace without a network tells there.
+  const own = {
+    dawn: { backend: 'microvm', guestBackend: 'apple_container', networkMode: 'INHERIT' },
+    mist: { backend: 'ssh_bound', channel: 'FIRECRACKER_DEFAULT' },
+  }
+  for (const [keeper, sandbox] of Object.entries(own)) {
+    await page.route(url => isKeeperSandboxGqlUrl(url.href, keeper), route =>
+      route.fulfill({ json: keeperSandboxFoundGqlBody({ keeper, measuredAtUnix: now, ...sandbox }) }))
+    await restOfWorkTab(page, keeper, now)
+    await page.evaluate(path => { location.hash = path }, keeperPath(keeper, 'work-sandbox'))
+    const box = page.getByTestId('keeper-internet')
+    const toggle = box.getByRole('switch', { name: keeper + ' 인터넷 접근' })
+    if (sandbox.backend === 'microvm') {
+      await toggle.waitFor()
+      assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+    } else {
+      await toggle.waitFor({ state: 'detached' })
+      await box.waitFor()
+    }
+    await box.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }))
+    const overflow = await box.evaluate(el => el.scrollWidth - el.clientWidth)
+    assert(overflow <= 1, size + ' ' + keeper + ' internet overflow ' + overflow)
+    await capture(page, 'firecracker-' + size + '-keeper-' + sandbox.backend)
   }
 }

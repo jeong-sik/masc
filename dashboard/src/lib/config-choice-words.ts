@@ -52,6 +52,14 @@ export function configChoiceWord(fullKey: string, value: string): string {
   return word ? resolveCopy(word) : value
 }
 
+/** What `inherit` gives a Keeper on remote SSH: the internet of the machine, which in a managed Firecracker workspace is
+ *  none. */
+export function sshInternetWord(from: 'machine' | 'nowhere'): string {
+  return from === 'machine'
+    ? resolveCopy({ ko: '기기의 인터넷 그대로', en: 'What the machine has' })
+    : resolveCopy({ ko: '인터넷 안 됨', en: 'No internet' })
+}
+
 /** Keep the stored endpoint name intact while explaining its offline transport. */
 export function configFieldChoiceWord(
   field: { readonly full_key: string; readonly workspace_pools?: readonly string[] },

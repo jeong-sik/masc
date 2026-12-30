@@ -154,46 +154,8 @@
   max-width: 20rem;
 }
 
-.ap-service-head > .ap-service-switch {
+.ap-service-head > .ap-switch {
   margin-inline-start: auto;
-}
-
-.ap-service-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  min-height: var(--ctrl-h-sm, 26px);
-  padding: 0 var(--sp-1);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--fg-2);
-  font-size: var(--fs-12);
-  cursor: pointer;
-}
-
-.ap-service-switch::after {
-  content: '';
-  width: 30px;
-  height: 18px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-pill);
-  background: radial-gradient(circle at 8px 50%, var(--fg-2) 5.5px, transparent 6px) var(--bg-3);
-}
-
-.ap-service-switch[aria-checked="true"]::after {
-  border-color: var(--ok-fg);
-  background: radial-gradient(circle at calc(100% - 8px) 50%, var(--ok-fg) 5.5px, transparent 6px) var(--bg-3);
-}
-
-.ap-service-switch:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-}
-
-.ap-service-switch:is(:disabled, [aria-disabled="true"]) {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 /* What ends the login stands away from what keeps it. */
@@ -238,6 +200,4 @@
 
 @media (forced-colors: active) {
   .ap-service-item[aria-current="true"] { outline: 1px solid Highlight; }
-  .ap-service-switch::after { background: Canvas; }
-  .ap-service-switch[aria-checked="true"]::after { background: Highlight; }
 }

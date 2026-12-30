@@ -6,12 +6,29 @@ module Cursors = Set.Make (String)
    Only Slack's explicit channel facts can change the second field. *)
 type entry = { name : string option; confirmed : bool }
 
+type check_failure = Deadline | Lookup_unavailable | Lookup_refused | Unconfirmed
+
+let failure_code = function
+  | Deadline -> "deadline"
+  | Lookup_unavailable -> "lookup_unavailable"
+  | Lookup_refused -> "lookup_refused"
+  | Unconfirmed -> "unconfirmed"
+
+type mention_check =
+  { failed_at : float
+  ; reason : check_failure
+  ; received_at : float option
+  }
+
+type observation = { base_path : string; event_id : string; check : mention_check }
+
 (* Each opening owns a fresh map, even if both the Keeper and the workspace
    are unchanged. An outstanding read can only write to the map it started on. *)
 type directory =
   { keeper_name : string
   ; team_id : string
   ; names : entry Names.t Atomic.t
+  ; failure : observation option Atomic.t
   }
 
 let running : directory Keepers.t Atomic.t = Atomic.make Keepers.empty
@@ -21,7 +38,7 @@ let rec update cell change =
   if not (Atomic.compare_and_set cell seen (change seen)) then update cell change
 
 let open_app ~keeper_name ~team_id =
-  let app = { keeper_name; team_id; names = Atomic.make Names.empty } in
+  let app = { keeper_name; team_id; names = Atomic.make Names.empty; failure = Atomic.make None } in
   update running (Keepers.add keeper_name app);
   app
 
@@ -35,6 +52,25 @@ let current keeper_name = Keepers.find_opt keeper_name (Atomic.get running)
 let for_app ~keeper_name ~team_id =
   match current keeper_name with
   | Some app when String.equal app.team_id team_id -> Some app
+  | Some _ | None -> None
+
+let note_failure app ~base_path ~event_id ~at reason =
+  let check = { failed_at = at; reason; received_at = None } in
+  Atomic.set app.failure (Some { base_path; event_id; check })
+
+let rec note_receipt app ~base_path ~event_id =
+  match Atomic.get app.failure with
+  | Some ({ check = { received_at = None; _ } as check; _ } as last) as before
+    when String.equal last.event_id event_id && String.equal last.base_path base_path ->
+    let received_at = Some (Unix.gettimeofday ()) (* NDT-OK: receipt observation only *) in
+    let after = Some { last with check = { check with received_at } } in
+    if not (Atomic.compare_and_set app.failure before after) then
+      note_receipt app ~base_path ~event_id
+  | None | Some _ -> ()
+
+let last_check ~base_path ~keeper_name =
+  match Option.bind (current keeper_name) (fun app -> Atomic.get app.failure) with
+  | Some last when String.equal last.base_path base_path -> Some last.check
   | Some _ | None -> None
 
 let add ~channel_id ~name ~confirmed names =

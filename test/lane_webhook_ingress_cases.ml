@@ -606,6 +606,46 @@ let record_slack_message ~base_path ~keeper_name =
   | Ok (`Recorded _) -> text "[REDACTED]"
   | Ok (`Duplicate _) | Error _ -> fail "could not record the Slack message"
 
+let check_mention_visibility ~base_path ~operator ~person ~workspace ~admin ~worker ~receipt_id =
+  let module Channels = Keeper_slack_channel_names in
+  let open Yojson.Safe.Util in
+  let get path headers =
+    let status, body = workspace path headers in
+    check int "activity visible" 200 status;
+    Yojson.Safe.from_string body
+  in
+  let reports = member "slack_mention_checks" in
+  let first = get "" admin in
+  let directory keeper_name = Channels.open_app ~keeper_name ~team_id:"TWORK" in
+  let app = directory operator and private_app = directory person in
+  Fun.protect ~finally:(fun () -> Channels.close app; Channels.close private_app) @@ fun () ->
+  let event_id = "opaque-key" in
+  Channels.note_failure app ~base_path:"another-workspace" ~event_id ~at:2. Deadline;
+  Channels.note_failure private_app ~base_path ~event_id ~at:3. Lookup_refused;
+  check bool "wrong workspace and private Keeper are not reported" true
+    (reports (get "" admin) = `Null && reports (get "/mine" worker) = `Null);
+  Channels.note_failure app ~base_path ~event_id ~at:4. Lookup_unavailable;
+  let page = get "?webhooks=hidden" admin in
+  let visible = match to_list (reports page) with
+    | [row] -> row
+    | _ -> fail "expected only the readable operator app" in
+  check string "operator Keeper" operator (member "keeper" visible |> to_string);
+  check string "classified failure" "lookup_unavailable" (member "reason" visible |> to_string);
+  check bool "channel, event key, text and identity stay private" true
+    (List.sort String.compare (keys visible) = ["failed_at"; "keeper"; "reason"; "received_at"]);
+  check bool "the observation adds no receipt or cursor" true (Yojson.Safe.equal first (get "" admin
+    |> to_assoc |> List.remove_assoc "slack_mention_checks" |> fun fields -> `Assoc fields));
+  List.iter (fun path ->
+    check bool "no report outside the first workspace page" true (reports (get path admin) = `Null))
+    ["/mine"; "/latest"; "?before=" ^ receipt_id; "?from_id=" ^ receipt_id];
+  Channels.note_receipt app ~base_path:"another-workspace" ~event_id;
+  let row () = get "" admin |> reports |> index 0 in
+  check bool "another workspace cannot report recovery" true (member "received_at" (row ()) = `Null);
+  Channels.note_receipt app ~base_path ~event_id;
+  check bool "the receipt is visible on refresh" true (member "received_at" (row ()) |> to_float > 0.);
+  Channels.close app;
+  check bool "closing the app removes the report" true (reports (get "" admin) = `Null)
+
 let check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path =
   let installation,port,protocol_id = match protocol with
     | Config.Masc_v1 -> "relay-fixture","received","masc_v1"
@@ -929,6 +969,9 @@ sources=[]
       send ~meth:"GET" ~path:("/api/v1/external-activity" ^ path) ~headers ~body:"" in
     let mine path headers = workspace ("/mine" ^ path) headers in
     let worker = Masc_test_rbac_fixture.worker_headers fx in
+    if protocol = Config.Masc_v1 then
+      check_mention_visibility ~base_path ~operator:stranger ~person:target ~workspace ~admin ~worker
+        ~receipt_id:Yojson.Safe.Util.(member "id" receipt |> to_string);
     let activity_owner name = match External_activity.keeper name with
       | None -> fail "fixture Keeper has no activity owner"
       | Some owner -> owner in

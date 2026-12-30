@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { connectorTimelinePath } from '../src/routes/paths.ts'
+import { connectorTimelinePath, keeperSlackBotPath } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
 import { chatFrame, runFinished, runStarted } from '../src/test-support/keeper-run-frames.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
@@ -39,8 +39,10 @@ async function withRecords(page, origin) {
     decision_reason: null, actor: null, decision_source: 'auto_judge', resolved_at: at - age,
     summary_status: 'not_requested', exact_attempt: { state: 'unbound' },
   }))
+  const check = { keeper: 'dawn', failed_at: at - 60, reason: 'deadline', received_at: null }
+  const activity = { schema: 'masc.external_activity.v1', entries, next: null, slack_mention_checks: [check] }
   const responses = new Map([
-    ['/api/v1/external-activity', { schema: 'masc.external_activity.v1', entries, next: null }],
+    ['/api/v1/external-activity', activity],
     ['/api/v1/external-activity/decisions', { schema: 'masc.tool_decisions.v1', entries: [], next: null }],
     ['/api/v1/external-activity/gate', {
       identity_operations: [], approval_queue: [], recent_resolved: resolved,
@@ -64,7 +66,7 @@ async function withRecords(page, origin) {
   })
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/external-activity'
     && url.searchParams.get('webhooks') === 'problems', route =>
-    route.fulfill({ json: { schema: 'masc.external_activity.v1', next: null,
+    route.fulfill({ json: { ...activity,
       entries: entries.filter(row => row.service !== 'webhook' || row === refused) } }))
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/external-activity/gate'
     && url.searchParams.get('resolution') === 'reject', route => route.fulfill({ json: {
@@ -104,7 +106,7 @@ async function withRecords(page, origin) {
       default: return route.fallback()
     }
   })
-  return github
+  return { github, acceptMention: () => { check.received_at = at } }
 }
 
 async function checkTargetColumns(page) {
@@ -127,7 +129,7 @@ async function checkTargetColumns(page) {
 }
 
 export async function checkConnectorRecords({ page, origin, size, capture, choose }) {
-  const github = await withRecords(page, origin)
+  const { github, acceptMention } = await withRecords(page, origin)
   await page.goto(origin + '/dashboard/#' + connectorTimelinePath({ kind: 'records' }))
   const list = page.locator('.ct-list')
   const thread = list.getByRole('region', { name: '스레드 2건' })
@@ -147,6 +149,28 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   await capture(page, size + '-connector-records')
 
   const press = target => size === 'phone' ? target.tap() : target.click()
+  const mention = page.locator('.ct-mention-checks')
+  await press(mention.locator('summary'))
+  const settings = mention.getByRole('link', { name: 'Slack 봇 설정' })
+  const readAgain = mention.getByRole('button', { name: '수발신 새로고침' })
+  await settings.waitFor()
+  assert.equal(await settings.getAttribute('href'), '#' + keeperSlackBotPath('dawn'))
+  assert(await mention.evaluate(element => element.scrollWidth <= element.clientWidth + 1))
+  if (size === 'phone') {
+    for (const control of [mention.locator('summary'), settings, readAgain]) {
+      assert((await control.boundingBox()).height >= 44, 'The phone needs a tappable Slack status control')
+    }
+  }
+  await capture(page, size + '-connector-mention-check')
+  acceptMention()
+  await press(readAgain)
+  const recovered = mention.getByText('Slack 멘션 · 재접수 확인', { exact: true })
+  await recovered.waitFor()
+  if (!await mention.evaluate(element => element.open)) await press(recovered)
+  await mention.getByText(/같은 멘션 접수/).waitFor()
+  assert.equal(await settings.count(), 0)
+  await capture(page, size + '-connector-mention-received')
+  await press(mention.locator('summary'))
   const messages = page.getByRole('button', { name: '대화만', exact: true })
   console.info('Connector message button', size, await messages.boundingBox())
   await press(messages)
@@ -206,6 +230,7 @@ export async function checkConnectorRecords({ page, origin, size, capture, choos
   if (foldedMessages) await press(page.getByRole('button', { name: '필터 펼치기' }))
   await press(outgoing)
   await thread.waitFor({ state: 'detached' })
+  await mention.waitFor({ state: 'detached' })
   const sent = list.locator('article[data-flow="out"]')
   await sent.waitFor()
   assert(await sent.getByRole('checkbox').isChecked(), 'The selected reply must remain visible on its own')

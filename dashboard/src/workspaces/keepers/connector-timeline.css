@@ -422,6 +422,32 @@
 .ct-notice summary, .ct-notice .ct-partial { color: var(--warn-fg); }
 .ct-notice summary { cursor: pointer; }
 .ct-notice details > div { padding-inline-start: var(--sp-3); }
+.ct-mention-checks[open] { flex-basis: 100%; min-width: 0; }
+.ct-mention-checks summary { line-height: var(--ct-hit); }
+.ct-mention-checks[data-recovered="true"] summary { color: var(--ct-muted); }
+.ct-mention-body {
+  max-height: 34dvh;
+  overflow-y: auto;
+  background: var(--ct-wash);
+  border-radius: var(--radius-sm);
+  padding: var(--sp-2) var(--sp-3);
+  line-height: 1.55;
+}
+.ct-mention-event, .ct-mention-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+}
+.ct-mention-event { color: var(--ct-ink); font-size: var(--fs-13); }
+.ct-mention-actions { border-top: 1px solid var(--ct-rule); padding-top: var(--sp-1); margin-top: var(--sp-1); }
+.ct-mention-body :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--ct-hit);
+  color: var(--info-fg);
+  text-decoration: underline;
+}
 .ct-decision-coverage, .ct-question-window {
   display: flex;
   align-items: center;

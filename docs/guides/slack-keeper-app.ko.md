@@ -73,7 +73,7 @@ Slack에서 권한을 바꾸면 앱을 다시 설치하고 3번에서 두 토큰
 Slack이 다시 보내면 해당 ID와 일치하는 프로필로 소속을 확인하고 현재의 대화 권한을 검사합니다. 앱을 다시 열면 프로필도 새로 읽습니다.
 
 운영 로그에서 `Slack sender workspace`의 `reason=deadline`은 발신자 소속을 제때 확인하지 못했다는 뜻입니다.
-같은 Keeper와 `event_id`로 이후 접수 기록을 확인하세요. `different_account`나 `incomplete_profile`이면 응답이 다른 계정의 것이거나 소속과 봇 여부를 판단할 정보가 빠진 경우입니다.
+같은 Keeper와 `event_id`로 이후 접수 기록을 확인하세요. 메시지와 이모지 반응 모두 `different_account`는 다른 계정의 응답, `incomplete_profile`은 소속과 봇 여부를 판단할 정보가 빠진 응답을 뜻합니다.
 
 [Slack의 에이전트 전환 안내](https://docs.slack.dev/changelog/2026/08/20/agent-updates/)에 따라
 `features.agent_view`를 씁니다. 예전 `assistant_view`는 2027년 2월에 지원 중단 예정입니다.
@@ -442,7 +442,13 @@ when = "writer:guest;slack_mention:C1,G2:U1,U2"
 
 멘션 이벤트에 대화 종류가 없으면 앱을 열 때 [users.conversations](https://docs.slack.dev/reference/methods/users.conversations/)에서 확인한 채널 정보를 먼저 씁니다. 같은 앱과 워크스페이스에서 해당 ID의 `is_im`과 `is_mpim`이 모두 `false`여야 합니다. 이름만 알거나 종류가 불분명하면 [conversations.info](https://docs.slack.dev/reference/methods/conversations.info/)로 확인합니다. 이때 필요한 봇 권한은 공개 채널의 `channels:read` 또는 비공개 채널의 `groups:read`입니다. 개인 Slack MCP 권한은 이 확인에 쓰이지 않습니다.
 
-**멘션했는데 타임라인에 접수가 없을 때** 운영 로그의 `Slack mention channel`에서 Keeper와 `event_id`를 확인하세요. 같은 원문의 재전송은 같은 식별자를 씁니다. `deadline`은 채널 확인을 기다리다 수신 확인을 보류했다는 뜻입니다. 앱은 채널 조회를 마치고 Slack이 재전송하면 허용 목록을 다시 확인합니다. 조회만 끝나도 답장이 나가지는 않습니다. `lookup_refused`면 해당 채널의 봇 읽기 권한을 확인하세요. 앱을 다시 열면 채널 정보도 새로 받습니다.
+**멘션했는데 수신 기록이 없을 때**
+
+1. 관리자로 **설정 → 커넥터 타임라인**을 열고 해당 운영 Keeper와 Slack을 선택하세요. **Slack 멘션 · 채널 확인 실패**를 펼치면 Patchbay 허용 목록을 통과한 뒤 채널을 확인하지 못한 시각과 이유가 나옵니다. 조회가 거절됐다면 **Slack 봇 설정**에서 위의 봇 권한과 참여 채널을 확인하세요.
+2. **수발신 새로고침**으로 이후 접수 여부를 확인하세요. 이 버튼은 메시지를 다시 보내지 않습니다. Slack이 원문을 다시 보내면 허용 목록과 채널을 다시 확인합니다. 같은 원문을 접수한 경우에만 **재접수 확인**과 접수 시각이 표시됩니다. 채널 조회만 끝나면 작업을 시작하지 않습니다. 실제 답장은 수발신 기록에서 확인하세요.
+3. 앱을 연 뒤 마지막으로 실패한 채널 확인 한 건만 메모리에 남습니다. 앱을 다시 열면 초기화됩니다. 이 표시는 수신 건수에 포함되지 않습니다. 목록에 없는 발신자, 일반 DM, 발신자 소속 확인 실패는 여기서 볼 수 없습니다. 표시가 없을 때는 수신 기록과 운영 로그도 함께 확인하세요.
+
+운영 로그에서 `Slack mention channel`의 Keeper와 `event_id`를 대조하세요. 같은 원문의 재전송은 같은 식별자를 씁니다. `deadline`과 `lookup_unavailable`은 수신 확인을 보류한 경우입니다. `lookup_refused`는 조회 실패, `unconfirmed`는 해당 채널임을 확인하지 못한 경우입니다.
 
 **저장과 대기 중인 요청**. Patchbay로 멤버나 채널을 바꾸면 해당 목록으로 대기 중이던 요청은 중단됩니다. 멤버 한 명만 추가하거나 패치를 껐다 켜도 그렇습니다. 다시 원래 목록으로 저장해도 이전 요청은 이어지지 않습니다. 작성자, 채널, 멤버의 순서만 바꾸거나 패치 설명만 고치면 기존 요청은 유지됩니다. 진행 중인 답장을 받아야 한다면 답장이 끝난 뒤 저장하세요.
 

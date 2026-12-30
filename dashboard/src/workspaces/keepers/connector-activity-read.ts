@@ -117,7 +117,7 @@ function useActivityPages(view: ReceiptSource | null, personal: boolean, boundar
   const first = entries[0]
   const invalidate = useCallback(() => setHistory(old =>
     old.source === source && old.entries[0] === first ? restart(source) : old), [source, first])
-  return { entries, next, pending, failed, requestMore, refresh, invalidate }
+  return { entries, next, pending, failed, requestMore, refresh, invalidate, slackMentionChecks: history.slackMentionChecks }
 }
 
 export function useReceiptHistory(fromId: string, personal: boolean) {
@@ -158,5 +158,6 @@ export function useTimelineActivity(visibility: WebhookVisibility, personal: boo
   const gap = channelTail && initialTail && receiptPrecedes(channelTail, initialTail)
   const followMixed = mixed.next ? selection === 'mixed' : !gap
   const nextPage = mixed.failed || (followMixed && !older.failed) ? mixed : older
-  return { ...nextPage, entries, pending: mixed.pending ?? older.pending, refresh: mixed.refresh }
+  return { ...nextPage, entries, pending: mixed.pending ?? older.pending, refresh: mixed.refresh,
+    slackMentionChecks: mixed.slackMentionChecks }
 }

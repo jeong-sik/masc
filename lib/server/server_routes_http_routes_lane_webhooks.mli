@@ -5,6 +5,10 @@ val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t
     [external-activity/mine] requires a member session and covers only
     that member's Keepers. Installation traffic is workspace-only.
 
+    The first unanchored workspace page may include [slack_mention_checks].
+    These describe the latest failed channel check in each readable operator
+    app opening, separate from the history, its count and its cursor.
+
     [/latest] returns the newest recorded outcomes by service and operation
     under the same scope as the timeline, without pagination or message bodies.
 

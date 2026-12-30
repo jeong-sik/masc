@@ -71,18 +71,15 @@ let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~user_directory
        | Some true -> Ok (Some Gw.Direct_message)
        | Some false | None -> Ok None)
   in
-  match Option.map (fun directory -> Slack_user_directory.user_info directory ~user_id) user_directory with
-  | None | Some (Error Slack_user_directory.Different_user) -> ignored Gw.Sender_unjudged
-  | Some (Error (Slack_user_directory.Lookup_failed error)) ->
-    from_slack "users.info" (Error (Slack_app.error_kind error))
-  | Some (Ok info) ->
+  match user_directory with
+  | None -> ignored Gw.Sender_unjudged
+  | Some directory ->
     let keeper_name = app.Server_slack_gateway_app.keeper_name in
-    (match Slack_user_kind.of_user_info info with
-     | Slack_user_kind.Bot -> ignored Gw.Bot_echo
-     | Slack_user_kind.Unknown ->
-       Log.Server.warn "%s" (diagnostic ~app reaction "incomplete_profile");
-       ignored Gw.Sender_unjudged
-     | Slack_user_kind.Person { team_id = reactor_team_id } ->
+    let profile = Slack_user_directory.user_info directory ~user_id in
+    (match Server_slack_names.sender_profile ~diagnostic:(diagnostic ~app reaction) profile with
+     | Error error -> from_slack "users.info" (Error (Slack_app.error_kind error))
+     | Ok (No_person reason) -> ignored reason
+     | Ok (Verified_person { team_id = reactor_team_id; info }) ->
        (* A guest can send messages. Reactions never grant a turn. *)
        (match
           Server_slack_sender_gate.gate ~direct_mention:false ~base_path:base_dir ~path:Server_slack_sender_gate.Ambient ~tell:ignore ~text:None

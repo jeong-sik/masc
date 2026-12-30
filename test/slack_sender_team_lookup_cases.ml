@@ -172,6 +172,44 @@ let a_missing_workspace_still_needs_an_answer () =
   check int "delivered once" 1 !(rig.turns)
 ;;
 
+let a_cancelled_waiter_leaves_the_other_profile_read_intact () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let exception Interrupted_read in
+  let requests = ref 0 in
+  let hold, resume = Eio.Promise.create () in
+  let fetch ~user_id =
+    incr requests;
+    if !requests = 1 then raise Interrupted_read;
+    Eio.Promise.await hold;
+    Ok { Slack_rest_client.user_id; team_id = Some Rig.team; is_bot = Some false
+       ; name = None; real_name = None; display_name = Some "Writer" }
+  in
+  let directory = Server_slack_names.user_directory ~sw ~clock:(Eio.Stdenv.clock env) ~fetch in
+  let read () = Slack_user_directory.user_info directory ~user_id:linked in
+  check_raises "the lookup exception reaches its waiter" Interrupted_read
+    (fun () -> ignore (read () : Slack_user_directory.lookup_result));
+  let context, signal = Eio.Promise.create () in
+  let first = Eio.Fiber.fork_promise ~sw (fun () ->
+    try
+      Eio.Cancel.sub (fun cc ->
+        Eio.Promise.resolve signal cc;
+        ignore (read () : Slack_user_directory.lookup_result));
+      false
+    with Eio.Cancel.Cancelled _ -> true)
+  in
+  let cc = Eio.Promise.await context in
+  let second = Eio.Fiber.fork_promise ~sw read in
+  Eio.Fiber.yield ();
+  Eio.Cancel.cancel cc Exit;
+  Eio.Promise.resolve resume ();
+  check bool "the first waiter leaves" true (Eio.Promise.await_exn first);
+  (match Eio.Promise.await_exn second with
+   | Ok profile -> check (option string) "the other waiter gets the workspace" (Some Rig.team) profile.team_id
+   | Error _ -> fail "the other mandatory read lost its answer");
+  check int "the failed read was retired, its replacement was shared" 2 !requests
+;;
+
 let display_names_share_the_time_left_for_a_message () =
   with_delayed_profile @@ fun rig ~hold ~release ->
   let known = "U0KNOWN" and missed = "U0NEW" in
@@ -248,6 +286,8 @@ let cases =
       a_profile_for_another_person_does_not_supply_a_workspace
   ; test_case "a required workspace lookup can be retried" `Quick
       a_missing_workspace_still_needs_an_answer
+  ; test_case "one cancelled identity waiter leaves its peer and the app read intact" `Quick
+      a_cancelled_waiter_leaves_the_other_profile_read_intact
   ; test_case "a message shares one deadline across author and mentions" `Quick
       display_names_share_the_time_left_for_a_message
   ; test_case "a mention shares its author's remaining time with the channel" `Quick

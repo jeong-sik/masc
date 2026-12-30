@@ -272,9 +272,18 @@ def check_black_at_eof(script: Path) -> None:
                 "-vf", f"drawbox=c=black:t=fill:enable='gte(n,{first_black})'",
                 "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", "-t", "2", str(file),
             ], check=True, timeout=20)
-            tv = measure(file, 2, {"width": 64, "height": 64, "fps": 30, "channels": 1}, video=True)
+            # The HLS picture often starts after the audio. Rounding its
+            # timestamps can hide an interval exactly on the boundary.
+            shifted = Path(work) / f"offset-{black_frames}.mp4"
+            subprocess.run([
+                *ANALYSIS, "ffmpeg", "-nostdin", "-v", "error", "-itsoffset", "0.021",
+                "-i", str(file), "-i", str(file), "-map", "0:v", "-map", "1:a", "-c", "copy", str(shifted),
+            ], check=True, timeout=20)
+            tv = measure(shifted, 2, {"width": 64, "height": 64, "fps": 30, "channels": 1}, video=True)
+            start = float(tv["streams"][0]["start_time"])
+            assert start > 0
             black = tv["intervals_s"]["black"]
-            assert len(black) == 1 and black[0][1] == 2., (black_frames, black)
+            assert len(black) == 1 and abs(black[0][1] - start - 2.) < 1e-6, (black_frames, black)
             verdict = api["check"](limits, {"tv": tv, "radio": {}})
             assert verdict["within_limits"] == (black_frames == 30), (black_frames, verdict)
     print("Aircheck: 30 black frames pass the one-second limit, 31 exceed it", flush=True)

@@ -17,7 +17,6 @@ import subprocess
 import time
 from contextlib import AsyncExitStack, suppress
 from datetime import UTC, datetime
-from decimal import Decimal
 from fractions import Fraction
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
@@ -344,33 +343,76 @@ async def record(base: str, name: str, file: Path, seconds: int) -> tuple[float,
     return round(time.monotonic() - started, 3), first.decode("ascii", errors="replace")
 
 
+# The CLI and detectors use the same minimum durations.
+WINDOW = {"silence": .5, "black": 1., "freeze": 2.}
+
+
+def picture_filters(fps: int) -> str:
+    # A freeze ending at EOF has no following picture. Let the detector
+    # mark it on the last matching frame. The half-frame margin keeps the
+    # threshold between two ticks after FFmpeg converts it to microseconds.
+    frames = int(WINDOW["freeze"] * fps)
+    return ",".join((
+        "metadata=mode=delete",
+        f"blackdetect=d={WINDOW['black']}:pic_th=0.98:pix_th=0.1",
+        f"freezedetect=n=-60dB:d={(frames - 1.5) / fps:.9f}",
+        "metadata=mode=print",
+    ))
+
+
 def intervals(log: str, tracks: dict) -> dict[str, list[list[float]]]:
-    # Frame metadata closes a black interval only on a nonblack frame.
-    # The blackdetect EOF log instead uses the last frame's start PTS.
-    # Close intervals still open at EOF at their own track's end.
-    names = {"silence": "audio", "black": "video", "freeze": "video"}
-    windows: dict[str, list[list[float]]] = {k: [] for k, v in names.items() if v in tracks}
-    markers = re.finditer(
-        r"\b(?:((?:silence|freeze)_(?:start|end)):\s*|lavfi\.(black_(?:start|end))=)([-+.0-9eE]+)", log,
-    )
-    open_at: dict[str, float] = {}
-    for marker in markers:
-        diagnostic, metadata, value = marker.groups()
-        kind, edge = (diagnostic or metadata).split("_")
+    # Silence markers use the sound clock, including a final marker at EOF.
+    quiet: list[list[float]] = []
+    windows = {"silence": quiet}
+    start = None
+    for edge, value in re.findall(r"\bsilence_(start|end):\s*([-+.0-9eE]+)", log):
         timestamp = max(0.0, float(value))
         if edge == "start":
-            open_at[kind] = timestamp
+            start = timestamp
+        elif start is not None:
+            quiet.append([start, timestamp])
+            start = None
+    if start is not None:
+        sound = tracks["audio"]
+        quiet.append([start, float(sound["duration"]) + float(sound["start_time"])])
+    if "video" not in tracks:
+        return windows
+
+    # The constant-rate station input has one decoded picture per frame.
+    # Use the frame bearing the metadata, not FFmpeg's rounded timestamps
+    # or the blackdetect EOF message (which omits the final picture).
+    track = tracks["video"]
+    fps = Fraction(track["avg_frame_rate"])
+    origin = Fraction(track["start_time"])
+    total = int(track["nb_read_frames"])
+    windows.update(black=[], freeze=[])
+    open_at: dict[str, int] = {}
+
+    def close(kind: str, end: int) -> None:
+        begin = open_at.pop(kind)
+        if end - begin >= WINDOW[kind] * fps:
+            windows[kind].append([float(origin + i / fps) for i in (begin, end)])
+
+    frame = -1
+    markers = re.finditer(r"\bframe:\s*(\d+)\s+pts:|\blavfi\.(?:freezedetect\.)?(black|freeze)_(start|end)=", log)
+    for marker in markers:
+        number, kind, edge = marker.groups()
+        if number is not None:
+            frame = int(number)
+            continue
+        if not 0 <= frame < total:
+            raise ValueError("Missing video frame for detector event")
+        if edge == "start":
+            # Black begins immediately. The freeze marker is emitted after
+            # comparing the other pictures against the reference picture.
+            delay = int(WINDOW["freeze"] * fps) - 1 if kind == "freeze" else 0
+            if frame < delay or kind in open_at:
+                raise ValueError("Invalid start of a video interval")
+            open_at[kind] = frame - delay
         elif kind in open_at:
-            windows[kind].append([open_at.pop(kind), timestamp])
-    for kind, start in open_at.items():
-        track = tracks[names[kind]]
-        end = Decimal(track["duration"]) + Decimal(track["start_time"])
-        windows[kind].append([start, float(end)])
-    if "black" in windows:
-        windows["black"] = [
-            pair for pair in windows["black"]
-            if Decimal(str(pair[1])) - Decimal(str(pair[0])) >= Decimal(str(WINDOW["black"]))
-        ]
+            close(kind, frame)
+    for kind in list(open_at):
+        close(kind, total)
     return windows
 
 
@@ -393,10 +435,6 @@ def probe(file: Path, *options: str) -> list[dict]:
     ]))["streams"]
 
 
-# The CLI must not accept limits below the durations used by the filters.
-WINDOW = {"silence": .5, "black": 1., "freeze": 2.}
-
-
 def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
     streams = probe(file) if video else probe(file, "-count_frames")
     expected = {"audio": "aac", **({"video": "h264"} if video else {})}
@@ -410,15 +448,10 @@ def measure(file: Path, seconds: int, source: dict, *, video: bool) -> dict:
         tracks["audio"].update(sound)
     # Decode once for both the meter and the audio comparison. Hash a
     # separate, unfiltered output. Loudness processing changes the samples.
-    video_filters = (
-        f"blackdetect=d={WINDOW['black']}:pic_th=0.98:pix_th=0.1,"
-        "metadata=mode=print:key=lavfi.black_start,metadata=mode=print:key=lavfi.black_end,"
-        f"freezedetect=n=-60dB:d={WINDOW['freeze']}"
-    )
-    visual = ["-map", "0:v:0", "-vf", video_filters, "-fps_mode:v", "passthrough"]
+    visual = ["-map", "0:v:0", "-vf", picture_filters(source["fps"]), "-fps_mode:v", "passthrough"] if video else []
     meter = subprocess.run([
         *_ANALYSIS, "ffmpeg", "-nostdin", "-nostats", "-xerror", "-progress", "pipe:1",
-        "-threads", "1", "-filter_threads", "1", *_LOCAL_MP4, "-i", str(file), *(visual if video else []),
+        "-threads", "1", "-filter_threads", "1", *_LOCAL_MP4, "-i", str(file), *visual,
         "-map", "0:a:0", "-af", f"silencedetect=n=-60dB:d={WINDOW['silence']},loudnorm=print_format=json",
         "-f", "null", "-",
         "-map", "0:a:0", "-c:a", "pcm_s16le", "-threads:a", "1", "-f", "hash", "-hash", "sha256", "pipe:1",

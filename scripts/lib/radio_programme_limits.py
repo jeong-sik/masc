@@ -6,6 +6,7 @@ import argparse
 import math
 from dataclasses import dataclass
 from decimal import Decimal
+from fractions import Fraction
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,5 +80,11 @@ def check(limits: Limits, report: dict) -> dict:
                 continue
             longest = max(media["intervals_s"][kind], key=length, default=None)
             duration = float(length(longest)) if longest is not None else 0.0
+            if longest is not None and kind != "silence":
+                # The two displayed endpoints can round differently even
+                # for an exact number of seconds. Compare whole frames.
+                picture = next(s for s in media["streams"] if s["codec_type"] == "video")
+                rate = Fraction(picture["avg_frame_rate"])
+                duration = float(round(duration * rate) / rate)
             record(key, kind, duration, limit, interval=longest)
     return {"within_limits": all(row["outcome"] == "within" for row in rows), "measurements": rows}

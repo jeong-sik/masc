@@ -110,6 +110,25 @@ class RecordedInput(unittest.TestCase):
 
 
 class ProgrammeLimits(unittest.TestCase):
+    def test_last_picture_and_reported_frame_numbers_set_the_edges(self) -> None:
+        folder = Path(__file__).resolve().parents[2] / "scripts"
+        intervals = runpy.run_path(str(folder / "radio-aircheck.py"))["intervals"]
+        tracks = {"video": {"avg_frame_rate": "30/1", "nb_read_frames": "120", "start_time": "0.021029"}}
+        log = """
+        frame:0 pts:323 pts_time:0.0210286
+        lavfi.black_start=0.0210286
+        frame:30 pts:15683 pts_time:1.02103
+        lavfi.black_end=1.02103
+        frame:89 pts:45891 pts_time:2.9877
+        lavfi.freezedetect.freeze_start=1.02103
+        frame:90 pts:46403 pts_time:3.02103
+        lavfi.freezedetect.freeze_end=3.02103
+        lavfi.black_start=3.02103
+        """
+        result = intervals(log, tracks)
+        self.assertEqual(result["black"], [[.021029, 1.021029], [3.021029, 4.021029]])
+        self.assertEqual(result["freeze"], [[1.021029, 3.021029]])
+
     def test_programme_results_are_separate_from_the_delivery_verdict(self) -> None:
         folder = Path(__file__).resolve().parents[2] / "scripts"
         api = runpy.run_path(str(folder / "lib" / "radio_programme_limits.py"))
@@ -118,7 +137,7 @@ class ProgrammeLimits(unittest.TestCase):
         track = {"integrated_lufs": -24., "true_peak_dbtp": -2., "intervals_s": {"silence": quiet}}
         report: dict = {
             "radio": track, "capture_verified": False,
-            "tv": {**track, "integrated_lufs": -22.,
+            "tv": {**track, "integrated_lufs": -22., "streams": [{"codec_type": "video", "avg_frame_rate": "30/1"}],
                    "intervals_s": {"silence": quiet, "black": [], "freeze": [[1.5, 3.5]]}},
         }
         chosen = limits((-24., -22.), -2., {"silence": .6, "black": 1., "freeze": 2.})

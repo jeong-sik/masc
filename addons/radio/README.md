@@ -1122,7 +1122,10 @@ A missing or non-finite requested reading cannot pass. Silence is checked
 on each audio track. Black and freeze are checked only on the TV picture.
 The longest detected interval is used for each limit. Limits below the
 meter's detection durations (0.5 s of quiet, 1 s of black, 2 s of freeze)
-are rejected before recording.
+are rejected before recording. On the station's constant-rate video,
+black and freeze durations count decoded frames, including the last
+frame of a recording. Two equal spans can have slightly different
+rounded start and end times in the report.
 
 `programme_check.measurements` in `measurement.json` lists the file, check,
 bounds, measured value, outcome and longest interval when applicable.

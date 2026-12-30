@@ -46,7 +46,7 @@ let populate db documents =
        ]))
 ;;
 
-let query db documents text =
+let query db documents ~exact_name text =
   let operation = "search capabilities" in
   let documents = Array.of_list documents in
   Sql.with_statement
@@ -54,9 +54,14 @@ let query db documents text =
     ~operation
     "SELECT ordinal, bm25(capability_search) \
      FROM capability_search WHERE capability_search MATCH ?1 \
-     ORDER BY bm25(capability_search), ordinal"
+     ORDER BY CASE WHEN name = ?2 COLLATE NOCASE THEN 0 ELSE 1 END, \
+     bm25(capability_search), ordinal"
     (fun statement ->
-       let* () = Sql.bind db ~operation statement [ Sqlite3.Data.TEXT text ] in
+       let exact = match exact_name with
+         | Some name -> Sqlite3.Data.TEXT name
+         | None -> Sqlite3.Data.NULL
+       in
+       let* () = Sql.bind db ~operation statement [ Sqlite3.Data.TEXT text; exact ] in
        let rec rows hits =
          match Sqlite_statement.step statement with
          | Done -> Ok (List.rev hits)
@@ -80,11 +85,21 @@ let query db documents text =
        rows [])
 ;;
 
+(* Any one word finds a document: "jira issue" has to reach a Skill that says
+   "Jira" and never "issue". The whole text is one more term, so a document that
+   holds it in order scores higher without a weight of our own. Each term is
+   quoted: the SQLite tokenizer still owns punctuation and word boundaries, and
+   keeps the parts of a hyphenated name together. *)
+let literal_expression text =
+  text :: String_util.query_tokens text
+  |> List.sort_uniq String.compare
+  |> List.map Fts5_query.phrase
+  |> String.concat " OR "
+;;
+
 let search ~query:requested documents =
   let text,expression = match requested with
-    | Literal text ->
-      (* The SQLite tokenizer still owns punctuation and word boundaries. *)
-      text, Fts5_query.phrase text
+    | Literal text -> text, literal_expression text
     | Fts5 text -> text,text in
   if String.equal (String.trim text) ""
   then Error Empty_query
@@ -101,5 +116,9 @@ let search ~query:requested documents =
                fts5(ordinal UNINDEXED, name, description, invocation_name, tokenize='unicode61')"
           in
           let* () = populate db documents in
-          query db documents expression)
+          let exact_name = match requested with
+            | Literal text -> Some (String.trim text)
+            | Fts5 _ -> None
+          in
+          query db documents ~exact_name expression)
 ;;

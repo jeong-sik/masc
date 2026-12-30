@@ -206,7 +206,10 @@ val keeper_tools_list_json_for_surface
 val keeper_capability_search_json_for_surface
   :  capability_surface:Keeper_capability_surface.t
   -> query:Keeper_capability_search.query
+  -> limit:int
   -> (Yojson.Safe.t, Keeper_capability_search.error) result
 (** Search the complete typed Tool and Skill inventory frozen for one turn.
-    Literal phrases and explicit FTS5 expressions share the same SQLite
-    tokenizer and ranking. Search does not load or invoke candidates. *)
+    Literal text and explicit FTS5 expressions share the same SQLite
+    tokenizer and ranking. [matches] holds the best [limit] rows and
+    [match_count] counts every match, so a cut answer says that it was cut.
+    Search does not load or invoke candidates. *)

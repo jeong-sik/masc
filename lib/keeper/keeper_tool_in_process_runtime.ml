@@ -91,6 +91,10 @@ let handle_capability_search ~capability_surface ~args () =
   match capability_search_query args with
   | Error error -> invalid_capability_search_arguments error
   | Ok query ->
+    let limit =
+      Tool_defaults.read Tool_args.get_int args
+        Tool_defaults.Keeper_capability_search.limit
+    in
     (* Every search indexes the whole surface in a database of its own and
        reads nothing but the frozen surface, so a worker does all of it. *)
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
@@ -98,6 +102,7 @@ let handle_capability_search ~capability_surface ~args () =
         Keeper_tool_shared_runtime.keeper_capability_search_json_for_surface
           ~capability_surface
           ~query
+          ~limit
       with
       | Ok data -> Keeper_tool_execution.success_data data
       | Error error -> capability_search_failure error)

@@ -433,7 +433,7 @@ let keeper_tools_list_json_for_surface ~capability_surface =
   Yojson.Safe.to_string (Keeper_capability_surface.inventory_to_yojson capability_surface)
 ;;
 
-let keeper_capability_search_json_for_surface ~capability_surface ~query =
+let keeper_capability_search_json_for_surface ~capability_surface ~query ~limit =
   let text,syntax = match query with
     | Keeper_capability_search.Literal text -> text,"literal"
     | Keeper_capability_search.Fts5 text -> text,"fts5" in
@@ -453,7 +453,7 @@ let keeper_capability_search_json_for_surface ~capability_surface ~query =
   | Error _ as error -> error
   | Ok hits ->
     let matches =
-      hits
+      List.take limit hits
       |> List.map (fun hit ->
         `Assoc
           [ "bm25", `Float hit.Keeper_capability_search.bm25
@@ -475,7 +475,8 @@ let keeper_capability_search_json_for_surface ~capability_surface ~query =
          ; "syntax", `String syntax
          ; "search_scope", `String "frozen_capability_surface"
          ; "surface_digest", `String (Keeper_capability_surface.digest capability_surface)
-         ; "match_count", `Int (List.length matches)
+         ; "match_count", `Int (List.length hits)
+         ; "returned_count", `Int (List.length matches)
          ; "matches", `List matches
          ])
 ;;

@@ -780,9 +780,11 @@ export function mountStudio(host, bridge) {
     page: direction => panRoll(direction * span()),
     pan: panRoll,
     reveal() {
+      if (roll.dragging()) return
       const at = lead() ?? entry
       show(at?.tick ?? tick, at?.pitch ?? high)
       roll.viewport(first, high, span())
+      revealRoll()
     },
     interrupted: reason => message(notices(reason === 'layout'
       ? '건반 위치나 크기가 바뀌어 끌기를 취소했습니다.' : '편집할 음표나 구간이 바뀌어 끌기를 취소했습니다.')),
@@ -1399,8 +1401,8 @@ export function mountStudio(host, bridge) {
     showSaveState(pendingValues())
     ui.pitch.focus({ preventScroll: true })
     ui.pitch.select()
-    // On a phone the row slides sideways in the roll.
-    ui.noteValues.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    // The last edit may have left the row scrolled over to Apply or Cancel.
+    ui.noteValues.scrollIntoView({ block: 'nearest', inline: inspectingNote ? 'nearest' : 'start' })
   }
   let propertyError
   function clearPropertyError() {
@@ -1436,11 +1438,14 @@ export function mountStudio(host, bridge) {
       ui.paper.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     } else {
       roll.focus()
-      // On a short screen the strip can already be visible while most
-      // of the keys are scrolled out above it.
-      ui.roll.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      roll.reveal()
+      revealRoll()
     }
+  }
+  function revealRoll() {
+    // The strip can already be visible with most of the keys above the
+    // viewport. Bring the keys back first, then keep the readout in view.
+    ui.roll.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    roll.reveal()
   }
   function quantizeNotes() {
     if (busy || !picked.length || sourceOnly()) return
@@ -1929,6 +1934,10 @@ export function mountStudio(host, bridge) {
       if (piano) ui.setLength.before(ui.feelLabel)
       else ui.scoreTools.querySelector('[data-tool=palette]').append(ui.feelLabel)
     }
+    // The roll's sticky position starts at the left of the whole row,
+    // even before scrolling past the entry controls to reach the numbers.
+    const positionRow = piano ? ui.properties : ui.noteValues
+    if (ui.notePosition.parentNode !== positionRow) positionRow.prepend(ui.notePosition)
     updateControl(ui.noteValues, { hidden: !piano && !inspectingNote && !pendingValues() })
     for (const control of [ui.rollTools, ui.roll]) updateControl(control, { hidden: !piano })
     for (const option of ui.profile.options) {
@@ -2932,7 +2941,7 @@ export function mountStudio(host, bridge) {
     return [edited?.tick, range?.startTick, tick, openedAt].find(at => at >= seen.startTick && at < seen.endTick) ?? seen.startTick
   }
   // Switching tabs keeps the same arrangement, mix, timing, selection and place.
-  function changeView(next) {
+  function changeView(next, byKey = false) {
     const at = placeOnView(), edited = lead() ?? entry
     if (view === 'source' && next !== view) sourceViewport.leave()
     if (next === 'roll' && view !== next) notationView = view
@@ -2955,7 +2964,11 @@ export function mountStudio(host, bridge) {
       notation.show(at)
       ui.paper.focus({ preventScroll: true })
     } else if (view === 'source') drawScore()
-    else roll.focus()
+    else {
+      roll.focus()
+      // A click keeps the tabs under the pointer. V returns to the edit.
+      if (byKey && edited && edited.tick === at && mode !== 'playing') revealRoll()
+    }
   }
   listen(ui.scoreView, () => changeView('score'))
   listen(ui.sourceView, () => changeView('source'))
@@ -3108,7 +3121,7 @@ export function mountStudio(host, bridge) {
     if (typing) return
     if (alone && keyName(e) === 'v' && song.kind !== 'audio' && track() && !e.target.matches('select')) {
       e.preventDefault()
-      if (free) changeView(view !== 'roll' ? 'roll' : ui.sourceView.hidden ? 'score' : notationView)
+      if (free) changeView(view !== 'roll' ? 'roll' : ui.sourceView.hidden ? 'score' : notationView, true)
       return
     }
     if (editor && alone && keyName(e) === 'i') {

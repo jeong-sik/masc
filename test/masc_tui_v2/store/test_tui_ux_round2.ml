@@ -423,7 +423,7 @@ let test_single_slot_target_isolation_and_reserve () =
   in
   let m_kp1_p1 = { m_kp1_ok with nav = { m_kp1_ok.nav with pane_index = 1 } } in
   let m_kp1_conv2, _ = Update.step ~now:t1 m_kp1_p1 (Msg.Key_event (char_key "]")) in
-  let m_kp1_conv2_404, _ =
+  let m_kp1_conv2_500, _ =
     Update.step ~now:t2 m_kp1_conv2
       (Msg.Http_reply
          {
@@ -433,13 +433,95 @@ let test_single_slot_target_isolation_and_reserve () =
                {
                  keeper_id = "kp-1";
                  conversation_id = Some "conv-2";
-                 result = Error err_404;
+                 result = Error err_500;
                };
          })
   in
   Alcotest.(check bool)
-    "conv-2 404 settles to Failed instead of keeping conv-1 snapshot" true
-    (is_failed m_kp1_conv2_404.personal_keepers.conversation);
+    "conv-2 500 settles to Failed instead of keeping conv-1 snapshot" true
+    (is_failed m_kp1_conv2_500.personal_keepers.conversation);
+
+  (* The conversations stay listed after one of them fails, so [ goes back. *)
+  let reads_current cmds =
+    List.exists
+      (function
+        | Cmd.Http_get
+            {
+              req =
+                Cmd.Get_auth_keeper_conversation
+                  { keeper_id = "kp-1"; conversation_id = None };
+              _;
+            } ->
+            true
+        | _ -> false)
+      cmds
+  in
+  let listed (m : Model.t) =
+    match Personal_keepers_store.listing_for_selected m.personal_keepers with
+    | None -> []
+    | Some { summaries; _ } ->
+        List.map
+          (fun (c : Wire_personal_keepers.conversation_summary) ->
+            c.conversation_id)
+          summaries
+  in
+  Alcotest.(check (list string)) "conv-2 500 keeps the conversation list"
+    [ "conv-1"; "conv-2" ] (listed m_kp1_conv2_500);
+  let m_back, cmds_back =
+    Update.step ~now:t2 m_kp1_conv2_500 (Msg.Key_event (char_key "["))
+  in
+  Alcotest.(check bool) "[ after a failed read opens the current conversation"
+    true (reads_current cmds_back);
+  Alcotest.(check bool) "the current conversation is being read" true
+    (is_loading m_back.personal_keepers.conversation);
+
+  (* A conversation deleted elsewhere is not asked for again. *)
+  let deliver_404 (m : Model.t) conversation_id =
+    Update.step ~now:t2 m
+      (Msg.Http_reply
+         {
+           epoch = m.epoch;
+           reply =
+             Msg.Reply_auth_keeper_conversation
+               { keeper_id = "kp-1"; conversation_id; result = Error err_404 };
+         })
+  in
+  let m_gone, cmds_gone = deliver_404 m_kp1_conv2 (Some "conv-2") in
+  Alcotest.(check bool) "conv-2 404 reads the current conversation" true
+    (reads_current cmds_gone);
+  Alcotest.(check (option string)) "conv-2 404 is no longer the one requested"
+    None m_gone.personal_keepers.requested_conversation_id;
+
+  (* Without a current conversation the read after a 404 would open the first
+     one listed again, so none goes out until the operator asks. *)
+  let without_current : Wire_personal_keepers.conversation_snapshot =
+    {
+      (sample_conv_snap ~keeper_id:"kp-1" ~conv_id:"conv-1" ~turns:[]) with
+      current_conversation_id = None;
+      conversation_id = None;
+    }
+  in
+  let m_history, _ =
+    Update.step ~now:t1 m_pk0
+      (Msg.Http_reply
+         {
+           epoch = m_pk0.epoch;
+           reply =
+             Msg.Reply_auth_keeper_conversation
+               {
+                 keeper_id = "kp-1";
+                 conversation_id = None;
+                 result = Ok without_current;
+               };
+         })
+  in
+  Alcotest.(check (option string)) "history opens by itself" (Some "conv-1")
+    m_history.personal_keepers.requested_conversation_id;
+  let m_history_gone, cmds_history_gone = deliver_404 m_history (Some "conv-1") in
+  Alcotest.(check bool) "no read repeats without a current conversation" false
+    (reads_current cmds_history_gone);
+  Alcotest.(check (list string)) "the list stays to choose from"
+    [ "conv-1"; "conv-2" ] (listed m_history_gone);
 
   (* 2d. reserve_first_reads covers Kmem_journal and Kmem_health retries. *)
   let m_mem_j =
@@ -470,6 +552,40 @@ let test_single_slot_target_isolation_and_reserve () =
        cmds_j);
   Alcotest.(check bool) "[r] on failed Kmem_journal reserves Loading" true
     (is_loading m_mem_j_retry.knowledge.keeper_memory_journal);
+  (* Leaving alpha while its journal is out: beta's answer is beta's own. *)
+  let m_mem_beta, _ =
+    Update.step ~now:t1
+      { m_mem_j_retry with nav = { m_mem_j_retry.nav with pane_index = 0 } }
+      (Msg.Key_event (key Keymap.Input.Down))
+  in
+  Alcotest.(check (option string)) "Down selects beta" (Some "beta")
+    (Model.selected_keeper_name m_mem_beta);
+  let beta_journal : Wire_keeper_memory_journal.keeper_memory_journal =
+    {
+      keeper = "beta";
+      returned = 0;
+      undecodable_lines = 0;
+      entries = [];
+      activity = None;
+    }
+  in
+  let m_beta_journal, _ =
+    Update.step ~now:t2 m_mem_beta
+      (Msg.Http_reply
+         {
+           epoch = m_mem_beta.epoch;
+           reply =
+             Msg.Reply_keeper_memory_journal
+               { keeper = "beta"; result = Ok beta_journal };
+         })
+  in
+  Alcotest.(check bool) "beta's journal is read" true
+    (Option.is_some
+       (Knowledge_memory_store.memory_journal_for_keeper ~keeper:"beta"
+          m_beta_journal.knowledge));
+  Alcotest.(check bool)
+    "beta's journal is fresh after leaving alpha's read in flight" false
+    (Observed.is_stale m_beta_journal.knowledge.keeper_memory_journal);
   let m_mem_h =
     {
       m_trace0 with
@@ -630,11 +746,13 @@ let test_personal_keepers_narrow_scroll_and_keeper_window () =
   Alcotest.(check bool) "cols=80 stacks Personal Keepers vertically" true
     (top_r.h > 0 && bot_r.h > 0 && bot_r.h < body_r.h);
   let stacked_max =
-    Personal_keepers_store.max_transcript_scroll ~pane_w:bot_r.w ~pane_h:bot_r.h
+    Personal_keepers_store.max_transcript_scroll ~lang:m0.lang ~pane_w:bot_r.w
+      ~pane_h:bot_r.h
       m0.personal_keepers
   in
   let full_body_max =
-    Personal_keepers_store.max_transcript_scroll ~pane_w:body_r.w ~pane_h:body_r.h
+    Personal_keepers_store.max_transcript_scroll ~lang:m0.lang ~pane_w:body_r.w
+      ~pane_h:body_r.h
       m0.personal_keepers
   in
   Alcotest.(check bool)
@@ -686,12 +804,20 @@ let test_personal_keepers_narrow_scroll_and_keeper_window () =
       true
       (visible > 0 && visible <= 4 && start <= selected
        && selected < start + visible)
+  done;
+  let visible_at avail =
+    snd (Personal_keepers_store.keeper_list_window ~total:10 ~avail ~selected:0)
+  in
+  for avail = 1 to 12 do
+    Alcotest.(check bool)
+      (Printf.sprintf "%d rows show no fewer Keepers than %d" (avail + 1) avail)
+      true
+      (visible_at (avail + 1) >= visible_at avail)
   done
 
-(* 5. Keepers -> Memory -> Facts Tree: Up/Down keep the selected category's
-   rendered line inside the viewport, PageDown scrolls without jumping 10
-   categories, Home returns to top, and Enter/Space toggles the visible one. *)
-let test_facts_tree_cursor_scroll_sync () =
+let press k m = fst (Update.step ~now:t0 m (Msg.Key_event (key k)))
+
+let facts_tree_model categories =
   let base = Model.initial ~auth_session:Rbac.admin_session ~cols:100 ~rows:24 () in
   let empty_events : Wire_keeper_memory.memory_fact_events =
     {
@@ -701,8 +827,8 @@ let test_facts_tree_cursor_scroll_sync () =
       revised_from = [];
     }
   in
-  let mk_facts cat prefix =
-    List.init 12 (fun i ->
+  let mk_facts (cat, prefix, count) =
+    List.init count (fun i ->
       {
         Wire_keeper_memory.memory_id = Printf.sprintf "%s-%d" prefix i;
         claim = Printf.sprintf "%s claim %d" prefix i;
@@ -724,11 +850,7 @@ let test_facts_tree_cursor_scroll_sync () =
             revision = 4;
             snapshot_sha256 = "sha-4";
             updated_at_unix = 100.0;
-            facts =
-              mk_facts Wire_keeper_memory.Cat_fact "fact"
-              @ mk_facts Wire_keeper_memory.Cat_goal "goal"
-              @ mk_facts Wire_keeper_memory.Cat_blocker "blocker"
-              @ mk_facts Wire_keeper_memory.Cat_lesson "lesson";
+            facts = List.concat_map mk_facts categories;
             support_invalidations = [];
           };
       source_bound = Wire_keeper_memory.Memory_store_absent;
@@ -740,7 +862,7 @@ let test_facts_tree_cursor_scroll_sync () =
   let roster : Wire_keepers_roster.keepers_roster =
     { keepers = [ sample_keeper "alpha" ]; unreadable = []; declared = [] }
   in
-  let m0 =
+  let model =
     {
       base with
       fleet =
@@ -757,14 +879,30 @@ let test_facts_tree_cursor_scroll_sync () =
              ~keeper:"alpha" facts;
     }
   in
-  let cw, ch = Chat_transcript.keeper_content_rect_size ~embedded:false ~model:m0 in
+  let cw, ch = Chat_transcript.keeper_content_rect_size ~embedded:false ~model in
   let body_h = max 1 (ch - if ch >= 4 then 1 else 0) in
-  let inner_w = max 1 (cw - (2 * Pane_layout.card_pad_x m0 ~width:cw)) in
+  let inner_w = max 1 (cw - (2 * Pane_layout.card_pad_x model ~width:cw)) in
+  let lines (m : Model.t) =
+    Memory_detail_lines.keeper_memory_subview_lines ~width:inner_w ~name:"alpha"
+      m.knowledge
+  in
+  (model, facts, body_h, lines)
+
+(* 5. Keepers -> Memory -> Facts Tree: Up/Down reach every category with its
+   row inside the viewport, PageDown scrolls without jumping 10 categories,
+   Home returns to top, and Enter/Space toggles the visible one. *)
+let test_facts_tree_cursor_scroll_sync () =
+  let m0, facts, body_h, lines_of =
+    facts_tree_model
+      [
+        (Wire_keeper_memory.Cat_fact, "fact", 12);
+        (Wire_keeper_memory.Cat_goal, "goal", 12);
+        (Wire_keeper_memory.Cat_blocker, "blocker", 12);
+        (Wire_keeper_memory.Cat_lesson, "lesson", 12);
+      ]
+  in
   let selected_line_of (m : Model.t) =
-    let lines =
-      Memory_detail_lines.keeper_memory_subview_lines ~width:inner_w ~name:"alpha"
-        m.knowledge
-    in
+    let lines = lines_of m in
     match
       List.find_index
         (fun (ln : Detail_text.styled_line) ->
@@ -778,14 +916,18 @@ let test_facts_tree_cursor_scroll_sync () =
     | Some idx -> idx
     | None -> Alcotest.fail "expected selected category line in Facts Tree"
   in
-  let m1, _ = Update.step ~now:t0 m0 (Msg.Key_event (key Keymap.Input.Down)) in
-  let m2, _ = Update.step ~now:t0 m1 (Msg.Key_event (key Keymap.Input.Down)) in
-  Alcotest.(check int) "Down twice moves to category index 2" 2
-    m2.knowledge.facts_selected_index;
+  let rec down_to index presses (m : Model.t) =
+    if Int.equal m.knowledge.facts_selected_index index then m
+    else if presses = 0 then
+      Alcotest.fail (Printf.sprintf "Down never reached category %d" index)
+    else down_to index (presses - 1) (press Keymap.Input.Down m)
+  in
+  let rows = List.length (lines_of m0) in
+  let m2 = down_to 2 rows m0 in
   let line2 = selected_line_of m2 in
   let scroll2 = m2.nav.keeper_detail_scroll_offset in
   Alcotest.(check bool)
-    "selected category line stays inside viewport after Down twice" true
+    "selected category line is inside the viewport when Down selects it" true
     (scroll2 <= line2 && line2 < scroll2 + body_h);
   let m_pg, _ = Update.step ~now:t0 m2 (Msg.Key_event (key Keymap.Input.Page_down)) in
   Alcotest.(check int) "Page_down scrolls without jumping facts_selected_index" 2
@@ -797,13 +939,56 @@ let test_facts_tree_cursor_scroll_sync () =
     m_home.knowledge.facts_selected_index;
   Alcotest.(check int) "Home resets scroll to 0" 0
     m_home.nav.keeper_detail_scroll_offset;
-  let m_cat1, _ = Update.step ~now:t0 m_home (Msg.Key_event (key Keymap.Input.Down)) in
+  let m_cat1 = down_to 1 rows m_home in
   let m_folded, _ = Update.step ~now:t0 m_cat1 (Msg.Key_event (key Keymap.Input.Enter)) in
   let cats = Memory_diagram_open.keeper_facts_categories facts in
   let cat1_name = fst (List.nth cats 1) in
   Alcotest.(check bool) "Enter toggles the visible selected category" true
     (Knowledge_state.String_set.mem cat1_name
        m_folded.knowledge.collapsed_fact_categories)
+
+(* 6. A category longer than the pane is read row by row with Down and with the
+   wheel, and End shows the last row. *)
+let test_facts_tree_reads_a_long_category () =
+  let m0, _, body_h, lines_of =
+    facts_tree_model [ (Wire_keeper_memory.Cat_fact, "fact", 40) ]
+  in
+  let offset (m : Model.t) = m.nav.keeper_detail_scroll_offset in
+  let max_scroll = List.length (lines_of m0) - body_h in
+  Alcotest.(check bool) "the category is longer than the pane" true
+    (max_scroll > 10);
+  let times n f m = List.fold_left (fun m _ -> f m) m (List.init n Fun.id) in
+  Alcotest.(check int) "Down reads on row by row" 5
+    (offset (times 5 (press Keymap.Input.Down) m0));
+  Alcotest.(check int) "End shows the last row" max_scroll
+    (offset (press Keymap.Input.End m0));
+  let body = Pane_layout.body_rect m0 in
+  let wheel dir m =
+    fst
+      (Update.step ~now:t0 m
+         (Msg.Mouse_event
+            (Input_decoder.Wheel
+               { dir; col = body.x + (body.w / 2); row = body.y + (body.h / 2) })))
+  in
+  let m_wheel = times 3 (wheel Input_decoder.Wheel_down) m0 in
+  Alcotest.(check int) "the wheel reads on row by row" 3 (offset m_wheel);
+  Alcotest.(check int) "the wheel goes back" 2
+    (offset (wheel Input_decoder.Wheel_up m_wheel));
+  (* Two short categories are both in view: the arrow selects, the wheel only
+     moves the view. *)
+  let m_two, _, _, _ =
+    facts_tree_model
+      [
+        (Wire_keeper_memory.Cat_blocker, "blocker", 2);
+        (Wire_keeper_memory.Cat_fact, "fact", 40);
+      ]
+  in
+  Alcotest.(check int) "Down selects a category in view" 1
+    (press Keymap.Input.Down m_two).knowledge.facts_selected_index;
+  let m_two_wheel = wheel Input_decoder.Wheel_down m_two in
+  Alcotest.(check int) "the wheel leaves the selection" 0
+    m_two_wheel.knowledge.facts_selected_index;
+  Alcotest.(check int) "the wheel moves the view" 1 (offset m_two_wheel)
 
 let () =
   Alcotest.run "tui_ux_round2"
@@ -824,5 +1009,8 @@ let () =
           Alcotest.test_case
             "Facts Tree selection cursor stays synchronized with viewport scroll"
             `Quick test_facts_tree_cursor_scroll_sync;
+          Alcotest.test_case
+            "Facts Tree reads a category longer than the pane with Down, End and the wheel"
+            `Quick test_facts_tree_reads_a_long_category;
         ] );
     ]

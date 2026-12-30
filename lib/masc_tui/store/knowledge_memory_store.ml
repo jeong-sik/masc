@@ -106,9 +106,12 @@ let reset_scoped_slot_on_switch ~changed obs =
   if not changed then Observed.invalidate obs
   else
     match obs with
-    | Observed.Failed _ | Observed.Absent -> Observed.unreported
-    | Observed.Loading _ | Observed.Value _ | Observed.Unreported ->
-        Observed.invalidate obs
+    (* A read still out was for the Keeper just left. Kept as an invalidated
+       [Loading], it would take the next Keeper's reservation and mark that
+       Keeper's answer stale. *)
+    | Observed.Failed _ | Observed.Absent | Observed.Loading _ ->
+        Observed.unreported
+    | Observed.Value _ | Observed.Unreported -> Observed.invalidate obs
 
 let set_memory_diff_keeper memory_diff_keeper t =
   let changed =

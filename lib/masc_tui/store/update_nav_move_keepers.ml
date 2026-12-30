@@ -207,74 +207,76 @@ let move_identity ~delta ~embedded ~name (m : Model.t) (dir : Keymap.move_dir) =
   in
   ({ m with keeper_context }, [])
 
-let move_facts_tree ~delta ~embedded ~name (m : Model.t) (dir : Keymap.move_dir) =
+(* The width the Facts Tree wraps at, and how many of its rows show. *)
+let facts_tree_box ~embedded (m : Model.t) =
   let content_w, content_h =
     Chat_transcript.keeper_content_rect_size ~embedded ~model:m
   in
   let subbar_h = if content_h >= 4 then 1 else 0 in
-  let body_h = max 1 (content_h - subbar_h) in
   let pad_x = Pane_layout.card_pad_x m ~width:content_w in
-  let inner_w = max 1 (content_w - (2 * pad_x)) in
-  let lines_of knowledge =
-    Memory_detail_lines.keeper_memory_subview_lines ~width:inner_w ~name knowledge
+  (max 1 (content_w - (2 * pad_x)), max 1 (content_h - subbar_h))
+
+(* Moves the view and leaves the selected category. *)
+let scroll_facts_tree ~delta ~embedded ~name (m : Model.t) =
+  let width, body_h = facts_tree_box ~embedded m in
+  let total =
+    List.length
+      (Memory_detail_lines.keeper_memory_subview_lines ~width ~name m.knowledge)
   in
-  let scroll_only () =
-    let total = List.length (lines_of m.knowledge) in
-    let max_scroll = max 0 (total - body_h) in
-    let keeper_detail_scroll_offset =
-      Store_scroll.clamp_scroll ~max_scroll
-        (m.nav.keeper_detail_scroll_offset + delta)
+  let keeper_detail_scroll_offset =
+    Store_scroll.clamp_scroll
+      ~max_scroll:(max 0 (total - body_h))
+      (m.nav.keeper_detail_scroll_offset + delta)
+  in
+  { m with nav = { m.nav with keeper_detail_scroll_offset } }
+
+(* [Up] and [Down] select the next category whose row is in view, and scroll a
+   row at a time while none is: the facts of a category longer than the pane
+   are read on the way to the next one. *)
+let move_facts_tree ~delta ~embedded ~name (m : Model.t) (dir : Keymap.move_dir) =
+  let scrolled () = scroll_facts_tree ~delta ~embedded ~name m in
+  let width, body_h = facts_tree_box ~embedded m in
+  let category_lines =
+    Memory_detail_lines.facts_category_lines ~width ~name m.knowledge
+  in
+  let count = List.length category_lines in
+  let select index (m : Model.t) =
+    {
+      m with
+      knowledge =
+        Knowledge_memory_store.move_facts_selection ~count
+          ~delta:(index - m.knowledge.facts_selected_index)
+          m.knowledge;
+    }
+  in
+  let in_view () =
+    let top =
+      (scroll_facts_tree ~delta:0 ~embedded ~name m).nav.keeper_detail_scroll_offset
     in
-    ({ m with nav = { m.nav with keeper_detail_scroll_offset } }, [])
+    List.mapi (fun index line -> (index, line)) category_lines
+    |> List.filter (fun (_, line) -> top <= line && line < top + body_h)
+    |> List.map fst
   in
-  match dir with
-  | Keymap.Page_up | Keymap.Page_down | Keymap.Left | Keymap.Right ->
-      scroll_only ()
-  | Keymap.Up | Keymap.Down | Keymap.Home | Keymap.End -> (
-      match Knowledge_memory_store.memory_facts_for_keeper ~keeper:name m.knowledge with
-      | None -> scroll_only ()
-      | Some facts ->
-          let cnt = List.length (Memory_diagram_open.keeper_facts_categories facts) in
-          if cnt <= 0 then scroll_only ()
-          else
-            let knowledge =
-              Knowledge_memory_store.move_facts_selection ~count:cnt ~delta m.knowledge
-            in
-            let lines = lines_of knowledge in
-            let total_rows = List.length lines in
-            let selected_line =
-              List.find_index
-                (fun (ln : Detail_text.styled_line) ->
-                  match ln.tone with
-                  | Detail_text.Line_selected -> true
-                  | Detail_text.Line_plain
-                  | Detail_text.Line_section
-                  | Detail_text.Line_ok
-                  | Detail_text.Line_warn
-                  | Detail_text.Line_error
-                  | Detail_text.Line_accent ->
-                      false)
-                lines
-            in
-            let keeper_detail_scroll_offset =
-              match dir with
-              | Keymap.Home -> 0
-              | Keymap.Up | Keymap.Down | Keymap.End
-              | Keymap.Page_up | Keymap.Page_down | Keymap.Left | Keymap.Right ->
-                  let start, _ =
-                    Masc_tui_ui.Table.compute_viewport ~total_rows
-                      ~viewport_rows:body_h
-                      ~scroll:m.nav.keeper_detail_scroll_offset
-                      ~selected:selected_line
-                  in
-                  start
-            in
-            ( {
-                m with
-                nav = { m.nav with keeper_detail_scroll_offset };
-                knowledge;
-              }
-            , [] ))
+  let selected = Text_util.clamp_index count m.knowledge.facts_selected_index in
+  let select_or_scroll = function
+    | Some index -> select index m
+    | None -> scrolled ()
+  in
+  let next =
+    match dir with
+    | Keymap.Page_up | Keymap.Page_down | Keymap.Left | Keymap.Right ->
+        scrolled ()
+    | (Keymap.Up | Keymap.Down | Keymap.Home | Keymap.End) when count = 0 ->
+        scrolled ()
+    | Keymap.Home -> select 0 (scrolled ())
+    | Keymap.End -> select (count - 1) (scrolled ())
+    | Keymap.Down ->
+        select_or_scroll (List.find_opt (fun i -> i > selected) (in_view ()))
+    | Keymap.Up ->
+        select_or_scroll
+          (List.find_opt (fun i -> i < selected) (List.rev (in_view ())))
+  in
+  (next, [])
 
 let move_memory ~delta ~embedded ~name ~viewport_rows (m : Model.t)
     (dir : Keymap.move_dir) =
@@ -371,6 +373,26 @@ let move_roster ~delta ~viewport_rows (m : Model.t) =
     else []
   in
   (next, cmds)
+
+let wheel_facts_tree ~delta ~pane_index (m : Model.t) =
+  let zoomed_keeper = Model.is_zoomed_active m in
+  let on_facts_tree =
+    match m.knowledge.keeper_memory_subview with
+    | Knowledge_state.Kmem_facts_tree -> true
+    | Knowledge_state.Kmem_health | Knowledge_state.Kmem_journal
+    | Knowledge_state.Kmem_diff_flow ->
+        false
+  in
+  if
+    on_facts_tree
+    && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory
+    && (pane_index >= 1 || zoomed_keeper)
+    && Option.is_none (Memory_diagram.active_diagram m)
+  then
+    Option.map
+      (fun name -> scroll_facts_tree ~delta ~embedded:(not zoomed_keeper) ~name m)
+      (Model.selected_keeper_name m)
+  else None
 
 let apply_move ~delta ~pane_index ~viewport_rows (m : Model.t) (dir : Keymap.move_dir) =
   if Option.is_some (Memory_diagram.active_diagram m) then

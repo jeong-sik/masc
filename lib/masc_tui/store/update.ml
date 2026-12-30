@@ -1058,22 +1058,24 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
       |> Armed_actions.disarm_keeper_stop
       |> Update_models.lost
     in
-    let next =
-      if outcome_unknown then
-        Model.with_toast ~now ~level:Model.Toast_warning
-          (Say.make
+    let interrupted =
+      (if outcome_unknown then
+         [ Say.make
              ~ko:"개인 Keeper 요청의 결과를 확인하지 못했습니다. 세션을 다시 확인한 뒤 대화를 확인하세요."
-             ~en:"A Personal Keeper request has an unconfirmed outcome. Check the conversation after reconnecting.")
-          next
-      else next
+             ~en:"A Personal Keeper request has an unconfirmed outcome. Check the conversation after reconnecting." ]
+       else [])
+      @
+      if board_uploads_interrupted then
+        [ Say.make
+            ~ko:"연결이 갱신되어 진행 중이던 게시판 첨부 업로드를 취소했습니다. 필요하면 다시 첨부하세요."
+            ~en:"Session reconnected while a board attachment upload was in progress. Re-attach if needed." ]
+      else []
     in
-    if board_uploads_interrupted then
-      Model.with_toast ~now ~level:Model.Toast_warning
-        (Say.make
-           ~ko:"연결이 갱신되어 진행 중이던 게시판 첨부 업로드를 취소했습니다. 필요하면 다시 첨부하세요."
-           ~en:"Session reconnected while a board attachment upload was in progress. Re-attach if needed.")
-        next
-    else next
+    match interrupted with
+    | [] -> next
+    | _ :: _ ->
+        Model.with_toast ~now ~level:Model.Toast_warning
+          (Say.concat ~sep:" " interrupted) next
 
 (* Personal rows stay only while the operator looks at them. The view is
    dropped when the epoch or the workspace identity changes, when the session

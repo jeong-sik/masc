@@ -312,36 +312,85 @@ let auth_keeper_conversation ~now ~keeper_id ~conversation_id
       in
       if not matches_selection then (m, [])
       else
-        Update_reply_failure.read_err_reply ~now
-          ~fail:(fun { settle_failed_read } m' ->
-            (* Another keeper's or another conversation's cached snapshot is not
-               this read's value, so the failure settles as if the slot held
-               nothing. *)
-            let held =
-              match Observed.to_option m'.personal_keepers.conversation with
-              | Some (ckid, _) when not (String.equal ckid keeper_id) ->
-                  Observed.unreported
-              | Some (_, snap)
-                when not
-                       (match conversation_id with
-                       | None ->
-                           Option.equal String.equal snap.conversation_id
-                             snap.current_conversation_id
-                       | Some wanted ->
-                           Option.equal String.equal snap.conversation_id
-                             (Some wanted)) ->
-                  Observed.unreported
-              | Some _ | None -> m'.personal_keepers.conversation
-            in
-            let conversation = settle_failed_read held in
-            {
-              m' with
-              personal_keepers = { m'.personal_keepers with conversation };
-            })
-          ~source:(Health.Source_runtime "personal_keepers")
-          ~ko:("개인 Keeper 대화 조회: " ^ keeper_id)
-          ~en:("Personal conversation fetch: " ^ keeper_id)
-          err m
+        let conversation_gone =
+          match (conversation_id, err) with
+          | Some _, Msg.Http_error { status; _ } -> Int.equal status 404
+          | Some _, (Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _)
+          | None, _ ->
+              false
+        in
+        (* Without a current conversation the next read would open the first
+           one listed, which can be the one that is gone, so it waits for the
+           operator. *)
+        let current_is_listed =
+          match Personal_keepers_store.listing_for_selected m.personal_keepers with
+          | Some { current_id = Some _; _ } -> true
+          | Some { current_id = None; _ } | None -> false
+        in
+        let failed, cmds =
+          Update_reply_failure.read_err_reply ~now
+            ~fail:(fun { settle_failed_read } m' ->
+              (* Another keeper's or another conversation's cached snapshot is not
+                 this read's value, so the failure settles as if the slot held
+                 nothing. *)
+              let held =
+                match Observed.to_option m'.personal_keepers.conversation with
+                | Some (ckid, _) when not (String.equal ckid keeper_id) ->
+                    Observed.unreported
+                | Some (_, snap)
+                  when not
+                         (match conversation_id with
+                         | None ->
+                             Option.equal String.equal snap.conversation_id
+                               snap.current_conversation_id
+                         | Some wanted ->
+                             Option.equal String.equal snap.conversation_id
+                               (Some wanted)) ->
+                    Observed.unreported
+                | Some _ | None -> m'.personal_keepers.conversation
+              in
+              let conversation = settle_failed_read held in
+              {
+                m' with
+                personal_keepers = { m'.personal_keepers with conversation };
+              })
+            ~source:(Health.Source_runtime "personal_keepers")
+            ~ko:("개인 Keeper 대화 조회: " ^ keeper_id)
+            ~en:("Personal conversation fetch: " ^ keeper_id)
+            err m
+        in
+        if not conversation_gone then (failed, cmds)
+        else
+          let next =
+            Model.with_toast ~now ~level:Model.Toast_warning
+              (if current_is_listed then
+                 Say.make
+                   ~ko:"그 대화가 서버에 없습니다 (HTTP 404). 현재 대화를 다시 읽습니다."
+                   ~en:"That conversation is not on the server (HTTP 404). Reading the current one again."
+               else
+                 Say.make
+                   ~ko:"그 대화가 서버에 없습니다 (HTTP 404). [r]로 목록을 다시 읽으세요."
+                   ~en:"That conversation is not on the server (HTTP 404). Press [r] to read the list again.")
+              {
+                failed with
+                personal_keepers =
+                  Personal_keepers_store.set_requested_conversation None
+                    failed.personal_keepers;
+              }
+          in
+          ( next
+          , if current_is_listed then
+              cmds
+              @ [
+                  Cmd.Http_get
+                    {
+                      epoch = next.epoch;
+                      req =
+                        Cmd.Get_auth_keeper_conversation
+                          { keeper_id; conversation_id = None };
+                    };
+                ]
+            else cmds )
 
 let auth_keeper_conversation_start ~now ~keeper_id
     (result : (Wire_personal_keepers.started_conversation, Msg.http_error) result) (m : Model.t) =

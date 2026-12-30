@@ -33,7 +33,7 @@ let scroll_transcript delta (m : Model.t) =
     else (conv_r.Rect.w, conv_r.Rect.h)
   in
   let max_scroll =
-    Personal_keepers_store.max_transcript_scroll ~pane_w ~pane_h
+    Personal_keepers_store.max_transcript_scroll ~lang:m.lang ~pane_w ~pane_h
       m.personal_keepers
   in
   ( {

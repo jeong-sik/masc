@@ -16,12 +16,22 @@ type ephemeral_turn = {
   answer : Wire_personal_keepers.turn_answer;
 }
 
+type conversation_listing = {
+  listed_keeper_id : string;
+  current_id : string option;
+  summaries : Wire_personal_keepers.conversation_summary list;
+}
+(** The conversations a Keeper had at the last answered read. Kept apart from
+    [conversation] so that one conversation that cannot be read leaves the way
+    to the others. *)
+
 type t = {
   keepers : Wire_personal_keepers.personal_keeper list Observed.t;
   own_keeper_forbidden : string option;
   selected_keeper_idx : int;
   selected_keeper_id : string option;
   conversation : (string * Wire_personal_keepers.conversation_snapshot) Observed.t;
+  conversation_listing : conversation_listing option;
   requested_conversation_id : string option;
   selected_conv_idx : int;
   conversation_forbidden : string option;
@@ -45,6 +55,11 @@ val keepers_list : t -> Wire_personal_keepers.personal_keeper list
 val selected_keeper : t -> Wire_personal_keepers.personal_keeper option
 val selected_keeper_id : t -> string option
 val conversation_for_selected : t -> Wire_personal_keepers.conversation_snapshot option
+val listing_for_selected : t -> conversation_listing option
+(** The list to draw and to step through with [[] and []]. It stays when
+    {!conversation_for_selected} is [None] after a failed read, and goes when
+    the Keeper changes or the read is refused for lack of permission. *)
+
 type turn_target = Refresh_current | Compose_with of string option
 
 val turn_target_for_selected : t -> turn_target
@@ -97,6 +112,9 @@ val select_keeper_by_id : string -> t -> t
 val move_keeper_selection : delta:int -> t -> t
 val select_conversation_by_delta : delta:int -> t -> t * conv_fetch_target
 val set_requested_conversation : string option -> t -> t
+val you_prefix : Say.t
+(** What stands in front of the operator's own message in a transcript. *)
+
 val wrap_transcript_text :
   width:int -> prefix:string -> cont_prefix:string -> string -> string list
 (** Scrub secrets, strip control/escape sequences once, and wrap text on UAX #29
@@ -105,7 +123,7 @@ val wrap_transcript_text :
 val keeper_list_window : total:int -> avail:int -> selected:int -> int * int
 (** Compute [(start_idx, visible_count)] keeping [selected] in view when drawing
     [total] personal Keepers in [avail] rows. *)
-val max_transcript_scroll : pane_w:int -> pane_h:int -> t -> int
+val max_transcript_scroll : lang:Say.lang -> pane_w:int -> pane_h:int -> t -> int
 val scroll_transcript : ?max_scroll:int -> delta:int -> t -> t
 
 val start_turn_in_flight : keeper_id:string -> preview:string -> t -> t

@@ -260,7 +260,7 @@ let build_transcript_lines ~width ~lang ~theme ~bg
   let crit_st = Typography.status ~bg ~bold:true theme Theme.Status_critical in
   let lines = ref [] in
   let push st s = lines := (st, s) :: !lines in
-  let you_pfx = tr ~lang ~ko:"나: " ~en:"You: " in
+  let you_pfx = Say.resolve lang Personal_keepers_store.you_prefix in
   let you_cont = String.make (Grapheme.display_width you_pfx) ' ' in
   (match snap with
   | None -> ()
@@ -516,11 +516,11 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
         let ephemeral =
           Personal_keepers_store.ephemeral_turns_for ~keeper_id:k.keeper_id pk
         in
-        (match snap_opt with
-        | Some snap ->
-            if snap.conversations <> [] && line_ok () then begin
-              let max_list_rows = Int.min 4 (List.length snap.conversations) in
-              let total = List.length snap.conversations in
+        (match Personal_keepers_store.listing_for_selected pk with
+        | Some { summaries; current_id; _ } ->
+            if summaries <> [] && line_ok () then begin
+              let max_list_rows = Int.min 4 (List.length summaries) in
+              let total = List.length summaries in
               let start =
                 if pk.selected_conv_idx >= max_list_rows then
                   Int.min (total - max_list_rows)
@@ -532,7 +532,7 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
                   if i >= start && i < start + max_list_rows && line_ok () then begin
                     let is_sel = Int.equal i pk.selected_conv_idx in
                     let is_cur =
-                      Option.equal String.equal snap.current_conversation_id
+                      Option.equal String.equal current_id
                         (Some c.conversation_id)
                     in
                     let tag =
@@ -558,8 +558,11 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
                             c.provider_account_id));
                     next_line ()
                   end)
-                snap.conversations
-            end;
+                summaries
+            end
+        | None -> ());
+        (match snap_opt with
+        | Some snap ->
             if line_ok () then begin
               let hdr =
                 match snap.conversation_id with

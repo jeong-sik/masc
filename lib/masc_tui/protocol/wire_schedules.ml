@@ -994,6 +994,7 @@ let decode_schedule_conflict (req : schedule_create_request) json =
     | Error _ -> Ok Id_reserved
     | Ok instance ->
         match decode_created_row req (member "existing" data) with
-        | Ok { first_due = Checked; created_instance } when String.equal created_instance instance ->
-            Ok Already_registered
-        | Ok _ | Error _ -> Ok Review_existing
+        | Ok { first_due = Checked; created_instance } ->
+            if String.equal created_instance instance then Ok Already_registered
+            else Ok Review_existing
+        | Ok { first_due = Calendar_unverified _; _ } | Error _ -> Ok Review_existing

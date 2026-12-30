@@ -22,6 +22,7 @@
    test_server_login_http_patch_plan
    test_server_login_http_patch_rehearsal
    test_server_login_http_patch_samples
+   test_server_login_http_world_reviews
    test_server_login_http_observers)
  (deps (source_tree %{workspace_root}/config/prompts)
        (source_tree fixtures/patch_assistant_eval) (source_tree fixtures/patch_assistant_edits))

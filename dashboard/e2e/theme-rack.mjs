@@ -630,20 +630,26 @@ export async function checkRackNames({ page, origin, size, capture, choose }) {
       cables: [wire('archive', patch.cables[0].fromJack, 'office-docs', 'approval_clear')],
     }
     json.data.patchbay.patches = [patch, saves.length ? newer : office, neighbour].map(p => ({ ...p, toml: renderPatchToml(p) }))
-    const offer = (jack, ...signalCases) => ({ jack, produced: true, signalCases })
+    const offer = (jack, exampleInput, ...signalCases) => ({ jack, produced: true, exampleInput, signalCases })
     const submission = { canNameActor: true, filters: ['GOAL_ID'], references: ['TASK', 'GOAL', 'VERIFICATION'] }
     const accepted = { ...submission, canNameActor: false, filters: ['GOAL_ID', 'VERDICT_APPROVED'] }
     const rejected = { ...submission, canNameActor: false, filters: ['GOAL_ID', 'VERDICT_REJECTED'] }
+    json.data.patchbay.availableTools = [
+      { toolName: 'masc_transition', category: 'task', outPorts: ['succeeded', 'failed'] },
+      ...json.data.patchbay.availableTools.filter(t => t.toolName !== 'masc_transition'),
+    ]
     json.data.patchbay.outJacks = [
-      offer(patch.cables[0].fromJack, submission),
-      offer(patch.cables[1].fromJack, accepted),
-      offer(outJack('goal:review-chain', 'executing'), { canNameActor: true, filters: ['GOAL_ID'], references: ['GOAL'] }),
-      ...office.cables.map(c => offer(c.fromJack, { canNameActor: false, filters: [], references: ['ADDON_OUTPUT'] })),
-      ...json.data.patchbay.configuredKeeperNames.map(name => offer(outJack(keeper(name), 'task_submitted'), submission)),
-      offer(outJack('domain:verifier', 'all'), accepted, rejected),
-      offer(outJack('domain:verifier', 'verdict_approved'), accepted),
-      offer(outJack('domain:verifier', 'verdict_rejected'), rejected),
-      offer(outJack('domain:verifier', 'verdict_stopped'), rejected),
+      offer(outJack(keeper('dawn'), 'approval_requested'), 'APPROVAL',
+        { canNameActor: true, filters: ['GOAL_ID', 'TOOL_NAME'], references: ['TASK', 'GOAL'] }),
+      offer(patch.cables[0].fromJack, 'TASK', submission),
+      offer(patch.cables[1].fromJack, 'WORK', accepted),
+      offer(outJack('goal:review-chain', 'executing'), 'FIXED', { canNameActor: true, filters: ['GOAL_ID'], references: ['GOAL'] }),
+      ...office.cables.map(c => offer(c.fromJack, 'FIXED', { canNameActor: false, filters: [], references: ['ADDON_OUTPUT'] })),
+      ...json.data.patchbay.configuredKeeperNames.map(name => offer(outJack(keeper(name), 'task_submitted'), 'WORK', submission)),
+      offer(outJack('domain:verifier', 'all'), null, accepted, rejected),
+      offer(outJack('domain:verifier', 'verdict_approved'), 'VERDICT', accepted),
+      offer(outJack('domain:verifier', 'verdict_rejected'), 'VERDICT', rejected),
+      offer(outJack('domain:verifier', 'verdict_stopped'), 'VERDICT', rejected),
     ]
     json.data.patchbay.goalThroughput.linkedGoalIds = ['office-ledger', 'office-documents', 'review-chain']
     return route.fulfill({ response, json })

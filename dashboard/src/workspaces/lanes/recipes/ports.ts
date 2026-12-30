@@ -1,4 +1,5 @@
 /** Only jacks the current reader was offered, never addresses inferred from old cables. */
+import type { PlanExample } from '../../../api/patchbay-plan-wire'
 import { signalReader } from '../../../patchbay/patchbay-output-fields'
 import { moduleAddrKey } from '../../../lib/patchbay-address'
 import {
@@ -8,7 +9,7 @@ import {
 import type { Signal } from './catalog'
 
 export type Inventory = Pick<PatchbaySnapshot, 'outJacks' | 'localSignals' | 'groups' | 'configuredKeeperNames' | 'templates'>
-  & Partial<Pick<PatchbaySnapshot, 'availableAddons'>>
+  & Partial<Pick<PatchbaySnapshot, 'availableAddons' | 'availableTools'>>
 
 export interface Choice {
   readonly value: string
@@ -86,6 +87,8 @@ function signal(port: ParsedOutPort): Signal | null {
 export function indexPorts(inventory: Inventory) {
   const { outJacks, groups, configuredKeeperNames, availableAddons } = inventory
   const readSignal = signalReader(inventory)
+  const examples = new Map<string, PlanExample['context']>()
+  const tools = inventory.availableTools?.map(t => t.toolName) ?? []
   const from = new Map<Signal, Output[]>()
   const goals = new Set<string>()
   const targets = new Map<string, Target>()
@@ -108,10 +111,11 @@ export function indexPorts(inventory: Inventory) {
     const value = moduleAddrKey({ kind: 'keeper', name })
     targets.set(value, { value, name, label: `Keeper · ${name}` })
   }
-  for (const { jack, produced } of outJacks) {
+  for (const { jack, produced, exampleInput } of outJacks) {
     if (!produced) continue
     const out = parseOutJack(jack)
     if (!out) continue
+    if (exampleInput) examples.set(jack, exampleInput)
     if (out.owner.kind === 'domain' && out.owner.source === 'verifier' && out.port.kind === 'all') {
       const filters = readSignal(jack)?.filters
       if (filters?.includes('verdict_approved') && filters.includes('verdict_rejected')) verdictSource = jack
@@ -132,7 +136,7 @@ export function indexPorts(inventory: Inventory) {
     bucket.push({ value: jack, family, label: `${source} · ${outEventLabel(out)}` })
     from.set(kind, bucket)
   }
-  return { readSignal, from, targets, names, goals, groups, keepers: configuredKeeperNames ?? [], verdictSource }
+  return { readSignal, examples, tools, from, targets, names, goals, groups, keepers: configuredKeeperNames ?? [], verdictSource }
 }
 
 export type Ports = ReturnType<typeof indexPorts>

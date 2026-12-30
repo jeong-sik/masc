@@ -103,11 +103,12 @@ gate = "not(goal_phase:launch=executing)"|}
     let document enabled =
       Printf.sprintf "[patch]\nname = \"Release\"\nenabled = %b\n" enabled ^ content in
     let run ?(browser=fresh_browser ()) ?(headers=Plan.bearer writer) ?(revision=`Null)
-        ?(goal_id=`Null) ?(actor=`Null) ?producer ?(extra=[]) from text =
+        ?(goal_id=`Null) ?(actor=`Null) ?producer ?tool ?(extra=[]) from text =
       let work = match producer with None -> [] | Some name -> ["producer", `String name] in
+      let tools = match tool with None -> [] | Some name -> ["tool_name", `String name] in
       let body = Yojson.Safe.to_string (`Assoc ([
         "patch_id", `String Plan.patch_id; "draft_toml", `String text; "expected_revision", revision;
-        "sample", `Assoc (work @ ["from", `String from; "actor", actor; "goal_id", goal_id])
+        "sample", `Assoc (tools @ work @ ["from", `String from; "actor", actor; "goal_id", goal_id])
       ] @ extra)) in
       send browser router ~meth:"POST" ~path:Server_patch_plan_http.rehearse_path ~headers ~body
     in
@@ -203,12 +204,48 @@ when = "goal:launch"
       (run ~producer:keeper ~actor:(`String keeper) approved parallel).status;
     status "unknown producer" 400 (run ~producer:"unknown" approved parallel).status;
     status "a task cannot have a verdict producer" 400 (run ~producer:keeper task request).status;
+    let verified = Plan.draft ^ cable ~extra:{|when = "has_ref:verification"|} "receipt" task in
+    check_paths "a submission includes its verification receipt" ["wake", ["receipt"]]
+      (paths (fst (results (run task verified))));
     let approval = "keeper:" ^ keeper ^ ".out.approval_requested" in
     check_paths "a tool approval is only an event" ["wake", ["audit"]]
       (paths (fst (results (run approval (Plan.draft ^ cable "audit" approval)))));
+    let module M = Test_server_login_http_mcp in
+    let tool = match M.strings_of "tools" (M.jacks_read router writer ()) with
+      | name :: _ -> name
+      | [] -> Alcotest.fail "no offered tool for the approval example"
+    in
+    let approval_draft =
+      Plan.draft ^ cable "audit" approval ~extra:(Printf.sprintf {|when = "tool:%s"|} tool)
+      ^ cable "launch" approval ~extra:{|when = "goal:launch"|}
+      ^ cable "work" approval ~extra:{|when = "has_ref:task"|}
+    in
+    let linked, control = results (run ~tool ~goal_id:(`String goal) approval approval_draft) in
+    Alcotest.(check string) "reports the requested tool" tool (U.member "tool_name" linked |> U.to_string);
+    check_paths "routing the request for launch coalesces three deliveries"
+      ["wake", ["audit"; "launch"; "work"]] (paths linked);
+    check_paths "removing the goal preserves the very same tool and task"
+      ["wake", ["audit"; "work"]] (paths control);
+    check_paths "a named request without a task only reaches the tool auditor"
+      ["wake", ["audit"]] (paths (fst (results (run ~tool approval approval_draft))));
+    status "a keeper's own request cannot be sent as a different actor" 400
+      (run ~actor:(`String keeper) approval approval_draft).status;
+    status "an unknown approval tool is not visible" 400
+      (run ~tool:"not-an-installed-tool" approval approval_draft).status;
+    status "a submission cannot claim an approval tool" 400 (run ~tool task verified).status;
     (* No names leak from group delivery. A direct cable to the first
        Keeper and a group cable coalesce iff the group picked that Keeper. *)
     let peer = add_team ~base_path:t.base router writer keeper in
+    let team_request = "group:review.out.approval_requested" in
+    let team_draft = Plan.draft ^ cable ~exclude:true "audit" team_request ~extra:{|when = "goal:launch"|} in
+    status "a group approval requires the requester" 400 (run ~tool team_request team_draft).status;
+    let by requester =
+      results (run ~tool ~actor:(`String requester) ~goal_id:(`String goal) team_request team_draft)
+    in
+    check_paths "requester and auditor are the same" [] (paths (fst (by keeper)));
+    let from_peer, no_goal = by peer in
+    check_paths "another member's request reaches the auditor" ["wake", ["audit"]] (paths from_peer);
+    check_paths "without the goal there is no secondary alert" [] (paths no_goal);
     let by_owner ?producer ?actor from =
       let routes = Plan.draft ^ cable "direct" from ^ Printf.sprintf {|
 [[cables]]

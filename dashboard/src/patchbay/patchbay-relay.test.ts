@@ -311,10 +311,10 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                 },
               ],
               outJacks: [
-                { jack: 'domain:tasks.out.task_submitted', produced: true, signalCases: [{
+                { jack: 'domain:tasks.out.task_submitted', produced: true, exampleInput: 'TASK', signalCases: [{
                   canNameActor: true, filters: ['GOAL_ID'], references: ['TASK', 'GOAL', 'VERIFICATION'],
                 }] },
-                { jack: 'group:reviewers.out.turn_closed', produced: false, signalCases: [{
+                { jack: 'group:reviewers.out.turn_closed', produced: false, exampleInput: 'MEMBER', signalCases: [{
                   canNameActor: true, filters: [], references: [],
                 }] },
               ],
@@ -410,10 +410,10 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
       { jack: 'addon:run1/wkbl.out.action_completed:publish_card', produced: false },
     ])
     expect(res.value.outJacks).toEqual([
-      { jack: 'domain:tasks.out.task_submitted', produced: true, signalCases: [{
+      { jack: 'domain:tasks.out.task_submitted', produced: true, exampleInput: 'task', signalCases: [{
         canNameActor: true, filters: ['goal', 'has_ref_task', 'has_ref_goal', 'has_ref_verification'],
       }] },
-      { jack: 'group:reviewers.out.turn_closed', produced: false, signalCases: [{ canNameActor: true, filters: [] }] },
+      { jack: 'group:reviewers.out.turn_closed', produced: false, exampleInput: 'member', signalCases: [{ canNameActor: true, filters: [] }] },
     ])
     expect(res.value.localSignals?.get('PANEL_SETTLED')).toEqual([{ canNameActor: false, filters: ['has_ref_panel_run'] }])
     expect(res.value.localSignals?.get('WALK_BLOCKED')).toEqual([{ canNameActor: false, filters: [] }])

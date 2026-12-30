@@ -5848,6 +5848,18 @@ input PatchbayEarlierTurnsInput {
   keeperName: String!
 }
 
+enum PatchbayExampleInput {
+  FIXED
+  TASK
+  VERDICT
+  WORK
+  GOAL
+  CHECK
+  MEMBER
+  APPROVAL
+  MEMBER_APPROVAL
+}
+
 type PatchbayGoalThroughput {
   linkedGoalIds: [String!]!
 }
@@ -5972,6 +5984,7 @@ type PatchbayOutJack {
   jack: String!
   produced: Boolean!
   signalCases: [PatchbaySignalFields!]!
+  exampleInput: PatchbayExampleInput
 }
 
 type PatchbayOutsideTextRule {

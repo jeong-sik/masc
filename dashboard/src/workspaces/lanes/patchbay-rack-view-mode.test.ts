@@ -132,7 +132,7 @@ describe('보기 and 편집', () => {
     const base = handoffSnapshot()
     const patch = base.patches[0]!
     const from = patch.cables[0]!.fromJack
-    const original = { ...base, outJacks: [{ jack: from, produced: true }] }
+    const original = { ...base, outJacks: [{ jack: from, produced: true, exampleInput: 'verdict' as const }] }
     const next = { current: { ...original, patches: [{ ...patch, revision: 'changed' }] } }
     const rehearse = vi.fn<Rehearse>(async (_, ask) => {
       const sample = { from, actor: null, goal_id: null, effects: [{ kind: 'wake', cables: ['c1'] }] }

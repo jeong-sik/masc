@@ -6,6 +6,7 @@
  * without relying on unsafe wire casts or silent unknown-value fallbacks.
  */
 
+import type { PlanExample } from '../api/patchbay-plan-wire'
 import { declaresGuestList, writerFilterLabel } from './patchbay-writer-filter'
 import { channelFilterLabel, isChannelFilter, NO_CHANNEL_YET, type ChannelNames } from './patchbay-channel-filter'
 import { effectFilterLabel, isEffectFilter } from './patchbay-effect-filter'
@@ -580,6 +581,7 @@ export interface PatchbayOutJack {
   readonly jack: string
   readonly produced: boolean
   readonly signalCases?: readonly SignalFields[]
+  readonly exampleInput?: PlanExample['context'] | null
 }
 
 export interface PatchbayGoalThroughput {

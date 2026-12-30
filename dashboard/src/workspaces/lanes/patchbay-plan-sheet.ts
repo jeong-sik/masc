@@ -16,6 +16,7 @@ import { useDialogWhileMounted } from './patchbay-dialog'
 import { currentPatchEdit, samePatchAuthority } from './patchbay-edit-rights'
 import { createEmptyPatch, nextUniqueSlug, renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import { goalPlan, readCheckedPlan } from './patchbay-plan'
+import type { TrialCatalog } from './patchbay-trial-input'
 import { PlanSelection } from './patchbay-plan-selection'
 import {
   continuation, PlanConversation, revisit, writtenPlan,
@@ -33,7 +34,7 @@ export interface PlanActionProps {
   readonly stored: PatchbayPatch | null
   readonly groups: ReadonlyMap<string, string>
   readonly goals: readonly GoalItem[]
-  readonly keepers: readonly string[]
+  readonly catalog: TrialCatalog
   readonly taken: readonly string[]
   readonly planner: PatchPlanner
   readonly view: NonNullable<PatchbayTransport['viewDraft']>
@@ -304,7 +305,7 @@ function PlanSheet(props: SheetProps) {
         </header>
         ${page === 'selection' && reviewing && runtime ? html`
           <${PlanSelection} plan=${last.change} account=${account} runtimeId=${runtime.id}
-            revision=${origin.revision} groups=${groups} keepers=${props.keepers} goals=${goals}
+            revision=${origin.revision} groups=${groups} catalog=${props.catalog} goals=${goals}
             planner=${planner} view=${props.view} problem=${problem} writing=${!!text.trim()}
             reject=${reject} cancel=${() => show('review')} apply=${apply}
             reuse=${(line: string) => { append(line); show('review') }} />

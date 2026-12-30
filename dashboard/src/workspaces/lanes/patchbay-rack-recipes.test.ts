@@ -28,12 +28,12 @@ function available(withReview = true): PatchbaySnapshot {
   return {
     ...storedWithCable(), templates: shippedPatchTemplates, configuredKeeperNames: ['coordinator', 'auditor'],
     outJacks: [
-      { jack: submit, produced: true, signalCases: [events.submission] },
-      { jack: board, produced: true, signalCases: [events.board] },
-      { jack: outJack('goal:pilot', 'executing'), produced: true, signalCases: [events.goal] },
-      { jack: change, produced: withReview, signalCases: [events.publication] },
-      { jack: outJack('tool:masc_lane_act', 'failed'), produced: true, signalCases: [events.tool] },
-      { jack: outJack('board:requests', 'comment_published'), produced: true, signalCases: [events.board] },
+      { jack: submit, produced: true, exampleInput: 'task', signalCases: [events.submission] },
+      { jack: board, produced: true, exampleInput: 'fixed', signalCases: [events.board] },
+      { jack: outJack('goal:pilot', 'executing'), produced: true, exampleInput: 'fixed', signalCases: [events.goal] },
+      { jack: change, produced: withReview, exampleInput: 'fixed', signalCases: [events.publication] },
+      { jack: outJack('tool:masc_lane_act', 'failed'), produced: true, exampleInput: 'fixed', signalCases: [events.tool] },
+      { jack: outJack('board:requests', 'comment_published'), produced: true, exampleInput: 'fixed', signalCases: [events.board] },
     ],
   }
 }
@@ -380,7 +380,7 @@ describe('choosing work recipes in the rack', () => {
     })
     const transport = { ...makeMockTransport([]), rehearse }
     const initial = available()
-    await mountRack({ ...initial, outJacks: [...initial.outJacks, { jack: stalled, produced: true, signalCases: [events.rejected] }] }, { transport })
+    await mountRack({ ...initial, outJacks: [...initial.outJacks, { jack: stalled, produced: true, exampleInput: 'verdict', signalCases: [events.rejected] }] }, { transport })
     const sheet = await configure('55')
     select('recipe-to-0', 'keeper:auditor')
     click('recipe-include-2')
@@ -712,11 +712,69 @@ describe('choosing work recipes in the rack', () => {
     expect(q('patchbay-unsaved-tag')).toBeNull()
   })
 
+  it('tries a member approval against one Goal without contacting a tool or silently choosing a requester', async () => {
+    authSession.value = makeSignedInSession()
+    const from = outJack('group:builders', 'approval_requested')
+    const initial = available()
+    const snapshot: PatchbaySnapshot = {
+      ...initial, availableTools: ['masc_transition', 'masc_claim'].map(toolName => ({ toolName, category: 'task', outPorts: [] })),
+      groups: initial.groups.map(g => g.id === 'builders'
+        ? { ...g, members: [{ name: 'coordinator', status: 'IDLE' as const }] } : g),
+      outJacks: [...initial.outJacks, { jack: from, produced: true, exampleInput: 'member_approval', signalCases: [events.approval] }],
+    }
+    const rehearse = vi.fn<Rehearse>(async (_, ask) => {
+      const event = { from, actor: 'coordinator', tool_name: 'masc_transition' }
+      return ok(readRehearsal({
+        kind: 'rehearsed', sample: { ...event, goal_id: 'pilot', effects: [{ kind: 'wake', cables: [...ask.cableIds] }] },
+        without_goal: { ...event, goal_id: null, effects: [] },
+      }, ask))
+    })
+    const transport = { ...makeMockTransport([]), rehearse }
+    await mountRack(snapshot, { transport })
+    const sheet = await configure('21')
+    click('recipe-include-1')
+    click('recipe-include-2')
+    select('recipe-to-0', 'keeper:auditor')
+    select('recipe-goal', 'pilot')
+    click('recipe-trial')
+    const member = sheet.getByLabelText<HTMLSelectElement>('승인을 요청한 그룹 멤버')
+    expect([...member.options].map(o => o.value)).toEqual(['', 'coordinator'])
+    expect(q('recipe-trial-run')).toHaveProperty('disabled', true)
+    select('recipe-trial-tool', 'masc_transition')
+    select('recipe-trial-actor', 'coordinator')
+    expect(q('recipe-trial-goal')).toHaveProperty('value', 'pilot')
+    await act(async () => { click('recipe-trial-run') })
+    const ask = rehearse.mock.calls[0]![1]
+    expect(ask.context).toBe('member_approval')
+    expect(ask.sample).toEqual({ from, actor: 'coordinator', toolName: 'masc_transition', goalId: 'pilot' })
+    expect(parse(ask.draftToml).cables).toMatchObject([{ from, to: inJack('keeper:auditor', 'inbox'), when: 'goal:pilot' }])
+    expect(q('recipe-trial-results')?.querySelector('[data-effect="wake"]')).toBeTruthy()
+    expect(q('recipe-trial-results')?.querySelector('[data-effect="outside"]')).toBeTruthy()
+    select('recipe-trial-tool', 'masc_claim')
+    expect(q('recipe-trial-results')).toBeNull()
+    expect(rehearse).toHaveBeenCalledTimes(1)
+    expect(transport.savePatch).not.toHaveBeenCalled()
+  })
+
+  it('requires the very same approval tool on both sides of a comparison', () => {
+    const from = outJack('keeper:coordinator', 'approval_requested')
+    const ask: DraftTrial = {
+      patchId: 'example', draftToml: '', expectedRevision: null, context: 'approval',
+      cableIds: new Set(['audit']), sample: { from, actor: null, goalId: 'pilot', toolName: 'masc_transition' },
+    }
+    const sample = { from, actor: null, tool_name: 'masc_transition', goal_id: 'pilot', effects: [] }
+    const compare = { kind: 'rehearsed', sample, without_goal: { ...sample, goal_id: null } }
+    expect(readRehearsal(compare, ask)).toMatchObject({ withoutGoal: { goalId: null, toolName: 'masc_transition' } })
+    expect(() => readRehearsal({ ...compare, without_goal: { ...compare.without_goal, tool_name: 'masc_claim' } }, ask)).toThrow()
+    expect(() => readRehearsal({ ...compare, sample: { ...sample, tool_name: 'masc_claim' } }, ask)).toThrow()
+    expect(() => readRehearsal({ ...compare, without_goal: null }, ask)).toThrow()
+  })
+
   it('keeps the verdict producer and result across live status updates without inventing a reviewer', async () => {
     authSession.value = makeSignedInSession()
     const first = available()
     const verdict = outJack('domain:verifier', 'verdict_approved')
-    const initial = { ...first, outJacks: [...first.outJacks, { jack: verdict, produced: true, signalCases: [events.accepted] }] }
+    const initial = { ...first, outJacks: [...first.outJacks, { jack: verdict, produced: true, exampleInput: 'verdict' as const, signalCases: [events.accepted] }] }
     const next: { current: PatchbaySnapshot } = { current: initial }
     let finish!: (value: Awaited<ReturnType<Rehearse>>) => void
     const rehearse = vi.fn<Rehearse>().mockImplementation(() => new Promise<Awaited<ReturnType<Rehearse>>>(resolve => { finish = resolve }))
@@ -757,9 +815,9 @@ describe('choosing work recipes in the rack', () => {
     const verifier = (event: string) => outJack('domain:verifier', event)
     const verdicts = [
       { jack: verifier('all'), produced: true, signalCases: [events.accepted, events.rejected] },
-      { jack: verifier('verdict_approved'), produced: true, signalCases: [events.accepted] },
-      { jack: verifier('verdict_rejected'), produced: true, signalCases: [events.rejected] },
-      { jack: verifier('verdict_stopped'), produced: true, signalCases: [events.rejected] },
+      { jack: verifier('verdict_approved'), produced: true, exampleInput: 'verdict' as const, signalCases: [events.accepted] },
+      { jack: verifier('verdict_rejected'), produced: true, exampleInput: 'verdict' as const, signalCases: [events.rejected] },
+      { jack: verifier('verdict_stopped'), produced: true, exampleInput: 'verdict' as const, signalCases: [events.rejected] },
     ]
     const transport = makeMockTransport([])
     await mountRack({ ...first, outJacks: [...first.outJacks, ...verdicts] }, { transport })
@@ -790,7 +848,7 @@ describe('choosing work recipes in the rack', () => {
 
   it('binds each side to its own cable ids and to one event including its producer and goal', () => {
     const ask: DraftTrial = {
-      patchId: 'example', draftToml: '', expectedRevision: 'base', context: 'task',
+      patchId: 'example', draftToml: '', expectedRevision: 'base', context: 'verdict',
       cableIds: new Set(['added']), beforeCableIds: new Set(['removed']),
       sample: { from: 'domain:verifier.out.verdict_rejected', actor: null, producer: 'author', goalId: 'pilot' },
     }

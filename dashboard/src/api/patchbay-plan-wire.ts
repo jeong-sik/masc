@@ -38,9 +38,19 @@ export interface PlanChangeIds {
   readonly removed: readonly string[]
 }
 
+const inputs = ['task', 'verdict', 'work', 'check', 'member', 'goal', 'fixed', 'approval', 'member_approval'] as const
+
 export interface PlanExample {
   readonly from: string
-  readonly context: 'task' | 'work' | 'check' | 'member' | 'goal' | 'fixed'
+  readonly context: typeof inputs[number]
+}
+
+export function acceptsLinkedGoal(input: PlanExample['context'] | undefined): boolean {
+  switch (input) {
+    case 'task': case 'verdict': case 'work': case 'check':
+    case 'approval': case 'member_approval': return true
+    case 'fixed': case 'goal': case 'member': case undefined: return false
+  }
 }
 
 export interface PlanSample {
@@ -48,6 +58,8 @@ export interface PlanSample {
   readonly actor: string | null
   /** The optional submitter of work on a workspace verdict. Its actor stays null. */
   readonly producer?: string
+  /** Simulated approval only. No tool arguments or invocation. */
+  readonly toolName?: string
   readonly goalId: string | null
 }
 
@@ -198,7 +210,7 @@ export function readPlanAnswer(raw: unknown): PlanAnswer {
     evidence: readEvidence(row.evidence),
     examples: rows<PlanExample>(row, 'examples', item => ({
       from: required(item, 'from'),
-      context: choice(['task', 'work', 'check', 'member', 'goal', 'fixed'], required(item, 'context')),
+      context: choice(inputs, required(item, 'context')),
     })),
     sincePrevious: row.since_previous === null ? null : readChanges(expectWireRecord(row.since_previous, context), 'previous'),
     explanation: required(row, 'explanation'),
@@ -219,6 +231,7 @@ function readSample(raw: unknown): TrialResult {
     from: required(trial, 'from'),
     actor: trial.actor === null ? null : required(trial, 'actor'),
     ...('producer' in trial ? { producer: required(trial, 'producer') } : {}),
+    ...('tool_name' in trial ? { toolName: required(trial, 'tool_name') } : {}),
     goalId: trial.goal_id === null ? null : required(trial, 'goal_id'),
     effects: rows(trial, 'effects', effect => ({
       kind: choice(effects, required(effect, 'kind')), cables: ids(effect, 'cables'),
@@ -234,7 +247,8 @@ export function readRehearsal(raw: unknown, request: DraftTrial): Rehearsal {
   const { sample: asked, beforeCableIds } = request
   const read = (value: unknown, goal: string | null, cableIds = request.cableIds) => {
     const trial = readSample(value)
-    if (trial.from !== asked.from || trial.actor !== asked.actor || trial.producer !== asked.producer || trial.goalId !== goal
+    if (trial.from !== asked.from || trial.actor !== asked.actor || trial.producer !== asked.producer
+      || trial.toolName !== asked.toolName || trial.goalId !== goal
       || trial.effects.some(effect => !effect.cables.length || effect.cables.some(id => !cableIds.has(id)))) {
       throw new Error('시험 결과의 사건 또는 연결이 요청한 버전과 다릅니다.')
     }
@@ -245,7 +259,7 @@ export function readRehearsal(raw: unknown, request: DraftTrial): Rehearsal {
     return { kind: 'compared', before: read(row.before, asked.goalId, beforeCableIds), sample: read(row.sample, asked.goalId) }
   }
   if (row.kind !== 'rehearsed' || 'before' in row) throw new Error('이 초안의 시험 결과를 확인할 수 없습니다.')
-  const paired = asked.goalId !== null && (request.context === 'task' || request.context === 'check' || request.context === 'work')
+  const paired = asked.goalId !== null && acceptsLinkedGoal(request.context)
   if (!paired && row.without_goal !== null) throw new Error('요청하지 않은 비교 결과가 있습니다.')
   return { kind: 'rehearsed', sample: read(row.sample, asked.goalId),
     withoutGoal: paired ? read(row.without_goal, null) : null }
@@ -259,7 +273,8 @@ const baseFields = (request: PlanBase) => ({
 const headers = (account: string) => ({ 'X-Masc-Expected-User-Id': account })
 
 const sampleFields = (sample: PlanSample) => ({
-  from: sample.from, actor: sample.actor, ...(sample.producer && { producer: sample.producer }), goal_id: sample.goalId,
+  from: sample.from, actor: sample.actor, ...(sample.producer && { producer: sample.producer }),
+  ...(sample.toolName && { tool_name: sample.toolName }), goal_id: sample.goalId,
 })
 
 export const rehearseDraft: Rehearse = (account, request, signal) => apiMutate('POST', `${path}/rehearse`, {

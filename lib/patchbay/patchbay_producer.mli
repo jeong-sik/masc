@@ -254,8 +254,9 @@ val envelope : t -> Patchbay_signal.trigger_envelope
     a linked Goal. [For_work] identifies whose work the example concerns.
     [For_verdict] can name that producer on the workspace stream. Neither
     takes a Keeper as the authority that decided the verdict.
-    [For_member] uses a group member's end of turn or approval event.
-    An approval has a fictitious tool and no Task.
+    [For_member] uses a group member's end of turn. Approval examples
+    on a Keeper or a group can name a tool and a Goal linked to a
+    fictitious Task. Omitting the Goal creates a request without a Task.
     A schedule needs its actual configured recipient. None runs a tool. *)
 type example =
   | Fixed of t
@@ -265,11 +266,30 @@ type example =
   | For_goal of (goal_id:string -> t)
   | For_check of (keeper_name:string -> goal:string option -> t)
   | For_member of (keeper_name:string -> t)
+  | For_approval of (tool_name:string option -> goal:string option -> t)
+  | For_member_approval of
+      (keeper_name:string -> tool_name:string option -> goal:string option -> t)
   | For_schedule of (keeper_name:string -> t)
 
 val example : Patchbay_first_class.out_jack -> example option
 (** Only a port with an unambiguous sample. Receipts, host-only jacks
     and utility outputs are never synthesized. *)
+
+type example_input =
+  | Fixed_input
+  | Task_input
+  | Verdict_input
+  | Work_input
+  | Goal_input
+  | Check_input
+  | Member_input
+  | Approval_input
+  | Member_approval_input
+
+val all_of_example_input : example_input list
+val example_input : example -> example_input
+val example_input_name : example_input -> string
+(** The input required by the same example used to rehearse a draft. *)
 
 val of_task_work :
   event_id:string ->

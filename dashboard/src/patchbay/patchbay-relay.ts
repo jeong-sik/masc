@@ -552,6 +552,7 @@ const patchbayRelayQuery = graphql`
       outJacks {
         jack
         produced
+        exampleInput
         signalCases {
           canNameActor
           filters
@@ -954,6 +955,21 @@ function mapOutJack(j: { readonly jack: string; readonly produced: boolean }): P
 type RelaySnapshot = PatchbayRelayQuery['response']['patchbay']
 type RelaySignal = RelaySnapshot['outJacks'][number]['signalCases'][number]
 
+function exampleInput(raw: RelaySnapshot['outJacks'][number]['exampleInput']): PatchbayOutJack['exampleInput'] {
+  switch (raw) {
+    case 'TASK': return 'task'
+    case 'VERDICT': return 'verdict'
+    case 'WORK': return 'work'
+    case 'GOAL': return 'goal'
+    case 'CHECK': return 'check'
+    case 'MEMBER': return 'member'
+    case 'APPROVAL': return 'approval'
+    case 'MEMBER_APPROVAL': return 'member_approval'
+    case 'FIXED': return 'fixed'
+    case null: case undefined: case '%future added value': return null
+  }
+}
+
 function mapSignalFilter(field: RelaySignal['filters'][number] | RelaySignal['references'][number]): SignalFilter | null {
   switch (field) {
     case 'TOOL_NAME': return 'tool'
@@ -1279,7 +1295,9 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     refusedTemplates: data.refusedTemplates.map(mapRefused),
     availableTools,
     availableAddons,
-    outJacks: data.outJacks.map(j => ({ ...mapOutJack(j), signalCases: j.signalCases.map(mapSignalFields) })),
+    outJacks: data.outJacks.map(j => ({
+      ...mapOutJack(j), signalCases: j.signalCases.map(mapSignalFields), exampleInput: exampleInput(j.exampleInput),
+    })),
     localSignals: new Map<LocalOutput, readonly SignalFields[]>(data.localSignals.flatMap(({ output, signalCases }) =>
       output === '%future added value' ? [] : [[output, signalCases.map(mapSignalFields)] as const])),
     configuredKeeperNames: [...data.configuredKeeperNames],

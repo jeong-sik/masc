@@ -4,7 +4,7 @@ import { html } from '../../../lib/html'
 import { shortJackLabel } from '../../../patchbay/patchbay-model'
 import { ExampleEvent } from './example-event'
 import type { Ports } from './ports'
-import { contextOf, ServerEvent, trialRoster, type TrialContext, type TrialInputs } from './server-event'
+import { ServerEvent, trialRoster, type TrialContext, type TrialInputs } from './server-event'
 import { TrialReport } from './trial-results'
 import { type Composition, type RecipientField, type Route } from './wiring'
 
@@ -28,11 +28,11 @@ export function Trial(props: TrialProps) {
   const [from, choose] = useState(retry && sources.includes(retry.from) ? retry.from : sources[0]!)
   const header = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => { header.current?.focus() }, [])
-  const context = contextOf(from)
+  const context = ports.examples.get(from)
   const revision = trial.kind === 'server' && props.append ? trial.revision : null
   // A lamp changes every time a Keeper starts or ends a turn. A result
   // records a point in time. Only changes to identities invalidate it.
-  const roster = trialRoster(ports)
+  const roster = trialRoster(ports, context)
   return html`
     <div className="pb-recipe-scroll">
       <div className="pb-recipe-column pb-recipe-trial">
@@ -54,7 +54,7 @@ export function Trial(props: TrialProps) {
               result=${(answer: Rehearsal, inputs: TrialInputs) => html`
                 <${TrialReport} answer=${answer} ports=${ports} composition=${composition}
                   revise=${(field: RecipientField) => props.revise(field, inputs)} />`} />
-          ` : html`<p className="pb-recipe-warn">이 출력만으로는 검사를 시작한 그룹을 알 수 없습니다. 검사 그룹의 출력을 고르세요.</p>`}
+          ` : html`<p className="pb-recipe-warn">서버에서 이 출력의 시험 사건을 제공하지 않습니다. 시험할 수 있는 다른 출력을 고르세요.</p>`}
       </div>
     </div>
   `

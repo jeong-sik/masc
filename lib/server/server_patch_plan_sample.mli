@@ -25,5 +25,5 @@ val preview :
   t -> (Yojson.Safe.t * Yojson.Safe.t, string) result
 (** [Compare] routes the same event on the previous document as its second
     result ([None] is the empty starting point of a new patch). [Rehearsal]
-    repeats a Task, verdict or check without its supplied Goal link. Without
+    repeats a Task, verdict, check or approval with only its Goal link removed. Without
     a second decision the second value is JSON null. *)

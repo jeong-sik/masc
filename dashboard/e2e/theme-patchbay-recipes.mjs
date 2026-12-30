@@ -160,10 +160,20 @@ export async function checkRecipeExample({ page, example, size, capture }) {
 export async function checkRecipeTrial({ page, origin, sheet, size, capture }) {
   const topic = outJack('domain:verifier', 'verdict_stopped')
   const received = []
+  const audits = []
+  const request = outJack('keeper:dawn', 'approval_requested')
   await page.route(url => url.origin === origin && url.pathname === '/api/v1/auth/patch-plans/rehearse', async route => {
     const req = route.request()
     const body = req.postDataJSON()
     const patch = parse(body.draft_toml)
+    if (body.sample.from === request) {
+      const [routeToAudit] = patch.cables
+      audits.push({ body, patch })
+      return route.fulfill({ json: {
+        kind: 'rehearsed', sample: { ...body.sample, effects: [{ kind: 'wake', cables: [routeToAudit.id] }] },
+        without_goal: { ...body.sample, goal_id: null, effects: [] },
+      } })
+    }
     const input = patch.cables.find(c => c.from === outJack('domain:verifier', 'all'))
     const revise = patch.cables.find(c => c.from === outJack('utility:' + patch.utilities[0].id, 'branch:fix'))
     const alert = patch.cables.find(c => c.from === topic)
@@ -253,4 +263,36 @@ export async function checkRecipeTrial({ page, origin, sheet, size, capture }) {
   await page.keyboard.press('Escape')
   await sheet.waitFor({ state: 'detached' })
   console.info('Recipe wizard', size, 'kept choices across editing modes and rehearsed both scoped verdicts')
+
+  await page.getByTestId('pb-recipes-open').click()
+  await control('search').fill('공용 도구 승인 감사')
+  await control('21').click()
+  await control('configure').click()
+  await control('include-1').uncheck()
+  await control('include-2').uncheck()
+  await control('to-0').selectOption('keeper:mist')
+  await control('goal').selectOption('review-chain')
+  await control('trial').click()
+  assert.equal(await control('trial-from').inputValue(), request)
+  assert.equal(await control('trial-actor').count(), 0)
+  assert.equal(await control('trial-tool').inputValue(), '')
+  await control('trial-tool').selectOption('masc_transition')
+  assert.equal(await control('trial-goal').inputValue(), 'review-chain')
+  await control('trial-run').click()
+  await results.locator('[data-effect="outside"]').waitFor()
+  await results.locator('[data-effect="wake"]').waitFor()
+  assert.equal(audits.length, 1)
+  assert.deepEqual(audits[0].body.sample, { from: request, actor: null, tool_name: 'masc_transition', goal_id: 'review-chain' })
+  assert.equal(audits[0].patch.cables.length, 1)
+  assert.equal(audits[0].patch.cables[0].when, 'goal:review-chain')
+  assert.equal(audits[0].patch.cables[0].to, inJack('keeper:mist', 'inbox'))
+  await results.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  assert(await sheet.evaluate(root => [root, ...root.querySelectorAll('.pb-recipe-scroll,.pb-recipe-field,.pb-trial-row,.pb-recipe-actions')]
+    .every(node => node.scrollWidth <= node.clientWidth + 1)), 'Approval trial overflows its controls')
+  await capture(page, size + '-recipes-approval')
+  await control('trial-tool').selectOption('')
+  await results.waitFor({ state: 'detached' })
+  assert.equal(audits.length, 1)
+  await page.keyboard.press('Escape')
+  await sheet.waitFor({ state: 'detached' })
 }

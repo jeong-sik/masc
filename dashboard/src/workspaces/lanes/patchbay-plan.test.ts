@@ -41,7 +41,8 @@ function inputs(ask: PatchPlanner['ask'] = async (_, request) => request.followU
   ? ok({ kind: 'reply', message: '어느 팀에 알릴까요?' }) : ok(proposal)): PlanActionProps {
   return {
     account: signed.accountId, epoch: currentSessionEpoch(), draft: editor, stored: saved, isNew: false,
-    taken: ['work'], groups: new Map(), goals: [], keepers: ['review'], disabled: false, onOpen: vi.fn(), apply: vi.fn(),
+    taken: ['work'], groups: new Map(), goals: [], catalog: { keepers: ['review'], groups: [], tools: ['masc_transition'] },
+    disabled: false, onOpen: vi.fn(), apply: vi.fn(),
     planner: {
       choices: async () => ok([runtime]), ask: vi.fn(ask),
       review: vi.fn(async () => ok({ ...proposal, sample: null })),
@@ -226,7 +227,7 @@ describe('planning a patch', () => {
   it('sends a workspace verdict producer without making that Keeper the reviewer', async () => {
     const from = outJack('domain:verifier', 'verdict_approved')
     const patch = { ...saved, cables: [{ ...cable, fromJack: from }] }
-    const edit: Proposal = { ...proposal, toml: renderPatchToml(patch), examples: [{ from, context: 'task' }] }
+    const edit: Proposal = { ...proposal, toml: renderPatchToml(patch), examples: [{ from, context: 'verdict' }] }
     const props = inputs(async () => ok(edit))
     const review = vi.fn<PatchPlanner['review']>(async (_, request) => ok({
       ...edit, sample: request.sample && { ...request.sample, effects: [{ kind: 'wake' as const, cables: [cable.id] }] },
@@ -249,6 +250,36 @@ describe('planning a patch', () => {
     expect(review.mock.calls[1]?.[1].sample).toEqual({ from, actor: null, goalId: null })
   })
 
+  it('rehearses a personal approval with a named tool, rejecting results for a different tool', async () => {
+    const from = outJack('keeper:review', 'approval_requested')
+    const patch = { ...saved, cables: [{ ...cable, fromJack: from }] }
+    const edit: Proposal = { ...proposal, toml: renderPatchToml(patch), examples: [{ from, context: 'approval' }] }
+    const props = inputs(async () => ok(edit))
+    const review = vi.fn<PatchPlanner['review']>(async (_, request) => ok({
+      ...edit, sample: request.sample && { ...request.sample, effects: [] },
+    }))
+    review.mockResolvedValueOnce(ok({
+      ...edit, sample: { from, actor: null, goalId: null, toolName: 'masc_claim', effects: [] },
+    }))
+    const view = render(h(PatchPlanAction, {
+      ...props, planner: { ...props.planner, review }, view: async () => ok({ kind: 'viewed' as const, patch }),
+    }))
+    await begin(view)
+    const click = (name: string | RegExp) => fireEvent.click(view.getByRole('button', { name }))
+    click(/계획 대조/)
+    click('사건 시험')
+    fireEvent.change(view.getByLabelText('시험할 사건'), { target: { value: from } })
+    expect(view.queryByLabelText('사건 작성자')).toBeNull()
+    fireEvent.change(view.getByLabelText('승인 요청 도구'), { target: { value: 'masc_transition' } })
+    await act(async () => { click('시험하기') })
+    expect(review.mock.calls[0]?.[1].sample).toEqual({ from, actor: null, toolName: 'masc_transition', goalId: null })
+    expect(view.queryByRole('button', { name: '초안에 반영' })).toBeNull()
+    expect(view.getByRole('alert')).toBeTruthy()
+    await act(async () => { click('시험하기') })
+    expect(view.getByRole('region', { name: '가상 사건 결과' }).textContent).toContain('masc_transition')
+    expect(props.apply).not.toHaveBeenCalled()
+  })
+
   it('keeps conditions when repeating a trial but never sends them in a plain check', async () => {
     const props = inputs()
     const review = vi.fn<PatchPlanner['review']>(async (_, request) => ok({
@@ -260,11 +291,11 @@ describe('planning a patch', () => {
     click(/계획 대조/)
     click('사건 시험')
     fireEvent.change(view.getByLabelText('시험할 사건'), { target: { value: cable.fromJack } })
-    fireEvent.change(view.getByLabelText('행위자'), { target: { value: 'review' } })
+    fireEvent.change(view.getByLabelText('사건 작성자'), { target: { value: 'review' } })
     await act(async () => { click('시험하기') })
     expect(review.mock.calls[0]?.[1].sample).toEqual({ from: cable.fromJack, actor: 'review', goalId: null })
     click('다른 사건')
-    expect(view.getByLabelText('행위자')).toHaveProperty('value', 'review')
+    expect(view.getByLabelText('사건 작성자')).toHaveProperty('value', 'review')
     expect(view.queryByRole('button', { name: '초안에 반영' })).toBeNull()
     click('다시 선택')
     expect(review).toHaveBeenCalledTimes(1)

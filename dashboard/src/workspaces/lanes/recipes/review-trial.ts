@@ -7,7 +7,7 @@ import {
 } from '../../../patchbay/patchbay-model'
 import { outcomes } from '../patchbay-trial-outcomes'
 import { indexPorts, sampleBranch, type Ports } from './ports'
-import { contextOf, ServerEvent, trialRoster, type ServerTrial } from './server-event'
+import { ServerEvent, trialRoster, type ServerTrial } from './server-event'
 import './review-trial.css'
 
 export interface ReviewTrialProps {
@@ -70,7 +70,7 @@ export function ReviewTrial({ trial, snapshot, before, draft, baseline }: Review
     const all = ports.verdictSource !== null && wired.has(ports.verdictSource)
     return snapshot.outJacks.flatMap(({ jack, produced }) => {
       if (!produced || (!wired.has(jack) && !(all && sampleBranch(jack, ports) !== null))) return []
-      const context = contextOf(jack)
+      const context = ports.examples.get(jack)
       return context ? [{ jack, context }] : []
     })
   }, [snapshot, ports, before, draft])
@@ -87,7 +87,7 @@ export function ReviewTrial({ trial, snapshot, before, draft, baseline }: Review
         </select>
       </label>
       ${selected && html`
-        <${ServerEvent} key=${JSON.stringify([trial.account, trial.revision, draft.toml, selected.jack, trialRoster(ports)])}
+        <${ServerEvent} key=${JSON.stringify([trial.account, trial.revision, before.toml, draft.toml, selected.jack, trialRoster(ports, selected.context)])}
           trial=${trial} from=${selected.jack} scope="" ports=${ports} context=${selected.context}
           before=${before} patch=${draft} revision=${trial.revision}
           result=${(answer: Rehearsal) => html`

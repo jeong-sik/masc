@@ -401,7 +401,7 @@ export async function checkPatchPlan({ page, origin, mobile, capture }) {
   assert(await trial.isDisabled())
   await source.selectOption(extra.fromJack)
   const fields = sheet.getByRole('region', { name: '가상 사건', exact: true })
-  await fields.getByLabel('행위자').waitFor()
+  await fields.getByLabel('사건 작성자').waitFor()
   await fields.getByLabel('연결된 Goal').waitFor()
   await shot('event', trial)
   if (mobile) {

@@ -126,6 +126,7 @@ export function TrialReport({ answer, composition, ports, revise }: {
   return html`
     <section className="pb-trial-results" aria-label="서버의 경로 판정" data-testid="recipe-trial-results">
       <h4>${shortJackLabel(answer.sample.from, ports.names)} · ${other ? '연결된 목표만 바꾼 결과' : '서버의 경로 판정'}</h4>
+      ${answer.sample.toolName && html`<p>승인 요청 도구 · ${answer.sample.toolName}</p>`}
       ${visible.some(c => !selected(c) && parseOutJack(c.fromJack)?.owner.kind !== 'utility') && html`
         <p className="pb-recipe-warn">같은 사건을 듣는 다른 출력의 연결도 있습니다.</p>
       `}

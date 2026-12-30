@@ -9,6 +9,7 @@ let persist_tool_observations
        Keeper_context_runtime.persist_tool_observation
          ~keeper_name:meta.name
          ~turn_ref
+         ?command_result:detail.command_result
          session
          ~tool_name:
            (Keeper_tool_descriptor_resolution.canonical_tool_name detail.tool_name)

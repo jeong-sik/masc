@@ -150,7 +150,7 @@ let persist_message ~keeper_name ~turn_ref ~source session msg =
              "message json is not an object: %s"
              (Yojson.Safe.to_string json))
 
-let persist_tool_observation ~keeper_name ~turn_ref session ~tool_name
+let persist_tool_observation ~keeper_name ~turn_ref ?command_result session ~tool_name
     ~(outcome : Tool_result.tool_call_outcome) =
   let path = internal_history_path ~session_dir:session.session_dir in
   let fields =
@@ -160,6 +160,12 @@ let persist_tool_observation ~keeper_name ~turn_ref session ~tool_name
     ; (key_tool_name, `String tool_name)
     ; (key_outcome, `String (Tool_result.string_of_tool_call_outcome outcome))
     ]
+  in
+  let fields =
+    match command_result with
+    | Some result when Keeper_command_result.is_command tool_name ->
+      Keeper_command_result.evidence_field result :: fields
+    | Some _ | None -> fields
   in
   append_line ~keeper_name ~turn_ref ~session_dir:session.session_dir
     ~path (line_of_fields fields)

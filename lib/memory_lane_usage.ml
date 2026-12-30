@@ -102,7 +102,7 @@ let record labels ({ visit; receipt } : Slot.live) =
       let group = if status = 429 then Too_many_requests else Other_status in
       let labels = labels @ [ snd (counter coverage); status_label group ] in
       Otel_metric_store.inc_counter Keeper_metrics.(to_string MemoryModelHttpRefusals) ~labels ()
-    | (Http_model | Cli_model), (Some _ | None) -> ()
+    | (Http_model | Cli_model), (None | Some (Slot.Http_status _ | Slot.Client_total _)) -> ()
   in
   match visit.generation_dispatched, transport, visit.usage, receipt with
   | false, _, _, _ -> add Not_dispatched 1

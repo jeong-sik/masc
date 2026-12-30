@@ -123,6 +123,63 @@ def exercise(name,pattern,first,second,issues,matched=True):
         finally:
             server.shutdown();worker.join()
 
+def edges():
+    """Verify the sent picture intervals by decoding all luma samples."""
+    import runpy,itertools
+    measure=runpy.run_path("scripts/radio-aircheck.py")["measure"]
+    policy=runpy.run_path("scripts/lib/radio_programme_limits.py")
+    batch=[]
+    show=out/"frames"
+    show.mkdir()
+    for fps in (30,24,12):
+        source=dict(width=96,height=54,fps=fps,channels=1)
+        for kind,colour,threshold in [("black","black",1),("freeze","blue",2)]:
+            for section in ("end","begin","middle"):
+                for add in (1,0,-1):
+                    n=fps*threshold+add
+                    begin={"end":4*fps-n,"begin":0,"middle":fps//3}[section]
+                    after=begin+n
+                    base=show/f"{kind}-{fps}-{section}-{add}.mp4"
+                    subprocess.run(["ffmpeg","-v","error","-xerror","-nostdin","-filter_threads","1",
+                        "-f","lavfi","-i",f"testsrc2=s=96x54:r={fps}","-f","lavfi","-i","anullsrc=r=48000:cl=mono",
+                        "-vf",f"drawbox=c={colour}:t=fill:enable='between(n,{begin},{after-1})'",
+                        "-c:v","libx264","-threads:v","1","-preset","ultrafast","-qp","0",
+                        "-c:a","aac","-t","4",str(base)],check=True,timeout=15)
+                    for stagger in (0,21):
+                        media=base
+                        if stagger:
+                            media=show/("late-"+base.name)
+                            subprocess.run(["ffmpeg","-v","error","-xerror","-nostdin","-itsoffset",str(stagger/1000),"-i",str(base),
+                                "-i",str(base),"-map","0:v","-map","1:a","-c","copy",str(media)],check=True,timeout=15)
+                        signal=subprocess.check_output(["ffmpeg","-v","error","-xerror","-nostdin","-filter_threads","1","-threads","1",
+                            "-i",str(media),"-map","0:v","-vf","extractplanes=y","-fps_mode","passthrough","-threads:v","1","-f","rawvideo","pipe:1"])
+                        width=96*54
+                        pics=[signal[i:i+width] for i in range(0,len(signal),width)]
+                        groups=[]
+                        index=0
+                        for plane,frames in itertools.groupby(pics):
+                            count=sum(1 for _ in frames)
+                            if (kind=="black" and set(plane)=={16}) or (kind=="freeze" and count>2):
+                                groups.append([index,index+count])
+                            index+=count
+                        assert len(pics)==fps*4 and groups==[[begin,after]],(media,groups,begin,after)
+                        tv=measure(media,4,source,video=True)
+                        start=float(next(r for r in tv["streams"] if r["codec_type"]=="video")["start_time"])
+                        def result(limit):
+                            policy_check=policy["Limits"](None,None,{kind:limit})
+                            return policy["check"](policy_check,{"tv":tv,"radio":{}})["measurements"][0]
+                        row=result(threshold)
+                        equal=result(n/fps) if add>=0 else None
+                        found=row["interval_s"] is not None
+                        correct=(row["outcome"]==("outside" if add>0 else "within"))
+                        duration_ok=abs(row["value"]-(0 if add<0 else n/fps))<.00002
+                        batch.append(dict(media=media.name,kind=kind,fps=fps,begin=begin,after=after,step=add,
+                            stagger=stagger,start=start,section=section,luma=groups,actual=row,equal=equal,
+                            verdict=correct,window=(found==(add>=0)),duration_ok=duration_ok))
+        save("frames.json",batch)
+        print("decoded edges",fps,len(batch),sum(not r["verdict"] for r in batch),sum(not r["window"] for r in batch),flush=True)
+    return batch
+
 if not (source/"output-comparison.json").is_file():
     for key,options in [
         ("wrong-order",["--integrated-lufs","-22","-24"]),("nonfinite",["--max-true-peak-dbtp","nan"]),
@@ -138,6 +195,7 @@ if not (source/"output-comparison.json").is_file():
     exercise("loud","testsrc2",.95,.95,{"integrated_lufs","true_peak_dbtp"})
     exercise("low","testsrc2",.01,.01,{"integrated_lufs"})
     exercise("wrong-track","testsrc2",.1,-.1,set(),False)
+    series=edges()
 baseline=load(source/"recording"/"measurement.json")
 def blocked(key):
     media=baseline[key]
@@ -167,3 +225,5 @@ if (source/"output-comparison.json").is_file():
     copy=load(source/"output-comparison.json")["summary"]
     assert copy["scores_above_094"]==copy["count"]>100 and not copy["render_faults"]
     save("virtual.json",copy)
+else:
+    assert len(series)==108 and all(r["verdict"] and r["window"] and r["duration_ok"] for r in series),[r for r in series if not r["verdict"] or not r["window"] or not r["duration_ok"]][:2]

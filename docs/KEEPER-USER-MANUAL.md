@@ -851,7 +851,7 @@ memory budget.
 | `microvm` + `firecracker` | Linux/KVM. The Keeper owns a sparse ext4 work disk. CPU and memory settings use the microVM defaults. | `none` and `policy` have no virtual NIC. `policy` reaches the Keeper’s CONNECT proxy over vsock. `inherit` requires a dedicated TAP and IPv4 settings. |
 | `microvm` + `nerdctl_kata` | One guest per Keeper with the same CPU/memory settings. The work volume uses the host filesystem's capacity. | `none` and `inherit` are supported. |
 | `microvm` + `microsandbox` | MASC refuses boot because the backend cannot express required isolation flags. See the [microVM runbook](MICROVM-REMOTE-RUNBOOK.md#백엔드별-부팅과-작업-볼륨-계약). | `policy` is refused. |
-| `docker` | Each Keeper reuses a container with matching settings. The workspace defaults are 2 GiB of memory, 128 PIDs, 245760 open files per process and a 256 MiB temporary filesystem. | `none` and `inherit` are supported. MASC refuses `policy` on Docker. |
+| `docker` | Each Keeper reuses a container with matching settings. The workspace defaults are 2 GiB of memory, 128 PIDs, 245760 open files per process and a 256 MiB temporary filesystem. | `none` and `inherit` are supported. On Linux `inherit` is the host's own network (`--network host`), so the container also reaches services that listen only on the host's `127.0.0.1`. MASC refuses `policy` on Docker. |
 | `remote_ssh` | The operator manages the endpoint and its CPU/memory limits. The endpoint defaults to 8 concurrent sessions, shared by every Keeper assigned to it. | Use `inherit` and enforce network policy at the endpoint. Keepers on one endpoint share a Unix account, kernel, `/tmp`, and the endpoint's `write_roots`. The Effect box denies direct access to another Keeper's root. |
 
 Budget memory for the guests and containers that can run together and for the
@@ -1296,19 +1296,28 @@ not completion; the finished work still goes through independent verification.
 
 ## The Gate
 
-Four layers decide whether a tool call waits for a human. They are checked
+Five layers decide whether a tool call waits for a human. They are checked
 from most general to most specific, and any of them can be the reason nothing
 is asking you for approval:
 
 | Layer | Where it lives | Scope |
 |---|---|---|
-| Mode | `gate/mode.json` | The whole runtime |
+| Workspace mode | `gate/mode.json`, `auto_judge` until you change it | Every Keeper: commands, file changes, connector messages and every other Gate request that is not a call to an attached service |
+| External services mode | `gate/external-mode.json`, `manual` until you change it | Every Keeper: calls to a service attached to it, such as GitHub or Jira |
 | Keeper flag | `always_allow` in the Keeper TOML | One Keeper |
 | Keeper approval stance | `.masc/gate/` (`yolo` / `auto`, persisted across restarts), chosen under **대화 중 승인** in the Keeper's settings | One Keeper; held calls surface in TUI **2 Work → Inbox** and the Approval Strip |
 | Standing rule | `gate/always-allowed.json` | One Keeper, one tool, one request shape |
 
 A standing rule records the approval it came from (including rule renewal and expiry updates in the v12 approval store), so a rule that surprises you
 can be traced back to the moment somebody granted it.
+
+The mode follows how a call is made and not what it reaches. `git push` and
+`gh pr merge` in a Keeper's sandbox are commands, so the workspace mode decides
+them, also while the external services mode is `manual`. Under `auto_judge` a
+model reads such a command and approves it, denies it or hands it to a person. For
+a person to answer both, set both modes to `manual`: `/gate mode manual` and
+`/gate external-mode manual` in the TUI, or **승인 방식** in the dashboard's
+Inbox.
 
 Gate is an authorization workflow. It is not a sandbox and not a credential
 boundary.

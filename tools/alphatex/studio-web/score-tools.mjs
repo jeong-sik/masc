@@ -5,6 +5,7 @@ import { barsSelection, selectionSpan } from './proposal-audition.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
 import { keyLabel } from './key-signature.mjs'
 import { closeOnFocusExit } from './menu-place.mjs'
+import { insertKey, takeBeforeKey, takeKey } from './context-menu.mjs'
 
 const choice = (text, value) => new Option(String(text), String(value))
 const clefs = { treble8: '기타 𝄞 8vb', bass8: '베이스 𝄢 8vb', treble: '높은음자리표', bass: '낮은음자리표' }
@@ -76,7 +77,8 @@ export function scoreTools(host, actions) {
         한 마디 안을 끌면 지나간 음이, 마디를 넘겨 끌면 마디가 선택됩니다.
         Shift로 여러 음을 고르고 Esc로 선택을 풉니다.<br>
         ⌘C·X·V는 고른 음이나 마디를 다룹니다. 트랙을 바꿔 붙여도 됩니다.<br>
-        [ 짧게 · ] 길게 · . 점 · T 다음 박까지 잇기 · R 쉼표 · Q 격자 맞춤<br>
+        C 같은 음 되풀이 · + 짧게 · - 길게 · . 점 · L 다음 박까지 잇기 · R 쉼표 · Q 격자 맞춤<br>
+        ${insertKey} 박 끼우기 · ${takeKey} 박 빼기 · ${takeBeforeKey} 앞 박 빼기<br>
         ↑↓ 줄 이동 · Alt+↑↓ 같은 음의 다른 줄 · Space 재생</div>
     </details>`
   const ui = Object.fromEntries([...host.querySelectorAll('[data-tool]')].map(el => [el.dataset.tool, el]))

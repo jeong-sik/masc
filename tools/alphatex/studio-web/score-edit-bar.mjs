@@ -3,6 +3,7 @@ import { keyLabel, signedKeys } from './key-signature.mjs'
 import { activeKeys } from './score-numbered.mjs'
 import { updateControl, writeLabel } from './studio-labels.mjs'
 import { closeOnFocusExit } from './menu-place.mjs'
+import { insertKey, takeKey } from './context-menu.mjs'
 
 const units = [1, 2, 4, 8, 16, 32, 64]
 const meters = ['2/4', '3/4', '4/4', '6/8']
@@ -20,14 +21,19 @@ export function scoreEditBar(host, actions) {
     <span data-edit="original">원본 연주는 그대로 두고 사본에서 고칩니다.</span>
     <button data-tool="convert" title="모든 트랙의 MIDI 연주를 새 곡으로 열고 원본을 남깁니다">편집용 MIDI 사본 만들기</button>
     <div class="ms-group ms-joined" data-edit="notes" role="group" aria-label="고른 음">
-      <button data-edit="shorter" title="길이를 절반으로 ( [ )">짧게</button>
-      <button data-edit="longer" title="길이를 두 배로 ( ] ) · 음 끝을 끌어도 됩니다">길게</button>
+      <button data-edit="shorter" title="길이를 절반으로 ( + · [ )">짧게</button>
+      <button data-edit="longer" title="길이를 두 배로 ( - · ] ) · 음 끝을 끌어도 됩니다">길게</button>
       <button data-edit="dot" title="점을 붙이거나 뗍니다 ( . )">점</button>
-      <button data-edit="hold" title="다음 박까지 붙임줄로 이어서 울립니다 (T)">다음 박까지 잇기</button>
+      <button data-edit="hold" title="다음 박까지 붙임줄로 이어서 울립니다 (L · T)">다음 박까지 잇기</button>
       <button data-edit="rest" title="음을 쉼표로 바꿉니다 (R)">쉼표</button>
       <button data-edit="down" title="반음 내리기 (↓)">반음 ↓</button>
       <button data-edit="up" title="반음 올리기 (↑)">반음 ↑</button>
       <button data-edit="repeat" title="고른 음을 바로 뒤 박부터 한 번 더 넣습니다 (⌘D·Ctrl+D)">음 복제</button>
+    </div>
+    <div class="ms-group ms-joined" data-edit="beat" role="group" aria-label="박">
+      <button data-edit="again" title="방금 넣은 음이나 고른 음을 바로 뒤에 한 번 더 넣습니다 (C)">되풀이</button>
+      <button data-edit="room" title="쉼표를 끼우고 뒤의 음을 밉니다 (${insertKey})">박 끼우기</button>
+      <button data-edit="close" title="박을 빼고 그 마디의 뒤를 당깁니다 (${takeKey})">박 빼기</button>
     </div>
     <div class="ms-group ms-joined" data-edit="bars" role="group" aria-label="고른 마디">
       <button data-edit="before" title="고른 마디 수만큼 빈 마디를 앞에 넣습니다">＋ 앞에</button>
@@ -112,6 +118,7 @@ export function scoreEditBar(host, actions) {
   on('hold', () => actions.command('tie'))
   on('rest', () => actions.command('rest'))
   on('repeat', actions.repeat)
+  for (const name of ['again', 'room', 'close']) on(name, () => actions.command(name))
   on('down', () => actions.transform('transpose', -1))
   on('up', () => actions.transform('transpose', 1))
   on('pasteBetween', actions.pasteBetween)
@@ -246,6 +253,7 @@ export function scoreEditBar(host, actions) {
     updateControl(ui.original, { hidden: writable })
     updateControl(ui.convert, { hidden: canStructure || notes && writable })
     updateControl(ui.notes, { hidden: !notes || !writable })
+    updateControl(ui.beat, { hidden: !notes && !bars || !writable })
     updateControl(ui.hold, { disabled: !next.canTie })
     updateControl(ui.toBars, { hidden: !notes || !range })
     updateControl(ui.pasteBetween, { hidden: copied !== 'bars' })

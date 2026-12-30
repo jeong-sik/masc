@@ -29,6 +29,7 @@ import { scoreLesson, steps } from './score-lesson.mjs'
 import { manual } from './studio-manual.mjs'
 import { fretAt } from './score-fingering.mjs'
 import { noteById, noteCandidates, notesFor, noteInView } from './note-index.mjs'
+import { beatFrom, beatUntil, spanOf, struckAt, struckBefore, struckIn, withoutBeats, withRoom } from './note-beats.mjs'
 import { noteTime } from './roll-readout.mjs'
 import { openMidiScore } from './midi-score.mjs'
 import { currentMidiScore } from './midi-score-source.mjs'
@@ -395,6 +396,18 @@ export function mountStudio(host, bridge) {
     return trackSoundAt(settings, { port: port ?? portAt(t, tick), channel }, tick, t.sound)
   }
   const step = () => rhythmTicks(song.ppq, Number(ui.snap.value), ui.feel.value)
+  // The length of the notes to come, while none is picked.
+  function chooseLength(name) {
+    const before = [ui.snap.value, ui.feel.value]
+    if (name === 'dot') ui.feel.value = ui.feel.value === 'dotted' ? 'straight' : 'dotted'
+    else ui.snap.selectedIndex = clamp(ui.snap.selectedIndex + (name === 'shorter' ? 1 : -1), 0, ui.snap.options.length - 1)
+    if (!step()) {
+      [ui.snap.value, ui.feel.value] = before
+      message('이 파일의 MIDI 해상도에서 정확히 적을 수 없는 길이입니다.')
+    }
+    configureRhythm()
+    drawRoll()
+  }
   function configureRhythm() {
     if (!step()) {
       ui.feel.value = 'straight'
@@ -895,7 +908,9 @@ export function mountStudio(host, bridge) {
     message,
     inspect: inspectNote,
     command: name => name === 'insert' ? ui.insert.click()
-      : editFromRoll({ rest: enterRest, tie: tieNotes, quantize: quantizeNotes, delete: removeNotes }[name]),
+      : editFromRoll({ rest: enterRest, tie: tieNotes, quantize: quantizeNotes, again: repeatBeat, room: insertBeat,
+        delete: () => picked.length ? removeNotes() : removeHere(), deleteBefore: () => picked.length ? removeNotes() : removeBefore(),
+        close: () => removeBeat(), closeBefore: () => removeBeat(!picked.length) }[name]),
     copy: copySelection,
     cut: () => editFromRoll(cutSelection),
     paste: () => editFromRoll(() => pasteNotes()),
@@ -909,6 +924,7 @@ export function mountStudio(host, bridge) {
       if (result !== 'draft_changed') drawRoll()
     },
     lengthen: name => editFromRoll(() => {
+      if (!picked.length) return chooseLength(name)
       const result = resizeNotes(ticks => lengthSteps[name](song.ppq, ticks))
       if (result === 'unchanged') message('이 음은 64분음표보다 짧게 줄일 수 없습니다.')
     }),
@@ -1003,7 +1019,7 @@ export function mountStudio(host, bridge) {
       try {
         const prior = draft
         addNote({ tick: note.tick, pitch: note.pitch, duration: step(), velocity: insertionPoint().velocity }, false, note.string)
-        if (prior !== draft) placeEntry(note.tick + step(), note.pitch, lead()?.velocity ?? 96, note.string)
+        if (prior !== draft) placeEntry(note.tick + step(), note.pitch, lead()?.velocity ?? 96, note.string, true)
       } catch (error) { fail(error) }
     },
     move(ids, by) {
@@ -1366,10 +1382,12 @@ export function mountStudio(host, bridge) {
     message('이 마디는 악보에서 가리킬 수 없습니다. 피아노 롤에서 편집하세요.')
     return false
   }
-  function placeEntry(at, pitch, velocity, string) {
+  // After a note was written the cursor stands behind it. What the keys do next is about that
+  // note, also when another one is already waiting at the cursor.
+  function placeEntry(at, pitch, velocity, string, isBehind = false) {
     if (!addressable(at)) return
     picked = []
-    entry = { tick: at, pitch, velocity, ...(string !== undefined && { string }) }
+    entry = { tick: at, pitch, velocity, isBehind, ...(string !== undefined && { string }) }
     if (!range || at < range.startTick || at >= range.endTick) markRange(selectedTrack, at, at)
     show(at, pitch)
     drawRoll()
@@ -1391,6 +1409,7 @@ export function mountStudio(host, bridge) {
     const n = picked.length === 1 || target && picked.length === 2 && target === second ? first : undefined
     const next = n && target
     if (!next) {
+      if (!picked.length) return holdToCursor()
       if (n && repeatsAtEnd(t, n)) message('같은 높이의 다음 음이 다른 음과 겹치지 않아야 붙임줄을 쓸 수 있습니다.')
       else if (picked.length) resizeNotes((ticks, note) => untilNextBeat(note, at => beatAt(timing, at)))
       return
@@ -1400,6 +1419,23 @@ export function mountStudio(host, bridge) {
     setNotes(t.notes.filter((other) => other !== next).map((other) => (other === n ? joined : other)),
       { tie: { kind: 'tie', id: n.id, nextId: next.id } })
     previewNote(joined)
+  }
+  // The beat that ends at the cursor lasts one step longer, also over a bar line.
+  function holdToCursor() {
+    const here = cursor(), until = here.tick + step()
+    const held = struckBefore(track().notes, here.tick).filter(note => note.tick + note.duration === here.tick)
+    if (!held.length) return message('커서 바로 앞에서 끝나는 음이 없습니다. 이을 음을 고르세요.')
+    if (!addressable(until)) return
+    picked = held.map(note => note.id)
+    // A note that is struck again at the cursor joins the one before it.
+    if (held.length === 1 && tieTarget(draft, track(), held[0])) {
+      entry = null
+      return tieNotes()
+    }
+    let made
+    try { made = resizeNotes((ticks, note) => until - note.tick) === 'draft_changed' }
+    finally { if (!made) picked = [] }
+    if (made) placeEntry(until, here.pitch, here.velocity, here.string, true)
   }
   function repeatsAtEnd(t, n) {
     const end = n.tick + n.duration
@@ -1420,7 +1456,7 @@ export function mountStudio(host, bridge) {
     const positions = notes.flatMap(({ string }, i) => string ? [{ string, id: added[i].id }] : [])
     setNotes([...t.notes, ...added], { positions })
     const last = notes.at(-1)
-    placeEntry(tick + duration, last.pitch, last.velocity, last.string)
+    placeEntry(tick + duration, last.pitch, last.velocity, last.string, true)
     return true
   }
   function addNote(n, advance = false, string) {
@@ -1435,7 +1471,7 @@ export function mountStudio(host, bridge) {
     if (space.kind === 'occupied') {
       if (advance) {
         message(notices())
-        placeEntry(space.end, n.pitch, n.velocity, onSelection ? notation.stringOf(selectedNote.id) : string)
+        placeEntry(space.end, n.pitch, n.velocity, onSelection ? notation.stringOf(selectedNote.id) : string, true)
       } else message('이 위치에서 같은 음이 이미 재생됩니다.')
       return
     }
@@ -1455,7 +1491,7 @@ export function mountStudio(host, bridge) {
     picked = [added.id]
     try { setNotes(notes, { positions: finger ? [finger] : [] }) }
     catch (error) { picked = previous; throw error }
-    if (advance) placeEntry(n.tick + n.duration, n.pitch, n.velocity, string)
+    if (advance) placeEntry(n.tick + n.duration, n.pitch, n.velocity, string, true)
     else entry = null
     previewNote(n)
   }
@@ -1472,12 +1508,16 @@ export function mountStudio(host, bridge) {
     if (result === 'draft_changed' && pushed) message(notices('자리를 내려고 뒤에 있던 음 ' + pushed + '개를 함께 밀었습니다.'))
     return result
   }
-  function applyChanges(pairs, finger) {
-    const t = track(), savedTracks = draft.sourceTie?.tracks ?? song.tracks
+  // A note not saved yet plays on the port in force where it is put.
+  function onPort(t) {
+    const savedTracks = draft.sourceTie?.tracks ?? song.tracks
     const saved = draft.tracks.includes(t) && new Set(savedTracks.find(({ id }) => id === t.id)?.notes.map((n) => n.id))
-    // A note not saved yet plays on the port in force where it is put.
+    return note => saved && !saved.has(note.id) ? { ...note, port: portAt(t, note.tick) } : note
+  }
+  function applyChanges(pairs, finger) {
+    const t = track(), ported = onPort(t)
     const changes = pairs.filter(([note, next]) => fields.some((f) => next[f] !== note[f]))
-      .map(([note, next]) => [note, saved && !saved.has(note.id) ? { ...next, port: portAt(t, next.tick) } : next])
+      .map(([note, next]) => [note, ported(next)])
     if (!changes.length && !finger) return 'unchanged'
     if (!changes.every(([, n]) => Number.isSafeInteger(n.tick + n.duration))) {
       message('음표 끝이 MIDI 틱 범위를 벗어납니다.')
@@ -1565,6 +1605,101 @@ export function mountStudio(host, bridge) {
     // viewport. Bring the keys back first, then keep the readout in view.
     ui.roll.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     roll.reveal()
+  }
+  // Takes notes away, moves them and adds others in one step. `ids` are picked from then on.
+  function rewriteNotes(edits, { ids = picked, positions = [] } = {}) {
+    const t = track(), ported = onPort(t), before = picked
+    const changes = edits.map(([note, next]) => [note, note && next ? ported(next) : next])
+    if (editOverlaps(draft, t, changes)) {
+      message('같은 높이의 음과 겹칩니다. 앞뒤 음의 길이를 확인하세요.')
+      return false
+    }
+    message(notices())
+    const after = new Map(changes.filter(([note]) => note))
+    picked = ids
+    try {
+      setNotes([...t.notes.flatMap(note => after.has(note) ? after.get(note) ?? [] : note),
+        ...changes.filter(([note]) => !note).map(([, next]) => next)], { positions })
+    } catch (error) { picked = before; throw error }
+    return true
+  }
+  // Where the next note goes. A song that was stopped can stand between two ticks.
+  function cursor() {
+    const at = insertionPoint()
+    return { ...at, tick: Math.round(at.tick) }
+  }
+  const barEndAt = at => selectionBar(timing, at, Math.max(maxTick, at + 1))?.endTick
+  // What is picked, or under the cursor, or else was struck last, is struck again right after it or at
+  // the cursor. It takes the place of what is there.
+  function repeatBeat() {
+    if (busy || !track() || sourceOnly()) return
+    const t = track(), here = cursor(), chosen = pickedNotes()
+    const under = chosen.length ? chosen : here.isBehind ? [] : struckAt(t.notes, here.tick)
+    const notes = under.length ? under : struckBefore(t.notes, here.tick)
+    if (!notes.length) return message('되풀이할 음이 앞에 없습니다. 음을 먼저 넣으세요.')
+    const { startTick, endTick } = spanOf(notes), at = under.length ? endTick : here.tick, until = at + endTick - startTick
+    if (!addressable(at)) return
+    const strings = stringsFor(draft.sheet, t), positions = [], own = draft.tracks.includes(t)
+    const added = notes.map(({ id, tick, duration, pitch, velocity, release }) => {
+      const note = newNote(t, { tick: tick - startTick + at, duration, pitch, velocity, ...(own && release && { release }) })
+      if (strings.has(id)) positions.push({ id: note.id, string: strings.get(id) })
+      return note
+    })
+    if (!rewriteNotes([...struckIn(t.notes, at, until).map(note => [note, undefined]), ...added.map(note => [undefined, note])],
+      { ids: chosen.length ? added.map(note => note.id) : [], positions })) return
+    if (chosen.length) {
+      entry = null
+      show(at, added[0].pitch)
+      drawRoll()
+    } else placeEntry(until, here.pitch, here.velocity, here.string, true)
+    previewNote(added.at(-1))
+  }
+  // The cursor on the first picked note, for an edit that leaves it there.
+  function firstPicked() {
+    const [note] = pickedNotes().toSorted((a, b) => a.tick - b.tick)
+    return note ? { tick: note.tick, pitch: note.pitch, velocity: note.velocity, string: notation.stringOf(note.id) } : cursor()
+  }
+  // Puts a rest before what is there, as long as the picked beat or else as one step.
+  function insertBeat() {
+    if (busy || !track() || sourceOnly()) return
+    const { notes } = track(), here = firstPicked(), end = barEndAt(here.tick)
+    if (end === undefined) return void addressable(here.tick)
+    const length = picked.length ? beatFrom(notes, here.tick, end).endTick - here.tick : step()
+    const changes = withRoom(notes, here.tick, length, end)
+    if (!changes.length) return message('이 마디에는 여기부터 쉼표뿐이라 뒤로 밀 음이 없습니다.')
+    if (!rewriteNotes(changes, { ids: [] })) return
+    if (changes.some(([, note]) => note.tick >= end)) message(notices('이 마디에 다 들어가지 않는 음은 다음 마디로 밀었습니다.'))
+    placeEntry(here.tick, here.pitch, here.velocity, here.string)
+  }
+  // Takes out the picked beats, the one at the cursor or the one before it, and closes up the bar.
+  function removeBeat(before = false) {
+    if (busy || !track() || sourceOnly()) return
+    const { notes } = track(), here = firstPicked()
+    const last = pickedNotes().reduce((latest, note) => Math.max(latest, note.tick), here.tick)
+    const span = before ? beatUntil(notes, here.tick, step()) : { startTick: here.tick, endTick: beatFrom(notes, last, barEndAt(last)).endTick }
+    if (span.startTick >= span.endTick) return
+    const end = barEndAt(span.endTick - 1)
+    if (end === undefined) return void addressable(span.startTick)
+    const changes = withoutBeats(notes, span, end)
+    if (changes.length && !rewriteNotes(changes, { ids: [] })) return
+    placeEntry(span.startTick, here.pitch, here.velocity, here.string)
+  }
+  // The note that the cursor is on, or the whole beat when it is on none of them. A rest is left.
+  function removeHere() {
+    if (busy || !track() || sourceOnly()) return
+    const { tick: at, pitch, string } = cursor(), struck = struckAt(track().notes, at)
+    const pointed = struck.filter(note => string === undefined ? note.pitch === pitch : notation.stringOf(note.id) === string)
+    const gone = pointed.length || string !== undefined ? pointed : struck
+    if (gone.length) rewriteNotes(gone.map(note => [note, undefined]))
+  }
+  // Leaves a rest too, and goes back to where the beat began.
+  function removeBefore() {
+    if (busy || !track() || sourceOnly()) return
+    const { notes } = track(), here = cursor(), { startTick, endTick } = beatUntil(notes, here.tick, step())
+    if (startTick >= endTick) return
+    const gone = struckIn(notes, startTick, endTick)
+    if (gone.length && !rewriteNotes(gone.map(note => [note, undefined]))) return
+    placeEntry(startTick, here.pitch, here.velocity, here.string)
   }
   function quantizeNotes() {
     if (busy || !picked.length || sourceOnly()) return
@@ -3050,8 +3185,8 @@ export function mountStudio(host, bridge) {
   listen(ui.play, play)
   listen(ui.stop, () => stop())
   ui.seek.oninput = () => seek(Number(ui.seek.value))
-  ui.loop.title = 'A–B 반복 켜기·끄기 (L) · 피아노 롤 눈금자를 끌어 구간 지정'
-  ui.loop.setAttribute('aria-keyshortcuts', 'L')
+  ui.loop.title = 'A–B 반복 켜기·끄기 (피아노 롤에서 L, 악보에서 고른 곳은 Shift+L) · 피아노 롤 눈금자를 끌어 구간 지정'
+  ui.loop.setAttribute('aria-keyshortcuts', 'L Shift+L')
   ui.seek.onkeydown = () => showSeek(true)
   listen(ui.loop, () => setLoop(loop ? null : bounds()))
   for (const name of ['metronome', 'countIn']) {

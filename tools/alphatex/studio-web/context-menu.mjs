@@ -1,7 +1,13 @@
 // What a right click offers. Every entry presses a button that the Studio has anyway, so
 // it does what that button does and only when the button can, also while it is put away.
-const onMac = /Mac/.test(navigator.platform)
+export const onMac = /Mac/.test(navigator.platform)
 const command = onMac ? '⌘' : 'Ctrl+', shift = onMac ? '⇧' : 'Shift+'
+// A Mac has no Insert key. Control and + insert a beat there, as in Guitar Pro.
+export const insertKey = onMac ? '⌃+' : 'Insert'
+// What a Mac keyboard calls delete is Backspace everywhere else. Together with fn it is Delete.
+export const takeKey = shift + (onMac ? '⌦' : 'Delete'), takeBeforeKey = shift + (onMac ? '⌫' : 'Backspace')
+export const isInsertKey = event => event.key === 'Insert' ? !(event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
+  : onMac && event.ctrlKey && !event.metaKey && !event.altKey && (event.key === '+' || event.key === '=')
 // The menu keeps this far from the edge of the Studio and of the window.
 const besideEdge = 8
 
@@ -20,16 +26,21 @@ const clipboard = [
 const notes = [
   clipboard,
   [
-    entry('길게', '[data-edit=longer]', ']', { score: true }),
-    entry('짧게', '[data-edit=shorter]', '[', { score: true }),
+    entry('길게', '[data-edit=longer]', '-', { score: true }),
+    entry('짧게', '[data-edit=shorter]', '+', { score: true }),
     entry('점', '[data-edit=dot]', '.', { score: true }),
-    entry('다음 박까지 잇기', '[data-edit=hold]', 'T'),
+    entry('다음 박까지 잇기', '[data-edit=hold]', 'L'),
     entry('쉼표로 바꾸기', '[data-edit=rest]', 'R'),
   ],
   [
     entry('반음 올리기', '[data-edit=up]', '↑'),
     entry('반음 내리기', '[data-edit=down]', '↓'),
-    entry('바로 뒤에 한 번 더', '[data-edit=repeat]', command + 'D'),
+  ],
+  [
+    entry('바로 뒤에 한 번 더', '[data-edit=again]', 'C', { score: true }),
+    entry('앞에 빈 박 끼우기', '[data-edit=room]', insertKey, { score: true }),
+    // With a note picked both keys take its beat.
+    entry('박 빼고 뒤를 당기기', '[data-edit=close]', onMac ? takeBeforeKey : takeKey, { score: true }),
   ],
   [
     entry('음표 속성…', '[data-tool=properties]', 'I'),
@@ -63,7 +74,12 @@ const entries = {
   notes,
   bars,
   // A place for a note, in a bar.
-  place: [[entry('여기에 음 넣기', '[data-el=insert]', 'Enter')], ...bars],
+  place: [[
+    entry('여기에 음 넣기', '[data-el=insert]', 'Enter'),
+    entry('앞의 음을 여기에 한 번 더', '[data-edit=again]', 'C', { score: true }),
+    entry('빈 박 끼우기', '[data-edit=room]', insertKey, { score: true }),
+    entry('박 빼고 뒤를 당기기', '[data-edit=close]', takeKey, { score: true }),
+  ], ...bars],
   track: [
     [entry('음소거', '[data-mix=mute]'), entry('솔로', '[data-mix=solo]')],
     [entry('트랙 설정…', '[data-tool=settings]'), entry('트랙 복제', '[data-tool=clone]')],

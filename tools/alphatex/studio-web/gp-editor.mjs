@@ -647,7 +647,8 @@ export function showGpEditor(host, { bridge, zip, bytes, title, profile, positio
     }
     if (event.key === 'F6' && (event.metaKey || event.ctrlKey) && palette.handle(event)) return
     if (ui.compose.contains(event.target) && event.target.closest('input,textarea,select,[contenteditable]')) return
-    if (event.target === ui.paper && (screen.handle(event) || entry.handle(event) || palette.handle(event))) return
+    // On a Mac, Control and + insert a beat. The screen takes the other ways to zoom.
+    if (event.target === ui.paper && (entry.handle(event) || screen.handle(event) || palette.handle(event))) return
     if (key === 'p' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()
       ui.print.click()

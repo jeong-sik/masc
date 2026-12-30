@@ -1,6 +1,7 @@
 import { entryStep, onString, putFret } from './gp-entry-edit.mjs'
 import { showsTab } from './gp-screen.mjs'
 import { keyName } from './piano-roll.mjs'
+import { isInsertKey } from './context-menu.mjs'
 
 const twoDigitWindow = 650
 const address = ['track', 'staff', 'bar', 'voice', 'beat', 'note', 'anchor']
@@ -10,7 +11,8 @@ const commands = ['Insert', 'r', '+', '-', '.', ...erase]
 
 function command(event) {
   const key = keyName(event)
-  if (event.shiftKey && key === 'Delete') return 'removeBeat'
+  if (isInsertKey(event)) return 'Insert'
+  if (event.shiftKey && (key === 'Delete' || key === 'Backspace')) return 'removeBeat'
   if (event.shiftKey && key !== '+' && key !== '_') return null
   if (key === '=') return '+'
   if (key === '_') return '-'
@@ -119,7 +121,7 @@ export function writtenEntry({ archive, position, profile = () => 'score-tab', s
 
   // Called by the editor only while the score surface owns keyboard focus.
   function handle(event) {
-    if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
+    if (event.defaultPrevented || event.isComposing || !isInsertKey(event) && (event.metaKey || event.ctrlKey) || event.altKey ||
         position()?.selected === false) return false
     const target = event.target
     if (target && (!target.closest?.('[data-gp="paper"]')

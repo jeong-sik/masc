@@ -1030,7 +1030,7 @@ let prompt
        then (
          (* Only this frame describes these counts. A cache read from the
             previous frame cannot explain a new input measurement. *)
-         streamed_usage :=
+         let sample =
            { input_tokens = prompt_tokens
            ; output_tokens = completion_tokens
            ; cached_read_tokens = cached_tokens
@@ -1039,7 +1039,9 @@ let prompt
            ; total_tokens
            ; context_used = !last_context_used
            ; context_size = !last_context_size
-           }));
+           }
+         in
+         streamed_usage := at_completion ~streamed:!streamed_usage ~terminal:sample));
     on_event event
   in
   let turn_mcp_server_name =

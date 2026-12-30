@@ -51,9 +51,14 @@ let client_usage_report
       ~position
       (raw : Runtime_acp_usage.usage)
   =
-  Option.map
-    (fun { usage; cache } ->
-      { Keeper_client_usage_report.official_turn
+  let usage_scope = usage_scope_of_driver driver in
+  match measurement ~driver raw with
+  | None -> None
+  | Some { usage; _ }
+    when usage_scope = Runtime_usage_scope.Conversation_cumulative
+         && usage.input_tokens = 0 && usage.output_tokens = 0 -> None
+  | Some { usage; cache } ->
+    Some { Keeper_client_usage_report.official_turn
       ; response_id
       ; model
       ; conversation_id
@@ -63,8 +68,7 @@ let client_usage_report
           Keeper_client_usage_report.Running_count
             (Keeper_client_usage_report.counts_of_usage usage ~reported:cache)
       ; vendor_total_tokens = raw.total_tokens
-      })
-    (measurement ~driver raw)
+      }
 ;;
 
 (* A Muse turn's token counts come from the host's session journal. The ledger

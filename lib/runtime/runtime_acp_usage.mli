@@ -18,7 +18,7 @@ val nonnegative : int option -> int option
 
 val at_completion : streamed:usage -> terminal:usage -> usage
 (** Select one report, without taking a cache split from an older frame.
-    An empty terminal reset does not erase a counted stream report. *)
+    An empty report does not erase an earlier counted stream report. *)
 
 type normalized_usage =
   { input : int option

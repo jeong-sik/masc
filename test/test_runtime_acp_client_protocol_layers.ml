@@ -614,7 +614,18 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
        ; thought_tokens = None
        ; total_tokens = Some 1500
        });
-  check (list (pair int string)) "usage joins the completion hook and identifies the fresh vendor turn"
+  on_acp_event
+    (Runtime_acp_protocol.Usage_updated
+       { used = Some 1500
+       ; size = Some 400000
+       ; prompt_tokens = Some 0
+       ; completion_tokens = Some 0
+       ; cached_tokens = None
+       ; cached_write_tokens = None
+       ; thought_tokens = None
+       ; total_tokens = Some 0
+       });
+  check (list (pair int string)) "a trailing zero does not replace the counted report"
     [8, "acp:sess-stream:1"]
     (List.map (fun (r : Keeper_client_usage_report.t) -> r.official_turn, r.response_id) !usage_reports_rev);
   (* #47538: the update sent no cachedWriteTokens, so the report leaves the
@@ -790,8 +801,11 @@ let test_vibe_session_totals_spend_what_each_prompt_added () =
   in
   check (list (option int)) "the session's first prompt spends its count" [ Some 1000 ]
     (input_deltas first_spent);
+  let empty = vibe ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 0, 0 ] in
+  check int "an empty session total does not propose a new baseline" 0 (List.length empty);
+  let _, cursor = vibe_spend ~cursor empty in
   let second =
-    vibe ~position:Keeper_usage_resolution.Resumed ~turn_count:2 [ 1300, 60; 1600, 80 ]
+    vibe ~position:Keeper_usage_resolution.Resumed ~turn_count:3 [ 1300, 60; 1600, 80 ]
   in
   let alternate_spend = spend ~runtime_id:"alternate-vibe" in
   let alternate_first =

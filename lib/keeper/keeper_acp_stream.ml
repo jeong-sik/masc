@@ -246,6 +246,7 @@ let make_stream_projection
     ; receipts
     }
   in
+  let has_nonzero_usage = ref false in
   let report_usage raw =
     Option.iter
       (fun report ->
@@ -257,7 +258,14 @@ let make_stream_projection
            ~conversation_id:session_id
            ~position
            raw
-         |> Option.iter report)
+         |> Option.iter (fun sample ->
+           match sample.Keeper_client_usage_report.count with
+           | Running_count { input_tokens = 0; output_tokens = 0; _ } ->
+             if not !has_nonzero_usage then report sample
+           | Running_count _ ->
+             has_nonzero_usage := true;
+             report sample
+           | Count_replaced -> report sample))
       on_usage_report
   in
   (* What one report of a call says about the attempt. A call that may have

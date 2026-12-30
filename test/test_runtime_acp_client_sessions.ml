@@ -958,6 +958,11 @@ for line in sys.stdin:
             "update": {"sessionUpdate": "usage_update", "used": 1700, "size": 200000,
                        "_meta": {"promptTokens": 1200, "completionTokens": -1}}
         }})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": sid,
+            "update": {"sessionUpdate": "usage_update", "used": 1700, "size": 200000,
+                       "_meta": {"inputTokens": 0, "outputTokens": 0}}
+        }})
         send({"jsonrpc": "2.0", "id": mid, "result": {
             "stopReason": "end_turn", "usage": {"inputTokens": 1600}
         }})
@@ -1015,7 +1020,7 @@ let test_partial_session_usage_preserves_last_complete_sample () =
           | Ok result ->
             let usage = result.Runtime_acp_client.usage in
             check (list (pair int int)) "only complete nonnegative counts reach the observer"
-              [ (1000, 200); (1100, 210) ] (List.rev !observed_counts);
+              [ (1000, 200); (1100, 210); (0, 0) ] (List.rev !observed_counts);
             check (option int) "input from the frames" (Some 1100) usage.Runtime_acp_usage.input_tokens;
             check (option int) "output from the frames" (Some 210) usage.Runtime_acp_usage.output_tokens;
             check (option int) "latest context occupancy" (Some 1700)

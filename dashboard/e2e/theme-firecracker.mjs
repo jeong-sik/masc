@@ -6,7 +6,7 @@ import { sandboxesFleetFromLegacy } from '../src/test-support/sandboxes-graphql.
 // Confine both transports to this isolated page. The normal terminal
 // renderer, keyboard events and WebSocket protocol still run in the browser.
 export async function terminalFixture(page) {
-  const seen = { opens: [], keys: '', sizes: [], acks: 0, connections: 0 }
+  const seen = { opens: [], keys: '', sizes: [], acks: 0, connections: 0, changed: false }
   await page.routeWebSocket(url => url.pathname === '/api/v1/infra/sandboxes/workspace-pool/terminal', socket => {
     seen.connections++
     socket.onMessage(frame => {
@@ -20,6 +20,7 @@ export async function terminalFixture(page) {
       const request = JSON.parse(frame)
       if (request.type === 'open') {
         seen.opens.push(request)
+        if (seen.changed) return socket.close({ code: 4409, reason: 'changed' })
         socket.send('ready')
         socket.send(Buffer.from('\x1b[32mguest ready\x1b[0m\r\n$ '))
       } else if (request.type === 'resize') {
@@ -106,10 +107,21 @@ async function exerciseTerminal({ page, size, capture, terminal, consoleView, da
   await page.keyboard.press('Enter')
   await dialog.getByText('workspace verified').waitFor()
   assert.equal(terminal.keys, 'pwd\r\x03')
-  await action('터미널 닫기')
-  await dialog.waitFor({ state: 'detached' })
   assert.equal(terminal.connections, 0)
   assert.equal(terminal.opens.length, 1)
+  // A delayed confirmation may race a VM change. Surface the refusal,
+  // return to observation and never replay the previous shell's input.
+  terminal.changed = true
+  await action('직접 입력')
+  await action('이 VM에서 입력 허용')
+  await dialog.getByText(/대상 VM 또는 배정이 변경/).waitFor()
+  await picture('changed')
+  await action('출력 보기로 돌아가기')
+  await dialog.getByText('workspace verified').waitFor()
+  await action('터미널 닫기')
+  await dialog.waitFor({ state: 'detached' })
+  assert.equal(terminal.opens.length, 2)
+  assert.equal(terminal.keys, 'pwd\r\x03')
 }
 
 // Only builder has a declared binding. Researcher's request lineage still
@@ -190,6 +202,7 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
   await choose('dusk')
   await measure(consoleView.locator('.fc-budgets'), 'capacity')
   await search.fill('')
+  await measure(consoleView.getByRole('button', { name: 'builder VM 터미널 열기' }), 'terminal-entry')
   await exerciseTerminal({ page, size, capture, terminal, consoleView, data, builder })
   // No live actions. Simulate a later GET from a different package.
   data.worker.usage = { ...usage, worker_current: false, guests: [], scheduler: null }

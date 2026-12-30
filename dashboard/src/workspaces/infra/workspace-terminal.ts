@@ -35,6 +35,9 @@ function Shell({ target, leave }: { target: Target; leave: () => void }) {
     }
   }, [target])
   const ready = status.kind === 'ready'
+  useEffect(() => {
+    if (status.kind === 'closed') finish.current?.focus()
+  }, [status.kind])
   return html`
     <div className="fc-shell">
       <div className="fc-term-bar">

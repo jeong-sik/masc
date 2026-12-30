@@ -31,7 +31,7 @@ function PracticeLinks({ ids }: { readonly ids: readonly PatchbayPractice[] }) {
   </div>`
 }
 
-function lesson(label: string, id?: '01' | '55') {
+function lesson(label: string, id?: '01' | '55' | '83') {
   return html`<a className="pb-btn" href=${'#' + patchbayCoursePath(id)} target="_blank" rel="noopener noreferrer">${label} ↗</a>`
 }
 

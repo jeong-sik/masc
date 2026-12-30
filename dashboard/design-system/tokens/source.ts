@@ -101,7 +101,7 @@ export const raw: ReadonlyArray<TokenBase> = (() => {
 
   // Candle Brass — domain-only accent (Candle economy / live Hearth / active run)
   out.push(...themeAccent('oklch(0.770 0.135 74)', 'Candle Brass domain accent'))
-  out.push(t('brass-2', 'oklch(0.680 0.125 72)', 'raw', 'color', 'Candle Brass medium'))
+  out.push(t('brass-2', 'oklch(0.735 0.125 72)', 'raw', 'color', 'Candle Brass medium'))
   out.push(t('brass-3', 'oklch(0.560 0.105 70)', 'raw', 'color', 'Candle Brass deep'))
 
   // Disjoint Status Hues (152° ok, 95° warn, 24° err, 238° info, 310° stalled)

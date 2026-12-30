@@ -1,6 +1,6 @@
 /* First-class Webhook cards & inline Patchbay Webhook drawer */
 .pb-strip-card--webhook {
-  border-color: color-mix(in oklch, var(--pb-blue) 45%, var(--pb-hairline-strong));
+  border-color: color-mix(in oklab, var(--pb-blue) 45%, var(--pb-hairline-strong));
 }
 .pb-strip-card--webhook .pb-kicker {
   display: inline-flex;
@@ -66,8 +66,8 @@
   gap: var(--sp-1);
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in oklch, var(--pb-blue) 40%, var(--line-2));
-  background: color-mix(in oklch, var(--pb-blue) 8%, var(--bg-1));
+  border: 1px solid color-mix(in oklab, var(--pb-blue) 40%, var(--line-2));
+  background: color-mix(in oklab, var(--pb-blue) 8%, var(--bg-1));
   color: var(--pb-blue);
   font-size: var(--fs-11);
   font-weight: 600;
@@ -75,7 +75,7 @@
   align-self: flex-start;
 }
 .pb-wh-card-btn:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--pb-blue) 16%, var(--bg-1));
+  background: color-mix(in oklab, var(--pb-blue) 16%, var(--bg-1));
 }
 .pb-wh-card-btn--poke {
   border-color: color-mix(in oklch, var(--ok-fg) 45%, var(--line-2));
@@ -111,7 +111,7 @@
   gap: var(--sp-2);
   padding: var(--sp-3);
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in oklch, var(--pb-blue) 40%, var(--pb-hairline-strong));
+  border: 1px solid color-mix(in oklab, var(--pb-blue) 40%, var(--pb-hairline-strong));
   background: var(--pb-surface);
   box-shadow: 0 8px 24px oklch(0 0 0 / 0.12);
 }
@@ -205,7 +205,7 @@
 }
 .pb-wh-tab[data-active="true"] {
   border-color: var(--pb-blue);
-  background: color-mix(in oklch, var(--pb-blue) 10%, var(--bg-1));
+  background: color-mix(in oklab, var(--pb-blue) 10%, var(--bg-1));
   color: var(--fg-1);
   font-weight: 600;
 }
@@ -217,7 +217,7 @@
   flex-shrink: 0;
   width: 8px;
   height: 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--fg-3);
 }
 .pb-wh-tab-dot[data-tone="ok"] { background: var(--ok-fg); }
@@ -271,6 +271,7 @@
   max-height: 60dvh;
   scroll-padding-bottom: 6rem;
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);

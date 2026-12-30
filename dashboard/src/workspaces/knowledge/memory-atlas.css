@@ -4,7 +4,7 @@
   --atlas-elevated: color-mix(in oklch, var(--fg-1) 3%, var(--atlas-surface));
   --atlas-ink: var(--fg-1);
   --atlas-rule: color-mix(in oklch, var(--fg-1) 18%, var(--atlas-surface));
-  --atlas-blue: color-mix(in oklch, var(--info-fg) 67%, var(--fg-1));
+  --atlas-blue: color-mix(in oklab, var(--info-fg) 67%, var(--fg-1));
   --atlas-lime: color-mix(in oklch, var(--ok-fg) 68%, var(--fg-1));
   --atlas-gold: color-mix(in oklch, var(--brass-1) 70%, var(--fg-1));
   --atlas-pink: color-mix(in oklch, var(--err-fg) 84%, var(--fg-1));

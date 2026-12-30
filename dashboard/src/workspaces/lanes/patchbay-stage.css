@@ -690,7 +690,7 @@
 }
 
 .pb-stage-card--webhook {
-  border-color: color-mix(in oklch, var(--pb-blue) 45%, var(--pb-hairline-strong));
+  border-color: color-mix(in oklab, var(--pb-blue) 45%, var(--pb-hairline-strong));
 }
 
 .pb-stage-wh-meta {

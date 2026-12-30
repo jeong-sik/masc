@@ -216,6 +216,15 @@
   outline-offset: -2px;
 }
 
+:root[data-mobile="true"] .pb-more-btn {
+  height: auto;
+  min-height: var(--mobile-touch-target-min);
+}
+
+:root[data-mobile="true"] .pb-tool-info summary {
+  min-height: var(--mobile-touch-target-min);
+}
+
 .pb-subtle-note,
 .pb-empty-note {
   font-size: var(--fs-12);

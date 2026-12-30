@@ -326,7 +326,7 @@
   .wl-place[data-place="task"] { --x: 16%; }
   .wl-place[data-place="candle"] { --x: 84%; }
   .wl-routes { display: none; }
-  .wl-reading :is(.wl-queue,.wl-digest) button { grid-template-columns: 1fr; gap: var(--sp-0); }
+  .wl-reading :is(.wl-queue,.wl-digest) button { grid-template-columns: minmax(0, 1fr); gap: var(--sp-0); }
   .wl-reading .wl-digest button { min-height: 6.75rem; }
   .wl-results { max-height: 12rem; }
   .wl-world [data-reading="true"] .wl-panorama {

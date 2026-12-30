@@ -48,5 +48,5 @@ a.kp-identity:focus-visible {
 
 .kp-identity-mark[data-state="unreadable"],
 .kp-identity-more[data-unreadable="true"] {
-  color: var(--warn);
+  color: var(--warn-fg);
 }

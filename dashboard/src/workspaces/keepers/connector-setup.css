@@ -106,7 +106,7 @@
   .cs-panel { width: 100%; height: 94dvh; border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
   .cs-groups { gap: 0; font-size: var(--fs-12); justify-content: space-between; }
   .cs-groups button { flex: 1 1 auto; min-width: var(--mobile-touch-target-min); padding-inline: var(--sp-1); }
-  .cs-grid { grid-template-columns: 1fr; }
+  .cs-grid { grid-template-columns: minmax(0, 1fr); }
   .cs-chat { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .cs-search input { font-size: max(16px, var(--fs-16)); }
   .cs-results { padding-bottom: calc(var(--cs-pad) + env(safe-area-inset-bottom)); }

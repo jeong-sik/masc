@@ -72,6 +72,7 @@
   background: color-mix(in oklch, var(--ok-fg) 12%, transparent);
   text-align: center;
   font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
   padding-inline: var(--sp-2);
 }
 .lw-library { display: grid; gap: var(--sp-3); grid-template-columns: minmax(0,1fr); }

@@ -198,7 +198,7 @@
   margin-inline-start: auto;
   padding: var(--sp-0) var(--sp-2);
   border-radius: var(--radius-pill);
-  background: color-mix(in oklch, var(--info-fg) 11%, var(--bg-1));
+  background: color-mix(in oklab, var(--info-fg) 11%, var(--bg-1));
   color: var(--info-fg);
   font-size: var(--fs-12);
   font-weight: 600;

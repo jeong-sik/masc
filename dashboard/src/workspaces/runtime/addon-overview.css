@@ -85,9 +85,9 @@
 }
 .rack[data-view="list"] .rack-module:hover { background: var(--bg-2); }
 .rack[data-view="list"] .rack-module[aria-pressed="true"] {
-  border-color: color-mix(in oklch, var(--info-fg) 35%, var(--line-1));
+  border-color: color-mix(in oklab, var(--info-fg) 35%, var(--line-1));
   box-shadow: inset 3px 0 var(--info-fg);
-  background: color-mix(in oklch, var(--info-fg) 8%, var(--bg-2));
+  background: color-mix(in oklab, var(--info-fg) 8%, var(--bg-2));
 }
 .rack[data-view] .rack-module[aria-pressed="true"] {
   background-image: var(--look-active, none);
@@ -344,7 +344,7 @@ header.la-overview { background: var(--look-watermark, var(--bg-1)); }
 @container lane-details (max-width: 460px) {
   .la-body, .la-fold > summary { padding: var(--sp-3); }
   .la-detail :is(.la-toolbar,.la-admin) button { min-height: 40px; }
-  .la-facts { gap: var(--sp-2); grid-template-columns: 1fr; }
+  .la-facts { gap: var(--sp-2); grid-template-columns: minmax(0, 1fr); }
   .la-facts > div { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); align-items: baseline; }
   .la-facts dd { text-align: right; font-size: var(--fs-14); }
   .la-facts small { grid-column: 1 / -1; }

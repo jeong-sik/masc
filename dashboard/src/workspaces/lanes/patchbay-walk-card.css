@@ -8,7 +8,7 @@
   margin-top: var(--sp-2);
   padding: var(--sp-2);
   border: 1px solid var(--pb-hairline);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--pb-surface-subtle);
   font-size: var(--fs-12);
   color: var(--pb-ink-soft);
@@ -99,7 +99,7 @@
   margin-top: var(--sp-2);
   padding: var(--sp-2);
   border: 1px solid var(--pb-hairline);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--pb-surface-subtle);
   font-size: var(--fs-12);
   color: var(--pb-ink-soft);
@@ -158,7 +158,7 @@
   box-sizing: border-box;
   padding: var(--sp-1) var(--sp-2);
   border: 1px solid var(--pb-hairline);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--pb-surface);
   color: var(--pb-ink);
   font: inherit;

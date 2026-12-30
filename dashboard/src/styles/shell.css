@@ -760,7 +760,7 @@
 }
 
 .ap-fast-strip--ask {
-  background: color-mix(in oklch, var(--info-soft) 50%, var(--bg-1));
+  background: color-mix(in oklab, var(--info-soft) 50%, var(--bg-1));
   border-bottom-color: var(--info-border);
   border-left: 3px solid var(--brass-1);
 }
@@ -1011,7 +1011,7 @@
 }
 
 .ap-rail:focus-within {
-  border-right-color: color-mix(in oklch, var(--focus) 55%, var(--line-2));
+  border-right-color: color-mix(in oklab, var(--focus) 55%, var(--line-2));
 }
 
 .ap-rail :focus-visible {
@@ -2194,7 +2194,7 @@
 }
 
 .ap-card:focus-within {
-  border-color: color-mix(in oklch, var(--focus) 55%, var(--line-2));
+  border-color: color-mix(in oklab, var(--focus) 55%, var(--line-2));
 }
 
 .ap-card-head {

@@ -109,7 +109,7 @@
   transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .conn-panel .conn-check-button:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--info) 18%, var(--bg-1));
+  background: color-mix(in oklab, var(--info) 18%, var(--bg-1));
   border-color: var(--info-border);
 }
 .conn-check-result:empty { display: none; }

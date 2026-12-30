@@ -36,7 +36,7 @@
   padding: var(--sp-0) var(--sp-2);
   border: 0;
   border-radius: var(--radius-sm);
-  background: color-mix(in oklch, var(--info-fg) 14%, var(--bg-1));
+  background: color-mix(in oklab, var(--info-fg) 14%, var(--bg-1));
   color: var(--info-fg);
   font-size: var(--fs-12);
   font-weight: 700;
@@ -67,7 +67,7 @@
 }
 
 .ct-conv-head .ct-conv-svc:hover {
-  background: color-mix(in oklch, var(--ct-svc-tint, var(--info-fg)) 22%, var(--bg-1));
+  background: color-mix(in oklab, var(--ct-svc-tint, var(--info-fg)) 22%, var(--bg-1));
 }
 .ct-conv-head :is(button, a):focus-visible,
 .ct-conversation-toggle:focus-visible {
@@ -102,7 +102,7 @@
 
 .ct-conv-scope[data-scope="thread"] {
   color: var(--info-fg);
-  background: color-mix(in oklch, var(--info-fg) 12%, var(--bg-1));
+  background: color-mix(in oklab, var(--info-fg) 12%, var(--bg-1));
   border-color: color-mix(in oklch, var(--info-fg) 26%, transparent);
 }
 
@@ -235,7 +235,7 @@
 .ct-burst-role {
   padding: 0 var(--sp-2);
   border-radius: var(--radius-sm);
-  background: color-mix(in oklch, var(--info-fg) 15%, var(--bg-1));
+  background: color-mix(in oklab, var(--info-fg) 15%, var(--bg-1));
   color: var(--info-fg);
   font-size: var(--fs-12);
   font-weight: 640;

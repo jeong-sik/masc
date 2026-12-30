@@ -61,7 +61,7 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
 .connector-row :is(.cr-reactions, .cr-files, .cr-more-files) { grid-column: 2 / -1; }
 .connector-row .cr-reactions, .connector-row .cr-labels { display: flex; align-items: center; gap: var(--sp-1); flex-wrap: wrap; }
 .cr-reactions > span, .cr-labels > span {
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: var(--fs-12);
   background: var(--source-soft);
   border: 1px solid color-mix(in oklch, var(--source-color) 18%, transparent);
@@ -86,7 +86,7 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
   height: .55rem;
   align-items: stretch;
   overflow: hidden;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
 }
 .cr-changes i { background: var(--ok-fg); }
 .cr-changes i + i { background: var(--err-fg); }
@@ -120,7 +120,7 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
 }
 .cr-photo-actions { flex-wrap: wrap; }
 .cr-photo-toggle:hover {
-  background: color-mix(in oklch, var(--info-fg) 9%, var(--bg-1));
+  background: color-mix(in oklab, var(--info-fg) 9%, var(--bg-1));
   border-color: currentColor;
 }
 .connector-grid .cr-person + .cr-person { margin-inline-start: var(--sp-2); }

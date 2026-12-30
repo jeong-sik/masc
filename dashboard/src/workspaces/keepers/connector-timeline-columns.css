@@ -155,7 +155,7 @@
 .ct-cell .ct-event-sub .ct-go:last-child { margin-inline-start: auto; }
 .ct-view[data-layout="service"] .ct-cell .ct-service { display: none; }
 .ct-view[data-layout="service"] .ct-cell .ct-operation { font-weight: 650; }
-.ct-grid-events:is(:hover,:focus-within) { background: color-mix(in srgb, var(--info-fg) 2%, transparent); }
+.ct-grid-events:is(:hover,:focus-within) { background: color-mix(in oklch, var(--info-fg) 2%, transparent); }
 .ct-cell .ct-line time { width: auto; font-size: var(--fs-12); }
 .ct-cell .ct-line .ct-service { font-size: var(--fs-14); }
 .ct-cell .ct-content { margin-bottom: var(--sp-2); }
@@ -203,4 +203,12 @@
   .ct-column-info > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ct-controls .ct-density button { font-size: 0; padding-inline: var(--sp-2); gap: 0; }
   .ct-grid-divider div { font-size: var(--fs-11); gap: var(--sp-1); }
+}
+
+:root[data-mobile="true"] .ct-column-info button {
+  min-width: var(--mobile-touch-target-min);
+  min-height: var(--mobile-touch-target-min);
+  width: auto;
+  height: auto;
+  touch-action: manipulation;
 }

@@ -325,7 +325,7 @@
   position: absolute;
   inset-block-start: calc(var(--clip-lane) * var(--clip-height));
   height: var(--clip-height);
-  background: color-mix(in oklch, var(--info-fg) 23%, var(--bg-1));
+  background: color-mix(in oklab, var(--info-fg) 23%, var(--bg-1));
   border-inline-start: 2px solid var(--info-fg);
   border-radius: var(--radius-sm);
   overflow: hidden;

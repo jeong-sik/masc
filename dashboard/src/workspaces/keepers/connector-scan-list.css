@@ -346,7 +346,7 @@ button.cr-status-pill:focus-visible {
   font-size: var(--fs-12);
   padding: var(--sp-0) var(--sp-2);
   border-radius: var(--radius-sm);
-  background: color-mix(in oklch, var(--info-fg) 11%, var(--bg-1));
+  background: color-mix(in oklab, var(--info-fg) 11%, var(--bg-1));
   color: var(--info-fg);
   font-weight: 560;
 }
@@ -466,16 +466,13 @@ button.cr-status-pill:focus-visible {
     grid-row: 1 / 3;
     align-self: center;
   }
-  button.cr-status-pill,
   .cr-scan-person:has(button.cr-avatar) { min-width: var(--mobile-touch-target-min); }
   .cr-scan-ext { min-height: var(--mobile-touch-target-min); }
-  button.cr-status-pill,
   .cr-scan-person button.cr-avatar {
     position: relative;
     overflow: visible;
     touch-action: manipulation;
   }
-  button.cr-status-pill::after,
   .cr-scan-person button.cr-avatar::after {
     content: '';
     position: absolute;
@@ -486,4 +483,22 @@ button.cr-status-pill:focus-visible {
     transform: translate(-50%, -50%);
   }
   .cr-scan-detail { padding: var(--sp-3); }
+}
+
+/* Keep specificity above .connector-grid .cr-status-pill { overflow: hidden } so the 44px hit area is never clipped. */
+:root[data-mobile="true"] :is(button.cr-status-pill, .connector-grid button.cr-status-pill) {
+  position: relative;
+  min-width: var(--mobile-touch-target-min);
+  overflow: visible;
+  touch-action: manipulation;
+}
+
+:root[data-mobile="true"] button.cr-status-pill::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--mobile-touch-target-min));
+  height: max(100%, var(--mobile-touch-target-min));
+  transform: translate(-50%, -50%);
 }

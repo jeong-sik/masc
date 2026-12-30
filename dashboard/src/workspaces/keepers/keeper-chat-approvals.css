@@ -78,7 +78,7 @@
 
 .kp-call-gap {
   margin-inline: var(--sp-1);
-  color: var(--warn);
+  color: var(--warn-fg);
 }
 
 /* The card itself is the request, so its label is for screen readers only. */

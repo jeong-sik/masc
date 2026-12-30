@@ -170,7 +170,7 @@
 
 .kpt-turn-option.is-base {
   border-color: var(--info-border);
-  background: color-mix(in oklch, var(--info-soft) 65%, var(--bg-2));
+  background: color-mix(in oklab, var(--info-soft) 65%, var(--bg-2));
 }
 
 .kpt-turn-option.is-uncaptured {
@@ -647,7 +647,7 @@ summary.kpt-diff-card-head {
 
 .kpt-hunk-head {
   padding: var(--sp-1) var(--sp-2);
-  background: color-mix(in oklch, var(--info-soft) 55%, var(--bg-1));
+  background: color-mix(in oklab, var(--info-soft) 55%, var(--bg-1));
   color: var(--info-fg);
   border-top: 1px solid var(--line-1);
   border-bottom: 1px solid var(--line-1);

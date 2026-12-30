@@ -296,7 +296,7 @@
 }
 
 .pulse-card:focus-within {
-  border-color: color-mix(in oklch, var(--focus) 45%, var(--line-2));
+  border-color: color-mix(in oklab, var(--focus) 45%, var(--line-2));
 }
 
 .pulse-card[data-accent="brass"] {

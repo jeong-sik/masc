@@ -89,7 +89,7 @@
 .pb-book-contents button {
   display: grid;
   width: 100%;
-  grid-template-columns: 2.5em 1fr;
+  grid-template-columns: 2.5em minmax(0, 1fr);
   align-items: center;
   min-height: 44px;
   padding: var(--sp-2);
@@ -221,7 +221,7 @@
   .pb-book-text :is(td, th) { min-width: 6em; }
 }
 @container pb-book (max-width: 260px) {
-  .pb-book-flow { grid-template-columns: 1fr; }
+  .pb-book-flow { grid-template-columns: minmax(0, 1fr); }
   .pb-book-flow li + li::before {
     content: '↓';
     inset-inline-end: auto;
@@ -229,6 +229,11 @@
     height: 1rem;
     line-height: 1;
   }
+}
+
+:root[data-mobile="true"] :is(.pb-manual-sheet > .pb-header-line .pb-btn, .pb-book .pb-btn) {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
 }
 
 @media (forced-colors: active) {

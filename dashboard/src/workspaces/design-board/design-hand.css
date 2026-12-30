@@ -296,7 +296,7 @@ button.db-strap {
   }
 
   .db-why {
-    grid-template-columns: auto 1fr;
+    grid-template-columns: auto minmax(0, 1fr);
   }
 
   .db-straps > .db-strap.db-strap {

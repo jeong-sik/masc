@@ -339,6 +339,7 @@
 
 .kn-kpi-compact {
   font-size: var(--fs-14);
+  font-variant-numeric: tabular-nums;
 }
 
 .kn-textarea--reply {

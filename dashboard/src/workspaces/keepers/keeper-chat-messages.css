@@ -141,7 +141,7 @@
 .kp-msg[data-role="user"] {
   align-self: flex-end;
   border-radius: var(--radius-xl) var(--radius-xl) var(--radius-sm) var(--radius-xl);
-  border-color: color-mix(in oklch, var(--focus) 22%, var(--line-1));
+  border-color: color-mix(in oklab, var(--focus) 22%, var(--line-1));
   --card-fill: var(--card-bg-raised);
 }
 

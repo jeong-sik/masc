@@ -68,6 +68,11 @@
   font-weight: 600;
 }
 
+:root[data-mobile="true"] .pb-neg-btn {
+  height: auto;
+  min-height: var(--mobile-touch-target-min);
+}
+
 .pb-custom-badge {
   display: inline-block;
   vertical-align: middle;

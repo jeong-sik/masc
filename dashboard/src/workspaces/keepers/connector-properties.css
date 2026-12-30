@@ -12,7 +12,7 @@
 }
 .ck-fields > div {
   display: grid;
-  grid-template-columns: minmax(0, 33%) 1fr;
+  grid-template-columns: minmax(0, 33%) minmax(0, 1fr);
   align-items: start;
   border-bottom: 1px solid var(--line-1);
   padding: var(--sp-2) 0;

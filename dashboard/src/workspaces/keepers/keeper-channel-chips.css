@@ -33,5 +33,5 @@
 .kp-channel-mark[data-connection="unavailable"],
 .kp-channel-mark[data-connection="disconnected"],
 .kp-channel-mark[data-connection="stale"] {
-  color: var(--warn);
+  color: var(--warn-fg);
 }

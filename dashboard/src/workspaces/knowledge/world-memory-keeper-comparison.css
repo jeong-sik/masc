@@ -3,10 +3,10 @@
   gap: 0.85rem;
   padding: clamp(0.65rem, 2cqi, 1.35rem);
   margin-top: 0.65rem;
-  border: 1px solid color-mix(in oklch, var(--info-fg) 38%, var(--line-1));
+  border: 1px solid color-mix(in oklab, var(--info-fg) 38%, var(--line-1));
   border-radius: var(--radius-lg);
   background:
-    linear-gradient(118deg, color-mix(in oklch, var(--info-fg) 8%, var(--bg-1)), var(--bg-1) 53%),
+    linear-gradient(118deg, color-mix(in oklab, var(--info-fg) 8%, var(--bg-1)), var(--bg-1) 53%),
     var(--bg-1);
 }
 
@@ -227,7 +227,7 @@
   gap: 0.25rem;
   margin: 0;
   padding: 0.65rem 0.8rem;
-  background: color-mix(in oklch, var(--info-fg) 10%, var(--bg-2));
+  background: color-mix(in oklab, var(--info-fg) 10%, var(--bg-2));
   border-radius: 0.35rem;
   color: var(--fg-2);
   font-size: 0.8rem;
@@ -285,7 +285,7 @@
 
 .wk-direct-entry:hover { background: var(--bg-2); }
 .wk-direct-entry:focus-visible { outline-offset: -2px; }
-.wk-direct-request[open] { background: color-mix(in oklch, var(--info-fg) 8%, var(--bg-2)); }
+.wk-direct-request[open] { background: color-mix(in oklab, var(--info-fg) 8%, var(--bg-2)); }
 .wk-direct-request[open] .wk-direct-entry::after { transform: rotate(225deg); }
 .wk-direct-request[open] .wk-direct-time { color: var(--info-fg); }
 

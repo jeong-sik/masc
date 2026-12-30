@@ -78,7 +78,7 @@
   [data-verdict="waiting"] :is(h2, span) { color: var(--warn-fg); }
   p:is([data-outcome="matched"], [data-outcome="received"], [data-outcome="reply"], [data-outcome="passed"], [data-outcome="moved"]),
   [data-verdict="approve"] :is(h2, span) { color: var(--ok-fg); }
-  .records button { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-2) var(--sp-3); text-align: left; }
+  .records button { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-2) var(--sp-3); text-align: left; }
   .records strong { grid-column: 1 / -1; }
   .records span { text-align: right; }
   .records time { color: var(--fg-3); font-variant-numeric: tabular-nums; }
@@ -117,7 +117,7 @@
     opacity: 1;
   }
   .wiring select { scroll-margin-block: 4rem; }
-  .wiring select:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+  .wiring select:focus { outline: 3px solid var(--focus); outline-offset: 3px; }
   @media (any-pointer: coarse) {
     .wiring .chassis .pb-cable-hit { stroke-width: 44px; }
   }

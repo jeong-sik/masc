@@ -3,7 +3,7 @@ rfc: "a-failed-turn-writes-its-cause-where-the-pulse-counts-it"
 title: "A Failed Turn Writes Its Cause Where the Pulse Counts It"
 status: Draft
 created: 2026-12-19
-updated: 2026-12-19
+updated: 2026-12-30
 author: vincent
 related: []
 ---
@@ -32,7 +32,7 @@ related: []
 |---|---|---|
 | 센다 (자율 턴) | `lib/keeper/keeper_heartbeat_loop_cycle.ml:206` | 턴이 `Error` 로 끝나면 `Turn_failed`. 쉼(`Turn_rested`)은 따로 센다 |
 | 센다 (예외) | `lib/keeper/keeper_heartbeat_loop.ml:661-691` | 삼킨 cycle 예외를 `Turn_failed` 로 센다. decision row 는 쓰지 않는다 |
-| 센다 (대화 턴) | `lib/keeper/keeper_unified_turn_success.ml:685-697` | 성공만 센다. 실패한 대화 요청은 decision row 를 쓰지 않는다(#49984) |
+| 센다 (대화 턴) | `lib/keeper/keeper_unified_turn_success.ml:685-697` | 당시에는 성공만 셌다(#49984). 이후 직접 실행 오류와 휴식을 추가했다(#65264, §5). |
 | 보관 | `lib/keeper/keeper_turn_pulse.ml:1-46` | 30분 칸마다 `ok`·`rested`·`failed` 개수만 메모리에 둔다. 턴 id 는 없다 |
 | 재시작 뒤 | `keeper_turn_pulse.ml:263-269`, `:407-430` | decisions.jsonl 과 회전된 `.1` 의 꼬리(파일마다 4 MiB·10,000줄, `:281-282`)에서 `outcome` 이 `error` 인 `event=turn` 줄을 실패로 다시 센다. 읽지 못한 줄은 세지 않고 버린다(`:272-274`) |
 | 화면 | `dashboard/src/workspaces/pulse/index.ts:618-645` | 실패가 1 이상일 때 `group.failedTurnsInWindow` 를 `<span>` 으로 그린다. title 은 「성공 · 휴식 · 실패」 숫자뿐이다 |
@@ -195,13 +195,13 @@ hard cut 이다. 바뀌기 전에 쓴 row 에는 `rested` 도 `failure_cause` �
 | 해석 못 한 줄 | 세지 않는다 | `unreadableRows` | 엄격 해석 |
 | 꼬리 한도에서 멈춤 | 거기까지만 센다 | 거기까지만, `knownSince` 로 | 파일마다 4 MiB·10,000줄 |
 | 읽을 권한이 없는 Keeper | 칩은 묶음 전체 | `hiddenKeepers` | Keeper 별 read 판정 |
-| 실패한 대화 요청 | 세지 않는다 | 없다 | #49984, 바뀌지 않는다 |
+| 결정 기록을 쓰지 못한 직접 실행 실패 | 실시간 집계에만 남는다 | 없다 | 재시작하면 저장된 행만 복원한다 |
 
 ## 5. 범위 밖
 
 - 구독 만료와 크레딧 부족을 타입으로 나누기. agent_core 가 공급자 문장 말고는 둘을 가르지 못한다. 필요하면 agent_core 분류(`Retry.classify_error`)를 따로 고친다.
 - 삼킨 cycle 예외와 `last_execution` 이 없는 두 길에 decision row 쓰기.
-- 실패한 대화 요청을 칩에 세기.
+- 직접 대화 실행 실패는 후속 변경 #65264에서 포함했다. `keeper_direct_turn_end.ml`에서 실행 오류로 끝난 경우에만 실패 또는 휴식을 기록한다. 같은 결정 기록을 읽는 모델 지표도 실패를 오류율에 반영한다. 승인 대기, 이관, 입력 재시작과 답변 전달 보류는 실행 실패에 더하지 않는다.
 - 분류기 합치기. 원본은 쓰는 자리의 `Agent_core.Error.t` 하나다. 세 분류는 모두 그것에서 따로 나온 값이다.
   - terminal-code `wire`(`code_of_core_error`): 기록·로그 글자.
   - `failure_class`(`failure_class_of_core_error`): 재시도·운영 처리 판단.

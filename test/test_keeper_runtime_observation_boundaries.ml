@@ -494,10 +494,7 @@ let with_default_runtime f =
       | Error detail -> Alcotest.failf "Runtime.init_default failed: %s" detail)
 ;;
 
-(* End one run at the chat failure boundary, then read the live pulse, the
-   failed-turns query and a fresh pulse seeded from the written decision. *)
-let with_chat_error name ~lane_terminal_error ~runtime_attempt_errors ~error
-      ~rested ~cause ~executed_runtime_id check_end =
+let with_direct_run name f =
   let module Pulse = Keeper_turn_pulse in
   Eio_main.run @@ fun env ->
   Masc_test_deps.with_scratch_workspace ~fs:(Eio.Stdenv.fs env) @@ fun config ->
@@ -512,12 +509,78 @@ let with_chat_error name ~lane_terminal_error ~runtime_attempt_errors ~error
       Pulse.reset_for_tests ())
   @@ fun () ->
   let keeper_turn_id = meta.runtime.last_turn_id + 1 in
-  KUF.record_chat_turn_failure ~config ~meta ~keeper_turn_id
-    ~turn_ctx_cell:(Keeper_tool_call_log.create_turn_ctx_cell ())
-    ~observation:
-      (Keeper_world_observation.observe_direct_keeper_msg ~config ~meta ~active_goals:(Ok []))
-    ~latency_ms:5 ~degraded_retry_applied:None ~degraded_retry_deferred:None
-    ~deferred_runtime_lane:None ~lane_terminal_error ~runtime_attempt_errors error;
+  let record_failure ~lane_terminal_error ~runtime_attempt_errors error =
+    KUF.record_chat_turn_failure ~config ~meta ~keeper_turn_id
+      ~turn_ctx_cell:(Keeper_tool_call_log.create_turn_ctx_cell ())
+      ~observation:
+        (Keeper_world_observation.observe_direct_keeper_msg ~config ~meta ~active_goals:(Ok []))
+      ~latency_ms:5 ~degraded_retry_applied:None ~degraded_retry_deferred:None
+      ~deferred_runtime_lane:None ~lane_terminal_error ~runtime_attempt_errors error
+  in
+  let record ~lane_terminal_error ~runtime_attempt_errors error =
+    let outcome = Keeper_request_outcome.of_core_error error in
+    let restored = ref 0 in
+    let closed =
+      Keeper_direct_turn_end.For_testing.close
+        ~record_failure:(record_failure ~lane_terminal_error ~runtime_attempt_errors)
+        ~restore_keepalive:(fun () -> incr restored)
+        { outcome; failed_with = Some error }
+    in
+    Alcotest.(check bool) "the writer preserves the request outcome" true (closed == outcome);
+    Alcotest.(check int) "the closed turn restored its keepalive" 1 !restored
+  in
+  f ~config ~meta ~keeper_turn_id ~record
+;;
+
+let test_failed_decision_write_keeps_the_live_chat_failure () =
+  let name = "chat-write-failure" in
+  with_direct_run name @@ fun ~config ~meta:_ ~keeper_turn_id:_ ~record ->
+  let path = Keeper_types_support.keeper_decision_log_path config name in
+  let failed_writes () =
+    Otel_metric_store.get_metric_value Keeper_metrics.(to_string DecisionAuditFlushFailures)
+      ~labels:[ "keeper", name ] ()
+    |> Option.value ~default:0.
+  in
+  (* A directory at the file path refuses even a privileged writer. *)
+  Fs_compat.mkdir_p path;
+  let before = failed_writes () in
+  record ~lane_terminal_error:None ~runtime_attempt_errors:[] (tls_handshake_internal_error ());
+  Alcotest.(check (float 0.)) "the actual append failed" (before +. 1.) (failed_writes ());
+  match Keeper_turn_pulse.get ~base_path:config.base_path ~keeper_name:name with
+  | Some { slots = [ slot ]; last_answer = None; _ } ->
+    Alcotest.(check int) "one direct run" 1 slot.causes.chat;
+    Alcotest.(check int) "a failed append does not lose the failure" 1 slot.tally.failed
+  | Some _ | None -> Alcotest.fail "expected one live slot after the failed write"
+;;
+
+let test_cancelled_decision_write_propagates_after_counting () =
+  let module Pulse = Keeper_turn_pulse in
+  let base_path = "pulse-cancel" and keeper_name = "cancel-after-write" in
+  Fun.protect ~finally:Pulse.reset_for_tests @@ fun () ->
+  let writes = ref 0 in
+  let append () =
+    incr writes;
+    raise (Eio.Cancel.Cancelled Exit)
+  in
+  (match Pulse.record_direct_decision ~base_path ~keeper_name ~at:1730. Failed ~append with
+   | () -> Alcotest.fail "the writer swallowed cancellation"
+   | exception Eio.Cancel.Cancelled Exit -> ());
+  Alcotest.(check int) "no retry after cancellation" 1 !writes;
+  match Pulse.get ~base_path ~keeper_name with
+  | Some { slots = [ slot ]; last_answer = None; _ } ->
+    Alcotest.(check int) "one direct run" 1 slot.causes.chat;
+    Alcotest.(check int) "the ended turn counts despite cancellation" 1 slot.tally.failed
+  | Some _ | None -> Alcotest.fail "expected one live slot after cancellation"
+;;
+
+(* End one run at the chat failure boundary, then read the live pulse, the
+   failed-turns query and a fresh pulse seeded from the written decision. *)
+let with_chat_error name ~lane_terminal_error ~runtime_attempt_errors ~error
+      ~rested ~cause ~executed_runtime_id check_end =
+  let module Pulse = Keeper_turn_pulse in
+  with_direct_run name @@ fun ~config ~meta ~keeper_turn_id ~record ->
+  let base_path = config.Workspace.base_path in
+  record ~lane_terminal_error ~runtime_attempt_errors error;
   let now = Time_compat.now () in
   let pulse_slot () =
     match Pulse.get ~base_path ~keeper_name:name with
@@ -745,6 +808,13 @@ let test_gate_ending_keeps_the_run_error_when_the_session_is_unreadable () =
   in
   Alcotest.(check bool) "a request handed over is not a failed turn" true
     (Option.is_none failed_with);
+  let restored = ref 0 in
+  let outcome =
+    End.For_testing.close { outcome; failed_with }
+      ~record_failure:(fun _ -> Alcotest.fail "a handoff tried to write a failure decision")
+      ~restore_keepalive:(fun () -> incr restored)
+  in
+  Alcotest.(check int) "the handoff returned to the keepalive" 1 !restored;
   (match outcome with
    | Keeper_request_outcome.Turn_answered { turn_outcome; _ } ->
      Alcotest.(check bool) "a decision left to the next turn hands the request over" true
@@ -1124,6 +1194,12 @@ let () =
         Alcotest.test_case
           "a failed chat turn counts one turn failure" `Quick
           test_failed_chat_turn_counts_one_turn_failure;
+        Alcotest.test_case
+          "a decision log write failure keeps the ended chat in the live pulse" `Quick
+          test_failed_decision_write_keeps_the_live_chat_failure;
+        Alcotest.test_case
+          "cancellation of a direct decision write propagates after counting" `Quick
+          test_cancelled_decision_write_propagates_after_counting;
         Alcotest.test_case
           "a chat turn with an attempted effect keeps the review" `Quick
           (test_fenced_chat_turn_keeps_effect_review

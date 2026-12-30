@@ -169,6 +169,13 @@ let record ~base_path ~keeper_name ~at ?cause outcome =
   update ~base_path ~keeper_name ~at (fun pulse -> add_to_pulse pulse ~at ~cause outcome)
 ;;
 
+let record_direct_decision ~base_path ~keeper_name ~at outcome ~append =
+  (* Cancellation can reach the caller after the writer has committed.
+     Updating the in-memory tally has no suspension point. *)
+  Fun.protect append ~finally:(fun () ->
+    record ~base_path ~keeper_name ~at ~cause:Chat (outcome_of_decision outcome))
+;;
+
 let note_answer ~base_path ~keeper_name ~at ~runtime_id =
   update ~base_path ~keeper_name ~at (fun pulse -> add_answer pulse { at; runtime_id })
 ;;

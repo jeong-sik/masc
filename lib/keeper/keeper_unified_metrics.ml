@@ -27,17 +27,14 @@ let append_decision_record
   match lane with
   | Keeper_execution_outcome.Autonomous _ -> append ()
   | Keeper_execution_outcome.Direct ->
-    (* A direct turn counts once, even if projecting its row fails.
-       The seed reads the same timestamp and outcome from a written row. *)
-    Cancel_safe.observe
-      ~on_exn:(fun exn ->
-        Keeper_turn_helpers.report_keeper_cycle_side_effect_issue
-          ~config ~keeper_name:meta.name ~side_effect:"decision_record" (Printexc.to_string exn))
-      append;
-    Keeper_turn_pulse.record ~base_path:config.base_path ~keeper_name:meta.name
-      ~at ~cause:Keeper_turn_pulse.Chat
-      (Keeper_turn_pulse.outcome_of_decision
-         (Keeper_unified_metrics_decision.outcome_of_turn_end turn_end))
+    Keeper_turn_pulse.record_direct_decision ~base_path:config.base_path ~keeper_name:meta.name
+      ~at (Keeper_unified_metrics_decision.outcome_of_turn_end turn_end)
+      ~append:(fun () ->
+        Cancel_safe.observe
+          ~on_exn:(fun exn ->
+            Keeper_turn_helpers.report_keeper_cycle_side_effect_issue ~config ~keeper_name:meta.name
+              ~side_effect:"decision_record" (Printexc.to_string exn))
+          append)
 ;;
 
 let update_metrics_from_result = Keeper_unified_metrics_result.update_metrics_from_result

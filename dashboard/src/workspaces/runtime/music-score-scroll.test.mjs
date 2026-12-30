@@ -15,7 +15,7 @@ const part = notes => {
   return { track, fretboard, instrument: fretboard.instrument }
 }
 
-function editor(notes = Array.from({ length: bars }, (_, i) => note(i)), width = 550) {
+function editor(notes = Array.from({ length: bars }, (_, i) => note(i)), width = 550, inspector) {
   const song = { id: 'song', ppq: 480, meters: [{ tick: 0, numerator: 4, denominator: 4 }] }
   let state = {
     song, ...part(notes), pages: scorePages(song, bars * ticks, 12), sections: [],
@@ -47,7 +47,7 @@ function editor(notes = Array.from({ length: bars }, (_, i) => note(i)), width =
     place: vi.fn(entry => draw({ picked: new Set(), entry })),
     preview: vi.fn(), move: vi.fn(), insert: vi.fn(), message: vi.fn(), command: vi.fn(),
   }
-  const surface = scoreSurface(host, actions)
+  const surface = scoreSurface(host, actions, inspector)
   onTestFinished(() => {
     surface.destroy()
     host.remove()
@@ -73,22 +73,69 @@ function editor(notes = Array.from({ length: bars }, (_, i) => note(i)), width =
   return { host, actions, surface, draw, hit, press, pointer, center, click, scroll, initial: state }
 }
 
-it('reveals newly visible rows on a height change and paints only the last width after layout', () => {
-  const deliveries = new Set(), frames = new Map()
-  let serial = 0
+function trackSizes() {
+  const deliveries = new Map()
   vi.stubGlobal('ResizeObserver', class {
     constructor(notify) { this.notify = notify }
-    observe() { deliveries.add(this.notify) }
+    observe(node) {
+      if (!deliveries.has(this.notify)) deliveries.set(this.notify, new Set())
+      deliveries.get(this.notify).add(node)
+    }
     disconnect() { deliveries.delete(this.notify) }
   })
+  onTestFinished(() => vi.unstubAllGlobals())
+  function notify(target) {
+    for (const [deliver, nodes] of deliveries) if (nodes.has(target)) deliver([{ target }])
+  }
+  return { deliveries, notify }
+}
+
+it('keeps a picked fret above the controls after the window shrinks and follows the next system', () => {
+  const { notify } = trackSizes()
+  const pane = document.createElement('div'), inspector = document.createElement('div')
+  pane.dataset.el = 'document'
+  pane.append(inspector)
+  let edge = 320
+  const box = vi.spyOn(inspector, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, edge, 390, 55))
+  const { host, hit, click, center, surface } = editor(undefined, 390, inspector)
+  pane.prepend(host)
+  document.body.append(pane)
+  onTestFinished(() => pane.remove())
+  click(hit(0, 'tab'))
+  const fret = () => center(hit(0, 'tab')).y
+  const initial = fret()
+  // The fret remains inside the paper, but the last row now covers it.
+  edge = initial - 20
+  expect(initial).toBeLessThan(host.clientHeight)
+  notify(pane)
+  expect(fret()).toBeGreaterThan(0)
+  expect(fret()).toBeLessThan(edge)
+  // A smaller sheet can leave the same area exposed. Do not move it again.
+  const shown = fret()
+  host.clientHeight = edge + 40
+  notify(host)
+  expect(fret()).toBe(shown)
+  // Following playback across several rows uses the same measured edge.
+  box.mockClear()
+  for (let i = 1; i < 6; i++) {
+    surface.position(i * ticks, true)
+    const y = center(hit(i, 'tab')).y
+    expect(y).toBeGreaterThan(0)
+    expect(y).toBeLessThan(edge)
+  }
+  expect(box).not.toHaveBeenCalled()
+})
+
+it('reveals newly visible rows on a height change and paints only the last width after layout', () => {
+  const { deliveries, notify: resized } = trackSizes(), frames = new Map()
+  let serial = 0
   vi.stubGlobal('requestAnimationFrame', callback => {
     frames.set(++serial, callback)
     return serial
   })
   vi.stubGlobal('cancelAnimationFrame', id => frames.delete(id))
-  onTestFinished(() => vi.unstubAllGlobals())
   const { host, surface, hit } = editor()
-  const notify = () => { for (const deliver of deliveries) deliver() }
+  const notify = () => resized(host)
   const paper = () => host.querySelector('svg')
   const first = paper()
   expect(hit(63)).toBeNull()

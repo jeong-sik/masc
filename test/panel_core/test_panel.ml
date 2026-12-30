@@ -1,113 +1,142 @@
 open Panel_types
 
-let base_group : Panel_policy.panel_group =
-  { Panel_policy.models = [ "a"; "b"; "c" ]
-  ; label = ""
-  ; system_prompt = "panel"
-  ; web_tools = false
-  ; max_output_tokens = None
-  ; timeout_s = None
-  }
+module Graph = Panel_seat_graph
 
-(* validated preset에서 raw preset 필드를 읽는 coercion 단축. *)
-let raw = Panel_policy.Validated_preset.preset
+let graph_model : Graph.model =
+  { order = "same-order"; instructions = "Answer"; web_tools = true;
+    max_output_tokens = Some 1024; timeout_s = Some 4.5 }
 
-let mk_preset ?(panels = [ base_group ]) ?(judge = "j") ?(judge_prompt = "synthesize")
-    ?(judges = []) ?(min_answered = Panel_policy.default_min_answered)
-    (name : string) : Panel_policy.preset =
-  { Panel_policy.name
-  ; panels
-  ; judge = { jmodel = judge; jlabel = ""; jsystem_prompt = judge_prompt;
-              jmax_output_tokens = None; jtimeout_s = None; jweb_tools = false }
-  ; judges
-  ; min_answered
-  }
+let part id kind inputs = { Graph.id; kind; inputs }
+let request = part "request" Graph.Input []
+let output source = part "result" Graph.Output [source]
+let call id source = part id (Graph.Model graph_model) [source]
+let collect id n inputs = part id (Graph.Collect n) inputs
+let compare_call id source = part id (Graph.Compare graph_model) [source]
 
-let test_validated_ok () =
-  match Panel_policy.Validated_preset.of_preset (mk_preset "ok") with
-  | Ok vp ->
-    Alcotest.(check int) "validated preset reads panels via coercion" 1
-      (List.length (raw vp).Panel_policy.panels)
-  | Error _ -> Alcotest.fail "expected Ok for a valid preset"
+let compiled = function
+  | Ok plan -> plan
+  | Error why -> Alcotest.fail (Graph.error_to_string why)
 
-let test_validated_no_panel_models () =
-  let empty_group = { base_group with Panel_policy.models = [] } in
-  match
-    Panel_policy.Validated_preset.of_preset (mk_preset ~panels:[ empty_group ] "empty")
-  with
-  | Error Panel_policy.Validated_preset.No_panel_models -> ()
-  | _ -> Alcotest.fail "expected No_panel_models for zero models"
+let check_graph_error expected steps =
+  let pp fmt why = Format.pp_print_string fmt (Graph.error_to_string why) in
+  match Graph.compile steps with
+  | Ok _ -> Alcotest.failf "expected %a" pp expected
+  | Error actual -> Alcotest.check (Alcotest.testable pp ( = )) "graph error" expected actual
 
-let test_validated_missing_prompt () =
-  let no_prompt = { base_group with Panel_policy.system_prompt = "" } in
-  match Panel_policy.Validated_preset.of_preset (mk_preset ~panels:[ no_prompt ] "np") with
-  | Error Panel_policy.Validated_preset.Missing_prompt -> ()
-  | _ -> Alcotest.fail "expected Missing_prompt for empty system_prompt"
+let wave_ids (plan : Graph.plan) =
+  List.map (List.map (fun (step : Graph.step) -> step.id)) plan.waves
 
-let test_validated_missing_judge () =
-  match Panel_policy.Validated_preset.of_preset (mk_preset ~judge:"" "nj") with
-  | Error Panel_policy.Validated_preset.Missing_judge_model -> ()
-  | _ -> Alcotest.fail "expected Missing_judge_model for empty judge"
+let test_graph_direct_outputs () =
+  let a = call "a" "request" in
+  let gather = collect "all" 1 ["a"] in
+  let check source steps expected =
+    let plan = compiled (Graph.compile (output source :: request :: steps)) in
+    Alcotest.(check string) "output utility id" "result" plan.output_id;
+    Alcotest.(check (list (list string))) "steps run in dependency order"
+      (List.map (fun id -> [id]) expected) (wave_ids plan)
+  in
+  check "a" [a] ["request"; "a"; "result"];
+  check "all" [gather; a] ["request"; "a"; "all"; "result"];
+  check "pick" [compare_call "pick" "all"; a; gather]
+    ["request"; "a"; "all"; "pick"; "result"];
+  check "rewrite" [call "rewrite" "all"; gather; a]
+    ["request"; "a"; "all"; "rewrite"; "result"]
 
-let test_validated_duplicate_panelist () =
-  let g model = { base_group with Panel_policy.models = [ model ] } in
-  match
-    Panel_policy.Validated_preset.of_preset (mk_preset ~panels:[ g "x"; g "x" ] "dup")
-  with
-  | Error (Panel_policy.Validated_preset.Duplicate_panelist "x") -> ()
-  | _ -> Alcotest.fail "expected Duplicate_panelist x for same model no label"
+let test_graph_composition () =
+  let plans =
+    [ output "decision"; request; call "b" "request"; call "a" "request";
+      call "edited" "a"; collect "first" 2 ["edited"; "request"; "b"];
+      compare_call "peer" "first"; call "followup" "peer";
+      collect "second" 2 ["followup"; "peer"]; compare_call "decision" "second" ] in
+  let plan = compiled (Graph.compile plans) in
+  Alcotest.(check (list (list string))) "parallel calls keep their utility ids and declaration order"
+    [ ["request"]; ["b"; "a"]; ["edited"]; ["first"]; ["peer"]; ["followup"];
+      ["second"]; ["decision"]; ["result"] ] (wave_ids plan);
+  let inputs id =
+    List.concat plan.waves
+    |> List.find_map (fun (step : Graph.step) ->
+        if String.equal id step.id then Some step.inputs else None)
+  in
+  Alcotest.(check (option (list string))) "direct sources keep cable order"
+    (Some ["edited"; "request"; "b"]) (inputs "first");
+  Alcotest.(check (option (list string))) "no implicit original request"
+    (Some ["followup"; "peer"]) (inputs "second")
 
-let test_validated_bad_max_output_tokens () =
-  let bad = { base_group with Panel_policy.max_output_tokens = Some 0 } in
-  match Panel_policy.Validated_preset.of_preset (mk_preset ~panels:[ bad ] "mot") with
-  | Error (Panel_policy.Validated_preset.Bad_max_output_tokens 0) -> ()
-  | _ -> Alcotest.fail "expected Bad_max_output_tokens 0"
+let test_graph_disconnected () =
+  let steps =
+    [ part "in" Graph.Input []; part "live" (Graph.Model (Some graph_model)) ["in"];
+      part "draft" (Graph.Model None) ["in"]; part "later" (Graph.Collect 2) ["draft"];
+      output "live" ] in
+  let resolve ~id = function
+    | Some model -> Ok model
+    | None -> Error (Graph.Invalid_declaration id)
+  in
+  let plan = compiled (Graph.compile_with ~resolve steps) in
+  Alcotest.(check (list (list string))) "an unresolved order and a short quorum off the path are inert"
+    [["in"]; ["live"]; ["result"]] (wave_ids plan);
+  let active = [request; call "a" "request"; output "a"] in
+  check_graph_error (Graph.Cycle "loop")
+    (active @ [call "loop" "loop"]);
+  check_graph_error (Graph.Unknown_input { source = "missing"; target = "draft" })
+    (active @ [call "draft" "missing"])
 
-(* --- JOJ 1차 심판 목록 검증 --- *)
+let test_graph_quorum () =
+  let a = call "a" "request" in
+  let b = call "b" "request" in
+  let graph n = [request; a; b; collect "all" n ["a"; "request"]; output "all"] in
+  check_graph_error (Graph.Insufficient_answers { id = "all"; required = 2; available = 1 })
+    (graph 2);
+  Alcotest.(check bool) "zero quorum" true (Result.is_error (Graph.compile (graph 0)));
+  check_graph_error (Graph.Insufficient_answers { id = "last"; required = 2; available = 1 })
+    [request; a; b; collect "all" 2 ["a"; "b"]; compare_call "review" "all";
+     collect "last" 2 ["review"]; output "last"];
+  check_graph_error (Graph.Missing_input "b")
+    [request; a; part "b" (Graph.Model graph_model) [];
+     collect "all" 1 ["a"; "b"]; output "all"]
 
-let base_judge : Panel_policy.judge_spec =
-  { Panel_policy.jmodel = "jm"
-  ; jlabel = ""
-  ; jsystem_prompt = "lens"
-  ; jweb_tools = false
-  ; jmax_output_tokens = None
-    ; jtimeout_s = None
-  }
+let test_graph_endpoints () =
+  let a = call "a" "request" in
+  let live = [request; a; output "a"] in
+  check_graph_error (Graph.Input_count 0) [a; output "a"];
+  check_graph_error (Graph.Input_count 2) (part "extra" Graph.Input [] :: live);
+  check_graph_error (Graph.Output_count 0) [request; a];
+  check_graph_error (Graph.Output_count 2) (part "extra" Graph.Output ["a"] :: live);
+  check_graph_error (Graph.Missing_input "result") [request; a; part "result" Graph.Output []];
+  check_graph_error (Graph.Duplicate_step "a") (a :: live);
+  check_graph_error (Graph.Cycle "a") [request; call "a" "b"; call "b" "a"; output "a"];
+  check_graph_error (Graph.Duplicate_cable { source = "a"; target = "all" })
+    [request; a; collect "all" 2 ["a"; "a"]; output "all"];
+  check_graph_error (Graph.Multiple_inputs "result")
+    [request; a; call "b" "request"; part "result" Graph.Output ["a"; "b"]];
+  check_graph_error (Graph.Multiple_inputs "b")
+    [request; a; part "b" (Graph.Model graph_model) ["a"; "request"]; output "b"]
 
-(* judges=[]면 유효하다: preset 의 [judge] 하나만 쓴다. *)
-let test_validated_judges_empty_ok () =
-  match Panel_policy.Validated_preset.of_preset (mk_preset ~judges:[] "je") with
-  | Ok _ -> ()
-  | Error _ -> Alcotest.fail "empty judges must stay valid"
+let test_graph_connections () =
+  let reject source target steps =
+    check_graph_error (Graph.Invalid_cable { source; target }) steps in
+  let a = call "a" "request" in
+  reject "request" "result" [request; output "request"];
+  reject "a" "review" [request; a; compare_call "review" "a"; output "review"];
+  reject "all" "again"
+    [request; a; collect "all" 1 ["a"]; collect "again" 1 ["all"]; output "again"];
+  reject "a" "request" [part "request" Graph.Input ["a"]; a; output "a"];
+  reject "result" "a" [request; call "a" "result"; output "a"]
 
-(* 두 1차 심판이 같은 lens(다른 model)면 통과; 같은 정체성이면 Duplicate_judge. *)
-let test_validated_judges_ok () =
-  let j m = { base_judge with Panel_policy.jmodel = m } in
-  match Panel_policy.Validated_preset.of_preset (mk_preset ~judges:[ j "a"; j "b" ] "jok") with
-  | Ok _ -> ()
-  | Error _ -> Alcotest.fail "distinct judge models must validate"
-
-let test_validated_judge_prompt_missing () =
-  let no_lens = { base_judge with Panel_policy.jsystem_prompt = "" } in
-  match
-    Panel_policy.Validated_preset.of_preset (mk_preset ~judges:[ base_judge; no_lens ] "jnp")
-  with
-  | Error Panel_policy.Validated_preset.Judge_panel_prompt_missing -> ()
-  | _ -> Alcotest.fail "expected Judge_panel_prompt_missing for empty judge lens"
-
-let test_validated_duplicate_judge () =
-  let j m = { base_judge with Panel_policy.jmodel = m } in
-  match
-    Panel_policy.Validated_preset.of_preset (mk_preset ~judges:[ j "x"; j "x" ] "jdup")
-  with
-  | Error (Panel_policy.Validated_preset.Duplicate_judge "x") -> ()
-  | _ -> Alcotest.fail "expected Duplicate_judge x for same judge identity"
-
-let test_validated_judge_bad_max_output_tokens () =
-  let bad = { base_judge with Panel_policy.jmax_output_tokens = Some (-1) } in
-  match Panel_policy.Validated_preset.of_preset (mk_preset ~judges:[ bad ] "jmot") with
-  | Error (Panel_policy.Validated_preset.Bad_max_output_tokens (-1)) -> ()
-  | _ -> Alcotest.fail "expected Bad_max_output_tokens -1 for judge"
+let test_graph_model_limits () =
+  let reject label settings =
+    let invalid kind source prefix =
+      let steps = request :: prefix @ [part "bad" kind [source]; output "bad"] in
+      Result.is_error (Graph.compile steps) in
+    Alcotest.(check bool) (label ^ " on a model") true
+      (invalid (Graph.Model settings) "request" []);
+    Alcotest.(check bool) (label ^ " on a comparison") true
+      (invalid (Graph.Compare settings) "all" [call "a" "request"; collect "all" 1 ["a"]])
+  in
+  reject "empty order" { graph_model with order = " " };
+  reject "empty prompt" { graph_model with instructions = "" };
+  reject "zero tokens" { graph_model with max_output_tokens = Some 0 };
+  List.iter (fun s -> reject "invalid deadline" { graph_model with timeout_s = Some s })
+    [0.; -0.2; Float.infinity; Float.nan]
 
 let jdecision = Alcotest.testable pp_judge_decision equal_judge_decision
 
@@ -441,19 +470,19 @@ let test_judge_outcome_roundtrip () =
   in
   let nodes =
     [ Synthesized
-        { role = Single
+        { role = Comparison "review"
         ; synthesis = synth (Answer "a")
         ; usage = reported_usage ~input:1 ~output:2 }
     ; Synthesized
-        { role = First "skeptic (claude)"
+        { role = Comparison "skeptic (claude)"
         ; synthesis = synth (Recommend { action = "do"; rationale = "why" })
         ; usage = unreported_usage }
     ; Synthesized
-        { role = First "coverage"
+        { role = Comparison "coverage"
         ; synthesis = synth (Insufficient { missing_for_decision = [ "x" ] })
         ; usage = unreported_usage }
     ; Judge_failed
-        { failed_role = First "evidence"
+        { failed_role = Comparison "evidence"
         ; failure = Provider_error "boom"
         ; usage = reported_usage ~input:9 ~output:10
         }
@@ -466,97 +495,6 @@ let test_judge_outcome_roundtrip () =
         Alcotest.(check bool) "judge_outcome roundtrip" true (equal_judge_outcome o o')
       | Error e -> Alcotest.failf "judge_outcome roundtrip failed: %s" e)
     nodes
-
-(* An empty panel result is objective input absence, not an N-of-M policy. *)
-let test_panels_unavailable_failure () =
-  let reason = No_panel_answers { total = 3 } in
-  let failure : judge_failure = Panels_unavailable reason in
-  Alcotest.(check string) "failure_code tag" "panels_unavailable"
-    (judge_failure_tag failure);
-  Alcotest.(check string) "failure text = rendered skip reason"
-    "deliberation aborted: none of 3 panels returned an answer"
-    (judge_failure_text failure)
-
-(* --- min_answered 런타임 quorum 강제: judge 실행 전 panel 입력 계약 검사 ---
-   orchestrator는 judge dispatch 전에 [judge_skip_reason]을 호출해 미달 시 typed
-   [Panels_unavailable]로 skip한다 (미달 응답을 judge에 넘기는 silent degrade 금지 —
-   quorum은 입력 계약이다). 판정은 순수 함수로 분리해 여기서 exhaustive하게 핀다. *)
-
-let quorum_answered model : panel_outcome =
-  Answered { model; answer = "a"; usage = unreported_usage }
-
-let quorum_failed model : panel_outcome =
-  Failed { failed_model = model; reason = Provider_error "boom"; usage = unreported_usage }
-
-let skip_reason_t = Alcotest.testable pp_skip_reason equal_skip_reason
-
-(* (a) min_answered=2인데 응답 1개 → typed skip (judge 미실행). *)
-let test_quorum_shortfall () =
-  let panel = [ quorum_answered "a"; quorum_failed "b"; quorum_failed "c" ] in
-  Alcotest.(check (option skip_reason_t)) "answered 1 < min_answered 2"
-    (Some (Quorum_shortfall { answered = 1; required = 2 }))
-    (judge_skip_reason ~panel ~min_answered:2)
-
-(* (b) min_answered=2, 응답 2개 → judge 진행 (skip 사유 없음). *)
-let test_quorum_met () =
-  let panel = [ quorum_answered "a"; quorum_answered "b"; quorum_failed "c" ] in
-  Alcotest.(check (option skip_reason_t)) "answered 2 >= min_answered 2" None
-    (judge_skip_reason ~panel ~min_answered:2)
-
-(* (c) 기본값(default_min_answered=1)은 강제 전과 정확히 같은 동작:
-   응답 1개면 judge 실행, 0개면 No_panel_answers. *)
-let test_quorum_default_preserves_current_behavior () =
-  Alcotest.(check (option skip_reason_t)) "1 answered, default -> judge runs" None
-    (judge_skip_reason
-       ~panel:[ quorum_answered "a"; quorum_failed "b" ]
-       ~min_answered:Panel_policy.default_min_answered);
-  Alcotest.(check (option skip_reason_t)) "0 answered, default -> No_panel_answers"
-    (Some (No_panel_answers { total = 2 }))
-    (judge_skip_reason
-       ~panel:[ quorum_failed "a"; quorum_failed "b" ]
-       ~min_answered:Panel_policy.default_min_answered)
-
-(* (d) min_answered=패널 수(3)인데 전원 실패 → 응답 0 = 입력 부재 typed skip.
-   전멸은 정족수 정책이 아니라 objective input absence라 No_panel_answers를 유지한다
-   (위 test_panels_unavailable_failure의 구분과 동일). *)
-let test_quorum_full_panel_all_failed () =
-  let panel = [ quorum_failed "a"; quorum_failed "b"; quorum_failed "c" ] in
-  Alcotest.(check (option skip_reason_t)) "min_answered 3, all failed -> typed skip"
-    (Some (No_panel_answers { total = 3 }))
-    (judge_skip_reason ~panel ~min_answered:3)
-
-(* quorum 미달도 패널-측 사유로 분류된다 — judge 메커니즘 실패로 오귀속하지 않게
-   failure_code는 panels_unavailable을 유지하고 텍스트에 도달/요구 수를 노출한다. *)
-let test_quorum_shortfall_failure_surface () =
-  let failure : judge_failure =
-    Panels_unavailable (Quorum_shortfall { answered = 1; required = 2 })
-  in
-  Alcotest.(check string) "failure_code tag" "panels_unavailable"
-    (judge_failure_tag failure);
-  Alcotest.(check string) "failure text = rendered skip reason"
-    "deliberation aborted: panel quorum not met (1 of 2 required answers)"
-    (judge_failure_text failure)
-
-(* min_answered must be in the policy range 1..total panels (inclusive).
-   base_group has 3 models, so 0 and 4 are rejected; full-panel quorum (3) is allowed. *)
-let test_validated_bad_min_answered () =
-  let check_bad mn label =
-    match Panel_policy.Validated_preset.of_preset (mk_preset ~min_answered:mn label) with
-    | Error (Panel_policy.Validated_preset.Min_answered_below_min got)
-    | Error (Panel_policy.Validated_preset.Min_answered_above_max got) ->
-      Alcotest.(check int) (label ^ " reports value") mn got
-    | _ -> Alcotest.failf "%s: expected min_answered error" label
-  in
-  check_bad 0 "min_answered=0";
-  check_bad 4 "min_answered>panels";
-  (* full-panel quorum is now allowed (3 answered required for 3 panels). *)
-  (match Panel_policy.Validated_preset.of_preset (mk_preset ~min_answered:3 "ok3") with
-   | Ok _ -> ()
-   | Error _ -> Alcotest.fail "min_answered=3 with 3 panels should be Ok");
-  (* in-range stays Ok (3 models, require 2) *)
-  match Panel_policy.Validated_preset.of_preset (mk_preset ~min_answered:2 "ok2") with
-  | Ok _ -> ()
-  | Error _ -> Alcotest.fail "min_answered=2 with 3 panels should be Ok"
 
 let test_deliberation_evidence_roundtrip () =
   let actor = Panel_actor "panel-a" in
@@ -574,7 +512,7 @@ let test_deliberation_evidence_roundtrip () =
   let evidence : Panel_types.deliberation_evidence =
     { question = "Which implementation is sound?"
     ; panel = []
-    ; judge = Error Panel_types.Empty_result
+    ; output = Blocked (Comparison_failed Panel_types.Empty_result)
     ; judges = []
     ; panel_usage = empty_usage
     ; judge_usage = empty_usage
@@ -594,7 +532,7 @@ let test_deliberation_evidence_roundtrip () =
                 }
               ]
           }
-        ; { seat = Judge_seat (First "lens (panel-judge)")
+        ; { seat = Judge_seat (Comparison "lens (panel-judge)")
           ; route = "panel-judge"
           ; answered_by = None
           ; failed_attempts =
@@ -647,20 +585,14 @@ let test_tool_trace_merge_caps_with_explicit_drops () =
 
 let () =
   Alcotest.run "panel_core"
-    [ ( "validated_preset"
-      , [ Alcotest.test_case "ok" `Quick test_validated_ok
-        ; Alcotest.test_case "no_panel_models" `Quick test_validated_no_panel_models
-        ; Alcotest.test_case "missing_prompt" `Quick test_validated_missing_prompt
-        ; Alcotest.test_case "missing_judge" `Quick test_validated_missing_judge
-        ; Alcotest.test_case "duplicate_panelist" `Quick test_validated_duplicate_panelist
-        ; Alcotest.test_case "bad_max_output_tokens" `Quick
-            test_validated_bad_max_output_tokens
-        ; Alcotest.test_case "judges_empty_ok" `Quick test_validated_judges_empty_ok
-        ; Alcotest.test_case "judges_ok" `Quick test_validated_judges_ok
-        ; Alcotest.test_case "judge_prompt_missing" `Quick test_validated_judge_prompt_missing
-        ; Alcotest.test_case "duplicate_judge" `Quick test_validated_duplicate_judge
-        ; Alcotest.test_case "judge_bad_max_output_tokens" `Quick
-            test_validated_judge_bad_max_output_tokens
+    [ ( "model_graph"
+      , [ Alcotest.test_case "direct outputs" `Quick test_graph_direct_outputs
+        ; Alcotest.test_case "compose and retain cable order" `Quick test_graph_composition
+        ; Alcotest.test_case "disconnected drafts" `Quick test_graph_disconnected
+        ; Alcotest.test_case "direct answer quorum" `Quick test_graph_quorum
+        ; Alcotest.test_case "unique endpoints and edges" `Quick test_graph_endpoints
+        ; Alcotest.test_case "allowed connections" `Quick test_graph_connections
+        ; Alcotest.test_case "model and comparison limits" `Quick test_graph_model_limits
         ] )
     ; ( "judge_parse"
       , [ Alcotest.test_case "valid" `Quick test_judge_valid
@@ -693,18 +625,5 @@ let () =
             test_deliberation_evidence_roundtrip
         ; Alcotest.test_case "tool trace cap records drops" `Quick
             test_tool_trace_merge_caps_with_explicit_drops
-        ] )
-    ; ( "panel_guard"
-      , [ Alcotest.test_case "min_answered_range" `Quick test_validated_bad_min_answered
-        ; Alcotest.test_case "panels_unavailable_failure" `Quick
-            test_panels_unavailable_failure
-        ; Alcotest.test_case "quorum_shortfall" `Quick test_quorum_shortfall
-        ; Alcotest.test_case "quorum_met" `Quick test_quorum_met
-        ; Alcotest.test_case "quorum_default_preserves_current_behavior" `Quick
-            test_quorum_default_preserves_current_behavior
-        ; Alcotest.test_case "quorum_full_panel_all_failed" `Quick
-            test_quorum_full_panel_all_failed
-        ; Alcotest.test_case "quorum_shortfall_failure_surface" `Quick
-            test_quorum_shortfall_failure_surface
         ] )
     ]

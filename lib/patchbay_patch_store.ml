@@ -240,28 +240,17 @@ let check_enabled_panel_wiring (patch : Patchbay_toml.patch_doc) =
           Patchbay_panel_wiring.plan ~default_order:snapshot.rs_default_route wiring
           |> Result.map_error Panel_seat_graph.error_to_string
         in
-        let declaration = Panel_policy.Validated_preset.preset plan.preset in
-        let panel_orders =
-          List.concat_map (fun (panel : Panel_policy.panel_group) -> panel.models) plan.panels
+        let unknown_order (step : Panel_seat_graph.step) =
+          match step.kind with
+          | Model model | Compare model ->
+              if List.mem model.order orders then None else Some (step.id, model.order)
+          | Input | Collect _ | Output -> None
         in
-        let connected = List.length panel_orders in
-        let* () =
-          if declaration.min_answered <= connected then Ok ()
-          else
-            Error (Printf.sprintf
-              "패치 %s의 패널 %s는 답이 %d개 필요하지만 입력에서 출력까지 연결된 자리는 %d개입니다."
-              patch.id declaration.name declaration.min_answered connected)
-        in
-        let routes =
-          panel_orders @ List.concat_map
-            (List.map (fun (step : Panel_seat_graph.judge_step) -> step.spec.jmodel))
-            plan.judge_waves
-        in
-        match List.find_opt (fun route -> not (List.mem route orders)) routes with
+        match List.find_map (List.find_map unknown_order) plan.waves with
         | None -> Ok ()
-        | Some name ->
-            Error (Printf.sprintf "패치 %s의 패널 %s에 적힌 모델 순서 %s가 없습니다."
-              patch.id declaration.name name)
+        | Some (id, name) ->
+            Error (Printf.sprintf "패치 %s의 패널 %s에서 %s에 지정한 모델 순서 %s가 없습니다."
+              patch.id (Patchbay_first_class.slug_to_string preset) id name)
       in
       List.fold_left (fun result preset -> Result.bind result (fun () -> check preset)) (Ok ()) presets
 

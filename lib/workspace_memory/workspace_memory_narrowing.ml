@@ -55,6 +55,7 @@ type item =
 (* The ordinal is the position of a remaining group in this pass. It is
    neither a retry count nor a model ranking. *)
 type prior_input = Unaffected | Awaiting of int | Needs_recheck
+type quiet_turn = With_pool | Resume of prior_input
 module Groups = Map.Make (Int)
 
 type memory =
@@ -63,7 +64,7 @@ type memory =
   ; revision : unit ref
   ; places : item Fact_map.t
   ; refused : Slot_set.t Fact_map.t
-  ; quiet : Fact_set.t
+  ; quiet : quiet_turn Fact_map.t
   ; interrupted : prior_input Fact_map.t
   ; kept_size : Request.size
   }
@@ -95,7 +96,7 @@ let empty generation ~slots =
   ; revision = ref ()
   ; places = Fact_map.empty
   ; refused = Fact_map.empty
-  ; quiet = Fact_set.empty
+  ; quiet = Fact_map.empty
   ; interrupted = Fact_map.empty
   ; kept_size = Request.Fill_frame
   }
@@ -148,7 +149,7 @@ let set_aside memory =
 ;;
 
 let waiting memory =
-  not (Fact_set.is_empty memory.quiet) || Fact_map.exists (fun _ item -> waits memory item.group) memory.places
+  not (Fact_map.is_empty memory.quiet) || Fact_map.exists (fun _ item -> waits memory item.group) memory.places
 ;;
 
 let same_generation left right =
@@ -242,10 +243,19 @@ let retain memory pending_set ~unavailable =
       memory.places
       Fact_map.empty
   in
+  (* A commit observes quiet subjects but cannot ask them. Transfer
+     their turns to the waiting entries before retiring this observation.
+     An actual walk removes the entry, even if it hears silence again. *)
+  let quiet = Fact_map.filter_map (fun fact prior ->
+    if not (still fact) then None
+    else match Fact_map.find_opt fact memory.interrupted with
+      | None -> Some prior
+      | Some turn -> Some (Resume turn)) memory.quiet
+  in
   { memory with
     places
   ; refused = Fact_map.filter (fun fact _ -> still fact) memory.refused
-  ; quiet = Fact_set.filter still memory.quiet
+  ; quiet
   ; interrupted = Fact_map.empty
   }
 ;;
@@ -270,6 +280,26 @@ let in_tick_order places =
   else places
 ;;
 
+(* When a tick follows a withdrawal directly the ordinary grouping already
+   covers the selection. After intervening commits recover just the quiet
+   subjects whose turns still compete with a changed subject. *)
+let pool_items ~wake ~quiet ~interrupted ~pending ~unavailable pool =
+  let offer interrupted = fresh_items ~interrupted ~pending ~unavailable in
+  match wake with
+  | Commit -> offer interrupted pool
+  | Tick ->
+    let held = Fact_map.filter_map (fun fact -> function
+      | Resume turn when Fact_set.mem fact pending && not (Fact_map.mem fact interrupted) -> Some turn
+      | With_pool | Resume _ -> None) quiet
+    in
+    if Fact_map.exists (fun _ state -> state = Needs_recheck) held
+       && Fact_map.exists (fun _ state -> state <> Needs_recheck) held
+    then (
+      let resumed, rest = List.partition (fun fact -> Fact_map.mem fact held) pool in
+      offer held resumed @ offer interrupted rest)
+    else offer interrupted pool
+;;
+
 let start ?(unavailable = fun _ -> false) memory ~generation ~slots ~wake ~pending =
   let memory = if holds memory ~generation ~slots then memory else empty generation ~slots in
   let interrupted = memory.interrupted in
@@ -287,7 +317,7 @@ let start ?(unavailable = fun _ -> false) memory ~generation ~slots ~wake ~pendi
   let pool =
     List.filter
       (fun fact ->
-         Laws.in_pool wake (Fact_set.mem fact placed) (Fact_set.mem fact memory.quiet))
+         Laws.in_pool wake (Fact_set.mem fact placed) (Fact_map.mem fact memory.quiet))
       pending
   in
   let back =
@@ -302,7 +332,8 @@ let start ?(unavailable = fun _ -> false) memory ~generation ~slots ~wake ~pendi
         pending
       |> in_tick_order
   in
-  issue memory (fresh_items ~interrupted ~pending:pending_set ~unavailable pool @ back)
+  let items = pool_items ~wake ~quiet:memory.quiet ~interrupted ~pending:pending_set ~unavailable pool in
+  issue memory (items @ back)
 ;;
 
 let cap_for memory item =
@@ -348,7 +379,7 @@ let take memory pass ~sent =
       let places =
         if Option.is_some place then save suffix (Fact_map.remove first memory.places) else memory.places
       in
-      let quiet = List.fold_left (fun acc fact -> Fact_set.remove fact acc) memory.quiet sent in
+      let quiet = List.fold_left (Fun.flip Fact_map.remove) memory.quiet sent in
       Ok ({ memory with places; quiet }, { item.group with members = sent }, later, place)
 ;;
 
@@ -473,7 +504,8 @@ let unanswered memory pass ~sent ~heard =
          with
          | Laws.Divide chain -> narrow memory ~asked ~later ~chain
          | Laws.Wait_for_tick ->
-           let quiet = Fact_set.union memory.quiet (Fact_set.of_list asked.members) in
+           let quiet = List.fold_left (fun waiting fact -> Fact_map.add fact With_pool waiting)
+               memory.quiet asked.members in
            issue { memory with quiet } later
          | Laws.Keep_place -> place memory ~asked ~later ~refused:memory.refused
          | Laws.Keep_single ->

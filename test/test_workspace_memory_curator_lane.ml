@@ -1997,6 +1997,41 @@ let test_silent_lane_waits_for_the_tick () =
       check int "nothing is set aside" 0 (set_aside base_path)))
 ;;
 
+(* A 503 makes both facts tick-only. A new write during the next search
+   withdraws it. The commit that follows must neither spend the quiet
+   turn nor put the unchanged Keeper back behind the same write. *)
+let test_quiet_withdrawal_survives_commit () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let first = Atomic.make true and interrupt = Atomic.make false in
+  let write () = commit_facts ~base_path ~keeper_id:"pilot" ["Harbor"] in
+  let search subjects =
+    if Atomic.exchange interrupt false then write ();
+    search_answer (fun _ -> []) subjects
+  in
+  let server, asked = scene_server ~search ~sw ~net ~clock (fun _ body ->
+    if Atomic.exchange first false then overloaded else answered body)
+  in
+  publish_lane base_path [server.base_url];
+  write ();
+  commit_facts ~base_path ~keeper_id:"gardener" ["Lilac"];
+  run_scene ~sw ~clock ~base_path ~config @@ fun () ->
+  let original = [["Harbor"; "Lilac"]] in
+  check (list (list string)) "both facts met a silent lane" original (asked ());
+  Atomic.set interrupt true;
+  tick ~clock base_path;
+  check bool "the search saw the write" false (Atomic.get interrupt);
+  check (list (list string)) "neither the stale search nor the commit made a decision" original (asked ());
+  check bool "the two facts still need the tick" true (snapshot base_path).observation_retry;
+  after_pass ~clock base_path (fun () ->
+    commit_facts ~base_path ~keeper_id:"editor" ["Proof"]);
+  check (list (list string)) "a new commit can ask its own fact" (original @ [["Proof"]]) (asked ());
+  tick ~clock base_path;
+  check (list (list string)) "first the untouched fact, then the fresh read of the retired one"
+    (original @ [["Proof"]; ["Lilac"]; ["Harbor"]]) (asked ());
+  check int "all three assignments reached the ledger" 3 (claim_count base_path);
+  check bool "nothing left to retry" false (snapshot base_path).observation_retry
+;;
+
 (* A 400 narrows the first batch and both halves meet a 503. The tick asks
    each half as it is; the first batch is not asked again. *)
 let test_narrowed_halves_wait_as_they_are () =
@@ -2799,6 +2834,8 @@ let () =
             "a silent lane waits for the tick and a commit asks only the new fact"
             `Quick
             test_silent_lane_waits_for_the_tick
+        ; test_case "a quiet selection can be withdrawn across later commits"
+            `Quick test_quiet_withdrawal_survives_commit
         ; test_case
             "narrowed halves that met a silent lane are asked as they are"
             `Quick

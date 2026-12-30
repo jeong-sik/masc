@@ -168,7 +168,10 @@ val input_changed :
     place, waiting status or ledger decision is learned from a withdrawal.
     For a narrowed request give the other waiting places their turns
     before retrying the original place, even across intervening commits.
-    A withdrawal neither splits the place nor makes it eligible before a tick. *)
+    A withdrawal neither splits the place nor makes it eligible before a tick.
+    Quiet subjects that cannot be asked on a commit keep their turns until
+    a walk takes them. If the changed subject is gone or unreadable at that
+    tick, there is no competing retry to separate from those waiting. *)
 
 val answered : memory -> pass -> sent:fact list -> (memory * pass, error) result
 (** Model [Commit]. A slot answered the batch of [sent], and the ledger took

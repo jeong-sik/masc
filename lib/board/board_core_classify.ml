@@ -19,6 +19,10 @@ let visibility_of_string = function
   | "direct" -> Some Direct
   | _ -> None
 
+let is_listed_visibility = function
+  | Public | Internal -> true
+  | Unlisted | Direct -> false
+
 let post_kind_to_string = function
   | Human_post -> "direct"
   | Automation_post -> "automation"

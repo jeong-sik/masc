@@ -8,8 +8,9 @@ import { ok } from '../../../lib/result'
 // message as permission to send it to the narrator.
 const board = graphql`
   query WorldBoardQuery {
-    boardPosts(first: 8, sortBy: UPDATED, excludeSystem: true, excludeSuperseded: true) {
+    boardPosts(first: 8, sortBy: UPDATED, listedOnly: true, excludeSystem: true, excludeSuperseded: true) {
       unreadableSources
+      pageInfo { hasNextPage }
       edges {
         node {
           postId
@@ -45,7 +46,11 @@ export function square(posts: Posts) {
       reply: reply ? { author: reply.author, text: reply.content } : null,
     }]
   })
-  return { posts: visible, note: unreadBoardNote(posts.unreadableSources) }
+  const note = [
+    unreadBoardNote(posts.unreadableSources),
+    posts.pageInfo.hasNextPage && '최근 공개·내부 글 일부만 표시합니다. 이전 글은 Board에서 확인하세요.',
+  ].filter(Boolean).join(' ') || null
+  return { posts: visible, note }
 }
 
 export type Square = ReturnType<typeof square>

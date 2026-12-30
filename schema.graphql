@@ -6937,7 +6937,7 @@ type Query {
   boardDirectRecipients(body: String!, title: String!): BoardDirectRecipientsResult!
   boardSubBoards: BoardSubBoardsResult!
   boardPost(id: String!): BoardPostResult!
-  boardPosts(after: String, excludeSuperseded: Boolean, excludeSystem: Boolean, first: Int!, hearth: String, query: String, sortBy: BoardSortOrder!): BoardPostConnection!
+  boardPosts(after: String, excludeSuperseded: Boolean, excludeSystem: Boolean, first: Int!, hearth: String, listedOnly: Boolean, query: String, sortBy: BoardSortOrder!): BoardPostConnection!
   keeperAsks(includeResolved: Boolean, keeper: String, resolvedWithinMinutes: Int): KeeperAsksResult!
   scheduledAutomation(activeOnly: Boolean, cursor: String, payloadTarget: String, scheduleId: String): ScheduledAutomationResult!
   publishedArtifacts: PublishedArtifactsResult!

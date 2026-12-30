@@ -1749,6 +1749,29 @@ it('withholds unreviewed text and citations outside the selected evidence', asyn
   expect(view.queryByRole('list', { name: '해설의 근거' })).toBeNull()
 })
 
+it('keeps older listed posts in the square and reports only real gaps to the guide', async () => {
+  const { view, host, board, click } = openWorld()
+  await view.findByRole('button', { name: /· Board · 1건/ })
+  board.posts.unshift(
+    ...Array.from({ length: 12 }, (_, i) => fakePost('hidden-' + i, { visibility: i % 2 ? 'DIRECT' : 'UNLISTED' })),
+    fakePost('new-public', { visibility: 'PUBLIC', title: '도착 예정', createdAtIso: '2026-12-28T05:00:00Z' }),
+  )
+  click('다시 읽기')
+  fireEvent.click(await view.findByRole('button', { name: /· Board · 2건/ }))
+  click('지금 해설')
+  await view.findByText('사관의 답변')
+  expect(host.requests[0]?.evidence).toMatchObject([{ kind: 'board', state: 'public', title: '도착 예정' }])
+  expect(host.requests[0]?.incomplete).not.toContain('board')
+  board.posts.push(...Array.from({ length: 12 }, (_, i) => fakePost('earlier-' + i)))
+  click('다시 읽기')
+  const place = within(view.getByRole('region', { name: '장소 기록' }))
+  await place.findByText(/최근 공개·내부 글 일부/)
+  click('지금 해설')
+  await waitFor(() => expect(host.requests[1]?.incomplete).toContain('board'))
+  expect(host.requests[1]?.evidence).toEqual(host.requests[0]?.evidence)
+  expect(board.faults).toEqual([])
+})
+
 it('sends only a visible post and its last reply, and withdraws the answer with the post', async () => {
   const { view, host, board, click } = openWorld()
   fireEvent.click(await view.findByRole('button', { name: /· Board · 1건/ }))

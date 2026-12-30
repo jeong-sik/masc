@@ -1280,6 +1280,39 @@ let test_a_page_holds_only_what_was_asked_for () =
     ( List.mem "acquisition" (hearths charlie)
     , List.mem "acquisition" (hearths bob) )
 
+let test_listed_posts_fill_the_page () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let post visibility title body = create_post ~author:"alice" ~visibility ~title body in
+  let public = post Board.Public "Opening" "Old notice" in
+  let internal = post Board.Internal "Schedule" "Today's schedule" in
+  let unlisted = post Board.Unlisted "By link" "Read on request" in
+  let direct = post Board.Direct "Delivery" "A follow-up for @bob" in
+  close public ~successor:direct;
+  let page reader args = posts_page ~config ~board_reader:(member_reader reader) args in
+  let ordinary = page "bob" "first: 2, sortBy: RECENT, excludeSuperseded: true" in
+  Alcotest.(check (list string)) "the addressed reader keeps both posts in the ordinary feed"
+    [direct; unlisted] (post_ids ordinary);
+  let shared = "listedOnly: true, excludeSystem: true, excludeSuperseded: true" in
+  let read reader =
+    page reader ("first: 2, sortBy: UPDATED, " ^ shared)
+  in
+  List.iter (fun reader ->
+    let visible = read reader in
+    Alcotest.(check (list string)) "a directed successor cannot suppress the public notice"
+      (List.sort String.compare [internal; public]) (List.sort String.compare (post_ids visible));
+    Alcotest.(check bool) "hidden posts never create an extra page"
+      false (flag "hasNextPage" (page_info visible))) ["bob"; "charlie"];
+  let recent = "first: 1, sortBy: RECENT, " ^ shared in
+  let first = page "bob" recent in
+  Alcotest.(check (list string)) "the first slot belongs to the latest listed post"
+    [internal] (post_ids first);
+  Alcotest.(check bool) "a second listed post remains" true (flag "hasNextPage" (page_info first));
+  let cursor = text "endCursor" (page_info first) in
+  let last = page "bob" (Printf.sprintf "%s, after: %S" recent cursor) in
+  Alcotest.(check (list string)) "the cursor advances to the retained public notice"
+    [public] (post_ids last);
+  Alcotest.(check bool) "the last page is complete" false (flag "hasNextPage" (page_info last))
+
 (* The posts listed for one reader when a post gives way to the one that
    continues it: each with the posts before it, and those with theirs. *)
 let lines ~config ?(args = "") name =
@@ -2205,6 +2238,8 @@ let () =
       , [ quick "posts are paged in every order" test_posts_are_paged_in_every_order
         ; quick "a page holds only what was asked for"
             test_a_page_holds_only_what_was_asked_for
+        ; quick "shared Board pages count only listed posts"
+            test_listed_posts_fill_the_page
         ; quick "a page names what was not read"
             test_a_page_names_what_was_not_read
         ; quick "a request reads only so much"

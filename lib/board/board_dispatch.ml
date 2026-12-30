@@ -709,7 +709,7 @@ let unreadable_sources (store : Board.store) =
 let list_posts_page ~reader ~start ~limit ?(visibility_filter = None) ?hearth ?author_filter
     ?exclude_author_filter ?post_kind_filter ?text_query
     ?(exclude_system = false) ?(exclude_automation = false)
-    ?(exclude_superseded = false) () =
+    ?(exclude_superseded = false) ?(listed_only = false) () =
   let store = backend () in
   Board_core_persist.maybe_sweep store;
   let author_filter = normalize_author_filter author_filter in
@@ -733,6 +733,7 @@ let list_posts_page ~reader ~start ~limit ?(visibility_filter = None) ?hearth ?a
       in
       let matches_post (post : Board.post) =
         Board_access.can_read ~reader post
+        && (not listed_only || Board_core_classify.is_listed_visibility post.visibility)
         && (match visibility_filter with
             | None -> true
             | Some visibility -> post.visibility = visibility)

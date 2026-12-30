@@ -65,7 +65,8 @@ export interface Type {
   readonly lead: number
   readonly tracking: number
   readonly ink: Hex
-  readonly lined: 'under' | 'through' | undefined
+  /** A line under them or through them, in their own colour where it has no `ink`. */
+  readonly lined: { readonly is: 'under' | 'through'; readonly ink?: Hex } | undefined
   /** Every digit is as wide as the others. */
   readonly even: boolean
   /** The size that its letters are drawn for, where the font draws them in another way for each and this is not the one that most words have. */

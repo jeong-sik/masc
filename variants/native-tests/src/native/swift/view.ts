@@ -56,7 +56,7 @@ export function writeScreen({ frame, body, over, under }: Screen, { ink, face, d
   const views: Views[] = [], states: string[] = [], free = naming()
 
   // -- Words --
-  const styled = ({ type }: Run): string[] => [`${face(type)}, ${number(type.size)}`, ...(type.tracking ? [`tracking: ${number(type.tracking)}`] : []), `ink: ${ink(type.ink)}`, ...(type.lined ? [`lined: .${type.lined}`] : []), ...(type.even ? ['even: true'] : []), ...(type.italic ? ['italic: true'] : [])]
+  const styled = ({ type }: Run): string[] => [`${face(type)}, ${number(type.size)}`, ...(type.tracking ? [`tracking: ${number(type.tracking)}`] : []), `ink: ${ink(type.ink)}`, ...(type.lined ? [`lined: .${type.lined.is}(${type.lined.ink ? ink(type.lined.ink) : ''})`] : []), ...(type.even ? ['even: true'] : []), ...(type.italic ? ['italic: true'] : [])]
   const runOf = (run: Run): string => `Text(${quoted(run.text)}).run(${[...styled(run), ...(run.raised ? [`raised: ${number(run.raised)}`] : [])].join(', ')})`
   const wordsOf = (node: Words): Code => {
     const { runs, align, straight, mostRows, rows } = node, first = runs[0]!, line = `line: ${number(leadOf(runs))}`

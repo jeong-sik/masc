@@ -20,7 +20,8 @@ struct Face {
   func font(_ size: CGFloat) -> Font { made(size).map { Font($0) } ?? .system(size: size, weight: weight) }
 }
 
-enum Lined { case under, through }
+/// A line under words or through them, in their colour or in its own.
+enum Lined { case under(Color? = nil), through(Color? = nil) }
 
 /// Sets lines that are each \`line\` high, with their letters where a browser has them.
 struct Lines: ViewModifier {
@@ -59,7 +60,7 @@ extension Text {
   /// Some words among others that are set in another way.
   func run(_ face: Face, _ size: CGFloat, tracking: CGFloat = 0, ink: Color, lined: Lined? = nil, even: Bool = false, italic: Bool = false, raised: CGFloat = 0) -> Text {
     let text = font(even ? face.font(size).monospacedDigit() : face.font(size)).tracking(tracking).foregroundStyle(ink).italic(italic).baselineOffset(raised)
-    return switch lined { case .under: text.underline(); case .through: text.strikethrough(); case nil: text }
+    return switch lined { case .under(let ink): text.underline(color: ink); case .through(let ink): text.strikethrough(color: ink); case nil: text }
   }
   /// Words that are set in more than one way, one after the other.
   init(of runs: Text...) { self = runs.dropFirst().reduce(runs[0]) { Text("\($0)\($1)") } }

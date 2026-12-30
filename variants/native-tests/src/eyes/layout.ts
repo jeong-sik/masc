@@ -56,7 +56,7 @@ export const PLAIN: Style = {
   'box-shadow': 'none', 'overflow-x': 'visible', 'overflow-y': 'visible', 'transform': 'none', 'rotate': 'none', 'scale': 'none', 'translate': 'none', 'transform-origin': '',
   'filter': 'none', 'backdrop-filter': 'none', 'mix-blend-mode': 'normal', 'clip-path': 'none', 'mask-image': 'none', 'object-fit': 'fill', 'object-position': '50% 50%',
   'color': '', '-webkit-text-fill-color': '', 'font-family': '', 'font-size': '', 'font-weight': '', 'line-height': '', 'font-style': 'normal', 'font-stretch': '100%', 'letter-spacing': 'normal', 'word-spacing': '0px', 'text-align': 'start', 'text-transform': 'none',
-  'text-decoration-line': 'none', 'text-shadow': 'none', 'text-indent': '0px', 'text-overflow': 'clip', 'text-wrap-mode': 'wrap', 'text-wrap-style': 'auto', 'word-break': 'normal',
+  'text-decoration-line': 'none', 'text-decoration-color': '', 'text-decoration-style': 'solid', 'text-decoration-thickness': 'auto', 'text-underline-offset': 'auto', 'text-shadow': 'none', 'text-indent': '0px', 'text-overflow': 'clip', 'text-wrap-mode': 'wrap', 'text-wrap-style': 'auto', 'word-break': 'normal',
   'font-variant-numeric': 'normal', 'font-variant-caps': 'normal', 'font-feature-settings': 'normal', '-webkit-line-clamp': 'none', '-webkit-text-stroke-width': '0px', 'list-style-type': 'disc',
 }
 /** What each of these was asked to be, where nothing asks. */

@@ -33,13 +33,20 @@ export const isInline = (kid: LayoutBox | Said): boolean => isWords(kid) || /^(i
 export const familiesOf = (style: Style): string[] => listed(style['font-family'] ?? '').map(name => name.replace(/^["']|["']$/g, ''))
 /** The first colour of what shows through letters that are cut out of it. */
 const behind = (style: Style): Hex | undefined => (style['background-clip'] === 'text' ? /#[0-9a-f]{6}(?:[0-9a-f]{2})?/i.exec(style['background-image'] ?? '')?.[0] as Hex | undefined : undefined)
+/** One of a colour that shows nothing is there for whoever points at the words. */
+function linedOf(style: Style, ink: Hex): Type['lined'] {
+  const line = style['text-decoration-line'] ?? '', is = line.includes('underline') ? 'under' : line.includes('line-through') ? 'through' : undefined, said = style['text-decoration-color'], own = colourOf(said)
+  return !is || (said !== undefined && !own) ? undefined : { is, ...(own && own !== ink ? { ink: own } : {}) }
+}
+/** What every toolkit draws in its own way. */
+const LINE = ['text-underline-offset', 'text-decoration-thickness', 'text-decoration-style']
 /** `tall` is how far its lines are apart where no style says it. */
 export function typeOf(style: Style, tall: number | undefined): Type {
-  const size = px(style['font-size']), lead = style['line-height'], line = style['text-decoration-line'] ?? ''
+  const size = px(style['font-size']), lead = style['line-height'], ink = behind(style) ?? colourOf(style['-webkit-text-fill-color']) ?? colourOf(style['color']) ?? '#00000000'
   return {
     families: familiesOf(style), size, weight: Number(style['font-weight'] ?? 400), italic: /italic|oblique/.test(style['font-style'] ?? ''),
-    stretch: px(style['font-stretch'] ?? '100%') / 100, lead: lead === undefined || lead === 'normal' ? tall ?? size * 1.2 : px(lead), tracking: px(style['letter-spacing']), ink: behind(style) ?? colourOf(style['-webkit-text-fill-color']) ?? colourOf(style['color']) ?? '#00000000',
-    lined: line.includes('underline') ? 'under' : line.includes('line-through') ? 'through' : undefined, even: /tabular-nums/.test(style['font-variant-numeric'] ?? '') || /"tnum"/.test(style['font-feature-settings'] ?? ''),
+    stretch: px(style['font-stretch'] ?? '100%') / 100, lead: lead === undefined || lead === 'normal' ? tall ?? size * 1.2 : px(lead), tracking: px(style['letter-spacing']), ink,
+    lined: linedOf(style, ink), even: /tabular-nums/.test(style['font-variant-numeric'] ?? '') || /"tnum"/.test(style['font-feature-settings'] ?? ''),
   }
 }
 export function alignOf(style: Style): End {
@@ -79,8 +86,9 @@ function raisedIn({ style, tag, at }: LayoutBox, around: Style, miss: Miss): num
 export function piecesOf(kids: readonly (LayoutBox | Said)[], around: Around, goesOn: boolean, miss: Miss): Piece[] {
   return kids.flatMap((kid): readonly Piece[] => {
     if (isWords(kid)) {
-      const type = typeOf(around.style, kid.tall), text = cased(kid.text, around.style['text-transform'])
-      return [{ run: { text, type: { ...type, lined: type.lined ?? around.lined }, ...(around.to === undefined ? {} : { to: around.to }), ...(around.ground ? { ground: around.ground } : {}), ...(around.raised ? { raised: Math.round(around.raised * 100) / 100 } : {}) }, at: kid.at, rows: kid.rows }]
+      const type = typeOf(around.style, kid.tall), text = cased(kid.text, around.style['text-transform']), lined = type.lined ?? around.lined
+      if (lined && LINE.some(property => around.style[property] !== undefined)) miss('the line of underlined words', 'It is as thick and as far from them as the toolkit draws it.', 'approximated')
+      return [{ run: { text, type: { ...type, lined }, ...(around.to === undefined ? {} : { to: around.to }), ...(around.ground ? { ground: around.ground } : {}), ...(around.raised ? { raised: Math.round(around.raised * 100) / 100 } : {}) }, at: kid.at, rows: kid.rows }]
     }
     if (isFree(kid)) return []
     const raised = (around.raised ?? 0) + raisedIn(kid, around.style, miss)

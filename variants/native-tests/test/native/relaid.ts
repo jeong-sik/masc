@@ -32,7 +32,7 @@ function looks({ ground, edges, corners, shades, opacity, cuts, turn }: Look, tu
 }
 const type = (t: Type) => [
   `font:${t.italic ? 'italic ' : ''}${t.weight} ${px(t.size)}/${px(t.lead)} ${t.families.map(f => (/^[a-z-]+$/i.test(f) ? f : `'${f}'`)).join(', ')}`, `color:${t.ink}`, `letter-spacing:${px(t.tracking)}`, ...(t.stretch === 1 ? [] : [`font-stretch:${t.stretch * 100}%`]),
-  ...(t.lined ? [`text-decoration:${t.lined === 'under' ? 'underline' : 'line-through'}`] : []), ...(t.even ? ['font-variant-numeric:tabular-nums'] : []),
+  ...(t.lined ? [`text-decoration:${t.lined.is === 'under' ? 'underline' : 'line-through'} ${t.lined.ink ?? ''}`] : []), ...(t.even ? ['font-variant-numeric:tabular-nums'] : []),
 ]
 const run = (r: Run) => `<span style="${text([...type(r.type), ...(r.ground ? [`background:${r.ground}`] : []), ...(r.raised ? [`vertical-align:${px(r.raised)}`, 'line-height:0'] : [])].join(';'))}">${text(r.text)}</span>`
 

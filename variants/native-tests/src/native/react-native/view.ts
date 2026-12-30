@@ -41,7 +41,7 @@ interface Beside { readonly behind: () => Code; readonly above: () => Code }
 
 /** What is not set by the size and the font of some words. */
 const letters = ({ ink: colour, tracking, lined, even, italic }: Type, ink: Ink): Style => ({
-  color: ink(colour), ...(tracking ? { letterSpacing: tracking } : {}), ...(lined ? { textDecorationLine: LINED[lined] } : {}), ...(even ? { fontVariant: ['tabular-nums'] } : {}), ...(italic ? { fontStyle: 'italic' } : {}),
+  color: ink(colour), ...(tracking ? { letterSpacing: tracking } : {}), ...(lined ? { textDecorationLine: LINED[lined.is], ...(lined.ink ? { textDecorationColor: ink(lined.ink) } : {}) } : {}), ...(even ? { fontVariant: ['tabular-nums'] } : {}), ...(italic ? { fontStyle: 'italic' } : {}),
 })
 /** What a style has that the one around it does not have, for words among others. */
 const apartFrom = (own: Style, around: Style): Style => ({

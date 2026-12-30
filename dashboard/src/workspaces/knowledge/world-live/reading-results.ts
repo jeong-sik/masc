@@ -134,10 +134,10 @@ export function useReadingResults({ district, focus, history, pinned, select, se
       searchRef.current?.focus({ preventScroll: true })
     }
   }
-  function focusRow() {
-    if (!focus || index < 0) searchRef.current?.focus({ preventScroll: true })
+  function focusRow(key = focus?.key) {
+    if (!key || !found.some(row => row.key === key)) searchRef.current?.focus({ preventScroll: true })
     else {
-      returnFocus.current = focus.key
+      returnFocus.current = key
       restore()
     }
   }

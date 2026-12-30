@@ -6,6 +6,8 @@ import { WorldReviews, type Decision } from './world-review'
 
 const labels = { CHECKED: '확인함', LATER: '나중에 보기', UNREVIEWED: '미확인' }
 const status = {
+  unreadable: '내 표시를 읽지 못했습니다. 다시 읽어 주세요.',
+  unknownEdition: '판을 대조할 수 없어 표시할 수 없습니다.',
   saving: '내 표시 저장 중…',
   CONFLICT: '다른 창에서 바뀌었습니다. 다시 읽어 주세요.',
   STALE: '판이나 권한이 바뀌었습니다. 다시 읽어 주세요.',
@@ -28,8 +30,8 @@ export function ReviewControls({ row }: { row: RecordView }) {
   const phase = entry?.phase
   const { save } = reviews
   const blocked = !entry || !!phase || reviews.refreshing
-  const message = !reviews.available ? '내 표시를 읽지 못했습니다. 다시 읽어 주세요.'
-    : !entry ? '판을 대조할 수 없어 표시할 수 없습니다.'
+  const message = !reviews.available ? status.unreadable
+    : !entry ? status.unknownEdition
       : phase ? status[phase] : decision && personalStatus(decision)
   function action(value: Decision, label: string) {
     const pressed = decision === value
@@ -38,13 +40,18 @@ export function ReviewControls({ row }: { row: RecordView }) {
       onClick=${() => { if (!blocked) void save(row, pressed ? 'UNREVIEWED' : value) }}>
       <span aria-hidden="true">${pressed ? '✓' : ''}</span>${label}</button>`
   }
+  // Error messages can wrap at different words. Measure each in the
+  // same grid cell as the live text without announcing a second status.
   return html`<div className="wl-review" role="group" aria-label="내 표시">
     <div className="wl-actions">
       ${action('CHECKED', row.state === 'current' ? '이 판 확인' : '이 변경 확인')}
       ${action('LATER', '나중에 보기')}
     </div>
     <small id=${notice} role="status" data-warning=${!entry || (!!phase && phase !== 'saving')}
-      data-reserve=${personalStatus('LATER')}><span>${message}</span></small>
+      data-reserve=${personalStatus('LATER')}>
+      <span>${message}</span>
+      ${Object.values(status).map(text => html`<span key=${text} aria-hidden="true" data-reserve=${text} />`)}
+    </small>
   </div>`
 }
 

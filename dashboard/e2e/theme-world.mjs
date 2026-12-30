@@ -64,6 +64,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   let heldMap
   let mapOffline = false
   let heldDecision
+  let rejectDecision = false
   let marksAvailable = true
   const decisions = new Map()
   const writes = []
@@ -95,6 +96,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
         assert.equal(version, before.version)
         writes.push(request.vars)
         if (heldDecision) await heldDecision.promise
+        if (rejectDecision) return data({ saveWorldMemoryReview: { outcome: 'STALE', review: null } })
         const review = { seq, version, decision, generation: before.generation + 1, changeId: writes.length.toString(16).padStart(64, 'a') }
         decisions.set(seq, review)
         return data({ saveWorldMemoryReview: { outcome: 'SAVED', review } })
@@ -216,17 +218,18 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   })
   await page.goto(origin + '/dashboard/#' + ROUTE.knowledgeMemory)
   const desk = page.getByRole('region', { name: '공유 기억', exact: true })
-  async function refreshCurrent(during, { fail = false, retry = false, resume, marks = true } = {}) {
+  async function refreshCurrent(during, { fail = false, retry = false, resume, marks = true, recheck = false } = {}) {
     heldMap = Promise.withResolvers()
     mapOffline = fail
     marksAvailable = marks
     try {
       const sent = nextRead('MemoryTabWorldMemoryQuery')
       if (resume) resume()
+      else if (recheck) notify({ dataset: 'world_memory' })
       else if (retry) await desk.getByRole('button', { name: '다시 읽기', exact: true }).click()
       else notify({ dataset: 'world_memory', impact: 'added_only' })
       await sent
-      if (!resume) await desk.getByText(/마지막 조회 .*갱신 중/).waitFor()
+      if (!resume && !recheck) await desk.getByText(/마지막 조회 .*갱신 중/).waitFor()
       await during()
     } finally {
       heldMap.resolve()
@@ -853,8 +856,16 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
     claimId: markedClaim.claimId, claim: markedClaim.claim, actor: 'mist',
   }), ...log.changes]
   const saved = writes.length
-  await checkScaledRead({ page, origin, desk, size, capture, headline, normalFont, tide, refreshCurrent })
-  assert.equal(writes.length, saved)
+  await checkScaledRead({
+    page, origin, desk, size, capture, headline, normalFont, tide, refreshCurrent,
+    rejectCancellation() {
+      assert.equal(writes.length, saved)
+      rejectDecision = true
+    },
+  })
+  assert.deepEqual(writes.slice(saved), [{
+    scope: 'CURRENT', seq: 44, version: reviewAt(44).version, decision: 'UNREVIEWED', expectedChangeId: reviewAt(44).changeId,
+  }])
   assert.deepEqual(log.faults, [])
   assert.equal(questions.length, 7)
 }

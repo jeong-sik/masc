@@ -59,7 +59,9 @@ export function withBarsOf(draft, state, range) {
 // not compared yet, and could have had other bars. `loop` is what was repeated before.
 export function barTakes(range, draft, { past, future, loop }) {
   const left = new Map([[takeNames[0], draft]])
-  let active = takeNames[0], shown = new WeakMap([[draft, active]])
+  // Which version was on at each step to undo. Two versions can be the same state.
+  const on = new WeakMap()
+  let active = takeNames[0]
   const isIn = (name, state) => withBarsOf(state, left.get(name), range) === state
   return {
     range, loop,
@@ -74,27 +76,26 @@ export function barTakes(range, draft, { past, future, loop }) {
       const next = withBarsOf(state, left.get(name), range)
       return next !== state && isSameState(left.get(name), next) ? left.get(name) : next
     },
+    holds: state => [...left.values()].includes(state),
     choose(name, state, next) {
       left.set(active, state)
       left.set(name, next)
       active = name
-      shown.set(next, name)
     },
-    edited(state) {
-      future = 0
-      shown.set(state, active)
-    },
+    edited() { future = 0 },
     leaves: (steps, back) => steps <= (back ? past : future),
-    // A step can lead to another version. After a save the states are other objects.
-    stepped(state) {
-      active = shown.get(state) ?? [active, ...takeNames].find(name => left.has(name) && isIn(name, state)) ?? active
-      shown.set(state, active)
+    marks(step) {
+      on.set(step, active)
+      return step
+    },
+    stepped(step, state) {
+      active = on.get(step) ?? [active, ...takeNames].find(name => left.has(name) && isIn(name, state)) ?? active
     },
     states: () => [...left.values()],
-    holds: state => [...left.values()].includes(state),
-    saved(states, state) {
+    // A save makes other states and steps of all of them, in the same order.
+    saved(states, state, before, after) {
       for (const [i, name] of [...left.keys()].entries()) left.set(name, name === active ? state : states[i])
-      shown = new WeakMap([[state, active]])
+      for (const [i, step] of before.entries()) if (on.has(step)) on.set(after[i], on.get(step))
     },
   }
 }

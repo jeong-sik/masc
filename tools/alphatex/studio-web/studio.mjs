@@ -1173,12 +1173,12 @@ export function mountStudio(host, bridge) {
   }
   const settled = next => next.audioEdit ? next : inKeyToTheEnd(keptNotation(next))
   function commit(next) { takeStep(settled(next)) }
-  // `again` changes where the last step led, instead of adding one.
-  function takeStep(state, again = false) {
+  const stepHere = () => takes?.marks(stepTo(draft)) ?? stepTo(draft)
+  function takeStep(state, step = stepHere()) {
     stopTake()
-    if (!again) past.push(stepTo(draft))
+    if (step) past.push(step)
     future = []
-    takes?.edited(state)
+    takes?.edited()
     applyDraft(state)
     if (song.kind !== 'audio') refreshSound()
   }
@@ -1219,14 +1219,22 @@ export function mountStudio(host, bridge) {
       if (song.midi) checkedDraft(song, state)
       // Going back and forth is one step to undo, and none once the song is as before it.
       const again = switched?.to === left, from = again ? switched.from : left, isBack = state === from
+      const step = again ? null : stepHere()
       picked = []
       entry = null
       takes.choose(name, left, state)
       if (isBack) past.pop()
-      takeStep(state, again)
+      takeStep(state, step)
       switched = isBack ? null : { from, to: state }
     }
     if (there && mode === 'idle') play()
+  }
+  // The versions change with a save as the steps to undo do.
+  function changeSteps(change, state) {
+    const versions = takes?.states().map(stepTo) ?? [], before = [...past, ...future]
+    ;({ past, future } = change({ past: [...versions, ...past], future }))
+    const states = past.splice(0, versions.length).map(step => step())
+    takes?.saved(states, state, before, [...past, ...future])
   }
   // What is in the song stays there. The loop goes back to what it was.
   function endTakes() {
@@ -2407,9 +2415,8 @@ export function mountStudio(host, bridge) {
       remember()
       return { reimported, changed: [] }
     }
-    const versions = takes?.states().map(stepTo) ?? []
-    ;({ past, future } = stepsOnTop({ past: [...versions, ...past, stepTo(here)], future }, saved, before, theirs))
-    takes?.saved(past.splice(0, versions.length).map(step => step()), next)
+    past.push(stepHere())
+    changeSteps(steps => stepsOnTop(steps, saved, before, theirs), next)
     if (!audio) readProperties()
     refused = undefined
     song = saved
@@ -2866,9 +2873,7 @@ export function mountStudio(host, bridge) {
         baseline = initialDraft(result)
         draft = baseline
         refused = undefined
-        const versions = takes?.states().map(stepTo) ?? []
-        ;({ past, future } = stepsAfterSave({ past: [...versions, ...past], future }, song, before, baseline, here))
-        takes?.saved(past.splice(0, versions.length).map(step => step()), draft)
+        changeSteps(steps => stepsAfterSave(steps, song, before, baseline, here), draft)
         render()
         remember()
         message('저장했습니다.')
@@ -3112,9 +3117,9 @@ export function mountStudio(host, bridge) {
       stopTake()
       const beyond = takes?.leaves(from.length, from === past) && takes
       if (beyond) takes = null
-      to.push(stepTo(draft))
-      const state = from.pop()()
-      takes?.stepped(state)
+      to.push(stepHere())
+      const step = from.pop(), state = step()
+      takes?.stepped(step, state)
       applyDraft(state)
       // A save that waits comes in once the edit that it did not go together with is undone.
       const taken = refused?.saved && takeIn(refused.saved)

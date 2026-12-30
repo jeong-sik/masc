@@ -395,6 +395,19 @@ let last_progress base_path =
   status |> member "last_pass" |> member "progress"
 ;;
 
+let assignment_history base_path = member "assignment_history" (operator_status base_path)
+
+let check_history label expected history =
+  let open Yojson.Safe.Util in
+  let count field json = member field json |> to_int in
+  let latest = match member "latest" history with
+    | `Null -> None
+    | item -> Some (count "confirmed" item)
+  in
+  check (triple int int (option int)) label expected
+    (count "confirmed" history, count "batches" history, latest)
+;;
+
 let check_search_problems coverage subjects expected =
   let open Yojson.Safe.Util in
   check int "subjects, not failed candidates" subjects (member "original_only" coverage |> to_int);
@@ -2608,6 +2621,8 @@ let test_reset_mid_split () =
       check int "only the first answer reached the ledger" 1 (claim_count base_path);
       check int "the new generation recorded the refusal" 1 (set_aside base_path);
       check_progress "a refusal does not inherit the first confirmation" (1, 0) (last_progress base_path);
+      check_history "reset and refusal keep just the recorded half"
+        (1, 1, Some 1) (assignment_history base_path);
       match asked () with
       | [ [ _; _ ]; [ first ]; [ second ]; [ last ] ] ->
         check bool "the first fact never returned" true (first <> second);
@@ -2632,13 +2647,65 @@ let test_recording_failure () =
    | Some (Curator.Host_failed (Recording, _)) -> ()
    | _ -> fail "expected the log to block publication");
   check_progress "accepted but not confirmed" (1, 0) (last_progress base_path);
+  check_history "failure has no receipt" (0, 0, None) (assignment_history base_path);
   check int "no assignment without log preparation" 0 (claim_count base_path);
   Unix.rmdir path;
   tick ~clock base_path;
   check_progress "only the recovered publication counts" (1, 1) (last_progress base_path);
+  check_history "one successful retry" (1, 1, Some 1) (assignment_history base_path);
   check int "the ledger received the retry" 1 (claim_count base_path);
   let report = Log_store.recover_file ~path |> Result.map_error Log_store.error_to_string |> get in
   check int "only one logged assignment" 1 (List.length report.committed_changes)
+;;
+
+let test_assignment_history () =
+  with_fixture @@ fun ~sw ~net ~clock ~base_path ~config ->
+  let server, _ = scene_server ~sw ~net ~clock (fun _ -> answered) in
+  publish_lane base_path [server.base_url];
+  commit_facts ~base_path ~keeper_id:"writer" ["First"];
+  let path = Log_store.log_path ~base_path in
+  let run_owner body =
+    Eio.Switch.run (fun sw -> run_scene ~sw ~clock ~base_path ~config body)
+  in
+  run_owner (fun () ->
+    let first = assignment_history base_path in
+    check_history "first publication" (1, 1, Some 1) first;
+    let since = member "since" first |> Yojson.Safe.Util.to_string in
+    after_pass ~clock base_path (fun () ->
+      commit_facts ~base_path ~keeper_id:"reviewer" ["Second"; "Third"]);
+    let history = assignment_history base_path in
+    check_history "one decision each across two publications" (3, 2, Some 2) history;
+    check string "the same owner" since (member "since" history |> Yojson.Safe.Util.to_string);
+    let commits = Fs_compat.load_file path |> String.split_on_char '\n'
+      |> List.filter (fun line -> line <> "")
+      |> List.filter_map (fun line ->
+        match Log_store.record_of_json_line line |> Result.map_error Log_store.error_to_string |> get with
+        | Log_store.Committed { committed_at; _ } -> Some committed_at
+        | Prepared _ | Change _ | Aborted _ -> None)
+    in
+    (match commits with
+     | [_; committed_at] ->
+       check string "the actual committed timestamp" committed_at
+         (history |> member "latest" |> member "committed_at" |> Yojson.Safe.Util.to_string)
+     | _ -> fail "expected two assignment commits");
+    (* An empty snapshot alone is not a retraction. The Librarian must
+       publish the reason why this supporting fact left its store. *)
+    after_pass ~clock base_path (fun () ->
+      retract_fixture ~base_path ~config ~keeper_id:"writer" "First";
+      ignore (Curator.request ~base_path));
+    check_progress "reconciliation alone" (0, 0) (last_progress base_path);
+    check int "a claim was removed" 2 (claim_count base_path);
+    let report = Log_store.recover_file ~path |> Result.map_error Log_store.error_to_string |> get in
+    (match report.committed_changes with
+     | [_; _; _; last] ->
+       check string "the fourth change is the retraction" "claim_retracted"
+         (last.payload |> member "kind" |> Yojson.Safe.Util.to_string)
+     | _ -> fail "expected exactly three assignments and one retraction");
+    check bool "a removal leaves the last assignment in place" true
+      (history = assignment_history base_path));
+  run_owner (fun () ->
+    check int "prior claims remain" 2 (claim_count base_path);
+    check_history "a new owner starts without replay" (0, 0, None) (assignment_history base_path))
 ;;
 
 (* The Librarian's Memory lane is another reader's table (#53982). With only
@@ -2804,6 +2871,7 @@ let () =
         ; test_case "late classification" `Quick test_late_classification
         ; test_case "reset during the second half" `Quick test_reset_mid_split
         ; test_case "a valid answer only counts after publication" `Quick test_recording_failure
+        ; test_case "assignment history belongs to the current owner" `Quick test_assignment_history
         ; test_case
             "the Librarian's Memory lane alone starts no curator request"
             `Quick

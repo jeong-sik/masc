@@ -19,6 +19,9 @@ function ended(classification: Record<string, unknown>) {
 }
 
 let answer: unknown
+const latest = { committed_at: '2026-12-28T00:00:12.000Z', confirmed: 3 }
+const history = { since: '2026-12-27T22:15:00.000Z', confirmed: 29, batches: 5, latest }
+
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json(answer)))
 })
@@ -29,15 +32,18 @@ afterEach(() => {
 
 it('drops the previous diagnostic when the new read only permits the current phase', async () => {
   const detail = 'fixture-keeper: rejected job'
-  answer = ended({ kind: 'host_failed', detail })
+  const { owner } = ended({ kind: 'host_failed', detail })
+  answer = { owner: { ...owner, assignment_history: history } }
   const view = render(html`<${CuratorStatus} />`)
   await waitFor(() => expect(view.container.textContent).toContain(detail))
+  expect(view.getByText('누적 분류')).toBeTruthy()
   let release!: (response: Response) => void
   const pending = new Promise<Response>(resolve => { release = resolve })
   vi.mocked(fetch).mockReturnValueOnce(pending)
   act(() => { rereadMountedViews() })
   expect(view.container.querySelector('[aria-busy="true"]')).not.toBeNull()
   expect(view.container.textContent).not.toContain(detail)
+  expect(view.container.querySelector('time, data')).toBeNull()
   release(Response.json({ owner: { phase: 'asking' } }))
   const phase = await view.findByRole('status')
   expect(phase.textContent).toBeTruthy()
@@ -59,7 +65,7 @@ it('keeps confirmed assignments with their own read across withdrawal, retry and
   const first = { subjects: 7, confirmed: 3 }
   const retry = { subjects: 5, confirmed: 0 }
   const asking = {
-    ...owner, current_progress: retry, activity: { kind: 'recording_answer', facts: 2 },
+    ...owner, assignment_history: history, current_progress: retry, activity: { kind: 'recording_answer', facts: 2 },
     last_pass: { ...owner.last_pass, progress: first },
   }
   answer = { owner: asking }
@@ -70,6 +76,10 @@ it('keeps confirmed assignments with their own read across withdrawal, retry and
   await view.findByText('이번 정리')
   expect(counts('이번 정리')).toEqual([retry.subjects, retry.confirmed])
   expect(counts('직전 정리')).toEqual([first.subjects, first.confirmed])
+  const times = () => Array.from(
+    view.getByText('누적 분류').nextElementSibling!.querySelectorAll('time'), node => node.dateTime,
+  )
+  expect(times()).toEqual([history.since, latest.committed_at])
   const update = async (next: unknown) => {
     answer = { owner: next }
     act(() => { rereadMountedViews() })
@@ -80,11 +90,37 @@ it('keeps confirmed assignments with their own read across withdrawal, retry and
   expect(view.queryByText('이번 정리')).toBeNull()
   expect(counts('직전 정리')).toEqual([first.subjects, first.confirmed])
   const failed = ended({ kind: 'host_failed', detail: 'recording' }).owner
-  await update({ ...failed, current_progress: first, last_pass: { ...failed.last_pass, progress: retry } })
+  await update({ ...failed, assignment_history: history, current_progress: first,
+    last_pass: { ...failed.last_pass, progress: retry } })
   expect(view.queryByText('이번 정리')).toBeNull()
   expect(counts('직전 정리')).toEqual([retry.subjects, 0])
+  expect(counts('누적 분류')).toEqual([history.confirmed, history.batches, latest.confirmed])
+  expect(times()).toEqual([history.since, latest.committed_at])
+  const started = { since: '2026-12-28T02:00:00.000Z', confirmed: 0, batches: 0, latest: null }
+  await update({ ...owner, last_pass: null, assignment_history: started })
+  expect(counts('누적 분류')).toEqual([0, 0])
+  expect(times()).toEqual([started.since])
   await update({ ...owner, last_pass: { ...owner.last_pass, progress: null } })
   expect(counts('직전 정리')).toEqual([])
+  expect(view.queryByText('누적 분류')).toBeNull()
+})
+
+it('drops an inconsistent owner history independently of the observed pass', async () => {
+  const { owner } = ended({ kind: 'drained' })
+  answer = { owner }
+  const view = render(html`<${CuratorStatus} />`)
+  await view.findByText('직전 정리')
+  for (const invalid of [
+    { latest: null }, { latest: { ...latest, committed_at: 'unknown' } },
+    { batches: 0 }, { batches: 1 }, { confirmed: latest.confirmed + 1 },
+  ]) {
+    answer = { owner: { ...owner, assignment_history: { ...history, ...invalid },
+      last_pass: { ...owner.last_pass, progress: { subjects: 4, confirmed: 4 } } } }
+    act(() => { rereadMountedViews() })
+    await view.findByText('직전 정리')
+    expect(view.queryByText('누적 분류')).toBeNull()
+    expect(Array.from(view.container.querySelectorAll('data'), node => Number(node.value))).toEqual([4, 4])
+  }
 })
 
 it('keeps gaps with their pass through a retry, recovery and reader change', async () => {

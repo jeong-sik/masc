@@ -150,6 +150,11 @@ type progress =
 (** A single read, including subjects set aside or waiting for a tick.
     It does not measure the current backlog or the number of World claims. *)
 
+type assignment_history
+(** Confirmed assignments and the latest assignment commit since this
+    workspace's owner started. Independent of individual passes and lane
+    changes. No facts or reader identities, no replay of earlier owners. *)
+
 (** The last classification pass that ended, and when it ran. *)
 type pass =
   { started_at : float
@@ -174,6 +179,7 @@ module Status : sig
     ; current_progress : progress option
         (** From the operator's reconciliation until this pass ends.
             A queued wake never adds subjects to this observation. *)
+    ; assignment_history : assignment_history
     ; last_pass : pass option  (** [None] before the first pass ends. *)
     }
 

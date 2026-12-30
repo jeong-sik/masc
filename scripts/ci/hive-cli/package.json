@@ -4,5 +4,9 @@
   "description": "The Hive CLI that .github/workflows/pr-type-check.yml runs for graphql-schema-check",
   "dependencies": {
     "@graphql-hive/cli": "0.70.2"
+  },
+  "//": "basic-ftp is overridden because get-uri 6, which proxy-agent brings in, asks for ^5 and the fixes are in 6.2.4. Drop the override when the CLI's own tree reaches it.",
+  "overrides": {
+    "basic-ftp": "^6.2.4"
   }
 }

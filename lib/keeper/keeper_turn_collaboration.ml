@@ -285,13 +285,11 @@ let approval_handoff ~config ~reads_keeper view =
     in
     match request.approval_ids with
     | [] -> Some { turns = []; pending = not (Operation.is_terminal request.request_state) }
-    | _ :: _ as ids ->
+    | approval_id :: _ as ids ->
         (* These ids are precisely the decisions the request still names.
            A delivery failure can leave them to another turn just as a
            successful handover does. An operator cancellation cannot. *)
-        let module Decision = Keeper_scheduling_laws.Decision_line in
-        let at_stage = Keeper_heartbeat_stimulus_intake.request_stage request.request_state in
-        match Decision.whose (Some { at_stage; names = true }) with
+        match Keeper_approval_decision.owner ~approval_id (Some request) with
         | A_turn -> receiving_turns ~config ~keeper_name ~turn_ref ids
         | Not_yet -> Some { turns = []; pending = true }
         | Nobody -> Some { turns = []; pending = false }

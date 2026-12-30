@@ -490,32 +490,6 @@ let available_selections ~base_path ~keeper_name =
 
 module Decision_line = Keeper_scheduling_laws.Decision_line
 
-(* A person calls a request off by taking it out of the queue or by stopping
-   its turn. [Interrupted_by_restart] does not say that a person did. *)
-let request_stage : Keeper_chat_operation.state -> Decision_line.stage = function
-  | Keeper_chat_operation.Queued -> Decision_line.Stands
-  | Keeper_chat_operation.Running _ -> Decision_line.Runs
-  | Keeper_chat_operation.Cancelled _
-  | Keeper_chat_operation.Failed
-      { failure = { kind = Keeper_chat_operation.Turn_cancelled; _ }; _ } ->
-    Decision_line.Called_off
-  | Keeper_chat_operation.Succeeded _
-  | Keeper_chat_operation.Failed
-      { failure =
-          { kind =
-              ( Keeper_chat_operation.Interrupted_by_restart
-              | Keeper_chat_operation.Turn_exception
-              | Keeper_chat_operation.Store_unavailable
-              | Keeper_chat_operation.No_queued_operation
-              | Keeper_chat_operation.Invalid_input
-              | Keeper_chat_operation.Turn_invariant
-              | Keeper_chat_operation.Delivery_failed )
-          ; _
-          }
-      ; _
-      } -> Decision_line.Ended
-;;
-
 (* Who a queued row is for. Only a decision can belong to a chat request: the
    approval names the request that asked, and the stored run of that request
    names the approvals it stopped for. An approval that is still pending is
@@ -549,14 +523,7 @@ let row_owner ~base_path (stimulus : Keeper_event_queue.stimulus) =
               Keeper_chat_operation_inspection.inspect_request_approvals ~path ~operation_id)
             |> Result.map_error Keeper_chat_operation_store.error_to_string
           in
-          Ok
-            (Decision_line.whose
-               (Option.map
-                  (fun (request : Keeper_chat_operation_inspection.request_approvals) ->
-                     { Decision_line.at_stage = request_stage request.request_state
-                     ; names = List.mem approval_id request.approval_ids
-                     })
-                  request))))
+          Ok (Keeper_approval_decision.owner ~approval_id request)))
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
   | Keeper_event_queue.Board_attention _
   | Keeper_event_queue.Bootstrap

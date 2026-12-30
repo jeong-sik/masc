@@ -111,7 +111,9 @@ decision. It can report an issue before checking the Task, even after a
 deletion. An issue alone says nothing about current ownership, whether the
 Task exists or whether a future read will succeed. Conflicting ledger rows
 and a lone correction link can also produce `indeterminate` without a
-verifier issue. Recheck the Task and its history before acting.
+verifier issue. A change marked `commit_unknown` may already have taken
+effect. Never resubmit work or repeat a tool call on the strength of an
+uncertain result alone. Recheck the Task and its history before acting.
 
 When a submission is visible, `submitted_at` records its time. A correction
 links back with `follows_rejected_verification_id` and the rejection points

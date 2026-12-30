@@ -128,12 +128,6 @@ let dt_nonblank ~field s =
     Error (Printf.sprintf "dashboardTools.%s must not be blank" field)
   else Ok trimmed
 
-let dt_nonblank_opt = function
-  | None -> None
-  | Some s ->
-      let trimmed = String.trim s in
-      if String.equal trimmed "" then None else Some trimmed
-
 let dt_nonneg_int ~field n =
   if n >= 0 then Ok n
   else Error (Printf.sprintf "dashboardTools.%s must be non-negative: %d" field n)
@@ -154,7 +148,7 @@ let decode_effective_keeper_surface_graphql = function
         dt_nonblank ~field:"effectiveKeeperSurface.keeperName" u.unav_keeper_name
       in
       let reason =
-        match dt_nonblank_opt (Some u.unav_reason) with
+        match Wire_common.nonblank_opt_str (Some u.unav_reason) with
         | Some r -> r
         | None -> "unavailable"
       in
@@ -186,7 +180,7 @@ let decode_effective_keeper_surface_graphql = function
                 skill_tool_surface_bytes = max 0 a.skill_tool_surface_bytes;
                 skill_discovery_bytes = max 0 a.skill_discovery_bytes;
                 skill_body_bytes = max 0 a.skill_body_bytes;
-                tool_surface_sha256 = dt_nonblank_opt a.tool_surface_sha256;
+                tool_surface_sha256 = Wire_common.nonblank_opt_str a.tool_surface_sha256;
                 tools;
                 skills_left_out = a.skills_left_out;
                 lane_addon_conflicts = a.lane_addon_conflicts;
@@ -238,7 +232,7 @@ let decode_tools_dashboard ~observed_at json =
     let* name = dt_nonblank ~field:"tools[].name" item.ti_name in
     let* backend_name = dt_nonblank ~field:"tools[].backendToolName" item.backend_tool_name in
     let* domain = dt_nonblank ~field:"tools[].domain" item.ti_domain in
-    let family = dt_nonblank_opt item.ti_family in
+    let family = Wire_common.nonblank_opt_str item.ti_family in
     let* public_names, observation =
       match item.ti_usage with
       | None -> Ok ([], None)
@@ -266,7 +260,7 @@ let decode_tools_dashboard ~observed_at json =
       {
         name;
         backend_name;
-        description = dt_nonblank_opt (Some item.ti_description);
+        description = Wire_common.nonblank_opt_str (Some item.ti_description);
         public_names;
         observation;
         direct_call_allowed = item.direct_call_allowed;

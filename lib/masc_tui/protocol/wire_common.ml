@@ -630,12 +630,8 @@ let encode_expected_workspace (ws : expected_workspace) =
   `Assoc
     [ ("base_path", `String ws.base_path); ("masc_root", `String ws.masc_root) ]
 
-let gql_nonblank_opt raw =
-  let trimmed = String.trim raw in
-  if String.equal trimmed "" then None else Some trimmed
-
 let gql_require_nonblank ~field raw =
-  match gql_nonblank_opt raw with
+  match nonblank_text raw with
   | Some v -> Ok v
   | None -> Error (Printf.sprintf "field %S must not be blank" field)
 
@@ -658,11 +654,7 @@ let map_result f items =
     (Ok []) items
   |> Result.map List.rev
 
-let nonblank_opt_str = function
-  | None -> None
-  | Some s ->
-      let trimmed = String.trim s in
-      if String.equal trimmed "" then None else Some trimmed
+let nonblank_opt_str opt = Option.bind opt nonblank_text
 
 let is_lowercase_sha256_hex s =
   String.length s = 64

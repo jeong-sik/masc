@@ -509,6 +509,10 @@ val is_personal_keepers_mode : t -> bool
     own Personal Keepers surface ([/api/v1/auth/keepers*]) instead of the
     Operator Fleet surface on [4 Keepers]. *)
 
+val shows_personal_keepers : t -> bool
+(** [true] iff the user is actively viewing the Personal Keepers surface
+    ([nav.workspace = Nav.Keepers] and {!is_personal_keepers_mode}). *)
+
 val is_in_keeper_chat : t -> bool
 
 val uses_keeper_split : width:int -> t -> bool

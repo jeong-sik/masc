@@ -221,12 +221,12 @@ let require_task_nonblank field s =
 let map_graphql_task (n : Tasks_graphql_t.task_node) : (task, string) result =
   let* id = require_task_nonblank "taskId" n.Tasks_graphql_t.task_id in
   let* title = require_task_nonblank "title" n.Tasks_graphql_t.title in
-  let description = Wire_goals.nonblank_opt (Some n.Tasks_graphql_t.description) in
+  let description = nonblank_opt_str (Some n.Tasks_graphql_t.description) in
   let priority = n.Tasks_graphql_t.priority in
-  let created_at = Wire_goals.nonblank_opt (Some n.Tasks_graphql_t.created_at) in
-  let updated_at = Wire_goals.nonblank_opt (Some n.Tasks_graphql_t.last_transition_at) in
+  let created_at = nonblank_opt_str (Some n.Tasks_graphql_t.created_at) in
+  let updated_at = nonblank_opt_str (Some n.Tasks_graphql_t.last_transition_at) in
   let goal_link =
-    match Wire_goals.nonblank_opt n.Tasks_graphql_t.goal_id with
+    match nonblank_opt_str n.Tasks_graphql_t.goal_id with
     | None -> Unlinked
     | Some gid -> Linked gid
   in
@@ -271,7 +271,7 @@ let map_graphql_task (n : Tasks_graphql_t.task_node) : (task, string) result =
              {
                assignee = d.Tasks_graphql_t.assignee;
                completed_at;
-               notes = Wire_goals.nonblank_opt d.Tasks_graphql_t.notes;
+               notes = nonblank_opt_str d.Tasks_graphql_t.notes;
              })
     | Tasks_graphql_t.TaskCancelled c ->
         let* cancelled_at =
@@ -282,7 +282,7 @@ let map_graphql_task (n : Tasks_graphql_t.task_node) : (task, string) result =
              {
                cancelled_by = c.Tasks_graphql_t.cancelled_by;
                cancelled_at;
-               reason = Wire_goals.nonblank_opt c.Tasks_graphql_t.reason;
+               reason = nonblank_opt_str c.Tasks_graphql_t.reason;
              })
   in
   let* unanswered_rejection =

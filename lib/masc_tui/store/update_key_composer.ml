@@ -76,17 +76,26 @@ let press_popup ~now (m : Model.t) norm =
         press_menu ~now m menu norm
 
 let paste_image ~now (m : Model.t) =
-  let keeper = Model.target_keeper_key m in
-  let drafts =
-    m.drafts |> Drafts.set_active_keeper keeper |> Drafts.inc_uploading ~keeper
-  in
-  ( Model.with_toast ~now ~level:Model.Toast_info
-      (Say.make ~ko:"클립보드 이미지 읽는 중…" ~en:"Reading clipboard image…")
-      { m with drafts }
-  , [
-      Cmd.Paste_clipboard_image
-        { epoch = m.epoch; target = Cmd.Upload_for_keeper keeper };
-    ] )
+  Notice.if_allowed ~now Rbac.Workspace_write m (fun m ->
+    if Model.shows_personal_keepers m then
+      ( Model.with_toast ~now ~level:Model.Toast_warning
+          (Say.make
+             ~ko:"개인 Keeper 화면에서는 클립보드 이미지를 첨부할 수 없습니다."
+             ~en:"Clipboard image attachments are unavailable on Personal Keepers.")
+          m
+      , [] )
+    else
+      let keeper = Model.target_keeper_key m in
+      let drafts =
+        m.drafts |> Drafts.set_active_keeper keeper |> Drafts.inc_uploading ~keeper
+      in
+      ( Model.with_toast ~now ~level:Model.Toast_info
+          (Say.make ~ko:"클립보드 이미지 읽는 중…" ~en:"Reading clipboard image…")
+          { m with drafts }
+      , [
+          Cmd.Paste_clipboard_image
+            { epoch = m.epoch; target = Cmd.Upload_for_keeper keeper };
+        ] ))
 
 let press ~now (m : Model.t) (norm : Keymap.Input.key_event) =
   let unmodified = Update_key_text.is_printable_key norm in

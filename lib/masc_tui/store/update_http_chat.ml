@@ -26,56 +26,75 @@ let confirm_pending_txs_from_history ~now ~keeper
       else acc)
     drafts (Drafts.pending_txs_for_keeper ~keeper drafts)
 
-let discord_reply ~(request : Wire_discord_reply.request) ~(workspace : Wire_common.expected_workspace)
+let discord_reply ~now ~(request : Wire_discord_reply.request) ~(workspace : Wire_common.expected_workspace)
     (result : (Wire_discord_reply.state, Msg.http_error) result) (m : Model.t) =
-  if Model.expected_workspace_of m <> Some workspace then (m, [])
+  if Model.expected_workspace_of m <> Some workspace then
+    match result with
+    | Ok _ -> (m, [])
+    | Error err ->
+        Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+          ~ko:"Discord 답장" ~en:"Discord reply" err m
   else
-    let result =
-      match result, request with
-      | Error (Msg.Http_error { status = 404; _ }), Wire_discord_reply.Status _ ->
-          Error `Absent
-      | Error (Msg.Http_error { status = (400 | 401 | 403 | 404 | 409 | 413); _ } as error),
-        Wire_discord_reply.Send _ ->
-          Error (`Rejected (Msg.http_error_summary error))
-      | Error (Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _
-               | Msg.Http_error _ as error),
-        (Wire_discord_reply.Send _ | Wire_discord_reply.Status _) ->
-          Error (`Unobserved (Msg.http_error_summary error))
-      | Ok state, (Wire_discord_reply.Send _ | Wire_discord_reply.Status _) ->
-          Ok state
-    in
-    (match Discord_reply_store.observe ~epoch:m.epoch ~workspace request result m.discord_replies with
-     | None -> (m, [])
-     | Some discord_replies ->
-         let target, _ = Wire_discord_reply.identity request in
-         let attempt =
-           Discord_reply_store.find ~epoch:m.epoch ~workspace target discord_replies
-         in
-         let inline_modal, nav, discord_replies =
-           match m.inline_modal with
-           | Some modal when
-               Option.exists
-                 (fun (shown, owner) ->
-                   owner = workspace && Wire_discord_reply.equal_target target shown)
-                 (Discord_reply_store.target_of_form modal.kind) ->
-               let fields =
-                 Discord_reply_draft.discord_reply_fields attempt (Modal_form.inline_modal_for modal.kind)
-               in
-               (* The fields are rebuilt, so the focus goes back to the text. *)
-               let modal =
-                 { modal with fields; active_field = 0; submitting = false }
-               in
-               let modal_edit_cursor = String.length (Modal_form.modal_active_field_value modal) in
-               (* A reply refused at its first send gets its files back
-                  with its text. *)
-               let discord_replies =
-                 Discord_reply_store.open_form ~epoch:m.epoch ~workspace target
-                   discord_replies
-               in
-               Some modal, { m.nav with modal_edit_cursor }, discord_replies
-           | other -> other, m.nav, discord_replies
-         in
-         ({ m with discord_replies; inline_modal; nav }, []))
+    match result with
+    | Error (Msg.Workspace_mismatch _ as err) ->
+        Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+          ~context:(Say.make ~ko:"Discord 답장" ~en:"Discord reply") err m
+    | (Ok _ | Error (Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _)) as non_mismatch ->
+        let observed =
+          match non_mismatch, request with
+          | Error (Msg.Http_error { status = 404; _ }), Wire_discord_reply.Status _ ->
+              Error `Absent
+          | Error (Msg.Http_error { status = (400 | 401 | 403 | 404 | 409 | 413); _ } as error),
+            Wire_discord_reply.Send _ ->
+              Error (`Rejected (Msg.http_error_summary error))
+          | Error ((Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _
+                   | Msg.Http_error _) as error),
+            (Wire_discord_reply.Send _ | Wire_discord_reply.Status _) ->
+              Error (`Unobserved (Msg.http_error_summary error))
+          | Ok state, (Wire_discord_reply.Send _ | Wire_discord_reply.Status _) ->
+              Ok state
+        in
+        (match Discord_reply_store.observe ~epoch:m.epoch ~workspace request observed m.discord_replies with
+         | None -> (m, [])
+         | Some discord_replies ->
+             let target, _ = Wire_discord_reply.identity request in
+             let attempt =
+               Discord_reply_store.find ~epoch:m.epoch ~workspace target discord_replies
+             in
+             let inline_modal, nav, discord_replies =
+               match m.inline_modal with
+               | Some modal when
+                   Option.exists
+                     (fun (shown, owner) ->
+                       owner = workspace && Wire_discord_reply.equal_target target shown)
+                     (Discord_reply_store.target_of_form modal.kind) ->
+                   let fields =
+                     Discord_reply_draft.discord_reply_fields attempt (Modal_form.inline_modal_for modal.kind)
+                   in
+                   (* The fields are rebuilt, so the focus goes back to the text. *)
+                   let modal =
+                     { modal with fields; active_field = 0; submitting = false }
+                   in
+                   let modal_edit_cursor = String.length (Modal_form.modal_active_field_value modal) in
+                   (* A reply refused at its first send gets its files back
+                      with its text. *)
+                   let discord_replies =
+                     Discord_reply_store.open_form ~epoch:m.epoch ~workspace target
+                       discord_replies
+                   in
+                   Some modal, { m.nav with modal_edit_cursor }, discord_replies
+               | other -> other, m.nav, discord_replies
+             in
+             let next = { m with discord_replies; inline_modal; nav } in
+             (match non_mismatch, request with
+              | Ok _, (Wire_discord_reply.Send _ | Wire_discord_reply.Status _)
+              | Error (Msg.Http_error { status = 404; _ }), Wire_discord_reply.Status _ ->
+                  (next, [])
+              | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _
+                        | Msg.Workspace_mismatch _) as err),
+                (Wire_discord_reply.Send _ | Wire_discord_reply.Status _) ->
+                  Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+                    ~context:(Say.make ~ko:"Discord 답장" ~en:"Discord reply") err next))
 
 let chat_queue ~now ~keeper ~(requested_at : Clock.Mono.t) ~(operations : Wire_chat_operations.chat_operation list) ~(running_batch : Wire_chat_operations.running_chat_batch option)
     (result : (unit, Msg.http_error) result option) (m : Model.t) =
@@ -86,7 +105,12 @@ let chat_queue ~now ~keeper ~(requested_at : Clock.Mono.t) ~(operations : Wire_c
     | Observed.Failed { at; _ } -> Some at
     | Observed.Unreported | Observed.Absent -> None in
   if Option.fold ~none:false ~some:(fun stamp -> Clock.Mono.compare stamp requested_at > 0) previous
-  then (m, [])
+  then
+    match result with
+    | Some (Error err) ->
+        Update_reply_failure.stale_err_reply ~now ~source:(Health.Source_keeper keeper)
+          ~ko:"대기열 조회" ~en:"Chat queue read" err m
+    | Some (Ok ()) | None -> (m, [])
   else
     let store ~operations ~running_batch read drafts =
       { m with drafts; fleet = Fleet_chat_stream.set_chat_queue ~keeper { operations; running_batch; read } m.fleet }

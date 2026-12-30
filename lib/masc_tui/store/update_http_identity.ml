@@ -152,7 +152,11 @@ let oauth_attempt_status ~now ~keeper ~provider ~attempt_id
             (Model.with_toast ~now ~level:Model.Toast_warning (Msg.http_error_summary err) next, cmds))
   | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_exchange _ | Oauth_login_direct _; _ }
   | None ->
-      (m, []))
+      (match result with
+      | Ok _ -> (m, [])
+      | Error err ->
+          Update_reply_failure.stale_err_reply ~now ~source:Health.Source_client_http
+            ~ko:"OAuth 로그인 상태 확인" ~en:"OAuth attempt status" err m))
 
 let oauth_mutation ~now ~keeper ~(label : Say.t)
     (result : (unit, Msg.http_error) result) (m : Model.t) =

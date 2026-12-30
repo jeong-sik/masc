@@ -127,7 +127,7 @@ let decode_graphql_ask_choice (c : Keeper_asks_graphql_t.keeper_ask_choice) =
     Wire_schedules.sched_nonblank ~field:"keeperAsks.asks[].questions[].choices[].label"
       c.label
   in
-  Ok { choice_id; label; description = Wire_schedules.sched_opt_nonblank c.description }
+  Ok { choice_id; label; description = nonblank_opt_str c.description }
 
 let decode_graphql_ask_question (q : Keeper_asks_graphql_t.keeper_ask_question) =
   let* question_id =
@@ -153,7 +153,7 @@ let decode_graphql_ask_question (q : Keeper_asks_graphql_t.keeper_ask_question) 
       prompt;
       mode;
       allow_free_text = q.free_text.allowed;
-      free_text_hint = Wire_schedules.sched_opt_nonblank q.free_text.hint;
+      free_text_hint = nonblank_opt_str q.free_text.hint;
       choices;
     }
 
@@ -189,7 +189,7 @@ let decode_graphql_ask_row (row : Keeper_asks_graphql_t.keeper_ask) =
       ask_id;
       keeper;
       asked_at;
-      context = Wire_schedules.sched_opt_nonblank row.context;
+      context = nonblank_opt_str row.context;
       questions;
       resolution;
       viewer_can_answer = row.viewer_can_answer;
@@ -249,7 +249,7 @@ let decode_tool_approval_row
       tool;
       args_preview = row.args;
       question = row.question;
-      because = Wire_goals.nonblank_opt (Some row.because);
+      because = nonblank_opt_str (Some row.because);
       asked_at;
       timeout_sec;
       viewer_can_answer = row.viewer_can_answer;

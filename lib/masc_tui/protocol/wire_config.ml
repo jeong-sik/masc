@@ -39,12 +39,6 @@ type tui_preference_change =
   | Pref_language of Say.lang
   | Pref_board_sort of string
 
-let nonblank_preference = function
-  | None -> None
-  | Some raw ->
-      let trimmed = String.trim raw in
-      if String.equal trimmed "" then None else Some trimmed
-
 let decode_tui_preferences json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Tui_preferences_graphql_t.query_root) =
@@ -62,7 +56,7 @@ let decode_tui_preferences json =
   (* [language] is the word stored in runtime.toml; one this build does not
      know is an error, not a default. *)
   let* language =
-    match nonblank_preference row.Tui_preferences_graphql_t.language with
+    match nonblank_opt_str row.Tui_preferences_graphql_t.language with
     | None -> Ok None
     | Some word -> (
         match Say.lang_of_code word with
@@ -77,16 +71,16 @@ let decode_tui_preferences json =
   in
   Ok
     {
-      theme = nonblank_preference row.Tui_preferences_graphql_t.theme;
+      theme = nonblank_opt_str row.Tui_preferences_graphql_t.theme;
       language;
-      board_sort = nonblank_preference row.Tui_preferences_graphql_t.board_sort;
+      board_sort = nonblank_opt_str row.Tui_preferences_graphql_t.board_sort;
       reduce_motion = row.Tui_preferences_graphql_t.reduce_motion;
       hints_visible = row.Tui_preferences_graphql_t.hints_visible;
       coalesce_queued_input =
         row.Tui_preferences_graphql_t.coalesce_queued_input;
       send_on_stop = row.Tui_preferences_graphql_t.send_on_stop;
       audio_input_device =
-        nonblank_preference row.Tui_preferences_graphql_t.audio_input_device;
+        nonblank_opt_str row.Tui_preferences_graphql_t.audio_input_device;
       pele_timeout_s = row.Tui_preferences_graphql_t.pele_timeout_s;
     }
 

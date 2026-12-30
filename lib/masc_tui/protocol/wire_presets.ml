@@ -161,10 +161,6 @@ let decode_preset_detail_read json =
     | Yojson.Json_error msg ->
         Error ("preset GraphQL JSON error: " ^ msg)
   in
-  let nonblank_opt raw =
-    let t = String.trim raw in
-    if String.equal t "" then None else Some t
-  in
   match root.preset with
   | Preset_detail_graphql_t.PresetDetailNotFound { not_found_name } ->
       Ok (Preset_detail_not_found { name = not_found_name })
@@ -176,7 +172,7 @@ let decode_preset_detail_read json =
   | Preset_detail_graphql_t.PresetDetailFound found ->
       let snap = found.preset in
       let* name =
-        match nonblank_opt snap.snapshot_name with
+        match nonblank_text snap.snapshot_name with
         | Some s -> Ok s
         | None -> Error "preset.name must not be blank"
       in
@@ -187,7 +183,7 @@ let decode_preset_detail_read json =
         | Preset_detail_graphql_t.Saved_unavailable -> "unavailable"
       in
       let saved_settings_reason =
-        Option.bind found.saved_settings.saved_reason nonblank_opt
+        nonblank_opt_str found.saved_settings.saved_reason
       in
       let default_prompts_status =
         match found.default_prompts.prompts_status with
@@ -201,19 +197,19 @@ let decode_preset_detail_read json =
       let override_keys =
         List.filter_map
           (fun (ov : Preset_detail_graphql_t.preset_prompt_override) ->
-            nonblank_opt ov.override_key)
+            nonblank_text ov.override_key)
           snap.prompt_overrides
       in
       let keeper_files =
         List.filter_map
           (fun (inst : Preset_detail_graphql_t.preset_instruction) ->
-            nonblank_opt inst.keeper_file)
+            nonblank_text inst.keeper_file)
           snap.instructions
       in
       let assignments =
         List.filter_map
           (fun (a : Preset_detail_graphql_t.preset_assignment) ->
-            match (nonblank_opt a.keeper, nonblank_opt a.runtime) with
+            match (nonblank_text a.keeper, nonblank_text a.runtime) with
             | Some k, Some r -> Some (k, r)
             | None, _ | _, None -> None)
           snap.assignments
@@ -221,7 +217,7 @@ let decode_preset_detail_read json =
       let lane_ids =
         List.filter_map
           (fun (l : Preset_detail_graphql_t.preset_lane) ->
-            nonblank_opt l.lane_id)
+            nonblank_text l.lane_id)
           snap.lanes
       in
       Ok

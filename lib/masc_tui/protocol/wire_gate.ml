@@ -210,17 +210,13 @@ type gate_snapshot = {
   hitl : hitl_status option;
 }
 
-let gql_gate_nonblank_opt raw =
-  let trimmed = String.trim raw in
-  if String.equal trimmed "" then None else Some trimmed
-
 (* A review that holds another tool's call is stored under a name of its own.
    A person looks for the tool. *)
 let gql_gate_called_tool ~held_tool ~tool_name =
-  Option.value (Option.bind held_tool gql_gate_nonblank_opt) ~default:tool_name
+  Option.value (nonblank_opt_str held_tool) ~default:tool_name
 
 let gql_gate_require_nonblank ~field raw =
-  match gql_gate_nonblank_opt raw with
+  match nonblank_text raw with
   | Some v -> Ok v
   | None -> Error (Printf.sprintf "field %S must not be blank" field)
 
@@ -248,12 +244,12 @@ let gate_summary_of_gql = function
   | Dashboard_gate_graphql_t.DashboardGateSummaryNotRequested _ -> Summary_not_requested
   | Dashboard_gate_graphql_t.DashboardGateSummaryPending _ -> Summary_pending
   | Dashboard_gate_graphql_t.DashboardGateSummaryFailed f ->
-      Summary_failed (gql_gate_nonblank_opt f.summary_failed_reason)
+      Summary_failed (nonblank_text f.summary_failed_reason)
   | Dashboard_gate_graphql_t.DashboardGateSummaryAvailable s ->
       Summary_available
         {
           judgment = gate_judgment_of_gql s.summary.judgment;
-          text = gql_gate_nonblank_opt s.summary.context_summary;
+          text = nonblank_text s.summary.context_summary;
         }
 
 let gate_exact_status_of_gql = function
@@ -345,14 +341,14 @@ let decode_gql_gate_mode_status = function
         mode = gate_mode_of_gql m.unavail_mode;
         configured = m.unavail_configured;
         state = "unavailable";
-        read_error = gql_gate_nonblank_opt m.unavail_read_error;
+        read_error = nonblank_text m.unavail_read_error;
       }
   | Dashboard_gate_graphql_t.DashboardGateModeInvalid m ->
       {
         mode = gate_mode_of_gql m.invalid_mode;
         configured = m.invalid_configured;
         state = "invalid";
-        read_error = gql_gate_nonblank_opt m.invalid_read_error;
+        read_error = nonblank_text m.invalid_read_error;
       }
 
 let decode_gql_judge_lane = function
@@ -366,7 +362,7 @@ let decode_gql_judge_lane = function
         gql_gate_require_nonblank ~field:"judgeLane.laneId" lane.unavail_lane_id
       in
       let reason =
-        Option.value (gql_gate_nonblank_opt lane.unavail_reason)
+        Option.value (nonblank_text lane.unavail_reason)
           ~default:"unavailable"
       in
       Ok (Judge_lane_unavailable { lane_id; reason })
@@ -405,7 +401,7 @@ let decode_gql_gate_pending
     }
   in
   let retry_meta =
-    match gql_gate_nonblank_opt p.pending_input_hash with
+    match nonblank_text p.pending_input_hash with
     | Some input_hash when p.pending_sequence > 0 ->
         Some
           {
@@ -458,9 +454,9 @@ let decode_gql_gate_rule
       tool_name;
       request_fingerprint;
       created_at;
-      created_by = Option.bind r.created_by gql_gate_nonblank_opt;
+      created_by = nonblank_opt_str r.created_by;
       source_approval_id =
-        Option.bind r.source_approval_id gql_gate_nonblank_opt;
+        nonblank_opt_str r.source_approval_id;
       expires_at;
     }
 
@@ -504,9 +500,9 @@ let decode_gql_gate_resolved
       tool = gql_gate_called_tool ~held_tool:r.resolved_held_tool ~tool_name:tool;
       decision = r.decision;
       decision_kind;
-      decision_reason = Option.bind r.decision_reason gql_gate_nonblank_opt;
+      decision_reason = nonblank_opt_str r.decision_reason;
       decision_source;
-      actor = Option.bind r.actor gql_gate_nonblank_opt;
+      actor = nonblank_opt_str r.actor;
       ts;
     }
 
@@ -524,7 +520,7 @@ let decode_gate_snapshot json =
         Error ("dashboardGate GraphQL JSON error: " ^ msg)
   in
   let gate = root.Dashboard_gate_graphql_t.dashboard_gate in
-  let generated_at = gql_gate_nonblank_opt gate.generated_at in
+  let generated_at = nonblank_text gate.generated_at in
   let* pending, retry_meta, pending_error =
     match gate.approval_queue with
     | Dashboard_gate_graphql_t.DashboardGateApprovalQueueReady ready ->
@@ -556,7 +552,7 @@ let decode_gate_snapshot json =
         Ok (rs, None)
     | Dashboard_gate_graphql_t.DashboardGateApprovalRulesUnavailable unavail ->
         let err =
-          Option.value (gql_gate_nonblank_opt unavail.rules_error)
+          Option.value (nonblank_text unavail.rules_error)
             ~default:"rules store unavailable"
         in
         Ok ([], Some err)
@@ -572,7 +568,7 @@ let decode_gate_snapshot json =
         Ok (rows, None, partial)
     | Dashboard_gate_graphql_t.DashboardGateRecentResolvedUnavailable unavail ->
         let err =
-          Option.value (gql_gate_nonblank_opt unavail.resolved_error)
+          Option.value (nonblank_text unavail.resolved_error)
             ~default:"audit store unavailable"
         in
         Ok ([], Some err, false)
@@ -712,7 +708,7 @@ let decode_tool_approval_modes json =
         keeper_tool_approval_mode_of_graphql
           modes.Keeper_tool_approval_modes_graphql_t.default_mode;
       restore_error =
-        Wire_goals.nonblank_opt modes.Keeper_tool_approval_modes_graphql_t.restore_error;
+        nonblank_opt_str modes.Keeper_tool_approval_modes_graphql_t.restore_error;
     }
 
 let encode_tool_approval_mode_set ~keeper ~mode =

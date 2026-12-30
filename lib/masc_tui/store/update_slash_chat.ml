@@ -22,6 +22,14 @@ let discord_reply ~now (m : Model.t) =
          ~en:"Run /discord-reply in Keeper chat")
 
 let attach ~now (m : Model.t) (raw_path : string) =
+  if Model.shows_personal_keepers m then
+    ( Model.with_toast ~now ~level:Model.Toast_warning
+        (Say.make
+           ~ko:"개인 Keeper 화면에서는 작업 공간 파일 첨부를 사용할 수 없습니다."
+           ~en:"Workspace file attachments are unavailable on Personal Keepers.")
+        m
+    , [] )
+  else
   let target_path =
     match Wire_attachment.normalize_pasted_path raw_path with
     | Some p -> p
@@ -109,6 +117,14 @@ let detach ~now (m : Model.t) (which : [ `Last | `All | `Index of int ]) =
         , [] )
 
 let paste_image ~now (m : Model.t) =
+  if Model.shows_personal_keepers m then
+    ( Model.with_toast ~now ~level:Model.Toast_warning
+        (Say.make
+           ~ko:"개인 Keeper 화면에서는 클립보드 이미지를 첨부할 수 없습니다."
+           ~en:"Clipboard image attachments are unavailable on Personal Keepers.")
+        m
+    , [] )
+  else
   let keeper = Model.target_keeper_key m in
   let drafts =
     m.drafts

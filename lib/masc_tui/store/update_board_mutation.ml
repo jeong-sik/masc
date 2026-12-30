@@ -113,24 +113,31 @@ let settle_direct (m : Model.t) (modal : Model.inline_modal_state) board_draft e
   let nav = { m.nav with dialog_scroll_offset = 0 } in
   { m with nav; inline_modal = Some { modal with board_draft; submitting = false; error } }
 
-let recipients ~modal_submission_id result (m : Model.t) =
+let recipients ~now ~modal_submission_id result (m : Model.t) =
   match sending_post ~modal_submission_id m with
-  | Some ({ board_draft = Model.Direct_draft; _ } as modal) ->
-      let refuse detail =
+  | Some ({ board_draft = Model.Direct_draft; _ } as modal) -> (
+      let refuse detail (m : Model.t) =
         let error = Chat_secrets.scrub_secrets_in_text detail |> Text_util.sanitize_single_line in
         settle_direct m modal Model.Direct_draft (Some error)
       in
-      let next =
-        match result with
-        | Ok (Wire_board.Direct.Readers checked) ->
-            settle_direct m modal (Model.Direct_review (Model.Confirm_readers checked)) None
-        | Ok (Wire_board.Direct.Unavailable detail) -> refuse detail
-        | Error err -> refuse (Msg.http_error_detail err)
-      in
-      next, []
+      match result with
+      | Ok (Wire_board.Direct.Readers checked) ->
+          (settle_direct m modal (Model.Direct_review (Model.Confirm_readers checked)) None, [])
+      | Ok (Wire_board.Direct.Unavailable detail) -> (refuse detail m, [])
+      | Error err ->
+          Update_reply_failure.err_reply ~now
+            ~fail:(fun m -> refuse (Msg.http_error_detail err) m)
+            ~source:Health.Source_client_http ~ko:"지정 글 수신자 조회"
+            ~en:"Direct post recipients lookup" err m)
   | Some { board_draft = (Model.Direct_review _ | Model.Workspace_post _
                          | Model.Attachment_conflict _); _ }
-  | None -> m, []
+  | None -> (
+      match result with
+      | Ok _ -> (m, [])
+      | Error err ->
+          Update_reply_failure.stale_err_reply ~now
+            ~source:Health.Source_client_http ~ko:"지정 글 수신자 조회"
+            ~en:"Direct post recipients lookup" err m)
 
 let settle_submission ~now ~modal_submission_id ~mode (attempt : Model.direct_attempt)
     result (m : Model.t) =
@@ -174,7 +181,26 @@ let settle_submission ~now ~modal_submission_id ~mode (attempt : Model.direct_at
         ~for_modal (Ok ()) { m with direct_attempt = None }
   | Ok (Wire_board.Direct.Refused detail) -> retain ~refused:true detail
   | Ok (Wire_board.Direct.Unconfirmed detail) -> retain ~refused:false detail
-  | Error err ->
+  | Error (Msg.Workspace_mismatch _ as err) ->
+      let detail =
+        Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)
+        |> Text_util.sanitize_single_line
+      in
+      let status =
+        match mode with
+        | `Publish ->
+            Model.Refused_direct
+              (Say.make ~ko:("게시하지 않았습니다 · " ^ detail)
+                 ~en:("Not posted · " ^ detail))
+        | `Recover ->
+            Model.Unconfirmed_direct
+              (Say.make ~ko:("게시 여부를 확인하지 못했습니다 · " ^ detail)
+                 ~en:("Post not confirmed · " ^ detail))
+      in
+      let next = { m with direct_attempt = Some { attempt with status } } in
+      Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+        ~context:(Say.make ~ko:"지정 글 게시" ~en:"Direct board post") err next
+  | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _) as err) ->
       (* A 2xx GraphQL envelope can itself report errors. An unreadable
          receipt cannot tell us whether the mutation took effect. *)
       let refused =
@@ -182,21 +208,35 @@ let settle_submission ~now ~modal_submission_id ~mode (attempt : Model.direct_at
         | Msg.Write_refused -> true
         | Msg.Write_unknown -> false
       in
-      retain ~refused (Msg.http_error_detail err)
+      let next, cmds = retain ~refused (Msg.http_error_detail err) in
+      let next, inc_cmds =
+        Update_incident.record_http_incident ~now ~source:Health.Source_client_http
+          ~context:(Say.make ~ko:"지정 글 게시" ~en:"Direct board post") err next
+      in
+      let cmds = if Epoch.equal next.epoch m.epoch then cmds else [] in
+      (next, inc_cmds @ cmds)
 
 let direct ~now ~modal_submission_id result (m : Model.t) =
+  let stale () =
+    match result with
+    | Ok _ -> (m, [])
+    | Error err ->
+        Update_reply_failure.stale_err_reply ~now
+          ~source:Health.Source_client_http ~ko:"지정 글 게시"
+          ~en:"Direct board post" err m
+  in
   match m.direct_attempt with
-  | None -> m, []
+  | None -> stale ()
   | Some attempt ->
       let settle mode ticket =
         if Int.equal ticket modal_submission_id then
           settle_submission ~now ~modal_submission_id ~mode attempt result m
-        else m, []
+        else stale ()
       in
       match attempt.status with
       | Model.Publishing_direct ticket -> settle `Publish ticket
       | Model.Recovering_direct ticket -> settle `Recover ticket
-      | Model.Unconfirmed_direct _ | Model.Refused_direct _ -> m, []
+      | Model.Unconfirmed_direct _ | Model.Refused_direct _ -> stale ()
 
 let invalidate_thread ~post_id (m : Model.t) =
   let knowledge = m.knowledge in

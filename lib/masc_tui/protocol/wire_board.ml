@@ -183,12 +183,6 @@ let board_nonblank_str ~field raw =
     Error (Printf.sprintf "field %S must not be blank" field)
   else Ok trimmed
 
-let board_opt_nonblank_str = function
-  | None -> None
-  | Some raw ->
-      let trimmed = String.trim raw in
-      if String.equal trimmed "" then None else Some trimmed
-
 let board_nonneg_int ~field value =
   if value < 0 then
     Error (Printf.sprintf "field %S must not be negative" field)
@@ -212,7 +206,7 @@ let typed_media (media : G.board_post_media) =
         (kind, name, "sha256:" ^ short, Some bytes)
     | G.BoardPostMediaUrl { kind; name; url } -> (kind, name, url, None)
   in
-  let label = Option.value (board_opt_nonblank_str name) ~default:source in
+  let label = Option.value (Wire_common.nonblank_opt_str name) ~default:source in
   match kind with
   | G.Post_audio -> Some { media_kind = Media_audio; label; bytes }
   | G.Post_midi -> Some { media_kind = Media_midi; label; bytes }
@@ -245,22 +239,22 @@ let decode_given_attachment (att : G.board_attachment) =
     {
       Wire_attachment.id = attachment_id;
       attachment_id;
-      sha256 = board_opt_nonblank_str (Some att.sha256);
+      sha256 = Wire_common.nonblank_opt_str (Some att.sha256);
       url =
         Option.value
-          (board_opt_nonblank_str (Some att.url))
+          (Wire_common.nonblank_opt_str (Some att.url))
           ~default:(Wire_attachment.attachment_path attachment_id);
       mime_type =
         Option.value
-          (board_opt_nonblank_str (Some att.mime_type))
+          (Wire_common.nonblank_opt_str (Some att.mime_type))
           ~default:"application/octet-stream";
       kind;
       bytes;
       width;
       height;
-      filename = board_opt_nonblank_str att.filename;
+      filename = Wire_common.nonblank_opt_str att.filename;
       origin = Some origin;
-      retention = board_opt_nonblank_str (Some att.retention);
+      retention = Wire_common.nonblank_opt_str (Some att.retention);
     }
 
 let decode_attachment = function
@@ -301,19 +295,19 @@ let format_audience_targets targets =
   | _ :: _ -> Some (String.concat ", " nonblank)
 
 let format_flair_label ~name ~emoji ~label =
-  match board_opt_nonblank_str (Some label) with
+  match Wire_common.nonblank_opt_str (Some label) with
   | Some _ as l -> l
   | None -> (
-      match board_opt_nonblank_str (Some name) with
+      match Wire_common.nonblank_opt_str (Some name) with
       | Some _ as n -> n
       | None ->
-          Option.map safe_reaction_token (board_opt_nonblank_str (Some emoji)))
+          Option.map safe_reaction_token (Wire_common.nonblank_opt_str (Some emoji)))
 
 let format_reaction_summary pairs =
   let chips =
     List.filter_map
       (fun (emoji, count) ->
-        match board_opt_nonblank_str (Some emoji) with
+        match Wire_common.nonblank_opt_str (Some emoji) with
         | Some e when count > 0 ->
             Some (Printf.sprintf "%s:%d" (safe_reaction_token e) count)
         | Some _ | None -> None)
@@ -334,7 +328,7 @@ let post_extras ~closed_successor ~author_version (row : G.board_post) =
     | None -> Ok (None, None)
     | Some { G.closed_by; summary } ->
         let* actor = board_nonblank_str ~field:"closedBy" closed_by in
-        Ok (Some actor, board_opt_nonblank_str summary)
+        Ok (Some actor, Wire_common.nonblank_opt_str summary)
   in
   let flair_label =
     Option.bind row.flair (fun { G.name; emoji; label } ->
@@ -407,7 +401,7 @@ let decode_post ~observed_at ~line ?closed_successor ?author_version (row : G.bo
       title = row.title;
       body = row.body;
       author;
-      hearth = board_opt_nonblank_str row.hearth;
+      hearth = Wire_common.nonblank_opt_str row.hearth;
       post_kind = Some post_kind;
       visibility = Some visibility;
       created_at_unix;

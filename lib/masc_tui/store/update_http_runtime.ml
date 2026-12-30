@@ -164,7 +164,13 @@ let tool_series ~now ~(query : Tool_usage.request) ~(started_at : Clock.Mono.t)
   let set usage (runtime : Runtime_state.t) = { runtime with tool_usage = usage } in
   (match Tool_usage.receive ~started_at ~observed_at:now ~inspector query result
            m.runtime.tool_usage with
-   | Ignored -> (m, [])
+   | Ignored ->
+       (match result with
+        | Ok _ -> (m, [])
+        | Error err ->
+            Update_reply_failure.stale_err_reply ~now
+              ~source:(Health.Source_runtime "tools") ~ko:"도구 시계열 조회"
+              ~en:"Tool series fetch" err m)
    | Received usage -> ({ m with runtime = set usage m.runtime }, [])
    | Failed (error, apply) ->
        Update_reply_failure.read_err_reply ~now
@@ -482,7 +488,11 @@ let exact_lane_run_detail ~now ~run_id
         | None ->
             false
       in
-      if not matches_dive then (m, [])
+      if not matches_dive then
+        Update_reply_failure.stale_err_reply ~now
+          ~source:(Health.Source_runtime "lanes")
+          ~ko:("내부 작업 기록 상세: " ^ run_id)
+          ~en:("Internal job run detail: " ^ run_id) err m
       else
         let clean_err =
           Chat_secrets.scrub_secrets_in_text (Msg.http_error_detail err)

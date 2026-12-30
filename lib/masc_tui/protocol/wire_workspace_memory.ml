@@ -56,25 +56,19 @@ let ledger_disposition_kind_word = function
   | Workspace_memory_ledger_graphql_t.CONFLICT -> "conflict"
   | Workspace_memory_ledger_graphql_t.EXCLUDED -> "excluded"
 
-let nonblank_ledger_text = function
-  | None -> None
-  | Some text ->
-      let trimmed = String.trim text in
-      if String.equal trimmed "" then None else Some trimmed
-
 let decode_workspace_ledger_fact (fact : Workspace_memory_ledger_graphql_t.fact)
     =
   {
-    claim_text = nonblank_ledger_text fact.current_claim;
+    claim_text = Wire_common.nonblank_opt_str fact.current_claim;
     disposition_kind = ledger_disposition_kind_word fact.disposition.kind;
-    disposition_detail = nonblank_ledger_text (Some fact.disposition.detail);
+    disposition_detail = Wire_common.nonblank_text fact.disposition.detail;
     source_state = ledger_source_state_word fact.source_state;
   }
 
 (* A ledger row's id names it on screen, so a blank one is a malformed reply. *)
 let decode_workspace_ledger_entry ~what
     (entry : Workspace_memory_ledger_graphql_t.entry) =
-  match nonblank_ledger_text (Some entry.id) with
+  match Wire_common.nonblank_text entry.id with
   | Some id -> Ok (id, entry.text)
   | None -> Error (what ^ " has a blank id")
 
@@ -103,7 +97,7 @@ let decode_workspace_memory_ledger json =
   Ok
     {
       status = ledger_status_word ledger.status;
-      ledger_sha256 = nonblank_ledger_text ledger.ledger_sha256;
+      ledger_sha256 = Wire_common.nonblank_opt_str ledger.ledger_sha256;
       claims;
       conflicts;
       facts = List.map decode_workspace_ledger_fact ledger.facts;

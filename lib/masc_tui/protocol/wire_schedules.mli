@@ -238,6 +238,4 @@ val decode_schedule_conflict :
 
 val sched_nonblank : field:string -> string -> (string, string) result
 
-val sched_opt_nonblank : string option -> string option
-
 val sched_finite_float : field:string -> float -> (float, string) result

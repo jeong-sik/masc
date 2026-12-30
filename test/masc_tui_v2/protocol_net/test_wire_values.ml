@@ -565,6 +565,197 @@ let test_host_storage_enospc_recency_and_voice_rms () =
   Alcotest.(check bool) "Linux pulse ffmpeg argv uses pulse format" true
     (Array.exists (String.equal "pulse") pulse_argv)
 
+let test_wire_blank_string_ssot_trimming () =
+  (* 1. Wire_common SSOT parity between nonblank_text and nonblank_opt_str *)
+  Alcotest.(check (option string)) "nonblank_text trims padded"
+    (Some "hello") (Wire_common.nonblank_text "  hello \t\n");
+  Alcotest.(check (option string)) "nonblank_text drops blank"
+    None (Wire_common.nonblank_text " \t\n ");
+  Alcotest.(check (option string)) "nonblank_opt_str trims padded"
+    (Some "hello") (Wire_common.nonblank_opt_str (Some "  hello  "));
+  Alcotest.(check (option string)) "nonblank_opt_str drops blank"
+    None (Wire_common.nonblank_opt_str (Some "   "));
+  Alcotest.(check (option string)) "nonblank_opt_str preserves None"
+    None (Wire_common.nonblank_opt_str None);
+
+  (* 2. Wire_connectors trims whitespace-padded optional strings & maps blank to None *)
+  let connectors_json =
+    parse_json
+      {|{
+        "data": {
+          "gateConnectors": [
+            {
+              "connectorId": "discord",
+              "displayName": "Discord",
+              "connection": "CONNECTED",
+              "enabled": true,
+              "configState": { "state": "ENABLED", "reason": null },
+              "error": "  rate limited  ",
+              "bindings": {
+                "__typename": "GateConnectorBindingsRead",
+                "targets": [
+                  {
+                    "kind": "CHANNEL",
+                    "id": "C1",
+                    "keeperName": "alpha",
+                    "stance": { "trigger": "  @mention  ", "unmentioned": "WAKE" }
+                  },
+                  {
+                    "kind": "CHANNEL",
+                    "id": "C2",
+                    "keeperName": "beta",
+                    "stance": { "trigger": "   ", "unmentioned": "PASSIVE" }
+                  }
+                ]
+              },
+              "gateway": {
+                "state": "CONNECTED",
+                "botTokenPresent": true,
+                "configState": { "state": "ENABLED", "reason": null },
+                "triggerPolicy": "mention",
+                "lastReadyAt": "  2026-12-30T00:00:00Z  ",
+                "directory": {
+                  "botUserName": "  masc-bot  ",
+                  "guildCount": 1,
+                  "phase": "COMPLETE",
+                  "authenticationFailed": [],
+                  "permissionDenied": [],
+                  "errors": []
+                }
+              }
+            }
+          ]
+        }
+      }|}
+  in
+  let rows =
+    expect_ok "decode_connectors whitespace trimming"
+      (Wire_connectors.decode_connectors connectors_json)
+  in
+  (match rows with
+  | [ row ] ->
+      Alcotest.(check (option string)) "connector error trimmed"
+        (Some "rate limited") row.error;
+      (match row.gateway with
+      | Some gw ->
+          Alcotest.(check (option string)) "gateway last_ready_at trimmed"
+            (Some "2026-12-30T00:00:00Z") gw.last_ready_at;
+          (match gw.server_directory with
+          | Some dir ->
+              Alcotest.(check (option string)) "directory bot_user_name trimmed"
+                (Some "masc-bot") dir.bot_user_name
+          | None -> Alcotest.fail "expected server_directory")
+      | None -> Alcotest.fail "expected gateway");
+      (match row.configured_bindings with
+      | Some (Wire_connectors.Bindings_read [ b1; b2 ]) ->
+          Alcotest.(check (option string)) "binding trigger trimmed"
+            (Some "@mention")
+            (Option.bind b1.stance (fun s -> s.trigger));
+          Alcotest.(check (option string)) "blank binding trigger becomes None"
+            None
+            (Option.bind b2.stance (fun s -> s.trigger))
+      | Some (Wire_connectors.Bindings_read _ | Wire_connectors.Bindings_unreadable _)
+      | None ->
+          Alcotest.fail "expected two connector bindings")
+  | [] | _ :: _ :: _ -> Alcotest.fail "expected single connector row");
+
+  (* 3. Wire_infra.decode_repository_pulls trims optional display strings *)
+  let pulls_json =
+    parse_json
+      {|{
+        "data": {
+          "repositoryPulls": {
+            "reader": { "__typename": "PullsReaderReady", "ready": true },
+            "repositoriesError": "  partial sync  ",
+            "repositories": [
+              {
+                "repositoryId": "repo-1",
+                "slug": "  org/repo  ",
+                "pulls": {
+                  "__typename": "PullsRead",
+                  "undecodable": 0,
+                  "pulls": [
+                    {
+                      "repoSlug": "org/repo",
+                      "number": 7,
+                      "draft": false,
+                      "checks": "PASSING",
+                      "review": "APPROVED",
+                      "mergeable": "MERGEABLE",
+                      "author": "  alice  ",
+                      "keeper": "   ",
+                      "title": "  Fix trimming  ",
+                      "headReview": "REVIEWED_ON_HEAD",
+                      "headApproved": true
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }|}
+  in
+  let pulls =
+    expect_ok "decode_repository_pulls whitespace trimming"
+      (Wire_infra.decode_repository_pulls pulls_json)
+  in
+  Alcotest.(check (option string)) "repositories_error trimmed"
+    (Some "partial sync") pulls.repositories_error;
+  (match pulls.entries with
+  | [ entry ] ->
+      Alcotest.(check (option string)) "repo slug trimmed"
+        (Some "org/repo") entry.slug;
+      (match entry.state with
+      | Wire_infra.Pulls_read { pulls = [ pr ]; _ } ->
+          Alcotest.(check (option string)) "pull author trimmed"
+            (Some "alice") pr.author;
+          Alcotest.(check (option string)) "blank pull keeper becomes None"
+            None pr.keeper;
+          Alcotest.(check (option string)) "pull title trimmed"
+            (Some "Fix trimming") pr.title
+      | Wire_infra.Pulls_read _ | Wire_infra.Pulls_not_read
+      | Wire_infra.Pulls_not_github | Wire_infra.Pulls_failed _ ->
+          Alcotest.fail "expected single pull request row")
+  | [] | _ :: _ :: _ -> Alcotest.fail "expected single repo entry");
+
+  (* 4. Wire_wiki.decode_wiki_log trims optional author & note *)
+  let wiki_log_json =
+    parse_json
+      {|{
+        "data": {
+          "wikiLog": {
+            "totalLines": 1,
+            "unknownAction": 0,
+            "unreadableLine": 0,
+            "limit": 10,
+            "entries": [
+              {
+                "idx": 0,
+                "writtenAt": 1795252000.0,
+                "action": "edit",
+                "revision": 2,
+                "page": "ops",
+                "author": "  alice  ",
+                "note": "  updated note  "
+              }
+            ]
+          }
+        }
+      }|}
+  in
+  let wl =
+    expect_ok "decode_wiki_log whitespace trimming"
+      (Wire_wiki.decode_wiki_log wiki_log_json)
+  in
+  (match wl.entries with
+  | [ row ] ->
+      Alcotest.(check (option string)) "wiki log author trimmed"
+        (Some "alice") row.author;
+      Alcotest.(check (option string)) "wiki log note trimmed"
+        (Some "updated note") row.note
+  | [] | _ :: _ :: _ -> Alcotest.fail "expected single wiki log entry")
+
 let suites =
   [ ( "shared_values"
     , [ Alcotest.test_case "wire_common" `Quick test_wire_common
@@ -576,5 +767,7 @@ let suites =
             test_host_storage_enospc_recency_and_voice_rms
       ; Alcotest.test_case "Host storage level follows the server's judgement" `Quick
             test_host_storage_follows_the_server_judgement
+      ; Alcotest.test_case "Wire blank-string SSOT trimming parity" `Quick
+            test_wire_blank_string_ssot_trimming
       ] )
   ]

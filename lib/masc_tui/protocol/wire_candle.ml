@@ -129,12 +129,6 @@ let candle_nonblank ~field s =
     Error (Printf.sprintf "candleLedger.%s must not be blank" field)
   else Ok trimmed
 
-let candle_nonblank_opt = function
-  | None -> None
-  | Some s ->
-      let trimmed = String.trim s in
-      if String.equal trimmed "" then None else Some trimmed
-
 let candle_require_opt_nonblank ~field = function
   | None -> Error (Printf.sprintf "candleLedger.%s is required" field)
   | Some s -> candle_nonblank ~field s
@@ -445,7 +439,7 @@ let decode_candle_event_graphql (ev : Candle_ledger_graphql_t.candle_event) =
           candle_require_opt_nonblank ~field:"recentEvents[].observation"
             ev.ev_observation
         in
-        let diagnostic_hint = candle_nonblank_opt ev.ev_diagnostic_hint in
+        let diagnostic_hint = Wire_common.nonblank_opt_str ev.ev_diagnostic_hint in
         Ok (Candle_unattributed { goal_id; reason; observation; diagnostic_hint })
     | Candle_ledger_graphql_t.Ev_payout_failed ->
         let* goal_id =
@@ -512,7 +506,7 @@ let decode_candle_ledger_read json =
   match root.Candle_ledger_graphql_t.candle_ledger with
   | Candle_ledger_graphql_t.CandleLedgerUnavailable u ->
       let reason =
-        match candle_nonblank_opt (Some u.unavail_reason) with
+        match Wire_common.nonblank_opt_str (Some u.unavail_reason) with
         | Some r -> r
         | None -> "candle ledger unavailable"
       in
@@ -526,7 +520,7 @@ let decode_candle_ledger_read json =
       let* total_events =
         candle_require_nonneg_int ~field:"totalEvents" ready.total_events
       in
-      let balance_error = candle_nonblank_opt ready.balance_error in
+      let balance_error = Wire_common.nonblank_opt_str ready.balance_error in
       let* policy_configuration = decode_candle_configuration ready.policy in
       let pricing_mode =
         candle_pricing_mode_to_string ready.policy.pol_pricing_mode

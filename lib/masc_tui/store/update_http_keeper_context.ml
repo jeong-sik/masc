@@ -637,8 +637,11 @@ let keeper_tool_calls ~now ~keeper ~turn_ref
 let keeper_turn_flow ~now ~generation ~keeper ~turn_ref
     (result : (Wire_turn_records.turn_flow, Msg.http_error) result) (m : Model.t) =
   match result with
-  | _ when not (Keeper_context_store.flow_request_current ~keeper ~turn_ref ~generation m.keeper_context) ->
+  | Ok _ when not (Keeper_context_store.flow_request_current ~keeper ~turn_ref ~generation m.keeper_context) ->
       (m, [])
+  | Error err when not (Keeper_context_store.flow_request_current ~keeper ~turn_ref ~generation m.keeper_context) ->
+      Update_reply_failure.stale_err_reply ~now ~source:(Health.Source_keeper keeper)
+        ~ko:"턴 흐름 트레이스 조회" ~en:"Turn flow trace fetch" err m
   | Error (Msg.Http_error { status = 409; _ }) when Option.is_some (Keeper_context_store.get_keeper ~keeper m.keeper_context).flow_cursor ->
       let keeper_context = Keeper_context_store.restart_turn_flow ~keeper m.keeper_context in
       let next = Model.with_toast ~now ~level:Model.Toast_info
@@ -932,7 +935,10 @@ let keeper_waiting_inventory ~now ~keeper
           , [] )
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
-          if not is_expected then (m, [])
+          if not is_expected then
+            Update_reply_failure.stale_err_reply ~now
+              ~source:(Health.Source_keeper keeper) ~ko:"Keeper 대기 인벤토리 조회"
+              ~en:"Keeper waiting inventory fetch" err m
           else
             Update_reply_failure.read_err_reply ~now
               ~fail:

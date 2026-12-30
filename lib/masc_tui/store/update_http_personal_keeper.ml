@@ -310,7 +310,12 @@ let auth_keeper_conversation ~now ~keeper_id ~conversation_id
         && Option.equal String.equal
              m.personal_keepers.requested_conversation_id conversation_id
       in
-      if not matches_selection then (m, [])
+      if not matches_selection then
+        Update_reply_failure.stale_err_reply ~now
+          ~source:(Health.Source_runtime "personal_keepers")
+          ~ko:("개인 Keeper 대화 조회: " ^ keeper_id)
+          ~en:("Personal conversation fetch: " ^ keeper_id)
+          err m
       else
         let conversation_gone =
           match (conversation_id, err) with

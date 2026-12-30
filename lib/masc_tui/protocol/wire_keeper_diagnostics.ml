@@ -101,7 +101,7 @@ let empty_keeper_diagnostics =
   }
 
 let parse_lane_observation_opt raw_opt =
-  match Option.bind raw_opt gql_nonblank_opt with
+  match Option.bind raw_opt nonblank_text with
   | None -> None
   | Some s -> (
       match Yojson.Safe.from_string s with
@@ -204,7 +204,7 @@ let extract_gql_keeper_diagnostics
   let last_failure_cause, last_failure_at_unix =
     match row.last_failure with
     | Some lf ->
-        (gql_nonblank_opt lf.failure_cause, finite_float_opt lf.failure_at_unix)
+        (nonblank_text lf.failure_cause, finite_float_opt lf.failure_at_unix)
     | None -> (None, None)
   in
   let turn_failure_streak =
@@ -214,7 +214,7 @@ let extract_gql_keeper_diagnostics
     | Some _ | None -> None
   in
   let runtime_path_rest =
-    match Option.bind row.runtime_path_rest.path_rest_runtime_id gql_nonblank_opt with
+    match Option.bind row.runtime_path_rest.path_rest_runtime_id nonblank_text with
     | None -> None
     | Some runtime_id ->
         let shown status =
@@ -224,7 +224,7 @@ let extract_gql_keeper_diagnostics
               runtime_id;
               release_at_unix = finite_float_opt row.runtime_path_rest.release_at;
               release_basis =
-                Option.bind row.runtime_path_rest.release_basis gql_nonblank_opt;
+                Option.bind row.runtime_path_rest.release_basis nonblank_text;
             }
         in
         (match row.runtime_path_rest.path_rest_status with
@@ -236,26 +236,26 @@ let extract_gql_keeper_diagnostics
   let obs_opt = parse_lane_observation_opt row.runtime_lane_observation_json in
   let d =
     {
-      phase = gql_nonblank_opt row.phase;
+      phase = nonblank_text row.phase;
       failing_since_unix = finite_float_opt row.failing_since;
       turn_failure_streak;
       next_action =
         Option.map next_action_of_string
-          (Option.bind row.next_action gql_nonblank_opt);
+          (Option.bind row.next_action nonblank_text);
       last_failure_cause;
       last_failure_at_unix;
       runtime_blocker_summary =
-        Option.bind row.runtime_blocker_summary gql_nonblank_opt;
+        Option.bind row.runtime_blocker_summary nonblank_text;
       runtime_blocker_signature =
-        Option.bind row.runtime_blocker_signature gql_nonblank_opt;
-      boot_refusal = Option.bind row.boot_refusal gql_nonblank_opt;
+        Option.bind row.runtime_blocker_signature nonblank_text;
+      boot_refusal = Option.bind row.boot_refusal nonblank_text;
       runtime_path_rest;
       lane_failures = extract_lane_failures_from_obs obs_opt;
       operator_disposition =
         Option.map operator_disposition_of_string
-          (Option.bind row.operator_disposition gql_nonblank_opt);
+          (Option.bind row.operator_disposition nonblank_text);
       operator_disposition_reason =
-        Option.bind row.operator_disposition_reason gql_nonblank_opt;
+        Option.bind row.operator_disposition_reason nonblank_text;
     }
   in
   if

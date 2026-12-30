@@ -139,7 +139,13 @@ let schedule_page ~now
     (query : Wire_schedules.schedule_page_query)
     (result : (Wire_schedules.schedule_page, Msg.http_error) result)
     (m : Model.t) =
-  if not (Int.equal query.generation m.work.schedule_query.generation) then (m, [])
+  if not (Int.equal query.generation m.work.schedule_query.generation) then
+    match result with
+    | Ok _ -> (m, [])
+    | Error err ->
+        Update_reply_failure.stale_err_reply ~now
+          ~source:Health.Source_client_http ~ko:"예약 원장 조회"
+          ~en:"Schedule ledger fetch" err m
   else
     (match result with
     | Ok page ->
@@ -200,7 +206,13 @@ let schedule_history ~now
                   { x with schedule_history = Some (current, row, settle_failed_read view) }))
             ~source:Health.Source_client_http ~ko:"회차 원장 조회"
             ~en:"Schedule run history fetch" err m)
-  | Some _ | None -> (m, []))
+  | Some _ | None ->
+      (match result with
+      | Ok _ -> (m, [])
+      | Error err ->
+          Update_reply_failure.stale_err_reply ~now
+            ~source:Health.Source_client_http ~ko:"회차 원장 조회"
+            ~en:"Schedule run history fetch" err m))
 
 let asks ~now
     (result : (Wire_approvals.ask_row list, Msg.http_error) result)
@@ -248,40 +260,64 @@ let shop_receipts ~now
        (* A receipt event that arrived while this read was out asks a newer
           question; the read deferred it, so its answer must ask again. *)
        let noticed = Observed.noticed book.receipts in
-       let book =
-         match result with
-         | Ok page -> Work_store.settle_receipt_page ~observed_at:now ~before_seq page book
-         | Error err ->
-           let book =
-             match err with
-             | Msg.Http_error { status = (401 | 403); _ } | Msg.Workspace_mismatch _ ->
-               { book with receipts = Observed.unreported;
-                 selected_receipt = None; next_before_seq = None }
-             | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _ -> book
-           in
-           let failure = match err with
-             | Msg.Http_error { status = 503; body; _ } when Wire_wardrobe.receipts_rebuilding body ->
-                 let reason = Say.resolve m.lang (Say.make ~ko:"영수증 이력을 복구하고 있습니다."
-                     ~en:"Purchase receipts are being rebuilt.") in
-                 Observed.failure ~reason ~retryable:true ~at:now
-             | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ ->
-                 Msg.read_failure ~request:(Say.make ~ko:"구매 영수증" ~en:"Purchase receipts") ~at:now err
-           in
-           { book with receipts = Observed.settle (Observed.answer_failed failure) book.receipts }
-       in
-       let next = { m with work = { m.work with receipt_book = Some book } } in
-       let follow_up =
-         match result with
-         | Ok _ ->
-             if Observed.is_stale book.receipts
-             then View_fetches.fetches_for_current_view next else []
-         | Error (Msg.Http_error { status = (401 | 403); _ } | Msg.Workspace_mismatch _) -> []
-         | Error (Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _) ->
-             (* Once: a failure with no notice behind it asks nothing more. *)
-             if noticed then View_fetches.shop_receipt_fetches next else []
-       in
-       next, follow_up
-   | Some _ | None -> m, [])
+       (match result with
+        | Ok page ->
+            let book =
+              Work_store.settle_receipt_page ~observed_at:now ~before_seq page book
+            in
+            let next = { m with work = { m.work with receipt_book = Some book } } in
+            let follow_up =
+              if Observed.is_stale book.receipts
+              then View_fetches.fetches_for_current_view next else []
+            in
+            (next, follow_up)
+        | Error (Msg.Workspace_mismatch _ as err) ->
+            Update_reply_failure.err_reply ~now ~fail:Fun.id
+              ~source:Health.Source_client_http ~ko:"구매 영수증 조회"
+              ~en:"Purchase receipts fetch" err m
+        | Error (Msg.Http_error { status = (401 | 403); _ } as err) ->
+            let failure =
+              Msg.read_failure ~request:(Say.make ~ko:"구매 영수증" ~en:"Purchase receipts") ~at:now err
+            in
+            let book =
+              { book with
+                receipts = Observed.settle (Observed.answer_failed failure) Observed.unreported;
+                selected_receipt = None;
+                next_before_seq = None;
+              }
+            in
+            ({ m with work = { m.work with receipt_book = Some book } }, [])
+        | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _) as err) ->
+            let failure = match err with
+              | Msg.Http_error { status = 503; body; _ } when Wire_wardrobe.receipts_rebuilding body ->
+                  let reason = Say.resolve m.lang (Say.make ~ko:"영수증 이력을 복구하고 있습니다."
+                      ~en:"Purchase receipts are being rebuilt.") in
+                  Observed.failure ~reason ~retryable:true ~at:now
+              | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ ->
+                  Msg.read_failure ~request:(Say.make ~ko:"구매 영수증" ~en:"Purchase receipts") ~at:now err
+            in
+            let book =
+              { book with receipts = Observed.settle (Observed.answer_failed failure) book.receipts }
+            in
+            let next, inc_cmds =
+              Update_reply_failure.err_reply ~now
+                ~fail:(on_work (fun (x : Work_store.t) -> { x with receipt_book = Some book }))
+                ~source:Health.Source_client_http ~ko:"구매 영수증 조회"
+                ~en:"Purchase receipts fetch" err m
+            in
+            (* Once: a failure with no notice behind it asks nothing more. *)
+            let follow_up =
+              if noticed && Epoch.equal next.epoch m.epoch
+              then View_fetches.shop_receipt_fetches next else []
+            in
+            (next, inc_cmds @ follow_up))
+   | Some _ | None ->
+       (match result with
+        | Ok _ -> (m, [])
+        | Error err ->
+            Update_reply_failure.stale_err_reply ~now
+              ~source:Health.Source_client_http ~ko:"구매 영수증 조회"
+              ~en:"Purchase receipts fetch" err m))
 
 let keeper_items ~now
     ~(target : Wire_wardrobe.target)
@@ -291,15 +327,27 @@ let keeper_items ~now
   (match m.work.wardrobe with
    | Some (held, obs) when target = held && generation = m.work.wardrobe_generation
                           && Model.wardrobe_target ~keeper:target.keeper m = Some target ->
-       let answer = match result with
-         | Ok value -> Observed.answer ~observed_at:now value
-         | Error err -> Observed.answer_failed (Msg.read_failure
-             ~request:(Say.make ~ko:"장신구 조회" ~en:"Wardrobe") ~at:now err)
-       in
-       let obs = Observed.settle answer (Observed.without_value obs) in
-       let next = { m with work = { m.work with wardrobe = Some (held, obs) } } in
-       (next, if Observed.is_stale obs && Result.is_ok result then View_fetches.fetches_for_current_view next else [])
-   | Some _ | None -> (m, []))
+       (match result with
+        | Ok value ->
+            let obs =
+              Observed.settle (Observed.answer ~observed_at:now value) (Observed.without_value obs)
+            in
+            let next = { m with work = { m.work with wardrobe = Some (held, obs) } } in
+            (next, if Observed.is_stale obs then View_fetches.fetches_for_current_view next else [])
+        | Error err ->
+            Update_reply_failure.read_err_reply ~now
+              ~fail:(fun { settle_failed_read } ->
+                on_work (fun (x : Work_store.t) ->
+                  { x with wardrobe = Some (held, settle_failed_read (Observed.without_value obs)) }))
+              ~source:Health.Source_client_http ~ko:"장신구 조회"
+              ~en:"Wardrobe" err m)
+   | Some _ | None ->
+       (match result with
+        | Ok _ -> (m, [])
+        | Error err ->
+            Update_reply_failure.stale_err_reply ~now
+              ~source:Health.Source_client_http ~ko:"장신구 조회"
+              ~en:"Wardrobe" err m))
 
 let candle_ledger ~now
     (result : (Wire_candle.candle_ledger, Msg.http_error) result)

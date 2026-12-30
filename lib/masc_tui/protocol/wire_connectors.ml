@@ -103,10 +103,6 @@ type connector_row = {
   gateway : connector_gateway option;
 }
 
-let non_blank_opt = function
-  | None -> None
-  | Some text -> if String.equal (String.trim text) "" then None else Some text
-
 let connection_of_wire : Connectors_graphql_t.connection -> connector_connection =
   function
   | Connectors_graphql_t.Connection_connected -> Connector_connected
@@ -140,7 +136,7 @@ let unmentioned_of_wire : Connectors_graphql_t.unmentioned -> unmentioned_stance
 
 let decode_connector_directory (d : Connectors_graphql_t.directory) =
   {
-    bot_user_name = non_blank_opt d.bot_user_name;
+    bot_user_name = nonblank_opt_str d.bot_user_name;
     guild_count = d.guild_count;
     directory_state = directory_state_of_wire d.phase;
     authentication_failed = d.authentication_failed;
@@ -170,7 +166,7 @@ let decode_connector_gateway (g : Connectors_graphql_t.gateway) =
       bot_token_present = g.bot_token_present;
       config_state;
       trigger_policy;
-      last_ready_at = non_blank_opt g.last_ready_at;
+      last_ready_at = nonblank_opt_str g.last_ready_at;
       server_directory = Option.map decode_connector_directory g.directory;
     }
 
@@ -186,7 +182,7 @@ let decode_connector_target (t : Connectors_graphql_t.target) =
     Option.map
       (fun (s : Connectors_graphql_t.stance) ->
         {
-          trigger = non_blank_opt s.trigger;
+          trigger = nonblank_opt_str s.trigger;
           unmentioned = unmentioned_of_wire s.unmentioned;
         })
       t.stance
@@ -226,7 +222,7 @@ let decode_connector_row (c : Connectors_graphql_t.connector) =
       connection = connection_of_wire c.connection;
       enabled = c.enabled;
       config_state;
-      error = non_blank_opt c.error;
+      error = nonblank_opt_str c.error;
       configured_bindings;
       gateway;
     }

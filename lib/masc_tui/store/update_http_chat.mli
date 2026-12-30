@@ -7,6 +7,7 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 val discord_reply :
+  now:Clock.Mono.t ->
   request:Wire_discord_reply.request ->
   workspace:Wire_common.expected_workspace ->
   (Wire_discord_reply.state, Msg.http_error) result ->

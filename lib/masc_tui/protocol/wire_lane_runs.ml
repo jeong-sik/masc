@@ -239,12 +239,8 @@ let decode_exact_lane_run_detail_read json =
     | Yojson.Json_error msg ->
         Error ("laneRun GraphQL JSON error: " ^ msg)
   in
-  let nonblank_opt raw =
-    let t = String.trim raw in
-    if String.equal t "" then None else Some t
-  in
   let required_run_id raw =
-    match nonblank_opt raw with
+    match nonblank_text raw with
     | Some s -> Ok s
     | None -> Error "laneRun.run.runId must not be blank"
   in
@@ -270,9 +266,9 @@ let decode_exact_lane_run_detail_read json =
         | Lane_run_detail_graphql_t.Task_verification -> "task_verification"
         | Lane_run_detail_graphql_t.Goal_verification -> "goal_verification"
       in
-      let lane = Option.value (nonblank_opt r.lane) ~default:"unknown" in
-      let subject_id = Option.bind r.subject_id nonblank_opt in
-      let actor = nonblank_opt r.actor in
+      let lane = Option.value (nonblank_text r.lane) ~default:"unknown" in
+      let subject_id = nonblank_opt_str r.subject_id in
+      let actor = nonblank_text r.actor in
       let status = lane_run_detail_status_name r.status in
       let started_at =
         if Float.is_finite r.started_at then Some r.started_at else None
@@ -282,7 +278,7 @@ let decode_exact_lane_run_detail_read json =
         | Some f when Float.is_finite f -> Some f
         | Some _ | None -> None
       in
-      let selected_slot = Option.bind r.selected_slot nonblank_opt in
+      let selected_slot = nonblank_opt_str r.selected_slot in
       let skill_evidence_state =
         match found.skill_evidence_state with
         | Lane_run_detail_graphql_t.No_keeper_skills -> Some "no_keeper_skills"

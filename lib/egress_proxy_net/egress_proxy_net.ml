@@ -469,6 +469,7 @@ let serve_loop
           ~rules
           ~on_event
           ~read_timeout_s
+          ~upload_cut
           flow);
     accept_loop ()
   in

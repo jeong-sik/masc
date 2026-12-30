@@ -603,6 +603,7 @@ describe('Proposal A+ Shell components', () => {
       ['provider quota', '/observability/quotas/limits'],
       ['microphone', '/account/profile'],
       ['패치베이', '/lanes?view=patchbay'],
+      ['모델 흐름', '/lanes?view=patchbay'],
       ['패널 심의', '/lanes?view=patchbay'],
       ['디스크', '/observability/disk'],
       ...['lane', '레인', 'failover', '페일오버', 'routing', '라우팅', 'provider', '제공자', 'runtime', '런타임']

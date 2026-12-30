@@ -238,7 +238,7 @@ class VerificationReportTest(unittest.TestCase):
         self.assertIs(type(receipt["verified_at"]), int)
         self.assertGreater(receipt["verified_at"], 0)
         self.assert_report(
-            receipt, verified_at=receipt["verified_at"], closed=5,
+            receipt, verified_at=receipt["verified_at"], closed=6,
             prover=subprocess.check_output(["rocq", "--version"], text=True).splitlines()[0],
             ocaml=subprocess.check_output(["ocamlopt", "-version"], text=True).splitlines()[0],
         )

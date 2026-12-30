@@ -154,10 +154,53 @@ export function outputMonitor(t) {
     }
   }
 
+  function history(output) {
+    const panel = $("silences");
+    const log = output?.silence_history;
+    // A later request from this socket omits an unchanged snapshot.
+    if (output && !log) return;
+    panel.hidden = !log?.recent.length;
+    const save = $("silence-save");
+    if (panel.hidden) {
+      panel.open = false;
+      save.removeAttribute("href");
+      $("silence-list").replaceChildren();
+      $("silence-count").textContent = "";
+      return;
+    }
+    const { fps } = output;
+    const label = t("Silent input · latest ", "입력 무음 · 최근 ");
+    $("silence-count").textContent = label + log.recent.length + " / " + log.completed + t(" intervals", "구간");
+    function time(seconds, text) {
+      const value = document.createElement("time");
+      value.dateTime = "PT" + seconds.toFixed(3) + "S";
+      value.textContent = text;
+      return value;
+    }
+    const pad = value => String(value).padStart(2, "0");
+    $("silence-list").replaceChildren(...log.recent.map(({ start_frame: start, end_frame: end, state }) => {
+      const item = document.createElement("li");
+      item.dataset.state = state;
+      const seconds = start / fps, length = (end - start) / fps;
+      const position = pad(Math.floor(seconds / 3600)) + ":" + pad(Math.floor(seconds / 60) % 60)
+        + ":" + (seconds % 60).toFixed(3).padStart(6, "0");
+      const description = document.createElement("span");
+      description.textContent = state === "slate" ? t("Colour bars", "컬러바")
+        : state === "cut" ? t("Picture and audio cues differ", "화면과 음성 구간 불일치")
+        : state === "air" ? t("Zero samples on approved input", "승인 녹음 입력 무음")
+        : sound(state);
+      item.append(time(seconds, position), time(length, length.toFixed(3) + " s"), description);
+      return item;
+    }));
+    const record = { fps, ...log };
+    save.href = "data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(record, null, 2));
+  }
+
   function show(data) {
     monitor(data?.output?.playlists);
     $("delivery").hidden = !data;
     const output = data?.output;
+    history(output);
     $("hls").hidden = !output;
     const links = output?.playlists;
     $("hls-links").hidden = !links;

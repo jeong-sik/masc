@@ -1096,6 +1096,28 @@ The checks use FFmpeg [silencedetect](https://ffmpeg.org/ffmpeg-filters.html#sil
 [blackdetect](https://ffmpeg.org/ffmpeg-filters.html#blackdetect) and
 [freezedetect](https://ffmpeg.org/ffmpeg-filters.html#freezedetect).
 
+#### Check where silence began
+
+Open **Silent input** during a local HLS transmission to see the latest
+12 completed intervals in reverse order. The console shows how many have
+finished in this session. Each row gives the time since encoding started,
+the duration and the input state. A change of state starts a separate
+interval even if the silence continues. The peak meter times the current
+unbroken silence across those changes.
+
+An interval requires every sample in a complete PCM block delivered to
+the encoder to be zero. This also counts intentional silence. No part of
+this meter measures playback at the receiver. Use an aircheck to measure
+the received audio, including quiet passages with nonzero samples.
+
+**Save these intervals as JSON** downloads the displayed ranges with
+their frame rate and completed count. Frames start at zero. The start
+is inclusive and the end is exclusive. For instance, a 30 fps range
+from 90 to 150 starts at three seconds and lasts two seconds. It refers
+to the encoder timeline. A recording can start at a later HLS segment.
+The list belongs to one transmission and clears on stop. Save it before
+stopping. It contains no track paths, grants or listener identifiers.
+
 #### Check the actual return in the console
 
 Select **Video + sound** or **Radio** in **Check the broadcast**. This plays

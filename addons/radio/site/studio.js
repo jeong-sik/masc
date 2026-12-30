@@ -260,7 +260,7 @@ import { outputMonitor } from "./monitor.mjs";
         // Leave the full frame budget to the picture. Stream changes
         // still reach the operator immediately between counter updates.
         if (session.live && (!session.nextStats || now >= session.nextStats
-            || frame.output?.state !== session.state || frame.output?.sound !== session.sound)) {
+            || frame.output?.silence_history || frame.output?.state !== session.state || frame.output?.sound !== session.sound)) {
           session.nextStats = now + 250;
           session.state = frame.output?.state;
           session.sound = frame.output?.sound;

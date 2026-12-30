@@ -694,6 +694,55 @@ class LocalStudio(receiver.StationCase):
         self.assertEqual((report["held_frames"], report["slate_frames"], report["silent_blocks"]), (8, 4, 6))
         self.assertEqual((report["pcm_peak_dbfs"], report["silent_ms"], report["max_silent_ms"]), (-6.0, 0, 500))
 
+    async def test_silence_history_counts_delivered_zero_blocks_and_splits_input_changes(self) -> None:
+        output, permit = self.grant(b"local", "full-hd")
+        room = Transmission(lambda: Programme({}, None), self.air.clock)
+        stream = Simulcast(output, permit, "main", room.identity, room.latest, room.next_frame,
+                           room.clock, PICTURE_TIMEOUT)
+        room.output = stream
+        zero = stream.sound.silence
+        signal = zero[:-2] + bytes((1, 0))
+
+        def record(samples: bytes, state: Sound, number: int | None = 1, *, same: bool = True) -> None:
+            stream.sound.state = state
+            stream._delivered(number, 1, samples, 0, same_cue=same)
+
+        record(signal, Sound.AIR)
+        record(zero, Sound.UNAPPROVED)
+        record(zero, Sound.UNAPPROVED)
+        self.assertEqual(stream.report()["silent_ms"], 67)
+        self.assertNotIn("silence_history", stream.report(seen_silences=0))
+        record(zero, Sound.UNREADABLE)
+        prior = stream.report(seen_silences=0)["silence_history"]
+        self.assertEqual(prior, {"completed": 1, "recent": (
+            {"start_frame": 1, "end_frame": 3, "state": "unapproved"},
+        )})
+        record(zero, Sound.UNREADABLE, same=False)
+        record(zero, Sound.NONE, None)
+        record(zero, Sound.AIR)
+        record(signal, Sound.AIR)
+        status = room.readings()["output"]
+        assert isinstance(status, dict)
+        self.assertEqual(status["silent_blocks"], 6)
+        self.assertEqual(status["max_silent_ms"], 200)
+        self.assertEqual([r["state"] for r in status["silence_history"]["recent"]],
+                         ["air", "slate", "cut", "unreadable", "unapproved"])
+        self.assertEqual(status["silence_history"]["recent"][0]["end_frame"], 7)
+        self.assertNotIn("silence_history", stream.report(seen_silences=5))
+
+        for _ in range(20):
+            record(zero, Sound.ENDED)
+            record(signal, Sound.AIR)
+        current = stream.report()["silence_history"]
+        assert isinstance(current, dict)
+        self.assertEqual((current["completed"], len(current["recent"])), (25, 12))
+        self.assertEqual(current["recent"][0], {"start_frame": 46, "end_frame": 47, "state": "ended"})
+        self.assertEqual(current["recent"][-1]["start_frame"], 24)
+        self.assertEqual(status["silence_history"]["completed"], 5)
+        another = Simulcast(output, permit, "main", room.identity, room.latest, room.next_frame,
+                            room.clock, PICTURE_TIMEOUT)
+        self.assertEqual(another.report()["silence_history"], {"completed": 0, "recent": ()})
+
     async def test_input_relief_does_not_retime_the_output_and_releases_a_failed_encoder(self) -> None:
         output, permit = self.grant(b"local", "full-hd")
         room = Transmission(lambda: Programme({}, None), self.air.clock)

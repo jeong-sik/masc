@@ -9,6 +9,8 @@ module Generation_receipt = Exact_output_generation_receipt
 include Exact_output_resolver
 include Exact_output_ready_admission
 
+let minimum_guarantee (requirement : output_requirement) = requirement.minimum_guarantee
+
 type binding_observation = Plan.binding_observation = private
   { provider_id : string option
   ; model_id : string

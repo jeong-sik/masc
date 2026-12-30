@@ -99,9 +99,10 @@ type runner =
     The default wraps
     {!Official_client_oneshot.run_with_images} and preserves its typed failures.
 
-    [output_schema] is the caller's own domain schema, handed to whatever
-    channel the transport has so the client holds its own answer to the shape
-    instead of only being asked for it in prose. Claude and Codex have one, by
+    For [Json_syntax] the prompt keeps the caller's full schema. The native
+    [output_schema] for object and array fields omits unsupported constraints
+    and over-limit choice lists. The caller still validates the domain answer.
+    An explicit [Provider_schema] is passed unchanged. Claude and Codex have one, by
     two routes: [--json-schema] on Claude, [outputSchema] on the Codex v2
     [turn/start] request. Muse
     Code has none ([No_output_schema_channel]), so the default runner omits

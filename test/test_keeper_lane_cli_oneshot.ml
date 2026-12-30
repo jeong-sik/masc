@@ -226,10 +226,7 @@ let test_prompt_carries_the_exact_agent_core_schema_sentence () =
          check bool "prompt ends with the Agent Core instruction" true suffix_matches))
 ;;
 
-(* The transport carries the schema now, not only the sentence. The Claude and
-   Antigravity CLIs both take it on the command line and validate their own
-   answer against it, so handing them a local copy that could drift from the
-   caller's requirement would be the whole point missed. *)
+(* A schema with only supported fields reaches the native channel unchanged. *)
 let test_the_runner_receives_the_callers_own_schema () =
   with_runtime (fun () ->
     let seen_schema = ref None in
@@ -649,6 +646,145 @@ let test_every_official_slot_keeps_the_agent_core_sentence () =
          check bool (runtime_id ^ " keeps the Agent Core sentence") true
            (String.ends_with ~suffix:written (prompt_for runtime_id)))
       [ a1; b; c ])
+;;
+
+(* Use the real CLI admission and requirement handling. The runner owns
+   only the external dispatch: it captures the native channel and supplies
+   the bytes that the lane and domain readers must check. *)
+let delivered_schema ~dir ?(minimum_guarantee = Exact_output.Json_syntax) runtime_id schema answer =
+  let requirement = Exact_output.make_output_requirement ~schema ~minimum_guarantee in
+  let seen = ref None in
+  let runner ~runtime ~system_prompt:_ ~output_schema ~prompt =
+    check bool "the prompt keeps every constraint" true
+      (String.ends_with ~suffix:(Exact_output.schema_instruction_text requirement) prompt);
+    seen := Cli_oneshot.output_schema_for_runtime runtime output_schema;
+    Ok (Yojson.Safe.to_string answer)
+  in
+  match Cli_oneshot.run ~runner ~base_dir:dir ~runtime_id ~system_prompt:"Read the evidence."
+          ~requirement ~prompt:"What changed?" () with
+  | Error failure -> fail (Cli_oneshot.failure_to_string failure)
+  | Ok reply -> !seen, reply
+;;
+
+let test_world_cli_citations () =
+  with_quota_fixture (fun ~dir ~path:_ ~marker:_ ~claude_cli:_ ~load_config:_ ~env:_ ->
+    let module Evidence = Server_world_evidence in
+    let get = function Ok value -> value | Error reason -> fail reason in
+    let row title = `Assoc ["kind", `String "board"; "state", `String "public";
+                            "title", `String title; "text", `String title] in
+    let request = `Assoc ["mode", `String "observe"; "theme", `String "harbor"; "question", `Null;
+                          "focus", `Int 2; "incomplete", `List [];
+                          "evidence", `List [row "ferry"; row "tide"]]
+                  |> Yojson.Safe.to_string |> Evidence.read |> get in
+    let ledger = match Server_world_memory.read ~base_path:dir ~reads_keeper:(Fun.const true)
+        ~target:(Evidence.target request) ~period:None (Evidence.references request) with
+      | Ok ledger -> ledger
+      | Error _ -> fail "expected a public scene"
+    in
+    let draft = Evidence.narrate (get (Evidence.prepare request ledger)) [] in
+    let answer ns = `Assoc ["text", `String "High tide"; "sources", `List (List.map (fun n -> `Int n) ns)] in
+    let field name json = Yojson.Safe.Util.member name json in
+    let sources json = json |> field "properties" |> field "sources" in
+    let channel label option = match option with Some json -> json | None -> fail label in
+    List.iter (fun runtime_id ->
+      let receive ns = delivered_schema ~dir runtime_id draft.schema (answer ns) in
+      let output, ok = receive [2] in
+      ignore (get (draft.decode ok));
+      let wire = sources (channel "expected a schema channel" output) in
+      check bool "the native array has no uniqueItems or contains" true
+        (field "uniqueItems" wire = `Null && field "contains" wire = `Null);
+      check bool "the entire offered list still travels" true
+        (field "items" wire |> field "enum" = `List [`Int 1; `Int 2]);
+      List.iter (fun ns ->
+        let _, reply = receive ns in
+        check bool "the domain refuses a missed pin, duplicate or invented citation"
+          true (Result.is_error (draft.decode reply))) [[1]; [2; 2]; [3]];
+      let required, _ = delivered_schema ~dir ~minimum_guarantee:Exact_output.Provider_schema
+          runtime_id draft.schema (answer [2]) in
+      check bool "explicit provider enforcement never relaxes the contract" true
+        (required = Some draft.schema))
+      [a1; c];
+    let acp, _ = delivered_schema ~dir b draft.schema (answer [2]) in
+    check bool "a prompt-only client gets no native schema" true (Option.is_none acp))
+;;
+
+let test_cli_search_choices () =
+  with_quota_fixture (fun ~dir ~path:_ ~marker:_ ~claude_cli:_ ~load_config:_ ~env:_ ->
+    let plan size =
+      let selected = List.init size (fun index ->
+        let id = "f" ^ string_of_int (index + 1) in
+        let fact = Masc.Workspace_memory_ledger.Ordinary
+            { keeper_id = "harbor"; claim_sha256 = Agent_core_sha256.hex id } in
+        id, { Masc.Workspace_memory_ledger.fact; claim = id }) in
+      Masc.Workspace_memory_search_plan.response ~selected
+    in
+    let member = Yojson.Safe.Util.member in
+    let wire runtime_id contract =
+      let schema = Argument_shape.schema contract in
+      match fst (delivered_schema ~dir runtime_id schema (`Assoc [])) with
+      | Some schema -> schema |> member "properties" |> member "searches"
+      | None -> fail "expected a client schema"
+    in
+    let column name array = array |> member "items" |> member "properties" |> member name in
+    let pair = plan 2 in
+    let claude = wire a1 pair and codex = wire c pair in
+    check bool "Claude retains nonempty arrays without unsupported bounds" true
+      (member "minItems" claude = `Int 1 && member "maxItems" claude = `Null
+       && member "minimum" (column "per_query" claude) = `Null
+       && member "maximum" (column "per_query" claude) = `Null
+       && member "maxItems" (column "alternatives" claude) = `Null);
+    check bool "Codex receives the row and result bounds" true
+      (member "minItems" codex = `Int 2 && member "maxItems" codex = `Int 2
+       && member "minimum" (column "per_query" codex) = `Int 1);
+    check bool "the actual reader still rejects a single plan for two facts" true
+      (Result.is_error (Argument_shape.read pair "plan" (`Assoc ["searches", `List [
+         `Assoc ["fact_id", `String "f1"; "per_query", `Int 1; "alternatives", `List []]]])));
+    let choices size = member "enum" (column "fact_id" (wire c (plan size))) in
+    check int "the complete choice list at the provider boundary" 1_000
+      (choices 1_000 |> Yojson.Safe.Util.to_list |> List.length);
+    check bool "never present a prefix as all the choices" true (choices 1_001 = `Null);
+    let vocabulary size prefix =
+      let values = List.init size (fun n -> `String (prefix ^ string_of_int n)) in
+      `Assoc ["type", `String "string"; "enum", `List values] in
+    let named first second =
+      `Assoc ["type", `String "object"; "properties", `Assoc [
+        "contains", first; "maxItems", second];
+        "required", `List [`String "contains"; `String "maxItems"];
+        "additionalProperties", `Bool false] in
+    let properties id schema = match fst (delivered_schema ~dir id schema (`Assoc [])) with
+      | Some schema -> member "properties" schema
+      | None -> fail "expected schema properties"
+    in
+    let long = named (vocabulary 251 (String.make 60 'a')) (vocabulary 1 "contains") in
+    check bool "constraint names used as property names and values remain data" true
+      (properties a1 long = member "properties" long);
+    let projected = properties c long in
+    check bool "a long enum keeps its property and type, never a shortened set" true
+      (member "contains" projected = `Assoc ["type", `String "string"]
+       && member "maxItems" projected = member "maxItems" (member "properties" long));
+    let korean = vocabulary 251 (String.concat "" (List.init 20 (fun _ -> "항"))) in
+    let several = properties c (named korean (vocabulary 750 "port")) in
+    check bool "count code points per enum and values across the request" true
+      (member "contains" several = korean
+       && member "maxItems" several = `Assoc ["type", `String "string"]);
+    let alternatives value =
+      `Assoc ["anyOf", `List [value; `Assoc ["type", `String "integer"; "minimum", `Int 2]]]
+    in
+    let choice count =
+      `Assoc ["type", `String "string"; "enum", `List [`String (String.make count 'a')]]
+    in
+    let fixed = `Assoc ["type", `String "string"; "const", `String "항"] in
+    let branches id shape =
+      properties id (named (alternatives shape) fixed) |> member "contains"
+      |> member "anyOf" |> Yojson.Safe.Util.to_list
+    in
+    let allowance = 120_000 - String.length "contains" - String.length "maxItems" - 1 in
+    let fits = choice allowance in
+    check bool "reserve later property names and a Unicode constant before a nested enum"
+      true (List.hd (branches c fits) = fits
+            && member "enum" (List.hd (branches c (choice (allowance + 1)))) = `Null);
+    check bool "the numeric branch also respects the Claude contract" true
+      (branches a1 korean = [korean; `Assoc ["type", `String "integer"]]))
 ;;
 
 let test_real_quota_reorders_siblings_and_next_walk () =
@@ -1303,7 +1439,7 @@ let () =
             `Quick
             test_prompt_carries_the_exact_agent_core_schema_sentence
         ; test_case
-            "the runner receives the caller's own schema"
+            "the runner preserves an already compatible schema"
             `Quick
             test_the_runner_receives_the_callers_own_schema
         ; test_case
@@ -1318,6 +1454,8 @@ let () =
             "every official slot keeps the Agent Core sentence"
             `Quick
             test_every_official_slot_keeps_the_agent_core_sentence
+        ; test_case "World citations survive the CLI schema channels" `Quick test_world_cli_citations
+        ; test_case "CLI clients carry supported search constraints" `Quick test_cli_search_choices
         ; test_case
             "a fenced answer is invalid output, not repaired"
             `Quick

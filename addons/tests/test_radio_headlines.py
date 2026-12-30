@@ -1,4 +1,5 @@
 """A private press comparison uses the same active editions as the radio newsroom."""
+import asyncio
 from datetime import datetime
 from email.utils import formatdate
 import json
@@ -77,6 +78,57 @@ class NewspaperTests(unittest.IsolatedAsyncioTestCase):
 
 class HeadlinesTests(NewsDeskCase):
     request = {"action": "headlines", "channel": "main"}
+
+    async def test_publication_dates_come_from_the_article_not_its_url_or_modification_time(self):
+        self.feeds.write_text(json.dumps({"version": 1, "channels": {"main": ["donga-world"]}}))
+        # The address contains yesterday's date. The page and feed can describe
+        # the same instant on different calendar days.
+        day = "2026-12-13T04:30:00+09:00"
+        prev = "2026-12-12T19:30:00Z"
+        later = "2026-12-13T04:31:00+09:00"
+        posted = datetime.fromisoformat(day).timestamp()
+
+        def meta(value):
+            return f'<meta property="article:published_time" content="{value}">'
+
+        for index, (data, status, actual) in enumerate((
+            (meta(prev), "matches", day),
+            (meta(prev) + meta(day), "matches", day),
+            (meta(later), "different", later),
+            ("", "missing", None),
+            (meta(day[:-6]), "invalid", None),
+            (meta("2026-02-29T04:30:00+09:00"), "invalid", None),
+            (meta("2026-12-12T19:30:00-00:00"), "invalid", None),
+            (meta("2026-12-12T19:30:00+08:60"), "invalid", None),
+            (meta("9999-12-31T23:59:59Z"), "invalid", None),
+            (meta(day) + meta(later), "ambiguous", None),
+            (f'<meta property="article:published_time" content="{day}" content="{later}">', "invalid", None),
+            (f'<template>{meta(day)}</template>', "missing", None),
+        ), 1):
+            with self.subTest(data=data):
+                url = f"https://www.donga.com/news/Inter/article/all/20261212/135208587/{index}"
+                raw = feed(entry(url, formatdate(posted, usegmt=True)))
+                lead, = parse_feed("donga-world", raw, self.clock())
+                item = self.store.accept_lead("main", lead, self.clock())
+                args = dict(action="read_source", channel="main", item_id=item)
+                page = (f'<head><meta property="og:url" content="{url}">'
+                        '<meta property="og:title" content="Trade talks">'
+                        '<meta property="og:description" content="The parties are meeting.">'
+                        f'<meta property="article:modified_time" content="{day}">'
+                        f'{data}</head><body>{meta(day)}</body>').encode()
+                with patch("news_wire._publisher_bytes", return_value=page) as fetch:
+                    first = await self.call("host-a", args=args)
+                    self.assertEqual(first["structuredContent"]["state"], "checking")
+                    await asyncio.gather(*(job for _, job in self.air.publisher_previews.jobs.values()))
+                    result = (await self.call("news-ed", args=args))["structuredContent"]
+                    self.assertEqual(result["publication"], dict(
+                        timezone="Asia/Seoul", feed=day, article=actual, status=status))
+                    self.assertEqual(result["source"]["published_at"], posted)
+                    self.assertEqual(result["source"]["expires_at"], posted + 86400)
+                    self.assertIsNone(result["source"]["verified_at"])
+                    self.assertEqual(self.store.get_newsroom_item(item)["status"], "pending")
+                    fetch.assert_awaited_once_with(url)
+        self.assertFalse(self.voice.calls)
 
     async def page(self, actor="news-ed", **kwargs):
         reply = await self.call(actor, args={**self.request, **kwargs})

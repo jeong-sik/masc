@@ -477,6 +477,8 @@ TOOL_SPECS = {
         "Use headlines with channel (and optional limit) for current untrusted press leads by section and publisher, "
         "or leads with channel, optional status (pending or approved), offset, limit and edition for stories in "
         "deadline order, then read_source with item_id for the publisher's untrusted summary. "
+        "Compare publication.article with publication.feed in station time. Never date a story from its URL. "
+        "Only publication.status=matches confirms that both timestamps agree. Resolve differences before citing a date. "
         "The assigned news editor can resolve a checked lead with status=approved, "
         "verified_source=true and an optional recommend_from / recommend_until window in Unix seconds. "
         "For a wire bulletin use lookup with channel and the exact source_url. Check the original, "

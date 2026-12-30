@@ -6,12 +6,14 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime
 from email.utils import parsedate_to_datetime
+from enum import StrEnum
 from html.parser import HTMLParser
 import json
 import logging
 from pathlib import Path
 import re
 from xml.etree import ElementTree
+from zoneinfo import ZoneInfo
 
 from editorial import brief, desk_binding
 from models import PlaybackMode, SignalKind, identity, plain, read_private_file, slug
@@ -182,6 +184,56 @@ async def _publisher_bytes(url: str) -> bytes:
             return bytes(raw)
 
 
+class NoPublication(StrEnum):
+    MISSING = "missing"
+    INVALID = "invalid"
+    AMBIGUOUS = "ambiguous"
+
+
+@dataclass(frozen=True)
+class PublisherPreview:
+    summary: str
+    published: datetime | NoPublication
+
+
+# Only a dated, offset-bearing article property identifies a publication
+# instant. The URL, last edit and feed poll all describe different things.
+_PUBLICATION = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?"
+    r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
+)
+
+
+def _publication(stamps: set[str]) -> datetime | NoPublication:
+    found = set()
+    for value in stamps:
+        if not _PUBLICATION.fullmatch(value) or value.endswith("-00:00"):
+            return NoPublication.INVALID
+        try:
+            found.add(datetime.fromisoformat(value))
+        except ValueError:
+            return NoPublication.INVALID
+    if len(found) > 1:
+        return NoPublication.AMBIGUOUS
+    return next(iter(found), NoPublication.MISSING)
+
+
+def publication_check(item: dict, zone: ZoneInfo, preview: PublisherPreview | None) -> dict:
+    """Compare instants. Show both dates on the station's calendar, without changing the edition."""
+    feed = datetime.fromtimestamp(item["source"]["published_at"], zone)
+    result = {"timezone": zone.key, "feed": feed.isoformat(), "article": None}
+    if preview is None:
+        return {**result, "status": "not_checked"}
+    if isinstance(preview.published, NoPublication):
+        return {**result, "status": preview.published.value}
+    try:
+        local = preview.published.astimezone(zone)
+    except (OverflowError, ValueError):
+        return {**result, "status": "invalid"}
+    status = "matches" if local.timestamp() == item["source"]["published_at"] else "different"
+    return {**result, "status": status, "article": local.isoformat()}
+
+
 class _ArticleHead(HTMLParser):
     """Use only the publisher's explicit preview. Drop scripts, page copy and links."""
 
@@ -190,6 +242,7 @@ class _ArticleHead(HTMLParser):
         self.phase = "before"
         self.nested: list[str] = []
         self.meta = {}
+        self.publications: set[str] = set()
 
     def handle_data(self, data):
         if not self.nested and data.strip():
@@ -223,6 +276,12 @@ class _ArticleHead(HTMLParser):
         elif tag == "meta" and not self.nested:
             fields = dict(attrs)
             key = fields.get("property")
+            if any(k == "property" and v == "article:published_time" for k, v in attrs):
+                # A duplicate attribute can mean different things to different readers.
+                if len(attrs) != len(fields):
+                    self.publications.add("")
+                else:
+                    self.publications.add((fields.get("content") or "").strip())
             if key in ("og:title", "og:url", "og:description"):
                 value = " ".join((fields.get("content") or "").split())
                 if key in self.meta and self.meta[key] != value:
@@ -230,7 +289,7 @@ class _ArticleHead(HTMLParser):
                 self.meta[key] = value
 
 
-def article_summary(raw: bytes, title: str, url: str, title_suffix: str) -> str:
+def article_preview(raw: bytes, title: str, url: str, title_suffix: str) -> PublisherPreview:
     head = _ArticleHead()
     head.feed(raw.decode("utf-8-sig"))
     head.close()
@@ -242,16 +301,24 @@ def article_summary(raw: bytes, title: str, url: str, title_suffix: str) -> str:
     # A breaking-news page can carry only an opening bracket as its summary.
     if summary == title or "<" in summary or ">" in summary or not any(c.isalnum() for c in summary):
         raise ValueError("Missing plain publisher summary")
-    return summary
+    return PublisherPreview(summary, _publication(head.publications))
 
 
-async def read_summary(item: dict) -> str:
+def article_summary(raw: bytes, title: str, url: str, title_suffix: str) -> str:
+    return article_preview(raw, title, url, title_suffix).summary
+
+
+async def read_preview(item: dict) -> PublisherPreview:
     url = item["source"]["url"]
     publisher = FEEDS.get(item["source"]["source_id"])
     if publisher is None or not publisher.article.fullmatch(url):
         raise ValueError("No supported publisher for this article")
     raw = await _publisher_bytes(url)
-    return await asyncio.to_thread(article_summary, raw, item["title"], url, publisher.page_title_suffix)
+    return await asyncio.to_thread(article_preview, raw, item["title"], url, publisher.page_title_suffix)
+
+
+async def read_summary(item: dict) -> str:
+    return (await read_preview(item)).summary
 
 
 class PublisherPreviews:
@@ -264,7 +331,7 @@ class PublisherPreviews:
     @staticmethod
     async def _fetch(item):
         try:
-            return await read_summary(item)
+            return await read_preview(item)
         except Exception as exc:
             LOG.warning("Publisher summary unavailable (%s)", type(exc).__name__)
             return None
@@ -276,16 +343,28 @@ class PublisherPreviews:
                     task.cancel()
                 del self.jobs[key]
 
-    def lookup(self, item: dict, now: float) -> tuple[bool, str | None]:
-        """Return (finished, summary). Failures are cached only until the next refresh."""
+    @staticmethod
+    def _key(item: dict) -> str:
+        # Keep each channel's credit and deadline separate from the shared page.
+        source = item["source"]
+        return identity(source["url"], source["published_at"], " ".join(item["title"].split()),
+                        item.get("replaces", ""))
+
+    def cached(self, item: dict, now: float) -> PublisherPreview | None:
+        """Opening a review never schedules a request or extends a preview."""
+        job = self.jobs.get(self._key(item))
+        if self.closed or not job or now >= min(job[0], item["source"]["expires_at"]):
+            return None
+        task = job[1]
+        return task.result() if task.done() and not task.cancelled() else None
+
+    def lookup(self, item: dict, now: float) -> tuple[bool, PublisherPreview | None]:
+        """Return (finished, preview). Failures are cached only until the next refresh."""
         if self.closed:
             return True, None
         self.retire(now)
         source = item["source"]
-        # Each channel keeps its own credit and deadline. Readers of the same
-        # published edition can share the publisher's page and summary.
-        key = identity(source["url"], source["published_at"], " ".join(item["title"].split()),
-                       item.get("replaces", ""))
+        key = self._key(item)
         if key not in self.jobs:
             # Match the worker's existing background lookup concurrency.
             # A busy desk returns checking without accumulating more jobs.

@@ -19,3 +19,7 @@ export interface Loss {
   /** What the reader of the other side gets instead, in one sentence. */
   readonly say: string
 }
+
+const FEW = 3
+/** The first of many names, and how many more there are. */
+export const few = (names: readonly string[]): string => `${names.slice(0, FEW).join(', ')}${names.length > FEW ? ` and ${names.length - FEW} more` : ''}`

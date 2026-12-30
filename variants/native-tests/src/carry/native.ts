@@ -18,6 +18,7 @@ import { OTHER_WIDTHS } from '../native/widths.ts'
 import type { Made } from '../native/writer.ts'
 import type { Values } from '../values.ts'
 import { licenceFile } from './fonts.ts'
+import { inParts, type Source } from './native-parts.ts'
 import { endingsOf, handed, SVG } from './pictures.ts'
 
 export const SWIFT = 'swift/', REACT_NATIVE = 'react-native/', COMPOSE = 'compose/'
@@ -72,6 +73,8 @@ const bytesIn = (text: string): Buffer => Buffer.concat(text.split(BYTE).map(pie
 interface Given {
   readonly name: string
   readonly phone: Phone
+  /** What the page is written as. Without it nobody can tell its parts from what else is on it. */
+  readonly source?: Source
   readonly values: Values | undefined
   /** The files of the pictures, by the address that the page has each of them under. */
   readonly pictures: ReadonlyMap<string, string>
@@ -84,7 +87,7 @@ interface Given {
 const asksOf = ({ fonts, pictures }: Made): readonly string[] => [...new Set([...fonts.map(face => `fonts/${face.file}`), ...pictures.map(file => `pictures/${file}`)])]
 /** `asks` are those of the code for iOS. */
 export interface Native { readonly files: ReadonlyMap<string, string | Buffer>; readonly asks: readonly string[]; readonly lost: readonly Loss[] }
-export async function nativeOf({ name, phone: { frame, layout, others, fonts }, values, pictures, svgs: own, tells = false }: Given): Promise<Native> {
+export async function nativeOf({ name, phone: { frame, layout, others, fonts }, source, values, pictures, svgs: own, tells = false }: Given): Promise<Native> {
   const known = new Map(pictures), svgs = new Map(own), files = new Map<string, string | Buffer>(), found: Loss[] = []
   const pictureAt = (address: string): string | undefined => {
     const before = known.get(address), [, type, how = '', text = ''] = INLINE.exec(address) ?? []
@@ -99,7 +102,8 @@ export async function nativeOf({ name, phone: { frame, layout, others, fonts }, 
     known.set(address, file)
     return file
   }
-  const { screen: read, lost } = screenOf(layout, { frame, pictureAt, others }), { screen, faces, lost: unset } = await dressed(read, fonts, namesFor(name))
+  const readAs = (boxes: LayoutBox, uses: ReadonlyMap<string, string>) => screenOf(boxes, { frame, pictureAt, others, uses }), { screen: read, lost } = source?.parts.length ? inParts(source, layout, readAs) : readAs(layout, new Map())
+  const { screen, faces, lost: unset } = await dressed(read, fonts, namesFor(name))
   const given = { name, screen, faces, named: values ? namedIn(screen, values) : new Map<Hex, string>(), svgs, tells }, swift = swiftFiles(given), native = reactNativeFiles(given), compose = composeFiles(given)
   files.set(SCREEN_JSON, `${JSON.stringify(screen, null, 1)}\n`)
   for (const [file, data] of swift.files) files.set(`${SWIFT}${file}`, data)

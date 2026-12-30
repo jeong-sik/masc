@@ -1,0 +1,40 @@
+// The parts of a design as components for apps. The page is put together once
+// more, with signs in what its places give their parts, and is read beside the
+// one that was drawn.
+import { HOLE } from '../built.ts'
+import { compose } from '../compose.ts'
+import type { LayoutBox } from '../eyes/layout.ts'
+import type { Part } from '../expand.ts'
+import type { Loss } from '../loss.ts'
+import { openGifts, signedIn } from '../native/gifts.ts'
+import { parted, usesIn } from '../native/parts.ts'
+import type { Described } from '../native/places.ts'
+import type { Screen } from '../native/screen.ts'
+import { SCREEN_JSON } from '../native/tree.ts'
+import { isElement, nodesOf } from '../tree.ts'
+import { type Component, type Components, partAt } from './components/part.ts'
+
+/** The page as its author wrote it, and the parts that it is built from. */
+export interface Source { readonly sheet: string; readonly lang: string; readonly parts: readonly Part[]; readonly components: Components }
+
+/** What the words in these attributes are for: a length or a picture, or something to read or to find. Those in all others name how something looks. */
+const SHAPES = new Set(['style', 'src', 'srcset', 'poster', 'width', 'height']), SAID = new Set(['alt', 'aria-controls', 'aria-describedby', 'aria-label', 'aria-labelledby', 'data-meant', 'datetime', 'for', 'href', 'id', 'name', 'placeholder', 'title', 'value'])
+function describedIn(component: Component, components: Components): Described {
+  const { about, holes, slots, tree } = component, looks = new Set<string>(), shapes = new Set<string>()
+  for (const node of nodesOf(tree)) if (isElement(node)) {
+    const inner = partAt(components, node), its = inner && describedIn(inner, components)
+    for (const { name, value } of node.attrs) for (const [, hole = ''] of value.matchAll(HOLE)) {
+      if (its ? its.shapes.has(name) : SHAPES.has(name)) shapes.add(hole.toLowerCase())
+      else if (its ? its.looks.has(name) : !SAID.has(name)) looks.add(hole.toLowerCase())
+    }
+  }
+  return { about, holes, slots, looks, shapes }
+}
+
+/** `readAs` reads boxes as a screen that knows where its parts stand. */
+export function inParts({ sheet, lang, parts, components }: Source, layout: LayoutBox, readAs: (layout: LayoutBox, uses: ReadonlyMap<string, string>) => { readonly screen: Screen; readonly lost: readonly Loss[] }): { readonly screen: Screen; readonly lost: readonly Loss[] } {
+  const { signs, read } = openGifts(), { drawn, parts: { built } } = compose({ html: sheet, lang, css: '', parts, assets: new Map() }, signs), uses = usesIn(built), { screen, lost } = readAs(layout, uses)
+  const { layout: signed, ...signing } = signedIn(layout, drawn), described = new Map(parts.flatMap(({ name }) => { const its = components.get(name); return its ? [[name, describedIn(its, components)] as const] : [] }))
+  const { screen: made, lost: left } = parted(screen, { ...signing, read, screen: readAs(signed, uses).screen }, built, described)
+  return { screen: made, lost: [...lost, ...left.map(one => ({ in: SCREEN_JSON, ...one }))] }
+}

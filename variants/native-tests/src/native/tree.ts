@@ -2,7 +2,7 @@
 import type { Hex } from '../colour.ts'
 import type { Area, LayoutBox, Words as Said } from '../eyes/layout.ts'
 import type { Frame } from '../eyes/look.ts'
-import type { Loss, Outcome } from '../loss.ts'
+import { few, type Loss, type Outcome } from '../loss.ts'
 import { around, lined, middle, taken, tenth } from './areas.ts'
 import { fieldOf, isField } from './fields.ts'
 import { folded } from './fold.ts'
@@ -18,8 +18,8 @@ import { goingWithWidth } from './widths.ts'
 import { alignOf, displayOf, framed, isFree, isInline, isSized, isWords, type Kid, type Piece, piecesOf, tidied, typeOf } from './words.ts'
 
 export const SCREEN_JSON = 'screen.json'
-/** `others` is the same page at other widths. */
-export interface Given { readonly frame: Frame; readonly pictureAt: PictureAt; readonly others?: readonly LayoutBox[] }
+/** `others` is the same page at other widths, and `uses` are the parts that stand in it, by the marks of the elements that name them. */
+export interface Given { readonly frame: Frame; readonly pictureAt: PictureAt; readonly others?: readonly LayoutBox[]; readonly uses?: ReadonlyMap<string, string> }
 
 interface Holder { readonly at: Area; readonly edges: Sides; readonly hung: { readonly z: number; readonly order: number; readonly free: Free }[] }
 
@@ -38,9 +38,8 @@ const lifted = (kids: readonly Kid[]): readonly Kid[] => kids.flatMap(kid => (is
 const isHolder = ({ style, kids }: LayoutBox): boolean => ['position', 'transform', 'rotate', 'scale', 'translate', 'filter', 'backdrop-filter'].some(p => style[p] !== undefined) || kids.some(kid => !isWords(kid) && kid.tag === '::marker')
 /** A browser balances no more lines than these. */
 const MOST_BALANCED = 6
-const FEW = 3
 
-export function screenOf(root: LayoutBox, { frame, pictureAt, others = [] }: Given): { readonly screen: Screen; readonly lost: readonly Loss[] } {
+export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses = new Map() }: Given): { readonly screen: Screen; readonly lost: readonly Loss[] } {
   const lost = new Map<string, Loss>(), order = new Map<LayoutBox, number>()
   const count = (box: LayoutBox): void => { order.set(box, order.size); for (const kid of box.kids) if (!isWords(kid)) count(kid) }
   count(root)
@@ -217,10 +216,11 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [] }: Giv
     const margin = (side: keyof Sides) => (among === 'free' || (among === 'flow' && (side === 'top' || side === 'bottom')) ? 0 : asked[`margin-${side}`] === 'auto' ? 0 : px(style[`margin-${side}`]))
     const called = attributes['id'] ?? attributes['class']?.trim().split(/\s+/)[0], { look, pieces } = lookOf(box, area, pictureAt, miss), { means, heard: said } = meansOf(box)
     for (const one of said) heard.add(one)
+    const part = mark === undefined ? undefined : uses.get(mark)
     if (tag.startsWith('::') && attributes['content'] !== undefined) miss('what the styles write there', `It is ${attributes['content']}, and nothing here says it.`)
     if (style['position'] === 'sticky') miss('a place that it holds while the page moves', 'It moves with the page.')
     return {
-      ...(mark === undefined ? {} : { mark }), ...(called ? { called } : {}), ...(box.at ? { at: box.at } : {}), width, height: ratio !== undefined && isPicture ? HUGS : height, least: boundsOf(box, 'min', miss), most: boundsOf(box, 'max', miss),
+      ...(mark === undefined ? {} : { mark }), ...(part === undefined ? {} : { use: { part, at: mark! } }), ...(called ? { called } : {}), ...(box.at ? { at: box.at } : {}), width, height: ratio !== undefined && isPicture ? HUGS : height, least: boundsOf(box, 'min', miss), most: boundsOf(box, 'max', miss),
       ...(ratio === undefined ? {} : { ratio }), apart: { top: margin('top'), right: margin('right'), bottom: margin('bottom'), left: margin('left') },
       pushes: Object.fromEntries((['top', 'right', 'bottom', 'left'] as const).filter(side => asked[`margin-${side}`] === 'auto').map(side => [side, true as const])),
       ...(sits !== undefined && sits !== (among === 'row' ? place.y : place.x) ? { self: sits } : {}), look: style['visibility'] === undefined ? look : { ...look, opacity: 0 }, pad: padOf(style), means, under: pieces,
@@ -270,9 +270,6 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [] }: Giv
   // What stays on the screen behind the page shows through it, down to its end.
   const hung = hungOf(page), whole = around([root, body].flatMap(({ at }) => (at ? [at] : []))), ends = whole && !hung.under.length ? endOf(top, whole) : undefined
   for (const { box, what } of goingWithWidth(root, others)) unsay(what, box, `Here it is as on a screen ${frame.width} wide.`, 'approximated')
-  for (const [what, { marks, say, outcome }] of unsaid) {
-    const all = [...marks], more = all.length - FEW
-    lost.set(what, { in: SCREEN_JSON, what: `${all.slice(0, FEW).join(', ')}${more > 0 ? ` and ${more} more` : ''}: ${what}`, outcome, say })
-  }
-  return { screen: folded({ frame: { width: frame.width, height: frame.height, dark: frame.dark }, lang: root.attributes['lang'] ?? '', ground, ...(ends && ends !== ground ? { ends } : {}), body: { ...top, look, apart: { ...top.apart, top: tenth(body.at?.y ?? 0) } }, ...hung }), lost: [...lost.values()] }
+  for (const [what, { marks, say, outcome }] of unsaid) lost.set(what, { in: SCREEN_JSON, what: `${few([...marks])}: ${what}`, outcome, say })
+  return { screen: folded({ frame: { width: frame.width, height: frame.height, dark: frame.dark }, lang: root.attributes['lang'] ?? '', ground, ...(ends && ends !== ground ? { ends } : {}), body: { ...top, look, apart: { ...top.apart, top: tenth(body.at?.y ?? 0) } }, ...hung, components: [] }), lost: [...lost.values()] }
 }

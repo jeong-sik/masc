@@ -50,8 +50,8 @@ export function barIn(e: HTMLProgressElement, at: Area, own: readonly { readonly
     const { style: { display: _, ...style }, asked } = asWorn(e, `${usual}; ${css}`, isPlain ? parts.filter(one => one.side === side).map(({ sets }) => sets) : [], read)
     return { tag: side, at: its, style, asked: { ...asked, ...asks }, attributes: {}, kids }
   }
-  // Without a value nobody knows how far it is, and only the part behind is seen.
-  const share = Math.max(0, e.position), valued = (ground: string, its: Area) => (share ? [part('::-webkit-progress-value', `background: ${ground} !important`, { ...its, w: its.w * share }, { width: `${share * 100}%`, height: '100%' }, [])] : [])
+  // Without a value nobody knows how far it is, and only the part behind is seen. One that has not begun has a part of no width.
+  const share = e.position, valued = (ground: string, its: Area) => (share >= 0 ? [part('::-webkit-progress-value', `background: ${ground} !important`, { ...its, w: its.w * share }, { width: `${share * 100}%`, height: '100%' }, [])] : [])
   if (isPlain) return [part('::-webkit-progress-bar', 'background: gray !important', room, { width: '100%', height: '100%' }, valued('green', room))]
   // Its own way is half as high as the bar, with round ends and a fine edge over all of it: ui/native_theme/native_theme_base.cc.
   const half = room.h / 2, lies = { ...room, y: room.y + half / 2, h: half }, edge = part('::edge', 'position: absolute !important; inset: 0 !important; border: 1px solid light-dark(#76767680, #858585) !important; border-radius: 40px !important', lies, {}, [])

@@ -105,6 +105,54 @@ it('keeps confirmed assignments with their own read across withdrawal, retry and
   expect(view.queryByText('누적 분류')).toBeNull()
 })
 
+it('keeps assignment outcomes separate from claim counts, totals and the reader on refresh', async () => {
+  const { owner } = ended({ kind: 'drained' })
+  const single = { kind: 'claim_joined', stage: 'observed', confirmed: 12 }
+  const outcomes = [
+    { kind: 'claim_created', stage: 'observed', confirmed: 10 },
+    { kind: 'claim_created', stage: 'consolidated', confirmed: 1 },
+    single,
+    { ...single, stage: 'consolidated', confirmed: 1 },
+    { ...single, stage: 'crystallized', confirmed: 1 },
+    { kind: 'conflict_created', confirmed: 1 },
+    { kind: 'conflict_joined', confirmed: 1 },
+    { kind: 'fact_excluded', confirmed: 2 },
+  ]
+  const report = (rows: unknown) => ({ owner: { ...owner, assignment_history: { ...history, outcomes: rows } } })
+  answer = report(outcomes)
+  const view = render(html`<${CuratorStatus} />`)
+  const list = () => view.queryByRole('list', { name: '확정 당시 분류 내역' })
+  const values = (node: Element) => Array.from(node.querySelectorAll('data'), n => Number(n.value))
+  const refresh = () => act(() => { rereadMountedViews() })
+  const rows = await view.findByRole('list', { name: '확정 당시 분류 내역' })
+  expect(values(rows)).toEqual([10, 1, 12, 1, 1, 1, 1, 2])
+  expect(values(view.getByText('기존 주장에 합류 · 한 Keeper').closest('li')!)).toEqual([12])
+  expect(values(view.getByText('기존 주장에 합류 · 여러 Keeper').closest('li')!)).toEqual([1])
+  for (const broken of [
+    [single],
+    [single, { ...single, confirmed: history.confirmed - single.confirmed }],
+    [{ ...single, stage: 'unknown', confirmed: history.confirmed }],
+    [{ kind: 'fact_excluded', stage: 'observed', confirmed: history.confirmed }],
+    [{ ...single, confirmed: history.confirmed, keeper: 'private' }],
+    [{ ...single, confirmed: history.confirmed }, { kind: 'conflict_joined', confirmed: 0 }],
+  ]) {
+    answer = report(broken)
+    refresh()
+    await view.findByText('분류별 건수를 확인할 수 없습니다.')
+    expect(list()).toBeNull()
+    expect(values(view.getByText('누적 분류').nextElementSibling!)).toEqual([29, 5, 3])
+    expect(view.container.textContent).not.toContain('private')
+  }
+  answer = report(outcomes)
+  refresh()
+  await waitFor(() => expect(list()).not.toBeNull())
+  answer = { owner: { ...owner, phase: 'reading', assignment_history: { ...history, outcomes } } }
+  refresh()
+  await view.findByRole('status')
+  expect(list()).toBeNull()
+  expect(values(view.container)).toEqual([])
+})
+
 it('drops an inconsistent owner history independently of the observed pass', async () => {
   const { owner } = ended({ kind: 'drained' })
   answer = { owner }

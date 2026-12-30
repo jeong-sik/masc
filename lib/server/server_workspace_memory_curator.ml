@@ -7,6 +7,7 @@ module Inputs = Workspace_memory_inputs
 module Search = Workspace_memory_search_plan
 module Decision = Workspace_memory_decision
 module Log_store = Workspace_memory_log
+module Assignments = Server_workspace_memory_assignments
 module Exact = Agent_core.Exact_output
 module Registry = Runtime_exact_output_registry
 module Slots = Exact_lane_slots
@@ -230,8 +231,6 @@ let ask_step ~base_path ~check ~changed ~observe ~slots (batch : Request.batch) 
   Result.map_error (fun detail -> Lane_unavailable detail) reply
 ;;
 
-type log_commit = { changes : int; committed_at : string }
-
 let commit_two_phase_log ~base_path ~author ~expected_changes ~apply_and_entries =
   if expected_changes <= 0 then
     Result.map (fun (value, _) -> value, None) (apply_and_entries ())
@@ -285,7 +284,7 @@ let commit_two_phase_log ~base_path ~author ~expected_changes ~apply_and_entries
            ~changes
            ~committed_at
        with
-       | Ok (_final_seq : int) -> Ok (value, Some { changes = expected_changes; committed_at })
+       | Ok (_final_seq : int) -> Ok (value, Some committed_at)
        | Error commit_err ->
          let detail = Log_store.error_to_string commit_err in
          try_abort ("commit failed after state save: " ^ detail);
@@ -340,51 +339,6 @@ let log_entries_of_reconciliation (detailed : Ledger.detailed_reconciliation) =
       detailed.carried
   in
   retracted @ shrank @ dissolved @ carried
-;;
-
-let log_entries_of_assignments changes =
-  let claim kind fact (entry : Ledger.claim_provenance) summary extra =
-    ( "claim:" ^ entry.claim_id
-    , summary
-    , `Assoc
-        ([ "kind", `String kind
-         ; "claim_id", `String entry.claim_id
-         ; "fact", Ledger.fact_ref_to_json fact
-         ; "stage", `String (Ledger.corroboration_stage_to_string entry.stage)
-         ] @ extra) )
-  in
-  let conflict kind fact id summary extra =
-    ( "conflict:" ^ id
-    , summary
-    , `Assoc
-        ([ "kind", `String kind
-         ; "conflict_id", `String id
-         ; "fact", Ledger.fact_ref_to_json fact
-         ] @ extra) )
-  in
-  List.map
-    (function
-      | Ledger.Claim_created (fact, entry) ->
-        claim "claim_created" fact entry
-          (Printf.sprintf "Created claim %s: %s" entry.claim_id entry.claim)
-          [ "claim", `String entry.claim ]
-      | Ledger.Claim_joined (fact, entry) ->
-        claim "claim_joined" fact entry (Printf.sprintf "Joined claim %s" entry.claim_id) []
-      | Ledger.Conflict_created { fact; conflict_id; description } ->
-        conflict "conflict_created" fact conflict_id
-          (Printf.sprintf "Created conflict %s: %s" conflict_id description)
-          [ "description", `String description ]
-      | Ledger.Conflict_joined { fact; conflict_id } ->
-        conflict "conflict_joined" fact conflict_id (Printf.sprintf "Joined conflict %s" conflict_id) []
-      | Ledger.Fact_excluded { fact; reason } ->
-        ( "excluded"
-        , Printf.sprintf "Excluded fact (%s)" reason
-        , `Assoc
-            [ "kind", `String "fact_excluded"
-            ; "reason", `String reason
-            ; "fact", Ledger.fact_ref_to_json fact
-            ] ))
-    changes
 ;;
 
 type idle_checkpoint = unit ref
@@ -477,18 +431,21 @@ type progress = { subjects : int; confirmed : int }
 
 (* Only a successful record_answer supplies a receipt. Recovery and
    reconciliation may also advance the log, without classifying anything. *)
+type recorded_batch = { outcomes : Assignments.t; committed_at : string }
+
 type confirmations =
   | No_assignments
-  | Confirmed of { total : int; batches : int; last : log_commit }
+  | Confirmed of { totals : Assignments.t; batches : int; last : recorded_batch }
 
 type assignment_history = { since : float; confirmations : confirmations }
 
 let add_confirmation history last =
-  let total, batches = match history.confirmations with
-    | No_assignments -> 0, 0
-    | Confirmed { total; batches; _ } -> total, batches
+  let prior, batches = match history.confirmations with
+    | No_assignments -> Assignments.empty, 0
+    | Confirmed { totals; batches; _ } -> totals, batches
   in
-  { history with confirmations = Confirmed { total = total + last.changes; batches = batches + 1; last } }
+  let totals = Assignments.add prior last.outcomes in
+  { history with confirmations = Confirmed { totals; batches = batches + 1; last } }
 ;;
 
 (* The last classification pass that ended, and when it ran. *)
@@ -593,13 +550,17 @@ let run_reconciliation ~base_path keepers =
 let record_answer ~base_path plan =
   let assignments = Ledger.assignments plan in
   io (fun () ->
-    commit_two_phase_log
-      ~base_path
-      ~author:"workspace-memory-curator"
-      ~expected_changes:(List.length assignments)
-      ~apply_and_entries:(fun () ->
-        let+ applied_ledger, changes = Ledger.apply_plan_locked ~base_path plan in
-        applied_ledger, log_entries_of_assignments changes))
+    let+ (applied_ledger, outcomes), committed_at =
+      commit_two_phase_log
+        ~base_path
+        ~author:"workspace-memory-curator"
+        ~expected_changes:(List.length assignments)
+        ~apply_and_entries:(fun () ->
+          let+ ledger, changes = Ledger.apply_plan_locked ~base_path plan in
+          let outcomes, entries = Assignments.entries changes in
+          (ledger, outcomes), entries)
+    in
+    applied_ledger, Option.map (fun committed_at -> { outcomes; committed_at }) committed_at)
 ;;
 
 (* Keep the first refusal across the seat race, dispatch and return. A
@@ -645,7 +606,8 @@ let record_current_answer ~base_path ~(owner : owner) ~scope ~pass ~required ~se
         Option.iter (fun commit ->
           owner.assignment_history <- add_confirmation owner.assignment_history commit;
           owner.current_progress <- Option.map
-              (fun progress -> { progress with confirmed = progress.confirmed + commit.changes })
+              (fun progress ->
+                 { progress with confirmed = progress.confirmed + Assignments.confirmed commit.outcomes })
               owner.current_progress) receipt;
         owner.recorded <- add_coverage owner.recorded (coverage batch));
       Ok (Either.Right (ledger, continuation)))
@@ -1254,12 +1216,15 @@ module Status = struct
   ;;
 
   let assignment_history_json { since; confirmations } =
-    let total, batches, latest = match confirmations with
-      | No_assignments -> 0, 0, `Null
-      | Confirmed { total; batches; last } ->
-        total, batches, `Assoc [ "confirmed", `Int last.changes; "committed_at", `String last.committed_at ]
+    let totals, batches, latest = match confirmations with
+      | No_assignments -> Assignments.empty, 0, `Null
+      | Confirmed { totals; batches; last } ->
+        totals, batches,
+        `Assoc [ "confirmed", `Int (Assignments.confirmed last.outcomes)
+               ; "committed_at", `String last.committed_at ]
     in
-    `Assoc [ "since", time since; "confirmed", `Int total; "batches", `Int batches; "latest", latest ]
+    `Assoc [ "since", time since; "confirmed", `Int (Assignments.confirmed totals)
+           ; "batches", `Int batches; "latest", latest; "outcomes", Assignments.to_json totals ]
   ;;
 
   let coverage_json (coverage : coverage) =

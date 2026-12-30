@@ -151,9 +151,10 @@ type progress =
     It does not measure the current backlog or the number of World claims. *)
 
 type assignment_history
-(** Confirmed assignments and the latest assignment commit since this
-    workspace's owner started. Independent of individual passes and lane
-    changes. No facts or reader identities, no replay of earlier owners. *)
+(** Assignments since this workspace's owner started. Each fact counts
+    once per confirmed assignment, with its batch's final stage. Later
+    changes to the claim leave that observation intact. No facts, group
+    identifiers or reader identities, no replay of earlier owners. *)
 
 (** The last classification pass that ended, and when it ran. *)
 type pass =

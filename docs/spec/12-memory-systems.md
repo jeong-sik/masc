@@ -898,6 +898,19 @@ An owner restart begins a new count without replaying the log. The client
 omits absent or inconsistent history independently of the current read.
 Readers with phase access alone receive no history.
 
+The owner's `assignment_history.outcomes` groups the same decisions by
+the `kind` and, for claims, the `stage` written to the log. Each row has
+a positive `confirmed` count. The rows sum to the lifetime `confirmed`
+count and are empty until the first commit. Every fact in a group uses
+the final stage of its batch. For example, one Keeper can supply both
+a creation and a join at `observed`. If another Keeper joins in the same
+batch, all three assignments carry the stage of the resulting group.
+Later changes to the group leave these counts intact. The breakdown
+contains no names, source text, reasons for exclusion or group IDs.
+The dashboard checks that the counts are distinct by kind and stage
+and add up before showing the breakdown. A failed check leaves the
+other progress figures visible.
+
 `drained` and `nothing_pending` describe the work found in the readable
 inventory. Either can accompany a partial read. The maintenance tick
 retries a partial read even if classification was off. Other reasons

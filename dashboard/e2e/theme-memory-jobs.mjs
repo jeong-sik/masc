@@ -32,6 +32,11 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   const history = {
     since: new Date(Date.parse(started) - 3600_000).toISOString(), confirmed: 27, batches: 4,
     latest: { confirmed: 6, committed_at: new Date(Date.parse(started) - 60_000).toISOString() },
+    outcomes: [
+      { kind: 'claim_created', stage: 'observed', confirmed: 12 },
+      { kind: 'claim_joined', stage: 'observed', confirmed: 14 },
+      { kind: 'claim_joined', stage: 'consolidated', confirmed: 1 },
+    ],
   }
   let owner = {
     pending: false, set_aside: 0, observation_retry: true, activity: { kind: 'waiting' },
@@ -107,9 +112,17 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   const revisit = region.getByRole('note')
   assert(await revisit.isVisible())
   const recorded = snapshot => [snapshot.confirmed, snapshot.batches, snapshot.latest.confirmed]
+  const breakdown = region.getByRole('list', { name: '확정 당시 분류 내역' })
+  const checkOutcomes = async snapshot => {
+    const observed = await values('분류 내역')
+    assert.deepEqual(observed, snapshot.outcomes.map(item => item.confirmed))
+    assert.equal(observed.reduce((a, b) => a + b, 0), snapshot.confirmed)
+    assert.equal(await breakdown.getByRole('listitem').count(), observed.length)
+  }
   const recordTimes = () => row('누적 분류').locator('time')
     .evaluateAll(nodes => nodes.map(node => node.dateTime))
   assert.deepEqual(await values('누적 분류'), recorded(history))
+  await checkOutcomes(history)
   assert.deepEqual(await values('직전 정리'), [disabled.subjects, disabled.confirmed])
   assert.deepEqual(await values('직전 수집'), previous)
   const retention = pass => row(pass).getByRole('status').getByText(/이전 근거를 철회하지 않습니다/)
@@ -124,6 +137,15 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   const updated = {
     since: history.since, confirmed: history.confirmed + progress.confirmed, batches: history.batches + 2,
     latest: { confirmed: 5, committed_at: new Date().toISOString() },
+    outcomes: [
+      { kind: 'claim_created', stage: 'observed', confirmed: 14 },
+      { kind: 'claim_joined', stage: 'observed', confirmed: 15 },
+      { kind: 'claim_joined', stage: 'consolidated', confirmed: 2 },
+      { kind: 'claim_joined', stage: 'crystallized', confirmed: 1 },
+      { kind: 'conflict_created', confirmed: 1 },
+      { kind: 'conflict_joined', confirmed: 1 },
+      { kind: 'fact_excluded', confirmed: 1 },
+    ],
   }
   const partial = {
     kind: 'partial', ordinary: 1, source_bound: 0, departures: 1,
@@ -158,6 +180,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.equal(await searchProblems.getByRole('listitem').count(), 2)
   assert.deepEqual(await values('이번 정리'), [progress.subjects, progress.confirmed])
   assert.deepEqual(await values('누적 분류'), recorded(updated))
+  await checkOutcomes(updated)
   assert.deepEqual(await values('직전 정리'), [disabled.subjects, disabled.confirmed])
   assert.deepEqual(await values('비교 자료'), [7, 1])
   assert.deepEqual(await values('이번 수집'), [1, 1, 1])
@@ -203,6 +226,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   assert.equal(await continuity.getByRole('listitem').count(), 1)
   assert.deepEqual(await values('이번 정리'), [next.subjects, next.confirmed])
   assert.deepEqual(await values('누적 분류'), recorded(updated))
+  await checkOutcomes(updated)
   assert.deepEqual(await values('직전 정리'), [progress.subjects, progress.confirmed])
   assert.deepEqual(await values('대기 직전'), [3, 3, 12, 5, 2, 1])
   assert.deepEqual(await values('직전 수집'), [1, 1, 1])
@@ -226,6 +250,7 @@ export async function checkMemoryJobs({ page, origin, size, capture, notify }) {
   await report.waitFor({ state: 'detached' })
   await region.getByRole('status').waitFor()
   assert.equal(await region.locator('details, dl, code, time, data').count(), 0)
+  assert.equal(await breakdown.count(), 0)
   assert.equal(await queues.count(), 0)
   assert.equal(await searchProblems.count(), 0)
   assert.equal(await reasons.count(), 0)

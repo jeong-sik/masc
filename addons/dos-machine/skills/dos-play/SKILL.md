@@ -12,6 +12,11 @@ key sequences, pitfalls — live in a Skill named after the game
 (`sangokushi-3` is the first). Where none exists, learn from the screens and
 report what repeated.
 
+The worker autosaves as you play. Passing the controller, ending a turn
+and pausing need no extra save. Choose a named checkpoint if you want to
+keep a particular moment as play goes on, or the game's own save if you
+want to load it from the game menu. Both are optional.
+
 ## Who is at the machine
 
 The observation's `controller` names who may move the machine. Only the
@@ -141,27 +146,26 @@ skip check rather than the intended menu.
 
 When the game writes a file (its own save), the lane keeps it under
 `<worker-base-path>/.masc/dos/saves/<program>/` and mounts it at the next load, so an in-game
-save survives an eject or worker replacement with the same persistent state volume. Save through the game's own menu
-before a long pause. A save that did not reach disk is listed in `unsaved`
+save survives an eject or worker replacement with the same persistent state
+volume. A save that did not reach disk is listed in `unsaved`
 on the call that wrote it; the call itself still happened. A key that the
 lane could not write to its key ledger is not pressed: as the first key the
 call is refused, and after an earlier key it is named in `unsaved`.
 
 `masc_dos_save` keeps the whole machine under a slot name — CPU, memory,
 screen, open files and the key ledger — without moving it, and anyone may
-call it. It works in every game and keeps the exact moment, so save at the
-end of your turn and before a risky choice. A save under a name that already
-holds a checkpoint replaces it and says what it held in `replaced`; the names
-`autosave` and `autosave-prev` belong to the lane and are refused. The worker
-keeps a fixed number of named slots and refuses a save under a new name past
-it, so save over a few names of your own and remove one you no longer need
-with `masc_dos_delete`.
-`masc_dos_restore` with no slot
-lists the saved ones, newest first, a page at a time (`next_cursor` back as
-`cursor` for the next page); with a slot it
-puts that machine back and you hold the
-controller, so restore only a game nobody else is playing. Restoring does not
-touch the game's own save files.
+call it. Saving under an existing name replaces its contents and reports the
+old checkpoint in `replaced`. The lane reserves `autosave` and `autosave-prev`.
+When named slots are full, a new name is refused. You can keep playing
+with autosave. Only replace a checkpoint or use `masc_dos_delete` if
+the checkpoint is yours and you no longer need it.
+
+`masc_dos_restore` with no slot lists checkpoints, newest first. Pass
+`next_cursor` back as `cursor` for the next page. A name can be reused,
+so check the current listing if an old note and the screen disagree.
+With a slot, the call restores that machine and gives you the controller.
+Restore only a game nobody else is playing. The game's own save files stay
+as they are.
 
 ## Loading
 
@@ -178,7 +182,8 @@ refused (no machine, another holder, a bad argument), when the program hit a
 fault (that machine faults again on the next step), or when the program has
 exited. In those cases the previous autosave stays. If the write itself fails,
 the result still carries what you asked for, plus
-`autosave: {"saved": false, "reason": ...}`.
+`autosave: {"saved": false, "reason": ...}`. The input may already have
+taken effect. Read the screen before deciding what to do next.
 
 After a restart the DOS worker restores `autosave` by itself before the first
 call: the game is where its last autosave left it, nobody holds the
@@ -206,15 +211,16 @@ consent exactly when both files exist, readable or not:
 
 - `autosave-prev` has no file: nothing is discarded. The autosave moves to
   `autosave-prev` and stays there. The start asks nothing.
-- `autosave` and `autosave-prev` both exist: `masc_dos_load` with a program
-  name, and `masc_dos_restore` of a named slot, are refused. The refusal names
+- When both files exist, a load with a program name or a restore of a named
+  slot needs consent to discard the previous autosave. Without it the refusal names
   what `autosave-prev` holds under `would_discard` (program, steps, who saved
   it, when) and the autosave that would move in under `moves_to_previous`.
   Nothing is loaded and both files are as they were.
 - To keep what `autosave-prev` holds, restore it first with
   `masc_dos_restore slot=autosave-prev`, which asks for nothing, and save it
-  under a name with `masc_dos_save`. To go on and discard it, call the same
-  tool again with `discard_previous_autosave: true`.
+  under a name with `masc_dos_save`. Use `discard_previous_autosave: true`
+  only if you intend to discard the previous state and have permission.
+  The flag applies to the files present at the time of the call.
 - Only `autosave-prev` is left: a start leaves it in place and asks nothing.
 
 `masc_dos_restore slot=autosave` and `slot=autosave-prev` ask for nothing.

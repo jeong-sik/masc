@@ -116,7 +116,8 @@ let test_creation_keeps_only_the_stated_criteria () =
     match Masc.Tool_input_validation.validate_args ~schema ~name ~args () with
     | Error result -> result
     | Ok args ->
-      (match Masc.Task.Tool.dispatch ctx ~name ~args with
+      (match Masc.Task.Tool.dispatch ~read_review:Masc.Verifier_review_publication.read_confirmed
+               ctx ~name ~args with
        | Some result -> result
        | None -> fail "task creation did not dispatch")
   in

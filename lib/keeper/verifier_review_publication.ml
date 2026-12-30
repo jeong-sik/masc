@@ -9,6 +9,9 @@ open Result.Syntax
 let authority = Masc_domain.System_llm_agent {
   agent_run_id=Standalone_lane.to_id Standalone_lane.Verifier}
 
+let host_installation_id = "masc.completion-authority"
+let host_package_id = "masc.completion-authority.review"
+
 (* The Task that the look found is neither the one that was reviewed nor the
    one that the verdict leaves, and it never waits for this review again
    (proofs/request_progress/Composition.v). Only a store that was changed by
@@ -140,14 +143,62 @@ let terminal_expected retained =
     Ok {execution with status=R.Completed {outcome;evaluator_runtime;elapsed_s;tools}}
   | Running -> Error "review execution observation is not completed"
 
-let needs_publication retained =
+let acknowledged_completion retained =
   match (P.observer (O.progress retained)).completion with
-  | Receipt.Unobserved | Pending _ -> Ok true
+  | Receipt.Unobserved | Pending _ -> Ok None
   | Acknowledged receipt ->
     let* expected=terminal_expected retained in
     let* payload=canonical_row expected in
-    if Yojson.Safe.equal receipt.payload payload then Ok false
+    if Yojson.Safe.equal receipt.payload payload then Ok (Some expected)
     else Error "review Completion ACK differs from its original terminal fact"
+
+let needs_publication retained =
+  Result.map Option.is_none (acknowledged_completion retained)
+
+module Summary = Masc_task_handlers.Task_verification_summary
+
+(* The review ran before the Task commit. A valid judgment on its own is
+   therefore insufficient, even if its observer row still exists. *)
+let finished_decision retained : Summary.retained =
+  match (P.observer (O.progress retained)).registration with
+  | Receipt.Unobserved | Pending _ -> Unverifiable
+  | Acknowledged _ ->
+    match acknowledged_completion retained with
+    | Error _ | Ok None -> Unverifiable
+    | Ok (Some row) ->
+      let confirmed verdict =
+        Summary.Confirmed { verdict; authority_actor = row.authority_actor }
+      in
+      match row.status with
+      | R.Completed { outcome = Approved _; _ } -> confirmed Masc_domain.Verdict_approved
+      | Completed { outcome = Rejected {reason}; _ } ->
+          confirmed (Masc_domain.Verdict_rejected {reason; flaws = None})
+      | Running
+      | Completed { outcome = (Infrastructure_unavailable _ | Not_reviewed _
+           | Commit_failed _ | Execution_pending _ | Execution_repair_required _
+           | Raised _ | Review_cancelled _ | Superseded_by _); _ } -> Unverifiable
+
+let read_confirmed config ~task_id ~verification_id : Summary.retained =
+  let store = Lane_addon_store.of_config config in
+  match O.frontier_retained ~store ~verification_id
+          ~installation_id:host_installation_id ~package_id:host_package_id with
+  | Ok None | Error O.Not_found -> No_commit
+  | Error (Load_store_unavailable _ | Corrupt_original _) -> Unverifiable
+  | Ok (Some retained) ->
+    let request = V.review_request (O.original retained) in
+    if not (String.equal request.task_id task_id) then No_commit
+    else
+      match P.phase (O.progress retained) with
+      | Captured | Admission_wait _ | Dispatch_pending _ | Judged _
+      | Rejected _ | Subdividing _ | Subdivided _ -> No_commit
+      | Committing _ | Commit_unknown _ | Conflicted _ -> Unverifiable
+      | Finished _ ->
+        (* Do not re-expose a deleted Task through a retained reviewer.
+           The current Task's state never supplies the historical verdict. *)
+        match Workspace.read_task_inspection_r config ~task_id with
+        | Ok (Inspected_task _) -> finished_decision retained
+        | Ok (Task_unobserved | Task_deletion_recorded _) -> No_commit
+        | Error _ -> Unverifiable
 
 let ack ~store retained stage (receipt:Receipt.receipt) =
   let observer=P.observer (O.progress retained) in

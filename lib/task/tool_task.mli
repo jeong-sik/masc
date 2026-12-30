@@ -27,6 +27,7 @@ val handle_transition :
   tool_name:string -> start_time:Tool_timing.started -> context -> Yojson.Safe.t -> Tool_result.result
 
 val dispatch :
+  read_review:Task_verification_summary.reader ->
   context ->
   name:string ->
   args:Yojson.Safe.t ->
@@ -35,6 +36,7 @@ val dispatch :
 (** Keeper-model dispatch exposes verification evidence through the
     keeper-scoped task-list projection. *)
 val dispatch_for_keeper :
+  read_review:Task_verification_summary.reader ->
   created_by:string ->
   context ->
   name:string ->

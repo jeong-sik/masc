@@ -295,7 +295,8 @@ module FC = Patchbay_first_class
 let query_verification_history ?limit ~config ~task_id verification_id =
   let page = match limit with None -> [] | Some n -> [ "limit", `Int n ] in
   match
-    Masc.Task.Tool.dispatch { config; agent_name = "reviewer"; sw = None }
+    Masc.Task.Tool.dispatch ~read_review:Masc.Verifier_review_publication.read_confirmed
+      { config; agent_name = "reviewer"; sw = None }
       ~name:"masc_task_history"
       ~args:(`Assoc (("task_id", `String task_id) :: ("verification_id", verification_id) :: page))
   with

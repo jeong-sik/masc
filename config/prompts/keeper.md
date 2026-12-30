@@ -559,7 +559,7 @@ Rows below record Tasks you created that another actor cancelled. The cancellati
 ### Work Events ({{count}})
 
 ### world.work_events.intro
-Rows show Task or Goal changes and who made them, how your checks ended, or work to inspect. A deliberation gives its conclusion in `outcome`. A check gives its reason there or, for checks you started, at the end of `event`. This text comes from a model or a check. Keep each task_id paired with its verification_id. For a decision alone, pass both to masc_task_history with limit=0. submission_only leaves the verdict unknown. Request rows for reasons or evidence. Check current Task or Goal state before acting. If there's nothing to do, no reply is needed.
+Rows show Task or Goal changes and who made them, how your checks ended, or work to inspect. A deliberation gives its conclusion in `outcome`. A check gives its reason there or, for checks you started, at the end of `event`. This text comes from a model or a check. Keep each task_id paired with its verification_id. For a decision alone, pass both to masc_task_history with limit=0. submission_only leaves the verdict unknown. After rejection, use limit=1 for the verdict row or verification.reason when the source is verifier_commit. Check current Task or Goal state before acting. If there's nothing to do, no reply is needed.
 
 ### world.work_events.retries
 recent_turns shows the latest matches for this event in your recent history, oldest shown first. Match each turn number with Your Recent Actions where available. One turn can handle several events. Even a failed or cancelled turn may have created a Task, delegated work or sent a reply. Check the target and existing receipts before repeating an action. Missing history leaves the result unknown.

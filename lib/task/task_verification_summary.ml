@@ -18,9 +18,10 @@ let related ~verification_id row =
 
 type link = Replacement of string | Correction of string
 type submission = { submitted_at : string; previous : link option }
+type source = Ledger of string | Verifier of string option
 type decision =
   { verdict : Verdict.t
-  ; decided_at : string
+  ; source : source
   ; authority_kind : Authority.t
   ; authority_actor : string
   }
@@ -40,11 +41,16 @@ type observation =
 type t =
   { task_id : string
   ; verification_id : string
-  ; matching_changes : int
   ; observation : observation
   }
 
-let matching_changes t = t.matching_changes
+type retained =
+  | No_commit
+  | Unverifiable
+  | Confirmed of { verdict : Masc_domain.completion_verdict; authority_actor : string }
+
+type reader =
+  Workspace_core.config -> task_id:string -> verification_id:string -> retained
 
 open Option.Syntax
 
@@ -95,7 +101,7 @@ let decision row ~decided_at verdict =
   let after = match verdict with Verdict.Approved -> Status.Done | Rejected -> Status.In_progress in
   if status Loop.Key.from_status = Some Status.Awaiting_verification
      && status Loop.Key.to_status = Some after
-  then Some { verdict; decided_at; authority_kind; authority_actor }
+  then Some { verdict; source = Ledger decided_at; authority_kind; authority_actor }
   else None
 ;;
 
@@ -148,18 +154,47 @@ let classify facts =
 ;;
 
 let of_rows ~task_id ~verification_id rows =
-  let matching_changes = List.fold_left (fun n row ->
-    if Safe_ops.json_string_opt id_key row = Some verification_id then n + 1 else n) 0 rows in
   let empty = { submission = None; decision = None; next = None } in
   let observation =
     match List.fold_left (observe ~task_id ~verification_id) (Some empty) rows with
     | None -> Indeterminate
     | Some facts -> classify facts
   in
-  { task_id; verification_id; matching_changes; observation }
+  { task_id; verification_id; observation }
 ;;
 
-let to_yojson t =
+let supplement (read : reader) config t =
+  let ask submission next =
+    match read config ~task_id:t.task_id ~verification_id:t.verification_id with
+    | No_commit -> None
+    | Unverifiable -> Some { t with observation = Indeterminate }
+    | Confirmed { verdict; authority_actor } ->
+        let reason = match verdict with
+          | Masc_domain.Verdict_approved -> None
+          | Masc_domain.Verdict_rejected { reason; _ } -> Some reason
+        in
+        let decision =
+          { verdict = Masc_domain.completion_verdict_tag verdict
+          ; source = Verifier reason
+          ; authority_kind = Authority.System_llm_agent
+          ; authority_actor
+          }
+        in
+        (* An approval cannot precede a correction of a rejection. Apply
+           the same consistency rules with either source of the decision. *)
+        Some { t with observation = classify { submission; decision = Some decision; next } }
+  in
+  match t.observation with
+  | Not_observed -> ask None None
+  | Correction_only id -> ask None (Some (Correction id))
+  | Observed { submission; decision = None; next = ((None | Some (Correction _)) as next) } ->
+      ask submission next
+  | Indeterminate
+  | Observed { decision = Some _; _ }
+  | Observed { decision = None; next = Some (Replacement _); _ } -> None
+;;
+
+let to_yojson ~include_reason t =
   let state, fields =
     match t.observation with
     | Not_observed -> "not_observed", []
@@ -184,9 +219,18 @@ let to_yojson t =
           | None, Some (Replacement _) -> "superseded", []
           | None, (None | Some (Correction _)) -> "submission_only", []
           | Some d, _ ->
+              let details = match d.source with
+                | Ledger at -> [ "decided_at", `String at ]
+                | Verifier reason ->
+                    let extra = match reason with
+                      | Some value when include_reason -> [ "reason", `String value ]
+                      | Some _ | None -> []
+                    in
+                    ("source", `String "verifier_commit") :: extra
+              in
               Verdict.to_string d.verdict,
-              [ "decided_at", `String d.decided_at
-              ; "authority_kind", `String (Authority.to_string d.authority_kind)
+              details @
+              [ "authority_kind", `String (Authority.to_string d.authority_kind)
               ; "authority_actor", `String d.authority_actor ]
         in
         state, submitted @ reviewed @ linked

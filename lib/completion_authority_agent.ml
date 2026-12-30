@@ -14,8 +14,8 @@ let authority_actor = Masc_domain.completion_authority_actor Verifier_review_pub
 
 (* The installation and package the verifier review records of this lane are
    filed under. *)
-let host_installation_id = "masc.completion-authority"
-let host_package_id = "masc.completion-authority.review"
+let host_installation_id = Verifier_review_publication.host_installation_id
+let host_package_id = Verifier_review_publication.host_package_id
 
 (* How many operator-disagreement examples ride along in the judge's prompt.
    Few-shot selection puts false positives first, so the examples that cost

@@ -858,6 +858,7 @@ let ask_history ~config ~task_id ?verification_id limit =
   in
   match
     Task.Tool.dispatch
+      ~read_review:Masc.Verifier_review_publication.read_confirmed
       { config; agent_name = "reader"; sw = None }
       ~name:"masc_task_history"
       ~args:(`Assoc (("task_id", `String task_id) :: ("limit", `Int limit) :: exact))

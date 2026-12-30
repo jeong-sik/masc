@@ -5,6 +5,15 @@ val authority : Masc_domain.completion_authority
 (** The one typed system completion authority consumed by the lane and its
     observation validators. *)
 
+val host_installation_id : string
+val host_package_id : string
+(** Destination shared by the writer and the retained-history reader. *)
+
+val read_confirmed : Masc_task_handlers.Task_verification_summary.reader
+(** Read a finished, acknowledged decision for this Task and verification
+    only. Never dispatch, reconcile, publish, or read a live registry row.
+    Unknown and deleted Tasks do not expose retained review details. *)
+
 val superseding_state :
   task_id:string -> verification_id:string -> Yojson.Safe.t -> (string, string) result
 (** The state of the Task that a retained commit conflict holds, for the record

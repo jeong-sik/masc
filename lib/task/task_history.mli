@@ -22,12 +22,15 @@ val read :
     once if their file selection becomes invalid during a scan. *)
 
 val page :
+  read_review:Task_verification_summary.reader ->
   ?verification_id:string -> Workspace_core.config -> task_id:string -> limit:int ->
   (Yojson.Safe.t, Dated_jsonl.read_error) result
 (** The history tool's page. The minimum limit is zero. With an exact
     verification and zero rows,
-    [verification] describes the matching ledger evidence without returning
-    notes, reasons or handoff bodies. A successor is identified only by a
+    [verification] describes the evidence without returning notes, reasons
+    or handoff bodies. If a retained review supplies the decision, a positive
+    limit also returns [verification] and any rejection reason. Only ledger
+    rows contribute to [changes] and [older_changes]. A successor is identified only by a
     recorded link on the same Task. It never contributes a verdict or a row
     to [older_changes]. This read does not assert current Task ownership or
     that an undecided submission is still active. *)

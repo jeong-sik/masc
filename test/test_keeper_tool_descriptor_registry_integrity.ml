@@ -1747,7 +1747,8 @@ let test_masc_task_set_goal_is_described_and_dispatched () =
     let args =
       `Assoc [ "task_id", `String "task-001"; "goal_id", `String "goal-001" ]
     in
-    match Task.Tool.dispatch ctx ~name:"masc_task_set_goal" ~args with
+    match Task.Tool.dispatch ~read_review:Masc.Verifier_review_publication.read_confirmed
+            ctx ~name:"masc_task_set_goal" ~args with
     | Some _ -> ()
     | None -> Alcotest.fail "masc_task_set_goal dispatch returned None")
 ;;

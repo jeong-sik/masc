@@ -545,6 +545,7 @@ let test_set_goal_tool_rejects_a_finished_task () =
     let ctx = { Task.Tool.config; agent_name = "claude"; sw = None } in
     (match
        Task.Tool.dispatch
+         ~read_review:Masc.Verifier_review_publication.read_confirmed
          ctx
          ~name:"masc_task_set_goal"
          ~args:(`Assoc [ "task_id", `String task_id; "goal_id", `String "goal-a" ])
@@ -581,7 +582,8 @@ let test_set_goal_tool_checks_expected_workspace_before_linking () =
       `Assoc [ "base_path", `String base_path; "masc_root", `String root ]
     in
     let call extra =
-      Task.Tool.dispatch ctx ~name:"masc_task_set_goal"
+      Task.Tool.dispatch ~read_review:Masc.Verifier_review_publication.read_confirmed
+        ctx ~name:"masc_task_set_goal"
         ~args:(`Assoc ([ "task_id", `String task_id; "goal_id", `String "goal-a" ] @ extra))
     in
     let refused =

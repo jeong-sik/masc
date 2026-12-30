@@ -6,14 +6,27 @@ val related : verification_id:string -> Yojson.Safe.t -> bool
 
 type t
 
+type retained =
+  | No_commit
+  | Unverifiable
+  | Confirmed of { verdict : Masc_domain.completion_verdict; authority_actor : string }
+
+type reader =
+  Workspace_core.config -> task_id:string -> verification_id:string -> retained
+(** Only an acknowledged system verifier commit can supply a missing decision.
+    The host validates the workspace, exact subject, attempt chain and receipts.
+    No attempt or a different subject yields [No_commit]. *)
+
 val of_rows : task_id:string -> verification_id:string -> Yojson.Safe.t list -> t
 (** Inspect the selected rows together. A successor can arrive before the
     original. A replacement establishes supersession, while a correction link
     alone cannot establish the missing verdict. Contradictory records never
     establish a decision. *)
 
-val matching_changes : t -> int
-(** Count only the requested verification's own rows, including replays. *)
+val supplement : reader -> Workspace_core.config -> t -> t option
+(** Consult the host only for a missing decision. [None] preserves the
+    ledger answer, including a replacement or a conflicting history. *)
 
-val to_yojson : t -> Yojson.Safe.t
-(** Only identifiers, recorded times, authority and the observed state. *)
+val to_yojson : include_reason:bool -> t -> Yojson.Safe.t
+(** A retained commit names its source and has no ledger decision time.
+    Only an explicit detail read includes the retained rejection reason. *)

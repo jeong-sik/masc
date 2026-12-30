@@ -1311,7 +1311,8 @@ let test_done_receipt_is_bound_to_the_captured_request () =
       let id = U.(capture |> member "verification_id" |> to_string) in
       let args = `Assoc [ "task_id", U.member "task_id" capture;
                           "verification_id", `String id ] in
-      (match Masc.Task.Tool.dispatch { config; agent_name = "reader"; sw = None }
+      (match Masc.Task.Tool.dispatch ~read_review:Masc.Verifier_review_publication.read_confirmed
+               { config; agent_name = "reader"; sw = None }
                ~name:"masc_task_history" ~args with
        | Some result when Tool_result.is_success result ->
          check (list string) "the receipt alone retrieves exactly its own submission" [id]
@@ -1907,7 +1908,8 @@ let test_keeper_task_claim_handler_and_tool_task_forbid_silent_fallback () =
        List.iter
          (fun (label, args) ->
             match
-              Masc.Task.Tool.dispatch tool_ctx ~name:"keeper_task_claim" ~args
+              Masc.Task.Tool.dispatch ~read_review:Masc.Verifier_review_publication.read_confirmed
+                tool_ctx ~name:"keeper_task_claim" ~args
             with
             | None -> failf "Tool_task.dispatch %s returned None" label
             | Some res ->
@@ -1920,7 +1922,8 @@ let test_keeper_task_claim_handler_and_tool_task_forbid_silent_fallback () =
          (("retired agent_role", `Assoc [ "agent_role", `String "worker" ])
           :: invalid_inputs);
        match
-         Masc.Task.Tool.dispatch tool_ctx ~name:"keeper_task_claim" ~args:(`Assoc [])
+         Masc.Task.Tool.dispatch ~read_review:Masc.Verifier_review_publication.read_confirmed
+           tool_ctx ~name:"keeper_task_claim" ~args:(`Assoc [])
        with
        | None -> fail "Tool_task.dispatch empty args returned None"
        | Some res ->

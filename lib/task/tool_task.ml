@@ -379,7 +379,7 @@ let handle_tasks ~tool_name ~start_time ctx args =
              "creation_receipt",`Assoc ["state",`String state;
                "task_ids",`List (List.map (fun id -> `String id) ids)]]) ())
 
-let handle_task_history ~tool_name ~start_time ctx args =
+let handle_task_history ~read_review ~tool_name ~start_time ctx args =
   let task_id = get_string args "task_id" "" in
   let limit = Tool_defaults.read get_int args Tool_defaults.Masc_task_history.limit in
   let verification_id =
@@ -397,7 +397,7 @@ let handle_task_history ~tool_name ~start_time ctx args =
   | Error message -> workflow_rejection_result ~tool_name ~start_time message
   | Ok verification_id ->
     (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-       Task_history.page ?verification_id ctx.config ~task_id ~limit) with
+       Task_history.page ~read_review ?verification_id ctx.config ~task_id ~limit) with
      | Ok data -> Tool_result.make_ok ~tool_name ~start_time ~data ()
      | Error error ->
        error_result_typed
@@ -412,13 +412,13 @@ include Tool_task_schemas
    there is a compile error here rather than a tool that is advertised and then
    answers "unknown". keeper_task_claim is in the keeper_* namespace and is not
    part of that vocabulary. *)
-let dispatch_task_name ?created_by ctx ~name ~args ~start = function
+let dispatch_task_name ~read_review ?created_by ctx ~name ~args ~start = function
   | Tool_name.Task_name.Add_task ->
     handle_add_task ?created_by ~tool_name:name ~start_time:start ctx args
   | Tool_name.Task_name.Batch_add_tasks ->
     handle_batch_add_tasks ?created_by ~tool_name:name ~start_time:start ctx args
   | Tool_name.Task_name.Task_history ->
-    handle_task_history ~tool_name:name ~start_time:start ctx args
+    handle_task_history ~read_review ~tool_name:name ~start_time:start ctx args
   | Tool_name.Task_name.Task_set_goal ->
     handle_set_goal ~tool_name:name ~start_time:start ctx args
   | Tool_name.Task_name.Tasks -> handle_tasks ~tool_name:name ~start_time:start ctx args
@@ -428,11 +428,11 @@ let dispatch_task_name ?created_by ctx ~name ~args ~start = function
     handle_update_priority ~tool_name:name ~start_time:start ctx args
 ;;
 
-let dispatch_internal ?created_by ctx ~name ~args =
+let dispatch_internal ~read_review ?created_by ctx ~name ~args =
   let start = Tool_timing.start () in
   match Tool_name.Task_name.of_string name with
   | Some task_name ->
-    Some (dispatch_task_name ?created_by ctx ~name ~args ~start task_name)
+    Some (dispatch_task_name ~read_review ?created_by ctx ~name ~args ~start task_name)
   | None ->
     (match name with
      | "keeper_task_claim" ->
@@ -455,10 +455,10 @@ let dispatch_internal ?created_by ctx ~name ~args =
                reason))
      | _ -> None)
 
-let dispatch ctx ~name ~args =
-  dispatch_internal ctx ~name ~args
+let dispatch ~read_review ctx ~name ~args =
+  dispatch_internal ~read_review ctx ~name ~args
 ;;
 
-let dispatch_for_keeper ~created_by ctx ~name ~args =
-  dispatch_internal ~created_by ctx ~name ~args
+let dispatch_for_keeper ~read_review ~created_by ctx ~name ~args =
+  dispatch_internal ~read_review ~created_by ctx ~name ~args
 ;;

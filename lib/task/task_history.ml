@@ -76,11 +76,24 @@ let scan ?(keep = Fun.const true) (config : Workspace_core.config) ~task_id ~on_
   Ok (!changes, unreadable_rows)
 ;;
 
+(* A replay can append the submission after its verdict. The verdict of a
+   verification is causally later, even with that file order. *)
+let verdict_first changes =
+  let verdicts, submissions =
+    List.partition (fun row ->
+      Safe_ops.json_string_opt Workspace_task_loop_event.Key.event_type row
+      = Some Workspace_task_loop_event.verdict_type) changes
+  in
+  verdicts @ submissions
+;;
+
+let for_version id row = Safe_ops.json_string_opt "verification_id" row = Some id
+
 let read ?verification_id config ~task_id =
   let keep row =
     match verification_id with
     | None -> true
-    | Some id -> Safe_ops.json_string_opt "verification_id" row = Some id
+    | Some id -> for_version id row
   in
   with_selection (fun () ->
     scan ~keep config ~task_id ~on_file:ignore ~project:Fun.id)
@@ -88,43 +101,39 @@ let read ?verification_id config ~task_id =
     let changes =
       match verification_id with
       | None -> changes
-      | Some _ ->
-        (* A replay can append the submission after its verdict. The verdict
-           of a verification is causally later, even with that file order. *)
-        let verdicts, submissions =
-          List.partition (fun row ->
-            Safe_ops.json_string_opt Workspace_task_loop_event.Key.event_type row
-            = Some Workspace_task_loop_event.verdict_type) changes
-        in
-        verdicts @ submissions
+      | Some _ -> verdict_first changes
     in
     { changes; unreadable_rows })
 ;;
 
-let page ?verification_id config ~task_id ~limit =
+let page ~read_review ?verification_id config ~task_id ~limit =
   let open Result.Syntax in
   let limit = max 0 limit in
-  let response fields changes older unreadable =
+  let response fields changes unreadable =
     `Assoc
       (fields @
-       [ "changes", `List changes
-       ; "older_changes", `Int older
+       [ "changes", `List (List.take limit changes)
+       ; "older_changes", `Int (max 0 (List.length changes - limit))
        ; "unreadable_rows", `Int unreadable
        ])
   in
   match verification_id with
-  | Some id when limit = 0 ->
+  | Some id ->
       let module Summary = Task_verification_summary in
       let keep = Summary.related ~verification_id:id in
       let+ rows, unreadable =
         with_selection (fun () -> scan ~keep config ~task_id ~on_file:ignore ~project:Fun.id)
       in
       let summary = Summary.of_rows ~task_id ~verification_id:id rows in
-      response [ "verification", Summary.to_yojson summary ] []
-        (Summary.matching_changes summary) unreadable
-  | Some _ | None ->
-      let+ { changes; unreadable_rows } = read ?verification_id config ~task_id in
-      response [] (List.take limit changes) (max 0 (List.length changes - limit)) unreadable_rows
+      let fields = match Summary.supplement read_review config summary with
+        | Some result -> [ "verification", Summary.to_yojson ~include_reason:(limit > 0) result ]
+        | None when limit = 0 -> [ "verification", Summary.to_yojson ~include_reason:false summary ]
+        | None -> []
+      in
+      response fields (List.filter (for_version id) rows |> verdict_first) unreadable
+  | None ->
+      let+ { changes; unreadable_rows } = read config ~task_id in
+      response [] changes unreadable_rows
 ;;
 
 let read_with_positions config ~task_id =

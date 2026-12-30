@@ -51,6 +51,14 @@ SECOND = b"\xff\xd8\xffsecond\xff\xd9"
 
 
 class RecordedInput(unittest.TestCase):
+    def test_old_station_cannot_describe_an_ongoing_silent_run(self) -> None:
+        module = Path(__file__).resolve().parents[2] / "scripts" / "lib" / "radio_input_silence.py"
+        journal = runpy.run_path(str(module))["Journal"]()
+        output = {"frames": 30, "silence_history": {"completed": 0, "recent": []}}
+        self.assertIsNone(journal.finish({**output, "silent_ms": 100}))
+        self.assertEqual(journal.finish({**output, "silent_ms": 0}),
+                         {"completed": 0, "intervals": [], "ongoing": None})
+
     def test_rolling_history_keeps_old_events_and_maps_only_verifiable_intersections(self) -> None:
         module = Path(__file__).resolve().parents[2] / "scripts" / "lib" / "radio_input_silence.py"
         api = runpy.run_path(str(module))
@@ -70,21 +78,22 @@ class RecordedInput(unittest.TestCase):
         self.assertNotIn("path", saved["intervals"][0])
         self.assertEqual(saved["ongoing"], active)
 
-        # The TV starts two seconds into the PCM on the station. The
-        # radio contains one extra leading AAC packet. Skip the missing
+        # The TV starts about two seconds into the PCM on the station.
+        # Both starts are packet-aligned, and the radio starts one packet earlier.
+        # Check exact sample boundaries (including encoder priming), skip the missing
         # history, and clip both ends of an input spanning two windows.
         align = api["intersections"]
         windows = [[0, .5], [1.25, 2.5], [2.51, 3.5], [3.5, 4.5], [4.7, 5.5]]
-        tv = align(saved, 30, 97024, 0, windows)
+        tv = align(saved, 30, 97280, 0, windows)
         self.assertEqual(tv[0], [])
         self.assertEqual(tv[1], [
-            {"number": 1, "state": "unapproved", "from_sample": 60000, "to_sample": 96000},
-            {"number": 2, "state": "unreadable", "from_sample": 96000, "to_sample": 120000},
+            {"number": 1, "state": "unapproved", "from_sample": 60000, "to_sample": 95744},
+            {"number": 2, "state": "unreadable", "from_sample": 95744, "to_sample": 120000},
         ])
-        self.assertEqual(tv[2], [{"number": 2, "state": "unreadable", "from_sample": 120480, "to_sample": 144000}])
+        self.assertEqual(tv[2], [{"number": 2, "state": "unreadable", "from_sample": 120480, "to_sample": 143744}])
         self.assertEqual([row["number"] for row in tv[3]], [4, None])
-        self.assertEqual(tv[4], [{"number": None, "state": "ended", "from_sample": 225600, "to_sample": 240000}])
-        radio = align(saved, 30, 96000, .01, windows)
+        self.assertEqual(tv[4], [{"number": None, "state": "ended", "from_sample": 225600, "to_sample": 239744}])
+        radio = align(saved, 30, 96256, .01, windows)
         self.assertEqual(radio[1][1]["from_sample"] - tv[1][1]["from_sample"], 1024 + 480)
         with self.assertRaises(ValueError):
             align(saved, 30, 96001, 0, windows)

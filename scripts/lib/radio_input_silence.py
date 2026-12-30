@@ -84,6 +84,9 @@ class Journal:
         if not self.valid:
             return None
         try:
+            if "silent_input" not in output and output.get("silent_ms", 0) > 0:
+                # Older stations report a silent run without its frame boundaries.
+                return None
             current = output.get("silent_input")
             log = {"intervals": self.events, "completed": self.completed,
                    "ongoing": interval(current, self.frames) if current is not None else None}

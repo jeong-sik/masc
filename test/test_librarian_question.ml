@@ -228,6 +228,47 @@ let earlier_speech_keeps_its_record_time () =
     (first_unit unclocked |> member "own" |> index 0 |> to_assoc |> List.mem_assoc "recorded_at")
 ;;
 
+let command_evidence_is_bound_to_the_question () =
+  let module Command = Masc.Keeper_command_result in
+  let module Fragments = Masc.Keeper_turn_fragments in
+  let module Answer = Masc.Librarian_answer in
+  let open Yojson.Safe.Util in
+  let prepare fields expected =
+    let row =
+      `Assoc ([ "ts_unix", `Float 2.; "turn_ref", `String "trace-1#7"
+              ; "kind", `String "tool_observation"; "tool_name", `String "tool_execute"
+              ; "outcome", `String "ok" ] @ fields)
+    in
+    let line =
+      match Fragments.decode_line (Yojson.Safe.to_string row) with
+      | Ok line -> line
+      | Error error -> fail (Fragments.read_error_to_string error)
+    in
+    let unit : Read_unit.t =
+      { line = 120; at = 3.; missing = []
+      ; kind = Turn
+          { turn = 40; outcome = Turn_log.Completed; opened; unattributed = []
+          ; own = [ { index = 0; name = { store = Internal; at = 0 }
+                    ; body = Fragment { file = Internal; line } } ] } }
+    in
+    let question, text = ask [] [ unit ] in
+    let observed = first_unit text |> member "own" |> index 0 in
+    check string "call outcome stays separate" "succeeded" (member "outcome" observed |> to_string);
+    check bool "the question carries only the decoded command fact" true
+      (member Command.key observed |> Yojson.Safe.equal (Command.to_json expected));
+    question
+  in
+  let observed result = prepare [ Command.evidence_field result ] result in
+  let exited = observed (Process (Unix.WEXITED 124)) in
+  let expired = observed (Timed_out (Named_by_caller 2.5)) in
+  let answer = Answer.to_json { question = exited.id; ops = []; working_state = Keep } in
+  check bool "a timeout cannot reuse the answer for an exit with code 124" true
+    (Answer.of_json ~asked:expired.id answer = Error Answer.Echo_mismatch);
+  ignore (prepare [] Command.Unknown);
+  let damaged = `Assoc [ "kind", `String "started"; "request_id", `String "private payload" ] in
+  ignore (prepare [ Command.key, damaged ] Command.Unknown)
+;;
+
 let post_receipt_is_bound_to_the_outbound_row () =
   let module Codec = Masc.Keeper_chat_store_row_codec in
   let module Decode = Masc.Keeper_chat_store_line_decode in
@@ -871,6 +912,8 @@ let () =
       , [ test_case "earlier speech and the unit boundary" `Quick earlier_speech_keeps_its_record_time
         ; test_case "legacy dates" `Quick unavailable_times_do_not_drop_the_question
         ; test_case "the same inputs give the same bytes" `Quick same_inputs_same_bytes
+        ; test_case "command evidence belongs to the exact question" `Quick
+            command_evidence_is_bound_to_the_question
         ; test_case "a post receipt belongs to one outbound message" `Quick
             post_receipt_is_bound_to_the_outbound_row
         ; test_case "an external person's observation keeps its scope" `Quick

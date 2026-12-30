@@ -73,6 +73,69 @@ let test_a_turns_fragments_come_back_by_its_turn_ref () =
    | _ -> fail "the observation's outcome is not the one written")
 ;;
 
+let test_command_observations () =
+  with_session
+  @@ fun session ->
+  let module Command = Masc.Keeper_command_result in
+  let module Librarian = Masc.Keeper_librarian in
+  let write n ?(tool_name = "tool_execute") ?command_result outcome =
+    History.persist_tool_observation ~keeper_name ~turn_ref:(turn n) ?command_result
+      session ~tool_name ~outcome
+  in
+  let observed : Command.t list =
+    [ Process (Unix.WEXITED 0); Process (Unix.WEXITED 124); Process (Unix.WSIGNALED Sys.sigterm)
+    ; Timed_out (Named_by_caller 2.5); Timed_out (Default 20.)
+    ; Started "bg-receipt-7" ]
+  in
+  List.iteri (fun i command_result -> write (i + 1) ~command_result Tool_result.Ok) observed;
+  write 11 ~command_result:Command.Effect_unknown Tool_result.Error;
+  write 12 ~tool_name:"Execute" Tool_result.Ok;
+  write 13 Tool_result.Unknown;
+  write 14 Tool_result.Error;
+  write 15 ~tool_name:"masc_tasks" Tool_result.Ok;
+  let grouped = Fragments.group_by_turn (read session Fragments.Internal) in
+  let expect n outcome command_result =
+    match Fragments.fragments_of_turn grouped (turn n) with
+    | [ Fragments.Tool_observation { observation; _ } ] ->
+      check bool (Printf.sprintf "call and command on turn %d" n) true
+        (observation.outcome = outcome && observation.command_result = command_result)
+    | _ -> failf "missing or extra tool observation on turn %d" n
+  in
+  List.iteri (fun i result -> expect (i + 1) Librarian.Succeeded (Some result)) observed;
+  expect 11 Librarian.Failed (Some Command.Effect_unknown);
+  expect 12 Librarian.Succeeded (Some Command.Unknown);
+  expect 13 Librarian.Unknown None;
+  expect 14 Librarian.Failed None;
+  expect 15 Librarian.Succeeded None
+;;
+
+let test_ambiguous_command_evidence () =
+  let module Command = Masc.Keeper_command_result in
+  let decode tool fields =
+    let row =
+      `Assoc ([ "ts_unix", `Float 1.; "turn_ref", `String "trace#1"
+              ; "kind", `String "tool_observation"; "tool_name", `String tool
+              ; "outcome", `String "ok" ] @ fields)
+    in
+    Fragments.decode_line (Yojson.Safe.to_string row)
+  in
+  let exit = Command.evidence_field (Process (Unix.WEXITED 0)) in
+  let reject = function
+    | Error (Fragments.Malformed _) -> ()
+    | _ -> fail "the observation must reject a duplicate or unexpected field"
+  in
+  reject (decode "tool_execute" [ exit; exit ]);
+  reject (decode "masc_tasks" [ exit ]);
+  let ambiguous =
+    `Assoc [ "kind", `String "exit"; "code", `Int 0; "code", `Int 1 ]
+  in
+  match decode "Execute" [ Command.key, ambiguous ] with
+  | Ok (Fragments.Fragment (Tool_observation { observation; _ })) ->
+    check bool "ambiguous command status proves no exit" true
+      (observation.command_result = Some Command.Unknown)
+  | _ -> fail "a damaged command result must preserve the call"
+;;
+
 (* The reading before grouping: every line scanned again for each turn. *)
 let scan_of_turn turn_ref lines =
   List.filter_map
@@ -360,6 +423,10 @@ let () =
             test_recent_messages_start_after_a_clear
         ; test_case "a turn's fragments come back by its turn_ref" `Quick
             test_a_turns_fragments_come_back_by_its_turn_ref
+        ; test_case "accepted, deferred and failed calls retain only observed child facts"
+            `Quick test_command_observations
+        ; test_case "ambiguous command facts never become a successful exit"
+            `Quick test_ambiguous_command_evidence
         ; test_case "grouping once hands each turn what a scan per turn does" `Quick
             test_grouping_once_hands_each_turn_what_a_scan_per_turn_does
         ; test_case "a read starts at the line it is given" `Quick

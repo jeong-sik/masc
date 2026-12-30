@@ -291,6 +291,57 @@ let test_resume_after_another_session =
   check (option string) "after A settles again" None (handoff_text base_path session_a)
 ;;
 
+(* The client can fail after a tool returned. Both the previous session
+   and an Agent Core takeover must see what happened before that failure. *)
+let test_command_before_client_failure =
+  with_workspace
+  @@ fun base_path ->
+  let config = Workspace.default_config base_path in
+  let meta =
+    match Masc_test_deps.meta_of_json_fixture
+            (`Assoc [ "name", `String keeper_name; "trace_id", `String trace_id ]) with
+    | Ok value -> value
+    | Error error -> fail error
+  in
+  let history = history base_path in
+  let result = Keeper_command_result.Process (Unix.WEXITED 17) in
+  let detail : Keeper_agent_result.tool_call_detail =
+    { tool_name = "Execute"; provider = "fixture"; execution_outcome = Tool_result.Ok
+    ; command_result = Some result; typed_outcome = None; latency_ms = 1.; task_id = None
+    ; route_evidence = Some (`Assoc [ "output", `String "private" ])
+    ; input_fingerprint = None; output_fingerprint = None }
+  in
+  start base_path;
+  ask history 1;
+  reply history 1;
+  answered ~session:session_a base_path 1;
+  close_turn base_path 1 Turn_log.Completed;
+  ask history 2;
+  Keeper_agent_run_finalize_response.record_errored_official_turn
+    ~config ~meta ~turn_ref:(turn 2) ~session:history ~tool_observations:[ detail ];
+  close_turn base_path 2 Turn_log.Errored;
+  let check_handoff text =
+    let open Yojson.Safe.Util in
+    let facts =
+      match String.index_opt text '{', String.rindex_opt text '}' with
+      | Some first, Some last when first < last ->
+        String.sub text first (last - first + 1) |> Yojson.Safe.from_string
+      | _ -> fail "command facts did not reach the next client"
+    in
+    check (list string) "only the call and command facts cross the boundary"
+      [ "call_outcome"; Keeper_command_result.key ] (List.sort String.compare (keys facts));
+    check string "the call returned" "ok" (member "call_outcome" facts |> to_string);
+    check bool "the command exited with a nonzero status" true
+      (Keeper_command_result.of_evidence ~tool:"tool_execute" (Some facts) = Some result)
+  in
+  (match handoff_text base_path session_a with
+   | Some text -> check_handoff text
+   | None -> fail "no resume handoff after a failed client turn");
+  match List.rev (bridged_texts base_path ~existing_messages:[]) with
+  | note :: _ -> check_handoff note
+  | [] -> fail "no messages on takeover"
+;;
+
 (* (c) A clear drops the turns before it. A recovering purge keeps them. *)
 let test_counted_reset =
   with_workspace
@@ -1095,6 +1146,8 @@ let () =
       , [ test_case "agent core takes over after official turns" `Quick test_agent_core_takes_over
         ; test_case "a session resumes after another session" `Quick
             test_resume_after_another_session
+        ; test_case "a failed client turn preserves the command on resume and takeover" `Quick
+            test_command_before_client_failure
         ; test_case "a counted reset drops earlier turns" `Quick test_counted_reset
         ; test_case "a turn with tools keeps its order" `Quick
             test_a_turn_with_tools_keeps_its_order

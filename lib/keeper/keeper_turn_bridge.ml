@@ -618,8 +618,8 @@ let format_tool_observations observations =
     match obs.command_result with
     | None -> Printf.sprintf "%s (%s)" obs.tool_name call
     | Some result ->
-      let name, value = Keeper_command_result.evidence_field result in
-      Printf.sprintf "%s (call=%s, %s=%s)" obs.tool_name call name (Yojson.Safe.to_string value))
+      let facts = [ "call_outcome", `String call; Keeper_command_result.evidence_field result ] in
+      Printf.sprintf "%s %s" obs.tool_name (Yojson.Safe.to_string (`Assoc facts)))
   |> String.concat ", "
 ;;
 

@@ -67,8 +67,9 @@ async function inkContrast(line, frame) {
   return lightest / darkest
 }
 
-// Switch every page except the visible face from black to white. This
-// catches a transparent sheet and a mirrored face painted over the ink.
+// Switch the spread under the visible face from black to white. The
+// exposed edge should change, but neither the ink nor the open page
+// across the spine may be covered by the other face.
 async function checkOpacity(page, face, below, left) {
   const sheet = await face.boundingBox()
   const flat = await below.boundingBox()
@@ -76,16 +77,16 @@ async function checkOpacity(page, face, below, left) {
   const edge = left ? flat.x : flat.x + flat.width
   const covered = Math.round(sheet.x + sheet.width / 2)
   const exposed = Math.round((edge + tip) / 2)
+  const margin = await below.evaluate(paper => parseFloat(getComputedStyle(paper).paddingInlineStart))
+  const across = Math.round(left ? flat.x + flat.width + margin : flat.x - margin)
   const clip = { x: 0, y: Math.round(flat.y + flat.height / 2), width: page.viewportSize().width, height: 1 }
-  const recolorOthers = filter => face.evaluate((visible, value) => {
-    for (const paper of visible.closest('.cb-spread').querySelectorAll('.cb-paper')) {
-      if (paper !== visible) paper.style.filter = value
-    }
+  const recolor = filter => below.evaluate((under, value) => {
+    for (const paper of under.parentElement.querySelectorAll(':scope > .cb-paper')) paper.style.filter = value
   }, filter)
   async function probe(filter) {
-    await recolorOthers(filter)
+    await recolor(filter)
     const line = await page.screenshot({ clip, animations: 'allow', scale: 'css' })
-    return page.evaluate(async ({ png, covered, exposed }) => {
+    return page.evaluate(async ({ png, covered, exposed, across }) => {
       const img = new Image()
       img.src = 'data:image/png;base64,' + png
       await img.decode()
@@ -95,19 +96,21 @@ async function checkOpacity(page, face, below, left) {
       const ctx = canvas.getContext('2d')
       ctx.drawImage(img, 0, 0)
       const at = x => Array.from(ctx.getImageData(x, 0, 1, 1).data.slice(0, 3), c => c / 255)
-      return { covered: at(covered), exposed: at(exposed) }
-    }, { png: line.toString('base64'), covered, exposed })
+      return { covered: at(covered), exposed: at(exposed), across: at(across) }
+    }, { png: line.toString('base64'), covered, exposed, across })
   }
   try {
     const black = await probe('brightness(0)')
     const white = await probe('brightness(0) invert(1)')
     const outside = contrastRatio(black.exposed, white.exposed)
     const inside = contrastRatio(black.covered, white.covered)
-    console.info('Constitution under-page contrast', { outside, inside })
+    const opposite = contrastRatio(black.across, white.across)
+    console.info('Constitution under-page contrast', { outside, inside, opposite })
     assert(outside >= 4.5, 'The experiment must visibly change the uncovered paper')
     assert.equal(inside, 1, 'Another page is showing through or covering the visible ink')
+    assert.equal(opposite, 1, 'An edge-on face is still hanging over the opposite page')
   } finally {
-    await recolorOthers('')
+    await recolor('')
   }
 }
 

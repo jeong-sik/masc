@@ -258,12 +258,18 @@ export async function checkConstitution({ page, origin, size, capture, choose, n
   }), 'Opening a seat should reveal its current Candle record')
   await capture(page, size + '-constitution-seats')
   const landscape = await reader.locator('.cb-spread > .cb-left .cb-landscape').elementHandle()
+  const originalTop = await paper.evaluate(el => el.offsetTop)
   await hit('다음 조항')
   // The incoming face is edge-on until the front reaches the spine.
   // Seek the turn as soon as React has committed the destination.
   await paper.filter({ hasText: last.article.text }).waitFor({ state: 'attached' })
   assert.equal(new URL(page.url()).hash, `#${ROUTE.knowledgeConstitution}/${last.article.articleId}?record=3`)
   assert(await landscape.evaluate(el => el.isConnected), 'Turning replaced the painted illustration')
+  if (size === 'desktop') {
+    const printedTop = await reader.locator('.cb-outgoing .cb-article').evaluate(el => el.offsetTop)
+    console.info('Constitution outgoing article', { originalTop, printedTop })
+    assert.equal(printedTop, originalTop, 'A shorter spread squeezed the old illustration and displaced the text')
+  }
   await checkTurn('next', { measureInk: true })
   const gate = Promise.withResolvers()
   const replies = []

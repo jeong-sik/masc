@@ -109,6 +109,9 @@
   position: relative;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
+  /* Both pages have one vanishing point, directly above the spine. */
+  perspective: 210rem;
+  perspective-origin: center min(25cqi, 50%);
   isolation: isolate;
   padding: .55rem;
 }
@@ -344,11 +347,11 @@
    The live page follows the same path in reverse and lands in place. */
 @keyframes cb-turn {
   0% {
-    transform: perspective(210rem) rotateY(0deg) skewY(0deg);
+    transform: rotateY(0deg) skewY(0deg);
     animation-timing-function: cubic-bezier(.42,.02,.72,.46);
   }
   50%, 100% {
-    transform: perspective(210rem) rotateY(calc(var(--cb-side) * 90deg)) skewY(calc(var(--cb-side) * 2deg));
+    transform: rotateY(calc(var(--cb-side) * 90deg)) skewY(calc(var(--cb-side) * 2deg));
     border-radius: var(--cb-bend);
   }
 }
@@ -364,8 +367,8 @@
   58%, to { transform: scaleX(0); opacity: 0; }
 }
 @keyframes cb-open {
-  from { transform: perspective(150rem) rotateY(0); }
-  to { transform: perspective(150rem) rotateY(-90deg); }
+  from { transform: rotateY(0); }
+  to { transform: rotateY(-90deg); }
 }
 @media screen and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   @container (min-width: 48rem) {
@@ -384,6 +387,9 @@
       pointer-events: none;
     }
     .cb-outgoing > .cb-left { grid-area: 1 / 1 / 2 / 2; }
+    /* A shorter destination must not compress the illustration or move
+       the lines of the article that's still visible beside the hinge. */
+    .cb-outgoing > .cb-left > * { flex-shrink: 0; }
     .cb-outgoing > .cb-right { grid-area: 1 / 2 / 2 / 3; }
     :where(.cb-root[data-motion="true"]) .cb-spread[data-turn] {
       & > .cb-paper { pointer-events: none; }

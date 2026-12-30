@@ -289,6 +289,8 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
       ; scene [ row "memory" "updated" "a browser cannot supply a memory" ]
       ; scene [ `Assoc [ "kind", `String "memory"; "seq", `Int versions.(0).updated_seq;
                         "title", `String "injected heading" ] ]
+      ; scene [ `Assoc [ "kind", `String "memory"; "seq", `Int versions.(0).updated_seq;
+                        "current_revision", `Int 1 ] ]
       ; scene [ memory 7; memory 7 ]; scene [ current versions.(7); memory 8 ]
       ; scene ~focus:(`Int 1) ~compare_to:2 [ memory 8; memory 7 ]
       ; scene ~period:(202., 201.) [ memory 8 ]
@@ -308,6 +310,10 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
       | 1 -> ignore (put ~now:201.125 "wf-new" "after this reading")
       | _ -> ());
     let _, calls = request 200 (scene ~period all) [ select [ 8 ]; narrate "항구 8" [ 8 ]; supported ] in
+    let catalog = entries "catalog" (List.hd calls) in
+    check (list int) "the retained period uses the active revision from the same read"
+      (List.map (fun _ -> 8) all)
+      (List.map (fun row -> Json.(member "current_revision" row |> to_int)) catalog);
     List.iter (fun input ->
       let bounds = Json.member "memory_range" input in
       check (float 0.) "the exact lower bound" (fst period) Json.(member "from_unix" bounds |> to_number);
@@ -497,7 +503,9 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
       check (list string) "original two sentences in order" [ "항구 7"; "항구 8" ]
         (List.map (field "title") rows);
       check (list int) "the stored revisions" [ 7; 8 ]
-        (List.map (fun row -> Json.(member "revision" row |> to_int)) rows)) sent;
+        (List.map (fun row -> Json.(member "revision" row |> to_int)) rows);
+      check (list int) "both records point to the same readable edition" [8; 8]
+        (List.map (fun row -> Json.(member "current_revision" row |> to_int)) rows)) sent;
     let active = versions.(7) in
     let just_active = scene ~focus:(`Int 1) [ current active ] in
     let whole = scene [ current active; current other; board ] in
@@ -510,12 +518,23 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
       ; matches [current active; memory 1] ];
     List.iter (fun rows -> ignore (request 409 (matches rows) []))
       [ [current private_]; [change denied]; [current versions.(6)]; [current active; current other] ];
-    let _, subset = request 200 (scene ~matches:2 [memory 3; memory 7])
+    let receipt, subset = request 200 (scene ~matches:2 [memory 3; memory 7])
         [ select [2]; narrate "항구 7" [2]; supported ] in
+    check (list int) "only the selected historical address has an edition in the answer"
+      [2] (numbers "memory_editions" receipt);
+    let edition = List.hd (entries "memory_editions" receipt) in
+    check (pair int int) "the browser can verify both sides of the comparison"
+      (7, 8) Json.(member "revision" edition |> to_int, member "current_revision" edition |> to_int);
     (match subset with
      | [ choose; draft; judge ] ->
        check (list string) "only chosen changes reach selection" ["항구 3"; "항구 7"]
          (List.map (field "title") (entries "catalog" choose));
+       List.iter (fun row ->
+         check int "a prior version can now have a different active revision" 8
+           Json.(member "current_revision" row |> to_int);
+         check bool "the active statement is not a substitute for the selected one" true
+           (field "title" row <> active.claim))
+         (entries "catalog" choose @ entries "evidence" draft @ entries "evidence" judge);
        List.iter (fun prompt ->
          check bool "the model is told this is a selection without period coverage" true
            (Json.member "memory_matches" prompt = `Int 2 && Json.member "memory_range" prompt = `Null))
@@ -679,5 +698,34 @@ let run scenario ~(fx : Masc_test_rbac_fixture.t) ~base_path ~serve ~configure ~
     on_response := (function
       | 1 -> ignore (put warning.fact_id "A different maintenance notice")
       | _ -> ());
-    ignore (request 409 (scene ~matches:2 chosen) [select [2]])
+    ignore (request 409 (scene ~matches:2 chosen) [select [2]]);
+    (* Neither the sequence nor the recorded statement moves. The other
+       side of a claim about its current edition can change at any stage. *)
+    on_response := ignore;
+    let first = put ~now:400. "wf-crossing" "Foot traffic" in
+    let address = change first in
+    let reading = scene ~focus:(`Int 1) [address] in
+    on_response := (function
+      | 1 -> ignore (put ~now:401. first.fact_id "No crossing")
+      | _ -> ());
+    ignore (request 409 (scene ~matches:1 [address]) [select [1]]);
+    on_response := (function
+      | 2 -> ignore (put ~now:402. first.fact_id "One direction only")
+      | _ -> ());
+    ignore (request 409 reading [narrate "No longer this edition." [1]; supported]);
+    on_response := ignore;
+    let retired =
+      Masc.World_memory_facts.transition ~base_path ~now:403. ~actor:"writer" ~fact_id:first.fact_id
+        ~to_lifecycle:Molted ~reason:"retired" |> written in
+    let _, calls = request 200 (scene ~focus:(`Int 1) ~compare_to:2 [address; change retired])
+        [narrate "The original crossing rule was withdrawn." [1; 2]; supported] in
+    List.iter (fun prompt ->
+      let rows = entries "evidence" prompt in
+      check (list string) "a missing current reference alone is not a retraction"
+        ["added"; "retracted"] (List.map (field "state") rows);
+      check (list string) "each record keeps its own wording"
+        ["Foot traffic"; "One direction only"] (List.map (field "title") rows);
+      List.iter (fun row ->
+        check bool "explicitly no readable active edition" true
+          (List.assoc_opt "current_revision" (Json.to_assoc row) = Some `Null)) rows) calls
 ;;

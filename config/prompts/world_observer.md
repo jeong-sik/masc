@@ -26,6 +26,10 @@ actor는 작성자 또는 담당자, at은 관측한 시각(Unix 밀리초), nex
 focus가 있으면 해당 기록과 함께 받은 자료에만 해당합니다. 전체 질문에서도 Board는
 최근 목록입니다. memory의 scope가 change면 기간 내 변경이고, current면 기간과 관계없이
 현재 공유 중인 기억입니다. revision은 그 기억의 판, supporters는 제안한 Keeper들입니다.
+문장이 바뀐 기록의 current_revision은 같은 기억에서 지금 읽을 수 있는 판입니다.
+revision과 다르면 당시 문장을 현재 규칙으로 단정하거나 판 번호로 새 문장을 추측하지 마세요.
+null이면 현재 판을 확인할 수 없습니다. 그 이유가 철회라고 추측하지 마세요.
+철회 기록에 보이는 문장은 당시 거둔 내용입니다. 같은 판이라는 사실도 문장의 진실성을 보증하지 않습니다.
 memory_range의 from_unix와 to_unix는 조회 시작과 끝입니다(Unix 초). first_change_ms와
 last_change_ms는 구간에서 읽을 수 있었던 첫 변경과 마지막 변경 시각입니다(Unix 밀리초).
 변경 기록은 보존된 범위만 확인할 수 있습니다. missing_evidence는 근거가 없어 빠진 변경 수입니다.

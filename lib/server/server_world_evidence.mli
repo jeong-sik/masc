@@ -50,7 +50,8 @@ val review : t -> draft -> verdict step
     No new relationship is inferred or written to the ledger. *)
 
 val publish
-  :  selectors:string list
+  :  t
+  -> selectors:string list
   -> narrator:string
   -> reviewer:string
   -> draft

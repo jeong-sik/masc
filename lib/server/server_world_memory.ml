@@ -31,6 +31,11 @@ let reference json =
 type link = { source : int; target : int; kind : World.edge_kind; edge_seq : int }
 type context = Previous of string | Opposing of string
 
+type origin =
+  | Current_fact of { id : string; revision : int }
+  | Claim_change of { seq : int; id : string; revision : int; current_revision : int option }
+  | Other_change of int
+
 type item =
   { state : string
   ; title : string
@@ -39,8 +44,7 @@ type item =
   ; at_ms : int option
   ; actor : string option
   ; supporters : string list
-  ; sequence : int option
-  ; version : (string * int) option
+  ; origin : origin
   ; links : link list
   ; missing_relation : bool
   }
@@ -80,17 +84,21 @@ let find ledger n = Numbers.find_opt n ledger.items
 let missing_relation ledger = Numbers.exists (fun _ item -> item.missing_relation) ledger.items
 
 let can_compare items ~earlier ~later =
-  match find items earlier, find items later with
-  | Some { sequence = Some a; version = Some (first, rev_a); _ },
-    Some { sequence = Some b; version = Some (second, rev_b); _ } ->
+  let recorded n =
+    match find items n with
+    | Some { origin = Claim_change { seq; id; revision; _ }; _ } -> Some (seq, id, revision)
+    | Some { origin = (Current_fact _ | Other_change _); _ } | None -> None
+  in
+  match recorded earlier, recorded later with
+  | Some (a, first, rev_a), Some (b, second, rev_b) ->
     String.equal first second && a < b && rev_a < rev_b
-  | _ -> false
+  | Some _, None | None, _ -> false
 ;;
 
-let dated seq at state title detail =
-  { state; title; detail; context = None; sequence = Some seq
+let dated origin at state title detail =
+  { state; title; detail; context = None; origin
   ; at_ms = Option.map (fun time -> int_of_float (time *. 1000.)) at
-  ; actor = None; version = None; supporters = []; links = []; missing_relation = false }
+  ; actor = None; supporters = []; links = []; missing_relation = false }
 ;;
 
 (* Read the same three changes the GraphQL chronology reads. Prose is
@@ -103,13 +111,17 @@ let history_item = function
       | Updated, Some before -> change.claim, Some (Previous before)
       | (Added | Updated | Retracted), _ -> change.claim, None
     in
-    let item = dated change.seq change.recorded_at
+    let current_revision =
+      Option.map (fun (current : Diff.world_current_ref) -> current.current_revision) change.current_ref in
+    let origin = Claim_change
+        { seq = change.seq; id = change.fact_id; revision = change.revision; current_revision } in
+    let item = dated origin change.recorded_at
         (Diff.claim_change_kind_name change.kind) title change.summary in
-    { item with context; version = Some (change.fact_id, change.revision); actor = Some change.actor }
+    { item with context; actor = Some change.actor }
   | Diff.World_edge row ->
     (match row.relation with
      | None ->
-       let item = dated row.seq row.recorded_at "edge_added" "관계 추가"
+       let item = dated (Other_change row.seq) row.recorded_at "edge_added" "관계 추가"
            "관계를 기록한 당시 두 문장을 확인할 수 없습니다." in
        { item with missing_relation = true }
      | Some rel ->
@@ -118,10 +130,10 @@ let history_item = function
          | Supersedes | Refines -> rel.from_claim, Previous rel.to_claim
        in
        let reason = if rel.replaces_retired then "" else rel.edge.reason in
-       let item = dated row.seq row.recorded_at (World.edge_kind_to_string rel.edge.kind) title reason in
+       let item = dated (Other_change row.seq) row.recorded_at (World.edge_kind_to_string rel.edge.kind) title reason in
        { item with context = Some context })
   | Diff.World_index row ->
-    dated row.seq row.recorded_at "index_upserted" "색인 갱신" "색인이 갱신됐습니다."
+    dated (Other_change row.seq) row.recorded_at "index_upserted" "색인 갱신" "색인이 갱신됐습니다."
 ;;
 
 let history ~reads_keeper ~base_path ~period wanted =
@@ -132,17 +144,18 @@ let history ~reads_keeper ~base_path ~period wanted =
   let rows, checked_period =
     match period with
     | None ->
-      let requested ((event : World.change_event), visible) =
-        if Numbers.mem event.seq wanted then Diff.world_change event visible else None
-      in
-      List.filter_map requested snapshot.changes, None
+      Diff.world_changes_by_seq ~selected:(fun seq -> Numbers.mem seq wanted) snapshot, None
     | Some ({ from_unix; to_unix; _ } as bounds) ->
       let changes, missing = Diff.world_changes_in_period ~from_unix ~to_unix snapshot in
       changes, Some (bounds, missing)
   in
   let include_event items change =
     let item = history_item change in
-    match Option.bind item.sequence (fun seq -> Numbers.find_opt seq wanted) with
+    let position = match item.origin with
+      | Claim_change { seq; _ } | Other_change seq -> Numbers.find_opt seq wanted
+      | Current_fact _ -> None
+    in
+    match position with
     | None -> items
     | Some position -> Numbers.add position item items
   in
@@ -203,7 +216,7 @@ let current ~reads_keeper ~base_path ~positions ~target wanted =
           { state = World.lifecycle_to_string fact.lifecycle; title = fact.claim
           ; detail = Keeper_memory_os_types.category_to_string fact.category; context = None
           ; at_ms = None; actor = None; supporters = View.supporting_keepers fact
-          ; sequence = None; version = Some (fact.fact_id, revision); links = []; missing_relation = false }
+          ; origin = Current_fact { id = fact.fact_id; revision }; links = []; missing_relation = false }
         in
         Numbers.add n item items
       | Some _ | None -> items

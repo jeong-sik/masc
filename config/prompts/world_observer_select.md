@@ -23,6 +23,9 @@ outside_view에는 현재 목록 밖에도 기록이 있는 종류가 나옵니�
 읽지 못한 자료도 있습니다. 목록 밖에 있는 기록의 내용은 추정하지 마세요.
 Board는 최근 목록입니다. memory의 scope가 change이면 기간 내 변경이고, current이면
 기간과 상관없이 지금 공유 중인 기억입니다. supporters는 기억을 제안한 Keeper들입니다.
+변경 기록에서 revision은 당시 판, current_revision은 같은 기억에서 지금 읽을 수 있는 판입니다.
+두 판이 다르거나 current_revision이 null이면 당시 내용이 지금도 유효하다고 간주하지 마세요.
+변화에 관한 질문이면 관련된 교정·철회 기록도 살피세요.
 memory_range의 from_unix와 to_unix는 조회 구간입니다(Unix 초). first_change_ms와
 last_change_ms는 그중 읽을 수 있는 첫 변경과 마지막 변경 시각입니다(Unix 밀리초).
 보존된 기록만 조회했습니다. missing_evidence는 근거가 없어 목록에서 빠진 변경 수입니다.

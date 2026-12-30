@@ -72,7 +72,12 @@ export type RecordView = {
   readonly graphHref?: string
   readonly next?: string
   /** Claim identity stays here, even if two sentences are identical. */
-  readonly memory?: { readonly factId: string; readonly revision: number; readonly retracted: boolean }
+  readonly memory?: {
+    readonly factId: string
+    readonly revision: number
+    readonly currentRevision: number | null
+    readonly retracted: boolean
+  }
   readonly replaces?: string
 }
 
@@ -237,14 +242,16 @@ export function candle(obs: Observed<PulseCandleDigest>, opening: string | null)
 }
 
 function change(event: WorldMemoryLogEntry): RecordView {
-  const { factId, revision, seq, relation, currentClaimId, currentRevision } = event
+  const { factId, revision, seq, relation, currentClaimId } = event
+  const currentRevision = currentClaimId === factId ? event.currentRevision ?? null : null
   const label = relation ? labelForWorldEdgeKind(relation.kind) : WORLD_MEMORY_CHANGE_LABELS[event.kind]
   return {
     key: `memory:${seq}`, place: 'memory', address: { seq }, reviewSeq: seq,
     state: relation?.kind ?? event.kind, publicRef: `r${seq}`, actor: event.authorKeeper,
     version: JSON.stringify([factId, revision, event.timestampSec, event.authorKeeper, currentClaimId,
+      revision === null ? null : currentRevision,
       event.claimLabel, event.previousClaimText, event.summary, relation]),
-    ...(revision !== null && { memory: { factId, revision, retracted: event.kind === 'retracted' } }),
+    ...(revision !== null && { memory: { factId, revision, currentRevision, retracted: event.kind === 'retracted' } }),
     ...(relation?.retiredPredecessorId && { replaces: relation.retiredPredecessorId }),
     title: recordedStatement(event) ?? label,
     line: [`r${seq}`, label, event.authorKeeper, event.timestampSec === null ? '기록 시각 미상' : null].filter(Boolean).join(' · '),
@@ -255,9 +262,14 @@ function change(event: WorldMemoryLogEntry): RecordView {
       : relation?.reason ?? (event.claimLabel && event.summary !== event.claimLabel ? event.summary : null),
     at: event.timestampSec === null ? null : event.timestampSec * 1000,
     href: worldMemoryEventHref(seq),
+    ...(revision !== null && revision > 0 && {
+      editions: currentRevision === null
+        ? `기록 당시 ${revision}판 · 현재 판 확인 불가`
+        : currentRevision === revision
+          ? `기록 당시 ${revision}판 · 현재도 같은 판`
+          : `당시 ${revision}판 · 현재 ${currentRevision}판`,
+    }),
     ...(revision !== null && revision > 0 && event.kind !== 'retracted' && {
-      editions: currentClaimId && currentRevision && currentRevision !== revision
-        ? `당시 ${revision}판 · 현재 ${currentRevision}판` : `기록 당시 ${revision}판`,
       versionHref: worldMemoryReplyHref({ factId, revision, updatedSeq: seq }),
     }),
     ...(currentClaimId && { graphHref: worldMemoryHash({ kind: 'claim', id: currentClaimId }) }),

@@ -1256,6 +1256,45 @@ it('cannot reopen a withdrawn claim by going back to a different memory view wit
   expect(host.requests).toEqual([])
 })
 
+it('binds a pinned report to the active edition without sending it as a claim', async () => {
+  const { view, log, host, click } = openWorld()
+  fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
+  const read = (revision: number) => {
+    log.changes = [change(1, '부두 공사'), change(2, '부두 개방')].map(row => ({
+      ...row, currentRef: { claimId: row.claimId, revision, category: 'fact' },
+    }))
+    log.observedRev = host.revision = revision
+    click('다시 읽기')
+  }
+  read(2)
+  await view.findByText(/기록 당시 2판 · 현재도 같은 판/)
+  click('← 이전 기록')
+  await view.findByText(/당시 1판 · 현재 2판/)
+  const stamp = { n: 1, revision: 1, current_revision: 2 }
+  const answer = (memory_editions: unknown) => {
+    host.answer = async () => Response.json({
+      text: '공사 당시의 기록입니다.', sources: [1], selected: [1], runtime_id: 'host-model',
+      selector_runtime_ids: [], reviewer_runtime_id: 'reader', memory_editions,
+    })
+    click('지금 해설')
+  }
+  for (const invalid of [[], [stamp, stamp], [{ ...stamp, current_revision: null }]]) {
+    answer(invalid)
+    await view.findByText(/화면의 판을 대조할 수 없습니다/)
+    expect(view.queryByText('공사 당시의 기록입니다.')).toBeNull()
+  }
+  answer([stamp])
+  const sources = await view.findByRole('list', { name: '해설의 근거' })
+  expect(sources.textContent).toContain('당시 1판 · 현재 2판')
+  expect(host.requests.at(-1)?.evidence).toEqual([{ kind: 'memory', seq: 1 }])
+  expect(view.queryByText(/해설 서버가 대조한 판은 확인할 수 없습니다/)).toBeNull()
+  read(3)
+  await view.findByText(/당시 1판 · 현재 3판/)
+  expect(view.queryByText('공사 당시의 기록입니다.')).toBeNull()
+  expect(host.requests).toHaveLength(4)
+  expect(log.faults).toEqual([])
+})
+
 it('compares two revisions of one memory, holds both across arrivals and refuses a missing revision', async () => {
   const { view, host, log, click } = openWorld()
   fireEvent.click(await view.findByRole('button', { name: /· 월드 메모리 · 2건/ }))
@@ -1282,6 +1321,7 @@ it('compares two revisions of one memory, holds both across arrivals and refuses
   host.answer = async () => reply('공사 기록 뒤에 항로가 바뀌었습니다.', [1, 2])
   click('변화 해설')
   await view.findByText('공사 기록 뒤에 항로가 바뀌었습니다.')
+  expect(view.getByText(/해설 서버가 대조한 판은 확인할 수 없습니다/)).toBeTruthy()
   expect(host.requests[1]).toMatchObject({ focus: 1, compare_to: 2 })
   expect(host.requests[1]?.evidence).toEqual([
     { kind: 'memory', seq: 1 },

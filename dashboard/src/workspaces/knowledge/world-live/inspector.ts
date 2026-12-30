@@ -11,7 +11,7 @@ import { ReviewChoice, ReviewControls, ReviewLabel } from './review-controls'
 import { labelForWorldEdgeKind } from '../memory-graph-model'
 import { goalPhaseLabel } from '../../work/types'
 import { choose, namesFor, openPlace, report, type View } from './map'
-import { evidence, findFocus, laterChange, sameSelection, type Selection } from './narration'
+import { evidence, findFocus, laterChange, recordCaption, sameSelection, type Selection } from './narration'
 import { relatedMemory } from './current-memory'
 import { ProposalSources } from './world-proposal'
 import { observedChanges, participants, PLACES, PLACES_IN_ORDER, trail, type District, type MemoryPeer, type RecordView } from './scene'
@@ -95,7 +95,7 @@ export function Selected({ scene, row, select, reader = false, exact = false }: 
   const group = participants(scene, row)
   const peers = relatedMemory(scene, [row])
   return html`<article className="wl-selected">
-    <small>${row.line} ${timestamp(row)}${row.editions && ` · ${row.editions}`}</small>
+    <small>${recordCaption(row)} ${timestamp(row)}</small>
     ${row.before && html`<p>${reader && html`<small>이전 문장</small>`}${row.before}</p><span aria-hidden="true">↓</span>`}
     ${row.opposing && html`<p>${row.opposing}</p><small>↔ 서로 충돌하는 주장</small>`}
     <h3>${row.title}</h3>

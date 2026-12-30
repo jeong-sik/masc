@@ -103,11 +103,11 @@ type world_change =
   | World_edge of world_added_edge
   | World_index of world_updated_index
 
-val world_change
-  : World_memory_types.change_event -> World_memory_changes.shared_change -> world_change option
-(** One entry from [World_memory_changes.read_balance_snapshot], as shown in
-    the World diff. [None] for private or unproven changes.
-    Only [read_world] also resolves [current_ref] against the active facts. *)
+val world_changes_by_seq :
+  selected:(int -> bool) -> World_memory_changes.balance_snapshot -> world_change list
+(** Selected visible entries, in log order. Like [read_world] and
+    [world_changes_in_period], resolve [current_ref] only against the
+    reader's active facts from that same snapshot. *)
 
 val world_changes_in_period :
   from_unix:float -> to_unix:float -> World_memory_changes.balance_snapshot ->

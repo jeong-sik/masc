@@ -49,11 +49,12 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   }
   const instant = Date.now()
   const ago = mins => new Date(instant - mins * 60_000).toISOString()
+  const pierEdition = { claimId: 'pier', revision: 2, category: 'fact' }
   const log = fakeWorldLog([
     claimChange({ at: ago(66), claimId: 'pier', seq: 46, revision: 1, kind: 'ADDED',
-      claim: '서쪽 부두를 수리하고 있다.', actor: 'mist', summary: '수리 시작' }),
+      claim: '서쪽 부두를 수리하고 있다.', actor: 'mist', summary: '수리 시작', currentRef: pierEdition }),
     claimChange({ at: ago(10), claimId: 'pier', seq: 47, revision: 2, actor: 'tide',
-      previousClaim: '서쪽 부두를 수리하고 있다.', claim: '서쪽 부두가 다시 열렸다.', summary: '개방 확인' }),
+      previousClaim: '서쪽 부두를 수리하고 있다.', claim: '서쪽 부두가 다시 열렸다.', summary: '개방 확인', currentRef: pierEdition }),
   ], ago(0))
   const claims = [
     { claimId: 'pier', claim: '서쪽 부두가 다시 열렸다.', revision: 2, updatedSeq: 47 },
@@ -180,6 +181,13 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   await page.route(url => url.origin === origin && url.pathname === observer, route => {
     const asked = route.request().postDataJSON()
     questions.push(asked)
+    const editions = selected => selected.flatMap(n => {
+      const source = asked.evidence[n - 1]
+      if (source.kind !== 'memory' || !source.seq) return []
+      const record = log.changes.find(change => change.seq === source.seq)
+      if (record?.__typename !== 'WorldMemoryDiffClaimChange') return []
+      return [{ n, revision: record.revision, current_revision: record.currentRef?.revision ?? null }]
+    })
     if (asked.focus === null) {
       if (asked.evidence.every(row => row.kind === 'memory' && row.fact_id)) {
         const sources = ['west-tide', 'west-tide-limit'].map(id => asked.evidence.findIndex(row => row.fact_id === id) + 1)
@@ -200,12 +208,14 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
       const pier = asked.evidence.findIndex(row => row.seq === 47) + 1
       return route.fulfill({ json: {
         text: 'tide가 서쪽 부두의 재개방을 알렸습니다.', selected: [pier], sources: [pier],
+        memory_editions: editions([pier]),
         runtime_id: 'gallery-fixture', selector_runtime_ids: ['gallery-picker'], reviewer_runtime_id: 'gallery-reader',
       } })
     }
     const memory = asked.evidence[0].kind === 'memory'
     const comparison = asked.compare_to === 2
     const current = memory && asked.evidence[0].fact_id !== undefined
+    const selected = asked.evidence.map((_, i) => i + 1)
     const story = {
       text: current ? '썰물 때 부두를 쓸 수 있는지 두 기억이 엇갈립니다.'
         : asked.evidence[0].seq === 56 ? '동쪽 등불 7호의 점검이 끝났습니다.'
@@ -213,7 +223,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
         : memory ? '서쪽 부두의 수리가 시작됐다고 mist가 전했습니다.'
           : 'dawn은 야간 운항 재개를 목표로 항구 등불을 점검하는 일에 참여하고 있습니다.',
       sources: comparison || current ? [1, 2] : memory ? [1] : [3, 1], runtime_id: 'gallery-fixture',
-      selected: asked.evidence.map((_, i) => i + 1), selector_runtime_ids: [], reviewer_runtime_id: 'gallery-reader',
+      selected, memory_editions: editions(selected), selector_runtime_ids: [], reviewer_runtime_id: 'gallery-reader',
     }
     // Stream the first answer across the actual proxy. The remaining
     // questions exercise a server that still returns one JSON document.
@@ -564,7 +574,12 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   assert.deepEqual([questions[2].focus, questions[2].compare_to], [1, 2])
   const later = worldMemoryEventHref(47)
   assert.equal(await world.getByRole('link', { name: /후속 변경 원문/ }).getAttribute('href'), later)
-  await world.getByRole('list', { name: '해설의 근거' }).scrollIntoViewIfNeeded()
+  const comparisonSources = world.getByRole('list', { name: '해설의 근거' })
+  await comparisonSources.scrollIntoViewIfNeeded()
+  assert.equal(await comparisonSources.getByRole('listitem').count(), 2)
+  assert(await comparisonSources.getByText(/당시 1판 · 현재 2판/).isVisible())
+  assert(await comparisonSources.getByText(/기록 당시 2판 · 현재도 같은 판/).isVisible())
+  assert.deepEqual(questions[2].evidence, [{ kind: 'memory', seq: 46 }, { kind: 'memory', seq: 47 }])
   await capture(page, size + '-world-compare')
   const curated = world.getByRole('region', { name: '정리 모델의 충돌 기록' })
   assert.equal(curatorReads, 0)

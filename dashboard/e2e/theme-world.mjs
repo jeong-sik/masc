@@ -834,10 +834,10 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   })
   // The long archive deliberately excluded this older edition. Make it
   // addressable by number when returning to the marked current sentence.
-  const earlier = claims.find(row => row.claimId === 'west-tide')
+  const markedClaim = claims.find(row => row.claimId === 'west-tide')
   log.changes = [claimChange({
-    at: ago(90), seq: earlier.updatedSeq, revision: earlier.revision,
-    claimId: earlier.claimId, claim: earlier.claim, actor: 'mist',
+    at: ago(90), seq: markedClaim.updatedSeq, revision: markedClaim.revision,
+    claimId: markedClaim.claimId, claim: markedClaim.claim, actor: 'mist',
   }), ...log.changes]
   const saved = writes.length
   await checkScaledRead({ page, origin, desk, size, capture, headline, normalFont, tide, refreshCurrent })

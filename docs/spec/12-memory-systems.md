@@ -625,6 +625,14 @@ untrusted notice, JSON escaping and final newline. The exact line is
 part of the question ID. An isolated item lacks that index. Omission
 from this preview cannot establish novelty or corroborate a proposal.
 
+The Librarian puts conditions and exceptions in the promoted `claim`.
+If it cannot distinguish what happened from a conditional recommendation,
+it should omit the proposal. For example, a check might always run one
+suite, with additional tests recommended when another suite changes.
+Reporting that the check runs every suite would change the rule.
+The planner validates source references and the permitted scope. It
+cannot establish that the wording preserves this distinction.
+
 The next Keeper turn may receive all, part or none of its ordinary
 memory. The Librarian carries forward the scope, timing and evidence
 needed for pending decisions in `working_state`. A name such as `m3`
@@ -672,6 +680,10 @@ another Keeper's source IDs, texts or the number of sources.
 A fact can have several states. None authorizes an action or a lifecycle
 change. Discovery, index and briefing do not read these source stores.
 Use the returned revision to detect changes between search and detail.
+Two distinct hits can share the same original. Counting them as independent
+evidence can exaggerate support even if both report `exact_current`.
+Before citing a rule, check the governing source for that version, including
+its scope and exceptions. If the original is inaccessible, disclose the gap.
 
 When a World page names ordinary sources, a single separate read of the
 Curator ledger supplies `curator_sources` for the page. The host applies

@@ -844,16 +844,16 @@ Recall is disabled. Earlier Recall facts are historical and have not been refres
 ## Shared workspace memory ledger
 {{source}} {{ledger_sha256}} · {{claim_count}} shared · {{conflict_count}} conflicts
 {{briefing_status}} {{retrieval_route}}
-Check scope, dates and sources before acting. These claims are unverified.
+Unverified claims may share sources. Check current rules, scope and dates against originals.
 
 ### context.workspace_memory.retrieval_direct
-Use keeper_workspace_memory_read with {"query":"topic"} for evidence. Check all_terms_count. Open a world_fact by target_id as id. Use view=conflicts for pairs or Curator groups and view=briefing for a summary when available.
+Search with keeper_workspace_memory_read {"query":"topic"}. Check all_terms_count. Open a world_fact by target_id as id. Use view=conflicts for pairs or Curator groups, view=briefing for a summary.
 
 ### context.workspace_memory.retrieval_discoverable
-Load keeper_workspace_memory_read via keeper_tool_search to check prior decisions.
+Load keeper_workspace_memory_read via keeper_tool_search.
 
 ### context.workspace_memory.retrieval_unavailable
-Shared memory tools unavailable. Rely only on evidence supplied in this turn.
+No shared lookup. Use only this turn's evidence.
 
 ### context.workspace_memory.retrieval_preview
 The request determines which tools are available.

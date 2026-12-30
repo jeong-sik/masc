@@ -1,4 +1,7 @@
 name: Keeper review wake
+# A cancelled sender can leave no job log. Identify the upstream attempt
+# before the job starts, using only GitHub's run metadata.
+run-name: Keeper review wake for request ${{ github.event.workflow_run.id }} (attempt ${{ github.event.workflow_run.run_attempt }})
 
 # Second half of the review wake. "Keeper review wake request" starts it for
 # each event of a pull request. It waits a minute for the burst to settle, before

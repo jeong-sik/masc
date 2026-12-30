@@ -244,7 +244,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
       await page.locator('.ap-main:not([aria-busy]) ' + selector).first().waitFor()
     }
     if (journey === 'world') return await checkWorld({ page, origin, size, capture, choose,
-      notify: fixtures.notifyDataset, streamPost: fixtures.streamPost })
+      notify: fixtures.notifyDataset, streamPost: fixtures.streamPost, pauseObserver: fixtures.pauseObserver })
     if (journey === 'constitution') return await checkConstitution({ page, origin, size, capture, choose, notifyBoard: fixtures.notifyBoard })
     if (journey === 'memory-jobs') return await checkMemoryJobs({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'world-access') return await checkWorldAccess({ page, origin, size, capture })

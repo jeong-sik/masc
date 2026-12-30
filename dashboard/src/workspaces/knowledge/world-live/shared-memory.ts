@@ -51,11 +51,16 @@ function forReading(memory: District): Scene {
   return { memory, board: off, candle: off, task: off, goal: off, turn: off }
 }
 
+// Size the status against the full error message in the reader's font.
+// Only the live text belongs to the accessibility tree.
+const longestStatus = lastReadLabel({ at: 0, failed: true })
+
 function Status({ lastRead, state }: Pick<LiveWorldProps, 'lastRead'> & Pick<District, 'state'>) {
   const lost = observerStreamLost.value
   const label = lost ? '연결 끊김' : lastRead ? lastReadLabel(lastRead)
     : state === 'ready' ? '조회 완료' : state === 'loading' ? '읽는 중' : state === 'stale' ? '다시 확인 중' : '조회 실패'
-  return html`<span className="wl-live" data-connected=${!lost && !lastRead && state === 'ready'}>${label}</span>
+  return html`<span className="wl-live" data-connected=${!lost && !lastRead && state === 'ready'}
+      data-reserve=${longestStatus}><span>${label}</span></span>
     <span className="sr-only" role="status">${lost ? '관측 연결이 끊겼습니다.'
       : state === 'unavailable' || lastRead?.failed ? '기억을 다시 읽지 못했습니다.' : ''}</span>`
 }

@@ -9,13 +9,13 @@
   overflow-wrap: anywhere;
 }
 .wr-root > .wr-head { padding-block: var(--sp-2) var(--sp-3); }
-.wr-head h1 { font-size: 1.5rem; line-height: 1.3; font-weight: 700; }
+.wr-head h1 { font-size: calc(1.5rem * var(--ui-scale, 1)); line-height: 1.3; font-weight: 700; }
 .wr-head nav { gap: var(--sp-4); }
 .wr-head .wr-tools-toggle { display: none; }
 .wr-head a, .wr-bar a { font-size: var(--fs-14); color: var(--fg-2); text-decoration: none; }
 .wr-head a:hover { color: var(--fg-1); text-decoration: underline; }
 .wr-bar { border-bottom: var(--wl-rule); margin-block-end: var(--sp-3); }
-.wr-bar nav { display: flex; gap: var(--sp-5); }
+.wr-bar nav { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-5); }
 .wr-bar a {
   display: inline-flex;
   align-items: center;
@@ -62,7 +62,7 @@
 .wr-root .wl-reading .wl-queue button:focus-visible { outline-offset: -3px; }
 .wr-root .wl-selected { max-width: 70ch; padding: 0; border: 0; margin-block: 0 var(--sp-4); background: transparent; }
 .wr-root .wl-selected h3, .wr-compare h3 {
-  font-size: clamp(1.05rem, 1.3cqi, 1.28rem);
+  font-size: max(1rem, calc(clamp(1.05rem, 1.3cqi, 1.28rem) * var(--ui-scale, 1)));
   line-height: 1.7;
   letter-spacing: -.015em;
   margin-block: var(--sp-3) var(--sp-4);
@@ -113,7 +113,7 @@
   /* The title and the clock together fit beside the tools button.
      Keep the clock on its own baseline even when it only says 조회 완료. */
   .wr-head > div { flex-flow: column nowrap; align-items: start; gap: 0; min-width: 0; }
-  .wr-head h1 { font-size: 1.25rem; }
+  .wr-head h1 { font-size: var(--fs-20); }
   .wr-head .wl-live { inline-size: 100%; }
   .wr-head .wr-tools-toggle { display: inline-flex; min-height: 2.75rem; }
   .wr-root[data-tools="false"] .wr-head nav,
@@ -131,7 +131,10 @@
   .wr-pages .wr-back { display: inline-flex; }
   .wr-pages .wr-recovery { display: block; padding: var(--sp-3); }
   .wr-root .wl-archive .wl-queue button { padding-inline: var(--sp-3); }
-  .wr-root .wl-result-count { flex-basis: auto; max-width: 51%; }
+  .wr-root .wl-filter :is(input[type="search"], select) { font-size: max(1rem, var(--fs-16)); }
+  .wr-root .wl-filter select { max-width: 100%; }
+  .wr-root .wl-result-count { flex-basis: auto; max-width: 100%; }
+  .wr-root .wl-result-count > button { white-space: normal; }
 }
 :where(:root[data-mobile="true"]) .wr-root nav a {
   display: inline-flex;

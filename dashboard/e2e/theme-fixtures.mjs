@@ -326,19 +326,26 @@ export async function themeFixtures() {
     const event = JSON.stringify(payload)
     for (const stream of observers) stream.write(`data: ${event}\n\n`)
   }
+  function hold(path) {
+    const { promise, resolve } = Promise.withResolvers()
+    held.set(path, promise)
+    return () => {
+      if (held.get(path) === promise) held.delete(path)
+      resolve()
+    }
+  }
   return {
     missing,
+    hold,
+    pauseObserver() {
+      if (!observers.size) throw new Error('No dashboard observer connected')
+      const resume = hold('/api/v1/auth/events')
+      for (const stream of observers) stream.end()
+      return resume
+    },
     streamPost(path, open) {
       if (nextStream.has(path)) throw new Error('Pending stream at ' + path)
       nextStream.set(path, open)
-    },
-    hold(path) {
-      const { promise, resolve } = Promise.withResolvers()
-      held.set(path, promise)
-      return () => {
-        held.delete(path)
-        resolve()
-      }
     },
     notifyDataset(change) {
       notify({ type: 'workspace_dataset_changed', ...change })

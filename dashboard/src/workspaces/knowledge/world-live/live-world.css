@@ -42,6 +42,14 @@
   flex: none; inline-size: 18em; max-inline-size: 100%; overflow-wrap: anywhere;
 }
 .wl-live[data-connected="true"] { color: var(--ok-fg); }
+/* Let wrapping, the selected typeface and text scale determine how much
+   space a notice needs. A fixed number of lines pushes nearby controls. */
+.wl-world [data-reserve] { display: grid; grid-template-columns: minmax(0, 1fr); }
+.wl-world [data-reserve] > span,
+.wl-world [data-reserve]::after { grid-area: 1 / -2; align-self: start; }
+.wl-world [data-reserve]::after { content: attr(data-reserve); visibility: hidden; }
+.wl-world .wl-live[data-reserve] { grid-template-columns: auto minmax(0, 1fr); }
+.wl-live[data-reserve]::before { grid-area: 1 / 1; margin-block-start: calc(.75em - .24rem); }
 .wl-live::before, .wl-person > span:first-child::after {
   content: ""; display: inline-block; width: .48rem; height: .48rem;
   border-radius: 50%; background: currentColor; margin-inline-end: var(--sp-1);

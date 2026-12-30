@@ -35,8 +35,21 @@ def render(audio):
         approved.append(hashlib.sha256(path.read_bytes()).hexdigest())
     return approved
 
+def trim(audio):
+    pins=[]
+    for hz in tone:
+        path=audio/f"cut_{hz:04d}.mp3"
+        subprocess.run(["ffmpeg","-nostdin","-v","error","-xerror","-f","lavfi","-i",
+            f"sine=frequency={hz}:sample_rate=48000:duration=3","-af","volume=-2dB","-c:a","libmp3lame",
+            "-b:a","128k",str(path)],check=True)
+        pins.append(hashlib.sha256(path.read_bytes()).hexdigest())
+    return pins
+
 async def radio(client,station,children):
     pins=await asyncio.to_thread(render,station.store.audio_dir)
+    # After the opening, a second run uses finite three-second recordings.
+    limited=os.environ["PROFILE"]=="radio-cut-tail"
+    if limited:pins+=await asyncio.to_thread(trim,station.store.audio_dir)
     grant=station.data_dir/"studio-output.toml"
     grant.write_text('[channels.main]\nprofile="full-hd"\naudio="stereo"\napproved_sha256='+json.dumps(pins)+"\n")
     grant.chmod(0o600)
@@ -71,7 +84,7 @@ async def radio(client,station,children):
         item=station.store.enqueue_segment(channel="main",speaker="host-a",speaker_name="기술팀",
             kind=SegmentKind.SPOT if m%2 else SegmentKind.VOICE,
             duration=75,title=f"연속 송출 시험 {m+1:02d} · {hz} Hz",text="송출 점검 신호입니다.",
-            audio_file=f"tour_{hz:04d}.mp3",now=at)
+            audio_file=f"cut_{hz:04d}.mp3" if limited and m>0 else f"tour_{hz:04d}.mp3",now=at)
         assert station.store.start_segment(item["id"],at)
         station.air.notify_change("main","playback")
         changes.append(dict(minute=m+1,hz=hz,at=round(at-station.now,4),kind="spot" if m%2 else "voice"))
@@ -210,17 +223,19 @@ def analyse(events,details,last):
             found=locate(values,prior,key)
             offsets.append({k:round(float(centre-t+n)/UNIT,6) for k,n in found.items()})
         cue_ms=round((cut["playout_s"]-cut["slot_s"])*1000,5)
-        readings.append(dict(index=i+1,frame=frame,phase=details[i],hz=key,clock_ms=cue_ms,
+        spacing=round(1000*(events[i+1]["playout_s"]-events[i]["playout_s"]),5)
+        readings.append(dict(index=i+1,frame=frame,phase=details[i],hz=key,clock_ms=cue_ms,interval_ms=spacing,
             valid=cut["pcm_not_zero"],relative_ms=offsets,gap_ms=round(offsets[0]["fit"]-offsets[0]["old_end"],6)))
     save("transitions.json",readings)
     cols={}
     for k in ["old_end","fit","ms2","ms4"]:
         values=[p[k] for r in readings for p in r["relative_ms"]]
         cols[k]=dict(**percentile(values),stage=sum(-5<=x<=15 for x in values),output=sum(-40<=x<=60 for x in values))
-    summary=dict(source=os.environ["SOURCE"],seconds=total,count=count,format=data,radio=alt,shift_ms=float(diff)*1000,
+    summary=dict(source=os.environ["SOURCE"],profile=os.environ['PROFILE'],seconds=total,count=count,format=data,radio=alt,shift_ms=float(diff)*1000,
          tv=digest(tv),audio=digest(radio),samples=len(rec),pcm=hashlib.sha256(raw).hexdigest(),images=len(pixels),
          measurements=cols,gaps=percentile([r["gap_ms"] for r in readings]),silent=last["output"]["silent_blocks"],
          bars=last["output"]["slate_frames"],held=last["output"]["held_frames"],
+         expected=percentile([max(0,r["interval_ms"]-3000) for r in readings[1:]]),
          silent_at_cut=sum(not t["valid"] for t in readings),clock=percentile([t["clock_ms"] for t in readings]))
     save("summary.json",summary)
     print("measured",summary,flush=True)

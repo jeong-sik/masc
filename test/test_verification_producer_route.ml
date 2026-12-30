@@ -470,30 +470,36 @@ let recover config =
 
 type release_path = Voluntary | Operator | Unroutable
 
+let release_rejected config item = function
+  | Voluntary ->
+    ignore (require (W.transition_task_r config ~agent_name:owner ~task_id ~action:D.Release ()))
+  | Operator -> recover config
+  | Unroutable ->
+    (match require (W.release_unroutable_rejected_task_r config ~item
+        ~still_unroutable:(fun () -> Ok true) ()) with
+     | W.Released _ -> ()
+     | W.Producer_became_routable | W.Producer_route_unread _ | W.Rejection_superseded ->
+       fail "unroutable release refused")
+;;
+
 let released_after_rejection path = with_task (fun config -> with_deletion @@ fun () ->
   let module O = Workspace_task_rejection_outbox in
   let item = reject config in
   let first = item.verification_id in
-  let release agent_name =
-    ignore (require (W.transition_task_r config ~agent_name ~task_id ~action:D.Release ())) in
+  (match path with
+   | Voluntary | Unroutable -> ()
+   | Operator ->
+     match O.acknowledge config ~item ~delivery:O.Queued with
+     | Ok O.Acknowledged -> ()
+     | Ok O.Already_retired | Error _ -> fail "missing delivery before recovery");
+  release_rejected config item path;
   let producer, auto_start = match path with
     | Voluntary ->
-      release owner;
       ignore (require (W.claim_task_r config ~agent_name:"middle" ~task_id ()));
-      release "middle";
+      ignore (require (W.transition_task_r config ~agent_name:"middle" ~task_id ~action:D.Release ()));
       owner, true
-    | Operator ->
-      (match O.acknowledge config ~item ~delivery:O.Queued with
-       | Ok O.Acknowledged -> ()
-       | Ok O.Already_retired | Error _ -> fail "missing delivery before recovery");
-      recover config;
-      "successor", false
-    | Unroutable ->
-      (match require (W.release_unroutable_rejected_task_r config ~item
-          ~still_unroutable:(fun () -> Ok true) ()) with
-       | W.Released _ -> ()
-       | _ -> fail "unroutable release refused");
-      "successor", true
+    | Operator -> "successor", false
+    | Unroutable -> "successor", true
   in
   let config = W.default_config config.base_path in
   let task () = List.hd (W.read_backlog config).tasks in
@@ -505,7 +511,8 @@ let released_after_rejection path = with_task (fun config -> with_deletion @@ fu
   (match require (W.release_unroutable_rejected_task_r config ~item
        ~still_unroutable:(fun () -> fail "obsolete route was checked") ()) with
    | W.Rejection_superseded -> ()
-   | _ -> fail "an old rejection released the new owner");
+   | W.Released _ | W.Producer_became_routable | W.Producer_route_unread _ ->
+     fail "an old rejection released the new owner");
   write_host ~producer config;
   let next, accepted = submit ~producer config true in
   ignore (require accepted);
@@ -531,21 +538,26 @@ let released_after_rejection path = with_task (fun config -> with_deletion @@ fu
 (* The producer, rejection and status can all look identical after recovery.
    The already captured evidence predates the change in responsibility. *)
 let recovered_while_read = with_task (fun config -> with_deletion @@ fun () ->
-  let item = reject config in
-  let before = List.hd (W.read_backlog config).tasks in
-  let while_read () =
-    recover config;
-    ignore (require (W.claim_task_r config ~agent_name:owner ~task_id ~auto_start:true ()));
-    let fresh = W.read_backlog config in
-    let task = List.hd fresh.tasks in
-    Workspace_backlog.write_backlog config
-      {fresh with tasks=[{task with task_status=before.task_status}]} in
-  let stale, refused = submit config true ~while_read in
-  (match refused with Error error -> overtaken error | Ok _ -> fail "accepted stale evidence");
-  no_request config stale;
-  let next = reject config in
-  check (option string) "a failed submit did not consume the link" (Some item.verification_id)
-    (check_version config next.verification_id "rejected" "follows_rejected_verification_id");
+  let race item path =
+    let before = List.hd (W.read_backlog config).tasks in
+    let while_read () =
+      release_rejected config item path;
+      ignore (require (W.claim_task_r config ~agent_name:owner ~task_id ~auto_start:true ()));
+      let fresh = W.read_backlog config in
+      let task = List.hd fresh.tasks in
+      (* Hold the other observations fixed to isolate the release itself. *)
+      Workspace_backlog.write_backlog config
+        {fresh with tasks=[{task with task_status=before.task_status;
+                                      handoff_context=before.handoff_context}]} in
+    let stale, refused = submit ~while_read config true in
+    (match refused with Error error -> overtaken error | Ok _ -> fail "accepted stale evidence");
+    no_request config stale;
+    let next = reject config in
+    check (option string) "a failed submit did not consume the link" (Some item.verification_id)
+      (check_version config next.verification_id "rejected" "follows_rejected_verification_id");
+    next
+  in
+  let next = List.fold_left race (reject config) [Operator; Voluntary; Unroutable] in
   recover config;
   ignore (require (W.claim_task_r config ~agent_name:owner ~task_id ()));
   check (option string) "the newer rejection replaces the earlier ID" (Some next.verification_id)
@@ -640,7 +652,7 @@ let () = run "verification_producer_route" [
       test_case "the pending request is rejected" `Quick (rejected_while_read ~pending:true);
       test_case "a newer request is rejected" `Quick (rejected_while_read ~pending:false);
       test_case "a new rejection has identical text" `Quick repeated_rejection_while_read;
-      test_case "operator recovery during evidence capture" `Quick recovered_while_read;
+      test_case "three release paths interrupt evidence capture" `Quick recovered_while_read;
       test_case "the submitted Task is cancelled" `Quick cancelled_while_read;
       test_case "the reading fails" `Quick reading_fails
     ];

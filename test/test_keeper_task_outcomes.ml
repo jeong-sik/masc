@@ -1767,7 +1767,8 @@ let test_claim_after_rejection () =
       match List.find (fun (t : Masc_domain.task) -> t.id = task_id)
               (Masc.Workspace.get_tasks_raw config) with
       | { task_status = Masc_domain.AwaitingVerification {verification_id;_}; _ } -> verification_id
-      | _ -> fail "missing submission" in
+      | { task_status = (Masc_domain.Todo | Claimed _ | InProgress _ | Done _ | Cancelled _); _ } ->
+        fail "missing submission" in
     let first = submit () in
     (match Masc.Workspace.commit_verdict_r config ~task_id ~verification_id:first
        ~authority:(Masc_domain.Human_operator {operator_id="reviewer"})

@@ -870,11 +870,14 @@ let task_of_yojson json =
   in
   let* task_status = task_status_of_yojson json in
   let+ released_rejection_verification_id =
-    match member Released_rejection_verification_id, task_status with
-    | None, _ -> Ok None
-    | Some (`String id), (Todo | Claimed _ | InProgress _)
-      when not (String.equal (String.trim id) "") -> Ok (Some id)
-    | Some _, _ -> Error "invalid released rejection ID or Task state"
+    match member Released_rejection_verification_id with
+    | None -> Ok None
+    | Some (`String id) when not (String.equal (String.trim id) "") ->
+      (match task_status with
+       | Todo | Claimed _ | InProgress _ -> Ok (Some id)
+       | AwaitingVerification _ | Done _ | Cancelled _ ->
+         Error "released rejection ID on a submitted or terminal Task")
+    | Some _ -> Error "invalid released rejection ID"
   in
   { id
   ; title

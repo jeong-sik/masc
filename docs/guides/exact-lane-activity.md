@@ -66,8 +66,12 @@ publication does the same. Work deferred while a configuration replacement
 fenced registry access is reconsidered when that fence closes, including a
 failed write that leaves the previous registry serving. The owner rereads
 current admission, so a failed attempt to enable an off lane cannot run it.
-This wake does not establish that model execution or curation succeeded; the
-Exact run reading records that outcome.
+This wake does not establish that model execution or curation succeeded.
+The Exact run list covers the working-context Librarian (`librarian_exact`).
+For `librarian_memory` and `workspace_memory_curator`, use the
+[process counters](../spec/12-memory-systems.md#background-model-usage)
+to check completed visits and the Keeper journal or World ledger to check
+what changed. These two lanes have no per-question run history.
 
 ## Prompt presets
 

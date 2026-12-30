@@ -18,12 +18,12 @@ val lane_id : lane -> string
 (** Wire/storage key of {!run_lane}. *)
 
 val lane_of_standalone : Standalone_lane.t -> lane option
-(** [None] for [Standalone_lane.Verifier], whose runs this registry does not
-    record. *)
+(** Projects the job's identity through {!lane_of_run_lane}. *)
 
 val lane_of_run_lane : Lane_run_identity.t -> lane option
-(** [None] for Verifier. This registry's replay uses
-    the observation vocabulary, not the set of currently configurable routes. *)
+(** [None] for Verifier, which has its own registries, and for
+    [Librarian_memory] and [Workspace_memory_curator], which have no
+    per-question runs. [Librarian] is the working-context pass. *)
 
 type outcome =
   | Succeeded

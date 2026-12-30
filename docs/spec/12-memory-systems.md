@@ -141,12 +141,14 @@ belongs in `working_state` with its source and observation time when known.
 Neither a commit time nor a later unit confirms the reported status. The
 writer checks structure and references. It cannot verify real-world status.
 
-The Librarian provider and the admin-only exact-run registry receive the same
-raw bounded observations. This preserves the registry's exact-input contract,
-but means the recent execution record is a second durable copy of counterpart
-text and identifiers, just as it is for conversation history. Reducing that
-copy requires a registry-wide retention or encrypted-reference design; this
-feature does not introduce a Librarian-only exception to exact observability.
+The `librarian_memory` provider receives the rendered question. Neither
+that lane nor `workspace_memory_curator` keeps a per-question record in
+`Exact_lane_run_registry`. Its `librarian_exact` history belongs to
+the separate working-context pass. See `Lane_run_identity.keeps_run_records`.
+Check the Keeper journal or World ledger for durable changes and
+[background model usage](#background-model-usage) for aggregate attempts.
+Conversation history and journal entries can contain private text. A
+missing run in the registry proves neither non-dispatch nor deletion.
 
 Ordinary recall belongs to one Keeper. `Keeper_memory_os_types.is_ordinary`
 includes transcript and Board observations and derived claims. It excludes

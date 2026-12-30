@@ -380,24 +380,36 @@ describe('settings: Git repositories', () => {
     expect(toasts()).toEqual([])
   })
 
-  it('says a registered repository in a toast and shows it', async () => {
-    let registered = false
-    stubServer((url, method) => {
-      if (url.pathname === '/api/v1/repositories' && method === 'POST') {
-        registered = true
-        return jsonResponse({ id: 'gamma' })
-      }
-      if (isReposQuery(url, method) && registered) {
-        return jsonResponse(reposEnvelope([...REPOS_ROWS, repoRow('gamma')]))
-      }
-      if (url.pathname === '/api/v1/git/status' && url.searchParams.get('repo_id') === 'gamma') {
-        return jsonResponse(GIT.beta)
-      }
-      return undefined
-    })
+  it('shows the HTTP reason when repository discovery is refused', async () => {
+    stubServer((url, method) => method === 'POST' && url.pathname === '/api/v1/repositories/discover'
+      ? jsonResponse({ error: 'workspace unavailable' }, 403) : undefined)
     mount()
     await settled()
+    buttonNamed('작업 공간 폴더에서 저장소 모두 찾아 등록')!.click()
+    await vi.waitFor(() => {
+      expect(toasts().some(toast => toast.includes('403 · workspace unavailable'))).toBe(true)
+    })
+  })
 
+  it('shows the HTTP reason when repository removal is refused', async () => {
+    stubServer((url, method) => method === 'DELETE' && url.pathname === '/api/v1/repositories/beta'
+      ? jsonResponse({ error: 'repository missing' }, 404) : undefined)
+    mount()
+    await settled()
+    buttonNamed('beta')!.click()
+    await settled()
+    buttonNamed('등록 해제')!.click()
+    await vi.waitFor(() => expect(buttonNamed('해제 확인')).toBeDefined())
+    buttonNamed('해제 확인')!.click()
+    await vi.waitFor(() => {
+      expect(toasts().some(toast => toast.includes('404 · repository missing'))).toBe(true)
+    })
+    expect(shownRepo()).toBe('beta')
+  })
+
+  const registerGamma = async () => {
+    mount()
+    await settled()
     buttonNamed('저장소 추가')!.click()
     await vi.waitFor(() => {
       expect(container.querySelector('.rp-form')).not.toBeNull()
@@ -410,10 +422,100 @@ describe('settings: Git repositories', () => {
     await type(name!, 'gamma')
     await type(address!, '/srv/gamma')
     container.querySelector('.rp-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  }
 
+  const registeredGamma = {
+    id: 'gamma', name: 'gamma', url: '/srv/gamma', resolved_local_path: '/work/gamma',
+    default_branch: 'release', auto_sync: true, sync_interval: 60, status: 'active',
+  }
+
+  it('keeps the row selected by the operator while the registration read is pending', async () => {
+    let registered = false
+    let finish: (() => void) | undefined
+    stubServer((url, method) => {
+      if (url.pathname === '/api/v1/repositories' && method === 'POST') {
+        registered = true
+        return jsonResponse(registeredGamma)
+      }
+      if (registered && isReposQuery(url, method)) {
+        return new Promise<Response>(resolve => {
+          finish = () => resolve(jsonResponse(reposEnvelope([...REPOS_ROWS, repoRow('gamma')])))
+        })
+      }
+      return undefined
+    })
+    await registerGamma()
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    buttonNamed('beta')!.click()
+    await vi.waitFor(() => expect(shownRepo()).toBe('beta'))
+    await act(async () => finish!())
+    await vi.waitFor(() => expect(repoLine('gamma')).toBeDefined())
+    expect(shownRepo()).toBe('beta')
+  })
+
+  it('rereads the list without claiming another repository was removed', async () => {
+    let reads = 0
+    const seen = stubServer((url, method) => {
+      if (isReposQuery(url, method)) reads++
+      if (method === 'DELETE') return jsonResponse({ id: 'other', removed: true })
+      return undefined
+    })
+    mount()
+    await settled()
+    buttonNamed('beta')!.click()
+    await settled()
+    const before = reads
+    buttonNamed('등록 해제')!.click()
+    await vi.waitFor(() => expect(buttonNamed('해제 확인')).toBeDefined())
+    buttonNamed('해제 확인')!.click()
+    await vi.waitFor(() => {
+      expect(toasts().some(t => t.includes('결과를 확인하지 못했습니다'))).toBe(true)
+      expect(reads).toBeGreaterThan(before)
+    })
+    expect(seen.filter(s => s.startsWith('DELETE '))).toHaveLength(1)
+    expect(shownRepo()).toBe('beta')
+  })
+
+  it('keeps an unconfirmed draft, rereads and never replays the write', async () => {
+    let reads = 0
+    const seen = stubServer((url, method) => {
+      if (isReposQuery(url, method)) reads++
+      if (url.pathname === '/api/v1/repositories' && method === 'POST') {
+        return jsonResponse({ ...registeredGamma, url: '/srv/other' })
+      }
+      return undefined
+    })
+    await registerGamma()
+    await vi.waitFor(() => {
+      expect(container.querySelector('.rp-form [role=alert]')).not.toBeNull()
+      expect(reads).toBeGreaterThan(1)
+    })
+    expect(container.querySelector<HTMLInputElement>('.rp-form input')?.value).toBe('gamma')
+    expect(seen.filter(line => line === 'POST /api/v1/repositories')).toHaveLength(1)
+    expect(toasts()).toEqual([])
+  })
+
+  it('selects the registered id even if a different repository has the same name', async () => {
+    let registered = false
+    const seen = stubServer((url, method) => {
+      if (url.pathname === '/api/v1/repositories' && method === 'POST') {
+        registered = true
+        return jsonResponse(registeredGamma)
+      }
+      if (isReposQuery(url, method) && registered) {
+        return jsonResponse(reposEnvelope([...REPOS_ROWS, repoRow('other', { name: 'gamma' }), repoRow('gamma')]))
+      }
+      if (url.pathname === '/api/v1/git/status' && url.searchParams.get('repo_id') === 'gamma') {
+        return jsonResponse(GIT.beta)
+      }
+      return undefined
+    })
+    await registerGamma()
     await vi.waitFor(() => {
       expect(shownRepo()).toBe('gamma')
+      expect(seen).toContain('GET /api/v1/git/status?repo_id=gamma')
     })
+    expect(seen).not.toContain('GET /api/v1/git/status?repo_id=other')
     expect(toasts()).toEqual(["success: 저장소 'gamma' 등록 완료."])
     expect(container.querySelector('.rp-form')).toBeNull()
   })

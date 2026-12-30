@@ -1,6 +1,47 @@
 import { del, post } from './core'
 import { isCount, isRecord } from '../lib/type-guards'
 
+function repositoryResult(raw: unknown): raw is Record<string, unknown> {
+  return isRecord(raw)
+    && (!('ok' in raw) || raw.ok === true)
+    && (!('success' in raw) || raw.success === true)
+    && !('error' in raw || 'error_code' in raw || 'error_message' in raw)
+}
+
+function nonBlank(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== ''
+}
+
+export interface RepositoryRegistration {
+  readonly name: string
+  readonly url: string
+  readonly default_branch?: string
+  readonly auto_sync: boolean
+}
+
+export interface RegisteredRepository {
+  readonly id: string
+  readonly name: string
+}
+
+function registered(raw: unknown): raw is RegisteredRepository & Record<string, unknown> {
+  return repositoryResult(raw) && nonBlank(raw.id) && raw.id === raw.id.trim()
+    && nonBlank(raw.name) && nonBlank(raw.url) && raw.status === 'active'
+    && nonBlank(raw.default_branch) && nonBlank(raw.resolved_local_path)
+    && typeof raw.auto_sync === 'boolean' && isCount(raw.sync_interval)
+}
+
+/** Registration returns the persisted declaration. Its id belongs to
+ *  the server, and names alone cannot distinguish two declarations. */
+export function decodeRepositoryRegistration(raw: unknown, sent: RepositoryRegistration): RegisteredRepository {
+  if (!registered(raw) || raw.name !== sent.name || raw.url !== sent.url
+    || raw.auto_sync !== sent.auto_sync
+    || (sent.default_branch !== undefined && raw.default_branch !== sent.default_branch)) {
+    throw new Error('Malformed repository registration response')
+  }
+  return { id: raw.id, name: raw.name }
+}
+
 export type RepositoryAdvanceOutcome =
   | { state: 'advanced'; behind: number }
   | { state: 'already_current' }
@@ -12,7 +53,7 @@ export type RepositoryAdvanceOutcome =
 /** Reads a sync response. Fetch success and worktree advancement are
  *  independent server outcomes; a response this build cannot read throws. */
 export function decodeRepositoryAdvance(raw: unknown, id: string): RepositoryAdvanceOutcome {
-  if (!isRecord(raw) || raw.id !== id || raw.status !== 'active' || !isRecord(raw.advance)) {
+  if (!repositoryResult(raw) || raw.id !== id || raw.status !== 'active' || !isRecord(raw.advance)) {
     throw new Error('Malformed repository sync response')
   }
   const advance = raw.advance
@@ -66,10 +107,18 @@ export function repositoryAdvanceSummary(outcome: RepositoryAdvanceOutcome): { m
  *  does not know yet. Answers how many it registered. */
 export async function discoverRepositories(): Promise<number> {
   const raw = await post<unknown>('/api/v1/repositories/discover', {})
-  if (!isRecord(raw) || !isCount(raw.total)) throw new Error('Malformed repository scan response')
+  if (!repositoryResult(raw) || raw.discovered !== true || raw.registered !== true
+    || !isCount(raw.total) || !Array.isArray(raw.repositories) || raw.total !== raw.repositories.length
+    || !raw.repositories.every(registered)
+    || new Set(raw.repositories.map(repo => repo.id)).size !== raw.total) {
+    throw new Error('Malformed repository scan response')
+  }
   return raw.total
 }
 
 export async function removeRepository(id: string): Promise<void> {
-  await del<unknown>(`/api/v1/repositories/${encodeURIComponent(id)}`)
+  const raw = await del<unknown>(`/api/v1/repositories/${encodeURIComponent(id)}`)
+  if (!repositoryResult(raw) || raw.id !== id || raw.removed !== true) {
+    throw new Error('Malformed repository removal response')
+  }
 }

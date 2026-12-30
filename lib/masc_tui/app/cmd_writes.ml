@@ -273,8 +273,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       from_modal Nav.Connector_form (Say.make ~ko:"커넥터 연결 완료" ~en:"Connector bound")
   | Post_connector_unbind _ ->
       from_screen (Say.make ~ko:"커넥터 바인딩 해제됨" ~en:"Connector unbound")
-  | Post_repo_add _ ->
-      from_modal Nav.Repo_add_form (Say.make ~ko:"저장소 추가 완료" ~en:"Repository added")
+  | Post_repo_add { url; branch; modal_submission_id } ->
+      let result = read (Wire_infra.decode_repo_add ~url ~branch) in
+      say (Reply_repo_add { modal_submission_id; result })
   | Post_task_cancel { task_id; _ } ->
       let receipt = read (Wire_tasks.decode_task_cancel ~task_id) in
       let label =

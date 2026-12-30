@@ -356,6 +356,15 @@ type repository = {
   auto_sync : bool;
 }
 
+type registered_repository = { registered_id : string; registered_branch : string }
+
+val encode_repo_add : url:string -> branch:string option -> Yojson.Safe.t
+
+val decode_repo_add :
+  url:string -> branch:string option -> Yojson.Safe.t -> (registered_repository, string) result
+(** Check the registered resource against the requested URL and branch.
+    The server chooses the id and the default branch if none was specified. *)
+
 val decode_repositories : Yojson.Safe.t -> (repository list, string) result
 
 (** {2 Repository activity}

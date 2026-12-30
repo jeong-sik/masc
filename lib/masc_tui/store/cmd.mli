@@ -401,7 +401,11 @@ type post_request =
       target : Wire_connectors.binding_target;
       keeper_name : string;
     }
-  | Post_repo_add of { url : string; branch : string option }
+  | Post_repo_add of {
+      url : string;
+      branch : string option;
+      modal_submission_id : int;
+    }
   | Post_task_cancel of {
       task_id : string;
       reason : string option;

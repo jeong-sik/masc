@@ -575,6 +575,10 @@ type http_reply =
       keeper : string;
       result : (Wire_infra.keeper_sandbox_read, http_error) result;
     }
+  | Reply_repo_add of {
+      modal_submission_id : int;
+      result : (Wire_infra.registered_repository, http_error) result;
+    }
   | Reply_repositories of (Wire_infra.repository list, http_error) result
   | Reply_repository_pulls of
       (Wire_infra.repository_pulls_snapshot, http_error) result

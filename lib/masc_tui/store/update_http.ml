@@ -248,6 +248,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_infra.sandboxes ~now result m
   | Msg.Reply_keeper_sandbox { keeper; result } ->
       Update_http_infra.keeper_sandbox ~now ~keeper result m
+  | Msg.Reply_repo_add { modal_submission_id; result } ->
+      Update_action_ack.repo_add ~now ~modal_submission_id result m
   | Msg.Reply_repositories result ->
       Update_http_infra.repositories ~now result m
   | Msg.Reply_repository_pulls result ->

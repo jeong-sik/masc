@@ -225,6 +225,35 @@ let retain_and_refresh ~now ~for_modal notice (m : Model.t) cmds =
   let next = Model.with_toast ~now ~level:Model.Toast_warning notice { m with inline_modal } in
   refresh_after_action (next, cmds)
 
+let submitted_write_error ~now ~label ~for_modal ~unknown err m =
+  match Msg.write_outcome err with
+  | Msg.Write_refused ->
+      apply ~now ~label ~ack_scope:Msg.Ack_close_modal_and_refresh ~for_modal (Error err) m
+      |> refresh_after_action
+  | Msg.Write_unknown ->
+      let next, cmds =
+        Update_incident.record_http_incident ~now ~source:Health.Source_client_http ~context:label err m
+      in
+      retain_and_refresh ~now ~for_modal unknown next cmds
+
+let repo_add ~now ~modal_submission_id result m =
+  let for_modal =
+    submitted_modal ~modal_submission_id ~accept:(Nav.equal_inline_action_kind Nav.Repo_add_form) m
+  in
+  match result with
+  | Ok { Masc_tui_protocol.Wire_infra.registered_id; registered_branch } ->
+      let detail = registered_id ^ " · " ^ registered_branch
+          |> Chat_secrets.scrub_secrets_in_text |> Text_util.sanitize_single_line in
+      let label = Say.concat ~sep:" · "
+        [ Say.make ~ko:"저장소 등록됨" ~en:"Repository registered"; Say.literal detail ] in
+      apply ~now ~label ~ack_scope:Msg.Ack_close_modal_and_refresh ~for_modal (Ok ()) m
+  | Error err ->
+      let label = Say.make ~ko:"저장소 등록" ~en:"Repository registration" in
+      let unknown = Say.make
+        ~ko:"등록 결과 미확인 · 다시 제출하기 전에 저장소 목록을 확인하세요."
+        ~en:"Registration unconfirmed · check the list before resubmitting." in
+      submitted_write_error ~now ~label ~for_modal ~unknown err m
+
 let goal_transition ~now ~goal_id ~modal_submission_id result m =
   let open Masc_tui_protocol.Wire_goal_transition in
   let for_modal = Option.bind modal_submission_id (fun modal_submission_id ->
@@ -312,17 +341,10 @@ let schedule_create ~now ~schedule_id ~modal_submission_id result (m : Model.t) 
       in
       apply_with_level ~now ~level ~label:(with_id notice) ~ack_scope ~for_modal (Ok ()) m
   | Error err ->
-      (match Msg.write_outcome err with
-       | Msg.Write_refused ->
-           apply ~now ~label ~ack_scope ~for_modal (Error err) m |> refresh_after_action
-       | Msg.Write_unknown ->
-           let next, cmds =
-             Update_incident.record_http_incident ~now ~source:Health.Source_client_http ~context:label err m
-           in
-           let notice = with_id (Say.make
-             ~ko:"등록 결과 미확인 · 다시 제출하기 전에 예약 번호를 확인하세요."
-             ~en:"Creation unconfirmed · check the schedule id before resubmitting.") in
-           retain_and_refresh ~now ~for_modal notice next cmds)
+      let unknown = with_id (Say.make
+        ~ko:"등록 결과 미확인 · 다시 제출하기 전에 예약 번호를 확인하세요."
+        ~en:"Creation unconfirmed · check the schedule id before resubmitting.") in
+      submitted_write_error ~now ~label ~for_modal ~unknown err m
 
 let publication_notice label (receipt : Masc_tui_protocol.Wire_board_mutation.publication) =
   match receipt with

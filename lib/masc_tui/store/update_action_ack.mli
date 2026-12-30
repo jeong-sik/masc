@@ -10,6 +10,11 @@ val apply :
   (unit, Msg.http_error) result ->
   Model.t -> Model.t * Cmd.t list
 
+val repo_add :
+  now:Clock.Mono.t -> modal_submission_id:int ->
+  (Masc_tui_protocol.Wire_infra.registered_repository, Msg.http_error) result ->
+  Model.t -> Model.t * Cmd.t list
+
 val schedule_create :
   now:Clock.Mono.t -> schedule_id:string -> modal_submission_id:int ->
   (Masc_tui_protocol.Wire_schedules.schedule_outcome, Msg.http_error) result ->

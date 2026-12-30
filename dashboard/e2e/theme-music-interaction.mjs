@@ -87,7 +87,20 @@ async function turnWheel(page, list, amount) {
   const view = await list.evaluateHandle((node, delta) => {
     const controller = new AbortController()
     const { signal } = controller
-    const motion = { node, from: node.scrollTop, settled: false, controller }
+    const motion = { node, from: node.scrollTop, settled: false, controller, log: [] }
+    // Probe only: what this list receives, and where it stands on each frame it moved.
+    const begun = performance.now()
+    const note = (kind, extra) => motion.log.push([kind, Math.round(performance.now() - begun), node.scrollTop, extra])
+    for (const kind of ['wheel', 'scroll', 'scrollend']) {
+      node.addEventListener(kind, e => note(kind, kind === 'wheel' ? [e.deltaY, e.deltaMode] : e.target === node), { signal, capture: true, passive: true })
+    }
+    let last = node.scrollTop
+    const watch = () => {
+      if (signal.aborted) return
+      if (node.scrollTop !== last) { last = node.scrollTop; note('frame', node.scrollHeight - node.clientHeight) }
+      requestAnimationFrame(watch)
+    }
+    requestAnimationFrame(watch)
     node.addEventListener('wheel', event => {
       if (event.deltaY * delta <= 0) return
       const edge = delta < 0 ? 0 : node.scrollHeight - node.clientHeight
@@ -100,7 +113,9 @@ async function turnWheel(page, list, amount) {
     return motion
   }, amount)
   try {
-    await page.mouse.wheel(0, amount)
+    const sent = Date.now()
+    await Promise.race([page.mouse.wheel(0, amount), new Promise((_, no) => setTimeout(no, 15000, new Error('mouse.wheel never returned')))])
+    console.info('WHEEL_SENT', Date.now() - sent)
     const moved = await page.waitForFunction(({ node, settled }) => {
       if (!node.isConnected) throw new Error('The scroller was replaced while scrolling')
       return settled
@@ -109,6 +124,8 @@ async function turnWheel(page, list, amount) {
     return await view.evaluate(({ node }) => [node.scrollTop, node.clientHeight, node.scrollHeight])
   } finally {
     try {
+      if (!page.isClosed()) console.info('WHEEL_LOG', amount, JSON.stringify(await view.evaluate(({ from, settled, log, node }) =>
+        ({ from, settled, now: node.scrollTop, edge: node.scrollHeight - node.clientHeight, connected: node.isConnected, log: log.slice(0, 60) }))))
       if (!page.isClosed()) await view.evaluate(({ controller }) => controller.abort())
     } finally {
       await view.dispose()

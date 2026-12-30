@@ -1,5 +1,6 @@
 (* Runs only with a fresh workspace set up by scripts/firecracker/smoke.sh.
-   No server or provider login. All requests enter through a Keeper runtime. *)
+   No server or provider login. The Keeper tools and the operator's
+   interactive session share the disposable work disk. *)
 open Masc
 open Firecracker_smoke_support
 module Lane = Keeper_sandbox_remote_lane
@@ -104,6 +105,7 @@ let disconnect_agent endpoint =
    policy, the turn factory and the same inline result projection. The
    manual fixture has no provider or external account. *)
 type visit = Local_guest | First_ssh | Resumed_ssh
+let edited = "edited on a later boot"
 
 let tools ~visit ~pool_state ~(config : Workspace.config) ~(meta : Keeper_meta_contract.keeper_meta) =
   let open Yojson.Safe.Util in
@@ -130,7 +132,6 @@ let tools ~visit ~pool_state ~(config : Workspace.config) ~(meta : Keeper_meta_c
     | Local_guest | First_ssh ->
       "Write", initial, ["mode", `String "overwrite"; "content", `String initial]
     | Resumed_ssh ->
-      let edited = "edited on a later boot" in
       "Edit", edited,
       ["mode", `String "patch"; "old_string", `String initial; "new_string", `String edited]
   in
@@ -176,6 +177,62 @@ let tools ~visit ~pool_state ~(config : Workspace.config) ~(meta : Keeper_meta_c
     report (Printf.sprintf "Keeper %s, Read and Execute through %s" operation via)
   in
   Eio_guard.protect ~finally:(fun () -> Keeper_sandbox_factory.cleanup factory) run
+;;
+
+(* The test supplies a single approved target and its pinned loopback SSH
+   endpoint. Exercise the dashboard session's pipe ownership, output
+   acknowledgements and cancellation while a command is still running. *)
+let disconnect_terminal ~sw ~clock ~base_path ~generation =
+  let module T = Server_workspace_terminal_session in
+  let _, endpoints =
+    Config_dir_resolver.runtime_toml_path_for_base_path ~base_path
+    |> Runtime_config_file.load_file_result |> require "read the smoke configuration"
+    |> Runtime_config_text.workspace_pool_and_endpoints |> require "read the smoke endpoint"
+  in
+  let ep = List.find (fun (ep : Exec_ssh_endpoint.t) -> ep.name = "workspace") endpoints in
+  expect "the smoke endpoint is not local" (ep.host = "127.0.0.1");
+  let target : Server_workspace_pool.terminal_target =
+    { keeper = keeper_name; worker = "disposable"; revision = "test"; generation }
+  in
+  let launch (requested : Server_workspace_pool.terminal_target) (serve : T.serve) =
+    let command =
+      [ "/usr/bin/ssh"; "-F"; "none"; "-T"; "-i"; ep.identity_file; "-p"; string_of_int ep.port
+      ; "-o"; "BatchMode=yes"; "-o"; "IdentitiesOnly=yes"; "-o"; "StrictHostKeyChecking=yes"
+      ; "-o"; "UserKnownHostsFile=" ^ ep.known_hosts_file; ep.user ^ "@" ^ ep.host
+      ; "masc-workspace"; requested.keeper; "terminal"; requested.generation ]
+    in
+    match Process_eio.with_stdio ~on_stderr_chunk:ignore ~on_stdout_tail:ignore command serve with
+    | Ok ((), Unix.WEXITED 0) -> T.Finished
+    | Ok ((), (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _)) | Error _ -> T.Unavailable
+  in
+  let events = Eio.Stream.create max_int in
+  let offer = T.connect ~sw ~clock ~allowed:(( = ) target) ~assigned:(( = ) target)
+      ~launch ~send:(Eio.Stream.add events) in
+  let bytes = Buffer.create 512 in
+  let rec next () =
+    match Eio.Stream.take events with
+    | T.Ready ->
+      offer (T.Input "python3 -IS -c 'import time; print(open(\"files/probe.txt\").read(), flush=True); time.sleep(60)'\r");
+      next ()
+    | Written -> next ()
+    | Ping -> offer T.Pong; next ()
+    | Output chunk ->
+      Buffer.add_string bytes chunk;
+      if String.split_on_char '\n' (Buffer.contents bytes)
+         |> List.exists (fun row -> String.trim row = edited) then
+        (* Browser closes before acknowledging the last output. *)
+        offer T.Disconnect
+      else offer (T.Control {|{"type":"ack"}|});
+      next ()
+    | Closed Disconnected -> report "terminal saw the Keeper edit and cancelled an active SSH channel"
+    | Closed (Finished | Denied | Changed | Protocol | Stalled | Unavailable) ->
+      failwith "terminal did not stay connected through the Keeper file read"
+  in
+  Eio.Time.with_timeout_exn clock 15. (fun () ->
+    offer (T.Control (Yojson.Safe.to_string (`Assoc [
+      "type", `String "open"; "worker", `String target.worker; "keeper", `String keeper_name;
+      "revision", `String target.revision; "generation", `String generation; "confirmed", `Bool true])));
+    next ())
 ;;
 
 type stage = Leave_guest | Recover | Network of Network.tap option
@@ -327,6 +384,7 @@ let () =
     | [_; base; "workspace-resume"] -> base, `Workspace (Resumed_ssh, None)
     | [_; base; "workspace-write"; state] -> base, `Workspace (First_ssh, Some state)
     | [_; base; "workspace-resume"; state] -> base, `Workspace (Resumed_ssh, Some state)
+    | [_; base; "workspace-terminal"; generation] -> base, `Terminal generation
     | [_; base; "leave-guest"] -> base, `Host Leave_guest
     | [_; base; "recover"] -> base, `Host Recover
     | [_; base; "network"] -> base, `Host (Network None)
@@ -352,6 +410,7 @@ let () =
       Masc_test_deps.with_server_eio_ready (fun () ->
         match stage with
         | `Host stage -> exercise ~base_path ~fs ~net ~clock ~stage
+        | `Terminal generation -> disconnect_terminal ~sw ~clock ~base_path ~generation
         | `Workspace (visit, pool_state) ->
           Ssh_stand_in.as_server ~sw (fun () ->
             let config = Workspace.default_config base_path in

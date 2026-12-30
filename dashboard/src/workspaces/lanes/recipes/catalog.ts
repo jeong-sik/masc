@@ -1079,9 +1079,9 @@ const cases: readonly Recipe[] = [
     id: '65', area: '모델·도구', title: '평가자 사이의 불일치',
     reference: {
       kind: 'research', source: 'Zheng 외 · MT-Bench와 LLM 심판',
-      url: 'https://arxiv.org/abs/2306.05685',
-      observed: '모델 심판이 답의 제시 순서에 따라 선호를 바꾸는 위치 편향을 실험했습니다.',
-      experiment: '평가 조정과 상위 검토의 전달 경로를 확인합니다. 판정이 순서에 따라 뒤집히는지는 별도 평가에서 두 답의 순서를 바꿔 봅니다.',
+      url: 'https://arxiv.org/pdf/2306.05685v4#page=18',
+      observed: '그림 11에서 GPT-4는 일본 비즈니스 예절 질문에 A를 먼저 제시하면 A를, B를 먼저 제시하면 B를 선택했습니다.',
+      experiment: '강좌에서 두 평가의 순서를 바꿔 선택한 답을 대조합니다. 배선 문제에서는 검증 제출과 결함이 줄지 않은 반려가 서로 다른 담당자에게 가는지 확인합니다.',
     },
     when: '독립된 평가 결과가 서로 다름',
     parts: ['Fusion', '판정 기록', '역할 분리'],

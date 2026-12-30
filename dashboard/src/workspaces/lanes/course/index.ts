@@ -11,6 +11,7 @@ import { activity } from './activity'
 import { Comparison } from './comparison'
 import { PatchDiagram } from './diagram'
 import { Exercise } from './exercise'
+import { JudgeOrder } from './judge-order'
 import { Laboratory } from './laboratory'
 import { byId, LessonList, ModulePlan, PracticeList } from './library'
 import { useProgress } from './progress'
@@ -87,6 +88,7 @@ function Lesson({ recipe, complete, solved }: {
           <button className="pb-btn" type="button" onClick=${() => jump('lab')}>배선 실습 ↓</button>
         </div>
       </header>
+      ${recipe.id === '65' && recipe.reference && html`<${JudgeOrder} reference=${recipe.reference} />`}
       ${stage === 'compare' ? html`
         <${Comparison} task=${task} back=${() => setStage('result')} />
       ` : html`<${PatchDiagram}
@@ -210,6 +212,7 @@ function Course({ id, storageKey }: { readonly id?: string; readonly storageKey:
                   href=${'#' + patchbayCoursePath(recommendation.id)}>
                   ${count ? '이어서 풀기' : '첫 강의 시작'} · ${recommendation.title} →
                 </a>` : html`<strong>추천 강의를 모두 풀었습니다.</strong>`}
+                <a className="pb-btn" href=${'#' + patchbayCoursePath('65')} data-lesson="65">65 · 모델 심판 실습 →</a>
               </div>
             </div>
             <div className="pc-stack pc-progress">

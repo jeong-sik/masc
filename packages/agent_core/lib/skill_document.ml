@@ -10,9 +10,14 @@ type field =
   | Standard of standard_field
   | Extension of string
 
+type import_value =
+  | Boolean_false
+  | Nonblank_string_list
+
 type expected_shape =
   | String_value
   | String_mapping
+  | Import_value of import_value
 
 type name_violation =
   | Empty_name
@@ -435,7 +440,27 @@ let runtime_name ?directory_name declared =
 
 let utf8_byte_order_mark = "\xEF\xBB\xBF"
 
-let decode_stripped ?directory_name contents =
+(* The caller selects the import format. A document cannot opt itself into
+   it by declaring a field. The portable decoder accepts no extensions. *)
+let check_extension extensions (key, value) =
+  match standard_field_of_key key with
+  | Some _ -> None
+  | None ->
+    (match List.assoc_opt key extensions with
+     | None -> Some (Unexpected_frontmatter_field key)
+     | Some shape ->
+       let accepted =
+         match shape, value with
+         | Boolean_false, `Bool false -> true
+         | Nonblank_string_list, `A items ->
+           List.for_all (function `String text -> not (is_blank text) | _ -> false) items
+         | (Boolean_false | Nonblank_string_list), _ -> false
+       in
+       if accepted then None
+       else Some (Invalid_field_type { field = Extension key; expected = Import_value shape }))
+;;
+
+let decode_stripped ?directory_name ~extensions contents =
   match split_frontmatter contents with
   | Error diagnostic -> Unloadable [ diagnostic ]
   | Ok (yaml, body) ->
@@ -471,12 +496,7 @@ let decode_stripped ?directory_name contents =
            | Error diagnostics -> diagnostics
          in
          let extension_diagnostics =
-           List.filter_map
-             (fun (key, _) ->
-                match standard_field_of_key key with
-                | Some _ -> None
-                | None -> Some (Unexpected_frontmatter_field key))
-             fields
+           List.filter_map (check_extension extensions) fields
          in
          let length_diagnostics =
            (match description_result with
@@ -539,7 +559,7 @@ let decode_stripped ?directory_name contents =
    never named the mark. It carries no content: parse without it and keep the
    deviation observable as a diagnostic. Content revisions elsewhere still
    hash the raw bytes, mark included. *)
-let decode_with_directory ?directory_name contents =
+let decode_with_directory ?directory_name ?(extensions = []) contents =
   let bom_stripped =
     String.length contents >= String.length utf8_byte_order_mark
     && String.equal
@@ -555,7 +575,7 @@ let decode_with_directory ?directory_name contents =
         (String.length contents - String.length utf8_byte_order_mark)
     else contents
   in
-  match decode_stripped ?directory_name contents, bom_stripped with
+  match decode_stripped ?directory_name ~extensions contents, bom_stripped with
   | result, false -> result
   | Unloadable diagnostics, true -> Unloadable (Byte_order_mark :: diagnostics)
   | Loaded _, true -> Unloadable [ Byte_order_mark ]
@@ -563,6 +583,7 @@ let decode_with_directory ?directory_name contents =
 
 let decode ~directory_name contents = decode_with_directory ~directory_name contents
 let decode_authored contents = decode_with_directory contents
+let decode_imported ~extensions contents = decode_with_directory ~extensions contents
 
 let diagnostics = function
   | Loaded _ -> []
@@ -586,6 +607,8 @@ let field_to_string = function
 let expected_shape_to_string = function
   | String_value -> "a string"
   | String_mapping -> "a mapping of string values"
+  | Import_value Boolean_false -> "the boolean false for this import"
+  | Import_value Nonblank_string_list -> "a list of non-empty strings"
 ;;
 
 let name_violation_to_string = function
@@ -696,6 +719,8 @@ let field_to_yojson = function
 let expected_shape_to_yojson = function
   | String_value -> `String "string"
   | String_mapping -> `String "string_mapping"
+  | Import_value Boolean_false -> `String "boolean_false"
+  | Import_value Nonblank_string_list -> `String "nonblank_string_list"
 ;;
 
 let name_violation_to_yojson = function

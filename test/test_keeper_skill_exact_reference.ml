@@ -535,9 +535,11 @@ let test_marketplace_boundary_follows_a_deferred_read () =
   let root = base_path / "installed" in
   let plugin = root / "authoring" in
   let outside = base_path / "other" in
-  let contents = document ~name:"guide" ~description:"Guide" "Read the file." in
+  let contents =
+    "---\nname: guide\ndescription: Guide\nreferences:\n  - notes\n  - examples\n---\nRead the file."
+  in
   let prepare directory value =
-    let path = directory / "skills/guide" in
+    let path = directory / "skills/guide-bundle" in
     Fs_compat.mkdir_p (path / "references");
     Fs_compat.save_file (path / "SKILL.md") contents;
     Fs_compat.save_file (path / "references/PROOF.md") value
@@ -565,6 +567,12 @@ plugins = ["authoring"]
     | _ -> fail "missing snapshot"
   in
   let reference = Snapshot.entries snapshot |> List.hd |> Snapshot.entry_reference in
+  check string "use the declared invocation name" "guide" reference.identity.name;
+  check string "retain the physical package" "guide-bundle"
+    (Reference.identity_package_id_to_string reference.identity);
+  check bool "revision covers the unmodified source" true
+    (Reference.equal_content_revision reference.content_revision
+       (Reference.content_revision_of_source_text contents));
   let module Skill = Masc.Keeper_instruction_skill in
   let catalog, _ = Masc.Keeper_skill_catalog.of_snapshot snapshot in
   let available_list =
@@ -591,8 +599,12 @@ plugins = ["authoring"]
   check string "resource is initially available" "public" (read ());
   check bool "MCP can initially verify the published file" true
     (Yojson.Safe.Util.member "result" (get ()) <> `Null);
-  check bool "editor can open the same document" true
-    (Result.is_ok (Server_skill_editor.load ~base_path reference));
+  (match Server_skill_editor.load ~base_path reference with
+   | Ok loaded ->
+     check string "the editor returns the original header and body" contents loaded.source_text;
+     check bool "the imported package stays read-only" true
+       (loaded.access = Server_skill_editor.Read_only)
+   | Error _ -> fail "editor could not open the original imported document");
   Unix.rename plugin (base_path / "moved");
   Unix.symlink outside plugin;
   let output = read () in

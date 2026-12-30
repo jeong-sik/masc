@@ -82,7 +82,7 @@ test("advertised HLS gets one MSE fallback until it has played a while, never la
     const controller = new AbortController();
     const media = Object.assign(new EventTarget(), {
       seconds: 0,
-      get played() { return { length: this.seconds ? 1 : 0, start: () => 40, end: () => 40 + this.seconds }; },
+      played: { get length() { return media.seconds ? 1 : 0; }, start: () => 40, end: () => 40 + media.seconds },
       attempts: [],
       canPlayType: type => type === "application/vnd.apple.mpegurl" ? "maybe" : "",
       play() {

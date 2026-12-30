@@ -40,32 +40,24 @@ let scene ?(mode = "observe") ?(question = `Null) ?(focus = `Null) ?compare_to ?
 let check_response_scope input schema =
   let properties = Json.member "properties" schema in
   let sources = Json.member "sources" properties in
-  let number name row = Json.(member name row |> to_int) in
-  let bounds row = number "minimum" row, number "maximum" row in
-  let lengths minimum maximum =
-    check (pair int int) "number of citations in this request" (minimum, maximum)
-      (number "minItems" sources, number "maxItems" sources);
-    check bool "a source cannot count twice" true Json.(member "uniqueItems" sources |> to_bool)
+  let items = Json.member "items" sources in
+  let absent node keys =
+    List.iter (fun key -> check bool ("schema omits " ^ key) false
+      (List.mem_assoc key (Json.to_assoc node))) keys
+  in
+  let check_citations () =
+    check string "sources are an array" "array" (field "type" sources);
+    check string "positions are integers" "integer" (field "type" items);
+    absent sources [ "uniqueItems"; "contains"; "minItems"; "maxItems" ];
+    absent items [ "minimum"; "maximum" ]
   in
   match field "stage" input with
-  | "select" ->
-    let page = numbers "catalog" input in
-    lengths 0 (List.length page);
-    check (pair int int) "a split page uses the original positions"
-      (List.hd page, List.hd (List.rev page)) (bounds (Json.member "items" sources))
+  | "select" -> check_citations ()
   | "narrate" ->
+    check_citations ();
+    absent (Json.member "text" properties) [ "minLength" ];
     let seen = List.sort Int.compare (numbers "evidence" input) in
-    let required = Json.member "contains" sources in
-    check (list int) "only records sent to this narrator" seen (ids "enum" (Json.member "items" sources));
-    (match Json.member "compare_to" input, Json.member "focus" input, Json.member "memory_matches" input with
-     | `Int _, _, _ -> lengths 2 2
-     | _, `Int n, _ ->
-       lengths 1 (List.length seen);
-       check (pair int int) "the pinned record is required" (n, n) (bounds required)
-     | _, _, `Int last ->
-       lengths 1 (List.length seen);
-       check (pair int int) "a linked objection alone does not answer a search" (1, last) (bounds required)
-     | _ -> lengths 1 (List.length seen))
+    check (list int) "only records sent to this narrator" seen (ids "enum" items)
   | "review" ->
     check (list string) "the only review outcomes" ["supported"; "unsupported"; "insufficient"]
       (Json.filter_string (entries "enum" (Json.member "verdict" properties)))

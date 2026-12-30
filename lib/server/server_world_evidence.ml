@@ -439,7 +439,6 @@ let numbered scene ~details n =
    saw. Both preserve the order of the model's distinct choices. *)
 let citations ~least ~most item =
   Shape.many ~least ~most item
-  |> Shape.marked ("uniqueItems", `Bool true)
   |> Shape.checked (fun ns ->
     if Positions.cardinal (Positions.of_list ns) = List.length ns then Ok ns
     else Error "expected distinct sources")
@@ -448,10 +447,23 @@ let citations ~least ~most item =
 let requiring_one required sources =
   let matches n = Result.is_ok (Shape.read required "source" (integer n)) in
   sources
-  |> Shape.marked ("contains", Shape.schema required)
   |> Shape.checked (fun ns ->
     if List.exists matches ns then Ok ns
     else Error "expected citations grounded in the requested records")
+;;
+
+(* The official CLI slots share this schema. Keep the full constraints in
+   Shape.read, since the providers support different bounds in strict mode. *)
+let rec output_schema = function
+  | `Assoc fields ->
+    `Assoc (List.filter_map (function
+      | ("minimum" | "maximum" | "minItems" | "maxItems" | "minLength"), _ -> None
+      | "properties", `Assoc properties ->
+        Some ("properties", `Assoc (List.map (fun (name, shape) ->
+          name, output_schema shape) properties))
+      | "items", shape -> Some ("items", output_schema shape)
+      | field -> Some field) fields)
+  | shape -> shape
 ;;
 
 let step scene ~coverage ~stage ~input response =
@@ -461,7 +473,7 @@ let step scene ~coverage ~stage ~input response =
     | Review -> Prompt_names.world_observer_review
   in
   let name = stage_name stage in
-  let schema = Shape.schema response in
+  let schema = output_schema (Shape.schema response) in
   let message = `Assoc (("stage", string name) :: (scene.context @ input)) |> Yojson.Safe.to_string in
   let decode = Shape.read response name in
   { stage; prompt; coverage; message; schema; decode }

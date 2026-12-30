@@ -1,0 +1,58 @@
+{
+  "base": "a8fdbb7c7ec52c19da2afd19d73228845858a258",
+  "head": "0e5aa473d5f11e5827cf284640aff2ca03e93206",
+  "files": {
+    "studio-web/score-surface.mjs": {
+      "base": "423aa199ef8b190b776437b6c03e2bb1e3a6d3a9",
+      "change": "f8cd2e3c34bfed06971b2d227fe47b6b535773b6",
+      "table": [
+        [
+          323,
+          1
+        ],
+        [
+          319,
+          1,
+          "    if (y > view.top + view.height && y < before.top + before.height) followTick(note.tick, note)"
+        ],
+        [
+          312,
+          5,
+          "    const note = before?.height > view.height && state && !drag ? lead() ?? state.entry : null",
+          "    const row = note && locate(note.tick)?.row"
+        ],
+        [
+          180,
+          5
+        ],
+        [
+          177,
+          1
+        ],
+        [
+          121,
+          1,
+          "    const height = seen.readable ??= readableHeight(seen)"
+        ],
+        [
+          108,
+          1
+        ],
+        [
+          100,
+          7,
+          "  inspector?.closest('[data-el=document]')?.addEventListener('scroll', () => {"
+        ],
+        [
+          97,
+          2,
+          "    return room > 0 ? Math.min(room, seen.height) : seen.height"
+        ],
+        [
+          95,
+          1
+        ]
+      ]
+    }
+  }
+}

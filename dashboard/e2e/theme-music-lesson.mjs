@@ -59,6 +59,17 @@ async function checkViews(page, app, width) {
 // Few buttons at first. One that is taken out stays, and one that is on is not hidden.
 async function checkChoice(app, { el, directory }) {
   const metronome = el('metronome')
+  await metronome.evaluate(button => {
+    const log = [], menu = button.closest('.music-studio').querySelector('[data-el=toolChoice]')
+    const key = node => node && (node.dataset?.el || node.localName)
+    for (const event of ['keydown','keyup','focusin','focusout','click','mousedown','pointerdown','toggle']) {
+      document.addEventListener(event, e => {
+        if (e.target !== button && !menu.contains(e.target) && !(e.relatedTarget instanceof Node && menu.contains(e.relatedTarget)) && button !== e.relatedTarget) return
+        log.push([Math.round(performance.now()), e.type, key(e.target), e.key, e.detail, key(document.activeElement), e.relatedTarget && key(e.relatedTarget), button.matches(':focus-visible'),button.matches(':focus'),button.classList.contains('is-away'),button.getAttribute('aria-pressed'),menu.open])
+      }, true)
+    }
+    window.choiceTrace = log
+  })
   assert(!await metronome.isVisible())
   await takeOut(app, 'metronome')
   await metronome.click()
@@ -75,6 +86,7 @@ async function checkChoice(app, { el, directory }) {
   await choice.locator('summary').press('Escape')
   await metronome.press('Enter')
   assert.equal(await metronome.getAttribute('aria-pressed'), 'false')
+  console.info('CHOICE_TRACE '+JSON.stringify(await metronome.evaluate(button => ({log:window.choiceTrace,active:document.activeElement.tagName,nativeFocus:button.matches(':focus-visible'),focus:document.activeElement===button,outline:getComputedStyle(button).outlineStyle,display:getComputedStyle(button).display}))))
   assert(await metronome.evaluate(button => button === document.activeElement))
   // Enter used the keyboard even when the preceding focus came from a script.
   // Space on that button keeps toggling it. The transport stays still.
@@ -85,6 +97,31 @@ async function checkChoice(app, { el, directory }) {
   }
   await choice.locator('summary').focus()
   await metronome.waitFor({ state: 'hidden' })
+  // Repeat by moving the focus with the keyboard after a pointer visit.
+  await takeOut(app,'metronome')
+  await metronome.click()
+  await putAway(app,'metronome')
+  assert.equal(await metronome.getAttribute('aria-pressed'),'true')
+  await choice.locator('summary').focus()
+  const realKeys=app.page().keyboard
+  const status=()=>metronome.evaluate(el=>({active:el===document.activeElement,ring:el.matches(':focus-visible'),drawn:getComputedStyle(el).outlineStyle,pressed:el.getAttribute('aria-pressed')}))
+  let steps=0
+  while(!(await status()).active&&steps<20){
+    await realKeys.press('Shift+Tab')
+    steps++
+  }
+  const initial=await status()
+  assert(steps&&initial.active)
+  const trace=[]
+  for(const [key,on] of [['Enter','false'],['Space','true'],['Space','false']]){
+     await realKeys.press(key)
+     const value=await status()
+     assert(value.active&&value.pressed===on,JSON.stringify(value))
+     trace.push(value)
+  }
+  await realKeys.press('Tab')
+  await metronome.waitFor({state:'hidden'})
+  console.info('CHOICE_KEYS '+JSON.stringify({steps,initial,trace,hidden:true}))
   await el('toolChoice').locator('summary').click()
   await app.screenshot({ path: join(directory, 'desktop-music-buttons.png'), animations: 'disabled' })
   await el('toolChoice').locator('summary').click()
@@ -144,11 +181,84 @@ async function checkVersions(page, app, { edit, bar, note, directory }) {
   await edit('up').click()
   const after = await pitch()
   assert.notEqual(after, before)
+  const pressed=async name=>assert.equal(await version(name).getAttribute('aria-pressed'),'true')
+  const flag=name=>app.locator('[data-el='+name+']')
+  const armed=()=>flag('play').evaluate(el=>el.dataset.mode)
+  const active=()=>app.locator('[data-el=play][data-mode=playing]').waitFor({timeout:18000})
+  const trace=await page.evaluateHandle(()=>{
+    const sent=[],input=[]
+    const begin=e=>input.push({when:performance.now(),kind:e.type,code:e.code,take:e.target?.closest?.('[data-take]')?.dataset.take})
+    for(const kind of ['keydown','pointerdown'])document.addEventListener(kind,begin,true)
+    const post=MessagePort.prototype.postMessage
+    MessagePort.prototype.postMessage=function(order,...args){
+       const at=performance.now()
+       let row
+       if(order?.song?.repeat&&order?.song?.line){
+          const {from,upto}=order.song.repeat
+          const {time,messages}=order.song.line
+          const attack=[]
+          for(let i=0;i<time.length;i++){
+             const status=messages[i*4+1]
+             if((status&240)===144&&messages[i*4+3])attack.push(messages[i*4+2])
+          }
+          row={op:order.kind,from,upto,attack,when:at,late: +(at-(input.at(-1)?.when??at)).toFixed(2)}
+       }
+       const result=post.call(this,order,...args)
+       if(row)sent.push(row)
+       return result
+    }
+    return {sent,input,stop:()=>{
+       MessagePort.prototype.postMessage=post
+       for(const kind of ['keydown','pointerdown'])document.removeEventListener(kind,begin,true)
+    }}
+  })
+  const observed=[]
+  const signal=async name=>{
+     const previous=observed.length
+     const check=await page.waitForFunction(({t,n})=>t.sent.length>n,{t:trace,n:previous},{timeout:16000})
+     await check.dispose()
+     await active()
+     const latest=await trace.evaluate(t=>t.sent.at(-1))
+     assert(latest.upto>latest.from&&latest.attack.length>0,JSON.stringify(latest))
+     const reading={name,...latest,mode:await armed()}
+     observed.push(reading)
+     console.info('TAKE_STEP '+JSON.stringify(reading))
+     return reading
+  }
   await page.keyboard.press('a')
   assert.equal(await version('A').getAttribute('aria-pressed'), 'true')
   assert.equal(await pitch(), before)
+  const original=await signal('A')
   await version('B').click()
   assert.equal(await pitch(), after)
+  const next=await signal('B')
+  assert.notDeepEqual(next.attack,original.attack)
+  const flip=async dest=>{
+    await page.keyboard.press('v')
+    await app.locator('[data-el='+dest+'][aria-pressed=true]').waitFor({timeout:6000})
+    assert.equal(await armed(),'playing')
+  }
+  await flip('rollView')
+  await pressed('B')
+  await page.keyboard.press('c')
+  await pressed('C')
+  assert.equal(await armed(),'playing')
+  await app.screenshot({path:join(directory,'desktop-music-compare-roll.png'),animations:'disabled'})
+  await page.keyboard.press('a')
+  await pressed('A')
+  assert.deepEqual((await signal('A')).attack,original.attack)
+  await page.keyboard.press('b')
+  await pressed('B')
+  assert.deepEqual((await signal('B')).attack,next.attack)
+  await flip('scoreView')
+  assert.equal(await pitch(),after)
+  const events=await trace.evaluate(t=>{t.stop();return {sent:t.sent,input:t.input}})
+  await trace.dispose()
+  assert.equal(events.sent.length,4,JSON.stringify(events))
+  assert(events.sent.every(r=>r.from===original.from&&r.upto===original.upto))
+  assert.equal(original.op,'play')
+  assert(events.sent.slice(1).every(r=>r.op==='change'),JSON.stringify(events))
+  console.info('TAKE_RUN '+JSON.stringify({before,after,observed,events}))
   await app.locator('[data-el=stop]').click()
   await app.screenshot({ path: join(directory, 'desktop-music-compare.png'), animations: 'disabled' })
   await page.setViewportSize({ width: 390, height: 844 })
@@ -161,6 +271,7 @@ async function checkVersions(page, app, { edit, bar, note, directory }) {
   await app.locator('[data-t=end]').click()
   await version('A').waitFor({ state: 'hidden' })
   assert.equal(await pitch(), after)
+  console.info('TAKE_FINISHED '+JSON.stringify({before,after,final:await pitch(),active:await armed()}))
 }
 
 // Follow the whole lesson with a real pointer and keyboard. It reaches note
@@ -194,6 +305,7 @@ export async function checkLesson(page, app, directory) {
     // A picked note already displays the same bar number. Jumping to
     // that bar must also release the note and expose the bar actions.
     assert(await edit('after').isVisible())
+    console.info('TAKE_JUMP '+JSON.stringify({number,notes:await el('paper').locator('[data-note-id].is-picked').count()}))
   }
   await el('startLesson').click()
   await reach(1)

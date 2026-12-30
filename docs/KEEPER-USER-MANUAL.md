@@ -1952,7 +1952,8 @@ revision; read that publication to inspect it.
 
 `action: "look"` answers with pictures of an HTML artifact as a reader sees it:
 one screen after another on a `phone` or a `laptop`, four at a time, from
-`first_screen` on. A Keeper can see an overlap or a cut table there and correct
+`first_screen` on. It goes down the page and turns slides laid side by side
+(`scroll-snap-type: x`) where they stand. A Keeper can see an overlap or a cut table there and correct
 it in the next revision. Scripts do not run, and a picture that the Keeper may
 not open is missing. The host needs the document renderer, which
 `masc document-renderer-setup` builds.

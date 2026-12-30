@@ -17,8 +17,9 @@ a public address, find, published and publish also return public_url: the
 dashboard page on that address, which asks for a login. published also reports
 shared, and while the artifact is shared, share_url, which opens without a
 login. Give a person public_url or share_url.
-look draws an HTML artifact as its reader meets it, scrolled down one screen
-after another on a phone or a laptop, and answers with those pictures. shown
+look draws an HTML artifact as its reader meets it on a phone or a laptop, one
+screen after another: down the page, and through slides laid side by side
+(scroll-snap-type: x) where they stand. It answers with those pictures. shown
 lists the numbers of the screens in the pictures, in the same order, and screens
 is how many the page has: ask for the next ones with first_screen.
 wider_than_screen_px above 0 means that the page reaches past the right edge.

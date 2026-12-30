@@ -242,6 +242,17 @@ body { margin: 0 } main { height: 100vh; overflow-y: auto } section { height: 10
 section div { width: 60%; height: 60%; overflow-y: auto; background: #fff } section p { height: 300vh; margin: 0 }
 </style></head><body><main><section style="background: #c62828"></section>
 <section style="background: #2e7d32"><div><p>긴 목록</p></div></section><section style="background: #1565c0"></section></main></body></html>|};
+  (* A reader goes down, turns the slides where they stand, and goes on. The table
+     in a slide scrolls sideways too, and is no slide. *)
+  look ~base_path ~save ~name:"turned" ~screens:[ "phone"; "laptop" ]
+    {|<!doctype html><html lang="ko" data-masc-foundation="off"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><style>
+body { margin: 0 } section { height: 100vh; display: grid; place-items: center }
+main { display: grid; grid-auto-flow: column; grid-auto-columns: 100%; overflow-x: auto; scroll-snap-type: x mandatory; scroll-behavior: smooth }
+main section { scroll-snap-align: center; min-width: 0 } main div { width: 60%; overflow-x: auto; background: #fff } main p { width: 400vw; height: 60vh; margin: 0 }
+</style></head><body><section style="background: #c62828"></section>
+<main><section style="background: #2e7d32"><div><p>넓은 표</p></div></section><section style="background: #1565c0"></section></main>
+<section style="background: #7a1fa2"></section></body></html>|};
   look ~base_path ~save ~name:"wide" ~screens:[ "phone" ]
     {|<!doctype html><html lang="ko" data-masc-foundation="off"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"></head>

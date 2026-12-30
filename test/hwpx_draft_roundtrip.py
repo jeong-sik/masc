@@ -182,15 +182,19 @@ class DraftRoundtrip(unittest.TestCase):
                     held = sum(pixels[at:at + 3] == scene for at in range(0, len(pixels), 3))
                     self.assertGreater(held, len(pixels) // 3 // 2, f"screen {number} does not show its scene")
                     self.assertEqual(CHARTS[0][1] * 8 in pixels, number == 2, "the stored picture is on screen 2")
-        slides = told("slides-laptop")
-        self.assertEqual((slides["shown"], slides["screens"]), ([1, 2, 3], 3))
-        for number, scene in enumerate(scenes, 1):
-            corner = subprocess.run(
-                ["convert", str(root / f"slides-laptop-{number}.png"), "-alpha", "remove", "-crop", "1x1+0+0",
-                 "-depth", "8", "rgb:-"],
-                check=True, stdout=subprocess.PIPE,
-            ).stdout
-            self.assertEqual(corner, scene, f"slide {number} is not on picture {number}")
+        for name, order in (("slides-laptop", scenes), ("turned-phone", (*scenes, bar)), ("turned-laptop", (*scenes, bar))):
+            answer = told(name)
+            self.assertEqual(
+                (answer["shown"], answer["screens"], answer["wider_than_screen_px"]),
+                ([*range(1, len(order) + 1)], len(order), 0),
+            )
+            for number, scene in enumerate(order, 1):
+                corner = subprocess.run(
+                    ["convert", str(root / f"{name}-{number}.png"), "-alpha", "remove", "-crop", "1x1+0+0",
+                     "-depth", "8", "rgb:-"],
+                    check=True, stdout=subprocess.PIPE,
+                ).stdout
+                self.assertEqual(corner, scene, f"{name}: another scene is on picture {number}")
         self.assertEqual(told("wide-phone")["wider_than_screen_px"], 700 - 390)
 
     def check_workbook(self, path: Path) -> None:

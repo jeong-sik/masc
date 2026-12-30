@@ -95,6 +95,15 @@ retains the latest source record time, bounded by the commit time. Neither
 timestamp establishes when a reported event occurred or whether a statement
 is still true.
 
+The Librarian compares the subject, effective time and conditions before
+proposing a change. An independent observation can confirm a held claim
+with `seen`. A correction that supersedes it uses `revise` on that fact.
+Rules for two different versions can both remain current, even if their
+wording differs by a single character. A paraphrase or the Keeper's echo
+is no new evidence. These are decisions the model proposes. The writer
+checks references and applies exact identities without an edit-distance
+threshold. It cannot attest semantic equivalence or the truth of a claim.
+
 The same claim store owns durable counterpart and relationship knowledge. It
 does not add a parallel people graph or a `person` category: the existing
 category describes what kind of knowledge the sentence carries, while the
@@ -141,6 +150,11 @@ the official history fragment's `recorded_at`. The question displays these
 values in UTC to the second. An out-of-range value is null. Tool receipts,
 replayed context and unclocked Agent-Core messages have no such field.
 The host does not infer a date from content or insert the time of processing.
+
+A `tool_reference` names a tool. A call and its result are separate
+observations. A `tool_result` block gives the call ID and success or
+failure, without the result payload. A `rolled_over` turn can include
+`own` items. Its close alone says nothing about task acceptance.
 
 An announcement can state a durable rule and a temporary status. The
 Librarian should preserve the rule and its preconditions. A pending check

@@ -74,6 +74,7 @@ type index_entry =
   ; ie_absolute_turn : int
   ; ie_turn_ref : Ids.Turn_ref.t
   ; ie_captured_at : float
+  ; ie_capture_id : string
   ; ie_blocks : index_block list
   ; ie_ordinary_memory_ids : string list option
     (** Exact ordinary fact bodies in the first-round assembly. [None] for captures
@@ -171,6 +172,8 @@ type prompt_diff =
   ; pd_to_turn_ref : Ids.Turn_ref.t
   ; pd_from_captured_at : float
   ; pd_to_captured_at : float
+  ; pd_from_capture_id : string
+  ; pd_to_capture_id : string
   ; pd_from_total_bytes : int
   ; pd_to_total_bytes : int
   ; pd_delta_bytes : int

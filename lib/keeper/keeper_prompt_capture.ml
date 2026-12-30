@@ -46,6 +46,7 @@ type index_entry =
   ; ie_absolute_turn : int
   ; ie_turn_ref : Ids.Turn_ref.t
   ; ie_captured_at : float
+  ; ie_capture_id : string
   ; ie_blocks : index_block list
   ; ie_ordinary_memory_ids : string list option
   ; ie_total_block_bytes : int
@@ -134,6 +135,8 @@ type prompt_diff =
   ; pd_to_turn_ref : Ids.Turn_ref.t
   ; pd_from_captured_at : float
   ; pd_to_captured_at : float
+  ; pd_from_capture_id : string
+  ; pd_to_capture_id : string
   ; pd_from_total_bytes : int
   ; pd_to_total_bytes : int
   ; pd_delta_bytes : int
@@ -314,6 +317,12 @@ let row_to_json row =
     ; ( "system_prompt_partition"
       , Option.value ~default:`Null row.row_system_prompt_partition )
     ]
+;;
+
+(* Include the carrier and block artifact references in the capture identity. *)
+let capture_id row =
+  row_to_json row |> Yojson.Safe.to_string
+  |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
 ;;
 
 let decode_stored_blocks = function
@@ -623,6 +632,7 @@ let index_entry_of_row row =
     ; ie_absolute_turn = row.row_absolute_turn
     ; ie_turn_ref = row.row_turn_ref
     ; ie_captured_at = row.row_captured_at
+    ; ie_capture_id = capture_id row
     ; ie_blocks
     ; ie_ordinary_memory_ids = row.row_ordinary_memory_ids
     ; ie_total_block_bytes
@@ -1006,6 +1016,8 @@ let diff_turns ~config ~keeper ~from_ref ~to_ref =
     ; pd_to_turn_ref = to_row.row_turn_ref
     ; pd_from_captured_at = from_row.row_captured_at
     ; pd_to_captured_at = to_row.row_captured_at
+    ; pd_from_capture_id = capture_id from_row
+    ; pd_to_capture_id = capture_id to_row
     ; pd_from_total_bytes
     ; pd_to_total_bytes
     ; pd_delta_bytes = pd_to_total_bytes - pd_from_total_bytes
@@ -1252,6 +1264,8 @@ let prompt_diff_to_json diff =
     ; "to_turn_ref", Ids.Turn_ref.to_yojson diff.pd_to_turn_ref
     ; "from_captured_at", `Float diff.pd_from_captured_at
     ; "to_captured_at", `Float diff.pd_to_captured_at
+    ; "from_capture_id", `String diff.pd_from_capture_id
+    ; "to_capture_id", `String diff.pd_to_capture_id
     ; ( "summary"
       , `Assoc
           [ "from_total_bytes", `Int diff.pd_from_total_bytes

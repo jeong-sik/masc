@@ -26,6 +26,7 @@ type entry = {
   trace_id <json name="traceId"> : string;
   absolute_turn <json name="absoluteTurn"> : int;
   captured_at <json name="capturedAt"> : float;
+  ?capture_id <json name="captureId"> : string option;
   blocks : block list;
   ordinary_memory_ids <json name="ordinaryMemoryIds"> : string list nullable;
   total_block_bytes <json name="totalBlockBytes"> : int;

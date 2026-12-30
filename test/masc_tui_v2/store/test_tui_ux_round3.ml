@@ -683,7 +683,8 @@ let test_reissued_capture () =
   let index_entry ref_ number at text : W.prompt_index_entry =
     let bytes = String.length text in
     { pie_turn_ref = ref_; pie_trace_id = trace_id; pie_absolute_turn = number;
-      pie_captured_at_unix = at; pie_total_block_bytes = bytes;
+      pie_captured_at_unix = at; pie_capture_id = Some text;
+      pie_total_block_bytes = bytes;
       pie_assembled_bytes = bytes; pie_has_assembled = true;
       pie_system_prompt_bytes = 0; pie_has_system_prompt = false;
       pie_ordinary_memory_ids = None;
@@ -703,11 +704,12 @@ let test_reissued_capture () =
         pc_blocks=[{pcb_id=Dynamic_context; pcb_bytes=bytes; pcb_text=text;
                     pcb_sha256=Agent_core_sha256.digest_string text;
                     pcb_destination=Dest_extra_context}] } in
-  let diff from_at to_at =
-    let sha256 = Agent_core_sha256.digest_string "one" in
+  let diff ?(text = "one") from_at to_at =
+    let sha256 = Agent_core_sha256.digest_string text in
     S.apply_prompt_diff ~keeper ~from_ref ~to_ref ~observed_at:t2
       { pd_keeper=keeper; pd_from_turn_ref=from_ref; pd_to_turn_ref=to_ref;
         pd_from_captured_at_unix=from_at; pd_to_captured_at_unix=to_at;
+        pd_from_capture_id=Some text; pd_to_capture_id=Some text;
         pd_summary={pds_from_total_bytes=3; pds_to_total_bytes=3; pds_delta_bytes=0;
                     pds_blocks_added=0; pds_blocks_removed=0; pds_blocks_changed=0; pds_blocks_unchanged=1};
         pd_blocks=[Block_diff_unchanged {id=Dynamic_context;bytes=3;sha256;destination=Dest_extra_context}];
@@ -724,9 +726,14 @@ let test_reissued_capture () =
   expect "a replaced base invalidates only the diff" (Some "one") false new_base;
   let new_turn = new_base |> diff 1.5 2. |> index 1.5 3. "one" |> capture 2. "one" |> diff 1.5 2. in
   expect "late detail and comparison for an earlier preparation" None false new_turn;
-  let changed = new_turn |> capture 3. "one" |> index 1.5 3. "two" |> capture 3. "one" in
-  expect "equal timestamps and byte lengths cannot substitute for block identity" None false changed;
-  expect "the matching replacement can still be read" (Some "two") false (capture 3. "two" changed)
+  let reissued = new_turn |> capture 3. "one" |> diff 1.5 3. in
+  expect "comparison shown before the same-time replacement" (Some "one") true reissued;
+  let changed = reissued |> index 1.5 3. "two" in
+  expect "same-time replacement clears the old detail and comparison" None false changed;
+  let late = changed |> capture 3. "one" |> diff 1.5 3. in
+  expect "late detail and comparison cannot bind to the replacement" None false late;
+  expect "the matching replacement can still be read and compared" (Some "two") true
+    (late |> capture 3. "two" |> diff ~text:"two" 1.5 3.)
 
 (* TUI-4: Stale turn/part errors for keeper_provider_input,
    keeper_provider_input_part, keeper_cache_outcome, and keeper_tool_calls

@@ -5,10 +5,10 @@
 let operation_name = "TuiPromptCapturesQuery"
 
 let query =
-  "query TuiPromptCapturesQuery($keeper: String!, $limit: Int!) {\n  keeperPromptCaptures(keeper: $keeper, limit: $limit) {\n    keeper\n    skippedRows\n    entries {\n      turnRef\n      traceId\n      absoluteTurn\n      capturedAt\n      blocks {\n        id\n        bytes\n        sha256\n        destination\n      }\n      ordinaryMemoryIds\n      totalBlockBytes\n      assembledBytes\n      hasAssembled\n      systemPromptBytes\n      hasSystemPrompt\n    }\n  }\n}\n"
+  "query TuiPromptCapturesQuery($keeper: String!, $limit: Int!) {\n  keeperPromptCaptures(keeper: $keeper, limit: $limit) {\n    keeper\n    skippedRows\n    entries {\n      turnRef\n      traceId\n      absoluteTurn\n      capturedAt\n      captureId\n      blocks {\n        id\n        bytes\n        sha256\n        destination\n      }\n      ordinaryMemoryIds\n      totalBlockBytes\n      assembledBytes\n      hasAssembled\n      systemPromptBytes\n      hasSystemPrompt\n    }\n  }\n}\n"
 
 let compact_query =
-  "query TuiPromptCapturesQuery($keeper:String!,$limit:Int!){keeperPromptCaptures(keeper:$keeper,limit:$limit){keeper skippedRows entries{turnRef traceId absoluteTurn capturedAt blocks{id bytes sha256 destination}ordinaryMemoryIds totalBlockBytes assembledBytes hasAssembled systemPromptBytes hasSystemPrompt}}}"
+  "query TuiPromptCapturesQuery($keeper:String!,$limit:Int!){keeperPromptCaptures(keeper:$keeper,limit:$limit){keeper skippedRows entries{turnRef traceId absoluteTurn capturedAt captureId blocks{id bytes sha256 destination}ordinaryMemoryIds totalBlockBytes assembledBytes hasAssembled systemPromptBytes hasSystemPrompt}}}"
 
 let get_path ~keeper ~limit =
   let variables =
@@ -19,4 +19,4 @@ let get_path ~keeper ~limit =
           ("limit", `Int limit);
          ])
   in
-  "/graphql?query=query%20TuiPromptCapturesQuery%28%24keeper%3AString%21%2C%24limit%3AInt%21%29%7BkeeperPromptCaptures%28keeper%3A%24keeper%2Climit%3A%24limit%29%7Bkeeper%20skippedRows%20entries%7BturnRef%20traceId%20absoluteTurn%20capturedAt%20blocks%7Bid%20bytes%20sha256%20destination%7DordinaryMemoryIds%20totalBlockBytes%20assembledBytes%20hasAssembled%20systemPromptBytes%20hasSystemPrompt%7D%7D%7D&variables=" ^ Wire_common.percent_encode variables
+  "/graphql?query=query%20TuiPromptCapturesQuery%28%24keeper%3AString%21%2C%24limit%3AInt%21%29%7BkeeperPromptCaptures%28keeper%3A%24keeper%2Climit%3A%24limit%29%7Bkeeper%20skippedRows%20entries%7BturnRef%20traceId%20absoluteTurn%20capturedAt%20captureId%20blocks%7Bid%20bytes%20sha256%20destination%7DordinaryMemoryIds%20totalBlockBytes%20assembledBytes%20hasAssembled%20systemPromptBytes%20hasSystemPrompt%7D%7D%7D&variables=" ^ Wire_common.percent_encode variables

@@ -84,6 +84,7 @@ type prompt_index_entry = {
   pie_trace_id : string;
   pie_absolute_turn : int;
   pie_captured_at_unix : float;
+  pie_capture_id : string option;
   pie_total_block_bytes : int;
   pie_assembled_bytes : int;
   pie_has_assembled : bool;
@@ -149,6 +150,7 @@ let decode_prompt_index_entry (row : Prompt_captures_graphql_t.entry) =
       pie_trace_id;
       pie_absolute_turn;
       pie_captured_at_unix;
+      pie_capture_id = row.capture_id;
       pie_total_block_bytes;
       pie_assembled_bytes;
       pie_has_assembled = row.has_assembled;
@@ -376,6 +378,8 @@ type prompt_diff = {
   pd_to_turn_ref : string;
   pd_from_captured_at_unix : float;
   pd_to_captured_at_unix : float;
+  pd_from_capture_id : string option;
+  pd_to_capture_id : string option;
   pd_summary : prompt_diff_summary;
   pd_blocks : prompt_block_diff list;
   pd_system_prompt : prompt_carrier_diff;
@@ -591,6 +595,8 @@ let decode_prompt_diff json =
   let* _ = parse_turn_ref_string ~field:"to_turn_ref" pd_to_turn_ref in
   let* pd_from_captured_at_unix = required_finite_float body "from_captured_at" in
   let* pd_to_captured_at_unix = required_finite_float body "to_captured_at" in
+  let* pd_from_capture_id = optional_string_field body "from_capture_id" in
+  let* pd_to_capture_id = optional_string_field body "to_capture_id" in
   let* raw_summary = required_object_field body "summary" in
   let* pd_summary = decode_prompt_diff_summary raw_summary in
   let* raw_blocks = required_list_field body "blocks" in
@@ -624,6 +630,8 @@ let decode_prompt_diff json =
         pd_to_turn_ref;
         pd_from_captured_at_unix;
         pd_to_captured_at_unix;
+        pd_from_capture_id;
+        pd_to_capture_id;
         pd_summary;
         pd_blocks;
         pd_system_prompt;

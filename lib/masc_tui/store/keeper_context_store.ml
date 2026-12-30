@@ -1651,12 +1651,15 @@ let same_preparation ks (capture : Wire_prompt_capture.prompt_capture) =
            entry.pie_blocks capture.pc_blocks
 
 let same_preparations ks (diff : Wire_prompt_capture.prompt_diff) =
-  let matches turn_ref at =
-    Option.exists (fun (entry : Wire_prompt_capture.prompt_index_entry) ->
-        Float.equal entry.pie_captured_at_unix at) (indexed_capture ks turn_ref)
+  let matches turn_ref at capture_id =
+    match capture_id, indexed_capture ks turn_ref with
+    | Some id, Some entry ->
+        Float.equal entry.pie_captured_at_unix at
+        && Option.exists (String.equal id) entry.pie_capture_id
+    | _ -> false
   in
-  matches diff.pd_from_turn_ref diff.pd_from_captured_at_unix
-  && matches diff.pd_to_turn_ref diff.pd_to_captured_at_unix
+  matches diff.pd_from_turn_ref diff.pd_from_captured_at_unix diff.pd_from_capture_id
+  && matches diff.pd_to_turn_ref diff.pd_to_captured_at_unix diff.pd_to_capture_id
 
 let apply_prompt_captures ~observed_at ~keeper index t =
   update_keeper ~keeper

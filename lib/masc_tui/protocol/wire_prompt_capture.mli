@@ -27,6 +27,7 @@ type prompt_index_entry = {
   pie_trace_id : string;
   pie_absolute_turn : int;
   pie_captured_at_unix : float;
+  pie_capture_id : string option;
   pie_total_block_bytes : int;
   pie_assembled_bytes : int;
   pie_has_assembled : bool;
@@ -155,6 +156,8 @@ type prompt_diff = {
   pd_to_turn_ref : string;
   pd_from_captured_at_unix : float;
   pd_to_captured_at_unix : float;
+  pd_from_capture_id : string option;
+  pd_to_capture_id : string option;
   pd_summary : prompt_diff_summary;
   pd_blocks : prompt_block_diff list;
   pd_system_prompt : prompt_carrier_diff;

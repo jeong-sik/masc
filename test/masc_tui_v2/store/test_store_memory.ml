@@ -225,6 +225,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   let capture n ids : Wire_prompt_capture.prompt_index_entry =
     { pie_turn_ref = "trace#" ^ string_of_int n; pie_trace_id = "trace";
       pie_absolute_turn = n; pie_captured_at_unix = Float.of_int n;
+      pie_capture_id = None;
       pie_total_block_bytes = 0; pie_assembled_bytes = 0; pie_has_assembled = false;
       pie_system_prompt_bytes = 0; pie_has_system_prompt = false;
       pie_ordinary_memory_ids = ids; pie_blocks = [] } in

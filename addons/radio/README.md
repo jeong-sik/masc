@@ -1064,10 +1064,11 @@ half second delivered to the encoder. It flags one side below −60 dBFS
 when the other is active, or mono below that level with both sides
 active. The count is in half-second windows. The most recent range is
 in seconds from the start of encoding. When both sides are quiet the
-count stays unchanged. During consecutive quiet windows of approved
-audio the console keeps the warning from the last signal, so a pause
-in speech does not repeat the announcement. A healthy signal, a gap
-in the readings or a different feed clears that reminder.
+count stays unchanged. During pauses within the same approved recording,
+the station preserves the last warning for all consoles. A healthy window
+clears it even if the console did not poll during that window. A cut,
+loss of approval or colour bars also clear the reminder. A warning
+measured across a cut counts for that window only.
 Panning can be intentional and shorter gaps can fall
 inside a louder window. Check the return feed and use the recording
 checks below for decoded channel silence and RMS loss.

@@ -184,12 +184,12 @@ class Simulcast:
             self.silence_count += 1
         self._quiet = (self.frames, state) if state is not None else None
 
-    def _meter(self, block: bytes) -> None:
+    def _meter(self, block: bytes, cue: Cue | None) -> None:
         # The block at the encoder input. True peak and programme loudness
         # require a separate measurement of the decoded output.
         silent = block == self.sound.silence
         if self.stereo:
-            self.peak_dbfs = self.stereo.add(None if silent else block, self.frames + 1)
+            self.peak_dbfs = self.stereo.add(None if silent else block, self.frames + 1, cue)
         else:
             self.peak_dbfs = None if silent else peak_dbfs(pcm_samples(block))
         if silent:
@@ -207,10 +207,10 @@ class Simulcast:
             self.slate_frames += 1
         elif number == previous:
             self.held_frames += 1
-        self._meter(block)
         # A cut during I/O can replace a decoded block with silence. Do not
         # attribute that block to the old recording, even if it was denied.
         reason = "slate" if number is None else self.sound.state if same_cue else "cut"
+        self._meter(block, self.sound.cue if reason == "air" else None)
         self._silence(reason if self.silent_run else None)
         self.frames += 1
         self.encoder_late = max(0.0, late)

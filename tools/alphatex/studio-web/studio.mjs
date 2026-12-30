@@ -277,6 +277,9 @@ export function mountStudio(host, bridge) {
     scoreCursor = null,
     lastBar = null,
     anchor = null
+  // The place that the last change of the view opened, with the playhead as it was then,
+  // and the notation that it left.
+  let openedAt = 0, headThen = 0, notationView = 'score'
   let owner = 0,
     busy = false,
     // The range that repeats, in ticks.
@@ -2084,7 +2087,7 @@ export function mountStudio(host, bridge) {
     first = 0
     high = 78
     octaves = 2
-    tick = 0
+    tick = openedAt = headThen = 0
     ui.library.value = s.id
     ui.warnings.open = false
     score = null
@@ -2197,6 +2200,8 @@ export function mountStudio(host, bridge) {
     render()
     drawScore()
     updateTime(Math.min(state.tick, maxTick))
+    openedAt = first
+    headThen = tick
     setLoop(loop)
   }
   function scoreBarAt(event) {
@@ -2228,6 +2233,8 @@ export function mountStudio(host, bridge) {
       anchor = bar
       seek(bar.tick, false)
     }
+    // The bar with the playhead can be chosen as well.
+    openedAt = bar.tick
   }
   function discard() {
     return !song || !(dirty() || pendingValues()) || window.confirm('저장하지 않은 편집을 버리고 여시겠습니까?')
@@ -2912,13 +2919,12 @@ export function mountStudio(host, bridge) {
     ui[field].oninput = drawSoundText
     ui[field].onchange = () => setSound(field, Number(ui[field].value))
   }
-  // The place that the last change of the view opened, and the notation that it left.
-  let openedAt = 0, notationView = 'score'
   // Where the next view opens: at what is worked on if that is on view, and otherwise
   // at the music that is. A page of the roll seldom starts with a line of the score,
-  // so the way back without scrolling leads to the place that was opened.
+  // so the way back without scrolling leads to the place that was opened. The original
+  // score follows the playhead, so there the place is where that went since.
   function placeOnView() {
-    if (mode === 'playing') return tick
+    if (mode === 'playing' || view === 'source' && tick !== headThen) return tick
     const seen = view === 'score' ? notation.seen()
       : view === 'roll' ? { startTick: first, endTick: first + song.ppq * span() } : null
     const edited = lead() ?? entry
@@ -2932,6 +2938,7 @@ export function mountStudio(host, bridge) {
     if (next === 'roll' && view !== next) notationView = view
     view = next
     openedAt = at
+    headThen = tick
     if (view === 'roll') {
       const page = song.ppq * span()
       if (edited?.tick === at) show(at, edited.pitch)

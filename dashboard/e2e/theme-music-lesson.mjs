@@ -40,8 +40,6 @@ const checkMenus = (app, width) => app.evaluate(async (root, width) => {
   }
 }, width)
 
-// Follow the whole lesson with a real pointer and keyboard. It reaches note
-// entry, dragging a length, ties, bars, meter, keys, playback and the scales.
 // The buttons that change the view stay under the pointer, and V does the same.
 async function checkViews(page, app, width) {
   const [roll, score] = ['rollView', 'scoreView'].map(name => app.locator('[data-el=' + name + ']'))
@@ -53,6 +51,8 @@ async function checkViews(page, app, width) {
   assert.deepEqual(await score.boundingBox(), before, width + ' the button for the score moved')
 }
 
+// Follow the whole lesson with a real pointer and keyboard. It reaches note
+// entry, dragging a length, ties, bars, meter, keys, playback and the scales.
 export async function checkLesson(page, app, directory) {
   const el = key => app.locator('[data-el="' + key + '"]')
   const edit = key => app.locator('[data-edit="' + key + '"]')

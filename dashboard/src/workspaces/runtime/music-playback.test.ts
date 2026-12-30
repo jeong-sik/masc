@@ -1137,6 +1137,9 @@ it('takes a loop from the whole height of the ruler on a phone, where it is as h
   const kept = savedSong(midiSourceFromTracks([track(0, 'Keys', 60)], { ppq: 480 }))
   const { field } = await studio(kept.open(), 'Keys', kept.reply)
   const { roll, pointer } = notesOf(field)
+  field('snap').value = '16'
+  field('feel').value = 'straight'
+  field('snap').dispatchEvent(new Event('change'))
   vi.mocked(roll.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, 382, 333))
   pointer('pointerdown', 142, 40)
   pointer('pointermove', 302, 40)
@@ -2206,6 +2209,39 @@ it('engraves only the restored part and profile, falling back when the saved tra
   tracks.pop()
   await open('Bass')
   expect(engraved).toEqual([[0, 'tab']])
+})
+
+it('opens the roll where the original score was paused, and the next song at its own beginning', async () => {
+  const project = (id: string) => {
+    const midi = midiSourceFromTracks([[...track(0, id, 60).slice(0, -1),
+      { tick: 19 * 1920, kind: 'channel', bytes: [0x90, 60, 90] },
+      { tick: 20 * 1920, kind: 'channel', bytes: [0x80, 60, 0] },
+      { tick: 20 * 1920, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 })
+    return { id, title: id, kind: 'gp', revision: 'r1', parts: [], midi, ...describePerformance({ kind: 'gp' }, midi),
+      source: { name: id + '.gp', data: 'AA==' } }
+  }
+  const songs = [project('Bass'), project('Keys')]
+  const { host, field, moveTo, listener } = await studio(songs[0]!, 'Bass', request => {
+    if (request.op === 'list') return { projects: songs }
+    return request.op === 'open' && 'id' in request ? songs.find(song => song.id === request.id) : undefined
+  }, undefined, { score: () => ({ tracks: [{}], stylesheet: {} }), drawScore: () => new Map() })
+  const { pointer } = notesOf(field)
+  const firstOnRoll = () => {
+    field('rollView').click()
+    pointer('pointermove', 64, 105)
+    return host.querySelector('.ms-roll-time')?.textContent
+  }
+  expect(field('sourceView').getAttribute('aria-pressed')).toBe('true')
+  field('play').click()
+  listener.began()
+  moveTo(12 * 1920)
+  field('play').click()
+  expect(firstOnRoll()).toContain('13마디 1박')
+  field('library').value = 'Keys'
+  field('library').dispatchEvent(new Event('change'))
+  await vi.waitFor(() => expect(field('trackName').textContent).toBe('Keys'))
+  expect(field('sourceView').getAttribute('aria-pressed')).toBe('true')
+  expect(firstOnRoll()).toContain('1마디 1박')
 })
 
 it('returns to the previous GP without a second read and rejects an outdated or unreadable copy', async () => {

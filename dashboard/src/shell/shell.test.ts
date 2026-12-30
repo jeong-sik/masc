@@ -1803,6 +1803,10 @@ describe('Proposal A+ Shell components', () => {
     expect(formatInboxBadge(0, true)).toBe('?')
     expect(formatInboxBadge(2, false)).toBe('2')
     expect(formatInboxBadge(2, true)).toBe('2?')
+    expect(formatInboxBadge(99, false)).toBe('99')
+    expect(formatInboxBadge(99, true)).toBe('99?')
+    expect(formatInboxBadge(100, false)).toBe('99+')
+    expect(formatInboxBadge(101, true)).toBe('99+?')
 
     viewportWidth.value = 1440
     navigate('/work/goals')

@@ -92,4 +92,65 @@ describe('VirtualList selectedKey auto-scroll', () => {
     expect(scrollCalls).toHaveLength(0)
     expect(scroller.scrollTop).toBe(120)
   })
+
+  it('keeps a shared scroll parent at top when initial selection picks the first row, while still scrolling to deeper rows', () => {
+    const HEAD = 165
+    const viewport = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('pane') ? 199 : 0
+    })
+    const scrollHeight = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('pane') ? HEAD + 100 * 84 : 0
+    })
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.classList.contains('vlist')
+        ? new DOMRect(0, HEAD - (this.parentElement?.scrollTop ?? 0), 0, 0)
+        : new DOMRect(0, 0, 0, 0)
+    })
+    const scrollCalls: number[] = []
+    vi.spyOn(Element.prototype, 'scrollTo').mockImplementation(function (
+      this: Element,
+      optionsOrX?: ScrollToOptions | number,
+      y?: number,
+    ) {
+      const top = typeof optionsOrX === 'number' ? (y ?? 0) : (optionsOrX?.top ?? 0)
+      scrollCalls.push(top)
+      this.scrollTop = top
+    })
+
+    const items = makeRows(100)
+    const renderShared = (selectedKey: string | null) => html`
+      <div className="pane" style=${{ overflowY: 'auto' }}>
+        <div className="head">Search & Filters</div>
+        <${VirtualList}
+          items=${items}
+          estimateSize=${84}
+          height="100%"
+          scrollParent=${true}
+          getItemKey=${(item: Row) => item.id}
+          selectedKey=${selectedKey}
+          ariaLabel="board list"
+          renderItem=${(item: Row) => html`<button type="button">${item.label}</button>`}
+        />
+      </div>
+    `
+
+    try {
+      const { container, rerender } = render(renderShared(null))
+      const pane = container.querySelector<HTMLDivElement>('.pane')!
+      scrollCalls.length = 0
+
+      // Auto-selecting row 0 on initial load must leave the search header above the list visible.
+      rerender(renderShared('item-0'))
+      expect(pane.scrollTop).toBe(0)
+      expect(scrollCalls).toHaveLength(0)
+
+      // Moving to an off-screen row still scrolls it into view.
+      rerender(renderShared('item-90'))
+      expect(pane.scrollTop).toBeGreaterThan(7000)
+    } finally {
+      viewport.mockRestore()
+      scrollHeight.mockRestore()
+      rect.mockRestore()
+    }
+  })
 })

@@ -75,7 +75,7 @@ import { KeeperSlackBot, KeeperSlackCards, KeeperSlackPeople } from './keeper-sl
 import { KeeperWebhooksCard } from './keeper-webhooks-card'
 import { GoogleDriveQuotaLines } from './google-drive-quota'
 import { AddIdentityAccount, IdentityAccountChips, RevokeChoice, accountChoicesOf, keeperLoginOptions } from './keeper-identity-accounts'
-import { SharedLogins, canShareOwnLogin, sharedLoginUsedBy } from './keeper-shared-logins'
+import { SharedLogins, canShareOwnLogin, sharedLoginUsedBy, type SharedLoginOutcome } from './keeper-shared-logins'
 import { fetchKeeperOAuthAttachedToolsApi } from './keeper-attached-tools-api'
 import type {
   KeeperAttachedProvider,
@@ -209,7 +209,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   /** The account chip whose refresh or detach is under way. */
   const [accountBusy, setAccountBusy] = useState<string | null>(null)
   const accountBusyTokenRef = useRef<number | null>(null)
-  /** Providers with an in-flight default-account toggle, refresh, or detach. */
+  /** Providers with an in-flight default-account or shared-login change. */
   const [providerBusy, setProviderBusy] = useState<ReadonlySet<string>>(() => new Set())
   const providerBusyRef = useRef<Map<string, number>>(new Map())
   const beginProviderBusy = (provider: string): number | null => {
@@ -374,6 +374,27 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
 
   const offerSharing = (prov: KeeperAttachedProvider, account: string): (() => void) | null =>
     canShareOwnLogin(prov, account) ? () => setSharingOwn({ provider: prov.provider, account }) : null
+
+  const runSharedLoginChange = async (provider: string, send: () => Promise<SharedLoginOutcome>) => {
+    if (!canAdminOperatorKeeper(ownership, authSession.peek())) return
+    const startEpoch = currentSessionEpoch()
+    const token = beginProviderBusy(provider)
+    if (token === null) return
+    const submittedOwn = sharingOwn
+    try {
+      const outcome = await send()
+      if (!isProviderTokenCurrent(provider, token, keeperName, startEpoch)) return
+      if (outcome.close === 'own') {
+        setSharingOwn(current => current === submittedOwn ? null : current)
+      }
+      if (outcome.toast !== undefined) pushShellToast(outcome.toast, 'success')
+      setOauthError(outcome.problem)
+      void loadProviders()
+      return outcome
+    } finally {
+      endProviderBusy(provider, token, keeperName, startEpoch)
+    }
+  }
 
   // A failure stays while another service is opened, so it names what failed.
   const failureOf = (prov: KeeperAttachedProvider, account: string | undefined, message: string) =>
@@ -1147,11 +1168,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                         prov=${prov}
                         keeper=${keeperName}
                         canChange=${canMutateOAuth}
-                        mayChange=${() => canAdminOperatorKeeper(ownership, authSession.peek())}
+                        busy=${providerBusy.has(prov.provider)}
+                        runChange=${(send: () => Promise<SharedLoginOutcome>) => runSharedLoginChange(prov.provider, send)}
                         sharingOwn=${sharingOwn?.provider === prov.provider ? sharingOwn.account : null}
                         onCloseSharingOwn=${() => setSharingOwn(null)}
-                        onProblem=${setOauthError}
-                        onChanged=${() => void loadProviders()}
                       />
                       ${canMutateOAuth && prov.login_kept_here && ownAccountsOf(prov).length > 0 && html`
                         <${RevokeChoice}

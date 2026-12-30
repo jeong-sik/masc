@@ -519,7 +519,12 @@ describe('Keeper connections', () => {
   })
 
   // The attached-tools reply as the server gives it, and every write with its body.
-  function setupAccounts(reply: () => unknown, refused?: (path: string) => boolean, revocation?: unknown) {
+  function setupAccounts(
+    reply: () => unknown,
+    refused?: (path: string) => boolean,
+    revocation?: unknown,
+    shareReply?: Promise<Response>,
+  ) {
     const writes: Array<{ path: string, body: unknown }> = []
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -537,6 +542,7 @@ describe('Keeper connections', () => {
       if (url.includes('/share-choices')) return json({ keepers: [{ keeper: 'alpha', login: 'none' }, { keeper: 'beta', login: 'its_own' }] })
       const path = new URL(url, 'http://localhost').pathname
       if (init?.method === 'POST') writes.push({ path, body: JSON.parse(String(init.body)) })
+      if (shareReply !== undefined && path.endsWith('/oauth/share')) return shareReply
       if (refused?.(path) === true) return json({ error: { message: 'token revoked' } }, 400)
       if (path.endsWith('/oauth-login')) {
         return json({ authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-1', expires_in: 60 })
@@ -675,6 +681,29 @@ describe('Keeper connections', () => {
     ])
     // Shared already, so the row offers to add Keepers to it and not to share it again.
     expect(view.queryByRole('button', { name: 'Slack 로그인 같이 쓰기' })).toBeNull()
+  })
+
+  it('keeps a shared login request and reports its failure after switching services', async () => {
+    let resolveShare!: (response: Response) => void
+    const reply = new Promise<Response>(resolve => { resolveShare = resolve })
+    const { view, writes } = setupAccounts(() => [
+      { ...slack, attached: true, shared_logins: [{ account: 'default', keepers: ['beta'] }] },
+      { ...slack, provider: 'notion', provider_label: 'Notion', attached: true },
+    ], undefined, undefined, reply)
+    const useLogin = () => view.getByRole('button', { name: 'Slack 로그인을 이 Keeper도 쓰기' })
+    await openService(view.container, 'Slack')
+    fireEvent.click(useLogin())
+    await waitFor(() => expect(writes).toHaveLength(1))
+
+    await openService(view.container, 'Notion')
+    await openService(view.container, 'Slack')
+    expect(useLogin().getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(useLogin())
+    expect(writes).toHaveLength(1)
+
+    await openService(view.container, 'Notion')
+    await act(async () => { resolveShare(json({ error: { message: 'token revoked' } }, 400)) })
+    expect(await view.findByText('Slack: token revoked')).toBeTruthy()
   })
 
   it('never asks the service to revoke a login that other Keepers use', async () => {

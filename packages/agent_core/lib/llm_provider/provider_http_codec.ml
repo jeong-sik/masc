@@ -344,7 +344,7 @@ module Cache_usage = struct
     in
     let inferred_write_lifetime =
       Types.single_cache_write_lifetime ~total:total_input_tokens ~requested:None
-        cache_write_breakdown
+        ~default_bucket:(Some Types.Provider_default) cache_write_breakdown
     in
     { total_input_tokens; ephemeral_5m_input_tokens; ephemeral_1h_input_tokens
     ; inferred_write_lifetime; cache_write_breakdown }

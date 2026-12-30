@@ -548,7 +548,7 @@ let test_a_request_row_names_its_cache_lifetime () =
     ; Raw_observation Conversation_cumulative; Raw_observation Usage_scope_unavailable
     ; Resolved_attempt_delta
         { routing_run_id = "route"; runtime_id = "runtime"; lane_attempt_index = 1; reading_index = 0 } ];
-  let writes regular hour extended rejected_fields =
+  let writes ?(source = declared) regular hour extended rejected_fields =
     let cache_write_breakdown =
       Some { T.provider_default_input_tokens = regular; one_hour_input_tokens = hour
            ; twelve_hour_input_tokens = extended; rejected_fields }
@@ -556,7 +556,7 @@ let test_a_request_row_names_its_cache_lifetime () =
     let reported_cache_usage : T.reported_cache_usage option =
       Some { cache_creation_input_tokens = Some 6; cache_read_input_tokens = Some 3 }
     in
-    row ~telemetry:{ declared with cache_write_breakdown; reported_cache_usage } request
+    row ~telemetry:{ source with cache_write_breakdown; reported_cache_usage } request
   in
   check string "the whole reported write used one hour" "one_hour"
     (string_field (writes 0 6 0 []) "cache_write_lifetime");
@@ -568,7 +568,8 @@ let test_a_request_row_names_its_cache_lifetime () =
        check int "mixed writes are still counted" 6 (int_field payload "cache_creation_tokens");
        check int "reads are independent" 3 (int_field payload "cache_read_tokens"))
     [ writes 1 5 0 []; writes 6 0 0 [ T.One_hour_bucket ]; writes 0 6 1 []
-    ; writes 0 0 6 []; writes 0 3 0 [] ]
+    ; writes 0 0 6 []; writes 0 3 0 []
+    ; writes ~source:T.default_inference_telemetry 6 0 0 [] ]
 ;;
 
 let test_upstream_provider_lands_on_request_rows_only () =

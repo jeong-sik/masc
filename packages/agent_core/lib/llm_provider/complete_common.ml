@@ -184,14 +184,14 @@ let patch_telemetry
         Option.bind reported_cache_usage (fun (usage : Types.reported_cache_usage) ->
           usage.cache_creation_input_tokens)
       in
-      let lifetime = Types.single_cache_write_lifetime ~total ~requested breakdown in
-      (* OpenAI-shaped allocation uses the default price bucket for a wire
-         30-minute count. The ledger cannot represent that fixed lifetime. *)
-      (match Provider_http_codec.of_config config, lifetime, breakdown with
-       | (Openai_chat | Openai_responses | Glm_chat), Some Types.Provider_default,
-         Some { provider_default_input_tokens; _ } when provider_default_input_tokens > 0 ->
-         None
-       | _ -> lifetime)
+      (* The price bucket spans different wire durations. A fixed
+         30-minute OpenAI write must never inherit a provider default. *)
+      let default_bucket : Types.cache_write_lifetime option =
+        match Provider_http_codec.of_config config with
+        | Anthropic_messages -> Some Provider_default
+        | Openai_chat | Openai_responses | Glm_chat | Gemini_generate_content | Ollama_chat -> None
+      in
+      Types.single_cache_write_lifetime ~total ~requested ~default_bucket breakdown
     | Some { cache_write_lifetime = Some _ as reported; _ } -> reported
     | Some { cache_write_lifetime = None; _ } | None -> requested
   in

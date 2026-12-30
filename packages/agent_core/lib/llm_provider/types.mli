@@ -706,10 +706,13 @@ type cache_write_breakdown =
 val single_cache_write_lifetime :
   total:int option ->
   requested:cache_write_lifetime option ->
+  default_bucket:cache_write_lifetime option ->
   cache_write_breakdown option ->
   cache_write_lifetime option
 (** A nonempty allocation must account for the entire total in one
-    supported bucket. A mixed, rejected or incomplete allocation has no
+    supported bucket. [default_bucket] is what the codec can attest about
+    that pricing bucket. An explicit 30-minute wire count cannot justify
+    [Provider_default]. A mixed, rejected or incomplete allocation has no
     single lifetime. Without a breakdown or with an explicit zero write,
     the requested policy can still describe a read. *)
 

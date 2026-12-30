@@ -258,8 +258,15 @@ let assemble ~partial_usage
   let cache_write_lifetime =
     match usage_projection, telemetry with
     | Cost_ledger.Raw_observation Runtime_usage_scope.Per_request, Some t ->
+      (* Never reconstruct a missing lifetime from a pricing bucket. *)
+      let default_bucket : Agent_core.Types.cache_write_lifetime option =
+        match t.cache_write_lifetime with
+        | Some Provider_default -> Some Provider_default
+        | Some One_hour | None -> None
+      in
       Agent_core.Types.single_cache_write_lifetime
-        ~total:reported_cache_creation ~requested:t.cache_write_lifetime t.cache_write_breakdown
+        ~total:reported_cache_creation ~requested:t.cache_write_lifetime
+        ~default_bucket t.cache_write_breakdown
     | Raw_observation Per_request, None
     | Raw_observation (Turn_total | Conversation_cumulative | Usage_scope_unavailable), _
     | (Resolved_delta | Resolved_attempt_delta _), _ -> None

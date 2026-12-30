@@ -938,7 +938,7 @@ type cache_write_breakdown =
 
 (* A measured write may span several lifetimes. Do not pick the longest
    bucket or fill a rejected allocation from the request configuration. *)
-let single_cache_write_lifetime ~total ~requested breakdown : cache_write_lifetime option =
+let single_cache_write_lifetime ~total ~requested ~default_bucket breakdown : cache_write_lifetime option =
   match breakdown with
   | None -> requested
   | Some { provider_default_input_tokens; one_hour_input_tokens; twelve_hour_input_tokens
@@ -946,7 +946,7 @@ let single_cache_write_lifetime ~total ~requested breakdown : cache_write_lifeti
     (match total, provider_default_input_tokens, one_hour_input_tokens,
            twelve_hour_input_tokens, rejected_fields with
      | Some 0, 0, 0, 0, [] -> requested
-     | Some n, short, 0, 0, [] when n > 0 && short = n -> Some Provider_default
+     | Some n, short, 0, 0, [] when n > 0 && short = n -> default_bucket
      | Some n, 0, hour, 0, [] when n > 0 && hour = n -> Some One_hour
      | _ -> None)
 ;;

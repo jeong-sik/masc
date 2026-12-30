@@ -36,6 +36,7 @@ CHART_SIZE = {"width": 640, "height": 360}
 
 NUMBER = re.compile(r"(?P<sign>[-+]?)(?P<whole>0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.(?P<part>\d+))?(?P<percent>%?)")
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+DAY_SHAPE = "yyyy-mm-dd"
 # A postal code or a phone number: its zero is part of the name.
 CODE = re.compile(r"0\d+")
 
@@ -174,6 +175,15 @@ def plottable(sheet: Sheet, values: list[list[Value]]) -> bool:
     )
 
 
+def axis_shapes(sheet: Sheet, values: list[list[Value]]) -> tuple[str, str]:
+    """How a chart writes the names and the amounts of its table on the axes."""
+    days = all(isinstance(values[row][0], date) for row in sheet.body)
+    amounts = [cell for row in sheet.body for cell in values[row][1:] if isinstance(cell, Number)]
+    # The largest amount is the one that needs its commas.
+    largest = max(amounts, key=lambda amount: abs(amount.value), default=None)
+    return DAY_SHAPE if days else "General", largest.shape if largest else "General"
+
+
 class Writer:
     def __init__(self, book: object, cell_name: Callable[[int, int], str]) -> None:
         self.book = book
@@ -209,7 +219,7 @@ class Writer:
                 else:
                     page.write_number(row, column, float(amount), look)
             case date():
-                page.write_datetime(row, column, value, self.format(**looks, num_format="yyyy-mm-dd"))
+                page.write_datetime(row, column, value, self.format(**looks, num_format=DAY_SHAPE))
             case "":
                 page.write_blank(row, column, None, self.format(**looks))
             case str():
@@ -256,9 +266,9 @@ class Writer:
         if sum(widths) > WIDEST_PORTRAIT_SHEET:
             page.set_landscape()
         if sheet.chart is not None and plottable(sheet, values):
-            self.chart(page, sheet, name, sheet.chart)
+            self.chart(page, sheet, name, sheet.chart, axis_shapes(sheet, values))
 
-    def chart(self, page: object, sheet: Sheet, name: str, kind: ChartKind) -> None:
+    def chart(self, page: object, sheet: Sheet, name: str, kind: ChartKind, shapes: tuple[str, str]) -> None:
         first, last = sheet.body[0], sheet.body[-1]
         match kind:
             case "heatmap":
@@ -304,9 +314,13 @@ class Writer:
         else:
             chart.set_legend({"none": True})
         if kind != "pie":
-            amounts = {"num_font": words, "line": {"none": True}, "major_gridlines": {"visible": True, "line": {"color": LINE}}}
+            # A reader that does not look the cells up again would show a date as a number.
+            name_shape, amount_shape = shapes
+            amounts = {"num_font": words, "num_format": amount_shape,
+                       "line": {"none": True}, "major_gridlines": {"visible": True, "line": {"color": LINE}}}
             # Without text_axis Excel spreads dates out by the days between them.
-            names = {"num_font": words, "line": {"color": HEAD_LINE}, "major_gridlines": {"visible": False}, "text_axis": True}
+            names = {"num_font": words, "num_format": name_shape, "text_axis": True,
+                     "line": {"color": HEAD_LINE}, "major_gridlines": {"visible": False}}
             if kind == "bar":
                 # Its names stand on the Y axis: the first row on top, as in the
                 # table, and the amounts still under the last one.

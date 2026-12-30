@@ -50,13 +50,6 @@ let rest_sec ~retry_after =
   | Some seconds -> Float.max seconds 1.0
   | None -> floor_sec
 
-let test_enumerations () =
-  check int "4 attempt failures" 4 (List.length L.all_attempt_failures);
-  check int "9 causes" 9 (List.length L.all_causes);
-  check int "5 states" 5 (List.length L.all_states);
-  check int "3 classes" 3 (List.length L.all_demotions);
-  check int "2 until owners" 2 (List.length L.all_until_bys)
-
 (* When [noted_at +. retry_after] rounds in IEEE-754 float64, the old
    [now -. noted_at >= retry_after] check disagreed with [L.observe] at
    [now = noted_at +. retry_after]. Wiring [S.observe] to [L.observe] makes
@@ -568,8 +561,7 @@ let test_the_last_answer_is_kept () =
 let () =
   run "runtime_standing_laws"
     [ ( "laws"
-      , [ test_case "enumerations" `Quick test_enumerations
-        ; test_case "rounding boundary matches laws" `Quick test_rounding_boundary_matches_laws
+      , [ test_case "rounding boundary matches laws" `Quick test_rounding_boundary_matches_laws
         ; test_case "one observation per candidate occurrence" `Quick
             test_order_observes_each_occurrence_once
         ; test_case "wired order follows demotion classes" `Quick

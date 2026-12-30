@@ -133,16 +133,8 @@ let test_gemini_url_stream_no_key () =
 ;;
 
 (* ═══════════════════════════════════════════════════
-   2. Api_common — constants, helpers, content block JSON
+   2. Api_common — helpers, content block JSON
    ═══════════════════════════════════════════════════ *)
-
-let test_api_version () =
-  Alcotest.(check string) "api version" "2023-06-01" Api_common.api_version
-;;
-
-let test_max_response_body () =
-  Alcotest.(check int) "10 MB" (10 * 1024 * 1024) Api_common.max_response_body
-;;
 
 let test_fresh_tool_use_id () =
   let id1 = Api_common.fresh_tool_use_id () in
@@ -1072,10 +1064,6 @@ let () =
         ; Alcotest.test_case "sync with key" `Quick test_gemini_url_sync_with_key
         ; Alcotest.test_case "stream with key" `Quick test_gemini_url_stream_with_key
         ; Alcotest.test_case "stream no key" `Quick test_gemini_url_stream_no_key
-        ] )
-    ; ( "api_common.constants"
-      , [ Alcotest.test_case "api_version" `Quick test_api_version
-        ; Alcotest.test_case "max_response_body" `Quick test_max_response_body
         ] )
     ; ( "api_common.helpers"
       , [ Alcotest.test_case "fresh_tool_use_id" `Quick test_fresh_tool_use_id

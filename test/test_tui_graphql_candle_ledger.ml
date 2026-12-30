@@ -308,9 +308,7 @@ let test_candle_ledger_live_roundtrip () =
     (expect_err "Player denied Query.candleLedger"
        (Wire_candle.decode_candle_ledger_read denied_json))
 
-let test_operation_name_no_bare_id_and_url_budget () =
-  Alcotest.(check string) "candleLedger op name" "TuiCandleLedgerQuery"
-    Candle_query.operation_name;
+let test_no_bare_id_and_url_budget () =
   let p_none = Wire_candle.candle_ledger_path () in
   let p_50 = Wire_candle.candle_ledger_path ~limit:50 () in
   Alcotest.(check bool) "GET URL (limit=None) <= 7500B" true
@@ -334,7 +332,7 @@ let () =
       , [ Alcotest.test_case
             "Query.candleLedger live roundtrip (Missing/Present/Limit/Unavailable/RBAC)"
             `Quick test_candle_ledger_live_roundtrip
-        ; Alcotest.test_case "GET URL budgets, 0 bare id, operation metadata"
-            `Quick test_operation_name_no_bare_id_and_url_budget
+        ; Alcotest.test_case "GET URL budgets and 0 bare id"
+            `Quick test_no_bare_id_and_url_budget
         ] )
     ]

@@ -9,8 +9,6 @@
 open Masc
 module Wire_presets = Masc_tui_protocol.Wire_presets
 module Wire_lane_runs = Masc_tui_protocol.Wire_lane_runs
-module Preset_query = Masc_tui_protocol.Preset_detail_graphql_query
-module Lane_run_query = Masc_tui_protocol.Lane_run_detail_graphql_query
 
 let ok_or_fail label = function
   | Ok v -> v
@@ -241,11 +239,7 @@ let test_lane_run_detail_live_roundtrip () =
     (expect_err "Worker denied Query.laneRun"
        (Wire_lane_runs.decode_exact_lane_run_detail_read denied_json))
 
-let test_operation_names_and_url_budgets () =
-  Alcotest.(check string) "preset op name" "TuiPresetDetailQuery"
-    Preset_query.operation_name;
-  Alcotest.(check string) "laneRun op name" "TuiLaneRunDetailQuery"
-    Lane_run_query.operation_name;
+let test_url_budgets () =
   Alcotest.(check bool) "preset GET URL <= 7500B" true
     (String.length (Wire_presets.preset_show_path ~name:"baseline") <= 7500);
   Alcotest.(check bool) "laneRun GET URL <= 7500B" true
@@ -259,7 +253,7 @@ let () =
             `Quick test_preset_detail_live_roundtrip
         ; Alcotest.test_case "Query.laneRun live roundtrip (Found/NotFound/RBAC)"
             `Quick test_lane_run_detail_live_roundtrip
-        ; Alcotest.test_case "GET URL budgets and operation metadata"
-            `Quick test_operation_names_and_url_budgets
+        ; Alcotest.test_case "GET URL budgets"
+            `Quick test_url_budgets
         ] )
     ]

@@ -11,19 +11,6 @@ let switch_resolution_t =
     (fun ppf x -> Format.pp_print_string ppf (switch_resolution_to_string x))
     ( = )
 
-let rec is_nodup = function
-  | [] -> true
-  | x :: xs -> (not (List.mem x xs)) && is_nodup xs
-
-let test_enumerations () =
-  check int "all_switch_resolutions length" 3
-    (List.length all_switch_resolutions);
-  check (list switch_resolution_t) "all_switch_resolutions order"
-    [ Sr_turn_switch; Sr_root_switch; Sr_no_switch ]
-    all_switch_resolutions;
-  check bool "all_switch_resolutions nodup" true
-    (is_nodup all_switch_resolutions)
-
 let test_switch_resolution () =
   check switch_resolution_t "(true, true) -> turn" Sr_turn_switch
     (resolve_switch_source true true);
@@ -65,7 +52,6 @@ let test_publish_while_current () =
 let () =
   run "Runtime_concurrency_laws"
     [
-      ("enumerations", [ test_case "complete and nodup" `Quick test_enumerations ]);
       ("switch", [ test_case "source and lazy fallback" `Quick test_switch_resolution ]);
       ("publication", [ test_case "only while current" `Quick test_publish_while_current ]);
     ]

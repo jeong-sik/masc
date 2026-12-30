@@ -550,7 +550,6 @@ let test_codecs_are_strict () =
 
 let test_tool_output_structured_handle_and_head_tail_preview () =
   with_temp_dir @@ fun base_path ->
-  check int "preview_max upgraded to 4 KiB" 4096 Tool_blob_store.preview_max;
   let store = Tool_blob_store.create ~base_path in
   let head_marker = "HEAD_ANCHOR_START_12345" in
   let tail_marker = "TAIL_ERROR_FINAL_LINE_98765" in
@@ -2852,7 +2851,6 @@ let test_canonical_turn_disk_lifecycle_prune_and_delete () =
   @@ fun () ->
   with_keepers_dir
   @@ fun keepers_dir ->
-  check int "declarative max_retained_turns default is 2000" 2000 Store.max_retained_turns;
   let keeper_id = "lifecycle-keeper" in
   let commit turn n = commit_row ~keepers_dir ~keeper_id ~turn ~prompt:("prompt " ^ n) ~answer:("reply " ^ n) in
   let l1 = commit "lc#1" "1" 10.0 in

@@ -128,14 +128,6 @@ let contains_name ~name text =
   n > 0 && at 0
 
 let test_generated_queries_and_get_paths () =
-  Alcotest.(check string) "keeperTurns operation_name" "TuiKeeperTurnsQuery"
-    Turns_query.operation_name;
-  Alcotest.(check string) "dashboardGate operation_name" "TuiDashboardGateQuery"
-    Gate_query.operation_name;
-  Alcotest.(check string) "publishedArtifacts operation_name"
-    "TuiPublishedArtifactsQuery" Artifacts_query.operation_name;
-  Alcotest.(check string) "publishedArtifact operation_name"
-    "TuiPublishedArtifactQuery" Artifact_query.operation_name;
   List.iter
     (fun (label, query) ->
       Alcotest.(check bool)

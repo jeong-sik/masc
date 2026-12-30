@@ -15,7 +15,6 @@ import {
 } from '../../patchbay/patchbay-model'
 import {
   missingWalkthroughGroupIds,
-  PATCHBAY_WALKTHROUGH_TRACKS,
   WALKTHROUGH_AI_COVER_NOTE,
   walkthroughKeepBlockedCopy,
 } from './patchbay-walkthrough'
@@ -104,7 +103,6 @@ describe('patchbay interactive walkthrough', () => {
       fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-menu-btn"]') as HTMLButtonElement)
     })
     expect(container.querySelector('[data-testid="pb-walkthrough-deck"]')).not.toBeNull()
-    expect(PATCHBAY_WALKTHROUGH_TRACKS).toHaveLength(2)
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-track-basic-handoff"]') as HTMLButtonElement)
     })

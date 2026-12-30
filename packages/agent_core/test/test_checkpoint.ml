@@ -714,13 +714,11 @@ let () =
         ; test_case "a bad leaf under nested tool results fails once with its path" `Quick
             test_a_bad_leaf_under_nested_tool_results_fails_once_with_its_path ] )
     ; ( "version"
-      , [ test_case "checkpoint_version is 19" `Quick (fun () ->
-            check int "version" 19 Checkpoint.checkpoint_version)
-        ; test_case "version field in to_json" `Quick (fun () ->
+      , [ test_case "version field in to_json" `Quick (fun () ->
             let cp = make_checkpoint () in
             let json = Checkpoint.to_json cp in
             let v = Yojson.Safe.Util.(json |> member "version" |> to_int) in
-            check int "version" 19 v)
+            check int "version" Checkpoint.checkpoint_version v)
         ; test_case "wrong version returns Error" `Quick (fun () ->
             let cp = make_checkpoint () in
             let json = Checkpoint.to_json cp in

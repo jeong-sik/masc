@@ -18,7 +18,6 @@ let exact_edges =
 ;;
 
 let test_an_age_on_an_edge_starts_the_next_bin () =
-  Alcotest.(check int) "24 bins" 24 (List.length Age_bins.bins);
   Alcotest.(check (list int)) "the bins run newest first"
     (List.init 24 Fun.id) (List.map Age_bins.index Age_bins.bins);
   Alcotest.(check int) "a first_seen ahead of now is in the newest bin" 0

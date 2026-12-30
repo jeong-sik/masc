@@ -3,10 +3,6 @@
 open Masc_tui_net
 open Masc_tui_store
 
-val chat_stream_header_timeout_sec : float
-(** Streaming HTTP response header timeout ([45.0]s) for keeper chat & [/btw]
-    submissions. *)
-
 val chat_reattach_delay :
   acceptance:Keeper_chat_operation.State_name.t option ->
   terminal_seen:bool ->

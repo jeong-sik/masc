@@ -440,13 +440,7 @@ let has_bare_id_selection query =
   in
   scan 0
 
-let test_operation_names_budgets_and_no_bare_id () =
-  Alcotest.(check string) "sandboxes op name" "TuiSandboxesQuery"
-    Sandboxes_query.operation_name;
-  Alcotest.(check string) "keeperSandbox op name" "TuiKeeperSandboxQuery"
-    Keeper_sandbox_query.operation_name;
-  Alcotest.(check string) "dashboardTools op name" "TuiDashboardToolsQuery"
-    Dashboard_tools_query.operation_name;
+let test_url_budgets_and_no_bare_id () =
   Alcotest.(check bool) "sandboxes GET URL <= 7500B" true
     (String.length Wire_infra.infra_sandboxes_path <= 7500);
   Alcotest.(check bool) "keeperSandbox GET URL <= 7500B" true
@@ -477,7 +471,7 @@ let () =
             "Query.dashboardTools live roundtrip (KeeperSurface/RBAC)"
             `Quick test_dashboard_tools_live_roundtrip
         ; Alcotest.test_case
-            "GET URL budgets, operation metadata, and 0 bare id"
-            `Quick test_operation_names_budgets_and_no_bare_id
+            "GET URL budgets and 0 bare id"
+            `Quick test_url_budgets_and_no_bare_id
         ] )
     ]

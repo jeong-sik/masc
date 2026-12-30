@@ -37,13 +37,9 @@ val measure_facts_budget :
 (** The Librarian prompt shows this measurement and the commit evaluates it, so
     the two cannot disagree about one set of facts and source lines. *)
 
-(** Multiplier applied to [maximum_bytes] to compute the emergency hard
-    backstop enforced ONLY when the Librarian molt receiver is uninstalled or
-    in [Stopped _] state ([4], i.e. 2 MiB for the default 512 KiB soft
-    threshold). *)
-val hard_backstop_multiplier : int
-
-(** Overflow-safe emergency hard backstop in bytes ([maximum_bytes * 4]). *)
+(** Overflow-safe emergency hard backstop in bytes ([maximum_bytes * 4], i.e.
+    2 MiB for the default 512 KiB soft threshold). Enforced ONLY when the
+    Librarian molt receiver is uninstalled or in [Stopped _] state. *)
 val hard_backstop_bytes : maximum_bytes:int -> int
 
 (** Why the emergency hard backstop engaged on a growing commit past

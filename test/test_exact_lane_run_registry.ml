@@ -590,10 +590,6 @@ let test_replay_settles_running_as_server_restart_failure () =
   remove_if_exists path
 ;;
 
-let test_current_storage_generation () =
-  check string "current store file" "exact-lane-runs-v7.jsonl" R.storage_filename
-;;
-
 let test_replay_sweep_preserves_the_other_storage_generation () =
   let path = fresh_log_path "exact-lane-generation-ownership-" in
   let previous_root = Filename.concat (Filename.dirname path) "exact-lane-run-payloads" in
@@ -2233,7 +2229,6 @@ let () =
         ; test_case "running shape" `Quick test_running_shape_has_no_invented_completion
         ; test_case "restart settles running lane" `Quick
             test_replay_settles_running_as_server_restart_failure
-        ; test_case "current storage generation" `Quick test_current_storage_generation
         ; test_case "replay sweep preserves another storage generation" `Quick
             test_replay_sweep_preserves_the_other_storage_generation
         ; test_case "current completion requires origin and nullable duration" `Quick

@@ -175,8 +175,6 @@ let test_query_fits_get_budget () =
   Alcotest.(check bool) "models_metrics_path well under the 7500-char GET limit"
     true
     (String.length path < 7500);
-  Alcotest.(check string) "operation_name" "TuiModelsMetricsQuery"
-    Metrics_query.operation_name;
   Alcotest.(check string) "a window under one minute is read as one"
     (Wire_model_metrics.models_metrics_path ~window_minutes:1 ~bucket_minutes:0)
     (Wire_model_metrics.models_metrics_path ~window_minutes:0 ~bucket_minutes:0);

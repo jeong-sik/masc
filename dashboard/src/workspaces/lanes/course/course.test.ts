@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { parse } from 'smol-toml'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as clipboard from '../../../components/common/copyable-code'
 import { authSession, resetAuthStateForTests } from '../../../core/auth'
 import { inJack } from '../../../lib/patchbay-address'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from '../../../patchbay/patchbay-drafts'
@@ -308,6 +309,83 @@ describe('Patchbay course', () => {
     expect(page.queryByRole('link', { name: /대형 계약 동시 검토/ })).toBeNull()
     fireEvent.click(page.getByRole('button', { name: /모듈 지도/ }))
     expect((page.getByLabelText('역할 분리 구현 가정') as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('compares the same module across jobs and keeps installation and integration visible after planning every extension', async () => {
+    const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    const page = mount()
+    const click = (name: RegExp) => fireEvent.click(page.getByRole('button', { name }))
+    click(/모듈 지도/)
+    click(/업무를 골라 비교/)
+    for (const id of ['01', '47', '55', '64']) {
+      fireEvent.change(page.getByTestId('recipe-search'), { target: { value: id } })
+      fireEvent.click(page.getByRole('checkbox', { name: new RegExp('^' + id + ' .* 비교$') }))
+    }
+    click(/모듈 비교/)
+    const tally = () => page.getByRole('status', { name: '선택 업무 집계' }).dataset
+    const missing = (id: string) => page.container.querySelector<HTMLElement>(`[data-job="${id}"]`)?.dataset.missing
+    expect(tally()).toMatchObject({ jobs: '4', pending: '3', covered: '2' })
+    expect(missing('01')).toBe('3')
+    expect(missing('47')).toBe('2')
+    expect(missing('55')).toBe('0')
+    expect(missing('64')).toBe('0')
+    fireEvent.click(page.getByLabelText('역할 분리 구현 가정'))
+    expect(missing('01')).toBe('2')
+    expect(missing('47')).toBe('1')
+    fireEvent.click(page.getByLabelText('결과 대조 구현 가정'))
+    expect(tally()).toMatchObject({ pending: '1', covered: '3' })
+    expect(missing('47')).toBe('0')
+    fireEvent.click(page.getByLabelText('결재선 구현 가정'))
+    expect(tally()).toMatchObject({ pending: '0', covered: '4' })
+    expect(page.getByRole('region', { name: '선택 설치' })).toBeTruthy()
+    expect(page.getByRole('region', { name: '외부 연동' })).toBeTruthy()
+    expect(page.getByRole('region', { name: '별도 설정' })).toBeTruthy()
+    follow(page.getByRole('link', { name: /이체 결과가 불명/ }))
+    expect(currentRoute.value.query.lesson).toBe('47')
+    follow(page.getByRole('link', { name: '강좌 목록으로' }))
+    expect(document.activeElement).toBe(page.getByRole('link', { name: /이체 결과가 불명/ }))
+    expect(tally()).toMatchObject({ pending: '0', covered: '4' })
+    click(/^01 .* 선택 해제/)
+    expect(page.queryByRole('region', { name: '선택 설치' })).toBeNull()
+    expect(page.queryByLabelText('결재선 구현 가정')).toBeNull()
+    expect(document.activeElement).toBe(page.getByRole('button', { name: /^47 .* 선택 해제/ }))
+    await act(async () => { click(/비교 결과 복사/) })
+    const copied = copy.mock.calls[0]![0]
+    expect(copied).toContain(recipes.find(r => r.id === '47')!.title)
+    expect(copied).not.toContain(recipes.find(r => r.id === '01')!.title)
+    expect(copied).not.toContain('결재선')
+    click(/선택 해제하고 전체/)
+    expect((page.getByLabelText('결재선 구현 가정') as HTMLInputElement).checked).toBe(true)
+    click(/추천 .*강/)
+    expect((page.getByRole('progressbar') as HTMLProgressElement).value).toBe(0)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('selects or releases only the matching jobs, including a partial selection, and never loses a hidden job', () => {
+    const page = mount()
+    const click = (name: RegExp) => fireEvent.click(page.getByRole('button', { name }))
+    click(/업무별 실습/)
+    const all = () => page.getByRole('checkbox', { name: '검색 결과 전체 선택' }) as HTMLInputElement
+    const search = (value: string) => fireEvent.change(page.getByTestId('recipe-search'), { target: { value } })
+    search('47 이체')
+    fireEvent.click(all())
+    search('')
+    fireEvent.change(page.getByLabelText('참고 자료'), { target: { value: 'research' } })
+    fireEvent.click(page.getByRole('checkbox', { name: /^64 .* 비교$/ }))
+    expect(all().indeterminate).toBe(true)
+    fireEvent.click(all())
+    expect(all().checked).toBe(true)
+    fireEvent.click(all())
+    expect(all().checked).toBe(false)
+    search('no-matching-job')
+    expect(all().disabled).toBe(true)
+    click(/모듈 비교/)
+    expect(page.getByRole('status', { name: '선택 업무 집계' }).dataset).toMatchObject({ jobs: '1', pending: '2' })
+    click(/^47 .* 선택 해제/)
+    expect(page.queryByRole('list', { name: '선택한 업무' })).toBeNull()
+    click(/업무별 실습/)
+    expect((page.getByRole('button', { name: /모듈 비교/ }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('builds a disabled exercise for every address and grades every recipient independently of the Switch input', () => {

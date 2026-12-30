@@ -1,0 +1,91 @@
+/* Keep the picker in the results column, beside the independent filters. */
+.pc-practice { min-width: 0; }
+.pc-course .pc-pick-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--pb-surface);
+  border-block: 1px solid var(--pb-hairline-strong);
+  padding: var(--sp-2);
+  font-variant-numeric: tabular-nums;
+}
+.pc-pick-bar strong { margin-inline-end: auto; }
+.pc-practice > small { display: block; margin-block: var(--sp-2); }
+.pc-pick-all {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: var(--mobile-touch-target-min, 44px);
+  cursor: pointer;
+}
+.pc-pick-row,
+.pc-job-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.pc-pick,
+.pc-assume {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  cursor: pointer;
+  border: 1px solid var(--pb-hairline-strong);
+  background-color: var(--pb-surface);
+  border-radius: var(--radius-md);
+  padding: var(--sp-2);
+}
+.pc-pick { flex-direction: column; justify-content: center; min-width: var(--mobile-touch-target-min, 44px); }
+.pc-course :is(.pc-pick, .pc-pick-all, .pc-assume) input[type="checkbox"] {
+  width: 1.1rem;
+  height: 1.1rem;
+  min-height: 0;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  appearance: auto;
+  accent-color: var(--pb-blue);
+  cursor: pointer;
+}
+.pc-course :is(.pc-pick, .pc-assume):is(:hover, :has(:checked)) {
+  background-color: var(--pb-in-tint);
+  color: var(--pb-ink);
+  border-color: var(--pb-blue);
+}
+.pc-course :is(.pc-pick, .pc-pick-all, .pc-assume):has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.pc-practice :is(a, input), .pc-requirements :is(a, button, input, summary) { scroll-margin-block-start: 6rem; }
+.pc-requirements .pc-box { overflow-wrap: anywhere; }
+.pc-requirements .pc-assume {
+  align-items: flex-start;
+  padding: var(--sp-3);
+  background: var(--pb-surface-subtle);
+}
+.pc-assume b { color: var(--pb-ink); font-size: var(--fs-14); }
+.pc-requirements summary small, .pc-assume small { display: block; margin-top: var(--sp-1); }
+.pc-assume .pc-last { color: var(--pb-blue); }
+.pc-job-list { list-style: none; padding: 0; }
+.pc-job-list li { padding-block: var(--sp-2); border-top: 1px solid var(--pb-hairline); }
+.pc-job-list a {
+  display: inline-flex;
+  align-items: center;
+  color: var(--pb-blue);
+  font-weight: 600;
+}
+.pc-job-list a:hover { text-decoration: underline; }
+.pc-job-list [data-missing="0"] p { color: var(--pb-green); }
+@container pb-recipes (width < 30rem) {
+  .pc-course .pc-pick-bar .pb-btn { font-size: var(--fs-13); padding-inline: var(--sp-2); flex: 0 1 auto; }
+  .pc-course .pc-pick-row > a {
+    grid-template-columns: 1.6em minmax(0, 1fr) auto;
+    padding-inline: var(--sp-2);
+    gap: var(--sp-1);
+  }
+}
+@media (forced-colors: active) {
+  :is(.pc-pick, .pc-assume):has(:checked) { border-color: Highlight; }
+}

@@ -9,6 +9,7 @@ import {
   keeperTabAddress,
   navigate,
   type KeeperEntityTab,
+  type KeeperSettingsSection,
   type ResolvedRoute,
 } from '../../routes/router'
 import { KeeperSegmentBar } from '../../shell/keeper-segment-bar'
@@ -57,7 +58,7 @@ export function KeeperDetailTabs({ activeTab, query, onSelectTab, panelId }: Det
         `)}
       </select>
       <${KeeperSegmentBar} className="kp-l2-bar" tab=${activeTab} query=${query}
-        onSelect=${(tab: KeeperEntityTab, next?: 'connections') => {
+        onSelect=${(tab: KeeperEntityTab, next?: KeeperSettingsSection) => {
           const live = currentRoute.peek()
           if (live.workspace === 'keepers' && live.entityId) navigate(keeperTabAddress(live.entityId, live.query, tab, next))
           else onSelectTab(tab)

@@ -2204,10 +2204,6 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
   font-size: var(--fs-12);
 }
 
-.ap-service-picker [role="status"]:empty {
-  position: absolute;
-}
-
 .ap-oauth-form .ap-field {
   min-width: 0;
 }

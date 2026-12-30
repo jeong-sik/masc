@@ -443,7 +443,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
         </ul>
         <${CommandGuide} expanded=${observed?.length === 0 && presets.length === 0} />
         <p className="storage-note">
-          Keeper 한 명만 쓸 클라우드 계정은 그 <a href=${`#${ROUTE.keepers}`}>Keeper</a>의 설정 「${resolveCopy(KEEPER_SEGMENT_COPY.connections)}」에서 연결합니다.
+          Keeper 한 명만 쓸 클라우드 계정은 그 <a href=${`#${ROUTE.keepers}`}>Keeper</a>의 설정 「${resolveCopy(KEEPER_SEGMENT_COPY.services)}」에서 연결합니다.
         </p>
       </section>
     </div>

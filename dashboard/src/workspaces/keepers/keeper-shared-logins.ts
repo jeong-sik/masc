@@ -7,7 +7,6 @@
  */
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type SyntheticEvent } from 'react'
-import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { deleteSharedLogin, shareKeeperLogin } from '../../core/keeper-login-sharing'
 import { whyNotRevoked } from '../../core/keeper-oauth-flow'
 import { sharingProblem } from '../../core/shared-login-change'
@@ -15,7 +14,6 @@ import { formatTimestampKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
-import { pushShellToast } from '../../shell/shell-state'
 import { RevokeChoice } from './keeper-identity-accounts'
 import { KeeperSharePicker, chosenForLogin, useShareChoices } from './keeper-share-picker'
 import type { KeeperAttachedProvider, SharedLogin } from './types'
@@ -99,14 +97,17 @@ export interface SharedLoginsProps {
   readonly prov: KeeperAttachedProvider
   readonly keeper: string
   readonly canChange: boolean
-  /** Asked again in the click, since the session may have changed since the draw. */
-  readonly mayChange: () => boolean
+  readonly busy: boolean
+  readonly runChange: (send: () => Promise<SharedLoginOutcome>) => Promise<SharedLoginOutcome | undefined>
   /** The account of this Keeper's own login that is to be shared, while its form is open. */
   readonly sharingOwn: string | null
   readonly onCloseSharingOwn: () => void
-  /** Shown where the card shows its failures; `null` clears it. */
-  readonly onProblem: (problem: string | null) => void
-  readonly onChanged: () => void
+}
+
+export interface SharedLoginOutcome {
+  readonly problem: string | null
+  readonly close?: 'open' | 'own'
+  readonly toast?: string
 }
 
 type Open =
@@ -114,11 +115,9 @@ type Open =
   | { readonly kind: 'delete'; readonly account: string }
 
 export function SharedLogins(props: SharedLoginsProps): ReactElement | null {
-  const { prov, keeper, canChange, sharingOwn } = props
+  const { prov, keeper, canChange, sharingOwn, busy } = props
   const [open, setOpen] = useState<Open | null>(null)
   const [revoke, setRevoke] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const busyRef = useRef(false)
   const mounted = useRef(true)
   const headingId = useId()
   useEffect(() => {
@@ -126,26 +125,9 @@ export function SharedLogins(props: SharedLoginsProps): ReactElement | null {
     return () => { mounted.current = false }
   }, [])
 
-  // [send] runs inside the click. Its outcome is told only to the screen and session that asked.
-  const change = async (
-    send: () => Promise<{ readonly problem: string | null; readonly close?: 'open' | 'own'; readonly toast?: string }>,
-  ) => {
-    if (busyRef.current || !props.mayChange()) return
-    const epoch = currentSessionEpoch()
-    busyRef.current = true
-    setBusy(true)
-    try {
-      const outcome = await send()
-      if (!mounted.current || !isEpochCurrent(epoch)) return
-      if (outcome.close === 'open') setOpen(null)
-      else if (outcome.close === 'own') props.onCloseSharingOwn()
-      if (outcome.toast !== undefined) pushShellToast(outcome.toast, 'success')
-      props.onProblem(outcome.problem)
-      props.onChanged()
-    } finally {
-      busyRef.current = false
-      if (mounted.current) setBusy(false)
-    }
+  const change = async (send: () => Promise<SharedLoginOutcome>) => {
+    const outcome = await props.runChange(send)
+    if (outcome?.close === 'open' && mounted.current) setOpen(null)
   }
 
   const give = (account: string, keepers: readonly string[], owner?: string) => change(async () => {
@@ -285,7 +267,7 @@ export function SharedLogins(props: SharedLoginsProps): ReactElement | null {
               event.preventDefault()
               event.stopPropagation()
               event.nativeEvent.stopPropagation()
-              if (busyRef.current || busy) return
+              if (busy) return
               setOpen(null)
             }}
           >

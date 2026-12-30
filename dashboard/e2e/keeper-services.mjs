@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict'
+import { keeperPath } from '../src/routes/paths.ts'
+import { resizeDashboard } from './theme-inspection.mjs'
+
+const keeper = 'dawn'
+
+function service(provider, provider_label, accounts = [], rest = {}) {
+  const held = accounts.find(account => account.account === 'default')
+  return {
+    provider, provider_label, accounts, attached: held !== undefined, enabled: true,
+    tools: Array.from({ length: held?.tool_count ?? 0 }, (_, i) => `${provider}_tool_${i + 1}`),
+    several_accounts: true, login_kept_here: true, apps: [], shared_logins: [], ...rest,
+  }
+}
+
+const account = (name, tool_count, rest = {}) => ({ account: name, tool_count, discovered_at: 1, ...rest })
+
+const providers = [
+  service('github', 'GitHub', [account('default', 43)], { login_kept_here: false, gh_hostname: 'github.com' }),
+  service('googlecalendar', 'Google Calendar', [account('default', 9), account('work', 9, { login_ended_at: 1 })]),
+  service('googledocs', 'Google Docs', [account('default', 6)], { enabled: false }),
+  service('linear', 'Linear', [account('default', 38)]),
+  service('slack', 'Slack', [account('default', 12)], { mcp_url: 'https://mcp.slack.com/mcp' }),
+  ...[['notion', 'Notion'], ['jira', 'Jira'], ['figma', 'Figma'], ['sentry', 'Sentry'], ['datadog', 'Datadog'],
+    ['stripe', 'Stripe'], ['asana', 'Asana'], ['airtable', 'Airtable'], ['hubspot', 'HubSpot'], ['vercel', 'Vercel']]
+    .map(([id, label]) => service(id, label)),
+]
+
+/** What the messenger and secret screens of the same Keeper read. */
+const otherReads = {
+  [`/api/v1/keepers/${keeper}/webhooks`]: { keeper, complete: true, connections: [] },
+  [`/api/v1/keepers/${keeper}/composite`]: { secret_projection: { error: null, saved_env: [] } },
+  '/api/v1/auth/keepers/slack-guests': {
+    owner: { state: 'active', team_id: 'T0EXAMPLE', slack_user_id: 'U0OWNER' },
+    grants: [
+      { grant_id: 'guest-1', team_id: 'T0EXAMPLE', slack_user_id: 'U0GUEST1', display_name: '김손님', revocation_pending: false },
+      { grant_id: 'guest-2', team_id: 'T0PARTNER', slack_user_id: 'U0GUEST2', display_name: null, revocation_pending: false },
+    ],
+    invitations: [],
+    guest_path: { state: 'open', patch_id: 'guests', mention_list: false, asks: [], reviewed: true },
+  },
+}
+
+/** What a pane or a row cuts off sideways, and the names that end in an ellipsis are not that. */
+const cutOff = pane => pane.evaluate(node => [node, ...node.querySelectorAll('button, a, summary, h4, p, li')]
+  .filter(el => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline')
+  .map(el => el.className || el.tagName))
+
+/** The services of a Keeper: a list beside the one that is picked, each scrolling in the window's own height. */
+export async function checkKeeperServices({ page, origin, size, capture }) {
+  const phone = size === 'phone'
+  await page.route(url => url.origin === origin && url.pathname === '/api/v1/keepers/oauth/attached-tools',
+    route => route.fulfill({ json: { keeper, providers } }))
+  for (const [path, json] of Object.entries(otherReads)) {
+    await page.route(url => url.origin === origin && url.pathname === path, route => route.fulfill({ json }))
+  }
+  await page.goto(`${origin}/dashboard/#${keeperPath(keeper, 'config')}?section=services`)
+  const list = page.getByRole('region', { name: '서비스 목록' })
+  const detail = page.getByRole('region', { name: '서비스 설정' })
+  const linear = list.getByRole('button', { name: /^Linear/ })
+  await linear.waitFor()
+  await capture(page, size + '-keeper-services')
+  // The one that needs a person is open beside the list, and a phone starts with the list.
+  assert.equal(await detail.isVisible(), !phone)
+  assert.deepEqual(await cutOff(list), [])
+  const rows = await list.locator('[data-standing]').evaluateAll(all => all.map(row => row.getBoundingClientRect().height))
+  assert.equal(rows.length, 5)
+  if (!phone) {
+    assert(rows.every(height => height <= 34), 'Each service takes one line: ' + rows)
+    assert.deepEqual(await list.locator('.ap-service-name').evaluateAll(names =>
+      names.filter(name => name.scrollWidth > name.clientWidth).map(name => name.textContent)), [], 'Names are read in full')
+    const bottom = await detail.evaluate(node => node.getBoundingClientRect().bottom)
+    assert(bottom <= page.viewportSize().height, 'The panes end inside the window')
+    await detail.getByRole('group', { name: 'Google Calendar' }).waitFor()
+  }
+
+  await linear.click()
+  await detail.getByRole('group', { name: 'Linear' }).waitFor()
+  await detail.getByText('도구 38개 이름 보기').click()
+  await detail.getByText('linear_tool_38', { exact: true }).scrollIntoViewIfNeeded()
+  assert.deepEqual(await cutOff(detail), [])
+  await capture(page, size + '-keeper-service-tools')
+  if (phone) await page.getByRole('button', { name: '서비스 목록', exact: true }).click()
+
+  await list.getByRole('button', { name: /서비스 추가/ }).click()
+  const offered = detail.getByRole('list', { name: '추가할 서비스' })
+  await offered.getByRole('button', { name: 'Notion' }).waitFor()
+  assert.equal(await detail.getByRole('searchbox').evaluate(input => input === document.activeElement), !phone,
+    'A phone does not raise its keyboard over the services')
+  await capture(page, size + '-keeper-service-add')
+  await offered.getByRole('button', { name: 'Notion' }).click()
+  await detail.getByRole('button', { name: 'Notion 앱 설정' }).click()
+  await detail.getByRole('form', { name: 'Notion 앱 설정' }).waitFor()
+  assert.deepEqual(await cutOff(detail), [])
+  await capture(page, size + '-keeper-service-app')
+
+  for (const section of ['connections', 'secrets']) {
+    await page.getByTestId(`keeper-l2-${section}`).filter({ visible: true }).click()
+    await page.locator('.kp-config-connections:not(.kp-services) .kp-card').first().waitFor()
+    await capture(page, `${size}-keeper-${section}`)
+  }
+  // A change that the server refuses is told over the list too, where the service is out of sight on a phone.
+  await page.route(url => url.origin === origin && url.pathname === `/api/v1/keepers/${keeper}/identity-switch`,
+    route => route.fulfill({ status: 400, json: { error: { message: 'Linear is busy' } } }))
+  await page.getByTestId('keeper-l2-services').filter({ visible: true }).click()
+  // The one that was looked at last is still open, and on a phone its list comes first.
+  if (phone) await linear.waitFor()
+  else await detail.getByRole('group', { name: 'Notion' }).waitFor()
+  await linear.click()
+  if (phone) {
+    const { height } = await detail.getByRole('switch', { name: 'Linear 사용' }).boundingBox()
+    assert(height >= 44, 'The switch is as tall as a thumb: ' + height)
+  }
+  await detail.getByRole('switch', { name: 'Linear 사용' }).click()
+  if (phone) await page.getByRole('button', { name: '서비스 목록', exact: true }).click()
+  await list.waitFor()
+  await page.getByRole('alert').filter({ hasText: 'Linear is busy' }).waitFor()
+  await capture(page, size + '-keeper-services-refused')
+  if (phone) return
+  // A smaller window, where the list and the service may take turns.
+  await resizeDashboard(page, { width: 1180, height: 760 })
+  await page.evaluate(path => { location.hash = path }, `${keeperPath(keeper, 'config')}?section=oauth&provider=github`)
+  await detail.getByRole('group', { name: 'GitHub' }).waitFor()
+  assert.deepEqual(await cutOff(detail), [])
+  await capture(page, size + '-keeper-services-small-window')
+}

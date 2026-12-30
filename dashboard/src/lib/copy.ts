@@ -126,7 +126,9 @@ export const KEEPER_SEGMENT_COPY = Object.freeze({
   files: { ko: '파일', en: 'Files' },
   prompt: { ko: '받은 프롬프트', en: 'Received Prompts' },
   config: { ko: '모델 · 지시문 · 샌드박스 · 예약', en: 'Model, Instructions, Sandbox & Schedules' },
-  connections: { ko: '메신저 · 서비스 · 시크릿', en: 'Messengers, Services & Secrets' },
+  connections: { ko: '메신저 · 웹훅', en: 'Messengers & Webhooks' },
+  services: { ko: '서비스', en: 'Services' },
+  secrets: { ko: '시크릿', en: 'Secrets' },
 } as const satisfies Record<string, BilingualCopy>)
 
 export const NAV_ACCESS_COPY = Object.freeze({

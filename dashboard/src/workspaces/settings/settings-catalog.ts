@@ -124,8 +124,8 @@ export const SETTINGS_PAGES = [
       { id: 'hidden', title: { ko: '대화와 도구 결과에서 가리는 것', en: 'What chat and tool results hide' }, holds: ['turn.redact_account_names'] },
       { id: 'one-password', title: { ko: '1Password에서 시크릿 읽기', en: 'Reading secrets from 1Password' }, holds: ['one_password'] },
       { id: 'service-login', title: { ko: 'Keeper가 쓸 서비스에 로그인', en: 'Signing in to services a Keeper uses' }, note: {
-        ko: '로그인은 각 Keeper 설정의 「이 Keeper가 쓰는 서비스」에서 합니다.',
-        en: 'Sign in under the services listed in the settings of each Keeper.',
+        ko: '로그인은 각 Keeper 설정의 「서비스」 탭에서 합니다.',
+        en: 'Sign in on the Services tab in the settings of each Keeper.',
       }, holds: ['keeper_oauth.login_window_sec', 'keeper_oauth.request_timeout_sec'], closed: true },
       { id: 'changes', title: { ko: '접근 권한이 바뀐 기록', en: 'Changes to who may do what' }, holds: ['dashboard.access_change_ring_entries'], closed: true },
     ],

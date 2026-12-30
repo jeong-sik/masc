@@ -1,10 +1,13 @@
 /** The environment variables a Keeper's commands get: the names that are saved, each with its own delete, and one form that saves another. */
 
-import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { ConfirmButton } from '../../components/primitives/confirm-button'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { isMoot } from '../../core/transport'
 import { html } from '../../lib/html'
+import { isSubmitEnter } from '../../lib/keyboard'
 import { readFailureMessage } from '../../lib/read-failure'
+import { pushShellToast } from '../../shell/shell-state'
 import {
   fetchKeeperSecretsApi,
   mutateKeeperSecretApi,
@@ -20,6 +23,9 @@ const LOST: Readonly<Record<SecretScope, string>> = {
   keeper: '지운 값은 되찾을 수 없습니다.',
   shared: '모든 Keeper에서 지웁니다. 지운 값은 되찾을 수 없습니다.',
 }
+
+/** By Keeper, the change that has no answer yet. The card goes with its tab, and the next one waits for the change. */
+const underWay = new Map<string, { readonly key: string; readonly answered: Promise<unknown> }>()
 
 const rowKey = ({ scope, name, source }: SavedSecret): string => `${source}:${scope}:${name}`
 
@@ -45,8 +51,13 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
   useEffect(() => {
     mountedRef.current = true
     const ctrl = new AbortController()
-    void fetchKeeperSecretsApi(keeperName, ctrl.signal).then((res) => {
+    const read = () => fetchKeeperSecretsApi(keeperName, ctrl.signal)
+    const before = underWay.get(keeperName)
+    if (before) setBusy(before.key)
+    // A read that overtakes the change lists the names from before it.
+    void (before ? before.answered.then(read) : read()).then((res) => {
       if (ctrl.signal.aborted) return
+      if (before) setBusy(null)
       if (res.ok) setSaved(res.value)
       else if (res.error.status === 404) setNeverRan(true)
       else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') setReadError(readFailureMessage(res.error))
@@ -61,9 +72,18 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
     const startEpoch = currentSessionEpoch()
     setBusy(key)
     setError(null)
+    const change = { key, answered: mutateKeeperSecretApi(keeperName, payload) }
+    underWay.set(keeperName, change)
     try {
-      const res = await mutateKeeperSecretApi(keeperName, payload)
-      if (!mountedRef.current || !isEpochCurrent(startEpoch) || !mayChange()) return false
+      const res = await change.answered
+      if (!isEpochCurrent(startEpoch) || !mayChange()) return false
+      if (!mountedRef.current) {
+        // The person went to another tab, and the line that says it went with the card.
+        if (!res.ok && !isMoot(res.error)) {
+          pushShellToast(`${keeperName} 시크릿 ${payload.name} ${payload.action === 'set_env' ? '저장' : '삭제'} 실패: ${res.error.message}`, 'error')
+        }
+        return false
+      }
       if (!res.ok) {
         setError(`${payload.name}: ${res.error.message}`)
         return false
@@ -72,6 +92,7 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
       setReadError(null)
       return true
     } finally {
+      if (underWay.get(keeperName) === change) underWay.delete(keeperName)
       if (mountedRef.current) setBusy(null)
     }
   }
@@ -126,7 +147,11 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
         `)}
       </ul>
     `}
-    <div className="kp-secret-fields">
+    <div className="kp-secret-fields" onKeyDown=${(event: KeyboardEvent) => {
+      if (!isSubmitEnter(event) || event.repeat || !(event.target instanceof HTMLInputElement)) return
+      event.preventDefault()
+      void save()
+    }}>
       <label className="ap-field">
         <span>이름</span>
         <input ref=${nameRef} type="text" className="kp-input mono" placeholder="ENV_VAR_NAME" readOnly=${busy !== null}
@@ -147,8 +172,6 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
           <option value="shared">${SCOPE_NAME.shared}</option>
         </select>
       </label>
-    </div>
-    <div className="kp-lifecycle-bar">
       <button type="button" className="btn-primary" aria-disabled=${busy !== null} onClick=${() => void save()}>
         ${busy === 'save' ? '저장 중…' : '시크릿 저장'}
       </button>

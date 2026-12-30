@@ -117,11 +117,12 @@ const providers = [
 
 describe('OAuthServiceList search', () => {
   it('finds a service when every typed word matches its name or one of its keywords', () => {
-    const view = render(html`<${OAuthServiceList} providers=${providers} />`)
+    const view = render(html`<${OAuthServiceList} providers=${providers} renderActions=${() => html`<button>연결</button>`} />`)
     const ui = within(view.container)
     fireEvent.click(ui.getByRole('button', { name: /서비스 추가/ }))
     const search = ui.getByRole('searchbox', { name: '추가할 서비스 검색' })
-    const shown = () => ui.queryAllByRole('group').map(row => row.getAttribute('aria-label'))
+    const shown = () => within(ui.getByRole('list', { name: '추가할 서비스' })).queryAllByRole('button')
+      .map(choice => choice.querySelector('.ap-service-name')?.textContent)
 
     fireEvent.input(search, { target: { value: '구글 캘린더' } })
     expect(shown()).toEqual(['Google Calendar'])
@@ -134,6 +135,16 @@ describe('OAuthServiceList search', () => {
 
     fireEvent.input(search, { target: { value: '구글 linear' } })
     expect(shown()).toEqual([])
+  })
+})
+
+describe('OAuthServiceList for a reader who cannot connect', () => {
+  it('opens a connected service and offers none to add', () => {
+    const connected = { provider: 'github', provider_label: 'GitHub', attached: true, tools: ['gh_pr_view'] }
+    const view = render(html`<${OAuthServiceList} providers=${[...providers, connected]} />`)
+    const ui = within(view.container)
+    expect(ui.queryByRole('button', { name: /서비스 추가/ })).toBeNull()
+    expect(within(ui.getByRole('group', { name: 'GitHub' })).getByText('gh_pr_view')).toBeTruthy()
   })
 })
 

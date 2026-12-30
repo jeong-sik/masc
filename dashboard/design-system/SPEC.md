@@ -361,7 +361,7 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 같
 | `Keeper Detail` | `기억` / `Memory` | — | `member` |
 | `Keeper Detail` | `작업 공간` / `Workspace` | `하는 일 · 실행 상태` / `Work & Status`, `파일` / `Files`, `받은 프롬프트` / `Received Prompts` | `member` |
 | `Keeper Detail` | `초상화 · Candle` / `Portrait & Candle` | — | `member` |
-| `Keeper Detail` | `설정` / `Settings` | `모델 · 지시문 · 샌드박스 · 예약` / `Model, Instructions, Sandbox & Schedules`, `메신저 · 서비스 · 시크릿` / `Messengers, Services & Secrets` (개인 Keeper에는 없음) | `member` |
+| `Keeper Detail` | `설정` / `Settings` | `모델 · 지시문 · 샌드박스 · 예약` / `Model, Instructions, Sandbox & Schedules`, `메신저 · 웹훅` / `Messengers & Webhooks`, `서비스` / `Services`, `시크릿` / `Secrets` (뒤의 셋은 개인 Keeper에는 없음) | `member` |
 
 ### 7.2 Common Actions & States
 

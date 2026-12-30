@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { decodeSharedLoginChange, sharingProblem } from '../../core/shared-login-change'
 import { html } from '../../lib/html'
-import { dismissShellToast, shellToasts } from '../../shell/shell-state'
+import { dismissShellToast, pushShellToast, shellToasts } from '../../shell/shell-state'
 import { AddIdentityAccount } from './keeper-identity-accounts'
 import { SharedLogins, canShareOwnLogin, sharedLoginUsedBy, type SharedLoginsProps } from './keeper-shared-logins'
 import type { KeeperAttachedProvider, SharedLogin } from './types'
@@ -69,10 +69,18 @@ function show(prov: KeeperAttachedProvider, over: Partial<SharedLoginsProps> = {
   const onProblem = vi.fn()
   const onChanged = vi.fn()
   const onCloseSharingOwn = vi.fn()
+  const runChange: SharedLoginsProps['runChange'] = async send => {
+    const outcome = await send()
+    if (outcome.close === 'own') onCloseSharingOwn()
+    if (outcome.toast !== undefined) pushShellToast(outcome.toast, 'success')
+    onProblem(outcome.problem)
+    onChanged()
+    return outcome
+  }
   const view = render(html`
     <${SharedLogins}
-      prov=${prov} keeper="alpha" canChange=${true} mayChange=${() => true} sharingOwn=${null}
-      onCloseSharingOwn=${onCloseSharingOwn} onProblem=${onProblem} onChanged=${onChanged} ...${over}
+      prov=${prov} keeper="alpha" canChange=${true} busy=${false} sharingOwn=${null}
+      onCloseSharingOwn=${onCloseSharingOwn} runChange=${runChange} ...${over}
     />
   `)
   return { view, onProblem, onChanged, onCloseSharingOwn }
@@ -192,6 +200,17 @@ describe('SharedLogins', () => {
     await waitFor(() => expect(onProblem).toHaveBeenCalled())
     for (const told of ['gamma', 'disk full']) expect(lastTold(onProblem)).toContain(told)
     expect(shellToasts.value).toEqual([])
+  })
+
+  it.each([false, true])('handles Escape in the deletion confirmation when busy is %s', busy => {
+    const { writes } = serve()
+    const { view } = show(gmail({ shared_logins: [known('default', ['alpha'])] }), { busy })
+    fireEvent.click(view.getByRole('button', { name: 'Gmail 로그인 지우기' }))
+    const name = 'Gmail 로그인 지우기 확인'
+    fireEvent.keyDown(view.getByRole('group', { name }), { key: 'Escape' })
+
+    expect(view.queryByRole('group', { name }) !== null).toBe(busy)
+    expect(writes).toEqual([])
   })
 
   it('names the Keepers a deletion cuts off, and asks the service to revoke only when chosen', async () => {

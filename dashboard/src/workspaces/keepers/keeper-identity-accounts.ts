@@ -174,10 +174,18 @@ export function RevokeChoice({ providerLabel, checked, onChange, when = '해제�
       </label>
       ${checked
         ? html`<span id=${hintId} className="kp-identity-account-problem">같은 앱으로 로그인한 다른 Keeper도 끊길 수 있습니다.</span>`
-        : html`<span id=${hintId} className="kp-identity-account-note">고르지 않으면 서비스에는 로그인이 남습니다. 완전히 끊으려면 서비스의 계정 설정에서 끊으세요.</span>`}
+        : html`<span id=${hintId} className="kp-identity-account-note">고르지 않으면 서비스에는 로그인이 남습니다.</span>`}
       ${limit !== undefined && html`<span className="kp-identity-account-note">${limit}</span>`}
     </div>
   `
+}
+
+/** What was typed in the form of an account. */
+export interface AccountDraft {
+  readonly name: string
+  readonly shares: boolean
+  readonly chosen: ReadonlySet<string>
+  readonly registration?: string
 }
 
 export interface AddIdentityAccountProps {
@@ -207,6 +215,9 @@ export interface AddIdentityAccountProps {
    */
   readonly onLogin: (account: string, registrationName?: string, shareWith?: readonly string[]) => void
   readonly onCancel: () => void
+  /** What the form starts with, when it was typed before another service was shown. */
+  readonly draft?: AccountDraft
+  readonly onDraft?: (draft: AccountDraft) => void
 }
 
 /** Names with an app of their own that the Keeper does not hold yet: the accounts an operator readied for a login. */
@@ -243,13 +254,15 @@ export function keeperLoginOptions(provider: KeeperAttachedProvider) {
   return { held, setup, readied, editAccount, promptSetup, consentNeeded, form }
 }
 
-export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps = [], appsProblem, registrationNames = [], sharedBy, sharing, onLogin, onCancel }: AddIdentityAccountProps): ReactElement {
-  const [name, setName] = useState(sharing?.startWith ?? '')
-  const [shares, setShares] = useState(sharing?.startWith !== undefined)
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
+export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps = [], appsProblem, registrationNames = [], sharedBy, sharing, onLogin, onCancel, draft, onDraft }: AddIdentityAccountProps): ReactElement {
+  const [name, setName] = useState(draft?.name ?? sharing?.startWith ?? '')
+  const [shares, setShares] = useState(draft?.shares ?? sharing?.startWith !== undefined)
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(() => draft?.chosen ?? new Set())
   const input = useRef<HTMLInputElement>(null)
-  // The form opens where its button asked for it; the name is the first thing to type.
-  useEffect(() => { input.current?.focus() }, [])
+  // The form opens where its button asked for it; the name is the first thing to type. One that is drawn again
+  // with its text was not asked for now, and leaves the focus on the service that was picked.
+  const isNew = useRef(draft === undefined)
+  useEffect(() => { if (isNew.current) input.current?.focus() }, [])
   const [problem, setProblem] = useState<string | null>(null)
   // The login was asked for while the choice of Keepers did not stand: why not is said until it does.
   const [askedToShare, setAskedToShare] = useState(false)
@@ -267,7 +280,12 @@ export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps 
   const heldNote: 'held' | 'unknown' | null =
     !named ? null : held.includes(typed) ? 'held' : heldProblem !== undefined ? 'unknown' : null
   const heldUsers = heldNote === 'held' ? sharedBy?.(typed) ?? null : null
-  const registration = useRegistrationChoice(registrationNames, loginApp(apps, typed, appsProblem))
+  const registration = useRegistrationChoice(registrationNames, loginApp(apps, typed, appsProblem), draft?.registration)
+  const keep = useRef(onDraft)
+  keep.current = onDraft
+  useEffect(() => {
+    keep.current?.({ name, shares, chosen, registration: registration.selected })
+  }, [name, shares, chosen, registration.selected])
   const appNote = named && !registration.selected ? appNoteFor(apps, typed, appsProblem) : null
   const noted = heldNote !== null || appNote !== null
   const read = useShareChoices(sharing?.provider ?? '', sharing !== undefined && shares && named ? typed : null)

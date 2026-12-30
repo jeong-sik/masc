@@ -157,10 +157,41 @@
   align-items: start;
 }
 
-/* A Person Keeper has one side of it. */
+/* One column where the Keeper has no people to list, and for the secrets. */
 .kp-config-connections:not(.kp-grid-2) {
   display: grid;
   gap: var(--sp-3);
+}
+
+/* Many small acts stand beside each other here, and a phone keeps its own size for them. */
+.ap-shell:not([data-mobile="true"]) .kp-config-connections :is(.btn-primary, .btn-ghost, .btn-subtle, .kp-btn-danger) {
+  min-height: var(--ctrl-h-sm, 26px);
+  padding: var(--sp-0) var(--sp-2);
+  font-size: var(--fs-12);
+}
+
+.kp-config-connections.kp-services {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-2);
+}
+
+/* The list and the service each scroll in the height that is left. A window too short for them scrolls the page. */
+.ap-shell:not([data-mobile="true"]) .kp-services {
+  flex: 1 0 22rem;
+  min-height: 22rem;
+}
+
+.ap-shell:not([data-mobile="true"]) .kp-services > .md-container {
+  display: grid;
+  flex: 1 1 0;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  height: auto;
+}
+
+.ap-shell:not([data-mobile="true"]) .kp-services > .md-container > .md-split {
+  height: auto;
 }
 
 .kp-connect-side {
@@ -168,13 +199,6 @@
   flex-direction: column;
   gap: var(--sp-3);
   min-width: 0;
-}
-
-.kp-connect-side > h3 {
-  margin: 0;
-  font-size: var(--fs-14);
-  font-weight: 600;
-  color: var(--fg-1);
 }
 
 .kp-config-connections .kp-card {
@@ -232,6 +256,12 @@
   min-width: 0;
 }
 
+/* The save ends the line of the fields, level with their boxes. */
+.kp-secret-fields > button {
+  align-self: end;
+  justify-self: start;
+}
+
 .kp-slack-bot,
 .kp-slack-bot-app,
 .kp-slack-bot-form {
@@ -287,10 +317,6 @@
   padding-left: var(--sp-4);
   font-size: var(--fs-12);
   color: var(--fg-3);
-}
-
-.kp-config-connections :is(.ap-disclosure-trigger, .ap-disclosure-body) {
-  padding-inline: var(--sp-2);
 }
 
 @media (forced-colors: active) {

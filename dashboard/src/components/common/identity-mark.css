@@ -28,6 +28,27 @@
   line-height: 1;
 }
 
+.identity-mark-brand {
+  --identity-tile: calc(var(--identity-mark-size, 14px) + var(--sp-2));
+  width: var(--identity-tile);
+  height: var(--identity-tile);
+  padding: var(--sp-1);
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklch, currentColor 16%, transparent);
+  color: var(--identity-ink, var(--fg-2));
+}
+
+/* The tile is the letter's frame. */
+.identity-mark-brand > .identity-mark-monogram {
+  border: 0;
+  font-size: var(--fs-12);
+  font-weight: 700;
+}
+
+.identity-mark-brand[data-provider="slack"] {
+  padding: 0;
+}
+
 /* A service's name with its mark in front, in a list of services. */
 .identity-named {
   --identity-mark-size: 14px;

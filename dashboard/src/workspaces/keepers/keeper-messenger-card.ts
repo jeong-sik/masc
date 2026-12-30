@@ -166,7 +166,7 @@ export function KeeperMessengerCard({ keeperName, slackBot = null }: KeeperMesse
                     >
                       <div>
                         <div className="identity-named">
-                          <${IdentityMark} providerId=${ch.connectorId} providerLabel=${ch.displayName} />
+                          <${IdentityMark} brand providerId=${ch.connectorId} providerLabel=${ch.displayName} />
                           <div className="ap-service-name">${ch.displayName}</div>
                           <${ChannelConnectionPill} state=${ch.connection} />
                         </div>

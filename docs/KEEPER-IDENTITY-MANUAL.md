@@ -65,7 +65,7 @@ server with the dashboard. An older server rejects the account constraint.
 
 ## The ones that just work
 
-On the dashboard, open **Settings → Messengers, Services & Secrets** on the Keeper page
+On the dashboard, open **Settings → Services** on the Keeper page
 and press **Connect**.
 A new browser tab opens on the service's consent page. If it does not, the
 panel shows the link.
@@ -318,9 +318,9 @@ reads only. A saved account or a successful app login does not change the
 Keeper's tool permissions.
 
 1. On the target Keeper, `keeper_identity_link(provider="slack")` gives the
-   signed-in dashboard page with Slack at the top of **서비스 로그인**.
+   signed-in dashboard page with Slack opened under **서비스 로그인**.
    Only give out the dashboard link. An admin can also reach it through
-   **Keeper → 설정 → 메신저 · 서비스 · 시크릿 → 서비스 로그인 → 서비스 추가 → Slack**.
+   **Keeper → 설정 → 서비스 → 서비스 추가 → Slack**.
    If the default app is ready, choose **Keeper 연결** and authorize the
    intended Slack account. If an app is missing or needs repair, open
    **앱 설정**. When only named apps are ready, choose the **Keeper 연결**
@@ -393,7 +393,7 @@ This changes the shared registration. Choose **Keeper 연결** or
 
 **2. Google Workspace personal setup**
 
-1. Open the Keeper's **Settings → Messengers, Services & Secrets** and select **App settings** on any
+1. Open the Keeper's **Settings → Services** and select **App settings** on any
    Google service. Choose the account alias first. Changing accounts clears the
    app fields.
 2. Open [Google personal setup](https://developers.google.com/workspace/guides/configure-mcp-servers)
@@ -926,9 +926,8 @@ or changing the filter does not run another search.
 
 A Keeper can hold more than one account of a service, each under a name of
 lowercase letters, digits and `-` (1–24 characters). The first login is the
-`default` account. To add another, open the Keeper's settings → the
-**서비스 로그인** card, press **계정 추가** on the service's row, name the account and
-press **로그인**. The name field offers first the names that have an app filed
+`default` account. To add another, open the Keeper's settings → **서비스**,
+pick the service, press **계정 추가**, name the account and press **로그인**. The name field offers first the names that have an app filed
 but no login yet. A typed name shows which app it logs in with; a name already
 held logs that account in again and replaces its connection. Google asks which
 account to sign in as. Once a service has
@@ -965,7 +964,7 @@ login of another Keeper ended, even for the same account. When several Keepers
 use one login, you log in once, and once again when it ends. Only the
 operator's Keepers can be chosen.
 
-In the dashboard this is under **서비스 로그인** in a Keeper's settings.
+In the dashboard this is with the service, under **서비스** in a Keeper's settings.
 
 - Press **같이 쓰기** and choose the Keepers. A group's name chooses all of its
   Keepers. A Keeper with its own login says that this one replaces it.

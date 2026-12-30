@@ -155,15 +155,18 @@ export function keeperNavGroupOf(tab: KeeperEntityTab): KeeperNavGroupDef {
   return KEEPER_NAV_GROUPS.find((group) => group.tabs.includes(tab)) ?? KEEPER_NAV_GROUPS[0]!
 }
 
-/** The second row under a group. `connections` is a section of the `config` tab. */
-export type KeeperSegment = 'work-sandbox' | 'files' | 'prompt' | 'config' | 'connections'
+/** A part of the `config` tab with a screen of its own, by the `section` its tab opens. */
+export type KeeperSettingsSection = 'connections' | 'services' | 'secrets'
+
+/** The second row under a group. */
+export type KeeperSegment = 'work-sandbox' | 'files' | 'prompt' | 'config' | KeeperSettingsSection
 
 const KEEPER_GROUP_SEGMENTS: Readonly<Record<KeeperNavGroupId, readonly KeeperSegment[]>> = Object.freeze({
   chat: [],
   memory: [],
   workspace: ['work-sandbox', 'files', 'prompt'],
   'portrait-candle': [],
-  settings: ['config', 'connections'],
+  settings: ['config', 'connections', 'services', 'secrets'],
 })
 
 /** Whether the address reads the roster of the person's own Keepers. */
@@ -176,10 +179,18 @@ export function keeperSegmentsOf(group: KeeperNavGroupId, query: ResolvedRoute['
   return group === 'settings' && isPersonalScope(query) ? [] : KEEPER_GROUP_SEGMENTS[group]
 }
 
-const CONNECTIONS_SECTIONS: ReadonlySet<string> = new Set(['connections', 'oauth', 'slack-bot'])
+/** `oauth` and `slack-bot` are links that also take the focus to their part of the screen. */
+const SETTINGS_SECTIONS: ReadonlyMap<string, KeeperSettingsSection> = new Map([
+  ['connections', 'connections'],
+  ['slack-bot', 'connections'],
+  ['services', 'services'],
+  ['oauth', 'services'],
+  ['secrets', 'secrets'],
+])
 
-export function isConnectionsSection(section: string | undefined): boolean {
-  return section !== undefined && CONNECTIONS_SECTIONS.has(section.trim().toLowerCase())
+/** The screen of the `config` tab that a `section` opens; null for the settings themselves. */
+export function keeperSettingsSectionOf(section: string | undefined): KeeperSettingsSection | null {
+  return section === undefined ? null : SETTINGS_SECTIONS.get(section.trim().toLowerCase()) ?? null
 }
 
 /** The second-row screen an address opens; a tab whose group has no second row has none. */
@@ -187,7 +198,7 @@ export function keeperSegmentOf(tab: KeeperEntityTab, query: ResolvedRoute['quer
   switch (tab) {
     case 'config':
       if (isPersonalScope(query)) return null
-      return isConnectionsSection(query.section) ? 'connections' : 'config'
+      return keeperSettingsSectionOf(query.section) ?? 'config'
     case 'work-sandbox':
     case 'files':
     case 'prompt':
@@ -823,7 +834,7 @@ export function keeperTabAddress(
   keeper: string,
   query: ResolvedRoute['query'],
   tab: KeeperEntityTab,
-  section?: 'connections',
+  section?: KeeperSettingsSection,
 ): string {
   const next: Record<string, string> = {}
   if (isPersonalScope(query)) next.scope = 'personal'

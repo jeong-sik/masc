@@ -19,8 +19,8 @@ interface LoginProps {
 
 /** Even the first name forces a new registration. Automatic login can use
  * a saved app or MASC's client metadata document without registering. */
-export function useRegistrationChoice(options: readonly string[], app: OAuthProviderApp | undefined) {
-  const [choice, setChoice] = useState<string>()
+export function useRegistrationChoice(options: readonly string[], app: OAuthProviderApp | undefined, initial?: string) {
+  const [choice, setChoice] = useState(initial)
   const selected = choice && options.includes(choice) ? choice : undefined
   useLayoutEffect(() => {
     if (selected !== choice) setChoice(undefined)
@@ -89,13 +89,19 @@ export interface OAuthClientDraft {
   readonly setup: OAuthClientSetup | null
 }
 
+/** Whether both forms save the same app: the services of a client group share one for each account. */
+export function isSameApp(a: OAuthClientDraft, b: OAuthClientDraft): boolean {
+  return (a.clientGroup ?? a.provider) === (b.clientGroup ?? b.provider) && a.account.trim() === b.account.trim()
+}
+
 export function emptyOAuthClientFields() {
   return { clientId: '', clientSecret: '', scopes: undefined }
 }
 
 // A reply can move a service between lists or remove the picker altogether.
 // Capture focus at reply time so navigating away during a request wins.
-export function useOAuthFocus(providers: readonly unknown[] | null, client: OAuthClientDraft | null) {
+/** [openForms] names the app forms that are open. A change of it is a form that opened or closed. */
+export function useOAuthFocus(providers: readonly unknown[] | null, openForms: string) {
   const heading = useRef<HTMLHeadingElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -113,24 +119,33 @@ export function useOAuthFocus(providers: readonly unknown[] | null, client: OAut
     }
   }, [providers])
 
+  const entering = useRef(false)
   const restore = useRef(false)
   useLayoutEffect(() => {
-    if (input.current) input.current.focus()
+    // A form that closed may leave another one in sight, whose reader is not to be moved to its first field.
+    if (entering.current) input.current?.focus()
     else if (restore.current) {
       const button = opener.current
-      if (document.activeElement === document.body) {
-        const target = button?.isConnected && !button.disabled ? button : heading.current
-        target?.focus()
-      }
+      const active = document.activeElement
+      const usable = button?.isConnected === true && !button.disabled
+      // The pane around the form may have taken the focus when the form went. The button in it is nearer.
+      if (active === document.body) (usable ? button : heading.current)?.focus()
+      else if (usable && active?.contains(button)) button.focus()
     }
+    entering.current = false
     restore.current = false
-  }, [client?.provider])
+  }, [openForms])
 
+  /** The button that opens a form: the form takes the focus, and the button has it back. */
+  const enter = (button: HTMLButtonElement | null) => {
+    opener.current = button
+    entering.current = true
+  }
   const restoreOnClose = () => { restore.current = true }
   const restoreAfterSave = () => {
     if (input.current?.form?.contains(document.activeElement)) restoreOnClose()
   }
-  return { heading, opener, input, capture, restoreOnClose, restoreAfterSave }
+  return { heading, input, capture, enter, restoreOnClose, restoreAfterSave }
 }
 
 /** Whether a guide draws the callback address itself, so its form need not show it again. */

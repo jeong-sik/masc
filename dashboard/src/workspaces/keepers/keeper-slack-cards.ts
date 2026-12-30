@@ -36,7 +36,7 @@ export function KeeperSlackBot({ keeperName, canManagePeople, routeSection, serv
       <${KeeperSlackBotSection} key=${keeperName} keeperName=${keeperName} routeSection=${routeSection} />
       ${bot === 'has-bot' && servicePath && html`
         <p className="kp-roster-sub kp-wrap-text">
-          메시지와 파일 검색에 쓰는 사용자 계정은 서비스 로그인에서 관리합니다.${' '}
+          메시지와 파일 검색에 쓰는 사용자 계정은 「서비스」 탭에서 관리합니다.${' '}
           <a href=${'#' + servicePath}>Slack MCP 설정 열기</a>
         </p>
       `}

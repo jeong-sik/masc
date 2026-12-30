@@ -19,7 +19,7 @@
 연결한 MCP 도구는 MASC 도구가 켜진 등록 운영 Keeper의 턴에 제공된다. 개인 Keeper는 Board 읽기만 할 수 있다. 역할 때문에 도구가 보이지 않으면 그 이유를 설명한다. 다시 로그인하거나 다른 계정으로 바꾸지 않는다.
 
 1. 이번 턴의 도구 목록에서 Slack 검색·조회 도구를 찾는다. 이름만 보이면 `keeper_tool_search`의 `names`로 필요한 이름을 불러온 뒤 반환된 스키마를 읽는다.
-2. 도구가 보이지 않으면 `keeper_identity_link`에 `{"provider":"slack"}`을 준다. `catalog.status`가 `not_attached`이면 연결을 요청한 사람에게 `dashboard_url` 또는 `dashboard_path`를 전달한다. `app_required`와 `client_secret_required`는 앱 등록 조건이다. 저장 여부는 관리자가 **서비스 로그인 → Slack**에서 확인한다. 비밀값이나 로그인 중 받은 승인 주소는 대화에 넣지 않는다.
+2. 도구가 보이지 않으면 `keeper_identity_link`에 `{"provider":"slack"}`을 준다. `catalog.status`가 `not_attached`이면 연결을 요청한 사람에게 `dashboard_url` 또는 `dashboard_path`를 전달한다. `app_required`와 `client_secret_required`는 앱 등록 조건이다. 저장 여부는 관리자가 Keeper 설정의 **서비스 → Slack**에서 확인한다. 비밀값이나 로그인 중 받은 승인 주소는 대화에 넣지 않는다.
    - 기본 앱이 준비됐으면 **Keeper 연결**을 누르고 동의할 워크스페이스와 계정을 확인한다. 이름을 붙인 앱만 있으면 해당 이름의 연결 버튼을 쓴다. 두 종류가 모두 있으면 **다른 계정·공유**에서 이름을 고를 수 있다. 이미 저장한 앱을 다시 등록하라고 안내하지 않는다.
    - `redirect_uri did not match`가 뜨면 동의 화면에 나온 앱의 **OAuth & Permissions → Redirect URLs**에 MASC가 표시한 주소를 넣고 **Save URLs**를 누른 뒤 새로고침해 확인한다. `connect timeout`이면 MASC의 Slack 서버 연결을 확인한다.
    - 처음이면 **앱 설정**에서 안내하는 [Slack 앱의 MCP 설정](https://docs.slack.dev/ai/slack-mcp-server/connect-to-harnesses/)을 켜고 필요한 **User Token Scopes**와 콜백을 등록한다. 대시보드에 Client ID, Client Secret과 선택한 권한을 입력하고 **공용 앱 저장 → Keeper 연결** 순서로 진행한다.

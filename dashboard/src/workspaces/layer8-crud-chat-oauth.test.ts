@@ -25,6 +25,7 @@ import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 import { saveRuntimeSetupCredential } from '../api/dashboard-runtime'
 import { runtimeTomlSourceGeneration } from '../lib/runtime-toml-source-generation'
 import { makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
+import { openService } from '../test-support/keeper-services'
 import { openKeeperSettings, RoutedScreen } from '../test-support/routed-screen'
 import {
   parseChatMessageBlocks,
@@ -849,8 +850,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
     // Guided Custom OAuth App drawer shows callback URL and POSTs /api/v1/keepers/oauth/client
     const ui = within(container)
-    openKeeperSettings('sangsu', 'connections')
-    fireEvent.click(await ui.findByRole('button', { name: /서비스 추가/ }))
+    openKeeperSettings('sangsu', 'services')
+    await openService(container, 'Slack')
     expect(ui.queryByRole('button', { name: 'Slack Keeper 연결' })).toBeNull()
     expect(ui.queryByRole('button', { name: 'Slack 여러 Keeper로 로그인' })).toBeNull()
     fireEvent.click(await ui.findByRole('button', { name: 'Slack 앱 설정' }))
@@ -898,6 +899,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     expect(container.textContent).toContain('연결됨 · 도구 1개')
 
     // Only an explicit device login opens GitHub before attaching the tools.
+    await openService(container, 'GitHub')
     const connectGitHub = await ui.findByRole('button', { name: 'GitHub 새 기기 로그인' })
     await act(async () => { fireEvent.click(connectGitHub) })
     await waitFor(() => expect(oauthLoginBodies).toContainEqual({
@@ -961,8 +963,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
 
     async function checkCallbackPrecedence() {
       const ui = within(container)
-      fireEvent.click(await ui.findByRole('button', { name: /서비스 추가/ }))
-      for (const [label, expected] of [['Slack', httpsCb], ['Calendly', missingHttpsProblem], ['Linear', localCb]]) {
+      for (const [label, expected] of [['Slack', httpsCb], ['Calendly', missingHttpsProblem], ['Linear', localCb]] as const) {
+        await openService(container, label)
         const name = `${label} 앱 설정`
         const open = await ui.findByRole('button', { name })
         fireEvent.click(open)
@@ -975,7 +977,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       }
     }
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
-    openKeeperSettings('sangsu', 'connections')
+    openKeeperSettings('sangsu', 'services')
     await checkCallbackPrecedence()
   })
 
@@ -1009,7 +1011,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     async function connect() {
       requests.length = 0
       const ui = within(container)
-      fireEvent.click(await ui.findByRole('button', { name: /서비스 추가/ }))
+      await openService(container, 'Figma')
       const figma = within(await ui.findByRole('group', { name: 'Figma' }))
       const apply = figma.getByRole('link', { name: 'Figma 클라이언트 등록 신청' })
       expect(new URL(apply.getAttribute('href')!).hostname).toBe('form.asana.com')
@@ -1027,18 +1029,20 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
         { provider: 'figma' }, { provider: 'figma', oauth: { client_name: 'MASC' } },
       ]))
       requests.length = 0
+      await openService(container, 'Workspace')
       const button = await ui.findByRole('button', { name: 'Workspace 연결' })
       fireEvent.click(button)
       await vi.waitFor(() => expect(requests).toEqual([{ provider: 'workspace' }]))
       fireEvent.change(ui.getByRole('combobox', { name: 'Workspace 등록 이름' }), { target: { value: 'MASC Work' } })
       fireEvent.click(button)
+      await openService(container, 'Linear')
       fireEvent.click(ui.getByRole('button', { name: 'Linear 연결' }))
       await vi.waitFor(() => expect(requests).toEqual([
         { provider: 'workspace' }, { provider: 'workspace', oauth: { client_name: 'MASC Work' } }, { provider: 'linear' },
       ]))
     }
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
-    openKeeperSettings('sangsu', 'connections')
+    openKeeperSettings('sangsu', 'services')
     await connect()
   })
 
@@ -1088,8 +1092,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
 
     async function checkGuides() {
       const ui = within(container)
-      fireEvent.click(await ui.findByRole('button', { name: /서비스 추가/ }))
       for (const label of ['Google Calendar', 'Linear', 'Plain']) {
+        await openService(container, label)
         const name = `${label} 앱 설정`
         fireEvent.click(await ui.findByRole('button', { name }))
         const clientForm = await ui.findByRole('form', { name })
@@ -1121,7 +1125,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       }
     }
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
-    openKeeperSettings('sangsu', 'connections')
+    openKeeperSettings('sangsu', 'services')
     await checkGuides()
   })
 
@@ -1150,8 +1154,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     }) as typeof fetch
     const ui = within(container)
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
-    openKeeperSettings('sangsu', 'connections')
-    fireEvent.click(await ui.findByRole('button', { name: /서비스 추가/ }))
+    openKeeperSettings('sangsu', 'services')
+    await openService(container, 'Gmail')
     // Re-entering the same ID with an untouched scope field must leave any
     // limits on the saved app intact, even without a JSON file.
     fireEvent.click(await ui.findByRole('button', { name: 'Gmail 앱 설정' }))
@@ -1236,8 +1240,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName=${keeperName} ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`
     const { rerender } = render(screen('alpha'), { container })
     const ui = within(container)
-    openKeeperSettings('alpha', 'connections')
-    fireEvent.click(await ui.findByRole('button', { name: /서비스 추가/ }))
+    openKeeperSettings('alpha', 'services')
+    await openService(container, 'provider-alpha')
     fireEvent.click(await ui.findByRole('button', { name: 'provider-alpha 연결' }))
     await vi.waitFor(() => expect(ui.queryByTestId('keeper-config-oauth-flow')).not.toBeNull())
 
@@ -1247,7 +1251,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     expect(ui.queryByTestId('keeper-config-oauth-flow')).toBeNull()
 
     rerender(screen('gamma'))
-    fireEvent.click(await ui.findByRole('button', { name: /서비스 추가/ }))
+    await openService(container, 'provider-gamma')
     await ui.findByRole('button', { name: 'provider-gamma 연결' })
     await act(async () => { finishBeta!(jsonResponse({ providers: [provider('late-provider-beta')] })) })
     expect(ui.queryByRole('button', { name: 'provider-gamma 연결' })).not.toBeNull()

@@ -3915,7 +3915,12 @@ jobs:
           set -euo pipefail
           umask 077
           git -C prior rev-parse HEAD > "$RUNNER_TEMP/proof/prior.txt"
-          sha256sum {prior/,}addons/radio/site/studio_watch.js > "$RUNNER_TEMP/proof/players.txt"
+          export COMPARE_PLAYER=studio_watch.js
+          if ! cmp -s prior/addons/radio/site/app.js addons/radio/site/app.js; then
+            export COMPARE_PLAYER=app.js
+            cmp prior/addons/radio/site/studio_watch.js addons/radio/site/studio_watch.js
+          fi
+          sha256sum {prior/,}addons/radio/site/"$COMPARE_PLAYER" > "$RUNNER_TEMP/proof/players.txt"
           pulseaudio --start --exit-idle-time=-1
           pactl list short sinks >> "$RUNNER_TEMP/proof/environment.txt"
           "$RUNNER_TEMP/radio/bin/python" -u -B driver/scripts/ci/radio_endurance/picture_start.py "$RUNNER_TEMP/proof" 2>&1 | tee "$RUNNER_TEMP/proof/log.txt"

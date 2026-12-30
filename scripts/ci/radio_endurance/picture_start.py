@@ -41,6 +41,15 @@ async def main():
                         notes[side]=[round(x["screen"]["ms"],2) for x in rows]
                     vs=[round(a-b,2) for a,b in zip(notes["before"],notes["after"])]
                     summaries[f"{engine}-{mode}-{delay}"]=dict(notes,delta=vs,median_saved_ms=median(vs))
+            if data["controller"]:
+                for delay in (0,750):
+                    for metric in ("title","received","after_click"):
+                        note={}
+                        for side in ("before","after"):
+                            rows=[x for x in data["checks"] if x["engine"]==engine and x["delay"]==delay and x["mode"]=="listen" and x["side"]==side]
+                            assert len(rows)==3
+                            note[side]=[round(x["liveAt"] if metric=="title" else x["sound"]["ms"]-(x["click"] if metric=="after_click" else 0),2) for x in rows]
+                        summaries[f"{engine}-{metric}-{delay}"]=note
         print(json.dumps(summaries,indent=2),flush=True)
         (out/"overall.json").write_text(json.dumps(summaries,indent=2)+"\n")
     finally:

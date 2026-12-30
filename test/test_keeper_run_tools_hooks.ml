@@ -2738,10 +2738,9 @@ let test_canonical_fact_precedes_stalled_observer () =
           let rows = Masc.Keeper_tool_call_log.read_addressed ~base_path ~codebase:"github.com_original_repo"
               ~keeper_names:[ "stalled-observer"; "unrelated-producer" ]
               ~limit:10 ~offset:0 |> Result.get_ok in
-          let events = Ide_bridge.events_of_rows rows |> Result.get_ok in
-          check int "both facts readable while first observer remains suspended" 2 (List.length events);
+          check int "both facts readable while first observer remains suspended" 2 (List.length rows);
           check int "each fact has its own actual canonical execution" 2
-            (List.map (fun row -> Yojson.Safe.Util.(row |> member "event_id" |> to_string)) events
+            (List.map (fun row -> Yojson.Safe.Util.(row |> member "execution_id" |> to_string)) rows
              |> List.sort_uniq String.compare |> List.length);
           Eio.Promise.resolve release_resolver ();
           Eio.Promise.await finished))))

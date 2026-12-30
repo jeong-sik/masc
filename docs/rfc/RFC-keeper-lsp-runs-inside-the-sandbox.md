@@ -3,16 +3,16 @@ rfc: "keeper-lsp-runs-inside-the-sandbox"
 title: "Keeper 의 언어 서버는 그 Keeper 의 sandbox 안에서 돈다"
 status: Draft
 created: 2026-11-30
-updated: 2026-12-03
+updated: 2026-12-30
 author: claude
 related: ["effect-mode-stays-inside-the-keeper-root"]
 ---
 
 # RFC keeper-lsp-runs-inside-the-sandbox: Keeper 의 언어 서버는 그 Keeper 의 sandbox 안에서 돈다
 
-- 상태: **Draft**. 운영자가 2026-11-30 에 「LSP 를 추가할 계획」이라고 했다. IDE 언어 서버 proxy(`/api/v1/ide/lsp`)는 남기기로 정했다.
+- 상태: **Draft**. 운영자가 2026-11-30 에 「LSP 를 추가할 계획」이라고 했다.
 - 운영자는 같은 날 §9 의 질문 여섯 가운데 다섯에 답했다. 2026-12-01 에는 그 뒤 남은 질문 셋에 답했고, 같은 날 두 번째 답으로 리뷰가 찾은 다섯 언어의 root 를 정했다. 답은 모두 §9 「정한 것」에 있고, 본문의 결정(D6·D7·D8)과 층(§8)에도 넣었다.
-- 2026-12-03 에는 리뷰가 찾은 질문(`base` guest 의 Effect 상자)과 운영자 쪽 질문 둘에 답했다(§9 의 10~12). 첫째의 설계는 RFC guest-shim-config-follows-its-image 에 있다.
+- 2026-12-03 에는 리뷰가 찾은 질문(`base` guest 의 Effect 상자)과 운영자 쪽 질문 둘에 답했다(§9 의 10~12). 2026-12-30 에는 운영자 화면이 편집기가 아니라 읽는 화면이라고 정해서, 4 와 5 가 바뀌었다. 10 의 설계는 RFC guest-shim-config-follows-its-image 에 있다.
 - 계기: #49219. `keeper_code_query` 가 microVM·remote_ssh Keeper 의 트리 대신 호스트 트리를 읽는다.
 - 코드 좌표는 `origin/main` `6b1b5006832cb` 에서 읽었다.
 - 운영 숫자는 운영 workspace 의 tool call 장부와 서버 로그를 2026-11-30 에 읽어 셌다. 건수만 쓴다. Keeper·endpoint 이름은 가린다.
@@ -20,17 +20,16 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 
 ## 0. 요약
 
-- 지금 쓰이는 LSP 경로는 없다. 보관된 서버 로그에 언어 서버를 띄운 줄이 0건이다.
+- 2026-11-30 에 쓰이는 LSP 경로는 없었다. 보관된 서버 로그에 언어 서버를 띄운 줄이 0건이다.
   - pool 의 「LSP pool started」(`lib/lsp_client/lsp_workspace_pool.ml:262`)가 0건이다.
-  - proxy 의 「LSP server ready」·「LSP WebSocket connected」(`lib/server/server_ide_lsp_proxy.ml:862,1242`)도 0건이다.
 - Keeper 도구 `keeper_code_query` 는 호스트 폴더에서 파일을 찾는다. 지금 Keeper 의 트리는 모두 microVM guest 나 SSH endpoint 에 있다.
   - 그래서 11월 호출 8건은 언어 서버에 닿지 못했다. 7건은 호스트 경계에서 거절됐고, 1건은 `line` 인자가 빠졌다.
 - 이 RFC 는 여덟 가지를 정한다.
   1. 언어 서버는 그 Keeper 의 sandbox 안에서 돈다. 길은 media reader 가 이미 쓰는 interactive stdio 세션이다(D1).
   2. 질문 하나에 세션 하나다. 세션 budget 이 질문의 기한이고, 기한이 지나면 typed 실패로 끝난다(D2).
   3. 경로·파일·프로젝트 root 는 Read 와 같은 길로 sandbox 쪽에서 푼다. 읽기는 세션을 열기 전에 끝낸다(D3).
-  4. Keeper 도구, `lsp/question`, IDE proxy 가 같은 규칙을 쓴다. 기다림은 endpoint 의 semaphore 다(D4).
-  5. proxy 와 `lsp/question` 은 운영자 권한(`CanAdmin`)으로만 연다. 쿼리 문자열의 토큰은 받지 않는다(D5).
+  4. Keeper 도구와 `lsp/question` 이 같은 규칙을 쓴다. 기다림은 endpoint 의 semaphore 다(D4).
+  5. `lsp/question` 은 운영자 권한(`CanAdmin`)으로만 연다. 쿼리 문자열의 토큰은 받지 않는다(D5).
   6. 호스트에서 언어 서버를 띄우는 길을 없앤다(D6). 운영자가 정했다.
   7. Keeper 의 질문은 media reader 처럼 질문마다 Gate 를 거친다(D7). 운영자가 정했다.
   8. 설계는 언어를 가리지 않는다. 언어를 더할 때 운영자가 손대는 것은 `[lsp.servers]` 설정과 이미지에 깔 바이너리 둘이다. Keeper 가 실제로 다루는 언어의 서버 여덟을 언어 이미지(`ocaml`)에 넣고, remote_ssh endpoint 에는 운영자가 직접 깐다. 서버가 없으면 질문은 이유가 보이는 `Server_unavailable` 로 끝난다(D8). 운영자가 정했다. `base` 이미지에서 그 답이 나오려면 RFC guest-shim-config-follows-its-image 의 구현이 먼저다(§9 의 10).
@@ -52,18 +51,16 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 
 이슈 뒤의 호출 8건(11-07·09·11)은 아래 1.1 에 있다.
 
-### 1.1 쓰이는 길이 없다
+### 1.1 쓰이는 길이 없다(2026-11-30)
 
 | 길 | 클라이언트 | 운영 기록 | 근거 |
 |---|---|---|---|
 | Keeper 도구 `keeper_code_query` | Keeper. `defer_loading = true` 라 이름을 불러야 보인다 | 11월 8건(11-07·09·11). 7건은 `path_outside_sandbox`, 1건은 `line` 인자 누락. 11-16~11-30 은 0건 | `config/tools/keeper_code_query.toml:12` |
 | `GET /api/v1/lsp/question` | 없다. 옛 TUI 가 썼고 #54402(11-22 병합)가 그 TUI 를 지웠다 | 요청별 접근 로그가 없어 호출 수는 세지 못했다. 인증 거절은 0건 | `lib/server/server_routes_http_routes_workspace.ml:2226` |
-| `/api/v1/ide/lsp` WebSocket proxy | 없다. 웹 IDE 를 #54560(11-24 병합)이 지웠다. `dashboard/src`·`lib/masc_tui` 에 이 경로를 부르는 곳이 없다 | 「LSP WebSocket connected」 0건 | `lib/server/server_ide_lsp_proxy.ml:1170` |
-| 언어 서버 시작 | — | 「LSP pool started」·「LSP server ready」 0건 | `lsp_workspace_pool.ml:262`, `server_ide_lsp_proxy.ml:862` |
+| 언어 서버 시작 | — | 「LSP pool started」 0건 | `lsp_workspace_pool.ml:262` |
 
-- 세 로그 줄은 모두 info 단계다(`Log.Server.info`). 보관된 로그에는 `INFO` 줄이 3,012,088줄 있다. info 줄이 빠져서 0건인 것은 아니다.
+- 이 로그 줄은 info 단계다(`Log.Server.info`). 보관된 로그에는 `INFO` 줄이 3,012,088줄 있다. info 줄이 빠져서 0건인 것은 아니다.
   - 로그는 서버 시작 로그(11-04~), system log(11-23~), TUI 로그(10-25~)다.
-- proxy 의 0건은 클라이언트가 지워졌기 때문이다. 수요가 없다는 근거로 쓰지 않는다. 운영자는 proxy 를 남기기로 했다.
 - 그래도 매 Keeper 턴은 빈 pool 을 묶는다(`lib/keeper/keeper_agent_run.ml:755` `Lsp_turn_pool.with_turn_pool`).
 - 서버 요청을 읽는 router 는 오늘 고쳤다(#55817, 11-30 병합). 언어 서버가 보낸 JSON-RPC 를 `Response | Server_request | Notification` 닫힌 합타입으로 읽고, 서버 요청에는 LSP 3.17 대로 답한다(`lib/lsp_client/lsp_jsonrpc.mli:49-71`). 이것을 §8 의 0층(끝남)으로 둔다.
 
@@ -96,22 +93,6 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 - 명령: `[lsp.servers]` 에 운영자가 적은 명령, 없으면 기본 표다(`lib/lsp_client/lsp_process_manager.ml:115-139`, 언어 24가지). 기본 명령은 stdio 로 말한다. 예: `ocamllsp`, `pyright-langserver --stdio`, `typescript-language-server --stdio`.
 - 환경: 서버 프로세스의 환경을 통째로 물려받는다. OCaml 만 `DUNE_BUILD_DIR`·`DUNE_WORKSPACE` 를 뺀다(`lsp_process_manager.ml:617-632`). sandbox 로 가는 carrier 프로세스는 정해진 이름만 물려받는다(`Env_keeper_scrub.filter_environment`, `lib/keeper/keeper_sandbox_remote.ml:1263`).
 - 언어 서버는 프로젝트 안의 코드를 돌릴 수 있다. rust-analyzer 는 기본값으로 build script(`build.rs`)와 procedural macro 를 돌린다(설정 문서의 `cargo.buildScripts.enable`·`procMacro.enable` 기본값 `true`, 2026-11-30 확인). 다른 서버가 무엇을 돌리는지는 재지 않았다.
-
-### 1.4 IDE proxy
-
-| 무엇 | 지금 | 근거 |
-|---|---|---|
-| 권한 | `CanBroadcast`. Worker 역할이 이 권한을 가진다 | `server_ide_lsp_proxy.ml:1186-1187`, `lib/types/types_auth.ml:532-533` |
-| 토큰 | 브라우저 WebSocket 이 헤더를 못 붙여서 `?token=` 을 받는다. 그 브라우저 클라이언트는 #54560 이 지웠다 | `lib/server/server_auth.ml:139-170` |
-| 프로세스 | 서버 호스트에서 띄운다 | `server_ide_lsp_proxy.ml:1205-1214`, `:792-797` |
-| 트리 | `repo_id`(호스트 checkout), `keeper`(호스트 playground), project 중 하나 | `server_ide_lsp_proxy.ml:222-254` |
-| 서버 수 | 연결마다 언어 하나에 서버 하나다. HTTP 서버는 연결 수를 묶지 않는다 | `server_ide_lsp_proxy.ml:197`, `lib/http_server_eio.ml` 의 accept 루프 |
-| 요청 기한 | `initialize` 만 10초다. 나머지는 「language server/client contract」에 맡긴다 | `server_ide_lsp_proxy.ml:38-40` |
-| 중계 일꾼 | 연결마다 4개다. 중계한 요청의 답을 기다리는 동안 일꾼 하나가 묶인다 | `server_ide_lsp_proxy.ml:36`, `:879` (`Eio.Promise.await`) |
-| 취소 | 클라이언트의 `$/cancelRequest` 는 id 없는 알림이라 버린다. 언어 서버로 가는 id 는 router 가 새로 붙인다 | `server_ide_lsp_proxy.ml:1105-1107`, `lib/lsp_client/lsp_message_router.ml:73` |
-| 쓰기 | 쓰기 쪽 method 는 중계하지 않는다. 「관측 면은 언어 서버로 workspace 를 바꾸지 않는다」 | `server_ide_lsp_proxy.ml:1074-1077` |
-
-- 답하지 않는 서버에 요청 4개를 보내면 그 연결의 일꾼이 모두 묶인다. 상태 메시지도 멈춘다. 클라이언트는 취소로 풀 수 없다.
 
 ### 1.5 sandbox 안의 stdio 세션은 이미 있다
 
@@ -248,49 +229,32 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 |---|---|---|---|---|
 | `keeper_code_query` | 질문 하나 | `Io`(기본 30초) | endpoint semaphore | `initialize` 10초, 나머지 30초(`lsp_workspace_pool.ml:24,29`). budget 이 먼저 오면 budget |
 | `GET /api/v1/lsp/question` | 요청 하나 | `Io` | endpoint semaphore | 같음 |
-| `/api/v1/ide/lsp` | 연결 하나(언어마다 세션 하나) | 클라이언트가 생길 때 정한다(§9 4) | endpoint semaphore | 중계하는 요청마다 30초 |
 
 - 상한·cooldown 을 새로 두지 않는다. 기다림은 endpoint 가 이미 가진 semaphore 다. 언어 서버는 Execute·Read 와 같은 줄에 선다. 줄이 길면 기다린다. 거절하지 않는다.
 - 언어 서버의 메모리와 CPU 는 sandbox 의 것이다.
   - microVM 은 guest 크기(`Keeper_microvm_guest_size`)가 상한이다.
   - remote_ssh 는 endpoint 기계가 상한이다. 같은 endpoint 의 Keeper 들이 그 기계를 나눈다. 이 RFC 는 기계 안의 상한을 따로 만들지 않는다.
-- proxy 의 요청 기한은 shim 규약 때문이 아니다. §1.4 의 일꾼 묶임 때문이다.
-  - 중계한 요청은 답이 올 때까지 일꾼 하나를 묶는다. 기한이 없으면 답하지 않는 서버 하나가 연결 전체를 멈춘다.
-  - 기한이 지나면 proxy 는 언어 서버에 그 요청의 router id 로 `$/cancelRequest` 를 보낸다. 늦게 온 답은 router 가 주인 없는 답으로 버린다.
-  - 클라이언트에는 `RequestFailed`(-32803) 오류로 답한다. 명세의 뜻은 「문법은 맞았지만 요청이 실패했다」다.
-  - 클라이언트가 보낸 `$/cancelRequest` 도 router id 로 바꿔 언어 서버에 보낸다. 지금은 버린다(§1.4). 취소는 명세가 정한 길이다.
-- proxy 연결 수는 HTTP 서버 전체 상한에 맡긴다. 연결이 띄운 언어 서버는 endpoint semaphore 한 자리씩을 연결이 끝날 때까지 쓴다.
 
-### D5. proxy 와 `lsp/question` 은 운영자만 연다
+### D5. `lsp/question` 은 운영자만 연다
 
-- 두 길의 권한을 `CanBroadcast` 에서 `CanAdmin` 으로 올린다.
+- 권한을 `CanBroadcast` 에서 `CanAdmin` 으로 올린다.
   - 답에는 Keeper 트리의 파일 내용이 실린다(hover 글, 정의 위치).
   - Worker 토큰을 가진 누구나 다른 Keeper 의 sandbox 에 언어 서버를 띄우면 안 된다.
-  - IDE REST 의 `repository-activity`·`file-activity`·`asks` 도 `CanAdmin` 이다(`lib/server/server_ide_http.ml:494,515,636`).
+  - `ide/repository-activity`·`ide/file-activity` 도 `CanAdmin` 이다(`lib/server/server_ide_http.ml`).
   - Keeper 는 REST 가 아니라 도구로 묻는다. 도구는 자기 sandbox 만 본다.
-- 쿼리 문자열 토큰으로 들어오는 길을 없앤다(`server_auth.ml:158-162` `token_bound_auth_token_from_request` 의 `ide_lsp_query_token` 갈래).
-  - 이 예외는 브라우저 WebSocket 때문에 있었다. 그 클라이언트는 #54560 이 지웠다.
-  - 앞으로 붙을 네이티브 에디터와 TUI 는 `Authorization` 헤더를 붙일 수 있다.
-  - RFC 6750 §2.3 은 URI 로 토큰을 보내는 길을 「SHOULD NOT」으로 둔다. 토큰이 든 URL 이 로그에 남기 쉽기 때문이다.
-- 감지는 남긴다. `request_carries_query_credential`(`server_auth.ml:166-170`)은 이 경로의 `token` 을 계속 본다.
-  - 그래야 브라우저 세션 검사가 URL 토큰을 typed `Query_credential` 로 거절한다(`lib/auth/authz_browser_request.ml:160-161`).
-  - 들어오는 길만 막고 감지를 지우면, URL 에 토큰을 넣은 클라이언트는 이유 없는 401 만 받는다.
+- 쿼리 문자열의 토큰은 받지 않는다. RFC 6750 §2.3 은 URI 로 토큰을 보내는 길을 「SHOULD NOT」으로 둔다. 토큰이 든 URL 이 로그에 남기 쉽기 때문이다.
 
 ### D6. 호스트에서 언어 서버를 띄우지 않는다
 
-- 모든 언어 서버는 Keeper sandbox 안에서 돈다. `lsp/question` 과 proxy 의 `keeper=` 는 그 Keeper 의 endpoint 를 가리킨다.
-- REST 와 proxy 에는 턴이 없다. microVM 은 `attached_guest_endpoint` 로 잡는다(§1.5).
-  - guest 가 꺼져 있으면 typed 오류로 거절한다. REST 와 proxy 는 guest 를 켜지 않는다. guest 의 수명은 그 Keeper 의 턴이 가진다.
+- 모든 언어 서버는 Keeper sandbox 안에서 돈다. `lsp/question` 의 `keeper=` 는 그 Keeper 의 endpoint 를 가리킨다.
+- REST 에는 턴이 없다. microVM 은 `attached_guest_endpoint` 로 잡는다(§1.5).
+  - guest 가 꺼져 있으면 typed 오류로 거절한다. REST 는 guest 를 켜지 않는다. guest 의 수명은 그 Keeper 의 턴이 가진다.
 - `repo_id`·project 로 고른 호스트 트리는 typed 오류로 거절한다.
-- proxy 연결에는 Keeper root 의 endpoint 트리만 준다. 클라이언트에 알려 주는 root 는 endpoint 쪽 `realpath` 로 푼 Keeper root 다.
-  - 들어오는 문서 URI 의 포함 검사는 세션을 열기 전에 끝낸다(D3 의 「읽기는 세션 lease 를 잡기 전에」). 세션이 쥔 자리가 있는 동안 backend 명령으로 다시 풀지 않는다. 세션이 열린 뒤에 오는 `didOpen` URI 는 세션 오픈 때 캐시한 endpoint 트리에 이름으로 포함만 검사한다. 트리가 열린 뒤 symlink 으로 바뀌어도 이미 열린 세션은 그대로 둔다.
-  - `rootUri`·`rootPath` 로 서버에 보내는 값과 `didOpen` params·서버 답의 URI 는 endpoint 경로를 바꾸지 않고 중계한다. `initialize` 결과의 `masc.workspaceRoot` 도 endpoint 트리로 준다. B4 의 확인은 「didOpen 뒤 `definition` 이 endpoint 트리의 위치를 돌려준다」로 둔다. 상한 1인 endpoint 에서 `didOpen` 과 `definition` 이 끝나야 한다(추가 자리가 없다).
-- 그러면 호스트 갈래가 통째로 빠진다. 호스트에서 `Lsp_process_manager.spawn` 을 부르는 곳(`server_ide_lsp_proxy.ml:792-797`, `lsp_turn_pool.ml:14`), 환경 상속 문제(§1.3)가 같이 없어진다.
+- 그러면 호스트 갈래가 통째로 빠진다. 호스트에서 `Lsp_process_manager.spawn` 을 부르는 곳(`lsp_turn_pool.ml:14`), 환경 상속 문제(§1.3)가 같이 없어진다.
 - Docker 의 퇴보(D1)도 이 결정에서 나온다.
 - 운영자가 2026-11-30 에 이 길을 골랐다. 호스트 트리의 언어 서버는 남기지 않는다.
 - 운영자는 「서버가 여러 개가 돼도 상관없나」라고 물었다. 답은 이렇다.
   - 질문 하나에 세션 하나다(D2). 그래서 떠 있는 서버 수는 그 순간 도는 질문 수다.
-  - proxy 연결(B4)은 연결 동안 언어마다 서버 하나를 든다. 이 서버도 같은 자리를 쓴다.
   - 그 수는 endpoint semaphore 가 막는다(D4). endpoint 마다 `max_concurrent_sessions` 를 넘지 않고, Execute·Read 와 자리를 나눈다.
   - 메모리는 sandbox 상한 안에서 쓴다. microVM 은 guest 크기, remote_ssh 는 endpoint 기계다(D4).
     - 상한에 닿으면 그 sandbox 의 커널이 프로세스를 골라 죽인다. 언어 서버가 죽으면 질문은 `Server_exited` 로 끝난다. 같은 guest 의 Keeper Execute 가 죽을 수도 있다. remote_ssh 는 기계를 나눠 쓰는 다른 Keeper 의 일도 같은 위험을 진다.
@@ -311,7 +275,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 - 비용: Auto Judge 모드에서는 질문마다 judge 를 한 번 부른다. Manual workspace 는 질문마다 사람이 본다.
   - 운영자는 2026-11-30 에 질문마다 부르기로 정했다.
   - 첫 주에 `keeper_code_query` 가 부른 judge 수를 센다(§2-4). 그 수를 보고 다시 정한다.
-- 운영자의 `lsp/question`·proxy 는 Gate 를 거치지 않는다. Gate 는 Keeper 의 요청을 판정한다. 운영자 요청은 D5 의 `CanAdmin` 이 막는다.
+- 운영자의 `lsp/question` 은 Gate 를 거치지 않는다. Gate 는 Keeper 의 요청을 판정한다. 운영자 요청은 D5 의 `CanAdmin` 이 막는다.
 
 ### D8. 언어를 가리지 않는다
 
@@ -430,7 +394,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 
 ### 헌법과의 관계
 
-- `budget_gate`: 세션 budget 은 shim 규약이 요구하는 자원 경계다. proxy 의 요청 기한은 중계 일꾼이 묶이지 않게 하는 경계다(D4). 둘 다 Keeper 행동을 누적 숫자로 막지 않는다.
+- `budget_gate`: 세션 budget 은 shim 규약이 요구하는 자원 경계다. Keeper 행동을 누적 숫자로 막지 않는다.
 - `magic_number`: 새 숫자가 없다. 30초·10초는 이미 있는 `request_timeout_sec`·`initialize_timeout_sec`·`Shell_timeout Io` 다.
 - `closed_sum_over_string`: 세션 종류, 실패 종류(D2), 거절 이유는 합타입으로 둔다(§8 A1).
 - `legacy_residue`: `Lsp_turn_pool` 과 호스트 갈래는 남기지 않고 지운다.
@@ -470,7 +434,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
 
 ### (c4) 기능을 접는다
 
-- #49219 가 낸 다른 길이다. `lib/lsp_client/` 2,707줄과 proxy 1,523줄을 지운다.
+- #49219 가 낸 다른 길이다. `lib/lsp_client/` 2,707줄을 지운다.
 - 운영자가 LSP 를 더하기로 해서 고르지 않는다.
 
 ### (c5) OCaml 만 `ocamlmerlin single` 로 한 번씩 묻는다
@@ -484,22 +448,19 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
   - 답이 바로 JSON 이다.
 - 단점:
   - OCaml 만 된다. 다른 언어는 LSP 세션 길을 따로 만들어야 한다. 길이 둘이 된다.
-  - IDE proxy 는 LSP 를 말해야 해서 이 길을 쓸 수 없다. proxy 는 어차피 sandbox 세션이 필요하다(B4).
   - 질문마다 프로세스를 새로 띄우는 것은 D2 와 같다. 비용은 재지 않았다.
   - 이미지에는 지금 `ocamlmerlin` 도 `ocamllsp` 도 없다(`sandbox-images/ocaml/Dockerfile` 에 설치 줄이 없다).
 - 고르지 않는 이유: 운영자는 2026-11-30 에 언어를 가리지 않기로 정했다(D8). (c5) 는 OCaml 전용이라 이 결정과 맞지 않는다.
   - Keeper 가 손댄 파일에서 OCaml 은 30% 가까이(29.7%)다. 언어가 있는 파일만 보면 43.6% 다(D8 의 언어별 호출 표). 나머지 언어에는 어차피 LSP 세션이 필요하다.
-  - proxy 도 LSP 세션이 필요하다. Keeper 도구와 proxy 가 한 길을 쓰는 편이 단순하다.
 
 ## 5. 남는 위험
 
 - **상자 안에서 프로젝트 코드가 돈다.** rust-analyzer 같은 서버는 `build.rs` 를 돌린다. 상자는 Execute 와 같은 Effect 상자다. D7 로 Keeper 의 질문은 judge 를 거친다. effect-mode RFC 는 judge 를 경계로 세지 않는다(그 RFC §1.1). 이 RFC 도 상자를 경계로 본다.
 - **Effect 상자는 Keeper root 에 쓸 수 있다.** rust-analyzer 는 `target/` 에, 다른 서버는 캐시를 쓸 수 있다.
-  - proxy 의 「관측 면은 workspace 를 바꾸지 않는다」(`server_ide_lsp_proxy.ml:1074-1077`)는 method 만 막는다. 서버 프로세스의 쓰기는 지금 호스트에서도 막지 못한다.
-  - 이 RFC 는 그 규칙을 「클라이언트가 고른 편집은 중계하지 않는다」로 좁혀 읽는다. 서버가 스스로 쓰는 것은 Effect 상자 안에 머문다.
+  - 서버가 스스로 쓰는 것은 Effect 상자 안에 머문다.
   - 쓰지 않는 상자는 microVM 의 `Observe` 다. 언어 서버가 쓰기 없이 뜨는지 재지 않아서 고르지 않았다.
 - **Effect 상자의 남은 위험을 물려받는다.** 공유 `/tmp`, 같은 uid 의 신호, 로컬 IPC 다(effect-mode RFC §5). 이 RFC 는 그것을 넓히지 않는다.
-- **semaphore 경쟁.** 질문 하나가 최대 `connect + budget + 4` 초 동안 한 자리를 쓴다(`keeper_sandbox_remote.ml:552-555`). 운영자가 IDE 로 언어를 여럿 열면 그 endpoint 의 Keeper 가 기다린다.
+- **semaphore 경쟁.** 질문 하나가 최대 `connect + budget + 4` 초 동안 한 자리를 쓴다(`keeper_sandbox_remote.ml:552-555`). 운영자가 화면에서 묻는 동안 그 endpoint 의 Keeper 가 기다릴 수 있다.
 - **budget 안에 못 끝나는 첫 분석.** Pyright 는 workspace 를 다 훑은 뒤에 참조를 답한다(`lsp_workspace_pool.mli:107-111`). 큰 저장소에서 30초를 넘는지는 재지 않았다. 넘으면 `Session_budget_expired` 로 보인다(D2). A5 가 잰다.
 - **설치와 버전.** 서버가 여럿이라 버전도 여럿이다.
   - ocamllsp 는 쓸 switch 마다 깔아야 한다(ocaml-lsp README, 2026-11-30 확인). 이미지의 compiler 를 바꾸면 같이 바꿔야 한다.
@@ -508,61 +469,42 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
   - remote_ssh endpoint 의 서버와 그 판은 운영자가 깔고 맞춘다(D8). 이미지와 판이 다를 수 있다.
 - **`Stdio_request` 의 OpenSSH `Observe`·`Guest_local`.** `prepare` 는 `private_home` 없이 둘 다 받는다(§1.5). 지금 부르는 곳(media reader)과 이 RFC 는 Effect 만 쓴다. `prepare` 를 고칠지는 이 RFC 밖이다.
 
-## 6. 미래 IDE 가 붙는 자리
+## 6. 운영자 화면이 붙는 자리
 
-| 길 | 지금 | 미래 클라이언트가 쓰는 뜻 | 이 RFC 에서 |
-|---|---|---|---|
-| `GET /api/v1/lsp/question` | 클라이언트 0 | TUI·네이티브 에디터가 질문 하나를 묻는다. Keeper 도구와 같은 길이다 | `keeper=` 를 sandbox 로, `CanAdmin`(D5·D6) |
-| `/api/v1/ide/lsp` | 클라이언트 0 | 에디터 세션 하나. 문서 동기화, completion 같은 편집기 기능 | 권한·토큰·기한·취소·sandbox(D4~D6) |
-| `GET /api/v1/ide/events` (`Public_read`) | 클라이언트 0. 웹 IDE 가 썼다 | Keeper 작업을 에디터에 비춘다(헌법 로드맵 「IDE」) | 바꾸지 않는다 |
-| `GET /api/v1/ide/file-activity` (`CanAdmin`) | 클라이언트 0. 옛 TUI 가 썼다 | 파일마다 Keeper 의 변경을 비춘다 | 바꾸지 않는다 |
-| `GET /api/v1/ide/presence` (`Public_read`) | 클라이언트 0 | 누가 어디를 보고 있는지 | 바꾸지 않는다 |
-| `POST /api/v1/ide/asks` (`CanAdmin`) | 클라이언트 0. `created_by = ide` Task 는 4,011건 중 0건 | 에디터에서 일을 맡긴다 | 바꾸지 않는다 |
-| `GET /api/v1/ide/repository-activity` (`CanAdmin`) | TUI Infra > Repos, 대시보드 | 그대로 | 바꾸지 않는다 |
-
-- 이 REST 계약은 #41416 에서 에디터 확장용 M1 으로 시작했다. 그 계약 문서(`IDE-CONSUMER.md`)는 #53438 이 지웠다.
+- 운영자 화면은 코드를 고치지 않고 읽는다(운영자, 2026-12-30). 그래서 편집기 세션이 아니라 질문 하나씩이면 된다.
+- 그 길은 `GET /api/v1/lsp/question` 이다. 웹 Keeper 「파일」 탭이 정의·hover·쓰는 곳을 이 길로 묻는다. Keeper 도구와 같은 길이고, `keeper=` 는 그 Keeper 의 sandbox 를 가리킨다(D5·D6).
 - TUI Infra > Code 는 LSP 를 쓰지 않는다. `workspace/*` 와 `git/*` 만 쓴다.
-- 규칙을 하나 둔다. 미래 IDE 클라이언트의 RFC 가 위의 각 길을 쓸지 정한다. 쓰지 않기로 한 길은 그 RFC 에서 지운다(§9 5, 운영자 결정).
 
 ## 7. 하지 않는 것
 
 - Keeper 도구에 completion·formatting·rename 을 더하지 않는다. 질문은 셋 그대로다(`lsp_questions.mli:1-5`).
 - Keeper 가 언어 서버를 깔게 하지 않는다. microVM rootfs 는 읽기 전용이다.
 - 턴을 넘어 사는 언어 서버를 두지 않는다.
-- REST 와 proxy 가 microVM guest 를 켜지 않는다(D6).
-- IDE REST 다섯 길은 바꾸지 않는다(§6).
+- REST 가 microVM guest 를 켜지 않는다(D6).
+- 문서 동기화나 completion 같은 편집기 세션을 두지 않는다(§6).
 
 ## 8. 층
 
-두 stack 으로 나눈다. Stack A 는 Keeper 길이고, Stack B 는 proxy·REST 다. B3 는 A2 뒤에 온다.
-
-Stack B 의 순서는 B1 → B3 → B5 다. B2 는 B4 와 같이 클라이언트가 생길 때 올린다.
-
-- B5 뒤 B4 전에는 proxy 가 모든 연결을 typed 오류로 거절한다. `repo_id`·project 는 D6 이, `keeper=` 는 B4 가 없어서 거절된다.
-- 중계할 요청이 없으니 B2 의 기한과 취소는 그동안 쓰이지 않는다. 그래서 B2 는 B4 와 같이 간다.
-- B1 은 먼저 한다. 지금 이 경로는 Worker 토큰으로 호스트에 서버를 띄운다(§1.4). B5 전까지 그 길을 막는다.
+두 stack 으로 나눈다. Stack A 는 Keeper 길이고, Stack B 는 REST 다. B3 는 A2 뒤에 온다. Stack B 의 순서는 B1 → B3 → B5 다.
 
 | 층 | 한 일 | 확인 |
 |---|---|---|
 | 0 (끝남) | router 가 서버 요청을 응답과 나눠 읽고 답한다(#55817) | 병합됨. 그 PR 의 시험 |
-| A1 | `lsp_process` 가 호스트 프로세스 대신 「서버 stdin·stdout·끝내기」를 든다. 세션 종류와 실패 종류(D2)는 합타입이다. 동작은 그대로다 | type-check. hosted Test 의 `test_lsp_workspace_pool`·`test_lsp_message_router`·`test_lsp_process_manager`·`test_server_ide_lsp_proxy` 통과 |
+| A1 | `lsp_process` 가 호스트 프로세스 대신 「서버 stdin·stdout·끝내기」를 든다. 세션 종류와 실패 종류(D2)는 합타입이다. 동작은 그대로다 | type-check. hosted Test 의 `test_lsp_workspace_pool`·`test_lsp_message_router`·`test_lsp_process_manager` 통과 |
 | A2 | sandbox 세션: `Stdio_request` 하나로 서버 하나를 열고 질문 하나를 묻는다(D1·D2). 상자는 Effect 로 못 박는다 | `test_keeper_sandbox_remote_stdio.ml` 처럼 실제 shim 과 로컬 carrier 로 가짜 언어 서버를 돌린다. definition 답이 온다. `workspace/configuration` 서버 요청에 답한다. 답하지 않는 가짜 서버는 budget 뒤 `Session_budget_expired` 를, 먼저 끝나는 가짜 서버는 `Server_exited` 를 받는다. Python `references` 는 가짜 서버가 그 버전의 `publishDiagnostics` 를 보낸 뒤에만 묻는다(`Versioned_diagnostics`). 돌아온 뒤 서버 프로세스가 없고 semaphore 가 풀린다 |
 | A3 | `keeper_code_query` 가 Read 의 경로 해석, lease 전 backend 읽기, endpoint 쪽 `realpath`, A2 세션, Gate(D3·D7)를 쓴다. dispatch 가 `turn_sandbox_factory` 를 받는다. Docker 는 typed 거절. `keeper_agent_run.ml:755` 의 묶음을 지운다. Python 마커에 `.git` 을 더하고, Markdown·Bash·JSON·YAML·C# 의 root 규칙을 `.git` 마커로 바꾼다(`lsp_process_manager.ml:156`, `:166`, D8). 쓰는 언어가 없어진 `Boundary_root` 를 지운다 | 선행 조건: RFC guest-shim-config-follows-its-image 의 구현이 A3 전에 들어가서, `base`·`ocaml` guest 가 모두 Effect 상자를 만든다(§9 의 10). endpoint 쪽 절대 경로와 상대 경로가 같은 파일로 풀리는 시험. Python 마커가 없는 checkout 에서 가장 가까운 `.git`(디렉터리와 worktree 의 파일 둘 다)이 root 로 잡히고, 그보다 가까운 `pyproject.toml` 이 있으면 그것이 root 인 시험. 다섯 언어(Markdown·Bash·JSON·YAML·C#)마다 가장 가까운 `.git`(디렉터리와 worktree 의 파일 둘 다)이 root 로 잡히고, Keeper root 까지 `.git` 이 없으면 Python 과 같이 `No_project_root` 로 거절되는 시험. 마커도 `.git` 도 없는 Python 파일이 거절되는 시험. `test_a_boundary_rooted_language_is_rooted_at_the_boundary` 를 「`.git` 없는 YAML 파일은 `No_project_root`」로 뒤집는다. `rg Boundary_root lib test` 0건. `max_concurrent_sessions = 1` endpoint 에서 질문이 끝나는 시험. Gate 가 미루면 approval id 가 돌아오고, 승인 뒤 host replay 로 답이 오며, 거절로 끝나면 Keeper 가 답을 받는 시험. Docker 메타가 거절 이유를 받는 시험. 실행 파일이 없는 서버는 세션을 열지 않고 `Server_unavailable` 을 받고, 답에 언어·실행 파일·이미지 이름(microVM) 또는 endpoint 안내(remote_ssh)가 실리는 시험. `#!/usr/bin/env node` 로 시작하는 가짜 서버가 있고 `node` 가 없을 때도 세션을 열지 않고 `Server_unavailable` 에 interpreter 이름이 실리는 시험. `#!/usr/bin/env -S LSP_MODE=stdio /bin/sh` 처럼 옵션과 환경 대입이 있는 줄에서 명령 `/bin/sh` 를 찾는 시험. `PATH=` 대입이 있는 줄은 그 PATH 로 명령을 찾는 시험. 명령을 정할 수 없는 줄은 「interpreter 를 확인하지 못함」으로 세션을 열고 도구 결과에 그 표시가 남는 시험. 이미지 이름이 `base` 가 아닌 서버 없는 이미지도 같은 답을 받는 시험. `rg Lsp_turn_pool lib/keeper` 0건 |
 | A4 | D8 의 실행 파일 여덟을 언어 이미지(`ocaml`)에 넣는다. `base` 에는 넣지 않는다(§9 6) | `ocaml` 이미지가 amd64 와 arm64 로 빌드된다. 빌드한 이미지 안에서 D8 의 실행 파일 여덟과 `node` 가 모두 찾아진다. 찾는 조건은 guest shim 과 같다: `env -i PATH="<microVM payload path>"` 로 PATH 하나만 두고, 계정 없는 uid 60123 으로 `command -v` 를 돌린다(그 uid 는 `sandbox-images/ocaml/Dockerfile:150-153` 이 쓰는 값이다). microVM payload path 는 `ocaml` 이미지의 카탈로그 항목 `path` 이고, `/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin` 이다(`config/sandbox-images.toml`). 이 값이 그 이미지 guest 의 shim 설정 `path=` 가 된다(`lib/keeper/keeper_sandbox_microvm_shim.ml` `shim_config_content`). 그래서 여덟과 `node` 는 이 경로 안에 있어야 한다: marksman 은 `/usr/local/bin`, ocamllsp 는 5.5 switch 의 `bin`, npm 서버는 npm 전역 설치의 bin 디렉터리가 이 경로 안이어야 한다. 이미지 ENV 의 PATH(`:125-132`)로만 찾아지는 것은 통과가 아니다. `Dockerfile:150-153` 의 `dune` 확인은 이 조건이 아니다. 그 줄은 이미지 ENV 를 쓰는 `opam exec` 이다. 운영 확인: 새 이미지로 뜬 Keeper 가 §2-1 의 질문에 답한다. 이것이 빈 환경과 Effect 상자에서 서버가 도는지(D1)를 처음 잰다. `base` guest 에서도 D3 의 backend 명령이 실제로 돌고, 질문이 `Server_unavailable` 로 끝난다(§2-1). sandbox 실패로 끝나면 통과가 아니다 |
 | A5 (실측, PR 아님) | A3·A4 뒤, 새 `ocaml` 이미지로 뜬 Keeper 에서 언어마다 첫 질문의 걸린 시간과 서버의 가장 큰 RSS 를 잰다. 중심은 pyright 의 첫 분석이 세션 budget(`Io`) 안에 끝나는지다 | 운영자가 Keeper 에게 질문을 시킨다. Gate 가 켜진 실제 길이다. 시간은 D2 대로 Gate 를 기다린 시간과 세션 시간을 나눠 적는다. Python 은 masc checkout 의 `.py` 파일 하나에 `definition` 과 `references` 를 묻는다. A3 의 `.git` 마커 변경 전에는 root 가 잡히지 않아 잴 수 없다(D8). D8 의 언어별 호출 표에 있는 다른 언어도 파일 하나씩 `definition` 을 묻는다. 걸린 시간, 실패 종류(D2), 가장 큰 RSS 를 적는다. `Session_budget_expired` 가 나오면 budget 을 어떻게 할지 따로 정한다. 이 값이 D6 의 「질문마다 띄우는 비용」과 메모리 크기다. A5 는 remote_ssh endpoint 에 운영자가 깐 서버를 재지 않는다. 그 판은 이미지와 다를 수 있다(§5). 그 값은 첫 주 기록(§2-4)의 걸린 시간으로 본다. masc 의 `.py` 312개로 잰 값은 더 큰 저장소의 값을 말하지 않는다 |
 | A6 | A5 뒤 `keeper_code_query` 의 `defer_loading` 을 끈다(`config/tools/keeper_code_query.toml:12`). 도구 설명과 `config/prompts/keeper.md` 에 「Grep 은 글자를 찾고, 이 도구는 심볼을 찾는다」를 더한다(§9 12) | A5 의 실측 값이 PR 본문에 있다. Keeper 가 받는 도구 목록에 `keeper_code_query` 가 이름을 부르지 않아도 든다는 시험 |
-| B1 | proxy·`lsp/question` 권한을 `CanAdmin` 으로 올리고 쿼리 토큰으로 들어오는 길을 지운다(D5) | 헤더 없이 `?token=` 만 붙인 upgrade 가 401 을 받는다. Worker 토큰의 upgrade 가 403 을 받는다. `test_server_login_http.ml` 의 감지기 행(`request_carries_query_credential`)은 그대로 `true` 다 |
-| B2 | proxy 의 중계 요청마다 30초 기한, 기한 뒤 `$/cancelRequest` 와 `RequestFailed`, 클라이언트 취소의 id 변환(D4) | 답하지 않는 가짜 서버로 mock clock 30초 뒤 오류 답. 늦은 답은 클라이언트에 가지 않는다. 클라이언트가 보낸 취소가 router id 로 서버에 닿는다. 답하지 않는 요청 4개 뒤에도 `masc/lspStatus` 가 답한다 |
+| B1 | `lsp/question` 권한을 `CanAdmin` 으로 올린다(D5) | Worker 토큰의 질문이 403 을 받는다 |
 | B3 | `lsp/question` 의 `keeper=` 를 A2 세션으로 묻는다. microVM 은 `attached_guest_endpoint`. `Lsp_turn_pool` 모듈을 지운다 | A2 시험을 REST 핸들러로 다시 돌린다. 꺼진 guest 는 typed 거절이고 guest 를 켜지 않는다. `rg Lsp_turn_pool lib test` 0건 |
-| B4 | proxy 의 `keeper=` 연결을 sandbox 세션으로 연다. 클라이언트가 생길 때까지 미룬다(§9 4) | 연결 하나에 언어 둘이 세션 둘을 연다. 연결이 닫히면 둘 다 끝나고 semaphore 가 풀린다. `didOpen` 뒤 `definition` 이 endpoint 트리의 위치를 돌려준다 |
-| B5 | 호스트 갈래를 지운다(D6) | `rg 'Lsp_process_manager.spawn' lib/server lib/lsp_client` 가 sandbox 세션 안의 호출만 찾는다. `server_ide_lsp_proxy.ml` 에 `state.Mcp_server.proc_mgr` 가 없다. `redirecting_variables_of_language` 가 없다. `repo_id` 연결과, B4 전의 `keeper=` 연결이 각각 typed 오류를 받는다 |
+| B5 | 호스트 갈래를 지운다(D6) | `rg 'Lsp_process_manager.spawn' lib/server lib/lsp_client` 가 sandbox 세션 안의 호출만 찾는다. `redirecting_variables_of_language` 가 없다 |
 
 - 운영 확인은 PR 이 아니다. A4 이미지를 다시 만들고 Keeper 가 새 이미지로 뜬 뒤 A5 와 §2 를 잰다.
-- B4 는 클라이언트가 생길 때까지 미룬다. 그동안 proxy 는 `keeper=` 의 endpoint Keeper 연결을 typed 오류로 거절한다. 지금처럼 비어 있는 호스트 폴더에서 서버를 띄우지 않는다.
 
-## 9. 정한 것(2026-11-30·12-01·12-03)
+## 9. 정한 것(2026-11-30·12-01·12-03·12-30)
 
-운영자가 2026-11-30 에 1~5 를, 2026-12-01 에 6~8 을 답했다. 9 는 같은 날 두 번째 답이다. 리뷰가 Python 과 같은 문제를 다섯 언어에서 찾은 뒤에 받았다. 결정마다의 기록은 PR #55897 본문의 「운영자 결정 기록」에 있다. 10~12 는 2026-12-03 에 답했고, 그 기록은 RFC guest-shim-config-follows-its-image 의 PR 본문에 있다.
+운영자가 2026-11-30 에 1~5 를, 2026-12-01 에 6~8 을 답했다. 9 는 같은 날 두 번째 답이다. 리뷰가 Python 과 같은 문제를 다섯 언어에서 찾은 뒤에 받았다. 결정마다의 기록은 PR #55897 본문의 「운영자 결정 기록」에 있다. 10~12 는 2026-12-03 에 답했고, 그 기록은 RFC guest-shim-config-follows-its-image 의 PR 본문에 있다. 4 와 5 는 2026-12-30 에 다시 정했고, 그 기록은 PR #65249 본문의 「운영자 결정 기록」에 있다.
 
 1. **언어: 가리지 않는다(D8).** 운영자의 말은 「언어를 구별하지 말고 전체를 해야 하는 거 아닌지」였다.
    - 첫 언어 하나를 고르지 않는다. Keeper 가 실제로 다루는 언어의 서버 여덟을 깐다(D8 의 언어별 호출 표).
@@ -570,10 +512,8 @@ Stack B 의 순서는 B1 → B3 → B5 다. B2 는 B4 와 같이 클라이언트
    - pyright 첫 분석이 세션 budget 안에 끝나는지는 A5 에서 잰다. 8 의 변경(A3) 뒤에 잴 수 있다.
 2. **호스트 트리의 언어 서버: 없앤다(D6, B5).** 서버가 여러 개 뜨는 일은 D6 에 적었다. 수는 endpoint semaphore 가 막는다. 메모리가 모자라면 sandbox 커널이 프로세스를 죽이고, 질문은 `Server_exited` 로 끝난다.
 3. **Gate: 질문마다 부른다(D7).** 첫 주에 judge 호출 수를 센다(§2-4).
-4. **proxy 의 sandbox 세션 budget: 클라이언트가 생길 때까지 미룬다(B4).** 그때 정할 것은 이렇다.
-   - shim 은 끝이 있는 값을 요구한다. 값이 끝나면 서버가 내려간다. proxy 는 지금처럼 `masc/lspStatus` 로 알린 뒤 다음 요청에서 다시 띄운다.
-   - 다시 뜬 서버는 열린 문서를 모른다. proxy 는 열린 문서를 기억하지 않는다. 클라이언트가 `didOpen` 을 다시 보내야 하고, 그 신호를 `masc/lspStatus` 에 실어야 한다.
-5. **클라이언트 없는 IDE REST 넷(`events`·`file-activity`·`presence`·`asks`): IDE 클라이언트 RFC 까지 둔다(§6).** 그 RFC 가 쓰지 않기로 한 길은 그때 지운다.
+4. **편집기 세션: 두지 않는다(§6, 2026-12-30).** 운영자 화면은 읽는 화면이다. 질문마다 세션 하나로 충분하다(D2). 2026-11-30 에는 proxy 를 남기고 세션 budget 만 클라이언트가 생길 때까지 미루기로 했었다.
+5. **쓰는 화면이 없는 IDE 주소: 지운다(2026-12-30).** Keeper 가 바꾼 것을 읽는 `ide/repository-activity` 와 `ide/file-activity` 는 남긴다. 2026-11-30 에는 IDE 클라이언트 RFC 가 정할 때까지 넷을 모두 두기로 했었고, 그 RFC 가 keeper-work-is-read-by-place-change-and-reason 이다.
 6. **이미지: 언어 이미지에만 넣는다(D8, A4).** 지금은 `ocaml` 이미지다. `base` 의 「언어 toolchain 을 넣지 않는다」는 약속은 그대로다.
    - 고르지 않은 길은 `base` 에도 넣기와 언어 서버 전용 이미지 만들기다.
    - `base` Keeper(지금 microVM 6명)의 질문은 `Server_unavailable` 로 끝나고, 답에 이유가 보인다(D8). 이 답은 10 의 구현 뒤에 나온다.

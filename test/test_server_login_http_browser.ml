@@ -1126,8 +1126,6 @@ let the_query_credential () =
     ; `GET, "/events/presence?token=", true
     ; `GET, "/mcp?sse_kind=observer&token=x", true
     ; `GET, "/mcp?token=x", false
-    ; `GET, "/api/v1/ide/lsp?token=x", true
-    ; `POST, "/api/v1/ide/lsp?token=x", false
     ; `GET, "/auth/session?token=x", false
     ; `GET, "/events/presence", false
     ]

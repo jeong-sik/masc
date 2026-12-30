@@ -56,8 +56,7 @@ let ws_upgrade_accept (request : Httpun.Request.t) : (string, string) result =
     leaves the connection undriven, so inbound frames, protocol pongs
     included, are never read.
 
-    [handler] builds the per-connection handlers from the [Wsd.t]; the IDE
-    LSP session supplies its own. *)
+    [handler] builds the per-connection handlers from the [Wsd.t]. *)
 let respond_and_drive_upgrade
     ~(upgrade : Http_reqd.upgrade)
     ~(reqd : Http_reqd.t)

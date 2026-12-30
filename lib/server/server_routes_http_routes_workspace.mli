@@ -42,11 +42,10 @@ val resolve_workspace_base :
     metadata is read. A refused caller, and a request with no bound caller,
     get [`KeeperUnknown].
 
-    This is the anchor for every repo-relative path the dashboard sends. The
-    IDE LSP proxy resolves its connection anchor through the same function.
-    Missing/unknown scoped sources retain the project base; the routes and the
-    proxy reject those source tags before resolving or reading a file, rather
-    than serving a same-named project file. *)
+    This is the anchor for every repo-relative path the dashboard sends.
+    Missing/unknown scoped sources retain the project base; the routes reject
+    those source tags before resolving or reading a file, rather than serving a
+    same-named project file. *)
 
 (** Pure dispatch logic for the [?keeper=<name>] query param. Exposed
     for unit testing — production code goes through {!add_routes}. *)
@@ -63,7 +62,7 @@ val classify_keeper_query :
 
 (** Pure dispatch logic for repository-aware workspace queries.
     [repo_param] takes precedence over [keeper_param], matching the
-    dashboard IDE repository picker. *)
+    dashboard repository picker. *)
 val classify_workspace_query :
   project_base:string ->
   lookup_repository:(string -> (string, string) result option) ->

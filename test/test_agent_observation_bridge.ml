@@ -1,5 +1,5 @@
 (** Annotation vocabulary. Durable IDE projection is tested against the
-    canonical journal in test_ide_bridge. *)
+    canonical journal in test_keeper_tool_call_addressed_rows. *)
 
 open Alcotest
 

@@ -72,32 +72,17 @@ let observer_sse_query_credential_from_request request =
             | None -> Malformed_credential raw))
   | _ -> Absent_credential
 
-let ide_lsp_upgrade_path = "/api/v1/ide/lsp"
-
 (* The page an invite link opens.
    Public, because the page itself carries nothing: it reads the bearer from
    the link's fragment and sends it on every data request. *)
 let play_page_path = Play_invite.play_path
 
-(* A token in the query of the IDE language-server upgrade GET. No path
-   admits it: the gate refuses a query credential. It is still detected, so
-   a client that puts its bearer in the URL is told why it is refused
-   instead of getting a bare 401 (RFC keeper-lsp-runs-inside-the-sandbox
-   D5). *)
-let ide_lsp_query_token request =
-  match request.Httpun.Request.meth with
-  | `GET
-    when String.equal (Http_server_eio.Request.path request) ide_lsp_upgrade_path ->
-      query_param request "token"
-  | _ -> None
-
-(* The two places the server reads a credential from a query string. A token
+(* The one place the server reads a credential from a query string. A token
    that is there counts even when it is empty, as an empty header does. *)
 let request_carries_query_credential request =
-  (match observer_sse_query_credential_from_request request with
-   | Parsed_credential _ | Malformed_credential _ -> true
-   | Absent_credential -> false)
-  || Option.is_some (ide_lsp_query_token request)
+  match observer_sse_query_credential_from_request request with
+  | Parsed_credential _ | Malformed_credential _ -> true
+  | Absent_credential -> false
 
 let agent_from_request request =
   let hdr key = Httpun.Headers.get request.Httpun.Request.headers key in

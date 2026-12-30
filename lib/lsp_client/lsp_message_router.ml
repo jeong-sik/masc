@@ -43,7 +43,7 @@ type t =
   { next_server_id : int Atomic.t
   ; pending : (int, pending_request) Hashtbl.t
   ; mutex : Eio.Mutex.t
-    (** Guards [pending]. [send_request], [resolve_pending], and [stop_reading]
+    (** Guards [pending]. [send_request_cancellable], [resolve_pending], and [stop_reading]
         may run on different Eio fibers, so every access to the hash table must
         be serialized. *)
   }
@@ -121,12 +121,6 @@ let send_request_cancellable
          | Open -> ());
        raise exn);
     promise, remove_pending
-;;
-
-(** Send a JSON-RPC request to the LSP server process.
-    Returns a [Promise.t] that resolves when the response arrives. *)
-let send_request router proc ~method_ ~params ~client_id =
-  fst (send_request_cancellable router proc ~method_ ~params ~client_id)
 ;;
 
 (** Send a JSON-RPC notification to the LSP server process.

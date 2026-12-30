@@ -1,9 +1,6 @@
 (** A pool of language servers, one per [(lang_id, workspace_root)] pair.
 
-    [Server_ide_lsp_proxy] keeps its own cache inside each WebSocket
-    connection, and every request on that connection carries that connection's
-    root, so keying on [lang_id] alone is correct there. This pool is
-    server-scoped instead: Keepers ask concurrently from different sandbox
+    The pool is server-scoped: Keepers ask concurrently from different sandbox
     roots, so the root is part of the key. A server-scoped table keyed on
     [lang_id] alone spawns with the first caller's root and hands later callers
     a language server rooted in someone else's workspace (#28773).

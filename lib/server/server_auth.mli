@@ -48,14 +48,9 @@ val internal_token_header_name : string
 val request_carries_query_credential : Httpun.Request.t -> bool
 (** Whether the request carries a credential in its query string where the
     server reads one: the [token] of an observer stream ([/mcp] with
-    [sse_kind=observer], [/events/presence]) or of the IDE LSP upgrade. An
-    empty token counts. Multi-account mode reads none of them
+    [sse_kind=observer], [/events/presence]). An empty token counts.
+    Multi-account mode reads none of them
     ([Authz_browser_request.request.query_credential]). *)
-
-val ide_lsp_upgrade_path : string
-(** Route of the IDE language-server WebSocket. The upgrade carries its
-    credential in a header; a [token] in its query is only detected
-    ({!request_carries_query_credential}). *)
 
 val mcp_path : string
 (** The MCP transport route, shared with its registrations so a rename

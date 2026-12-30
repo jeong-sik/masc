@@ -21,7 +21,7 @@ type self_authenticated_reason =
           browser redirects back from an external provider carrying a single-use
           state nonce bound to an earlier authenticated Admin initiation. *)
   | Websocket_upgrade
-      (** An upgrade route, the IDE LSP proxy: the handler checks the
+      (** An upgrade route, the sandbox terminal: the handler checks the
           credential on every request before it upgrades. *)
   | Browser_session
       (** The multi-account login routes and the routes a browser session calls

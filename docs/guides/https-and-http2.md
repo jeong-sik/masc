@@ -120,6 +120,6 @@ second.
 
 ## What stays as it was
 
-On the TLS port a WebSocket upgrade (the IDE LSP route) works over an
+On the TLS port a WebSocket upgrade (the VM terminal) works over an
 HTTP/1.1 connection. The same upgrade over h2 answers 426; h2 has no
 RFC 8441 extended CONNECT.

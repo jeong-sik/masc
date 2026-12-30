@@ -76,8 +76,6 @@
   ;; Machine_observation_packet.Sound_reference. dune does not re-export it
   ;; through masc.
   masc.machine_observation_packet
-  ;; The LSP client the IDE proxy drives. Extracted out of this library so a
-  ;; Keeper tool in [masc] can reach a language server too.
   masc.lsp_client
   masc.markup_document
   masc.artifact_foundation
@@ -229,7 +227,6 @@
   masc.masc_tool_dispatch
   masc.config
   masc.outbound_address
-  masc.ide
   masc.tool_schemas
   masc.masc_tool_blob_store
   masc.attachment_store

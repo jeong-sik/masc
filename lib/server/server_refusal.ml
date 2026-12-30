@@ -118,17 +118,7 @@ module Code = struct
     | Machine_sound_absent
   [@@deriving enumerate]
 
-  type ide =
-    | Invalid_codebase
-    | Missing_ide_scope
-    | Invalid_file_path
-    | Tool_activity_unavailable
-    | Invalid_ask
-    | Ask_store_unavailable
-    | Lsp_process_manager_unavailable
-    | Keeper_unknown
-    | Playground_missing
-    | Keeper_language_server_not_run
+  type ide = Invalid_file_path
   [@@deriving enumerate]
 
   type attachment =
@@ -455,16 +445,7 @@ module Code = struct
     | Machine_sound_absent -> "machine_sound_absent"
 
   let ide_to_string = function
-    | Invalid_codebase -> "invalid_codebase"
-    | Missing_ide_scope -> "missing_ide_scope"
     | Invalid_file_path -> "invalid_file_path"
-    | Tool_activity_unavailable -> "tool_activity_unavailable"
-    | Invalid_ask -> "invalid_ask"
-    | Ask_store_unavailable -> "ask_store_unavailable"
-    | Lsp_process_manager_unavailable -> "lsp_process_manager_unavailable"
-    | Keeper_unknown -> "keeper_unknown"
-    | Playground_missing -> "playground_missing"
-    | Keeper_language_server_not_run -> "keeper_language_server_not_run"
 
   let attachment_to_string = function
     | Attachment_unreadable -> "attachment_unreadable"
@@ -773,15 +754,7 @@ module Code = struct
     | Machine_sound_absent -> `Not_found
 
   let ide_default_status : ide -> Httpun.Status.t = function
-    | Invalid_codebase
-    | Missing_ide_scope
-    | Invalid_file_path
-    | Invalid_ask
-    | Keeper_unknown
-    | Playground_missing -> `Bad_request
-    | Keeper_language_server_not_run -> `Not_implemented
-    | Ask_store_unavailable -> `Internal_server_error
-    | Tool_activity_unavailable | Lsp_process_manager_unavailable -> `Service_unavailable
+    | Invalid_file_path -> `Bad_request
 
   let attachment_default_status : attachment -> Httpun.Status.t = function
     | Empty_upload

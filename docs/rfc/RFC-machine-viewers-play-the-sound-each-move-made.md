@@ -146,7 +146,7 @@ MSX:
 | 전송 | 지금 있는 것 | 인증 | 소리에 맞는가 |
 |---|---|---|---|
 | SSE | `/api/v1/machines/stream`, `/api/v1/play/events` | 대시보드는 세션 쿠키, Play 는 `Authorization: Bearer` 헤더. 둘 다 fetch 로 읽는다 | 글자만 싣는다(`Sse_wire.format_event`). 바이트는 base64 로 3분의 1 늘고 모든 구독자에게 간다. #49804 가 PNG 를 사건에서 뺀 까닭과 같다 |
-| WebSocket | IDE LSP 프록시 하나(`server_websocket_upgrade.mli` 1-3행) | 처리기가 요청마다 직접 본다(`Route_access.Websocket_upgrade`) | 새 인증 길이 든다. 흘릴 표본이 대부분 없다 |
+| WebSocket | VM 터미널 하나(`server_websocket_upgrade.mli` 1-3행) | 처리기가 요청마다 직접 본다(`Route_access.Websocket_upgrade`) | 새 인증 길이 든다. 흘릴 표본이 대부분 없다 |
 | 긴 HTTP 응답 | SSE 가 이 방식이다 | 같음 | `<audio src>` 는 bearer 헤더를 못 보낸다(`server_routes_http_routes_voice.ml` 13-17행). Play 페이지는 bearer 로만 인증한다 |
 | blob GET | `screen.png`(`Permission CanPlayMachine`), 음성 토막 `voice/audio/<token>`(audio/mpeg) | 두 화면 모두 fetch 로 받는다 | 맞는다. 바이트 하나, 길이가 정해져 있고, 인증이 같다 |
 

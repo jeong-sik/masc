@@ -13,7 +13,6 @@ val of_yojson : Yojson.Safe.t -> (t, string) result
     Readers never reconstruct attribution from mutable checkout state. *)
 val addressed : t -> Agent_observation.addressed option
 (** [None] means a pathless or explicitly unaddressed fact. *)
-val declared_progress_word : declared_progress -> string
 val of_row : Yojson.Safe.t -> (t option, string) result
 (** [Ok None] means the row supplied no observation. Malformed or duplicate
     observation metadata is [Error], never an absent observation. *)

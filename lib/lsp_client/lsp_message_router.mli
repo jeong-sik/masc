@@ -14,9 +14,6 @@ type reader_stop = Lsp_process_manager.reader_stop =
       (** Anything else: output it could not read, a released session,
           cancellation. The text is the exception's. *)
 
-(** [Output_ended] reads ["End_of_file"], as the exception prints. *)
-val reader_stop_to_string : reader_stop -> string
-
 (** Why a request got no answer value. *)
 type request_failure =
   | Answered_error of string
@@ -32,7 +29,8 @@ type request_failure =
           was cancelled. *)
 
 (** The text a client is shown. [Disconnected] reads
-    ["LSP process <lang_id> disconnected: <reader_stop_to_string stop>"]. *)
+    ["LSP process <lang_id> disconnected: <why the reader stopped>"], where
+    [Output_ended] reads ["End_of_file"], as the exception prints. *)
 val request_failure_to_string : request_failure -> string
 
 type pending_request = {
@@ -47,16 +45,9 @@ type t
 
 val create : unit -> t
 
-val send_request : t ->
-  Lsp_process_manager.lsp_process ->
-  method_:string ->
-  params:Yojson.Safe.t ->
-  client_id:int ->
-  (Yojson.Safe.t, request_failure) result Eio.Promise.t
-
-(** Like {!send_request}, also returning a cancel-safe cleanup thunk that
-    removes the pending table entry when the caller abandons the wait on
-    timeout or cancellation.
+(** Send a request to the server. The promise resolves with its answer. The
+    thunk is a cancel-safe cleanup: it removes the pending table entry when the
+    caller abandons the wait on timeout or cancellation.
 
     A process whose reader has stopped gets nothing written: the promise is
     already [Error (Disconnected _)] with the reader's stop. *)

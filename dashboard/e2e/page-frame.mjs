@@ -134,10 +134,20 @@ document.body.append(Object.assign(document.createElement('iframe'), {
   srcdoc: ${JSON.stringify(call(port)).replaceAll('<', '\\u003c')} }))
 </script>`
 
+/** Asks for the screen by itself when its own button is pressed. */
+const greedy = `<!doctype html><meta charset="utf-8"><body><button>own</button><script>
+document.querySelector('button').onclick = async () => {
+  let said
+  try { await document.documentElement.requestFullscreen(); said = 'filled the screen' } catch { said = 'refused' }
+  top.postMessage({ said }, '*')
+}
+addEventListener('keydown', event => top.postMessage({ said: event.key }, '*'))
+</script>`
+
 const loop = '<!doctype html><body><script>setTimeout(() => { for (;;) {} }, 500)</script>'
 
 /** The dashboard's side, as in src/components/common/page-frame.ts. */
-const host = page => `<!doctype html><meta charset="utf-8"><title>dashboard</title><body><script>
+const host = page => `<!doctype html><meta charset="utf-8"><title>dashboard</title><body><button data-fill>fill</button><script>
 window.heard = []
 const id = crypto.randomUUID()
 const frame = document.createElement('iframe')
@@ -149,17 +159,20 @@ addEventListener('message', event => {
 frame.sandbox = 'allow-scripts'
 frame.src = '/dashboard/page-frame#' + id
 document.body.append(frame)
+const fill = document.querySelector('[data-fill]')
+fill.hidden = !document.fullscreenEnabled
+fill.onclick = () => { frame.focus(); frame.requestFullscreen() }
 </script>`
 
 /** A shared page, as in lib/server/server_shared_scripted_page.ml, that a reader has started. */
 const shared = page => ({ headers: { 'content-security-policy': address => "sandbox allow-scripts; default-src 'none'; "
   + `script-src 'nonce-check'; style-src 'unsafe-inline'; img-src data:; frame-src ${address}/shared/page-frame` },
-  body: address => `<!doctype html><meta charset="utf-8"><body><button data-frame="${address}/shared/page-frame" hidden></button>
+  body: address => `<!doctype html><meta charset="utf-8"><body><button data-fill hidden>fill</button><button data-frame="${address}/shared/page-frame" hidden></button>
 <p role="alert" hidden></p><iframe sandbox="" srcdoc="${page.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe>
 <script nonce="check">window.heard = []
 addEventListener('message', event => { if (event.data.said) window.heard.push(event.data.said) })
 ${sharedScript}
-document.querySelector('button').click()</script>` })
+document.querySelector('[data-frame]').click()</script>` })
 
 outside.listen(0)
 await once(outside, 'listening')
@@ -170,6 +183,7 @@ const pages = new Map([
   ['/framed/popup', host(popup('framed', base))],
   ['/framed/webrtc', host(call(sockets.framed.address().port))],
   ['/framed/nested', host(nested(sockets.framed.address().port))],
+  ['/framed/greedy', host(greedy)],
   ['/framed/loop', host(loop)],
   ['/aside', '<!doctype html><body><script>document.body.append(Object.assign(document.createElement("iframe"), '
     + '{ sandbox: "allow-scripts", src: `http://localhost:${location.port}/loop` }))</script>'],
@@ -177,6 +191,7 @@ const pages = new Map([
   ['/shared/requests', shared(requests('shared', base))],
   ['/shared/popup', shared(popup('shared', base))],
   ['/shared/webrtc', shared(call(sockets.shared.address().port))],
+  ['/shared/greedy', shared(greedy)],
   ['/open/requests', requests('open', base)],
   ['/open/popup', popup('open', base)],
   ['/open/webrtc', call(sockets.open.address().port)],
@@ -205,7 +220,7 @@ await once(inside, 'listening')
 
 // Each page has a browser of its own: some browsers run several tabs in one
 // process, and then a page that never stops would hold up the others.
-async function open(path) {
+async function open(path, act = async () => {}) {
   const browser = await launch()
   try {
     const page = await browser.newPage()
@@ -214,18 +229,33 @@ async function open(path) {
     // A page that never stops may keep its load event from coming.
     await page.goto(`http://127.0.0.1:${inside.address().port}${path}`, { waitUntil: 'commit' })
     await wait(SETTLE_MS)
+    const acted = await act(page)
     const heard = await Promise.race([
       page.evaluate(() => window.heard ?? []).catch(() => null),
       wait(ANSWER_MS, null),
     ])
     return {
-      version: browser.version(), heard,
+      version: browser.version(), heard, acted,
       dashboard: crashed ? 'crashed' : heard === null ? 'does not answer' : 'answers',
     }
   } finally {
     // Nor may the browser around such a page close by itself.
     await Promise.race([browser.close(), wait(CLOSE_MS)])
   }
+}
+
+/** Presses the page's own button, then the one beside the frame. */
+async function fillScreen(page) {
+  await page.frames().at(-1).click('button')
+  await wait(ANSWER_MS)
+  const button = page.locator('[data-fill]')
+  if (await button.isHidden()) return 'is not offered'
+  await button.click()
+  await wait(ANSWER_MS)
+  await page.keyboard.press('ArrowRight')
+  await wait(ANSWER_MS)
+  return await page.evaluate(() => document.fullscreenElement === document.querySelector('iframe'))
+    ? 'fills the screen' : 'does nothing'
 }
 
 // One after another, so that none is slow because of the others.
@@ -239,6 +269,8 @@ const inner = await open('/framed/nested')
 const sharedAsked = await open('/shared/requests')
 const sharedPopped = await open('/shared/popup')
 const sharedCalled = await open('/shared/webrtc')
+const filled = await open('/framed/greedy', fillScreen)
+const sharedFilled = await open('/shared/greedy', fillScreen)
 const looped = await open('/framed/loop')
 // 127.0.0.1 and localhost are different sites, which some browsers keep in different processes.
 const aside = await open('/aside')
@@ -254,6 +286,8 @@ console.log(JSON.stringify({
   'WebRTC in the frame': { heard: called.heard, dashboard: called.dashboard },
   'WebRTC in a shared page': { heard: sharedCalled.heard, tab: sharedCalled.dashboard },
   'WebRTC in a frame of the page': { heard: inner.heard, dashboard: inner.dashboard },
+  'a page that asks for the screen': { 'from the frame': filled.heard, 'from a shared page': sharedFilled.heard },
+  'the button for the full screen': { 'on the dashboard': filled.acted, 'on a shared page': sharedFilled.acted },
   'the dashboard beside an endless loop': looped.dashboard,
   'and beside one from another site': aside.dashboard,
 }, null, 2))
@@ -265,6 +299,13 @@ if (values.browser === 'chrome') assert.equal(asked.heard[0]['its own sound'], '
 assert.equal(sharedAsked.heard?.length, 1, 'the page did not run in the shared page')
 assert.equal(popped.heard?.length, 1, 'the page in the frame did not try to open a window')
 assert.equal(sharedPopped.heard?.length, 1, 'the shared page did not try to open a window')
+// A browser without full screen shows no button. Where the button shows, it works.
+const offered = values.browser === 'chrome' ? ['fills the screen'] : ['fills the screen', 'is not offered']
+assert(offered.includes(filled.acted), 'the dashboard did not fill the screen with the page')
+assert(offered.includes(sharedFilled.acted), 'the shared page did not fill the screen with the page')
+// The page may not fill the screen by itself. Once the reader fills it, the keys reach the page.
+for (const { heard, acted } of [filled, sharedFilled])
+  assert.deepEqual(heard, acted === 'fills the screen' ? ['refused', 'ArrowRight'] : ['refused'])
 // Firefox and WebKit cannot refuse WebRTC yet; the reader is told before the page starts.
 const accepted = values.browser === 'chrome' ? [] : ['webrtc']
 assert.deepEqual(left.filter(way => !accepted.includes(way)), [], 'the page reached outside')

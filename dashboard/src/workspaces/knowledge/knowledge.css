@@ -765,7 +765,6 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: var(--sp-3);
 }
 
@@ -785,6 +784,10 @@
   border: 1px solid var(--line-2);
   border-radius: var(--radius-sm);
   background: var(--bg-0);
+}
+
+.kn-artifact-frame:fullscreen {
+  border-radius: 0;
 }
 
 .kn-artifact-frame--author-colors {

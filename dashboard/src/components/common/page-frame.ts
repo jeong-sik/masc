@@ -1,4 +1,4 @@
-import { useEffectEvent, useLayoutEffect, useRef, type ReactElement } from 'react'
+import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, type ReactElement, type Ref } from 'react'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { randomUuid } from '../../lib/uuid'
@@ -16,7 +16,8 @@ const FRAME_WAIT_MS = 20_000
  * frame's address or of this document. A frame takes one page, so another page
  * gets a frame of its own.
  */
-export function PageFrame({ page, title, className, allowed, failed }: {
+export function PageFrame({ ref, page, title, className, allowed, failed }: {
+  readonly ref?: Ref<HTMLIFrameElement>
   readonly page: string
   readonly title: string
   readonly className: string
@@ -25,6 +26,7 @@ export function PageFrame({ page, title, className, allowed, failed }: {
   readonly failed: () => void
 }): ReactElement {
   const frame = useRef<HTMLIFrameElement>(null)
+  useImperativeHandle(ref, () => frame.current!, [page])
   const mayDeliver = useEffectEvent(allowed)
   const fail = useEffectEvent(failed)
   useLayoutEffect(() => {

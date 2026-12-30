@@ -29,6 +29,47 @@ let record_token = function
   | Unreadable _ -> "unreadable"
 ;;
 
+module Settings = Env_config_sandbox.Runtime
+module Size = Keeper_microvm_guest_size
+
+type worker_memory =
+  | Declared of Size.memory
+  | For_a_new_worker of Size.memory
+
+let worker_memory text =
+  let key = Settings.firecracker_worker_memory_toml_key in
+  let* declared =
+    let* toml = Otoml.Parser.from_string_result text in
+    match Otoml.find_opt toml Otoml.get_string (String.split_on_char '.' key) with
+    | None -> Ok None
+    | Some raw ->
+      Settings.firecracker_worker_memory_configured raw
+      |> Result.map_error (fun detail -> key ^ ": " ^ detail)
+    | exception Otoml.Type_error detail -> Error (key ^ ": " ^ detail)
+  in
+  match declared with
+  | Some memory -> Ok (Declared memory)
+  | None ->
+    Result.map (fun memory -> For_a_new_worker memory)
+      (Settings.firecracker_worker_memory_default ())
+;;
+
+let runtime_text ~base_path =
+  Runtime_config_file.load_file_result
+    (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
+;;
+
+(* Only what may start the worker is told its size. *)
+let memory_arguments ~base_path =
+  let* text = runtime_text ~base_path in
+  let* memory = worker_memory text in
+  let argument memory = [ "--memory-mib"; string_of_int (Size.memory_mib memory) ] in
+  Ok
+    (match memory with
+     | Declared memory -> argument memory @ [ "--declared-memory" ]
+     | For_a_new_worker memory -> argument memory)
+;;
+
 type web_task = Check_guest | Replace_shim | Replace_worker
 type helper =
   | Prepare | Resume | Inspect | Console of web_task * worker_record
@@ -37,20 +78,24 @@ type helper =
 let with_command ~base_path ~expected_port purpose run =
   let* mode =
     match purpose with
-    | Prepare -> Ok []
-    | Resume -> Ok [ "--resume" ]
+    | Prepare -> memory_arguments ~base_path
+    | Resume ->
+      let* memory = memory_arguments ~base_path in
+      Ok ("--resume" :: memory)
     | Inspect -> Ok [ "--inspect" ]
     | Terminal { record = (Unreadable _ | Missing); _ } -> Error "managed worker not registered"
     | Terminal { worker; keeper; generation; record = Observed digest } ->
       Ok [ "--expected-record"; digest; "--terminal"; worker; keeper; generation ]
     | Console (_, Unreadable detail) -> Error detail
     | Console (task, ((Missing | Observed _) as record)) ->
-      let flag = match task with
-        | Check_guest -> "--events"
-        | Replace_shim -> "--update-shim"
-        | Replace_worker -> "--update-worker"
+      let* flags = match task with
+        | Check_guest ->
+          let* memory = memory_arguments ~base_path in
+          Ok ("--events" :: memory)
+        | Replace_shim -> Ok [ "--update-shim" ]
+        | Replace_worker -> Ok [ "--update-worker" ]
       in
-      Ok [ flag; "--expected-record"; record_token record ]
+      Ok (flags @ [ "--expected-record"; record_token record ])
   in
   let* python =
     Runtime_setup_login_session.python ~binary:(Unix.realpath Sys.executable_name)
@@ -116,6 +161,7 @@ type selection =
   ; local_endpoints : local_endpoint list
   ; managed_endpoint : Exec_ssh_endpoint.t option
   ; worker_record : worker_record
+  ; worker_memory : worker_memory
   }
 
 let resume_port ~base_path =
@@ -127,16 +173,15 @@ let resume_port ~base_path =
   | stat when stat.st_kind <> Unix.S_REG ->
       Error (Printf.sprintf "Worker record %s is not a regular file" path)
   | _ ->
-      let* text = Runtime_config_file.load_file_result
-          (Config_dir_resolver.runtime_toml_path_for_base_path ~base_path) in
+      let* text = runtime_text ~base_path in
       Config.managed_workspace_pool_port text
 ;;
 
 let read ~base_path =
   let* marker = opt_out_revision (Paths.preference ~base_path) in
-  let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
-  let* text = Runtime_config_file.load_file_result path in
+  let* text = runtime_text ~base_path in
   let* pool, endpoints = Config.workspace_pool_and_endpoints text in
+  let* worker_memory = worker_memory text in
   let managed_endpoint = match pool with
     | Config.No_pool | Operator_pool _ -> None
     | Managed_pool _ ->
@@ -144,7 +189,7 @@ let read ~base_path =
         endpoints
   in
   Ok { pool; marker; managed_endpoint; local_endpoints = List.filter_map local_endpoint endpoints
-     ; worker_record = worker_record ~base_path }
+     ; worker_record = worker_record ~base_path; worker_memory }
 ;;
 
 let revision { pool; marker; worker_record; _ } =

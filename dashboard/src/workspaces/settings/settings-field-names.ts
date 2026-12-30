@@ -139,6 +139,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'sandbox.microvm_build_volume_size': ['microVM 빌드 공간의 크기', '빌드해서 나온 파일이 따로 들어갑니다. 이만큼까지 커집니다.'],
   'sandbox.microvm_dns': ['microVM DNS 서버', 'IP 주소를 적습니다. 비우면 이 컴퓨터의 첫 DNS 서버를 씁니다.', '이 컴퓨터의 DNS 서버는 microVM에서 쓸 수 없습니다. microVM에서 일하는 Keeper가 있으면 주소를 적으세요.'],
   'sandbox.microvm_remove_timeout_sec': ['microVM을 지울 때 기다리는 시간'],
+  'sandbox.firecracker_worker_memory': ['Firecracker 워커 메모리', '2g 이상으로 적습니다. 이미 있는 워커에는 샌드박스 화면의 ‘실행 점검’이나, 꺼져 있던 워커를 서버가 켤 때 적용합니다.'],
   'sandbox.memory': ['컨테이너 메모리'],
   'sandbox.tmpfs_size': ['컨테이너 /tmp의 크기'],
   'sandbox.pids_limit': ['컨테이너 프로세스 수'],
@@ -253,7 +254,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
 /** Sizes the file holds as text with a unit letter, which Docker or the microVM reads. */
 export const SIZES_IN_TEXT: ReadonlySet<string> = new Set([
   'sandbox.microvm_memory', 'sandbox.microvm_work_volume_size', 'sandbox.microvm_build_volume_size',
-  'sandbox.memory', 'sandbox.tmpfs_size',
+  'sandbox.memory', 'sandbox.tmpfs_size', 'sandbox.firecracker_worker_memory',
 ])
 
 /** The field with its Korean name and description, or as the server named it when it has none here. */

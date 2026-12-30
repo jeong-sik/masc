@@ -86,6 +86,8 @@ const operation = Schema.Struct({
 const snapshot = Schema.Struct({
   selection: Schema.Literal('empty', 'disabled', 'default', 'manual', 'operator'),
   endpoint: Schema.NullOr(name), revision: name, source: Schema.NullOr(name),
+  /** What the settings give the Linux worker. Only a declared size changes a worker that exists. */
+  worker_memory: Schema.Struct({ mib: positive, declared: Schema.Boolean }),
   terminal_revision: Schema.optional(name),
   server_started_at: Schema.optional(Schema.Finite), server_pid: Schema.optional(positive),
   refreshing: Schema.Boolean, observed_at: Schema.NullOr(Schema.Finite),
@@ -102,6 +104,18 @@ export type RunningWorker = Extract<Schema.Schema.Type<typeof worker>, { state: 
 export type LinkedWorker = Extract<Schema.Schema.Type<typeof linkedWorker>, { state: 'running' }>
 export type WorkspaceGuest = Schema.Schema.Type<typeof guest>
 export type MeasurementFailure = Schema.Schema.Type<typeof failure>
+
+const MIB = 1024 * 1024
+
+/** The declared size, in bytes, when the worker that exists has another one. */
+export function pendingWorkerMemory({ worker, worker_memory: wanted }: PoolView): number | null {
+  if (!wanted.declared || !worker || !('memory' in worker)) return null
+  const bytes = wanted.mib * MIB
+  return worker.memory === bytes ? null : bytes
+}
+
+/** The size a worker set up now would get, in bytes. */
+export const newWorkerMemory = (view: PoolView): number => view.worker_memory.mib * MIB
 
 export function canMonitor(worker: PoolView['worker']): boolean {
   return !!worker && (['running', 'transition', 'stopped', 'unavailable'].includes(worker.state)

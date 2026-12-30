@@ -9,6 +9,7 @@ import type { PoolView } from './workspace-pool'
 
 const preflight: PoolView = {
   selection: 'empty', endpoint: null, revision: 'initial', source: 'abc/clean',
+  worker_memory: { mib: 3072, declared: false },
   operation: null, worker: { state: 'empty', local_shim: true },
   refreshing: false, observed_at: 1788504000,
 }
@@ -113,6 +114,22 @@ describe('Firecracker setup in the workspace', () => {
     await click('기본 배정 끄기')
     await click('자동 배정만 끄기')
     await waitFor(() => expect(writes).toEqual([{ action: 'disable', revision: 'installed' }]))
+  })
+
+  it('offers a declared worker size through the run check and leaves an undeclared one alone', async () => {
+    view = { ...installed, worker_memory: { mib: 4096, declared: false } }
+    const ui = render(surface(0))
+    await button('실행 점검')
+    expect(screen.queryByText(/설정한 워커 메모리/)).toBeNull()
+    view = { ...installed, worker_memory: { mib: 4096, declared: true } }
+    ui.rerender(surface(1))
+    expect((await screen.findByText(/설정한 워커 메모리/)).textContent).toContain('4.0 GiB')
+    await click('실행 점검')
+    expect((await screen.findByRole('group', { name: '적용 내용 확인' })).textContent).toContain('4.0 GiB')
+    expect(writes).toEqual([])
+    view = { ...installed, revision: 'resized', worker_memory: { mib: 3072, declared: true } }
+    ui.rerender(surface(2))
+    await waitFor(() => expect(screen.queryByText(/설정한 워커 메모리/)).toBeNull())
   })
 
   it('blocks changes and does not report an empty worker when the resource sample is inconsistent', async () => {

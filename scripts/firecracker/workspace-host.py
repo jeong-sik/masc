@@ -402,10 +402,10 @@ def ensure_key(key, *, new):
     owned(key, private=True)
 
 
-def plan(port, *, image=None):
+def plan(port, memory_mib, *, image=None):
     source = DEBIAN if image is None else {**DEBIAN, "location": str(image)}
     return dict(minimumLimaVersion="2.0.0", vmType="vz", arch="aarch64", nestedVirtualization=True,
-                cpus=2, memory="3GiB", disk="16GiB", images=[source], mounts=[], plain=True,
+                cpus=2, memory=f"{memory_mib}MiB", disk="16GiB", images=[source], mounts=[], plain=True,
                 ssh=dict(localPort=port, forwardAgent=False, loadDotSSHPubKeys=False))
 
 
@@ -424,12 +424,12 @@ def has_lima_disk(folder):
     return any(os.path.lexists(folder / name) for name in ("image", "disk", "basedisk", "diffdisk"))
 
 
-def prepare_disk(row, cache, name, port):
+def prepare_disk(row, cache, name, port, memory_mib):
     if row is None:
         image = debian_image(cache)
         with phase(f"[2/4] Creating the Linux worker {name} (Lima)"):
             capture("limactl", "create", "--tty=false", "--name=" + name, "-",
-                    data=json.dumps(plan(port, image=image)).encode(), timeout=900, quiet=True)
+                    data=json.dumps(plan(port, memory_mib, image=image)).encode(), timeout=900, quiet=True)
         return instance(name)
     # An older Lima create can leave only lima.yaml after a download error.
     # Repair just the image source on a stopped, diskless, uninstalled worker.
@@ -526,7 +526,34 @@ def worker_record(state, base, expected_port):
     return saved
 
 
-def prepare(base, files, source, expected_port, resume):
+def manage(name, files, *operation):
+    """One fixed operation of the Linux half, for the worker that knows our key."""
+    data = io.BytesIO()
+    with ZipFile(sys.argv[0]) as resources, ZipFile(data, "w") as payload:
+        payload.writestr("key", public_key(files.identity))
+        program = resources.read("workspace-linux.py").decode()
+    capture("limactl", "shell", name, "--", "sudo", "-n", "/usr/bin/python3", "-I", "-B", "-c",
+            program, *operation, data=data.getvalue(), quiet=True, timeout=240)
+
+
+def resize(row, files, port, memory_mib, installed):
+    """Lima gives a worker its memory at boot, so a running one is turned off first."""
+    name = row["name"]
+    if row["status"] == "Running":
+        if installed:
+            # The service closes before the power does. A guest is never cut off.
+            report("idle")
+            manage(name, files, "--release")
+        capture("limactl", "stop", name, quiet=True, timeout=90)
+    capture("limactl", "edit", "--tty=false", "--set", f'.memory = "{memory_mib}MiB"', name, quiet=True)
+    row = instance(name)
+    check_instance(row, port)
+    require(row["memory"] == memory_mib << 20, "worker memory edit did not take effect")
+    return row
+
+
+def prepare(base, files, source, expected_port, resume, *, memory_mib, declared):
+    """[memory_mib] sizes a new worker. An existing one follows only a [declared] size."""
     root, state = files.root, files.state
     shim = None
     if state.exists():
@@ -553,7 +580,7 @@ def prepare(base, files, source, expected_port, resume):
     if shim is not None:
         report("assets")
         progress("[1/4] Preparing the Firecracker release and Linux kernel")
-        progress("The Linux worker stays on (2 CPUs, 3 GiB RAM, 16 GiB disk). "
+        progress(f"The Linux worker stays on (2 CPUs, {memory_mib} MiB RAM, 16 GiB disk). "
                  "Guests stop when idle. Use --workspace-pool off to skip automatic setup.")
         cache = directory(directory(base / ".masc/cache") / "firecracker")
         public = public_key(files.identity)
@@ -562,14 +589,19 @@ def prepare(base, files, source, expected_port, resume):
             provision = resources.read("workspace-linux.py").decode()
         progress("[2/4] Checking the Debian disk image for the Linux worker")
         report("disk")
-        row = prepare_disk(row, cache, name, port)
+        row = prepare_disk(row, cache, name, port, memory_mib)
     elif not resume:
         progress("[1/4] Reusing the installed worker and its guest image")
     require(row is not None, "worker missing, preserved disks and endpoint")
     check_instance(row, port)
-    was_stopped = row["status"] == "Stopped"
-    require(was_stopped or row["status"] == "Running",
+    require(row["status"] in ("Stopped", "Running"),
             f"Lima worker {name} is not ready to start. Check its state with limactl list.")
+    # A server that starts beside a running worker leaves its guests alone.
+    follows = declared and (not resume or row["status"] == "Stopped")
+    if follows and row["memory"] != memory_mib << 20:
+        with phase(f"[2/4] Giving the Linux worker {name} {memory_mib} MiB", silent=resume):
+            row = resize(row, files, port, memory_mib, installed)
+    was_stopped = row["status"] == "Stopped"
     try:
         action = "Starting" if was_stopped else "Connecting to"
         report("worker")
@@ -582,10 +614,12 @@ def prepare(base, files, source, expected_port, resume):
             report("image")
             with phase("[3/4] Preparing the offline guest image in Linux"):
                 capture("limactl", "shell", name, "--", "sudo", "-n", "/usr/bin/python3", "-I", "-c",
-                        provision, data=payload, timeout=900)
+                        provision, "--provision", str(live["memory"] >> 20), data=payload, timeout=900)
         report("identity")
         with phase("[3/4] Checking the worker identity and service", silent=resume):
             host_key(name, port, files.pin, installed)
+            if follows:
+                manage(name, files, "--fit", str(live["memory"] >> 20))
             capture("limactl", "shell", name, "--", "systemctl", "is-active", "--quiet", "masc-pool.service")
         if not resume:
             report("guest")
@@ -784,6 +818,8 @@ def main():
     parser.add_argument("--source", required=True)
     parser.add_argument("--expected-port", type=int, default=0)
     parser.add_argument("--expected-record")
+    parser.add_argument("--memory-mib", type=int)
+    parser.add_argument("--declared-memory", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--resume", action="store_true")
     mode.add_argument("--inspect", action="store_true")
@@ -828,7 +864,9 @@ def main():
         if args.update_shim or args.update_worker:
             result = update_shim(base, files, args.source, args.expected_port, worker=args.update_worker)
         else:
-            result = prepare(base, files, args.source, args.expected_port, args.resume)
+            require(args.memory_mib, "missing worker memory")
+            result = prepare(base, files, args.source, args.expected_port, args.resume,
+                             memory_mib=args.memory_mib, declared=args.declared_memory)
         print(json.dumps(result))
     finally:
         os.close(fd)

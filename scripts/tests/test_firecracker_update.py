@@ -173,8 +173,11 @@ state_dir = "{self.state}"
 shim_path = "{self.original}"
 shim_source = "{OLD}"
 max_cpus = 2
+max_memory_mib = 1024
 [profiles.offline]
 image = "offline:imported"
+cpus = 1
+memory_mib = 512
 [workspace_pool]
 profile = "offline"
 idle_sec = 30
@@ -185,6 +188,8 @@ idle_sec = 30
         self.bundle.read.side_effect = self.contents.__getitem__
         linux = runpy.run_path(str(SCRIPTS / "workspace-linux.py"))
         self.update = linux["update_shim"]
+        self.fit = linux["fit"]
+        self.owned_account = linux["owned_account"]
         account = SimpleNamespace(pw_uid=os.getuid() or 65534, pw_gid=os.getgid() or 65534, pw_dir=str(self.home))
         self.drain = Mock()
         self.started = []
@@ -277,6 +282,32 @@ idle_sec = 30
         self.assertEqual(next_path.read_bytes(), binary(NEW))
         self.assertEqual(Path(tomllib.loads(self.config.read_text())["shim_path"]).read_bytes(), binary(OLD))
         self.assertEqual(len(self.started), 2)
+
+    def test_guests_split_what_the_worker_has_beyond_linux(self):
+        self.service_state.return_value = ("active", 7)
+        account = self.owned_account(PUBLIC.decode())
+        self.inventory.return_value = json.dumps([{"id": "work-in-progress"}]).encode()
+        with self.assertRaises(ValueError):
+            self.fit(account, 4096)
+        self.assertEqual(self.config.read_bytes(), self.before)
+        self.drain.assert_not_called()
+
+        self.inventory.return_value = b"[]"
+        original = tomllib.loads(self.before.decode())
+        self.fit(account, 4096)
+        wanted = {**original, "max_memory_mib": 3072,
+                  "profiles": {"offline": {**original["profiles"]["offline"], "memory_mib": 1536}}}
+        self.assertEqual(tomllib.loads(self.config.read_text()), wanted)
+        self.assertEqual(self.started, [self.config.read_bytes()])
+        self.fit(account, 4096)
+        self.drain.assert_called_once()
+
+        # Four guests of one CPU each get a quarter.
+        self.config.write_bytes(self.config.read_bytes().replace(b"max_cpus = 2", b"max_cpus = 4"))
+        self.fit(account, 4096)
+        self.assertEqual(tomllib.loads(self.config.read_text())["profiles"]["offline"]["memory_mib"], 768)
+        with self.assertRaises(ValueError):
+            self.fit(account, 1024)
 
     def test_owner_unit_source_and_late_guest_must_all_agree_before_drain(self):
         self.owner.write_bytes(b"ssh-ed25519 OTHER")

@@ -194,6 +194,10 @@ export const SETTINGS_PAGES = [
         ko: 'microVM은 Keeper마다 하나씩 띄우는 작은 가상 컴퓨터입니다. 크기는 모두 Keeper 하나의 몫입니다. microVM과 Docker 가운데 어디서 일할지는 그 Keeper의 설정에서 고릅니다.',
         en: 'A microVM is a small virtual computer, one for each Keeper, and every size here is for one Keeper. The settings of each Keeper choose between a microVM and Docker.',
       }, holds: ['sandbox.microvm_memory', 'sandbox.microvm_cpus', 'sandbox.microvm_work_volume_size', 'sandbox.microvm_build_volume_size', 'sandbox.microvm_dns', 'sandbox.microvm_remove_timeout_sec'] },
+      { id: 'firecracker', title: { ko: 'Mac의 Firecracker 워커', en: 'Firecracker worker on a Mac' }, note: {
+        ko: 'Firecracker VM이 도는 Linux 한 대의 크기입니다. Linux가 1 GiB를 쓰고, VM 두 대가 나머지를 반씩 씁니다.',
+        en: 'The size of the one Linux machine that runs the Firecracker VMs. Linux keeps 1 GiB, and two VMs split the rest.',
+      }, holds: ['sandbox.firecracker_worker_memory'] },
       { id: 'container', title: { ko: 'Docker 컨테이너에서 일하는 Keeper', en: 'Keepers in a Docker container' }, note: {
         ko: '컨테이너 한 개에 적용할 기본값입니다. Keeper 설정에서 따로 정한 항목은 그 값을 씁니다.',
         en: 'These are defaults for each container. An individual Docker Keeper can override any of them.',

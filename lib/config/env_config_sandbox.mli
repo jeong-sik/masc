@@ -185,6 +185,25 @@ module Runtime : sig
       environment is not read. Same blank and refusal rules as
       {!microvm_memory}. *)
 
+  val firecracker_worker_memory_toml_key : string
+  (** The runtime.toml key of the memory of the Linux worker MASC sets up on a
+      Mac for its Firecracker guests. *)
+
+  val firecracker_worker_memory_configured :
+    string -> (Keeper_microvm_guest_size.memory option, string) result
+  (** What a [sandbox.firecracker_worker_memory] value names. Blank is unset,
+      [Ok None]. Not a memory size, or less than 2 GiB, is [Error]. *)
+
+  val firecracker_worker_memory_default :
+    unit -> (Keeper_microvm_guest_size.memory, string) result
+  (** The size in the runtime.toml this build carries. A new worker gets it
+      when the workspace names none. *)
+
+  val firecracker_worker_memory : unit -> (Keeper_microvm_guest_size.memory, string) result
+  (** The size the settings screen shows: the workspace's own, else the
+      default. Setup asks {!Managed_workspace_pool} instead, which tells the
+      two apart. *)
+
   val microvm_guest_size :
     memory:Keeper_microvm_guest_size.memory option ->
     cpus:Keeper_microvm_guest_size.cpus option ->

@@ -320,9 +320,10 @@ automatic installs respect the disabled endpoint. The workspace's data in
 Lima is external to `.masc`. Keep both the Lima instance and the files under
 `.masc/ssh/firecracker` when moving or backing up the workspace.
 
-The outer Linux VM uses 2 CPUs, 3 GiB of RAM and a 16 GiB virtual disk.
-Its two guest slots each have 1 vCPU, 512 MiB and a 2 GiB sparse disk per
-Keeper. An inactive slot is released after 30 seconds or earlier under
+The outer Linux VM uses 2 CPUs and a 16 GiB virtual disk. Its memory is
+`sandbox.firecracker_worker_memory` in `runtime.toml`, 3 GiB unless you
+change it. Linux keeps 1 GiB and the two guest slots split the rest. Each
+slot has 1 vCPU and a 2 GiB sparse disk per Keeper. An inactive slot is released after 30 seconds or earlier under
 pressure. **The Linux worker remains resident.** The direct `microvm`
 backend on macOS still defaults to Apple Container. See
 [Firecracker operations](guides/FIRECRACKER.md) for the two routes.

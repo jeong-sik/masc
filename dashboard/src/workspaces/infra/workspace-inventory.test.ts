@@ -41,6 +41,7 @@ const managed: RunningWorker = {
 }
 const base: PoolView = {
   selection: 'default', endpoint: 'pool', revision: 'rev', source: 'current', worker: managed,
+  worker_memory: { mib: 3072, declared: false },
   observed_at: 100, refreshing: false, operation: null,
 }
 function pool(name: string, channel: SshPool['channel'], keepers: string[]): SshPool {

@@ -103,6 +103,15 @@ let selection_json (choice : Pool.selection) =
   | Operator_pool _ -> "operator"
 ;;
 
+let worker_memory_json (choice : Pool.selection) =
+  let mib, declared =
+    match choice.worker_memory with
+    | Declared memory -> Keeper_microvm_guest_size.memory_mib memory, true
+    | For_a_new_worker memory -> Keeper_microvm_guest_size.memory_mib memory, false
+  in
+  `Assoc [ "mib", `Int mib; "declared", `Bool declared ]
+;;
+
 let source =
   match Source_identity.current with
   | None -> `Null
@@ -203,6 +212,7 @@ let observe ?(refresh = false) t =
             | Operator_pool name -> `String name
             | Managed_pool _ -> `String Config.workspace_pool_name
             | No_pool -> `Null)
+        ; "worker_memory", worker_memory_json choice
         ; "source", source; "revision", `String version
         ; "terminal_revision", `String (terminal_revision t choice)
         ; "server_started_at", `Float Server_routes_http_runtime_health_helpers.server_start_time

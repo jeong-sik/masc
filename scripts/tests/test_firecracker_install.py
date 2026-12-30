@@ -26,13 +26,13 @@ class Installation(unittest.TestCase):
         self.root.mkdir()
         self.port = 51313
         self.name = "masc-fc-000000000001"
-        self.config = self.host["plan"](self.port)
+        self.config = self.host["plan"](self.port, 3072)
         self.record = self.root / "worker.json"
         self.key = self.root / "id_ed25519"
         self.pin = self.root / "known_hosts"
         self.files = self.host["WorkerFiles"](self.record, self.key, self.pin)
         self.row = dict(name=self.name, sshLocalPort=self.port, sshAddress="127.0.0.1", config=self.config,
-                        status="Stopped", vmType="vz", arch="aarch64")
+                        status="Stopped", vmType="vz", arch="aarch64", memory=3072 << 20)
         self.saved = dict(name=self.name, base=str(self.base), port=self.port, installed=True)
         for file, value in [(self.record, json.dumps(self.saved)), (self.key, "fixture"),
                             (self.pin, f"[127.0.0.1]:{self.port} ssh-ed25519 AAAA\n")]:
@@ -51,8 +51,53 @@ class Installation(unittest.TestCase):
                 return b""
             raise AssertionError(args)
 
-        self.prepare = self.host["prepare"]
-        self.enterContext(patch.dict(self.prepare.__globals__, capture=capture, check_guest=self.guest))
+        self.enterContext(patch.dict(self.host["prepare"].__globals__, capture=capture, check_guest=self.guest))
+
+    def prepare(self, *args, memory_mib=3072, declared=False):
+        return self.host["prepare"](*args, memory_mib=memory_mib, declared=declared)
+
+    def test_a_declared_size_waits_for_guests_and_a_boot(self):
+        space = self.host["prepare"].__globals__
+        listing = space["capture"]
+        done = []
+
+        def capture(*argv, **options):
+            if argv[1] == "stop":
+                self.row["status"] = "Stopped"
+            elif argv[1] == "edit":
+                self.assertEqual(self.row["status"], "Stopped")
+                self.row["memory"] = int(argv[argv.index("--set") + 1].split('"')[1].removesuffix("MiB")) << 20
+            elif argv[1] == "start":
+                self.row["status"] = "Running"
+            else:
+                return listing(*argv, **options)
+            done.append(argv[1])
+            return b""
+
+        def manage(_name, _files, *operation):
+            if busy and operation == ("--release",):
+                raise subprocess.CalledProcessError(1, "limactl")
+            done.append(operation)
+
+        def follow(resume, status, **size):
+            done.clear()
+            self.row.update(status=status, memory=3072 << 20)
+            self.prepare(self.base, self.files, "", self.port, resume, **size)
+            return done, self.row["memory"] >> 20
+
+        wanted = dict(memory_mib=4096, declared=True)
+        with patch.dict(space, capture=capture, manage=manage):
+            busy = False
+            self.assertEqual(follow(False, "Running", **wanted),
+                             ([("--release",), "stop", "edit", "start", ("--fit", "4096")], 4096))
+            self.assertEqual(follow(True, "Stopped", **wanted), (["edit", "start", ("--fit", "4096")], 4096))
+            # A server starting beside a running worker, and a size nobody declared.
+            self.assertEqual(follow(True, "Running", **wanted), ([], 3072))
+            self.assertEqual(follow(False, "Running", memory_mib=4096), ([], 3072))
+            busy = True
+            with self.assertRaises(subprocess.CalledProcessError):
+                follow(False, "Running", **wanted)
+            self.assertEqual((done, self.row["status"], self.row["memory"] >> 20), ([], "Running", 3072))
 
     def test_worker_files_stay_bound_to_their_base_and_supplied_locations(self):
         layout = self.host["worker_files"]
@@ -172,6 +217,7 @@ class Installation(unittest.TestCase):
         for flag in ("--events", "--update-shim", "--update-worker"):
             start = Mock(return_value=other)
             argv = ["setup", "--base-path", str(self.base), "--source", "a" * 40 + "/clean", flag,
+                    "--memory-mib", "4096", "--declared-memory",
                     "--worker-files", *(str(p.relative_to(self.base)) for p in self.files)]
             with (patch.dict(main.__globals__, supports_nested=Mock(return_value=True), shutil=Mock(),
                              prepare=start, update_shim=start), redirect_stdout(io.StringIO())):
@@ -204,7 +250,7 @@ class Installation(unittest.TestCase):
         self.assertEqual(list(root.iterdir()), [])
 
     def test_stopped_worker_reserves_its_port_and_key_creation_is_retryable(self):
-        namespace = self.prepare.__globals__
+        namespace = self.host["prepare"].__globals__
         socket = MagicMock()
         with patch.dict(namespace, socket=socket, secrets=Mock(randbelow=Mock(side_effect=[0, 1]))):
             self.config["ssh"]["localPort"] = 20000
@@ -238,7 +284,7 @@ class Installation(unittest.TestCase):
     def test_guest_failure_keeps_provisioning_retryable(self):
         (self.base / ".masc").mkdir()
         self.record.write_text(json.dumps({**self.saved, "installed": False}))
-        capture = self.prepare.__globals__["capture"]
+        capture = self.host["prepare"].__globals__["capture"]
 
         def capture_provisioning(*args, **kwargs):
             if args[0] == "/usr/bin/ssh-keygen":
@@ -254,7 +300,7 @@ class Installation(unittest.TestCase):
 
         archive = MagicMock()
         archive.__enter__.return_value.read.return_value = b"provision"
-        with patch.dict(self.prepare.__globals__, capture=capture_provisioning,
+        with patch.dict(self.host["prepare"].__globals__, capture=capture_provisioning,
                         guest_shim=Mock(return_value=b"shim"), bundle=Mock(return_value=b"bundle"),
                         ZipFile=Mock(return_value=archive)):
             self.guest.side_effect = ValueError("guest not ready")
@@ -297,7 +343,7 @@ class Installation(unittest.TestCase):
         identity = self.record.read_bytes()
         failed = Mock(side_effect=OSError("download interrupted"))
         capture = Mock(return_value=b"ssh-ed25519 AAAA")
-        with patch.dict(self.prepare.__globals__, instance=Mock(return_value=None), capture=capture,
+        with patch.dict(self.host["prepare"].__globals__, instance=Mock(return_value=None), capture=capture,
                         guest_shim=Mock(return_value=b"shim"), bundle=failed, ZipFile=MagicMock()):
             with self.assertRaisesRegex(OSError, "download interrupted"):
                 self.prepare(self.base, self.files, "source", 0, False)
@@ -324,7 +370,7 @@ class Installation(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 capture(sys.executable, "-c", "raise SystemExit('cannot start VM')", quiet=True)
             self.assertIn("cannot start VM", stderr.getvalue())
-            with patch.dict(self.prepare.__globals__, progress=report):
+            with patch.dict(self.host["prepare"].__globals__, progress=report):
                 with self.host["phase"]("fixture", interval=0.01):
                     self.assertTrue(notified.wait(5))
             # stdout is reserved for the JSON receipt decoded by the CLI.
@@ -428,7 +474,7 @@ class Installation(unittest.TestCase):
         capture = Mock()
         with patch.dict(image.__globals__, debian_image=incomplete, capture=capture):
             with self.assertRaisesRegex(ValueError, "Debian download incomplete"):
-                image(None, self.root, self.name, self.port)
+                image(None, self.root, self.name, self.port, 3072)
         capture.assert_not_called()
 
     def test_repair_only_a_stopped_diskless_installation(self):
@@ -449,7 +495,7 @@ class Installation(unittest.TestCase):
         mutate = Mock(side_effect=edit)
         with patch.dict(prepare.__globals__, debian_image=disk, capture=mutate, instance=lambda _: self.row):
             self.row["status"] = "Running"
-            prepare(self.row, self.root, self.name, self.port)
+            prepare(self.row, self.root, self.name, self.port, 3072)
             self.row["status"] = "Stopped"
             filenames = ("basedisk", "diffdisk", "image", "disk")
             for filename in filenames:
@@ -457,7 +503,7 @@ class Installation(unittest.TestCase):
                     existing = folder / filename
                     existing.touch()
                     try:
-                        prepare(self.row, self.root, self.name, self.port)
+                        prepare(self.row, self.root, self.name, self.port, 3072)
                         disk.assert_not_called()
                         mutate.assert_not_called()
                     finally:
@@ -474,7 +520,7 @@ class Installation(unittest.TestCase):
                     disk.side_effect = disk_appears
                     try:
                         with self.assertRaisesRegex(ValueError, "changed during download"):
-                            prepare(self.row, self.root, self.name, self.port)
+                            prepare(self.row, self.root, self.name, self.port, 3072)
                         mutate.assert_not_called()
                     finally:
                         existing.unlink(missing_ok=True)
@@ -482,25 +528,25 @@ class Installation(unittest.TestCase):
             link = folder / "disk"
             link.symlink_to("diffdisk")
             disk.reset_mock()
-            prepare(self.row, self.root, self.name, self.port)
+            prepare(self.row, self.root, self.name, self.port, 3072)
             disk.assert_not_called()
             mutate.assert_not_called()
             link.unlink()
-            result = prepare(self.row, self.root, self.name, self.port)
+            result = prepare(self.row, self.root, self.name, self.port, 3072)
             self.assertEqual(result["config"]["images"][0]["location"], str(path))
             self.assertEqual(result["config"]["images"][0]["digest"], self.host["DEBIAN"]["digest"])
-            prepare(result, self.root, self.name, self.port)
+            prepare(result, self.root, self.name, self.port, 3072)
             # Same local source after an interrupted edit. Another process
             # can start the worker during the cache check on this retry too.
             with patch.dict(prepare.__globals__, instance=lambda _: {**self.row, "status": "Running"}):
                 with self.assertRaisesRegex(ValueError, "changed during download"):
-                    prepare(result, self.root, self.name, self.port)
+                    prepare(result, self.root, self.name, self.port, 3072)
             mutate.assert_called_once()
 
     def test_failed_start_reports_the_worker_state_without_stopping_twice(self):
         (self.base / ".masc").mkdir()
         self.record.write_text(json.dumps({**self.saved, "installed": False}))
-        capture = self.prepare.__globals__["capture"]
+        capture = self.host["prepare"].__globals__["capture"]
 
         def failed(*args, **kwargs):
             if args[0] == "/usr/bin/ssh-keygen":
@@ -511,7 +557,7 @@ class Installation(unittest.TestCase):
                 raise subprocess.CalledProcessError(1, args)
             return capture(*args, **kwargs)
 
-        with patch.dict(self.prepare.__globals__, capture=failed, guest_shim=Mock(return_value=b"shim"),
+        with patch.dict(self.host["prepare"].__globals__, capture=failed, guest_shim=Mock(return_value=b"shim"),
                         bundle=Mock(return_value=b"fixture"), ZipFile=MagicMock()):
             for after in ("Stopped", "Broken"):
                 self.row["status"] = "Stopped"

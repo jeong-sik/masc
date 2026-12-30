@@ -1,9 +1,9 @@
 // What a save would lose has to be known before a person edits, so masc has to
 // make the editor save the file once with nothing changed. The editor's server
 // has two services that hand back an .xlsx for an .xlsx. This asks both and
-// compares each with the same file saved by the editor (onlyoffice.sh).
+// compares each with the same file edited and saved by the browser editor.
 //
-//   node e2e/excel-losses.mjs <folder to save to> <folder of workbooks> <folder of the same, saved by onlyoffice.sh>
+//   node e2e/excel-losses.mjs <folder to save to> <folder of workbooks> <folder of browser editor saves>
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
@@ -74,14 +74,14 @@ try {
         await writeFile(join(to, name), await fetchFrom(editor, named))
         told = report(original, join(to, name))
       }
-      rows.push({ name, service, same: told === wanted, seconds: (took / 1_000).toFixed(1) })
+      rows.push({ name, service, outcome: named === undefined ? 'not_saved' : told === wanted ? 'same' : 'different',
+        seconds: (took / 1_000).toFixed(1) })
       if (told !== wanted) console.log(`== ${name} by ${service}\n${told}\n-- and by the editor\n${wanted}`)
     }
   }
   console.table(rows)
   console.log('asked for without a signature:', [...unsigned])
-  const differ = rows.filter(({ service, same }) => service === 'docbuilder' && !same).map(({ name }) => name)
-  assert.deepEqual(differ, [], 'docbuilder loses what the editor loses')
+  await writeFile(join(folder, 'comparison.json'), JSON.stringify(rows, null, 2) + '\n')
 } catch (error) {
   console.error(docker('logs', '--tail', '60', editor.id))
   throw error

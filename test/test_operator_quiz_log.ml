@@ -52,7 +52,7 @@ let opened ?(session_id = "s1") ?(action = "act-1") ?(questions = 1) () =
 
 let posed_with ?(session_id = "s1") ?(ask_id = "ask-1") ?(question_id = "q1") ?(question = question) key =
   E.Posed { session_id; ask_id; question_id; item_id = "item-1"; topic = "ledger"; question; key;
-            explanation = None; sources = [ source ] }
+            explanation = None; study_note = None; sources = [ source ] }
 
 let posed ?session_id ?ask_id ?question_id () = posed_with ?session_id ?ask_id ?question_id (P.Key.Choices [ "a" ])
 
@@ -79,7 +79,8 @@ let disputed ?(note = "no") action_request_id =
 let failed session_id reason = E.Session_failed { session_id; reason }
 
 let author_request =
-  E.Exact_requested { session_id = "s1"; request_id = "author-1"; output = P.Exact_output.Author; digest = digest '2' }
+  E.Exact_requested { session_id = "s1"; request_id = "author-1"; output = P.Exact_output.Author;
+                      digest = digest '2'; phase = None }
 
 let context ?(request_id = "author-1") () =
   E.Author_context_recorded { session_id = "s1"; request_id; history_scope = P.History_scope.All }
@@ -158,9 +159,10 @@ let python_events =
     E.Draft_rejected { session_id = "s1"; request_id = "author-1"; index = 0;
                        reason = "인용 \"p-2\"\\ 없음\n\t\001 🧾\u{2028}" };
     E.Posed { session_id = "s1"; ask_id = "ask-1"; question_id = "q1"; item_id = "item-1"; topic = "원장"; question;
-              key = P.Key.Choices [ "a" ]; explanation = None; sources = [ source ] };
+              key = P.Key.Choices [ "a" ]; explanation = None; study_note = None; sources = [ source ] };
     E.Posed { session_id = "s1"; ask_id = "ask-1"; question_id = "q2"; item_id = "item-2"; topic = "원장";
-              question = rubric_question; key = P.Key.Rubric [ "facts"; "no plans" ]; explanation = None; sources = [] };
+              question = rubric_question; key = P.Key.Rubric [ "facts"; "no plans" ]; explanation = None;
+              study_note = None; sources = [] };
     E.Answer_received
       { ask_id = "ask-1";
         answers = [ { P.Answer.question_id = "q1"; response = P.Response.Chose [ "a"; "b" ] };
@@ -336,12 +338,12 @@ let author_context_is_bound_to_its_current_request () =
                                 "history_scope":"unknown"}|})));
   (* A new author request starts without a scope until its own context. *)
   let again = E.Exact_requested { session_id = "s1"; request_id = "author-2"; output = P.Exact_output.Author;
-                                  digest = digest '3' } in
+                                  digest = digest '3'; phase = None } in
   Alcotest.(check bool) "reset" true (scope [ opened (); author_request; context (); again ] = None);
   Alcotest.(check bool) "recorded again" true
     (scope [ opened (); author_request; context (); again; context ~request_id:"author-2" () ] = Some P.History_scope.All);
   let grade = E.Exact_requested { session_id = "s1"; request_id = "grade-1"; output = P.Exact_output.Grade;
-                                  digest = digest '4' } in
+                                  digest = digest '4'; phase = None } in
   refuses "the context of a grade request" [ opened (); grade; context ~request_id:"grade-1" () ]
 
 let a_later_compose_supersedes_only_a_writing_session () =

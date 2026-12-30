@@ -91,14 +91,23 @@ val material :
     checked each time the material doubles, so older reads are not loaded
     once the request is full. *)
 
-val request_author :
+val request_notes :
   t -> Session.t -> history:Operator_quiz_grading.item list -> scope:Operator_quiz_parts.History_scope.t ->
-  Addon_records.Material.t list -> (Event.t Quiz_course_laws.once_read, [> error ]) result
+  on_empty:Operator_quiz_parts.Failure.t -> Addon_records.Material.t list ->
+  (Event.t Quiz_course_laws.once_read, [> error ]) result
 (** Keeps the body of the session's next author request and returns the
     [exact_requested] and [author_context_recorded] lines that name it.
+    [on_empty] distinguishes a read that found nothing from a refused
+    history-only request that would lose its last item on retry.
     When a request exceeds the frame, first remove mastered items, then
     keep the newer half of the records as after a provider refusal. If no
     smaller request fits, write [session_failed] with the reason. *)
+
+val request_questions :
+  t -> Session.t -> scope:Operator_quiz_parts.History_scope.t ->
+  Operator_quiz_note.t list -> (Event.t Quiz_course_laws.once_read, [> error ]) result
+(** Retain the checked notes before dispatch. An oversized request can
+    only be reduced to a smaller set of those same notes. *)
 
 val request_grade :
   t -> Session.t -> Event.Posed.t -> Operator_quiz_parts.Response.t ->

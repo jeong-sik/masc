@@ -26,7 +26,13 @@ end
 
 (** An exact request; its body is kept under [requests/] by [digest]. *)
 module Exact_requested : sig
-  type t = { session_id : string; request_id : string; output : Exact_output.t; digest : string }
+  type t = {
+    session_id : string;
+    request_id : string;
+    output : Exact_output.t;
+    digest : string;
+    phase : Author_phase.t option;  (** Recorded with the request, even on a cut write. *)
+  }
 end
 
 (** The history an author request was written with, apart from its wire body. *)
@@ -41,6 +47,7 @@ module Posed : sig
     question_id : string;
     item_id : string;
     topic : string;
+    study_note : string option;  (** Summary shown with this topic and its quotes before answering. *)
     question : fields;  (** the Keeper question wire form, as asked *)
     key : Key.t;
     explanation : string option;  (** Revealed only after answering, when recorded. *)

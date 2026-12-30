@@ -32,30 +32,26 @@ let posed_ids quiz session_id =
 let drafts_are_checked_before_the_count_and_items_named_by_draft_index state =
   let quiz = quiz state in
   let session_id = compose quiz in
-  let missing payload = draft (material payload 0) "words that are not there" in
+  let missing payload = draft ~key:["invalid"] (material payload 0) "the ledger" in
   quiz.host.author <- answering [ missing; first_quote; missing ];
   run quiz.host quiz.flow;
-  check_strings "rejected"
-    [ {|{"event":"draft_rejected","session_id":"s-a0e5f5786f8a2289","request_id":"s-a0e5f5786f8a2289-author-0","index":0,"reason":"the quote is not in p-1"}|};
-      {|{"event":"draft_rejected","session_id":"s-a0e5f5786f8a2289","request_id":"s-a0e5f5786f8a2289-author-0","index":2,"reason":"the quote is not in p-1"}|} ]
-    (lines quiz [ "draft_rejected" ]);
+  Alcotest.(check (list int)) "rejected before and after the accepted question" [0; 2]
+    (List.map (fun (r : Q.Event.Draft_rejected.t) -> r.index) (session quiz session_id).rejected);
   check_strings "posed" [ "q1 i-e0160f1f2bee57b0" ] (posed_ids quiz session_id)
 
 let an_item_asked_again_twice_in_one_session_is_asked_once state =
   let quiz = quiz state in
   let first = asked ~action:"act-1" quiz [ first_quote ] in
   answer quiz first [ R.Chose [ "b" ] ];
-  quiz.host.author <- (fun payload ->
+  let again payload =
       let item = one "payload items" (items (get "items" payload)) in
       let source = List.hd (items (get "sources" item)) in
-      let again = draft source (str (get "quote" source)) ~reask:[ str (get "item_id" item) ] in
-      Some (`Assoc [ "status", `String "answered"; "slot", `String "s";
-                     "output", `Assoc [ "questions", `List [ again; again ] ] ]));
+      draft source (str (get "quote" source)) ~reask:[ str (get "item_id" item) ] in
+  quiz.host.author <- answering [ again; again ];
   let second = compose ~action:"act-2" ~questions:2 quiz in
   run quiz.host quiz.flow;
-  check_strings "rejected"
-    [ {|{"event":"draft_rejected","session_id":"s-1089c6d31d44c943","request_id":"s-1089c6d31d44c943-author-0","index":1,"reason":"i-9e1a7ba099b78199 is already asked in this session"}|} ]
-    (lines quiz [ "draft_rejected" ]);
+  let rejected = one "duplicate" (session quiz second).rejected in
+  Alcotest.(check int) "only the duplicate was rejected" 1 rejected.index;
   check_strings "posed" [ "q1 i-9e1a7ba099b78199" ] (posed_ids quiz second)
 
 (* A grade request is numbered by the grade requests before it, disputes

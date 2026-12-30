@@ -20,7 +20,13 @@ module Material_read = struct
 end
 
 module Exact_requested = struct
-  type t = { session_id : string; request_id : string; output : Exact_output.t; digest : string }
+  type t = {
+    session_id : string;
+    request_id : string;
+    output : Exact_output.t;
+    digest : string;
+    phase : Author_phase.t option;
+  }
 end
 
 module Author_context_recorded = struct
@@ -34,6 +40,7 @@ module Posed = struct
     question_id : string;
     item_id : string;
     topic : string;
+    study_note : string option;
     question : fields;
     key : Key.t;
     explanation : string option;
@@ -153,9 +160,10 @@ let to_json = function
   | Material_read { session_id; request_id; digest } ->
     event "material_read" [ "session_id", `String session_id; "request_id", `String request_id;
                             "digest", `String digest ]
-  | Exact_requested { session_id; request_id; output; digest } ->
-    event "exact_requested" [ "session_id", `String session_id; "request_id", `String request_id;
-                              "output", `String (Exact_output.to_string output); "digest", `String digest ]
+  | Exact_requested { session_id; request_id; output; digest; phase } ->
+    event "exact_requested" ([ "session_id", `String session_id; "request_id", `String request_id;
+                               "output", `String (Exact_output.to_string output); "digest", `String digest ]
+      @ Option.fold ~none:[] ~some:(fun p -> [ "phase", `String (Author_phase.to_string p) ]) phase)
   | Author_context_recorded { session_id; request_id; history_scope } ->
     event "author_context_recorded" [ "session_id", `String session_id; "request_id", `String request_id;
                                       "history_scope", `String (History_scope.to_string history_scope) ]
@@ -163,7 +171,8 @@ let to_json = function
     event "posed" ([ "session_id", `String session_id; "ask_id", `String ask_id; "question_id", `String question_id;
                      "item_id", `String item_id; "topic", `String topic; "question", `Assoc question;
                      "key", Key.to_json key; "sources", `List (List.map Source.to_json sources) ]
-                   @ Posed.explanation_fields posed)
+                   @ Posed.explanation_fields posed
+                   @ Option.fold ~none:[] ~some:(fun note -> [ "study_note", `String note ]) posed.study_note)
   | Draft_rejected { session_id; request_id; index; reason } ->
     event "draft_rejected" [ "session_id", `String session_id; "request_id", `String request_id;
                              "index", `Int index; "reason", `String reason ]

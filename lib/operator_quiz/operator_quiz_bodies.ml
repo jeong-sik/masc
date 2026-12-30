@@ -1,5 +1,6 @@
 module Event = Operator_quiz_event
 module Grading = Operator_quiz_grading
+module Note = Operator_quiz_note
 module Session = Operator_quiz_session
 module Json = Addon_records.Json
 module Material = Addon_records.Material
@@ -7,7 +8,7 @@ module Pin = Addon_records.Pin
 module Source = Addon_records.Source
 open Operator_quiz_parts
 
-type prompts = { author : string; grade : string }
+type prompts = { notes : string; author : string; grade : string }
 
 open Result.Syntax
 let refusef format = Printf.ksprintf (fun text -> Error (`Log_error text)) format
@@ -42,31 +43,49 @@ let author_request_id (session : Session.t) =
   Printf.sprintf "%s-%s-%d" session.session_id (Exact_output.to_string Exact_output.Author)
     (List.length session.requests)
 
-let author_body ~prompt (session : Session.t) ~history ~scope records =
-  let history = Quiz_course_laws.told Grading.open_debt scope history in
+type author_request = { phase : Author_phase.t; body : Yojson.Safe.t }
+
+let author_body ~prompt ~phase (session : Session.t) ~scope input =
   let* mode = match session.study with
     | Some { mode = (Study.Read _ as mode); _ } -> Ok (Study.name mode)
     | Some { mode = Study.Review _; _ } | None ->
       refusef "session %s has no authoring plan" session.session_id in
   let payload =
-    `Assoc [ "language", `String session.language; "questions", `Int session.questions;
-             "mode", `String mode; "as_of", `Float session.opened_at;
-             "history_scope", `String (History_scope.to_string scope);
-             "material", `List (List.map Material.to_json records);
-             "items", `List (List.map item_json history) ] in
+    `Assoc ([ "language", `String session.language; "questions", `Int session.questions;
+              "mode", `String mode; "as_of", `Float session.opened_at;
+              "history_scope", `String (History_scope.to_string scope);
+              "phase", `String (Author_phase.to_string phase) ] @ input) in
   let* text = message_text payload in
-  Ok (exact_body ~request_id:(author_request_id session) ~output:Exact_output.Author ~system:prompt text)
+  Ok { phase; body = exact_body ~request_id:(author_request_id session) ~output:Exact_output.Author ~system:prompt text }
 
-type author_payload = { material : Material.t list; history_scope : History_scope.t; item_ids : string list }
+let notes_body ~prompt session ~history ~scope records =
+  let history = Quiz_course_laws.told Grading.open_debt scope history in
+  author_body ~prompt ~phase:Author_phase.Prepare_notes session ~scope
+    [ "material", `List (List.map Material.to_json records);
+      "items", `List (List.map item_json history) ]
+
+let questions_body ~prompt session ~scope notes =
+  author_body ~prompt ~phase:Author_phase.Write_questions session ~scope
+    [ "notes", `List (List.map Note.to_json notes) ]
+
+type input =
+  | Records of { material : Material.t list; items : (string * Source.t list) list }
+  | Notes of Note.t list
+
+type author_payload = { history_scope : History_scope.t; input : input }
 
 let unkept = refusef "a kept author request does not carry its payload: %s"
 
-let author_payload body =
+let author_payload ~phase body =
+  let* phase = match phase with
+    | Some phase -> Ok phase
+    | None -> unkept "no recorded author phase. Start a new round to prepare study notes" in
   let message = match body with
     | `Assoc fields ->
       (match List.assoc_opt "messages" fields with
-       | Some (`List (`Assoc first :: _)) -> List.assoc_opt "text" first
-       | Some (`List ((`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) :: _ | []))
+       | Some (`List [`Assoc first]) when List.assoc_opt "role" first = Some (`String "user") ->
+         List.assoc_opt "text" first
+       | Some (`List _)
        | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _) | None -> None)
     | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None in
   let* text = match message with
@@ -76,23 +95,37 @@ let author_payload body =
     | Ok (`Assoc fields) -> Ok fields
     | Ok (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) -> unkept "not an object"
     | Error problem -> unkept problem in
-  let* material = match List.assoc_opt "material" payload with
-    | Some (`List records) -> Masc_result_list.map Material.of_json records
-    | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _) | None -> unkept "no material" in
   let* history_scope = match List.assoc_opt "history_scope" payload with
     | Some (`String name) ->
       (match History_scope.of_string name with Some scope -> Ok scope | None -> unkept "an unknown history scope")
     | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) | None -> unkept "no history scope" in
-  let item_id = function
+  let list fields key read = match List.assoc_opt key fields with
+    | Some (`List values) -> Masc_result_list.map read values
+    | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _) | None -> unkept ("no " ^ key) in
+  let item = function
     | `Assoc fields ->
-      (match List.assoc_opt "item_id" fields with
-       | Some (`String id) -> Ok id
-       | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) | None -> unkept "no item id")
+      let* id = Addon_records.Field.text (Addon_records.Field.get fields "item_id") "item_id" in
+      let* sources = list fields "sources" Source.of_json in
+      Ok (id, sources)
     | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> unkept "not an item" in
-  let* item_ids = match List.assoc_opt "items" payload with
-    | Some (`List items) -> Masc_result_list.map item_id items
-    | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _) | None -> unkept "no items" in
-  Ok { material; history_scope; item_ids }
+  let exact keys = Addon_records.Field.exact (`Assoc payload)
+      ("phase" :: "language" :: "questions" :: "mode" :: "as_of" :: "history_scope" :: keys) "author input" in
+  let* () = match List.assoc_opt "phase" payload with
+    | Some (`String name) when Author_phase.of_string name = Some phase -> Ok ()
+    | Some _ | None -> unkept "the author phase does not match the request" in
+  let* input = match phase with
+    | Author_phase.Prepare_notes ->
+      let* fields = exact [ "material"; "items" ] in
+      let* material = list fields "material" Material.of_json in
+      let* items = list fields "items" item in
+      Ok (Records { material; items })
+    | Author_phase.Write_questions ->
+      let* fields = exact [ "notes" ] in
+      let* notes = list fields "notes" Note.of_json in
+      (match notes with
+       | [] -> unkept "no checked notes"
+       | _ :: _ -> Ok (Notes notes)) in
+  Ok { history_scope; input }
 
 type dispute = { note : string; prior : Grading.verdict; records : Material.t list }
 
@@ -171,5 +204,10 @@ let grade_body ~prompt (session : Session.t) (posed : Event.Posed.t) response ~d
   Ok (exact_body ~request_id:(grade_request_id session posed) ~output:Exact_output.Grade ~system:prompt text)
 
 let ask ~ask_id posed =
-  `Assoc [ "kind", `String "ask"; "request_id", `String ask_id;
-           "questions", `List (List.map (fun (posed : Event.Posed.t) -> `Assoc posed.question) posed) ]
+  let note (p : Event.Posed.t) =
+    Option.map (fun summary ->
+        { Shared_types.Study_notes.question_id = p.question_id; topic = p.topic; summary;
+          quotes = List.map (fun (source : Source.t) -> source.quote) p.sources }) p.study_note in
+  `Assoc ([ "kind", `String "ask"; "request_id", `String ask_id;
+            "questions", `List (List.map (fun (p : Event.Posed.t) -> `Assoc p.question) posed) ]
+          @ Shared_types.Study_notes.fields (List.filter_map note posed))

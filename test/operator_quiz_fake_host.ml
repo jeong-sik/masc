@@ -61,7 +61,7 @@ let prs = `Assoc [ "source_id", `String "prs"; "kind", `String "github_pulls"; "
 let binding_of records = [ "records", `List records; "language", `String "ko" ]
 let binding = binding_of [ board ]
 let record_scopes binding = ok "record grants" (Addon_records.Grant.scopes_of_binding binding)
-let prompts = { Flow.author = "author prompt"; grade = "grade prompt" }
+let prompts = { Flow.notes = "notes prompt"; author = "author prompt"; grade = "grade prompt" }
 
 let post n body =
   `Assoc [ "kind", `String "post"; "id", `String (Printf.sprintf "p-%d" n); "author", `String "operator";
@@ -236,9 +236,34 @@ let text_draft ?(points = [ "the ledger records facts" ]) record quote =
 
 let material payload n = List.nth (items (get "material" payload)) n
 
-let answering makers payload =
-  Some (`Assoc [ "status", `String "answered"; "output", `Assoc [ "questions", `List (List.map (fun make -> make payload) makers) ];
-                 "slot", `String "s" ])
+let author_result ~notes ~questions =
+  `Assoc [ "status", `String "answered"; "output", `Assoc [ "notes", `List notes; "questions", `List questions ];
+           "slot", `String "s" ]
+
+let note_from ~summary candidate =
+  `Assoc [ "topic", get "topic" candidate; "summary", `String summary;
+           "sources", get "sources" candidate; "reask_of", get "reask_of" candidate ]
+
+let question_from ~note_id candidate =
+  let body = candidate |> without "topic" |> without "sources" |> without "reask_of" in
+  merge body [ "note_id", `String note_id ]
+
+(* A scenario describes the evidence and question together. Send the
+   proposed notes first, then only the questions for the notes kept. *)
+let answering makers =
+  let questions = ref [] in
+  fun payload -> match get "phase" payload with
+  | `String "prepare_notes" ->
+    let candidates = List.map (fun make -> make payload) makers in
+    questions := List.mapi (fun index candidate ->
+        let note_id = Printf.sprintf "n%d" (index + 1) in
+        note_id, question_from ~note_id candidate) candidates;
+    let notes = List.map (note_from ~summary:"The ledger separates facts from plans.") candidates in
+    Some (author_result ~notes ~questions:[])
+  | `String "write_questions" ->
+    let select note = List.assoc (str (get "note_id" note)) !questions in
+    Some (author_result ~notes:[] ~questions:(List.map select (items (get "notes" payload))))
+  | _ -> Alcotest.fail "the author has no phase"
 
 let first_quote payload =
   let record = material payload 0 in

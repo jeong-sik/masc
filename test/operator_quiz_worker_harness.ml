@@ -18,7 +18,8 @@ let opened_at = 1000.
 
 let manifest ?(max_reply_bytes = 4194304) () =
   let files = [ "lane.toml", Printf.sprintf "revision = \"0.6.6\"\n[resources]\nmax_reply_bytes = %d\n" max_reply_bytes;
-                "prompts/author.md", "author prompt"; "prompts/grade.md", "grade prompt" ] in
+                "prompts/notes.md", "notes prompt"; "prompts/author.md", "author prompt";
+                "prompts/grade.md", "grade prompt" ] in
   match Worker.Manifest.of_files (fun path -> List.assoc_opt path files) with
   | Ok manifest -> manifest
   | Error problem -> Alcotest.fail problem

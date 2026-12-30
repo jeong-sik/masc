@@ -98,6 +98,7 @@ module Failure : sig
     | Author_input_refused of { request_id : string; refusal : string }
         (** [refusal] is the host's refusal kind, such as ["context_overflow"]. *)
     | Author_outcome_unknown of { request_id : string }
+    | No_note_passed  (** Preparation supplied no usable, cited topic. *)
     | No_question_passed
     | No_material  (** Every grant was read and none held a record to ask about. *)
     | Result_exceeds_frame of { request_id : string }
@@ -123,6 +124,13 @@ module History_scope : sig
   val to_string : t -> string
   (** ["all"] or ["open_debt_only"]. *)
 
+  val of_string : string -> t option
+end
+
+(** Both steps use the installation's existing author output. *)
+module Author_phase : sig
+  type t = Prepare_notes | Write_questions
+  val to_string : t -> string
   val of_string : string -> t option
 end
 

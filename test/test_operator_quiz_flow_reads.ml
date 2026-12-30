@@ -319,7 +319,7 @@ let a_quote_taken_from_a_file_path_is_not_in_the_file state =
   quiz.host.commits <- [ commit 1 [ "changelog.d/a.md" ] ];
   quiz.host.files <- [ ((hex40 1, "changelog.d/a.md"), "the ledger records facts") ];
   let session_id = asked ~binding:(binding_of [ repo ]) quiz [ (fun p -> draft (material p 0) "changelog.d/a.md") ] in
-  check_string "failure" (failure_json "no_question_passed" []) (failure quiz session_id)
+  check_string "failure" (failure_json "no_note_passed" []) (failure quiz session_id)
 
 let () =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in

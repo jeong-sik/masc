@@ -203,6 +203,7 @@ module Failure = struct
     | Author_invalid_output of { request_id : string }
     | Author_input_refused of { request_id : string; refusal : string }
     | Author_outcome_unknown of { request_id : string }
+    | No_note_passed
     | No_question_passed
     | No_material
     | Result_exceeds_frame of { request_id : string }
@@ -214,6 +215,7 @@ module Failure = struct
     | Author_invalid_output _ -> "author_invalid_output"
     | Author_input_refused _ -> "author_input_refused"
     | Author_outcome_unknown _ -> "author_outcome_unknown"
+    | No_note_passed -> "no_note_passed"
     | No_question_passed -> "no_question_passed"
     | No_material -> "no_material"
     | Result_exceeds_frame _ -> "result_exceeds_frame"
@@ -229,7 +231,7 @@ module Failure = struct
     | Author_invalid_output { request_id } | Author_outcome_unknown { request_id } | Result_exceeds_frame { request_id }
     | Author_request_exceeds_frame { request_id } | Ask_request_exceeds_frame { request_id } ->
       `Assoc [ kind; "request_id", `String request_id ]
-    | No_question_passed | No_material -> `Assoc [ kind ]
+    | No_note_passed | No_question_passed | No_material -> `Assoc [ kind ]
 
   let of_json value =
     let* kind, named = tag value ~key:"kind" ~label:"reason" in
@@ -250,6 +252,7 @@ module Failure = struct
       let* refusal = Field.text (Field.get fields "refusal") "reason.refusal" in
       Ok (Author_input_refused { request_id; refusal })
     | Some "author_outcome_unknown" -> with_request (fun request_id -> Author_outcome_unknown { request_id })
+    | Some "no_note_passed" -> let* () = only_kind value "reason" in Ok No_note_passed
     | Some "no_question_passed" -> let* () = only_kind value "reason" in Ok No_question_passed
     | Some "no_material" -> let* () = only_kind value "reason" in Ok No_material
     | Some "result_exceeds_frame" -> with_request (fun request_id -> Result_exceeds_frame { request_id })
@@ -264,6 +267,16 @@ module History_scope = struct
 
   let to_string = function All -> "all" | Open_debt_only -> "open_debt_only"
   let of_string = function "all" -> Some All | "open_debt_only" -> Some Open_debt_only | _ -> None
+end
+
+module Author_phase = struct
+  type t = Prepare_notes | Write_questions
+
+  let to_string = function Prepare_notes -> "prepare_notes" | Write_questions -> "write_questions"
+  let of_string = function
+    | "prepare_notes" -> Some Prepare_notes
+    | "write_questions" -> Some Write_questions
+    | _ -> None
 end
 
 module Exact_output = struct

@@ -42,14 +42,20 @@ let session_row (session : Session.t) scope =
       Grading.[ Correct, tally.right_ones; Incorrect, tally.wrong_ones; Skipped, tally.left_out_ones;
                 Awaiting_judgment, tally.waiting_ones; Void, tally.void_ones ] @ [ "open", `Int still_open ] in
   let answer = Session.answer session in
+  let rejected (draft : Event.Draft_rejected.t) =
+    let phase = List.find_map (fun (request : Event.Exact_requested.t) ->
+        if String.equal draft.request_id request.request_id then request.phase else None) session.requests in
+    let origin = match phase with
+      | None -> []
+      | Some phase -> [ "phase", `String (Author_phase.to_string phase); "request_id", `String draft.request_id ] in
+    `Assoc ([ "index", `Int draft.index; "reason", `String draft.reason ] @ origin) in
   let fields =
     [ "session_id", `String session.session_id; "action_request_id", `String session.action_request_id;
       "state", `String (Session.state_name session.state); "opened_at", `Float session.opened_at;
       "questions_requested", `Int session.questions; "posed", `Int (List.length session.posed);
       "counts", `Assoc counts; "score", Row.fraction tally.right_ones (Laws.in_the_score tally);
       "history_scope", Json_encode.string_opt (Option.map History_scope.to_string scope);
-      "rejected_drafts", `List (List.map (fun (rejected : Event.Draft_rejected.t) ->
-          `Assoc [ "index", `Int rejected.index; "reason", `String rejected.reason ]) session.rejected);
+      "rejected_drafts", `List (List.map rejected session.rejected);
       "failure", (match Session.failure session with Some failure -> Failure.to_json failure | None -> `Null);
       "superseded_by", Json_encode.string_opt (Session.superseded_by session);
       "answered_at", (match answer with Some answer -> `Float answer.answered_at | None -> `Null) ] in
@@ -57,7 +63,11 @@ let session_row (session : Session.t) scope =
     | None -> fields
     | Some study -> ("mode", `String (Study.name study.mode)) :: fields in
   let title = match session.state with
-    | Session.Writing -> "작성 중"
+    | Session.Writing ->
+      (match List.rev session.requests with
+       | { phase = Some Author_phase.Prepare_notes; _ } :: _ -> "주제별 노트 정리 중"
+       | { phase = Some Author_phase.Write_questions; _ } :: _ -> "노트에서 문제 작성 중"
+       | { phase = None; _ } :: _ | [] -> "작성 중")
     | Session.Asked -> "답을 기다리는 중"
     | Session.Answered _ -> "답함"
     | Session.Failed _ -> "실패"

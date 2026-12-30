@@ -163,9 +163,9 @@ let files_the_new_commits_changed_under_the_grant_are_read state =
   quiz.host.commits <- [ commit 1 [ "changelog.d/a.md"; "lib/x.ml" ]; commit 2 [ "changelog.d/b.md" ] ];
   quiz.host.files <- [ ((hex40 1, "changelog.d/a.md"), "the ledger records facts") ];
   let session_id = compose ~binding:(binding_of [ repo ]) quiz in
-  let seen = seen_by quiz (fun payload ->
+  let seen = seen_by quiz (answering [ (fun payload ->
       let last = List.nth (items (get "material" payload)) (List.length (items (get "material" payload)) - 1) in
-      answering [ (fun _ -> draft last "the ledger") ] payload) in
+      draft last "the ledger") ]) in
   run quiz.host quiz.flow;
   let files = List.filter (fun r -> str (get "kind" r) = "read_file") quiz.host.listed in
   check_strings "files" [ hex40 1 ^ " changelog.d/a.md"; hex40 2 ^ " changelog.d/b.md" ]
@@ -314,7 +314,7 @@ let question = [ "question_id", `String "q1"; "header", `String "h"; "prompt", `
 
 let posed ?(session_id = "s1") key =
   { Event.Posed.session_id; ask_id = session_id ^ "-ask"; question_id = "q1"; item_id = "i-1"; topic = "t";
-    question; key = Q.Parts.Key.Choices key; explanation = None; sources = [] }
+    question; key = Q.Parts.Key.Choices key; explanation = None; study_note = None; sources = [] }
 
 let opened session_id =
   let grant = ok "grant" (Addon_records.Grant.of_json (`Assoc [ "source_id", `String "board"; "kind", `String "board"; "paths", `List [] ])) in

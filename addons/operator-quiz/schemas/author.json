@@ -1,9 +1,10 @@
 {
   "type": "object",
-  "description": "Questions for the operator, each backed by verbatim quotes from the supplied material.",
+  "description": "Complete only the array requested by the phase. Return an empty array for the other.",
   "properties": {
-    "questions": {
+    "notes": {
       "type": "array",
+      "description": "Only for prepare_notes. Empty when writing questions.",
       "items": {
         "type": "object",
         "properties": {
@@ -11,6 +12,86 @@
             "type": "string",
             "minLength": 1,
             "description": "A short name for what the question is about, reused across sessions."
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A plain-language study note explaining the concept and its consequence, readable before the quiz."
+          },
+          "sources": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "board_post",
+                    "board_comment",
+                    "repo_file",
+                    "commit",
+                    "wiki_page",
+                    "artifact",
+                    "task",
+                    "goal",
+                    "world_fact",
+                    "pr",
+                    "pr_comment"
+                  ]
+                },
+                "source_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "pin": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The pin of a material record, copied exactly."
+                },
+                "quote": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "An exact excerpt of the supplied record or review citation that supports this note."
+                }
+              },
+              "required": [
+                "kind",
+                "source_id",
+                "pin",
+                "quote"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "reask_of": {
+            "type": "array",
+            "maxItems": 1,
+            "description": "Empty for new material, or the one eligible item_id this note revisits.",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "required": [
+          "topic",
+          "summary",
+          "sources",
+          "reask_of"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Copy one note_id from this request. It determines the topic, evidence and review item."
           },
           "header": {
             "type": "string",
@@ -73,80 +154,25 @@
               "type": "string",
               "minLength": 1
             }
-          },
-          "sources": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "board_post",
-                    "board_comment",
-                    "repo_file",
-                    "commit",
-                    "wiki_page",
-                    "artifact",
-                    "task",
-                    "goal",
-                    "world_fact",
-                    "pr",
-                    "pr_comment"
-                  ]
-                },
-                "source_id": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "pin": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "The pin of a material record, copied exactly."
-                },
-                "quote": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "Text copied byte for byte from that record. The key must follow from it."
-                }
-              },
-              "required": [
-                "kind",
-                "source_id",
-                "pin",
-                "quote"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "reask_of": {
-            "type": "array",
-            "maxItems": 1,
-            "description": "Empty for a new item, or the one item_id this question asks again.",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            }
           }
         },
         "required": [
-          "topic",
+          "note_id",
           "header",
           "prompt",
           "explanation",
           "mode",
           "choices",
           "key",
-          "rubric",
-          "sources",
-          "reask_of"
+          "rubric"
         ],
         "additionalProperties": false
-      }
+      },
+      "description": "Only for write_questions. Empty when preparing notes."
     }
   },
   "required": [
+    "notes",
     "questions"
   ],
   "additionalProperties": false

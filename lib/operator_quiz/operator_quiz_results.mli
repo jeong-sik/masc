@@ -13,7 +13,7 @@ val status : Yojson.Safe.t -> (fields * string, [> Addon_records.Errors.invalid_
     with a string status (["a result must be an object with a status"]). *)
 
 type author =
-  | Drafts of Yojson.Safe.t list  (** [answered]: [output.questions], each still to read *)
+  | Drafts of { notes : Yojson.Safe.t list; questions : Yojson.Safe.t list }
   | Input_refused of string  (** the host's refusal kind, to answer with a smaller request *)
   | Author_failed of Operator_quiz_parts.Failure.t
 
@@ -21,7 +21,7 @@ val author : request_id:string -> fields -> string -> (author, [> Addon_records.
 (** An author result by its status. [invalid_output] and
     [output_limit_reached] are the output's failure; [request_id_reused]
     is a refusal by rule. A status an author request cannot end with is
-    refused, and so is an answer without [output.questions]. *)
+    refused, and so is an answer missing either output array. *)
 
 type ask = Answered of Event.Answer_received.t | Ask_failed of Operator_quiz_parts.Failure.t
 

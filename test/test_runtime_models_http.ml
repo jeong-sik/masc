@@ -532,11 +532,15 @@ let test_a_second_media_account_is_not_named_as_seated () =
     write
       (on_disk ()
        ^ {|
-[runtime.services.deepseek.models.deepseek-flash]
+[runtime.services.deepseek.models.fixture-vision]
+max-context = 200000
+tools-support = true
+
+[runtime.services.deepseek.models.fixture-vision.capabilities]
 supports-image-input = true
 
 [runtime.media]
-vision_reader = { service = "deepseek", model = "deepseek-flash" }
+vision_reader = { service = "deepseek", model = "fixture-vision" }
 |});
     let answer =
       connected "the second account"

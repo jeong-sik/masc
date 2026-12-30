@@ -244,7 +244,14 @@ let resolve_full_boundary ~cli_path ~exec_folder ~codex_homes { Runtime_codex_co
 
    [shell_environment_policy.set] reaches the commands Codex runs in its
    sandbox and nothing it runs by itself, and joins what the account's own
-   config.toml sets there (codex-cli 0.180.0, 2026-12-26). *)
+   config.toml sets there (codex-cli 0.180.0, 2026-12-26).
+
+   The client holds the keys of its account in its environment, and by default
+   its commands inherit all of it. [ignore_default_excludes=false] turns on
+   Codex's own filter: a command gets no inherited variable whose name holds
+   KEY, SECRET or TOKEN. The client keeps them for its model calls, and what
+   the account's config.toml sets for commands stays (codex-cli 0.180.0,
+   2026-12-30). *)
 let permission_profile_overrides full_boundary =
   let entry access path = toml_basic_string path ^ "=" ^ toml_basic_string access in
   [ "-c"
@@ -266,5 +273,7 @@ let permission_profile_overrides full_boundary =
             @ [ entry "write" ":workspace_roots"; entry "write" home ]))
     ; "-c"
     ; "shell_environment_policy.set.HOME=" ^ toml_basic_string home
+    ; "-c"
+    ; "shell_environment_policy.ignore_default_excludes=false"
     ]
 ;;

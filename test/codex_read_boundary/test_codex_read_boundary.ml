@@ -2,7 +2,8 @@
    a Keeper's own ones can read
    (docs/rfc/RFC-a-keeper-built-in-tool-reads-only-its-own-folder.md §1.2,
    §3.2), that what a command leaves in its HOME runs in the sandbox only
-   (§3.2), and that a run that takes every tool from MASC is offered none
+   (§3.2), that a command does not get the key of the account (§3.2), and
+   that a run that takes every tool from MASC is offered none
    (docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md §4). A
    stand-in provider on loopback answers the first model request with calls,
    and the next model request carries what the tools gave back.
@@ -153,8 +154,11 @@ let came_back_to_string = function
 ;;
 
 (* One turn against the stand-in provider. [answer] is what the model says to
-   each request, and [account_config] what the account's home configures. *)
-let run_turn ?(model = model) ?(account_config = account_config) ?(dynamic_tools = []) ~env
+   each request, and [account_config] what the account's home configures.
+   [account] is taken once that configuration is written: which keys of the
+   environment an account gets is read from it. *)
+let run_turn ?(model = model) ?(account_config = account_config)
+    ?(account = fun () -> Masc_test_deps.codex_account ()) ?(dynamic_tools = []) ~env
     ~cli_path layout ~native ~full_shell_boundary ~answer () =
   Eio.Switch.run (fun sw ->
     match Provider.serve ~sw ~net:(Eio.Stdenv.net env) ~answer with
@@ -183,7 +187,7 @@ let run_turn ?(model = model) ?(account_config = account_config) ?(dynamic_tools
                ~mgr:(Eio.Stdenv.process_mgr env)
                ~clock
                ~cwd:Eio.Path.(Eio.Stdenv.fs env / layout.cwd)
-               ~account:(Masc_test_deps.authorized_account (Masc_test_deps.codex_account ()))
+               ~account:(Masc_test_deps.authorized_account (account ()))
                config
                ~prompt:"Probe."
                ~images:[]))
@@ -197,7 +201,8 @@ let run_turn ?(model = model) ?(account_config = account_config) ?(dynamic_tools
 ;;
 
 (* One turn in which the model calls [name] with [arguments]. *)
-let turn ~env ~cli_path layout ~native ~full_shell_boundary ~name ~arguments =
+let turn ?account_config ?account ~env ~cli_path layout ~native ~full_shell_boundary ~name
+    ~arguments =
   let output = ref None in
   let answer ~index request =
     if index = 0
@@ -206,7 +211,9 @@ let turn ~env ~cli_path layout ~native ~full_shell_boundary ~name ~arguments =
       if Option.is_none !output then output := output_of request;
       [ Provider.Message "done" ])
   in
-  Result.bind (run_turn ~env ~cli_path layout ~native ~full_shell_boundary ~answer ()) (fun () ->
+  Result.bind
+    (run_turn ?account_config ?account ~env ~cli_path layout ~native ~full_shell_boundary ~answer ())
+    (fun () ->
     match !output with
     | None -> Error "no output came back for the call"
     | Some output -> Ok (came_back_of output))
@@ -450,9 +457,9 @@ let install_folder cli_path =
 ;;
 
 (* What a command of the full posture's shell prints. *)
-let full_shell ~env ~cli_path layout ~refused command =
+let full_shell ?account_config ?account ~env ~cli_path layout ~refused command =
   match
-    turn ~env ~cli_path layout ~native:Runtime_native_tools.Native_full
+    turn ?account_config ?account ~env ~cli_path layout ~native:Runtime_native_tools.Native_full
       ~full_shell_boundary:(Some { Runtime_codex_config.refused; home = layout.shell_home })
       ~name:"exec_command"
       ~arguments:(`Assoc [ "cmd", `String command ])
@@ -538,6 +545,32 @@ let test_start_up_files_a_command_left_run_in_the_sandbox () =
         failf "outside the sandbox ran: %s" (In_channel.with_open_bin ran In_channel.input_all)))
 ;;
 
+(* The account's provider takes its key from the environment, so the client
+   has the key: without it Codex refuses the turn before it asks the model.
+   The command prints its whole environment. *)
+let account_key = "account-key-2a7f90"
+let account_key_variable = "OPENAI_API_KEY"
+
+let config_with_a_key ~base_url =
+  account_config ~base_url ^ Printf.sprintf "env_key = \"%s\"\n" account_key_variable
+;;
+
+let test_a_command_does_not_get_the_key_of_the_account () =
+  let cli_path = cli_path () in
+  with_layout (fun layout ->
+    Masc_test_deps.with_process_env account_key_variable (Some account_key) (fun () ->
+      Eio_main.run (fun env ->
+        let text =
+          full_shell ~account_config:config_with_a_key
+            ~account:(fun () -> Masc_test_deps.codex_account ~home:layout.codex_home ())
+            ~env ~cli_path layout ~refused:[ layout.outside; layout.private_dir ]
+            "echo \"HOME is $HOME\"; env"
+        in
+        if not (contains ~mark:("HOME is " ^ layout.shell_home) text)
+        then fail ("the command did not run: " ^ text);
+        if contains ~mark:account_key text then fail ("the command has the account's key: " ^ text))))
+;;
+
 let () =
   run "Codex read boundary, measured"
     [ ( "a real Codex executable"
@@ -549,6 +582,8 @@ let () =
             test_the_full_posture_shell_reads_no_refused_folder
         ; test_case "a start-up file a command left runs in the sandbox only" `Slow
             test_start_up_files_a_command_left_run_in_the_sandbox
+        ; test_case "a command does not get the key of the account" `Slow
+            test_a_command_does_not_get_the_key_of_the_account
         ] )
     ]
 ;;

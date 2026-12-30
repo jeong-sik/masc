@@ -10,6 +10,8 @@ describe('수신 조건 편집', () => {
       '/': '', '/amount': { gte: 50000 }, '/status': '50000', '/a~1b/~0': ' paid ',
       '/ spaced ': 'one\ntwo', '/debit': { lt: -10 }, '/count': { gt: 0 }, '/id': { lte: Number.MAX_SAFE_INTEGER },
       '/line\r\n/tenant': 'a\r\nb', '/quoted': '"original"',
+      '/action': ['open', 'ready, now', 'with\r\nlines', ''], '/draft': false,
+      '/valid': true, '/string': 'false',
     }
     const edited = readConditionRows(conditionRows(decodeCondition(wire, 'fixture')))
     if (!edited.ok) throw new Error(edited.error)

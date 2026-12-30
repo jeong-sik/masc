@@ -477,6 +477,39 @@ async function checkCalendarChoice(page, main, screenshot) {
   await drawer.waitFor({ ...wait, state: 'hidden' })
 }
 
+// Only the declaration preview is requested. Never save a module or contact GitHub.
+export async function checkWebhookConditions({ page, size, capture, visit }) {
+  await visit(patchbayPath(), '[data-testid=patchbay-rack-root] .pb-chassis[data-loading=false]')
+  await page.getByTestId('pb-webhooks-btn').click(wait)
+  const drawer = page.getByTestId('patchbay-webhooks-drawer')
+  await drawer.getByTestId('pb-wiz-search').fill('GitHub', wait)
+  await drawer.getByTestId('pb-wiz-choice-wh-github').click(wait)
+  const form = drawer.getByTestId('pb-trigger-wizard-step2')
+  await form.getByLabel('저장할 모듈').selectOption('__create_new__', wait)
+  await form.getByTestId('pb-wiz-advanced-toggle').click(wait)
+  const add = async (index, path, comparison) => {
+    await form.getByRole('button', { name: '조건 추가' }).click(wait)
+    const row = form.getByRole('group', { name: '전달 조건 ' + index })
+    await row.getByLabel('본문 경로').fill(path, wait)
+    await row.getByLabel('비교 방법').selectOption(comparison, wait)
+    return row
+  }
+  const actions = ['opened', 'reopened', 'ready_for_review', 'synchronize', 'review_requested']
+  const action = await add(1, '/action', 'one-of')
+  await action.getByRole('textbox', { name: '문자열 목록 (JSON 배열)' }).fill(JSON.stringify(actions), wait)
+  const draft = await add(2, '/pull_request/draft', 'boolean')
+  await draft.getByLabel('참 또는 거짓').selectOption('false', wait)
+  await draft.scrollIntoViewIfNeeded(wait)
+  await capture(page, 'webhook-conditions-' + size)
+  const endpoint = '**/api/v1/lane-addons/declaration/edit'
+  await page.route(endpoint, route => route.fulfill({ status: 400, json: { error: 'Preview only' } }))
+  const preview = page.waitForRequest(endpoint, wait)
+  await form.getByTestId('pb-wiz-submit').click(wait)
+  const { change } = (await preview).postDataJSON()
+  assert.equal(change.fields.protocol, 'github_v1')
+  assert.deepEqual(change.fields.deliver_when, { '/action': actions, '/pull_request/draft': false })
+}
+
 // Follow a real selection as focus moves between the row, another control
 // in its pane and the dashboard header. Each theme supplies its own colours.
 async function checkSelectionFocus(page, row, neighbour) {

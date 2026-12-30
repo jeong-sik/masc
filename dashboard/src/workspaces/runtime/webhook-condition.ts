@@ -4,14 +4,15 @@ import { err, ok, type Result } from '../../lib/result'
 
 const marks = { gt: '>', gte: '≥', lt: '<', lte: '≤' } as const
 type Operator = keyof typeof marks
-type Predicate = string | { readonly operator: Operator; readonly threshold: number }
+type Predicate = string | boolean | { readonly oneOf: readonly string[] }
+  | { readonly operator: Operator; readonly threshold: number }
 
-/** Each JSON Pointer names one exact string or one comparison in Lane_webhook_condition. */
+/** All pointers must match. A choice list tests a single string in the payload. */
 export type WebhookCondition = Readonly<Record<string, Predicate>>
 
 export interface ConditionDraft {
   readonly pointer: string
-  readonly comparison: 'exact' | 'json-string' | Operator
+  readonly comparison: 'exact' | 'json-string' | 'one-of' | 'boolean' | Operator
   readonly value: string
 }
 
@@ -37,13 +38,24 @@ function isOperator(name: string): name is Operator {
 }
 
 export function isComparison(name: string): name is ConditionDraft['comparison'] {
-  return name === 'exact' || name === 'json-string' || isOperator(name)
+  return name === 'exact' || name === 'json-string' || name === 'one-of'
+    || name === 'boolean' || isOperator(name)
+}
+
+function validChoices(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0
+    && value.every(item => typeof item === 'string') && new Set(value).size === value.length
 }
 
 export function conditionRows(condition: WebhookCondition): readonly ConditionDraft[] {
   return Object.entries(condition).map(([path, test]) => {
     const pointer = pointerText(path)
-    if (typeof test !== 'string') return { pointer, comparison: test.operator, value: String(test.threshold) }
+    if (typeof test === 'boolean') return { pointer, comparison: 'boolean', value: String(test) }
+    if (typeof test === 'object') {
+      return 'oneOf' in test
+        ? { pointer, comparison: 'one-of', value: JSON.stringify(test.oneOf) }
+        : { pointer, comparison: test.operator, value: String(test.threshold) }
+    }
     // A textarea changes carriage returns to line feeds as soon as it is edited.
     return test.includes('\r')
       ? { pointer, comparison: 'json-string', value: JSON.stringify(test) }
@@ -68,6 +80,13 @@ export function readConditionRows(rows: readonly ConditionDraft[]): Result<Webho
       const text = parseJsonOrNull(value)
       if (typeof text !== 'string') return err(`${path}의 비교 값은 큰따옴표로 감싼 JSON 문자열이어야 합니다.`)
       parsed.set(pointer, text)
+    } else if (comparison === 'boolean') {
+      if (value !== 'true' && value !== 'false') return err(`${pointer}의 참 또는 거짓을 선택하세요.`)
+      parsed.set(pointer, value === 'true')
+    } else if (comparison === 'one-of') {
+      const choices = parseJsonOrNull(value)
+      if (!validChoices(choices)) return err(`${pointer}에 중복 없는 문자열을 JSON 배열로 하나 이상 적으세요.`)
+      parsed.set(pointer, { oneOf: choices })
     } else {
       // Parsing a fractional token first can round it to an integer.
       const digits = value.trim()
@@ -83,7 +102,11 @@ export function readConditionRows(rows: readonly ConditionDraft[]): Result<Webho
 }
 
 function predicate(value: unknown, context: string): Predicate {
-  if (typeof value === 'string') return value
+  if (typeof value === 'string' || typeof value === 'boolean') return value
+  if (Array.isArray(value)) {
+    if (!validChoices(value)) throw new Error(`${context}에 중복 없는 문자열이 하나 이상 필요합니다.`)
+    return { oneOf: value }
+  }
   const entries = Object.entries(expectWireRecord(value, context))
   const [entry] = entries
   if (entries.length !== 1 || entry === undefined) throw new Error(`${context}에 비교 조건을 하나만 적어 주세요.`)
@@ -101,13 +124,18 @@ export function decodeCondition(raw: Record<string, unknown>, context: string): 
 }
 
 export function conditionFields(condition: WebhookCondition) {
-  return Object.fromEntries(Object.entries(condition).map(([pointer, test]) =>
-    [pointer, typeof test === 'string' ? test : { [test.operator]: test.threshold }] as const))
+  return Object.fromEntries(Object.entries(condition).map(([pointer, test]) => {
+    if (typeof test !== 'object') return [pointer, test] as const
+    return [pointer, 'oneOf' in test ? test.oneOf : { [test.operator]: test.threshold }] as const
+  }))
 }
 
 export function webhookConditionLabel(condition: WebhookCondition): string | null {
-  const clauses = Object.entries(condition).map(([pointer, test]) => typeof test === 'string'
-    ? `${pointerText(pointer)} = ${JSON.stringify(test)}`
-    : `${pointerText(pointer)} ${marks[test.operator]} ${test.threshold}`)
+  const clauses = Object.entries(condition).map(([pointer, test]) => {
+    const path = pointerText(pointer)
+    if (typeof test !== 'object') return `${path} = ${JSON.stringify(test)}`
+    if ('oneOf' in test) return `${path} ∈ ${JSON.stringify(test.oneOf)}`
+    return `${path} ${marks[test.operator]} ${test.threshold}`
+  })
   return clauses.length === 0 ? null : clauses.join(' · ')
 }

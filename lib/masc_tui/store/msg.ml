@@ -472,6 +472,11 @@ type http_reply =
       Wire_machine_stream.subscription * (Masc_tui_term.Png_decode.rgba_image, http_error) result
   | Reply_keeper_items of { target : Wire_wardrobe.target; generation : int; result : (Wire_wardrobe.t, http_error) result }
   | Reply_candle_ledger of (Wire_candle.candle_ledger, http_error) result
+  | Reply_gate_resolution of {
+      id : string;
+      approved : bool;
+      result : (Wire_gate.resolution, http_error) result;
+    }
   | Reply_work_mutation of {
       label : Say.t;
       attention_id : string option;

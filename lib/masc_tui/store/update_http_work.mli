@@ -92,7 +92,15 @@ val candle_ledger :
   Model.t ->
   Model.t * Cmd.t list
 
+val gate_resolution :
+  now:Clock.Mono.t ->
+  id:string ->
+  approved:bool ->
+  (Wire_gate.resolution, Msg.http_error) result ->
+  Model.t -> Model.t * Cmd.t list
+
 val work_mutation :
+  ?level:Model.toast_level ->
   now:Clock.Mono.t ->
   label:Say.t ->
   attention_id:(string option) ->

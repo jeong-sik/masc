@@ -320,7 +320,12 @@ let candle_ledger ~now
         ~source:Health.Source_client_http ~ko:"Candle 원장 조회"
         ~en:"Candle ledger fetch" err m
 
-let work_mutation ~now
+let decision_needs_refresh = function
+  | Msg.Transport _ | Msg.Decode_error _ -> true
+  | Msg.Http_error { status; _ } -> status = 408 || status = 409 || status >= 500
+  | Msg.Workspace_mismatch _ -> false
+
+let work_mutation ?(level = Model.Toast_success) ~now
     ~(label : Say.t)
     ~(attention_id : string option)
     ~(decision_kind : Work_store.decision_kind option)
@@ -416,12 +421,13 @@ let work_mutation ~now
       in
       let next =
         { m with nav; ask_modal; attention; work }
-        |> Model.with_toast ~now ~level:Model.Toast_success label
+        |> Model.with_toast ~now ~level label
       in
       (next, follow_cmds)
   | Error err ->
+      let context = Say.make ~ko:"결정 기록 확인" ~en:"Check decision recording" in
       let failed, cmds =
-        fail_decision_post ~now ~attention_id ~context:label err m
+        fail_decision_post ~now ~attention_id ~context err m
       in
       let ask_modal =
         match err, failed.ask_modal, attention_id with
@@ -440,7 +446,57 @@ let work_mutation ~now
         | (Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _), _, _ ->
             failed.ask_modal
       in
-      ({ failed with ask_modal }, cmds)
+      let failed = { failed with ask_modal } in
+      (match decision_kind with
+       | Some Work_store.Decision_ask_answered when decision_needs_refresh err ->
+           let work = { failed.work with asks = Observed.invalidate failed.work.asks } in
+           ( { failed with work }
+           , Cmd.Http_get { epoch = failed.epoch;
+                            req = Cmd.Get_asks { keeper = None; include_resolved = false } } :: cmds )
+       | None
+       | Some (Decision_ask_answered | Decision_tool_approved | Decision_tool_denied
+              | Decision_gate_approved | Decision_gate_rejected | Decision_goal_confirmed
+              | Decision_verification_approved | Decision_verification_rejected) ->
+           failed, cmds)
+
+let gate_resolution ~now ~id ~approved
+    (result : (Wire_gate.resolution, Msg.http_error) result) (m : Model.t) =
+  let attention_id = Some ("gate:" ^ id) in
+  let decision_kind, label =
+    if approved then
+      Work_store.Decision_gate_approved, Say.make ~ko:"게이트 승인됨" ~en:"Gate approved"
+    else
+      Work_store.Decision_gate_rejected, Say.make ~ko:"게이트 거절됨" ~en:"Gate rejected"
+  in
+  match result with
+  | Error err ->
+      let context = Say.make ~ko:"게이트 결정 확인" ~en:"Check gate decision" in
+      let failed, cmds = fail_decision_post ~now ~attention_id ~context err m in
+      if decision_needs_refresh err then
+        ( { failed with work = Work_store.invalidate_gate failed.work }
+        , Cmd.Http_get { epoch = failed.epoch; req = Cmd.Get_gate_pending } :: cmds )
+      else failed, cmds
+  | Ok { rule; audit } ->
+      let rule_note =
+        match rule with
+        | Wire_gate.No_rule_requested -> None
+        | Rule_confirmed _ -> Some (Say.make ~ko:"승인 규칙 확인됨" ~en:"Approval rule confirmed")
+        | Rule_unconfirmed -> Some (Say.make ~ko:"승인 규칙 확인 필요" ~en:"Check the approval rule")
+      in
+      let audit_note =
+        match audit with
+        | Wire_gate.No_audit_issue -> None
+        | Audit_unconfirmed -> Some (Say.make ~ko:"감사 기록 미확인" ~en:"Audit status unavailable")
+        | Audit_write_failed -> Some (Say.make ~ko:"감사 기록 저장 실패" ~en:"Audit write failed")
+        | Audit_cleanup_failed -> Some (Say.make ~ko:"감사 기록 정리 실패" ~en:"Audit cleanup failed")
+      in
+      let level =
+        if Option.is_some audit_note || rule = Wire_gate.Rule_unconfirmed
+        then Model.Toast_warning else Model.Toast_success
+      in
+      let label = Say.concat ~sep:" · " (label :: List.filter_map Fun.id [ rule_note; audit_note ]) in
+      work_mutation ~level ~now ~label ~attention_id ~decision_kind:(Some decision_kind)
+        ~target_id:(Some id) ~keeper:None (Ok ()) m
 
 let tool_approval ~now
     ~(keeper : string)

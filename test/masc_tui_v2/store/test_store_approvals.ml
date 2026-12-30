@@ -651,26 +651,23 @@ let suites =
                          true
                      | _ -> false)
                    cmds_del_x);
-              (* Reply_work_mutation for gate decision refreshes Get_gate_pending *)
+              (* A confirmed Gate decision refreshes the pending inventory. *)
               let _, cmds_gate_ref =
                 Update.step ~now:t0 m1
                   (Msg.Http_reply
                      {
                        epoch = m1.epoch;
                        reply =
-                         Msg.Reply_work_mutation
+                         Msg.Reply_gate_resolution
                            {
-                             label = Say.make ~ko:"승인" ~en:"Approved";
-                             attention_id = Some "gate:appr-1";
-                             decision_kind = Some Work_store.Decision_gate_approved;
-                             target_id = Some "appr-1";
-                             keeper = Some "alpha";
-                             result = Ok ();
+                             id = "appr-1";
+                             approved = true;
+                             result = Ok { rule = No_rule_requested; audit = No_audit_issue };
                            };
                      })
               in
               Alcotest.(check bool)
-                "Reply_work_mutation gate decision refreshes Get_gate_pending"
+                "Reply_gate_resolution refreshes Get_gate_pending"
                 true
                 (List.exists
                    (function

@@ -39,11 +39,77 @@ type gate_pending = {
   phase : string;
 }
 
+type rule_result =
+  | No_rule_requested
+  | Rule_confirmed of string
+  | Rule_unconfirmed
+
+type audit_result =
+  | No_audit_issue
+  | Audit_unconfirmed
+  | Audit_write_failed
+  | Audit_cleanup_failed
+
+type resolution = { rule : rule_result; audit : audit_result }
+
+let rule_result ~approved ~remember_rule ~rule_expires_at body =
+  let rule = required_nullable_nonblank_string_field body "rule_id" in
+  let expiry = required_nullable_float_field body "rule_expires_at" in
+  match rule, expiry with
+  | Ok None, Ok None when not remember_rule -> No_rule_requested
+  | Ok (Some id), Ok until
+    when approved && remember_rule
+         && Option.for_all Float.is_finite until
+         && Option.equal Float.equal until rule_expires_at ->
+      Rule_confirmed id
+  | (Ok _ | Error _), (Ok _ | Error _) -> Rule_unconfirmed
+
+(* An idempotent decision may require no new append. Empty receipts are
+   legitimate, but a missing list is not evidence that every append succeeded. *)
+let audit_result body =
+  let check row =
+    match required_nonblank_string row "event", required_bool_field row "recorded" with
+    | _, Ok false -> Audit_write_failed
+    | Ok _, Ok true when has_field row "cleanup_failure" ->
+        (match required_object_field row "cleanup_failure" with
+         | Error _ -> Audit_unconfirmed
+         | Ok failure ->
+             (match required_string_field failure "stage", required_nonblank_string failure "detail" with
+              | Ok "append_cleanup", Ok _ -> Audit_cleanup_failed
+              | (Ok _ | Error _), (Ok _ | Error _) -> Audit_unconfirmed))
+    | Ok _, Ok true when not (has_field row "stage" || has_field row "detail") -> No_audit_issue
+    | (Ok _ | Error _), (Ok true | Error _) -> Audit_unconfirmed
+  in
+  let combine a b =
+    match a, b with
+    | Audit_write_failed, _ | _, Audit_write_failed -> Audit_write_failed
+    | Audit_unconfirmed, _ | _, Audit_unconfirmed -> Audit_unconfirmed
+    | Audit_cleanup_failed, _ | _, Audit_cleanup_failed -> Audit_cleanup_failed
+    | No_audit_issue, No_audit_issue -> No_audit_issue
+  in
+  match required_list_field body "audit_receipts" with
+  | Error _ -> Audit_unconfirmed
+  | Ok rows -> List.fold_left (fun result row -> combine result (check row)) No_audit_issue rows
+
+let decision_name ~approved = if approved then "approve" else "reject"
+
+let decode_resolution ~id ~approved ~remember_rule ~rule_expires_at json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* ok = required_bool_field body "ok" in
+  let* received = required_string_field body "id" in
+  let* decision = required_string_field body "decision" in
+  if ok && not (has_field body "error" || has_field body "error_code")
+     && String.equal received id && String.equal decision (decision_name ~approved)
+  then
+    Ok { rule = rule_result ~approved ~remember_rule ~rule_expires_at body;
+         audit = audit_result body }
+  else Error "The gate response does not confirm this decision. Check the current request."
+
 let encode_gate_resolution ~id ~approved ~reason =
   `Assoc
     ([
        ("id", `String id);
-       ("decision", `String (if approved then "approve" else "reject"));
+       ("decision", `String (decision_name ~approved));
      ]
     @ match reason with None -> [] | Some r -> [ ("reason", `String r) ])
 
@@ -540,7 +606,7 @@ let encode_gate_resolution_with_policy ~id ~approved ~reason ~remember_rule
   let base =
     [
       ("id", `String id);
-      ("decision", `String (if approved then "approve" else "reject"));
+      ("decision", `String (decision_name ~approved));
     ]
   in
   let reason_f =

@@ -84,6 +84,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_work.keeper_items ~now ~target ~generation result m
   | Msg.Reply_candle_ledger result ->
       Update_http_work.candle_ledger ~now result m
+  | Msg.Reply_gate_resolution { id; approved; result } ->
+      Update_http_work.gate_resolution ~now ~id ~approved result m
   | Msg.Reply_work_mutation { label; attention_id; decision_kind; target_id; keeper; result } ->
       Update_http_work.work_mutation ~now ~label ~attention_id ~decision_kind ~target_id ~keeper result m
   | Msg.Reply_tool_approval { keeper; approval_id; attention_id; decision; result } ->

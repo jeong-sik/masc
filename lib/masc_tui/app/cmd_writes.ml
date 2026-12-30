@@ -105,15 +105,9 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
            result = send ();
          })
   in
-  let gate_decided ~id ~approved ~rule_saved =
-    let decided = decided ~attention_id:("gate:" ^ id) ~target_id:id in
-    if not approved then
-      decided Decision_gate_rejected (Say.make ~ko:"게이트 거절됨" ~en:"Gate rejected")
-    else if rule_saved then
-      decided Decision_gate_approved
-        (Say.make ~ko:"게이트 승인 + Always-Approve 규칙 저장됨"
-           ~en:"Gate approved + Always-Approve rule saved")
-    else decided Decision_gate_approved (Say.make ~ko:"게이트 승인됨" ~en:"Gate approved")
+  let gate_decided ~id ~approved ~remember_rule ~rule_expires_at =
+    let result = read (Wire_gate.decode_resolution ~id ~approved ~remember_rule ~rule_expires_at) in
+    say (Reply_gate_resolution { id; approved; result })
   in
   let gate_changed reread label =
     say (Reply_gate_mutation { label; reread; result = ack () })
@@ -138,14 +132,18 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
     say (Reply_browser_op_receipt { request; modal_submission_id; result })
   in
   match req with
-  | Post_ask_answer { keeper; ask_id; _ } ->
+  | Post_ask_answer { keeper; ask_id; answers } ->
+      let send () =
+        read (Wire_approvals.decode_ask_recorded ~ask_id ~answer_count:(List.length answers))
+      in
       decided Decision_ask_answered ~attention_id:("ask:" ^ ask_id) ~keeper ~target_id:ask_id
-        (Say.make ~ko:"질문 응답 완료" ~en:"Ask answered")
+        ~send (Say.make ~ko:"답변 기록됨" ~en:"Answer recorded")
   | Post_tool_approval { keeper; approval_id; decision; _ } ->
       let attention_id = "tool:" ^ approval_id in
       let result = read Wire_approvals.decode_tool_approval_outcome in
       say (Reply_tool_approval { keeper; approval_id; attention_id; decision; result })
-  | Post_gate_resolution { id; approved; _ } -> gate_decided ~id ~approved ~rule_saved:false
+  | Post_gate_resolution { id; approved; _ } ->
+      gate_decided ~id ~approved ~remember_rule:false ~rule_expires_at:None
   | Post_goal_transition { goal_id; action; _ } -> (
       let label = Say.make ~ko:"목표 상태 변경됨" ~en:"Goal transitioned" in
       match action with
@@ -422,8 +420,8 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       say (Reply_keeper_operator_note_saved { keeper; modal_submission_id; result })
   | Post_keeper_run_next { keeper; request_id; _ } ->
       say (Reply_keeper_run_next { keeper; request_id; result = ack () })
-  | Post_gate_resolution_policy { id; approved; remember_rule; _ } ->
-      gate_decided ~id ~approved ~rule_saved:remember_rule
+  | Post_gate_resolution_policy { id; approved; remember_rule; rule_expires_at; _ } ->
+      gate_decided ~id ~approved ~remember_rule ~rule_expires_at
   | Post_gate_mode { external_lane; mode } ->
       let mode = Wire_gate.gate_mode_to_string mode in
       gate_changed Gate_requests

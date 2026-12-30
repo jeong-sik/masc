@@ -331,6 +331,20 @@ let encode_ask_answer ~keeper ~ask_id ?session_id ~answers () =
      ]
     @ session_field)
 
+let decode_ask_recorded ~ask_id ~answer_count json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* recorded = required_bool_field body "recorded" in
+  let* received = required_string_field body "ask_id" in
+  let* count = required_nonnegative_int_field body "answer_count" in
+  let* _ = required_nonnegative_int_field body "open_remaining" in
+  let* _ = required_nonblank_string body "actor" in
+  let* ok = optional_bool_field body "ok" in
+  if recorded && ok <> Some false && not (has_field body "state" || has_field body "error"
+                                            || has_field body "error_code")
+     && String.equal received (String.trim ask_id) && Int.equal count answer_count
+  then Ok ()
+  else Error "The answer receipt does not confirm this submission. Check the current question."
+
 let encode_tool_approval_decision ~keeper ~tool_call_id ~approval_id ~decision
     ?expected_workspace () =
   let decision_str =

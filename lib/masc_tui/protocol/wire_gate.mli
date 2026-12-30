@@ -35,6 +35,25 @@ type gate_pending = {
 val encode_gate_resolution :
   id:string -> approved:bool -> reason:string option -> Yojson.Safe.t
 
+type rule_result =
+  | No_rule_requested
+  | Rule_confirmed of string
+  | Rule_unconfirmed
+
+type audit_result =
+  | No_audit_issue
+  | Audit_unconfirmed
+  | Audit_write_failed
+  | Audit_cleanup_failed
+
+type resolution = { rule : rule_result; audit : audit_result }
+
+val decode_resolution :
+  id:string -> approved:bool -> remember_rule:bool -> rule_expires_at:float option ->
+  Yojson.Safe.t -> (resolution, string) result
+(** Check the decision independently of the optional rule and audit appends.
+    An unconfirmed side effect must not cause a second decision. *)
+
 (** {1 Gate policy, rules, modes, retry and recovery} *)
 
 type gate_mode =

@@ -5,7 +5,17 @@
     Writes are atomic via [Fs_compat.save_file_atomic] (tempfile + rename).
 
     Concurrent writes of the same content are safe: same sha256 -> same path,
-    last writer wins with byte-identical content. *)
+    last writer wins with byte-identical content.
+
+    A stored file's mtime says when the result was last used, to
+    {!use_resolution_seconds}. A [put*] writes the file again, except that
+    {!put} and {!put_durable_reuse} may leave alone a file younger than that.
+    {!fetch}, {!fetch_bounded} and {!fetch_range} move an older mtime to now.
+    {!delete_unused} deletes by it. *)
+
+val use_resolution_seconds : float
+(** One day. A file with an older mtime than this may have been used up to this
+    long after it. *)
 
 type t
 
@@ -65,9 +75,8 @@ val put : t -> bytes:string -> mime:string -> Tool_output.t
     first put of an address in this process writes it atomically, repairing
     any corrupt prior bytes without a duplicate read/hash. A later put of an
     address this process remembers writing with [put] (its 4,096 most recent)
-    does not write again, because
-    maintenance deletes only from the offline helper under the BasePath
-    process lease. If {!fetch} or {!fetch_range} then fails to return
+    does not write again while its file is there and was used in the last day.
+    If {!fetch} or {!fetch_range} then fails to return
     validated bytes for it (missing, digest mismatch, or a read error), it
     forgets the address and the next put writes it again. {!put_durable}
     writes on every call and does not count as a write here.
@@ -141,7 +150,7 @@ val put_durable_reuse : t -> bytes:string -> mime:string -> Tool_output.artifact
     does not establish this durability evidence. Missing or damaged bytes are strictly republished.
     Each publication checks and syncs the owned directory chain as
     {!put_durable} does, so an unsafe chain raises [Sys_error] before any
-    payload is written. *)
+    payload is written. A file a day old is published again. *)
 
 val put_prepared_durable_reuse :
   t -> payload:prepared_payload -> mime:string -> Tool_output.artifact_ref
@@ -275,6 +284,11 @@ val list_all : t -> (Agent_core_sha256.t list, list_error) result
 (** All sha256 hashes in the store. A store that is not there is empty; a
     directory that cannot be read is an error. *)
 
+val list_all_putting_back : t -> (Agent_core_sha256.t list, list_error) result
+(** {!list_all}, after putting back each file that a {!delete_unused} set aside
+    and did not finish with, because the process ended. Call it only while no
+    {!delete_unused} runs. *)
+
 type delete_error =
   { sha256 : Agent_core_sha256.t
   ; path : string
@@ -283,65 +297,25 @@ type delete_error =
 
 val delete : t -> sha256:Agent_core_sha256.t -> (bool, delete_error) result
 (** Delete one exact blob. [Ok false] means it is already absent; filesystem
-    failures remain typed and visible. Bulk retention/deletion is owned
-    exclusively by offline {!Tool_blob_maintenance} under the BasePath process
-    lease; callers must not synthesize a partial consumer keep-set. *)
+    failures remain typed and visible. For offline {!Tool_blob_maintenance}
+    under the BasePath process lease: a [put] that runs at the same time can
+    lose its file. *)
 
-(** {1 Sweep ledger} *)
+type unused_deletion =
+  | Deleted of { bytes : int }
+  | Kept  (** Used at or after [unused_since], or no longer there. *)
 
-type touch =
-  { put : bool
-  ; read : bool
-  }
-(** How this process handled one address since the sweep recorded the scan
-    before its last one. Every [put*], [fetch], [fetch_bounded] and [fetch_range] marks the
-    address before it looks at the file; a later mark of another kind is
-    added to the earlier one, never replacing it. *)
-
-type touches
-(** One observation of both ledger generations: the addresses marked since the
-    sweep last wrote a record, and those marked between the two records before
-    that. A process started after the last record holds only the current
-    generation until the sweep rotates. *)
-
-val rotate_touches : unit -> unit
-(** Called by the sweep after a scan has written its record: the current
-    generation becomes the previous one and the older one is dropped, in one
-    compare-and-set, so a mark recorded concurrently lands in exactly one
-    generation. A scan that fails does not rotate, so the two generations
-    together still reach back past the opening of the last recorded scan. *)
-
-val observe_touches : unit -> touches
-(** One atomic read of the ledger. A caller deciding about many addresses
-    takes one observation and asks {!touch_of} against it. *)
-
-val touch_of : touches -> sha256:Agent_core_sha256.t -> touch option
-(** The marks of [sha256] across both generations, merged; [None] when this
-    process neither wrote nor read it since the record before the last one. *)
-
-type touch_counts =
-  { current_addresses : int
-  ; previous_addresses : int
-  ; current_evicted : bool
-  ; previous_evicted : bool
-  }
-(** Address counts and FIFO eviction overflow flags for both touch-ledger
-    generations. When either [current_evicted] or [previous_evicted] is [true],
-    at least one touch mark was dropped due to capacity limits, so deleting
-    sweeps must fail closed and delete nothing until two clean rotations have
-    passed without overflow. *)
-
-val touch_counts : touches -> touch_counts
-
-type touch_probe =
-  | Untouched
-  | Touched of touch
-  | Ledger_evicted
-(** Result of an O(1) point check against the live touch ledger. *)
-
-val probe_touch : sha256:Agent_core_sha256.t -> touch_probe
-(** Check whether [sha256] is present in either touch-ledger generation or
-    whether either generation overflowed, without snapshotting the ledger. *)
+val delete_unused :
+  t ->
+  sha256:Agent_core_sha256.t ->
+  unused_since:float ->
+  (unused_deletion, delete_error) result
+(** Delete one blob whose mtime is before [unused_since]. Safe beside running
+    [put*] and [fetch*] calls: the file is renamed to
+    [<sha256>.deleting] in its shard, its mtime is read again there, and it is
+    put back if it was used in between. A read in that moment answers
+    [Ok None]. It looks at no reference: {!Tool_blob_sweep} decides which blobs
+    no record names. *)
 
 type blob_status =
   | Present of
@@ -354,11 +328,10 @@ type blob_status =
 
 val blob_status : t -> sha256:Agent_core_sha256.t -> blob_status
 (** [lstat] of the blob file, without following a link. [modified_at] is the
-    file's mtime: a first [put] of an address in a process and every
-    [put_durable] write the file again, so a blob another process wrote after
-    some instant has an mtime after it.
+    file's mtime.
     It checks no directory ownership and is only an observation: a caller that
-    removes a blob goes through {!delete}, which checks the owned path. *)
+    removes a blob goes through {!delete_unused}, which checks the owned
+    path. *)
 
 val dirname : string
 (** The blob directory below [<base>/.masc]. *)

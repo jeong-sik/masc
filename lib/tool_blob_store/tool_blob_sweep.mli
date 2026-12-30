@@ -1,115 +1,51 @@
-(** The in-server sweep of the shared {!Tool_blob_store}: {!observe} counts and
-    records without deleting; {!reclaim} additionally deletes confirmed
-    two-generation unreferenced blobs once every safety gate holds.
+(** Finds and deletes the tool results of the shared {!Tool_blob_store} that
+    nothing uses any more.
 
-    A scan writes a marker file and takes the marker's mtime as the scan's
-    start, so later comparisons with blob mtimes read one filesystem clock.
-    It then scans the durable consumers through
-    {!Tool_blob_maintenance.live_references}, lists the entries the scope
-    leaves unclassified ({!Tool_blob_maintenance.unclassified_entries}),
-    lists the blobs and writes the candidate record
-    [<base>/.masc/tool_blob_maintenance/candidates-v2]. The record header
-    names the unclassified entries. A record that names one has no deletable
-    blob: the scan does not read that entry.
+    A result goes when both hold:
+    - no durable record names it. {!Tool_blob_maintenance.live_references_resilient}
+      reads the records the scope classifies;
+    - nothing wrote or read it for the given time. The mtime of its file says
+      so, to {!Tool_blob_store.use_resolution_seconds}, and the sweep waits that
+      much longer.
 
-    Against the previous record it computes what a deleting sweep would
-    delete: the blobs that were candidates then and are candidates now, that
-    this process has not marked in {!Tool_blob_store}'s touch ledger, and
-    whose file has not been written since the previous scan opened. It also
-    classifies the previous record's deletable blobs that a durable consumer
-    references now: a deleting sweep would have deleted them, so each one
-    shows whether a [put] would have written the file again, a [fetch] would
-    have failed visibly, or a reference would have been left without its
-    file.
-
-    The touch ledger rotates only after a record is written. A failed scan
-    rotates nothing, so the two generations together always reach back past
-    the previous recorded scan's opening. *)
-
-type previous_now_live =
-  { rewritten : int
-      (** A [put] mark, or a file written after the previous scan opened. *)
-  ; read_only : int  (** Only a read mark. *)
-  ; untouched : int
-      (** No mark and an older file: a reference that a deleting sweep would
-          have left without its file. Their digests are the [u] lines of the
-          record. *)
-  }
-
-type previous_comparison =
-  { previous_deletable : int
-  ; previous_deletable_read : int
-      (** Previous deletable blobs with a read mark, referenced now or not. *)
-  ; now_live : previous_now_live
-  }
-
-type previous =
-  | No_previous_record  (** The first scan of this workspace. *)
-  | Previous_record_invalid of
-      { line : int
-      ; detail : string
-      }
-      (** The record does not parse. This scan compares nothing and writes a
-          new record in its place, so nothing becomes deletable before the
-          next scan. *)
-  | Compared_with_previous of previous_comparison
-
-type attachment_sweep_report =
-  { total_blobs : int
-  ; live_blobs : int
-  ; unreferenced_blobs : int
-  ; deleted : int
-  ; retained_within_grace : int
-  ; delete_failures : int
-  ; blocked_by_unclassified : bool
-  }
+    A model can still hold the address of a result no record names: a shortened
+    result in the input of a CLI or ACP session, a shortened line of the recent
+    actions or recent work of a request, or the full text of a web page. Reading
+    one of these after it was deleted answers that it does not exist. What the
+    first three shortened is still in the checkpoint, the tool-call log or the
+    conversation; the page has to be fetched again. *)
 
 type report =
   { scan_started_at : float
+      (** The mtime of the marker file, so it and the blobs' mtimes come from
+          one filesystem clock. *)
   ; scan_seconds : float
   ; live_digests : int
   ; blobs : int
-  ; candidates : int
-  ; deletable : int
-  ; deletable_bytes : int
-  ; deleted : int
-  ; deleted_bytes : int
-  ; delete_failures : int
+  ; unreferenced : int  (** Blobs no durable record names. *)
+  ; unused : int
+      (** Unreferenced blobs that nothing used for the given time. *)
+  ; unused_bytes : int
   ; unstatable : int
-      (** Candidates of both scans whose file was neither a regular file nor
-          absent; never deletable. *)
+      (** Unreferenced blobs whose file is not a regular file or cannot be
+          looked at. They stay. *)
   ; unclassified : string list
       (** {!Tool_blob_maintenance.unclassified_entry_to_string} of each
-          unclassified entry. Non-empty, [deletable] is 0. *)
+          entry no rule of the scope covers. The scan does not read them, so
+          with one of these {!delete} has nothing to do. *)
   ; foreign_files : string list
       (** {!Tool_blob_maintenance.foreign_files}: files no day store wrote. The
           digests in them are live. *)
   ; malformed_warnings : Tool_blob_maintenance.malformed_reference_warning list
       (** Malformed legacy structured [_blob] references encountered during
-          scanning, and foreign files whose digests could not be seen. Any
-          {!Tool_blob_maintenance.Unpinnable_malformed_blob_ref}
-          keeps [deletable] at 0 and prevents deletion fail-closed. *)
-  ; previous : previous
-  ; touches : Tool_blob_store.touch_counts
-  ; attachment_sweep : (attachment_sweep_report, string) result option
-      (** Outcome of {!sweep_attachments} during {!reclaim} when [unclassified]
-          is empty; [None] on {!observe} or when blocked by unclassified entries. *)
+          scanning, and foreign files whose digests could not be seen. With a
+          {!Tool_blob_maintenance.Unpinnable_malformed_blob_ref} among them
+          {!delete} has nothing to do. *)
   }
 
 type error =
   | Scan_failed of Tool_blob_maintenance.error
   | Listing_failed of Tool_blob_store.list_error
-  | Record_unreadable of
-      { path : string
-      ; detail : string
-      }
-  | Record_write_failed of
-      { path : string
-      ; detail : string
-      ; deleted : int
-      ; deleted_bytes : int
-      ; delete_failures : int
-      }
   | Marker_failed of
       { path : string
       ; detail : string
@@ -118,7 +54,6 @@ type error =
 val error_to_string : error -> string
 val report_to_string : report -> string
 
-val record_path : base_path:string -> string
 val marker_path : base_path:string -> string
 
 type schedule =
@@ -130,33 +65,36 @@ val schedule : base_path:string -> now:float -> (schedule, error) result
     opened. A scan that opened and failed counts: the next attempt waits a day
     from its opening. *)
 
-val observe :
-  base_path:string ->
-  scope:Tool_blob_maintenance.scope ->
-  (report, error) result
-(** One observation-only scan. Deletes nothing. Blocking, with no Eio effects:
-    run it off the main domain. *)
+type unused
+(** The unused results of one scan. Only {!scan} makes one, and it is empty when
+    the scan could not see every reference. *)
 
-val reclaim :
-  ?min_age_seconds:float ->
+val scan :
+  unused_seconds:float ->
   base_path:string ->
   scope:Tool_blob_maintenance.scope ->
-  unit ->
-  (report, error) result
-(** One scan with safe, gated deletion of confirmed two-generation unreferenced
-    blobs. Deletes a blob only when:
-    - a valid previous [candidates-v2] record exists,
-    - [unclassified] is empty,
-    - no {!Tool_blob_maintenance.Unpinnable_malformed_blob_ref} was encountered,
-    - the touch ledger has not evicted marks in either generation
-      ([not current_evicted && not previous_evicted], re-checked immediately
-      before unlinking),
-    - the blob is absent from the touch ledger in both generations (re-checked
-      immediately before unlinking), and
-    - the blob's mtime is strictly older than the previous scan opening and at
-      least [min_age_seconds] (default 24h) older than this scan's opening
-      (re-checked immediately before unlinking).
-    Blocking, with no Eio effects: run it off the main domain. *)
+  (report * unused, error) result
+(** Counts, and deletes nothing. It first puts back what an interrupted
+    {!delete} left set aside, so no {!delete} may run beside it. Blocking, with
+    no Eio effects: run it off the main domain. *)
+
+type deletion =
+  { deleted : int
+  ; deleted_bytes : int
+  ; kept : int  (** Used since the scan, or already gone. *)
+  ; failures : int
+  ; first_failure : Tool_blob_store.delete_error option
+  }
+
+val nothing_deleted : deletion
+val add_deletion : deletion -> deletion -> deletion
+val deletion_to_string : deletion -> string
+
+val delete : unused -> (unit -> deletion) Seq.t
+(** Deletes in parts, one per element. Calling an element is blocking, with no
+    Eio effects: run it off the main domain. Stopping between two elements
+    leaves the rest to the next scan. A result written or read since the scan
+    is kept ({!Tool_blob_store.delete_unused}). *)
 
 (** {1 Attachment reachability} *)
 
@@ -191,6 +129,16 @@ val names_stored_bytes : base_path:string -> path:string -> Yojson.Safe.t -> boo
     in a file a store writes, only the [vision-kept-maintenance] command looks
     for one. *)
 
+type attachment_sweep_report =
+  { total_blobs : int
+  ; live_blobs : int
+  ; unreferenced_blobs : int
+  ; deleted : int
+  ; retained_within_grace : int
+  ; delete_failures : int
+  ; blocked_by_unclassified : bool
+  }
+
 val sweep_attachments :
   ?min_age_seconds:float ->
   ?now:float ->
@@ -199,8 +147,8 @@ val sweep_attachments :
   unit ->
   (attachment_sweep_report, string) result
 (** Reclaim verified unreferenced {!Attachment_store} blobs older than
-    [min_age_seconds] (default 24 hours). Also invoked from {!reclaim} when no
-    unclassified entries exist.
+    [min_age_seconds] (default 24 hours). The server does not run it: an
+    attachment is a person's original, which nothing can make again.
     Fail-closed guarantees:
     - Aborts with [Error _] (deleting nothing) if any consumer file/directory,
       [ephemeral/] directory, or [blobs/] shard cannot be read.

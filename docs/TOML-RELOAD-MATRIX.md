@@ -141,8 +141,8 @@ Operational meaning:
   `completion_review_retention_days`, `pulse_interval_sec` and
   `repo_sync_interval_sec` are read once at server start, so an edit takes a
   restart, and a value the registry refuses fails the start. The prunes, the
-  orphan hygiene sweep and the tool metrics hydration read the same retention
-  window.
+  orphan hygiene sweep, the tool metrics hydration and the daily deletion of
+  unused tool results read the same retention window.
 
 ## Rules for New TOML Files
 

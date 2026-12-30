@@ -110,68 +110,43 @@ let forget_written path =
   with_mutex written_addresses_mu (fun () -> Hashtbl.remove written_addresses_tbl path)
 ;;
 
-(* Bounded two-generation touch ledger for offline sweep safety.
-   Hot-path [record_touch] and [rotate_touches] run in O(1) amortized time
-   under a Mutex-protected Hashtbl + FIFO queue; [observe_touches] builds an
-   immutable snapshot only when an offline sweep inspects the ledger. *)
-let touch_generation_capacity = 8_192
+(* A stored file's mtime is the last time something used it, to the day: a put
+   writes the file again and a read moves the mtime once this much has passed.
+   The sweep deletes by that mtime, so it needs no memory of its own and a
+   restart loses nothing. *)
+let use_resolution_seconds = Masc_time_constants.day
 
-type touch =
-  { put : bool
-  ; read : bool
-  }
-
-module Touch_map = Map.Make (Agent_core_sha256)
-
-type touches =
-  { current : touch Touch_map.t
-  ; previous : touch Touch_map.t
-  ; current_evicted : bool
-  ; previous_evicted : bool
-  }
-
-type touch_ledger_state =
-  { mutable current : (Agent_core_sha256.t, touch) Hashtbl.t
-  ; mutable current_order : Agent_core_sha256.t Queue.t
-  ; mutable current_evicted : bool
-  ; mutable previous : (Agent_core_sha256.t, touch) Hashtbl.t
-  ; mutable previous_evicted : bool
-  }
-
-let touch_ledger_mu = Mutex.create ()
-
-let touch_ledger_state : touch_ledger_state =
-  { current = Hashtbl.create 256
-  ; current_order = Queue.create ()
-  ; current_evicted = false
-  ; previous = Hashtbl.create 16
-  ; previous_evicted = false
-  }
+let used_within_resolution (stats : Unix.stats) =
+  stats.st_kind = Unix.S_REG
+  && Unix.gettimeofday () -. stats.st_mtime < use_resolution_seconds
 ;;
 
-let record_touch sha256 (mark : touch) =
-  with_mutex touch_ledger_mu (fun () ->
-    match Hashtbl.find_opt touch_ledger_state.current sha256 with
-    | None ->
-      Hashtbl.add touch_ledger_state.current sha256 mark;
-      Queue.push sha256 touch_ledger_state.current_order;
-      while Hashtbl.length touch_ledger_state.current > touch_generation_capacity do
-        match Queue.take_opt touch_ledger_state.current_order with
-        | None -> ()
-        | Some evicted ->
-          Hashtbl.remove touch_ledger_state.current evicted;
-          touch_ledger_state.current_evicted <- true
-      done
-    | Some existing ->
-      let next_mark =
-        { put = existing.put || mark.put; read = existing.read || mark.read }
-      in
-      if not (Bool.equal next_mark.put existing.put && Bool.equal next_mark.read existing.read)
-      then Hashtbl.replace touch_ledger_state.current sha256 next_mark)
+let file_used_within_resolution path =
+  match Unix.lstat path with
+  | stats -> used_within_resolution stats
+  | exception Unix.Unix_error _ -> false
 ;;
 
-let mark_put sha256 = record_touch sha256 { put = true; read = false }
-let mark_read sha256 = record_touch sha256 { put = false; read = true }
+let note_read_mu = Mutex.create ()
+
+(* Moves the mtime before the read, so the snapshot the read caches is of the
+   file as it stays. One of two readers that find the same old file moves it;
+   a second move would change the file while the first reads it. A failure here
+   changes nothing the caller sees: the read that follows reports a file it
+   cannot open. *)
+let note_read path =
+  if not (file_used_within_resolution path)
+  then
+    with_mutex note_read_mu (fun () ->
+      try
+        let stats = Unix.lstat path in
+        if stats.st_kind = Unix.S_REG && not (used_within_resolution stats)
+        then (
+          let now = Unix.gettimeofday () in
+          Unix.utimes path now now)
+      with
+      | Unix.Unix_error _ -> ())
+;;
 
 type fetch_error =
   | Owned_read_failed of Fs_compat.owned_regular_file_read_error
@@ -362,8 +337,8 @@ let prepare_owned_parent ~durability ~ownership_root path =
          (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)))
 
 let fetch t ~sha256 =
-  mark_read sha256;
   let path = shard_path t sha256 in
+  note_read path;
   match
     Fs_compat.load_owned_regular_file_with_snapshot
       ~ownership_root:t.ownership_root
@@ -398,8 +373,8 @@ let fetch_bounded t ~sha256 ~max_bytes =
   if max_bytes < 0
   then Error (Invalid_max_bytes max_bytes)
   else (
-    mark_read sha256;
     let path = shard_path t sha256 in
+    note_read path;
     match
       Fs_compat.load_owned_regular_file_prefix
         ~ownership_root:t.ownership_root
@@ -451,8 +426,8 @@ let fetch_range_with ~after_window_read t ~sha256 ~offset ~max_bytes =
          ; close_failure = None
          })
   else (
-    mark_read sha256;
     let path = shard_path t sha256 in
+    note_read path;
     let cached =
       Validated_file_map.find_opt path (Atomic.get validated_file_snapshots)
     in
@@ -587,7 +562,6 @@ let address_prepared_with ~operation t ~payload ~mime =
     ~sha256:payload.prepared_sha256
 
 let store_addressed ~rewrite ~durability ~atomic_replace ~operation addressed =
-  mark_put addressed.addressed_ref.Tool_output.sha256;
   let path = addressed.addressed_path in
   let write () =
     prepare_owned_parent ~durability ~ownership_root:addressed.addressed_ownership_root path;
@@ -600,9 +574,11 @@ let store_addressed ~rewrite ~durability ~atomic_replace ~operation addressed =
          raise (Sys_error (Printf.sprintf "tool_blob_store.%s: %s" operation msg)));
     remove_validated_snapshot path
   in
-  (* Only [put] reads the set, so only [put] adds to it. *)
+  (* Only [put] reads the set, so only [put] adds to it. A file a day old is
+     written again, which gives it a new mtime. *)
   (match rewrite with
-   | Skip_address_this_process_wrote when was_written path -> ()
+   | Skip_address_this_process_wrote
+     when was_written path && file_used_within_resolution path -> ()
    | Skip_address_this_process_wrote ->
      write ();
      record_written path
@@ -681,7 +657,6 @@ let store_durable_reuse ~operation addressed =
   let expected_len = String.length bytes in
   let expected_sha256 = addressed.addressed_ref.Tool_output.sha256 in
   let ownership_root = addressed.addressed_ownership_root in
-  mark_put expected_sha256;
   let path = addressed.addressed_path in
   (* Stream SHA-256 verification off the main Eio domain without materialising
      additional whole-blob copies in RAM, while preserving owner UID and
@@ -714,7 +689,9 @@ let store_durable_reuse ~operation addressed =
     | Some previous ->
       (match verify_owned_streaming () with
        | Some observed_snap ->
+         (* A file this old is published again, which gives it a new mtime. *)
          Fs_compat.equal_owned_regular_file_snapshot previous.snapshot observed_snap
+         && Unix.gettimeofday () -. observed_snap.modified_at < use_resolution_seconds
        | None -> false) in
   if reusable then addressed.addressed_ref
   else
@@ -850,7 +827,6 @@ let ingest_open_file_blocking ~after_hash ~expected_sha256 t ~source_path ~sourc
         let sha256, bytes, preview = scan_file_for_ingest ~buffer ~copy_to:None source in
         check_source_snapshot ();
         after_hash ();
-        mark_put sha256;
         (match expected_sha256 with
          | Some expected when not (Agent_core_sha256.equal expected sha256) ->
              raise (Sys_error "tool_blob_store: descriptor contents do not match the granted digest")
@@ -945,7 +921,31 @@ type list_error =
   ; reason : string
   }
 
-let list_all t =
+(* Added to the name of a file {!delete_unused} is deciding about. *)
+let set_aside_suffix = ".deleting"
+
+type put_back =
+  | Put_back
+  | Written_again
+
+(* A put may have written the address again in the meantime. That file is the
+   newer one and stays. *)
+let put_back ~aside path =
+  let outcome =
+    match Unix.link aside path with
+    | () -> Put_back
+    | exception Unix.Unix_error (Unix.EEXIST, _, _) -> Written_again
+  in
+  Unix.unlink aside;
+  outcome
+;;
+
+type listed =
+  { shard_dir : string
+  ; filename : string
+  }
+
+let fold_files t ~init ~f =
   let same_directory (left : Unix.stats) (right : Unix.stats) =
     left.st_dev = right.st_dev
     && left.st_ino = right.st_ino
@@ -992,7 +992,7 @@ let list_all t =
   in
   match read_dir t.root with
   | Error _ as error -> error
-  | Ok None -> Ok []
+  | Ok None -> Ok init
   | Ok (Some shards) ->
       let rec scan_shards acc index =
         if index = Array.length shards
@@ -1003,18 +1003,42 @@ let list_all t =
           | Error _ as error -> error
           | Ok None -> scan_shards acc (index + 1)
           | Ok (Some files) ->
-            let acc =
-              Array.fold_left
-                (fun current filename ->
-                   match Agent_core_sha256.of_hex filename with
-                   | Ok sha256 -> sha256 :: current
-                   | Error (_ : Agent_core_sha256.hex_error) -> current)
-                acc
-                files
+            let rec scan_files acc file =
+              if file = Array.length files
+              then Ok acc
+              else
+                match f acc { shard_dir; filename = files.(file) } with
+                | Error _ as error -> error
+                | Ok acc -> scan_files acc (file + 1)
             in
-            scan_shards acc (index + 1)
+            (match scan_files acc 0 with
+             | Error _ as error -> error
+             | Ok acc -> scan_shards acc (index + 1))
       in
-      scan_shards [] 0
+      scan_shards init 0
+
+let add_blob acc filename =
+  match Agent_core_sha256.of_hex filename with
+  | Ok sha256 -> sha256 :: acc
+  | Error (_ : Agent_core_sha256.hex_error) -> acc
+
+let list_all t =
+  fold_files t ~init:[] ~f:(fun acc { filename; shard_dir = _ } -> Ok (add_blob acc filename))
+
+let list_all_putting_back t =
+  fold_files t ~init:[] ~f:(fun acc { shard_dir; filename } ->
+    match Filename.chop_suffix_opt ~suffix:set_aside_suffix filename with
+    | None -> Ok (add_blob acc filename)
+    | Some original ->
+      let aside = Filename.concat shard_dir filename in
+      (match put_back ~aside (Filename.concat shard_dir original) with
+       | Put_back -> Ok (add_blob acc original)
+       | Written_again -> Ok acc
+       | exception Unix.Unix_error (code, fn, arg) ->
+         Error
+           { path = aside
+           ; reason = Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)
+           }))
 
 type delete_error =
   { sha256 : Agent_core_sha256.t
@@ -1097,71 +1121,49 @@ let delete t ~sha256 =
          }
      | Sys_error reason -> Error { sha256; path; reason })
 
-(* Once a scan has written its record, the sweep drops the
-   older generation and starts a new one in O(1). *)
-let rotate_touches () =
-  with_mutex touch_ledger_mu (fun () ->
-    touch_ledger_state.previous <- touch_ledger_state.current;
-    touch_ledger_state.previous_evicted <- touch_ledger_state.current_evicted;
-    touch_ledger_state.current <- Hashtbl.create 256;
-    touch_ledger_state.current_order <- Queue.create ();
-    touch_ledger_state.current_evicted <- false)
-;;
+type unused_deletion =
+  | Deleted of { bytes : int }
+  | Kept
 
-let snapshot_touch_tbl tbl =
-  Hashtbl.fold (fun sha mark acc -> Touch_map.add sha mark acc) tbl Touch_map.empty
-;;
-
-let observe_touches () =
-  with_mutex touch_ledger_mu (fun () ->
-    { current = snapshot_touch_tbl touch_ledger_state.current
-    ; previous = snapshot_touch_tbl touch_ledger_state.previous
-    ; current_evicted = touch_ledger_state.current_evicted
-    ; previous_evicted = touch_ledger_state.previous_evicted
-    })
-;;
-
-let touch_of (observed : touches) ~sha256 =
-  match Touch_map.find_opt sha256 observed.current, Touch_map.find_opt sha256 observed.previous with
-  | None, None -> None
-  | Some mark, None | None, Some mark -> Some mark
-  | Some current, Some previous ->
-    Some { put = current.put || previous.put; read = current.read || previous.read }
-;;
-
-type touch_counts =
-  { current_addresses : int
-  ; previous_addresses : int
-  ; current_evicted : bool
-  ; previous_evicted : bool
-  }
-
-let touch_counts (observed : touches) =
-  { current_addresses = Touch_map.cardinal observed.current
-  ; previous_addresses = Touch_map.cardinal observed.previous
-  ; current_evicted = observed.current_evicted
-  ; previous_evicted = observed.previous_evicted
-  }
-;;
-
-type touch_probe =
-  | Untouched
-  | Touched of touch
-  | Ledger_evicted
-
-let probe_touch ~sha256 =
-  with_mutex touch_ledger_mu (fun () ->
-    if touch_ledger_state.current_evicted || touch_ledger_state.previous_evicted
-    then Ledger_evicted
-    else
-      match
-        Hashtbl.find_opt touch_ledger_state.current sha256,
-        Hashtbl.find_opt touch_ledger_state.previous sha256
-      with
-      | None, None -> Untouched
-      | Some mark, None | None, Some mark -> Touched mark
-      | Some current, Some previous ->
-        Touched { put = current.put || previous.put; read = current.read || previous.read })
+(* The file is renamed first and judged under its new name. Whatever a put
+   renames into place before that moment is the file being judged, and what a
+   put writes after it is another file, so a blob written at any point of this
+   is never the one removed. *)
+let delete_unused t ~sha256 ~unused_since =
+  let path = shard_path t sha256 in
+  let aside = path ^ set_aside_suffix in
+  let error reason = Error { sha256; path; reason } in
+  let unused (stats : Unix.stats) =
+    stats.st_kind = Unix.S_REG && stats.st_mtime < unused_since
+  in
+  match
+    Fs_compat.inspect_owned_directory_chain
+      ~ownership_root:t.ownership_root
+      (Filename.dirname path)
+  with
+  | Error rejection ->
+    error (Fs_compat.owned_directory_chain_rejection_to_string rejection)
+  | Ok Fs_compat.Owned_directory_missing -> Ok Kept
+  | Ok (Fs_compat.Owned_directory _) ->
+    (try
+       if not (unused (Unix.lstat path))
+       then Ok Kept
+       else (
+         remove_validated_snapshot path;
+         forget_written path;
+         Unix.rename path aside;
+         let stats = Unix.lstat aside in
+         if unused stats
+         then (
+           Unix.unlink aside;
+           Ok (Deleted { bytes = stats.st_size }))
+         else (
+           let (Put_back | Written_again) = put_back ~aside path in
+           Ok Kept))
+     with
+     | Unix.Unix_error (Unix.ENOENT, _, _) -> Ok Kept
+     | Unix.Unix_error (code, fn, arg) ->
+       error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)))
 ;;
 
 type blob_status =

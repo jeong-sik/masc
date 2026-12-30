@@ -370,7 +370,9 @@ compaction_keep_ratio = 0.25
 [maintenance]
 # Days of dated JSONL day files kept under .masc, 1 or more. The startup
 # prune, the periodic prune, the orphan hygiene sweep and the tool metrics
-# hydration all use this one window. Read when the server starts.
+# hydration all use this one window. A stored tool result that no record names
+# is deleted when nothing wrote or read it for this long. Read when the server
+# starts.
 jsonl_retention_days = 30
 # Seconds between maintenance pulses, at least 1. Some background passes wait
 # one pulse between runs. Others have their own interval and wait one pulse

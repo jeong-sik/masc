@@ -850,21 +850,21 @@ let test_prompt_capture_after_settlement () =
   check string "reading before settlement" "unreported"
     (read () |> snd |> member "state" |> to_string);
   prepare "다시 준비";
+  (* A read of a stored body moves an old mtime to now. *)
+  let body =
+    let store = Tool_blob_store.create ~base_path:config.base_path in
+    let name = Agent_core_sha256.hex "다시 준비" in
+    Filename.concat (Filename.concat (Tool_blob_store.root_dir store) (String.sub name 0 2)) name
+  in
+  let long_ago = Unix.gettimeofday () -. (2.0 *. Tool_blob_store.use_resolution_seconds) in
+  let age_body () = Unix.utimes body long_ago long_ago in
+  let body_read () = (Unix.stat body).st_mtime > long_ago +. 1.0 in
+  age_body ();
   check string "a new preparation replaces the same turn" "다시 준비" (fst (read ()));
   check string "pending timeline measurement" "unreported"
     (index_usage () |> member "state" |> to_string);
-  let body_read () =
-    let sha256 = Agent_core_sha256.digest_string "다시 준비" in
-    match Tool_blob_store.probe_touch ~sha256 with
-    | Touched mark -> mark.read
-    | Untouched -> false
-    | Ledger_evicted -> fail "blob read evidence lost"
-  in
   check bool "the new preparation was read from the blob store" true (body_read ());
-  (* The test process keeps marks for two generations. Observe only reads
-     made after the preparation has been cached. *)
-  Tool_blob_store.rotate_touches ();
-  Tool_blob_store.rotate_touches ();
+  age_body ();
   append (`Assoc (Keeper_metrics_record.fields Heartbeat));
   check string "a heartbeat carries no settlement" "unreported"
     (read () |> snd |> member "state" |> to_string);

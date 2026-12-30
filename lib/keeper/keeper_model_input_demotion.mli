@@ -293,21 +293,18 @@ val materialize
     propagates [Eio.Cancel.Cancelled], as the addressing awaits the pool.
 
     On blob lifetime: these blobs have no durable referrer, because the copy
-    that carries the marker is never persisted. The body is still verbatim in
-    the checkpoint, so a later put of the same bytes can restore a removed
-    blob; without a put it stays removed. The first put of an address in a
-    server process writes it; later puts of that address skip the write while
-    the store remembers it (see {!Tool_blob_store.put}). So a blob removed
-    from outside the store is written again by a put that follows a failed
-    read of it, and a new process writes each address on its first put. On the
-    CLI and ACP lanes that later put may never come. They give
+    that carries the marker is never persisted. The server deletes one that
+    nothing put or read for [maintenance.jsonl_retention_days]
+    ([Server_tool_blob_sweep]). The body is still verbatim in the checkpoint,
+    so a later put of the same bytes restores it. On the CLI and ACP lanes
+    that put may never come. They give
     [Keeper_official_client_host.start_range_projection] an argument
     projection for a Start only. A Resume gives it none, so it plans and writes
     none of these blobs, while the vendor session it resumes can still hold
-    the markers its Start sent. A deleting sweep can therefore remove a blob
-    that the model may still read, and the server's daily sweep deletes nothing
-    ([Server_tool_blob_sweep]). Offline {!Tool_blob_maintenance} deletion runs
-    only under the exclusive BasePath process lease, which a running server
-    holds, so the server has to be stopped. It chooses what to delete from
-    candidate sets rather than file ages, and it counts only the references in
-    the durable records its scope reads, to which these markers add none. *)
+    the markers its Start sent. A read of such a marker after the deletion
+    answers that the artifact does not exist, and says to run the tool again.
+    Offline {!Tool_blob_maintenance} deletion runs only under the exclusive
+    BasePath process lease, which a running server holds, so the server has to
+    be stopped. It chooses what to delete from candidate sets rather than file
+    ages, and it counts only the references in the durable records its scope
+    reads, to which these markers add none. *)

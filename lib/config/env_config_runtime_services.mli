@@ -86,7 +86,8 @@ module Maintenance : sig
 
   val jsonl_retention_days : unit -> int
   (** [maintenance.jsonl_retention_days]: days of dated JSONL day files kept
-      under [.masc], 1 or more. One window for every prune. *)
+      under [.masc], 1 or more. One window for every prune, and for tool
+      results that no record names and nothing uses. *)
 
   val runtime_manifest_retention_days_env : string
   val runtime_manifest_retention_days_toml_key : string

@@ -38,7 +38,9 @@
     hashes that were candidates in the previous durable snapshot and remain
     unreferenced in the new complete scan. The offline deployment helper runs
     it only while holding the BasePath process lease, so two complete offline
-    scans are required. Record sources must decode as JSON documents,
+    scans are required. The running server deletes by age instead
+    ({!Tool_blob_sweep}) and reads the references through the same scan.
+    Record sources must decode as JSON documents,
     JSONL rows, or rows that are one marker; blank rows carry no references.
     Retained payload sources accept raw bytes and scan their exact tool blob
     markers; a complete JSON payload also exposes its structured references.

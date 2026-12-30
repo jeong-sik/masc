@@ -120,7 +120,7 @@ import { ApprovalInputPreview, GateInputPreview } from './approval-input-preview
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import { SettingsLink } from '../settings/settings-link'
 import { cableHandoverText, readCableHandover } from './cable-handover'
-import { outsideTextQuestion } from './outside-text-question'
+import { outsideTextQuestion, resolveOutsideTextEnvelope } from './outside-text-question'
 import { AddonAskDetail, AddonAskRow, placeOfAddonAsk } from './inbox-addon-asks'
 import './inbox.css'
 import { ASK_OVER } from './ask-answer'
@@ -1722,15 +1722,24 @@ export function InboxTab(props: WorkspaceViewProps) {
               </ul>
             `}
             ${selectedEntry.item.rationale && html`<${MarkdownContent} class="wk-prose" text=${selectedEntry.item.rationale} />`}
-            ${selectedEntry.item.input && html`
-              <${GateInputPreview} key=${selectedEntry.key}
-                input=${selectedEntry.item.input}
-                inputMasked=${selectedEntry.item.inputMasked}
-                original=${selectedEntry.item.originalInput}
-                label="입력 페이로드"
-                testId="inbox-gate-input"
-              />
-            `}
+            ${selectedEntry.item.input && (() => {
+              const envelope = resolveOutsideTextEnvelope(
+                selectedEntry.item.toolName,
+                selectedEntry.item.input,
+                selectedEntry.item.originalInput,
+                selectedEntry.item.outsideText,
+              )
+              return html`
+                <${GateInputPreview} key=${selectedEntry.key}
+                  input=${envelope.input!}
+                  inputMasked=${selectedEntry.item.inputMasked}
+                  original=${envelope.original}
+                  whole=${envelope.whole}
+                  label="입력 페이로드"
+                  testId="inbox-gate-input"
+                />
+              `
+            })()}
             <div className="wk-field">
               <label htmlFor=${GATE_REJECT_REASON_ID}>거절 사유 (거절 시 필수)</label>
               <input

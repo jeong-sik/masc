@@ -145,6 +145,21 @@
 .ct-review-origin { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--ct-muted); font-size: var(--fs-12); }
 .ct-review-origin svg { flex: none; color: var(--warn-fg); }
 
+.ct-outside-text {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+}
+.ct-outside-text > div { min-width: 0; }
+.ct-outside-text dt { color: var(--ct-muted); font-size: var(--fs-12); margin-bottom: var(--sp-0); }
+.ct-outside-text dd { margin: 0; color: var(--ct-ink); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.ct-outside-text dd code { font-family: var(--font-mono); font-size: var(--fs-12); font-weight: 600; }
+
 .ct-decision section:has(.ct-gate-args) { margin-top: var(--sp-2); }
 .ct-gate-args {
   margin-block: var(--sp-2); font-size: var(--fs-13);

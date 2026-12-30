@@ -49,11 +49,11 @@ import {
   type PendingGateItem,
 } from '../../shell/shell-state'
 import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
-import { drawnText, formatCallArguments } from './argument-fields'
+import { drawnText } from '../../components/common/approval-payload-view'
 import { ApprovalInputPreview, GateInputPreview } from '../work/approval-input-preview'
 import type { KeeperApprovalCableHandover } from '../../types/gate'
 import { cableHandoverText, readCableHandover } from '../work/cable-handover'
-import { outsideTextQuestion } from '../work/outside-text-question'
+import { resolveOutsideTextEnvelope } from '../work/outside-text-question'
 
 // ── The composer commands ────────────────────────────────────────────────
 
@@ -139,23 +139,23 @@ async function readGateRequests(signal: AbortSignal): Promise<Result<ReadonlyMap
   }
   const requests = new Map<string, GateRequest>()
   for (const row of queue.items) {
-    const input = row.inputJson || null
-    const original = row.originalInputJson ?? null
-    const held = outsideTextQuestion(row.toolName, input)
+    const rawInput = row.inputJson || null
+    const rawOriginal = row.originalInputJson ?? null
+    const envelope = resolveOutsideTextEnvelope(row.toolName, rawInput, rawOriginal)
     const status = row.summaryStatus ? readRelaySummaryStatusData(row.summaryStatus) : null
     const judged = status?.__typename === 'DashboardGateSummaryAvailable' ? status.summary : null
     requests.set(row.approvalId, {
       sequence: row.sequence,
       decisionRoute: row.decisionRoute ?? null,
       phase: mapRelayApprovalQueuePhase(row.phase) ?? UNKNOWN_PHASE,
-      tool: held?.tool ?? row.toolName,
-      effect: held?.effect ?? null,
-      sources: held?.sources ?? [],
+      tool: envelope.held?.tool ?? row.toolName,
+      effect: envelope.held?.effect ?? null,
+      sources: envelope.held?.sources ?? [],
       cableHandover: readCableHandover(row.cableHandover),
-      input: held?.args ?? input,
+      input: envelope.input,
       inputMasked: row.inputMasked,
-      original: outsideTextQuestion(row.toolName, original)?.args ?? original,
-      whole: held?.args && input !== null ? { masked: input, original } : null,
+      original: envelope.original,
+      whole: envelope.whole,
       judge: judged ? [judged.contextSummary, ...judged.keyQuestions, judged.rationale] : [],
     })
   }
@@ -227,7 +227,7 @@ function WaitedFor({ askedAt }: { readonly askedAt: number }) {
 }
 
 const preview = {
-  label: '요청 내용', testId: 'chat-approval-input', formatMasked: formatCallArguments, drawRaw: drawnText,
+  label: '요청 내용', testId: 'chat-approval-input', density: 'compact',
 } as const
 
 /** What the Auto Judge wrote. The server masks nothing in it, so a note that holds a secret is hidden whole until the

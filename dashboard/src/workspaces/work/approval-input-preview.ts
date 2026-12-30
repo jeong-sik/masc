@@ -1,6 +1,16 @@
 import { html } from '../../lib/html'
-import { useMemo, useState, type ReactElement, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { findNodeAtLocation, getNodeValue, parseTree, visit, type ParseError } from 'jsonc-parser'
+import {
+  ApprovalPayloadView,
+  LosslessJsonCode,
+  drawnText,
+  formatLosslessJson,
+  isHugeText,
+  parseApprovalPayload,
+  type UnformattableReason,
+} from '../../components/common/approval-payload-view'
+import { useCopyFeedback } from '../../components/common/use-copy-feedback'
 import { isCommandJsonKey, isSecretJsonKey } from '../../components/primitives/structured-payload'
 
 /** Capture the raw input tokens before the ordinary row decoder reads numbers. */
@@ -60,12 +70,15 @@ function maskedSecretKeys(source: string): string {
 interface InputView {
   readonly label: string
   readonly testId: string
-  /** Optional display of the masked bytes. Revealing always shows the original. */
-  readonly formatMasked?: (masked: string) => ReactElement | null
-  /** Optional drawing of the raw text, masked or revealed. Without it the characters stand as they are. */
+  /** Optional display of the masked bytes. Defaults to `<ApprovalPayloadView />`; `null` forces lossless raw-only.
+   *  Revealing always shows the original. */
+  readonly formatMasked?: ((masked: string) => ReactElement | null) | null
+  /** Optional drawing of the raw text, masked or revealed. Defaults to `drawnText`. */
   readonly drawRaw?: (text: string) => ReactNode
   /** The whole request, when `input` is a part of it. It opens under the part and is revealed with it. */
   readonly whole?: { readonly masked: string; readonly original: string | null } | null
+  /** Compact density for tight cards such as Keeper Chat inline approvals. */
+  readonly density?: 'default' | 'compact'
 }
 
 /** The arguments of a held tool call, as the server masked them. They come with no original. */
@@ -92,34 +105,270 @@ export function GateInputPreview({ input, inputMasked, original, ...view }: Inpu
   `
 }
 
-function InputPreview({ masked, original, label, testId, formatMasked, drawRaw, whole }: InputView & {
+type RawOnlyReason = UnformattableReason | 'forced_raw'
+
+type FormattedView =
+  | { readonly kind: 'formatted'; readonly element: ReactElement }
+  | { readonly kind: 'raw_only'; readonly reason: RawOnlyReason }
+
+const RAW_REASON_TITLE: Readonly<Record<RawOnlyReason, string>> = {
+  not_json: 'JSON 형식이 아니어서 원문 그대로 표시합니다.',
+  duplicate_key: '중복 키가 있어 원문 그대로 표시합니다.',
+  non_plain_key: '표준 키 형식이 아니어서 원문 그대로 표시합니다.',
+  non_object: '객체 형식이 아니어서 원문 그대로 표시합니다.',
+  forced_raw: '원문 그대로 표시합니다.',
+}
+
+interface PreviewViewState {
+  readonly key: string
+  readonly revision: number
+  readonly revealed: boolean
+  readonly mode: 'pretty' | 'raw'
+  readonly wrap: boolean
+  readonly rawExpanded: boolean
+}
+
+function InputPreview({
+  masked,
+  original,
+  label,
+  testId,
+  formatMasked,
+  drawRaw,
+  whole,
+  density = 'default',
+}: InputView & {
   readonly masked: string
   readonly original: string | null
 }) {
-  const [revealedSource, setRevealedSource] = useState<string | null>(null)
-  const revealed = original !== null && revealedSource === original
-  const formatted = useMemo(() => formatMasked?.(masked), [formatMasked, masked])
+  const sectionRef = useRef<HTMLElement | null>(null)
+  const payloadKey = JSON.stringify([
+    masked,
+    original,
+    whole?.masked ?? null,
+    whole?.original ?? null,
+  ])
+
+  const [viewState, setViewState] = useState<PreviewViewState>(() => ({
+    key: payloadKey,
+    revision: 0,
+    revealed: false,
+    mode: 'pretty',
+    wrap: true,
+    rawExpanded: false,
+  }))
+
+  let activeView = viewState
+  if (viewState.key !== payloadKey) {
+    activeView = {
+      key: payloadKey,
+      revision: viewState.revision + 1,
+      revealed: false,
+      mode: 'pretty',
+      wrap: true,
+      rawExpanded: false,
+    }
+    setViewState(activeView)
+  }
+
+  const revealed = original !== null && activeView.revealed
+  const mode = activeView.mode
+  const wrap = activeView.wrap
+  const rawExpanded = activeView.rawExpanded
+
+  const { feedback: copyFeedback, copy } = useCopyFeedback<string>({ durationMs: 1600, recordFailure: true })
+
+  const formattedView: FormattedView = useMemo(() => {
+    if (formatMasked === null) return { kind: 'raw_only', reason: 'forced_raw' }
+    if (typeof formatMasked === 'function') {
+      const element = formatMasked(masked)
+      return element !== null
+        ? { kind: 'formatted', element }
+        : { kind: 'raw_only', reason: 'forced_raw' }
+    }
+    const parsed = parseApprovalPayload(masked)
+    if (parsed.kind === 'unformattable') {
+      return { kind: 'raw_only', reason: parsed.reason }
+    }
+    return {
+      kind: 'formatted',
+      element: html`<${ApprovalPayloadView} key=${activeView.revision} parsed=${parsed} />`,
+    }
+  }, [formatMasked, masked, activeView.revision])
+
+  const formatted = formattedView.kind === 'formatted' ? formattedView.element : null
+
+  const effectiveDrawRaw = drawRaw ?? drawnText
   const rawText = revealed ? original : masked
-  const drawn = useMemo(() => (drawRaw ? drawRaw(rawText) : rawText), [drawRaw, rawText])
-  const raw = html`<pre className="wk-code-preview">${drawn}</pre>`
+  const drawnWire = useMemo(() => effectiveDrawRaw(rawText), [effectiveDrawRaw, rawText])
+  const rawIndented = useMemo(() => formatLosslessJson(rawText), [rawText])
+
+  const showPretty = formatted !== null && !revealed && mode === 'pretty'
+  const showSyntaxRaw = formatted !== null && !revealed && mode === 'raw' && rawIndented !== null
+  const isRawWireOnly = !showPretty && !showSyntaxRaw
+
+  const showRawExpand = showSyntaxRaw
+    ? isHugeText(rawIndented)
+    : isRawWireOnly && isHugeText(rawText)
+
+  const copyKey = `${activeView.revision}:${revealed ? '1' : '0'}`
+  const activeCopyFeedback = copyFeedback?.key === copyKey ? copyFeedback : null
+  const copyLabel = activeCopyFeedback === null ? '복사' : activeCopyFeedback.ok ? '복사됨' : '복사 안 됨'
+
   const wholeText = whole ? (revealed && whole.original !== null ? whole.original : whole.masked) : null
+  const drawnWhole = useMemo(
+    () => (wholeText !== null ? effectiveDrawRaw(wholeText) : null),
+    [effectiveDrawRaw, wholeText],
+  )
+  const parsedWhole = useMemo(
+    () => (wholeText !== null && !revealed ? parseApprovalPayload(wholeText) : null),
+    [wholeText, revealed],
+  )
+
+  const handleCopy = () => {
+    const dialogHost = sectionRef.current?.closest('dialog') ?? undefined
+    void copy(copyKey, rawText, dialogHost)
+  }
+
   return html`
-    <section aria-label=${label} data-testid=${testId}>
-      <span className="kp-block-sublabel">${label}</span>
-      ${original !== null && html`
-        <button type="button" className="btn-ghost btn-compact" aria-pressed=${revealed}
-          onClick=${() => setRevealedSource(revealed ? null : original)}>
-          ${revealed ? '민감값 숨기기' : '민감값 표시'}
-        </button>
+    <section
+      ref=${sectionRef}
+      className="aip-root"
+      data-density=${density === 'compact' ? 'compact' : undefined}
+      aria-label=${label}
+      data-testid=${testId}
+    >
+      <div className="aip-bar">
+        <div className="aip-bar-left">
+          <span className="kp-block-sublabel">${label}</span>
+          ${!revealed && formattedView.kind === 'raw_only' && html`
+            <span
+              className="aip-badge aip-badge--raw"
+              data-raw-reason=${formattedView.reason}
+              title=${RAW_REASON_TITLE[formattedView.reason]}
+            >
+              원문 표시
+            </span>
+          `}
+        </div>
+        <div className="aip-actions">
+          ${formatted !== null && !revealed && html`
+            <div className="ap-viewseg aip-mode-seg" role="group" aria-label="표시 형식">
+              <button
+                type="button"
+                className=${`ap-viewbtn aip-seg-btn ${mode === 'pretty' ? 'on' : ''}`}
+                aria-pressed=${mode === 'pretty'}
+                onClick=${() => setViewState({ ...activeView, mode: 'pretty' })}
+              >
+                보기 좋게
+              </button>
+              <button
+                type="button"
+                className=${`ap-viewbtn aip-seg-btn ${mode === 'raw' ? 'on' : ''}`}
+                aria-pressed=${mode === 'raw'}
+                onClick=${() => setViewState({ ...activeView, mode: 'raw' })}
+              >
+                원문 JSON
+              </button>
+            </div>
+          `}
+          ${showSyntaxRaw && html`
+            <button
+              type="button"
+              className="btn-ghost btn-compact aip-action-btn"
+              aria-pressed=${wrap}
+              onClick=${() => setViewState({ ...activeView, wrap: !wrap })}
+            >
+              줄바꿈
+            </button>
+          `}
+          ${showRawExpand && html`
+            <button
+              type="button"
+              className="btn-ghost btn-compact aip-action-btn"
+              aria-expanded=${rawExpanded}
+              onClick=${() => setViewState({ ...activeView, rawExpanded: !rawExpanded })}
+            >
+              ${rawExpanded ? '기본 높이' : '전체 높이'}
+            </button>
+          `}
+          <button
+            type="button"
+            className="btn-ghost btn-compact aip-action-btn"
+            aria-live="polite"
+            onClick=${handleCopy}
+          >
+            ${copyLabel}
+          </button>
+          ${original !== null && html`
+            <button
+              type="button"
+              className="btn-ghost btn-compact aip-action-btn"
+              aria-pressed=${revealed}
+              onClick=${() => setViewState({ ...activeView, revealed: !revealed })}
+            >
+              ${revealed ? '민감값 숨기기' : '민감값 표시'}
+            </button>
+          `}
+        </div>
+      </div>
+
+      ${showPretty ? html`
+        <div className="aip-body">
+          ${formatted}
+          <details className="aip-details">
+            <summary>요청 원문</summary>
+            <div className="aip-details-body">
+              <pre className="wk-code-preview">${drawnWire}</pre>
+            </div>
+          </details>
+        </div>
+      ` : showSyntaxRaw ? html`
+        <div className="aip-body">
+          <${LosslessJsonCode} source=${rawIndented} wrap=${wrap} expanded=${rawExpanded} />
+          ${rawIndented !== rawText && html`
+            <details className="aip-details">
+              <summary>요청 원문</summary>
+              <div className="aip-details-body">
+                <pre className="wk-code-preview">${drawnWire}</pre>
+              </div>
+            </details>
+          `}
+        </div>
+      ` : html`
+        <div className="aip-body">
+          <pre
+            className="wk-code-preview"
+            data-expanded=${rawExpanded ? 'true' : undefined}
+          >${drawnWire}</pre>
+        </div>
       `}
-      ${formatted && !revealed ? html`
-        ${formatted}
-        <details><summary>요청 원문</summary>${raw}</details>
-      ` : raw}
+
       ${wholeText !== null && html`
-        <details>
+        <details className="aip-details">
           <summary>요청 전체</summary>
-          <pre className="wk-code-preview">${drawRaw ? drawRaw(wholeText) : wholeText}</pre>
+          <div className="aip-details-body">
+            ${!revealed && parsedWhole && parsedWhole.kind !== 'unformattable' ? html`
+              <${ApprovalPayloadView} key=${activeView.revision} parsed=${parsedWhole} />
+              <details className="aip-details aip-details--nested">
+                <summary>전체 원문</summary>
+                <div className="aip-details-body">
+                  <pre className="wk-code-preview">${drawnWhole}</pre>
+                </div>
+              </details>
+            ` : html`
+              ${!revealed && parsedWhole?.kind === 'unformattable' && html`
+                <span
+                  className="aip-badge aip-badge--raw"
+                  data-raw-reason=${parsedWhole.reason}
+                  title=${RAW_REASON_TITLE[parsedWhole.reason]}
+                >
+                  원문 표시
+                </span>
+              `}
+              <pre className="wk-code-preview">${drawnWhole}</pre>
+            `}
+          </div>
         </details>
       `}
     </section>

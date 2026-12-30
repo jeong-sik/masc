@@ -952,9 +952,15 @@
   border: 1px solid var(--line-1);
   font-family: var(--font-mono);
   font-size: var(--fs-11);
-  max-height: 180px;
+  max-height: 22rem;
+  min-width: 0;
   overflow: auto;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wk-code-preview[data-expanded="true"] {
+  max-height: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

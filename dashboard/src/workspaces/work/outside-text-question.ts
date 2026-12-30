@@ -1,3 +1,5 @@
+import { getNodeValue, parseTree, type ParseError } from 'jsonc-parser'
+import { hasDuplicateKeys } from '../../components/common/approval-payload-view'
 import { isRecord } from '../../lib/type-guards'
 import { asNonEmptyString } from '../../lib/json-coerce'
 
@@ -29,11 +31,14 @@ const operations: ReadonlySet<string> = new Set(['outside_text', 'outside_text_a
 
 function parse(inputJson: string | null): unknown {
   if (inputJson === null) return null
-  try {
-    return JSON.parse(inputJson)
-  } catch {
-    return null
-  }
+  const errors: ParseError[] = []
+  const root = parseTree(inputJson, errors, {
+    disallowComments: true,
+    allowTrailingComma: false,
+    allowEmptyContent: false,
+  })
+  if (!root || errors.length > 0 || root.type !== 'object' || hasDuplicateKeys(root)) return null
+  return getNodeValue(root)
 }
 
 export function outsideTextQuestion(operation: string, inputJson: string | null): OutsideTextQuestion | null {
@@ -50,5 +55,33 @@ export function outsideTextQuestion(operation: string, inputJson: string | null)
         return kind === null ? [] : [sourceLabels[kind] ?? kind]
       })
       : [],
+  }
+}
+
+export interface OutsideTextEnvelope {
+  readonly held: OutsideTextQuestion | null
+  readonly input: string | null
+  readonly original: string | null
+  readonly whole: { readonly masked: string; readonly original: string | null } | null
+}
+
+/** Resolves an `outside_text` / `outside_text_auto` Gate envelope into its held call's
+ *  arguments, matching original arguments, and whole envelope for disclosure. */
+export function resolveOutsideTextEnvelope(
+  operation: string,
+  maskedInput: string | null,
+  originalInput: string | null,
+  preparsed?: OutsideTextQuestion | null,
+): OutsideTextEnvelope {
+  const held = preparsed !== undefined ? preparsed : outsideTextQuestion(operation, maskedInput)
+  const args = held?.args ?? null
+  if (args === null || maskedInput === null) {
+    return { held, input: maskedInput, original: originalInput, whole: null }
+  }
+  return {
+    held,
+    input: args,
+    original: outsideTextQuestion(operation, originalInput)?.args ?? originalInput,
+    whole: { masked: maskedInput, original: originalInput },
   }
 }

@@ -115,12 +115,22 @@ export async function checkRecipeExample({ page, example, size, capture }) {
   await choose('mode', 'append')
   await choose('to-0', 'group:ops')
   await choose('to-1', 'group:qa')
+  // A second recipe cannot silently inherit the first one's workspace scope.
+  const assignment = outJack('group:qa', 'task_submitted')
+  assert.equal(await control('from-0').inputValue(), '')
+  assert(await control('apply').isDisabled())
+  await activate('fix')
+  assert(await control('from-0').evaluate(el => document.activeElement === el))
+  await choose('from-0', assignment)
+  assert(await control('apply').isEnabled())
   await activate('apply')
   const next = parse(await result.innerText())
   assert.deepEqual(next.patch, first.patch)
   assert.deepEqual(next.cables.slice(0, first.cables.length), first.cables)
-  assert.deepEqual(next.cables.slice(first.cables.length).map(c => c.to),
-    [inJack('group:ops', 'dispatch_one'), inJack('group:qa', 'dispatch_one')])
+  assert.deepEqual(next.cables.slice(first.cables.length).map(c => [c.from, c.to]), [
+    [assignment, inJack('group:ops', 'dispatch_one')],
+    [outJack('group:qa', 'check_invalid'), inJack('group:qa', 'dispatch_one')],
+  ])
   assert.deepEqual(unexpected, [])
   console.info('Offline Patchbay recipes', size, 'kept both reviews and appended two notification routes')
 }

@@ -21,6 +21,32 @@ it('asks for an instrument once, also when it was brought before anything played
   expect(request).toHaveBeenCalledTimes(2)
 })
 
+it('keeps completed and pending instruments within their session generation', async () => {
+  const { sessionEpoch } = await import('../../core/auth')
+  let finishOldKit!: (answer: Response) => void
+  const oldKitReply = new Promise<Response>(resolve => { finishOldKit = resolve })
+  const request = vi.fn<(url: string) => Promise<Response>>()
+    .mockResolvedValueOnce(font(1))
+    .mockReturnValueOnce(oldKitReply)
+    .mockResolvedValueOnce(font(2))
+    .mockResolvedValueOnce(font(3))
+  vi.stubGlobal('fetch', request)
+
+  expect([...(await instruments.fontWith(piano)).bytes]).toEqual([1])
+  const oldKit = instruments.fontWith(kit)
+  const stale = expect(oldKit).rejects.toMatchObject({ name: 'AbortError' })
+  sessionEpoch.value += 1
+
+  expect([...(await instruments.fontWith(piano)).bytes]).toEqual([2])
+  const newKit = await instruments.fontWith(kit)
+  expect([...newKit.bytes]).toEqual([3])
+  finishOldKit(font(9))
+  await stale
+
+  expect(await instruments.fontWith(kit)).toBe(newKit)
+  expect(request).toHaveBeenCalledTimes(4)
+})
+
 it('asks again for an instrument that did not come, and says why to the one that plays it', async () => {
   const request = vi.fn(async () => Response.json({ code: 'soundfont_unreadable', error: 'it is damaged' }, { status: 503 }))
   vi.stubGlobal('fetch', request)

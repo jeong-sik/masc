@@ -1,6 +1,7 @@
 // Where the instruments of the music player come from.
 import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url'
 import { fetchWithTimeout } from '../../api/core'
+import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import type { FontFile } from './player'
 import type { Instrument } from './song'
 
@@ -33,18 +34,31 @@ function requested({ bank, program }: Instrument): Promise<FontFile> {
   })
 }
 
-/** What came stays for as long as the page does. Every player takes it from here: the song,
- * the single notes, a passage to compare, and all of them again after the Studio was left. */
+/** Workspace instruments are shared by players in the same session generation. */
+let heldEpoch = currentSessionEpoch()
 const held = new Map<string, Promise<FontFile>>()
 
 /** A caller that gives up stops waiting. The download goes on for the others. */
 export function fontWith(instrument: Instrument, signal?: AbortSignal): Promise<FontFile> {
+  const epoch = currentSessionEpoch()
+  if (heldEpoch !== epoch) {
+    held.clear()
+    heldEpoch = epoch
+  }
   const name = `${instrument.bank}:${instrument.program}`
   let file = held.get(name)
   if (file === undefined) {
-    file = requested(instrument)
-    held.set(name, file)
-    file.catch(() => held.delete(name))
+    const pending = requested(instrument).then(font => {
+      if (!isEpochCurrent(epoch)) {
+        throw new DOMException('세션이 바뀌어 악기 음원 요청을 취소했습니다.', 'AbortError')
+      }
+      return font
+    })
+    held.set(name, pending)
+    void pending.catch(() => {
+      if (held.get(name) === pending) held.delete(name)
+    })
+    file = pending
   }
   if (signal === undefined) return file
   const shared = file

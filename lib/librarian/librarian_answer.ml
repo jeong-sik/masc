@@ -101,19 +101,34 @@ type op_kind =
   | Kind_synthesize
   | Kind_molt
   | Kind_promote_to_world
+[@@deriving enumerate]
 
-let op_kinds =
-  [ Kind_add
-  ; Kind_remember_personal
-  ; Kind_drop
-  ; Kind_merge
-  ; Kind_revise
-  ; Kind_seen
-  ; Kind_synthesize
-  ; Kind_molt
-  ; Kind_promote_to_world
-  ]
+type mode = Reading | Single_item | Cleanup
+
+let op_kind = function
+  | Add _ -> Kind_add
+  | Remember_personal _ -> Kind_remember_personal
+  | Drop _ -> Kind_drop
+  | Merge _ -> Kind_merge
+  | Revise _ -> Kind_revise
+  | Seen _ -> Kind_seen
+  | Synthesize _ -> Kind_synthesize
+  | Molt _ -> Kind_molt
+  | Promote_to_world _ -> Kind_promote_to_world
 ;;
+
+let offered mode = function
+  | Kind_add | Kind_remember_personal ->
+    (match mode with Reading | Single_item -> true | Cleanup -> false)
+  | Kind_seen ->
+    (match mode with Reading -> true | Single_item | Cleanup -> false)
+  | Kind_drop | Kind_merge | Kind_revise | Kind_synthesize | Kind_promote_to_world ->
+    (match mode with Reading | Cleanup -> true | Single_item -> false)
+  | Kind_molt ->
+    (match mode with Reading | Single_item -> false | Cleanup -> true)
+;;
+
+let permits mode op = offered mode (op_kind op)
 
 let op_kind_token = function
   | Kind_add -> "add"
@@ -128,10 +143,8 @@ let op_kind_token = function
 ;;
 
 let op_kind_of_token token =
-  List.find_opt (fun kind -> String.equal (op_kind_token kind) token) op_kinds
+  List.find_opt (fun kind -> String.equal (op_kind_token kind) token) all_of_op_kind
 ;;
-
-let op_field kind = field_op, `String (op_kind_token kind)
 
 let string_schema = `Assoc [ "type", `String "string" ]
 let names_schema = `Assoc [ "type", `String "array"; "items", string_schema ]
@@ -203,18 +216,23 @@ let answer_properties ~ops ~working_state =
   ]
 ;;
 
-let answer_schema ~ops ~working_state = closed_schema (answer_properties ~ops ~working_state)
 let string_or_null = `List [ `String "string"; `String "null" ]
-let answer_fields = field_names (answer_properties ~ops:op_kinds ~working_state:string_or_null)
+let answer_fields = field_names (answer_properties ~ops:all_of_op_kind ~working_state:string_or_null)
+
+let answer_schema mode =
+  let ops = List.filter (offered mode) all_of_op_kind in
+  let working_state =
+    match mode with
+    | Reading | Cleanup -> string_or_null
+    | Single_item -> `String "null"
+  in
+  closed_schema (answer_properties ~ops ~working_state)
+;;
 
 let schemas : Librarian_memory_lane.answer_schemas =
-  { range = answer_schema ~ops:op_kinds ~working_state:string_or_null
-  ; item_alone =
-      answer_schema ~ops:[ Kind_add; Kind_remember_personal ] ~working_state:(`String "null")
-  ; room =
-      answer_schema
-        ~ops:[ Kind_drop; Kind_merge; Kind_revise; Kind_synthesize; Kind_molt; Kind_promote_to_world ]
-        ~working_state:string_or_null
+  { range = answer_schema Reading
+  ; item_alone = answer_schema Single_item
+  ; room = answer_schema Cleanup
   }
 ;;
 
@@ -228,27 +246,29 @@ let new_fact_to_fields (fact : new_fact) =
   ]
 ;;
 
-let op_to_json = function
-  | Add fact -> `Assoc (op_field Kind_add :: new_fact_to_fields fact)
+let op_to_json op =
+  let tag = field_op, `String (op_kind_token (op_kind op)) in
+  match op with
+  | Add fact -> `Assoc (tag :: new_fact_to_fields fact)
   | Remember_personal { unit_name; item_index; claim; category } ->
     `Assoc
-      [ op_field Kind_remember_personal
+      [ tag
       ; field_unit, `String unit_name
       ; field_item, `Int item_index
       ; field_claim, `String claim
       ; field_category, `String (category_to_string category)
       ]
   | Drop { ref_; reason } ->
-    `Assoc [ op_field Kind_drop; field_ref, `String ref_; field_reason, `String reason ]
+    `Assoc [ tag; field_ref, `String ref_; field_reason, `String reason ]
   | Merge { refs; into } ->
-    `Assoc (op_field Kind_merge :: (field_refs, Json_encode.string_list refs) :: new_fact_to_fields into)
+    `Assoc (tag :: (field_refs, Json_encode.string_list refs) :: new_fact_to_fields into)
   | Revise { ref_; into } ->
-    `Assoc (op_field Kind_revise :: (field_ref, `String ref_) :: new_fact_to_fields into)
+    `Assoc (tag :: (field_ref, `String ref_) :: new_fact_to_fields into)
   | Seen { ref_; from_units } ->
-    `Assoc [ op_field Kind_seen; field_ref, `String ref_; field_from, Json_encode.string_list from_units ]
+    `Assoc [ tag; field_ref, `String ref_; field_from, Json_encode.string_list from_units ]
   | Synthesize { refs; claim; category; rule_id; from_units } ->
     `Assoc
-      [ op_field Kind_synthesize
+      [ tag
       ; field_refs, Json_encode.string_list refs
       ; field_claim, `String claim
       ; field_category, `String (category_to_string category)
@@ -256,10 +276,10 @@ let op_to_json = function
       ; field_from, Json_encode.string_list from_units
       ]
   | Molt { refs; reason } ->
-    `Assoc [ op_field Kind_molt; field_refs, Json_encode.string_list refs; field_reason, `String reason ]
+    `Assoc [ tag; field_refs, Json_encode.string_list refs; field_reason, `String reason ]
   | Promote_to_world { refs; scope; claim; category; facets } ->
     `Assoc
-      [ op_field Kind_promote_to_world
+      [ tag
       ; field_refs, Json_encode.string_list refs
       ; field_scope, `String scope
       ; field_claim, `String claim

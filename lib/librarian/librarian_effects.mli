@@ -15,7 +15,8 @@ type actor =
 (** Why a fact left Memory. The fact itself stays on the commit line, so a
     removed claim can be found later together with what replaced it.
 
-    An answer causes [Dropped], [Merged_into] and [Revised_into]. A direct
+    An answer causes [Dropped], [Merged_into] and [Revised_into]. A cleanup
+    answer can also cause [Molted]. A direct
     write causes [Superseded_by] and [Retracted]. Either can cause
     [Support_lost]. *)
 type removal =
@@ -30,8 +31,7 @@ type removal =
   | Support_lost of { missing : string list }
   (** A derived fact whose premises are no longer in Memory. *)
   | Molted of { reason : string }
-  (** Proactively shed into compacted cold archive at a structural lifecycle
-      boundary (Ship-of-Theseus molting). *)
+  (** Archived while making room or during structural cleanup. *)
 
 (** Why one op of an answer was left out. The other ops still apply. *)
 type why_not =
@@ -46,6 +46,8 @@ type why_not =
       the commit that removed it. *)
   | Not_valid_alone
   (** The answer saw one item and no Memory, and tried to remove a fact. *)
+  | Not_valid_in_range
+  (** An ordinary read requested an operation reserved for cleanup. *)
   | Not_valid_in_room
   (** The answer saw Memory and no unit, and tried to add a fact or to see
       one again: both need a unit, and making room is not reading. *)

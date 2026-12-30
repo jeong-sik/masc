@@ -28,9 +28,7 @@ type preset =
   }
 [@@deriving show, eq]
 
-(** [min_answered] 하한과 기본값. 기본 1 = "응답 패널이 1개도 없을 때만 judge skip". *)
-val min_answered_floor : int
-
+(** [min_answered] 기본값. 1 = "응답 패널이 1개도 없을 때만 judge skip". *)
 val default_min_answered : int
 
 (** Optional max-output-token overrides must be positive when present. *)
@@ -70,7 +68,7 @@ module Validated_preset : sig
     | Judge_panel_prompt_missing  (** JOJ 1차 심판 system prompt 비어있음 *)
     | Duplicate_judge of string  (** 두 JOJ 1차 심판이 같은 정체성 *)
     | Min_answered_below_min of int
-        (** [min_answered]가 하한 [min_answered_floor] 미만. *)
+        (** [min_answered]가 하한 1 미만. *)
     | Min_answered_above_max of int
         (** [min_answered]가 패널 모델 총합을 초과. *)
   val of_preset : preset -> (t, invalid) result

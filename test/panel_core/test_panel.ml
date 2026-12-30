@@ -558,10 +558,6 @@ let test_validated_bad_min_answered () =
   | Ok _ -> ()
   | Error _ -> Alcotest.fail "min_answered=2 with 3 panels should be Ok"
 
-let test_min_answered_constants () =
-  Alcotest.(check int) "default_min_answered" 1 Panel_policy.default_min_answered;
-  Alcotest.(check int) "min_answered_floor" 1 Panel_policy.min_answered_floor
-
 let test_deliberation_evidence_roundtrip () =
   let actor = Panel_actor "panel-a" in
   let preview = { text = {|{"query":"panel"}|}; bytes = 18; truncated = false } in
@@ -700,7 +696,6 @@ let () =
         ] )
     ; ( "panel_guard"
       , [ Alcotest.test_case "min_answered_range" `Quick test_validated_bad_min_answered
-        ; Alcotest.test_case "min_answered_constants" `Quick test_min_answered_constants
         ; Alcotest.test_case "panels_unavailable_failure" `Quick
             test_panels_unavailable_failure
         ; Alcotest.test_case "quorum_shortfall" `Quick test_quorum_shortfall

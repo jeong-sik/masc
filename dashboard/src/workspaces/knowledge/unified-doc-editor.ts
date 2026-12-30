@@ -30,6 +30,7 @@ import {
   settleSaveAfterLeaving,
   takeSettledSaves,
   withoutSaved,
+  type SettledDraftSave,
 } from './artifact-unsaved-edits'
 import {
   useCallback,
@@ -453,6 +454,23 @@ function sanitizeExportBaseName(title: string, fallbackId: string): string {
   return cleaned || fallbackId
 }
 
+interface SavedRefresh extends SettledDraftSave {
+  readonly changed: readonly string[]
+  readonly deleted: readonly string[]
+  readonly finish: () => void
+}
+
+function showsSave(view: DraftFullView | null, save: Omit<SavedRefresh, 'finish'>): boolean {
+  if (!view || view.target.generation !== save.generation || view.rev < save.rev) return false
+  const revisions = new Map(view.blocks.map(block => [block.id, block.rev]))
+  // A peer can subsequently delete a block. A missing block at the
+  // committed revision itself is not a valid confirmation.
+  return save.deleted.every(id => !revisions.has(id)) && save.changed.every(id => {
+    const revision = revisions.get(id)
+    return revision === undefined ? view.rev > save.rev : revision >= save.rev
+  })
+}
+
 interface PendingConflictState {
   readonly currentRev: number
   readonly conflicts: readonly DraftBlockConflict[]
@@ -501,7 +519,8 @@ export function ArtifactDraftEditor({
     initialDirtyBlocks ? { ...initialDirtyBlocks } : {},
   )
   const [remoteChangedDirtyIds, setRemoteChangedDirtyIds] = useState<readonly string[]>([])
-  const saving = artifactSaveInFlight(artifactId)
+  const [awaitingView, setAwaitingView, awaitingRef] = useEagerState<SavedRefresh | null>(null)
+  const saving = artifactSaveInFlight(artifactId) || awaitingView !== null
   const [saveError, setSaveError] = useState<string | null>(null)
   const [syncError, setSyncError] = useState<string | null>(null)
   const [conflictState, setConflictState] = useState<PendingConflictState | null>(null)
@@ -632,12 +651,13 @@ export function ArtifactDraftEditor({
   const readChanges = useCallback(async (cur: DraftFullView) => {
     const ownsRead = () => mountedRef.current && draftRef.current?.target.artifact_id === artifactId
       && draftRef.current.target.generation === cur.target.generation
-    const res = await fetchArtifactDraft(artifactId, {
+    const refreshSaved = awaitingRef.current !== null
+    const res = await fetchArtifactDraft(artifactId, refreshSaved ? undefined : {
       generation: cur.target.generation,
       since: cur.rev,
     })
     if (!ownsRead()) return
-    if (!res.ok && res.error.kind !== 'decode') {
+    if (!res.ok && (refreshSaved || res.error.kind !== 'decode')) {
       setSyncError(res.error.message)
       return
     }
@@ -703,22 +723,60 @@ export function ArtifactDraftEditor({
     })
   }, [artifactId, syncFromServer])
 
-  // Coming back before the last editor's save was answered: that answer comes here. The saved
-  // blocks stay as edits until the server's text is on screen, so the old text never shows.
-  useEffect(() => takeSettledSaves(artifactId, async (save) => {
-    setDirtyTextByBlock((prev) => rebaseOnSave(prev, save))
+  // A committed change must not be submitted again while the editor is
+  // waiting for its blocks. Keep the local text until a read can replace it.
+  const finishWhenVisible = useCallback((save: SavedRefresh): boolean => {
+    const current = draftRef.current
+    if (current && current.target.generation !== save.generation) {
+      setAwaitingView(null)
+      setSaveError('초안 세대가 바뀌었습니다. 이전 저장 결과를 현재 편집에 적용하지 않았습니다.')
+      return false
+    }
+    if (!showsSave(current, save)) {
+      setAwaitingView(save)
+      return false
+    }
+    setAwaitingView(null)
+    save.finish()
+    return true
+  }, [setAwaitingView])
+
+  useEffect(() => {
+    const waiting = awaitingRef.current
+    if (waiting && draft) finishWhenVisible(waiting)
+  }, [draft, awaitingRef, finishWhenVisible])
+
+  const takeEarlierSave = useCallback(async (save: SettledDraftSave) => {
     const refreshed = await fetchArtifactDraft(artifactId)
-    if (!mountedRef.current || !refreshed.ok || refreshed.value.mode !== 'full') return
-    applyDraftView(refreshed.value)
-    setDirtyTextByBlock((prev) => withoutSaved(prev, save))
-    const left = dirtyRef.current
-    const ownSaveIsNewest = (id: string) => save.text[id] !== undefined && !save.merged.includes(id)
-      && draftRef.current?.blocks.find((block) => block.id === id)?.rev === save.rev
-    // The merged blocks are named here: with the new draft on screen, the sync that follows
-    // finds no difference to report.
-    setRemoteChangedDirtyIds((prev) => Array.from(new Set([...prev, ...save.merged]))
-      .filter((id) => left[id] !== undefined && !ownSaveIsNewest(id)))
-  }), [artifactId, applyDraftView])
+    if (!mountedRef.current) return
+    if (refreshed.ok && refreshed.value.mode === 'full'
+      && refreshed.value.target.generation === save.generation
+      && (!draftRef.current || draftRef.current.target.generation === save.generation)) {
+      applyDraftView(refreshed.value)
+    }
+    finishWhenVisible({
+      ...save, changed: Object.keys(save.text), deleted: [],
+      finish() {
+        setDirtyTextByBlock(prev => withoutSaved(rebaseOnSave(prev, save), save))
+        const left = dirtyRef.current
+        const ownSaveIsNewest = (id: string) => save.text[id] !== undefined && !save.merged.includes(id)
+          && draftRef.current?.blocks.find((block) => block.id === id)?.rev === save.rev
+        // The merged blocks are named here: with the new draft on screen, the sync that follows
+        // finds no difference to report.
+        setRemoteChangedDirtyIds((prev) => Array.from(new Set([...prev, ...save.merged]))
+          .filter((id) => left[id] !== undefined && !ownSaveIsNewest(id)))
+      },
+    })
+  }, [artifactId, applyDraftView, finishWhenVisible])
+
+  useEffect(() => {
+    const release = takeSettledSaves(artifactId, takeEarlierSave)
+    return () => {
+      release()
+      const waiting = awaitingRef.current
+      if (waiting) void settleSaveAfterLeaving(artifactId, waiting)
+    }
+  }, [artifactId, takeEarlierSave, awaitingRef])
 
   const submitOps = useCallback(async (
     ops: readonly DraftAuthorOp[],
@@ -727,11 +785,13 @@ export function ArtifactDraftEditor({
       readonly answering?: string | null
       readonly submittedDirtyTextByBlock?: Readonly<Record<string, string>>
       readonly confirmsInsertion?: (blocks: readonly DraftBlock[]) => boolean
+      readonly afterRefresh?: () => void
     },
   ): Promise<'saved' | 'conflict' | 'error'> => {
     const cur = draftRef.current
     if (!cur || cur.target.artifact_id !== artifactId || cur.target.generation !== draft?.target.generation
-      || ops.length === 0) return 'error'
+      || ops.length === 0 || awaitingRef.current || artifactSaveInFlight(artifactId)) return 'error'
+    const startedEdits = dirtyRef.current
     const saveAnswered = beginArtifactSave(artifactId)
     setSaveError(null)
     try {
@@ -742,9 +802,12 @@ export function ArtifactDraftEditor({
         ops,
         answering: opts?.answering ?? null,
       })
+      const refreshed = mountedRef.current && res.ok && res.value.status === 'saved'
+        ? await fetchArtifactDraft(artifactId) : null
       if (!mountedRef.current) {
         if (res.ok && res.value.status === 'saved' && opts?.submittedDirtyTextByBlock) {
           await settleSaveAfterLeaving(artifactId, {
+            generation: cur.target.generation,
             rev: res.value.rev,
             merged: res.value.merged,
             text: opts.submittedDirtyTextByBlock,
@@ -765,82 +828,46 @@ export function ArtifactDraftEditor({
           if (opts?.confirmsInsertion && (
             outcome.rev <= expectedRev || !opts.confirmsInsertion(outcome.blocks)
           )) return 'error'
-          const mergedIds = new Set(outcome.merged)
-          const clearedIds = new Set<string>()
-          const peerMergedDirtyIds: string[] = []
-          setDirtyTextByBlock((prev) => {
-            const next: Record<string, DraftDirtyBlockEntry> = { ...prev }
-            let changed = false
-            for (const op of ops) {
-              const id = op.id
-              const currentEntry = next[id]
-              if (!currentEntry) {
-                clearedIds.add(id)
-                continue
-              }
-              if (op.op === 'move') {
-                // Move never submits block body text: keep both pre-move dirty
-                // edits and edits typed while Move was in flight. Advance baseRev
-                // to outcome.rev only when no earlier remote edit intervened.
-                if (currentEntry.baseRev === expectedRev && currentEntry.baseRev !== outcome.rev) {
-                  next[id] = { ...currentEntry, baseRev: outcome.rev }
-                  changed = true
+          const saved = {
+            generation: cur.target.generation,
+            rev: outcome.rev,
+            merged: outcome.merged,
+            text: submittedMap ?? {},
+            changed: outcome.blocks.map(block => block.id),
+            deleted: ops.filter(op => op.op === 'delete').map(op => op.id),
+          }
+          if (refreshed?.ok && refreshed.value.mode === 'full' && showsSave(refreshed.value, saved)) {
+            applyDraftView(refreshed.value)
+          }
+          const visible = finishWhenVisible({
+            ...saved,
+            finish() {
+              setDirtyTextByBlock(prev => {
+                const next = { ...withoutSaved(rebaseOnSave(prev, saved), saved) }
+                for (const op of ops) {
+                  const current = next[op.id]
+                  if (!current) continue
+                  if (op.op === 'move' && current.baseRev === expectedRev) {
+                    // A move commits no text. Keep typing based on the new position.
+                    next[op.id] = { ...current, baseRev: saved.rev }
+                  }
+                  if (op.op === 'delete' && current === startedEdits[op.id]) {
+                    // Later typing stays available as an orphan after deletion.
+                    delete next[op.id]
+                  }
                 }
-                continue
-              }
-              if (op.op === 'delete') {
-                delete next[id]
-                clearedIds.add(id)
-                changed = true
-                continue
-              }
-              const submittedText = submittedMap?.[id]
-              if (submittedText !== undefined && currentEntry.text === submittedText) {
-                delete next[id]
-                clearedIds.add(id)
-                changed = true
-              } else if (submittedText !== undefined) {
-                if (mergedIds.has(id)) {
-                  // Server auto-merged a peer's edit into this block while the user
-                  // kept typing on top of the pre-merge submitted text. Keep the
-                  // original pre-peer baseRev so the next save runs server 3-way
-                  // diff3 instead of overwriting the peer's edit!
-                  peerMergedDirtyIds.push(id)
-                } else if (currentEntry.baseRev !== outcome.rev) {
-                  // No peer edit intervened: preserve newer keystrokes and advance
-                  // baseRev to the revision just persisted.
-                  next[id] = { ...currentEntry, baseRev: outcome.rev }
-                  changed = true
-                }
-              }
-            }
-            if (!changed) return prev
-            return next
+                return next
+              })
+              const left = dirtyRef.current
+              setRemoteChangedDirtyIds(prev => Array.from(new Set([...prev, ...saved.merged]))
+                .filter(id => left[id] !== undefined))
+              setConflictState(null)
+              opts?.afterRefresh?.()
+            },
           })
-          setRemoteChangedDirtyIds((prev) => {
-            const filtered = prev.filter((id) => !clearedIds.has(id))
-            return peerMergedDirtyIds.length > 0
-              ? Array.from(new Set([...filtered, ...peerMergedDirtyIds]))
-              : filtered
-          })
-          // Refresh full view before closing conflict panel so server state and
-          // save controls transition atomically when saving completes.
-          const refreshed = await fetchArtifactDraft(artifactId)
+          if (!visible) return 'error'
           if (opts?.confirmsInsertion) {
-            // Only continue the queue from a confirmed head in this generation.
-            if (!mountedRef.current || !refreshed.ok || refreshed.value.mode !== 'full'
-              || refreshed.value.target.artifact_id !== artifactId
-              || refreshed.value.target.generation !== cur.target.generation
-              || refreshed.value.rev < outcome.rev
-              || draftRef.current?.target.generation !== cur.target.generation) return 'error'
-            applyDraftView(refreshed.value)
             return opts.confirmsInsertion(draftRef.current.blocks) ? 'saved' : 'error'
-          }
-          if (mountedRef.current && refreshed.ok && refreshed.value.mode === 'full') {
-            applyDraftView(refreshed.value)
-          }
-          if (mountedRef.current) {
-            setConflictState(null)
           }
           pushShellToast(
             outcome.merged.length > 0
@@ -947,7 +974,7 @@ export function ArtifactDraftEditor({
     } finally {
       saveAnswered()
     }
-  }, [artifactId, draft?.target.generation, applyDraftView, loadOrOpen, syncFromServer])
+  }, [artifactId, draft?.target.generation, applyDraftView, finishWhenVisible, loadOrOpen, syncFromServer, awaitingRef])
 
   // Keep the queue across saves, but never append the next file to a new generation.
   const mediaUpload = useWorkspaceMediaComposer({
@@ -1054,7 +1081,7 @@ export function ArtifactDraftEditor({
       bodyPayload = built.value
     }
     const lastTop = [...cur.blocks].reverse().find((b) => b.parent === null) ?? null
-    const outcome = await submitOps(
+    await submitOps(
       [
         {
           op: 'insert',
@@ -1064,10 +1091,12 @@ export function ArtifactDraftEditor({
         },
       ],
       cur.rev,
+      {
+        afterRefresh() {
+          if (dirtyRef.current[blockId]?.text === text) discardOrphanedDirtyBlock(blockId)
+        },
+      },
     )
-    if (outcome === 'saved') {
-      discardOrphanedDirtyBlock(blockId)
-    }
   }, [discardOrphanedDirtyBlock, submitOps])
 
   const applyConflictResolution = useCallback(async () => {
@@ -1609,6 +1638,14 @@ export function ArtifactDraftEditor({
       </div>
 
       ${saveError && html`<div className="kn-notice kn-notice--err" role="alert" data-testid="artifact-draft-save-error">${saveError}</div>`}
+      ${awaitingView && html`
+        <div className="kn-notice kn-notice--warn" role="status" data-testid="draft-awaiting-saved-view">
+          초안 r${awaitingView.rev}에 저장했습니다. 본문을 확인할 때까지 입력을 보관합니다.
+          <button type="button" className="btn-ghost" data-testid="draft-read-saved" onClick=${() => void syncFromServer()}>
+            저장된 본문 다시 읽기
+          </button>
+        </div>
+      `}
       ${syncError && html`
         <div className="kn-notice kn-notice--err" role="alert" data-testid="draft-sync-error">
           변경 내역을 확인하지 못했습니다. ${syncError}

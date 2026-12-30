@@ -75,6 +75,7 @@ export function beginArtifactSave(artifactId: string): () => void {
 
 /** One save the server took, and the draft revision it made. */
 export interface SettledDraftSave {
+  readonly generation: string
   readonly rev: number
   /** Blocks in which the server merged another person's edit. */
   readonly merged: readonly string[]

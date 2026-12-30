@@ -27,9 +27,9 @@ let fields = Argument_shape.(
             | widths -> Ok widths)
           (let+ from = may "from" count and+ below = may "below" count in { Protocol.from; below })) in
     let change = by_kind [
-        "give", (let+ mark = need "mark" mark and+ frame = need "frame" text and+ given = need "given" anything
+        "give", (let+ mark = need "mark" mark and+ frame = need "frame" text and+ given = need "given" (by_name anything)
                  and+ every = need "every" flag and+ only = may "only" widths in
-                 Give { frame; given; mark; every; only });
+                 Give { frame; given = `Assoc given; mark; every; only });
         "move", (let+ mark = need "mark" mark and+ where = need "where" Exports.where and+ beside = need "of" mark in
                  Move { mark; where; beside }) ] in
     let+ design = need "design" Exports.of_a_design and+ draft = need "draft" (whole ~least:1 ~most:largest)

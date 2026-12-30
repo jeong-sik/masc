@@ -1,8 +1,8 @@
 (** The socket half of the egress proxy: one listener per keeper.
 
-    Each listener belongs to one Keeper. An Apple guest connects through
-    the host-only gateway. A Firecracker guest has no NIC and reaches a
-    private Unix socket over vsock. Both use the listener's credential.
+    Each listener belongs to one Keeper, whose guest has no NIC. An Apple
+    guest reaches the listener's private Unix socket through a mount, a
+    Firecracker guest over vsock. Both use the listener's credential.
 
     Everything the allowlist decides lives in {!Egress_proxy_decision},
     which has no socket under it. This module carries bytes and records what
@@ -76,6 +76,14 @@ val sockaddr_refusal : Eio.Net.Sockaddr.stream -> string option
 (** [None] for a public global unicast address, else why it is not one. See
     {!For_testing.ip_refusal_of_string}. *)
 
+(** How a client's bytes arrive. The reply is raw in both. *)
+type client_stream =
+  | Raw  (** as sent; a send-half-close ends them *)
+  | Blocks
+      (** in {!Exec_ssh_protocol.Relay.input_block_header_bytes} blocks; a
+          zero-length one ends them, and a connection that is over before it
+          and before the end of the reply resets the one upstream *)
+
 module For_testing : sig
   val address_failed_to_answer : exn -> bool
   (** Whether a failed connect earns trying the next address.
@@ -94,7 +102,8 @@ module For_testing : sig
       (including IPv4-mapped IPv6 and well-known NAT64 forms). *)
 
   val serve_allowing_private_ips
-    :  proxy_auth:string option
+    :  client_stream:client_stream
+    -> proxy_auth:string option
     -> sw:Eio.Switch.t
     -> net:_ Eio.Net.t
     -> clock:_ Eio.Time.clock
@@ -110,7 +119,8 @@ module For_testing : sig
 end
 
 val serve
-  :  proxy_auth:string option
+  :  client_stream:client_stream
+  -> proxy_auth:string option
   -> sw:Eio.Switch.t
   -> net:_ Eio.Net.t
   -> clock:_ Eio.Time.clock

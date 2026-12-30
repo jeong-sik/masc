@@ -2043,7 +2043,7 @@ let test_supervised_stop_joins_workers ~policy () =
               (fun () -> Option.is_some (Atomic.get reg.egress_proxy)) in
           check bool "supervisor started the policy proxy" true ready;
           match Atomic.get reg.egress_proxy with
-          | Some {address = Vsock {path; _}; auth} ->
+          | Some {transport = Guest_vsock; socket = {path; _}; auth} ->
             let connect sw = Eio.Net.connect ~sw (Eio.Stdenv.net env) (`Unix path) in
             let status headers =
               Eio.Time.with_timeout_exn ctx.clock 5. @@ fun () ->
@@ -2064,7 +2064,7 @@ let test_supervised_stop_joins_workers ~policy () =
             check string "accepted past a silent client" "HTTP/1.1 407 Proxy Authentication Required"
               (status "");
             Some (path, silent)
-          | None | Some {address = Tcp _; _} -> fail "supervisor has no private policy socket"
+          | None | Some {transport = Mounted_socket; _} -> fail "supervisor has no private policy socket"
       in
       let joined =
         Eio.Time.with_timeout_exn ctx.clock 5.0 (fun () ->

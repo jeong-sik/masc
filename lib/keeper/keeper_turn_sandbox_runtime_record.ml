@@ -188,7 +188,6 @@ module For_testing = struct
     | Docker_launch launch -> docker_container_name t ~launch
     | Microvm_image _ -> invalid_arg "the turn uses a microVM"
     | Launch_unavailable error -> invalid_arg (image_unresolved_message error)
-  let policy_route_holds = policy_route_holds
   let microvm_adoption = microvm_adoption
   let microvm_boot_nameserver = microvm_boot_nameserver
 end

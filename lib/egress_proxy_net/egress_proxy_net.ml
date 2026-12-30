@@ -39,6 +39,75 @@ type event =
   ; rules_in_force : rules_in_force option
   }
 
+type client_stream =
+  | Raw
+  | Blocks
+
+(* The client's bytes without the block headers around them. The reply goes
+   out as it is. *)
+module Client_blocks = struct
+  module Relay = Exec_ssh_protocol.Relay
+
+  type upload =
+    | Arriving
+    | Ended  (** The client sent its zero-length block. *)
+    | Cut  (** The connection was over before that block came. *)
+
+  type t =
+    { flow : Eio.Flow.two_way_ty Eio.Resource.t
+    ; mutable left : int
+    ; mutable upload : upload
+    }
+
+  let read_methods = []
+
+  let from_client t read =
+    try read () with
+    | End_of_file | Eio.Io _ ->
+      t.upload <- Cut;
+      raise End_of_file
+  ;;
+
+  let rec single_read t buffer =
+    match t.upload with
+    | Ended | Cut -> raise End_of_file
+    | Arriving when t.left > 0 ->
+      let room = min t.left (Cstruct.length buffer) in
+      let count =
+        from_client t (fun () -> Eio.Flow.single_read t.flow (Cstruct.sub buffer 0 room))
+      in
+      t.left <- t.left - count;
+      count
+    | Arriving ->
+      let header = Cstruct.create Relay.input_block_header_bytes in
+      from_client t (fun () -> Eio.Flow.read_exact t.flow header);
+      (match Cstruct.BE.get_uint16 header 0 with
+       | 0 ->
+         t.upload <- Ended;
+         raise End_of_file
+       | length ->
+         t.left <- length;
+         single_read t buffer)
+  ;;
+
+  let was_cut t =
+    match t.upload with
+    | Cut -> true
+    | Arriving | Ended -> false
+  ;;
+
+  let single_write t buffers = Eio.Flow.single_write t.flow buffers
+  let copy t ~src = Eio.Flow.copy src t.flow
+  let shutdown t command = Eio.Flow.shutdown t.flow command
+end
+
+let without_blocks =
+  let handler = Eio.Flow.Pi.two_way (module Client_blocks) in
+  fun flow ->
+    let client = { Client_blocks.flow; left = 0; upload = Arriving } in
+    Eio.Resource.T (client, handler), fun () -> Client_blocks.was_cut client
+;;
+
 (* The request line and the header block that follows it. A CONNECT authority
    that needs more than this is not a hostname, and the cap is what keeps a
    client from holding a fiber open by never sending the blank line. *)
@@ -132,6 +201,23 @@ let ignore_flow_error f =
 
 let write_all flow text = Eio.Flow.copy_string text flow
 
+exception Upload_cut
+
+(* The close that follows resets the connection. An ordinary close would end
+   it the way a whole upload does. macOS answers EINVAL when upstream has
+   already closed or reset it. *)
+let reset_on_close upstream =
+  Option.iter
+    (fun fd ->
+      Eio_unix.Fd.use
+        ~if_closed:(fun () -> ())
+        fd
+        (fun fd ->
+          try Unix.setsockopt_optint fd Unix.SO_LINGER (Some 0) with
+          | Unix.Unix_error (Unix.EINVAL, _, _) -> ()))
+    (Eio_unix.Resource.fd_opt upstream)
+;;
+
 (* Both directions, and either close ends the pair. A half-closed tunnel
    would keep a fiber and a socket alive after the peer is gone, which on a
    lane whose whole job is to bound reach is the wrong kind of leak.
@@ -140,15 +226,23 @@ let write_all flow text = Eio.Flow.copy_string text flow
    here caught [Eio.Cancel.Cancelled] too, so a lane being torn down waited
    on however long the tunnel lived -- and a keeper's shutdown joined on a
    connection to somewhere else. *)
-
-let splice ~client ~upstream =
-  Eio.Fiber.both
-    (fun () ->
-      ignore_flow_error (fun () -> Eio.Flow.copy client upstream);
-      ignore_flow_error (fun () -> Eio.Flow.shutdown upstream `Send))
-    (fun () ->
-      ignore_flow_error (fun () -> Eio.Flow.copy upstream client);
-      ignore_flow_error (fun () -> Eio.Flow.shutdown client `Send))
+let splice ~client ~upload_cut ~upstream =
+  let reply_ended = ref false in
+  try
+    Eio.Fiber.both
+      (fun () ->
+        ignore_flow_error (fun () -> Eio.Flow.copy client upstream);
+        (* A guest that has the whole reply closes without ending its upload.
+           Before that, a cut means nobody is left to read the reply. *)
+        if upload_cut () && not !reply_ended then raise Upload_cut;
+        ignore_flow_error (fun () -> Eio.Flow.shutdown upstream `Send))
+      (fun () ->
+        ignore_flow_error (fun () ->
+          Eio.Flow.copy upstream client;
+          reply_ended := true);
+        ignore_flow_error (fun () -> Eio.Flow.shutdown client `Send))
+  with
+  | Upload_cut -> reset_on_close upstream
 ;;
 
 let handle_connection
@@ -160,6 +254,7 @@ let handle_connection
       ~rules
       ~on_event
       ~read_timeout_s
+      ~upload_cut
       flow
   =
   (* The generation of whatever judged this request, or [None] where nothing
@@ -329,11 +424,12 @@ let handle_connection
                       then (
                         Eio.Flow.copy_string (Cstruct.to_string buffered) upstream;
                         Eio.Buf_read.consume reader (Cstruct.length buffered)));
-                    splice ~client:flow ~upstream)))))
+                    splice ~client:flow ~upload_cut ~upstream)))))
 ;;
 
 let serve_loop
       ~allow_private_ips
+      ~client_stream
       ~proxy_auth
       ~sw
       ~net
@@ -358,6 +454,12 @@ let serve_loop
           ; rules_in_force = None
           })
       (fun flow _client_addr ->
+        let flow = (flow :> Eio.Flow.two_way_ty Eio.Resource.t) in
+        let flow, upload_cut =
+          match client_stream with
+          | Raw -> flow, fun () -> false
+          | Blocks -> without_blocks flow
+        in
         handle_connection
           ~allow_private_ips
           ~proxy_auth
@@ -367,15 +469,28 @@ let serve_loop
           ~rules
           ~on_event
           ~read_timeout_s
+          ~upload_cut
           flow);
     accept_loop ()
   in
   accept_loop ()
 ;;
 
-let serve ~proxy_auth ~sw ~net ~clock ~keeper_name ~rules ~on_event ~socket ~read_timeout_s =
+let serve
+      ~client_stream
+      ~proxy_auth
+      ~sw
+      ~net
+      ~clock
+      ~keeper_name
+      ~rules
+      ~on_event
+      ~socket
+      ~read_timeout_s
+  =
   serve_loop
     ~allow_private_ips:false
+    ~client_stream
     ~proxy_auth
     ~sw
     ~net
@@ -397,6 +512,7 @@ module For_testing = struct
   ;;
 
   let serve_allowing_private_ips
+        ~client_stream
         ~proxy_auth
         ~sw
         ~net
@@ -409,6 +525,7 @@ module For_testing = struct
     =
     serve_loop
       ~allow_private_ips:true
+      ~client_stream
       ~proxy_auth
       ~sw
       ~net

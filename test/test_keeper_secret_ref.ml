@@ -577,7 +577,8 @@ let test_store_is_apart_from_microvm_mounts () =
       ~meta:(apple_guest_meta ()) ~image:(Ok "fixture:image") ()
   in
   let plan =
-    Keeper_turn_sandbox_runtime_start_failure.requested_apple_plan runtime ~image:"fixture:image"
+    Keeper_turn_sandbox_runtime_start_failure.requested_apple_plan runtime
+      ~network:Keeper_microvm_boot_plan.Network_none ~image:"fixture:image"
       ~guest_size:(small_guest ())
       ~identity_host_dir:
         (Keeper_microvm_github_identity.host_path ~base_path ~keeper_name:keeper

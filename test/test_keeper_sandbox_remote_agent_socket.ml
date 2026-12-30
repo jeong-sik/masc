@@ -322,7 +322,7 @@ sys.stdout.buffer.flush()
 while True:
     signal.pause()
 |} in
-  let bytes = String.init (Relay.vsock_input_max_bytes + 1) (fun i -> Char.chr (i mod 256)) in
+  let bytes = String.init (Relay.input_block_max_bytes + 1) (fun i -> Char.chr (i mod 256)) in
   let final = "\255\000\n" in
   let size = String.length bytes + String.length final in
   let argv = [ "python3"; "-c"; script; string_of_int size ] in

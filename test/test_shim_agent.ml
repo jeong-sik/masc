@@ -314,9 +314,10 @@ let test_policy_provision_refuses_untrusted_files () =
   write_file ~perm:0o400 writable_mount "untrusted";
   List.iter refused [dir; link; pipe; writable_mount]
 
-(* Only the AF_VSOCK connection is replaced. Use a real TCP client and the
-   same nonblocking loopback listener and pump as the guest. *)
-let with_policy_relay use =
+(* A real TCP client and the same nonblocking loopback listener and pump as the
+   guest. [work] runs in the worker with the accepted client; [upstream] gives
+   the host's end of its connection. *)
+let with_policy_worker ~work ~upstream use =
   let listener = Policy.listen_loopback ~port:0 ~backlog:1 in
   let address = Unix.getsockname listener in
   (match address with
@@ -327,19 +328,15 @@ let with_policy_relay use =
   Unix.connect tcp address;
   let client, _ = Unix.accept ~cloexec:true listener in
   Unix.close listener;
-  let upstream, host = Unix.socketpair ~cloexec:true Unix.PF_UNIX Unix.SOCK_STREAM 0 in
-  (* Make a full block take multiple writes. *)
-  Unix.setsockopt_int host Unix.SO_SNDBUF 4096;
   match Unix.fork () with
   | 0 ->
     Unix.close tcp;
-    Unix.close upstream;
-    (match Policy.relay ~client ~host with
+    (match work client with
      | () -> Unix._exit 0
      | exception exn -> prerr_endline (Printexc.to_string exn); Unix._exit 3)
   | pid ->
     Unix.close client;
-    Unix.close host;
+    let upstream = upstream () in
     let reaped = ref false in
     Fun.protect ~finally:(fun () ->
       Unix.close tcp;
@@ -353,8 +350,34 @@ let with_policy_relay use =
     reaped := true;
     check bool "policy worker exited" true (status = Unix.WEXITED 0)
 
-let test_policy_backpressure_and_half_close () =
-  with_policy_relay @@ fun ~tcp ~upstream ->
+(* Only the AF_VSOCK connection is replaced. *)
+let with_policy_relay use =
+  let upstream, host = Unix.socketpair ~cloexec:true Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+  (* Make a full block take multiple writes. *)
+  Unix.setsockopt_int host Unix.SO_SNDBUF 4096;
+  with_policy_worker use
+    ~work:(fun client -> Unix.close upstream; Policy.relay Policy.Raw ~client ~host)
+    ~upstream:(fun () -> Unix.close host; upstream)
+
+(* An Apple guest's route, through a real socket file. *)
+let with_mounted_policy use =
+  with_temp_dir @@ fun dir ->
+  let path = Filename.concat dir "egress.sock" in
+  let listener = Unix.socket ~cloexec:true Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+  Fun.protect ~finally:(fun () -> Unix.close listener) @@ fun () ->
+  Unix.bind listener (Unix.ADDR_UNIX path);
+  Unix.listen listener 1;
+  let route = match Policy.mounted_socket path with
+    | Some route -> route
+    | None -> fail "the mounted socket was not found" in
+  with_policy_worker use ~work:(Policy.forward route)
+    ~upstream:(fun () ->
+      match Unix.select [ listener ] [] [] deadline_sec with
+      | [], _, _ -> fail "the worker did not reach the mounted socket"
+      | _ :: _, _, _ -> fst (Unix.accept ~cloexec:true listener))
+
+(* Everything a client can hand over before the unread host side stops it. *)
+let fill_until_backpressure tcp =
   let block = String.init Relay.max_payload_bytes (fun i -> Char.chr (i mod 256)) in
   let sent = Buffer.create (String.length block) in
   Unix.set_nonblock tcp;
@@ -368,15 +391,54 @@ let test_policy_backpressure_and_half_close () =
   fill ();
   Unix.clear_nonblock tcp;
   check bool "the upload started before backpressure" true (Buffer.length sent > 0);
+  Buffer.contents sent
+
+let test_policy_backpressure_and_half_close () =
+  with_policy_relay @@ fun ~tcp ~upstream ->
+  let sent = fill_until_backpressure tcp in
   send upstream "ready";
   check string "a stalled upload cannot block a reply" "ready" (read_exact tcp 5);
   Unix.shutdown tcp Unix.SHUTDOWN_SEND;
   check bool "the entire upload preceded FIN" true
-    (String.equal (Buffer.contents sent) (read_until_eof upstream));
+    (String.equal sent (read_until_eof upstream));
   let tail = "after FIN\000\255" in
   send upstream tail;
   Unix.shutdown upstream Unix.SHUTDOWN_SEND;
   check string "binary reply after TCP FIN" tail (read_until_eof tcp)
+
+let read_blocks fd =
+  let received = Buffer.create 4096 in
+  let rec next () =
+    match String.get_uint16_be (read_exact fd Relay.input_block_header_bytes) 0 with
+    | 0 -> Buffer.contents received
+    | length -> Buffer.add_string received (read_exact fd length); next ()
+  in
+  next ()
+
+(* The client's end arrives as a zero-length block. The connection itself
+   stays open both ways, so the reply that follows it is not lost. *)
+let test_policy_mounted_socket_keeps_the_reply_after_the_end () =
+  with_mounted_policy @@ fun ~tcp ~upstream ->
+  let sent = fill_until_backpressure tcp in
+  send upstream "ready";
+  check string "a stalled upload cannot block a reply" "ready" (read_exact tcp 5);
+  Unix.shutdown tcp Unix.SHUTDOWN_SEND;
+  check bool "the entire upload preceded its end" true (String.equal sent (read_blocks upstream));
+  check bool "the guest did not close its side" true
+    (match Unix.select [ upstream ] [] [] 0. with [], _, _ -> true | _ :: _, _, _ -> false);
+  let reply = "after the end\000\255" in
+  send upstream reply;
+  Unix.shutdown upstream Unix.SHUTDOWN_SEND;
+  check string "binary reply after the client's end" reply (read_until_eof tcp)
+
+let test_policy_mounted_socket_is_a_socket () =
+  with_temp_dir @@ fun dir ->
+  let path = Filename.concat dir "egress.sock" in
+  check bool "a guest without the mount has no policy" true (Policy.mounted_socket path = None);
+  write_file ~perm:0o600 path "not a socket";
+  match Policy.mounted_socket path with
+  | Some _ | None -> fail "a plain file passed for the proxy's socket"
+  | exception Unix.Unix_error (Unix.ENOTSOCK, _, _) -> ()
 
 let test_policy_host_eof_ends_the_worker () =
   with_policy_relay @@ fun ~tcp ~upstream ->
@@ -914,12 +976,16 @@ let () =
             test_start_refuses_before_touching_anything
         ; test_case "--serve reaches the agent" `Quick test_serve_argv_reaches_the_agent
         ] )
-    ; ( "Firecracker policy"
+    ; ( "policy"
       , [ test_case "refuses untrusted provision files" `Quick
             test_policy_provision_refuses_untrusted_files
         ; test_case "backpressure preserves duplex traffic and FIN" `Quick
             test_policy_backpressure_and_half_close
-        ; test_case "host EOF ends the worker" `Quick test_policy_host_eof_ends_the_worker ] )
+        ; test_case "host EOF ends the worker" `Quick test_policy_host_eof_ends_the_worker
+        ; test_case "a mounted socket keeps the reply after the client's end" `Quick
+            test_policy_mounted_socket_keeps_the_reply_after_the_end
+        ; test_case "only a socket is a mounted route" `Quick
+            test_policy_mounted_socket_is_a_socket ] )
     ; ( "relay"
       , [ test_case "runs a request" `Quick test_relay_runs_a_request
         ; test_case "reserves closed standard descriptors" `Quick

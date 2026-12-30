@@ -111,34 +111,21 @@ let read_apple_image_command ~timeout_sec ~(plan : Keeper_microvm_boot_plan.t) r
     | Ok ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _) ->
       Error "image inspect did not complete successfully"
 
-(* A guest's environment is observed data, never the expected route. Read
-   the current policy network without creating or repairing it at adoption. *)
-let apple_policy_environment ~timeout_sec (t : t) =
-  let open Result.Syntax in
+(* The plan's network, and the variables that point the guest's clients at the
+   lane's proxy. The caller reads them once, so the socket the guest mounts and
+   the credential it is given belong to one listener. A lane without a listener
+   is refused here, before a running guest is touched. *)
+let apple_network (t : t) =
+  let module Plan = Keeper_microvm_boot_plan in
   match t.network_mode with
-  | Keeper_types_profile_sandbox.Network_none | Keeper_types_profile_sandbox.Network_inherit -> Ok []
+  | Keeper_types_profile_sandbox.Network_none -> Ok (Plan.Network_none, [])
+  | Keeper_types_profile_sandbox.Network_inherit -> Ok (Plan.Network_inherit, [])
   | Keeper_types_profile_sandbox.Network_policy ->
-    match bound_tcp_proxy t with
-    | None -> Ok []
-    | Some (port, auth) ->
-      let* argv = Keeper_sandbox_microvm.policy_network_inspect_argv_for
-          Keeper_microvm_backend.Apple_container ~keeper_name:t.meta.name
-        |> Result.map_error (fun detail -> Policy_network_unavailable detail) in
-      let* status, stdout = Keeper_microvm_cli_output.read ~timeout_sec ~argv
-        |> Result.map_error (fun error -> Policy_network_unavailable
-            (Keeper_microvm_cli_output.error_message error)) in
-      match status with
-      | Unix.WEXITED 0 ->
-        let* gateway = Keeper_sandbox_microvm.policy_network_gateway ~inspect:stdout
-          |> Result.map_error (fun detail -> Policy_network_unavailable detail) in
-        Ok
-          (Keeper_sandbox_microvm.apple_policy_environment
-             { Keeper_sandbox_microvm.gateway
-             ; port
-             ; proxy_auth = Some auth
-             })
-      | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
-        Error (Policy_network_unavailable "policy network inspect did not complete successfully")
+    match Keeper_registry.bound_egress_proxy ~base_path:t.config.base_path ~keeper_name:t.meta.name with
+    | Some {transport = Mounted_socket; socket; auth} ->
+      Ok (Plan.Network_policy {socket = socket.path}, Keeper_egress_lane.guest_environment ~auth)
+    | Some {transport = Guest_vsock; _} | None ->
+      Error (Policy_network_unavailable Keeper_sandbox_microvm.policy_proxy_unknown)
 
 let with_apple_lifecycle_scope ~keeper_name ~unavailable callback =
   match Fs_compat.execution_context (), Fs_compat.get_fs_opt () with
@@ -285,6 +272,7 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
   let* guest_size = Env_config_sandbox.Runtime.microvm_guest_size
       ~memory:t.meta.microvm_memory ~cpus:t.meta.microvm_cpus
     |> Result.map_error (fun detail -> Guest_size_invalid detail) in
+  let* network, policy_environment = apple_network t in
   let container_name = keeper_vm_name t in
   let* observation = read_apple_guest ~timeout_sec ~container_name in
   let* () = check_apple_guest_observation ~base_path:t.config.base_path ~keeper_name:t.meta.name
@@ -330,7 +318,7 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
   let* plan =
     requested_apple_plan ?work_volume_name:adoption_work_volume_name
       ?build_volume_name:adoption_build_volume_name t
-      ~image ~guest_size ~identity_host_dir
+      ~network ~image ~guest_size ~identity_host_dir
       ~environment:identity_environment ~config_mount ~stable_labels
   in
   let* () = Plan.validate plan |> Result.map_error (fun errors -> Invalid_boot_plan errors) in
@@ -345,10 +333,6 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
   let decision = match observation with
     | Apple_absent | Apple_stopped _ -> Ok `Boot
     | Apple_running reading ->
-      let* policy_environment = match reading with
-        | Plan.Unreadable _ -> Ok []
-        | Plan.Facts facts when facts.plan_label <> Some (Plan.digest plan) -> Ok []
-        | Plan.Facts _ -> apple_policy_environment ~timeout_sec t in
       let image_command = read_apple_image_command ~timeout_sec ~plan reading in
       match Plan.assess ~plan ~policy_environment ~identity_reading ~image_command reading with
       | Plan.Refuse refusal -> Error (Guest_facts_refused refusal)
@@ -490,7 +474,7 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
       in
       let* plan =
         requested_apple_plan ~work_volume_name ~build_volume_name t
-          ~image ~guest_size ~identity_host_dir
+          ~network ~image ~guest_size ~identity_host_dir
           ~environment:identity_environment ~config_mount ~stable_labels
       in
       let* () = Plan.validate plan |> Result.map_error (fun errors -> Invalid_boot_plan errors) in
@@ -506,50 +490,9 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
        with
        | Ok () -> ()
        | Error detail -> Log.Keeper.warn ~keeper_name:t.meta.name "%s" detail);
-      Eio.Switch.run @@ fun boot_sw ->
-      let rollback_policy_network = ref None in
-      Eio.Switch.on_release boot_sw (fun () ->
-        match !rollback_policy_network with
-        | None -> ()
-        | Some network_name ->
-          Eio.Cancel.protect (fun () ->
-            match
-              Keeper_sandbox_microvm.policy_network_delete_argv_for backend ~network_name
-            with
-            | Error _ -> ()
-            | Ok delete_argv ->
-              (* Only roll back a newly created policy network if no container
-                 is attached to it. *)
-              (match
-                 run_argv_with_status_split ~timeout_sec
-                   (Keeper_sandbox_microvm.apple_container_list_argv ())
-               with
-               | Unix.WEXITED 0, listing, _ ->
-                 (match
-                    Keeper_sandbox_microvm.attached_policy_networks_of_apple_containers ~listing
-                  with
-                  | Ok attached when not (List.mem network_name attached) ->
-                    ignore (run_argv_with_status_split ~timeout_sec delete_argv)
-                  | Ok _ | Error _ -> ())
-               | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, _ -> ())));
-      let* gateway =
-        match
-          ensure_policy_network_observed
-            ~on_created:(fun network_name -> rollback_policy_network := Some network_name)
-            backend
-            ~keeper_name:t.meta.name
-            t.network_mode
-        with
-        | Error detail -> Error (Policy_network_unavailable detail)
-        | Ok Policy_network_not_needed -> Ok None
-        | Ok (Policy_network_ready { network_name; gateway; created }) ->
-          if created then rollback_policy_network := Some network_name;
-          Ok (Some gateway)
-      in
-      let policy_proxy = gateway_proxy t gateway in
       let* argv = Keeper_sandbox_microvm.apple_turn_start_argv ~container_name ~plan
           ~lifecycle_labels:(Keeper_sandbox_runtime_setup.lifecycle_labels ())
-          ~dns:(Option.map Ipaddr.to_string nameserver) ~policy_proxy
+          ~dns:(Option.map Ipaddr.to_string nameserver) ~policy_environment
         |> Result.map_error (function
           | Keeper_sandbox_microvm.Apple_invalid_boot_plan errors -> Invalid_boot_plan errors
           | Keeper_sandbox_microvm.Apple_network_unavailable detail -> Network_unexpressible detail
@@ -570,10 +513,6 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
       let* postboot = read_apple_guest ~timeout_sec ~container_name in
       match postboot with
       | Apple_running reading ->
-        rollback_policy_network := None;
-        let policy_environment = match policy_proxy with
-          | None -> []
-          | Some proxy -> Keeper_sandbox_microvm.apple_policy_environment proxy in
         let image_command = read_apple_image_command ~timeout_sec ~plan reading in
         (match Plan.assess ~plan ~policy_environment ~identity_reading:Plan.Identity_readable ~image_command reading with
          | Plan.Matches_plan -> adopt snapshot

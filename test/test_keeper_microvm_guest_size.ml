@@ -394,7 +394,6 @@ let reason_label = function
   | Runtime.Shim_config_changed -> "shim_config"
   | Runtime.Memory_changed _ -> "memory"
   | Runtime.Cpus_changed _ -> "cpus"
-  | Runtime.Policy_route_stale _ -> "policy_route"
 ;;
 
 let adoption_labels = function
@@ -406,25 +405,21 @@ let shim_config_host_dir image =
   Masc.Keeper_sandbox_microvm.shim_config_host_dir ~base_path:"/workspace" ~image
 ;;
 
-let booted ?(policy_port = None) ?(image = "keeper:1") ?(image_name = "base")
+let booted ?(image = "keeper:1") ?(image_name = "base")
       ?(memory = "2g") ?(cpus = 4) () =
   Some
-    { Runtime.policy_port
-    ; image
+    { Runtime.image
     ; shim_config_host_dir = shim_config_host_dir image_name
     ; guest_size = size ~memory ~cpus
     }
 ;;
 
-let decide ?(network_mode = Profile.Network_none) ?(bound_port = None)
-      ?(image = "keeper:1") ?(image_name = "base") ?(memory = "2g") ?(cpus = 4) booted_with =
+let decide ?(image = "keeper:1") ?(image_name = "base") ?(memory = "2g") ?(cpus = 4) booted_with =
   Runtime.For_testing.microvm_adoption
     ~booted:booted_with
     ~image
     ~shim_config_host_dir:(shim_config_host_dir image_name)
     ~guest_size:(size ~memory ~cpus)
-    ~network_mode
-    ~bound_port
   |> adoption_labels
 ;;
 
@@ -436,13 +431,7 @@ let test_a_guest_booted_with_what_the_keeper_asks_for_is_adopted () =
 ;;
 
 let test_a_guest_this_process_has_no_record_of_is_replaced () =
-  List.iter
-    (fun network_mode ->
-       check (list string)
-         (Profile.network_mode_to_string network_mode ^ " without a record")
-         [ "boot_not_recorded" ]
-         (decide ~network_mode ~bound_port:(Some 51_022) None))
-    Profile.all_network_modes
+  check (list string) "without a record" [ "boot_not_recorded" ] (decide None)
 ;;
 
 (* The bug this closes: the keeper's TOML raised the guest, and the running
@@ -461,27 +450,6 @@ let test_rebinding_a_label_for_the_same_image_replaces_the_shim_mount () =
   check (list string) "same reference and mount" [] (decide ~image_name:"base" guest);
   check (list string) "same reference, different mount" [ "shim_config" ]
     (decide ~image_name:"ocaml" guest)
-;;
-
-(* The policy rule is the one [policy_route_holds] already pins; this says it
-   still decides adoption alongside the new comparisons. *)
-let test_the_policy_route_rule_is_unchanged () =
-  check (list string) "the port still bound" []
-    (decide ~network_mode:Profile.Network_policy ~bound_port:(Some 51_022)
-       (booted ~policy_port:(Some 51_022) ()));
-  check (list string) "the lane rebound" [ "policy_route" ]
-    (decide ~network_mode:Profile.Network_policy ~bound_port:(Some 51_099)
-       (booted ~policy_port:(Some 51_022) ()));
-  check (list string) "no listener" [ "policy_route" ]
-    (decide ~network_mode:Profile.Network_policy ~bound_port:None
-       (booted ~policy_port:(Some 51_022) ()));
-  List.iter
-    (fun network_mode ->
-       check (list string)
-         (Profile.network_mode_to_string network_mode ^ " carries no route")
-         []
-         (decide ~network_mode ~bound_port:None (booted ())))
-    [ Profile.Network_none; Profile.Network_inherit ]
 ;;
 
 let () =
@@ -533,8 +501,6 @@ let () =
             test_a_changed_image_or_size_replaces_the_guest_and_names_what_changed
         ; test_case "rebinding a label for the same image replaces the shim mount" `Quick
             test_rebinding_a_label_for_the_same_image_replaces_the_shim_mount
-        ; test_case "the policy route rule is unchanged" `Quick
-            test_the_policy_route_rule_is_unchanged
         ] )
     ]
 ;;

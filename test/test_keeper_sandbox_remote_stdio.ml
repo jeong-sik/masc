@@ -520,7 +520,7 @@ let vsock_input peer =
     let single_read () buffer =
       if !ended then raise End_of_file;
       if !left = 0 then (
-        let header = match read_exact peer Exec_ssh_protocol.Relay.vsock_input_header_bytes with
+        let header = match read_exact peer Exec_ssh_protocol.Relay.input_block_header_bytes with
           | header -> header
           | exception End_of_file -> fail "socket EOF instead of stdin end marker" in
         left := String.get_uint16_be header 0);

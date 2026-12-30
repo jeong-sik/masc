@@ -44,10 +44,8 @@ type network_mode =
 
           The enforcement point is the backend's own network boundary, not an
           environment variable: [HTTPS_PROXY] is advice, and a subprocess
-          carrying its own socket ignores advice. Measured 2026-09-04 on
-          Apple [container] 1.3.1, a guest on an [--internal] network cannot
-          reach 1.1.1.1:443 or a public address by raw TCP, and can reach a
-          listener on the host gateway. *)
+          carrying its own socket ignores advice. The guest has no network
+          card. Its agent relays one loopback port to the proxy. *)
 
 let network_mode_to_laws = function
   | Network_none -> Laws.Net_none

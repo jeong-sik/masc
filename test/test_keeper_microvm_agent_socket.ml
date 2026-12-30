@@ -19,9 +19,9 @@ let fixture_mounts =
 let fixture_environment = ["GH_CONFIG_DIR", "/guest/identity"]
 let fixture_labels = ["masc.mcp.keeper", "fixture"; Sandbox.microvm_backend_label_key, "apple_container"]
 
-let plan_publishing host_socket =
+let plan_publishing ?(network = Plan.Network_none) host_socket =
   Agent.plan ~uid:502 ~gid:20 ~host_socket ~image:fixture_image ~guest_size:fixture_size
-    ~mounts:fixture_mounts ~network:Plan.Network_none ~environment:fixture_environment
+    ~mounts:fixture_mounts ~network ~environment:fixture_environment
     ~labels:fixture_labels
 
 let host_socket = Agent.host_path ~base_path:"/Users/keeper/me" ~guest_name:"masc-keeper-vm-fixture"
@@ -98,6 +98,10 @@ let test_the_agent_plan_starts_the_agent_as_root () =
   check (list string) "three capabilities come back"
     ["CAP_SETUID"; "CAP_SETGID"; "CAP_SYS_ADMIN"]
     (List.map Plan.capability_to_string agent_plan.capabilities_added);
+  let policy = plan_publishing ~network:(Plan.Network_policy {socket = "/host/eg.sock"}) host_socket in
+  check (list string) "a policy guest's agent also binds the proxy port"
+    ["CAP_SETUID"; "CAP_SETGID"; "CAP_SYS_ADMIN"; "CAP_NET_BIND_SERVICE"]
+    (List.map Plan.capability_to_string policy.capabilities_added);
   check bool "the socket is published" true
     (agent_plan.published_sockets = [{Plan.host_path = host_socket; guest_path = Agent.guest_path}])
 
@@ -127,7 +131,7 @@ let test_the_rest_is_the_keepers () =
      && agent_plan.mounts = fixture_mounts && agent_plan.network = Plan.Network_none);
   check bool "the plan is admissible" true (Plan.validate agent_plan = Ok ());
   match Sandbox.apple_turn_start_argv ~container_name:"fixture" ~plan:agent_plan
-          ~lifecycle_labels:[] ~dns:None ~policy_proxy:None with
+          ~lifecycle_labels:[] ~dns:None ~policy_environment:[] with
   | Error _ -> fail "the agent plan renders"
   | Ok argv ->
     check bool "the rendered boot publishes the socket" true

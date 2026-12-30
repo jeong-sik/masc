@@ -25,7 +25,7 @@ type binding =
   { guest : Guest.t
   ; identity : process_github_identity_snapshot
   ; environment : (string * string) list
-  ; policy_socket : Keeper_egress_lane.vsock option
+  ; policy_socket : Keeper_egress_lane.socket option
   }
 
 let bindings : (string * string, binding) Hashtbl.t = Hashtbl.create 0

@@ -32,7 +32,8 @@ let agent_keeps = function
   | Keeper_microvm_backend.Scratch_tmpfs -> true
 ;;
 
-let plan ~uid ~gid ~host_socket ~image ~guest_size ~mounts ~network ~environment ~labels
+let plan ~uid ~gid ~host_socket ~image ~guest_size ~mounts ~(network : Plan.network)
+      ~environment ~labels
   : Plan.t
   =
   { Plan.image
@@ -47,7 +48,13 @@ let plan ~uid ~gid ~host_socket ~image ~guest_size ~mounts ~network ~environment
       ]
   ; mounts
   ; isolation = List.filter agent_keeps Keeper_microvm_backend.all_guest_constraints
-  ; capabilities_added = [ Plan.Cap_setuid; Plan.Cap_setgid; Plan.Cap_sys_admin ]
+  ; capabilities_added =
+      [ Plan.Cap_setuid; Plan.Cap_setgid; Plan.Cap_sys_admin ]
+      @ (match network with
+         | Plan.Network_none | Plan.Network_inherit -> []
+         (* Before it drops root the agent listens on a loopback port below
+            1024, [Exec_ssh_protocol.Relay.policy_port]. *)
+         | Plan.Network_policy _ -> [ Plan.Cap_net_bind_service ])
   ; published_sockets = [ { Plan.host_path = host_socket; guest_path } ]
   ; network
   ; environment =

@@ -219,10 +219,7 @@ val forget_microvm_guest_booted :
     guest by name, which carries none of these, so each is recorded at boot
     and compared before a running guest is adopted. *)
 type microvm_boot =
-  { policy_port : int option
-      (** The egress proxy port in a [Network_policy] guest's environment;
-          [None] in the other modes. *)
-  ; image : string
+  { image : string
   ; shim_config_host_dir : string
       (** The host directory mounted as the image-specific shim configuration. *)
   ; guest_size : Keeper_microvm_guest_size.t
@@ -245,11 +242,6 @@ type microvm_replacement_reason =
       { booted : Keeper_microvm_guest_size.cpus
       ; target : Keeper_microvm_guest_size.cpus
       }
-  | Policy_route_stale of
-      { booted_port : int option
-      ; bound_port : int option
-      }
-      (** {!For_testing.policy_route_holds} said no. *)
 
 type microvm_adoption =
   | Adopt_running_guest
@@ -270,30 +262,16 @@ module For_testing : sig
       testable without a docker daemon. A {!create_minimal} runtime holds a
       fixed image. *)
 
-  val policy_route_holds
-    :  network_mode:Keeper_types_profile_sandbox.network_mode
-    -> booted_port:int option
-    -> bound_port:int option
-    -> bool
-  (** Whether a running guest may be adopted rather than replaced, on the
-      question of its network route alone. A [Network_policy] guest carries
-      the lane's proxy port in its environment; the port is ephemeral and the
-      guest is not, so the two can part. Answering this without a guest or a
-      registry keeps the rule testable. *)
-
   val microvm_adoption
     :  booted:microvm_boot option
     -> image:string
     -> shim_config_host_dir:string
     -> guest_size:Keeper_microvm_guest_size.t
-    -> network_mode:Keeper_types_profile_sandbox.network_mode
-    -> bound_port:int option
     -> microvm_adoption
   (** Whether a running guest whose identity snapshot this process holds may
       be adopted, given what it was [booted] with and what the keeper asks
-      for now. Replacement is required if the boot record is missing, the
-      image, shim config mount, memory or CPU count changed, or the policy
-      route is stale. The decision names every reason that applies. *)
+      for now. Replacement is required if the boot record is missing, or the
+      image, shim config mount, memory or CPU count changed. The decision names every reason that applies. *)
 
   val microvm_boot_nameserver
     :  backend:Keeper_microvm_backend.t
@@ -495,31 +473,6 @@ val remove_keeper_volumes_by_name :
     have no established removal spelling, so they return [Error] naming the
     volume left behind, as does a [Micro_vm] keeper with no
     [microvm_backend]. *)
-
-type policy_network_removal =
-  Keeper_turn_sandbox_runtime_teardown.policy_network_removal =
-  | Policy_network_removed
-  | Policy_network_already_absent
-  | Policy_network_kept_attached
-
-val remove_unattached_apple_policy_network_with :
-  run:(timeout_sec:float -> string list -> Unix.process_status * string * string) ->
-  timeout_sec:float ->
-  network_name:string ->
-  (policy_network_removal, string) result
-
-val sweep_abandoned_apple_policy_networks_with :
-  run:(timeout_sec:float -> string list -> Unix.process_status * string * string) ->
-  timeout_sec:float ->
-  protected_keeper_names:string list ->
-  revalidate:(unit -> (unit, string) result) ->
-  Keeper_sandbox_microvm.sweep_outcome
-
-val sweep_abandoned_apple_policy_networks :
-  base_path:string ->
-  command_available:(string -> bool) ->
-  timeout_sec:float ->
-  Keeper_sandbox_microvm.sweep_outcome option
 
 val remove_apple_keeper_volumes_for_workspace_with :
   run:(timeout_sec:float -> string list -> Unix.process_status * string * string) ->

@@ -206,10 +206,11 @@ let observed_apple_volume_names ~base_path ~keeper_name mounts =
 ;;
 
 (* The same immutable request drives comparison and Boot argv. Volume names,
-   mount sources and stable labels are projections here; provisioning and
-   policy route discovery belong to the Boot execution. An Apple guest's first
+   mount sources and stable labels are projections here; provisioning belongs
+   to the Boot execution, and the caller reads the lane's listener once.
+   An Apple guest's first
    process is always the shim's agent ({!Keeper_microvm_backend.request_delivery}). *)
-let requested_apple_plan ?work_volume_name ?build_volume_name (t : t) ~image ~guest_size ~identity_host_dir ~environment
+let requested_apple_plan ?work_volume_name ?build_volume_name (t : t) ~network ~image ~guest_size ~identity_host_dir ~environment
     ~config_mount ~stable_labels =
   let open Result.Syntax in
   let volume_name result = Result.map_error (fun detail -> Guest_provisions_unavailable detail) result in
@@ -234,7 +235,6 @@ let requested_apple_plan ?work_volume_name ?build_volume_name (t : t) ~image ~gu
   let config_mount = match config_mount with
     | None -> []
     | Some (source, destination) -> [Plan.Host_dir {source; destination; read_only=true}] in
-  let network = Keeper_sandbox_microvm.boot_plan_network ~keeper_name:t.meta.name t.network_mode in
   let mounts = config_mount
     @ [Plan.Host_dir {source=identity_host_dir; destination=identity_destination; read_only=true}
       ; Plan.Named_volume {name=work_volume_name; destination=Keeper_sandbox_microvm.work_volume_guest_root}

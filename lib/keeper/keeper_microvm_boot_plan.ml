@@ -6,7 +6,7 @@ type guest_mount =
 type network =
   | Network_none
   | Network_inherit
-  | Network_policy of { name : string }
+  | Network_policy of { socket : string }
 
 type published_socket =
   { host_path : string
@@ -17,11 +17,13 @@ type capability =
   | Cap_setuid
   | Cap_setgid
   | Cap_sys_admin
+  | Cap_net_bind_service
 
 let capability_to_string = function
   | Cap_setuid -> "CAP_SETUID"
   | Cap_setgid -> "CAP_SETGID"
   | Cap_sys_admin -> "CAP_SYS_ADMIN"
+  | Cap_net_bind_service -> "CAP_NET_BIND_SERVICE"
 
 type t =
   { image : string
@@ -66,7 +68,7 @@ let digest (plan : t) =
   let network = match plan.network with
     | Network_none -> Json_encode.string_list ["none"]
     | Network_inherit -> Json_encode.string_list ["inherit"]
-    | Network_policy {name} -> Json_encode.string_list ["policy"; name]
+    | Network_policy {socket} -> Json_encode.string_list ["policy"; socket]
   in
   (* A list with no entries has no key, so a plan that adds no capability and
      publishes no socket is the same identity as one that never names them. *)
@@ -100,9 +102,15 @@ let digest (plan : t) =
   Agent_core_sha256.hex (Yojson.Safe.to_string json)
 
 let expected_mounts (plan : t) =
+  let mounts = match plan.network with
+    | Network_none | Network_inherit -> plan.mounts
+    | Network_policy {socket} ->
+      Host_dir {source = socket; destination = Exec_ssh_protocol.Relay.policy_socket_path;
+        read_only = true} :: plan.mounts
+  in
   if List.mem Keeper_microvm_backend.Scratch_tmpfs plan.isolation then
-    Tmpfs {destination = Keeper_microvm_backend.scratch_guest_root} :: plan.mounts
-  else plan.mounts
+    Tmpfs {destination = Keeper_microvm_backend.scratch_guest_root} :: mounts
+  else mounts
 
 type socket_path_problem =
   | Not_absolute
@@ -134,6 +142,10 @@ type invalid_plan =
   | Capabilities_without_drop_all
   | Duplicate_published_socket of string
   | Invalid_published_socket of
+      { path : string
+      ; problem : socket_path_problem
+      }
+  | Invalid_policy_socket of
       { path : string
       ; problem : socket_path_problem
       }
@@ -191,6 +203,11 @@ let plan_errors (plan : t) =
       (List.map (fun socket -> socket.host_path) plan.published_sockets)
   @ duplicate_errors (fun path -> Duplicate_published_socket path)
       (List.map (fun socket -> socket.guest_path) plan.published_sockets)
+  @ (match plan.network with
+     | Network_none | Network_inherit -> []
+     | Network_policy {socket} ->
+       List.map (fun problem -> Invalid_policy_socket {path = socket; problem})
+         (socket_path_problems ~limit:host_socket_path_limit socket))
   @ List.filter_map (fun key -> if valid_key key then None else Some (Invalid_environment_key key)) environment_keys
   @ List.filter_map (fun key -> if valid_key key then None else Some (Invalid_label_key key)) label_keys
   @ List.filter_map (fun key ->
@@ -211,6 +228,11 @@ let validate_boot ~plan ~lifecycle_labels ~execution_environment =
          if List.mem_assoc key plan.environment
          then Some (Execution_environment_collision key) else None) execution_environment)
 
+let socket_path_problem_message = function
+  | Not_absolute -> "is not absolute"
+  | Contains_colon -> "contains ':'"
+  | Too_long {bytes; limit} -> Printf.sprintf "is %d bytes, over %d" bytes limit
+
 let invalid_plan_message = function
   | Missing_executable -> "command requires a nonempty executable"
   | Duplicate_environment_key key -> Printf.sprintf "duplicate environment key %S" key
@@ -224,11 +246,9 @@ let invalid_plan_message = function
     "capabilities are given back only after drop_all_capabilities"
   | Duplicate_published_socket path -> Printf.sprintf "duplicate published socket path %S" path
   | Invalid_published_socket {path; problem} ->
-    Printf.sprintf "published socket path %S %s" path
-      (match problem with
-       | Not_absolute -> "is not absolute"
-       | Contains_colon -> "contains ':'"
-       | Too_long {bytes; limit} -> Printf.sprintf "is %d bytes, over %d" bytes limit)
+    Printf.sprintf "published socket path %S %s" path (socket_path_problem_message problem)
+  | Invalid_policy_socket {path; problem} ->
+    Printf.sprintf "policy socket path %S %s" path (socket_path_problem_message problem)
   | Invalid_environment_key key -> Printf.sprintf "invalid environment key %S" key
   | Invalid_label_key key -> Printf.sprintf "invalid label key %S" key
   | Reserved_plan_label key -> Printf.sprintf "reserved stable-plan label %S" key
@@ -318,9 +338,8 @@ let observed_differences ~image_difference ~command_difference (plan : t) (facts
   let cap_drop = if List.mem Keeper_microvm_backend.Drop_all_capabilities plan.isolation
     then ["ALL"] else [] in
   let networks = match plan.network with
-    | Network_none -> []
+    | Network_none | Network_policy _ -> []
     | Network_inherit -> ["default"]
-    | Network_policy {name} -> [name]
   in
   let different differs field = if differs then Some field else None in
   List.filter_map Fun.id

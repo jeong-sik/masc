@@ -89,7 +89,7 @@ let start_error_to_string = function
   | Remount_failed detail -> "re-mount / read-only: " ^ detail
   | Root_writable -> "the Firecracker guest root must already be read-only"
   | Root_check_failed detail -> "check read-only root: " ^ detail
-  | Policy_unavailable detail -> "Firecracker policy relay: " ^ detail
+  | Policy_unavailable detail -> "policy relay: " ^ detail
   | Drop_failed detail -> "drop to the Keeper's uid and gid: " ^ detail
 ;;
 
@@ -196,17 +196,26 @@ let prepare_root = function
        Error (Root_check_failed (unix_detail error call argument)))
 ;;
 
-let bind_policy ~uid = function
-  | Published _ -> Ok None
+let policy_route ~uid = function
+  | Published _ -> Policy.mounted_socket Relay.policy_socket_path
   | Vsock ->
     (* The launcher writes this file only on the read-only provision drive
-       of a policy guest. Bind before dropping CAP_NET_BIND_SERVICE. *)
-    (try
-       if Policy.provisioned ~path:"/run/masc/policy.env" ~uid then
-         Ok (Some (Policy.listen_loopback ~port:Relay.policy_port ~backlog:listen_backlog))
-       else Ok None
-     with Unix.Unix_error (error, call, _) ->
-       Error (Policy_unavailable (unix_detail error call "")))
+       of a policy guest. *)
+    if Policy.provisioned ~path:"/run/masc/policy.env" ~uid then Some Policy.Host_vsock
+    else None
+;;
+
+(* Bind before dropping CAP_NET_BIND_SERVICE, and before any payload runs. *)
+let bind_policy ~uid address =
+  match
+    Option.map
+      (fun route ->
+         Policy.listen_loopback ~port:Relay.policy_port ~backlog:listen_backlog, route)
+      (policy_route ~uid address)
+  with
+  | policy -> Ok policy
+  | exception Unix.Unix_error (error, call, _) ->
+    Error (Policy_unavailable (unix_detail error call ""))
 ;;
 
 let start_agent address ~owner =
@@ -222,7 +231,7 @@ let start_agent address ~owner =
       match drop owner with
       | Ok () -> Ok policy
       | Error error ->
-        Option.iter Unix.close policy;
+        Option.iter (fun (tcp, _) -> Unix.close tcp) policy;
         Error error
     in
     match prepare () with
@@ -303,7 +312,7 @@ module Input = struct
   let create = function
     | Relay.Run | Relay.Probe | Relay.Interactive_run -> Raw
     | Relay.Vsock_interactive_run ->
-      Blocks { header = Bytes.create Relay.vsock_input_header_bytes; progress = Header 0 }
+      Blocks { header = Bytes.create Relay.input_block_header_bytes; progress = Header 0 }
   ;;
 
   let can_read input ~room =
@@ -648,7 +657,7 @@ let accept_one ~listeners listener accept handle =
 let serve_with accept ~listener ~policy ~program ~host_signal_number =
   let env = Unix.environment () in
   let command conn = relay ~conn ~program ~env ~host_signal_number in
-  let listeners = listener :: Option.to_list policy in
+  let listeners = listener :: List.map fst (Option.to_list policy) in
   let rec loop workers =
     let workers = reap_children workers in
     (* Bound TCP workers to one listen backlog. When full, leave new
@@ -662,8 +671,8 @@ let serve_with accept ~listener ~policy ~program ~host_signal_number =
     in
     if List.memq listener ready then ignore (accept_one ~listeners listener accept command);
     match policy with
-    | Some tcp when List.memq tcp ready ->
-      (match accept_one ~listeners tcp accept_stream Policy.forward with
+    | Some (tcp, route) when List.memq tcp ready ->
+      (match accept_one ~listeners tcp accept_stream (Policy.forward route) with
        | Some pid -> loop (pid :: workers)
        | None -> loop workers)
     | Some _ | None -> loop workers

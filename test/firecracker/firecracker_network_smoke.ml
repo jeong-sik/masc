@@ -141,9 +141,9 @@ let with_proxy ~base_path ~keeper_name ~net ~clock ~slot upstream use =
     (change backend = Egress.Keep_listener);
   expect "an Apple guest would reuse a vsock proxy"
     (change Keeper_microvm_backend.Apple_container = Egress.Restart_lane);
-  let path = match endpoint.address, Eio.Net.listening_addr socket with
-    | Vsock {path; _}, `Unix actual when path = actual -> path
-    | (Tcp _ | Vsock _), (`Unix _ | `Tcp _) -> failwith "expected a private vsock proxy" in
+  let path = match endpoint, Eio.Net.listening_addr socket with
+    | {transport = Guest_vsock; socket = {path; _}; _}, `Unix actual when path = actual -> path
+    | _, (`Unix _ | `Tcp _) -> failwith "expected a private vsock proxy" in
   let on_event (event : Proxy.event) =
     expect "request credited to another Keeper" (event.keeper_name = keeper_name);
     (match event.rules_in_force with
@@ -154,7 +154,7 @@ let with_proxy ~base_path ~keeper_name ~net ~clock ~slot upstream use =
   Eio.Fiber.first
     (fun () ->
        Eio.Switch.run @@ fun sw ->
-       serve ~proxy_auth:(Some endpoint.auth) ~sw ~net ~clock ~keeper_name ~rules ~on_event
+       serve ~client_stream:(Egress.client_stream endpoint.transport) ~proxy_auth:(Some endpoint.auth) ~sw ~net ~clock ~keeper_name ~rules ~on_event
          ~socket ~read_timeout_s:Egress.request_line_read_timeout_s)
     (fun () ->
        let result = use path events in

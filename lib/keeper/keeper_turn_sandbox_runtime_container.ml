@@ -108,30 +108,13 @@ let inspect_container_running ?timeout_sec container_name =
    container's: adopt matches by name, so a name that ignores the mode lets a
    guest booted under one policy be adopted under another.
 
-   For [Network_policy] that is not only a wrong network. The guest carries
-   the proxy address in its environment, and the port is ephemeral, so a
-   guest adopted across a server restart would keep CONNECTing to a port
-   nothing is listening on -- no refusal, no event, and a keeper that looks
-   idle rather than cut off. A distinct name makes that guest a different
-   guest, so it is replaced instead of adopted. *)
+   For [Network_policy] that is not only a wrong network: the guest is tied to
+   one listener of the lane, and under another it reaches nothing. *)
 let microvm_container_name ~(config : Workspace.config) ~keeper_name ~network_mode =
   Keeper_sandbox_container_name.make
     (Keeper_sandbox_container_name.Micro_vm_persistent
        { keeper_name; network_mode; base_path = config.base_path })
   |> Keeper_sandbox_container_name.to_string
-;;
-
-let bound_tcp_proxy (t : t) =
-  match Keeper_registry.bound_egress_proxy ~base_path:t.config.base_path ~keeper_name:t.meta.name with
-  | Some { address = Tcp port; auth } -> Some (port, auth)
-  | Some { address = Vsock _; _ } | None -> None
-;;
-
-let gateway_proxy t gateway =
-  match gateway, bound_tcp_proxy t with
-  | Some gateway, Some (port, auth) ->
-    Some { Keeper_sandbox_microvm.gateway; port; proxy_auth = Some auth }
-  | Some _, None | None, _ -> None
 ;;
 
 let keeper_vm_name (t : t) =

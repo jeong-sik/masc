@@ -3812,6 +3812,7 @@
   eio_main
   masc.egress_host
   masc.egress_proxy_net
+  masc.exec_ssh_protocol
   masc.string_util
   unix))
 

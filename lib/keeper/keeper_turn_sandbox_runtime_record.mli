@@ -88,16 +88,11 @@ module For_testing :
       meta:keeper_meta -> state:state -> t
     val get_state : t -> state
     val keeper_docker_container_name : t -> string
-    val policy_route_holds :
-      network_mode:Keeper_types_profile_sandbox.network_mode ->
-      booted_port:'a option -> bound_port:'a option -> bool
     val microvm_adoption :
       booted:microvm_boot option ->
       image:string ->
       shim_config_host_dir:string ->
       guest_size:Keeper_microvm_guest_size.t ->
-      network_mode:Keeper_types_profile_sandbox.network_mode ->
-      bound_port:int option ->
       microvm_adoption
     val microvm_boot_nameserver :
       backend:Keeper_microvm_backend.t ->

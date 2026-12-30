@@ -23,6 +23,11 @@ let plan : Plan.t =
   ; labels = ["masc.mcp.keeper", "fixture"; Sandbox.microvm_backend_label_key, "apple_container"]
   }
 
+(* The host socket of a lane's proxy. *)
+let policy_socket = "/private-fixture/eg-1.sock"
+let policy_mount =
+  Plan.Host_dir {source = policy_socket; destination = "/run/masc-egress.sock"; read_only = true}
+
 (* A guest whose first process is the shim's agent: root first process, a
    writable root, three capabilities given back and one published socket. *)
 let agent_socket =
@@ -161,7 +166,7 @@ let test_identity_refusal_priority () =
   (match assess (reading (inspect ~memory:(`Int 4_294_967_296) ())) with
    | Plan.Replace [Plan.Identity_snapshot] -> ()
    | _ -> fail "unreadable snapshot precedes same-label disagreement refusal");
-  let policy = {plan with network=Plan.Network_policy {name="fixture-policy"}} in
+  let policy = {plan with network=Plan.Network_policy {socket=policy_socket}} in
   (match Plan.assess ~image_command:(Ok image_command) ~plan:policy ~policy_environment:[]
       ~identity_reading:Plan.Identity_unreadable
       (Plan.Facts {(facts ()) with plan_label=Some (Plan.digest policy)}) with
@@ -312,9 +317,9 @@ let flag_value flag argv =
     | _ :: rest -> find rest | [] -> None in
   find argv
 
-let boot plan dns policy_proxy =
+let boot ?(policy_environment = []) plan dns =
   match Sandbox.apple_turn_start_argv ~container_name:"fixture" ~plan
-    ~lifecycle_labels:["masc.mcp.owner_pid", "123"] ~dns ~policy_proxy with
+    ~lifecycle_labels:["masc.mcp.owner_pid", "123"] ~dns ~policy_environment with
   | Ok argv -> argv
   | Error (Sandbox.Apple_invalid_boot_plan errors) ->
     fail (String.concat "; " (List.map Plan.invalid_plan_message errors))
@@ -322,7 +327,7 @@ let boot plan dns policy_proxy =
   | Error (Sandbox.Apple_constraints_unexpressible _) -> fail "unexpected constraint refusal"
 
 let test_boot_projects_the_labelled_plan () =
-  let argv = boot plan (Some "192.0.2.53") None in
+  let argv = boot plan (Some "192.0.2.53") in
   check (option string) "requested user" (Some plan.user) (flag_value "--user" argv);
   check (option string) "requested memory" (Some "2048m") (flag_value "--memory" argv);
   check (option string) "requested CPU" (Some "4") (flag_value "--cpus" argv);
@@ -355,7 +360,7 @@ let position flag argv =
   find 0 argv
 
 let test_an_agent_plan_asks_for_its_grants () =
-  let argv = boot agent_plan None None in
+  let argv = boot agent_plan None in
   check (option string) "the first process starts as root" (Some "0:0") (flag_value "--user" argv);
   check bool "the root is left writable for the agent to remount" false (List.mem "--read-only" argv);
   check (list string) "the capabilities the agent needs come back"
@@ -369,34 +374,61 @@ let test_an_agent_plan_asks_for_its_grants () =
 
 let test_ephemeral_routes_do_not_change_plan_identity () =
   let inherit_plan = {plan with network = Plan.Network_inherit} in
-  let first = boot inherit_plan (Some "192.0.2.53") None in
-  let second = boot inherit_plan (Some "192.0.2.54") None in
+  let first = boot inherit_plan (Some "192.0.2.53") in
+  let second = boot inherit_plan (Some "192.0.2.54") in
   let label = Plan.label_key ^ "=" ^ Plan.digest inherit_plan in
   check bool "DNS reaches execution without changing its plan label" true
     (first <> second && List.mem label first && List.mem label second);
-  let policy_plan = {plan with network = Plan.Network_policy {name = "fixture-policy"}} in
-  let proxy port = Some {Sandbox.gateway = "192.0.2.1"; port; proxy_auth = None} in
-  let first = boot policy_plan None (proxy 32101) in
-  let second = boot policy_plan None (proxy 32102) in
+  let policy_plan = {plan with network = Plan.Network_policy {socket = policy_socket}} in
+  let proxied auth = Masc.Keeper_egress_lane.guest_environment ~auth in
+  let first = boot policy_plan None ~policy_environment:(proxied "first") in
+  let second = boot policy_plan None ~policy_environment:(proxied "second") in
   let label = Plan.label_key ^ "=" ^ Plan.digest policy_plan in
-  check bool "policy port reaches execution without changing stable identity" true
+  check bool "the proxy credential reaches execution without changing stable identity" true
     (first <> second && List.mem label first && List.mem label second);
   let facts = { (facts ()) with plan_label = Some (Plan.digest policy_plan);
-    networks = ["fixture-policy"] } in
-  (match Plan.assess ~image_command:(Ok image_command) ~identity_reading:Plan.Identity_readable ~plan:policy_plan ~policy_environment:["HTTPS_PROXY", "http://192.0.2.1:32102"]
+    mounts = policy_mount :: (facts ()).mounts; environment = plan.environment @ proxied "first" } in
+  (match Plan.assess ~image_command:(Ok image_command) ~identity_reading:Plan.Identity_readable ~plan:policy_plan ~policy_environment:(proxied "second")
     (Plan.Facts facts) with
   | Plan.Replace [Plan.Policy_route] -> ()
   | _ -> fail "stable policy plan still replaces a stale execution route");
+  let current facts = Plan.assess ~image_command:(Ok image_command) ~identity_reading:Plan.Identity_readable
+    ~plan:policy_plan ~policy_environment:(proxied "first") (Plan.Facts facts) in
+  (match current facts with
+   | Plan.Matches_plan -> ()
+   | _ -> fail "the guest of this listener is adopted");
+  (match current {facts with networks = ["default"]} with
+   | Plan.Refuse (Plan.Runtime_reports_other_than_asked [Plan.Network]) -> ()
+   | _ -> fail "a policy guest with a network is not what was asked");
   (* Approved RFC 4.1 step 3 precedes step 5: stale policy replacement is
      intentional even when another runtime fact also disagrees. *)
-  match Plan.assess ~image_command:(Ok image_command) ~identity_reading:Plan.Identity_readable ~plan:policy_plan ~policy_environment:["HTTPS_PROXY", "http://192.0.2.1:32102"]
+  match Plan.assess ~image_command:(Ok image_command) ~identity_reading:Plan.Identity_readable ~plan:policy_plan ~policy_environment:(proxied "second")
     (Plan.Facts {facts with read_only = false}) with
   | Plan.Replace [Plan.Policy_route] -> ()
   | _ -> fail "the documented stale-route decision must keep its priority"
 
-let require_invalid_boot expected plan ~lifecycle_labels ~policy_proxy =
+let test_a_policy_guest_has_only_the_socket () =
+  let policy_plan = {plan with network = Plan.Network_policy {socket = policy_socket}} in
+  let environment = Masc.Keeper_egress_lane.guest_environment ~auth:"secret" in
+  let argv = boot policy_plan (Some "192.0.2.53") ~policy_environment:environment in
+  check (option string) "no network" (Some "none") (flag_value "--network" argv);
+  check bool "no resolver" false (List.mem "--dns" argv);
+  check bool "the proxy's socket, read-only" true
+    (List.mem (policy_socket ^ ":/run/masc-egress.sock:ro") (values_of "-v" argv));
+  check (option string) "clients are pointed at the agent's port, with the credential"
+    (Some "http://masc:secret@127.0.0.1:1022") (List.assoc_opt "HTTPS_PROXY" environment);
+  List.iter (fun (name, value) -> check bool name true (List.mem (name ^ "=" ^ value) argv)) environment;
+  (* An exception list would be a second allowlist the proxy never sees. *)
+  check bool "no NO_PROXY exception list" false (List.mem_assoc "NO_PROXY" environment);
+  match Sandbox.apple_turn_start_argv ~container_name:"fixture" ~plan:policy_plan
+    ~lifecycle_labels:[] ~dns:None ~policy_environment:[] with
+  | Error (Sandbox.Apple_network_unavailable _) -> ()
+  | Ok _ | Error (Sandbox.Apple_invalid_boot_plan _ | Sandbox.Apple_constraints_unexpressible _) ->
+    fail "a policy guest that is not told its proxy does not boot"
+
+let require_invalid_boot expected plan ~lifecycle_labels ~policy_environment =
   match Sandbox.apple_turn_start_argv ~container_name:"fixture" ~plan
-    ~lifecycle_labels ~dns:None ~policy_proxy with
+    ~lifecycle_labels ~dns:None ~policy_environment with
   | Error (Sandbox.Apple_invalid_boot_plan errors) ->
     check bool "direct renderer refuses the actual ambiguity" true (List.mem expected errors)
   | Error (Sandbox.Apple_network_unavailable _)
@@ -412,7 +444,7 @@ let test_renderer_rejects_order_sensitive_duplicates () =
   List.iter (fun reverse ->
     let order values = if reverse then List.rev values else values in
     List.iter (fun (expected, invalid) ->
-      require_invalid_boot expected invalid ~lifecycle_labels:[] ~policy_proxy:None;
+      require_invalid_boot expected invalid ~lifecycle_labels:[] ~policy_environment:[];
       match Plan.assess ~image_command:(Ok image_command) ~identity_reading:Plan.Identity_readable ~plan:invalid ~policy_environment:[] (Plan.Facts (facts ())) with
       | Plan.Refuse (Plan.Invalid_requested_plan errors) ->
         check bool "invalid request is no comparison authority" true (List.mem expected errors)
@@ -427,7 +459,7 @@ let long_host_path = "/" ^ String.make 98 'h' ^ ".sock"
 
 let test_duplicate_grants_are_refused () =
   List.iter (fun (expected, invalid) ->
-    require_invalid_boot expected invalid ~lifecycle_labels:[] ~policy_proxy:None)
+    require_invalid_boot expected invalid ~lifecycle_labels:[] ~policy_environment:[])
     [ Plan.Duplicate_capability Plan.Cap_setuid,
       {agent_plan with capabilities_added = [Plan.Cap_setuid; Plan.Cap_setuid]}
     ; Plan.Capabilities_without_drop_all,
@@ -439,6 +471,8 @@ let test_duplicate_grants_are_refused () =
     ; Plan.Invalid_published_socket
         {path = long_host_path; problem = Plan.Too_long {bytes = 104; limit = 103}},
       {agent_plan with published_sockets = [{agent_socket with host_path = long_host_path}]}
+    ; Plan.Invalid_policy_socket {path = "/host/a:b.sock"; problem = Plan.Contains_colon},
+      {agent_plan with network = Plan.Network_policy {socket = "/host/a:b.sock"}}
     ; Plan.Duplicate_published_socket agent_socket.host_path,
       {agent_plan with published_sockets =
         [agent_socket; {agent_socket with guest_path = "/run/masc-agent/other.sock"}]}
@@ -448,7 +482,7 @@ let test_duplicate_grants_are_refused () =
 
 let test_renderer_rejects_implicit_and_execution_collisions () =
   let reject expected invalid =
-    require_invalid_boot expected invalid ~lifecycle_labels:[] ~policy_proxy:None in
+    require_invalid_boot expected invalid ~lifecycle_labels:[] ~policy_environment:[] in
   reject Plan.Missing_executable {plan with command = []};
   reject Plan.Missing_executable {plan with command = [""]};
   reject (Plan.Duplicate_mount_destination Backend.scratch_guest_root)
@@ -463,13 +497,13 @@ let test_renderer_rejects_implicit_and_execution_collisions () =
   reject (Plan.Invalid_label_key "name=value")
     {plan with labels = ["name=value", "payload"]};
   require_invalid_boot (Plan.Unexpected_lifecycle_label "masc.mcp.keeper") plan
-    ~lifecycle_labels:["masc.mcp.keeper", "other"] ~policy_proxy:None;
+    ~lifecycle_labels:["masc.mcp.keeper", "other"] ~policy_environment:[];
   require_invalid_boot (Plan.Duplicate_lifecycle_label "masc.mcp.owner_pid") plan
-    ~lifecycle_labels:["masc.mcp.owner_pid", "1"; "masc.mcp.owner_pid", "2"] ~policy_proxy:None;
+    ~lifecycle_labels:["masc.mcp.owner_pid", "1"; "masc.mcp.owner_pid", "2"] ~policy_environment:[];
   require_invalid_boot (Plan.Execution_environment_collision "HTTPS_PROXY")
-    {plan with network = Plan.Network_policy {name = "fixture-policy"};
+    {plan with network = Plan.Network_policy {socket = policy_socket};
       environment = ("HTTPS_PROXY", "stable-but-colliding") :: plan.environment}
-    ~lifecycle_labels:[] ~policy_proxy:(Some {Sandbox.gateway = "192.0.2.1"; port = 32102; proxy_auth = None})
+    ~lifecycle_labels:[] ~policy_environment:(Masc.Keeper_egress_lane.guest_environment ~auth:"secret")
 
 let test_valid_plan_keeps_command_order_semantic () =
   check bool "valid plan admitted" true (Plan.validate plan = Ok ());
@@ -518,6 +552,7 @@ let () = run "Keeper Apple boot plan"
              ; test_case "an agent plan asks for its grants" `Quick test_an_agent_plan_asks_for_its_grants
              ; test_case "malformed grants are refused" `Quick test_duplicate_grants_are_refused
              ; test_case "ephemeral routing is outside plan identity" `Quick test_ephemeral_routes_do_not_change_plan_identity
+             ; test_case "a policy guest has only the proxy's socket" `Quick test_a_policy_guest_has_only_the_socket
              ; test_case "renderer refuses duplicate keys in both orders" `Quick test_renderer_rejects_order_sensitive_duplicates
              ; test_case "renderer refuses implicit and execution collisions" `Quick test_renderer_rejects_implicit_and_execution_collisions
              ; test_case "valid command order remains semantic" `Quick test_valid_plan_keeps_command_order_semantic] ]

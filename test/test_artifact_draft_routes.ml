@@ -493,12 +493,14 @@ let test_export_route_lifecycle_and_errors () =
     ; revision = "1"
     }
   in
+  let renders = ref 0 in
   let ok_runner : Document_renderer.runner =
     { resolve_renderer = (fun () -> Ok renderer)
     ; run =
         (fun ~renderer:_ ~base_path:_ ~op ~stdin:_ ->
           match op with
           | Document_renderer.Export Export_format.Docx ->
+            incr renders;
             let manifest =
               Printf.sprintf
                 {|{"format":"docx","filename":"export.docx","bytes":%d}|}
@@ -533,19 +535,37 @@ let test_export_route_lifecycle_and_errors () =
       | Commit.Process _ -> ())
   in
   Fun.protect ~finally:unsub @@ fun () ->
-  let exp_resp =
+  let export_id = Random_id.uuid_v7 () in
+  let render fields =
     Routes.export_draft ~runner:ok_runner ~config ~actor:"operator"
       ~artifact_id:artifact.id
-      ~body:
-        (Yojson.Safe.to_string
-           (`Assoc [ "format", `String "docx"; "target", target ]))
-      ()
+      ~body:(Yojson.Safe.to_string (`Assoc (("format", `String "docx") :: fields))) ()
+  in
+  List.iter (fun fields ->
+    let refused = render fields in
+    Alcotest.(check bool) "malformed export id refused" true (refused.status = `Bad_request))
+    [ [ "export_id", `String "old" ]; [ "export_id", `Null ];
+      [ "export_id", `String export_id; "export_id", `String export_id ] ];
+  Alcotest.(check int) "refused before rendering" 0 !renders;
+  let exp_resp =
+    render [ "target", target; "export_id", `String export_id; "draft_revision", `Int 0 ]
   in
   Alcotest.(check bool) "export returns 201 Created" true
     (exp_resp.status = `Created);
   Alcotest.(check string) "export status" "exported"
     (member "status" exp_resp.json |> text);
+  let check_target json =
+    let accepted = member "target" json in
+    Alcotest.(check string) "exported artifact" artifact.id (member "artifact_id" accepted |> text);
+    Alcotest.(check string) "rendered generation" (member "generation" target |> text)
+      (member "generation" accepted |> text)
+  in
+  check_target exp_resp.json;
+  Alcotest.(check string) "attempt id" export_id (member "export_id" exp_resp.json |> text);
+  Alcotest.(check int) "rendered revision" 0 (member "draft_revision" exp_resp.json |> int_of);
   let att_id = member "attachment" exp_resp.json |> member "id" |> text in
+  Alcotest.(check string) "export record identifies the file" att_id
+    (member "export" exp_resp.json |> member "attachment" |> text);
   Alcotest.(check int) "exports array has 1 record" 1
     (member "exports" exp_resp.json |> list_of |> List.length);
   let read_full =
@@ -567,7 +587,13 @@ let test_export_route_lifecycle_and_errors () =
          p.topic = `Artifact_draft && p.scope = `Artifact artifact.id)
       !events
   in
-  Alcotest.(check bool) "export triggers Artifact_draft SSE invalidation" true has_sse
+  Alcotest.(check bool) "export triggers Artifact_draft SSE invalidation" true has_sse;
+  let legacy = render [] in
+  Alcotest.(check bool) "unconditional export supported" true (legacy.status = `Created);
+  check_target legacy.json;
+  Alcotest.(check bool) "cannot inherit prior attempt from the same content" false
+    (List.mem_assoc "export_id" (Yojson.Safe.Util.to_assoc legacy.json));
+  Alcotest.(check int) "both exports recorded" 2 (member "exports" legacy.json |> list_of |> List.length)
 
 let test_import_route_docx_pdf_and_normalization () =
   Eio_main.run @@ fun env ->

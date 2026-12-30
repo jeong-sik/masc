@@ -533,7 +533,7 @@ let export_draft ?runner ~config ~actor ~artifact_id ~body () =
     | Ok json ->
       let parsed =
         let* fields =
-          exact_fields [ "format"; "target"; "draft_revision" ] json
+          exact_fields [ "format"; "target"; "draft_revision"; "export_id" ] json
         in
         let* format =
           match List.assoc_opt "format" fields with
@@ -563,30 +563,44 @@ let export_draft ?runner ~config ~actor ~artifact_id ~body () =
             Ok (Some n)
           | Some _ -> Error "draft_revision must be a non-negative integer"
         in
-        Ok (format, expected_generation, draft_revision)
+         let* export_id =
+           match List.assoc_opt "export_id" fields with
+           | None -> Ok None
+           | Some (`String raw) ->
+             let* id = Draft_block.Draft_request_id.of_field "export_id" raw in
+             Ok (Some id)
+           | Some _ -> Error "export_id must be a canonical lowercase UUIDv7"
+         in
+         Ok (format, expected_generation, draft_revision, export_id)
       in
       (match parsed with
        | Error msg ->
          refusal Server_refusal.Code.(Draft Invalid_draft_export) msg
-       | Ok (format, expected_generation, draft_revision) ->
+       | Ok (format, expected_generation, draft_revision, export_id) ->
          (* Runs directly on the Eio request fiber because Document_renderer
             uses Eio synchronization and Process_eio subprocess execution. *)
          match
            Store.export_draft ?runner ?expected_generation ?draft_revision
              ~base_path:config.Workspace.base_path ~actor ~artifact_id ~format ()
          with
-         | Store.Exported { format; draft_revision; attachment; record; exports } ->
-           { status = `Created
-           ; json =
-               `Assoc
-                 [ "status", `String "exported"
-                 ; "format", `String (Export_format.to_string format)
-                 ; "draft_revision", `Int draft_revision
-                 ; "attachment", Attachment_store.meta_to_wire_json attachment
-                 ; "export", Draft.export_record_to_json record
-                 ; "exports", `List (List.map Draft.export_record_to_json exports)
-                 ]
-           }
+         | Store.Exported { target; format; draft_revision; attachment; record; exports } ->
+           let fields =
+             [ "status", `String "exported"
+             ; "target", Draft.target_to_json target
+             ; "format", `String (Export_format.to_string format)
+             ; "draft_revision", `Int draft_revision
+             ; "attachment", Attachment_store.meta_to_wire_json attachment
+             ; "export", Draft.export_record_to_json record
+             ; "exports", `List (List.map Draft.export_record_to_json exports)
+             ]
+           in
+           let fields =
+             match export_id with
+             | None -> fields
+             | Some id ->
+               ("export_id", `String (Draft_block.Draft_request_id.to_string id)) :: fields
+           in
+           { status = `Created; json = `Assoc fields }
          | Store.No_table ->
            refusal Server_refusal.Code.(Draft No_table)
              "draft contains no tables to export as xlsx"

@@ -1025,7 +1025,9 @@ let test_export_prechecks_media_and_ledger () =
         ~expected_generation:view.draft.target.generation
         ~artifact_id:art.id ~format:Export_format.Docx ()
     with
-    | Store.Exported { format; draft_revision; attachment; record; exports } ->
+    | Store.Exported { target; format; draft_revision; attachment; record; exports } ->
+      Alcotest.(check bool) "renderer and ledger use the opened generation" true
+        (Draft.equal_target view.draft.target target);
       Alcotest.(check bool) "format docx" true (format = Export_format.Docx);
       Alcotest.(check int) "draft revision 0" 0 draft_revision;
       Alcotest.(check string) "durable retention" "durable"

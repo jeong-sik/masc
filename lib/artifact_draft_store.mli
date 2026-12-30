@@ -228,7 +228,8 @@ val publish :
 
 type export_result =
   | Exported of
-      { format : Export_format.t
+      { target : Artifact_draft.target
+      ; format : Export_format.t
       ; draft_revision : int
       ; attachment : Attachment_store.meta
       ; record : Artifact_draft.export_record
@@ -263,7 +264,9 @@ val export_draft :
       [Unsupported_hwpx_export] rather than dropping content silently.
 
     Verified output bytes are stored as a new [Durable] attachment and recorded
-    in the draft JSONL ledger via [Exported], triggering SSE invalidation. *)
+    in the draft JSONL ledger via [Exported], triggering SSE invalidation.
+    The result names the exact draft generation used by the renderer and
+    rechecked at append time, even when the caller omitted a precondition. *)
 
 val validate_all_files :
   base_path:string -> ((string * (unit, string) result) list, string) result

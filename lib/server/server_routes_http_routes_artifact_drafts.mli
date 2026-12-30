@@ -67,6 +67,9 @@ val export_draft :
   body:string ->
   unit ->
   response
+(** An optional [export_id] (canonical UUIDv7) correlates one render attempt
+    with the committed result. It does not deduplicate repeated submissions.
+    The returned [target] comes from the snapshot used to render the file. *)
 
 val import_draft :
   ?runner:Document_renderer.runner ->

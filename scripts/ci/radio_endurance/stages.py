@@ -35,6 +35,7 @@ class Example(DailyTests):
         assert first["revision"]==2
         g2=deliver(first,.125)
         self.clock.advance(.25)
+        made=self.clock()
         final=desk.redispatch("host-a",sid,2,first["delivery"]["delivery_id"])
         g3=deliver(final,.25)
         delivered=self.clock()
@@ -76,15 +77,15 @@ class Example(DailyTests):
         html=(self.output/"index.html").read_bytes()
         assert all(n.encode() not in html for n in [sid,g1,g2,g3,"EARLY-VERSION-NEVER-ON-AIR"])
         (out/(tag+".html")).write_bytes(html)
-        delta=[delivered-submitted,queued-delivered,began-queued]
+        delta=[made-submitted,delivered-made,queued-delivered,began-queued]
         data=dict(version=tag,receipts=3,first_version=1,final=2,private=True,changes=db.total_changes-previous,
-                  measured_seconds=delta,submitted=submitted,delivery=delivered,queued=queued,began=began,rows=sheet[1:],checks={})
-        self.assertEqual(delta,[.625,2.25,4.625])
+                  measured_seconds=delta,submitted=submitted,created=made,delivery=delivered,queued=queued,began=began,rows=sheet[1:],checks={})
+        self.assertEqual(delta,[.375,.25,2.25,4.625])
         if tag=="before":
             self.assertEqual(len(sheet[1]),8)
         else:
             self.assertEqual([float(v) for v in sheet[1][8:]],[2,*delta])
-            self.assertEqual(sheet[2][8:],["","","",""])
+            self.assertEqual(sheet[2][8:],["","","","",""])
             self.assertEqual(sum(map(float,sheet[1][9:])),began-submitted)
             def probe(case,sql,args,want):
                 db.execute("SAVEPOINT change")
@@ -100,8 +101,8 @@ class Example(DailyTests):
                 finally:
                     db.execute("ROLLBACK TO change")
                     db.execute("RELEASE change")
-            partial=(2,None,None,4.625)
-            absent=(None,)*4
+            partial=(2,None,None,None,4.625)
+            absent=(None,)*5
             for key,expression in [
                 ("late","delivered_at=delivered_at+5"),
                 ("withdrawn","receipt_id='superseded'"),("failed","terminal_error='test'"),
@@ -117,7 +118,7 @@ class Example(DailyTests):
             probe("other_voice","UPDATE segments SET speaker='host-b' WHERE id=?",(vid,),absent)
             probe("clock_back","UPDATE segments SET created_at=started_at+1 WHERE id=?",(vid,),absent)
             probe("later_submission","UPDATE radio_script_versions SET submitted_at=reviewed_at+1 WHERE script_id=? AND revision=2",(sid,),absent)
-            probe("stopped_wait","UPDATE segments SET started_at=created_at WHERE id=?",(vid,),(2,.625,2.25,0.0))
+            probe("stopped_wait","UPDATE segments SET started_at=created_at WHERE id=?",(vid,),(2,.375,.25,2.25,0.0))
         print(json.dumps(data,ensure_ascii=False))
         (out/(tag+".json")).write_text(json.dumps(data,indent=2,ensure_ascii=False))
 if not unittest.TextTestRunner(verbosity=2).run(Example()).wasSuccessful():sys.exit(1)

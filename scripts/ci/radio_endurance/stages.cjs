@@ -29,7 +29,19 @@ async function open(browser,width,archive){
    assert.ok(!book.body.includes("EARLY-VERSION")&&!book.body.includes("webhook:"))
    assert.ok(!book.hints.some(h=>h.includes('1판')))
    await page.screenshot({fullPage:true,path:path.join(out,"daily-"+(archive?"zip":"today")+"-"+width+".png")})
-   await page.locator('#expand').click();assert.equal(await active.evaluate(c=>c.open),false)
+   await page.evaluate(()=>{
+     window.taps=[]
+     for(let type of ["pointerdown","pointerup","click","toggle","focusin","focusout","input","change"]){
+        window.addEventListener(type,e=>window.taps.push({type,target:e.target.id||e.target.tagName,scrollY,open:Array.from(document.querySelectorAll('[data-card=spoken]:not([hidden])')).map(el=>el.open)}),true)
+     }
+   })
+   await page.locator('#expand').click()
+   const folded=await page.waitForFunction(()=>[...document.querySelectorAll('[data-card=spoken]')].filter(x=>!x.hidden).every(x=>!x.open),null,{timeout:1600}).then(()=>true,()=>false)
+   const events=await page.evaluate(()=>window.taps)
+   fs.writeFileSync(path.join(out,"touch-"+width+"-"+archive+".json"),JSON.stringify(events,null,2))
+   if(!folded)await page.screenshot({path:path.join(out,"unfolded-"+width+".png")})
+   assert.ok(folded,JSON.stringify(events))
+   assert.equal(await active.evaluate(c=>c.open),false)
    await page.locator("#clear").click();assert.equal(await active.count(),2)
    await page.locator("#where").selectOption("lounge")
    assert.equal(await active.count(),0)

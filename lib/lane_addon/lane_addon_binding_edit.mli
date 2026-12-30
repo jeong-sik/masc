@@ -108,7 +108,8 @@ val request_of_json : Yojson.Safe.t -> (request, refusal) result
     [{"kind": "set_operator_authority", "operator_authority"}] for
     [Set_operator_authority]. Webhook [fields] additionally allow flat
     string-valued JSON objects such as [identity]. The [deliver_when] table
-    follows {!Lane_webhook_condition.parse}, including integer comparisons. *)
+    follows {!Lane_webhook_condition.parse}, including string choices,
+    booleans and integer comparisons. *)
 
 val edit : string -> change -> (string, refusal) result
 (** The text with the change applied. The form of the text is judged before

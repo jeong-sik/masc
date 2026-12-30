@@ -155,7 +155,10 @@ let test_delivery_condition () = with_declaration (fun ~base_path ~packages:_ ~d
      "not a pointer", inbound_raw, `Assoc ["review.state",`String "x"];
      "bad escape", inbound_raw, `Assoc ["/a~2",`String "x"];
      "repeated pointer", inbound_raw, `Assoc ["/a",`String "x";"/a",`String "y"];
-     "not a string", inbound_raw, `Assoc ["/draft",`Bool false];
+     "a bare integer", inbound_raw, `Assoc ["/draft",`Int 0];
+     "no alternatives", inbound_raw, `Assoc ["/action",`List []];
+     "mixed alternatives", inbound_raw, `Assoc ["/action",`List [`String "open";`Bool false]];
+     "repeated alternative", inbound_raw, `Assoc ["/action",`List [`String "open";`String "open"]];
      "outbound", outbound_raw, review])
 
 let test_integer_condition () =

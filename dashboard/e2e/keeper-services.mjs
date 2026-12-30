@@ -95,14 +95,14 @@ export async function checkKeeperServices({ page, origin, size, capture }) {
   await capture(page, size + '-keeper-service-app')
 
   for (const section of ['connections', 'secrets']) {
-    await page.getByTestId(`keeper-l2-${section}`).click()
+    await page.getByTestId(`keeper-l2-${section}`).filter({ visible: true }).click()
     await page.locator('.kp-config-connections:not(.kp-services) .kp-card').first().waitFor()
     await capture(page, `${size}-keeper-${section}`)
   }
   // A change that the server refuses is told over the list too, where the service is out of sight on a phone.
   await page.route(url => url.origin === origin && url.pathname === `/api/v1/keepers/${keeper}/identity-switch`,
     route => route.fulfill({ status: 400, json: { error: { message: 'Linear is busy' } } }))
-  await page.getByTestId('keeper-l2-services').click()
+  await page.getByTestId('keeper-l2-services').filter({ visible: true }).click()
   // The one that was looked at last is still open, and on a phone its list comes first.
   if (phone) await linear.waitFor()
   else await detail.getByRole('group', { name: 'Notion' }).waitFor()

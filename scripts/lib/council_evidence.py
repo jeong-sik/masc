@@ -340,6 +340,16 @@ def terminal_reason(reason: object) -> str:
             raise ValueError("Invalid terminal reason without execution evidence")
 
 
+def step_reference(reference: object) -> tuple[str, str]:
+    match reference:
+        case ["Panel_seat", name]:
+            return utility_id(name), "panel"
+        case ["Judge_seat", ["Comparison", name]]:
+            return utility_id(name), "judges"
+        case _:
+            raise ValueError("Invalid model step reference")
+
+
 def public_output(evidence: dict, *, port: str) -> dict:
     """Resolve the designated results or the public reason the run was blocked."""
     require(evidence.keys() <= {"question", "panel", "judges", "output", "panel_usage", "judge_usage",
@@ -355,14 +365,7 @@ def public_output(evidence: dict, *, port: str) -> dict:
             observed[name] = group, answer
 
     def lookup(reference: object) -> tuple[str, str, dict | None]:
-        match reference:
-            case ["Panel_seat", source]:
-                expected = "panel"
-            case ["Judge_seat", ["Comparison", source]]:
-                expected = "judges"
-            case _:
-                raise ValueError("Invalid panel output reference")
-        name = utility_id(source)
+        name, expected = step_reference(reference)
         found = observed.get(name)
         if found is None or found[0] != expected:
             raise ValueError("Unconfirmed panel output for " + name)
@@ -436,11 +439,17 @@ class PanelResult:
             routes = self.evidence["seat_routes"]
             require(isinstance(routes, list), "Expected seat routes")
             entries = []
+            known = {(observation(group, row)[0], group)
+                     for group in ("panel", "judges") for row in self.evidence[group]}
             for route in routes:
+                name, group = step_reference(route["seat"])
+                require((name, group) in known, "Missing or duplicate step for this route")
+                known.remove((name, group))
                 require(isinstance(route["failed_attempts"], list), "Expected seat attempts")
                 if route.get("answered_by") is not None:
                     nonempty(route["answered_by"])
-                entries.append({"order": nonempty(route["route"]), "answered_by": route.get("answered_by"),
+                entries.append({"id": name, "kind": "model" if group == "panel" else "compare",
+                                "order": nonempty(route["route"]), "answered_by": route.get("answered_by"),
                                 "failed_attempts": len(route["failed_attempts"])})
             report["routes"] = entries
         except (KeyError, TypeError, ValueError):

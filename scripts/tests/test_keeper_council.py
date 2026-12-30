@@ -692,6 +692,24 @@ class CouncilTest(unittest.TestCase):
         fixture(path, record)
         self.assertEqual(case.close(verdict())["panel_receipt"]["state"], "emitted")
 
+    def test_shared_order_does_not_hide_or_assign_step_identity(self) -> None:
+        case = self.prepare()
+        case.publish(case.digest)
+        route = {"route": "shared", "answered_by": "runtime", "failed_attempts": []}
+        reader = {**route, "seat": ["Panel_seat", "reader"]}
+        analyst = {**route, "seat": ["Judge_seat", ["Comparison", "analysis"]]}
+        self.server.finish(observations={"seat_routes": [analyst, reader]})
+        result = case.status()["panel"]
+        self.assertEqual([(item["id"], item["kind"], item["order"]) for item in result["routes"]],
+                         [("analysis", "compare", "shared"), ("reader", "model", "shared")])
+        for routes in ([reader, reader], [{**route, "seat": ["Panel_seat", "analysis"]}], [route]):
+            with self.subTest(routes=routes):
+                self.server.finish(observations={"seat_routes": routes})
+                result = case.status()["panel"]
+                self.assertEqual(result["answer"], "hold")
+                self.assertIsNone(result["routes"])
+                self.assertIn("routes_issue", result)
+
     def test_optional_statistics_cannot_block_or_undo_a_proven_closure(self) -> None:
         case = self.prepare()
         case.publish(case.digest)

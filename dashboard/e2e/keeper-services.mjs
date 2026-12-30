@@ -36,8 +36,8 @@ const otherReads = {
   '/api/v1/auth/keepers/slack-guests': {
     owner: { state: 'active', team_id: 'T0EXAMPLE', slack_user_id: 'U0OWNER' },
     grants: [
-      { grant_id: 'guest-1', team_id: 'T0EXAMPLE', slack_user_id: 'U0GUEST1', display_name: '김손님', let_in_at_ms: 1_798_000_000_000, revocation_pending: false },
-      { grant_id: 'guest-2', team_id: 'T0PARTNER', slack_user_id: 'U0GUEST2', display_name: null, let_in_at_ms: 1_798_100_000_000, revocation_pending: false },
+      { grant_id: 'guest-1', team_id: 'T0EXAMPLE', slack_user_id: 'U0GUEST0001', display_name: '김손님', let_in_at_ms: 1_798_000_000_000, revocation_pending: false },
+      { grant_id: 'guest-2', team_id: 'T0PARTNER01', slack_user_id: 'U0GUEST0002', display_name: null, let_in_at_ms: 1_798_100_000_000, revocation_pending: false },
     ],
     invitations: [],
     guest_path: {
@@ -48,8 +48,8 @@ const otherReads = {
   '/api/v1/auth/keepers/slack-profiles': {
     profiles: [
       profile('U0OWNER', 'mina', '이주인', 'mina.lee'),
-      profile('U0GUEST1', '김손님', '김손님', 'guest.kim'),
-      profile('U0GUEST2', 'sam', 'Sam Partner', 'sam', { team_id: 'T0PARTNER' }),
+      profile('U0GUEST0001', '김손님', '김손님', 'guest.kim'),
+      profile('U0GUEST0002', 'sam', 'Sam Partner', 'sam', { team_id: 'T0PARTNER01' }),
       profile('U0ROBOT', 'release-bot', 'Release Bot', 'release_bot', { bot: true }),
     ],
   },

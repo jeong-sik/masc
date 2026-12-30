@@ -10,20 +10,39 @@ def digest(file):
     with file.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
 def write(name,doc):
     (out/name).write_text(json.dumps(doc,ensure_ascii=False,indent=2,allow_nan=False)+"\n")
-audio=out.parent/"blind.wav"
+audio=out/("blind-"+(tap or "air")+".wav")
 subprocess.run(["ffmpeg","-nostdin","-loglevel","error","-xerror","-threads","1","-filter_threads","1",
     "-i",str(recording),"-map","0:a:0","-map_metadata","-1","-ac","1","-ar","16000","-c:a","pcm_s16le",str(audio)],check=True)
 checks={}
 for model in ["small","large-v3-turbo-q5_0"]:
     weights=models/("ggml-"+model+".bin")
     command=[str(cli),"-m",str(weights),"-f",str(audio),"-l","ko","-t","3","-ng","-nf","-bs","5","-oj","-of",str(out/model)]
-    t=time.monotonic()
-    answer=subprocess.run(command,text=True,capture_output=True,timeout=320)
-    wall=round(time.monotonic()-t,3)
-    (out/(model+".log")).write_text(answer.stderr)
-    answer.check_returncode()
-    result=json.loads((out/(model+".json")).read_text())
-    checks[model]=dict(model_sha256=digest(weights),wall_s=wall,text="".join(q["text"] for q in result["transcription"]).strip())
+    prior_id=os.environ.get("PRIOR_RECEIPT","")
+    prior=Path(os.environ["RUNNER_TEMP"])/"earlier"
+    if mobile:prior/=str(tap)
+    prior_report=prior/"recognition.json"
+    if prior_id and prior_report.exists():
+        original=json.loads(prior_report.read_text())
+        assert str(original["viewer"])==os.environ["AIR_RUN"] and original["source"]==os.environ["SOURCE"]
+        assert original["recording_sha256"]==digest(recording) and original["wav_sha256"]==digest(audio)
+        assert original["recognizer"]==os.environ["ASR_VERSION"] and original["weights"]==os.environ["WEIGHTS"]
+        assert original["models"][model]["model_sha256"]==digest(weights)
+        for suffix in (".log",".json"):
+            item=model+suffix
+            (out/item).write_bytes((prior/item).read_bytes())
+        result=json.loads((out/(model+".json")).read_text())
+        assert original["models"][model]["text"]=="".join(q["text"] for q in result["transcription"]).strip()
+        wall=original["models"][model]["wall_s"]
+        reused=prior_id
+    else:
+        reused=None
+        t=time.monotonic()
+        answer=subprocess.run(command,text=True,capture_output=True,timeout=525)
+        wall=round(time.monotonic()-t,3)
+        (out/(model+".log")).write_text(answer.stderr)
+        answer.check_returncode()
+        result=json.loads((out/(model+".json")).read_text())
+    checks[model]=dict(reused=reused,model_sha256=digest(weights),wall_s=wall,text="".join(q["text"] for q in result["transcription"]).strip())
     print(model,wall,checks[model]["text"],flush=True)
 cue=json.loads((root/"cues.json").read_text())
 evidence=(json.loads((root/"output-comparison.json").read_text())["summary"] if tap=="device" else

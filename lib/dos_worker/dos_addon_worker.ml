@@ -252,7 +252,8 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
       | Error error -> lane_failure error
       | Ok observation ->
           response (Machine.of_lane ~base_path ~tool_name ~start_time
-            ~extra:([Machine.core_field] @ pad observation @ ints) (Ok observation))
+            ~extra:([Machine.core_field] @ pad observation @ Machine.asked_files arguments observation @ ints)
+            (Ok observation))
     else
     match Machine.capture_png () with
     | Error (Machine.Lane error) -> lane_failure error
@@ -261,7 +262,8 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
     | Ok {observation; width; height; png} ->
         response ~extra_content:[png_content png]
           (Machine.of_lane ~with_picture:true ~base_path ~tool_name ~start_time
-            ~extra:(Machine.png_fields ~width ~height ~png @ [Machine.core_field] @ pad observation @ ints) (Ok observation)) in
+            ~extra:(Machine.png_fields ~width ~height ~png @ [Machine.core_field] @ pad observation
+              @ Machine.asked_files arguments observation @ ints) (Ok observation)) in
   let schemas = schemas () in
   let server = Server.create ~name:"masc-dos-addon" ~version:Build_version.current () in
   let server = List.fold_left (fun server (tool, (schema : Masc_domain.tool_schema)) ->

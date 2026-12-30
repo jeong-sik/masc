@@ -57,6 +57,16 @@ val selected_ids : batch -> (string * Workspace_memory_ledger.pending_fact) list
 val other_sources : batch -> int
 (** Distinct source identities shown in addition to the subjects. *)
 
+val reduce_evidence
+  :  render:(Yojson.Safe.t -> (string, string) result)
+  -> ledger:Workspace_memory_ledger.t
+  -> batch
+  -> (batch option, error) result
+(** After a pre-dispatch input overflow, keep the higher ranked half
+    of a single subject's optional sources. Omission counts accumulate.
+    The subject, previous claim links and search provenance survive.
+    No new lookup. [None] for several subjects or no remaining sources. *)
+
 val claim_ids : batch -> (string * string) list
 (** [(request-local id, claim_id)] for every claim the request shows. *)
 

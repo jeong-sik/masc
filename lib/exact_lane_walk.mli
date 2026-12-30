@@ -78,6 +78,10 @@ type standing =
           ([rests]). *)
   | Not_every_slot_resting
 
+val standing : rests:('failure -> bool) -> ('slot, 'failure) ruled_out list -> standing
+(** The same standing that [walk] reports on exhaustion. When a lane fits
+    inputs before sending, evaluate the final outcome of each slot once. *)
+
 (** [passed] lists every slot the walk passed, in the order it passed them.
     An exhausted walk ruled out every slot: a busy one stays in the walk until
     it is called or held. *)

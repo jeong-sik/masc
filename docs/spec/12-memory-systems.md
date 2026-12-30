@@ -524,6 +524,25 @@ output reservation and the provider's own refusal. Failed measurement
 alone cannot set the subject aside. A caller imposing a hard byte frame
 still receives a refusal from `Workspace_memory_request.prepare`.
 
+If no slot answers a single-subject classification with optional
+neighbors, a slot that Exact rejected for excess input **before**
+generation dispatch can still admit a shorter prompt. Keep the higher
+ranked half of those neighbors, rounding down. Rebuild the request-local
+references and repeat admission only for the unsent slots with that
+specific outcome. Each reduction strictly decreases the number of
+neighbors. The first fit can omit more than necessary. The subject and
+its previous claims are never shortened. The original authority and
+commit checks cover all the measurements. Only the accepted frame
+contributes omissions to the pass.
+
+Every slot contributes one final outcome to narrowing. An excess at
+zero neighbors is a size refusal. A missing measurement after an
+earlier excess leaves the slot unanswered. A provider refusal after
+dispatch (including HTTP 413) stands, as do client outcomes, output
+limits and timeouts. None authorize a second generation. This extends
+input fitting at the boundary left open in §11 of the
+[Curator narrowing RFC](../rfc/RFC-curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside.md).
+
 Only a complete plan for the requested IDs can expand the search. If the
 search template is unavailable or the lane cannot supply a valid plan,
 the host looks up the original at the standard

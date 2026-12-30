@@ -23,16 +23,28 @@ let words = function
     Some { matching; short }
 ;;
 
-(* As a plain [LEFT JOIN (SELECT ... MATCH ...)] SQLite 3.53/3.54 plans
-   [SCAN m] then [SCAN <table> ... =M LEFT-JOIN]: it pushes [rowid = ?] into
-   FTS5 and runs the whole MATCH again for every outer row, so one query costs
-   rows times one full-text search (#57194). MATERIALIZED runs it once into an
-   ephemeral table (https://sqlite.org/lang_with.html §4, SQLite 3.35.0+; masc
-   already needs 3.37.0+ for its STRICT tables). *)
-let matched_once ~table ~match_param =
-  Printf.sprintf
-    "WITH f AS MATERIALIZED (SELECT rowid, bm25(%s) AS score FROM %s WHERE %s MATCH ?%d) "
-    table table table match_param
+(* Materialize MATCH once (#57194). A LEFT JOIN can still scan its entire
+   result for each document. Visit scores first, looking up each hit by
+   rowid, then include the disjoint complement via SQLite's IN index.
+   FTS5 rowids are unique and non-null. Keep the two reads in one statement
+   so they see the same documents. *)
+let scored_documents ~table ~select words =
+  match words.matching with
+  | None -> select ^ ", NULL FROM " ^ table, []
+  | Some expression ->
+    let needs_hits = if words.short = [] then "EXISTS (SELECT 1 FROM f) AND " else "" in
+    let matched =
+      Printf.sprintf
+        "WITH f AS MATERIALIZED (SELECT rowid, bm25(%s) AS score FROM %s WHERE %s MATCH ?1) "
+        table table table
+    in
+    let rowid = table ^ ".rowid" in
+    let sql =
+      matched ^ select ^ ", f.score FROM f CROSS JOIN " ^ table ^ " ON " ^ rowid ^ " = f.rowid"
+      ^ " UNION ALL " ^ select ^ ", NULL FROM " ^ table ^ " WHERE " ^ needs_hits
+      ^ rowid ^ " NOT IN (SELECT rowid FROM f)"
+    in
+    sql, [ Sqlite3.Data.TEXT expression ]
 ;;
 
 let full_text_score statement column =

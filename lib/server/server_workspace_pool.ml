@@ -84,8 +84,25 @@ let operation_json op : Yojson.Safe.t =
     ; "phase", `String phase; "progress", Worker.progress_json op.progress ]
 ;;
 
+let worker_memory_json (choice : Pool.selection) =
+  let size memory declared =
+    `Assoc
+      [ "mib", `Int (Keeper_microvm_guest_size.memory_mib memory)
+      ; "linux_mib", `Int Env_config_sandbox.Runtime.firecracker_worker_linux_mib
+      ; "declared", `Bool declared ]
+  in
+  match choice.worker_memory with
+  | Ok (Declared memory) -> size memory true
+  | Ok (For_a_new_worker memory) -> size memory false
+  | Error detail -> `Assoc [ "error", `String detail ]
+;;
+
+(* The review shows the size it would apply, so another size needs another
+   review. *)
 let revision t selection =
-  Server_dashboard_http_v2_envelope.sha256_hex (t.nonce ^ Pool.revision selection)
+  Server_dashboard_http_v2_envelope.sha256_hex
+    (String.concat "\000"
+       [ t.nonce; Pool.revision selection; Yojson.Safe.to_string (worker_memory_json selection) ])
 ;;
 
 (* A setup confirmation is consumed even by a read-only guest check.
@@ -203,6 +220,7 @@ let observe ?(refresh = false) t =
             | Operator_pool name -> `String name
             | Managed_pool _ -> `String Config.workspace_pool_name
             | No_pool -> `Null)
+        ; "worker_memory", worker_memory_json choice
         ; "source", source; "revision", `String version
         ; "terminal_revision", `String (terminal_revision t choice)
         ; "server_started_at", `Float Server_routes_http_runtime_health_helpers.server_start_time

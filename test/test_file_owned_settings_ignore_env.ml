@@ -195,6 +195,7 @@ let file_owned_keys =
   ; "board.flusher_inbox_capacity"
   ; "sandbox.microvm_memory"
   ; "sandbox.microvm_cpus"
+  ; "sandbox.firecracker_worker_memory"
   ; "sandbox.microvm_dns"
   ; "sandbox.pids_limit"
   ; "sandbox.nofile_limit"
@@ -240,6 +241,7 @@ let file_owned_keys =
 let store_only_names =
   [ "MASC_KEEPER_MICROVM_MEMORY"
   ; "MASC_KEEPER_MICROVM_CPUS"
+  ; "MASC_FIRECRACKER_WORKER_MEMORY"
   ; Env_config_keeper.KeeperKeepalive.turn_tick_sec_env
   ; Env_config_runtime.Lane_addon_control.store_name
   ]
@@ -457,6 +459,7 @@ let refused_meanings =
         "[autonomous]\nwake_prompt = \"%s\"\n"
         (String.make (Env_config_keeper.KeeperAutonomous.max_wake_prompt_bytes + 1) 'a') )
   ; "sandbox.microvm_memory", "[sandbox]\nmicrovm_memory = \"8\"\n"
+  ; "sandbox.firecracker_worker_memory", "[sandbox]\nfirecracker_worker_memory = \"1g\"\n"
   ; "heartbeat.turn_tick_sec", "[heartbeat]\nturn_tick_sec = \"0\"\n"
   ; "sandbox.microvm_dns", "[sandbox]\nmicrovm_dns = \"127.0.0.1\"\n"
   ; "web_search.provider_order", "[web_search]\nprovider_order = \"auto\"\n"

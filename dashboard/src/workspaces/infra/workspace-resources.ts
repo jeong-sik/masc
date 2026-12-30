@@ -109,6 +109,7 @@ export const measurementHint = {
   timeout: '시간 안에 워커 응답을 받지 못했습니다. 상태 확인을 눌러 다시 측정하세요.',
   ssh: 'SSH 연결이나 측정기 실행에 실패했습니다. 호스트 키와 워커 서비스를 확인하세요.',
   sample: '워커의 설정 또는 측정값을 확인할 수 없습니다.',
+  service: '작업 공간 서비스가 중지됐습니다. 실행 점검으로 서비스를 다시 시작할 수 있습니다.',
 } satisfies Record<MeasurementFailure, string>
 
 export function hostNotice(view: PoolView): string | null {

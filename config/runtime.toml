@@ -308,6 +308,13 @@ microvm_memory = "2048m"
 # CPUs a Keeper's microVM guest boots with when the Keeper names none, 1 or
 # more.
 microvm_cpus = 4
+# Memory of the Linux worker MASC sets up on a Mac for Firecracker guests: a
+# whole number followed by m or g, 2g or more. Linux keeps 1 GiB and the two
+# guests split the rest. A worker that exists follows a value written here at
+# the next run check on the Sandboxes screen, or when the server starts it.
+# Remove the line to leave that worker as it is. Written in MiB, as the
+# settings surface shows the size in effect; 3072m is 3 GiB.
+firecracker_worker_memory = "3072m"
 # Container-side root under which Keeper playground bundles are mounted:
 # <base_path>/.masc/playground/<keeper>/ on the host is
 # <docker_playground_root>/<keeper>/ inside the container.

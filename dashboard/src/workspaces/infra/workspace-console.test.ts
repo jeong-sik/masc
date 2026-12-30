@@ -9,6 +9,7 @@ import type { PoolView } from './workspace-pool'
 
 const preflight: PoolView = {
   selection: 'empty', endpoint: null, revision: 'initial', source: 'abc/clean',
+  worker_memory: { mib: 3072, linux_mib: 1024, declared: false },
   operation: null, worker: { state: 'empty', local_shim: true },
   refreshing: false, observed_at: 1788504000,
 }
@@ -113,6 +114,46 @@ describe('Firecracker setup in the workspace', () => {
     await click('기본 배정 끄기')
     await click('자동 배정만 끄기')
     await waitFor(() => expect(writes).toEqual([{ action: 'disable', revision: 'installed' }]))
+  })
+
+  it('offers the run check when the managed worker service is stopped', async () => {
+    view = { ...installed, worker: { state: 'unavailable', reason: 'service' } }
+    render(surface(0))
+    await click('실행 점검')
+    expect(writes).toEqual([])
+    expect(screen.getByRole('group', { name: '적용 내용 확인' })).toBeTruthy()
+  })
+
+  it('offers a declared worker size through the run check and leaves an undeclared one alone', async () => {
+    if (installed.worker?.state !== 'running') throw new Error('fixture')
+    const running = installed.worker
+    const four = { mib: 4096, linux_mib: 1024 }
+    view = { ...installed, worker_memory: { ...four, declared: false } }
+    const ui = render(surface(0))
+    await button('실행 점검')
+    expect(screen.queryByText(/설정대로면/)).toBeNull()
+    view = { ...installed, worker_memory: { ...four, declared: true } }
+    ui.rerender(surface(1))
+    expect((await screen.findByText(/설정대로면/)).textContent).toContain('4.0 GiB')
+    await click('실행 점검')
+    expect((await screen.findByRole('group', { name: '적용 내용 확인' })).textContent).toContain('4.0 GiB')
+    expect(writes).toEqual([])
+    // The worker has the size, and its guests still have an earlier build's split.
+    const resized = { ...running, memory: 4 * 2 ** 30 }
+    view = { ...installed, revision: 'resized', worker: resized, worker_memory: { ...four, declared: true } }
+    ui.rerender(surface(2))
+    await waitFor(() => expect(screen.getByText(/설정대로면/).textContent).toContain('1.5 GiB'))
+    view = { ...view, revision: 'split', worker: { ...resized,
+      usage: { ...running.usage, max_memory_mib: 3072, guest_memory_mib: 1536 } } }
+    ui.rerender(surface(3))
+    await waitFor(() => expect(screen.queryByText(/설정대로면/)).toBeNull())
+  })
+
+  it('names a size it cannot read and keeps the other actions', async () => {
+    view = { ...installed, worker_memory: { error: 'sandbox.firecracker_worker_memory: "1g" is too small' } }
+    render(surface(0))
+    expect((await screen.findByRole('alert')).textContent).toContain('"1g" is too small')
+    await button('기본 배정 끄기')
   })
 
   it('blocks changes and does not report an empty worker when the resource sample is inconsistent', async () => {

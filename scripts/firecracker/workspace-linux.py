@@ -23,6 +23,8 @@ HOME = Path("/home") / USER
 SERVICE = Path("/etc/systemd/system/masc-pool.service")
 STATE = HOME / "state"
 READY_SECONDS = 30
+# What Linux and the workspace service keep for themselves. Guests split the rest.
+LINUX_MIB = 1024
 PATH = f"{ROOT}:/usr/sbin:/usr/bin:/sbin:/bin"
 ASSETS = ("kernel", "firecracker", "worker.pyz", "shim", "workspace-image.py", "masc-init", "build-rootfs.sh")
 
@@ -89,8 +91,18 @@ def identities(bundle):
     return key, source
 
 
-def prepare(bundle):
+def shares(memory_mib, guests):
+    """All guests together and one of them, in a worker of [memory_mib]."""
+    guest = (memory_mib - LINUX_MIB) // guests
+    if guest < 1:
+        raise ValueError("the worker has no memory left for guests")
+    return guest * guests, guest
+
+
+def prepare(bundle, memory_mib):
     key, source = identities(bundle)
+    cpus, guest_cpus = 2, 1
+    guests_mib, guest_mib = shares(memory_mib, cpus // guest_cpus)
     if not ROOT.exists():
         if SERVICE.exists() or HOME.exists():
             raise ValueError("another worker already exists")
@@ -139,13 +151,13 @@ keepers = []
 state_dir = "{STATE}"
 shim_path = "{HOME}/masc-exec-shim"
 shim_source = "{source}"
-max_cpus = 2
-max_memory_mib = 1024
+max_cpus = {cpus}
+max_memory_mib = {guests_mib}
 max_queued = 4
 [profiles.offline]
 image = "{reference}"
-cpus = 1
-memory_mib = 512
+cpus = {guest_cpus}
+memory_mib = {guest_mib}
 work_size = "2g"
 timeout_sec = 120
 [workspace_pool]
@@ -208,6 +220,25 @@ def replacement(before, previous, source, *, worker=False):
     if tomllib.loads(text) != cfg:
         raise ValueError("refusing unrelated service changes")
     return target, text.encode()
+
+
+def sized(before, memory_mib):
+    # An operator's split into CPUs stays. Only the two memory fields follow
+    # the size of the worker.
+    cfg = tomllib.loads(before.decode())
+    profile = cfg["profiles"]["offline"]
+    if cfg["worker_id"] != "masc-workspace" or cfg["workspace_pool"]["profile"] != "offline":
+        raise ValueError("workspace service settings changed")
+    guests_mib, guest_mib = shares(memory_mib, cfg["max_cpus"] // profile["cpus"])
+    text = before.decode()
+    for table, field, value in ((cfg, "max_memory_mib", guests_mib), (profile, "memory_mib", guest_mib)):
+        text, matches = re.subn(rf"^{field} = {table[field]}$", f"{field} = {value}", text, flags=re.M)
+        if matches != 1:
+            raise ValueError("unexpected managed service layout")
+        table[field] = value
+    if tomllib.loads(text) != cfg:
+        raise ValueError("refusing unrelated service changes")
+    return text.encode()
 
 
 def stage(path, shim, account):
@@ -380,18 +411,65 @@ def activate(config, before, after, account, source, *, service=None):
         raise
 
 
-def update_shim(bundle, *, worker=False):
-    key, source = identities(bundle)
-    previous = bundle.read("previous").decode("ascii")
-    shim = bundle.read("shim")
+def owned_account(key):
     account = pwd.getpwnam(USER)
     root = ROOT.lstat()
     if (not stat.S_ISDIR(root.st_mode) or root.st_uid != os.geteuid() or root.st_mode & 0o022
             or not account.pw_uid or not account.pw_gid or Path(account.pw_dir) != HOME
-            or protected(ROOT / "owner") != key.encode() or protected(SERVICE) != service_definition()
-            or shim[:6] != b"\x7fELF\x02\x01" or shim[18:20] != b"\xb7\x00"
+            or protected(ROOT / "owner") != key.encode() or protected(SERVICE) != service_definition()):
+        raise ValueError("unexpected worker owner or service")
+    return account
+
+
+def running_guests(account):
+    scope = md5(os.fsencode(STATE / "workspaces"), usedforsecurity=False).hexdigest()
+    return json.loads(worker_output(account, "list", "--workspace", scope, timeout=10))
+
+
+def open_service():
+    """Start the service unless it runs. An earlier change can have stopped after closing it."""
+    run("systemctl", "reset-failed", SERVICE.name)
+    run("systemctl", "start", SERVICE.name)
+    wait_ready()
+
+
+def close_resized(account, memory_mib):
+    """Give the next guests their part of [memory_mib] and leave the service closed.
+
+    The service must be open: only then has it settled what an interrupted
+    run left behind, so that an empty list means that no guest runs.
+    """
+    config = ROOT / "compute.toml"
+    before = protected(config)
+    after = sized(before, memory_mib)
+    if running_guests(account) != []:
+        raise ValueError("workspace busy")
+    drain()
+    if protected(config) != before:
+        raise ValueError("workspace settings changed during resize")
+    write_new(config, after, 0o644, refresh=True)
+
+
+def fit(account, memory_mib, *, keep):
+    """Split a worker of [memory_mib]. [keep] leaves any split the worker can hold."""
+    before = protected(ROOT / "compute.toml")
+    if keep:
+        fits = tomllib.loads(before.decode())["max_memory_mib"] <= memory_mib - LINUX_MIB
+    else:
+        fits = sized(before, memory_mib) == before
+    if not fits:
+        close_resized(account, memory_mib)
+        open_service()
+
+
+def update_shim(bundle, *, worker=False):
+    key, source = identities(bundle)
+    previous = bundle.read("previous").decode("ascii")
+    shim = bundle.read("shim")
+    account = owned_account(key)
+    if (shim[:6] != b"\x7fELF\x02\x01" or shim[18:20] != b"\xb7\x00"
             or set(re.findall(rb"MASC_SOURCE_IDENTITY=([^;]{1,160});", shim)) != {source.encode()}):
-        raise ValueError("unexpected worker owner, service or guest executable")
+        raise ValueError("unexpected guest executable")
     config = ROOT / "compute.toml"
     before = protected(config)
     target, after = replacement(before, previous, source, worker=worker)
@@ -403,12 +481,10 @@ def update_shim(bundle, *, worker=False):
                 or candidate_package == old_package):
             raise ValueError("workspace service changed before update")
         service = old_package, candidate_package
-    scope = md5(os.fsencode(STATE / "workspaces"), usedforsecurity=False).hexdigest()
     with tempfile.TemporaryDirectory(dir=ROOT) as directory:
         candidate = Path(directory) / "shim"
         stage(candidate, shim, account)
-        guests = worker_output(account, "list", "--workspace", scope, timeout=10)
-        if json.loads(guests) != [] or protected(config) != before:
+        if running_guests(account) != [] or protected(config) != before:
             raise ValueError("workspace busy or settings changed")
         candidate.replace(target)
         activate(config, before, after, account, source, service=service)
@@ -422,13 +498,21 @@ def main():
     os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
     os.umask(0o022)
     with ZipFile(BytesIO(sys.stdin.buffer.read())) as bundle:
-        if sys.argv[1:] in (["--update-shim"], ["--update-worker"]):
-            update_shim(bundle, worker=sys.argv[1] == "--update-worker")
-            return
-        if sys.argv[1:]:
-            raise ValueError("unknown worker operation")
-        prepare(bundle)
-    wait_ready()
+        match sys.argv[1:]:
+            case ["--provision", memory_mib]:
+                prepare(bundle, int(memory_mib))
+                wait_ready()
+            case ["--update-shim" | "--update-worker" as operation]:
+                update_shim(bundle, worker=operation == "--update-worker")
+            case ["--close" | "--fit" | "--keep" as operation, memory_mib]:
+                account = owned_account(bundle.read("key").decode("ascii"))
+                open_service()
+                if operation == "--close":
+                    close_resized(account, int(memory_mib))
+                else:
+                    fit(account, int(memory_mib), keep=operation == "--keep")
+            case _:
+                raise ValueError("unknown worker operation")
 
 
 if __name__ == "__main__":

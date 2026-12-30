@@ -14,12 +14,21 @@ type worker_record
 (** The existing managed worker record, its absence, or an unsafe read.
     Web operations carry this precondition all the way to the worker lock. *)
 
+type worker_memory =
+  | Declared of Keeper_microvm_guest_size.memory
+      (** The workspace's runtime.toml names it. An existing worker follows it. *)
+  | For_a_new_worker of Keeper_microvm_guest_size.memory
+      (** The build's default. A worker that exists keeps the size it has. *)
+
 type selection = private
   { pool : Runtime_config_text.workspace_pool
   ; marker : Fs_compat.owned_regular_file_snapshot option
   ; local_endpoints : local_endpoint list
   ; managed_endpoint : Exec_ssh_endpoint.t option
   ; worker_record : worker_record
+  ; worker_memory : (worker_memory, string) result
+      (** [Error] names the key and what is wrong with its value. It stops only
+          the operations that would size a worker, not status or opting out. *)
   }
 
 val read : base_path:string -> (selection, string) result

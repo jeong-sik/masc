@@ -1430,7 +1430,7 @@ fi
 if [ "$DRY_RUN" -eq 1 ]; then
   case "$SHELL_PATH_MODE" in zsh|bash) configure_shell_path ;; esac
   if [ "$SEED_CONFIG" -eq 1 ] && [ "$PLATFORM_SUFFIX" = macos-arm64 ] && [ "$GUEST_SHIM" -eq 1 ] && [ "$WORKSPACE_POOL" != off ]; then
-    log "[dry-run] on supported Macs with Lima, workspace pool $WORKSPACE_POOL may start a persistent 2 CPU, 3 GiB Linux VM with a 16 GiB disk. Use --workspace-pool off to opt out."
+    log "[dry-run] on supported Macs with Lima, workspace pool $WORKSPACE_POOL may start a persistent Linux VM with 2 CPUs, a 16 GiB disk and the memory set in sandbox.firecracker_worker_memory. Use --workspace-pool off to opt out."
   fi
   printf '\n%s[dry-run] no files written.%s\n\n' "$c_yel" "$c_off"
   exit 0

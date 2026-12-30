@@ -106,6 +106,43 @@ let separate_workspaces () = fixture @@ fun ~sw:_ ~base_path ~file ->
   check (option int) "the other endpoint survives" (Some 21453) (resume base_path)
 ;;
 
+let declared_memory () = fixture @@ fun ~sw ~base_path ~file ->
+  let original = In_channel.with_open_bin file In_channel.input_all in
+  let settings text =
+    Out_channel.with_open_bin file (fun out -> output_string out (original ^ text))
+  in
+  let inspect ~base_path:_ ~selection:_ = Ok (`Assoc ["state", `String "empty"]) in
+  let prepare ~task:_ ~base_path:_ ~selection:_ ~update:_ = fail "reading starts nothing" in
+  let pool = Pool.create ~sw ~base_path ~inspect ~prepare in
+  let shown () = field "worker_memory" (read pool) in
+  let size mib declared =
+    `Assoc
+      [ "mib", `Int mib
+      ; "linux_mib", `Int Env_config_sandbox.Runtime.firecracker_worker_linux_mib
+      ; "declared", `Bool declared ]
+  in
+  let default =
+    Keeper_microvm_guest_size.memory_mib
+      (checked (Env_config_sandbox.Runtime.firecracker_worker_memory_default ()))
+  in
+  check bool "without a value the build's size is for a new worker only" true
+    (shown () = size default false);
+  let reviewed = input (read pool) "enable" in
+  settings "[sandbox]\nfirecracker_worker_memory = \"4g\"\n";
+  check bool "a saved size is read without a restart" true (shown () = size 4096 true);
+  check bool "a review of the old size cannot apply the new one" true
+    (Pool.start pool reviewed ~settled:no_execution = Error Pool.Changed);
+  List.iter (fun value ->
+    settings (Printf.sprintf "[sandbox]\nfirecracker_worker_memory = %s\n" value);
+    check bool (value ^ " is reported, and the rest of the choice stays readable") true
+      (Yojson.Safe.Util.to_string (field "error" (shown ())) <> "");
+    check bool (value ^ " never sizes a worker") true
+      (Result.is_error
+         (Selection.with_command ~base_path ~expected_port:0 Selection.Prepare
+            (fun _ -> fail "a refused size reached the setup"))))
+    [ {|"1g"|}; {|"4"|}; "4096" ]
+;;
+
 let opt_out_current () = fixture @@ fun ~sw:_ ~base_path ~file ->
   let publish ~edit =
     edit (In_channel.with_open_bin file In_channel.input_all)
@@ -471,6 +508,7 @@ let () =
     [ "workspace", [ test_case "confirm, type, resize, revoke and disconnect" `Quick terminal_session
                    ; test_case "a terminal pins a declared Keeper and an observed generation" `Quick terminal_target
                    ; test_case "read, prepare, inspect progress, opt out and verify" `Quick lifecycle
+                   ; test_case "only a declared size is for an existing worker" `Quick declared_memory
                    ; test_case "loopback inventory follows changes to the SSH catalog" `Quick catalog_change
                    ; test_case "same-port worker replacement invalidates confirmation" `Quick worker_replacement
                    ; test_case "worker records and opt-outs are workspace-local" `Quick separate_workspaces

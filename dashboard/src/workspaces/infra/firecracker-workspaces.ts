@@ -90,7 +90,7 @@ function WorkspaceGuide() {
       <summary>고급 설정 · Mac 터미널에서 직접 실행하기</summary>
       <p>중첩 가상화를 지원하는 Apple Silicon Mac에 Lima 2 이상과 설치본에 맞는 ARM64 게스트 실행 파일이 필요합니다. MASC 작업 공간 폴더에서 현재 설정부터 확인하세요.</p>
       <code>masc setup --base-path . --workspace-pool status</code>
-      <p>새 Keeper의 기본 환경으로 쓰려면 다음 명령으로 게스트 실행까지 검증하세요. 처음에는 Linux 워커를 만듭니다. 워커는 2 CPU, 메모리 3 GiB, 디스크 16 GiB로 설정되고 게스트가 없어도 켜져 있습니다.</p>
+      <p>새 Keeper의 기본 환경으로 쓰려면 다음 명령으로 게스트 실행까지 검증하세요. 처음에는 Linux 워커를 만듭니다. 워커는 CPU 2개와 디스크 16 GiB로 만들고, 메모리는 설정의 ‘Firecracker 워커 메모리’를 따릅니다. 게스트가 없어도 켜져 있습니다.</p>
       <code>masc setup --base-path . --workspace-pool firecracker</code>
       <p>설정 후 ‘${MEASURE_AGAIN}’를 누르고 새 Keeper 기본 표시를 확인하세요. 기존 Keeper는 그대로 유지됩니다. 직접 등록한 풀은 운영자가 관리합니다.</p>
       <p>Keepers에서 새 Keeper를 만들 때 ‘원격 SSH’와 오프라인 연결을 확인하세요. ‘직접 켤 때만’을 골랐다면 생성 후 ‘켜기’를 누르고 대화에서 파일 읽기를 요청하세요.</p>

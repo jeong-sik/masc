@@ -221,6 +221,7 @@ export async function checkFirecracker({ page, size, capture, choose, terminal }
   const worker = { state: 'running', name: 'masc-fc-scenario', local_shim: true, cpus: 2,
     memory: 3072 * MiB, disk: 16384 * MiB, usage, linked: [] }
   const data = { worker, selection: 'default', endpoint: 'masc-firecracker', revision: 'example', terminal_revision: 'binding', source,
+    worker_memory: { mib: 3072, linux_mib: 1024, declared: false },
     server_started_at: now - 500, server_pid: 78, operation: null, refreshing: false, observed_at: now }
   let writes = 0
   await page.route(url => url.pathname === '/graphql', route => {

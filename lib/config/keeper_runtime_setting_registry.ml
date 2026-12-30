@@ -1890,6 +1890,28 @@ let all =
         ]
       ~category:Sandbox
       "MicroVM guest CPU count"
+  ; (* Read from the file at each setup, check and server start. The worker
+       takes it at a boot, so a running one waits for the next check. *)
+    shipped_file_setting
+      ~meaning:
+        (fun text ->
+           Result.map
+             (fun (_ : Keeper_microvm_guest_size.memory option) -> ())
+             (Env_config_sandbox.Runtime.firecracker_worker_memory_configured text))
+      ~applies:On_save
+      ~effective:
+        (Reader
+           (fun () ->
+              (match Env_config_sandbox.Runtime.firecracker_worker_memory () with
+              | Ok memory -> display_text (Keeper_microvm_guest_size.memory_argv memory)
+              | Error detail -> raise (Env_config_core.Config_error detail))))
+      ~env_name:"MASC_FIRECRACKER_WORKER_MEMORY"
+      ~toml_key:Env_config_sandbox.Runtime.firecracker_worker_memory_toml_key
+      ~value_kind:String
+      ~consumers:[ "Managed_workspace_pool worker setup and check" ]
+      ~category:Sandbox
+      "Memory of the Linux worker that runs Firecracker guests on a Mac: a whole number \
+       followed by m or g, 2g or more"
   ; (* Read at each guest boot. It raises only for a value the operator set,
        like the two rows above. Its unset default is the host's resolver, and
        a host whose resolver a guest cannot use must not stop the config from

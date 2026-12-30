@@ -74,6 +74,14 @@ permissions:
   contents: read
 
 jobs:
+  reject-unsupported-excel-capture:
+    if: inputs.capture_excel_edit && inputs.target != 'linux-x64'
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          echo '::error::capture_excel_edit requires target=linux-x64'
+          exit 1
+
   dashboard-looks:
     if: inputs.target == 'dashboard-looks'
     # The name tells a walk of some journeys from a walk of all of them.
@@ -391,13 +399,13 @@ jobs:
           retention-days: 7
 
       - name: Set up Node for installed HTTP acceptance
-        if: inputs.capture_item_http || inputs.capture_patchbay_http || inputs.capture_excel_edit
+        if: inputs.capture_item_http || inputs.capture_patchbay_http || (inputs.target == 'linux-x64' && inputs.capture_excel_edit)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
 
       - name: Build exact-source production dashboard for installed HTTP acceptance
-        if: inputs.capture_item_http || inputs.capture_patchbay_http || inputs.capture_excel_edit
+        if: inputs.capture_item_http || inputs.capture_patchbay_http || (inputs.target == 'linux-x64' && inputs.capture_excel_edit)
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/probe-playwright-browsers
         working-directory: dashboard

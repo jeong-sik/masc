@@ -13,7 +13,10 @@
     name that breaks the rule is refused, not repaired. [title] may be in any
     script.
 
-    [masc_wiki_create] refuses a page that exists. [masc_wiki_update] takes
+    [masc_wiki_create] refuses a page that exists, and a body whose
+    [## Sources] section ({!Wiki_sources}) names no reference, has one that
+    does not read, or names a Board post not everybody can read or an artifact
+    revision that was not published. [masc_wiki_update] takes
     the [revision] the writer read as [base_revision]: when the page has
     moved on, the update is refused and the refusal carries the current
     revision and body, so the writer merges and sends again. An accepted

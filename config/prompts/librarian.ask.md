@@ -119,6 +119,7 @@ template_variables: []
    {"op": "promote_to_world", "refs": ["m1", "m4"], "replaces": ["w2"], "scope": "workspace", "claim": "...", "category": "validated_approach", "facets": ["compaction", "sqlite_wal"]}
    ```
    - 먼저 `shared:`를 보세요. 같은 뜻이 이미 있으면 문구만 바꿔 다시 올리지 마세요. 내용이 달라졌으면 옛 것의 이름을 `replaces`에 적고 고친 `claim`을 올리세요. 같은 뜻이 여럿이면 그 이름을 모두 적어 하나로 만드세요. 새 기억이면 `"replaces": []`입니다.
+   - 누가 확인해도 답이 같은 사실(도구·라이브러리·서비스·코드의 동작, 문서에 적힌 내용)은 승격하지 마세요. 그런 사실은 확인한 Keeper가 출처와 함께 위키에 씁니다. 지역 기억에는 그대로 둡니다. 승격할 것은 누가 어떤 상황에서 겪었는지가 있어야 뜻이 통하는 경험·판단·합의입니다.
    - `claim`에 적용 조건과 예외를 남기세요. 실제로 한 일과 조건부 권고를 구분할 수 없으면 승격하지 마세요.
    - 지역 기억은 유지합니다. `World_curator`에 전달하는 `source_fact_ids`는 원본을 가리킵니다.
    - 대체할 때는 `scope`를 `shared:`에 보이는 그대로 쓰세요. 범위를 바꿔 대체할 수는 없습니다. 이 Keeper만 보는 범위(`keeper:`·`private:`)의 기억을 더 넓은 범위로 다시 올리지 마세요.

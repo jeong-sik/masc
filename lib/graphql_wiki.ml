@@ -675,7 +675,8 @@ let make_bundle (type ctx)
             ~resolve:(fun _ view ->
               wiki_page_project view
                 ~summary:(fun (row : Wiki_index_page.page_row) -> row.sources_count)
-                ~detail:(fun (page : Wiki_detail_page.t) -> page.sources.references))
+                ~detail:(fun (page : Wiki_detail_page.t) ->
+                  List.length page.sources.references))
         ; Schema.field "hearsayCount"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]

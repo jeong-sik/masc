@@ -64,23 +64,41 @@ let describe findings =
 let sourced = "\n## Sources\n- repo:jeong-sik/masc@0000000000000000000000000000000000000000:lib/a.ml\n"
 
 let test_sources_section () =
-  let count body = Sources.of_body body in
-  check bool "no section" true (count "text only\n" = { Sources.references = 0; hearsay = 0 });
-  check bool "four reference kinds" true
-    (count
-       "## Sources\n- repo:a\n- board:b\n- artifact:c\n- url:https://x (read 2026-10-13)\n"
-     = { Sources.references = 4; hearsay = 0 });
-  check bool "said is hearsay" true
-    (count "## Sources\n- said:someone@2026-10-13 — \"x\"\n"
-     = { Sources.references = 0; hearsay = 1 });
-  check bool "a line without a known prefix does not count" true
-    (count "## Sources\n- some prose\n- repo:a\n" = { Sources.references = 1; hearsay = 0 });
-  check bool "the section ends at the next heading" true
-    (count "## Sources\n- repo:a\n## Other\n- repo:b\n" = { Sources.references = 1; hearsay = 0 });
-  check bool "a fenced example does not count" true
-    (count "## Sources\n```\n- repo:a\n```\n- board:b\n" = { Sources.references = 1; hearsay = 0 });
-  check bool "another heading is not the section" true
-    (count "### Sources\n- repo:a\n" = { Sources.references = 0; hearsay = 0 })
+  let commit = String.make 40 'a' in
+  let artifact = "artifact-" ^ String.make 32 'b' in
+  let written = function
+    | Sources.Repo { repository; commit; path } -> Printf.sprintf "repo %s %s %s" repository commit path
+    | Board post -> "board " ^ Masc.Board.Post_id.to_string post
+    | Artifact { id; revision } -> Printf.sprintf "artifact %s %d" id revision
+    | Url address -> "url " ^ address
+  in
+  let reads what body ~references ~hearsay ~unread =
+    let sources = Sources.of_body body in
+    check (list string) (what ^ ": references") references (List.map written sources.references);
+    check int (what ^ ": hearsay") hearsay sources.hearsay;
+    check (list string) (what ^ ": unread") unread sources.unread
+  in
+  reads "no section" "text only\n" ~references:[] ~hearsay:0 ~unread:[];
+  reads "each kind, with and without a space and a note"
+    (Printf.sprintf
+       "## Sources\n- repo:o/r@%s:lib/a.ml\n- board: p-1 — the finding\n- artifact:%s@2\n- url: https://x.org/a (read today)\n- said:bob\n"
+       commit artifact)
+    ~references:
+      [ "repo o/r " ^ commit ^ " lib/a.ml"; "board p-1"; "artifact " ^ artifact ^ " 2"; "url https://x.org/a" ]
+    ~hearsay:1 ~unread:[];
+  reads "a kind without its form"
+    (Printf.sprintf
+       "## Sources\n- repo:lib/a.ml\n- repo:o/r@abc1234:lib/a.ml\n- board:\n- artifact:/tmp/a.txt\n- artifact:%s\n- artifact:%s@0\n- url:example.org\n- url:file:///etc/hosts\n"
+       artifact artifact)
+    ~references:[] ~hearsay:0
+    ~unread:
+      [ "repo:lib/a.ml"; "repo:o/r@abc1234:lib/a.ml"; "board:"; "artifact:/tmp/a.txt"
+      ; "artifact:" ^ artifact; "artifact:" ^ artifact ^ "@0"; "url:example.org"; "url:file:///etc/hosts" ];
+  reads "prose, a fenced example and the next section are passed over"
+    "## Sources\n- some prose\n- note: prose too\n```\n- board:b\n```\n- board:c\n## Other\n- board:d\n"
+    ~references:[ "board c" ] ~hearsay:0 ~unread:[];
+  reads "another heading is not the section" "### Sources\n- board:a\n" ~references:[] ~hearsay:0
+    ~unread:[]
 ;;
 
 let fixed_wiki () =

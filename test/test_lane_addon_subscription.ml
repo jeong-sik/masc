@@ -570,7 +570,7 @@ let shared_turn_inputs_keep_private_sources_and_original_owner () =
   ignore (Tool_wiki.dispatch wiki ~name:"masc_wiki_create"
     ~args:(`Assoc ["page",`String "retained-page";"title",`String "Retained page";
       "summary",`String "Reference only";"source",`String "research";
-      "body",`String "PRIVATE_PAGE_BODY"]));
+      "body",`String "PRIVATE_PAGE_BODY\n\n## Sources\n- url:https://example.org/page\n"]));
   check bool "the real wiki fixture was created" true
     (Sys.file_exists (Tool_wiki.page_path ~base_path:config.base_path "retained-page"));
   let ledger = Filename.concat (Workspace_memory_ledger.directory ~base_path:config.base_path) "ledger.json" in

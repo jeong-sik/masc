@@ -473,6 +473,9 @@ let ensure_handover _fixture =
      stub for any transitional callers; returns a synthetic id. *)
   "handover-pruned-stub"
 
+(* A new page names a source that can be read again. *)
+let sourced_body = "knowledge\n\n## Sources\n- url:https://example.org/page\n"
+
 let ensure_wiki_topic fixture =
   match fixture.wiki_topic with
   | Some topic -> topic
@@ -486,7 +489,7 @@ let ensure_wiki_topic fixture =
                  ("page", `String "tool-matrix-wiki");
                  ("title", `String "Tool Matrix Wiki");
                  ("summary", `String "tool matrix fixture page");
-                 ("body", `String "knowledge");
+                 ("body", `String sourced_body);
                  ("source", `String "direct_experience");
                  ("tags", `List [ `String "tool-matrix" ]);
                ]));
@@ -624,6 +627,7 @@ let field_value fixture ~tool_name field_name schema =
   | "command" -> `String "git status"
   | "content" when tool_name = "tool_write_file" -> `String "after\n"
   | "content" -> `String "tool matrix content"
+  | "body" when tool_name = "masc_wiki_create" -> `String sourced_body
   | "old_string" -> `String "before"
   | "new_string" -> `String "after"
   | "key" -> `String "tool-matrix-cache"

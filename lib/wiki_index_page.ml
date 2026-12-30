@@ -50,7 +50,7 @@ let page_row_of_readable graph (p : readable_page) =
   ; tags = List.map (fun (t : Wiki_page.Tag.t) -> (t :> string)) p.fm.tags
   ; backlink_count = Wiki_graph.incoming graph p.slug
   ; outgoing_link_count = List.length p.links
-  ; sources_count = p.sources.references
+  ; sources_count = List.length p.sources.references
   ; hearsay_count = p.sources.hearsay
   ; sha256 = p.sha256
   }

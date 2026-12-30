@@ -1041,7 +1041,7 @@ let test_wiki_contents_come_from_the_pages_not_index_md () =
       ignore (Wiki.dispatch ctx ~name:"masc_wiki_create"
         ~args:(`Assoc [ "page", `String page; "title", `String (page ^ " title");
                         "summary", `String (page ^ " summary"); "source", `String "research";
-                        "body", `String "PAGE_BODY_STAYS_OUT" ]));
+                        "body", `String "PAGE_BODY_STAYS_OUT\n\n## Sources\n- url:https://example.org/page\n" ]));
       check bool ("fixture page written: " ^ page) true
         (Sys.file_exists (Wiki.page_path ~base_path page)))
       ["pm-setlist"; "rfc-map"];

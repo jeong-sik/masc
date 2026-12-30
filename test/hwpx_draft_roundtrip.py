@@ -1,6 +1,7 @@
 """Inspect the attachment produced by the opt-in GitHub-hosted HWPX suite."""
 
 import base64
+from collections import Counter
 import json
 from pathlib import Path
 import re
@@ -195,6 +196,20 @@ class DraftRoundtrip(unittest.TestCase):
                     check=True, stdout=subprocess.PIPE,
                 ).stdout
                 self.assertEqual(corner, scene, f"{name}: another scene is on picture {number}")
+        # Each card and each slide has a color of its own, and is whole on some picture.
+        held = []
+        for number in range(1, told("uneven-phone")["screens"] + 1):
+            pixels = subprocess.run(
+                ["convert", str(root / f"uneven-phone-{number}.png"), "-alpha", "remove", "-depth", "8", "rgb:-"],
+                check=True, stdout=subprocess.PIPE,
+            ).stdout
+            held.append(Counter(pixels[at:at + 3] for at in range(0, len(pixels), 3)))
+        for color, area in (
+            *((bytes((0x11 * n, 0, 0)), 320 * 200) for n in range(1, 7)),
+            *((bytes((0, 0x11 * n, 0)), 390 * 844) for n in range(1, 4)),
+        ):
+            most = max(picture[color] for picture in held)
+            self.assertEqual(most, area * 4, f"#{color.hex()} is not whole on any picture")
         self.assertEqual(told("wide-phone")["wider_than_screen_px"], 700 - 390)
 
     def check_workbook(self, path: Path) -> None:

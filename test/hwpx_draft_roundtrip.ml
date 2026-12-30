@@ -191,32 +191,39 @@ let look ~base_path ~save ~name ~screens page =
   List.iter
     (fun screen ->
        let started = Unix.gettimeofday () in
-       let answer =
-         Masc.Keeper_artifact_draft.handle ~base_path ~public_base:None ~keeper:"example"
-           ~args:
-             (`Assoc
-                [ "action", `String "look"
-                ; "artifact_id", `String artifact.Masc.Published_artifact.id
-                ; "screen", `String screen
-                ])
-           ()
+       (* One answer holds a few pictures, so ask on until the last screen. *)
+       let rec ask first =
+         let answer =
+           Masc.Keeper_artifact_draft.handle ~base_path ~public_base:None ~keeper:"example"
+             ~args:
+               (`Assoc
+                  [ "action", `String "look"
+                  ; "artifact_id", `String artifact.Masc.Published_artifact.id
+                  ; "screen", `String screen
+                  ; "first_screen", `Int first
+                  ])
+             ()
+         in
+         let pictures =
+           Option.value answer.content_blocks ~default:[]
+           |> List.filter_map (function
+             | Llm_provider.Types.Image { media_type = _; source = Llm_provider.Types.Base64 bytes } ->
+               Some (Base64.decode_exn bytes)
+             | _ -> None)
+         in
+         match answer.data, pictures with
+         | Some data, _ :: _ ->
+           if first = 1 then save (Printf.sprintf "%s-%s.json" name screen) (Yojson.Safe.to_string data);
+           List.iteri
+             (fun i bytes -> save (Printf.sprintf "%s-%s-%d.png" name screen (first + i)) bytes)
+             pictures;
+           let last = first + List.length pictures - 1 in
+           if last < Yojson.Safe.Util.(member "screens" data |> to_int) then ask (last + 1) else last
+         | _ -> failwith ("no pictures of the page: " ^ answer.raw_output)
        in
-       let pictures =
-         Option.value answer.content_blocks ~default:[]
-         |> List.filter_map (function
-           | Llm_provider.Types.Image { media_type = _; source = Llm_provider.Types.Base64 bytes } ->
-             Some (Base64.decode_exn bytes)
-           | _ -> None)
-       in
-       match answer.data, pictures with
-       | Some data, _ :: _ ->
-         Printf.printf "%s on a %s: %d pictures in %.1f s\n%!" name screen (List.length pictures)
-           (Unix.gettimeofday () -. started);
-         save (Printf.sprintf "%s-%s.json" name screen) (Yojson.Safe.to_string data);
-         List.iteri
-           (fun i bytes -> save (Printf.sprintf "%s-%s-%d.png" name screen (i + 1)) bytes)
-           pictures
-       | _ -> failwith ("no pictures of the page: " ^ answer.raw_output))
+       let screens = ask 1 in
+       Printf.printf "%s on a %s: %d pictures in %.1f s\n%!" name screen screens
+         (Unix.gettimeofday () -. started))
     screens
 
 (* A bar stays at the top of every screen, each scene fills one, a veil is gone
@@ -253,6 +260,18 @@ main section { scroll-snap-align: center; min-width: 0 } main div { width: 60%; 
 </style></head><body><section style="background: #c62828"></section>
 <main><section style="background: #2e7d32"><div><p>넓은 표</p></div></section><section style="background: #1565c0"></section></main>
 <section style="background: #7a1fa2"></section></body></html>|};
+  (* Nothing here meets the edge of a screen: low cards that are narrower than
+     their box, and slides that begin in the middle of one. *)
+  look ~base_path ~save ~name:"uneven" ~screens:[ "phone" ]
+    {|<!doctype html><html lang="ko" data-masc-foundation="off"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><style>
+body { margin: 0 } main { display: grid; grid-auto-flow: column; overflow-x: auto; scroll-snap-type: x mandatory }
+main section { scroll-snap-align: start } .cards { margin-top: 500px; grid-auto-columns: 320px; gap: 12px; height: 200px }
+.slides { margin-top: 700px; grid-auto-columns: 100%; height: 100vh }
+</style></head><body><main class="cards"><section style="background: #110000"></section><section style="background: #220000"></section>
+<section style="background: #330000"></section><section style="background: #440000"></section><section style="background: #550000"></section>
+<section style="background: #660000"></section></main><main class="slides"><section style="background: #001100"></section>
+<section style="background: #002200"></section><section style="background: #003300"></section></main></body></html>|};
   look ~base_path ~save ~name:"wide" ~screens:[ "phone" ]
     {|<!doctype html><html lang="ko" data-masc-foundation="off"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"></head>

@@ -13,10 +13,11 @@ async function mascAsk(page, watch, question) {
 const mascLeaving = (page, open) =>
   open.some(row => row.type === 'Document' && row.frame === page.targetId);
 // Still means that for watch.windowMs nothing on the page changed, scrolled or
-// animated, and nothing it draws from was on its way. Running out of time is
-// an answer that says what was moving, not a failure.
+// animated, and nothing it draws from was on its way. A shorter wait has no
+// time to see that much, so it asks for as much as it has. Running out of time
+// is an answer that says what was moving, not a failure.
 async function mascQuiet(page, watch, limitMs) {
-  const asked = performance.now();
+  const asked = performance.now(), windowMs = Math.min(watch.windowMs, limitMs);
   let until = null, answered = false, requests = null, networkAt = asked;
   for (;;) {
     const last = until !== null && performance.now() >= until;
@@ -30,9 +31,9 @@ async function mascQuiet(page, watch, limitMs) {
       moving = open.length > 0
         ? [open[0].method + ' ' + open[0].url + ' is not finished after ' + (Date.now() - open[0].timestamp) + ' ms'
           + (open.length > 1 ? ', and ' + (open.length - 1) + ' more' : '')]
-        : quietFor < watch.windowMs ? ['the page was loading until ' + Math.round(quietFor) + ' ms ago'] : [];
+        : quietFor < windowMs ? ['the page was loading until ' + Math.round(quietFor) + ' ms ago'] : [];
       if (!mascLeaving(page, open)) {
-        moving.push(...await mascAsk(page, watch, {ask: 'motion', windowMs: watch.windowMs,
+        moving.push(...await mascAsk(page, watch, {ask: 'motion', windowMs,
           first: !answered, last, alone: moving.length === 0}));
         answered = true;
       }

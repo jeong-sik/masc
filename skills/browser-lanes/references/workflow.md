@@ -33,7 +33,7 @@ Ego Lite 연결에서 이미 정해진 동작을 한 번에 보낼 때 읽는다
 | snapshot | 선택적 options: scope, root, includeActionMarks, includeStableLocator |
 | screenshot | 선택적 region: {x, y, width, height}, 선택적 zoom |
 | events | 없음; SDK 프로세스의 해당 Page 이벤트 버퍼를 읽고 비움 |
-| waitForQuiet | milliseconds: 가장 오래 기다릴 시간, 500 이상 |
+| waitForQuiet | 선택적 milliseconds: 가장 오래 기다릴 시간. 없으면 5000 |
 | waitForTimeout | milliseconds: 0 이상 유한한 밀리초 |
 
 ## 조작하고, 기다리고, 보기
@@ -44,10 +44,10 @@ Ego Lite 연결에서 이미 정해진 동작을 한 번에 보낼 때 읽는다
 ```json
 "steps": [
   {"method": "mouse.click", "x": 246, "y": 148},
-  {"method": "waitForQuiet", "milliseconds": 5000},
+  {"method": "waitForQuiet"},
   {"method": "screenshot"},
   {"method": "mouse.click", "x": 383, "y": 148},
-  {"method": "waitForQuiet", "milliseconds": 5000},
+  {"method": "waitForQuiet"},
   {"method": "screenshot", "region": {"x": 0, "y": 120, "width": 768, "height": 400}, "zoom": 2}
 ]
 ```
@@ -74,6 +74,7 @@ Ego Lite 연결에서 이미 정해진 동작을 한 번에 보낼 때 읽는다
 스크롤되거나 애니메이션이 돌지 않고, 화면을 그리는 요청과 답이 안 온 XHR·fetch가 없어야 조용한 것이다.
 SDK 메서드가 아니라 MASC가 만든 단계다.
 
+- `milliseconds`를 500보다 짧게 주면 그 시간만큼만 조용해도 된다.
 - `milliseconds`가 지나도 움직이면 멈추지 않고 다음 단계로 간다. 영수증은 `quiet: false`이고
   `still`에 무엇이 움직이고 있었는지 적혀 있다.
 - canvas·video와 다른 출처 iframe 안의 움직임은 보지 못한다.

@@ -123,7 +123,8 @@ let roundtrip () =
     press_at ["viewport",viewport]]
     @ [step "url" [];step "title" [];step "info" [];step "events" [];
       step "waitForTimeout" ["milliseconds",`Float 0.5];
-      step "waitForQuiet" ["milliseconds",`Int W.still_ms];
+      step "waitForQuiet" [];
+      step "waitForQuiet" ["milliseconds",`Int 350];
       step "screenshot" [];
       step "screenshot" ["region",region;"zoom",`Float 1.5];
       step "snapshot" [];
@@ -202,8 +203,7 @@ let strict_inputs () =
      obj (base [step "waitForTimeout" ["milliseconds",`Int (-1)]]);
      obj (base [step "waitForTimeout" ["milliseconds",`Float Float.infinity]]);
      obj (base [step "waitForTimeout" ["milliseconds",`Int 0;"options",obj []]]);
-     (* It could never see the page still for long enough. *)
-     obj (base [step "waitForQuiet" ["milliseconds",`Int (W.still_ms - 1)]]);
+     obj (base [step "waitForQuiet" ["milliseconds",`Int (-1)]]);
      obj (base [step "screenshot" ["options",obj ["fullPage",`Bool true]]]);
      obj (base [step "screenshot" ["zoom",`Int 0]]);
      obj (base [step "screenshot" ["region",obj ["x",`Int 0;"y",`Int 0;"width",`Int 0;"height",`Int 10]]]);

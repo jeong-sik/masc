@@ -155,6 +155,9 @@ let region_to_json {x;y;width;height} =
 (* ego waits this long without a change before it gives up on a missing target,
    and its "networkidle" is this long too. *)
 let still_ms = 500
+(* Long enough for most pages to load. One that never rests costs this much
+   each time, unless the step names a shorter wait. *)
+let longest_quiet_wait_ms = 5_000.
 let options_of_json action raw =
   let allowed=match action with
     | Click _|Click_and_wait_for_popup _ -> Some ["button";"clickCount";"delay";"position";"force";"timeout";"label"]
@@ -355,10 +358,12 @@ let step_of_json value =
       if milliseconds>=0. then Ok (Wait_for_timeout milliseconds)
       else Error "waitForTimeout milliseconds must be nonnegative"
     | "waitForQuiet" ->
-      let* ()=arguments ["milliseconds"] in let* milliseconds=number "milliseconds" fields in
-      if milliseconds>=float_of_int still_ms then Ok (Wait_for_quiet milliseconds)
-      else Error (Printf.sprintf "waitForQuiet looks for %d ms without movement, so milliseconds must be at least that"
-        still_ms)
+      let* ()=arguments ~optional:["milliseconds"] [] in
+      let* milliseconds=match List.assoc_opt "milliseconds" fields with
+        | None -> Ok longest_quiet_wait_ms
+        | Some _ -> number "milliseconds" fields in
+      if milliseconds>=0. then Ok (Wait_for_quiet milliseconds)
+      else Error "waitForQuiet milliseconds must be nonnegative"
     | _ -> Error "unsupported native Page method" in
   let* options=match List.assoc_opt "options" fields with None -> Ok None
     | Some value -> Result.map Option.some (options_of_json action value) in

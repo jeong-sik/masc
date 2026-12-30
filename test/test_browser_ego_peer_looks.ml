@@ -42,6 +42,7 @@ let run_on ~page steps =
 let step method_ fields = obj (("method",str method_)::fields)
 let click fields = step "mouse.click" (["x",`Int 15;"y",`Int 15] @ fields)
 let click_on selector = step "click" ["selector",str selector]
+let until_quiet = step "waitForQuiet" []
 let quiet milliseconds = step "waitForQuiet" ["milliseconds",`Int milliseconds]
 let look fields = step "screenshot" fields
 
@@ -74,7 +75,7 @@ send({url: 'https://pay.example.org/', type: 'Document', frame: 'F1', answered: 
 
 let test_one_run_presses_waits_and_looks () =
   let corner = obj ["x",`Float 700.;"y",`Float 500.;"width",`Float 100.;"height",`Float 100.] in
-  let run = run_on ~page:panel_page [ click []; quiet 5000; look [];
+  let run = run_on ~page:panel_page [ click []; until_quiet; look [];
       look ["region",obj ["x",`Int 700;"y",`Int 500;"width",`Int 400;"height",`Int 400];"zoom",`Int 4] ] in
   check bool "every step ran" true run.finished;
   same_json "the button took the press on its icon"
@@ -132,6 +133,17 @@ tab.document.animations = [{playState: 'running', effect: {target: dialog, getCo
 show('https://app.slack.com/', new Element('body', {box: [0, 0, 800, 600]}));
 send({url: 'https://app.slack.com/slow'});
 |js}, "https://app.slack.com/slow" ]
+
+(* A Keeper that gives it 300 ms means that so much stillness will do. *)
+let test_a_short_wait_asks_for_as_much_stillness_as_it_has_time () =
+  let is_quiet page = Util.to_bool (field "quiet" (receipt (run_on ~page [quiet 300]) 0)) in
+  let log = {js|
+const log = new Element('div', {role: 'log', text: 'tick'});
+show('https://app.slack.com/', new Element('body', {box: [0, 0, 800, 600]}, [log]));
+|js} in
+  check bool "a page at rest" true (is_quiet log);
+  check bool "a page that changes every 200 ms" false
+    (is_quiet (log ^ "const beat = () => { change(log, node => { node.text += '.'; }); later(200, beat); }; beat();"))
 
 (* The old document leaves a request behind that nothing will ever end. *)
 let link_page = {js|
@@ -246,6 +258,8 @@ let suites =
     , [ test_case "one run presses, waits and looks" `Quick test_one_run_presses_waits_and_looks
       ; test_case "a press is bound to the viewport it was aimed in" `Quick test_a_press_is_bound_to_the_viewport_it_was_aimed_in
       ; test_case "a wait that runs out names what moves" `Quick test_a_wait_that_runs_out_names_what_moves
+      ; test_case "a short wait asks for as much stillness as it has time" `Quick
+          test_a_short_wait_asks_for_as_much_stillness_as_it_has_time
       ; test_case "a wait follows the page to its next document" `Quick test_a_wait_follows_the_page_to_its_next_document
       ; test_case "a click says what took it" `Quick test_a_click_says_what_took_it
       ; test_case "a page may use the same names for its own" `Quick test_a_page_may_use_the_same_names

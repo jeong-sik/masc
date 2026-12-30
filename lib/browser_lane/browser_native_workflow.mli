@@ -49,7 +49,8 @@ type action =
   | Wait_for_timeout of float
   | Wait_for_quiet of float
       (** Until nothing on the page has moved for [still_ms], for at most this
-          many milliseconds. Not an SDK method. *)
+          many milliseconds. When they are fewer than [still_ms], as long as
+          they are is still enough. Not an SDK method. *)
 type step = { action : action; options : native_options option }
 type snapshot_scope = Viewport | Full_page
 type t = private { tab_id : int; expected_url : string; steps : step list;
@@ -96,10 +97,10 @@ type t = private { tab_id : int; expected_url : string; steps : step list;
     and one that lies outside the viewport stops the workflow at that step.
     [waitForTimeout] takes finite,
     nonnegative milliseconds; elapsed time is not evidence of page readiness.
-    [waitForQuiet] takes [milliseconds] of at least [still_ms]. A page that is
-    still moving when they are over does not stop the workflow: the receipt
-    says what moved. [mouse.click] takes an optional [viewport], as a picture
-    of the page reports it.
+    [waitForQuiet] takes optional [milliseconds], 5000 without them. A page
+    that is still moving when they are over does not stop the workflow: the
+    receipt says what moved. [mouse.click] takes an optional [viewport], as a
+    picture of the page reports it.
     There is no MASC step-count or cumulative execution-time limit. *)
 val of_json : Yojson.Safe.t -> (t, string) result
 val to_json : t -> Yojson.Safe.t

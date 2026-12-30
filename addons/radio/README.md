@@ -3285,7 +3285,18 @@ that the publisher has not confirmed and skip a story when in doubt.
 
 The first call returns `state="checking"` immediately. Continue the live
 programme and call again in a few seconds. `state="ready"` includes the
-publisher summary. Concurrent readers share one background request. Results
+publisher summary and edition. The private `publication` field shows the
+feed and article times in the station's time zone. Only the original
+page's `article:published_time` with an explicit offset supplies the second
+time. The address, date of retrieval and last edit do not give this date.
+`matches` means the two instants agree. If they are `different`, check the
+original before using a date. For `missing`, `invalid` or `ambiguous`,
+the article time is null. An assigned editor sees this comparison beside
+the current wire draft while its preview is cached. Otherwise the editor
+sees `not_checked` and can request `read_source`. This comparison cannot
+approve a script or change its expiry.
+
+Concurrent readers share one background request. Results
 remain in memory for at most fifteen minutes and expire with the story.
 Every call checks the reader's current role and the configured source.
 A slow response cannot occupy the station's shared tool connection.

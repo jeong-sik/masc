@@ -1,5 +1,7 @@
 """Bulletins at the desk: whose they are, their deadline and the publisher they credit."""
 
+import asyncio
+from datetime import datetime, timezone
 import json
 from unittest.mock import patch
 
@@ -287,6 +289,42 @@ class Newsroom(ScriptDeskCase):
         self.assertEqual(item["handled_by"], "producer")
         self.assertEqual(self.store.bulletin_source(line["id"])["url"], item["source"]["url"])
         self.assertEqual(self.air.public_on_air("main")["playing"]["source"]["publisher"], "서울시")
+
+    async def test_assigned_editor_reuses_the_clock_of_this_wire_without_fetching_a_page(self):
+        article = self.wire_story(ttl=1800)
+        lead = self.store.get_newsroom_item(article)
+        url = lead["source"]["url"]
+        stamp = datetime.fromtimestamp(lead["source"]["published_at"], timezone.utc).isoformat()
+        page = (f'<head><meta property="og:url" content="{url}">'
+                f'<meta property="og:title" content="{lead["title"]}">'
+                '<meta property="og:description" content="An updated civic programme.">'
+                f'<meta property="article:published_time" content="{stamp}"></head>').encode()
+        draft = await self.call("producer", "radio_newsroom", action="resolve", channel="main",
+                                item_id=article, air_now=True, consent=True, verified_source=True,
+                                spoken_text="공연 일정이 바뀌었습니다.")
+        grant = self.event(draft)
+        with patch("news_wire._publisher_bytes", return_value=page) as fetch:
+            first = await self.call(EDITOR, "radio_scripts", grant=grant)
+            self.assertEqual(first["publication"]["status"], "not_checked")
+            fetch.assert_not_called()
+            read = dict(action="read_source", channel="main", item_id=article)
+            self.assertEqual((await self.call("producer", "radio_newsroom", **read))["state"], "checking")
+            await asyncio.gather(*(job for _, job in self.air.publisher_previews.jobs.values()))
+            preview = await self.call("producer", "radio_newsroom", **read)
+            editor = await self.call(EDITOR, "radio_scripts", grant=grant)
+            self.assertEqual(editor["publication"], preview["publication"])
+            self.assertEqual(editor["publication"]["status"], "matches")
+            self.assertEqual(editor["history"][0]["copy"]["newsroom"]["edition"], preview["edition"])
+            self.assertNotIn("publisher_summary", editor)
+            author = await self.call("producer", "radio_scripts", script_id=draft["script_id"])
+            self.assertNotIn("publication", author)
+            self.assertNotIn("publication", author["history"][0]["copy"])
+            self.now += 900
+            expired = await self.call(EDITOR, "radio_scripts", grant=grant)
+            self.assertEqual(expired["publication"]["status"], "not_checked")
+            fetch.assert_awaited_once_with(url)
+        self.assertFalse(self.voice.calls)
+        self.assertFalse(self.store.queued_segments())
 
     async def test_reviewed_wire_cannot_start_too_late_to_finish(self):
         item_id = self.wire_story(ttl=190)

@@ -34,7 +34,7 @@ from models import (
     PlaybackMode, QueueRemoval, ReplyDecision, RequestStatus, SegmentKind, SegmentStatus, SignalKind,
     binding_id, identity, plain, spoken, token,
 )
-from news_wire import active_sources, selected_article
+from news_wire import active_sources, publication_check, selected_article
 from panel_mix import Backchannel
 from patchbay_signal import event_id
 from shift_log import aired_dialogue, on_air_today, recent_host_lines, review_line, set_aside_recording
@@ -904,9 +904,11 @@ class ScriptDesk:
                         if item:
                             keys = ("publisher", "url", "published_at", "expires_at")
                             detail["wire_source"] = {key: item["source"][key] for key in keys}
+                            preview = self.air.publisher_previews.cached(item, float(self.air.clock()))
+                            detail["publication"] = publication_check(item, station.tz(), preview)
                     detail["source_check"] = (
                         "Read the original. Check its date, who did what, the scope of any advice and exceptions "
-                        "against this revision. A date of access is not a publication date. For approval send "
+                        "against this revision. Do not infer publication from a URL or access date. For approval send "
                         "verified_source=true and feedback. If unsupported, return revise with a specific correction."
                     )
                 if answer := self._prepared_answer(row, copy, station):

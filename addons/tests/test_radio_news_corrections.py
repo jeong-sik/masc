@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_news_handoff import NewsDeskCase
-from news_wire import refresh_news, sync_feeds
+from news_wire import NoPublication, PublisherPreview, refresh_news, sync_feeds
 from store import RadioStore
 
 
@@ -384,7 +384,8 @@ class NewsCorrectionTests(NewsDeskCase):
     async def test_a_fresh_check_after_a_dispute_does_not_return_cached_words(self):
         self.cross_post()
         args = {"action": "read_source", "channel": "main", "item_id": self.item}
-        with patch("news_wire.read_summary", side_effect=["Before", "After"]) as read:
+        pages = [PublisherPreview(text, NoPublication.MISSING) for text in ("Before", "After")]
+        with patch("news_wire.read_preview", side_effect=pages) as read:
             for expected in ("Before", "After"):
                 check = (await self.call(args=args))["structuredContent"]
                 self.assertEqual(check["state"], "checking")

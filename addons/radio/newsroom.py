@@ -7,7 +7,7 @@ from models import (
     Delivery, NewsroomKind, NewsroomStatus, PlaybackMode, SignalKind, identity, plain, slug, spoken,
     token,
 )
-from news_wire import FEEDS, active_sources, article_for_sources, retire_news
+from news_wire import FEEDS, active_sources, article_for_sources, publication_check, retire_news
 from programme_briefs import ACTIONS as BRIEF_ACTIONS
 from radio_tools import NEWSROOM_ACTIONS
 import reserve_desk
@@ -221,13 +221,14 @@ async def handle_newsroom(air: AirEngine, actor: str | None, args: dict, mark_ef
         item_id = token(require_str(args["item_id"], "item_id", max_len=64))
         channel = slug(args["channel"], "channel") if "channel" in args else None
         item = _readable_lead(air, actor, item_id, channel)
-        ready, summary = air.publisher_previews.lookup(item, now)
+        ready, preview = air.publisher_previews.lookup(item, now)
         if not ready:
             return {"item_id": item_id, "state": "checking"}
-        if not summary:
+        if not preview:
             raise Refusal("source_unavailable", "Cannot confirm the publisher summary. Skip this lead.")
         return {"item_id": item_id, "state": "ready", "title": item["title"], "source": item["source"],
-                "publisher_summary": summary, "untrusted_content": True}
+                "edition": air.store.wire_edition(item), "publication": publication_check(item, st.tz(), preview),
+                "publisher_summary": preview.summary, "untrusted_content": True}
 
     if action == "list":
         ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel") if "channel" in args else None

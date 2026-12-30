@@ -47,7 +47,8 @@ type t =
 type retained =
   | No_commit
   | Unverifiable
-  | Confirmed of { verdict : Masc_domain.completion_verdict; authority_actor : string }
+  | Approved_by of string
+  | Rejected_by of { authority_actor : string; reason : string }
 
 type reader =
   Workspace_core.config -> task_id:string -> verification_id:string -> retained
@@ -165,24 +166,24 @@ let of_rows ~task_id ~verification_id rows =
 
 let supplement (read : reader) config t =
   let ask submission next =
+    let confirmed verdict authority_actor reason =
+      let decision =
+        { verdict
+        ; source = Verifier reason
+        ; authority_kind = Authority.System_llm_agent
+        ; authority_actor
+        }
+      in
+      (* An approval cannot precede a correction of a rejection. Apply
+         the same consistency rules with either source of the decision. *)
+      Some { t with observation = classify { submission; decision = Some decision; next } }
+    in
     match read config ~task_id:t.task_id ~verification_id:t.verification_id with
     | No_commit -> None
     | Unverifiable -> Some { t with observation = Indeterminate }
-    | Confirmed { verdict; authority_actor } ->
-        let reason = match verdict with
-          | Masc_domain.Verdict_approved -> None
-          | Masc_domain.Verdict_rejected { reason; _ } -> Some reason
-        in
-        let decision =
-          { verdict = Masc_domain.completion_verdict_tag verdict
-          ; source = Verifier reason
-          ; authority_kind = Authority.System_llm_agent
-          ; authority_actor
-          }
-        in
-        (* An approval cannot precede a correction of a rejection. Apply
-           the same consistency rules with either source of the decision. *)
-        Some { t with observation = classify { submission; decision = Some decision; next } }
+    | Approved_by actor -> confirmed Verdict.Approved actor None
+    | Rejected_by { authority_actor; reason } ->
+        confirmed Verdict.Rejected authority_actor (Some reason)
   in
   match t.observation with
   | Not_observed -> ask None None

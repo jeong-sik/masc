@@ -9,7 +9,8 @@ type t
 type retained =
   | No_commit
   | Unverifiable
-  | Confirmed of { verdict : Masc_domain.completion_verdict; authority_actor : string }
+  | Approved_by of string
+  | Rejected_by of { authority_actor : string; reason : string }
 
 type reader =
   Workspace_core.config -> task_id:string -> verification_id:string -> retained

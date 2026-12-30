@@ -843,6 +843,9 @@ let observe_original_change ~config ~original ~judgment ~authority change =
         | AR.Reject { reason; flaws = _ },Masc_domain.InProgress work ->
           if not (work.assignee=producer && work.started_at=started_at) then Ok false
           else
+            (* commit_verdict_r stores the sanitized text in both the ledger
+               and the rejection relation. Compare that exact payload. *)
+            let reason = Safe_ops.sanitize_text_utf8 reason in
             (match Workspace_task_rejection_outbox.standing config ~task_id ~verification_id
                      ~producer ~reason ~authority with
              | Ok Workspace_task_rejection_outbox.Current -> Ok true

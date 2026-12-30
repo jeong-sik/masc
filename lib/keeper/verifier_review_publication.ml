@@ -166,13 +166,13 @@ let finished_decision retained : Summary.retained =
     match acknowledged_completion retained with
     | Error _ | Ok None -> Unverifiable
     | Ok (Some row) ->
-      let confirmed verdict =
-        Summary.Confirmed { verdict; authority_actor = row.authority_actor }
-      in
       match row.status with
-      | R.Completed { outcome = Approved _; _ } -> confirmed Masc_domain.Verdict_approved
+      | R.Completed { outcome = Approved _; _ } -> Approved_by row.authority_actor
       | Completed { outcome = Rejected {reason}; _ } ->
-          confirmed (Masc_domain.Verdict_rejected {reason; flaws = None})
+          (* Validate the original above, then expose exactly the text
+             that Workspace.commit_verdict_r writes to the Task ledger. *)
+          Rejected_by { authority_actor = row.authority_actor
+                      ; reason = Safe_ops.sanitize_text_utf8 reason }
       | Running
       | Completed { outcome = (Infrastructure_unavailable _ | Not_reviewed _
            | Commit_failed _ | Execution_pending _ | Execution_repair_required _

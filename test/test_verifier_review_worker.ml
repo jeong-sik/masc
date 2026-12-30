@@ -1035,7 +1035,7 @@ let retire_ledger config =
      leaving the original reviewer records and the domain commit intact. *)
   Fs_compat.remove_tree (Dated_jsonl.Store.dir (Workspace.task_ledger config))
 
-let retry_after_refusal ~store ~authority =
+let retry_after_refusals ~store ~authority count =
   let lookup () = Ok (V.lookup_of_authority authority) in
   with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
       ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
@@ -1045,15 +1045,17 @@ let retry_after_refusal ~store ~authority =
     on_runtime_attempt_error ~runtime_id:"fixture-reviewer" ~attempt:0
       ~dispatch:Runtime_attempt_dispatch.Dispatched failure;
     Error failure) (fun () ->
-      let _,result=loaded (W.run_attempt ~prepare_notes:domain_notes ~store ~verification_id
-        ~attempt:0 ~installation_id:host_installation ~package_id:host_package
-        ~base_path:(A.task_review_base_path authority) ~prepare_authority:(fun () -> Ok authority)
-        ~provider_rest:(fun _ -> AR.No_stated_rest) ()) in
-      Alcotest.(check bool) "the refused attempt has no verdict" true (Option.is_none result.AR.verdict));
-  let attempt=loaded (O.next_attempt ~store ~verification_id ~installation_id:host_installation
-      ~package_id:host_package ~lookup) in
-  Alcotest.(check int) "a retry uses a linked second attempt" 1 attempt;
-  loaded (O.load_for_destination ~store ~verification_id ~attempt
+      for attempt=0 to count-1 do
+        let _,result=loaded (W.run_attempt ~prepare_notes:domain_notes ~store ~verification_id
+          ~attempt ~installation_id:host_installation ~package_id:host_package
+          ~base_path:(A.task_review_base_path authority) ~prepare_authority:(fun () -> Ok authority)
+          ~provider_rest:(fun _ -> AR.No_stated_rest) ()) in
+        Alcotest.(check bool) "the refused attempt has no verdict" true (Option.is_none result.AR.verdict);
+        let next=loaded (O.next_attempt ~store ~verification_id ~installation_id:host_installation
+            ~package_id:host_package ~lookup) in
+        Alcotest.(check int) "one linked successor after refusal" (attempt+1) next
+      done);
+  loaded (O.load_for_destination ~store ~verification_id ~attempt:count
     ~installation_id:host_installation ~package_id:host_package)
 
 let check_unverifiable config =
@@ -1093,17 +1095,56 @@ let check_mismatched_completion ~config ~store ~attempt ~load =
   save (("progress",P.to_json changed)::List.remove_assoc "progress" owner);
   ignore (load ());
   check_unverifiable config;
+  save (("summary",`Assoc [])::List.remove_assoc "summary" owner);
+  check_unverifiable config;
   save owner
+
+let check_history_links config verdict reason =
+  let open Yojson.Safe.Util in
+  let ledger=Dated_jsonl.open_store (Workspace.task_ledger config) in
+  let submit ~id ~time links =
+    Dated_jsonl.append_with_file_lock ledger (`Assoc (links @
+      ["task",`String task_id; "type",`String "task_transition"; "ts",`String time;
+       "from_status",`String "in_progress"; "to_status",`String "awaiting_verification";
+       "verification_id",`String id])) in
+  submit ~id:"next-review" ~time:"2026-10-23T00:04:00Z"
+    ["follows_rejected_verification_id",`String verification_id];
+  match verdict with
+  | AR.Approve _ -> check_unverifiable config
+  | AR.Reject _ ->
+    let linked=read_history config ~task_id 0 in
+    Alcotest.(check (pair string string)) "only an explicit correction links the next submission"
+      ("rejected","next-review") (history_state linked,
+        linked |> member "verification" |> member "followed_by_verification_id" |> to_string);
+    Alcotest.(check int) "the successor is never the original submission" 0
+      (linked |> member "older_changes" |> to_int);
+    (* Replay a missing submission after its successor. Its real row and
+       timestamp survive alongside the receipt, with no invented verdict row. *)
+    let time="2026-10-23T00:01:00Z" in
+    submit ~id:verification_id ~time [];
+    let replayed=read_history config ~task_id 1 in
+    let info=member "verification" replayed in
+    Alcotest.(check (triple string string (option string))) "ledger submission and confirmed rejection"
+      ("rejected",time,reason)
+      (history_state replayed, member "submitted_at" info |> to_string,
+       member "reason" info |> to_string_option);
+    Alcotest.(check (pair (list string) int)) "only the requested submission counts"
+      ([verification_id],0)
+      (member "changes" replayed |> to_list |> List.map (fun r -> member "verification_id" r |> to_string),
+       member "older_changes" replayed |> to_int);
+    ignore (get (Workspace.delete_task_r config ~task_id
+      |> Result.map_error Masc_domain.masc_error_to_string));
+    retire_ledger config;
+    Alcotest.(check string) "a deleted Task cannot be read through a retained review"
+      "not_observed" (history_state (read_history config ~task_id 0))
 
 let test_retained_history verdict () =
   let open Yojson.Safe.Util in
-  let expected,reason=match verdict with
-    | AR.Approve _ -> "approved", None
-    | AR.Reject {reason;_} -> "rejected", Some reason in
+  let expected=match verdict with AR.Approve _ -> "approved" | AR.Reject _ -> "rejected" in
   with_observed_host ~verdict (fun ~config ~store ~clock ~sw:_ ~task ~first ~authority ~calls ->
     let original=match verdict with
       | AR.Approve _ -> first
-      | AR.Reject _ -> retry_after_refusal ~store ~authority in
+      | AR.Reject _ -> retry_after_refusals ~store ~authority 11 in
     let attempt=V.attempt original in
     let installation_id=host_installation and package_id=host_package in
     ignore (loaded (run_observed ~clock ~task ~store ~installation_id ~package_id original authority));
@@ -1116,6 +1157,13 @@ let test_retained_history verdict () =
     Alcotest.(check string) "the ledger answers without an observer ACK" expected (history_state direct);
     Alcotest.(check bool) "a ledger decision keeps its timestamp" true
       (direct |> member "verification" |> member "decided_at" <> `Null);
+    let reason=read_history ~read_review:unexpected config ~task_id 1
+      |> member "changes" |> index 0 |> member "reason" |> to_string_option in
+    (match verdict with
+     | AR.Approve _ -> Alcotest.(check bool) "approval omits a rejection reason" true (Option.is_none reason)
+     | AR.Reject {reason=raw;_} ->
+       Alcotest.(check bool) "the ledger normalized the rejection before exposing it" true
+         (Option.is_some reason && reason <> Some raw));
     retire_ledger config;
     let incomplete=read_history config ~task_id 0 in
     Alcotest.(check string) "an unfinished publication is not an acknowledged decision"
@@ -1131,6 +1179,7 @@ let test_retained_history verdict () =
        get (Workspace_task_id.append_archive_tasks config backlog.tasks);
        Workspace_core.write_backlog config {backlog with tasks=[]}
      | AR.Reject _ -> ());
+    let separate=Masc_test_deps.add_task config ~title:"Independent" ~priority:1 ~description:"" in
     let before=get (Workspace_backlog.read_backlog_r config) in
     let progress=P.events (O.progress (load ())) in
     let summary=read_history ~keeper:true config ~task_id 0 in
@@ -1153,7 +1202,7 @@ let test_retained_history verdict () =
       (summary |> member "verification" |> member "reason" = `Null);
     Alcotest.(check (option string)) "an explicit detail read returns only a rejection reason"
       reason (detail |> member "verification" |> member "reason" |> to_string_option);
-    let other=read_history config ~task_id:"task-other" 1 in
+    let other=read_history config ~task_id:separate.task_id 1 in
     Alcotest.(check bool) "the same verification cannot expose an unrelated Task's review" true
       (member "verification" other = `Null && member "changes" other = `List []);
     Alcotest.(check string) "a second Keeper gets the same decision" expected
@@ -1166,25 +1215,7 @@ let test_retained_history verdict () =
       expected (attempt+1) (String.length (Yojson.Safe.to_string summary))
       (String.length (Yojson.Safe.to_string detail));
     check_mismatched_completion ~config ~store ~attempt ~load;
-    let ledger=Dated_jsonl.open_store (Workspace.task_ledger config) in
-    Dated_jsonl.append ledger (`Assoc ["task",`String task_id; "type",`String "task_transition";
-      "ts",`String "2026-10-23T00:04:00Z"; "from_status",`String "in_progress";
-      "to_status",`String "awaiting_verification"; "verification_id",`String "next-review";
-      "follows_rejected_verification_id",`String verification_id]);
-    match verdict with
-    | AR.Approve _ -> check_unverifiable config
-    | AR.Reject _ ->
-      let linked=read_history config ~task_id 0 in
-      Alcotest.(check (pair string string)) "only an explicit correction links the next submission"
-        ("rejected","next-review") (history_state linked,
-          linked |> member "verification" |> member "followed_by_verification_id" |> to_string);
-      Alcotest.(check int) "the successor is never the original submission" 0
-        (linked |> member "older_changes" |> to_int);
-      ignore (get (Workspace.delete_task_r config ~task_id
-        |> Result.map_error Masc_domain.masc_error_to_string));
-      retire_ledger config;
-      Alcotest.(check string) "a deleted Task cannot be read through a retained review"
-        "not_observed" (history_state (read_history config ~task_id 0)))
+    check_history_links config verdict reason)
 
 let test_calibration_uses_original_on_readmission () =
   with_workspace_runtime (fun config store clock -> Eio.Switch.run (fun sw ->
@@ -2044,8 +2075,8 @@ let () =
     Alcotest.test_case "actual host commit and restart" `Quick test_actual_host_commit_restart;
     Alcotest.test_case "read an archived approval after the ledger rolls away" `Quick
       (test_retained_history (AR.Approve "private reviewer explanation"));
-    Alcotest.test_case "read the exact rejection through a retry after the ledger rolls away" `Quick
-      (test_retained_history (AR.Reject {reason="replace the unverified citation";flaws=None}));
+    Alcotest.test_case "read the exact rejection after eleven refusals and ledger retirement" `Quick
+      (test_retained_history (AR.Reject {reason="replace\x7fthe unverified citation";flaws=None}));
     Alcotest.test_case "rejection commit is confirmed by its relation after a producer handoff edit" `Quick test_reject_commit_is_confirmed_by_its_relation;
     Alcotest.test_case "actual host recovers cancellation after domain write" `Quick test_actual_host_commit_cancel_after_domain_write;
     Alcotest.test_case "Judged recovery precedes actual preparation" `Quick test_judgment_recovery_precedes_actual_preparation;

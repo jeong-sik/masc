@@ -1645,6 +1645,24 @@ describe('workspaces/work', () => {
     await flushUi()
     expect(container.textContent).toContain('끝난 Task 7건 생략')
     expect(container.textContent).toContain('표시 범위에 해당하는 Task가 없습니다.')
+
+    const active = (title: string) => gqlTasks([
+      gqlTask({ id: 'task-returning', title, status: 'in_progress' }),
+    ], { inProgress: 1, done: 7 })
+    execution = active('')
+    await rereadScreen()
+    expect(container.textContent).toContain('끝난 Task 7건 생략')
+    await pickTasksFilter('active')
+    expect(container.querySelector('[data-testid="read-state"] [role="status"]')?.textContent).toContain('1건')
+    expect(container.textContent).not.toContain('끝난 Task')
+    expect(container.textContent).not.toContain('조건에 맞는 Task가 없습니다.')
+    expect(filterLabel()).not.toContain('(0)')
+    execution = active('Returned after a second read')
+    pressReread()
+    await flushUi()
+    expect(container.querySelector('[aria-label="Task 목록"] button[title="task-returning"]')).not.toBeNull()
+    expect(filterLabel()).toContain('(1)')
+    expect(container.querySelector('[data-testid="read-state"]')?.textContent ?? '').not.toContain('1건')
   })
 
   it('Tasks discards the previous plan on a Task or session change', async () => {

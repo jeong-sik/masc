@@ -77,6 +77,8 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
     lifecycle: { __typename: 'TaskInProgress', assigneeName: 'dawn' },
     unansweredRejection: null, flawRejections: [], handoff: null,
   }
+  const nextTask = { ...task, id: 'dGFzazoxOA==', taskId: 'task-18', title: '수문 개방 시각 확인' }
+  let taskRows = [task, { ...nextTask, title: '' }]
   let curatorReads = 0
   let mapReads = 0
   let lastMapWriters
@@ -158,8 +160,8 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
           { id: 'g3', goalId: task.goalId, title: '야간 운항 재개', phase: { kind: 'EXECUTING', resumePhase: null } },
         ] } })
       case 'TaskSourcesExecutionQuery':
-        return data({ tasks: { __typename: 'TasksSnapshot', currentTasks: [task],
-          backlog: { todo: 0, claimed: 0, inProgress: 1, awaitingVerification: 0, done: 4, cancelled: 0 } } })
+        return data({ tasks: { __typename: 'TasksSnapshot', currentTasks: taskRows,
+          backlog: { todo: 0, claimed: 0, inProgress: taskRows.length, awaitingVerification: 0, done: 4, cancelled: 0 } } })
       case 'PulseCandleLedgerQuery':
         return data(gqlCandleLedgerReady({ totalEvents: 42, supply: {
           issuedMilli: '134000', burnedMilli: '26000', circulatingMilli: '108000', activeKeepers: 6,
@@ -474,7 +476,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   await hit('근거 1 지도에서 보기')
   assert.equal(await progress.count(), 0)
   assert.deepEqual(questions[0].evidence.map(row => row.kind), ['turn', 'task', 'goal'])
-  assert.deepEqual(questions[0].outside_view, [{ kind: 'task', read_gap: false }])
+  assert.deepEqual(questions[0].outside_view, [{ kind: 'task', read_gap: true }])
   await capture(page, size + '-world-guide')
   // A manually chosen second pin can disappear while the first stays
   // live. Keep the report open and return the marker to that live Goal.
@@ -658,7 +660,7 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   assert.deepEqual(questions[3].evidence.find(row => row.seq === 47), { kind: 'memory', seq: 47 })
   assert.equal(questions[3].evidence.find(row => row.kind === 'goal').state, 'executing')
   assert.equal(questions[3].evidence.filter(row => row.kind === 'turn').length, 6)
-  assert.deepEqual(questions[3].outside_view, [{ kind: 'board', read_gap: false }, { kind: 'task', read_gap: false }])
+  assert.deepEqual(questions[3].outside_view, [{ kind: 'board', read_gap: false }, { kind: 'task', read_gap: true }])
   const report = world.locator('.wl-report')
   await report.locator('summary').click()
   await report.scrollIntoViewIfNeeded()
@@ -828,6 +830,35 @@ export async function checkWorld({ page, origin, size, capture, choose, notify, 
   assert.deepEqual(log.faults, [])
   console.info(size, 'World sent two conflicting current revisions outside the selected period without browser prose')
   console.info(size, 'World kept the dated report on turn replacement, cited live sources and kept a draft pinned on SSE')
+
+  // Visit the same source under the active filter. Four older completed
+  // tasks are outside this window. Only one returned row needs a retry.
+  await page.goto(origin + '/dashboard/#' + ROUTE.workTasks)
+  const filter = page.getByTestId('tasks-status-filter')
+  await filter.selectOption('active')
+  const pane = page.locator('.wk-pane-col').filter({ has: filter })
+  const row = item => pane.locator('button[title="' + item.taskId + '"]')
+  const warning = pane.getByTestId('read-state')
+  const retry = warning.getByRole('button', { name: '다시 읽기', exact: true })
+  await row(task).waitFor()
+  await retry.waitFor()
+  assert.equal(await row(nextTask).count(), 0)
+  assert(await warning.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth))
+  await retry.click({ trial: true })
+  await capture(page, size + '-world-task-gap')
+  taskRows = [task, nextTask]
+  await Promise.all([
+    page.waitForRequest(req => new URL(req.url()).pathname === '/graphql'
+      && parseGraphqlRequest(req.url(), { body: req.postData() })?.op === 'TaskSourcesExecutionQuery'),
+    retry.click(),
+  ])
+  await row(nextTask).waitFor()
+  await filter.focus()
+  await warning.waitFor({ state: 'detached' })
+  assert.equal(await filter.inputValue(), 'active')
+  assert.equal(await row(task).count(), 1)
+  assert.equal(questions.length, 7)
+  console.info(size, 'The Task list recovered one unreadable row without changing filters or asking the narrator')
 
   await choose('glass')
   await page.locator('html[data-dashboard-look="glass"]').waitFor()

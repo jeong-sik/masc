@@ -32,7 +32,7 @@ on:
           - radio-partition
           - radio-archive
           - radio-quality
-          - radio-window
+          - radio-window-pair
           - radio-ramps
           - radio-deck-pair
           - radio-deck
@@ -3975,8 +3975,8 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  radio-window:
-    if: inputs.target == 'radio-window'
+  radio-window-pair:
+    if: inputs.target == 'radio-window-pair'
     name: Compare a fixed and a rolling start for the same live HLS fragments
     runs-on: ubuntu-24.04
     timeout-minutes: 22

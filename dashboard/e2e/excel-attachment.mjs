@@ -82,6 +82,8 @@ enabled = false
 office_editor_url = "${editor.where}"
 office_editor_masc_url = "http://masc.internal:${carried}"
 `)
+  // It compares the workbook with the one the editor saves before anyone types.
+  execFileSync(installed, ['document-renderer-setup'], { env, stdio: 'inherit' })
   const keepers = join(config, 'keepers')
   for (const name of await readdir(keepers).catch(() => [])) if (name.endsWith('.toml')) await unlink(join(keepers, name))
 
@@ -165,6 +167,11 @@ async function edit(view, csrf, name, whileOpen) {
   const existingComments = new Set(before.comments.edges.map(({ node }) => node.id))
   await view.goto(`${origin}/dashboard#/knowledge/board/${encodeURIComponent(post)}`)
   await view.getByTestId('dpv-edit-excel-btn').first().click()
+  const accept = view.getByTestId('excel-editor-accept')
+  await accept.waitFor({ timeout: OPEN_MS })
+  const foretold = await view.getByTestId('excel-save-losses').textContent()
+  await view.screenshot({ path: join(folder, `${name}-warned.png`) })
+  await accept.click()
   await view.getByTestId('excel-editor-frame').waitFor({ timeout: OPEN_MS })
   await view.getByText('엑셀 편집기를 여는 중…').waitFor({ state: 'detached', timeout: OPEN_MS })
   await typeOneInZ1(view)
@@ -205,6 +212,9 @@ async function edit(view, csrf, name, whileOpen) {
   const kept = compared(workbook, edited)
   console.log(kept)
   await appendFile(join(folder, 'records.txt'), kept)
+  const gone = /^no longer in the file: (.+)$/m.exec(kept)?.[1].split(', ') ?? []
+  assert.ok(gone.length > 0, 'this workbook loses something, so the warning is tried')
+  for (const element of gone) assert.ok(foretold.includes(element), `the loss of ${element} was foretold`)
   return new Set(copies).size
 }
 

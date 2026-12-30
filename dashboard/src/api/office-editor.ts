@@ -30,6 +30,30 @@ function decodeState(raw: unknown): OfficeEditorState {
   return { kind: 'misconfigured', detail }
 }
 
+/** The features that masc compares (`Workbook_feature`). */
+const WORKBOOK_FEATURES = [
+  'values', 'formulas', 'cell formats', 'bold inside a cell', 'layout', 'filters', 'input rules',
+  'conditional formats', 'comments', 'links', 'charts', 'pictures', 'shapes', 'sparklines', 'tables',
+  'pivot tables', 'inserted files', 'printing', 'protection', 'sheets', 'macros', 'other files',
+  'properties', 'names',
+] as const
+
+export type WorkbookFeature = (typeof WORKBOOK_FEATURES)[number]
+
+const LossesSchema = Schema.Struct({
+  features: Schema.Array(Schema.Struct({
+    feature: Schema.Literal(...WORKBOOK_FEATURES),
+    had: Schema.NonNegativeInt,
+    lost: Schema.NonNegativeInt,
+    /** The first places, each from the name of its sheet on. */
+    examples: Schema.Array(Schema.Array(Schema.String)),
+  })),
+  /** Kinds of XML element that vanish and that no feature speaks of. */
+  gone: Schema.Array(Schema.NonEmptyString),
+})
+
+export type SaveLosses = typeof LossesSchema.Type
+
 const EditSchema = Schema.Struct({
   ticket: Schema.NonEmptyString,
   editor: Schema.NonEmptyString,
@@ -108,6 +132,17 @@ export function fetchOfficeEditorState(
   options: OfficeEditorRequestOptions = {},
 ): Promise<Result<OfficeEditorState, ApiError>> {
   return apiGet(OFFICE_EDITOR_PATH, { ...options, decode: decodeState })
+}
+
+/** Has the editor save the file with nothing changed, and tells what that loses. */
+export function trySave(
+  attachment: Pick<AttachmentRef, 'sha256'>,
+  options: OfficeEditorRequestOptions = {},
+): Promise<Result<SaveLosses, ApiError>> {
+  return apiMutate('POST', `${OFFICE_EDITOR_PATH}/trials/${attachment.sha256}`, undefined, {
+    ...options,
+    decode: Schema.decodeUnknownSync(LossesSchema),
+  })
 }
 
 export function startOfficeEdit(

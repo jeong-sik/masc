@@ -255,6 +255,19 @@
   background: var(--err-soft);
 }
 
+.hem-losses {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-height: 40vh;
+  margin: 0;
+  padding-left: var(--sp-4);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
 .hem-footer {
   display: flex;
   align-items: center;

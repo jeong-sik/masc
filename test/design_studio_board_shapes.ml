@@ -101,6 +101,11 @@ let pin = closed (
     and by = Option.fold who ~none:"" ~some:(fun name -> " by " ^ name) in
     id, Printf.sprintf "%d at %s (%d, %d) [%s]%s: %s" draft frame x y there by say)
 
+(* The draft that a person made of another one by hand. *)
+let kept = closed (
+    let+ n = need "draft" from_one and+ from = need "from" from_one and+ state = need "state" (word "state") in
+    n, from, state)
+
 let release = closed (
     let chosen = closed (
         let+ who = person and+ round = need "round" from_one and+ _ = need "at" number in

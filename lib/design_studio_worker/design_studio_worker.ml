@@ -1,4 +1,5 @@
 module Address = Design_studio_address
+module By_a_person = Design_studio_by_a_person
 module Bytes = Design_studio_bytes
 module Carried = Design_studio_carried
 module Decides = Design_studio_decides
@@ -9,6 +10,7 @@ module Engine = Design_studio_engine
 module Exports = Design_studio_exports
 module Fonts = Design_studio_fonts
 module Foundation = Design_studio_foundation
+module Hand = Design_studio_hand
 module Jobs = Design_studio_jobs
 module Judge = Design_studio_judge
 module Kit = Design_studio_kit

@@ -44,6 +44,8 @@ export interface Look {
   readonly lays?: string
   /** By what it sits in such a row or column itself, such as "center", and what is in a cell of a table in that. */
   readonly sits?: { readonly x?: string; readonly y?: string }
+  /** How it was asked to take its room and to give it to what it holds, without what every element begins with: `width` can be `50%` here. None for one without a box. */
+  readonly takes?: Style
   /** What `Placed` says of all others, for one that is not drawn or has no box itself, such as by `display: contents`. */
   readonly bare?: Pick<Placed, 'tag' | 'within' | 'words'>
 }
@@ -74,7 +76,7 @@ export interface Worn {
 }
 
 /** What each property is where nothing sets it. What an element comes to is kept only where that is something else. */
-export interface Begins { readonly letters: Readonly<Record<string, string>>; readonly paint: Readonly<Record<string, string>> }
+export interface Begins { readonly letters: Style; readonly paint: Style; readonly room: Style }
 export const BEGINS: Begins = {
   /** These are read only where there are words. */
   letters: {
@@ -91,10 +93,18 @@ export const BEGINS: Begins = {
     'rotate': 'none', 'scale': 'none', 'zoom': '1', 'filter': 'none', 'backdrop-filter': 'none', 'mix-blend-mode': 'normal',
     'clip-path': 'none', 'mask-image': 'none', 'object-fit': 'fill', 'object-position': '50% 50%', 'overflow-x': 'visible', 'overflow-y': 'visible', 'text-overflow': 'clip',
   },
+  /** The ground of every page puts a border inside the width that it was asked for. */
+  room: {
+    'box-sizing': 'border-box', 'width': 'auto', 'height': 'auto', 'min-width': 'auto', 'min-height': 'auto', 'max-width': 'none', 'max-height': 'none', 'aspect-ratio': 'auto',
+    'padding-top': '0px', 'padding-right': '0px', 'padding-bottom': '0px', 'padding-left': '0px', 'margin-top': '0px', 'margin-right': '0px', 'margin-bottom': '0px', 'margin-left': '0px',
+    'flex-grow': '0', 'flex-shrink': '1', 'flex-basis': 'auto', 'order': '0', 'align-self': 'auto', 'justify-self': 'auto',
+    'row-gap': 'normal', 'column-gap': 'normal', 'justify-content': 'normal', 'align-items': 'normal', 'align-content': 'normal',
+    'top': 'auto', 'right': 'auto', 'bottom': 'auto', 'left': 'auto', 'translate': 'none', '-webkit-line-clamp': 'none',
+  },
 }
 
 /** The first two attributes hold the mark of an element and the parts that draw it. The names of all that the engine writes begin with the third, and are not told. */
-export function readWorn(MARK: string, OF: string, OURS: string, { letters: LETTERS, paint: PAINT }: Begins): Worn {
+export function readWorn(MARK: string, OF: string, OURS: string, { letters: LETTERS, paint: PAINT, room: ROOM }: Begins): Worn {
   const LONG = 100, MOST_WORDS = 200   // As in nodes.ts.
   const IN_EM = new Set(['line-height', 'letter-spacing', 'word-spacing', 'text-indent']), HUES = new Set(['color', 'background-color']), TINTED = /^(.*-shadow|(backdrop-)?filter)$/
   const PAINTS = [
@@ -237,6 +247,15 @@ export function readWorn(MARK: string, OF: string, OURS: string, { letters: LETT
     const by = above && !/absolute|fixed/.test(s.position) ? rowsOf(above) : undefined, own = (self: string, all: string) => (self === 'auto' ? all : self)
     return by && { ...(by.x ? { x: own(by.y ? s.justifySelf : s.alignSelf, by.x) } : {}), ...(by.y ? { y: own(s.alignSelf, by.y) } : {}) }
   }
+  /** A share of something else stays one here. Only what it keeps free inside is told as it came out, since that is measured from its edge. */
+  const takesOf = (e: Element, s: CSSStyleDeclaration): Record<string, string> => {
+    const asked = e.computedStyleMap(), takes: Record<string, string> = {}
+    for (const [property, begins] of Object.entries(ROOM)) {
+      const is = property.startsWith('padding') ? s.getPropertyValue(property) : asked.get(property)?.toString() ?? begins
+      if (is !== begins) takes[property] = is
+    }
+    return takes
+  }
   /** A field of a form can be named "attributes", and hides those of the form from whoever asks the form. The name of a slot shows nowhere, and is left only where no part takes the element. */
   const attributesOf = (e: Element) => e.getAttributeNames().filter(name => !name.startsWith(OURS) && name !== 'data-eyes' && name !== 'slot').map(name => [name, e.getAttribute(name) ?? ''] as const)
   /** And how it is written. */
@@ -265,6 +284,7 @@ export function readWorn(MARK: string, OF: string, OURS: string, { letters: LETT
       ...(line ? { line } : {}),
       ...(lays ? { lays } : {}),
       ...(sits ? { sits } : {}),
+      ...(bare ? {} : { takes: takesOf(e, s) }),
       ...(bare ? { bare: { tag: e.localName, within: e.parentElement?.closest(`[${MARK}]`)?.getAttribute(MARK) ?? undefined, words: own.slice(0, MOST_WORDS) } } : {}),
       ...(inner.length ? { inner: hash(inner.map(source).join('\n')) } : {}),
       ...(svg ? { paints: hash(inner.map(paint).join('\n')) } : {}),

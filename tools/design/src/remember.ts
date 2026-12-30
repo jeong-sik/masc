@@ -9,14 +9,14 @@ import type { Facts } from './eyes/page.ts'
 import type { Prints } from './eyes/prints.ts'
 import type { Worn } from './eyes/worn.ts'
 import type { Value } from './expression.ts'
-import { SCREEN } from './foundation.ts'
+import { type Facet, SCREEN } from './foundation.ts'
 import { lengthOf, nameOf } from './frames.ts'
 import { at } from './outline.ts'
 import type { Shown } from './studio.ts'
 import { screenOf, type Settled, type Values } from './values.ts'
 
-/** What a name of the foundation comes to in this frame, the names that it is made of, and how it was written. */
-export interface Named { readonly kind: Value['kind']; readonly is: string; readonly needs: readonly string[]; readonly text: string }
+/** What a name of the foundation comes to in this frame, the names that it is made of, how it was written, and what it is for. */
+export interface Named { readonly kind: Value['kind']; readonly is: string; readonly needs: readonly string[]; readonly text: string; readonly facet?: Facet }
 
 /** How the words of an element were set. */
 export interface Lined {
@@ -73,9 +73,9 @@ function told(value: Value, values: Values, width: number): string {
 }
 
 export function remember({ seen: { frame, whole, facts, nodes, worn, counts }, prints }: Pick<Shown, 'seen' | 'prints'>, values: Values, built: Built, specimen = false): Remembered {
-  const named = ({ light, dark, needs, text }: Settled): Named => {
+  const named = ({ light, dark, needs, text, facet }: Settled): Named => {
     const value = (frame.dark ? dark : undefined) ?? light, fluid = value.kind === 'number' && value.narrow !== value.wide && values.has(SCREEN)
-    return { kind: value.kind, is: told(value, values, frame.width), needs: fluid ? [...needs, SCREEN] : needs, text }
+    return { kind: value.kind, is: told(value, values, frame.width), needs: fluid ? [...needs, SCREEN] : needs, text, ...(facet && { facet }) }
   }
   const names = Object.fromEntries([...values].map(([name, settled]) => [name, named(settled)]))
   return { frame: nameOf(frame), ...(specimen ? { specimen } : {}), width: whole.width, height: whole.height, long: lengthOf(frame, facts.height), names, nodes, worn, many: { sizes: counts.sizes.length, weights: counts.weights.length, faces: counts.faces.length }, built, lined: linedOf(facts), prints }

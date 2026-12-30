@@ -83,16 +83,11 @@ type preview = {
   took : (Foundation.facet * string) list;
 }
 
-type draw_state =
-  | Drawn
-  | Drawing
-  | Not_drawn
-
 type applied = {
   draft : int;
   from : int;
   took : (Foundation.facet * string) list;
-  state : draw_state;
+  state : Design_studio_by_a_person.state;
   changed_names : string list;
   order : string list;
 }
@@ -137,7 +132,6 @@ val apply_mix : Kit.t -> mix_request -> (applied, error) result
     + [order], persists a brand-new immutable draft leaving both parent drafts
     unmodified, and initiates drawing via {!Design_studio_drawings}. *)
 
-val draw_state_text : draw_state -> string
 val origin_text : origin -> string
 
 val foundation_view_to_json : foundation_view -> Yojson.Safe.t

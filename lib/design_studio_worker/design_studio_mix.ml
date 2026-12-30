@@ -1,5 +1,5 @@
 module Address = Design_studio_address
-module Bytes = Design_studio_bytes
+module By_a_person = Design_studio_by_a_person
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
@@ -82,16 +82,11 @@ type preview = {
   took : (Foundation.facet * string) list;
 }
 
-type draw_state =
-  | Drawn
-  | Drawing
-  | Not_drawn
-
 type applied = {
   draft : int;
   from : int;
   took : (Foundation.facet * string) list;
-  state : draw_state;
+  state : By_a_person.state;
   changed_names : string list;
   order : string list;
 }
@@ -794,30 +789,24 @@ let preview_mix (kit : Kit.t) (req : mix_request) : (preview, error) result =
 
 (* -- Persisting a new immutable mixed draft and initiating drawing. -- *)
 
-let operator_who = "operator"
-
 let parent_pin_json ({ design; draft; render } : parent_pin) : Yojson.Safe.t =
   `Assoc [ "design", `String design; "draft", `Int draft; "render", `String render ]
 
-let call_of_request (req : mix_request) words_sha : Drafts.call =
+let call_of_request (req : mix_request) words_sha =
   let donor_json = Option.fold ~none:`Null ~some:parent_pin_json req.donor in
   let facets_json =
     `List (List.map (fun f -> `String (Foundation.facet_text f)) (canonical_facets req.facets))
   in
   let amend_json = `List (List.map (fun (k, v) -> `List [ `String k; `String v ]) req.amend) in
-  let payload =
-    `Assoc
-      [
-        "tool", `String "mix_apply";
-        "base", parent_pin_json req.base;
-        "donor", donor_json;
-        "facets", facets_json;
-        "amend", amend_json;
-        "note", `String req.note;
-        "words", `String words_sha;
-      ]
-  in
-  { Drafts.who = operator_who; hash = Bytes.name (Yojson.Safe.to_string (Yojson.Safe.sort payload)) }
+  [
+    "tool", `String "mix_apply";
+    "base", parent_pin_json req.base;
+    "donor", donor_json;
+    "facets", facets_json;
+    "amend", amend_json;
+    "note", `String req.note;
+    "words", `String words_sha;
+  ]
 
 let apply_mix (kit : Kit.t) (req : mix_request) : (applied, error) result =
   let* base_design, base_draft, base_words, preview = compute_mix kit req in
@@ -845,42 +834,19 @@ let apply_mix (kit : Kit.t) (req : mix_request) : (applied, error) result =
         read_off = None;
       }
     in
-    let* numbered =
-      Result.map_error (fun why -> Storage why)
-        (Store.write kit.store (fun db ->
-             Drafts.keep db kit.names ~design:base_design.name ~now:(kit.now ()) call fresh))
+    let+ { By_a_person.draft; state } =
+      Result.map_error (fun why -> Storage why) (By_a_person.keep kit base_design ~call fresh)
     in
-    let n = match numbered with Design_records_laws.Next n | Already n -> n in
-    let* saved_opt =
-      Result.map_error (fun why -> Storage why)
-        (Store.read kit.store (fun db -> Drafts.find db ~design:base_design.name n))
-    in
-    let* saved =
-      Option.to_result saved_opt
-        ~none:(Storage (Printf.sprintf "saved mixed draft %s/%d is missing" base_design.name n))
-    in
-    let state =
-      match Drawings.make kit.drawings { Drawings.draft = saved; brief = base_design.brief } ~fetch:true ~until:kit.until with
-      | Ok _ -> Drawn
-      | Error Drawings.Goes_on -> Drawing
-      | Error (Drawings.Records _ | Flawed _ | Unanswered _) -> Not_drawn
-    in
-    Ok
-      {
-        draft = saved.n;
-        from = base_draft.n;
-        took = saved.took;
-        state;
-        changed_names = preview.changed_names;
-        order = preview.order;
-      }
+    {
+      draft = draft.n;
+      from = base_draft.n;
+      took = draft.took;
+      state;
+      changed_names = preview.changed_names;
+      order = preview.order;
+    }
 
 (* -- Wire JSON formatting and Korean operator error messages. -- *)
-
-let draw_state_text = function
-  | Drawn -> "drawn"
-  | Drawing -> "drawing"
-  | Not_drawn -> "not_drawn"
 
 let origin_text = function
   | Base_line -> "base"
@@ -970,7 +936,7 @@ let applied_to_json { draft; from; took; state; changed_names = _; order = _ } :
       "draft", `Int draft;
       "from", `Int from;
       "took", Drafts.took_json took;
-      "state", `String (draw_state_text state);
+      "state", `String (By_a_person.state_text state);
     ]
 
 let role_label = function

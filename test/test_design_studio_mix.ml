@@ -148,17 +148,6 @@ let start_mix_studio ~sw folder =
        | _ -> base_reply asked);
   run
 
-(* -- Operator call helpers. -- *)
-
-let action kind more : Yojson.Safe.t = `Assoc [ "action", `Assoc (("kind", string kind) :: more) ]
-
-let operates run arguments =
-  match structured (State.answer run.worker Operator.tool.name (Some arguments)) with
-  | None -> Alcotest.fail "the host ends this worker"
-  | Some answer ->
-    let does_, answer = Call.inspect_operator_reply answer in
-    text_of (get "status" answer), get "result" answer, does_
-
 let draw_draft run ~design ~foundation ~page_text =
   let args =
     [
@@ -258,7 +247,7 @@ let clause_1_deterministic_across_fresh_instances () =
             in
             Alcotest.(check int) "new draft number" 3 applied.draft;
             Alcotest.(check int) "from base" 1 applied.from;
-            is "drawn state" true (applied.state = Mix.Drawn);
+            is "drawn state" true (applied.state = By_a_person.Drawn);
             let saved =
               Option.get (ok (Store.read run.kit.store (fun db -> Drafts.find db ~design:"slow-bread" applied.draft)))
             in

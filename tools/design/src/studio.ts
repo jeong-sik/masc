@@ -28,9 +28,10 @@ import { atMoments, type Still, type Strip, type Timed } from './moments.ts'
 import { unnamed, unused } from './names.ts'
 import { hold } from './promises.ts'
 import type { Bound } from './protocol.ts'
+import type { Remembered } from './remember.ts'
 import { crowdedIn, leadRules, type Leads, sayCrowded } from './specimen/crowded.ts'
 import { isJudged, type Page } from './specimen.ts'
-import { type Asked, inState, type Nothing, type Stage, type States } from './states.ts'
+import { type Asked, inState, type Nothing, restOf, type Stage, type States } from './states.ts'
 import { type Stray, strays } from './stray.ts'
 import { type Other, type Stressed, type Unchanged, under } from './stress.ts'
 import { type Shared, usualIn } from './usual.ts'
@@ -180,6 +181,8 @@ export interface Hand {
   make(job: Job): Promise<Made>
   /** What a selector finds on a sheet as it is drawn at a frame. Null for a text that is no selector. */
   find(job: Job, frame: Frame, selector: string): Promise<Found | null>
+  /** A sheet at one frame alone: what it is remembered by, but for its prints, and its picture. */
+  see(job: Job, frame: Frame): Promise<{ readonly facts: Remembered; readonly picture: Buffer }>
   /** An element of a sheet, by a selector, or the whole of it, at the scale that is asked for or at the largest that a picture has room for. None when it is not drawn there. */
   look(job: Job, frame: Frame, where: string | undefined, scale: number): Promise<Scaled | undefined>
   /** What comes of elements of a sheet in a state, such as under a pointer. */
@@ -428,6 +431,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           return frames
         })
     },
+    see: (job, frame) => once(job, frame, async stage => ({ facts: restOf(stage), picture: await stage.drawing.picture(undefined, fineness(stage.seen)) })),
     look: (job, frame, where, asked) => drawn({ ...job, frames: [frame] },
       async (drawing, seen): Promise<Scaled | undefined> => {
         const region = where === undefined ? allOf(seen) : await drawing.find(where)

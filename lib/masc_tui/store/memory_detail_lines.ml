@@ -360,10 +360,14 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_state.t) :
       | Some j ->
           if Observed.is_stale k.keeper_memory_journal then
             push ~tone:Detail_text.Line_warn "  Last known journal (stale)";
-          let activity_count =
+          let activity_count, activity =
             match j.activity with
-            | None -> "unreported"
-            | Some a -> string_of_int (List.length a.events)
+            | Wire_keeper_memory_journal.Activity_unreported -> "unreported", None
+            | Activity_read a -> string_of_int (List.length a.events), Some a
+            | Activity_unreadable reason ->
+                push ~tone:Detail_text.Line_warn
+                  ("  Activity unavailable · " ^ Chat_secrets.scrub_secrets_in_text reason);
+                "unavailable", None
           in
           push
             (Printf.sprintf "  Entries: %d · Activity: %s · Undecodable: %d"
@@ -391,7 +395,7 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_state.t) :
                   Option.iter (fun r -> push ("    reason: " ^ r)) ev.reason)
                 a.events;
               List.iter (fun note -> push ("  note: " ^ note)) a.notes)
-            j.activity);
+            activity);
       List.rev !lines
 
 let facts_category_lines ~width ~name (k : Knowledge_state.t) =

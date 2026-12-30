@@ -1101,7 +1101,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
       returned = 0;
       undecodable_lines = 0;
       entries = [];
-      activity = None;
+      activity = Activity_unreported;
     }
   in
   let ks_beta =
@@ -1337,7 +1337,7 @@ let test_journal_ownership () =
         { base.knowledge with keeper_memory_subview = Knowledge_state.Kmem_journal } }
   in
   let journal : Wire_keeper_memory_journal.keeper_memory_journal =
-    { keeper = "alpha"; returned = 2; undecodable_lines = 1; activity = None;
+    { keeper = "alpha"; returned = 2; undecodable_lines = 1; activity = Activity_unreported;
       entries =
         [ Committed { structural_id = "j-1"; recorded_at = 10.; revision = 1;
                       source_kind = "librarian"; added = 0; removed = 0;
@@ -1357,6 +1357,17 @@ let test_journal_ownership () =
   Alcotest.(check bool) "commit and damage have separate presentations" true
     (List.mem Detail_text.Line_ok shown && List.mem Detail_text.Line_error shown
      && not (List.mem Detail_text.Line_warn shown));
+  let partial = deliver alpha "alpha"
+      (Ok { journal with activity = Activity_unreadable "missing event reason" }) in
+  let partial_tones = tones partial.knowledge in
+  Alcotest.(check bool) "only the failed activity warns and the journal stays current" true
+    (List.mem Detail_text.Line_warn partial_tones
+     && List.mem Detail_text.Line_ok partial_tones
+     && List.mem Detail_text.Line_error partial_tones
+     && not (Observed.is_stale partial.knowledge.keeper_memory_journal));
+  let recovered = deliver partial "alpha" (Ok journal) in
+  Alcotest.(check bool) "the next valid page clears the activity warning" false
+    (List.mem Detail_text.Line_warn (tones recovered.knowledge));
   let invalidated =
     { alpha.knowledge with keeper_memory_journal = Observed.invalidate alpha.knowledge.keeper_memory_journal }
   in

@@ -114,7 +114,9 @@ function RouteLine({ route, group, view, fresh, onOpen }: RouteProps & { route: 
         <div>
           <span className="fc-label"><${Icon} name="server" />${location ? 'Linux 워커' : group.managed ? '관리 풀' : '워커의 SSH 연결'}</span>
           <strong>${endpoint || group.host.name}</strong>
-          ${running && kind !== 'check' && !identified && html`<small>요청 경로 미확인</small>`}
+          ${running && kind !== 'check' && !identified && html`<small>${
+            kind === 'managed' && guest.users === (guest.terminal ? 1 : 0)
+              ? '처리 중인 Keeper 요청 없음' : '요청 경로 미확인'}</small>`}
         </div>
         <i aria-hidden="true"></i>
         <div>

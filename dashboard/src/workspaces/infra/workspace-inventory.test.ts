@@ -201,6 +201,7 @@ describe('VM inventory on the administrator screen', () => {
     expect(start().disabled).toBe(true)
     ui.rerender(inventoryWith({ terminal: true }))
     expect(screen.getByText('운영자 터미널 사용 중')).toBeTruthy()
+    expect(screen.getByText('처리 중인 Keeper 요청 없음')).toBeTruthy()
     expect(start().disabled).toBe(true)
     ui.rerender(inventoryWith())
     await click('직접 입력')

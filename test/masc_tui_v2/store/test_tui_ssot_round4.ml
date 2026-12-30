@@ -105,6 +105,14 @@ let is_fresh_idle (obs : _ Observed.t) =
   | Observed.Unreported | Observed.Failed _ ->
       false
 
+let is_stale_idle (obs : _ Observed.t) =
+  match obs with
+  | Observed.Value { freshness = Observed.Stale; reading = Observed.Idle; _ } ->
+      true
+  | Observed.Value _ | Observed.Loading _ | Observed.Absent
+  | Observed.Unreported | Observed.Failed _ ->
+      false
+
 let rect_of_scope ~label m =
   match Memory_diagram.active_memory_scope_rect m with
   | Some (_, rect) -> rect
@@ -236,20 +244,52 @@ let test_chat_transcript_geometry_ssot_parity () =
   in
   Alcotest.(check bool) "expanded multiline composer reduces chat content height"
     true (h_exp < h_col);
-  let m_approval =
+  let body_col = Pane_layout.body_rect m_collapsed in
+  let m_approval_other =
     {
       m_collapsed with
-      work = Work_store.apply_asks ~observed_at:t0 [ sample_open_ask ] m_collapsed.work;
+      work =
+        Work_store.apply_asks ~observed_at:t0
+          [ { sample_open_ask with keeper = "beta" } ]
+          m_collapsed.work;
     }
     |> Model.rebuild_attention
   in
-  Alcotest.(check bool) "fast approval strip is active" true
-    (Option.is_some (Fast_approval_strip.fast_approval_strip_item m_approval));
-  let _, h_app =
-    check_parity ~label:"with fast approval strip" ~embedded:false m_approval
+  Alcotest.(check bool) "fast approval strip is active (other keeper)" true
+    (Option.is_some
+       (Fast_approval_strip.fast_approval_strip_item m_approval_other));
+  Alcotest.(check int)
+    "fast approval strip reduces Pane_layout.body_rect.h by 1"
+    (body_col.h - 1) (Pane_layout.body_rect m_approval_other).h;
+  let _, h_app_other =
+    check_parity ~label:"with fast approval strip (other keeper)"
+      ~embedded:false m_approval_other
   in
-  Alcotest.(check int) "approval strip reduces chat content height by 1"
-    (h_col - 1) h_app;
+  Alcotest.(check int)
+    "approval strip for another keeper reduces chat content height by 1"
+    (h_col - 1) h_app_other;
+  let m_approval_alpha =
+    {
+      m_collapsed with
+      work =
+        Work_store.apply_asks ~observed_at:t0 [ sample_open_ask ]
+          m_collapsed.work;
+    }
+    |> Model.rebuild_attention
+  in
+  Alcotest.(check bool) "fast approval strip is active (selected keeper)" true
+    (Option.is_some
+       (Fast_approval_strip.fast_approval_strip_item m_approval_alpha));
+  Alcotest.(check int)
+    "fast approval strip reduces Pane_layout.body_rect.h by 1 (selected keeper)"
+    (body_col.h - 1) (Pane_layout.body_rect m_approval_alpha).h;
+  let _, h_app_alpha =
+    check_parity ~label:"with fast approval strip + keeper HITL banner"
+      ~embedded:false m_approval_alpha
+  in
+  Alcotest.(check int)
+    "approval strip + selected keeper HITL banner reduce chat content height by 2"
+    (h_col - 2) h_app_alpha;
   let m_sidebar_wide = Sidebar_layout.adjust_sidebar_width ~delta:8 m_collapsed in
   let w_sw, _ =
     check_parity ~label:"resized sidebar (+8)" ~embedded:false m_sidebar_wide
@@ -307,7 +347,8 @@ let test_update_http_memory_stale_errors () =
   Alcotest.(check bool) "stale health 500 keeps beta health fresh" true
     (is_fresh_idle m_h500.knowledge.memory_health_keeper);
 
-  (* (b) Stale Reply_memory_health_keeper Workspace_mismatch: bumps epoch & records incident without failing beta *)
+  (* (b) Stale Reply_memory_health_keeper Workspace_mismatch: bumps epoch,
+         records incident, and marks domains stale-idle without failing beta *)
   let m_hws, _ =
     deliver
       (Msg.Reply_memory_health_keeper
@@ -318,8 +359,9 @@ let test_update_http_memory_stale_errors () =
     (not (Epoch.equal m_hws.epoch m0.epoch));
   Alcotest.(check bool) "stale health Workspace_mismatch records incident" true
     (Incidents.count m_hws.incidents > incidents_before);
-  Alcotest.(check bool) "stale health Workspace_mismatch keeps beta health fresh"
-    true (is_fresh_idle m_hws.knowledge.memory_health_keeper);
+  Alcotest.(check bool)
+    "stale health Workspace_mismatch invalidates beta health to stale-idle (not failed)"
+    true (is_stale_idle m_hws.knowledge.memory_health_keeper);
 
   (* (c) Stale Reply_keeper_memory_journal 500: zero toast, zero incident, beta journal untouched *)
   let m_j500, cmds_j500 =
@@ -338,7 +380,8 @@ let test_update_http_memory_stale_errors () =
   Alcotest.(check bool) "stale journal 500 keeps beta journal fresh" true
     (is_fresh_idle m_j500.knowledge.keeper_memory_journal);
 
-  (* (d) Stale Reply_keeper_memory_journal Workspace_mismatch: bumps epoch & records incident without failing beta *)
+  (* (d) Stale Reply_keeper_memory_journal Workspace_mismatch: bumps epoch,
+         records incident, and marks domains stale-idle without failing beta *)
   let m_jws, _ =
     deliver
       (Msg.Reply_keeper_memory_journal
@@ -349,8 +392,9 @@ let test_update_http_memory_stale_errors () =
     (not (Epoch.equal m_jws.epoch m0.epoch));
   Alcotest.(check bool) "stale journal Workspace_mismatch records incident" true
     (Incidents.count m_jws.incidents > incidents_before);
-  Alcotest.(check bool) "stale journal Workspace_mismatch keeps beta journal fresh"
-    true (is_fresh_idle m_jws.knowledge.keeper_memory_journal)
+  Alcotest.(check bool)
+    "stale journal Workspace_mismatch invalidates beta journal to stale-idle (not failed)"
+    true (is_stale_idle m_jws.knowledge.keeper_memory_journal)
 
 let () =
   Alcotest.run "tui_ssot_round4"

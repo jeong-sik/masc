@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { cleanupToCheck, cleanupWord } from './keeper-cleanup-section'
+import { cleanupToCheck, cleanupWord, passedOverText } from './keeper-cleanup-section'
 import type { KeeperCleanup } from './sandboxes-model'
 
 const pass: NonNullable<KeeperCleanup['pass']> = {
   startedAt: 1_700_000_000, owners: 4, scheduled: 2, stillRunning: [], unreadable: [],
+  notTheOperators: 0, noStep: 0, switchedOff: 0, withoutMeta: 0,
   steps: [{ step: 'GUEST_BUILDS', enabled: true, selected: 2 }],
 }
 
@@ -32,5 +33,12 @@ describe('cleanupWord', () => {
     expect(word.tone).toBe('bad')
     expect(word.text).not.toBe(cleanupWord({ pass, results: [] }).text)
     expect(word.text).not.toBe(cleanupWord({ pass: null, results: [] }).text)
+  })
+})
+
+describe('passedOverText', () => {
+  it('counts only the reasons the pass met', () => {
+    expect(passedOverText(pass)).toBeNull()
+    expect(passedOverText({ ...pass, notTheOperators: 7, noStep: 3 })!.match(/\d+/g)).toEqual(['7', '3'])
   })
 })

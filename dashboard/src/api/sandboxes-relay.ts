@@ -204,6 +204,10 @@ export const sandboxesRelayFleetQuery = graphql`
         startedAt
         owners
         scheduled
+        notTheOperators
+        noStep
+        switchedOff
+        withoutMeta
         stillRunning
         unreadable {
           keeper

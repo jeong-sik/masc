@@ -44,7 +44,10 @@ keep it. An endpoint whose shim is older than this answer
 removes nothing; the server replaces the shim when it starts.
 
 A pass cleans the operator's Keepers only. A person's Keeper is counted in the
-pass line as `not_the_operators` and its declaration is not read.
+pass line as `not_the_operators` and its declaration is not read. The cleanup
+section of the dashboard gives the same count, beside those of the Keepers
+whose sandbox no step cleans, whose steps are switched off, or that hold no
+stored meta.
 
 The binary embeds `config/scripts/keeper-build-cleanup.py` and passes both the
 Keeper work root and the canonical build-volume root to its framed exec-shim
@@ -96,10 +99,10 @@ and, for every Keeper and step, the latest attempt and the time that step last
 ran to its end. The value lives in server memory: a restart starts empty and
 the next pass fills it again.
 
-Infra > Sandboxes shows it, to an administrator, in the dashboard and in the
-TUI. The Keepers to look at come first: a step that failed or could not remove
-something, a declaration the pass could not read, an attempt that had not
-returned. Both read `Query.keeperCleanup` with the sandbox list, and again when
+Infra > Disk in the dashboard and Infra > Sandboxes in the TUI show it to an
+administrator. The Keepers to look at come first: a step that failed or could
+not remove something, a declaration the pass could not read, an attempt that
+had not returned. Both read `Query.keeperCleanup` with the sandbox list, and again when
 an attempt or a pass ends. The server log keeps one line per pass and one per
 attempt that ran its payload; the guest build step also writes its audit
 record.

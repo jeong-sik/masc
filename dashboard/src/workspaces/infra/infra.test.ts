@@ -272,6 +272,7 @@ describe('workspaces/infra', () => {
           }, {
             pass: {
               startedAt: gcObservedAt, owners: 4, scheduled: 2, stillRunning: ['slow-keeper'], unreadable: [],
+              notTheOperators: 1, noStep: 0, switchedOff: 0, withoutMeta: 0,
               steps: [
                 { step: 'GUEST_BUILDS', enabled: true, selected: 1 },
                 { step: 'REMOTE_WORKSPACE', enabled: false, selected: 0 },

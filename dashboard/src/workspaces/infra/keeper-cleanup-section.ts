@@ -78,6 +78,19 @@ function passText(pass: CleanupPass): string {
     .join(' · ')
 }
 
+/** Why the pass left Keepers alone, or null when it left none. The unreadable
+ *  and still running ones have a row of their own. */
+export function passedOverText(pass: CleanupPass): string | null {
+  const reasons: readonly (readonly [string, number])[] = [
+    ['다른 사람의 Keeper', pass.notTheOperators],
+    ['정리를 지원하지 않는 샌드박스', pass.noStep],
+    ['설정에서 끔', pass.switchedOff],
+    ['저장된 정보 없음', pass.withoutMeta],
+  ]
+  const met = reasons.filter(([, keepers]) => keepers > 0)
+  return met.length === 0 ? null : `정리하지 않은 Keeper: ${met.map(([why, keepers]) => `${why} ${keepers}`).join(' · ')}`
+}
+
 const UNREADABLE: Word = { text: '선언을 읽지 못해 건너뜀', tone: 'bad', raw: null }
 const STILL_RUNNING: Word = { text: '앞선 정리가 아직 끝나지 않음', tone: 'bad', raw: null }
 
@@ -111,6 +124,7 @@ export function KeeperCleanupSection(props: { readonly cleanup: KeeperCleanup })
   const { pass, results } = props.cleanup
   const [openPref, setOpenPref] = useState<boolean | null>(null)
   const open = openPref ?? cleanupToCheck(props.cleanup).length > 0
+  const passedOver = pass == null ? null : passedOverText(pass)
   return html`
     <div className="ap-disclosure" data-testid="sandbox-cleanup">
       <button
@@ -131,6 +145,7 @@ export function KeeperCleanupSection(props: { readonly cleanup: KeeperCleanup })
       ${open && html`
         <div className="ap-disclosure-body" data-testid="sandbox-cleanup-body">
           ${pass != null && html`<div className="sbx-shim-detail">${passText(pass)}</div>`}
+          ${passedOver !== null && html`<div className="sbx-shim-detail">${passedOver}</div>`}
           <ul className="sbx-cleanup-list">
             ${pass?.unreadable.map((unread) => html`
               <${PassedOver} key=${`unread:${unread.keeper}`} keeper=${unread.keeper} word=${UNREADABLE} reason=${unread.reason} />

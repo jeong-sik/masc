@@ -4549,6 +4549,17 @@
  (name runtest)
  (deps (alias runtest-test_browser_elements)))
 
+(rule
+ (alias runtest-test_browser_say_loading)
+ (deps
+  test_browser_say_loading.cjs
+  ../assets/browser/say-loading.js)
+ (action (run node --test %{dep:test_browser_say_loading.cjs})))
+
+(alias
+ (name runtest)
+ (deps (alias runtest-test_browser_say_loading)))
+
 (include stanzas/test_browser_interaction.inc)
 
 (include stanzas/test_keeper_nerdctl_image_admission.inc)

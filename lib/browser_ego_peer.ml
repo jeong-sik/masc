@@ -713,7 +713,7 @@ let left_host value = match field "left" value with
    not be, so what is answered as read was there with nothing refused yet. *)
 let read_linked t args ~cap =
   let* label = target t args in
-  let* value = ask t ~step:"page.read" ~args:(call_args ~label Browser_page_script.linked_text (`Int cap))
+  let* value = ask t ~step:"page.read" ~args:(call_args ~label (Browser_page_script.shown Browser_page_script.linked_text) (`Int cap))
       (on_page (String.concat "\n" [
         "    const answer = await page.evaluate(pageCall(args.fn, args.input)).catch(error => ({pageError: String(error && error.message || error)}));";
         "    emit({ok: true, value: {label: tab.label, answer, left: " ^ left_for "tab" ^ "}});" ])) in
@@ -733,7 +733,7 @@ let read t args =
   | None | Some (`Bool false) ->
     (match field "links" args with
      | None ->
-       let* id,page = evaluate t args ~step:"page.read" Browser_page_script.text (`Int cap) in
+       let* id,page = evaluate t args ~step:"page.read" (Browser_page_script.shown Browser_page_script.text) (`Int cap) in
        with_tab id page
      | Some (`Bool true) -> read_linked t args ~cap
      | Some _ -> Error "invalid links")
@@ -755,7 +755,7 @@ let elements t args =
 
 let scene t args =
   let* fields = match args with `Assoc fields -> Ok fields | _ -> Error "invalid scene arguments" in
-  let* id,page = evaluate t args ~step:"page.scene" Browser_scene_script.read_call (obj (("mode",str "read")::fields)) in
+  let* id,page = evaluate t args ~step:"page.scene" (Browser_page_script.shown Browser_scene_script.read_call) (obj (("mode",str "read")::fields)) in
   with_tab id page
 
 (* ego's own snapshot of a page: the accessibility tree, each actionable node

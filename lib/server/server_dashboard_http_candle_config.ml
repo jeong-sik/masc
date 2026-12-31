@@ -18,14 +18,16 @@ type reload_scope = Shared_types.Config_reload_scope.t =
   | Restart_required
 
 let reload_scope_to_string = Config_schema_projection.reload_scope_to_string
-let is_secret_key = Config_schema_projection.is_secret_key
 let redact_value_secrets = Config_schema_projection.redact_value_secrets
 let group_file_has_header = Config_schema_projection.group_file_has_header
 let classify_runtime_key_reload_scope = Config_schema_projection.classify_runtime_key_reload_scope
 let parse_target = Config_schema_projection.parse_target
 
 let redact_toml_lines (lines : string list) : string array =
-  Toml_line_editor.mask_values ~secret:is_secret_key ~mask:"\"[REDACTED]\"" lines
+  Toml_line_editor.mask_values
+    ~secret:Config_schema_projection.is_secret_key
+    ~mask:"\"[REDACTED]\""
+    lines
   |> List.map redact_value_secrets
   |> Array.of_list
 ;;

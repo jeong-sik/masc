@@ -594,11 +594,14 @@ let comment_count content =
 
 (* [hidden] is the depth of the assignment whose value is being left out. Its
    value ends at the comma or the closing brace of that depth. One at depth 0
-   has neither, so it runs until a line starts outside every value. *)
-let rec mask_line ~secret ~mask (state, hidden) line =
+   has neither, so it runs until a line starts outside every value.
+
+   [secret] and [noted] say whether the key at a depth is one to hide, in the
+   file and in the text of its comments. *)
+let rec mask_line ~secret ~noted ~mask (state, hidden) line =
   let length = String.length line in
   let text first last = String.sub line first (last - first) in
-  let alone text = snd (mask_line ~secret ~mask (outside, None) text) in
+  let alone text = snd (mask_line ~secret:noted ~noted ~mask (outside, None) text) in
   let header_comment = if is_structural state then header_trailing_comment line else None in
   match header_comment with
   | Some comment -> (state, None), text 0 (length - String.length comment) ^ alone comment
@@ -627,7 +630,7 @@ let rec mask_line ~secret ~mask (state, hidden) line =
            walk ~shown:(value_end index) ~key:(index + 1) None rest
          | Some _, (Open_inline | Close_inline | Comma | Equal | Comment) ->
            walk ~shown ~key hidden rest
-         | None, Equal when secret (String.trim (text key index)) ->
+         | None, Equal when secret ~depth (String.trim (text key index)) ->
            Buffer.add_string out (text shown (index + 1));
            Buffer.add_string out (" " ^ mask);
            walk ~shown ~key (Some depth) rest
@@ -649,8 +652,45 @@ let rec mask_line ~secret ~mask (state, hidden) line =
     (next, hidden), Buffer.contents out
 ;;
 
+(* The table a line that is only a comment would open without its marks. *)
+let rec commented_header line =
+  let line = String.trim line in
+  if String.starts_with ~prefix:"#" line
+  then (
+    let text = String.sub line 1 (String.length line - 1) in
+    match header_of_line text with
+    | Some (Table path | Table_array path) -> Some path
+    | None -> commented_header text)
+  else None
+;;
+
+(* A commented setting belongs to the table commented out above it or to the
+   one the file is in: a comment does not say which, so both are asked. *)
 let mask_values ~secret ~mask lines =
-  snd (List.fold_left_map (mask_line ~secret ~mask) (outside, None) lines)
+  let under tables ~depth key =
+    let tables = if depth = 0 then tables else [ [] ] in
+    List.exists (fun table -> secret ~table key) tables
+  in
+  let read (table, commented, ((state, (_ : int option)) as reading)) line =
+    let table, commented =
+      if not (is_structural state)
+      then table, commented
+      else (
+        match header_of_line line with
+        | Some (Table path | Table_array path) -> path, path
+        | None -> table, Option.value ~default:commented (commented_header line))
+    in
+    let reading, shown =
+      mask_line
+        ~secret:(under [ table ])
+        ~noted:(under [ table; commented ])
+        ~mask
+        reading
+        line
+    in
+    (table, commented, reading), shown
+  in
+  snd (List.fold_left_map read ([], [], (outside, None)) lines)
 ;;
 
 (* ── values left open ─────────────────────────────────────────────────── *)

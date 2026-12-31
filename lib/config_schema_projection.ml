@@ -238,14 +238,14 @@ let split_table_key full_key =
   | leaf :: rev_prefix -> String.concat "." (List.rev rev_prefix), leaf
 ;;
 
-let is_secret_key raw_key =
-  let segments = split_dotted_key_segments raw_key in
-  let leaf =
-    match List.rev segments with
-    | last :: _ -> strip_toml_quotes last
-    | [] -> strip_toml_quotes raw_key
-  in
-  Secret_patterns.is_sensitive_config_key leaf
+let is_secret_key ~table raw_key =
+  let written = List.map strip_toml_quotes (split_dotted_key_segments raw_key) in
+  match List.rev (table @ written) with
+  (* An account's key written in the file. The name says nothing of a secret;
+     the table it is in does. *)
+  | "value" :: "credentials" :: _ -> true
+  | name :: _ -> Secret_patterns.is_sensitive_config_key name
+  | [] -> false
 ;;
 
 let redact_value_secrets (text : string) : string =
@@ -1185,7 +1185,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                  max-tokens for a token. Any other value keeps the match. *)
               let sec =
                 not (Option.is_some declared_number && (written_whole || written_fractional))
-                && is_secret_key full_key
+                && is_secret_key ~table:[] full_key
               in
               (* The declared kind applies when the value is the literal the
                  parser takes. Another one (max-tokens = 4096.0,

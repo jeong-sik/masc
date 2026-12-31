@@ -2,14 +2,14 @@
 // the font files that are made for it, and the code that is written from both.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { build } from 'esbuild'
 import { nativeOf } from '../src/carry/native.ts'
-import type { Kit, Start } from '../src/carry/starts.ts'
+import type { Start } from '../src/carry/starts.ts'
 import { compose } from '../src/compose.ts'
 import { heldFont, toWoff2 } from '../src/cut.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
@@ -532,41 +532,33 @@ test('the code for apps comes with every file that it asks for, and none of it r
   await writeFile(join(folder, 'release.tar'), (await drawn.get(tar))!)
   await promisify(execFile)('tar', ['-xf', join(folder, 'release.tar'), '-C', folder])
   const release = join(folder, 'slow-bread'), files = new Set(await readdir(release, { recursive: true })), read = (file: string) => readFile(join(release, file), 'utf8'), all = (text: string, what: RegExp) => [...text.matchAll(what)].map(([, one]) => one!)
-  const { begin, lost } = JSON.parse(await read('release.json')) as { begin: readonly Start[]; lost: readonly Loss[] }, startOf = (kit: Kit) => begin.find(one => one.kit === kit)!, missedBy = (kit: Kit, asked: readonly string[]) => asked.filter(file => !startOf(kit).takes.includes(file))
   const manifest = await read('Package.swift'), swift = await read('swift/SlowBreadScreen.swift'), compose = await read('compose/SlowBreadScreen.kt'), native = await read('react-native/SlowBreadScreen.tsx'), flutter = await read('lib/src/slow_bread_screen.dart')
   // The package takes each file or leaves it out by name, and says nothing of one that is not there.
-  const taken = all(manifest, /\.process\("([^"]+)"\)/g), left = all(manifest.slice(manifest.indexOf('let others'), manifest.indexOf('filter')), /"([^"]+)"/g)
-  assert.deepEqual([missedBy('swiftui', taken.filter(file => file.includes('.') && !file.endsWith('.xcassets'))), [...taken, ...left].filter(file => !files.has(file))], [[], []])
+  const taken = all(manifest, /\.process\("([^"]+)"\)/g), left = all(manifest.slice(manifest.indexOf('exclude'), manifest.indexOf('resources')), /"([^"]+)"/g)
+  assert.deepEqual([...taken, ...left].filter(file => !files.has(file)), [])
   assert.deepEqual([...files].filter(file => file.includes('.') && !file.startsWith('swift/') && !file.startsWith('Package') && ![...taken, ...left].some(one => file === one || file.startsWith(`${one}/`))), [])
   for (const file of all(swift, /Image\(file: "([^"]+)"/g)) assert.ok(taken.includes(`pictures/${file}`), `${file} is not in the package`)
   for (const name of all(swift, /Image\("([^"]+)", bundle/g)) assert.ok(files.has(`swift/Design.xcassets/${name}.imageset/${name}.svg`), `${name} is not in the catalog`)
   // The module lays every file that its code opens where the code looks for it.
   const module = await read('build.gradle.kts'), laid = [...module.matchAll(/from\("(\w+)"\) \{\s+include\(([^)]*)\)/g)].flatMap(([, from, some]) => all(some!, /"([^"]+)"/g).map(file => `${from}/${file}`))
   const opens = [...all(compose, /\bpicture\("([^"]+)"\)/g).map(file => `pictures/${file}`), ...all(await read('compose/Theme.kt'), /\bFace\("([^"]+)"/g).map(file => `fonts/${file}`)]
-  assert.deepEqual([laid.toSorted(), missedBy('compose', laid)], [[...new Set(opens)].toSorted(), []])
+  assert.deepEqual([laid.toSorted(), laid.filter(file => !files.has(file))], [[...new Set(opens)].toSorted(), []])
+  for (const file of all(native, /require\('\.\.\/([^']+)'\)/g)) assert.ok(files.has(file), `${file} is not in the release`)
   assert.ok(taken.includes('pictures/oven.png') && taken.includes('pictures/grain.png') && !taken.includes('pictures/unused.png'))
   // Flutter has the pictures and the fonts of a package that are named there, and no others.
   const pubspec = await read('pubspec.yaml'), given = new Map([...pubspec.matchAll(/- family: (\S+)\s+fonts:\s+- asset: (\S+)/g)].map(([, family, file]) => [family!, file!] as const)), pictured = all(pubspec, /^ +- (pictures\/\S+)$/gm)
-  assert.deepEqual([[...given.keys()].toSorted(), pictured.toSorted(), missedBy('flutter', [...given.values(), ...pictured])], [[...new Set(files.has('lib/src/theme.dart') ? all(await read('lib/src/theme.dart'), /'([\w-]+)'/g) : [])].toSorted(), all(await read('lib/src/pictures.dart'), /AssetImage\(\s*'([^']+)'/g).toSorted(), []])
-  const app = startOf('react-native').writes.at(-1)!.code
-  assert.deepEqual(begin.map(({ kit, opens, takes }) => [kit, takes.includes(opens), takes.filter(file => !files.has(file))]), ['web', 'react', 'swiftui', 'compose', 'react-native', 'flutter'].map(kit => [kit, true, []]))
-  // TypeScript reads whatever lies in a site or an app. Whoever takes one kind of code alone has files that find each other, and that ask for no package of another kind.
-  const besides = async (kit: Kit) => {
-    const own = startOf(kit).takes, at = join(folder, kit)
-    for (const file of own) { await mkdir(dirname(join(at, file)), { recursive: true }); await copyFile(join(release, file), join(at, file)) }
-    const { metafile } = await build({ absWorkingDir: at, entryPoints: own.filter(file => /\.tsx?$/.test(file)), outdir: 'out', bundle: true, write: false, metafile: true, packages: 'external', jsx: 'automatic', loader: { '.ttf': 'empty', '.png': 'empty' }, logLevel: 'silent' })
-    return [...new Set(Object.values(metafile.inputs).flatMap(({ imports }) => imports.filter(one => one.external).map(one => one.path)))].toSorted()
-  }
-  assert.deepEqual([await besides('react'), await besides('react-native')], [['react/jsx-runtime'], ['react', 'react-native', 'react-native-safe-area-context', 'react-native-svg', 'react/jsx-runtime']])
+  assert.deepEqual([[...given.keys()].toSorted(), pictured.toSorted(), [...given.values(), ...pictured].filter(file => !files.has(file))], [[...new Set(files.has('lib/src/theme.dart') ? all(await read('lib/src/theme.dart'), /'([\w-]+)'/g) : [])].toSorted(), all(await read('lib/src/pictures.dart'), /AssetImage\(\s*'([^']+)'/g).toSorted(), []])
+  const { begin, lost } = JSON.parse(await read('release.json')) as { begin: readonly Start[]; lost: readonly Loss[] }, linesOf = (of: Start['kit']) => begin.find(({ kit }) => kit === of)!.writes, app = linesOf('react-native').at(-1)!.code
+  assert.deepEqual(begin.map(({ kit, opens }) => [kit, files.has(opens)]), ['web', 'react', 'swiftui', 'compose', 'react-native', 'flutter'].map(kit => [kit, true]))
   // Somebody writes in this page, and Android says how high the keyboard is over it only to an activity that asks.
-  assert.ok(startOf('compose').writes.some(({ at, code }) => typeof at === 'object' && at.file.endsWith('AndroidManifest.xml') && code.includes('adjustResize')))
+  assert.ok(linesOf('compose').some(({ at, code }) => typeof at === 'object' && at.file.endsWith('AndroidManifest.xml') && code.includes('adjustResize')))
   // An app that begins as it is told to has every file of ours, and each of them finds what it takes from the others.
   const { metafile } = await build({ absWorkingDir: release, stdin: { contents: app, resolveDir: folder, loader: 'tsx' }, bundle: true, write: false, metafile: true, packages: 'external', jsx: 'automatic', loader: { '.ttf': 'empty', '.png': 'empty' }, logLevel: 'silent' })
   const isCode = (file: string) => /^react-native.*\.tsx?$/.test(file)
   assert.deepEqual(Object.keys(metafile.inputs).filter(isCode).toSorted(), [...files].filter(isCode).toSorted())
   const reached = new Set(['lib/slow_bread_design.dart'])
   for (const file of reached) for (const next of all(await read(file), /^(?:import|export) '(?!\w+:)([^']+)'/gm)) reached.add(join(dirname(file), next))
-  assert.deepEqual([[...reached].toSorted(), missedBy('flutter', [...reached])], [[...files].filter(file => file.endsWith('.dart')).toSorted(), []])
+  assert.deepEqual([...reached].toSorted(), [...files].filter(file => file.endsWith('.dart')).toSorted())
   for (const file of files) if (/\.(svg|swift|kts?|tsx?|dart|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
   // A label that is a word of the language, or that is called like what changes another, and a long piece that is called like the page, have other names there. What an app cannot do by itself yet is told.
   assert.match(swift, /@State private var internalView = false/)

@@ -17,19 +17,17 @@ interface Given {
   /** Everything that the release has. */
   readonly files: readonly string[]
 }
-/** Xcode warns of every file that nobody said something of, and of every word about a file that is not there. */
+/** Xcode warns of every file that nobody said something of. */
 export function packageFile({ design, code, asks, files }: Given): string {
   const module = moduleFor(design), catalog = `${code}${CATALOG}`, resources = [...(files.some(file => file.startsWith(`${catalog}/`)) ? [catalog] : []), ...asks], isIn = (file: string) => file.startsWith(code) || asks.includes(file)
   const left = [...new Set(files.filter(file => !isIn(file)).map(file => { const [folder = ''] = file.split('/'); return files.some(other => isIn(other) && other.startsWith(`${folder}/`)) ? file : folder }))]
-  const listed = (all: readonly string[], by: string) => all.toSorted().map(one => `${by}${one},`)
+  const listed = (all: readonly string[]) => all.toSorted().map(one => `        ${one},`)
   return `${[
-    '// swift-tools-version: 5.9', 'import Foundation', 'import PackageDescription', '',
-    '// Files for other kinds of apps, where they came along.', 'let others = [', ...listed(left.map(quoted), '  '),
-    '].filter { FileManager.default.fileExists(atPath: "\\(Context.packageDirectory)/\\($0)") }', '',
+    '// swift-tools-version: 5.9', 'import PackageDescription', '',
     'let package = Package(', `  name: ${quoted(module)},`, '  platforms: [.iOS("18.0"), .macOS("15.0")],', `  products: [.library(name: ${quoted(module)}, targets: [${quoted(module)}])],`,
     '  targets: [', '    .target(', `      name: ${quoted(module)},`, '      path: ".",',
     // It finds the code by itself. A folder that is named for its code has no place for pictures.
-    '      exclude: others,',
-    '      resources: [', ...listed(resources.map(one => `.process(${quoted(one)})`), '        '), '      ]', '    )', '  ]', ')',
+    '      exclude: [', ...listed(left.map(quoted)), '      ],',
+    '      resources: [', ...listed(resources.map(one => `.process(${quoted(one)})`)), '      ]', '    )', '  ]', ')',
   ].join('\n')}\n`
 }

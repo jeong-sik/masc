@@ -17,34 +17,26 @@ export type Where =
   | 'start'
   /** Where the design is to show. */
   | 'page'
-  /** Not written anywhere: the page has it on a site. */
-  | 'address'
-  /** In a page of somebody's own, for one part alone. */
-  | 'part'
   | 'shell'
   /** Before the others, and only for an app that was made without Expo. */
   | 'shell-without-expo'
 
 export interface Lines {
   readonly at: Where
-  readonly language: 'text' | 'html' | 'tsx' | 'sh' | 'swift' | 'kotlin' | 'xml' | 'dart'
+  readonly language: 'html' | 'tsx' | 'sh' | 'swift' | 'kotlin' | 'xml' | 'dart'
   readonly code: string
 }
 
 interface Version { readonly name: string; readonly from: string }
 
-export type Kit = 'web' | 'react' | 'swiftui' | 'compose' | 'react-native' | 'flutter'
 export interface Start {
-  readonly kit: Kit
+  readonly kit: 'web' | 'react' | 'swiftui' | 'compose' | 'react-native' | 'flutter'
   /** What has to be there, each from that version on. Either of the two is enough where there is an `or`. */
   readonly needs: readonly (Version & { readonly or?: Version })[]
   /** The file to read first. */
   readonly opens: string
   readonly writes: readonly Lines[]
-  /** The files that it needs. TypeScript reads whatever lies in a site or an app, and stops at code for another one. */
-  readonly takes: readonly string[]
 }
-type Steps = Omit<Start, 'takes'>
 
 export interface Begins {
   /** The folder of the files. */
@@ -59,8 +51,6 @@ export interface Begins {
   /** Whether somebody writes in the page, so that the keyboard of a phone comes up over it. */
   readonly isTyped: boolean
   readonly files: ReadonlySet<string>
-  /** Those of them that each kind of code needs. */
-  readonly takes: ReadonlyMap<Kit, ReadonlySet<string>>
   /** Where a picture lies for a page beside the folder. */
   readonly address: (picture: string) => string | undefined
 }
@@ -94,8 +84,7 @@ function exampleIn({ components, address }: Begins): { readonly markup: string; 
 }
 
 /** Each kind of code that the files have, in the order in which the guide tells of them. */
-export const startsOf = (given: Begins): readonly Start[] => stepsOf(given).map(steps => ({ ...steps, takes: [...given.takes.get(steps.kit) ?? []].toSorted() }))
-function stepsOf(given: Begins): readonly Steps[] {
+export function startsOf(given: Begins): readonly Start[] {
   const { name, foundation, components, called, apps, isTyped, files } = given, page = pageIn(called), parts = [...components.values()].filter(c => c.name !== PAGE), isPage = components.has(PAGE)
   const lines = (at: Where, language: Lines['language'], all: readonly string[]): readonly Lines[] => (all.length ? [{ at, language, code: all.join('\n') }] : [])
   const loads = (file: string) => `<link rel="stylesheet" href="${name}/${file}">`, runs = (part: Component) => `<script src="${name}/components/${part.name}.js" defer></script>`, imports = (file: string) => `import './${name}/${file}'`
@@ -114,7 +103,7 @@ function stepsOf(given: Begins): readonly Steps[] {
   const example = exampleIn(given), screen = screenIn(name)
   const own = example && [...styles(example.needs, true).map(loads), ...example.needs.map(runs), '', ...(foundation ? [`<div ${wearing(foundation)}>`, example.markup, '</div>'] : [example.markup])]
   return [
-    { kit: 'web', needs: [], opens: 'sheet.html', writes: [...lines('address', 'text', [`${name}/sheet.html`]), ...lines('part', 'html', own ?? [])] },
+    { kit: 'web', needs: [], opens: 'sheet.html', writes: lines('page', 'html', own ?? []) },
     { kit: 'react', needs: [since('React')], opens: `components/${page}.tsx`, writes: [
       ...lines('start', 'tsx', styles(withNeeds([PAGE], components), false).map(imports)),
       ...lines('page', 'tsx', [`import { ${page} } from './${name}/components/${page}'`, '', `<${page} />`]),
@@ -134,9 +123,8 @@ function stepsOf(given: Begins): readonly Steps[] {
         ] : lines('page', 'kotlin', [`import ${packageFor(name)}.${screen}`, '', `${screen}()`])),
       ] },
       { kit: 'react-native', needs: [{ ...since('React Native'), or: since('Expo SDK') }], opens: `react-native/${screen}.tsx`, writes: [
-        ...lines('shell-without-expo', 'sh', ['npx install-expo-modules@latest --non-interactive']),
-        // expo-font looks for expo-asset and does not say so. npm lays that inside of expo in an app that was made without it, where nobody finds it.
-        ...lines('shell', 'sh', [`npx expo install expo-asset expo-font react-native-safe-area-context${files.has('react-native/drawings.ts') ? ' react-native-svg' : ''}`]),
+        ...lines('shell-without-expo', 'sh', ['npx install-expo-modules@latest']),
+        ...lines('shell', 'sh', [`npx expo install expo-font react-native-safe-area-context${files.has('react-native/drawings.ts') ? ' react-native-svg' : ''}`]),
         ...lines('start', 'tsx', [
           "import { useFonts } from 'expo-font'", "import { SafeAreaProvider } from 'react-native-safe-area-context'",
           `import { ${screen} } from './${name}/react-native/${screen}'`, `import { fontFiles } from './${name}/react-native/theme'`, '',
@@ -147,6 +135,6 @@ function stepsOf(given: Begins): readonly Steps[] {
         ...lines('shell', 'sh', [`flutter pub add "${pubFor(name)}@{path: ${name}}"`]),
         ...lines('page', 'dart', [`import 'package:${pubFor(name)}/${pubFor(name)}.dart';`, '', `const ${screen}()`]),
       ] },
-    ] satisfies readonly Steps[] : []),
+    ] satisfies readonly Start[] : []),
   ]
 }

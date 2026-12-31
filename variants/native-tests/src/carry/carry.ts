@@ -20,7 +20,7 @@ import { nativeOf, type Phone, SWIFT } from './native.ts'
 import { handed, picturesOf, SVG } from './pictures.ts'
 import { scopedCss } from './scope.ts'
 import { SHEET, sheetFile } from './sheet.ts'
-import { type Kit, startsOf } from './starts.ts'
+import { startsOf } from './starts.ts'
 import { FOUNDATION_CSS, foundationCss, GROUND_CSS, groundCss } from './styles.ts'
 import { TAILWIND, tailwind } from './tailwind.ts'
 import { inPath, type Parcel } from './tar.ts'
@@ -57,10 +57,7 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   if (!NAME.test(name)) throw new Error(`"${name}" cannot name a release; write it like slow-bread`)
   if (version !== undefined && !VERSION.test(version)) throw new Error(`"${version}" is not a version; write it like 1.0.0`)
   for (const part of parts) if (!NAME.test(part.name)) throw new Error(`"${part.name}" cannot name a part; write it like day-row`)
-  const files = new Map<string, string | Buffer>(), takes = new Map<Kit, Set<string>>(), lost: Loss[] = [], story = release.story.map(line => line.replace(/\s+/g, ' ').trim())
-  const taking = (kit: Kit, all: Iterable<string>): void => { takes.set(kit, new Set([...takes.get(kit) ?? [], ...all])) }
-  /** Adds a file for these kinds of code. What is for none of them tells of the design, or is for whoever has another framework. */
-  const add = (file: string, data: string | Buffer, ...kits: readonly Kit[]): void => { files.set(file, data); for (const kit of kits) taking(kit, [file]) }
+  const files = new Map<string, string | Buffer>(), lost: Loss[] = [], story = release.story.map(line => line.replace(/\s+/g, ' ').trim())
 
   // Every picture is missed where there is none, those too whose name an attribute fills. A site can use a part that
   // the page has not, or give one less than the page does, so each stands by itself as well, with nothing given to it.
@@ -73,67 +70,61 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   const svgs = new Map<string, string>()
   for (const asset of shown) {
     const name = pictures.get(asset.name)!, { data, lost: left } = handed(`pictures/${name}`, asset)
-    add(`pictures/${name}`, data, 'web', 'react')
+    files.set(`pictures/${name}`, data)
     if (asset.type === SVG) svgs.set(name, data.toString())
     lost.push(...left)
   }
 
   const worn = await fontsOf(page, drawn, foundation?.values, fonts), styles: string[] = []
-  for (const [file, data] of worn.files) add(file, data, 'web', 'react')
+  for (const [file, data] of worn.files) files.set(file, data)
   if (foundation) {
     const css = foundationCss(foundation, worn.rules), format = tokens(foundation), theme = tailwind(foundation)
     styles.push(GROUND_CSS, FOUNDATION_CSS)
-    for (const [file, data] of [[FOUNDATION_CSS, css.css], [GROUND_CSS, groundCss(foundation)], [TAILWIND, theme.css]] as const) add(file, data, 'web', 'react')
-    add('foundation.txt', write(foundation.read))
-    add(TOKENS, format.light)
-    if (format.dark) add(DARK_TOKENS, format.dark)
+    files.set('foundation.txt', write(foundation.read)).set(FOUNDATION_CSS, css.css).set(GROUND_CSS, groundCss(foundation)).set(TOKENS, format.light).set(TAILWIND, theme.css)
+    if (format.dark) files.set(DARK_TOKENS, format.dark)
     lost.push(...css.lost, ...format.lost, ...theme.lost, ...foundation.read.unmeasurable.map(({ text, why }): Loss => ({ in: GUIDE, what: text, outcome: 'dropped', say: `No drawing was held to it: ${why}. It stands in foundation.txt as it was written.` })))
   } else if (worn.rules.length) {
     styles.push('fonts.css')
-    add('fonts.css', `${worn.rules.join('\n')}\n`, 'web', 'react')
+    files.set('fonts.css', `${worn.rules.join('\n')}\n`)
   }
 
   const { components, lost: undone } = componentsOf(parts, release.sheet), react = reactFiles(components, design, pictures)
   // What is left out of them is told for their components.
-  for (const part of parts) add(`parts/${part.name}.html`, stillText(part.html, partOf, asksIn(components)).text)
+  for (const part of parts) files.set(`parts/${part.name}.html`, stillText(part.html, partOf, asksIn(components)).text)
   for (const component of components.values()) {
     const { name: part, css } = component
-    if (component.element) add(`components/${part}.js`, elementFile(component, components, design, pictures), 'web')
+    if (component.element) files.set(`components/${part}.js`, elementFile(component, components, design, pictures))
     if (!css) continue
     // Beside a part that is called page, the page has another name in React, and its styles go with it.
     const said = withPictures(css, from('../pictures/')), root = scopeRootOf(component, components)
-    add(`components/${part === PAGE ? react.called.get(part) ?? part : part}.css`, `${said}\n`, 'web', 'react')
-    if (root) add(`components/${part}.scoped.css`, scopedCss(said, root), 'web', 'react')
+    files.set(`components/${part === PAGE ? react.called.get(part) ?? part : part}.css`, `${said}\n`)
+    if (root) files.set(`components/${part}.scoped.css`, scopedCss(said, root))
   }
-  for (const { file, text } of react.files) add(`components/${file}`, text, 'react')
+  for (const { file, text } of react.files) files.set(`components/${file}`, text)
 
   const inUse = parts.flatMap(p => (used.includes(p.name) ? components.get(p.name) ?? [] : []))
   const opens = sheetFile({
     sheet, lang, parts, components, address: from('pictures/'),
     styles: [...styles, ...inUse.flatMap(c => (c.css ? `components/${c.name}.css` : []))], scripts: inUse.flatMap(c => (c.element ? `components/${c.name}.js` : [])),
   })
-  // Beside a page as it was written, the one that has everything inside is only to look at.
-  add(drawn, handedOn(page), ...(isPage ? [] : ['web'] as const))
-  if (isPage) add(SHEET, opens.page, 'web')
+  files.set(drawn, handedOn(page))
+  if (isPage) files.set(SHEET, opens.page)
   const native = release.phone && await nativeOf({
     name, phone: release.phone, source: { sheet, lang, parts, components }, values: foundation?.values, pictures: new Map(shown.map(({ name: asset, type, data }) => [dataUrl(type, data), pictures.get(asset)!])), svgs,
   })
   if (isPage && !native) lost.push({ in: SCREEN_JSON, what: 'the page as code for apps', outcome: 'dropped', say: 'It has a size of its own, as a poster, a card or a slide has, and no app shows that as its screen.' })
-  for (const [file, data] of native?.files ?? []) add(file, data)
-  for (const [kit, all] of native?.takes ?? []) taking(kit, all)
-  for (const { frame, picture } of release.drawings) add(`drawings/${inPath(frame)}.webp`, picture)
-  if (story.length) add('story.txt', `${story.join('\n')}\n`)
+  for (const [file, data] of native?.files ?? []) files.set(file, data)
+  for (const { frame, picture } of release.drawings) files.set(`drawings/${inPath(frame)}.webp`, picture)
+  if (story.length) files.set('story.txt', `${story.join('\n')}\n`)
 
   lost.push(...lossesOf(opens.stilled, SHEET))
   for (const what of new Set(misplaced.map(({ tag, holder }) => (holder ? `${tag} in ${holder.tag}` : tag)))) lost.push({ in: SHEET, what, outcome: 'approximated', say: 'No markup can say this, so a browser that reads page.html moves it out, as in the drawings. A part that builds itself does put it there, and that can look another way.' })
   lost.push(...worn.lost, ...undone, ...react.lost, ...native?.lost ?? [])
   const list = 'release.json'
-  add(VERIFY, verifyFile())
-  if (native) add(PACKAGE, packageFile({ design: name, code: SWIFT, asks: native.asks, files: [...files.keys(), GUIDE, list] }))
-  // Whoever takes one kind of code has the guide to it as well.
-  for (const kit of [...takes.keys()]) taking(kit, [GUIDE])
-  const begins = { name, foundation: foundation?.read.name, components, called: react.called, apps: native, isTyped: native?.isTyped ?? false, files: new Set([...files.keys(), list]), takes, address: from(`${name}/pictures/`) }, starts = startsOf(begins)
-  add(GUIDE, guide({ ...begins, version, decided: foundation, starts, fonts: worn.levelled, lost }))
+  files.set(VERIFY, verifyFile())
+  if (native) files.set(PACKAGE, packageFile({ design: name, code: SWIFT, asks: native.asks, files: [...files.keys(), GUIDE, list] }))
+  const begins = { name, foundation: foundation?.read.name, components, called: react.called, apps: native, isTyped: native?.isTyped ?? false, files: new Set([...files.keys(), list]), address: from(`${name}/pictures/`) }, starts = startsOf(begins)
+  files.set(GUIDE, guide({ ...begins, version, decided: foundation, starts, fonts: worn.levelled, lost }))
   const parcels = [...files].map(([file, data]) => ({ name: file, data: typeof data === 'string' ? Buffer.from(data) : data })).sort((a, b) => (a.name < b.name ? -1 : 1))
   const hashes = Object.fromEntries(parcels.map(({ name: file, data }) => [file, { sha256: createHash('sha256').update(data).digest('hex'), bytes: data.length }]))
   const whole = [...parcels, { name: list, data: Buffer.from(`${JSON.stringify({ name, version, story, begin: starts, files: hashes, lost }, null, 2)}\n`) }]

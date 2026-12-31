@@ -156,7 +156,7 @@ export function guide(whole: Told): string {
     ['screen.json', 'says how that page is laid out, as rows and columns with their sizes, colours and fonts, and has each part of the design once, with what it takes. It is there for whoever writes the page for another toolkit.'],
     ['drawings/', isPage ? 'shows how it has to look.' : `has pictures of ${code('specimen.html')}.`],
     ['story.txt', 'tells where the design came from, and when somebody chose it or that nobody did.'],
-    ['release.json', 'names every file with its SHA-256, and tells a program how to begin with each kind of code, as it stands above, and which of the files that takes.'],
+    ['release.json', 'names every file with its SHA-256, and tells a program how to begin with each kind of code, as it stands above.'],
     ['verify.mjs', `checks every file in ${code('release.json')} against its SHA-256 and verifies token completeness; run ${code('node verify.mjs')} in CI.`],
   ] as const
   return `${[

@@ -31,6 +31,7 @@ python3 -m scripts.bench.suites.run_campaign ingest-inspect \\
         "run_sh": """#!/usr/bin/env bash
 set -euo pipefail
 : "${MASC_BENCH_ARM:?Set MASC_BENCH_ARM=service:model}"
+# Set "evidence_tier": "official_external" at the top level of the manifest, or the episodes are recorded as internal_smoke.
 : "${TAC_MANIFEST:?Set TAC_MANIFEST pointing to TheAgentCompany task manifest JSON}"
 : "${OUT_DIR:?Set OUT_DIR}"
 mkdir -p "${OUT_DIR}"
@@ -145,6 +146,7 @@ python3 -m scripts.bench.suites.run_campaign ingest-inspect \\
         "run_sh": """#!/usr/bin/env bash
 set -euo pipefail
 : "${MASC_BENCH_ARM:?Set MASC_BENCH_ARM=service:model}"
+# Set "evidence_tier": "official_external" at the top level of the manifest, or the episodes are recorded as internal_smoke.
 : "${K8S_MANIFEST:?Set K8S_MANIFEST pointing to ITBench/AIOpsLab MCP task manifest}"
 : "${OUT_DIR:?Set OUT_DIR}"
 mkdir -p "${OUT_DIR}"

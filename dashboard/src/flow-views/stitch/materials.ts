@@ -1,7 +1,8 @@
-/** Small repeating fabric and satin stitches. All texture coordinates are
+/** Plain silk with a hair of slub in it, and satin stitches. All texture coordinates are
  * CSS pixels. Only the source portrait is sampled when sewing a new hoop. */
 import type { Paint } from '../kit/canvas'
 import { disk, font, label, portrait, rect } from '../kit/canvas-words'
+import type { Point } from '../kit/rail'
 import { randomOf } from '../kit/seeds'
 import { sheet } from '../kit/sheets'
 import type { Box } from '../look'
@@ -15,18 +16,19 @@ export const cotton = ['#962e57', '#196973', '#173b73', '#643761', '#b84c31', '#
 export const floss = ['#ff5679', '#85e6ec', '#b498fc', '#ffbd41', '#e49355', '#79cda6', '#b3c6ff', '#f97761',
   '#f0edac', '#f69953', '#ff8aca', '#a1d9e6', '#ffb8cd', '#ffd05d', '#c59af6', '#55d5d5']
 
+/** Threads of raw silk are not all alike: a few are thicker for a while. */
 function weave() {
-  const { canvas, context: c } = sheet(60, 60, 2)
+  const { canvas, context: c } = sheet(180, 180, 2)
   const rand = randomOf('loom')
-  for (let y = 0; y < 60; y += 3) for (let x = 0; x < 60; x += 3) {
-    c.save()
-    c.translate(x + 1.5, y + 1.5)
-    if ((x + y) % 6) c.rotate(Math.PI / 2)
-    c.fillStyle = `rgba(28,10,21,${0.12 + 0.2 * rand()})`
-    c.fillRect(-1.5, -1.5, 3, 3)
-    c.fillStyle = `rgba(255,242,223,${0.23 + 0.17 * rand()})`
-    c.fillRect(-1.4, -1.1, 2.8, 1.1)
-    c.restore()
+  for (let y = 0; y < 180; y++) for (const [x, w] of [[0, 90], [90, 90]] as const) {
+    c.fillStyle = (y + x / 90) % 2 ? '#ffffff07' : '#0000000a'
+    c.fillRect(x, y, w, 1)
+  }
+  for (let i = 0; i < 46; i++) {
+    const long = 6 + rand() * 26, x = rand() * 180, y = Math.floor(rand() * 180)
+    c.fillStyle = '#fff4e40e'
+    c.fillRect(x, y, long, 1)
+    c.fillRect(x - 180, y, long, 1)
   }
   return canvas
 }
@@ -76,34 +78,42 @@ export function swatches() {
   const white = new WeakMap<HTMLImageElement, OffscreenCanvas>()
   const patterns = new WeakMap<Pen, CanvasPattern>()
   return {
-    cloth(c: Pen, r: Box, dye: string, seam = true) {
-      const { x, y, width, height } = r
+    /** One piece of cloth, with small stitches along its edge. Silk has a sheen that runs along it. The cotton under
+     *  everything else has none. */
+    piece(c: Pen, points: readonly Point[], dye: string, of: 'silk' | 'cotton') {
+      const [first] = points
+      if (!first) return
+      const xs = points.map(p => p.x), ys = points.map(p => p.y)
+      const x = Math.min(...xs), y = Math.min(...ys), width = Math.max(...xs) - x, height = Math.max(...ys) - y
+      const edge = new Path2D()
+      for (const [i, p] of points.entries()) { if (i) edge.lineTo(p.x, p.y); else edge.moveTo(p.x, p.y) }
+      edge.closePath()
       c.save()
       c.fillStyle = dye
-      c.fillRect(x, y, width, height)
+      c.fill(edge)
       let pattern = patterns.get(c)
       if (!pattern) {
         const made = c.createPattern(textile, 'repeat')
         if (made) { made.setTransform(new DOMMatrix().scale(0.5)); patterns.set(c, made); pattern = made }
       }
-      if (pattern) { c.fillStyle = pattern; c.fillRect(x, y, width, height) }
-      const fold = c.createLinearGradient(x, y, x + width, y + height / 2)
-      fold.addColorStop(0, '#fff4e448')
-      fold.addColorStop(0.08, '#ffffff00')
-      fold.addColorStop(0.58, '#14041920')
-      fold.addColorStop(0.88, '#fce6c619')
-      fold.addColorStop(1, '#33112455')
-      c.fillStyle = fold
-      c.fillRect(x, y, width, height)
-      if (seam) {
-        c.lineWidth = 2
-        c.strokeStyle = '#2415208a'
-        c.strokeRect(x + 1, y + 1, width - 2, height - 2)
-        c.lineWidth = 1
-        c.setLineDash([4, 2])
-        c.strokeStyle = '#fff2d8b5'
-        c.strokeRect(x + 5, y + 5, width - 10, height - 10)
+      if (pattern) { c.fillStyle = pattern; c.fill(edge) }
+      if (of === 'silk') {
+        const sheen = c.createLinearGradient(x, y, x + width, y + height)
+        sheen.addColorStop(0, '#fff4e426')
+        sheen.addColorStop(0.35, '#ffffff00')
+        sheen.addColorStop(0.62, '#fff0dc1f')
+        sheen.addColorStop(1, '#14041930')
+        c.fillStyle = sheen
+        c.fill(edge)
       }
+      c.clip(edge)
+      c.lineWidth = 2.4
+      c.strokeStyle = '#0c060d8f'
+      c.stroke(edge)
+      c.lineWidth = 7
+      c.setLineDash([1.4, 6])
+      c.strokeStyle = of === 'silk' ? '#fff2d86b' : '#d9b98a24'
+      c.stroke(edge)
       c.restore()
     },
     hoop(p: Paint, name: string, x: number, y: number, radius: number, open: boolean) {

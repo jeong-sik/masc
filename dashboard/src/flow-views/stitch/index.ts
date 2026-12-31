@@ -5,7 +5,7 @@ import weight from '../../assets/fonts/bagel.woff2?url&no-inline'
 import type { LookFont, LookStage } from '../look'
 import { swatches } from './materials'
 import { quiltOf } from './plan'
-import { sew } from './sew'
+import { sewing } from './sew'
 
 export { css }
 export const fonts: readonly LookFont[] = [
@@ -13,6 +13,5 @@ export const fonts: readonly LookFont[] = [
   { family: 'look-stitch-felt', url: weight, weight: '700' },
 ]
 export function mount(stage: LookStage) {
-  const cloth = swatches()
-  return canvasDrawing(stage, quiltOf, (frame, layout) => sew(frame, layout, cloth), 850)
+  return canvasDrawing(stage, quiltOf, sewing(swatches()), 850)
 }

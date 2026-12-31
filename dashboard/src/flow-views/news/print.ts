@@ -125,7 +125,7 @@ function byline(p: Paint, k: SceneKeeper, box: Box, quote: boolean) {
   const { c } = p, { x, y, width, height } = box
   c.fillStyle = '#3a192435'
   c.fillRect(x, y, width, 1)
-  portrait(p, k.name, x + 14, y + 13, 10, black, paper)
+  portrait(p, k.name, x + 14, y + height / 2, 10, black, paper)
   const left = x + Math.min(186, width - 150)
   label(c, k.name, rect(x + 29, y, left - x - 32, height), text, 13, black, 'left', 'name')
   label(c, activity(k, p.unix), rect(left, y, 58, height), text, 12, k.activity === 'turning' ? blue : '#67413e', 'right')
@@ -152,10 +152,11 @@ function article(p: Paint, r: Region, page: Page, ink: Press, dots: CanvasPatter
   if (r.kind === 'keeper') {
     if (page.photos.has(r.keeper.name)) photo(p, r.keeper, r, ink)
     else if (r.y >= page.faces.y) {
-      const x = r.x + r.width / 2, y = r.y + r.height / 2
-      disk(p.c, x, y, 14, r.keeper.activity === 'down' ? red : black)
-      portrait(p, r.keeper.name, x, y, 12, black, paper)
-      if (r.keeper.activity === 'unobserved') label(p.c, '?', r, text, 17, paper, 'center')
+      const x = r.x + r.width / 2, y = r.y + 27
+      disk(p.c, x, y, 18, r.keeper.activity === 'down' ? red : black)
+      portrait(p, r.keeper.name, x, y, 16, black, paper)
+      if (r.keeper.activity === 'unobserved') label(p.c, '?', rect(x - 12, y - 12, 24, 24), text, 19, paper, 'center')
+      label(p.c, r.keeper.name, rect(r.x + 3, r.y + 47, r.width - 6, 17), text, 12, black, 'center', 'name')
     } else byline(p, r.keeper, r, page.quotes.has(r.keeper.name))
   }
   p.c.restore()

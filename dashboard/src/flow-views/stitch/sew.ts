@@ -1,14 +1,19 @@
 import { flowCount, flowTitle, activity, census, disk, inView, label, numberOf, rect } from '../kit/canvas-words'
 import type { Paint } from '../kit/canvas'
-import type { Card, Panel } from '../kit/panels'
-import { bend, between, type Point } from '../kit/rail'
+import { alongTrail, limbsOf, trailTo, type Garland, type Hanging } from '../kit/garland'
+import type { Point } from '../kit/rail'
 import { sourceName } from '../kit/routes'
+import { randomOf } from '../kit/seeds'
 import type { Box } from '../look'
 import { isPresent, type SceneAsk } from '../scene'
 import { button, cotton, felt, floss, ivory, navy, numberPatch, plain, type Cloth } from './materials'
+import { piecesOf, type Piece } from './pieces'
 import type { Quilt } from './plan'
 
 type Pen = CanvasRenderingContext2D
+
+const cornersOf = ({ x, y, width, height }: Box): Point[] =>
+  [{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }]
 
 function ribbon(c: Pen, box: Box) {
   const { x, y, width, height } = box
@@ -32,13 +37,12 @@ function top(p: Paint, box: Box, ask: SceneAsk, cloth: Cloth) {
   label(c, ask.text, rect(box.x + 71, box.y + 23, box.width - 84, box.height - 30), plain, 17, navy, 'left', 'two')
 }
 
-function spool(p: Paint, panel: Panel) {
-  const { c } = p, { flow } = panel.route
-  const { x, y, width, height } = panel.source
-  const w = Math.min(230, width - 20), left = x + (width - w) / 2
-  const h = Math.min(164, height - 91), top = y + (height - h) / 2
+function spool(p: Paint, vine: Garland) {
+  const { c } = p, { flow, number } = vine.route, { source: { x, y, width, height }, heart, continued } = vine
+  const w = continued ? 76 : number === 1 ? 180 : 124, h = continued ? 44 : number === 1 ? 118 : 82
+  const left = heart.x - w / 2, top = heart.y - h / 2
   const dye = flow.on ? floss[flow.tint] ?? ivory : '#b4a396'
-  label(c, flowTitle(flow), rect(x + 10, y + 8, width - 20, top - y - 12), plain, 17, ivory, 'center', 'two')
+  if (!continued) label(c, flowTitle(flow), rect(x + 8, y + 8, width - 16, top - y - 15), plain, number === 1 ? 19 : 16, ivory, 'center', 'two')
   const thread = c.createLinearGradient(left, 0, left + w, 0)
   thread.addColorStop(0, '#271628bb')
   thread.addColorStop(0.3, '#fff1ce21')
@@ -65,121 +69,150 @@ function spool(p: Paint, panel: Panel) {
     c.roundRect(left, end - 6, w, 12, 5)
     c.fill()
   }
-  numberPatch(c, flowCount(flow), rect(left + 9, top + 8, w - 18, h - 14), ivory)
-  label(c, sourceName(panel.route), rect(x + 8, top + h + 10, width - 16, (height - h) / 2 - 18), plain, 13, ivory, 'center')
-}
-
-function twist(p: Paint, a: Point, b: Point, card: Card, peak: number) {
-  const { c } = p, { flow } = card.port, { receiver } = card.stop
-  const dye = flow.on ? floss[flow.tint] ?? ivory : '#a897a7'
-  const w = 2.3 + Math.sqrt((receiver.delivered ?? 0) / peak) * 7.8
-  c.save()
-  c.lineCap = 'round'
-  if (!flow.on || receiver.delivered === null) c.setLineDash([2, 6])
-  c.beginPath()
-  c.moveTo(a.x, a.y)
-  bend(c, a, b)
-  c.strokeStyle = '#2e071bc4'
-  c.lineWidth = w + 2
-  c.stroke()
-  c.strokeStyle = dye
-  c.lineWidth = w
-  c.stroke()
-  if (flow.on && receiver.delivered !== null) {
-    c.setLineDash([1, 4])
-    c.lineWidth = w * 0.61
-    c.strokeStyle = '#fff2cc88'
-    c.stroke()
-  }
-  c.restore()
-  if (p.arriving.some(v => v.flow === flow.id && v.end === receiver.end.key)) {
-    const point = between(a, b, p.progress)
-    disk(c, point.x, point.y, 5, ivory)
-  }
-  if (receiver.waiting && receiver.waiting.count > 0) {
-    const point = between(a, b, 0.77)
-    button(c, point.x, point.y, 7, receiver.waiting.takenBy?.length ? '#478c81' : '#ee5543')
-  }
-  disk(c, b.x, b.y, 6, navy)
-  disk(c, b.x, b.y, 4, dye)
-  if (flow.canChange) disk(c, b.x, b.y, 2, navy)
-}
-
-function patch(p: Paint, card: Card, cloth: Cloth) {
-  const { c } = p, { x, y, width, height, stop: { keeper, receiver } } = card
-  const left = x + 24, room = width - 30, mid = y + height / 2
-  if (!keeper) {
-    button(c, left + room / 2, mid - 17, Math.min(24, height * 0.19), '#f2a248')
-    label(c, receiver.end.title, rect(left, mid + 2, room, 18), plain, 15, ivory, 'center')
-    label(c, numberOf(receiver.delivered) + '건', rect(left, mid + 20, room, 17), plain, 13, ivory, 'center', 'figure')
+  if (continued) {
+    label(c, flowTitle(flow), rect(x + 4, top + h + 7, width - 8, 20), plain, 13, ivory, 'center')
     return
   }
-  const waiting = keeper.backlog, counted = waiting !== 0
-  const r = Math.min(65, (height - 38) / 2, counted ? room * 0.26 : room * 0.42)
-  const cx = counted ? left + r : left + room / 2
-  cloth.hoop(p, keeper.name, cx, mid - 10, r, isPresent(keeper))
-  if (counted) {
-    const start = cx + r + 2, right = x + width - 8, space = right - start
-    const across = Math.max(1, Math.floor(space / 9)), n = Math.min(waiting ?? 0, across * Math.floor((height - 39) / 20))
-    const rows = Math.ceil(n / across), dy = mid + height * 0.24
-    const shade = floss[card.port.flow.tint] ?? ivory
-    numberPatch(c, numberOf(waiting), rect(start, y + 10, space - 3, dy - y - 15 - rows * 9), shade)
-    for (let i = 0; i < n; i++) button(c, start + i % across * 9 + 4, dy - 6 - Math.floor(i / across) * 9, 3.6, i % 2 === 0 ? '#ffab30' : '#ef552e')
-  }
-  label(c, keeper.name, rect(x + 7, y + height - 25, width - 14, 18), plain, 14, ivory, 'center', 'name')
-  if (height >= 150) label(c, activity(keeper, p.unix), rect(left, y + 5, room, 19), plain, 13, ivory, 'center')
+  numberPatch(c, flowCount(flow), rect(left + 5, top + 6, w - 10, h - 10), ivory)
+  label(c, sourceName(vine.route), rect(x + 8, top + h + 9, width - 16, y + height - top - h - 14), plain, 13, ivory, 'center')
 }
 
-export function sew(p: Paint, quilt: Quilt, cloth: Cloth) {
-  const { c, width, top: scroll, height, scene } = p
-  cloth.cloth(c, rect(0, scroll, width, height), '#485366', false)
-  cloth.cloth(c, rect(0, 0, width, quilt.head), '#91433e')
-  cloth.cloth(c, rect(0, 0, 179, quilt.head), '#195c59')
-  label(c, '조각보', rect(7, 6, 166, 41), felt, 35, ivory, 'center')
-  label(c, census(scene), rect(8, 48, 164, 24), plain, 15, ivory, 'center')
-  if (!scene.asks?.length) label(c, scene.asks === null ? '질문 미확인' : '열린 질문이 없습니다', rect(204, 10, width - 240, 60), plain, 21, ivory)
-  for (const r of quilt.regions) if (r.kind === 'ask' && inView(p, r)) top(p, r, r.ask, cloth)
-  const peak = Math.max(1, ...quilt.routes.lines.flatMap(l => l.stops.map(s => s.receiver.delivered ?? 0)))
-  for (const panel of quilt.panels) {
-    if (!inView(p, panel)) continue
-    const { flow } = panel.route
-    cloth.cloth(c, panel, cotton[flow.tint] ?? navy)
-    for (const [i, card] of panel.cards.entries()) {
-      const dye = cotton[(flow.tint + (i % 2 ? 5 : 3)) % cotton.length] ?? navy
-      cloth.cloth(c, card, dye)
-    }
-    const a = { x: panel.source.x + panel.source.width / 2, y: panel.y + panel.height / 2 }
-    for (const card of panel.cards) {
-      const b = { x: card.port.x + 12, y: card.port.y + 12 }
-      c.save()
-      c.globalAlpha = p.light.line(flow.id, card.stop.receiver.end.keepers) ? 1 : 0.22
-      twist(p, a, b, card, peak)
-      c.restore()
-    }
-    c.save()
-    c.globalAlpha = p.light.flow(flow.id) ? 1 : 0.39
-    spool(p, panel)
-    c.restore()
-    for (const card of panel.cards) {
-      const k = card.stop.keeper
-      c.save()
-      c.globalAlpha = (k ? p.light.keeper(k.name) : p.light.flow(flow.id)) ? 1 : 0.36
-      patch(p, card, cloth)
-      c.restore()
+/** One thick thread, laid in slow turns. It is as thick as all that still goes along it. */
+function thread(p: Paint, vine: Garland, peak: number) {
+  const { c } = p, { flow } = vine.route, limbs = limbsOf(vine)
+  const dye = flow.on ? floss[flow.tint] ?? ivory : '#a897a7', open = flow.on && flow.delivered !== null
+  const lit = ({ stop }: Hanging) => p.light.line(flow.id, stop.receiver.end.keepers)
+  const wide = (n: number) => 2.6 + 7.4 * Math.sqrt(Math.min(1, n / peak))
+  const parts = limbs.flatMap(({ place, stem, ahead, branch }) => [
+    { way: stem, bright: ahead.some(lit), size: wide(ahead.reduce((n, { stop }) => n + (stop.receiver.delivered ?? 0), 0)) },
+    { way: [...branch, hoopOf(place, vine.heading)], bright: lit(place), size: wide(place.stop.receiver.delivered ?? 0) },
+  ])
+  const run = (colour: string, size: (n: number) => number, drop: number) => {
+    c.strokeStyle = colour
+    for (const { way, bright, size: n } of parts) {
+      c.globalAlpha = bright ? 1 : 0.22
+      c.lineWidth = size(n)
+      c.beginPath()
+      for (const [i, { x, y }] of way.entries()) { if (i) c.lineTo(x, y + drop); else c.moveTo(x, y + drop) }
+      c.stroke()
     }
   }
-  for (const r of quilt.hem) if (inView(p, r)) {
-    cloth.cloth(c, r, '#223f56')
-    c.save()
-    c.globalAlpha = p.light.keeper(r.keeper.name) ? 1 : 0.38
-    const x = r.x + r.width / 2
-    cloth.hoop(p, r.keeper.name, x, r.y + 27, 19, isPresent(r.keeper))
-    if (r.keeper.backlog !== 0) label(c, numberOf(r.keeper.backlog), rect(x + 18, r.y + 10, r.width / 2 - 23, 22), plain, 14, ivory, 'left', 'figure')
-    label(c, r.keeper.name, rect(r.x + 6, r.y + 47, r.width - 12, 20), plain, 12, ivory, 'center', 'name')
-    c.restore()
+  c.save()
+  c.lineCap = c.lineJoin = 'round'
+  if (!open) c.setLineDash([2, 9])
+  run('#0a040b8c', n => n + 2.5, 2.5)
+  run(dye, n => n, 0)
+  if (open) {
+    // Two plies, wound round each other.
+    c.lineCap = 'butt'
+    c.setLineDash([3, 8])
+    run('#fff6dc66', n => n * 0.5, 0)
   }
-  if (!quilt.panels.length) {
-    const line = scene.flows === null ? '흐름 미확인' : '흐름이 없습니다'
-    label(c, line, rect(10, quilt.head + 8, width - 20, 46), felt, 29, ivory, 'center')
+  c.setLineDash([])
+  for (const { place } of limbs) {
+    const { port, stop: { receiver } } = place, x = port.x + 12, y = port.y + 12
+    c.globalAlpha = lit(place) ? 1 : 0.22
+    if (receiver.waiting && receiver.waiting.count > 0) {
+      const at = alongTrail(trailTo(vine, place), 0.77)
+      button(c, at.x, at.y, 8, receiver.waiting.takenBy?.length ? '#478c81' : '#ee5543')
+    }
+    if (p.arriving.some(v => v.flow === flow.id && v.end === receiver.end.key)) {
+      const at = alongTrail(trailTo(vine, place), p.progress)
+      disk(c, at.x, at.y, 5.5, ivory)
+    }
+    disk(c, x, y, 7, navy)
+    disk(c, x, y, 5, dye)
+    if (flow.canChange) disk(c, x, y, 2.5, navy)
+  }
+  c.restore()
+}
+
+/** Where the hoop is: beside the thread, with room for a number on the far side. */
+function hoopOf({ stop: { keeper }, port, width, centre }: Hanging, heading: 1 | -1): Point {
+  const beside = width > 150 ? 60 : keeper && keeper.backlog !== 0 ? 47 : width / 2 - 8
+  return { x: port.x + 12 + heading * beside, y: centre.y }
+}
+
+/** Its own piece of silk, cut by hand: no corner is quite square. */
+function slip(box: Box, name: string): Point[] {
+  const rnd = randomOf('slip.' + name), { x, y, width, height } = box, off = (most: number) => rnd() * most
+  return [{ x: x + off(9), y: y + off(6) }, { x: x + width - off(9), y: y + off(6) },
+    { x: x + width - off(9), y: y + height - off(6) }, { x: x + off(9), y: y + height - off(6) }]
+}
+
+function patch(p: Paint, place: Hanging, heading: 1 | -1, cloth: Cloth) {
+  const { c } = p, { x, y, width, height, port, stop: { keeper, receiver } } = place, at = hoopOf(place, heading)
+  if (!keeper) {
+    button(c, at.x, at.y - 6, 24, '#d99a3f')
+    label(c, receiver.end.title, rect(x + 8, y + height - 44, width - 16, 18), plain, 15, ivory, 'center')
+    label(c, numberOf(receiver.delivered) + '건', rect(x + 8, y + height - 26, width - 16, 17), plain, 13, ivory, 'center', 'figure')
+    return
+  }
+  const waiting = keeper.backlog, wide = width > 150, present = isPresent(keeper)
+  const r = wide ? 42 : waiting !== 0 ? 29 : present ? 38 : 26
+  cloth.hoop(p, keeper.name, at.x, at.y, r, present)
+  if (waiting !== 0) {
+    const from = at.x + heading * (r + 5), room = heading === 1 ? x + width - 9 - from : from - x - 9
+    numberPatch(c, numberOf(waiting), rect(heading === 1 ? from : from - room, at.y - (wide ? 36 : 20), room, wide ? 72 : 40), floss[port.flow.tint] ?? ivory)
+  }
+  label(c, keeper.name, rect(x + 10, y + height - 32, width - 20, 20), plain, 15, ivory, 'center', 'name')
+  if (present) label(c, activity(keeper, p.unix), rect(x + 28, y + 8, width - 56, 18), plain, 13, ivory, 'center')
+}
+
+export function sewing(cloth: Cloth) {
+  let sewn: readonly Garland[] | null = null, known = '', pieces: readonly Piece[] = []
+  return (p: Paint, quilt: Quilt) => {
+    const { c, width, top: scroll, scene } = p
+    if (quilt.vines !== sewn) {
+      sewn = quilt.vines
+      const things = [...quilt.vines.flatMap(vine => [vine.source, ...vine.places]), ...quilt.hem]
+        .map(({ x, y, width: w, height: h }) => rect(x - 6, y - 6, w + 12, h + 12))
+      const ground = rect(0, quilt.head, width, quilt.height - quilt.head), shape = JSON.stringify([ground, things])
+      if (shape !== known) { known = shape; pieces = piecesOf(ground, things) }
+    }
+    for (const { points, dye, open } of pieces) {
+      const ys = points.map(q => q.y), y = Math.min(...ys)
+      if (inView(p, rect(0, y, width, Math.max(...ys) - y))) cloth.piece(c, points, dye, open ? 'silk' : 'cotton')
+    }
+    if (scroll < quilt.head) {
+      cloth.piece(c, cornersOf(rect(0, 0, width, quilt.head)), '#8f2b3d', 'silk')
+      cloth.piece(c, [{ x: 0, y: 0 }, { x: 186, y: 0 }, { x: 174, y: quilt.head }, { x: 0, y: quilt.head }], '#1b5956', 'silk')
+      label(c, '조각보', rect(7, 6, 160, 41), felt, 35, ivory, 'center')
+      label(c, census(scene), rect(8, 48, 158, 24), plain, 15, ivory, 'center')
+      if (!scene.asks?.length) label(c, scene.asks === null ? '질문 미확인' : '열린 질문이 없습니다', rect(204, 10, width - 240, 60), plain, 21, ivory)
+    }
+    for (const r of quilt.regions) if (r.kind === 'ask' && inView(p, r)) top(p, r, r.ask, cloth)
+    const peak = Math.max(1, ...quilt.routes.lines.map(({ flow }) => flow.delivered ?? 0))
+    for (const vine of quilt.vines) {
+      if (!inView(p, vine)) continue
+      const { flow } = vine.route, dye = flow.on ? cotton[flow.tint % cotton.length] ?? navy : '#4a4248'
+      cloth.piece(c, slip(vine.source, flow.id), dye, 'silk')
+      for (const place of vine.places) cloth.piece(c, slip(place, flow.id + place.port.end), dye, 'silk')
+      thread(p, vine, peak)
+      c.save()
+      c.globalAlpha = p.light.flow(flow.id) ? 1 : 0.39
+      spool(p, vine)
+      c.restore()
+      for (const place of vine.places) {
+        const k = place.stop.keeper
+        c.save()
+        c.globalAlpha = (k ? p.light.keeper(k.name) : p.light.flow(flow.id)) ? 1 : 0.36
+        patch(p, place, vine.heading, cloth)
+        c.restore()
+      }
+    }
+    for (const r of quilt.hem) if (inView(p, r)) {
+      c.save()
+      c.globalAlpha = p.light.keeper(r.keeper.name) ? 1 : 0.38
+      const x = r.x + r.width / 2
+      cloth.hoop(p, r.keeper.name, x, r.y + 34, 24, isPresent(r.keeper))
+      if (r.keeper.backlog !== 0) label(c, numberOf(r.keeper.backlog), rect(x + 26, r.y + 22, r.width / 2 - 28, 24), plain, 17, ivory, 'left', 'figure')
+      label(c, r.keeper.name, rect(r.x + 4, r.y + 64, r.width - 8, 20), plain, 13, ivory, 'center', 'name')
+      c.restore()
+    }
+    if (!quilt.vines.length) {
+      const line = scene.flows === null ? '흐름 미확인' : '흐름이 없습니다'
+      label(c, line, rect(10, quilt.head + 14, width - 20, 46), felt, 29, { fill: ivory, outline: navy }, 'center')
+    }
   }
 }

@@ -1,5 +1,6 @@
 /** The modules of the rack as they are seen: a meter of the day, a number, a switch and a jack. */
 
+import { byHour } from '../kit/day'
 import { el, keyed, put } from '../kit/elements'
 import type { Faces } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
@@ -35,39 +36,31 @@ function saysOf(flow: SceneFlow, now: number): readonly string[] {
   return oldestAt === Infinity ? [short] : [`${short} ${ago(oldestAt)}째`, short]
 }
 
-/** Half hours are drawn two and two where one of them would be much narrower than high. */
-const paired = (w: number, step: number): boolean => w / DAY_SLOTS < 2.6 || (w / DAY_SLOTS < 4.4 && step >= 4.5)
-const byHour = (day: DayCounts | null): DayCounts | null => day?.flatMap((n, i) => { const next = day[i + 1] ?? null; return i % 2 === 1 ? [] : [n === null && next === null ? null : (n ?? 0) + (next ?? 0)] }) ?? null
+/** Bars narrower than this are drawn two half hours at a time. */
+const LEAST_BAR = 6
 
-/** Holes of a loudspeaker, one column for each half hour. Lit holes take the colour of the flow, and the top another. */
-function drawMeter(canvas: HTMLCanvasElement, slots: DayCounts | null, hue: Hue, dark: boolean, w: number, h: number, rows: number, dpr: number): void {
+/** The day as smooth bars on one line. The line runs under every half hour that is known, also where nothing came. */
+function drawMeter(canvas: HTMLCanvasElement, slots: DayCounts | null, hue: Hue, dark: boolean, w: number, h: number, dpr: number): void {
   const c = canvas.getContext('2d')
   if (c === null) return
   canvas.width = Math.round(w * dpr)
   canvas.height = Math.round(h * dpr)
   c.setTransform(dpr, 0, 0, dpr, 0, 0)
-  // A day that is not known has no holes: a day without any delivery has only holes.
   if (slots === null) return
-  const step = h / rows, two = paired(w, step), day = two ? byHour(slots) : slots, columns = two ? DAY_SLOTS / 2 : DAY_SLOTS
-  const pitch = w / columns, r = Math.min(pitch, step) * 0.385, most = Math.max(1, ...(day ?? []).map((n) => n ?? 0))
+  const day = w / DAY_SLOTS < LEAST_BAR ? byHour(slots) : slots
+  const pitch = w / day.length, wide = pitch * 0.62, most = Math.max(1, ...day.map((n) => n ?? 0)), foot = h - 2
+  const line = new Path2D(), bars = new Path2D()
+  for (const [i, n] of day.entries()) {
+    if (n === null) continue
+    line.rect(i * pitch, foot, pitch, 1.5)
+    if (n > 0) { const high = Math.max(3, foot * n / most); bars.roundRect((i + 0.5) * pitch - wide / 2, foot - high, wide, high, [wide / 2, wide / 2, 0, 0]) }
+  }
+  c.fillStyle = dark ? 'rgb(255 240 210 / .3)' : 'rgb(88 70 40 / .3)'
+  c.fill(line)
   const paint = c.createLinearGradient(0, h, 0, 0)
   paint.addColorStop(0, dark ? hue.main : hue.deep); paint.addColorStop(0.42, hue.main); paint.addColorStop(0.62, hue.main); paint.addColorStop(1, hue.top)
-  const holes = new Path2D(), lights: { path: Path2D; strength: number }[] = []
-  for (let i = 0; i < columns; i++) {
-    const n = day?.[i] ?? null, high = (n ?? 0) / most * rows
-    if (n === null) continue
-    for (let j = 0; j < rows; j++) {
-      const x = (i + 0.5) * pitch, y = h - (j + 0.5) * step, on = clamp(0, n > 0 && j === 0 ? Math.max(high, 0.75) : high - j, 1), path = on > 0.04 ? new Path2D() : holes
-      path.moveTo(x + r, y)
-      path.arc(x, y, r, 0, 7)
-      if (path !== holes) lights.push({ path, strength: Math.max(0.4, on) })
-    }
-  }
-  c.fillStyle = dark ? 'rgb(255 240 210 / .13)' : 'rgb(88 70 40 / .2)'
-  c.fill(holes)
   c.fillStyle = paint
-  for (const { path, strength } of lights) { c.globalAlpha = strength; c.fill(path) }
-  c.globalAlpha = 1
+  c.fill(bars)
 }
 
 export interface Modules {
@@ -97,7 +90,7 @@ export function modulesIn(layer: HTMLElement, faces: Faces, measure: Measure): M
     const meter = plate.querySelector('canvas'), said = JSON.stringify(flow.day)
     if (meter !== null && meter.dataset.said !== said) {
       meter.dataset.said = said
-      drawMeter(meter, flow.day, hue, others, Number(meter.dataset.w), Number(meter.dataset.h), Number(meter.dataset.rows), dpr)
+      drawMeter(meter, flow.day, hue, others, Number(meter.dataset.w), Number(meter.dataset.h), dpr)
     }
     const owed = plate.querySelector<HTMLElement>('.owed')
     if (owed !== null) put(owed, saysOf(flow, clock).find((words) => measure(words, textFont(13)) <= Number(owed.dataset.room)) ?? '')
@@ -141,7 +134,7 @@ export function modulesIn(layer: HTMLElement, faces: Faces, measure: Measure): M
       const under = Math.max(60, lever.x - x - start - 8), owed = el('span', 'owed')
       owed.dataset.room = String(under)
       owed.style.cssText = `left:${start}px;top:${h * 0.52}px`
-      return [...face === null ? [] : [face], name, number, flow.lost === null ? meterOf(start, h * 0.6, under, h * 0.27, 3) : owed, ...tools]
+      return [...face === null ? [] : [face], name, number, flow.lost === null ? meterOf(start, h * 0.6, under, h * 0.27) : owed, ...tools]
     }
     const high = clamp(20, Math.min(h * look.figure, (lever.y - module.y - look.head - 5) / 0.92), 104), figure = unknown ? 17 : Math.min(high, high * w * 0.42 / Math.max(1, measure(text, figureFont(high)))), wide = measure(text, unknown ? textFont(figure) : figureFont(figure)), left = 14, room = w - left - wide - (size === 'xl' ? 34 : 62)
     const faceSize = size === 'xl' ? 30 : 23, space = sender === undefined ? 0 : faceSize + 8
@@ -162,16 +155,15 @@ export function modulesIn(layer: HTMLElement, faces: Faces, measure: Measure): M
     owed.dataset.room = String(lever.x - x - 10 - left - under - 8)
     owed.style.cssText = `right:${w - (lever.x - x) + 10}px;top:${jack.y - module.y - 9}px`
     const available = h - top - 10
-    const rows = Math.max(3, Math.round(available / clamp(5, under / DAY_SLOTS * (paired(under, 5) ? 2 : 1), 7)))
-    const meter = under > 0 && available > 0 ? [meterOf(left, top, under, available, rows)] : []
+    const meter = under > 0 && available > 0 ? [meterOf(left, top, under, available)] : []
     return [head, number, ...meter, owed, ...tools]
   }
 
-  function meterOf(x: number, y: number, w: number, h: number, rows: number): HTMLElement {
+  function meterOf(x: number, y: number, w: number, h: number): HTMLElement {
     const canvas = document.createElement('canvas')
     canvas.className = 'meter'
     canvas.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`
-    Object.assign(canvas.dataset, { w: String(w), h: String(h), rows: String(rows) })
+    Object.assign(canvas.dataset, { w: String(w), h: String(h) })
     return canvas
   }
 

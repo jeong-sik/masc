@@ -749,7 +749,7 @@ let read t args =
 let elements t args =
   let* filter = Browser_page_script.elements_filter_of_json (fun key -> field key args) in
   let* id,page = evaluate t args ~step:"page.elements"
-      (Browser_page_script.parsed Browser_page_script.elements) (Browser_page_script.elements_args filter) in
+      (Browser_page_script.parsed Browser_page_script.elements) (Browser_page_script.elements_args ~answer_limit_units filter) in
   if Option.is_some (field "documentLoading" page) then Error Browser_page_script.document_loading_refused
   else with_tab id page
 

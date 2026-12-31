@@ -48,7 +48,10 @@ let elements_filter_of_json field =
   Ok Browser_lane.{within; selector}
 ;;
 
-let elements_args filter = `Assoc (Browser_lane.elements_filter_fields filter)
+(* [answer_limit_units] is what one answer of the connection holds. A longer
+   inventory leaves its largest values out and names them. *)
+let elements_args ~answer_limit_units filter =
+  `Assoc (Browser_lane.elements_filter_fields filter @ ["answerLimit", `Int answer_limit_units])
 
 (* An extension may still run an older background script after its files were
    updated. Never pass its unfiltered controls on as a filtered answer. *)

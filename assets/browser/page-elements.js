@@ -7,7 +7,7 @@ const actionRoles = new Set('button link checkbox radio switch menuitem menuitem
 // [within] is a CSS selector read by the page's own engine: only controls that
 // match it, or sit inside an element that matches it, are observed. An invalid
 // selector is refused rather than read as the whole page.
-const {within, selector: requestedSelector} = arguments[0] || {};
+const {within, selector: requestedSelector, answerLimit} = arguments[0];
 let scope = null;
 if (within !== undefined) {
   try { scope = new Set(document.querySelectorAll(within)); }
@@ -115,24 +115,10 @@ function name(el) {
 // units, so only that much of a long text is split into characters, and the
 // cut never leaves half of one.
 const head = (text, points) => Array.from(text.slice(0, points * 2)).slice(0, points).join('');
-// A page sets the length of a control's value, choices, link and name, and a
-// connection that cannot carry the whole answer carries none of it. These
-// share this many UTF-16 units of JSON, half of what the smallest connection
-// answers. One that does not fit in what is left is not cut, since a cut value
-// or link reads as a whole one: it is left out and named in [omitted].
-let room = 1024 * 1024;
-const put = (result, key, value) => {
-  const units = JSON.stringify(value).length;
-  if (units > room) { (result.omitted ??= []).push(key); return; }
-  room -= units;
-  result[key] = value;
-};
 function observe(el) {
   const result = {selector:selector(el),tag:el.localName,
-    role:effectiveRole(el),type:el.getAttribute('type'),
-    text:head(el.innerText || '', 500),disabled:disabled(el)};
-  put(result,'name',name(el));
-  put(result,'href',el.href || null);
+    role:effectiveRole(el),type:el.getAttribute('type'),name:name(el),
+    text:head(el.innerText || '', 500),href:el.href || null,disabled:disabled(el)};
   const target=(el.localName==='label' && el.control) || el;
   if (target.localName==='input' && ['checkbox','radio'].includes(target.type))
     result.checked=!!target.checked;
@@ -148,24 +134,43 @@ function observe(el) {
     // Read the normalized DOM type: missing/unknown types behave as text inputs.
     result.type=el.type;
     result.readOnly=!!el.readOnly;
-    if (el.type!=='password' && el.type!=='file') put(result,'value',el.value);
+    if (el.type!=='password' && el.type!=='file') result.value=el.value;
     if (el.type==='checkbox' || el.type==='radio') result.checked=!!el.checked;
     if (el.type==='checkbox') result.indeterminate=!!el.indeterminate;
   } else if (el.localName==='textarea') {
-    put(result,'value',el.value);
+    result.value=el.value;
     result.readOnly=!!el.readOnly;
   } else if (el.localName==='select') {
-    put(result,'value',el.value);
+    result.value=el.value;
     result.multiple=!!el.multiple;
-    put(result,'options',Array.from(el.options).map(option=>({
+    result.options=Array.from(el.options).map(option=>({
       value:option.value,label:option.label,selected:!!option.selected,
       disabled:!!option.disabled || (option.parentElement?.localName==='optgroup' && !!option.parentElement.disabled)
-    })));
+    }));
   }
   return result;
 }
-return {url:location.href,title:document.title,
+// The connection carries an answer of [answerLimit] UTF-16 units of JSON or
+// none of it, and a page sets how long these fields are. When the answer is
+// longer, the largest of them go until it fits. One is never cut, since a cut
+// value or link reads as a whole one: its name goes in the element's [omitted].
+function fit(answer) {
+  const units = value => JSON.stringify(value).length;
+  let total = units(answer);
+  if (total <= answerLimit) return answer;
+  const fields = answer.elements.flatMap(element => ['name','href','value','options']
+    .filter(key => element[key] !== undefined).map(key => ({element,key,size:units(element[key])})));
+  for (const {element,key} of fields.sort((a,b) => b.size - a.size)) {
+    if (total <= answerLimit) break;
+    const before = units(element);
+    delete element[key];
+    (element.omitted ??= []).push(key);
+    total += units(element) - before;
+  }
+  return answer;
+}
+return fit({url:location.href,title:document.title,
   ...(scope === null ? {} : {within,withinMatches:scope.size}),
   ...(requestedSelector === undefined ? {} : {selector:requestedSelector,selectorMatches:matches.length}),
   total:visible.length,truncated:visible.length>200,
-  elements:visible.slice(0,200).map(observe)};
+  elements:visible.slice(0,200).map(observe)});

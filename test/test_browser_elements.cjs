@@ -64,8 +64,10 @@ function fixture() {
 
 const plain = value => JSON.parse(JSON.stringify(value));
 
+const answerLimit = 2 * 1024 * 1024;
 function runNative(context, args = {}) {
-  return plain(vm.runInNewContext(`(function () {${nativeScript}})(${JSON.stringify(args)})`, context));
+  const input = JSON.stringify({ answerLimit, ...args });
+  return plain(vm.runInNewContext(`(function () {${nativeScript}})(${input})`, context));
 }
 
 function checkControls(observation) {
@@ -254,9 +256,8 @@ test('explicit selectors observe custom rows inside within without exposing hidd
   assert.throws(()=>runNative(context,{selector:'nav(('}),/invalid_css_selector/);
 });
 
-// A connection answers one page script with at most this many UTF-16 units
-// (lib/browser_ego_peer.ml, answer_limit_units), or with nothing.
-const answerLimit = 2 * 1024 * 1024;
+// The connection passes how many UTF-16 units one answer can hold, and answers
+// nothing at all past that.
 const units = observation => JSON.stringify(observation).length;
 
 test('one large value is left out and named, and every control is still listed', () => {
@@ -267,7 +268,7 @@ test('one large value is left out and named, and every control is still listed',
     ({ value: `id-${index}`, label: `Choice ${index}`, selected: false, disabled: false }));
   area.value = 'draft '.repeat(10_000);
   const observation = runNative(context);
-  assert.ok(units(observation) < answerLimit, `${units(observation)} units`);
+  assert.ok(units(observation) <= answerLimit, `${units(observation)} units`);
   assert.equal(observation.total, 8);
   const [first, check, , draft, , , choices] = observation.elements;
   assert.deepEqual(first.omitted, ['value']);
@@ -279,26 +280,38 @@ test('one large value is left out and named, and every control is still listed',
   assert.equal(Object.hasOwn(check, 'omitted'), false);
 });
 
-test('many middling values together stay inside one answer', () => {
+test('an answer that fits holds every value, however large one is', () => {
   const { context, text } = fixture();
-  const [, , , area] = text.parentElement.children;
-  text.value = 'x'.repeat(700_000);
-  area.value = 'y'.repeat(700_000);
+  const [, check, , area] = text.parentElement.children;
+  check.href = 'data:text/plain,' + 'z'.repeat(1_048_500);
+  area.value = 'y'.repeat(900_000);
   const observation = runNative(context);
-  assert.ok(units(observation) < answerLimit);
-  assert.equal(observation.elements[0].value, text.value);
-  assert.deepEqual(observation.elements[3].omitted, ['value']);
-  assert.equal(observation.elements[6].options.length, 3, 'a later small one still fits');
+  assert.ok(units(observation) <= answerLimit);
+  assert.equal(observation.elements[1].href, check.href);
+  assert.equal(observation.elements[3].value, area.value);
+  assert.equal(observation.elements.some(item => Object.hasOwn(item, 'omitted')), false);
 });
 
-test('a link or a name too large for the answer is named too', () => {
+test('the largest goes first, and only until the rest fits', () => {
   const { context, text } = fixture();
-  const [, check, radio] = text.parentElement.children;
-  check.href = 'data:text/plain,' + 'z'.repeat(3 * 1024 * 1024);
-  radio.labels = [{ innerText: 'n'.repeat(3 * 1024 * 1024) }];
+  const [, check, radio, area] = text.parentElement.children;
+  check.href = 'data:text/plain,' + 'z'.repeat(900_000);
+  area.value = 'y'.repeat(1_000_000);
+  radio.labels = [{ innerText: 'n'.repeat(800_000) }];
   const observation = runNative(context);
-  assert.deepEqual(observation.elements[1].omitted, ['href']);
-  assert.deepEqual(observation.elements[2].omitted, ['name']);
+  assert.ok(units(observation) <= answerLimit);
+  assert.deepEqual(observation.elements.map(item => item.omitted ?? null),
+    [null, null, null, ['value'], null, null, null, null]);
   assert.equal(observation.elements[0].href, null, 'no link still reads as none');
-  assert.equal(Object.hasOwn(observation.elements[0], 'omitted'), false);
+  assert.equal(observation.elements[7].value, 'locked', 'a short one after it stays');
+});
+
+test('the answer is filled to the last unit and never past it', () => {
+  const { context, text } = fixture();
+  text.value = 'v'.repeat(500);
+  const whole = units(runNative(context));
+  assert.equal(units(runNative(context, { answerLimit: whole })), whole);
+  const short = runNative(context, { answerLimit: whole - 1 });
+  assert.deepEqual(short.elements[0].omitted, ['value']);
+  assert.ok(units(short) < whole);
 });

@@ -302,11 +302,10 @@
       { "kit": "web", "needs": [], "opens": "sheet.html", "writes": [
         { "at": "address", "language": "text", "code": "slow-bread/sheet.html" },
         { "at": "part", "language": "html", "code": "<link rel=\"stylesheet\" href=\"slow-bread/ground.css\">\n<link rel=\"stylesheet\" href=\"slow-bread/foundation.css\">\n<link rel=\"stylesheet\" href=\"slow-bread/components/day-row.scoped.css\">\n<script src=\"slow-bread/components/day-row.js\" defer></script>\n\n<div data-wear=\"bread\">\n<day-row only=\"one\">목요일</day-row>\n</div>" }
-      ], "takes": ["DESIGN.md", "components/Page.css", "components/day-row.css", "components/day-row.js", "components/day-row.scoped.css", "foundation.css", "ground.css", "page.html", "pictures/loaf.webp", "sheet.html"] },
+      ], "takes": ["DESIGN.md", "components/day-row.css", "components/day-row.js", "components/day-row.scoped.css", "foundation.css", "ground.css", "page.html", "pictures/loaf.webp", "sheet.html"] },
       { "kit": "react", "needs": [{ "name": "React", "from": "19" }], "opens": "components/Page.tsx", "writes": [
-        { "at": "start", "language": "tsx", "code": "import './slow-bread/ground.css'\nimport './slow-bread/foundation.css'\nimport './slow-bread/components/day-row.css'" },
-        { "at": "page", "language": "tsx", "code": "import { Page } from './slow-bread/components/Page'\n\n<Page />" }
-      ], "takes": ["DESIGN.md", "components/DayRow.tsx", "components/Page.css", "components/Page.tsx", "components/day-row.css", "components/day-row.scoped.css", "foundation.css", "ground.css", "page.html", "pictures/loaf.webp"] },
+        { "at": "page", "language": "tsx", "code": "import './slow-bread/components/Page.css'\nimport { Page } from './slow-bread/components/Page'\n\n<Page />" }
+      ], "takes": ["DESIGN.md", "components/DayRow.tsx", "components/Page.css", "components/Page.tsx", "components/day-row.scoped.css", "foundation.css", "ground.css", "page.html", "pictures/loaf.webp"] },
       { "kit": "swiftui", "needs": [{ "name": "Xcode", "from": "26" }, { "name": "iOS", "from": "18" }], "opens": "swift/SlowBreadScreen.swift", "writes": [
         { "at": "page", "language": "swift", "code": "import SlowBreadDesign\n\nSlowBreadScreen()" }
       ], "takes": ["DESIGN.md", "Package.swift", "page.html", "pictures/loaf.webp", "screen.json", "swift/DayRow.swift", "swift/DesignLayouts.swift", "swift/DesignViews.swift", "swift/SlowBreadScreen.swift", "swift/Theme.swift"] },

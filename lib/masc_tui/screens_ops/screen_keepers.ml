@@ -38,11 +38,9 @@ let keeper_row_status ~has_attention ?path_rest (k : Wire_keepers_roster.keeper_
   if has_attention then Ops_common.keeper_live_status ~has_attention k
   else
     match k.health with
+    | Wire_keepers_roster.Keeper_failing
+    | Wire_keepers_roster.Keeper_paused
     | Wire_keepers_roster.Keeper_offline ->
-        ( Glyph.Live_idle
-        , Theme.Status_historical
-        , Say.make ~ko:"오프라인" ~en:"Offline" )
-    | Wire_keepers_roster.Keeper_failing | Wire_keepers_roster.Keeper_paused ->
         Ops_common.keeper_live_status ~has_attention:false k
     | Wire_keepers_roster.Keeper_healthy
     | Wire_keepers_roster.Keeper_working

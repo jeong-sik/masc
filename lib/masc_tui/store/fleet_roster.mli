@@ -167,6 +167,10 @@ val mark_keepers_stale : Fleet_state.t -> Fleet_state.t
 
 val has_persisted_op_match : (Wire_chat_history.chat_message -> String.t option) -> Wire_chat_history.chat_message list -> String.t list -> bool
 
-val keeper_health_glyph_and_tone :
-  Wire_keepers_roster.keeper_health -> Glyph.t * Theme.status_token
-(** How a Keeper's health is drawn beside its name. *)
+val keeper_idle_status : Glyph.t * Theme.status_token * Say.t
+
+val keeper_status :
+  Wire_keepers_roster.keeper_summary -> Glyph.t * Theme.status_token * Say.t
+(** The mark, the tone and the word for the state a Keeper is in. An offline and
+    an idle Keeper have the same mark and tone, and only the word tells them
+    apart, so draw the word wherever you draw the mark. *)

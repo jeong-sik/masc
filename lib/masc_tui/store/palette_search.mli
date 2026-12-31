@@ -108,3 +108,10 @@ val open_palette : Model.t -> Model.palette_mode -> Model.t * Cmd.t list
 
 val palette_filtered_keepers : Model.t -> Wire_keepers_roster.keeper_summary list
 
+val keeper_badge_tone_meta :
+  lang:Say.lang ->
+  Wire_keepers_roster.keeper_summary ->
+  string * Theme.status_token * string
+(** The badge, its tone and the text at the right of a Keeper's row. The text
+    starts with the word for the Keeper's state. *)
+

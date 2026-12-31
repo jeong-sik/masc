@@ -2,7 +2,7 @@
 # The example pages as React Native on a phone, in Expo Go: an emulator of Android on Linux, and a simulator of the iPhone on a Mac.
 set -uo pipefail
 out="$1"; app=/tmp/app; engine="$PWD"; mkdir -p "$out" $app/pages /tmp/go
-PAGES="${PAGES:-part-run part-pick part-row part-art part-slide part-typed part-stripes part-group part-style part-table}"
+PAGES="${PAGES:-real-shapes part-pick part-art part-typed part-group part-table}"
 within() { local most="$1"; shift; "$@" & local it=$!; ( sleep "$most"; kill -9 "$it" 2>/dev/null && echo "$(date +%T) stopped after ${most}s: $*" >> "$out/steps.txt" ) > /dev/null 2>&1 & local dog=$!; wait "$it"; local how=$?; kill "$dog" 2>/dev/null; return $how; }
 log() { echo "$(date +%T) $*" | tee -a "$out/steps.txt"; }
 android() {

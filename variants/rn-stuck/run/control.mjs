@@ -12,7 +12,8 @@ const phone = process.platform === 'darwin' ? {
   open: () => run('xcrun', ['simctl', 'openurl', 'booted', LINK]),
   shoot: file => run('xcrun', ['simctl', 'io', 'booted', 'screenshot', '--type=png', file]),
 } : {
-  stop: () => run('adb', ['shell', 'am', 'force-stop', 'host.exp.exponent']),
+  // The home screen comes to the front a moment later, and would lie over what is opened before that.
+  stop: async () => { await run('adb', ['shell', 'am', 'force-stop', 'host.exp.exponent']); await sleep(2500) },
   open: () => run('adb', ['shell', `am start -a android.intent.action.VIEW -d '${LINK}' host.exp.exponent`]),
   shoot: async file => writeFileSync(file, (await run('adb', ['exec-out', 'screencap', '-p'], { encoding: 'buffer', maxBuffer: 1 << 26 })).stdout),
 }
@@ -30,7 +31,7 @@ createServer(async (asked, answer) => {
     if (path === 'done') done(told)
   } catch (error) { say(`${now}: ${path} failed: ${error.message}`); answer.statusCode = 500; answer.end() }
 }).listen(9099, '127.0.0.1')
-let most = 200
+let most = 90
 // What the app was doing when it did not answer: its threads, and what the phone wrote down.
 const ask = async (file, ...words) => writeFileSync(file, (await run('adb', words, { maxBuffer: 1 << 28 }).catch(error => ({ stdout: String(error) }))).stdout)
 const why = async at => {

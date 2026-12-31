@@ -2,42 +2,21 @@
 // becomes one view, and what changes from one place to the next is what that
 // view takes. A place where that cannot be said keeps everything written out.
 import type { Built } from '../built.ts'
-import type { LayoutBox } from '../eyes/layout.ts'
 import { few, type Loss } from '../loss.ts'
 import { isAlike } from './alike.ts'
 import { naming, plainly } from './code.ts'
 import { wordsOf } from './gifts.ts'
-import { isOff } from './means.ts'
 import { type Described, HOLE, isMade, joined, keyOf, type Placed, readAt, type Reads, seenAt, type Signing, SLOT, WHY, wovenIn } from './places.ts'
 import { type Component, FILLS, type Gift, HUGS, type Made, type Node, nodesIn, nodesOf, type Run, type Screen, type Taken, turned, type Use, withEach } from './screen.ts'
-import { boxesIn } from './widths.ts'
 
 type Side = 'width' | 'height'
 const SIDES = ['width', 'height'] as const
 /** What a tap is called. Nothing else has that name. */
 export const ACTION = 'action'
-/** What turns off something that a part draws: what is around its place, or the part itself. */
-type Shut = 'around' | 'itself'
-interface Standing {
-  readonly place: Placed
-  /** The sides of its room that it fills there. */
-  readonly fills: Readonly<Record<Side, boolean>>
-  readonly shut: Shut | undefined
-  /** What it was given that names how it looks. */
-  readonly kind: string
-}
+interface Standing { readonly place: Placed; /** The sides of its room that it fills there. */ readonly fills: Readonly<Record<Side, boolean>> }
 
 /** Those that a tree can tell from what is around them, by the marks of the elements that name them. */
 export const usesIn = ({ places }: Built): ReadonlyMap<string, string> => new Map(Object.entries(places).flatMap(([at, { part, draws, bare }]) => (draws.length === 1 && bare === undefined ? [[at, part] as const] : [])))
-/** The places where something that a part draws is off, by their marks. Those of all that it draws there begin with that of the place. */
-export function shutIn(page: LayoutBox): ReadonlyMap<string, Shut> {
-  const all = new Map<string, Shut>()
-  for (const { mark = '', attributes: { disabled: by } } of boxesIn(page).filter(isOff)) mark.split('/').forEach((_, i, steps) => {
-    const at = steps.slice(0, i + 1).join('/')
-    if (!`${by}/`.startsWith(`${at}/`)) all.set(at, 'around'); else if (!all.has(at)) all.set(at, 'itself')
-  })
-  return all
-}
 /** The outermost nodes of the parts. A cell can stretch one that would only be as large as what it holds. */
 function rootsIn(screen: Screen): readonly { readonly node: Node; readonly use: Use; readonly fills: Standing['fills'] }[] {
   const all = nodesOf(screen), cells = new Map(all.flatMap(node => (node.is === 'grid' ? node.cells.map(cell => [cell.node, cell] as const) : [])))
@@ -57,8 +36,8 @@ function alikeIn(all: readonly Standing[]): readonly (readonly [Standing, ...Sta
   }
   return groups
 }
-/** One of the most that were given the same for how they look, and are off for the same reason. */
-const mostOf = (group: readonly [Standing, ...Standing[]]): Standing => [...Map.groupBy(group, ({ shut, kind }) => `${shut} ${kind}`).values()].toSorted((a, b) => b.length - a.length)[0]?.[0] ?? group[0]
+/** What most of them were given that names how they look. */
+const kindOf = (group: readonly Standing[]): string => [...Map.groupBy(group, ({ place }) => place.kind)].toSorted(([, a], [, b]) => b.length - a.length)[0]?.[0] ?? ''
 
 const isWhole = (words: string): boolean => /^-?\d+$/.test(words)
 /** What a component takes: what its markup names first, and in that order. */
@@ -107,34 +86,28 @@ const hasOneTap = ({ takes }: Component): boolean => takes.some(one => one.is ==
 export interface Named extends Pick<Reads, 'valueFor'> { readonly typeFor: (called: string) => string }
 export interface Parted { readonly screen: Screen; readonly lost: readonly Omit<Loss, 'in'>[] }
 /** The screen with the parts of its design as components. `screen` was read with the uses of `usesIn`. */
-export function parted(screen: Screen, signing: Signing, built: Built, parts: ReadonlyMap<string, Described>, shuts: ReadonlyMap<string, Shut>, { typeFor, valueFor }: Named): Parted {
+export function parted(screen: Screen, signing: Signing, built: Built, parts: ReadonlyMap<string, Described>, { typeFor, valueFor }: Named): Parted {
   const reads: Reads = { woven: wovenIn(screen, signing), signing, built, parts, valueFor }, roots = rootsIn(screen), once = naming(), made: Drawn[] = [], called = new Map<string, { readonly component: Component; readonly place: Placed }>()
   const left = new Map<string, { readonly part: string; readonly why: string; readonly marks: string[] }>()
   const leave = (part: string, at: string, why: string): void => { const key = `${part} ${why}`, one = left.get(key) ?? { part, why, marks: [] }; one.marks.push(at); left.set(key, one) }
   const seen = new Set(roots.map(({ use }) => use.at))
   for (const [at, { part, draws, bare }] of Object.entries(built.places)) if (!seen.has(at)) leave(part, at, draws.length > 1 || bare !== undefined ? WHY.several : WHY.among)
 
-  const byPart = Map.groupBy(roots, ({ use }) => use.part), theirs = new Set([...byPart.keys()].map(part => typeFor(part)))
-  for (const [part, all] of byPart) {
+  for (const [part, all] of Map.groupBy(roots, ({ use }) => use.part)) {
     const described = parts.get(part)
     if (!described) continue
-    // What turns it off goes by the name that the part has for that, since a browser asks no more than whether `disabled` is there.
-    const kindOf = (at: string, holes: ReadonlySet<string>): string => [...holes].flatMap(name => { const word = built.places[at]!.given[name]; return word === undefined ? [] : [word && !(shuts.get(at) === 'itself' && described.shuts.has(name)) ? word : name] }).join(' ')
-    const read = (withNodes: ReadonlySet<string>): readonly Standing[] => all.map(({ node, use, fills }) => ({ place: readAt(node, use, reads, withNodes), fills, shut: shuts.get(use.at), kind: kindOf(use.at, described.looks) }))
+    const read = (withNodes: ReadonlySet<string>): readonly Standing[] => all.map(({ node, use, fills }) => ({ place: readAt(node, use, reads, withNodes), fills }))
     const first = read(new Set()), withNodes = new Set(first.flatMap(({ place }) => [...place.holds].flatMap(([key, { raw }]) => (raw.is === 'nodes' ? [key] : [])))), standing = withNodes.size ? read(withNodes) : first
     for (const { place } of standing) if (place.why !== undefined) leave(part, place.at, place.why)
-    const groups = alikeIn(standing.filter(({ place }) => place.why === undefined)), taken = new Set<string>(), nameOf = (kind: string, shut?: Shut) => typeFor(`${part} ${kind}${shut === 'around' ? ' off' : ''}`), alone = nameOf('')
-    // What they were given for their look tells them from each other. One that is off always says so, by the word that it was given for that, or because of what is around it. Only a part that is never on has no word for it: that is how it is.
-    const named = groups.map(group => { const { place, shut, ...most } = mostOf(group), kind = groups.length > 1 ? most.kind : shut === 'itself' ? kindOf(place.at, described.shuts) : ''; return { group, kind, shut, name: nameOf(kind, shut) } })
-    // The file of a part is called as the first of them. So that one goes without a word of its own that cannot stand in the name of a file.
-    const leads = named.map(({ name }) => name).toSorted()[0]
+    const groups = alikeIn(standing.filter(({ place }) => place.why === undefined)), kinds = new Set<string>(), nameOf = (kind: string) => typeFor(`${part} ${kind}`)
+    // The file of a part is called as the first of them. So that one has the name of the part alone, where a word of its own cannot stand in the name of a file.
+    const leads = groups.map(group => nameOf(kindOf(group))).toSorted()[0]
     // Those that were given nothing are what the part is by itself, and then come those that most places have.
-    for (const { group, kind, shut, name } of named.toSorted((a, b) => Number(a.name !== alone) - Number(b.name !== alone) || b.group.length - a.group.length)) {
-      const key = `${shut} ${kind}`
-      if (taken.has(key)) { for (const { place } of group) leave(part, place.at, WHY.other); continue }
-      taken.add(key)
-      // The name that another part has by itself stays with that one.
-      const wanted = name === leads && plainly(name) !== name ? nameOf('', shut) : name, one = componentOf(group, once(wanted !== alone && theirs.has(wanted) ? `${wanted}2` : wanted), described)
+    for (const group of groups.toSorted((a, b) => Number(kindOf(a) !== '') - Number(kindOf(b) !== '') || b.length - a.length)) {
+      const kind = groups.length === 1 ? '' : kindOf(group)
+      if (kinds.has(kind)) { for (const { place } of group) leave(part, place.at, WHY.other); continue }
+      kinds.add(kind)
+      const name = nameOf(kind), one = componentOf(group, once(name === leads && plainly(name) !== name ? nameOf('') : name), described)
       made.push(one)
       for (const { place } of group) called.set(place.at, { component: one.component, place })
     }

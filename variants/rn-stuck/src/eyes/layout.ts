@@ -76,7 +76,7 @@ export const FREE: Style = {
 /** `MARK` is the attribute that holds the mark of an element, and the names of all that the engine writes begin with `OURS`. */
 export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE: Style): Promise<LayoutBox> {
   const UNSEEN = /^(style|script|template|head|noscript|datalist)$/, WHOLE = /^(input|textarea|select|progress|meter|img|video|canvas|iframe|audio)$/
-  const MOVES = ['transform', 'rotate', 'scale', 'translate', 'transform-origin'], NOWHERE = /^(style|slot|data-eyes|srcset|sizes|checked|disabled|on\w+)$/
+  const MOVES = ['transform', 'rotate', 'scale', 'translate', 'transform-origin'], NOWHERE = /^(style|slot|data-eyes|srcset|sizes|checked|on\w+)$/
   const hundredth = (n: number) => Math.round(n * 100) / 100
   const areaOf = (r: DOMRect): Area => ({ x: hundredth(r.left + scrollX), y: hundredth(r.top + scrollY), w: hundredth(r.width), h: hundredth(r.height) })
 
@@ -360,7 +360,7 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     const s = getComputedStyle(e)
     if (UNSEEN.test(e.localName) || s.display === 'none') return []
     numbers.meet(s)
-    const mark = e.getAttribute(MARK), svg = e instanceof SVGSVGElement, attributes = { ...Object.fromEntries(e.getAttributeNames().filter(name => !name.startsWith(OURS) && !NOWHERE.test(name)).map(name => [name, e.getAttribute(name) ?? ''])), ...stateOf(e, MARK), ...inked(e, s) }
+    const mark = e.getAttribute(MARK), svg = e instanceof SVGSVGElement, attributes = { ...Object.fromEntries(e.getAttributeNames().filter(name => !name.startsWith(OURS) && !NOWHERE.test(name)).map(name => [name, e.getAttribute(name) ?? ''])), ...stateOf(e), ...inked(e, s) }
     // An element in a text has a piece in each of its lines.
     const isWhole = svg || !/^(inline|contents|ruby)$/.test(s.display) || e.getClientRects().length === 1, style = seenOf(e, wears(s, moves.get(e)))
     const box: LayoutBox = {

@@ -1,6 +1,6 @@
 // Reads the boxes of a page as a tree of rows, columns and grids.
 import type { Hex } from '../colour.ts'
-import type { Area, LayoutBox, Style, Words as Said } from '../eyes/layout.ts'
+import type { Area, LayoutBox, Words as Said } from '../eyes/layout.ts'
 import type { Frame } from '../eyes/look.ts'
 import { few, type Loss, type Outcome } from '../loss.ts'
 import { around, lined, middle, taken, tenth } from './areas.ts'
@@ -9,7 +9,7 @@ import { fieldOf, isField, rowsHigh } from './fields.ts'
 import { columned } from './columns.ts'
 import { lyingAsPicture } from './drawings.ts'
 import { folded } from './fold.ts'
-import { hasTracks, liesIn, packingOf, tracksOf } from './grid.ts'
+import { liesIn, packingOf, tracksOf } from './grid.ts'
 import type { PictureAt } from './grounds.ts'
 import { fitOf, lookOf, ringOf, UNSAID_OF_WORDS } from './looks.ts'
 import { aloud, isUnseen, meansOf } from './means.ts'
@@ -40,8 +40,6 @@ function roomBelow({ style, asked, kids }: LayoutBox): number {
 const lifted = (kids: readonly Kid[]): readonly Kid[] => kids.flatMap(kid => (isWords(kid) || displayOf(kid) !== 'contents' ? [kid] : lifted(kid.kids)))
 /** It holds what is taken out of the row or the column inside it. What hangs beside a thing of a list hangs at that thing. */
 const isHolder = ({ style, kids }: LayoutBox): boolean => ['position', 'transform', 'rotate', 'scale', 'translate', 'filter', 'backdrop-filter'].some(p => style[p] !== undefined) || kids.some(kid => !isWords(kid) && kid.tag === '::marker' && isFree(kid))
-/** What says how the things in an element are laid out, and how words that stand among them look. */
-const LAYS = /^(display|flex-(direction|wrap)|(justify|align)-(content|items)|(row|column)-gap|grid-.*|overflow-x|color|direction|font-.*|line-height|letter-spacing|word-.*|text-.*|-webkit-text-fill-color)$/
 /** A browser balances no more lines than these. */
 const MOST_BALANCED = 6
 
@@ -205,11 +203,10 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     const { style } = box, packing = packingOf(box, inside), { x, y } = packing, gapX = tenth(x?.gap ?? px(style['column-gap'])), gapY = tenth(y?.gap ?? px(style['row-gap'])), place: Place = { among: 'grid', x: acrossOf(style['justify-items'], 'stretch'), y: acrossOf(style['align-items'], 'stretch') }
     const cells = thingsIn(box).map((thing, i) => {
       const node = thingOf(thing, box, place), { apart, at } = node, own = Array.isArray(thing) ? place : { x: sitsIn(thing as LayoutBox, 'width', place), y: sitsIn(thing as LayoutBox, 'height', place) }
-      const lies = at && hasTracks(box) ? liesIn({ x: at.x - apart.left, y: at.y - apart.top, w: at.w + apart.left + apart.right, h: at.h + apart.top + apart.bottom }, box, inside, packing) : { column: 0, row: i, across: 1, down: 1 }
+      const lies = at ? liesIn({ x: at.x - apart.left, y: at.y - apart.top, w: at.w + apart.left + apart.right, h: at.h + apart.top + apart.bottom }, box, inside, packing) : { column: 0, row: i, across: 1, down: 1 }
       return { ...lies, x: own.x, y: own.y, node }
     })
     const tracks = tracksOf(box), grid: Inner = { is: 'grid', ...tracks, gapX, gapY, cells }
-    if (!hasTracks(box) && cells.some(({ node: { at } }, i) => { const above = cells[i - 1]?.node.at; return at !== undefined && above !== undefined && at.y < above.y + above.h - 1 })) missAt(box)('the columns of a fieldset', 'All of it stands in one column.')
     if (!x && !y) return grid
     if (/space-/.test(`${x && style['justify-content']} ${y && style['align-content']}`)) missAt(box)('room that is shared out between columns or rows', 'They stand as far apart as they came out on this frame.', 'approximated')
     // Columns that would share what is left hold on to what they have here.
@@ -244,15 +241,6 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
     const own = isOpen || !last || isWords(last) ? 0 : roomBelow(last), kids = inner.kids.map((kid, i) => (own && i && i === inner.kids.length - 1 ? { ...kid, apart: { ...kid.apart, bottom: own } } : kid))
     return { ...inner, kids, folds: isOpen ? 'open' : 'closed' }
   }
-  /** The title of a group of fields stands above all of them, also where these stand in a row or a grid. */
-  const groupOf = (box: LayoutBox, inside: Area, laid: () => Inner): Inner => {
-    const { style, asked, kids } = box, title = kids.find((kid): kid is LayoutBox => !isWords(kid) && kid.tag === 'legend' && !isFree(kid) && kid.style['float'] === undefined)
-    if (title && edgeWidths(style).top) missAt(box)('a title on the line of a frame', 'It stands below that line.', 'approximated')
-    if (!title?.at || !/(flex|grid)$/.test(displayOf(box))) return laid()
-    const from = title.at.y + title.at.h + px(title.style['margin-bottom']) + px(style['padding-top']), own = (all: Style): Style => Object.fromEntries(Object.entries(all).filter(([property]) => LAYS.test(property)))
-    const fields: LayoutBox = { tag: box.tag, at: { ...inside, y: from, h: Math.max(0, inside.y + inside.h - from) }, style: own(style), asked: own(asked), attributes: {}, kids: lifted(kids).filter(kid => kid !== title && (isWords(kid) || !isFree(kid))) }
-    return flowOf({ ...box, style: {}, kids: [title, fields] }, inside)
-  }
   function innerOf(box: LayoutBox, inside: Area): Inner {
     const { tag, drawing, still, style, attributes } = box, display = displayOf(box)
     if (drawing !== undefined && still !== undefined) { missAt(box)(`a drawing with a ${/<(mask|pattern|marker)\b/.exec(drawing)?.[1] ?? 'filter'}`, 'It is a picture here, since not every toolkit draws all of that.', 'approximated'); return { is: 'picture', picture: pictureAt(still, 'drawing'), fit: lyingAsPicture(drawing) } }
@@ -269,8 +257,7 @@ export function screenOf(root: LayoutBox, { frame, pictureAt, others = [], uses 
       return attributes['poster'] ? { is: 'picture', picture: pictureAt(attributes['poster']), fit: fitOf(style['object-fit'] ?? 'contain') } : EMPTY
     }
     if (tag === 'details') return foldsOf(box, inside)
-    const laid = (): Inner => (/flex$/.test(display) ? flexOf(box, inside) : /grid$/.test(display) ? gridOf(box, inside) : /^(inline-)?table$/.test(display) ? tableOf(box, { nodeOf, pictureAt }) : flowOf(box, inside))
-    return tag === 'fieldset' ? groupOf(box, inside, laid) : laid()
+    return /flex$/.test(display) ? flexOf(box, inside) : /grid$/.test(display) ? gridOf(box, inside) : /^(inline-)?table$/.test(display) ? tableOf(box, { nodeOf, pictureAt }) : flowOf(box, inside)
   }
   function nodeOf(box: LayoutBox, place: Place): Node {
     const { style } = box, area = box.at ?? { x: 0, y: 0, w: px(style['width']), h: px(style['height']) }, pad = padOf(style), placed = placedOf(box, place, area)

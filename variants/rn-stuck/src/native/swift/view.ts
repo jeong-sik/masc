@@ -231,8 +231,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
     if (ratio !== undefined) code = changed(code, [...(node.is === 'drawing' || node.is === 'picture' || isEmpty(node) ? [] : [`.frame(maxWidth: .infinity, maxHeight: .infinity${holdsAt(node) === '.center' ? '' : `, alignment: ${holdsAt(node)}`})`]), `.aspectRatio(${fine(ratio)}, contentMode: .fit)`])
     const worn = wornBy(node, ink, picture, missAt(node))
     code = changed(code, [...framesOf(node, way, across), ...partsOf(node, way), ...under.toReversed().flatMap(one => freeOf(one, 'background', look.edges)), ...worn.behind, ...worn.above, ...over.flatMap(one => freeOf(one, 'overlay', look.edges)), ...worn.whole, ...(isWritten(node) && (paddingOf(pad).length || node.height.is !== 'hug') ? [call('.focusesOnTap', [pad.bottom !== 0 && `edge: ${number(pad.bottom)}`])] : [])])
-    if (means.button || means.link !== undefined) code = changed(block(means.does === undefined ? 'Button {} label:' : `Button(action: ${means.does})`, look.ground.length ? code : changed(code, ['.contentShape(Rectangle())'])), [`.buttonStyle(${means.disabled ? 'AsDrawn()' : '.plain'})`])
-    if (means.disabled) code = changed(code, ['.disabled(true)'])
+    if (means.button || means.link !== undefined) code = changed(block(means.does === undefined ? 'Button {} label:' : `Button(action: ${means.does})`, look.ground.length ? code : changed(code, ['.contentShape(Rectangle())'])), ['.buttonStyle(.plain)'])
     if (means.silent) code = changed(code, ['.accessibilityHidden(true)'])
     else code = changed(code, [
       ...spokenAs(node), ...(means.label && node.is !== 'field' ? [`.accessibilityLabel(${textOf(means.label, means.made)})`] : []), ...(means.done === undefined ? [] : [`.accessibilityValue(${means.by ? `Text(verbatim: String(share: ${shareOf(means.by)}))` : textOf(`${Math.round(means.done * 100)}%`)})`]),

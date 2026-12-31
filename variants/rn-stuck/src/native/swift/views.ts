@@ -53,13 +53,12 @@ struct Lines: ViewModifier {
     let baseline = over + ((line - over - under) / 2).rounded(.down)
     if #available(iOS 26, macOS 26, tvOS 26, watchOS 26, visionOS 26, *), typed == nil {
       // However high such a line is, its baseline is as far down as its letters are large. In a field it is not.
-      let rows = Rows(line: line, down: baseline - size, balanced: balanced), lines = content.lineHeight(.exact(points: line)), out = size + under - line
-      // What letters have below the last line is cut off, unless there is room to draw it.
-      if out > 0 { rows { lines.textRenderer(Drawn(below: out)) } } else { rows { lines } }
+      let rows = Rows(line: line, down: baseline - size, balanced: balanced)
+      rows { content.lineHeight(.exact(points: line)) }
     } else if line < over + under {
       // No setting there brings lines closer than the font has them, so each is drawn that much higher.
       let own = over + under, rows = Rows(line: line, down: baseline - over, apart: own, balanced: balanced)
-      rows { content.textRenderer(Drawn(closer: own - line)) }
+      rows { content.textRenderer(Closer(by: own - line)) }
     } else {
       // A field has its letters where its system wants them, and says where that is. iOS 18 moves the one line of a field by what it keeps between lines.
       let more = line - over - under, rows = Rows(line: line, down: baseline - over, baseline: typed == nil ? nil : baseline, between: more, balanced: balanced)
@@ -67,12 +66,10 @@ struct Lines: ViewModifier {
     }
   }
 }
-/// Lines that are drawn closer to each other than they stand, or with room for letters \`below\` the last of them.
-private struct Drawn: TextRenderer {
-  var closer: CGFloat = 0, below: CGFloat = 0
-  var displayPadding: EdgeInsets { EdgeInsets(top: 0, leading: 0, bottom: below, trailing: 0) }
+private struct Closer: TextRenderer {
+  var by: CGFloat
   func draw(layout: Text.Layout, in context: inout GraphicsContext) {
-    for line in layout { context.draw(line); context.translateBy(x: 0, y: -closer) }
+    for line in layout { context.draw(line); context.translateBy(x: 0, y: -by) }
   }
 }
 /// Words that take as many times the height of a line as they have lines. The system goes up to the next pixel for each piece of text.
@@ -99,9 +96,7 @@ private struct Rows: Layout {
   }
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat: CGFloat]) {
     guard let words = subviews.first else { return }
-    let room = room(words, in: proposal.width, &cache), own = words.dimensions(in: room)[.firstTextBaseline]
-    // A field for many lines says next to nothing while nobody wrote in it. Its first line begins at its top.
-    let y = baseline.flatMap { own > 1 ? $0 - own : nil } ?? down
+    let room = room(words, in: proposal.width, &cache), y = baseline.map { $0 - words.dimensions(in: room)[.firstTextBaseline] } ?? down
     words.place(at: CGPoint(x: bounds.minX, y: bounds.minY + y), proposal: room)
   }
 }
@@ -140,30 +135,26 @@ extension FocusedValues {
   @Entry var fieldEdge: CGFloat?
 }
 
-// MARK: - What somebody presses and ticks
+// MARK: - What somebody ticks
 
-/// A button as the design has it. The plain one of the system makes what is off paler than that.
-struct AsDrawn: ButtonStyle {
-  func makeBody(configuration: Configuration) -> some View { configuration.label }
-}
-
-/// A box to tick as a browser draws it, or a round one of several. One that is off is grey, and shows what is behind it.
+/// A box to tick as a browser draws it, or a round one of several.
 struct Tick: ToggleStyle {
   var isRound = false, side: CGFloat = 13, tint = Color(red: 0, green: 117 / 255, blue: 1)
-  @Environment(\.isEnabled) private var isEnabled
   func makeBody(configuration: Configuration) -> some View {
-    let isOn = configuration.isOn, grey = Color(white: 118 / 255).opacity(isEnabled ? 1 : 0.3), ink = isOn && isEnabled ? tint : grey
+    let isOn = configuration.isOn, rim = isOn ? tint : Color(white: 118 / 255)
     Canvas { context, _ in
       func room(_ inset: CGFloat) -> CGRect { CGRect(x: inset, y: inset, width: side - 2 * inset, height: side - 2 * inset) }
-      func box(_ inset: CGFloat) -> Path { isRound ? Path(ellipseIn: room(inset)) : Path(roundedRect: room(inset), cornerRadius: 2) }
-      context.fill(box(0.2), with: .color(isEnabled ? .white : Color(white: 245 / 255).opacity(0.68)))
-      if isOn && !isRound {
-        context.fill(box(0), with: .color(ink))
+      if isRound {
+        context.fill(Path(ellipseIn: room(0.2)), with: .color(.white))
+        context.stroke(Path(ellipseIn: room(0.5)), with: .color(rim), lineWidth: 1)
+        if isOn { context.fill(Path(ellipseIn: room(0.2 * side)), with: .color(tint)) }
+      } else if isOn {
+        context.fill(Path(roundedRect: room(0), cornerRadius: 2), with: .color(tint))
         let hook = Path { $0.addLines([CGPoint(x: 0.2 * side, y: 0.5 * side), CGPoint(x: 0.4 * side, y: 0.7 * side), CGPoint(x: 0.8 * side, y: 0.2 * side)]) }
-        context.stroke(hook, with: .color(.white.opacity(isEnabled ? 1 : 0.6)), lineWidth: 0.16 * side)
+        context.stroke(hook, with: .color(.white), lineWidth: 0.16 * side)
       } else {
-        context.stroke(box(0.5), with: .color(ink), lineWidth: 1)
-        if isOn { context.fill(box(0.2 * side), with: .color(ink)) }
+        context.fill(Path(roundedRect: room(0.2), cornerRadius: 2), with: .color(.white))
+        context.stroke(Path(roundedRect: room(0.5), cornerRadius: 2), with: .color(rim), lineWidth: 1)
       }
     }
     .frame(width: side, height: side)

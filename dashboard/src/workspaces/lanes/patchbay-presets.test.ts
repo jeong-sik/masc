@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { validatePatchSlug } from '../../lib/patchbay-slug'
 import {
   canConnectJacks,
+  patchRequiresOperatorAuthority,
   renderPatchToml,
   type PatchbayCable,
   type PatchbayGroup,
@@ -31,7 +32,7 @@ describe('patchbay-presets cartridge invariants', () => {
     expect(presets[0]?.shortLabel).toBe(template.card!.shortLabel)
   })
 
-  it('validates every shipped preset: valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
+  it('validates every shipped preset: valid non-cyclic cables, canonical TOML, operator_authority only where the parts need it, and cycle-safe signal flow', () => {
     const seenArchetypes = new Set<string>()
     const seenCovers = new Set<string>()
 
@@ -41,7 +42,9 @@ describe('patchbay-presets cartridge invariants', () => {
       expect(preset.summary.trim().length).toBeGreaterThan(0)
       expect(findPatchbayPreset(preset.id)?.id).toBe(preset.id)
       expect(validatePatchSlug(preset.patch.id)).toBe(true)
-      expect(preset.patch.operatorAuthority).toBe(false)
+      // The server refuses a patch with walks, judges or a port that acts for a Keeper without it; no other preset asks.
+      const needsAuthority = patchRequiresOperatorAuthority({ ...preset.patch, operatorAuthority: false })
+      expect(preset.patch.operatorAuthority, preset.id).toBe(needsAuthority)
       expect(preset.patch.cables.length).toBeGreaterThanOrEqual(2)
 
       const prior: PatchbayCable[] = []
@@ -59,7 +62,7 @@ describe('patchbay-presets cartridge invariants', () => {
       const toml = renderPatchToml(preset.patch)
       const header = toml.split('[[')[0] ?? ''
       expect(header).not.toMatch(/^id = /m)
-      expect(header).toContain('operator_authority = false')
+      expect(header).toContain(`operator_authority = ${needsAuthority}`)
 
       const preview = buildPresetPreviewGroups(preset, [])
       expect(preview.groups).toHaveLength(preset.groups.length)

@@ -4,6 +4,7 @@
  * The reads are in keeper-changed-files-api.ts.
  */
 
+import { ChevronDown } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { resourceCache } from '../../core'
 import { html } from '../../lib/html'
@@ -192,15 +193,46 @@ function FolderChangesView(props: {
   }
 }
 
-function headText(head: WorkFolderHead): string {
+function FolderHead({ head }: { readonly head: WorkFolderHead }) {
   switch (head.kind) {
     case 'branch':
-      return head.name
+      return html`<span className="kp-changed-branch mono">${head.name}</span>`
     case 'detached':
-      return '가지 없음'
+      return html`<span className="kp-changed-headless">가지 없음</span>`
     case 'unread':
-      return '가지를 읽지 못함'
+      return html`<span className="kp-changed-headless">가지를 읽지 못함</span>`
   }
+}
+
+interface FolderGroup {
+  /** The folder they are all in; empty for the Keeper's root. */
+  readonly parent: string
+  readonly folders: readonly WorkFolder[]
+}
+
+function groupByParent(folders: readonly WorkFolder[]): readonly FolderGroup[] {
+  const groups = new Map<string, WorkFolder[]>()
+  for (const folder of folders) {
+    const parent = folder.path.slice(0, Math.max(0, folder.path.lastIndexOf('/')))
+    const group = groups.get(parent)
+    if (group === undefined) groups.set(parent, [folder])
+    else group.push(folder)
+  }
+  return [...groups]
+    .map(([parent, inside]) => ({ parent, folders: inside }))
+    .sort((a, b) => a.parent.localeCompare(b.parent))
+}
+
+/** A Keeper's tools keep checkouts in dot folders (`.opam`, `.tmp`), often more
+ *  of them than it works in. They go behind one row, unless there is nothing
+ *  else, or the root is a checkout and a dot folder can hold its worktrees. */
+function splitDotFolders(folders: readonly WorkFolder[]): {
+  readonly shown: readonly WorkFolder[]
+  readonly dotted: readonly WorkFolder[]
+} {
+  const shown = folders.filter(({ path }) => !path.startsWith('.'))
+  if (shown.length === 0 || shown.some(({ path }) => path === '')) return { shown: folders, dotted: [] }
+  return { shown, dotted: folders.filter(({ path }) => path.startsWith('.')) }
 }
 
 export function ChangedFilesPanel(props: {
@@ -212,6 +244,7 @@ export function ChangedFilesPanel(props: {
   // `null` until the folders are first known. A folder found later opens none
   // and closes none.
   const [opened, setOpened] = useState<ReadonlySet<string> | null>(null)
+  const [dottedOpen, setDottedOpen] = useState(false)
   useEffect(() => {
     void loadWorkFolders(keeper, 'mount')
   }, [keeper])
@@ -221,8 +254,9 @@ export function ChangedFilesPanel(props: {
   if (observed.kind === 'absent') return null
 
   const folders: readonly WorkFolder[] = observed.kind === 'value' ? observed.data.folders : []
+  const { shown, dotted } = splitDotFolders(folders)
   if (opened === null && folders.length > 0) {
-    setOpened(new Set(folders.length === 1 ? folders.map(({ path }) => path) : []))
+    setOpened(new Set(shown.length === 1 ? shown.map(({ path }) => path) : []))
   }
   const isOpen = (path: string): boolean => opened !== null && opened.has(path)
   const toggle = (path: string) => {
@@ -234,6 +268,36 @@ export function ChangedFilesPanel(props: {
     void loadWorkFolders(keeper, 'manual')
     for (const { path } of folders) if (isOpen(path)) void loadFolderChanges(keeper, path, 'manual')
   }
+
+  const folderRow = ({ path, head }: WorkFolder) => html`
+    <div key=${path} className="kp-changed-folder">
+      <button
+        type="button"
+        className="kp-changed-folder-row"
+        aria-expanded=${isOpen(path) ? 'true' : 'false'}
+        data-folder=${path}
+        title=${path === '' ? undefined : path}
+        onClick=${() => toggle(path)}
+      >
+        <${ChevronDown} className="kp-changed-caret" size=${14} aria-hidden="true" />
+        <span className="kp-changed-place">
+          <span className="kp-changed-name">${path === '' ? '맨 위 폴더' : path.slice(path.lastIndexOf('/') + 1)}</span>
+          <${FolderHead} head=${head} />
+        </span>
+      </button>
+      ${isOpen(path) && html`
+        <div className="kp-changed-inside">
+          <${FolderChangesView} keeper=${keeper} folder=${path} open=${props.open} onOpen=${props.onOpen} />
+        </div>
+      `}
+    </div>
+  `
+  const folderGroups = (listed: readonly WorkFolder[]) => groupByParent(listed).map(({ parent, folders: inside }) => html`
+    <div key=${parent} className="kp-changed-group" role="group" aria-label=${parent === '' ? '맨 위 폴더' : parent}>
+      ${parent !== '' && html`<p className="kp-changed-parent mono" aria-hidden="true">${parent}/</p>`}
+      ${inside.map(folderRow)}
+    </div>
+  `)
 
   return html`
     <section className="kp-files-pane kp-changed" aria-label="바뀐 파일">
@@ -251,26 +315,22 @@ export function ChangedFilesPanel(props: {
       ${observed.kind === 'value' && folders.length === 0 && html`
         <p className="kp-changed-note" data-testid="files-folders-empty">git 저장소가 없습니다.</p>
       `}
-      ${folders.map(({ path, head }) => html`
-        <div key=${path} className="kp-changed-folder">
+      ${folderGroups(shown)}
+      ${dotted.length > 0 && html`
+        <div className="kp-changed-dotted">
           <button
             type="button"
-            className="kp-files-node"
-            aria-expanded=${isOpen(path) ? 'true' : 'false'}
-            data-folder=${path}
-            onClick=${() => toggle(path)}
+            className="kp-changed-folder-row"
+            aria-expanded=${dottedOpen ? 'true' : 'false'}
+            data-testid="files-dot-folders"
+            onClick=${() => setDottedOpen(!dottedOpen)}
           >
-            <span className="kp-files-caret" aria-hidden="true">${isOpen(path) ? '▾' : '▸'}</span>
-            <span className="kp-changed-place">
-              <span>${path === '' ? '맨 위 폴더' : path}</span>
-              <span className="kp-changed-branch mono">${headText(head)}</span>
-            </span>
+            <${ChevronDown} className="kp-changed-caret" size=${14} aria-hidden="true" />
+            <span className="kp-changed-headless">점(.)으로 시작하는 폴더 안의 저장소 ${dotted.length}개</span>
           </button>
-          ${isOpen(path) && html`
-            <${FolderChangesView} keeper=${keeper} folder=${path} open=${props.open} onOpen=${props.onOpen} />
-          `}
+          ${dottedOpen && folderGroups(dotted)}
         </div>
-      `)}
+      `}
       ${observed.kind === 'value' && !observed.data.complete && html`
         <p className="kp-changed-note" data-testid="files-folders-cut">여기 없는 작업 폴더가 더 있을 수 있습니다.</p>
       `}

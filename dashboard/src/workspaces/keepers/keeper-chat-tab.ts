@@ -11,7 +11,7 @@
  * - Opens the Debug Companion on demand (`⌘.`).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { WorkspaceInspectPayload } from '../types'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessAdmin, currentSessionEpoch, sessionEpoch } from '../../core/auth'
@@ -320,20 +320,21 @@ function KeeperChatView(props: KeeperChatTabProps) {
 
   // Global shortcuts: ⌘. / Ctrl+. (Debug Companion) and Alt+T (Thinking block visibility)
   const { toggleCompanion } = panel
-  const isCompanionOpenRef = useRef(panel.isCompanionOpen)
-  isCompanionOpenRef.current = panel.isCompanionOpen
+  const toggleDebug = useCallback(() => toggleCompanion('debug'), [toggleCompanion])
+  const companionViewRef = useRef(panel.companionView)
+  companionViewRef.current = panel.companionView
   useEffect(() => {
     const consumeDebugPanelQuery = (route: ResolvedRoute) => {
       if (route.workspace !== 'keepers' || route.query.panel !== 'debug') return
       if (route.entityId !== undefined && route.entityId !== keeperName) return
-      if (!isCompanionOpenRef.current) toggleCompanion()
+      if (companionViewRef.current !== 'debug') toggleDebug()
       const nextQuery = { ...route.query }
       delete nextQuery.panel
       navigate(routeAddress({ path: route.path, query: nextQuery }), { replace: true })
     }
     consumeDebugPanelQuery(currentRoute.peek())
     return currentRoute.subscribe(consumeDebugPanelQuery)
-  }, [keeperName, toggleCompanion])
+  }, [keeperName, toggleDebug])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -341,7 +342,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
       if (hasOpenModalDialog()) return
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key === '.') {
         e.preventDefault()
-        toggleCompanion()
+        toggleDebug()
         return
       }
       if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && (e.code === 'KeyT' || e.key.toLowerCase() === 't')) {
@@ -351,7 +352,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [toggleCompanion, updatePrefs])
+  }, [toggleDebug, updatePrefs])
 
   // The render window counts direct rows only. Autonomous turns join inside
   // its span, so up to 200 retained turns never push the conversation off screen.
@@ -440,7 +441,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         if (isSideOpen) draft.isSideOpen.value = false
         else btw.open()
       }}
-      isCompanionOpen=${panel.isCompanionOpen}
+      companionView=${panel.companionView}
       onToggleCompanion=${toggleCompanion}
     />
   `
@@ -564,7 +565,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           inputRef=${composerRef}
           approvalsRef=${approvalsRef}
           onSubmit=${send.submit}
-          onToggleDebug=${panel.toggleCompanion}
+          onToggleDebug=${toggleDebug}
           onOpenBtw=${btw.open}
           onMutated=${onMutated}
         >

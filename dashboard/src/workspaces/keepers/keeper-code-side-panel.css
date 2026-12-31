@@ -155,6 +155,18 @@
   overflow: visible;
 }
 
+/* Until a file is picked there is only a hint below, so the list has the height. */
+.kp-code-panel-body[data-file-open="false"] > .kp-code-panel-changes {
+  flex: 0 1 auto;
+  max-height: none;
+}
+
+.kp-code-panel-body[data-file-open="false"] > .kp-code-panel-viewer {
+  flex: none;
+  border: 0;
+  background: none;
+}
+
 .kp-code-panel-viewer {
   display: flex;
   flex-direction: column;

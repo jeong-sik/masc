@@ -231,6 +231,37 @@ describe('the changed files in the Files tab', () => {
     await waitFor(() => expect(row(view, 'repo/a.py', 'uncommitted')).not.toBeNull())
   })
 
+  it('puts the checkouts in dot folders behind one row, and opens the one folder it works in', async () => {
+    serve({
+      '/api/v1/git/checkouts': () => folders(
+        folder('.opam/5.5/.opam-switch/sources/kirin', 'master'),
+        folder('.tmp/tmp.A', null),
+        folder('work/repo', 'feat/x'),
+      ),
+      '/api/v1/git/changes': (url) => ({
+        status: 200,
+        body: { root: url.searchParams.get('path'), uncommitted: none, committed: { kind: 'since_unknown' } },
+      }),
+    })
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    const listed = () => [...view.container.querySelectorAll('[data-folder]')].map((node) => node.getAttribute('data-folder'))
+    await waitFor(() => expect(askedOf('/api/v1/git/changes').map((url) => url.searchParams.get('path'))).toEqual(['work/repo']))
+    expect(listed()).toEqual(['work/repo'])
+
+    fireEvent.click(view.getByTestId('files-dot-folders'))
+    expect(listed()).toEqual(['work/repo', '.opam/5.5/.opam-switch/sources/kirin', '.tmp/tmp.A'])
+    fireEvent.click(view.container.querySelector('[data-folder=".tmp/tmp.A"]')!)
+    await waitFor(() => expect(askedOf('/api/v1/git/changes').map((url) => url.searchParams.get('path')))
+      .toEqual(['work/repo', '.tmp/tmp.A']))
+  })
+
+  it('shows the worktrees a checkout at the root keeps in a dot folder', async () => {
+    serve({ '/api/v1/git/checkouts': () => folders(folder('', 'main'), folder('.worktrees/x', 'feat/x')) })
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await waitFor(() => expect(view.container.querySelector('[data-folder=".worktrees/x"]')).not.toBeNull())
+    expect(view.queryByTestId('files-dot-folders')).toBeNull()
+  })
+
   it('leaves the file tree alone when the folders cannot be read, and reads them again when asked', async () => {
     let running = false
     serve({

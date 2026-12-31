@@ -33,8 +33,9 @@ interface ReplyEvidence {
   readonly time: Date | null
 }
 
-/** The panel beside the conversation. It shows the evidence of one reply or
- *  the Debug Companion; opening one closes the other. */
+/** The panel beside the conversation. It shows the evidence of one reply, or
+ *  the Debug Companion, or the code and what changed; opening one closes the
+ *  others. */
 export interface ChatSidePanel {
   readonly isOpen: boolean
   readonly evidence: ReplyEvidence | null
@@ -45,11 +46,12 @@ export interface ChatSidePanel {
   readonly evidenceTriggerRef: RefObject<HTMLButtonElement | null>
   readonly openEvidence: (msg: ChatTranscriptEntry, bodyText: string) => void
   readonly closeEvidence: () => void
-  readonly isCompanionOpen: boolean
-  readonly companionView: CompanionSideView
+  /** What is open beside the conversation; `null` when neither is. */
+  readonly companionView: CompanionSideView | null
   readonly setCompanionView: (view: CompanionSideView) => void
   readonly companionTurn: DebugCompanionFocusTurn | null
-  readonly toggleCompanion: () => void
+  /** Opens `view`, and closes it when it is the one open. */
+  readonly toggleCompanion: (view: CompanionSideView) => void
   readonly closeCompanion: () => void
   readonly openCompanionForTurn: (turnRef: string) => void
   readonly focusComposer: () => void
@@ -95,8 +97,7 @@ export function useChatSidePanel(owner: {
   readonly composerRef: RefObject<HTMLTextAreaElement | null>
 }): ChatSidePanel {
   const { keeperName, epoch, canReadPrivate, entries, composerRef } = owner
-  const [isCompanionOpen, setCompanionOpen] = useState(false)
-  const [companionView, setCompanionView] = useState<CompanionSideView>('debug')
+  const [companionView, setCompanionView] = useState<CompanionSideView | null>(null)
   const [companionTurn, setCompanionTurn] = useState<DebugCompanionFocusTurn | null>(null)
   const companionTurnSeq = useRef(0)
   const [opened, setOpened] = useState<ReplyEvidence | null>(null)
@@ -117,27 +118,23 @@ export function useChatSidePanel(owner: {
     else composerRef.current?.focus({ preventScroll: true })
   }, [composerRef])
   const closeCompanion = useCallback(() => {
-    setCompanionOpen(false)
+    setCompanionView(null)
     setCompanionTurn(null)
   }, [])
-  const toggleCompanion = useCallback(() => {
+  const toggleCompanion = useCallback((view: CompanionSideView) => {
     setOpened(null)
     setCompanionTurn(null)
-    setCompanionOpen((prev) => !prev)
+    setCompanionView((open) => (open === view ? null : view))
   }, [])
   const openCompanionForTurn = useCallback((turnRef: string) => {
     companionTurnSeq.current += 1
     setOpened(null)
     setCompanionView('debug')
     setCompanionTurn({ turnRef, tab: 'context', seq: companionTurnSeq.current })
-    setCompanionOpen(true)
   }, [])
   const focusComposer = useCallback(() => {
     const mobile = isMobileViewport.peek()
-    if (mobile) {
-      setCompanionOpen(false)
-      setCompanionTurn(null)
-    }
+    if (mobile) closeCompanion()
     const input = composerRef.current
     if (!input) return
     if (!mobile) {
@@ -159,10 +156,10 @@ export function useChatSidePanel(owner: {
     if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(settleFocus)
     }
-  }, [composerRef])
+  }, [composerRef, closeCompanion])
 
   return {
-    isOpen: isCompanionOpen || evidence !== null,
+    isOpen: companionView !== null || evidence !== null,
     evidence,
     evidenceId,
     evidenceMessageId: evidence?.target.kind === 'reply' ? evidence.target.replyId : evidence?.messageId,
@@ -179,7 +176,6 @@ export function useChatSidePanel(owner: {
       })
     },
     closeEvidence,
-    isCompanionOpen,
     companionView,
     setCompanionView,
     companionTurn,
@@ -251,7 +247,7 @@ export function KeeperChatSidePanel(props: {
         </${Suspense}>
       </${ErrorBoundary}>
     `}
-    ${panel.isCompanionOpen && html`
+    ${panel.companionView !== null && html`
       <div className="kp-companion kp-side-dock-host" data-companion-view=${panel.companionView}>
         <div className="kp-side-dock-switch" role="group" aria-label="사이드 패널 보기">
           <button

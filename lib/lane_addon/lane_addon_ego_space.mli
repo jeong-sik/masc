@@ -45,7 +45,8 @@ val open_ego_space :
     with that installation's browser. A new name opens in the first source,
     in [Browser_lane.Backend.all]'s order, that has an installation of the
     operator's which serves or may serve, so a Space opens in ego lite while
-    masc's own browser has none. The rules here are applied to that one
+    masc's own browser has none. A [profile] that masc's own browser does not
+    have is one of ego lite's, and the Space opens there. The rules here are applied to that one
     source's installations.
 
     One name is one installation. Calls are served one at a time under the

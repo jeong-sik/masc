@@ -167,7 +167,7 @@ description = "open_space: the ego task space to open or make."
 [[params]]
 name = "profile"
 type = "string"
-description = "For open_space, use the id from list_spaces (for example Default) to require a specific Profile. Omission allows reuse of the named Space's existing Profile. Check the returned profile before acting."
+description = "For open_space, use the id from list_spaces (for example Default) to require a specific Profile. masc's own browser has the one Profile Default; any other id opens the Space in ego lite. Omission allows reuse of the named Space's existing Profile. Check the returned profile before acting."
 
 [[params]]
 name = "expectedUrl"

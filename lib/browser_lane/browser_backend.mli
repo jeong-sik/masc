@@ -18,6 +18,14 @@ type t =
 (** The lane a Keeper names for this source. *)
 val lane : t -> Browser_lane_name.t
 
+(** The id of the one Profile of masc's own browser
+    ([PROFILE] in tools/browser/src/space.ts). *)
+val masc_profile : string
+
+(** Whether a Space can be opened in the Profile of this id there. The Profiles
+    of ego lite are the person's, and only ego lite knows which it has. *)
+val may_have_profile : t -> string -> bool
+
 val to_wire : t -> string
 
 (** [None] for any string that is not exactly a source's wire name. *)

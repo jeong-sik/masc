@@ -6,4 +6,5 @@
   install this, sign in with `masc-browser login <url>` to the sites that the Keepers
   need. Pages that Keepers left open in ego lite stay there: after the restart the
   Keepers begin in MASC's browser and do not find them, so close them yourself.
-  Without `[browser.live.masc]` nothing changes.
+  A Space opened with a `profile` other than `Default` still opens in ego lite, which
+  has those sign-ins. Without `[browser.live.masc]` nothing changes.

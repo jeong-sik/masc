@@ -5,9 +5,12 @@ import { alongTrail, trafficOf, type Traffic } from '../kit/garland'
 import type { Point } from '../kit/rail'
 import type { Route, Stop } from '../kit/routes'
 import type { Box } from '../look'
-import type { SceneAsk } from '../scene'
+import type { SceneAsk, SceneFlow } from '../scene'
 import type { MapPage, Strip } from './plan'
 import { digits, freeStop, ink, lines, normal, sheet, stop, title, yellow } from './stations'
+
+/** The least a line is wide, and how wide a hollow one is with the paper inside it. */
+const THIN = 5, HOLLOW = 9, INSIDE = 4
 
 const routeColour = (line: Route) => line.flow.on ? lines[line.flow.tint] ?? ink : '#676d6a'
 function badge(p: Paint, n: number, colour: string, center: Point, radius: number) {
@@ -107,12 +110,17 @@ function trace(c: CanvasRenderingContext2D, corners: readonly Point[], radius: n
   c.stroke()
 }
 
-function rails(p: Paint, s: Strip, max: number) {
+/** How wide the line of each flow is. When not all of a day could be read, a line is as wide as what was, also when
+ * the others are measured by it. */
+export function widthsOf(flows: readonly SceneFlow[]): ReadonlyMap<string, number> {
+  const known = flows.map(flow => ({ id: flow.id, sum: flow.delivered ?? flow.receivers.reduce((sum, { delivered }) => sum + (delivered ?? 0), 0) }))
+  const most = Math.max(1, ...known.map(({ sum }) => sum))
+  return new Map(known.map(({ id, sum }) => [id, THIN + 13 * Math.sqrt(sum / most)]))
+}
+
+function rails(p: Paint, s: Strip, weight: number) {
   const { c } = p, { flow, number } = s.route
   const colour = routeColour(s.route)
-  // When not all of it could be read, the line is as wide as what was.
-  const known = flow.delivered ?? flow.receivers.reduce((sum, { delivered }) => sum + (delivered ?? 0), 0)
-  const weight = 5 + 13 * Math.sqrt(Math.min(1, known / max))
   if (!s.stations.length) return
   const stops = [s.start, ...s.stations.map(({ point }) => point)], stretches = stretchesOf(s)
   c.save()
@@ -122,10 +130,14 @@ function rails(p: Paint, s: Strip, max: number) {
   for (const [surface, more] of [[sheet, 8], [colour, 0]] as const) for (const { traffic, corners } of stretches) {
     c.setLineDash(traffic === 'broken' ? [2, 11] : [])
     c.strokeStyle = surface
-    c.lineWidth = (traffic === 'full' ? weight : 5) + more
+    c.lineWidth = (traffic === 'full' ? weight : traffic === 'bare' ? HOLLOW : THIN) + more
     trace(c, corners, 26)
   }
+  // A line that carried nothing is hollow: a thin one could also have carried a little.
   c.setLineDash([])
+  c.strokeStyle = sheet
+  c.lineWidth = INSIDE
+  for (const { traffic, corners } of stretches) if (traffic === 'bare') trace(c, corners, 26)
   const big = s.first && number === 1
   badge(p, number, colour, s.start, big ? 27 : 20)
   label(c, flowTitle(flow), rect(s.start.x - 60, s.start.y + (big ? 31 : 24), 120, 40), title, big ? 19 : 15, { fill: ink, outline: sheet }, 'center', 'two')
@@ -201,10 +213,10 @@ export function drawMap(p: Paint, page: MapPage) {
     timetable(p, box, route)
     c.restore()
   }
-  const max = Math.max(1, ...routes.lines.map(l => l.flow.delivered ?? 0))
+  const widths = widthsOf(routes.lines.map(l => l.flow))
   for (const strip of page.strips) {
     const bottom = Math.max(strip.y + strip.height, strip.next?.y ?? 0)
-    if (inView(p, { ...strip, height: bottom - strip.y })) rails(p, strip, max)
+    if (inView(p, { ...strip, height: bottom - strip.y })) rails(p, strip, widths.get(strip.route.flow.id) ?? THIN)
   }
   const first = page.free[0]
   if (first) {

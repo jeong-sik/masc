@@ -4,7 +4,7 @@
  * the page is as long as its flows are: what is left stays empty, now on one side, now on the other. The next line
  * rises into the room the one above it left. Only who receives from whom decides where a thing stands. */
 import type { Box } from '../look'
-import type { SceneFlow } from '../scene'
+import type { SceneFlow, SceneReceiver } from '../scene'
 import type { Region, Terminal } from './canvas'
 import { rect } from './canvas-words'
 import { needsQueueSpace } from './places'
@@ -199,7 +199,7 @@ export function limbsOf(garland: Garland): Limb[] {
 /** What a way shows of the day. `broken`: the flow is off, or nobody could read how much came. `bare`: nothing came.
  * `full`: something did. A way that carried nothing must not look like one that did. */
 export type Traffic = 'broken' | 'bare' | 'full'
-export function trafficOf(flow: Pick<SceneFlow, 'on'>, ahead: readonly Pick<Hanging, 'stop'>[]): Traffic {
+export function trafficOf(flow: Pick<SceneFlow, 'on'>, ahead: readonly { readonly stop: { readonly receiver: Pick<SceneReceiver, 'delivered'> } }[]): Traffic {
   if (!flow.on) return 'broken'
   const counts = ahead.map(({ stop }) => stop.receiver.delivered)
   if (counts.some(count => count !== null && count > 0)) return 'full'

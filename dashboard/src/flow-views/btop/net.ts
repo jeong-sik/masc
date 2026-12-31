@@ -9,7 +9,7 @@ import type { SceneKeeper } from '../scene'
 import { shade } from './colours'
 import { DIM, type ShareOf } from './lit'
 import type { Plan, Seat } from './plan'
-import { alongAt, type Point, type Thread } from './streams'
+import { alongAt, type Point, type Shows, type Thread } from './streams'
 
 /** A lamp that is there, and out. */
 const OUT = 'rgb(84,74,68)'
@@ -61,13 +61,13 @@ function drawThread(o: Marks, t: Thread, per: number, beadLoad: number, alpha: n
   if (ends !== null) { run.addColorStop(Math.max(0.55, Math.min(0.96, (ends - 50 - x0) / (x1 - x0))), shade(t.tint, 0.5, a)); run.addColorStop(1, shade(t.tint, 0.54, 0)) } else run.addColorStop(1, shade(t.tint, 0.54, a))
   o.strokeStyle = run
   o.lineWidth = 1.6
-  // Where nobody could read what came, the light has gaps.
-  if (t.unread) o.setLineDash([7, 6])
+  // Where nobody could read what came, or the flow is off, the light has gaps.
+  if (t.traffic === 'broken') o.setLineDash([7, 6])
   trace(o, ends === null ? t.points : t.points.filter(([x]) => x <= ends))
   o.stroke()
   o.setLineDash([])
   // An unmeasured connection has no beads. A known zero has its own dotted line.
-  if (t.load === null) return
+  if (t.load === null || t.traffic === 'broken') return
   const random = randomOf(`${t.flow}>${t.keeper}#${index}`), beads = Math.max(1, Math.round(t.load / beadLoad))
   o.lineWidth = 2.2
   for (let i = 0; i < beads; i++) {
@@ -151,21 +151,29 @@ function drawSocket(o: Marks, row: FlowRow, x: number, alpha: number): void {
   o.globalAlpha = 1
 }
 
+/** How a line is drawn now. One that does not show comes out when its flow or its Keeper is pointed at, and then it
+ * says of the day what the others say. */
+export function drawnAs(t: Pick<Thread, 'shows' | 'traffic'>, lit: boolean, whole: boolean): Shows {
+  if (t.shows === 'nothing') return !lit || whole ? 'nothing' : t.traffic === 'bare' ? 'dots' : 'light'
+  return t.shows === 'dots' && !lit ? 'nothing' : t.shows
+}
+
 export function drawNet(o: Marks, plan: Plan, shine: Lighting, share: ShareOf, keepers: ReadonlyMap<string, SceneKeeper>, candle: (keeper: string) => Candle | null): void {
   const totals = new Map<string, number>()
   for (const t of plan.threads) if (t.load !== null) totals.set(t.flow, (totals.get(t.flow) ?? 0) + t.load)
   const most = Math.max(1, ...totals.values()), groups = new Map<string, Thread[]>()
   for (const t of plan.threads) { const key = `${t.flow} ${t.end} ${t.keeper}`, group = groups.get(key); if (group === undefined) groups.set(key, [t]); else group.push(t) }
   for (const [i, t] of plan.threads.entries()) {
-    const lit = shine.line(t.flow, [t.keeper])
-    if (t.breaksAt !== null && t.shows === 'light') continue
-    if (t.shows === 'light') drawThread(o, t, most / 20, most / BEADS, lit ? 1 : DIM, i, shine.whole)
-    else if (lit && (t.shows === 'dots' || !shine.whole)) dotted(o, t.points.filter(([x]) => !shine.whole || t.until === null || x <= t.until), shade(t.tint, 0.66), shine.whole ? 0.5 : 1)
+    const lit = shine.line(t.flow, [t.keeper]), shows = drawnAs(t, lit, shine.whole)
+    if (t.breaksAt !== null && shows === 'light') continue
+    if (shows === 'light') drawThread(o, t, most / 20, most / BEADS, lit ? 1 : DIM, i, shine.whole)
+    else if (shows === 'dots') dotted(o, t.points.filter(([x]) => !shine.whole || t.until === null || x <= t.until), shade(t.tint, 0.66), shine.whole ? 0.5 : 1)
   }
   // Over the others: what did not arrive is worth more than what did.
-  for (const { flow, keeper, tint, points, breaksAt, shows, until } of plan.threads) {
-    if (breaksAt === null || shows !== 'light') continue
-    const alpha = shine.line(flow, [keeper]) ? 1 : DIM
+  for (const t of plan.threads) {
+    const { tint, points, breaksAt, until } = t, lit = shine.line(t.flow, [t.keeper])
+    if (breaksAt === null || drawnAs(t, lit, shine.whole) !== 'light') continue
+    const alpha = lit ? 1 : DIM
     drawBroken(o, points.filter(([, , along]) => along <= breaksAt), tint, alpha)
     dotted(o, points.filter(([x, , along]) => along > breaksAt + 22 && (!shine.whole || until === null || x <= until)), OUT, alpha)
   }

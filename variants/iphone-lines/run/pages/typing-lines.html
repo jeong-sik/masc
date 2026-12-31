@@ -1,0 +1,16 @@
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  body { font: 16px/1.5 sans-serif; color: #2b1a10; background: #faf3e6 }
+  main { display: grid; gap: 16px; padding: 24px 20px }
+  .write { display: block; width: 100%; padding: 12px; border: 1px solid #ddccaa; border-radius: 8px; background: #ffffff; font: inherit; color: inherit }
+  .korean { font-family: "Noto Sans KR", sans-serif }
+  .loose { line-height: 2 }
+  .tight { line-height: 1 }
+</style>
+<main>
+  <input class="write" aria-label="하나" placeholder="한 줄">
+  <textarea class="write" rows="2" aria-label="둘" placeholder="여러 줄"></textarea>
+  <textarea class="write korean" rows="2" aria-label="셋" placeholder="여러 줄, 디자인 글꼴"></textarea>
+  <textarea class="write loose" rows="2" aria-label="넷" placeholder="줄 사이가 넓은 칸"></textarea>
+  <textarea class="write tight" rows="2" aria-label="다섯" placeholder="줄 사이가 좁은 칸"></textarea>
+</main>

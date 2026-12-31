@@ -643,7 +643,7 @@ def render_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             "",
             "## 2. Internal Harness Smoke (`internal_smoke`)",
             "",
-            "Local smoke manifests (`mcp_smoke_manifest`, `memory_smoke_manifest`, `collab_smoke_manifest`), local simulations (`vending-bench`), local A2A/DeepEval probes, and chaos suites (`toxiproxy-failover`). Strictly separated from Official External Benchmarks.",
+            "Local smoke manifests (`mcp_smoke_manifest`, `memory_smoke_manifest`, `collab_smoke_manifest`), local simulations (`vending-bench`), local A2A/DeepEval probes, chaos suites (`toxiproxy-failover`), and runs from a manifest that does not declare `evidence_tier: official_external`. Strictly separated from Official External Benchmarks.",
             "",
         ]
     )
@@ -925,7 +925,7 @@ def render_scorecard_html(
 
   <div class="section smoke" id="section-internal-smoke">
     <h2>2. Internal Harness Smoke (<code>internal_smoke</code>) — {len(smoke_cohorts)} Cohorts</h2>
-    <p class="section-desc">Local smoke manifests (<code>mcp_smoke_manifest</code>, <code>memory_smoke_manifest</code>, <code>collab_smoke_manifest</code>), local simulations (<code>vending-bench</code>), local A2A/DeepEval probes, and chaos suites (<code>toxiproxy-failover</code>). Strictly separated from Official External Benchmarks.</p>
+    <p class="section-desc">Local smoke manifests (<code>mcp_smoke_manifest</code>, <code>memory_smoke_manifest</code>, <code>collab_smoke_manifest</code>), local simulations (<code>vending-bench</code>), local A2A/DeepEval probes, chaos suites (<code>toxiproxy-failover</code>), and runs from a manifest that does not declare <code>evidence_tier: official_external</code>. Strictly separated from Official External Benchmarks.</p>
     <div id="smoke-chart-container"></div>
     <div class="controls">
       <input id="smoke-search" type="search" placeholder="Filter smoke suite, harness, arm...">

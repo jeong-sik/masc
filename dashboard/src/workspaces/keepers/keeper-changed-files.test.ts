@@ -86,6 +86,7 @@ describe('the changed files in the Files tab', () => {
     cleanup()
     resetRelayEnvironmentForTest()
     globalThis.fetch = originalFetch
+    vi.restoreAllMocks()
   })
 
   it('opens a changed file on what changed, against the side its list is about', async () => {
@@ -147,6 +148,38 @@ describe('the changed files in the Files tab', () => {
     await waitFor(() => expect(view.getByTestId('files-open-path').textContent).toBe('repo/gone/b.py'))
     await waitFor(() => expect(view.getByTestId('files-change-lines').textContent).toContain('before'))
     await waitFor(() => expect(view.container.querySelector('[data-comparison="aaa1111"]')).not.toBeNull())
+  })
+
+  // A busy sandbox can take seconds; the reader may be elsewhere by then.
+  it('moves the page to the heading of a picked file at once, and not again when what changed arrives', async () => {
+    const moves: { to: string; hasRoom: boolean }[] = []
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      moves.push({
+        to: this.getAttribute('aria-label') ?? this.querySelector('[data-testid="files-open-path"]')?.textContent ?? '',
+        hasRoom: this.closest('[data-reading-change="true"]') !== null,
+      })
+    })
+    // The pane alone would show its end to somebody who comes from below it.
+    const once = [{ to: '열린 파일', hasRoom: true }, { to: 'repo/a.py', hasRoom: true }]
+    serve({
+      '/api/v1/git/checkouts': () => folders(folder('repo', 'work')),
+      '/api/v1/git/changes': () => ({
+        status: 200,
+        body: {
+          root: 'repo',
+          uncommitted: { files: [{ path: 'repo/a.py', change: 'modified' }], total: 1, withheld: 0 },
+          committed: { kind: 'since_unknown' },
+        },
+      }),
+      '/api/v1/git/diff': () => ({ status: 200, body: modified }),
+    })
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    await waitFor(() => expect(row(view, 'repo/a.py', 'uncommitted')).not.toBeNull())
+    fireEvent.click(row(view, 'repo/a.py', 'uncommitted')!)
+    expect(moves).toEqual(once)
+    await waitFor(() => expect(view.getByTestId('files-change-lines').textContent).toContain('after'))
+    expect(view.getByRole('region', { name: '열린 파일' }).hasAttribute('data-reading-change')).toBe(false)
+    expect(moves).toEqual(once)
   })
 
   it('reads the changes of a folder when it is opened, where there are several', async () => {

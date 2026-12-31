@@ -25,8 +25,8 @@ let nul_fields ~command output =
   | [] | _ :: _ -> Error (command ^ " ended inside a record")
 
 let uncommitted_args =
-  [ "--no-optional-locks"; "status"; "--porcelain=v2"; "--branch"; "-z"; "--no-renames"
-  ; "--untracked-files=all" ]
+  [ "--no-optional-locks"; "status"; "--porcelain=v2"; "--branch"; "--no-ahead-behind"; "-z"
+  ; "--no-renames"; "--untracked-files=all" ]
 
 (* The mode of a side that has no file. *)
 let no_file = "000000"

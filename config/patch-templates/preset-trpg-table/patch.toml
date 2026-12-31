@@ -1,61 +1,68 @@
-# The table is the installed trpg-table Add-on. addon:<run id>/<installation id> names it,
-# and both are trpg-table unless the declaration says otherwise.
+# 테이블은 묻고 walk 가 답합니다. 누가 답할지는 케이블이 정합니다.
+# 켜기 전에 walk 마다 keeper 를 실제 운영 Keeper 로 바꿉니다. 한 Keeper 가 여럿을 맡아도 됩니다.
+# 자리는 캠페인을 열 때 적은 순서입니다. 운영자 자리는 세지 않습니다.
+# 셋째와 넷째 자리는 walk 와 케이블을 하나씩 더해 out.exact:seat_3, out.exact:seat_4 에서 잇습니다.
+# 답은 그 Keeper 가 쓰는 모델 순서로 씁니다. 다른 순서를 쓰려면 walk 에 runtime = "<모델 순서 이름>" 을 더합니다.
+# runtime.toml 에 narrate 나 next 의 표가 있으면 그 표의 모델이 답하고 여기 케이블은 쉽니다.
+# addon:trpg-table/trpg-table 은 설치 선언의 run_id 와 id 입니다.
 [patch]
 name = "TRPG 캠페인"
-description = "장면이 나오면 파티 전원이 깨어 행동을 선언합니다. 파티가 모두 놀면 겜마가 깨어 라운드를 닫고 다음 장면을 부릅니다. 캠페인이 끝나면 겜마가 다음 캠페인을 열고, 시나리오 설계자를 두면 둘이 다음 판의 난이도를 맞춥니다."
+description = "테이블이 장면, 자리마다 할 일, 다음 이야기를 차례로 묻고 walk 가 답합니다. 모두 답하면 주사위를 굴려 다음 장면으로 갑니다. walk 의 Keeper 를 실제 Keeper 로 바꾼 뒤 켜세요."
 enabled = false
-operator_authority = false
+operator_authority = true
 archetype = "pipeline"
 cover = "knowledge-archive"
 
-[[cables]]
-id = "scene-to-party"
-from = "addon:trpg-table/trpg-table.out.scene"
-to = "group:trpg-party.in.broadcast"
-wake = "now"
-when = "any"
-exclude_actor = false
+[[walks]]
+id = "storyteller"
+keeper = "storyteller"
+tools = []
+memory = "none"
+instructions = """
+요청에 적힌 대로 장면이나 다음 이야기를 쓴다. 파티가 지난 라운드에 한 일이 다음 장면에 남게 쓰고, 길마다 다른 캐릭터가 나설 만하게 쓴다.
+답은 요청에 적힌 스키마에 맞는 JSON 하나다. 여는 중괄호로 시작해 닫는 중괄호로 끝난다.
+"""
+
+[[walks]]
+id = "player-1"
+keeper = "player-1"
+tools = []
+memory = "none"
+instructions = """
+요청의 you 가 당신의 캐릭터다. 먼저 나서는 성격이고, 동료가 다칠 것 같으면 그 앞에 선다.
+답은 요청에 적힌 스키마에 맞는 JSON 하나다. 여는 중괄호로 시작해 닫는 중괄호로 끝난다.
+"""
+
+[[walks]]
+id = "player-2"
+keeper = "player-2"
+tools = []
+memory = "none"
+instructions = """
+요청의 you 가 당신의 캐릭터다. 먼저 살피는 성격이고, 남들이 지나친 것을 눈여겨본다.
+답은 요청에 적힌 스키마에 맞는 JSON 하나다. 여는 중괄호로 시작해 닫는 중괄호로 끝난다.
+"""
 
 [[cables]]
-id = "party-idle-to-gm"
-from = "group:trpg-party.out.all_idle"
-to = "group:trpg-gm.in.dispatch_one"
+id = "scene-asked"
+from = "addon:trpg-table/trpg-table.out.exact:narrate"
+to = "walk:storyteller.in.run"
 wake = "now"
-when = "any"
-exclude_actor = false
 
-# A campaign opened or ended: the game master opens the next one when the tally says so.
 [[cables]]
-id = "campaigns-to-gm"
-from = "addon:trpg-table/trpg-table.out.campaigns"
-to = "group:trpg-gm.in.dispatch_one"
+id = "seat-1-asked"
+from = "addon:trpg-table/trpg-table.out.exact:seat_1"
+to = "walk:player-1.in.run"
 wake = "now"
-when = "any"
-exclude_actor = false
 
-# A campaign ended asking for a design: the designer proposes the next one.
 [[cables]]
-id = "campaigns-to-designer"
-from = "addon:trpg-table/trpg-table.out.campaigns"
-to = "group:trpg-designer.in.dispatch_one"
+id = "seat-2-asked"
+from = "addon:trpg-table/trpg-table.out.exact:seat_2"
+to = "walk:player-2.in.run"
 wake = "now"
-when = "any"
-exclude_actor = false
 
-# A proposal for the next campaign: the game master opens from it or notes it.
 [[cables]]
-id = "design-to-gm"
-from = "addon:trpg-table/trpg-table.out.design"
-to = "group:trpg-gm.in.dispatch_one"
+id = "next-story-asked"
+from = "addon:trpg-table/trpg-table.out.exact:next"
+to = "walk:storyteller.in.run"
 wake = "now"
-when = "any"
-exclude_actor = false
-
-# The game master's note on a proposal: the designer proposes again.
-[[cables]]
-id = "notes-to-designer"
-from = "addon:trpg-table/trpg-table.out.design_notes"
-to = "group:trpg-designer.in.dispatch_one"
-wake = "now"
-when = "any"
-exclude_actor = false

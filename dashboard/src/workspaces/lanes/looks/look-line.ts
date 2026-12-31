@@ -31,14 +31,13 @@ export function flowTrouble(read: FlowRead, until: number | null): readonly Trou
   }
 }
 
-/** What the server could not read for its own answer. `queues` says why no Keeper's queue was read, and is null when they were. */
+/** What the server could not read for its own answer. `queues` says why no Keeper's queue was read, and is null when they were.
+ *  Single lines of the record that it could not read are a fault of the workspace's files: the rack lists those. */
 export function answerTroubles(patches: PatchbaySnapshot | null, queues: string | null): readonly Trouble[] {
   const names = patches?.passageUnreadQueues ?? []
   const [only] = names
-  const lines = patches?.passageUnreadableLines ?? 0
   return [
     ...(patches === null || patches.passageReadError === null ? [] : [{ name: '전달 기록', why: patches.passageReadError, since: null }]),
-    ...(lines === 0 ? [] : [{ name: `전달 기록 ${lines.toLocaleString('ko-KR')}줄`, why: '', since: null }]),
     ...(queues !== null ? [{ name: 'Keeper 큐', why: queues, since: null }]
       : only === undefined ? []
         : names.length === 1 ? [{ name: `${only}의 큐`, why: '', since: null }]

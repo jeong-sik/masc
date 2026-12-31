@@ -2,7 +2,7 @@
 
 import { html } from '../../lib/html'
 import { approvalProblems } from './patchbay-approval-rules'
-import { PASSAGE_RECORD_FAILED } from '../../components/patchbay/patchbay-cable-passages'
+import { PASSAGE_RECORD_FAILED, PASSAGE_RECORD_WORD, unreadableLinesText } from '../../components/patchbay/patchbay-cable-passages'
 import type { PatchbayRefusedFile, PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { refusedReasonLabel } from '../../lib/patchbay-refused-reason'
 import { shutGuestPathWords } from './patchbay-shut-guest-path'
@@ -19,8 +19,10 @@ function refusedFile(kind: 'patch' | 'template' | 'group', f: PatchbayRefusedFil
 
 export function FaultZone({ snapshot }: { readonly snapshot: PatchbaySnapshot | null }) {
   const ruleProblems = approvalProblems(snapshot?.outsideTextPolicy)
+  const unreadableLines = snapshot?.passageUnreadableLines ?? 0
   const count = ruleProblems.length
     + (snapshot?.passageReadError ? 1 : 0)
+    + (unreadableLines > 0 ? 1 : 0)
     + (snapshot?.refusedGroups.length ?? 0)
     + (snapshot?.refusedPatches.length ?? 0)
     + (snapshot?.shutGuestPaths.length ?? 0)
@@ -44,6 +46,11 @@ export function FaultZone({ snapshot }: { readonly snapshot: PatchbaySnapshot | 
                 </div>
               `)}
               ${snapshot?.passageReadError && html`<div title=${snapshot.passageReadError}>${PASSAGE_RECORD_FAILED} · ${snapshot.passageReadError}</div>`}
+              ${unreadableLines > 0 && html`
+                <div data-testid="pb-fault-passage-lines">
+                  ${PASSAGE_RECORD_WORD}<span className="pb-fault-detail">${unreadableLinesText(unreadableLines)}</span>
+                </div>
+              `}
               ${snapshot?.refusedPatches.map((f) => refusedFile('patch', f))}
               ${snapshot?.refusedTemplates.map((f) => refusedFile('template', f))}
               ${snapshot?.refusedGroups.map((f) => refusedFile('group', f))}

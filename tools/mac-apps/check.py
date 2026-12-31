@@ -29,7 +29,7 @@ from stage import (
     ARROW_RIGHT, BLUE, GREEN, HERE, KEY_X, RED, Answer, Colour, Diary, Report, Row, Spot, Stage, Worker, build_apps,
     choose, click, click_by_hand, hide, in_the_dock, is_plain, middle_of, on_the_screen, place, pointer, press,
     put_pointer, put_up_cover, row_in, rows_in, runs, seconds_since_a_hand, slide_by_hand, step, switch_by_hand,
-    type_by_hand, wait_for, write,
+    ticket_of, type_by_hand, wait_for, write,
 )
 
 Scenario = Callable[[Stage], None]
@@ -461,6 +461,17 @@ def what_never_rests_is_named(s: Stage) -> None:
     s.went_well(ran)
     s.expect(len(ran.doubts) == 1, "it says what still moves", ran.words)
     s.fact("what moves", ran.doubts)
+
+
+def what_never_rests_holds_a_run_up_once(s: Stage) -> None:
+    look = s.look()
+    presses = [click(look.number('button "Save"'))] * 5
+    at_rest = s.run(*presses)
+    s.went_well(at_rest)
+    s.went_well(s.run(click(look.number('button "Spin"'))))
+    beside_it = s.run(*presses)
+    s.went_well(beside_it)
+    s.expect(beside_it.seconds < at_rest.seconds + 3, "and not with every step", [at_rest.seconds, beside_it.seconds])
 
 
 def a_window_in_the_dock(s: Stage) -> None:
@@ -1029,6 +1040,47 @@ def a_run_that_is_called_off_lets_go(s: Stage) -> None:
     s.worker = Worker(s.worker.program, s.worker.out)
 
 
+def whoever_is_in_the_app_of_a_run_that_is_called_off_types_on(s: Stage) -> None:
+    """They are in another window of it, and the run has the keyboard in its own one."""
+    look = s.look()
+    second = s.run(click(look.number('button "Second…"')), step("waitForWindow"))
+    s.went_well(s.worker.run(second.window, click(second.number('text field "Detail"'))))
+    type_by_hand(ARROW_RIGHT)
+    subprocess.run(["open", s.app], check=True)
+    s.expect(wait_for(lambda: not s.cover.is_in_front(), 5), "they go to the app", s.cover.rows())
+    time.sleep(1)
+    steps = [click(look.number('button "Save"')), step("waitForTimeout", milliseconds=20_000)]
+    s.worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
+    s.expect(wait_for(lambda: "Save" in s.target.names("pressed")), "a run works there", s.target.names("pressed"))
+    time.sleep(1)
+    began = time.monotonic()
+    s.worker.process.send_signal(signal.SIGTERM)
+    s.worker.process.wait(timeout=10)
+    seconds = time.monotonic() - began
+    s.expect(seconds < PATIENCE_OF_MASC, "the worker ends before masc would make it", seconds)
+    type_by_hand(KEY_X)
+    s.expect(wait_for(lambda: s.texts().get("Detail") == "x", 2), "their key goes to their window", s.texts())
+    s.worker = Worker(s.worker.program, s.worker.out)
+    put_up_cover(s.cover)
+
+
+@behind
+def a_worker_does_not_outlive_masc(s: Stage) -> None:
+    """masc dies while it waits for a run. There is no one to answer any more, nor to tell of that."""
+    worker = Worker(s.worker.program, s.worker.out, errors=subprocess.PIPE)
+    steps = [click(worker.look(s.window).number('button "Save"')), step("waitForTimeout", milliseconds=1_000)]
+    call = worker.begin("mac_run", {"window": s.window, "steps": steps}, "ada")
+    waits = {"name": "lane_wait", "arguments": {"ticket": ticket_of(call.result)}}
+    worker.tell({"id": 0, "method": "tools/call", "params": waits})
+    for pipe in (worker.process.stdout, worker.process.stderr, worker.process.stdin):
+        assert pipe
+        pipe.close()
+    ended = wait_for(lambda: worker.process.poll() is not None)
+    s.expect(ended, "the worker ends, too", worker.process.poll())
+    if not ended:
+        worker.process.kill()
+
+
 # -- Several Keepers.
 
 
@@ -1136,6 +1188,19 @@ def apps_of_macos_are_seen(s: Stage) -> None:
         if ran.failure is None:
             look = s.worker.look(ran.window)
             s.fact(f"{app}, a look", [round(look.seconds, 2), look.words.count("\n"), len(look.pictures)])
+
+
+@behind
+def a_folder_has_all_of_its_files_for_the_next_step(s: Stage) -> None:
+    """Finder gives a window its name first, and then reads what is in the folder."""
+    folder = s.worker.out / "seeds"
+    folder.mkdir()
+    names = {f"{number:03d}.txt" for number in range(400)}
+    for name in names:
+        (folder / name).touch()
+    s.went_well(s.worker.run(None, step("open", app="Finder", file=str(folder)), press("Meta+a"), press("Meta+c")))
+    copied = set(subprocess.run(["pbpaste"], capture_output=True, text=True, check=True).stdout.split())
+    s.expect(copied == names, "all of them are chosen", [len(copied), sorted(copied)[:3]])
 
 
 @behind
@@ -1413,7 +1478,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     a_closed_window_is_gone_until_it_opens_again, tabs_of_a_window_take_turns, an_app_that_comes_up_by_itself_goes_back,
     another_app_that_a_step_brings_up_goes_back, an_alert_goes_back_while_somebody_types,
     whoever_goes_to_another_app_stays_there, a_question_that_stops_the_app_is_answered,
-    an_app_that_is_busy_is_waited_for, what_never_rests_is_named,
+    an_app_that_is_busy_is_waited_for, what_never_rests_is_named, what_never_rests_holds_a_run_up_once,
     a_window_in_the_dock, an_app_that_fills_the_screen_is_used_from_another_one,
     an_app_on_the_desktop_is_used_from_one_that_fills_the_screen, an_app_has_windows_in_two_spaces,
     somebody_is_in_the_other_window_of_the_app, whoever_comes_to_an_app_types_where_they_look,
@@ -1423,8 +1488,10 @@ SCENARIOS: tuple[Scenario, ...] = (
     whoever_takes_the_screen_back_keeps_it, the_pointer_comes_to_what_is_listed,
     what_is_beyond_the_screen_is_pressed_or_refused, a_french_keyboard_changes_nothing,
     a_korean_keyboard_changes_nothing, nor_does_it_in_front, keepers_take_turns_in_an_app,
-    a_run_that_is_called_off_lets_go, text_edit_saves_a_file, a_panel_saves_a_file, files_of_one_name_are_told_apart,
-    a_calculator_calculates, apps_of_macos_are_seen, a_file_is_chosen_by_its_name, an_electron_app_is_used,
+    a_run_that_is_called_off_lets_go, whoever_is_in_the_app_of_a_run_that_is_called_off_types_on,
+    a_worker_does_not_outlive_masc, text_edit_saves_a_file, a_panel_saves_a_file, files_of_one_name_are_told_apart,
+    a_calculator_calculates, apps_of_macos_are_seen, a_folder_has_all_of_its_files_for_the_next_step,
+    a_file_is_chosen_by_its_name, an_electron_app_is_used,
     nothing_else_is_pressed_on_a_busy_mac,
     a_window_of_the_same_app_lies_over_the_page, a_page_that_is_covered_from_the_start_comes_in_front,
     browsers_are_used, pages_are_used_from_another_space,

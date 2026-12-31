@@ -134,7 +134,8 @@ and the space that shows stays. Less can be known of it:
   and names both, and `front` does it. A press on an element fails, too, when not all of the
   window could be read. A place takes what comes to it, unless a sheet or a popover hangs
   there of which nothing was read. What is typed next goes in when the caret went with the
-  press or stands at that place, and nowhere else.
+  press or stands at that place, and not when it stands at another one. Of an app that does
+  not say where its caret is, the answer says so.
 - An app can have a button off there that is on where its window shows. The tool bar of
   Safari comes on when the app takes itself for the one in front, so the worker tells it that
   before it takes a button for disabled. A panel for saving keeps its button off as long as
@@ -147,7 +148,7 @@ Somebody can work in another window of the same app. An app has the keyboard in 
 a time, so what they type while the run goes on comes into the window of the run. When a sheet
 opens or closes, the window that it hangs from comes up over theirs, or macOS goes to its
 space. After such a step their window is on top again, in the space that they were in. When
-the run is over, the last window that they went to has the keyboard again.
+the run is over, or is called off, the last window that they went to has the keyboard again.
 
 With `front` macOS goes to the space of the window. When the run is over, each display shows
 again what it did, and the window that somebody was in has the keyboard. Somebody who has

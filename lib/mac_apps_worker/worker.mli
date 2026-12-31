@@ -30,5 +30,6 @@ module Make (Mac : S) : sig
       {!Active.glance}. *)
 
   val stop : t -> unit
-  (** {!Ending.now}, for the end of the program. Every app is let go. *)
+  (** {!Ending.now}, for the end of the program. Every app is let go, and somebody at the
+      Mac who is in that of a run has the keyboard in their own window again. *)
 end

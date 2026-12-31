@@ -121,6 +121,9 @@ module Make (Mac : S) = struct
       { done_ with Aim.said = done_.said ^ ", and the caret is not there" }
     | Some { goal = In_field _ | At_place _; before = _ }, (Some _ | None) | None, (Some _ | None) -> done_
 
+  let is_pressed_by_its_app ~front element press =
+    is_for_the_app press ~front && Result.fold (Mac.actions element) ~ok:(List.mem "AXPress") ~error:(Fun.const false)
+
   (* The mouse does it where the app offers no such thing. *)
   let click_item (run : Aim_of.t) number how =
     let* item = Aim_of.usable run number in
@@ -153,7 +156,7 @@ module Make (Mac : S) = struct
     | At at ->
       let* spot = Aim_of.at_coordinates run at in
       let goal = match Option.bind spot.there in_field with
-        | None when Option.is_some spot.unread -> Some (Aim_of.At_place spot.on_screen)
+        | None when spot.may_be_a_field -> Some (Aim_of.At_place spot.on_screen)
         | (Some _ | None) as goal -> goal in
       let caret = caret_for run how goal in
       let+ doubt = press run spot how in

@@ -43,6 +43,9 @@ module Make (Mac : S) : sig
   (** It is on the screen, and so is the space that it is in: what a hand does in it
       does not get lost on the way there. *)
 
+  val state_of_the_screen : unit -> string option
+  (** Why it shows nothing. *)
+
   val is_out_of_sight : window -> bool
   (** Nothing of it shows: it is not on the screen, others lie over all of it, or the
       screen is locked or asleep. macOS does not say of a window whether it lets see

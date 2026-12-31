@@ -229,6 +229,7 @@ module Make (Mac : S) = struct
     there : Mac.element option;
     under : Mac.element Tree.item option;
     unread : unread option;
+    may_be_a_field : bool;
   }
 
   let is_in_another (window : window) element =
@@ -289,10 +290,10 @@ module Make (Mac : S) = struct
       Error (Printf.sprintf "%s is not in the window, which is %dx%d" (Words.at at) wide high)
     else
       let on_screen = View.on_screen view (View.in_window view at) in
-      let window, there, unread =
+      let window, there, unread, may_be_a_field =
         if says_what_is_there run window then
           let there = what_is_there run ~window:run.window on_screen in
-          Option.fold there ~none:window ~some:(own_window ~otherwise:window), there, None
+          Option.fold there ~none:window ~some:(own_window ~otherwise:window), there, None, false
         else
           let all, unread = all_that_is_there run ~every:false ~shown_in:run.window on_screen in
           let window, there = match List.rev all with
@@ -302,8 +303,11 @@ module Make (Mac : S) = struct
               window, if Option.is_none (beside window all last.element) then Some last.element else None in
           (* Whatever is at this place in that window is meant. *)
           let what_else why = { why; takes_it = something_hangs_there run ~besides:window on_screen } in
-          window, there, Option.map what_else unread in
-      Ok { window; shown_in = run.window; on_screen; there; under = Option.bind there Tree_of.named; unread }
+          let is_a_field (item : Mac.element Tree.item) = Option.is_some (Tree_of.field_at item.element) in
+          let may_be_a_field = Option.is_some unread || (Option.is_none there && List.exists is_a_field all) in
+          window, there, Option.map what_else unread, may_be_a_field in
+      Ok { window; shown_in = run.window; on_screen; there; under = Option.bind there Tree_of.named; unread;
+           may_be_a_field }
 
   let out_of_view (item : Mac.element Tree.item) =
     Words.called item.told ^ " is scrolled out of view: scroll until it shows"
@@ -323,9 +327,12 @@ module Make (Mac : S) = struct
     Printf.sprintf "%s lies over the middle of %s: move it away, or give x and y of a part that shows"
       (Words.called over.told) (Words.called item.told)
 
+  (* In front the window shows, unless the screen itself does not. *)
+  let what_shows_it () = Option.value (Windows_of.state_of_the_screen ()) ~default:"set front to true"
+
   let at_one_place (item : Mac.element Tree.item) (other : Mac.element Tree.item) =
     Printf.sprintf "%s and %s are at the same place, and nothing says which of them is on top while their window does \
-                    not show: set front to true" (Words.called item.told) (Words.called other.told)
+                    not show: %s" (Words.called item.told) (Words.called other.told) (what_shows_it ())
 
   (* The Keeper knows of something in this window that is there, too. *)
   let has_company run ~window element on_screen =
@@ -371,7 +378,9 @@ module Make (Mac : S) = struct
           (* It can have gone by now, and a page at rest says so when it is asked. *)
           Option.iter (fun shown -> Pages_of.catch_up run.pages run.clock shown []) (Windows_of.find shown_in);
           None
-        | None -> Some { window; shown_in; on_screen; there; under = Option.bind there Tree_of.named; unread } in
+        | None ->
+          Some { window; shown_in; on_screen; there; under = Option.bind there Tree_of.named; unread;
+                 may_be_a_field = false } in
     match Clock.find run.clock ~every:moment ~most:longest_uncovering look with
     | Some spot -> Ok spot
     | None -> Error (!why ())
@@ -426,8 +435,8 @@ module Make (Mac : S) = struct
 
   let known { unread; _ } = match unread with
     | Some { why; takes_it = true } ->
-      Error (Printf.sprintf "nothing says what else is at this place while its window does not show (%s): set front to \
-                             true" why)
+      Error (Printf.sprintf "nothing says what else is at this place while its window does not show (%s): %s" why
+               (what_shows_it ()))
     | Some { why = _; takes_it = false } | None -> Ok ()
 
   let towards run (window : window) =

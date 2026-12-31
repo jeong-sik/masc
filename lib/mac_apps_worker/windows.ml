@@ -88,6 +88,11 @@ module Make (Mac : S) = struct
       | (Some _ | None), _ -> true in
     window.on_screen && is_shown
 
+  let state_of_the_screen () = match Mac.screen () with
+    | Locked -> Some "the screen is locked"
+    | Asleep -> Some "the screen is asleep"
+    | Awake -> None
+
   (* What an app has above the windows of documents is small, or lets see through it, as the Dock does. *)
   let is_out_of_sight (window : window) =
     let rec over = function
@@ -98,9 +103,7 @@ module Make (Mac : S) = struct
       let on_the_displays = List.filter_map (fun display -> Tree.cut display window.frame) (Mac.displays ()) in
       let uncovered parts frame = List.concat_map (beside frame) parts in
       List.is_empty (List.fold_left uncovered on_the_displays (over (Mac.windows ~on_screen_only:true))) in
-    match Mac.screen () with
-    | Locked | Asleep -> true
-    | Awake -> not window.on_screen || is_covered ()
+    Option.is_some (state_of_the_screen ()) || not window.on_screen || is_covered ()
 
   type all = { shown : window list; hidden : window list }
 

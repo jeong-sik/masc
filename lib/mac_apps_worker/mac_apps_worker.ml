@@ -70,14 +70,17 @@ module Of_this_mac = Worker.Make (Mac_apps.Mac_native)
 let run { picture; longest_run; manifest } env =
   let clock = Eio.Stdenv.clock env and mono = Eio.Stdenv.mono_clock env in
   let now () = Int64.to_float (Mtime.to_uint64_ns (Eio.Time.Mono.now mono)) /. 1e9 in
-  let over = Atomic.make false and changed = Eio.Condition.create () in
-  let end_it () = Atomic.set over true; Eio.Condition.broadcast changed in
-  List.iter (fun signal -> Eio_unix.set_signal signal (Sys.Signal_handle (fun _ -> end_it ()))) [ Sys.sigterm; Sys.sigint ];
+  let over = Atomic.make None and changed = Eio.Condition.create () in
+  let end_it code =
+    let (_ : bool) = Atomic.compare_and_set over None (Some code) in
+    Eio.Condition.broadcast changed in
+  List.iter (fun signal -> Eio_unix.set_signal signal (Sys.Signal_handle (fun _ -> end_it 0)))
+    [ Sys.sigterm; Sys.sigint ];
   let module Server = Lane_worker_server.Make (struct
       include Stdio
       (* masc itself has ended. *)
       let read transport = match Stdio.read transport with
-        | None -> end_it (); None
+        | None -> end_it 0; None
         | Some _ as message -> message
     end) in
   let worker =
@@ -97,10 +100,17 @@ let run { picture; longest_run; manifest } env =
     Of_this_mac.look_after worker;
     Unix.sleepf Active.glance;
     look_after_apps () in
+  (* When masc has died there is no one to answer, nor to tell of that. *)
+  let code_of what = match what () with
+    | () -> 0
+    | exception why ->
+      (try prerr_endline (Printexc.to_string why) with Sys_error _ -> ());
+      2 in
+  let ends_it what () = end_it (code_of what) in
   let until_the_end () =
-    Eio.Condition.loop_no_mutex changed (fun () -> if Atomic.get over then Some () else None);
-    Of_this_mac.stop worker;
-    (* A call that goes on is in a thread that may wait for its app much longer. *)
-    Unix._exit 0 in
+    let code = Eio.Condition.loop_no_mutex changed (fun () -> Atomic.get over) in
+    let code = max code (code_of (fun () -> Of_this_mac.stop worker)) in
+    (* Nothing ends a thread: that which looks after the apps, nor that of a call, which may wait for its app. *)
+    Unix._exit code in
   Eio.Fiber.all
-    [ serve; (fun () -> in_a_thread ~label:"look-after-apps" look_after_apps); until_the_end ]
+    [ ends_it serve; ends_it (fun () -> in_a_thread ~label:"look-after-apps" look_after_apps); until_the_end ]

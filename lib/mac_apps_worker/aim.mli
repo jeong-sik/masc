@@ -122,6 +122,8 @@ module Make (Mac : S) : sig
     there : Mac.element option;  (** What of the window is at this place. *)
     under : Mac.element Tree.item option;  (** The same, or what gives it its name. *)
     unread : unread option;
+    may_be_a_field : bool;
+        (** A field is at this place, or can be, and nobody says whether it gets the press. *)
   }
 
   val at_item : t -> Mac.element Tree.item -> (spot, string) result

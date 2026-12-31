@@ -6,11 +6,11 @@ open Mac_apps.Mac_port
 val longest_for_the_caret : float
 (** So many seconds after a press an app can still say that it is where it was. *)
 
-val is_for_the_app : front:bool -> Steps.press -> bool
-(** Of an element, one press is asked of its app. All others need a pointer. *)
-
 module Make (Mac : S) : sig
   type run := Aim.Make(Mac).t
+
+  val is_pressed_by_its_app : front:bool -> Mac.element -> Steps.press -> bool
+  (** Without a pointer, so that it does not matter where the element is. *)
 
   val click : run -> Steps.place -> Steps.press -> (Aim.done_, string) result
 

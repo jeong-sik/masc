@@ -191,15 +191,21 @@ class Pending:
     began: float
 
 
+def ticket_of(result: Row) -> object | None:
+    """To wait with, for a call that goes on."""
+    return row_in(result.get("_meta")).get("io.github.jeong-sik/masc.unfinished-call")
+
+
 class Worker:
     """masc-addon-worker mac-apps, asked as masc asks it."""
 
-    def __init__(self, program: Path, out: Path) -> None:
+    def __init__(self, program: Path, out: Path, *, errors: int | None = None) -> None:
+        """What it says of errors goes into a file, unless somebody wants it."""
         self.program, self.out = program, out
         command = cast("list[str]", tomllib.loads((PACKAGE / "lane.toml").read_text())["command"])
         self.process = subprocess.Popen(
             [program, *command[1:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=(out / "worker.stderr").open("ab"),
+            stderr=(out / "worker.stderr").open("ab") if errors is None else errors,
         )
         self.ids = itertools.count(1)
         self.answers = itertools.count(1)
@@ -243,7 +249,7 @@ class Worker:
 
     def finish(self, call: Pending) -> Answer:
         result = call.result
-        while (ticket := row_in(result.get("_meta")).get("io.github.jeong-sik/masc.unfinished-call")) is not None:
+        while (ticket := ticket_of(result)) is not None:
             result = self.tool("lane_wait", {"ticket": ticket})
         seconds = time.monotonic() - call.began
         content, name = rows_in(result.get("content")), f"{next(self.answers):03d}"

@@ -54,8 +54,13 @@ module Make (Mac : S) : sig
   val shows_a_menu : int -> bool
   (** The app with this pid has one open. Any press beside it would close it. *)
 
+  val press_nowhere : window -> unit
+  (** This window has the keyboard from now on, if its app takes itself for the one in
+      front. *)
+
   val give_keyboard : Ending.t -> window -> unit
-  (** This window has it from now on, if its app takes itself for the one in front. *)
+  (** The same as a movement, which the end of the worker waits for.
+      @raise Ending.Over when it has come. *)
 
   val go_to : t -> Clock.t -> Ending.t -> part_of:window -> window -> bool
   (** From now on the app takes what comes to this window as if the app were in

@@ -12,11 +12,15 @@ let patience = 3.
 
 let bare name = if Filename.check_suffix name ".app" then Filename.chop_suffix name ".app" else name
 
-(* "notes.txt", "notes", "notes.txt — Edited" or "garden – notes.txt", and not "old notes.txt.bak". *)
-let names (title : string) file =
+(* "notes.txt" or "notes". *)
+let is_the_name (title : string) file =
   let title = Words.composed title and file = Words.composed (Filename.basename file) in
   Words.same_name title file || Words.same_name title (Filename.remove_extension file)
-  || String.starts_with ~prefix:(file ^ " ") title || String.ends_with ~suffix:(" " ^ file) title
+
+(* Also "notes.txt — Edited" or "garden – notes.txt", and not "old notes.txt.bak". *)
+let has_the_name (title : string) file =
+  let title = Words.composed title and name = Words.composed (Filename.basename file) in
+  is_the_name title file || String.starts_with ~prefix:(name ^ " ") title || String.ends_with ~suffix:(" " ^ name) title
 
 type document = This | Another | Unsaid
 
@@ -79,8 +83,8 @@ module Make (Mac : S) = struct
     | Some url when url <> "" -> if is_the_file file url then This else Another
     | Some _ | None -> Unsaid
 
-  (* An app says of a document which file it is. Of one that does not, the names of its windows have to tell, and a new
-     one with the name of the file is enough when they stay as they are. *)
+  (* An app says of a document which file it is. Of one that does not, the names of its windows have to tell. A new one
+     with just the name of the file is enough when they stay as they are. "Opening rye.psd" has more in it. *)
   let that_shows file ~pid ~before ~stay ~late windows =
     let elements = Result.value (Windows_of.elements ~pid) ~default:[] in
     let documents = List.map (fun window -> document_in ~elements file window, window) windows in
@@ -89,11 +93,12 @@ module Make (Mac : S) = struct
     | None ->
       let unsaid = List.filter_map (fun (document, window) -> if document = Unsaid then Some window else None) documents in
       let has_come (window : window) = not (List.mem (window.number, window.title) before) in
-      let is_named (window : window) = names window.title file in
+      let is_named (window : window) = has_the_name window.title file in
       let it is_enough is_it doubt =
         if is_enough then Option.map (fun window -> window, doubt) (List.find_opt is_it unsaid) else None in
       List.find_map Fun.id [
-        it (stay || late) (fun window -> has_come window && is_named window) None;
+        it stay (fun window -> has_come window && is_the_name window.title file) None;
+        it late (fun window -> has_come window && is_named window) None;
         it late is_named (Some Doubt.Open_before);
         it late has_come (Some Doubt.File_unsaid) ]
 

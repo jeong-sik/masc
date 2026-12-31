@@ -58,8 +58,11 @@ module Make (Mac : S) = struct
   let look_after worker = Session_of.look_after worker.shared worker.turns
 
   let stop worker =
+    let give_the_keyboards_back = Session_of.keyboards_to_give_back worker.turns in
     Ending.now worker.shared.ending;
-    Active_of.leave_all worker.shared.active
+    Active_of.leave_all worker.shared.active;
+    (* This asks their apps, and masc waits no longer than for one that is busy. *)
+    give_the_keyboards_back ()
 
   let desk worker keeper =
     Mutex.protect worker.lock (fun () -> match Hashtbl.find_opt worker.desks keeper with

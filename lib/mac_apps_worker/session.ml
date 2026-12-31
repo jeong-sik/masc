@@ -198,11 +198,21 @@ module Make (Mac : S) = struct
 
   (* Whoever has gone on to another window in the meantime keeps it there, and so does whoever has gone to that of the
      run in another space. *)
-  let give_keyboard_back run ~pid (number, _) =
+  let give_keyboard_back run ~pid ~give (number, _) =
     let is_the_runs (now, itself) =
       now <> number && is_of_its_windows run itself && not (Tree_of.belongs itself ~window:number) in
     if Option.fold (Active_of.window_in_use pid) ~none:false ~some:is_the_runs then
-      try Option.iter (Active_of.give_keyboard run.shared.ending) (Windows_of.find number) with Ending.Over -> ()
+      Option.iter give (Windows_of.find number)
+
+  let first_in_view theirs = List.find_opt (fun (number, _) -> is_in_view number) theirs
+
+  let keyboards_to_give_back turns =
+    let of_run run = Option.map (fun ({ pid; theirs; lock = _; under = _ } : turn) -> run, pid, theirs) run.turn in
+    let taken = List.filter_map of_run (Mutex.protect turns.lock (fun () -> turns.runs)) in
+    fun () ->
+      List.iter (fun (run, pid, theirs) ->
+          if Mac.app_in_front () = Some pid then
+            Option.iter (give_keyboard_back run ~pid ~give:Active_of.press_nowhere) (first_in_view theirs)) taken
 
   let are_in ((number, _) as theirs) (turn : turn) =
     { turn with theirs = theirs :: List.remove_assoc number turn.theirs; under = numbers (over_window number) }
@@ -219,8 +229,11 @@ module Make (Mac : S) = struct
             let are_at_the_desktop = run.before.in_front = Some pid && not (List.is_empty (over pid)) in
             if are_at_the_desktop then ignore (Active_of.leave active pid : bool) else Active_of.rest active clock pid;
             if Mac.app_in_front () = Some pid then
-              match List.find_opt (fun (number, _) -> is_in_view number) theirs with
-              | Some theirs -> give_keyboard_back run ~pid theirs
+              match first_in_view theirs with
+              | Some theirs ->
+                let give window =
+                  try Active_of.give_keyboard run.shared.ending window with Ending.Over -> () in
+                give_keyboard_back run ~pid ~give theirs
               (* They have closed theirs or put it into the Dock, and see the next one. *)
               | None -> if not are_at_the_desktop then ignore (settle run.shared pid : bool))) run.turn
 

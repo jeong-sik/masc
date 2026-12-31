@@ -849,6 +849,7 @@ let keeper_context_wiki_retrieval_direct = "keeper.context.wiki.retrieval_direct
 let keeper_context_wiki_retrieval_discoverable = "keeper.context.wiki.retrieval_discoverable"
 let keeper_context_wiki_retrieval_unavailable = "keeper.context.wiki.retrieval_unavailable"
 let keeper_context_wiki_retrieval_preview = "keeper.context.wiki.retrieval_preview"
+let keeper_context_wiki_unnamed_files = "keeper.context.wiki.unnamed_files"
 let keeper_context_wiki_unavailable = "keeper.context.wiki.unavailable"
 let keeper_context_shared_storage_available = "keeper.context.shared_storage.available"
 let keeper_context_shared_storage_retrieval_direct = "keeper.context.shared_storage.retrieval_direct"

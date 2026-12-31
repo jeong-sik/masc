@@ -920,6 +920,9 @@ This request has no callable or loadable wiki reader.
 This operator preview has no final request tool surface. The actual request determines whether `keeper_wiki_read` can be called directly, loaded through tool discovery, or is unavailable. A request that can reach it carries these page names:
 {{page_names}}
 
+### context.wiki.unnamed_files (vars: count)
+Wiki files not named here because their names break the page name rule (a-z, 0-9 and inner dashes): {{count}}
+
 ### context.wiki.unavailable
 ## Workspace wiki
 The wiki directory could not be listed for this turn.

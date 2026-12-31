@@ -631,6 +631,7 @@ val keeper_context_wiki_retrieval_direct : string
 val keeper_context_wiki_retrieval_discoverable : string
 val keeper_context_wiki_retrieval_unavailable : string
 val keeper_context_wiki_retrieval_preview : string
+val keeper_context_wiki_unnamed_files : string
 val keeper_context_wiki_unavailable : string
 val keeper_context_shared_storage_available : string
 val keeper_context_shared_storage_retrieval_direct : string

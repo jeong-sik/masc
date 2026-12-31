@@ -776,11 +776,12 @@ let lookup_path ~config ~(meta : Keeper_meta_contract.keeper_meta) args =
 ;;
 
 let look_up ~start_time ~run ~config ~meta ~args read =
+  let spelled key = Result.value (optional_string args key) ~default:None in
   let raw_path =
-    match optional_string args "path", optional_string args "cwd" with
-    | Ok (Some path), _ -> path
-    | _, Ok (Some cwd) -> cwd
-    | _ -> "your Keeper root"
+    match spelled "path", spelled "cwd" with
+    | Some path, (Some _ | None) -> path
+    | None, Some cwd -> cwd
+    | None, None -> "your Keeper root"
   in
   let budget_sec = Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Read () in
   let answer =

@@ -238,6 +238,20 @@ let ending_note (ending : Lookup.ending) ~stopped ~failed =
   | Lookup.Ended_badly -> [ failed ]
 ;;
 
+(* The search has already reached the place, so a later command that is
+   refused found it changed, or lacks its program. *)
+let later_refusal : Lookup.refusal -> string = function
+  | Ctags_missing -> "this sandbox has no Universal Ctags."
+  | Rg_missing -> "this sandbox has no rg."
+  | Path_missing
+  | Not_a_file_or_directory
+  | Enter_failed
+  | Outside_root
+  | Unresolved
+  | Root_moved
+  | Is_a_directory -> "the place changed after the search. Ask again."
+;;
+
 (* [lines_of] gives the lines of a file that hold the name. A tag on another
    line is a name the file does not write, such as an OCaml file's own
    module. *)
@@ -251,11 +265,7 @@ let tell_apart ~run ~remaining_sec ~root ~path ~symbol ~lines_of files =
   then unknown "the search took all the time there was. Narrow it with cwd or path."
   else (
     match Lookup.tags ~run ~timeout_sec ~root ~path ~files:chosen with
-    | Error (Keeper_sandbox_tree_read.Refused Lookup.Ctags_missing) ->
-      unknown "this sandbox has no Universal Ctags."
-    | Error (Keeper_sandbox_tree_read.Refused refusal) ->
-      unknown
-        (Printf.sprintf "the folder could not be entered again (%d)." (Lookup.exit_of_refusal refusal))
+    | Error (Keeper_sandbox_tree_read.Refused refusal) -> unknown (later_refusal refusal)
     | Error (Keeper_sandbox_tree_read.Not_running detail | Keeper_sandbox_tree_read.Unreadable detail)
       -> unknown (detail ^ ".")
     | Ok { files = read; ending } ->
@@ -340,8 +350,7 @@ let definition_lines ~run ~remaining_sec ~root ~path ~place shown =
     else (
       match Lookup.windows ~run ~timeout_sec ~root ~path windows with
       | Ok texts -> texts, []
-      | Error (Keeper_sandbox_tree_read.Refused refusal) ->
-        without (Printf.sprintf "the folder could not be entered again (%d)." (Lookup.exit_of_refusal refusal))
+      | Error (Keeper_sandbox_tree_read.Refused refusal) -> without (later_refusal refusal)
       | Error (Keeper_sandbox_tree_read.Not_running detail | Keeper_sandbox_tree_read.Unreadable detail)
         -> without (detail ^ "."))
   in
@@ -416,7 +425,7 @@ let by_name ~run ~budget_sec ~root ~path ~symbol =
             symbol
             (place_name place)
           :: search_notes search))
-  | hits, _ ->
+  | (_ :: _ as hits), (Lookup.Finished | Lookup.Out_of_time | Lookup.Ended_badly) ->
     let by_file =
       List.fold_left
         (fun files (hit : Lookup.hit) ->

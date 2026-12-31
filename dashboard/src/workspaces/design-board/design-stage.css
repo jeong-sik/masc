@@ -221,7 +221,8 @@
   position: relative;
   isolation: isolate;
   display: grid;
-  min-width: 152px;
+  /* With many drafts in view, their places are narrower than that. */
+  min-width: min(152px, 100% - 8px);
   height: 56px;
   padding: 0 var(--sp-6);
   align-content: center;

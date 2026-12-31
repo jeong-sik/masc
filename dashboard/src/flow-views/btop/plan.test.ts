@@ -247,7 +247,8 @@ it('tears a flow in one place, also while a line that does not show comes out', 
   const { plan: p } = plan(facts, undefined, before.held, NOW + 5)
   const line = p.threads.find(t => t.shows === 'nothing' && t.breaksAt !== null && p.lost.some(l => l.flow === t.flow))
   if (line === undefined) throw new Error('A flow with a row must lead to somebody who sleeps')
-  const other = p.lost.find(l => l.flow !== line.flow)?.flow ?? ''
+  const other = p.lost.find(l => l.flow !== line.flow), pair = pairs.find(({ id }) => id === line.flow)
+  if (other === undefined || pair === undefined) throw new Error('Another flow must be lost, and this one must reach two')
   const torn = (lit: Thing | null) => {
     const { spills, stubs } = tornIn(p, lightingOf(facts, lit, null)), own = (one: { flow: string }) => one.flow === line.flow
     return { spills: spills.filter(own).length, stubs: stubs.filter(own).length }
@@ -256,8 +257,8 @@ it('tears a flow in one place, also while a line that does not show comes out', 
   expect(torn({ kind: 'flow', id: line.flow })).toEqual({ spills: 1, stubs: 0 })
   expect(torn({ kind: 'keeper', id: line.keeper })).toEqual({ spills: 1, stubs: 0 })
   // Neither another flow nor the other Keeper of this one brings that line out.
-  expect(torn({ kind: 'flow', id: other })).toEqual({ spills: 1, stubs: 1 })
-  expect(torn({ kind: 'keeper', id: pairs.find(({ id }) => id === line.flow)?.near ?? '' })).toEqual({ spills: 1, stubs: 1 })
+  expect(torn({ kind: 'flow', id: other.flow })).toEqual({ spills: 1, stubs: 1 })
+  expect(torn({ kind: 'keeper', id: pair.near })).toEqual({ spills: 1, stubs: 1 })
 })
 
 it('keeps a group connection visible without assigning its volume to any member', () => {

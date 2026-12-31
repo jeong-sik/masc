@@ -5,6 +5,7 @@
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import { createIsland, type Island } from '../../lib/island'
+import { wrapWithVirtualRowPin, type VirtualRowPinContextValue } from '../primitives/virtual-row-pin'
 import type { AttachmentRef } from '../../api/attachments'
 import {
   authSession,
@@ -395,6 +396,7 @@ export function hydrateWorkspaceMediaSlots(
   container: HTMLElement,
   epoch: number,
   onOpenLightbox: (request: MarkdownLightboxRequest) => void,
+  rowPin?: VirtualRowPinContextValue | null,
 ): () => void {
   const controllers: AbortController[] = []
   const leases = new Set<WorkspaceMediaObjectUrlLease>()
@@ -583,7 +585,7 @@ export function hydrateWorkspaceMediaSlots(
           vnode = html`<${cards.DocumentAttachmentCard} attachment=${ref} />`
           break
       }
-      island.render(vnode)
+      island.render(wrapWithVirtualRowPin(rowPin, vnode))
     }
 
     const startFetch = () => {
@@ -657,7 +659,10 @@ export function hydrateWorkspaceMediaSlots(
 
 // ── YouTube Click-to-Play Slot Hydration (Zero Third-Party Network Until Click) ──
 
-export function hydrateYoutubeSlots(container: HTMLElement): () => void {
+export function hydrateYoutubeSlots(
+  container: HTMLElement,
+  rowPin?: VirtualRowPinContextValue | null,
+): () => void {
   const slots = Array.from(
     container.querySelectorAll<HTMLElement>('.masc-youtube-slot[data-masc-embed-kind="youtube"][data-masc-youtube-id]'),
   )
@@ -678,7 +683,12 @@ export function hydrateYoutubeSlots(container: HTMLElement): () => void {
       const label = slot.getAttribute('data-masc-embed-label')?.trim() || null
       slot.replaceChildren()
       const island = createIsland(slot)
-      island.render(html`<${YoutubeEmbedCard} videoId=${videoId} startSec=${startSec} label=${label} />`)
+      island.render(
+        wrapWithVirtualRowPin(
+          rowPin,
+          html`<${YoutubeEmbedCard} videoId=${videoId} startSec=${startSec} label=${label} />`,
+        ),
+      )
       mounted.push(island)
     }
   })

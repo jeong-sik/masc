@@ -800,4 +800,104 @@ describe('KeeperChatTab hot-feed virtualization', () => {
       expect(logEl.textContent).not.toContain('Peer reply survived scroll')
     })
   })
+
+  it('bridges VirtualRowPinContext into markdown createIsland roots so inline alphatex playback and activated YouTube embeds stay pinned offscreen', async () => {
+    const messages = makeHistoryMessages(0, 60, (index) => {
+      if (index === 0) {
+        return {
+          content: 'Inline score:\n\n```alphatex\n\\title "Test Riff" \\tempo 120 . 0.6 2.6 3.6 0.5\n```',
+        }
+      }
+      if (index === 1) {
+        return {
+          content: 'Inline video:\n\n![[youtube:dQw4w9WgXcQ]]',
+        }
+      }
+      return {}
+    })
+
+    class FakeAudioContext {
+      readonly sampleRate = 44_100
+      readonly destination = {}
+      currentTime = 0
+      async resume() {}
+      async close() {}
+      createBuffer(channels: number, frames: number) {
+        const data = Array.from({ length: channels }, () => new Float32Array(frames))
+        return { getChannelData: (channel: number) => data[channel]! }
+      }
+      createBufferSource() {
+        return { buffer: null, onended: null, connect() {}, disconnect() {}, start() {}, stop() {} }
+      }
+    }
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+    vi.spyOn(window, 'setInterval').mockImplementation((() => 1) as unknown as typeof window.setInterval)
+    vi.spyOn(window, 'clearInterval').mockImplementation(() => {})
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const parsed = new URL(url, window.location.origin)
+      if (parsed.pathname.endsWith('/chat/history/page')) {
+        return Response.json({ messages, has_more: false, next_cursor: null })
+      }
+      if (url.includes('sonivox.sf2')) {
+        return new Response(SOUND_FONT_BYTES, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } })
+      }
+      return Response.json({ messages: [], operations: [], rows: [] })
+    }))
+
+    const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const logEl = view.getByLabelText('Keeper 대화 기록') as HTMLDivElement
+    attachVirtualizedBox(logEl, 400)
+
+    await waitFor(() => expect(view.queryByTestId('keeper-chat-virtual-inner')).not.toBeNull())
+    logEl.scrollTop = 0
+    fireEvent.scroll(logEl)
+
+    // Start playback inside the markdown `createIsland` for ```alphatex on row 0.
+    const playBtn = await waitFor(() => {
+      const btn = logEl.querySelector<HTMLButtonElement>(
+        '[data-chat-item-key="message:m-0"] .rich-code-preview[data-kind="alphatex"] button[aria-label="악보 재생"]',
+      )
+      expect(btn).not.toBeNull()
+      return btn!
+    }, { timeout: 10_000 })
+    fireEvent.click(playBtn)
+    await waitFor(() => expect(playBtn.getAttribute('aria-label')).toBe('일시정지'))
+
+    // Activate the markdown `createIsland` YouTube embed on row 1.
+    const ytBtn = await waitFor(() => {
+      const btn = logEl.querySelector<HTMLButtonElement>('[data-chat-item-key="message:m-1"] [data-testid="youtube-play-btn"]')
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    fireEvent.click(ytBtn)
+    await waitFor(() => {
+      expect(logEl.querySelector('[data-chat-item-key="message:m-1"] iframe.att-youtube-iframe')).not.toBeNull()
+    })
+
+    // Move focus to composer and scroll >40 rows away to the tail: both island rows stay mounted!
+    const composer = screen.getByLabelText(KEEPER_CHAT_INPUT_LABEL) as HTMLTextAreaElement
+    composer.focus()
+    logEl.scrollTop = logEl.scrollHeight - logEl.clientHeight
+    fireEvent.scroll(logEl)
+    await waitFor(() => expect(view.queryByText('Transcript line 59')).not.toBeNull())
+
+    expect(
+      logEl.querySelector('[data-chat-item-key="message:m-0"] .rich-code-preview[data-kind="alphatex"]'),
+    ).not.toBeNull()
+    expect(
+      logEl.querySelector('[data-chat-item-key="message:m-1"] iframe.att-youtube-iframe'),
+    ).not.toBeNull()
+
+    // Stopping AlphaTex playback releases row 0's pin while row 1's active YouTube embed stays pinned.
+    const stopBtn = logEl.querySelector<HTMLButtonElement>(
+      '[data-chat-item-key="message:m-0"] button[aria-label="정지"]',
+    )!
+    fireEvent.click(stopBtn)
+    await waitFor(() => expect(logEl.querySelector('[data-chat-item-key="message:m-0"]')).toBeNull())
+    expect(
+      logEl.querySelector('[data-chat-item-key="message:m-1"] iframe.att-youtube-iframe'),
+    ).not.toBeNull()
+  })
 })

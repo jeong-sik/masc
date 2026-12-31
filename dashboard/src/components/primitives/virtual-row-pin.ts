@@ -15,7 +15,7 @@ export interface VirtualRowPinRegistry {
   readonly pin: (rowKey: string) => () => void
 }
 
-interface VirtualRowPinContextValue {
+export interface VirtualRowPinContextValue {
   readonly rowKey: string
   readonly registry: VirtualRowPinRegistry
 }
@@ -87,6 +87,27 @@ export function VirtualRowPinProvider({
 }) {
   const value = useMemo<VirtualRowPinContextValue>(() => ({ rowKey, registry }), [rowKey, registry])
   return html`<${VirtualRowPinContext.Provider} value=${value}>${children}<//>`
+}
+
+/**
+ * Captures the enclosing row pin context so imperative React islands mounted
+ * via `createIsland` can re-provide it inside their separate React root.
+ */
+export function useVirtualRowPinContext(): VirtualRowPinContextValue | null {
+  return useContext(VirtualRowPinContext)
+}
+
+/**
+ * Wraps a node rendered inside a standalone `createIsland` root with a
+ * captured row pin context so media players and modals inside the island pin
+ * their enclosing virtualized row.
+ */
+export function wrapWithVirtualRowPin(
+  context: VirtualRowPinContextValue | null | undefined,
+  node: ReactNode,
+): ReactNode {
+  if (!context) return node
+  return html`<${VirtualRowPinContext.Provider} value=${context}>${node}<//>`
 }
 
 /**

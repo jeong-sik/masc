@@ -382,12 +382,12 @@ class WorkbookLossTests(unittest.TestCase):
     OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     REPEATED = '<definedNames><definedName name="_xlnm.Print_Titles">S!$1:$1</definedName></definedNames>'
 
-    def workbook(self, cells: dict[str, str], names: str = "") -> bytes:
+    def workbook(self, cells: dict[str, str], names: str = "", cell: str = "<c r='{}'><v>{}</v></c>") -> bytes:
         def links(*rows: tuple[str, str]) -> str:
             made = "".join(f'<Relationship Id="{kind}" Type="{self.OFFICE}/{kind}" Target="{to}"/>' for kind, to in rows)
             return f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{made}</Relationships>'
 
-        row = "".join(f'<c r="{place}"><v>{value}</v></c>' for place, value in cells.items())
+        row = "".join(cell.format(place, value) for place, value in cells.items())
         made = io.BytesIO()
         with zipfile.ZipFile(made, "w") as book:
             book.writestr("_rels/.rels", links(("officeDocument", "xl/workbook.xml")))
@@ -442,6 +442,8 @@ class WorkbookLossTests(unittest.TestCase):
             "not a zip": {"before": good, "after": b"<html/>"},
             "a zip of something else": {"before": good, "after": empty.getvalue()},
             "only one file": {"before": good},
+            "a cell of no style": {"before": self.workbook({"A1": "1"}, cell="<c r='{}' s='9'><v>{}</v></c>"), "after": good},
+            "a cell of no text": {"before": self.workbook({"A1": "1"}, cell="<c r='{}' t='s'/>"), "after": good},
         }.items():
             with self.subTest(name):
                 code, _, said = self.told(**books)

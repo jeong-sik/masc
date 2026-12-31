@@ -58,6 +58,11 @@
   :root[data-dashboard-look="samguk"]:not([data-reduce-motion="on"]) .ap-rail-item.is-active::before {
     animation: dl-trace 380ms steps(5);
   }
+
+  :root[data-dashboard-look="cloud"]:not([data-reduce-motion="on"]) .ap-subtab.is-active::after {
+    transform-origin: center;
+    animation: dl-glide-bar 260ms var(--ease-out);
+  }
 }
 
 /* Open the cut edges inside the mark. Turning it edge-on projects the
@@ -175,4 +180,14 @@
 @keyframes dl-afterglow {
   from { filter: saturate(0.42) brightness(0.76); }
   to { filter: saturate(1) brightness(1); }
+}
+
+@keyframes dl-glide {
+  from { opacity: 0; transform: translateY(4px); }
+  to { transform: translateY(0); }
+}
+
+@keyframes dl-glide-bar {
+  from { transform: scaleX(0.35); opacity: 0.4; }
+  to { transform: scaleX(1); opacity: 1; }
 }

@@ -221,7 +221,7 @@ it('keeps solid danger (rest/hover/pressed), subtle pressed, and ghost pressed b
   }
 })
 
-it('keeps all 14 dashboard looks at >= 4.5:1 AA for text, status, button states, and Keeper chips on bg-0..2', () => {
+it('keeps all 15 dashboard looks at >= 4.5:1 AA for text, status, button states, and Keeper chips on bg-0..2', () => {
   const solidFg = /\.btn-primary\.ap-danger-solid\s*\{[^}]*\bcolor:\s*([^;]+);/.exec(shellCss)?.[1]?.trim()
   const solidRest = /\.btn-primary\.ap-danger-solid\s*\{[^}]*\bbackground:\s*([^;]+);/.exec(shellCss)?.[1]?.trim()
   const solidHover = /\.btn-primary\.ap-danger-solid:hover[^{]*\{[^}]*\bbackground:\s*([^;]+);/.exec(shellCss)?.[1]?.trim()
@@ -403,7 +403,7 @@ it('keeps paper-sepia, ash, and midnight presets at >= 4.5:1 AA for Keeper chips
   }
 })
 
-it('keeps brass-1 and brass-2 at >= 4.5:1 AA over brass-soft across the full 21 themes/looks x 5 accents matrix', () => {
+it('keeps brass-1 and brass-2 at >= 4.5:1 AA over brass-soft across the full 22 themes/looks x 5 accents matrix', () => {
   const accents = ['brass', 'steel', 'jade', 'rose', 'iris'] as const
   const surfaces: ReadonlyArray<{
     readonly label: string

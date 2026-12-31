@@ -266,7 +266,7 @@ const CARD_VARIANTS: readonly CardVariant[] = [
   { label: 'machine[data-kind="flow"]:has(.lk-big[data-off])', lookId: 'machine', kind: 'flow-off' },
 ]
 
-// Outer dashboard themes (dark, light, plus all 14 real styles/looks/*/theme.css
+// Outer dashboard themes (dark, light, plus all 15 real styles/looks/*/theme.css
 // token blocks) verify .lk-card isolates itself from every outer dashboard theme.
 const OUTER_THEMES: ReadonlyArray<readonly [string, Readonly<Record<string, string>>]> = [
   ['dark', {
@@ -366,7 +366,7 @@ describe('Lanes picture card polarity isolation and WCAG 2.1 AA contrast', () =>
     }
   })
 
-  it('keeps all 19 card variants at >= 4.5:1 AA (and >= 3.0:1 input border) across all 16 outer dashboard themes', () => {
+  it('keeps all 19 card variants at >= 4.5:1 AA (and >= 3.0:1 input border) across all 17 outer dashboard themes', () => {
     for (const [outerName, outerTokens] of OUTER_THEMES) {
       for (const variant of CARD_VARIANTS) {
         const { scheme, tokens, lostColor } = resolveCardContext(variant, outerTokens)
@@ -422,7 +422,7 @@ describe('Lanes picture card polarity isolation and WCAG 2.1 AA contrast', () =>
     }
   })
 
-  it('keeps surface-invariant inline <code> >= 4.5:1 AA across all 21 dashboard themes x 3 surfaces and all 19 look-card variants', () => {
+  it('keeps surface-invariant inline <code> >= 4.5:1 AA across all 22 dashboard themes x 3 surfaces and all 19 look-card variants', () => {
     const tokensCss = readFileSync(resolve(LOOKS_DIR, '../../../styles/tokens.generated.css'), 'utf8')
     const userPrefsCss = readFileSync(resolve(LOOKS_DIR, '../../../styles/user-prefs.css'), 'utf8')
     const primitivesCss = readFileSync(resolve(LOOKS_DIR, '../../../styles/primitives.css'), 'utf8')
@@ -470,7 +470,7 @@ describe('Lanes picture card polarity isolation and WCAG 2.1 AA contrast', () =>
     }
   })
 
-  it('keeps world-live --wl-beacon at >= 3.0:1 UI contrast on all 5 light looks and scoped off light-surface root', () => {
+  it('keeps world-live --wl-beacon at >= 3.0:1 UI contrast on all 6 light looks and scoped off light-surface root', () => {
     const tokensCss = readFileSync(resolve(LOOKS_DIR, '../../../styles/tokens.generated.css'), 'utf8')
     const liveWorldCss = readFileSync(resolve(LOOKS_DIR, '../../knowledge/world-live/live-world.css'), 'utf8')
     const baseDark = collectMatchingDecls(tokensCss, (s) => s === ':root')
@@ -485,7 +485,7 @@ describe('Lanes picture card polarity isolation and WCAG 2.1 AA contrast', () =>
     expect(beaconExpr).toBeTruthy()
 
     const lightLooks = PICTURE_THEMES.filter((id) => THEMES[id].scheme === 'light')
-    expect(lightLooks).toHaveLength(5)
+    expect(lightLooks).toHaveLength(6)
     for (const id of lightLooks) {
       const themeCss = readFileSync(resolve(LOOKS_DIR, `../../../styles/looks/${id}/theme.css`), 'utf8')
       const tokens: Record<string, string> = {

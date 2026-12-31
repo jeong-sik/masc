@@ -14,6 +14,7 @@
 @import './lodge/theme.css';
 @import './quiet/theme.css';
 @import './dusk/theme.css';
+@import './cloud/theme.css';
 @import './palettes.css';
 @import './surfaces.css';
 @import './motion.css';
@@ -102,4 +103,10 @@
   --look-panorama: url('./dusk/panorama.svg?no-inline');
   --look-vignette: url('./dusk/vignette.svg?no-inline');
   --look-arrival: dl-afterglow;
+}
+
+:root[data-dashboard-look="cloud"], [data-theme-option="cloud"], [data-illustration="cloud"] {
+  --look-panorama: url('./cloud/panorama.svg?no-inline');
+  --look-vignette: url('./cloud/vignette.svg?no-inline');
+  --look-arrival: dl-glide;
 }

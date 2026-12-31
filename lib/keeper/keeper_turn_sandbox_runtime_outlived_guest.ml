@@ -36,6 +36,7 @@ let replace_apple_guest ~timeout_sec ~start_timeout_sec (t : t) =
          | Keeper_microvm_agent_socket.Agent_refused
              ( Keeper_guest_socket.Root_writable | Keeper_guest_socket.Other_owner _
              | Keeper_guest_socket.New_privileges_allowed )
+         | Keeper_microvm_agent_socket.Agent_silent _
          | Keeper_microvm_agent_socket.Agent_unusable _
          | Keeper_microvm_agent_socket.Check_unavailable _ ->
            Error (Agent_unchecked (Keeper_microvm_agent_socket.agent_check_message asked))))

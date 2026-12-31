@@ -662,7 +662,8 @@ val dispatch_overhead_sec : t -> float
     endpoint: the time to connect and the shim's bounded drain grace. For an
     OpenSSH endpoint the first is five seconds more than its connect timeout,
     since any request may be the one that opens its connection. A machine that
-    needs longer has the rest of the deadline. *)
+    needs longer, such as a VM that has to boot first, takes the rest from the
+    payload time. *)
 
 val runner :
   ?purpose:dispatch_purpose ->
@@ -729,7 +730,9 @@ val runner :
     [timeout_sec] and the time left after {!dispatch_overhead_sec}. An OpenSSH
     request also opens its connection within that wait, so the wait may take
     the connect timeout from {!dispatch_overhead_sec} before the payload time
-    gets any shorter. A call that cannot start in time ends [Transport_failed]
+    gets any shorter. Its machine may then take until the deadline, or
+    [answer_timeout_sec], to be ready for the command, and the payload gets
+    what is left. A call that cannot start in time ends [Transport_failed]
     with [Request_withheld_at_deadline] and records no lane failure.
 
     The probe keeps its own timeout rather than the caller's deadline: every

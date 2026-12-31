@@ -172,9 +172,10 @@ class Request(socketserver.StreamRequestHandler):
                       command: Command | Terminal, ticket: str | None):
         workspaces = server.jobs.workspaces
         generation = command.generation if isinstance(command, Terminal) else None
-        with workspaces.lease(owner, spec, server.jobs, server.backend, Caller(self.connection),
+        caller = Caller(self.connection)
+        with workspaces.lease(owner, spec, server.jobs, server.backend, caller,
                               terminal_generation=generation) as guest:
-            with_guest(guest["vsock"], server.backend.identity, Cancellation(), self.grant,
+            with_guest(guest["vsock"], server.backend.identity, caller, self.grant,
                        starting=False, within=server.backend.silence_sec)
             delay = time.monotonic() - started
             logging.info("Workspace %s generation %s channel ready in %.3fs", owner, guest["generation"], delay)

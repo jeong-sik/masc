@@ -61,9 +61,11 @@ def _observe(store: Path, guest: Guest) -> Iterator[int | None]:
 
 def _stop(run: Path, fd: int, *, force: bool, save_within: float | None) -> None:
     # The guest gets no shutdown, and a program that a command left behind can
-    # have written since the last command ended.
+    # have written since the last command ended. A guest that has just been
+    # found silent gets no time to save, and is not asked.
     try:
-        vm.save_work_disk(run / _VSOCK, save_within)
+        if save_within != 0:
+            vm.save_work_disk(run / _VSOCK, save_within)
     except (OSError, Refusal) as error:
         print(f"masc-firecracker: stopping a VM whose work disk was not saved: {error}", file=sys.stderr)
     finally:
@@ -105,7 +107,7 @@ def _remove(slot: Path, run: Path) -> None:
 
 
 def ensure(store: Path, plan: BootPlan, command: tuple[str, ...],
-           *, replace_generation: str | None = None) -> dict[str, object]:
+           *, replace_generation: str | None = None, save_within: float | None = None) -> dict[str, object]:
     image = image_at(store, plan.image)
     if image is None:
         raise Refusal("Firecracker image missing, run masc-firecracker image import")
@@ -154,7 +156,7 @@ def ensure(store: Path, plan: BootPlan, command: tuple[str, ...],
             with _observe(store, old) as fd:
                 _verify_route(plan, staging)
                 if fd is not None:
-                    _stop(old.run_dir(store), fd, force=True, save_within=None)
+                    _stop(old.run_dir(store), fd, force=True, save_within=save_within)
             _remove(slot, old.run_dir(store))
         # Publish the recovery coordinate before the rename. No child
         # can open a work disk until launch publishes its PID and boot ID.

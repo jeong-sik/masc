@@ -71,7 +71,8 @@ let script_name = "masc-github-mcp"
 
 (* curl's [--max-time] ends this long before the payload time the shim
    enforces, so a slow server ends as curl's exit 28, which names the cause,
-   rather than as the shim's kill. *)
+   rather than as the shim's kill. A machine that took long to get ready leaves
+   less than was planned here, and then the shim's kill can come first. *)
 let curl_finish_margin_sec = 1.0
 
 (* What a POSIX shell exits with when it cannot find a command. *)

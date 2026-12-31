@@ -356,6 +356,7 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
            Ok `Boot
          | Keeper_microvm_agent_socket.Agent_answered -> Ok `Adopt
          | (Keeper_microvm_agent_socket.Agent_refused _
+           | Keeper_microvm_agent_socket.Agent_silent _
            | Keeper_microvm_agent_socket.Agent_unusable _) as unusable ->
            (* The Boot arm verifies the mounted shim before it stops this
               guest, so a replacement is booted only with a shim built from

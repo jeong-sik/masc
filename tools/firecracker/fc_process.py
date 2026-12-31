@@ -18,6 +18,7 @@ import socket
 import stat
 import struct
 import sys
+from time import monotonic
 from typing import BinaryIO, NoReturn
 
 from boot_plan import Refusal, text
@@ -191,16 +192,25 @@ def _agent_chunk(answers: BinaryIO) -> tuple[int, bytes]:
 def save_work_disk(vsock: Path, within: float | None) -> None:
     """Have the guest's agent put everything that was written to the work disk on it.
 
-    [within] is how long the guest may stay silent. None leaves that to
-    whoever runs this process."""
+    [within] is how long that may take in all. None leaves it to whoever runs
+    this process."""
+    until = None if within is None else monotonic() + within
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
-        peer.settimeout(within)
+        def wait_no_longer() -> None:
+            if until is not None:
+                peer.settimeout(max(0, until - monotonic()))
+
+        wait_no_longer()
         peer.connect(str(vsock))
         peer.sendall(b"CONNECT %d\n" % _AGENT_PORT)
         with peer.makefile("rb") as answers:
-            if not answers.readline(32).startswith(b"OK ") or _agent_chunk(answers)[0] != _HELLO:
+            if not answers.readline(32).startswith(b"OK "):
+                raise Refusal("the guest agent did not answer")
+            wait_no_longer()
+            if _agent_chunk(answers)[0] != _HELLO:
                 raise Refusal("the guest agent did not answer")
             peer.sendall(b"S")
+            wait_no_longer()
             kind, payload = _agent_chunk(answers)
     if kind == _UNSAVED:
         raise Refusal(payload.decode(errors="replace"))

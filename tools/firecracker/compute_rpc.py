@@ -231,10 +231,12 @@ def serve(config: Path) -> None:
         prior = None
         # A guest that is up answers within the longest time that a command in it may take.
         silence = max(profile.timeout_sec for profile in profiles.values())
+        shared = [specs] if isinstance(specs, workspace_ssh.Workspace) else list(specs.values())
+        workspace_silence = max((profiles[spec.profile].timeout_sec for spec in shared), default=silence)
         internet = Internet(state / "internet") if "workspace_pool" in cfg else None
         work_dir = state / "workspaces"
         if specs or work_dir.exists():
-            work_backend = Firecracker(private(work_dir), shim, cfg["shim_source"], silence, internet)
+            work_backend = Firecracker(private(work_dir), shim, cfg["shim_source"], workspace_silence, internet)
             prior = workspace_ssh.prior_guests(work_backend)
         jobs = Jobs(state, Firecracker(state, shim, cfg["shim_source"], silence),
                     profiles, max_cpus, max_memory, max_queued, prior=prior)

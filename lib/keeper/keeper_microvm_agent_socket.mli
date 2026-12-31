@@ -57,9 +57,10 @@ type agent_check =
   | Agent_answered
   | Agent_refused of Keeper_guest_socket.refusal
       (** the agent said hello, and this host does not send it requests *)
+  | Agent_silent of string
+      (** no hello within the connect budget, or no answer to the probe *)
   | Agent_unusable of string
-      (** no hello within the connect budget, an answer this host cannot read,
-          or a probe that did not exit 0 *)
+      (** an answer this host cannot read, or a probe that did not exit 0 *)
   | Check_unavailable of string
       (** nothing was asked: this caller has no Eio network and clock, or
           passed a budget that is not finite and positive *)

@@ -168,9 +168,8 @@ def read_trailer(stderr: bytes) -> tuple[int, dict]:
 _T = TypeVar("_T")
 
 
-def await_bytes(conn: socket.socket, cancellation: Cancellation, within: float) -> None:
+def await_bytes(conn: socket.socket, cancellation: Cancellation, until: float) -> None:
     """Wait for something to read. A caller that leaves ends the wait at once."""
-    until = time.monotonic() + within
     poller = select.poll()
     poller.register(conn, select.POLLIN)
     while not poller.poll(1000 * _CALLER_POLL_SECONDS):
@@ -190,8 +189,11 @@ def with_guest(vsock: str, identity: str, cancellation: Cancellation,
     deadline = None if within is None else time.monotonic() + within
     hello_wait = _FIRST_HELLO_SECONDS
     while True:
+        until = time.monotonic() + hello_wait
+        if deadline is not None:
+            until = min(until, deadline)
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn, cancellation.connected(conn):
-            conn.settimeout(hello_wait)
+            conn.settimeout(max(until - time.monotonic(), _CALLER_POLL_SECONDS))
             try:
                 try:
                     conn.connect(vsock)
@@ -202,7 +204,7 @@ def with_guest(vsock: str, identity: str, cancellation: Cancellation,
                         raise GuestTransportError("the VM ended before its guest answered") from error
                     raise GuestUnavailable("existing guest socket is unavailable") from error
                 conn.sendall(b"CONNECT 1023\n")
-                await_bytes(conn, cancellation, hello_wait)
+                await_bytes(conn, cancellation, until)
                 # Unbuffered, so that the hello can be waited for as well.
                 with conn.makefile("rb", buffering=0) as relay:
                     ack = relay.readline(32)
@@ -210,7 +212,7 @@ def with_guest(vsock: str, identity: str, cancellation: Cancellation,
                     raise ConnectionError("guest relay is not listening yet")
                 if not ack.startswith(b"OK "):
                     raise GuestTransportError("vsock did not acknowledge the connection")
-                await_bytes(conn, cancellation, hello_wait)
+                await_bytes(conn, cancellation, until)
                 with conn.makefile("rb") as stream:
                     try:
                         kind, hello = chunk(stream)
@@ -419,7 +421,9 @@ class Firecracker:
 
     def release(self, job: str, guest: dict | None, *, preserve_work: bool):
         name = "compute-" + job
-        self.release_guest(name, guest)
+        # A guest that never came up has nothing to save, and neither has a disk
+        # that goes away with it.
+        self.release_guest(name, guest, save=preserve_work and guest is not None)
         if not preserve_work:
             delete_volume(self.store, Volume(self.workspace, name))
 
@@ -436,7 +440,7 @@ class Firecracker:
         if not result.ok:
             raise WorkspaceSyncFailed("guest syncfs exited unsuccessfully on /masc-work")
 
-    def release_guest(self, name: str, guest: dict | None):
+    def release_guest(self, name: str, guest: dict | None, *, save: bool):
         rows = inspect_guests(self.store, self.workspace, name, keeper=name)
         if rows:
             current = rows[0]
@@ -446,6 +450,7 @@ class Firecracker:
             if guest is not None and guest["generation"] != generation:
                 raise Refusal("compute guest generation changed")
             stop(self.store, self.workspace, name, generation,
-                 keeper=name, owner_pid=os.getpid(), delete=True, save_within=self.silence_sec)
+                 keeper=name, owner_pid=os.getpid(), delete=True,
+                 save_within=self.silence_sec if save else 0)
             if inspect_guests(self.store, self.workspace, name, keeper=name):
                 raise Refusal("compute guest is still present after release")

@@ -571,7 +571,7 @@ let test_a_socket_with_no_agent_is_replaced () =
     Agent.check_agent ~host_socket:(Filename.concat dir "absent.sock") ~expected
       ~connect_budget_sec:1.0 ~budget_sec:timeout_sec
   with
-  | Agent.Agent_unusable reason ->
+  | Agent.Agent_silent reason ->
     check bool "the reason says no hello came" true (contains ~needle:"no hello" reason)
   | other -> fail (describe_check other)
 

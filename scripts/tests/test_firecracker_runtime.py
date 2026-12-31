@@ -71,6 +71,10 @@ def _fake_agent(relay: socket.socket, store: Path, generation: str) -> None:
         with connection, connection.makefile("rb") as requests:
             if requests.readline() != b"CONNECT 1023\n":
                 continue
+            if (store / "silent").exists():
+                (store / "asked").touch()
+                requests.read(1)
+                continue
             connection.sendall(b"OK 1024\n" + frame(1, b"{}"))
             if requests.read(1) != b"S":
                 continue
@@ -638,6 +642,26 @@ fcntl.flock = notified
         self.give_up("delete", "--force", _GUEST, reached=(self.store / "asked").exists)
         self.run_cli("delete", "--force", _GUEST)
         self.assertTrue(self.ensure(self.request())["fresh"])
+
+    def test_a_vm_whose_agent_says_nothing_is_replaced_and_removed_in_the_time_given(self) -> None:
+        silent, asked = self.store / "silent", self.store / "asked"
+        first = self.ensure(self.request())
+        silent.touch()
+        # Its caller has just waited for it in vain.
+        second = json.loads(self.run_cli(
+            "ensure", "--replace-generation", str(first["generation"]), "--save-within-sec", "0",
+            request=self.request()))[0]
+        self.assertTrue(second["fresh"])
+        self.assertFalse(asked.exists())
+        # A caller that does not know finds out within its limit.
+        ended = self.invoke_cli("delete", "--force", _GUEST, "--save-within-sec", "0.5")
+        self.assertEqual(0, ended.returncode)
+        self.assertIn("work disk was not saved", ended.stderr)
+        self.assertTrue(asked.exists())
+        self.assertEqual([], json.loads(self.run_cli("list")))
+        silent.unlink()
+        self.assertTrue(self.ensure(self.request())["fresh"])
+        self.run_cli("delete", "--force", _GUEST, "--save-within-sec", "nan", status=2)
 
     def test_unreadable_identity_or_missing_volume_cannot_replace_a_guest(self) -> None:
         a = self.ensure(self.request())

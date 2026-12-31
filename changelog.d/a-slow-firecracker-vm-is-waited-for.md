@@ -9,11 +9,21 @@
   Sandboxes page).
 - A plain SSH endpoint that is up and slow no longer fails after its connect
   timeout and 5 seconds.
-- Stopping a Firecracker VM waits for its work disk to be saved as long as the
-  caller waits. It gave up after 10 seconds and stopped the VM anyway.
+- Stopping a Firecracker VM gives it as long to save its work disk as any
+  sandbox has to answer. It gave up after 10 seconds and stopped the VM anyway.
+  A VM that was just found silent is ended at once, without being asked.
+- A GitHub MCP request with a long deadline waits for a VM that has to boot
+  first. The command then gets the time that the boot left.
 - A microVM that MASC boots itself has as long as any other sandbox to come up
   and to say hello. The limits were 30 and 10 seconds, and a guest that missed
   the second was replaced.
+
+### Changed
+
+- A Linux host that runs Firecracker VMs without a worker needs
+  `masc-firecracker` built from the same source as the server. The server now
+  tells it how long a VM may take to save (`--save-within-sec`), which an older
+  file refuses.
 
 ### Added
 

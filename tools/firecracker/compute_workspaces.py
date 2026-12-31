@@ -13,7 +13,8 @@ import time
 from typing import Protocol
 
 from boot_plan import Refusal
-from compute_guest import Cancellation, Cancelled, GuestTransportError, Profile, WorkspaceSyncFailed
+from compute_guest import (Cancellation, Cancelled, GuestHandshakeTimeout, GuestTransportError, Profile,
+                           WorkspaceSyncFailed)
 from workspace_history import History
 
 
@@ -33,7 +34,9 @@ class Backend(Protocol):
         """[starting] ends the wait for a guest's first answer. None for one that has answered."""
         ...
 
-    def release_guest(self, name: str, guest: dict | None, /) -> None: ...
+    def release_guest(self, name: str, guest: dict | None, /, *, save: bool) -> None:
+        """[save] has the guest put what programs wrote since the last command on its disk first."""
+        ...
 
 
 class Budget(Protocol):
@@ -96,6 +99,8 @@ class Allocation:
     tickets: set[str] = field(default_factory=set)
     last_ticket: str | None = None
     terminal: bool = False
+    # The last one to ask the guest got no answer. Do not wait for one again.
+    silent: bool = False
     # Everyone who waits for the guest while it is STARTING.
     callers: list[Cancellation] = field(default_factory=list)
 
@@ -299,11 +304,16 @@ class Workspaces:
     def _release(self, name: str, entry: Allocation, backend: Backend, *, flush: bool):
         # Sync already has its own deadline. Only repeat
         # the generation-pinned teardown if its result was unconfirmed.
-        writeback = (flush_workspace(backend, name, entry.guest)
-                     if flush and entry.guest is not None else Writeback.NOT_REQUIRED)
+        if entry.guest is None or not flush:
+            writeback = Writeback.NOT_REQUIRED
+        elif entry.silent:
+            writeback = Writeback.UNCONFIRMED
+        else:
+            writeback = flush_workspace(backend, name, entry.guest)
         while True:
             try:
-                backend.release_guest(name, entry.guest)
+                # Asking a guest that did not manage to sync only takes as long again.
+                backend.release_guest(name, entry.guest, save=writeback == Writeback.CONFIRMED)
             except (HTTPException, OSError, ValueError):
                 logging.exception("Workspace %s release unconfirmed, retaining capacity", name)
                 with self.changed:
@@ -369,11 +379,13 @@ class Workspaces:
             if entry.guest is None:
                 raise Refusal("workspace launch did not return a guest")
             yield entry.guest
-        except GuestTransportError:
+        except GuestTransportError as error:
             # Retire a broken generation only after any other borrowers leave.
             # A later SSH channel can boot again. Never replay this request.
             with self.changed:
                 if entry.phase == Phase.READY:
+                    # Another borrower can still hear from it before it leaves.
+                    entry.silent = isinstance(error, GuestHandshakeTimeout) and entry.users == 1
                     self._release_ready(entry)
             raise
         finally:

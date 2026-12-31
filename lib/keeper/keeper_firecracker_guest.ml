@@ -194,14 +194,33 @@ let invoke ~timeout_sec ~stdin_content args =
     Error (Printf.sprintf "Firecracker launcher %s: %s" (Process_exit_text.short status) (said ()))
 ;;
 
-type launch = Reconcile | Replace of t
+(* Before a running VM ends, its agent puts what programs wrote since the last
+   command on the work disk. One that was just found silent is not asked. *)
+type last_save = Ask_to_save | Found_silent
+
+(* The launcher waits for that save as long as for any other answer of a
+   sandbox. The rest of its work has [timeout_sec] of its own, so a VM that turns
+   out to be silent does not take the time in which the next one starts. *)
+let ending ~timeout_sec last_save =
+  let save_sec =
+    match last_save with
+    | Ask_to_save -> Env_config_sandbox.Runtime.answer_timeout_sec ()
+    | Found_silent -> 0.
+  in
+  timeout_sec +. save_sec, [ "--save-within-sec"; Printf.sprintf "%g" save_sec ]
+;;
+
+type launch = Reconcile | Replace of t * last_save
 
 let ensure ~timeout_sec ~base_path ~plan ~launch =
   let open Result.Syntax in
-  let args = match launch with
-    | Reconcile -> ["ensure"]
-    | Replace previous -> ["ensure"; "--replace-generation"; previous.generation] in
-  let* response = invoke ~timeout_sec ~stdin_content:(Yojson.Safe.to_string plan) args in
+  let last_save, replaced = match launch with
+    | Reconcile -> Ask_to_save, []
+    | Replace (previous, last_save) ->
+      last_save, ["--replace-generation"; previous.generation] in
+  let timeout_sec, save = ending ~timeout_sec last_save in
+  let* response = invoke ~timeout_sec ~stdin_content:(Yojson.Safe.to_string plan)
+      (["ensure"] @ replaced @ save) in
   let* entries = rows response in
   match entries with
   | [entry] ->
@@ -210,17 +229,18 @@ let ensure ~timeout_sec ~base_path ~plan ~launch =
     (match List.assoc_opt "fresh" row with
      | Some (`Bool fresh) ->
        (match launch with
-        | Replace previous when not fresh || previous.generation = guest.generation ->
+        | Replace (previous, _) when not fresh || previous.generation = guest.generation ->
           invalid "replacement generation"
         | Replace _ | Reconcile -> Ok (guest, fresh))
      | Some _ | None -> invalid "launch outcome")
   | [] | _ :: _ :: _ -> invalid "launch row count"
 ;;
 
-let delete ~timeout_sec ~base_path guest =
+let delete ~timeout_sec ~base_path ~last_save guest =
   let open Result.Syntax in
-  let* _ = invoke ~timeout_sec ~stdin_content:""
-      (["delete"; "--force"] @ workspace_args base_path
+  let ending_sec, save = ending ~timeout_sec last_save in
+  let* _ = invoke ~timeout_sec:ending_sec ~stdin_content:""
+      (["delete"; "--force"] @ save @ workspace_args base_path
        @ ["--keeper"; guest.keeper_name; "--owner-pid"; string_of_int (Unix.getpid ()); "--generation"; guest.generation; guest.name]) in
   let* remaining = current ~timeout_sec ~base_path ~keeper_name:guest.keeper_name in
   match remaining with

@@ -49,7 +49,8 @@ let ask connections ~sessions =
       let has_session = ref false in
       let outcome =
         Ssh.run lease ~command ~ready_line:Keeper_sandbox_remote.ready_line
-          ~ready_within_sec:within_sec ~timeout_sec:within_sec ~request
+          ~ready_within_sec:within_sec
+          ~request:(fun () -> Ok { Ssh.text = request; timeout_sec = within_sec })
           ~on_request_write:(fun () ->
             has_session := true;
             answered ();

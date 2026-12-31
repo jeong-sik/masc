@@ -72,6 +72,7 @@ let publishes_agent ~base_path ~guest_name (facts : Plan.facts) =
 type agent_check =
   | Agent_answered
   | Agent_refused of Keeper_guest_socket.refusal
+  | Agent_silent of string
   | Agent_unusable of string
   | Check_unavailable of string
 
@@ -79,7 +80,7 @@ let agent_check_message = function
   | Agent_answered -> "the agent answered"
   | Agent_refused refusal ->
     "its hello was refused: " ^ Keeper_guest_socket.refusal_to_string refusal
-  | Agent_unusable detail | Check_unavailable detail -> detail
+  | Agent_silent detail | Agent_unusable detail | Check_unavailable detail -> detail
 ;;
 
 let check connection ~host_socket ~expected ~connect_budget_sec ~budget_sec =
@@ -97,7 +98,7 @@ let check connection ~host_socket ~expected ~connect_budget_sec ~budget_sec =
      | Keeper_guest_socket.Exited { code; _ } ->
        Agent_unusable (Printf.sprintf "the shim's probe exited %d" code)
      | Keeper_guest_socket.Not_sent (Keeper_guest_socket.Unreachable { attempts; last }) ->
-       Agent_unusable
+       Agent_silent
          (Printf.sprintf "no hello over %d connections: %s" attempts last)
      | Keeper_guest_socket.Not_sent (Keeper_guest_socket.Refused refusal) ->
        Agent_refused refusal
@@ -107,7 +108,7 @@ let check connection ~host_socket ~expected ~connect_budget_sec ~budget_sec =
        Check_unavailable
          (Printf.sprintf "the check's budget is not finite and positive (connect %g, whole %g)"
             connect_budget_sec budget_sec)
-     | Keeper_guest_socket.Timed_out _ -> Agent_unusable "the probe ran out of time"
+     | Keeper_guest_socket.Timed_out _ -> Agent_silent "the probe ran out of time"
      | Keeper_guest_socket.Broken { reason; _ } -> Agent_unusable reason)
 ;;
 

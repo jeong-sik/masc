@@ -702,6 +702,7 @@ class WorkspaceFixture(Fixture):
         self.flush_error = False
         self.can_answer = Event()
         self.can_answer.set()
+        self.saves = {}
 
     def sync_guest(self, guest, *, starting):
         if starting is not None:
@@ -719,7 +720,8 @@ class WorkspaceFixture(Fixture):
         self.generations.append((name, profile.work_size))
         return {"generation": str(len(self.generations)), "vsock": self.path}
 
-    def release_guest(self, name, guest):
+    def release_guest(self, name, guest, *, save):
+        self.saves[name] = save
         self.release(name, guest, preserve_work=True)
 
 
@@ -916,7 +918,7 @@ class WorkspaceTest(unittest.TestCase):
             raise GuestHandshakeTimeout("agent never answered")
 
         with (self.assertLogs(level="WARNING"),
-              mock.patch.object(workspace_ssh, "with_guest", side_effect=GuestHandshakeTimeout("no hello")),
+              mock.patch.object(workspace_ssh, "with_guest", side_effect=GuestTransportError("broke off")),
               mock.patch.object(self.backend, "sync_guest", side_effect=stalled) as sync):
             client = self.request("alpha")
             self.assertTrue(self.backend.flush_started.wait(3))
@@ -925,7 +927,35 @@ class WorkspaceTest(unittest.TestCase):
             gate.set()
             until(lambda: self.capacity() == (2, 1024))
         sync.assert_called_once()
-        self.assertTrue(self.backend.released["alpha"])
+        # It did not manage the sync, so it is not asked for another save.
+        self.assertEqual(self.backend.saves, {"alpha": False})
+
+    def test_a_guest_just_found_silent_ends_without_being_asked_again(self):
+        self.guest()
+        self.backend.can_start.set()
+        first = self.request("alpha")
+        self.borrow(first)
+        silent = mock.patch.object(workspace_ssh, "with_guest", side_effect=GuestHandshakeTimeout("no hello"))
+        with self.assertLogs(level="WARNING"), silent:
+            # The other borrower can still have heard from it.
+            self.assertEqual(self.request("alpha").recv(1), b"")
+            self.assertNotIn("alpha", self.backend.saves)
+            first.close()
+            until(lambda: self.capacity() == (2, 1024))
+        self.assertTrue(self.backend.flush_started.is_set())
+        self.assertEqual(self.backend.saves, {"alpha": True})
+
+        self.backend.flush_started.clear()
+        last = self.request("alpha")
+        self.borrow(last)
+        last.close()
+        until(lambda: self.jobs.workspaces.allocations["alpha"].idle is not None)
+        with self.assertLogs(level="WARNING") as messages, silent:
+            self.assertEqual(self.request("alpha").recv(1), b"")
+            until(lambda: self.capacity() == (2, 1024))
+            until(lambda: any(getattr(log, "writeback", None) == Writeback.UNCONFIRMED for log in messages.records))
+        self.assertFalse(self.backend.flush_started.is_set())
+        self.assertEqual(self.backend.saves, {"alpha": False})
 
     def test_a_guest_that_never_answers_is_given_up_when_its_client_leaves(self):
         self.guest()
@@ -937,7 +967,7 @@ class WorkspaceTest(unittest.TestCase):
         with self.assertLogs(level="WARNING"):
             client.close()
             until(lambda: self.capacity() == (2, 1024))
-        self.assertTrue(self.backend.released["alpha"])
+        self.assertEqual(self.backend.saves, {"alpha": False})
         self.assertFalse(self.backend.flush_started.is_set())
         self.backend.can_answer.set()
         self.borrow(self.request("alpha"))
@@ -1323,7 +1353,7 @@ class WorkspaceRecoveryTest(unittest.TestCase):
         self.assertEqual(jobs.free_resources(), (0, 128))
         backend.flush_gate.set()
         until(lambda: jobs.free_resources() == (1, 512))
-        old.release_guest.assert_any_call("removed", running)
+        old.release_guest.assert_any_call("removed", running, save=True)
         self.assertTrue(backend.released["removed"])
         backend.completed[job["job_id"]] = True
 

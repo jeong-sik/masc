@@ -1,0 +1,16 @@
+/* Ink on paper. News is written with a full brush, and what was read has dried. */
+:root[data-dashboard-look="ink"] .cf-view {
+  --cf-face: 48px;
+
+  & .md-master { background: linear-gradient(var(--bg-1) 55%, color-mix(in oklab, var(--bg-1) 84%, transparent)), var(--look-panorama) center bottom / auto 46% no-repeat, var(--bg-1); }
+  & .cf-post { gap: var(--sp-5); padding: var(--sp-5) var(--sp-5) var(--sp-6); border-bottom: 0; }
+  & .cf-post::after { content: ""; position: absolute; inset: auto 18% 0; height: 7px; background: url('./ink-stroke.svg?no-inline') center / 100% 100% no-repeat; opacity: 0.22; }
+  & .cf-post > .kb-root::before { content: ""; position: absolute; z-index: -1; inset: -17px; background: url('./ink-ring.svg?no-inline') center / contain no-repeat; opacity: 0.3; }
+  & .cf-post[data-news="true"] > .kb-root::before { opacity: 1; }
+  & .cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { border: 0; }
+  & .cf-name, & .cf-bar h1, & .cf-head h2 { font-family: var(--look-heading); font-size: 1.32em; font-weight: 400; }
+  & .cf-subjects { border: 0; border-inline-start: 3px solid var(--line-2); background: none; }
+  & .cf-line { color: var(--fg-1); padding-inline: var(--sp-5); }
+  & .cf-line::before { content: none; }
+  & .cf-line::after { height: 34px; border: 0; background: url('./ink-seal.svg?no-inline') right center / 34px 34px no-repeat, url('./ink-stroke.svg?no-inline') left center / calc(100% - 46px) 11px no-repeat; }
+}

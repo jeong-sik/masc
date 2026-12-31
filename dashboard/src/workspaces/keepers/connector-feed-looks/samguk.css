@@ -1,0 +1,16 @@
+/* A banner on a pole for each post. It has its colours while there is news. */
+:root[data-dashboard-look="samguk"] .cf-view {
+  --cf-face: 40px;
+
+  & .cf-post { grid-template-columns: 72px minmax(0, 1fr); padding-block: var(--sp-5); border-bottom: 4px solid var(--bg-0); }
+  & .cf-post::before { content: ""; position: absolute; z-index: -2; inset: var(--sp-3) auto 0 var(--sp-4); width: 6px; background: linear-gradient(90deg, oklch(0.640 0.080 62) 0 2px, oklch(0.460 0.070 55) 2px); }
+  & .cf-post > .kb-root { margin: 12px 0 28px 18px; }
+  & .cf-post > .kb-root::before { content: ""; position: absolute; z-index: -1; inset: -12px -12px auto; height: 76px; background: url('./samguk-banner-grey.svg?no-inline') center top / 64px 76px no-repeat; }
+  & .cf-post[data-news="true"] > .kb-root::before { background-image: url('./samguk-banner.svg?no-inline'); }
+  & .cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { border: 0; border-radius: 0; }
+  & .cf-name { font-family: var(--look-heading); font-size: var(--fs-13); }
+  & .cf-post[data-news="true"] .cf-name { color: var(--cta-bg); }
+  & .cf-subjects { border: 0; border-radius: 0; background: var(--bg-3); box-shadow: 0 -4px var(--bg-4), 0 4px var(--bg-0); }
+  & .cf-line { justify-content: center; align-items: start; min-height: 80px; padding-block: var(--sp-3) 0; background: url('./samguk-wall.svg?no-inline') left bottom / 64px 36px repeat-x; color: var(--cta-bg); }
+  & .cf-line::before, & .cf-line::after { content: none; }
+}

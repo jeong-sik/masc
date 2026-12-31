@@ -1,0 +1,33 @@
+/* A moon behind each Keeper. It wanes over the day after the post was written. */
+:root[data-dashboard-look="dusk"] .cf-view {
+  --cf-face: 48px;
+  --feed-ground: oklch(0.250 0.042 267);
+
+  & .md-master { background: linear-gradient(var(--feed-ground) 55%, oklch(0.320 0.060 330)); }
+  & .cf-post { gap: var(--sp-5); padding: var(--sp-5); border-bottom: 1px solid oklch(0.400 0.050 290 / 0.6); }
+  & .cf-post[data-news="true"]::before {
+    content: "";
+    position: absolute;
+    z-index: -2;
+    inset: 0;
+    background: radial-gradient(420px 260px at 48px 72px, oklch(0.560 0.110 45 / 0.42), transparent 75%);
+    mask-image: linear-gradient(transparent, black 64px calc(100% - 64px), transparent);
+    pointer-events: none;
+  }
+  & .cf-post > .kb-root::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: -10px;
+    border-radius: 50%;
+    background:
+      radial-gradient(circle 34px at calc(210% - 146% * var(--cf-day-gone)) 50%, var(--feed-ground) 97%, transparent),
+      radial-gradient(circle at 35% 35%, oklch(0.970 0.030 90), oklch(0.880 0.070 75));
+  }
+  & .cf-post:not([data-news="true"]) > .kb-root::before { opacity: 0.55; }
+  & .cf-post[data-news="true"] > .kb-root::before { box-shadow: 0 0 30px oklch(0.880 0.090 70 / 0.55); }
+  & .cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { border: 2px solid var(--feed-ground); }
+  & .cf-subjects { border-color: transparent; background: oklch(0.310 0.052 272); }
+  & .cf-line { justify-content: center; align-items: start; min-height: 92px; padding-block: var(--sp-4) 0; background: url('./dusk-water.svg?no-inline') center calc(100% - 8px) / 92% 40px no-repeat; color: oklch(0.890 0.080 62); }
+  & .cf-line::before, & .cf-line::after { content: none; }
+}

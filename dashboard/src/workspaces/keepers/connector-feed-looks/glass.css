@@ -1,0 +1,28 @@
+/* Panes in lead, each in the colour of its Keeper. Light comes through the
+   ones that have news; a pane that was read is dark glass. */
+:root[data-dashboard-look="glass"] .cf-view {
+  --cf-face: 44px;
+  --feed-lead: oklch(0.130 0.022 305);
+
+  & .cf-post {
+    grid-template-columns: 60px minmax(0, 1fr);
+    margin: var(--sp-3) var(--sp-4) 0;
+    border: 3px solid var(--feed-lead);
+    border-radius: var(--radius-lg);
+    background: var(--bg-2);
+    box-shadow: 0 0 0 1px var(--line-2), inset 0 1px oklch(1 0 0 / 0.10);
+  }
+  & .cf-post[data-news="true"] {
+    background:
+      linear-gradient(112deg, transparent 32%, oklch(1 0 0 / 0.06) 40% 47%, transparent 55% 62%, oklch(1 0 0 / 0.04) 66% 70%, transparent 76%),
+      linear-gradient(112deg, color-mix(in oklab, var(--feed-tint) 31%, var(--bg-1)), color-mix(in oklab, var(--feed-tint) 15%, var(--bg-1)) 75%);
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--feed-tint) 60%, transparent), 0 6px 26px color-mix(in oklab, var(--feed-tint) 32%, transparent);
+  }
+  & .cf-post > .kb-root { margin: 12px 0 0 6px; }
+  & .cf-post > .kb-root::before { content: ""; position: absolute; z-index: -1; inset: -18px; background: url('./glass-rose.svg?no-inline') center / contain no-repeat; }
+  & .cf-post:not([data-news="true"]) > .kb-root::before { filter: brightness(0.5) saturate(0.55); }
+  & .cf-name { font-family: var(--look-heading); font-size: 1.15em; }
+  & .cf-subjects { border-color: var(--feed-lead); background: oklch(0.150 0.030 300 / 0.55); }
+  & .cf-line { padding-block: var(--sp-5) var(--sp-3); }
+  & .cf-line::before, & .cf-line::after { height: 28px; border: 2px solid var(--feed-lead); background: url('./glass-band.svg?no-inline') center / 160px 28px repeat-x; }
+}

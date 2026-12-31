@@ -1,0 +1,24 @@
+/* Pieces of silk sewn together, each in the colour of its Keeper. */
+:root[data-dashboard-look="stitch"] .cf-view {
+  --cf-face: 48px;
+
+  & .md-master { background: var(--bg-0); }
+  & .cf-post {
+    --feed-cloth: color-mix(in oklab, var(--bg-3) 70%, var(--bg-1));
+    --feed-thread: var(--line-3);
+    margin: var(--sp-1) var(--sp-1) 0;
+    padding: var(--sp-5) var(--sp-5) var(--sp-5);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: linear-gradient(118deg, oklch(1 0 0 / 0.05), transparent 38% 62%, oklch(1 0 0 / 0.04)), var(--feed-cloth);
+  }
+  & .cf-post[data-news="true"] { --feed-cloth: color-mix(in oklab, var(--feed-tint) 36%, oklch(0.200 0.040 300)); --feed-thread: var(--cta-bg); }
+  & .cf-post::before { content: ""; position: absolute; inset: 6px; border: 2px dashed var(--feed-thread); border-radius: var(--radius-xs); pointer-events: none; }
+  & .cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { box-sizing: border-box; border: 4px solid oklch(0.740 0.090 72); box-shadow: 0 0 0 2px oklch(0.480 0.080 60), 0 3px 7px oklch(0.12 0.03 300 / 0.6); }
+  & .cf-post:not([data-news="true"]) > .kb-root :is(.kb-portrait, .kb-sigil) { border-color: oklch(0.560 0.040 72); }
+  & .cf-name { font-family: var(--look-heading); font-weight: 400; font-size: 1.12em; }
+  & .cf-subjects { border-color: transparent; background: oklch(0.170 0.030 300 / 0.5); }
+  & .cf-line { color: var(--fg-1); padding-block: var(--sp-4); }
+  & .cf-line::before { border-top: 3px dashed oklch(0.660 0.180 27); }
+  & .cf-line::after { flex: none; width: 84px; height: 20px; border: 0; margin-inline-start: calc(-1 * var(--sp-2)); background: url('./stitch-needle.svg?no-inline') center / contain no-repeat; }
+}

@@ -76,7 +76,8 @@ SDK 메서드가 아니라 MASC가 만든 단계다.
 - `milliseconds`를 500보다 짧게 주면 그 시간만큼만 조용해도 된다.
 - `milliseconds`가 지나도 움직이면 멈추지 않고 다음 단계로 간다. 영수증은 `quiet: false`이고
   `still`에 무엇이 움직이고 있었는지 적혀 있다.
-- canvas·video와 다른 출처 iframe 안의 움직임은 보지 못한다.
+- canvas·video와 다른 출처 iframe 안의 움직임은 보지 못한다. 그런 화면은 `screenshot`을 찍어 보고,
+  아직 바뀌는 중이면 다음 workflow에서 다시 찍어 비교한다.
 - 끝없이 도는 애니메이션은 세지 않는다. 스피너가 사라지기를 기다릴 때는 `waitForSelector`에
   `state: "hidden"`을 준다.
 - 서버가 답을 한참 미루는 요청(long polling)이 있는 화면은 늘 끝까지 기다린다. 그런 화면에서는 나타날 요소를
@@ -150,7 +151,8 @@ subtree에만 같은 Page에서 관측한 현재 `root` ref를 넣고, subtree�
 네트워크 요청은 BrowserRead `mode=network`로 읽는다. 이동하거나 누른 뒤 읽거나 찍기 전에는
 `waitForQuiet`, 앱 준비 확인에는 상태 대기 메서드를 쓴다. 입력을 멈추고 몇 초 뒤에 저장하는 화면처럼
 페이지가 시간을 재는 일은 그동안 조용해 보인다. `waitForSelector`나 `waitForFunction`으로
-「저장됨」 같은 결과를 기다린다.
+「저장됨」 같은 결과를 기다린다. 그 말이 입력하기 전부터 떠 있었으면 옛것을 보고 바로 넘어간다. 그때는
+「저장 중」이 나타난 것을 먼저 기다리거나, 바뀐 저장 시각이나 값을 `waitForFunction`으로 확인한다.
 
 `expectedUrl`은 실행을 시작할 때만 검사한다. 이후 이동이 일어나면 native wait로
 목적지·요소·로드 상태를 기다린다. 마지막에는 native snapshot이 돌아온다.

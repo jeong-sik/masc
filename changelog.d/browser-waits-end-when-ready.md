@@ -11,5 +11,5 @@
 - Settle the tool approvals that wait for Codex and ACP Keepers that are given
   `masc_browser_interact` before the upgrade. Its description changed, and a
   conversation that waits for an approval cannot be resumed after that.
-- A Keeper whose own instructions name `waitForTimeout` is refused at that step.
-  Take the name out of them.
+- A workflow that names `waitForTimeout` is refused as a whole, before its first
+  step runs. Take the name out of the instructions of your Keepers.

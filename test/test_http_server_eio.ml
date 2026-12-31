@@ -537,7 +537,7 @@ let conditional_body = {|{"keepers":[],"generated_at":1.0}|}
 
 let tag_of body =
   match
-    Response.json_conditional ~status:`OK ~meth:`GET ~if_none_match:None ~body
+    Response.json_conditional ~status:`OK ~meth:`GET ~if_none_match:None body
   with
   | Response.Tagged etag -> etag
   | Response.Untagged -> Alcotest.fail "a 200 GET should carry a tag"
@@ -558,7 +558,7 @@ let test_json_conditional_matching_tag_is_not_modified () =
     "a client presenting the current tag is told nothing changed"
     "not_modified"
     (Response.json_conditional ~status:`OK ~meth:`GET
-       ~if_none_match:(Some etag) ~body:conditional_body)
+       ~if_none_match:(Some etag) conditional_body)
 
 let test_json_conditional_stale_tag_sends_the_body () =
   let stale = tag_of {|{"keepers":[],"generated_at":0.0}|} in
@@ -566,7 +566,7 @@ let test_json_conditional_stale_tag_sends_the_body () =
     "a tag from an older body does not suppress the new one"
     "tagged"
     (Response.json_conditional ~status:`OK ~meth:`GET
-       ~if_none_match:(Some stale) ~body:conditional_body)
+       ~if_none_match:(Some stale) conditional_body)
 
 (* If-None-Match compares weakly (RFC 9110 section 13.1.2): the W/ prefix on
    either side does not decide a match, the opaque part does. *)
@@ -589,7 +589,7 @@ let test_json_conditional_absent_header_sends_the_body () =
     "a client that claims no copy always receives the body"
     "tagged"
     (Response.json_conditional ~status:`OK ~meth:`GET ~if_none_match:None
-       ~body:conditional_body)
+       conditional_body)
 
 (* A tag on an error would invite a client to revalidate it and be told the
    failure is unchanged, so failures carry none — even if the client happens
@@ -602,7 +602,7 @@ let test_json_conditional_error_status_carries_no_tag () =
         "an unsuccessful response carries no validator"
         "untagged"
         (Response.json_conditional ~status ~meth:`GET
-           ~if_none_match:(Some etag) ~body:conditional_body))
+           ~if_none_match:(Some etag) conditional_body))
     [ `Bad_request; `Not_found; `Internal_server_error; `Accepted ]
 
 (* Mutations answer with the result of the mutation. Tagging one would let a
@@ -615,7 +615,7 @@ let test_json_conditional_unsafe_method_carries_no_tag () =
         "an unsafe method carries no validator"
         "untagged"
         (Response.json_conditional ~status:`OK ~meth
-           ~if_none_match:(Some etag) ~body:conditional_body))
+           ~if_none_match:(Some etag) conditional_body))
     [ `POST; `PUT; `DELETE ]
 
 let test_json_conditional_tag_is_weak_and_body_derived () =
@@ -774,6 +774,108 @@ let test_json_response_matching_tag_sends_no_body () =
     (List.exists
        (fun line -> String.equal (String.trim line) conditional_body)
        (String.split_on_char '\n' response))
+;;
+
+let response_headers response name =
+  let field = String.lowercase_ascii name ^ ":" in
+  String.split_on_char '\n' response
+  |> List.filter_map (fun line ->
+       let line = String.trim line in
+       if String.starts_with ~prefix:field (String.lowercase_ascii line)
+       then
+         Some
+           (String.trim
+              (String.sub
+                 line
+                 (String.length field)
+                 (String.length line - String.length field)))
+       else None)
+;;
+
+let test_caller_scoped_json_etag_isolates_callers_and_permission_revisions () =
+  let scope_a_r1 = "human:acct-a\000session:s1\000admin\000not_pat\000unnarrowed\000head:10:aaa" in
+  let scope_a_r2 = "human:acct-a\000session:s1\000worker\000not_pat\000unnarrowed\000head:11:bbb" in
+  let scope_b_r1 = "human:acct-b\000session:s2\000admin\000not_pat\000unnarrowed\000head:10:aaa" in
+  let serve_scoped ?if_none_match ?(extra_headers = []) scope =
+    serve_json_over_wire
+      ?if_none_match
+      ~respond:(fun ~request body reqd ->
+        Response.with_caller_cache_scope scope (fun () ->
+          Response.json ~extra_headers ~request body reqd))
+      conditional_body
+  in
+  let resp_a1 = serve_scoped scope_a_r1 in
+  Alcotest.(check string) "account A gets 200" "HTTP/1.1 200 OK" (response_status_line resp_a1);
+  Alcotest.(check (option string))
+    "authenticated JSON emits private, no-cache"
+    (Some "private, no-cache")
+    (response_header resp_a1 "cache-control");
+  Alcotest.(check bool)
+    "authenticated JSON varies on Cookie and Authorization"
+    true
+    (List.mem "Cookie, Authorization" (response_headers resp_a1 "vary"));
+  let etag_a1 =
+    match response_header resp_a1 "etag" with
+    | Some tag -> tag
+    | None -> Alcotest.fail "expected scoped ETag for account A"
+  in
+  Alcotest.(check bool)
+    "scoped ETag differs from unscoped body ETag"
+    false
+    (String.equal etag_a1 (tag_of conditional_body));
+  (* Same account & same permission revision revalidates cleanly to 304. *)
+  let resp_a1_304 = serve_scoped ~if_none_match:etag_a1 scope_a_r1 in
+  Alcotest.(check string)
+    "same caller & revision gets 304"
+    "HTTP/1.1 304 Not Modified"
+    (response_status_line resp_a1_304);
+  Alcotest.(check (option string))
+    "304 retains private, no-cache"
+    (Some "private, no-cache")
+    (response_header resp_a1_304 "cache-control");
+  Alcotest.(check bool)
+    "304 retains Vary: Cookie, Authorization"
+    true
+    (List.mem "Cookie, Authorization" (response_headers resp_a1_304 "vary"));
+  (* Account B presenting Account A's ETag for identical body MUST get 200, never 304. *)
+  let resp_b_cross = serve_scoped ~if_none_match:etag_a1 scope_b_r1 in
+  Alcotest.(check string)
+    "different account cannot hit 304 with account A ETag"
+    "HTTP/1.1 200 OK"
+    (response_status_line resp_b_cross);
+  let etag_b1 = response_header resp_b_cross "etag" in
+  Alcotest.(check bool)
+    "account B receives a distinct ETag for identical body"
+    false
+    (Option.equal String.equal (Some etag_a1) etag_b1);
+  (* Same account after role/permission revision bump MUST get 200, never 304. *)
+  let resp_a_demoted = serve_scoped ~if_none_match:etag_a1 scope_a_r2 in
+  Alcotest.(check string)
+    "permission/role revision bump invalidates prior ETag"
+    "HTTP/1.1 200 OK"
+    (response_status_line resp_a_demoted);
+  Alcotest.(check bool)
+    "revised permission receives distinct ETag"
+    false
+    (Option.equal String.equal (Some etag_a1) (response_header resp_a_demoted "etag"));
+  (* Explicit private, no-store is preserved without duplicate cache-control or vary. *)
+  let resp_no_store =
+    serve_scoped
+      ~extra_headers:
+        [ ("cache-control", "private, no-store"); ("vary", "Cookie, Authorization") ]
+      scope_a_r1
+  in
+  Alcotest.(check (list string))
+    "explicit cache-control is not duplicated"
+    [ "private, no-store" ]
+    (response_headers resp_no_store "cache-control");
+  Alcotest.(check int)
+    "explicit credential Vary is not duplicated"
+    1
+    (List.length
+       (List.filter
+          (String.equal "Cookie, Authorization")
+          (response_headers resp_no_store "vary")))
 ;;
 
 let test_json_lazy_matching_tag_skips_body_evaluation () =
@@ -1256,6 +1358,9 @@ let response_tests =
   ; ( "a matching tag sends no body"
     , `Quick
     , test_json_response_matching_tag_sends_no_body )
+  ; ( "caller-scoped JSON ETag isolates callers and permission revisions"
+    , `Quick
+    , test_caller_scoped_json_etag_isolates_callers_and_permission_revisions )
   ]
 ;;
 

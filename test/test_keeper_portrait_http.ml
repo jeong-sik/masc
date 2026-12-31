@@ -1526,7 +1526,7 @@ beanie = %d
     check bool "mismatch publishes no PNG" false (String.starts_with ~prefix:png_signature refused.body);
     let bound = get ~router ~headers:reader (bound_path ~size:"96" expected keeper) in
     check int "matching equipment publishes current B" 200 bound.status;
-    check string "equipment-bound portrait revalidates" "no-cache" (header bound "cache-control");
+    check string "equipment-bound portrait revalidates" "private, no-cache" (header bound "cache-control");
     check string "equipment-bound portrait varies on credentials" "Cookie, Authorization" (header bound "vary");
     check string "bound and unbound B share actual PNG"
       (get ~router ~headers:reader (path ~size:"96" keeper)).body bound.body;

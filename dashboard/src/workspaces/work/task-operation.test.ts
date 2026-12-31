@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { mutationOutbox } from '../../core/mutation-outbox'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { cancelTask, linkGoal, submitVerdict, taskWriteFailure } from './task-operation'
 
@@ -10,11 +11,13 @@ const answer = { ...task, verification_id: 'v2', verdict: 'reject', noop: false 
 
 beforeEach(() => {
   resetAuthStateForTests()
+  mutationOutbox.clearAll()
   authSession.value = makeSignedInSession({ role: 'admin' })
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  mutationOutbox.clearAll()
   resetAuthStateForTests()
 })
 
@@ -30,6 +33,7 @@ it('binds a verdict to the reviewed submission and does not retry a contradictor
     { ...answer, verification_id: 'v1' }, { ...answer, task_id: 'b' }, { ...answer, verdict: 'approve' },
     { ...answer, noop: true }, { ...answer, noop: 'false' },
   ]) {
+    mutationOutbox.clearAll()
     const post = reply(body)
     const result = await submitVerdict('a', 'v2', 'reject', 'check units')
     expect(result.ok).toBe(false)
@@ -39,6 +43,7 @@ it('binds a verdict to the reviewed submission and does not retry a contradictor
     }
     expect(post).toHaveBeenCalledTimes(1)
   }
+  mutationOutbox.clearAll()
   const post = reply(answer)
   expect(await submitVerdict('a', 'v2', 'reject', 'check units')).toEqual({ ok: true, value: 'reject' })
   expect(JSON.parse(String(post.mock.calls[0]?.[1]?.body))).toEqual({
@@ -56,6 +61,7 @@ it('keeps the workspace precondition and distinguishes a cancellation from a no-
     task_id: 'a', expected_workspace: workspace, reason: 'duplicate',
   })
   for (const body of [cancel, answer, { ...cancel, noop: 0 }, { ...cancel, task_id: 'b', noop: false }]) {
+    mutationOutbox.clearAll()
     reply(body)
     expect((await cancelTask('a', '', workspace)).ok).toBe(false)
   }

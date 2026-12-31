@@ -29,6 +29,7 @@ type request_handler =
 (** Simple response helpers *)
 module Response = struct
   let scoped_headers_key : (string * string) list Eio.Fiber.key = Eio.Fiber.create_key ()
+  let caller_cache_scope_key : string Eio.Fiber.key = Eio.Fiber.create_key ()
 
   let with_scoped_headers headers send =
     Eio.Fiber.with_binding scoped_headers_key headers send
@@ -37,6 +38,13 @@ module Response = struct
     (* Offline response preparation has no request fiber or admitted headers. *)
     try match Eio.Fiber.get scoped_headers_key with Some headers -> headers | None -> []
     with Effect.Unhandled _ -> []
+
+  let with_caller_cache_scope scope send =
+    Eio.Fiber.with_binding caller_cache_scope_key scope send
+
+  let caller_cache_scope () =
+    try Eio.Fiber.get caller_cache_scope_key
+    with Effect.Unhandled _ -> None
 
   let text_plain_content_type = "text/plain; charset=utf-8"
   let html_content_type = "text/html; charset=utf-8"
@@ -129,8 +137,45 @@ module Response = struct
 
   (* Store the response but revalidate before every use. Without this a cache
      is free to invent a freshness lifetime for a 200 that carries a validator
-     and serve keeper state that has moved on. *)
+     and serve keeper state that has moved on. Authenticated requests add
+     [private] so shared caches never store or revalidate caller-scoped data. *)
   let json_revalidate_cache_control = "no-cache"
+  let private_json_revalidate_cache_control = "private, no-cache"
+  let credential_vary_header = ("vary", "Cookie, Authorization")
+
+  let resolve_caller_scope = function
+    | Some _ as explicit -> explicit
+    | None -> caller_cache_scope ()
+
+  let effective_json_revalidate_cache_control ?caller_scope () =
+    match resolve_caller_scope caller_scope with
+    | Some _ -> private_json_revalidate_cache_control
+    | None -> json_revalidate_cache_control
+
+  let caller_vary_headers ?caller_scope () =
+    match resolve_caller_scope caller_scope with
+    | Some _ -> [ credential_vary_header ]
+    | None -> []
+
+  let has_header_ci ~name headers =
+    let wanted = String.lowercase_ascii name in
+    List.exists (fun (k, _) -> String.equal (String.lowercase_ascii k) wanted) headers
+
+  let has_credential_vary headers =
+    let has_cookie = ref false in
+    let has_auth = ref false in
+    List.iter
+      (fun (k, v) ->
+        if String.equal (String.lowercase_ascii k) "vary" then
+          List.iter
+            (fun token ->
+              match String.lowercase_ascii (String.trim token) with
+              | "cookie" -> has_cookie := true
+              | "authorization" -> has_auth := true
+              | _ -> ())
+            (String.split_on_char ',' v))
+      headers;
+    !has_cookie && !has_auth
 
   (* What a request gets, decided before any socket work. Kept as a closed
      variant and a pure function so every combination of method, status, and
@@ -151,6 +196,16 @@ module Response = struct
     then String.sub tag 2 (String.length tag - 2)
     else tag
 
+  let scope_etag ?caller_scope etag =
+    match resolve_caller_scope caller_scope with
+    | None -> etag
+    | Some scope -> etag_of_body (scope ^ "\000" ^ etag)
+
+  let scope_weak_etag ?caller_scope etag =
+    match resolve_caller_scope caller_scope with
+    | None -> etag
+    | Some scope -> weak_etag_value (scope ^ "\000" ^ opaque_tag etag)
+
   (* If-None-Match uses the weak comparison (RFC 9110 section 13.1.2): two
      tags match when their opaque parts are equal, whichever of them carries
      [W/]. A proxy that weakens a strong tag still gets its 304. *)
@@ -162,17 +217,44 @@ module Response = struct
          (fun tag -> String.equal (opaque_tag tag) wanted)
          (String.split_on_char ',' client_tag)
 
-  let json_conditional ~status ~(meth : Httpun.Method.t) ~if_none_match ~body =
+  let weak_request_holds_tag ?caller_scope ~etag (request : Httpun.Request.t) =
+    let safe_read = match request.Httpun.Request.meth with `GET | `HEAD -> true | _ -> false in
+    if not safe_read then false
+    else
+      match Httpun.Headers.get request.headers "if-none-match" with
+      | None -> false
+      | Some client_tag ->
+        let scoped = scope_weak_etag ?caller_scope etag in
+        client_tag_matches ~etag:scoped ~client_tag
+
+  let validator_headers_for ~caller_scope ~extra_headers ~etag_value =
+    let cache_control_headers =
+      if has_header_ci ~name:"cache-control" extra_headers then []
+      else [ ("cache-control", effective_json_revalidate_cache_control ?caller_scope ()) ]
+    in
+    let vary_headers =
+      if has_credential_vary extra_headers then []
+      else caller_vary_headers ?caller_scope ()
+    in
+    ("etag", etag_value) :: (cache_control_headers @ vary_headers)
+
+  let json_conditional ?caller_scope ?etag ~status ~(meth : Httpun.Method.t) ~if_none_match body =
     let safe_read = match meth with `GET | `HEAD -> true | _ -> false in
     if not (safe_read && status = `OK) then Untagged
     else
-      let etag_value = weak_etag_value body in
+      let raw_etag =
+        match etag with
+        | Some etag_value -> etag_value
+        | None -> weak_etag_value body
+      in
+      let etag_value = scope_weak_etag ?caller_scope raw_etag in
       match if_none_match with
       | Some client_tag when client_tag_matches ~etag:etag_value ~client_tag ->
         Not_modified etag_value
       | Some _ | None -> Tagged etag_value
 
-  let prepare_json ?(status = `OK) ?(compress = true) ?(extra_headers = []) ~(request : Httpun.Request.t) ?etag body =
+  let prepare_json ?(status = `OK) ?(compress = true) ?(extra_headers = []) ?caller_scope ~(request : Httpun.Request.t) ?etag body =
+    let caller_scope = resolve_caller_scope caller_scope in
     let send ~validator_headers =
       let final_body, compression_headers =
         Http_response_payload.compress_body_on_cpu
@@ -186,53 +268,37 @@ module Response = struct
            ~content_type:json_content_type status final_body), final_body
     in
     let outcome =
-      match etag with
-      | Some etag_value ->
-        let safe_read = match request.Httpun.Request.meth with `GET | `HEAD -> true | _ -> false in
-        if not (safe_read && status = `OK) then Untagged
-        else
-          let if_none_match =
-            Httpun.Headers.get request.Httpun.Request.headers "if-none-match"
-          in
-          (match if_none_match with
-          | Some client_tag when client_tag_matches ~etag:etag_value ~client_tag ->
-            Not_modified etag_value
-          | Some _ | None -> Tagged etag_value)
-      | None ->
-        json_conditional
-          ~status
-          ~meth:request.Httpun.Request.meth
-          ~if_none_match:
-            (Httpun.Headers.get request.Httpun.Request.headers "if-none-match")
-          ~body
+      json_conditional
+        ?caller_scope
+        ?etag
+        ~status
+        ~meth:request.Httpun.Request.meth
+        ~if_none_match:(Httpun.Headers.get request.Httpun.Request.headers "if-none-match")
+        body
     in
     match outcome with
     | Untagged -> send ~validator_headers:[]
     | Tagged etag_value ->
-      send
-        ~validator_headers:
-          [ ("etag", etag_value); ("cache-control", json_revalidate_cache_control) ]
+      send ~validator_headers:(validator_headers_for ~caller_scope ~extra_headers ~etag_value)
     | Not_modified etag_value ->
       (* The body is not compressed, written to the socket, or parsed by the
          client. That is the whole saving: the value was computed either way. *)
       let headers =
         Httpun.Headers.of_list
-          (extra_headers
-          @ [ ("etag", etag_value);
-              ("cache-control", json_revalidate_cache_control);
-            ])
+          (extra_headers @ validator_headers_for ~caller_scope ~extra_headers ~etag_value)
       in
       Httpun.Response.create ~headers `Not_modified, ""
 
   let json ?status ?compress ?extra_headers ?request ?etag body reqd =
     let extra_headers = scoped_headers () @ Option.value ~default:[] extra_headers in
+    let caller_scope = caller_cache_scope () in
     let request =
       match request with
       | Some request -> request
       | None -> Http_reqd.request reqd
     in
     let response, final_body =
-      prepare_json ?status ?compress ~extra_headers ~request ?etag body
+      prepare_json ?status ?compress ~extra_headers ?caller_scope ~request ?etag body
     in
     Http_reqd.respond_with_string reqd response final_body
 
@@ -248,26 +314,22 @@ module Response = struct
       json ~status ~compress ~extra_headers ~request ~etag (lazy_body ()) reqd
     else
       let extra_headers = scoped_headers () @ extra_headers in
+      let caller_scope = caller_cache_scope () in
+      let scoped_etag = scope_weak_etag ?caller_scope etag in
       let if_none_match =
         Httpun.Headers.get request.Httpun.Request.headers "if-none-match"
       in
+      let validator_headers =
+        validator_headers_for ~caller_scope ~extra_headers ~etag_value:scoped_etag
+      in
       match if_none_match with
-      | Some client_tag when client_tag_matches ~etag ~client_tag ->
-        let headers =
-          Httpun.Headers.of_list
-            (extra_headers
-            @ [ ("etag", etag);
-                ("cache-control", json_revalidate_cache_control);
-              ])
-        in
+      | Some client_tag when client_tag_matches ~etag:scoped_etag ~client_tag ->
+        let headers = Httpun.Headers.of_list (extra_headers @ validator_headers) in
         Http_reqd.respond_with_string reqd
           (Httpun.Response.create ~headers `Not_modified)
           ""
-      | _ ->
+      | Some _ | None ->
         let body = lazy_body () in
-        let validator_headers =
-          [ ("etag", etag); ("cache-control", json_revalidate_cache_control) ]
-        in
         let final_body, compression_headers =
           Http_response_payload.compress_body_on_cpu
             ~compress
@@ -283,32 +345,44 @@ module Response = struct
 
   let json_value ?status ?compress ?extra_headers ?request value reqd =
     let extra_headers = scoped_headers () @ Option.value ~default:[] extra_headers in
+    let caller_scope = caller_cache_scope () in
     let request = match request with Some request -> request | None -> Http_reqd.request reqd in
     let response, body =
       Json_text.encode ~name:__FUNCTION__ value (fun body ->
-        prepare_json ?status ?compress ~extra_headers ~request body)
+        prepare_json ?status ?compress ~extra_headers ?caller_scope ~request body)
     in
     Http_reqd.respond_with_string reqd response body
 
   let json_value_of_work ?compress ?extra_headers ?request work reqd =
     let extra_headers = scoped_headers () @ Option.value ~default:[] extra_headers in
+    let caller_scope = caller_cache_scope () in
     let request = match request with Some request -> request | None -> Http_reqd.request reqd in
     let response, body =
       Pool_work.submit (Pool_work.wrap work (fun compute ->
         let status, value = compute () in
-        prepare_json ~status ?compress ~extra_headers ~request
+        prepare_json ~status ?compress ~extra_headers ?caller_scope ~request
           (Yojson.Safe.to_string value)))
     in
     Http_reqd.respond_with_string reqd response body
 
   let strong_tag_value etag = "\"" ^ etag ^ "\""
 
-  let bytes_validator ~etag ~cache_control =
-    [ ("etag", strong_tag_value etag); ("cache-control", cache_control) ]
+  let effective_strong_tag_value ?caller_scope etag =
+    strong_tag_value (scope_etag ?caller_scope etag)
 
-  let request_holds_tag ~etag (request : Httpun.Request.t) =
+  let bytes_validator ~caller_scope ~extra_headers ~etag ~cache_control =
+    let vary_headers =
+      if has_credential_vary extra_headers then []
+      else caller_vary_headers ?caller_scope ()
+    in
+    ("etag", effective_strong_tag_value ?caller_scope etag)
+    :: ("cache-control", cache_control)
+    :: vary_headers
+
+  let request_holds_tag ?caller_scope ~etag (request : Httpun.Request.t) =
     match Httpun.Headers.get request.headers "if-none-match" with
-    | Some client_tag -> client_tag_matches ~etag:(strong_tag_value etag) ~client_tag
+    | Some client_tag ->
+      client_tag_matches ~etag:(effective_strong_tag_value ?caller_scope etag) ~client_tag
     | None -> false
 
   let not_modified ~headers reqd =
@@ -319,18 +393,27 @@ module Response = struct
       ""
 
   let bytes_not_modified ?(extra_headers = []) ~etag ~cache_control reqd =
+    let caller_scope = caller_cache_scope () in
+    let extra_headers = scoped_headers () @ extra_headers in
     Http_reqd.respond_with_string reqd
       (Httpun.Response.create
-         ~headers:(Httpun.Headers.of_list (bytes_validator ~etag ~cache_control @ extra_headers))
+         ~headers:
+           (Httpun.Headers.of_list
+              (bytes_validator ~caller_scope ~extra_headers ~etag ~cache_control @ extra_headers))
          `Not_modified)
       ""
 
   let bytes_cached ?(extra_headers = []) ~etag ~cache_control ~request ~content_type body reqd =
-    if request_holds_tag ~etag request
+    let caller_scope = caller_cache_scope () in
+    if request_holds_tag ?caller_scope ~etag request
     then bytes_not_modified ~extra_headers ~etag ~cache_control reqd
     else
+      let extra_headers = scoped_headers () @ extra_headers in
       Http_reqd.respond_with_string reqd
-        (response ~after_headers:(bytes_validator ~etag ~cache_control @ extra_headers) ~content_type `OK body)
+        (response
+           ~after_headers:
+             (bytes_validator ~caller_scope ~extra_headers ~etag ~cache_control @ extra_headers)
+           ~content_type `OK body)
         body
 
   let not_found reqd =

@@ -548,4 +548,39 @@ describe('the dashboard service worker', () => {
       expect(scope.clients.claim).toHaveBeenCalledOnce()
     })
   })
+
+  describe('caller-scoped cache isolation', () => {
+    it.each([
+      ['200 Cache-Control: private, max-age=60', { status: 200, type: 'basic' as ResponseType, headers: { 'Content-Type': 'application/javascript', 'Cache-Control': 'private, max-age=60' } }],
+      ['200 Cache-Control: private, no-cache', { status: 200, type: 'basic' as ResponseType, headers: { 'Content-Type': 'application/javascript', 'Cache-Control': 'private, no-cache' } }],
+    ])('never caches %s responses in CacheStorage', async (_label, opts) => {
+      vi.stubGlobal('__MASC_SW_CACHE_VERSION__', 'build-private-check')
+      const mem = createMemoryCaches()
+      vi.stubGlobal('caches', mem.storage)
+      const assetUrl = `${ORIGIN}/dashboard/assets/private-AbCd1234.js`
+      const fetchSpy = vi.fn(async () => makeResponse('const secret = 1', opts))
+      vi.stubGlobal('fetch', fetchSpy)
+
+      const res = await fireFetch(makeRequest(assetUrl))
+      expect(res.intercepted).toBe(true)
+      expect(res.response?.status).toBe(200)
+      expect(mem.buckets.get('masc-assets-build-private-check')?.size ?? 0).toBe(0)
+    })
+
+    it('bypasses authenticated API, GraphQL, Auth, MCP, and mounted workspace paths', () => {
+      for (const path of [
+        '/api/v1/dashboard/gate',
+        '/graphql?query=%7Bplanning%7B__typename%7D%7D',
+        '/auth/session',
+        '/mcp',
+        '/shared/read',
+        '/health',
+        '/ws/tenant-b/api/v1/dashboard/gate',
+        '/ws/tenant-b/graphql?query=1',
+      ]) {
+        const req = makeRequest(`${ORIGIN}${path}`)
+        expect(swModule.classifyFetchRequest(req, ORIGIN)).toBe('bypass')
+      }
+    })
+  })
 })

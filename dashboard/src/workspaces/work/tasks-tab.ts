@@ -31,6 +31,7 @@ import { fetchRelayQuery } from '../../core/relay-environment'
 import type { TasksTabVerificationEvidenceQuery } from '../../__generated__/TasksTabVerificationEvidenceQuery.graphql'
 import { routedTaskFilter } from '../../routes/work-tasks-view'
 import { useLateRead } from '../../core/late-read'
+import { mutationOutbox, runOutboxMutation } from '../../core/mutation-outbox'
 import { resourceCache } from '../../core/resource-cache'
 import { cancelTask, linkGoal, submitVerdict, taskWriteFailure } from './task-operation'
 import { VerificationEvidenceFiles } from './verification-evidence-files'
@@ -508,7 +509,17 @@ export function TasksTab(props: TasksTabProps) {
     if (props.readsOwnedByWorkspace) void loadTaskSources('mount', 'retryable-failures')
   }, [props.readsOwnedByWorkspace, epoch])
   useEffect(() => {
-    if (tasksCurrent && !partial) markViewSynced()
+    if (tasksCurrent && !partial) {
+      const planningStart = resourceCache.readStartedAt(planningKey)
+      const executionStart = resourceCache.readStartedAt(executionKey)
+      if (planningStart !== null && executionStart !== null) {
+        mutationOutbox.reconcileDomain('task', 'not_applied', {
+          actionKinds: ['task_create', 'task_claim', 'task_start', 'task_release', 'task_cancel', 'task_delete', 'task_link_goal'],
+          readStartedAt: Math.min(planningStart, executionStart),
+        })
+      }
+      markViewSynced()
+    }
   }, [planningObs, executionObs, tasksCurrent, partial])
   useFollowedReads(VERIFICATION_READS, () => setVerifRefreshTick(tick => tick + 1))
 
@@ -595,9 +606,14 @@ export function TasksTab(props: TasksTabProps) {
     const lastReport = (read: TaskVerificationRead | null) =>
       read?.taskId === scope.taskId && read.epoch === scope.epoch ? read.report : null
     setTaskVerificationRead((read) => ({ ...scope, kind: 'loading', report: lastReport(read) }))
+    const readStartedAt = Date.now()
     void fetchTaskVerifications(selectedTaskKey, controller.signal).then((res) => {
       if (controller.signal.aborted || !isEpochCurrent(epoch)) return
       if (res.ok) {
+        mutationOutbox.reconcileDomain('task', 'not_applied', {
+          actionKinds: ['verification_verdict'],
+          readStartedAt,
+        })
         setTaskVerificationRead({ ...scope, kind: 'ready', report: res.value })
       } else if (
         res.error.kind !== 'aborted'
@@ -722,7 +738,15 @@ export function TasksTab(props: TasksTabProps) {
     setCreateError(null)
     let res: Awaited<ReturnType<typeof callMcpToolViaCore>>
     try {
-      res = await callMcpToolViaCore('masc_add_task', args)
+      res = await runOutboxMutation(
+        {
+          domain: 'task',
+          actionKind: 'task_create',
+          targetId: args.title,
+          payload: args,
+        },
+        () => callMcpToolViaCore('masc_add_task', args),
+      )
     } finally {
       if (isEpochCurrent(startEpoch)) {
         actionBusyRef.current = false
@@ -735,6 +759,10 @@ export function TasksTab(props: TasksTabProps) {
       // The form can be closed, or its screen left, before the server answers.
       if (mountedRef.current && createForm.current && createForm.current === submittedForm) setCreateError(message)
       else pushShellToast(message, 'error')
+      if (mutationOutbox.isTargetReconciling('task', args.title)) {
+        resourceCache.invalidateTopic('tasks')
+        void loadTaskSources('manual')
+      }
       return
     }
     // Closing and reopening can keep the submitted draft. Cancelling it
@@ -759,7 +787,16 @@ export function TasksTab(props: TasksTabProps) {
     setFeedback(null)
     let res: Awaited<ReturnType<typeof callMcpToolViaCore>>
     try {
-      res = await callMcpToolViaCore('masc_transition', { task_id: task.id, action })
+      const payload = { task_id: task.id, action }
+      res = await runOutboxMutation(
+        {
+          domain: 'task',
+          actionKind: `task_${action}`,
+          targetId: task.id,
+          payload,
+        },
+        () => callMcpToolViaCore('masc_transition', payload),
+      )
     } finally {
       if (isEpochCurrent(startEpoch)) {
         actionBusyRef.current = false
@@ -769,6 +806,10 @@ export function TasksTab(props: TasksTabProps) {
     if (!isEpochCurrent(startEpoch)) return
     if (!res.ok) {
       if (mountedRef.current) setFeedback({ kind: 'err', message: `전환 실패 (${action}): ${res.error.message}` })
+      if (mutationOutbox.isTargetReconciling('task', task.id)) {
+        resourceCache.invalidateTopic('tasks')
+        void loadTaskSources('manual')
+      }
       return
     }
     if (mountedRef.current) setFeedback(null)
@@ -880,7 +921,7 @@ export function TasksTab(props: TasksTabProps) {
     setFeedback(null)
     let res: Awaited<ReturnType<typeof deleteTask>>
     try {
-      res = await deleteTask(taskId)
+      res = await deleteTask(taskId, { confirmRetry: true })
     } finally {
       if (isEpochCurrent(startEpoch)) {
         deleteBusyRef.current = false

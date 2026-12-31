@@ -20,7 +20,8 @@
       [Accept-Ranges: bytes], RFC 9110 byte [Range] streaming ([206 Partial
       Content] / [416 Range Not Satisfiable]), [X-Content-Type-Options: nosniff],
       [Content-Security-Policy: default-src 'none'; sandbox],
-      [ETag: "<sha256>"], [Cache-Control: private, max-age=31536000, immutable],
+      caller-scoped [ETag] (derived from [sha256] and the active caller cache
+      scope), [Cache-Control: private, max-age=31536000, immutable],
       conditional [If-None-Match] -> [304 Not Modified], optional
       [?download=1] (with RFC 5987 [filename*=UTF-8''] for non-ASCII names),
       [?poster=1] (video keyframe PNG extraction via [ffmpeg]),
@@ -120,8 +121,8 @@ val serve_get_subpath :
     [503 attachment_unreadable]. The single-user route
     passes the token rule above; {!Server_account_dashboard_bridge} passes its
     own. [extra_headers] go on every byte/rendition response and its [304]; the
-    account server adds [Vary: Cookie] so that a browser asks again once the
-    session cookie changes. *)
+    account server adds [Vary: Cookie, Authorization] so that a cache revalidates
+    once credentials change. *)
 
 val serve_get_subpath_with_runner :
   ?runner:Document_renderer.runner ->

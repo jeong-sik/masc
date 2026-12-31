@@ -4,13 +4,15 @@ import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-
 import { decisionFailureText, mayBeDecided, readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { mutationOutbox, runOutboxMutation } from '../../core/mutation-outbox'
 import { gateDecisionPath } from '../../lib/gate-decision-route'
 import { GATE_DECISION_LOCKED } from '../../lib/gate-approval-labels'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { followReads, type ServerRead } from '../../core/observer-notice'
 import { resourceCache } from '../../core/resource-cache'
-import { apiGet, apiMutate } from '../../core/transport'
+import { apiGet, apiMutate, decodeFailed } from '../../core/transport'
 import { isRecord } from '../../lib/type-guards'
+import { toolDecisionTarget } from '../../shell/inbox-decisions'
 import { refreshPendingHitl, rereadHitlAfterDecision } from '../../shell/shell-state'
 import { readGatePayload } from '../work/approval-input-preview'
 import { answerInput, inputTopic, loadInputRequests, type InputResponse } from './connector-input'
@@ -50,12 +52,22 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
         .map(item => item ? inputRow(item) : null))
     }
     case 'asks': {
+      const readStartedAt = Date.now()
       const asks = await readTimelineAsks(signal, readers, scope === 'recent-questions')
+      mutationOutbox.reconcileDomain('approval', 'not_applied', {
+        actionKinds: ['ask_answer'],
+        readStartedAt,
+      })
       return { ...decisionPage(asks.rows.map(askRow)), earlierByKeeper: asks.earlierByKeeper }
     }
     case 'approvals': {
+      const readStartedAt = Date.now()
       const res = await readKeeperToolApprovals({ signal, noStore: force })
       if (!res.ok) throw new Error(res.error.message)
+      mutationOutbox.reconcileDomain('approval', 'not_applied', {
+        actionKinds: ['tool_approval'],
+        readStartedAt,
+      })
       return decisionPage(res.value.filter(item => readers.has(item.keeper)).map(approvalRow))
     }
     case 'history': {
@@ -71,6 +83,7 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
       const query = new URLSearchParams()
       if (scope === 'reject') query.set('resolution', 'reject')
       if (force) query.set('force', '1')
+      const readStartedAt = Date.now()
       const res = await apiGet(path + (query.size ? '?' + query : ''), {
         signal, bodyFormat: 'text', cache: 'no-store',
         // Capture each input token before numeric conversion or duplicate-key collapse.
@@ -83,11 +96,20 @@ async function load(source: ReadSource, readers: ReadonlySet<string>, personal: 
           const confirmed = scope === 'reject'
             ? raw.resolution_scope === 'reject' && !timeline.resolved?.rows.some(row => row.decision !== 'reject')
             : raw.resolution_scope === undefined || raw.resolution_scope === 'all'
-          return gatePage(confirmed ? timeline : { ...timeline, resolved: null }, readers, raw.identity_operations, scope)
+          return {
+            page: gatePage(confirmed ? timeline : { ...timeline, resolved: null }, readers, raw.identity_operations, scope),
+            queueAvailable: timeline.queue !== null,
+          }
         },
       })
       if (!res.ok) throw new Error(res.error.message)
-      return res.value
+      if (res.value.queueAvailable) {
+        mutationOutbox.reconcileDomain('approval', 'not_applied', {
+          actionKinds: ['gate_resolve', 'gate_retry'],
+          readStartedAt,
+        })
+      }
+      return res.value.page
     }
   }
 }
@@ -218,11 +240,44 @@ const unconfirmed: Receipt = { ok: false, message: '접수 여부를 확인할 �
 async function send({ decision, keeper, requestId }: TimelineDecision, submission: Submission): Promise<Receipt> {
   if (decision.kind === 'input' && submission.kind === 'input') return answerInput(decision.item, submission.response)
   if (decision.kind === 'ask' && submission.kind === 'ask') {
-    const result = await apiMutate<unknown>('POST', '/api/v1/keepers/ask-answer', {
-      name: keeper, ask_id: requestId, answers: submission.answers,
-    }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+    const payload = {
+      name: keeper,
+      ask_id: requestId,
+      answers: submission.answers,
+    }
+    const result = await runOutboxMutation<unknown>(
+      {
+        domain: 'approval',
+        actionKind: 'ask_answer',
+        targetId: requestId,
+        payload,
+        classifySuccess: (value) =>
+          readAskAnswerRecorded(value, requestId) === true
+            ? 'confirmed'
+            : { kind: 'reconciling', error: decodeFailed('답변 기록 여부를 확인할 수 없습니다.') },
+        classifyError: (error) => {
+          const refusal = decodeAskAnswerRefusal(error.status, error.body, requestId)
+          if (refusal === 'recording_unconfirmed') return 'reconciling'
+          if (refusal !== null) return 'rejected'
+          if (error.status !== null && error.status >= 500 && readAskAnswerRecorded(error.body, requestId) === false) {
+            return 'rejected'
+          }
+          return error.kind === 'decode' || error.kind === 'network' || error.kind === 'timeout'
+            || error.kind === 'aborted' || (error.status !== null && error.status >= 500)
+            ? 'reconciling'
+            : 'rejected'
+        },
+      },
+      () =>
+        apiMutate<unknown>('POST', '/api/v1/keepers/ask-answer', payload, {
+          timeoutMs: DEFAULT_POST_TIMEOUT_MS,
+        }),
+    )
     if (result.ok) return readAskAnswerRecorded(result.value, requestId) === true
       ? { ok: true, message: '답변이 기록되었습니다.' } : unconfirmed
+    if (result.error.code === 'outbox_reconciling' || result.error.code === 'outbox_target_in_flight') {
+      return { ok: false, message: result.error.message }
+    }
     switch (decodeAskAnswerRefusal(result.error.status, result.error.body, requestId)) {
       case 'answered': return { ok: false, message: '다른 화면에서 이미 답변한 질문입니다.' }
       case 'withdrawn': return { ok: false, message: '철회된 질문입니다.' }
@@ -233,11 +288,70 @@ async function send({ decision, keeper, requestId }: TimelineDecision, submissio
     }
   }
   if (decision.kind === 'approval' && submission.kind === 'approval') {
-    const res = await apiMutate<unknown>('POST', '/api/v1/keepers/tool-approval', {
-      name: keeper, approval_id: requestId, tool_call_id: decision.item.toolCallId, decision: submission.decision,
-    }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
     const verb = submission.decision === 'approve' ? '승인' : '거절'
+    const payload = {
+      name: keeper,
+      approval_id: requestId,
+      tool_call_id: decision.item.toolCallId,
+      decision: submission.decision,
+    }
+    const res = await runOutboxMutation<unknown>(
+      {
+        domain: 'approval',
+        actionKind: 'tool_approval',
+        targetId: toolDecisionTarget(decision.item),
+        expectedRevision: decision.item.revision,
+        payload,
+        classifySuccess: (value) => {
+          if (!isRecord(value) || value.decision !== submission.decision) {
+            return {
+              kind: 'reconciling',
+              error: {
+                ...decodeFailed('접수 여부를 확인할 수 없습니다.'),
+                code: 'unconfirmed_tool_receipt',
+              },
+            }
+          }
+          const { settled, remembered } = value
+          if ((settled === true && remembered === false) || (settled === false && remembered === true)) {
+            return 'confirmed'
+          }
+          if (settled === false && remembered === false) {
+            return {
+              kind: 'rejected',
+              error: {
+                kind: 'conflict_cas',
+                status: 200,
+                code: 'tool_approval_not_waiting',
+                message: `대기 중인 호출이 없어 ${verb} 결정을 적용하지 못했습니다.`,
+                retryable: false,
+              },
+            }
+          }
+          return {
+            kind: 'reconciling',
+            error: {
+              ...decodeFailed('접수 여부를 확인할 수 없습니다.'),
+              code: 'unconfirmed_tool_receipt',
+            },
+          }
+        },
+        classifyError: (error) => (mayBeDecided(error) || error.kind === 'aborted' ? 'reconciling' : 'rejected'),
+      },
+      () =>
+        apiMutate<unknown>('POST', '/api/v1/keepers/tool-approval', payload, {
+          timeoutMs: DEFAULT_POST_TIMEOUT_MS,
+        }),
+    )
     if (!res.ok) {
+      if (
+        res.error.code === 'outbox_reconciling'
+        || res.error.code === 'outbox_target_in_flight'
+        || res.error.code === 'tool_approval_not_waiting'
+      ) {
+        return { ok: false, message: res.error.message }
+      }
+      if (res.error.code === 'unconfirmed_tool_receipt') return unconfirmed
       return mayBeDecided(res.error)
         ? unconfirmed
         : { ok: false, message: decisionFailureText(verb, res.error) }

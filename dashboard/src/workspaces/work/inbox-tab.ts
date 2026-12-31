@@ -40,7 +40,7 @@ import type { DashboardGateQuery } from '../../__generated__/DashboardGateQuery.
 import type { DashboardGateReadModeStatus_mode$data } from '../../__generated__/DashboardGateReadModeStatus_mode.graphql'
 import { GoalConfirm } from './goal-confirm'
 import { useSettledDecision } from './settled-decision'
-import { inboxGoalsRead, useAwaitingGoals } from './inbox-goals'
+import { awaitingGoals, inboxGoalsRead, useAwaitingGoals } from './inbox-goals'
 import { readGoalMeasureText } from './planning-relay'
 import {
   activeWorkspaceId,
@@ -59,6 +59,7 @@ import { DEFAULT_POST_TIMEOUT_MS, INBOX_READ_TTL_MS } from '../../config/constan
 import { useLateRead } from '../../core/late-read'
 import type { StoreReadReceipt } from '../../core/relay-store-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
+import { mutationOutbox, runOutboxMutation } from '../../core/mutation-outbox'
 import { apiGet, apiMutate } from '../../core/transport'
 import { decodeScheduleFailures, scheduleFailuresPath, scheduleTime } from './schedule-observation'
 import { JUDGE_READS_MORE } from '../settings/judge-reading-name'
@@ -213,8 +214,10 @@ export interface InboxGatePayload {
   rulesError: string | null
   gateMode: GateMode | null
   gateModeError: string | null
+  gateModeAnswered: boolean
   externalGateMode: GateMode | null
   externalGateModeError: string | null
+  externalGateModeAnswered: boolean
   queueError: string | null
   auditError: string | null
   auditPartial: boolean
@@ -224,24 +227,33 @@ export interface InboxGatePayload {
 
 function mapInboxModeStatus(
   raw: DashboardGateReadModeStatus_mode$data | null | undefined,
-): { mode: GateMode | null; error: string | null } {
-  if (!raw) return { mode: null, error: null }
+): { mode: GateMode | null; error: string | null; answered: boolean } {
+  if (!raw) return { mode: null, error: null, answered: false }
   switch (raw.__typename) {
     case 'DashboardGateModeReady':
-      return { mode: mapRelayGateMode(raw.mode), error: null }
+      return { mode: mapRelayGateMode(raw.mode), error: null, answered: true }
     case 'DashboardGateModeUnavailable': {
       const detail = asNonEmptyString(raw.readError) ?? 'unavailable'
-      return { mode: mapRelayGateMode(raw.mode), error: `unavailable: ${detail}` }
+      return { mode: mapRelayGateMode(raw.mode), error: `unavailable: ${detail}`, answered: true }
     }
     case 'DashboardGateModeInvalid': {
       const detail = asNonEmptyString(raw.readError) ?? 'invalid'
-      return { mode: mapRelayGateMode(raw.mode), error: `invalid: ${detail}` }
+      return { mode: mapRelayGateMode(raw.mode), error: `invalid: ${detail}`, answered: true }
     }
     default: {
       const unnamed: '%other' = raw.__typename
-      return { mode: null, error: `알 수 없는 Gate 모드 형식입니다: ${String(unnamed)}` }
+      return { mode: null, error: `알 수 없는 Gate 모드 형식입니다: ${String(unnamed)}`, answered: false }
     }
   }
+}
+
+export function reconcileableGateActionKinds(gatePayload: InboxGatePayload): readonly string[] {
+  const kinds: string[] = []
+  if (gatePayload.queueError === null) kinds.push('gate_resolve', 'gate_retry')
+  if (gatePayload.rulesError === null) kinds.push('gate_rule_delete')
+  if (gatePayload.gateModeAnswered) kinds.push('gate_mode')
+  if (gatePayload.externalGateModeAnswered) kinds.push('gate_external_mode')
+  return kinds
 }
 
 export function mapRelayDashboardGateToInbox(
@@ -468,8 +480,10 @@ export function mapRelayDashboardGateToInbox(
     rulesError,
     gateMode: wsModeDecoded.mode,
     gateModeError: wsModeDecoded.error,
+    gateModeAnswered: wsModeDecoded.answered,
     externalGateMode: extModeDecoded.mode,
     externalGateModeError: extModeDecoded.error,
+    externalGateModeAnswered: extModeDecoded.answered,
     queueError,
     auditError,
     auditPartial,
@@ -943,7 +957,43 @@ export function InboxTab(props: WorkspaceViewProps) {
       const result = await refreshInboxSource(source, reason)
       if (!isEpochCurrent(epoch)) return
       if (result.kind === 'failed' && result.error.status === 401) rejected.set(source, epoch)
-      if (result.kind === 'value') rejected.delete(source)
+      if (result.kind === 'value') {
+        rejected.delete(source)
+        const readStartedAt = !result.stale && !result.refreshError
+          ? resourceCache.readStartedAt(inboxReads[source].key)
+          : null
+        if (readStartedAt !== null) {
+          if (source === 'channel_gate') {
+            const gateKinds = reconcileableGateActionKinds(result.data as InboxGatePayload)
+            if (gateKinds.length > 0) {
+              mutationOutbox.reconcileDomain('approval', 'not_applied', {
+                actionKinds: gateKinds,
+                readStartedAt,
+              })
+            }
+          } else if (source === 'tool_approval') {
+            mutationOutbox.reconcileDomain('approval', 'not_applied', {
+              actionKinds: ['tool_approval'],
+              readStartedAt,
+            })
+          } else if (source === 'keeper_ask') {
+            mutationOutbox.reconcileDomain('approval', 'not_applied', {
+              actionKinds: ['ask_answer'],
+              readStartedAt,
+            })
+          } else if (source === 'goal_confirmation' && awaitingGoals.peek().problem === null) {
+            mutationOutbox.reconcileDomain('goal', 'not_applied', {
+              actionKinds: ['goal_confirm'],
+              readStartedAt,
+            })
+          } else if (source === 'schedule_failure') {
+            mutationOutbox.reconcileDomain('schedule', 'not_applied', {
+              actionKinds: ['schedule_create', 'schedule_edit', 'schedule_cancel', 'schedule_prune'],
+              readStartedAt,
+            })
+          }
+        }
+      }
       return result
     }))
   }, [availableSources, epoch])
@@ -1162,14 +1212,24 @@ export function InboxTab(props: WorkspaceViewProps) {
         && item.outsideText === null && gateRememberRule,
     }
     if (decision === 'reject') body.reason = reason
-    const res = await apiMutate<ResolveGateApprovalResponse>(
-      'POST',
-      path,
-      body,
+    const res = await runOutboxMutation<ResolveGateApprovalResponse>(
       {
-        timeoutMs: DEFAULT_POST_TIMEOUT_MS,
-        decode: (raw) => decodeResolveGateApprovalResponse(raw, item.id, decision, path),
+        domain: 'approval',
+        actionKind: 'gate_resolve',
+        targetId: item.id,
+        expectedRevision: `${item.sequence}:${item.inputHash ?? ''}`,
+        payload: { path, ...body },
       },
+      () =>
+        apiMutate<ResolveGateApprovalResponse>(
+          'POST',
+          path,
+          body,
+          {
+            timeoutMs: DEFAULT_POST_TIMEOUT_MS,
+            decode: (raw) => decodeResolveGateApprovalResponse(raw, item.id, decision, path),
+          },
+        ),
     )
     if (!isEpochCurrent(epoch)) return
     end(key)

@@ -1,4 +1,5 @@
 import { useRef, type ChangeEvent, type ClipboardEvent } from 'react'
+import { runOutboxMutation } from '../../core/mutation-outbox'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { err, ok, type Result } from '../../lib/result'
@@ -103,13 +104,23 @@ function sameReading(row: Record<string, unknown>, sent: Reading) {
 }
 
 export async function recordMeasurement(goalId: string, input: MeasurementRequest, workspace: ExpectedWorkspace) {
-  const result = await callMcpToolViaCore('masc_goal_measure', {
+  const payload = {
     goal_id: goalId,
     criterion_revision: input.criterion_revision,
     ...('window' in input ? { window: input.window } : { observed_value: input.observed_value }),
     evidence: input.evidence,
     expected_workspace: workspace,
-  })
+  }
+  const result = await runOutboxMutation(
+    {
+      domain: 'goal',
+      actionKind: 'goal_measure',
+      targetId: goalId,
+      expectedRevision: input.criterion_revision,
+      payload,
+    },
+    () => callMcpToolViaCore('masc_goal_measure', payload),
+  )
   return result.ok ? ok(result.value.parsed) : result
 }
 

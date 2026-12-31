@@ -137,7 +137,7 @@ function BoardPost(props: BoardPostProps & {
   const post = useFragment(postFragment, props.post)
   // Only a thread read (including a page) loads totals. A list read may arrive later and
   // replace the author, so wait for that author's thread before showing any of its totals.
-  const { confirmed, failure, observation, reread } = props.live
+  const { confirmed, confirmedReadStartedAt, failure, observation, reread } = props.live
   const answer = confirmed?.boardPost
   const changedAuthor = answer?.__typename === 'BoardPost' && answer.author !== post.author
   const refreshAuthor = changedAuthor && failure === null && observation.kind === 'value' && !observation.stale
@@ -161,8 +161,12 @@ function BoardPost(props: BoardPostProps & {
   const askButton = useRef<HTMLButtonElement>(null)
   const confirmedThread = confirmed !== null
   const scope = useMemo(() => ({
-    postId: post.postId, confirmedThread, onChange: props.onChange, onUncertain: props.onUncertain,
-  }), [post.postId, confirmedThread, props.onChange, props.onUncertain])
+    postId: post.postId,
+    confirmedThread,
+    confirmedReadStartedAt,
+    onChange: props.onChange,
+    onUncertain: props.onUncertain,
+  }), [post.postId, confirmedThread, confirmedReadStartedAt, props.onChange, props.onUncertain])
   return html`<${BoardPostWrite.Provider} value=${scope}>
     <${BoardPostHead} post=${post} karma=${karma} actions=${(author: string) => html`
       <div className="kn-actions">

@@ -30,6 +30,7 @@ export function boardWriteAnswer(result: BoardEntryWrite_result$key) {
 export const BoardPostWrite = createContext<{
   readonly postId: string
   readonly confirmedThread: boolean
+  readonly confirmedReadStartedAt: number | null
   readonly onChange: () => void
   readonly onUncertain: (postId: string) => void | Promise<void>
 } | null>(null)
@@ -40,7 +41,7 @@ export function useBoardWriteFeedback() {
   const commentId = useContext(BoardCommentId)
   const epoch = currentSessionEpoch()
   if (scope === null) throw new Error('A Board write needs its post')
-  const { postId, confirmedThread, onChange, onUncertain } = scope
+  const { postId, confirmedThread, confirmedReadStartedAt, onChange, onUncertain } = scope
 
   const tellFailureAt = (startEpoch: number, what: string, why: string) => {
     if (!isEpochCurrent(startEpoch)) return
@@ -100,6 +101,7 @@ export function useBoardWriteFeedback() {
     tellVote,
     onChange,
     confirmedThread,
+    confirmedReadStartedAt,
     readAgain: () => { void onUncertain(postId) },
   }
 }

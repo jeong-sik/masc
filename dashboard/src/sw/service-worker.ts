@@ -292,7 +292,7 @@ function isCacheableAssetResponse(response: Response): boolean {
   const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
   if (contentType.includes('text/html')) return false
   const cacheControl = response.headers.get('cache-control')?.toLowerCase() ?? ''
-  if (cacheControl.includes('no-store')) return false
+  if (cacheControl.includes('no-store') || cacheControl.includes('private')) return false
   return true
 }
 

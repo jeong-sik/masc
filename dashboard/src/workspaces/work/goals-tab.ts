@@ -54,6 +54,7 @@ import {
   formatObserved, observedAbsent, observedFailed, observedLoading, observedUnreported, observedValue,
   resourceCache, type FetchReason, type Observed,
 } from '../../core/resource-cache'
+import { mutationOutbox, runOutboxMutation } from '../../core/mutation-outbox'
 import { apiMutate, type ApiError } from '../../core/transport'
 import { submitVerdict, taskWriteFailure } from './task-operation'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -520,7 +521,24 @@ export function GoalsTab(props: GoalsTabProps) {
   // of 다시 읽기 waits on it.
   const loadData = useCallback((reason: FetchReason): Promise<unknown> => {
     if (!isEpochCurrent(epoch)) return Promise.resolve()
-    return startGoalsTabReads(reason)
+    return startGoalsTabReads(reason).then((result) => {
+      if (isEpochCurrent(epoch)) {
+        const current = resourceCache.peek(goalListKey)
+        const goalReadStartedAt = resourceCache.readStartedAt(goalListKey)
+        if (current?.kind === 'value' && !current.stale && !current.refreshError && goalReadStartedAt !== null) {
+          mutationOutbox.reconcileDomain('goal', 'not_applied', { readStartedAt: goalReadStartedAt })
+        }
+        const currentVerif = resourceCache.peek(verificationListKey)
+        const verifReadStartedAt = resourceCache.readStartedAt(verificationListKey)
+        if (currentVerif?.kind === 'value' && !currentVerif.stale && !currentVerif.refreshError && verifReadStartedAt !== null) {
+          mutationOutbox.reconcileDomain('task', 'not_applied', {
+            actionKinds: ['verification_verdict'],
+            readStartedAt: verifReadStartedAt,
+          })
+        }
+      }
+      return result
+    })
   }, [epoch, canReadMember])
 
   useEffect(() => {
@@ -630,9 +648,19 @@ export function GoalsTab(props: GoalsTabProps) {
       if (!wsRes.ok) return reportFailure(wsRes.error.message)
       const res = input.action === 'measure'
         ? await recordMeasurement(goal.id, input, wsRes.value)
-        : await apiMutate<unknown>('POST', '/api/v1/tools/masc_goal_transition', {
-            goal_id: goal.id, ...input, expected_workspace: wsRes.value,
-          })
+        : await runOutboxMutation<unknown>(
+            {
+              domain: 'goal',
+              actionKind: `goal_${input.action}`,
+              targetId: goal.id,
+              expectedRevision: goal.criterionRevision ?? null,
+              payload: { goal_id: goal.id, ...input, expected_workspace: wsRes.value },
+            },
+            () =>
+              apiMutate<unknown>('POST', '/api/v1/tools/masc_goal_transition', {
+                goal_id: goal.id, ...input, expected_workspace: wsRes.value,
+              }),
+          )
       if (!isEpochCurrent(epoch)) return
       if (!res.ok) {
         reportFailure(input.action === 'request_complete' ? proofFailure(res.error.message, input.evidence_refs) : res.error.message)

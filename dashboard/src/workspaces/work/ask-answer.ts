@@ -4,7 +4,8 @@
  */
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
-import { apiMutate } from '../../core/transport'
+import { runOutboxMutation } from '../../core/mutation-outbox'
+import { apiMutate, decodeFailed } from '../../core/transport'
 import type { AskQuestionItem, KeeperAskItem } from './types'
 
 /**
@@ -90,11 +91,39 @@ export async function sendAskAnswer(
   ask: Pick<KeeperAskItem, 'askId' | 'keeper'>,
   answers: AskAnswers,
 ): Promise<AskAnswerOutcome> {
-  const res = await apiMutate<unknown>('POST', '/api/v1/keepers/ask-answer', {
+  const payload = {
     name: ask.keeper,
     ask_id: ask.askId,
     answers,
-  }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+  }
+  const res = await runOutboxMutation<unknown>(
+    {
+      domain: 'approval',
+      actionKind: 'ask_answer',
+      targetId: ask.askId,
+      payload,
+      classifySuccess: (value) =>
+        readAskAnswerRecorded(value, ask.askId) === true
+          ? 'confirmed'
+          : { kind: 'reconciling', error: decodeFailed('답변 기록 여부를 확인할 수 없습니다.') },
+      classifyError: (error) => {
+        const refusal = decodeAskAnswerRefusal(error.status, error.body, ask.askId)
+        if (refusal === 'recording_unconfirmed') return 'reconciling'
+        if (refusal !== null) return 'rejected'
+        if (error.status !== null && error.status >= 500 && readAskAnswerRecorded(error.body, ask.askId) === false) {
+          return 'rejected'
+        }
+        return error.kind === 'decode' || error.kind === 'network' || error.kind === 'timeout'
+          || error.kind === 'aborted' || (error.status !== null && error.status >= 500)
+          ? 'reconciling'
+          : 'rejected'
+      },
+    },
+    () =>
+      apiMutate<unknown>('POST', '/api/v1/keepers/ask-answer', payload, {
+        timeoutMs: DEFAULT_POST_TIMEOUT_MS,
+      }),
+  )
   const unconfirmed: AskAnswerRefusal = {
     kind: 'unsure',
     message: '답변 기록 여부를 확인할 수 없습니다. 질문 상태를 다시 확인합니다.',

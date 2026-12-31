@@ -18,10 +18,23 @@ type caller_context =
     or [None] outside a multi-account authenticated request. *)
 val current : unit -> caller_context option
 
-(** Run [f] with [caller] and [state] bound on the current Eio fiber. *)
+(** Canonical opaque cache isolation key covering caller identity, credential
+    binding, role, PAT scope, permission-set narrowing, and optional
+    authorization-zone ledger head so ETag / 304 validators never collide across
+    callers or stale permission revisions. *)
+val caller_cache_scope_key
+  :  caller:Auth_gate.authenticated
+  -> ?authz_head:Authz_record.head
+  -> unit
+  -> string
+
+(** Run [f] with [caller], [state], and the derived
+    {!Http_server_eio.Response.with_caller_cache_scope} bound on the current
+    Eio fiber and its body-read callbacks. *)
 val with_caller
   :  caller:Auth_gate.authenticated
   -> state:Authz_state.t
+  -> ?authz_head:Authz_record.head
   -> (unit -> 'a)
   -> 'a
 

@@ -12,7 +12,7 @@
  * - `GET /api/v1/auth/changes` (the access changes of the authorization log, for an Admin)
  */
 
-import { apiGet, apiMutate, type ApiError } from '../../core/transport'
+import { apiGet, apiMutate, bumpPermissionRevision, type ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { asCount } from '../../lib/json-coerce'
@@ -913,54 +913,62 @@ export function createPermissionSet(
   )
 }
 
-export function revisePermissionSet(
+export async function revisePermissionSet(
   id: string,
   draft: PermissionSetDraft,
   fetchImpl?: typeof fetch,
 ): Promise<Result<null, ApiError>> {
-  return apiMutate<null>(
+  const res = await apiMutate<null>(
     'PUT',
     `/api/v1/auth/permission-sets/${encodeURIComponent(id)}`,
     serializePermissionSetDraft(draft),
     { fetchImpl },
   )
+  if (res.ok) bumpPermissionRevision()
+  return res
 }
 
-export function deletePermissionSet(
+export async function deletePermissionSet(
   id: string,
   fetchImpl?: typeof fetch,
 ): Promise<Result<null, ApiError>> {
-  return apiMutate<null>(
+  const res = await apiMutate<null>(
     'DELETE',
     `/api/v1/auth/permission-sets/${encodeURIComponent(id)}`,
     undefined,
     { fetchImpl },
   )
+  if (res.ok) bumpPermissionRevision()
+  return res
 }
 
-export function attachMemberPermissionSet(
+export async function attachMemberPermissionSet(
   userId: string,
   permissionSetId: string,
   fetchImpl?: typeof fetch,
 ): Promise<Result<null, ApiError>> {
-  return apiMutate<null>(
+  const res = await apiMutate<null>(
     'POST',
     `/api/v1/auth/members/${encodeURIComponent(userId)}/permission-set`,
     { permission_set_id: permissionSetId },
     { fetchImpl },
   )
+  if (res.ok) bumpPermissionRevision()
+  return res
 }
 
-export function detachMemberPermissionSet(
+export async function detachMemberPermissionSet(
   userId: string,
   fetchImpl?: typeof fetch,
 ): Promise<Result<null, ApiError>> {
-  return apiMutate<null>(
+  const res = await apiMutate<null>(
     'DELETE',
     `/api/v1/auth/members/${encodeURIComponent(userId)}/permission-set`,
     undefined,
     { fetchImpl },
   )
+  if (res.ok) bumpPermissionRevision()
+  return res
 }
 
 // ── Access changes (Admin-only, lib/auth/login_change_routes.mli) ───────

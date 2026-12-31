@@ -11,6 +11,7 @@ import {
 } from '../../core/auth'
 import { useLateRead } from '../../core/late-read'
 import { markViewSynced } from '../../core/observer'
+import { mutationOutbox } from '../../core/mutation-outbox'
 import { resourceCache, type FetchReason } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
@@ -173,8 +174,26 @@ function ScheduleLedger({ scope, link, onNavigate }: {
     void loadSchedules('mount')
   }, [loadSchedules, epoch, canReadMember, lateWrite])
   useEffect(() => {
-    if (schedulesCurrent) markViewSynced()
-  }, [scheduleObs, schedulesCurrent])
+    if (schedulesCurrent && schedules?.state === 'available') {
+      const readStartedAt = resourceCache.readStartedAt(scheduleCacheKey)
+      if (readStartedAt !== null) {
+        const isUnfilteredComplete =
+          !schedulesActiveOnly
+          && scheduleKeeper === ''
+          && scheduleCursor === null
+          && schedules.nextCursor === null
+          && !schedules.truncated
+        mutationOutbox.reconcileDomain('schedule', 'not_applied', {
+          actionKinds: ['schedule_create', 'schedule_edit', 'schedule_cancel', 'schedule_prune'],
+          readStartedAt,
+          ...(isUnfilteredComplete
+            ? {}
+            : { targetIds: ['all_terminal', ...schedules.rows.map((row) => row.scheduleId)] }),
+        })
+      }
+      markViewSynced()
+    }
+  }, [scheduleObs, schedulesCurrent, schedules, scheduleCacheKey, schedulesActiveOnly, scheduleKeeper, scheduleCursor])
 
   // The linked instance may be on a later page. A missing or replaced
   // instance must never select the first row or another run with the same ID.

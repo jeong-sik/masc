@@ -2,6 +2,7 @@ import '../../styles/features/work-modals.css'
 import { useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { DialogOverlay } from '../../components/common/dialog'
 import { authSession, canWriteWorkspaceContent, isEpochCurrent } from '../../core/auth'
+import { runOutboxMutation } from '../../core/mutation-outbox'
 import { html } from '../../lib/html'
 import { isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
 import { isRecord } from '../../lib/type-guards'
@@ -88,13 +89,23 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh 
         const workspace = await readWorkspacePrecondition()
         if (!wanted() || !canSave()) return
         if (!workspace.ok) return setError(workspace.error.message)
-        const result = await callMcpToolViaCore('masc_goal_upsert', {
+        const upsertPayload = {
           id,
           expected_workspace: workspace.value,
           ...(goal ? { expected_goal: expectedGoal(goal), ...changes } : {
             if_absent: true, ...valid.value, ...(draft.dueDate ? { due_date: draft.dueDate } : {}),
           }),
-        })
+        }
+        const result = await runOutboxMutation(
+          {
+            domain: 'goal',
+            actionKind: goal ? 'goal_update' : 'goal_create',
+            targetId: id,
+            expectedRevision: goal?.criterionRevision ?? null,
+            payload: upsertPayload,
+          },
+          () => callMcpToolViaCore('masc_goal_upsert', upsertPayload),
+        )
         if (!wanted() || !canSave()) return
         if (!result.ok) {
           setError(result.error.message)

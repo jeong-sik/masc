@@ -962,36 +962,41 @@ let respond_graphql_no_store ~prefers_graphql_response request reqd status body 
   respond_graphql_no_store_payload ~prefers_graphql_response request reqd status
     (Graphql_api.Response_error_body body)
 
-let prepare_cached_graphql_body ~accept_encoding ~if_none_match ~digest ~etag
-    body =
+let prepare_cached_graphql_body ?caller_scope ~accept_encoding ~if_none_match
+    ~digest ~etag body =
+  let scoped_etag = Http.Response.scope_weak_etag ?caller_scope etag in
   match if_none_match with
   | Some client_tag
-    when Http.Response.client_tag_matches ~etag ~client_tag ->
-      `Not_modified etag
+    when Http.Response.client_tag_matches ~etag:scoped_etag ~client_tag ->
+      `Not_modified scoped_etag
   | Some _ | None ->
       let encoded_body, encoding_headers =
         compress_graphql_body_with_cache ~cache:graphql_compressed_cache
           ~accept_encoding
           ~compress:Http_response_payload.compress_encoded_body ~digest body
       in
-      `Body (etag, encoded_body, encoding_headers)
+      `Body (scoped_etag, encoded_body, encoding_headers)
 
-let prepare_cached_graphql_string ~accept_encoding ~if_none_match body =
+let prepare_cached_graphql_string ?caller_scope ~accept_encoding ~if_none_match
+    body =
   let digest = Digest.string body in
   let etag = Http.Response.weak_etag_of_digest digest in
-  prepare_cached_graphql_body ~accept_encoding ~if_none_match ~digest ~etag body
+  prepare_cached_graphql_body ?caller_scope ~accept_encoding ~if_none_match
+    ~digest ~etag body
 
 let respond_graphql_cached ~prefers_graphql_response request reqd
     (payload : Graphql_api.http_payload) =
   let accept_encoding = graphql_accept_encoding request in
   let if_none_match = graphql_if_none_match request in
+  let caller_scope = Http.Response.caller_cache_scope () in
   let prepared =
     match payload with
     | Graphql_api.Response_preencoded { body; etag; digest } -> (
+        let scoped_etag = Http.Response.scope_weak_etag ?caller_scope etag in
         match if_none_match with
         | Some client_tag
-          when Http.Response.client_tag_matches ~etag ~client_tag ->
-            `Not_modified etag
+          when Http.Response.client_tag_matches ~etag:scoped_etag ~client_tag ->
+            `Not_modified scoped_etag
         | Some _ | None -> (
             let encoding =
               Http_response_payload.negotiate_encoding accept_encoding
@@ -1000,16 +1005,16 @@ let respond_graphql_cached ~prefers_graphql_response request reqd
             match compressed_encoding_of_negotiated encoding with
             | None ->
                 `Body
-                  (etag, body, [ Http_response_payload.vary_accept_encoding ])
+                  (scoped_etag, body, [ Http_response_payload.vary_accept_encoding ])
             | Some cache_enc ->
                 if raw_len < Compression_codec.min_size then
                   `Body
-                    (etag, body, [ Http_response_payload.vary_accept_encoding ])
+                    (scoped_etag, body, [ Http_response_payload.vary_accept_encoding ])
                 else if raw_len <= graphql_inline_encode_max_bytes then
                   let encoded_body, encoding_headers =
                     Http_response_payload.compress_encoded_body encoding body
                   in
-                  `Body (etag, encoded_body, encoding_headers)
+                  `Body (scoped_etag, encoded_body, encoding_headers)
                 else
                   let key =
                     {
@@ -1020,7 +1025,7 @@ let respond_graphql_cached ~prefers_graphql_response request reqd
                   in
                   match lookup_compressed_cache graphql_compressed_cache key with
                   | Some (encoded_body, encoding_headers) ->
-                      `Body (etag, encoded_body, encoding_headers)
+                      `Body (scoped_etag, encoded_body, encoding_headers)
                   | None ->
                       Domain_pool_ref.submit_cpu_or_inline
                         ~name:
@@ -1032,47 +1037,54 @@ let respond_graphql_cached ~prefers_graphql_response request reqd
                           in
                           store_compressed_cache graphql_compressed_cache key
                             encoded_body encoding_headers;
-                          `Body (etag, encoded_body, encoding_headers))))
+                          `Body (scoped_etag, encoded_body, encoding_headers))))
     | Graphql_api.Response_error_body body ->
         if String.length body <= graphql_inline_encode_max_bytes then
-          prepare_cached_graphql_string ~accept_encoding ~if_none_match body
+          prepare_cached_graphql_string ?caller_scope ~accept_encoding
+            ~if_none_match body
         else
           Domain_pool_ref.submit_cpu_or_inline
             ~name:"Server_routes_http_pages.encode_graphql_cached" (fun () ->
-              prepare_cached_graphql_string ~accept_encoding ~if_none_match body)
+              prepare_cached_graphql_string ?caller_scope ~accept_encoding
+                ~if_none_match body)
     | Graphql_api.Response_json json ->
         if is_small_graphql_json json then
           let body = Yojson.Basic.to_string json in
           if String.length body <= graphql_inline_encode_max_bytes then
-            prepare_cached_graphql_string ~accept_encoding ~if_none_match body
+            prepare_cached_graphql_string ?caller_scope ~accept_encoding
+              ~if_none_match body
           else
             Domain_pool_ref.submit_cpu_or_inline
               ~name:"Server_routes_http_pages.encode_graphql_cached" (fun () ->
-                prepare_cached_graphql_string ~accept_encoding ~if_none_match
-                  body)
+                prepare_cached_graphql_string ?caller_scope ~accept_encoding
+                  ~if_none_match body)
         else
           Domain_pool_ref.submit_cpu_or_inline
             ~name:"Server_routes_http_pages.encode_graphql_cached" (fun () ->
               let body = Yojson.Basic.to_string json in
-              prepare_cached_graphql_string ~accept_encoding ~if_none_match body)
+              prepare_cached_graphql_string ?caller_scope ~accept_encoding
+                ~if_none_match body)
   in
+  let cache_control =
+    Http.Response.effective_json_revalidate_cache_control ?caller_scope ()
+  in
+  let caller_vary = Http.Response.caller_vary_headers ?caller_scope () in
   match prepared with
   | `Not_modified etag ->
       let headers =
         ("etag", etag)
-        :: ("cache-control", Http.Response.json_revalidate_cache_control)
+        :: ("cache-control", cache_control)
         :: ("vary", "accept")
         :: Http_response_payload.vary_accept_encoding
-        :: admitted_cors_headers request
+        :: (caller_vary @ admitted_cors_headers request)
       in
       Http.Response.not_modified ~headers reqd
   | `Body (etag, encoded_body, encoding_headers) ->
       let headers =
         ("etag", etag)
-        :: ("cache-control", Http.Response.json_revalidate_cache_control)
+        :: ("cache-control", cache_control)
         :: ("vary", "accept")
-        :: admitted_cors_headers request
-        @ encoding_headers
+        :: (caller_vary @ admitted_cors_headers request @ encoding_headers)
       in
       Http.Response.bytes ~status:`OK ~headers
         ~content_type:(graphql_content_type ~prefers_graphql_response)

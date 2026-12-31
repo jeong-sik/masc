@@ -7,6 +7,7 @@
  * cleaned after that, and the answer names what it could not finish.
  */
 
+import { runOutboxMutation } from '../../core/mutation-outbox'
 import { apiMutate, type ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 import { Schema } from '../../lib/wire-schema'
@@ -24,6 +25,18 @@ function decodeTaskDeletion(raw: unknown): TaskDeletion {
   return { unfinished: Schema.decodeUnknownSync(TaskDeletionSchema)(raw).errors }
 }
 
-export function deleteTask(taskId: string): Promise<Result<TaskDeletion, ApiError>> {
-  return apiMutate('POST', '/api/v1/dashboard/tasks/delete', { task_id: taskId }, { decode: decodeTaskDeletion })
+export function deleteTask(
+  taskId: string,
+  options?: { readonly confirmRetry?: boolean },
+): Promise<Result<TaskDeletion, ApiError>> {
+  return runOutboxMutation(
+    {
+      domain: 'task',
+      actionKind: 'task_delete',
+      targetId: taskId,
+      payload: { task_id: taskId },
+      confirmRetry: options?.confirmRetry,
+    },
+    () => apiMutate('POST', '/api/v1/dashboard/tasks/delete', { task_id: taskId }, { decode: decodeTaskDeletion }),
+  )
 }

@@ -37,6 +37,7 @@ import {
 } from '../../core/observer'
 import * as observerModule from '../../core/observer'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { mutationOutbox } from '../../core/mutation-outbox'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { resetShellStateForTests, shellToasts, viewportWidth } from '../../shell/shell-state'
@@ -7002,5 +7003,86 @@ describe('workspaces/work', () => {
     await flushUi()
     expect(shellToasts.value.some((t) => t.tone === 'success' && t.message.includes('vr-b'))).toBe(true)
     expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'value', stale: true })
+  })
+
+  it('Inbox channel_gate refresh unlocks reconciling gate_mode/gate_external_mode on Mode_unavailable and Mode_invalid, but stays locked on transport or missing mode', async () => {
+    resourceCache.clearAll()
+    mutationOutbox.clearAll()
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    let gateReplyMode: 'transport_error' | 'missing_mode' | 'unavailable_and_invalid' = 'transport_error'
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData([]) })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData([]) })
+      if (isDashboardGateRead(url)) {
+        if (gateReplyMode === 'transport_error') {
+          return jsonResponse({ error: 'gateway unavailable' }, 503)
+        }
+        if (gateReplyMode === 'missing_mode') {
+          return jsonResponse({
+            data: gqlDashboardGateData({
+              hitl: gqlDashboardGateHitl({ gateMode: null, externalGateMode: null }),
+            }),
+          })
+        }
+        return jsonResponse({
+          data: gqlDashboardGateData({
+            hitl: gqlDashboardGateHitl({
+              gateMode: {
+                __typename: 'DashboardGateModeUnavailable',
+                mode: 'AUTO_JUDGE',
+                configured: true,
+                readError: 'judge lane not ready',
+              },
+              externalGateMode: {
+                __typename: 'DashboardGateModeInvalid',
+                mode: 'MANUAL',
+                configured: true,
+                readError: 'corrupt mode file',
+              },
+            }),
+          }),
+        })
+      }
+      if (url.startsWith('/graphql')) return gqlPlanning([])
+      return jsonResponse({})
+    }) as typeof fetch
+
+    await mutationOutbox.submit(
+      { domain: 'approval', actionKind: 'gate_mode', targetId: 'gate_mode', payload: { mode: 'manual' } },
+      async () => ({ ok: false, error: { kind: 'network', status: null, code: 'offline', message: 'offline', retryable: true } }),
+    )
+    await mutationOutbox.submit(
+      { domain: 'approval', actionKind: 'gate_external_mode', targetId: 'gate_external_mode', payload: { mode: 'manual' } },
+      async () => ({ ok: false, error: { kind: 'network', status: null, code: 'offline', message: 'offline', retryable: true } }),
+    )
+    expect(mutationOutbox.isTargetReconciling('approval', 'gate_mode')).toBe(true)
+    expect(mutationOutbox.isTargetReconciling('approval', 'gate_external_mode')).toBe(true)
+
+    // 1. Transport 503 on DashboardGateQuery MUST keep both reconciling locks active.
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi(10)
+    expect(mutationOutbox.isTargetReconciling('approval', 'gate_mode')).toBe(true)
+    expect(mutationOutbox.isTargetReconciling('approval', 'gate_external_mode')).toBe(true)
+
+    // 2. Missing mode fields in DashboardGateQuery MUST NOT unlock either mode lock.
+    gateReplyMode = 'missing_mode'
+    const refreshBtn = () => [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.includes('다시 읽기') || b.getAttribute('aria-label')?.includes('새로고침'))!
+    expect(refreshBtn()).toBeTruthy()
+    fireEvent.click(refreshBtn())
+    await flushUi(10)
+    expect(mutationOutbox.isTargetReconciling('approval', 'gate_mode')).toBe(true)
+    expect(mutationOutbox.isTargetReconciling('approval', 'gate_external_mode')).toBe(true)
+
+    // 3. Authoritative DashboardGateModeUnavailable & DashboardGateModeInvalid MUST unlock both locks so recovery writes can proceed.
+    gateReplyMode = 'unavailable_and_invalid'
+    resourceCache.invalidateKey('work:inbox:channel-gate')
+    render(null, { container })
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      expect(mutationOutbox.isTargetReconciling('approval', 'gate_mode')).toBe(false)
+      expect(mutationOutbox.isTargetReconciling('approval', 'gate_external_mode')).toBe(false)
+    })
   })
 })

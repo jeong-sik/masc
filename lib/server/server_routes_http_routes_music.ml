@@ -238,7 +238,8 @@ let instrument state _actor request reqd =
         fail request reqd `Service_unavailable "soundfont_unreadable"
           (Printf.sprintf "The SoundFont set as [tui] midi_soundfont cannot be used: %s" why) in
       let executable = (Build_identity.current ()).executable_sha256 in
-      let holds_tag etag = Http.Response.request_holds_tag ~etag request in
+      let caller_scope = Http.Response.caller_cache_scope () in
+      let holds_tag etag = Http.Response.request_holds_tag ?caller_scope ~etag request in
       match Domain_pool_ref.submit_cpu_or_inline ~name:"music_instrument" (fun () ->
         read_instrument ~executable ~holds_tag ~path ~bank ~program) with
       | exception (Sys_error why) -> unreadable why

@@ -24,8 +24,15 @@
 import { batch, computed, signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { err, type Result } from '../lib/result'
-import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from './auth'
-import type { ApiError } from './transport'
+import {
+  activeWorkspaceId,
+  authSession,
+  currentSessionEpoch,
+  isEpochCurrent,
+  sessionEpoch,
+  type AuthSession,
+} from './auth'
+import { currentPermissionRevision, permissionRevision, type ApiError } from './transport'
 
 export type Observed<T> =
   | { readonly kind: 'loading' }
@@ -191,6 +198,8 @@ interface CacheEntry<T> {
   inFlightGen: number
   /** A new or cleared entry has no reader until a fetch starts. */
   epoch: number | null
+  /** Caller identity, role, workspace, and permission revision of the entry. */
+  callerScope: string | null
   /** Neither a loading indicator nor a failed read erases stream admission or order. */
   observedAt: number | null
   denied: ApiError | null
@@ -207,17 +216,71 @@ interface CacheEntry<T> {
 
 const DEFAULT_TTL_MS = 15_000
 
+function cacheCallerScopeKey(session: AuthSession = authSession.peek()): string {
+  const permRev = currentPermissionRevision()
+  switch (session.kind) {
+    case 'signed_in':
+      return `signed_in:${session.accountId}:${session.role}:${session.workspaceId}:${session.reportedWorkspaceId ?? ''}:${session.contentAccess ?? ''}:p=${permRev}`
+    case 'account_changed':
+      return `account_changed:${session.previousAccountId ?? ''}:${session.nextAccountId}:p=${permRev}`
+    case 'access_denied':
+      return `access_denied:${session.lastAccountId}:p=${permRev}`
+    case 'probing':
+    case 'signed_out':
+    case 'unavailable':
+      return `${session.kind}:${activeWorkspaceId.peek()}:p=${permRev}`
+  }
+}
+
 export class ResourceCache {
   private readonly entries = new Map<string, CacheEntry<unknown>>()
   private readonly entriesByTopic = new Map<string, Set<CacheEntry<unknown>>>()
-  private readonly unsubEpoch: () => void
+  private readonly unsubs: Array<() => void> = []
   private readonly now: () => number
+  private lastEpoch = sessionEpoch.peek()
+  private lastWorkspaceId = activeWorkspaceId.peek()
 
   constructor(now: () => number = () => Date.now()) {
     this.now = now
-    this.unsubEpoch = sessionEpoch.subscribe(() => {
-      this.clearAll()
-    })
+    this.unsubs.push(
+      sessionEpoch.subscribe((epoch) => {
+        this.lastEpoch = epoch
+        this.lastWorkspaceId = activeWorkspaceId.peek()
+        this.clearAll()
+      }),
+    )
+    let workspaceInit = false
+    this.unsubs.push(
+      activeWorkspaceId.subscribe((workspaceId) => {
+        if (!workspaceInit) {
+          workspaceInit = true
+          this.lastWorkspaceId = workspaceId
+          return
+        }
+        if (workspaceId !== this.lastWorkspaceId) {
+          this.lastWorkspaceId = workspaceId
+          this.clearAll()
+        }
+      }),
+    )
+    let permInit = false
+    this.unsubs.push(
+      permissionRevision.subscribe(() => {
+        if (!permInit) {
+          permInit = true
+          return
+        }
+        this.clearAll()
+      }),
+    )
+  }
+
+  private currentCallerScope(): string {
+    const session = authSession.peek()
+    if (session.kind === 'unavailable' && sessionEpoch.peek() === this.lastEpoch) {
+      return `unavailable:${this.lastEpoch}:${activeWorkspaceId.peek()}:p=${currentPermissionRevision()}`
+    }
+    return cacheCallerScopeKey(session)
   }
 
   private indexTopic(topic: string, entry: CacheEntry<unknown>): void {
@@ -259,6 +322,7 @@ export class ResourceCache {
         recheckGen: 0,
         inFlightGen: -1,
         epoch: null,
+        callerScope: null,
         observedAt: null,
         denied: null,
         frameRevision: 0,
@@ -338,6 +402,14 @@ export class ResourceCache {
     return entry?.state.peek()
   }
 
+  /** Epoch-ms timestamp when the latest read for `key` started in the current
+   *  session epoch, or `null` if no current-epoch read has started yet. */
+  readStartedAt(key: string): number | null {
+    const entry = this.entries.get(key)
+    if (!entry || entry.epoch !== currentSessionEpoch() || entry.readStartedAt <= 0) return null
+    return entry.readStartedAt
+  }
+
   /** Publish a checked frame for an existing read. A frame cannot recreate
    * a cleared key, retire a pending invalidation, or cancel an HTTP read.
    * A later HTTP response and a frame use the same server-time ordering.
@@ -345,7 +417,8 @@ export class ResourceCache {
    * started after. Access denials always take precedence. */
   acceptFrame<T>(key: string, epoch: number, value: T, observedAt?: (value: T) => number): boolean {
     const entry = this.entries.get(key) as CacheEntry<T> | undefined
-    if (!entry || epoch !== entry.epoch || !isEpochCurrent(epoch)) return false
+    const callerScope = this.currentCallerScope()
+    if (!entry || epoch !== entry.epoch || entry.callerScope !== callerScope || !isEpochCurrent(epoch)) return false
     if (entry.denied || value == null || (entry.observedAt !== null && !observedAt)) return false
     return this.publish(entry, value, !entry.invalidated, 'frame', observedAt) !== null
   }
@@ -423,6 +496,8 @@ export class ResourceCache {
     const reason: FetchReason = opts.reason ?? 'mount'
     const entry = this.getOrCreate<T>(key, ttlMs, topics)
     const startEpoch = currentSessionEpoch()
+    const startPermRev = currentPermissionRevision()
+    const startCallerScope = this.currentCallerScope()
 
     // A manual read never joins or waits for the read in flight: the operator
     // asked to read now, and a request that does not answer would otherwise
@@ -433,6 +508,7 @@ export class ResourceCache {
       && entry.inFlight !== null
       && out !== null
       && entry.epoch === startEpoch
+      && entry.callerScope === startCallerScope
       && entry.replaceReadOut === null
     ) {
       // Coalesce concurrent callers into the read in flight when no
@@ -448,6 +524,7 @@ export class ResourceCache {
     const cur = entry.state.peek()
     const isFresh =
       entry.epoch === startEpoch
+      && entry.callerScope === startCallerScope
       && !entry.invalidated
       && cur.kind === 'value'
       && this.now() - entry.updatedAt < entry.ttlMs
@@ -461,7 +538,9 @@ export class ResourceCache {
     // past the wait limit, or a read of a new session replaces the read in
     // flight.
     if (entry.abortController !== null) {
-      entry.abortController.abort(supersededReason(reason, entry.epoch !== startEpoch, entry.replaceReadOut))
+      entry.abortController.abort(
+        supersededReason(reason, entry.epoch !== startEpoch || entry.callerScope !== startCallerScope, entry.replaceReadOut),
+      )
     }
     entry.replaceReadOut = null
     const controller = new AbortController()
@@ -474,6 +553,7 @@ export class ResourceCache {
     entry.readStartedAt = this.now()
     entry.inFlightGen = fetchGen
     entry.epoch = startEpoch
+    entry.callerScope = startCallerScope
 
     if (cur.kind === 'value' && !cur.stale) {
       entry.state.value = { ...cur, stale: true }
@@ -527,6 +607,7 @@ export class ResourceCache {
         }
         if (
           !isEpochCurrent(startEpoch)
+          || currentPermissionRevision() !== startPermRev
           || controller.signal.aborted
           || entry.abortController !== controller
         ) {
@@ -730,7 +811,9 @@ export class ResourceCache {
     entry.queued = null
     entry.replaceReadOut = null
     entry.updatedAt = 0
+    entry.readStartedAt = 0
     entry.epoch = null
+    entry.callerScope = null
     entry.observedAt = null
     entry.denied = null
     entry.frameRevision = 0
@@ -767,7 +850,8 @@ export class ResourceCache {
 
   dispose(): void {
     this.clearAll()
-    this.unsubEpoch()
+    for (const unsub of this.unsubs) unsub()
+    this.unsubs.length = 0
     this.entries.clear()
     this.entriesByTopic.clear()
   }

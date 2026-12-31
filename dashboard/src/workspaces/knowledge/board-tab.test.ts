@@ -9,9 +9,11 @@ import type { BoardPostQuery } from '../../__generated__/BoardPostQuery.graphql'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
+import { mutationOutbox } from '../../core/mutation-outbox'
 import * as observer from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
+import { err } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { resetRouterForTests, resolveRoute } from '../../routes/router'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
@@ -967,6 +969,50 @@ describe('an open post', () => {
     expect(board.variablesOf(operation)).toHaveLength(1)
     await release()
     await waitFor(() => expect(pin().disabled).toBe(false))
+  })
+
+  it('does not unlock a reconciling pin mutation from a slow pre-write BoardPostQuery read', async () => {
+    openBoard([fakePost('p-1')])
+    await screen.findByText('Body of p-1')
+    const pin = () => post().getByRole('button', { name: '고정' }) as HTMLButtonElement
+    expect(pin().disabled).toBe(false)
+
+    // Start a slow pre-write BoardPostQuery via board notice before the pin write settles.
+    const releasePreWriteRead = hold('BoardPostQuery')
+    announce('p-1')
+    await waitFor(() => expect(board.variablesOf('BoardPostQuery')).toHaveLength(2))
+
+    // Advance wall-clock time so the reconciling timestamp is strictly later than the pre-write read's start.
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    const postNodeId = btoa('BoardPost:p-1')
+    await mutationOutbox.submit(
+      {
+        domain: 'board_pin',
+        actionKind: 'set_board_post_pinned',
+        targetId: postNodeId,
+        expectedRevision: 'pinned:false',
+        payload: { postId: postNodeId, pinned: true },
+      },
+      async () => err({ kind: 'network', status: null, code: 'network_down', message: 'offline', retryable: true }),
+    )
+    await waitFor(() => {
+      expect(pin().disabled).toBe(true)
+      expect(pin().getAttribute('data-reconciling')).toBe('true')
+    })
+
+    // The slow pre-write BoardPostQuery now arrives late: MUST NOT unlock the reconciling pin.
+    await releasePreWriteRead()
+    expect(mutationOutbox.isTargetReconciling('board_pin', postNodeId)).toBe(true)
+    expect(pin().disabled).toBe(true)
+    expect(pin().getAttribute('data-reconciling')).toBe('true')
+
+    // A fresh post-write BoardPostQuery starts AFTER the reconciling timestamp and unlocks cleanly.
+    announce('p-1')
+    await waitFor(() => expect(board.variablesOf('BoardPostQuery')).toHaveLength(3))
+    await waitFor(() => {
+      expect(mutationOutbox.isTargetReconciling('board_pin', postNodeId)).toBe(false)
+      expect(pin().disabled).toBe(false)
+    })
   })
 
   it('rereads once after the result of a reaction write cannot be verified, without sending it again', async () => {

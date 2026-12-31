@@ -13,7 +13,6 @@ import {
   groupWritesByFile,
   lastSyncFact,
   repoStatusKey,
-  repoStatusLabel,
   type RepoSyncClock,
 } from './repos-model'
 
@@ -88,37 +87,30 @@ describe('workspaces/infra repos-model', () => {
       expect(workingTreeFact(countChanges([change('a', { unstaged: true })]))).toEqual({ text: '1파일', tone: 'neutral' })
       expect(workingTreeFact(countChanges([change('a', { conflicted: true }), change('b', { staged: true })])).tone).toBe('bad')
     })
-
-    it('shows an unknown repository status as itself, not as healthy', () => {
-      expect(repoStatusLabel({ kind: 'active' })).toEqual({ text: '정상', tone: 'neutral' })
-      expect(repoStatusLabel({ kind: 'cloning' }).text).toBe('가져오는 중')
-      expect(repoStatusLabel({ kind: 'unknown', raw: 'archived' })).toEqual({ text: 'archived', tone: 'warn' })
-      expect(repoStatusLabel({ kind: 'unknown', raw: '' }).text).toBe('상태 미보고')
-    })
   })
 
   describe('sync clock', () => {
     const NOW = 1_795_600_000
     const clock = (over: Partial<RepoSyncClock> = {}): RepoSyncClock => ({
-      status: { kind: 'cloning' },
-      auto_sync: true,
-      updated_at: NOW - 7 * 86400,
+      status: 'CLONING',
+      autoSync: true,
+      updatedAt: NOW - 7 * 86400,
       ...over,
     })
 
     it('keys a row by what its status cell draws', () => {
-      const active = clock({ status: { kind: 'active' } })
+      const active = clock({ status: 'ACTIVE' })
       expect(repoStatusKey(active)).not.toBe(repoStatusKey(clock()))
-      // Only automatic sync turned off draws a chip; one not reported draws none.
-      expect(repoStatusKey(active)).toBe(repoStatusKey({ ...active, auto_sync: null }))
-      expect(repoStatusKey(active)).not.toBe(repoStatusKey({ ...active, auto_sync: false }))
+      // Automatic sync turned off draws a chip. When the row was written draws nothing here.
+      expect(repoStatusKey(active)).not.toBe(repoStatusKey({ ...active, autoSync: false }))
+      expect(repoStatusKey(active)).toBe(repoStatusKey({ ...active, updatedAt: NOW }))
     })
 
     it('words the time by what the status says it was', () => {
       expect(lastSyncFact(clock(), NOW)).toEqual({ text: '7일 전 시작', tone: 'neutral' })
-      expect(lastSyncFact(clock({ status: { kind: 'active' }, updated_at: NOW - 180 }), NOW)).toEqual({ text: '3분 전', tone: 'neutral' })
-      expect(lastSyncFact(clock({ status: { kind: 'error', message: 'x' }, updated_at: NOW - 7200 }), NOW)).toEqual({ text: '2시간 전 실패', tone: 'bad' })
-      expect(lastSyncFact(clock({ updated_at: null }), NOW).text).toBe('기록 없음')
+      expect(lastSyncFact(clock({ status: 'ACTIVE', updatedAt: NOW - 180 }), NOW)).toEqual({ text: '3분 전', tone: 'neutral' })
+      expect(lastSyncFact(clock({ status: 'ERROR', updatedAt: NOW - 7200 }), NOW)).toEqual({ text: '2시간 전 실패', tone: 'bad' })
+      expect(lastSyncFact(clock({ status: 'ERROR', updatedAt: null }), NOW).text).toBe('기록 없음')
     })
 
     it('formats a span as one bare unit', () => {

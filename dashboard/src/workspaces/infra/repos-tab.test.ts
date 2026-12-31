@@ -12,35 +12,16 @@ import { observerHeaders } from '../../../fixtures/observer/headers'
 import { observerConnected, startObserverStream, stopObserverStream } from '../../core/observer'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { renderInShell } from '../../test-support/relay-shell'
+import { gqlRepositories, gqlRepository, isRepositoriesRead } from '../../test-support/repositories-graphql'
 import { ReposTab } from './repos-tab'
-import { REPOS_KEY } from './repos-reads'
-import { RepoTable } from './repos-list'
-import type { InfraRepository } from './types'
+import { reposRead } from './repos-reads'
 
 const NOW_SEC = Math.floor(Date.now() / 1000)
 const DAY_SEC = 86_400
 
-const repoRow = (id: string, over: Record<string, unknown> = {}) => ({
-  repositoryId: id,
-  name: id,
-  resolvedLocalPath: `/workspace/${id}`,
-  status: 'ACTIVE',
-  errorMessage: null,
-  autoSync: true,
-  syncInterval: 300,
-  updatedAt: NOW_SEC - 120,
-  ...over,
-})
-
-/** `alpha` was left in `cloning` a week ago: far past its five-minute interval. */
-const REPOS_ROWS = [
-  repoRow('beta'),
-  repoRow('alpha', { status: 'CLONING', updatedAt: NOW_SEC - 7 * DAY_SEC }),
-]
-
-const reposEnvelope = (repositories: readonly unknown[] = REPOS_ROWS) => ({
-  data: { repositories },
-})
+const repoRow = (id: string, over: Record<string, unknown> = {}) =>
+  gqlRepository(id, { updatedAt: NOW_SEC - 120, ...over })
 
 const pull = (number: number, over: Record<string, unknown> = {}) => ({
   number,
@@ -56,42 +37,28 @@ const pull = (number: number, over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
-const PULLS_DATA = {
-  reader: { __typename: 'PullsReaderReady', ready: true },
-  repositoriesError: null,
-  keepers: { __typename: 'PullsKeepersListed', listed: true },
-  repositories: [
-    {
-      repositoryId: 'alpha',
-      slug: 'acme/alpha',
-      pulls: {
-        __typename: 'PullsRead',
-        observedAt: NOW_SEC - 60,
-        undecodable: 0,
-        pulls: [
-          pull(11),
-          pull(12, { mergeable: 'CONFLICTING', title: 'conflicting change' }),
-          pull(13, { checks: 'FAILING' }),
-        ],
-      },
-    },
-    {
-      repositoryId: 'beta',
-      slug: null,
-      pulls: { __typename: 'PullsNotGithub', notGithub: true },
-    },
+const pullsRead = (over: Record<string, unknown> = {}) => ({
+  __typename: 'PullsRead',
+  observedAt: NOW_SEC - 60,
+  undecodable: 0,
+  pulls: [
+    pull(11),
+    pull(12, { mergeable: 'CONFLICTING', title: 'conflicting change' }),
+    pull(13, { checks: 'FAILING' }),
   ],
-}
-
-const pullsEnvelope = (repositoryPulls: unknown = PULLS_DATA) => ({
-  data: { repositoryPulls },
+  ...over,
 })
 
-const isReposQuery = (url: URL, method = 'GET') =>
-  method === 'GET' && url.pathname === '/graphql' && url.searchParams.get('operationName') === 'ReposReadsRepositoriesQuery'
+/** `alpha` was left in `cloning` a week ago: far past its five-minute interval. */
+const alphaRow = (over: Record<string, unknown> = {}) => repoRow('alpha', {
+  status: 'CLONING',
+  updatedAt: NOW_SEC - 7 * DAY_SEC,
+  slug: 'acme/alpha',
+  pulls: pullsRead(),
+  ...over,
+})
 
-const isPullsQuery = (url: URL, method = 'GET') =>
-  method === 'GET' && url.pathname === '/graphql' && url.searchParams.get('operationName') === 'ReposReadsRepositoryPullsQuery'
+const REPOS_ROWS = [repoRow('beta'), alphaRow()]
 
 const change = (path: string, flags: Record<string, boolean>) => ({
   path, staged: false, unstaged: false, untracked: false, conflicted: false, ...flags,
@@ -117,7 +84,16 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 type Route = (url: URL, method: string) => Response | Promise<Response> | undefined
 
-/** Answers the four reads of the tab; `first` may override or hold any of them. */
+/** Overrides the repository list only. */
+const listAnswers = (answer: () => Response | Promise<Response> | undefined): Route =>
+  (url) => (isRepositoriesRead(url) ? answer() : undefined)
+
+const listOf = (...answer: Parameters<typeof gqlRepositories>) => jsonResponse(gqlRepositories(...answer))
+
+/** What the server answers when it cannot read `repositories.toml`. */
+const listUnreadable = () => jsonResponse({ data: null, errors: [{ message: 'repositories.toml: permission denied' }] })
+
+/** Answers the three reads of the tab; `first` may override or hold any of them. */
 function stubServer(first: Route = () => undefined): string[] {
   const seen: string[] = []
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -127,8 +103,7 @@ function stubServer(first: Route = () => undefined): string[] {
     const override = await first(url, method)
     if (override) return override
     const repoId = url.searchParams.get('repo_id') ?? ''
-    if (isReposQuery(url, method)) return jsonResponse(reposEnvelope())
-    if (isPullsQuery(url, method)) return jsonResponse(pullsEnvelope())
+    if (isRepositoriesRead(url)) return listOf(REPOS_ROWS)
     if (url.pathname === '/api/v1/git/status') return jsonResponse(GIT[repoId])
     if (url.pathname === '/api/v1/ide/repository-activity') return jsonResponse(NO_ACTIVITY(repoId))
     return jsonResponse({ error: `unexpected ${method} ${url.pathname}` }, 500)
@@ -140,7 +115,7 @@ describe('settings: Git repositories', () => {
   let container: HTMLDivElement
   let originalFetch: typeof globalThis.fetch
 
-  const mount = (onInspect = vi.fn()) => render(
+  const mount = (onInspect = vi.fn()) => renderInShell(
     html`<${ReposTab} title="Git 저장소" onInspect=${onInspect} />`,
     { container },
   )
@@ -150,6 +125,9 @@ describe('settings: Git repositories', () => {
     .map((cell) => cell.textContent?.trim())
   const repoLine = (name: string) => Array.from(container.querySelectorAll('.rp-repos tbody tr'))
     .find((tr) => tr.textContent?.includes(name))
+  const repoNames = () => Array.from(container.querySelectorAll('.rp-repos tbody tr .rp-repo-btn'))
+    .map((button) => button.textContent?.trim())
+  const sharedStatus = () => container.querySelector('[data-testid="infra-repos-same-status"]')
   const shownRepo = () => container.querySelector('.rp-detail h2')?.textContent
   const detailNotices = () => Array.from(container.querySelectorAll('.rp-detail .rp-notice'))
     .map((notice) => notice.textContent?.replace(/\s+/g, ' ').trim())
@@ -160,7 +138,6 @@ describe('settings: Git repositories', () => {
   const settled = () => vi.waitFor(() => {
     expect(container.querySelector('.rp-facts')?.getAttribute('aria-busy')).toBe('false')
     expect(container.textContent).not.toContain('불러오는 중…')
-    expect(container.textContent).not.toContain('확인 중…')
   })
 
   beforeEach(() => {
@@ -222,9 +199,7 @@ describe('settings: Git repositories', () => {
   })
 
   it('draws no clone path button when the server names no path', async () => {
-    stubServer((url, method) => (isReposQuery(url, method)
-      ? jsonResponse(reposEnvelope([repoRow('alpha', { resolvedLocalPath: '' })]))
-      : undefined))
+    stubServer(listAnswers(() => listOf([alphaRow({ resolvedLocalPath: '' })])))
     mount()
     await settled()
     expect(container.querySelector('.rp-detail h2')?.textContent).toBe('alpha')
@@ -232,16 +207,13 @@ describe('settings: Git repositories', () => {
   })
 
   it('says a status every repository shares once above the table instead of in a column', async () => {
-    stubServer((url, method) => (isReposQuery(url, method)
-      ? jsonResponse(reposEnvelope([repoRow('alpha'), repoRow('beta')]))
-      : undefined))
+    stubServer(listAnswers(() => listOf([repoRow('alpha'), repoRow('beta')])))
     mount()
     await settled()
     const headers = Array.from(container.querySelectorAll('.rp-repos th .dtable-sort-label'))
       .map((label) => label.textContent?.trim())
     expect(headers).toEqual(['저장소', '마지막 동기화', '열린 PR'])
-    const shared = container.querySelector('[data-testid="infra-repos-same-status"]')
-    expect(shared?.textContent?.replace(/\s+/g, ' ').trim()).toBe('상태 정상 2/2')
+    expect(sharedStatus()?.textContent?.replace(/\s+/g, ' ').trim()).toBe('상태 정상 2/2')
   })
 
   it('keeps the status column while the repositories differ', async () => {
@@ -251,7 +223,58 @@ describe('settings: Git repositories', () => {
     const headers = Array.from(container.querySelectorAll('.rp-repos th .dtable-sort-label'))
       .map((label) => label.textContent?.trim())
     expect(headers).toEqual(['저장소', '상태', '마지막 동기화', '열린 PR'])
-    expect(container.querySelector('[data-testid="infra-repos-same-status"]')).toBeNull()
+    expect(sharedStatus()).toBeNull()
+  })
+
+  describe('when a read gives every repository the same status', () => {
+    const NAMES = ['beta', 'alpha', 'gamma'] as const
+    const same = () => NAMES.map((name) => repoRow(name))
+    const mixed = () => NAMES.map((name) => repoRow(name, name === 'beta' ? {} : { status: 'PAUSED' }))
+    let rows = mixed()
+    const serverChanges = (next: typeof rows) => {
+      rows = next
+      resourceCache.invalidateTopic('repositories')
+    }
+
+    beforeEach(async () => {
+      rows = mixed()
+      stubServer(listAnswers(() => listOf(rows)))
+      mount()
+      await settled()
+    })
+
+    it('keeps the table and the focus in it while the status column folds and comes back', async () => {
+      const table = () => container.querySelector('.rp-repos table')
+      const drawn = table()
+      const alpha = buttonNamed('alpha')!
+      alpha.focus()
+
+      serverChanges(same())
+      await vi.waitFor(() => { expect(sharedStatus()).not.toBeNull() })
+      expect(table()).toBe(drawn)
+      expect(document.activeElement).toBe(alpha)
+
+      serverChanges(mixed())
+      await vi.waitFor(() => { expect(sharedStatus()).toBeNull() })
+      expect(table()).toBe(drawn)
+      expect(document.activeElement).toBe(alpha)
+    })
+
+    it('drops a status order when the column folds and does not bring it back', async () => {
+      const byName = ['alpha', 'beta', 'gamma']
+      const statusSort = Array.from(container.querySelectorAll<HTMLButtonElement>('.rp-repos .dtable-sort-btn'))
+        .find((button) => button.textContent?.includes('상태'))!
+      statusSort.click()
+      await vi.waitFor(() => { expect(repoNames()).not.toEqual(byName) })
+
+      serverChanges(same())
+      await vi.waitFor(() => { expect(sharedStatus()).not.toBeNull() })
+      expect(repoNames()).toEqual(byName)
+
+      serverChanges(mixed())
+      await vi.waitFor(() => { expect(sharedStatus()).toBeNull() })
+      expect(repoNames()).toEqual(byName)
+    })
   })
 
   it('opens both tables with their order written in the header', async () => {
@@ -276,9 +299,7 @@ describe('settings: Git repositories', () => {
         return new Promise<Response>((resolve) => { release = resolve })
       }
       if (!synced) return undefined
-      if (isReposQuery(url, method)) {
-        return jsonResponse(reposEnvelope([repoRow('beta'), repoRow('alpha', { updatedAt: NOW_SEC })]))
-      }
+      if (isRepositoriesRead(url)) return listOf([repoRow('beta'), alphaRow({ status: 'ACTIVE', updatedAt: NOW_SEC })])
       if (url.pathname === '/api/v1/git/status' && url.searchParams.get('repo_id') === 'alpha') {
         return jsonResponse({
           branch: { head: 'main', upstream: { name: 'origin/main', ahead: 0, behind: 0 } },
@@ -437,9 +458,9 @@ describe('settings: Git repositories', () => {
         registered = true
         return jsonResponse(registeredGamma)
       }
-      if (registered && isReposQuery(url, method)) {
+      if (registered && isRepositoriesRead(url)) {
         return new Promise<Response>(resolve => {
-          finish = () => resolve(jsonResponse(reposEnvelope([...REPOS_ROWS, repoRow('gamma')])))
+          finish = () => resolve(listOf([...REPOS_ROWS, repoRow('gamma')]))
         })
       }
       return undefined
@@ -456,7 +477,7 @@ describe('settings: Git repositories', () => {
   it('rereads the list without claiming another repository was removed', async () => {
     let reads = 0
     const seen = stubServer((url, method) => {
-      if (isReposQuery(url, method)) reads++
+      if (isRepositoriesRead(url)) reads++
       if (method === 'DELETE') return jsonResponse({ id: 'other', removed: true })
       return undefined
     })
@@ -479,7 +500,7 @@ describe('settings: Git repositories', () => {
   it('keeps an unconfirmed draft, rereads and never replays the write', async () => {
     let reads = 0
     const seen = stubServer((url, method) => {
-      if (isReposQuery(url, method)) reads++
+      if (isRepositoriesRead(url)) reads++
       if (url.pathname === '/api/v1/repositories' && method === 'POST') {
         return jsonResponse({ ...registeredGamma, url: '/srv/other' })
       }
@@ -502,8 +523,8 @@ describe('settings: Git repositories', () => {
         registered = true
         return jsonResponse(registeredGamma)
       }
-      if (isReposQuery(url, method) && registered) {
-        return jsonResponse(reposEnvelope([...REPOS_ROWS, repoRow('other', { name: 'gamma' }), repoRow('gamma')]))
+      if (isRepositoriesRead(url) && registered) {
+        return listOf([...REPOS_ROWS, repoRow('other', { name: 'gamma' }), repoRow('gamma')])
       }
       if (url.pathname === '/api/v1/git/status' && url.searchParams.get('repo_id') === 'gamma') {
         return jsonResponse(GIT.beta)
@@ -520,35 +541,50 @@ describe('settings: Git repositories', () => {
     expect(container.querySelector('.rp-form')).toBeNull()
   })
 
-  it('says the list read failed when the answer is not a list, and not that no repository is registered', async () => {
-    let broken = true
-    stubServer((url, method) => (broken && isReposQuery(url, method)
-      ? jsonResponse({ data: { repositories: null } })
-      : undefined))
+  it('says the list could not be read, and not that no repository is registered', async () => {
+    let unreadable = true
+    stubServer(listAnswers(() => (unreadable ? listUnreadable() : undefined)))
     mount()
     await vi.waitFor(() => {
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain('저장소 목록 조회 실패')
+      expect(container.querySelector('[role="alert"]')?.textContent)
+        .toContain('저장소 목록 조회 실패: repositories.toml: permission denied')
     })
     expect(container.textContent).not.toContain('등록된 저장소가 없습니다.')
 
-    broken = false
+    unreadable = false
     buttonNamed('다시 시도')!.click()
     await vi.waitFor(() => {
       expect(pullNumbers()).toEqual(['#13', '#12', '#11'])
     })
+    expect(container.querySelector('[role="alert"]')).toBeNull()
   })
 
-  it('says the list read failed and names the row when a row has no id or name', async () => {
-    stubServer((url, method) => (isReposQuery(url, method)
-      ? jsonResponse(reposEnvelope([...REPOS_ROWS, { status: 'ACTIVE' }]))
-      : undefined))
+  it('keeps the repositories and the one that is open when a later read fails', async () => {
+    let unreadable = false
+    stubServer(listAnswers(() => (unreadable ? listUnreadable() : undefined)))
     mount()
+    await settled()
+    buttonNamed('beta')!.click()
+    await settled()
+
+    unreadable = true
+    buttonNamed('새로고침')!.click()
     await vi.waitFor(() => {
-      const alert = container.querySelector('[role="alert"]')
-      expect(alert?.textContent).toContain('저장소 목록 조회 실패')
-      expect(alert?.textContent).toContain('repositories[2]')
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('저장소 목록 조회 실패')
     })
-    expect(container.textContent).not.toContain('등록된 저장소가 없습니다.')
+    expect(repoNames()).toEqual(['alpha', 'beta'])
+    expect(shownRepo()).toBe('beta')
+  })
+
+  it('shows a word of the server it has no wording for as it is', async () => {
+    stubServer(listAnswers(() => listOf([
+      alphaRow({ pulls: pullsRead({ pulls: [pull(11, { checks: 'SKIPPED' })] }) }),
+      repoRow('beta', { status: 'ARCHIVED' }),
+    ])))
+    mount()
+    await settled()
+    expect(repoLine('beta')?.textContent).toContain('ARCHIVED')
+    expect(container.querySelector('.rp-pulls tbody')?.textContent).toContain('SKIPPED')
   })
 
   it('keeps pull requests readable when the git call fails, and retries on request', async () => {
@@ -586,16 +622,9 @@ describe('settings: Git repositories', () => {
   it('requires a verified current approval for the ready badge and its filter', async () => {
     const approved = (id: number, headApproved: boolean | null) =>
       pull(id, { review: 'APPROVED', headReview: 'REVIEWED_ON_HEAD', headApproved })
-    stubServer((url, method) => isPullsQuery(url, method)
-      ? jsonResponse(pullsEnvelope({
-          ...PULLS_DATA,
-          repositories: [{
-            repositoryId: 'alpha', slug: 'acme/alpha',
-            pulls: { __typename: 'PullsRead', observedAt: NOW_SEC, undecodable: 0,
-              pulls: [approved(11, false), approved(12, true), approved(13, null)] },
-          }],
-        }))
-      : undefined)
+    stubServer(listAnswers(() => listOf([
+      alphaRow({ pulls: pullsRead({ pulls: [approved(11, false), approved(12, true), approved(13, null)] }) }),
+    ])))
     mount()
     await settled()
     expect(container.textContent).toContain('최신 커밋 승인 대기')
@@ -644,13 +673,7 @@ describe('settings: Git repositories', () => {
   })
 
   it('counts pull requests it could not read beside the ones it could', async () => {
-    const [alphaPulls, betaPulls] = PULLS_DATA.repositories
-    stubServer((url, method) => (isPullsQuery(url, method)
-      ? jsonResponse(pullsEnvelope({
-          ...PULLS_DATA,
-          repositories: [{ ...alphaPulls, pulls: { ...alphaPulls!.pulls, undecodable: 2 } }, betaPulls],
-        }))
-      : undefined))
+    stubServer(listAnswers(() => listOf([alphaRow({ pulls: pullsRead({ undecodable: 2 }) }), repoRow('beta')])))
     mount()
     await settled()
 
@@ -659,17 +682,16 @@ describe('settings: Git repositories', () => {
   })
 
   it('reads again an answer that an event outdated while it was in flight', async () => {
-    let pullReads = 0
+    let listReads = 0
     let releaseSecond: (() => void) | null = null
-    stubServer((url, method) => {
-      if (!isPullsQuery(url, method)) return undefined
-      pullReads += 1
-      if (pullReads !== 2) return undefined
-      return new Promise<Response>((resolve) => { releaseSecond = () => resolve(jsonResponse(pullsEnvelope())) })
-    })
+    stubServer(listAnswers(() => {
+      listReads += 1
+      if (listReads !== 2) return undefined
+      return new Promise<Response>((resolve) => { releaseSecond = () => resolve(listOf(REPOS_ROWS)) })
+    }))
     mount()
     await settled()
-    expect(pullReads).toBe(1)
+    expect(listReads).toBe(1)
 
     resourceCache.invalidateTopic('repositories')
     await vi.waitFor(() => { expect(releaseSecond).not.toBeNull() })
@@ -677,15 +699,15 @@ describe('settings: Git repositories', () => {
     resourceCache.invalidateTopic('repositories')
     releaseSecond!()
 
-    await vi.waitFor(() => { expect(pullReads).toBe(3) })
+    await vi.waitFor(() => { expect(listReads).toBe(3) })
     // The third answer is current, so nothing asks a fourth time.
     await settled()
-    expect(pullReads).toBe(3)
+    expect(listReads).toBe(3)
   })
 
   it('keeps the repository on screen when one that sorts ahead of it appears', async () => {
     let rows = REPOS_ROWS
-    stubServer((url, method) => (isReposQuery(url, method) ? jsonResponse(reposEnvelope(rows)) : undefined))
+    stubServer(listAnswers(() => listOf(rows)))
     mount()
     await settled()
     expect(shownRepo()).toBe('alpha')
@@ -701,19 +723,15 @@ describe('settings: Git repositories', () => {
   it('keeps refresh focused and lets another press replace a stalled read', async () => {
     let repoReads = 0
     let releaseStalled: (() => void) | undefined
-    stubServer((url, method) => {
-      if (!isReposQuery(url, method)) return undefined
+    stubServer(listAnswers(() => {
       repoReads += 1
       if (repoReads === 2) {
         return new Promise<Response>((resolve) => {
-          releaseStalled = () => resolve(jsonResponse(reposEnvelope([repoRow('stale')])))
+          releaseStalled = () => resolve(listOf([repoRow('stale')]))
         })
       }
-      if (repoReads === 3) {
-        return jsonResponse(reposEnvelope([...REPOS_ROWS, repoRow('updated')]))
-      }
-      return undefined
-    })
+      return repoReads === 3 ? listOf([...REPOS_ROWS, repoRow('updated')]) : undefined
+    }))
     mount()
     await settled()
 
@@ -747,17 +765,13 @@ describe('settings: Git repositories', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
     let gammaStatus = 'CLONING'
     let listReads = 0
-    stubServer((url, method) => {
-      if (!isReposQuery(url, method)) return undefined
+    stubServer(listAnswers(() => {
       listReads++
-      return jsonResponse(reposEnvelope([
-        ...REPOS_ROWS,
-        repoRow('gamma', { status: gammaStatus, updatedAt: NOW_SEC - 10 }),
-      ]))
-    })
+      return listOf([...REPOS_ROWS, repoRow('gamma', { status: gammaStatus, updatedAt: NOW_SEC - 10 })])
+    }))
     const listAnswered = (reads: number) => vi.waitFor(() => {
       expect(listReads).toBe(reads)
-      expect(resourceCache.peek(REPOS_KEY)).toMatchObject({ kind: 'value', stale: false })
+      expect(resourceCache.peek(reposRead.key)).toMatchObject({ kind: 'value', stale: false })
     })
     await act(() => { mount() })
     await act(async () => { await listAnswered(1) })
@@ -812,30 +826,17 @@ describe('settings: Git repositories', () => {
     expect(detail).toContain('GitHub 저장소가 아니어서 PR을 읽지 않습니다.')
   })
 
-  it('maps Relay PullsReaderTokenUnreadable, PullsKeepersListFailed, and PullsFailed failure unions', async () => {
-    stubServer((url, method) => (isPullsQuery(url, method)
-      ? jsonResponse(pullsEnvelope({
-          reader: { __typename: 'PullsReaderTokenUnreadable', error: 'NOT_PRIVATE' },
-          repositoriesError: null,
-          keepers: { __typename: 'PullsKeepersListFailed', reason: 'keeper registry unreadable' },
-          repositories: [
-            {
-              repositoryId: 'alpha',
-              slug: 'acme/alpha',
-              pulls: {
-                __typename: 'PullsFailed',
-                observedAt: NOW_SEC - 30,
-                failure: { __typename: 'PullsGraphqlErrors', messages: ['bad credentials'] },
-              },
-            },
-            {
-              repositoryId: 'beta',
-              slug: 'acme/beta',
-              pulls: { __typename: 'PullsNotRead', notRead: true },
-            },
-          ],
-        }))
-      : undefined))
+  it('says what GitHub answered for one repository, and why another was not read at all', async () => {
+    stubServer(listAnswers(() => listOf([
+      alphaRow({
+        pulls: {
+          __typename: 'PullsFailed',
+          observedAt: NOW_SEC - 30,
+          failure: { __typename: 'PullsGraphqlErrors', messages: ['bad credentials'] },
+        },
+      }),
+      repoRow('beta', { pulls: { __typename: 'PullsNotRead' } }),
+    ], { reader: { __typename: 'PullsReaderTokenUnreadable', error: 'NOT_PRIVATE' } })))
     mount()
     await settled()
 
@@ -850,13 +851,10 @@ describe('settings: Git repositories', () => {
     expect(container.querySelector('.rp-detail')?.textContent ?? '').toContain('권한을 600으로 두세요')
   })
 
-  it('surfaces Relay PullsKeepersListFailed notice when open pulls are rendered', async () => {
-    stubServer((url, method) => (isPullsQuery(url, method)
-      ? jsonResponse(pullsEnvelope({
-          ...PULLS_DATA,
-          keepers: { __typename: 'PullsKeepersListFailed', reason: 'keeper registry unreadable' },
-        }))
-      : undefined))
+  it('says why it shows authors by their GitHub account when the Keepers could not be listed', async () => {
+    stubServer(listAnswers(() => listOf(REPOS_ROWS, {
+      keepers: { __typename: 'PullsKeepersListFailed', reason: 'keeper registry unreadable' },
+    })))
     mount()
     await settled()
 
@@ -865,9 +863,7 @@ describe('settings: Git repositories', () => {
   })
 
   it('clears search then blurs on Escape and moves keyboard cursor with Home and End', async () => {
-    stubServer((url, method) => (isReposQuery(url, method)
-      ? jsonResponse(reposEnvelope([repoRow('alpha'), repoRow('beta'), repoRow('gamma')]))
-      : undefined))
+    stubServer(listAnswers(() => listOf([repoRow('alpha'), repoRow('beta'), repoRow('gamma')])))
     mount()
     await settled()
 
@@ -917,9 +913,7 @@ describe('settings: Git repositories', () => {
   })
 
   it('recovers from 0-match repo search via 1-click 검색어 지우기 CTA and restores focus', async () => {
-    stubServer((url, method) => (isReposQuery(url, method)
-      ? jsonResponse(reposEnvelope([repoRow('alpha'), repoRow('beta'), repoRow('gamma')]))
-      : undefined))
+    stubServer(listAnswers(() => listOf([repoRow('alpha'), repoRow('beta'), repoRow('gamma')])))
     mount()
     await settled()
 
@@ -1012,61 +1006,5 @@ describe('settings: Git repositories', () => {
     } finally {
       errorSpy.mockRestore()
     }
-  })
-})
-
-describe('RepoTable when its status column folds', () => {
-  let host: HTMLElement
-
-  beforeEach(() => {
-    host = document.createElement('div')
-    document.body.appendChild(host)
-  })
-
-  afterEach(() => {
-    render(null, { container: host })
-    host.remove()
-  })
-
-  const repo = (id: string, kind: 'active' | 'paused'): InfraRepository => ({
-    id, name: id, local_path: null, status: { kind }, auto_sync: true, sync_interval: 300, updated_at: NOW_SEC - 60,
-  })
-  const draw = (repos: readonly InfraRepository[]) => act(() => {
-    render(html`<${RepoTable} repos=${repos} pulls=${{ kind: 'loading' }} selectedId=${null} onSelect=${() => {}} />`, { container: host })
-  })
-  const order = () => [...host.querySelectorAll('tbody tr')].map((tr) => tr.querySelector('.rp-repo-btn')?.textContent?.trim())
-
-  it('keeps the table and its focus when the status column folds and comes back', () => {
-    const mixed = [repo('beta', 'active'), repo('alpha', 'paused'), repo('gamma', 'paused')]
-    draw(mixed)
-    const table = host.querySelector('table')
-    const alpha = host.querySelector<HTMLButtonElement>('.rp-repo-btn')!
-    alpha.focus()
-
-    // Every repository reads active: the column folds above the table, and
-    // the name order does not move a row.
-    draw([repo('beta', 'active'), repo('alpha', 'active'), repo('gamma', 'active')])
-    expect(host.querySelector('[data-testid="infra-repos-same-status"]')).not.toBeNull()
-    expect(host.querySelector('table')).toBe(table)
-    expect(document.activeElement).toBe(alpha)
-
-    draw(mixed)
-    expect(host.querySelector('table')).toBe(table)
-    expect(document.activeElement).toBe(alpha)
-  })
-
-  it('drops a status order when the column folds and does not bring it back', () => {
-    const mixed = [repo('beta', 'active'), repo('alpha', 'paused'), repo('gamma', 'paused')]
-    draw(mixed)
-    const statusSort = [...host.querySelectorAll<HTMLButtonElement>('.dtable-sort-btn')]
-      .find((button) => button.textContent?.includes('상태'))!
-    act(() => statusSort.click())
-    expect(order()).not.toEqual(['alpha', 'beta', 'gamma'])
-
-    draw([repo('beta', 'active'), repo('alpha', 'active'), repo('gamma', 'active')])
-    expect(order()).toEqual(['alpha', 'beta', 'gamma'])
-
-    draw(mixed)
-    expect(order()).toEqual(['alpha', 'beta', 'gamma'])
   })
 })

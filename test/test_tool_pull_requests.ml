@@ -49,8 +49,7 @@ let pull
       number
   : R.pull_request
   =
-  { repo_slug = "jeong-sik/masc"
-  ; number
+  { number
   ; draft
   ; checks
   ; review

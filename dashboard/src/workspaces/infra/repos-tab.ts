@@ -15,6 +15,8 @@ import { isDismissEscape } from '../../lib/keyboard'
 import { listNavDelta as sharedListNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SyntheticEvent } from 'react'
+import { graphql, useFragment } from 'react-relay'
+import type { ReposTab_query$data, ReposTab_query$key } from '../../__generated__/ReposTab_query.graphql'
 
 function listNavDelta(event: KeyboardEvent): -1 | 1 | 'home' | 'end' | 'enter' | null {
   return sharedListNavDelta(event, { homeEnd: 'always', acceptLowercaseJK: false })
@@ -28,26 +30,22 @@ import {
 } from '../../api/repositories'
 import { RefreshButton } from '../../components/primitives'
 import { apiMutate, authSession, currentSessionEpoch, isEpochCurrent, resourceCache } from '../../core'
+import { answerRoot, useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import { pushShellToast } from '../../shell/shell-state'
 import { RepoDetail, type UnfinishedSync } from './repos-detail'
 import { RepoAddForm, RepoTable } from './repos-list'
 import { firstByName, type Fact } from './repos-model'
-import type { PullsSnapshot } from './repos-pulls-model'
 import {
-  PULLS_KEY,
-  REPOS_KEY,
   activityKey,
   canAdminRepos,
-  canReadRepos,
   gitKey,
   loadActivity,
   loadGit,
-  loadPulls,
-  loadRepos,
+  reposRead,
   useRefetchWhenStale,
 } from './repos-reads'
 import { Ago, FailLine, WaitLine } from './repos-sections'
-import type { InfraRepository, WorkspaceViewProps } from './types'
+import type { WorkspaceViewProps } from './types'
 import './infra.css'
 import './repos-lists.css'
 
@@ -56,17 +54,40 @@ function isRepositoryRefusal(error: unknown): error is ApiRequestError & { statu
     && error.status >= 400 && error.status < 500 && error.status !== 408
 }
 
+const reposTabFragment = graphql`
+  fragment ReposTab_query on Query {
+    repositories {
+      repositoryId
+      name
+      resolvedLocalPath
+      ...ReposList_repositories
+      ...ReposDetail_repository
+    }
+    repositoryPulls {
+      ...ReposList_reading
+      ...ReposPulls_reading
+    }
+  }
+`
+
+type TabRepository = ReposTab_query$data['repositories'][number]
+
 const MS_PER_SECOND = 1000
-const NO_REPOS: readonly InfraRepository[] = []
+const NO_REPOS: readonly TabRepository[] = []
+
+function unansweredReason(read: UnansweredRead): string {
+  return (read.kind === 'failed' ? read.error.message : read.reason) ?? '서버가 저장소 목록을 보내지 않았습니다.'
+}
 
 /** When the oldest reading on screen was taken. One refresh re-reads them all. */
-function OldestRead(props: { readonly keys: readonly string[] }) {
-  let oldestMs: number | null = null
-  for (const key of props.keys) {
-    const observed = resourceCache.observe<unknown>(key).value
-    if (observed.kind === 'value' && (oldestMs === null || observed.updatedAt < oldestMs)) oldestMs = observed.updatedAt
-  }
-  return oldestMs === null ? null : html`<${Ago} atSec=${oldestMs / MS_PER_SECOND} what="조회" />`
+function OldestRead(props: { readonly detailKeys: readonly string[] }) {
+  const list = resourceCache.observeKeepingLastValue<unknown>(reposRead.key).value
+  // A list whose last read failed for good stays up, and how old it is is not known.
+  if (list.kind !== 'value') return null
+  const oldestMs = props.detailKeys
+    .map((key) => resourceCache.observe<unknown>(key).value)
+    .reduce((oldest, reading) => (reading.kind === 'value' ? Math.min(oldest, reading.updatedAt) : oldest), list.updatedAt)
+  return html`<${Ago} atSec=${oldestMs / MS_PER_SECOND} what="조회" />`
 }
 
 interface ReposTabProps {
@@ -79,11 +100,11 @@ interface ReposTabProps {
 }
 
 export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps) {
-  const session = authSession.value
-  const readable = canReadRepos(session)
-  const admin = canAdminRepos(session)
-  const reposObs = resourceCache.observe<readonly InfraRepository[]>(REPOS_KEY).value
-  const pullsObs = resourceCache.observe<PullsSnapshot>(PULLS_KEY).value
+  const admin = canAdminRepos(authSession.value)
+  const opening = useStoreRead(reposRead)
+  const readable = opening.kind !== 'not_permitted'
+  const root: ReposTab_query$key | null = answerRoot(reposRead, opening)
+  const answer = useFragment(reposTabFragment, root)
   const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null)
   const selectionRevision = useRef(0)
   const selectRepo = (id: string) => {
@@ -112,16 +133,16 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
     }
   }, [])
 
-  const repos = reposObs.kind === 'value' ? reposObs.data : NO_REPOS
+  const repos = answer?.repositories ?? NO_REPOS
   const filteredRepos = useMemo(() => {
     const needle = query.trim().toLowerCase()
     if (needle === '') return repos
     return repos.filter((repo) =>
       repo.name.toLowerCase().includes(needle)
-      || repo.id.toLowerCase().includes(needle)
-      || (repo.local_path?.toLowerCase().includes(needle) ?? false))
+      || repo.repositoryId.toLowerCase().includes(needle)
+      || repo.resolvedLocalPath.toLowerCase().includes(needle))
   }, [repos, query])
-  const selectedRepo = repos.find((repo) => repo.id === selectedRepoId) ?? firstByName(repos)
+  const selectedRepo = repos.find((repo) => repo.repositoryId === selectedRepoId) ?? firstByName(repos)
   const scanningRef = useRef(false)
   const removingRef = useRef(false)
   const syncingRef = useRef<Set<string>>(new Set())
@@ -178,28 +199,22 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
   // The default is pinned once it is shown, so a repository that later sorts
   // ahead of it does not take the detail away.
   useEffect(() => {
-    if (selectedRepo !== null && selectedRepo.id !== selectedRepoId) {
-      setSelectedRepoId(selectedRepo.id)
+    if (selectedRepo !== null && selectedRepo.repositoryId !== selectedRepoId) {
+      setSelectedRepoId(selectedRepo.repositoryId)
     }
   }, [selectedRepo, selectedRepoId])
 
-  // The loaders send nothing for a session that may not read.
-  useEffect(() => {
-    void loadRepos('mount')
-    void loadPulls('mount')
-  }, [readable])
-
-  // Every status write, a clone's start and end included, announces
-  // `repositories` on the observer stream, which makes these reads stale.
-  useRefetchWhenStale(reposObs, () => void loadRepos('mount'))
-  useRefetchWhenStale(pullsObs, () => void loadPulls('mount'))
+  useRefetchWhenStale(resourceCache.observe<unknown>(reposRead.key).value, () => {
+    if (readable) void reposRead.refresh('mount')
+  })
 
   const refreshAll = async () => {
     await Promise.all([
-      loadRepos('manual'),
-      loadPulls('manual'),
+      reposRead.refresh('manual'),
       onRefresh?.(),
-      ...(selectedRepo !== null ? [loadGit(selectedRepo.id, 'manual'), loadActivity(selectedRepo.id, 'manual')] : []),
+      ...(selectedRepo !== null
+        ? [loadGit(selectedRepo.repositoryId, 'manual'), loadActivity(selectedRepo.repositoryId, 'manual')]
+        : []),
     ])
   }
 
@@ -208,12 +223,9 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
     const revision = ++selectionRevision.current
     pushShellToast(`저장소 '${name}' 등록 완료.`, 'success')
     setShowAddForm(false)
-    void loadPulls('manual')
-    const list = await loadRepos('manual')
+    const read = await reposRead.refresh('manual')
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    if (revision === selectionRevision.current && list.kind === 'value' && list.data.some((repo) => repo.id === id)) {
-      setSelectedRepoId(id)
-    }
+    if (revision === selectionRevision.current && read.kind === 'value') setSelectedRepoId(id)
   }
 
   const handleScan = async () => {
@@ -224,7 +236,7 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
     try {
       const registered = await discoverRepositories()
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      await Promise.all([loadRepos('manual'), loadPulls('manual')])
+      await reposRead.refresh('manual')
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       pushShellToast(registered > 0 ? `작업 공간에서 저장소 ${registered}개를 찾아 등록했습니다.` : '작업 공간에 새로 등록할 저장소가 없습니다.', 'success')
     } catch (error) {
@@ -233,7 +245,7 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
         pushShellToast(`저장소 검색 실패 · ${error.status} · ${error.detail ?? error.message}`, 'error')
         return
       }
-      void loadRepos('manual')
+      void reposRead.refresh('manual')
       pushShellToast('저장소 검색과 등록 결과를 확인하지 못했습니다. 목록을 확인하세요.', 'error')
     } finally {
       scanningRef.current = false
@@ -241,28 +253,28 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
     }
   }
 
-  const handleRemove = async (repo: InfraRepository) => {
+  const handleRemove = async ({ repositoryId, name }: TabRepository) => {
     if (!canAdminRepos(authSession.peek()) || removingRef.current || removingId !== null) return
     const startEpoch = currentSessionEpoch()
     removingRef.current = true
-    setRemovingId(repo.id)
+    setRemovingId(repositoryId)
     try {
-      await removeRepository(repo.id)
+      await removeRepository(repositoryId)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      setSelectedRepoId((cur) => (cur === repo.id ? null : cur))
-      resourceCache.invalidateKey(gitKey(repo.id))
-      resourceCache.invalidateKey(activityKey(repo.id))
-      await Promise.all([loadRepos('manual'), loadPulls('manual')])
+      setSelectedRepoId((cur) => (cur === repositoryId ? null : cur))
+      resourceCache.invalidateKey(gitKey(repositoryId))
+      resourceCache.invalidateKey(activityKey(repositoryId))
+      await reposRead.refresh('manual')
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      pushShellToast(`저장소 '${repo.name}' 등록을 해제했습니다.`, 'success')
+      pushShellToast(`저장소 '${name}' 등록을 해제했습니다.`, 'success')
     } catch (error) {
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (isRepositoryRefusal(error)) {
-        if (error.status === 404 || error.status === 409) void loadRepos('manual')
+        if (error.status === 404 || error.status === 409) void reposRead.refresh('manual')
         pushShellToast(`저장소 등록 해제 실패 · ${error.status} · ${error.detail ?? error.message}`, 'error')
         return
       }
-      void loadRepos('manual')
+      void reposRead.refresh('manual')
       pushShellToast('등록 해제 결과를 확인하지 못했습니다. 목록을 확인하세요.', 'error')
     } finally {
       removingRef.current = false
@@ -270,17 +282,17 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
     }
   }
 
-  const handleSync = async (repo: InfraRepository) => {
-    if (!canAdminRepos(authSession.peek()) || syncingRef.current.has(repo.id)) return
+  const handleSync = async ({ repositoryId, name }: TabRepository) => {
+    if (!canAdminRepos(authSession.peek()) || syncingRef.current.has(repositoryId)) return
     const startEpoch = currentSessionEpoch()
-    syncingRef.current.add(repo.id)
-    setSyncing((prev) => new Set(prev).add(repo.id))
+    syncingRef.current.add(repositoryId)
+    setSyncing((prev) => new Set(prev).add(repositoryId))
     try {
       const res = await apiMutate(
         'POST',
-        `/api/v1/repositories/${encodeURIComponent(repo.id)}/sync`,
+        `/api/v1/repositories/${encodeURIComponent(repositoryId)}/sync`,
         {},
-        { decode: (raw: unknown) => decodeRepositoryAdvance(raw, repo.id) },
+        { decode: (raw: unknown) => decodeRepositoryAdvance(raw, repositoryId) },
       )
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       const atSec = Date.now() / MS_PER_SECOND
@@ -293,44 +305,41 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
         unfinished = { text: `동기화 실패: ${res.error.message}`, tone: 'bad' }
       } else {
         const summary = repositoryAdvanceSummary(res.value)
-        if (summary.tone === 'success') done = `${repo.name} 동기화 완료. ${summary.message}`
+        if (summary.tone === 'success') done = `${name} 동기화 완료. ${summary.message}`
         else unfinished = { text: summary.message, tone: 'warn' }
       }
       // The row is read before the result shows, so the result and the status
       // the sync left behind appear together.
-      await loadRepos('manual')
+      await reposRead.refresh('manual')
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      setUnfinishedSyncs(({ [repo.id]: _previous, ...rest }) => (
-        unfinished === null ? rest : { ...rest, [repo.id]: { fact: unfinished, atSec } }
+      setUnfinishedSyncs(({ [repositoryId]: _previous, ...rest }) => (
+        unfinished === null ? rest : { ...rest, [repositoryId]: { fact: unfinished, atSec } }
       ))
       if (done !== null) pushShellToast(done, 'success')
       // What was read about the clone before the sync is out of date, whether or
       // not this repository is the one on screen.
-      resourceCache.invalidateKey(gitKey(repo.id))
-      resourceCache.invalidateKey(activityKey(repo.id))
+      resourceCache.invalidateKey(gitKey(repositoryId))
+      resourceCache.invalidateKey(activityKey(repositoryId))
     } finally {
-      syncingRef.current.delete(repo.id)
+      syncingRef.current.delete(repositoryId)
       if (mountedRef.current) {
         setSyncing((prev) => {
           const next = new Set(prev)
-          next.delete(repo.id)
+          next.delete(repositoryId)
           return next
         })
       }
     }
   }
 
-  // The first repository is what the page is for, so its form stands open. A read that fails later leaves it, with
-  // what is typed in it, until a read lists a repository.
-  const [none, setNone] = useState(false)
-  const listsNone = reposObs.kind === 'value' ? repos.length === 0 : none
-  if (listsNone !== none) setNone(listsNone)
-  const readKeys = [
-    REPOS_KEY,
-    PULLS_KEY,
-    ...(selectedRepo !== null ? [gitKey(selectedRepo.id)] : []),
-    ...(selectedRepo !== null && admin ? [activityKey(selectedRepo.id)] : []),
-  ]
+  // The first repository is what the page is for, so its form stands open.
+  const none = answer != null && repos.length === 0
+  const listFailure = opening.kind === 'unreadable'
+    ? unansweredReason(opening.read)
+    : opening.kind === 'readable' ? opening.refreshError : null
+  const detailKeys = selectedRepo === null
+    ? []
+    : [gitKey(selectedRepo.repositoryId), ...(admin ? [activityKey(selectedRepo.repositoryId)] : [])]
 
   if (!readable) {
     return html`
@@ -348,7 +357,7 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
       <header className="set-page-head">
         ${title}
         <div className="rp-head-actions">
-          <${OldestRead} keys=${readKeys} />
+          <${OldestRead} detailKeys=${detailKeys} />
           ${actions}
           <${RefreshButton} onRefresh=${refreshAll} />
           ${admin && html`
@@ -364,24 +373,21 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
         </div>
       </header>
 
-      ${reposObs.kind === 'value' && none && html`<div className="rp-empty">등록된 저장소가 없습니다.</div>`}
+      ${none && html`<div className="rp-empty">등록된 저장소가 없습니다.</div>`}
       ${admin && (none || showAddForm) && html`<${RepoAddForm}
         onAdded=${(repo: RegisteredRepository) => void handleAdded(repo)}
         onUnconfirmed=${() => {
           setShowAddForm(true)
-          void loadRepos('manual')
+          void reposRead.refresh('manual')
         }}
       />`}
 
-      ${reposObs.kind === 'loading' && html`<${WaitLine} what="저장소 목록" />`}
-      ${reposObs.kind === 'failed' && html`
-        <${FailLine} what="저장소 목록" message=${reposObs.error.message} onRetry=${() => void loadRepos('manual')} />
-      `}
-      ${(reposObs.kind === 'absent' || reposObs.kind === 'unreported') && html`
-        <div className="rp-empty">서버가 저장소 목록을 보내지 않았습니다.</div>
+      ${opening.kind === 'reading' && html`<${WaitLine} what="저장소 목록" />`}
+      ${listFailure !== null && html`
+        <${FailLine} what="저장소 목록" message=${listFailure} onRetry=${() => void reposRead.refresh('manual')} />
       `}
 
-      ${repos.length > 0 && html`
+      ${answer != null && repos.length > 0 && html`
         <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', marginBottom: 'var(--sp-2)' }}>
           <input
             ref=${searchInputRef}
@@ -438,20 +444,25 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
           `
           : html`
             <div ref=${tableWrapRef}>
-              <${RepoTable} repos=${filteredRepos} pulls=${pullsObs} selectedId=${selectedRepo?.id ?? null} onSelect=${selectRepo} />
+              <${RepoTable}
+                repos=${filteredRepos}
+                reading=${answer.repositoryPulls}
+                selectedId=${selectedRepo?.repositoryId ?? null}
+                onSelect=${selectRepo}
+              />
             </div>
           `}
       `}
 
-      ${selectedRepo !== null && html`
+      ${answer != null && selectedRepo !== null && html`
         <${RepoDetail}
-          key=${selectedRepo.id}
+          key=${selectedRepo.repositoryId}
           repo=${selectedRepo}
-          pulls=${pullsObs}
+          reading=${answer.repositoryPulls}
           canAdmin=${admin}
-          syncing=${syncing.has(selectedRepo.id)}
+          syncing=${syncing.has(selectedRepo.repositoryId)}
           removing=${removingId !== null}
-          unfinishedSync=${unfinishedSyncs[selectedRepo.id]}
+          unfinishedSync=${unfinishedSyncs[selectedRepo.repositoryId]}
           onSync=${() => void handleSync(selectedRepo)}
           onRemove=${() => void handleRemove(selectedRepo)}
           onInspect=${onInspect}

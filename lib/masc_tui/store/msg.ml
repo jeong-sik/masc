@@ -821,9 +821,7 @@ type http_reply =
       modal_submission_id : int;
       result : (string, http_error) result;
     }
-  | Reply_repositories of (Wire_infra.repository list, http_error) result
-  | Reply_repository_pulls of
-      (Wire_infra.repository_pulls_snapshot, http_error) result
+  | Reply_repositories of (Wire_infra.repository_list, http_error) result
   | Reply_repository_detail of {
       repo_id : string;
       result : (Wire_infra.repository_observation, http_error) result;

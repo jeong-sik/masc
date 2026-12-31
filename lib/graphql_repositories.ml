@@ -111,12 +111,7 @@ type pull_request_view = {
 let pull_request_typ =
   Schema.obj "PullRequest"
     ~fields:
-      [ Schema.field "repoSlug"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : pull_request_view) ->
-            v.prq_pull.Repository_pulls.repo_slug)
-      ; Schema.field "number"
+      [ Schema.field "number"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (v : pull_request_view) ->
@@ -380,31 +375,6 @@ let pulls_state_value (keepers : Repository_pulls.keeper_names) = function
       pulls_state_as_failed
         { pfd_observed_at = observed_at; pfd_failure = failure }
 
-type repository_pulls_entry_view = {
-  rpe_keepers : Repository_pulls.keeper_names;
-  rpe_entry : Repository_pulls.repository_entry;
-}
-
-let repository_pulls_entry_typ =
-  Schema.obj "RepositoryPullsEntry"
-    ~fields:
-      [ Schema.field "repositoryId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : repository_pulls_entry_view) ->
-            e.rpe_entry.Repository_pulls.repository_id)
-      ; Schema.field "slug" ~typ:Schema.string
-          ~args:Arg.[]
-          ~doc:"owner/repo when the remote is on the configured host."
-          ~resolve:(fun _ (e : repository_pulls_entry_view) ->
-            e.rpe_entry.Repository_pulls.slug)
-      ; Schema.field "pulls"
-          ~typ:(Schema.non_null repository_pulls_state_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : repository_pulls_entry_view) ->
-            pulls_state_value e.rpe_keepers e.rpe_entry.Repository_pulls.pulls)
-      ]
-
 (* Whether the server can read GitHub at all. *)
 let pulls_reader_typ : (Graphql_request_context.ctx, [ `PullsReader ]) Schema.abstract_typ =
   Schema.union "PullsReader"
@@ -503,8 +473,8 @@ let pulls_keepers_value = function
 let repository_pulls_typ =
   Schema.obj "RepositoryPulls"
     ~doc:
-      "The server's latest reading of the open pull requests of the \
-       registered GitHub repositories. Nothing is persisted: a restart \
+      "How the server's latest reading of the open pull requests went. The \
+       pull requests are [Repository.pulls]. Nothing is persisted: a restart \
        starts unread and the next refresh replaces it."
     ~fields:
       [ Schema.field "reader"
@@ -515,23 +485,11 @@ let repository_pulls_typ =
       ; Schema.field "repositoriesError" ~typ:Schema.string
           ~args:Arg.[]
           ~doc:
-            "The rows are from an earlier refresh, and why: the registered \
-             repository list could not be read, or the refresh raised."
+            "The pull requests are from an earlier refresh, and why: the \
+             registered repository list could not be read, or the refresh \
+             raised."
           ~resolve:(fun _ (s : Repository_pulls.snapshot) ->
             s.Repository_pulls.repositories_error)
-      ; Schema.field "repositories"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null repository_pulls_entry_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Repository_pulls.snapshot) ->
-            List.map
-              (fun entry ->
-                {
-                  rpe_keepers = s.Repository_pulls.keepers;
-                  rpe_entry = entry;
-                })
-              s.Repository_pulls.repositories)
       ; Schema.field "keepers"
           ~typ:(Schema.non_null pulls_keepers_typ)
           ~args:Arg.[]
@@ -577,24 +535,43 @@ type repository_row = {
   repository_status : Repo_manager_types.repository_status;
   repository_keepers : string list;
   repository_auto_sync : bool;
-  repository_sync_interval : int;
-  repository_updated_at : float;
+  repository_updated_at : float option;
+  repository_slug : string option;
+  repository_pulls : Repository_pulls.repository_pulls;
+  repository_pull_keepers : Repository_pulls.keeper_names;
 }
+
+(* The address is compared too: until the next refresh the reading may still be
+   of the remote the repository had before. *)
+let reading_of (snapshot : Repository_pulls.snapshot) ~id ~url =
+  List.find_opt
+    (fun (entry : Repository_pulls.repository_entry) ->
+      String.equal entry.repository_id id && String.equal entry.url url)
+    snapshot.repositories
 
 (* [local_path] is the persisted declaration and may be relative. Only the
    server knows the base path that resolves it, so the resolved path is read
    once with the row and clients do not repeat the resolution. *)
-let row_of_repository ~base_path (r : Repo_manager_types.repository) =
+let row_of_repository ~base_path ~(snapshot : Repository_pulls.snapshot)
+    (r : Repo_manager_types.repository) =
+  let url = (r.url :> string) in
+  let reading = reading_of snapshot ~id:r.id ~url in
   { repository_id = r.id
   ; repository_name = r.name
-  ; repository_url = (r.url :> string)
+  ; repository_url = url
   ; repository_resolved_local_path = Repo_store.local_path ~base_path r
   ; repository_default_branch = (r.default_branch :> string option)
   ; repository_status = r.status
   ; repository_keepers = r.keepers
   ; repository_auto_sync = r.auto_sync
-  ; repository_sync_interval = (r.sync_interval :> int)
-  ; repository_updated_at = Int64.to_float r.updated_at
+  ; repository_updated_at = Some (Int64.to_float r.updated_at)
+  ; repository_slug =
+      Option.bind reading (fun (entry : Repository_pulls.repository_entry) ->
+        entry.slug)
+  ; repository_pulls =
+      Option.fold reading ~none:Repository_pulls.Pulls_not_read
+        ~some:(fun (entry : Repository_pulls.repository_entry) -> entry.pulls)
+  ; repository_pull_keepers = snapshot.keepers
   }
 
 (* A row of the store file that could not be read. Its id is known and nothing
@@ -609,18 +586,22 @@ let row_of_unreadable (row : Repo_store.unreadable_row) =
   ; repository_status = Repo_manager_types.Error row.reason
   ; repository_keepers = []
   ; repository_auto_sync = false
-  ; repository_sync_interval = 0
-  ; repository_updated_at = 0.
+  ; repository_updated_at = None
+  ; repository_slug = None
+  ; repository_pulls = Repository_pulls.Pulls_not_read
+  ; repository_pull_keepers = Repository_pulls.Keepers_not_listed
   }
 
 let repository_row_id row = row.repository_id
 
-(* Every registered repository. Reads the repository store file. *)
+(* Every registered repository. Reads the repository store file; the pull
+   requests are the server's latest reading. *)
 let read_repository_rows ~base_path =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       Repo_store.load_all ~base_path
       |> Result.map (fun (catalog : Repo_store.catalog) ->
-             List.map (row_of_repository ~base_path) catalog.repositories
+             let snapshot = Repository_pulls.current () in
+             List.map (row_of_repository ~base_path ~snapshot) catalog.repositories
              @ List.map row_of_unreadable catalog.unreadable))
 
 let repository_typ =
@@ -645,11 +626,6 @@ let repository_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : repository_row) -> r.repository_url)
-      ; Schema.field "codebase"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : repository_row) ->
-            Agent_observation.canonical_url_of_remote r.repository_url)
       ; Schema.field "resolvedLocalPath"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
@@ -678,12 +654,24 @@ let repository_typ =
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
           ~resolve:(fun _ (r : repository_row) -> r.repository_auto_sync)
-      ; Schema.field "syncInterval"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : repository_row) -> r.repository_sync_interval)
       ; Schema.field "updatedAt"
-          ~typ:(Schema.non_null Schema.float)
+          ~typ:Schema.float
           ~args:Arg.[]
+          ~doc:
+            "When its status was last written, in unix seconds. Null for a row \
+             that could not be read."
           ~resolve:(fun _ (r : repository_row) -> r.repository_updated_at)
+      ; Schema.field "slug"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~doc:
+            "owner/repo when the remote is on the configured host. Null until \
+             the server has looked at the remote."
+          ~resolve:(fun _ (r : repository_row) -> r.repository_slug)
+      ; Schema.field "pulls"
+          ~typ:(Schema.non_null repository_pulls_state_typ)
+          ~args:Arg.[]
+          ~doc:"The open pull requests, as the server last read them."
+          ~resolve:(fun _ (r : repository_row) ->
+            pulls_state_value r.repository_pull_keepers r.repository_pulls)
       ]

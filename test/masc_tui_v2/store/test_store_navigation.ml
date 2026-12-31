@@ -294,19 +294,20 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
         {
           id = Printf.sprintf "r-%02d" i;
           name = Printf.sprintf "repo-%02d" i;
-          codebase = None;
           url = "https://example.invalid/repo";
           resolved_local_path = "/tmp/repo";
           default_branch = Some "main";
           status = Wire_infra.Repo_active;
           keepers = [];
           auto_sync = false;
+          pulls = Pulls_not_read;
         })
   in
   let inf0 =
     Infra_store.empty
     |> Infra_store.set_tab Nav.Infra_repos_changes
-    |> Infra_store.apply_repositories ~observed_at:t0 repos15
+    |> Infra_store.apply_repositories ~observed_at:t0
+         { repositories = repos15; reader_problem = None; repositories_error = None }
   in
   let inf_deep = Infra_store.move_selection ~max_detail_scroll:(lazy 0) ~fleet:Fleet_state.empty ~viewport_rows:vr ~delta:10 inf0 in
   Alcotest.(check int) "Infra scroll_offset = 6" 6 inf_deep.scroll_offset;

@@ -899,24 +899,24 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
       {
         id = "repo-masc";
         name = "masc";
-        codebase = None;
         url = "https://example.invalid/masc";
         resolved_local_path = "/workspace/masc";
         default_branch = Some "main";
         auto_sync = true;
         status = Wire_infra.Repo_active;
         keepers = [ "alpha"; "beta" ];
+        pulls = Pulls_not_read;
       };
       {
         id = "repo-docs";
         name = "masc-docs";
-        codebase = None;
         url = "https://example.invalid/masc-docs";
         resolved_local_path = "/workspace/masc-docs";
         default_branch = Some "main";
         auto_sync = false;
         status = Wire_infra.Repo_cloning;
         keepers = [ "gamma" ];
+        pulls = Pulls_not_read;
       };
     ]
   in
@@ -997,7 +997,8 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
   let infra =
     Infra_store.empty
     |> Infra_store.apply_sandboxes ~observed_at:t0 sandboxes
-    |> Infra_store.apply_repositories ~observed_at:t0 repos
+    |> Infra_store.apply_repositories ~observed_at:t0
+         { repositories = repos; reader_problem = None; repositories_error = None }
     |> Infra_store.apply_repo_activity ~repo_id:"repo-masc" ~observed_at:t0
          repo_activity
     |> Infra_store.apply_log_snapshot logs

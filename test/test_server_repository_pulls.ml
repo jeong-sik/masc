@@ -145,8 +145,7 @@ let test_decodes_two_pages () =
      Alcotest.(check bool) "a passed run" true (approved.checks = Facts.Checks_passing);
      Alcotest.(check bool) "APPROVED" true (approved.review = Facts.Review_approved);
      Alcotest.(check bool) "a run in progress" true (waiting.checks = Facts.Checks_running);
-     Alcotest.(check bool) "REVIEW_REQUIRED" true (waiting.review = Facts.Review_waiting);
-     Alcotest.(check string) "slug" "jeong-sik/masc" waiting.repo_slug
+     Alcotest.(check bool) "REVIEW_REQUIRED" true (waiting.review = Facts.Review_waiting)
    | _ -> failf "expected three pull requests");
   match requests () with
   | [ ("gho_reader", Some `Null); ("gho_reader", Some (`String "Y3Vyc29yOjE=")) ] -> ()
@@ -1025,8 +1024,7 @@ let test_the_query_reads_head_checks_and_an_author_window () =
   | _ -> failf "no request was sent"
 
 let pull ~number ~author =
-  { Facts.repo_slug = "jeong-sik/masc"
-  ; number
+  { Facts.number
   ; draft = false
   ; checks = Facts.Checks_none
   ; review = Facts.Review_none

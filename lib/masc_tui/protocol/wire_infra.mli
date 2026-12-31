@@ -10,7 +10,6 @@ val infra_sandboxes_path : string
 val infra_sandbox_keeper_path : keeper:string -> string
 val repositories_path : string
 val repositories_read_path : string
-val repository_pulls_path : string
 val repository_detail_path : repo_id:string -> string
 val repository_activity_path : repo_id:string -> string
 (** [GET /api/v1/ide/repository-activity] for the last 24 hours. *)
@@ -340,10 +339,28 @@ type repo_status =
   | Repo_cloning
   | Repo_error of string  (** The server's [error_message]. *)
 
+type repository_pull_row = {
+  number : int;
+  draft : bool;
+  checks : Repositories_graphql_t.pull_check_state;
+  review : Repositories_graphql_t.pull_review_state;
+  mergeable : Repositories_graphql_t.pull_mergeable;
+  author : string option;
+  keeper : string option;
+  title : string option;
+  head_review : Repositories_graphql_t.pull_head_review;
+  head_approved : bool option;
+}
+
+type repository_pulls_state =
+  | Pulls_not_read
+  | Pulls_not_github
+  | Pulls_read of { pulls : repository_pull_row list; undecodable : int }
+  | Pulls_failed of string  (** The line the screen shows. *)
+
 type repository = {
   id : string;
   name : string;
-  codebase : string option;
   url : string;
       (** Blank, like the folder, for a row that the server could not read. *)
   resolved_local_path : string;
@@ -354,6 +371,7 @@ type repository = {
   status : repo_status;
   keepers : string list;
   auto_sync : bool;
+  pulls : repository_pulls_state;
 }
 
 val encode_repo_add : url:string -> Yojson.Safe.t
@@ -362,7 +380,20 @@ val decode_repo_add : url:string -> Yojson.Safe.t -> (string, string) result
 (** Checks the registered resource against the requested URL. The id, which
     the server chooses. *)
 
-val decode_repositories : Yojson.Safe.t -> (repository list, string) result
+type repository_list = {
+  repositories : repository list;
+  reader_problem : string option;
+      (** The line the screen shows when the pull request reader reads
+          nothing. *)
+  repositories_error : string option;
+      (** Why the pull requests are from an earlier reading. *)
+}
+
+val decode_repositories : Yojson.Safe.t -> (repository_list, string) result
+
+val pull_states_text : repository_pull_row -> string
+(** The checks, the review and the merge state of a pull request, as in
+    ["passing/approved/mergeable"]. *)
 
 (** {2 Repository activity}
 
@@ -700,47 +731,7 @@ val decode_lsp_answer : Yojson.Safe.t -> (lsp_answer, string) result
 val decode_git_log : Yojson.Safe.t -> (git_log_commit list, string) result
 val decode_git_diff : Yojson.Safe.t -> (git_diff_snapshot, string) result
 
-(** {1 Repository Open Pull Requests & Per-Repo Git Observation} *)
-
-type repository_pull_row = {
-  repo_slug : string;
-  number : int;
-  draft : bool;
-  checks : Repository_pulls_graphql_t.pull_check_state;
-  review : Repository_pulls_graphql_t.pull_review_state;
-  mergeable : Repository_pulls_graphql_t.pull_mergeable;
-  author : string option;
-  keeper : string option;
-  title : string option;
-  head_review : Repository_pulls_graphql_t.pull_head_review;
-  head_approved : bool option;
-}
-
-type repository_pulls_state =
-  | Pulls_not_read
-  | Pulls_not_github
-  | Pulls_read of { pulls : repository_pull_row list; undecodable : int }
-  | Pulls_failed of string  (** The line the screen shows. *)
-
-type repository_pulls_entry = {
-  repository_id : string;
-  slug : string option;
-  state : repository_pulls_state;
-}
-
-type repository_pulls_snapshot = {
-  reader_problem : string option;
-      (** The line the screen shows when the reader reads nothing. *)
-  repositories_error : string option;
-  entries : repository_pulls_entry list;
-}
-
-val decode_repository_pulls :
-  Yojson.Safe.t -> (repository_pulls_snapshot, string) result
-
-val pull_states_text : repository_pull_row -> string
-(** The checks, the review and the merge state of a pull request, as in
-    ["passing/approved/mergeable"]. *)
+(** {1 Per-Repo Git Observation} *)
 
 type repo_git_status =
   | Worktree_clean

@@ -659,65 +659,39 @@ let test_wire_blank_string_ssot_trimming () =
           Alcotest.fail "expected two connector bindings")
   | [] | _ :: _ :: _ -> Alcotest.fail "expected single connector row");
 
-  (* 3. Wire_infra.decode_repository_pulls trims optional display strings *)
-  let pulls_json =
-    parse_json
-      {|{
-        "data": {
-          "repositoryPulls": {
-            "reader": { "__typename": "PullsReaderReady", "ready": true },
-            "repositoriesError": "  partial sync  ",
-            "repositories": [
-              {
-                "repositoryId": "repo-1",
-                "slug": "  org/repo  ",
-                "pulls": {
-                  "__typename": "PullsRead",
-                  "undecodable": 0,
-                  "pulls": [
-                    {
-                      "repoSlug": "org/repo",
-                      "number": 7,
-                      "draft": false,
-                      "checks": "PASSING",
-                      "review": "APPROVED",
-                      "mergeable": "MERGEABLE",
-                      "author": "  alice  ",
-                      "keeper": "   ",
-                      "title": "  Fix trimming  ",
-                      "headReview": "REVIEWED_ON_HEAD",
-                      "headApproved": true
-                    }
-                  ]
-                }
-              }
-            ]
-          }
-        }
-      }|}
-  in
-  let pulls =
-    expect_ok "decode_repository_pulls whitespace trimming"
-      (Wire_infra.decode_repository_pulls pulls_json)
+  (* 3. Wire_infra.decode_repositories trims optional display strings *)
+  let listed =
+    expect_ok "decode_repositories whitespace trimming"
+      (Wire_infra.decode_repositories
+         (parse_json
+            {|{"data":{
+              "repositories":[
+                {"repositoryId":"repo-1","name":"repo",
+                 "url":"https://github.com/org/repo",
+                 "resolvedLocalPath":"/srv/repo","defaultBranch":null,
+                 "status":"ACTIVE","errorMessage":null,"keepers":[],
+                 "autoSync":true,
+                 "pulls":{"__typename":"PullsRead","undecodable":0,"pulls":[
+                   {"number":7,"draft":false,"checks":"PASSING",
+                    "review":"APPROVED","mergeable":"MERGEABLE",
+                    "author":"  alice  ","keeper":"   ",
+                    "title":"  Fix trimming  ",
+                    "headReview":"REVIEWED_ON_HEAD","headApproved":true}]}}],
+              "repositoryPulls":{
+                "reader":{"__typename":"PullsReaderReady","ready":true},
+                "repositoriesError":"  partial sync  "}}}|}))
   in
   Alcotest.(check (option string)) "repositories_error trimmed"
-    (Some "partial sync") pulls.repositories_error;
-  (match pulls.entries with
-  | [ entry ] ->
-      Alcotest.(check (option string)) "repo slug trimmed"
-        (Some "org/repo") entry.slug;
-      (match entry.state with
-      | Wire_infra.Pulls_read { pulls = [ pr ]; _ } ->
-          Alcotest.(check (option string)) "pull author trimmed"
-            (Some "alice") pr.author;
-          Alcotest.(check (option string)) "blank pull keeper becomes None"
-            None pr.keeper;
-          Alcotest.(check (option string)) "pull title trimmed"
-            (Some "Fix trimming") pr.title
-      | Wire_infra.Pulls_read _ | Wire_infra.Pulls_not_read
-      | Wire_infra.Pulls_not_github | Wire_infra.Pulls_failed _ ->
-          Alcotest.fail "expected single pull request row")
-  | [] | _ :: _ :: _ -> Alcotest.fail "expected single repo entry");
+    (Some "partial sync") listed.repositories_error;
+  (match listed.repositories with
+  | [ { pulls = Wire_infra.Pulls_read { pulls = [ pr ]; _ }; _ } ] ->
+      Alcotest.(check (option string)) "pull author trimmed"
+        (Some "alice") pr.author;
+      Alcotest.(check (option string)) "blank pull keeper becomes None"
+        None pr.keeper;
+      Alcotest.(check (option string)) "pull title trimmed"
+        (Some "Fix trimming") pr.title
+  | _ -> Alcotest.fail "expected one repository with one pull request");
 
   (* 4. Wire_wiki.decode_wiki_log trims optional author & note *)
   let wiki_log_json =

@@ -179,8 +179,7 @@ type t = {
   sandboxes : sandbox_inventory Observed.t;
   keeper_sandboxes : keeper_sandbox_read String_map.t;
       (** One slot per keeper the sandbox route was asked about. *)
-  repositories : Wire_infra.repository list Observed.t;
-  repository_pulls : Wire_infra.repository_pulls_snapshot Observed.t;
+  repositories : Wire_infra.repository_list Observed.t;
   repository_details : Wire_infra.repository_observation Observed.t String_map.t;
   repo_activity : repo_activity option;
   logs : Wire_infra.system_log_entry list;
@@ -276,11 +275,7 @@ val invalidate_sandbox_list : t -> t
 (** Like {!invalidate_sandboxes} for the sandbox list only, which carries the
     host disk; each Keeper's sandbox detail is kept. *)
 val apply_repositories :
-  observed_at:Clock.Mono.t -> Wire_infra.repository list -> t -> t
-val apply_repository_pulls :
-  observed_at:Clock.Mono.t -> Wire_infra.repository_pulls_snapshot -> t -> t
-val pulls_entry_for :
-  repo_id:string -> t -> Wire_infra.repository_pulls_entry option
+  observed_at:Clock.Mono.t -> Wire_infra.repository_list -> t -> t
 val apply_repository_detail :
   repo_id:string ->
   observed_at:Clock.Mono.t ->

@@ -265,8 +265,6 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_action_ack.repo_add ~now ~modal_submission_id result m
   | Msg.Reply_repositories result ->
       Update_http_infra.repositories ~now result m
-  | Msg.Reply_repository_pulls result ->
-      Update_http_infra.repository_pulls ~now result m
   | Msg.Reply_repository_detail { repo_id; result } ->
       Update_http_infra.repository_detail ~now ~repo_id result m
   | Msg.Reply_repository_activity { repo_id; result } ->

@@ -193,8 +193,7 @@ type t = {
   active_tab : Nav.infra_tab;
   sandboxes : sandbox_inventory Observed.t;
   keeper_sandboxes : keeper_sandbox_read String_map.t;
-  repositories : Wire_infra.repository list Observed.t;
-  repository_pulls : Wire_infra.repository_pulls_snapshot Observed.t;
+  repositories : Wire_infra.repository_list Observed.t;
   repository_details : Wire_infra.repository_observation Observed.t String_map.t;
   repo_activity : repo_activity option;
   logs : Wire_infra.system_log_entry list;
@@ -234,7 +233,6 @@ let empty =
     sandboxes = Observed.unreported;
     keeper_sandboxes = String_map.empty;
     repositories = Observed.unreported;
-    repository_pulls = Observed.unreported;
     repository_details = String_map.empty;
     repo_activity = None;
     logs = [];
@@ -1102,7 +1100,9 @@ let loaded_activity_matches ~needle ~repo_id t =
 
 let filtered_repositories t =
   let all =
-    match Observed.to_option t.repositories with Some rs -> rs | None -> []
+    match Observed.to_option t.repositories with
+    | Some { repositories; _ } -> repositories
+    | None -> []
   in
   let q = String.trim t.filter_query in
   if String.equal q "" then all
@@ -1672,7 +1672,6 @@ let mark_stale_all t =
   {
     t with
     repositories = Observed.invalidate t.repositories;
-    repository_pulls = Observed.invalidate t.repository_pulls;
     repository_details = String_map.map Observed.invalidate t.repository_details;
     repo_activity =
       Option.map
@@ -2448,22 +2447,6 @@ let apply_git_diff ~observed_at ~scope ~path diff t =
               t.code.git_diff;
         };
     }
-
-let apply_repository_pulls ~observed_at snap t =
-  {
-    t with
-    repository_pulls =
-      Observed.settle (Observed.answer ~observed_at snap) t.repository_pulls;
-  }
-
-let pulls_entry_for ~repo_id t =
-  match Observed.to_option t.repository_pulls with
-  | None -> None
-  | Some snap ->
-      List.find_opt
-        (fun (e : Wire_infra.repository_pulls_entry) ->
-          String.equal e.repository_id repo_id)
-        snap.entries
 
 let apply_repository_detail ~repo_id ~observed_at obs t =
   {

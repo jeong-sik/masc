@@ -164,7 +164,7 @@ let keeper_sandbox ~now
   (settled, cmds @ followup)
 
 let repositories ~now
-    (result : (Wire_infra.repository list, Msg.http_error) result)
+    (result : (Wire_infra.repository_list, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok repos ->
@@ -188,25 +188,6 @@ let repositories ~now
                { x with repositories = settle_failed_read x.repositories })))
         ~source:Health.Source_client_http ~ko:"저장소 목록 조회"
         ~en:"Repositories fetch" err m
-
-let repository_pulls ~now
-    (result : (Wire_infra.repository_pulls_snapshot, Msg.http_error) result)
-    (m : Model.t) =
-  match result with
-  | Ok snap ->
-      ( {
-          m with
-          infra = Infra_store.apply_repository_pulls ~observed_at:now snap m.infra;
-        }
-      , [] )
-  | Error err ->
-      Update_reply_failure.read_err_reply ~now
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_infra (fun (x : Infra_store.t) ->
-               { x with repository_pulls = settle_failed_read x.repository_pulls })))
-        ~source:Health.Source_client_http ~ko:"저장소 PR 조회"
-        ~en:"Repository PRs fetch" err m
 
 let repository_detail ~now
     ~(repo_id : string)

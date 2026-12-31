@@ -223,16 +223,12 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
             (fun (r : Wire_infra.repository) ->
               let g, tone, st = repo_status_display ~lang r.status in
               let pr_suffix =
-                match Infra_store.pulls_entry_for ~repo_id:r.id inf with
-                | Some e -> (
-                    match e.state with
-                    | Wire_infra.Pulls_read { pulls = (_ :: _ as pulls); _ } ->
-                        Printf.sprintf " · %dPR" (List.length pulls)
-                    | Wire_infra.Pulls_failed _ -> " · PR!"
-                    | Wire_infra.Pulls_read { pulls = []; _ }
-                    | Wire_infra.Pulls_not_read | Wire_infra.Pulls_not_github ->
-                        "")
-                | None -> ""
+                match r.pulls with
+                | Wire_infra.Pulls_read { pulls = (_ :: _ as pulls); _ } ->
+                    Printf.sprintf " · %dPR" (List.length pulls)
+                | Wire_infra.Pulls_failed _ -> " · PR!"
+                | Wire_infra.Pulls_read { pulls = []; _ }
+                | Wire_infra.Pulls_not_read | Wire_infra.Pulls_not_github -> ""
               in
               let dirty_suffix =
                 match Infra_store.repository_detail_for ~repo_id:r.id inf with
@@ -430,15 +426,15 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                    ~max_w:obs_rect.w ~style:(H.status_style ~theme tone) ("Git: " ^ text));
               incr y
           | Some _ | None -> ());
-         (* Open GitHub Pull Requests (from Query.repositoryPulls) *)
-         (match inf.repository_pulls with
-          | Observed.Value { data = snap; _ } when !y < bot ->
+         (* Open GitHub Pull Requests *)
+         (match Observed.to_option inf.repositories with
+          | Some { reader_problem; repositories_error; _ } when !y < bot ->
               let pr_clip =
                 Rect.make ~x:(diff_inner.x + pad_x) ~y:!y
                   ~w:(Int.max 0 (diff_inner.w - (2 * pad_x)))
                   ~h:(Int.max 0 (bot - !y))
               in
-              (match snap.repositories_error with
+              (match repositories_error with
                | Some err ->
                    ignore
                      (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x ~y:!y
@@ -449,7 +445,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                    incr y
                | None -> (
                    let draw_reader_state () =
-                     match snap.reader_problem with
+                     match reader_problem with
                      | None -> ()
                      | Some problem ->
                          ignore
@@ -462,188 +458,169 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                                  problem));
                          incr y
                    in
-                   match Infra_store.pulls_entry_for ~repo_id:r.id inf with
-                   | Some entry -> (
-                       match entry.state with
-                       | Wire_infra.Pulls_failed detail ->
-                           ignore
-                             (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x
-                                ~y:!y ~max_w:pr_clip.w
-                                ~style:(H.status_style ~theme Theme.Status_critical)
-                                (Printf.sprintf "%s PRs: %s"
-                                   (Glyph.to_utf8 Glyph.Live_failing) detail));
-                           incr y
-                       | Wire_infra.Pulls_read { pulls; undecodable } ->
-                           let n_prs = List.length pulls in
-                           let undec_s =
-                             if undecodable > 0 then
-                               Say.resolve lang
-                                 (Say.make
-                                    ~ko:
-                                      (Printf.sprintf " (+해석 불가 %d건)"
-                                         undecodable)
-                                    ~en:
-                                      (Printf.sprintf " (+%d undecodable)"
-                                         undecodable))
-                             else ""
-                           in
-                           let pr_tone (pr : Wire_infra.repository_pull_row) =
-                             match (pr.checks, pr.mergeable) with
-                             | FAILING, (MERGEABLE | CONFLICTING | MERGE_UNKNOWN)
-                             | (PASSING | RUNNING | CHECKS_NONE), CONFLICTING ->
-                                 Theme.Status_critical
-                             | RUNNING, (MERGEABLE | MERGE_UNKNOWN) ->
-                                 Theme.Status_attention
-                             | PASSING, (MERGEABLE | MERGE_UNKNOWN) -> (
-                                 match pr.review with
-                                 | CHANGES_REQUESTED -> Theme.Status_attention
-                                 | APPROVED when pr.head_approved = Some true
-                                                 && pr.head_review = REVIEWED_ON_HEAD
-                                                 && pr.mergeable = MERGEABLE && not pr.draft ->
-                                   Theme.Status_ok
-                                 | APPROVED -> Theme.Status_attention
-                                 | WAITING | REVIEW_NONE -> Theme.Status_active)
-                             | CHECKS_NONE, (MERGEABLE | MERGE_UNKNOWN) -> (
-                                 match pr.review with
-                                 | CHANGES_REQUESTED -> Theme.Status_attention
-                                 | APPROVED | WAITING | REVIEW_NONE ->
-                                     Theme.Status_active)
-                           in
-                           let head_rev_tag (pr : Wire_infra.repository_pull_row) =
-                             match pr.head_review with
-                             | NOT_REVIEWED_ON_HEAD -> " !head-rev"
-                             | REVIEWED_ON_HEAD | REVIEW_HISTORY_INCOMPLETE
-                             | HEAD_REVIEW_UNKNOWN ->
-                               (match pr.review, pr.head_approved with
-                                | APPROVED, Some false -> " !head-approval"
-                                | APPROVED, None -> " ?head-approval"
-                                | APPROVED, Some true
-                                | (WAITING | CHANGES_REQUESTED | REVIEW_NONE), _ -> "")
-                           in
-                           if not (Model.is_zoomed_active model) then begin
-                             (* Split view: default-collapse Open PRs to a crisp 1-line summary
-                                so the working-tree diff stays visible above the fold. *)
-                             let summary_line, tone_opt =
-                               match pulls with
-                               | [] ->
-                                   ( Say.resolve lang
-                                       (Say.make
-                                          ~ko:(Printf.sprintf "GitHub PR: 0건%s" undec_s)
-                                          ~en:(Printf.sprintf "Open PRs: 0%s" undec_s))
-                                   , None )
-                               | pr :: rest ->
-                                   let extra_n = List.length rest in
-                                   let extra_s =
-                                     if extra_n > 0 then Printf.sprintf " (+%d)" extra_n
-                                     else ""
-                                   in
-                                   let draft_tag = if pr.draft then "[DRAFT] " else "" in
-                                   let head_rev_s = head_rev_tag pr in
-                                   let title_s =
-                                     match pr.title with
-                                     | Some t when not (String.equal (String.trim t) "") ->
-                                         " " ^ t
-                                     | Some _ | None -> ""
-                                   in
-                                   let prefix =
-                                     Say.resolve lang
-                                       (Say.make
-                                          ~ko:(Printf.sprintf "PR %d건%s" n_prs undec_s)
-                                          ~en:(Printf.sprintf "Open PRs: %d%s" n_prs undec_s))
-                                   in
-                                   ( Printf.sprintf "%s · #%d %s[%s]%s%s%s"
-                                       prefix pr.number draft_tag
-                                       (Wire_infra.pull_states_text pr)
-                                       head_rev_s extra_s title_s
-                                   , Some (pr_tone pr) )
-                             in
-                             let st =
-                               match tone_opt with
-                               | Some tone -> H.status_style ~theme tone
-                               | None -> H.secondary_style ~theme ()
-                             in
-                             ignore
-                               (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x ~y:!y
-                                  ~max_w:pr_clip.w ~style:st summary_line);
-                             incr y
-                           end
-                           else begin
-                             let hdr =
-                               Say.resolve lang
-                                 (Say.make
-                                    ~ko:(Printf.sprintf "GitHub PR (%d건)%s" n_prs undec_s)
-                                    ~en:(Printf.sprintf "Open PRs (%d)%s" n_prs undec_s))
-                             in
-                             ignore
-                               (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x ~y:!y
-                                  ~max_w:pr_clip.w
-                                  ~style:(H.secondary_style ~theme ()) hdr);
-                             incr y;
-                             let avail = Int.max 0 (bot - !y - 2) in
-                             let max_pr_rows, show_more =
-                               if avail <= 0 || n_prs = 0 then (0, false)
-                               else if n_prs <= Int.min 3 avail then (n_prs, false)
-                               else if avail = 1 then (1, false)
-                               else (Int.min 3 (avail - 1), true)
-                             in
-                             List.iteri
-                               (fun idx (pr : Wire_infra.repository_pull_row) ->
-                                 if idx < max_pr_rows && !y < bot then begin
-                                   let tone = pr_tone pr in
-                                   let draft_tag = if pr.draft then "[DRAFT] " else "" in
-                                   let author_s =
-                                     match pr.keeper, pr.author with
-                                     | Some k, _ -> "@" ^ k
-                                     | None, Some a -> "@" ^ a
-                                     | None, None -> ""
-                                   in
-                                   let title_s = Option.value pr.title ~default:"" in
-                                   let head_rev_s = head_rev_tag pr in
-                                   let row_txt =
-                                     Printf.sprintf "  #%d %s[%s]%s %s %s"
-                                       pr.number draft_tag
-                                       (Wire_infra.pull_states_text pr)
-                                       head_rev_s author_s title_s
-                                   in
-                                   ignore
-                                     (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x
-                                        ~y:!y ~max_w:pr_clip.w
-                                        ~style:(H.status_style ~theme tone) row_txt);
-                                   incr y
-                                 end)
-                               pulls;
-                             let hidden_prs = n_prs - max_pr_rows in
-                             if show_more && hidden_prs > 0 && !y < bot then begin
+                   match r.pulls with
+                   | Wire_infra.Pulls_failed detail ->
+                       ignore
+                         (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x
+                            ~y:!y ~max_w:pr_clip.w
+                            ~style:(H.status_style ~theme Theme.Status_critical)
+                            (Printf.sprintf "%s PRs: %s"
+                               (Glyph.to_utf8 Glyph.Live_failing) detail));
+                       incr y
+                   | Wire_infra.Pulls_read { pulls; undecodable } ->
+                       let n_prs = List.length pulls in
+                       let undec_s =
+                         if undecodable > 0 then
+                           Say.resolve lang
+                             (Say.make
+                                ~ko:
+                                  (Printf.sprintf " (+해석 불가 %d건)"
+                                     undecodable)
+                                ~en:
+                                  (Printf.sprintf " (+%d undecodable)"
+                                     undecodable))
+                         else ""
+                       in
+                       let pr_tone (pr : Wire_infra.repository_pull_row) =
+                         match (pr.checks, pr.mergeable) with
+                         | FAILING, (MERGEABLE | CONFLICTING | MERGE_UNKNOWN)
+                         | (PASSING | RUNNING | CHECKS_NONE), CONFLICTING ->
+                             Theme.Status_critical
+                         | RUNNING, (MERGEABLE | MERGE_UNKNOWN) ->
+                             Theme.Status_attention
+                         | PASSING, (MERGEABLE | MERGE_UNKNOWN) -> (
+                             match pr.review with
+                             | CHANGES_REQUESTED -> Theme.Status_attention
+                             | APPROVED when pr.head_approved = Some true
+                                             && pr.head_review = REVIEWED_ON_HEAD
+                                             && pr.mergeable = MERGEABLE && not pr.draft ->
+                                 Theme.Status_ok
+                             | APPROVED -> Theme.Status_attention
+                             | WAITING | REVIEW_NONE -> Theme.Status_active)
+                         | CHECKS_NONE, (MERGEABLE | MERGE_UNKNOWN) -> (
+                             match pr.review with
+                             | CHANGES_REQUESTED -> Theme.Status_attention
+                             | APPROVED | WAITING | REVIEW_NONE ->
+                                 Theme.Status_active)
+                       in
+                       let head_rev_tag (pr : Wire_infra.repository_pull_row) =
+                         match pr.head_review with
+                         | NOT_REVIEWED_ON_HEAD -> " !head-rev"
+                         | REVIEWED_ON_HEAD | REVIEW_HISTORY_INCOMPLETE
+                         | HEAD_REVIEW_UNKNOWN ->
+                             (match pr.review, pr.head_approved with
+                              | APPROVED, Some false -> " !head-approval"
+                              | APPROVED, None -> " ?head-approval"
+                              | APPROVED, Some true
+                              | (WAITING | CHANGES_REQUESTED | REVIEW_NONE), _ -> "")
+                       in
+                       if not (Model.is_zoomed_active model) then begin
+                         (* Split view: default-collapse Open PRs to a crisp 1-line summary
+                            so the working-tree diff stays visible above the fold. *)
+                         let summary_line, tone_opt =
+                           match pulls with
+                           | [] ->
+                               ( Say.resolve lang
+                                   (Say.make
+                                      ~ko:(Printf.sprintf "GitHub PR: 0건%s" undec_s)
+                                      ~en:(Printf.sprintf "Open PRs: 0%s" undec_s))
+                               , None )
+                           | pr :: rest ->
+                               let extra_n = List.length rest in
+                               let extra_s =
+                                 if extra_n > 0 then Printf.sprintf " (+%d)" extra_n
+                                 else ""
+                               in
+                               let draft_tag = if pr.draft then "[DRAFT] " else "" in
+                               let head_rev_s = head_rev_tag pr in
+                               let title_s =
+                                 match pr.title with
+                                 | Some t when not (String.equal (String.trim t) "") ->
+                                     " " ^ t
+                                 | Some _ | None -> ""
+                               in
+                               let prefix =
+                                 Say.resolve lang
+                                   (Say.make
+                                      ~ko:(Printf.sprintf "PR %d건%s" n_prs undec_s)
+                                      ~en:(Printf.sprintf "Open PRs: %d%s" n_prs undec_s))
+                               in
+                               ( Printf.sprintf "%s · #%d %s[%s]%s%s%s"
+                                   prefix pr.number draft_tag
+                                   (Wire_infra.pull_states_text pr)
+                                   head_rev_s extra_s title_s
+                               , Some (pr_tone pr) )
+                         in
+                         let st =
+                           match tone_opt with
+                           | Some tone -> H.status_style ~theme tone
+                           | None -> H.secondary_style ~theme ()
+                         in
+                         ignore
+                           (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x ~y:!y
+                              ~max_w:pr_clip.w ~style:st summary_line);
+                         incr y
+                       end
+                       else begin
+                         let hdr =
+                           Say.resolve lang
+                             (Say.make
+                                ~ko:(Printf.sprintf "GitHub PR (%d건)%s" n_prs undec_s)
+                                ~en:(Printf.sprintf "Open PRs (%d)%s" n_prs undec_s))
+                         in
+                         ignore
+                           (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x ~y:!y
+                              ~max_w:pr_clip.w
+                              ~style:(H.secondary_style ~theme ()) hdr);
+                         incr y;
+                         let avail = Int.max 0 (bot - !y - 2) in
+                         let max_pr_rows, show_more =
+                           if avail <= 0 || n_prs = 0 then (0, false)
+                           else if n_prs <= Int.min 3 avail then (n_prs, false)
+                           else if avail = 1 then (1, false)
+                           else (Int.min 3 (avail - 1), true)
+                         in
+                         List.iteri
+                           (fun idx (pr : Wire_infra.repository_pull_row) ->
+                             if idx < max_pr_rows && !y < bot then begin
+                               let tone = pr_tone pr in
+                               let draft_tag = if pr.draft then "[DRAFT] " else "" in
+                               let author_s =
+                                 match pr.keeper, pr.author with
+                                 | Some k, _ -> "@" ^ k
+                                 | None, Some a -> "@" ^ a
+                                 | None, None -> ""
+                               in
+                               let title_s = Option.value pr.title ~default:"" in
+                               let head_rev_s = head_rev_tag pr in
+                               let row_txt =
+                                 Printf.sprintf "  #%d %s[%s]%s %s %s"
+                                   pr.number draft_tag
+                                   (Wire_infra.pull_states_text pr)
+                                   head_rev_s author_s title_s
+                               in
                                ignore
-                                 (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x ~y:!y
-                                    ~max_w:pr_clip.w ~style:(H.whisper_style ~theme ())
-                                    (Say.resolve lang
-                                       (Say.make
-                                          ~ko:(Printf.sprintf "  … 외 PR %d건 더" hidden_prs)
-                                          ~en:(Printf.sprintf "  … +%d more PRs" hidden_prs))));
+                                 (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x
+                                    ~y:!y ~max_w:pr_clip.w
+                                    ~style:(H.status_style ~theme tone) row_txt);
                                incr y
-                             end
-                           end
-                       | Wire_infra.Pulls_not_read
-                       | Wire_infra.Pulls_not_github ->
-                           draw_reader_state ())
-                   | None -> draw_reader_state ()))
-          | Observed.Failed { reason; _ } when !y < bot ->
-              let pr_clip =
-                Rect.make ~x:(diff_inner.x + pad_x) ~y:!y
-                  ~w:(Int.max 0 (diff_inner.w - (2 * pad_x)))
-                  ~h:1
-              in
-              ignore
-                (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x ~y:!y
-                   ~max_w:pr_clip.w
-                   ~style:(H.status_style ~theme Theme.Status_critical)
-                   (Printf.sprintf "%s PRs: %s"
-                      (Glyph.to_utf8 Glyph.Live_failing) reason));
-              incr y
-          | Observed.Value _ | Observed.Loading _ | Observed.Absent
-          | Observed.Unreported | Observed.Failed _ ->
-              ())
+                             end)
+                           pulls;
+                         let hidden_prs = n_prs - max_pr_rows in
+                         if show_more && hidden_prs > 0 && !y < bot then begin
+                           ignore
+                             (H.put_clipped ~grid ~clip:pr_clip ~x:pr_clip.x ~y:!y
+                                ~max_w:pr_clip.w ~style:(H.whisper_style ~theme ())
+                                (Say.resolve lang
+                                   (Say.make
+                                      ~ko:(Printf.sprintf "  … 외 PR %d건 더" hidden_prs)
+                                      ~en:(Printf.sprintf "  … +%d more PRs" hidden_prs))));
+                           incr y
+                         end
+                       end
+                   | Wire_infra.Pulls_not_read | Wire_infra.Pulls_not_github ->
+                       draw_reader_state ()))
+          | Some _ | None -> ())
      | Some _ | None -> ());
     if !y < bot then begin
       H.draw_divider ~grid ~rect:diff_inner ~y:!y ~theme ~pad_x ();

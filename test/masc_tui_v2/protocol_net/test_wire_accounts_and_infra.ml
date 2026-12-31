@@ -799,66 +799,39 @@ let test_account_cost_state_credit_and_quota () =
        ~runtimes:[] ())
 
 let test_layer3_repos_pulls_and_observation () =
-  (* 1. Repository open PRs decoder *)
-  let pulls_json =
-    parse_json
-      {|{
-        "data": {
-          "repositoryPulls": {
-            "reader": { "__typename": "PullsReaderReady", "ready": true },
-            "repositoriesError": null,
-            "repositories": [
-              {
-                "repositoryId": "repo-masc",
-                "slug": "jeong-sik/masc",
-                "pulls": {
-                  "__typename": "PullsRead",
-                  "undecodable": 0,
-                  "pulls": [
-                    {
-                      "repoSlug": "jeong-sik/masc",
-                      "number": 54666,
-                      "draft": false,
-                      "checks": "PASSING",
-                      "review": "APPROVED",
-                      "mergeable": "MERGEABLE",
-                      "author": "jeong-sik",
-                      "keeper": "code-reviewer",
-                      "title": "Dashboard visibility wave",
-                      "headReview": "REVIEWED_ON_HEAD", "headApproved": false
-                    }
-                  ]
-                }
-              }
-            ]
-          }
-        }
-      }|}
+  (* 1. A repository with its open PRs *)
+  let read name ~reader pulls =
+    expect_ok name
+      (Wire_infra.decode_repositories
+         (parse_json
+            (Printf.sprintf
+               {|{"data":{
+                 "repositories":[
+                   {"repositoryId":"repo-masc","name":"masc",
+                    "url":"https://github.com/jeong-sik/masc",
+                    "resolvedLocalPath":"/srv/masc","defaultBranch":"main",
+                    "status":"ACTIVE","errorMessage":null,"keepers":[],
+                    "autoSync":true,"pulls":%s}],
+                 "repositoryPulls":{"reader":%s,"repositoriesError":null}}}|}
+               pulls reader)))
   in
-  let snap =
-    expect_ok "decode_repository_pulls"
-      (Wire_infra.decode_repository_pulls pulls_json)
+  let only_repository (listed : Wire_infra.repository_list) =
+    match listed.repositories with
+    | [ repository ] -> repository
+    | _ -> Alcotest.fail "expected one repository"
+  in
+  let ready =
+    read "a ready reader"
+      ~reader:{|{"__typename":"PullsReaderReady","ready":true}|}
+      {|{"__typename":"PullsRead","undecodable":0,"pulls":[
+          {"number":54666,"draft":false,"checks":"PASSING",
+           "review":"APPROVED","mergeable":"MERGEABLE","author":"jeong-sik",
+           "keeper":"code-reviewer","title":"Dashboard visibility wave",
+           "headReview":"REVIEWED_ON_HEAD","headApproved":false}]}|}
   in
   Alcotest.(check (option string)) "a ready reader has no problem" None
-    snap.reader_problem;
-  (* A token file that fails its check names the check, and the screen shows it. *)
-  let unreadable =
-    expect_ok "decode_repository_pulls token_unreadable"
-      (Wire_infra.decode_repository_pulls
-         (parse_json
-            {|{"data":{"repositoryPulls":{
-                 "reader":{"__typename":"PullsReaderTokenUnreadable","error":"NOT_PRIVATE"},
-                 "repositoriesError":null,"repositories":[
-                   {"repositoryId":"repo-gone","slug":null,"pulls":{
-                      "__typename":"PullsFailed",
-                      "failure":{"__typename":"PullsHttpStatus","status":502}}}]}}}|}))
-  in
-  Alcotest.(check (option string)) "the reader names the failed check"
-    (Some "token_unreadable (not_private)") unreadable.reader_problem;
-  Alcotest.(check bool) "a failed read shows its one line" true
-    ((List.hd unreadable.entries).state = Wire_infra.Pulls_failed "GitHub HTTP 502");
-  Alcotest.(check int) "1 repo entry" 1 (List.length snap.entries);
-  (match (List.hd snap.entries).state with
+    ready.reader_problem;
+  (match (only_repository ready).pulls with
   | Wire_infra.Pulls_read
       {
         pulls =
@@ -879,6 +852,17 @@ let test_layer3_repos_pulls_and_observation () =
   | Wire_infra.Pulls_read _ | Wire_infra.Pulls_failed _
   | Wire_infra.Pulls_not_read | Wire_infra.Pulls_not_github ->
       Alcotest.fail "expected PR #54666 with the states in the answer");
+  (* A token file that fails its check names the check, and the screen shows it. *)
+  let unreadable =
+    read "an unreadable token"
+      ~reader:{|{"__typename":"PullsReaderTokenUnreadable","error":"NOT_PRIVATE"}|}
+      {|{"__typename":"PullsFailed",
+         "failure":{"__typename":"PullsHttpStatus","status":502}}|}
+  in
+  Alcotest.(check (option string)) "the reader names the failed check"
+    (Some "token_unreadable (not_private)") unreadable.reader_problem;
+  Alcotest.(check bool) "a failed read shows its one line" true
+    ((only_repository unreadable).pulls = Wire_infra.Pulls_failed "GitHub HTTP 502");
 
   (* 2. Per-repo observation (git_status + sync_currency) *)
   let worktree =

@@ -101,40 +101,27 @@ let infra_detail_max_scroll (m : Model.t) =
                             0
                       in
                       let pr_h =
-                        match m.infra.repository_pulls with
-                        | Observed.Value { data = snap; _ } -> (
-                            if Option.is_some snap.repositories_error then 1
-                            else
-                              let reader_h =
-                                if Option.is_some snap.reader_problem then 1
-                                else 0
-                              in
-                              match
-                                Infra_store.pulls_entry_for ~repo_id:r.id
-                                  m.infra
-                              with
-                              | Some entry -> (
-                                  match entry.state with
-                                  | Wire_infra.Pulls_read { pulls; _ } ->
-                                      if not zoomed then 1
-                                      else
-                                        let pr_n = List.length pulls in
-                                        let avail =
-                                          max 0 (inner.h - band_h - 1 - git_h - 3)
-                                        in
-                                        if avail <= 0 || pr_n = 0 then 1
-                                        else if pr_n <= min 3 avail then 1 + pr_n
-                                        else if avail = 1 then 2
-                                        else 2 + min 3 (avail - 1)
-                                  | Wire_infra.Pulls_failed _ -> 1
-                                  | Wire_infra.Pulls_not_read
-                                  | Wire_infra.Pulls_not_github ->
-                                      reader_h)
-                              | None -> reader_h)
-                        | Observed.Failed _ -> 1
-                        | Observed.Loading _ | Observed.Absent
-                        | Observed.Unreported ->
-                            0
+                        match Observed.to_option m.infra.repositories with
+                        | None -> 0
+                        | Some { repositories_error = Some _; _ } -> 1
+                        | Some { repositories_error = None; reader_problem; _ }
+                          -> (
+                            match r.pulls with
+                            | Wire_infra.Pulls_read { pulls; _ } ->
+                                if not zoomed then 1
+                                else
+                                  let pr_n = List.length pulls in
+                                  let avail =
+                                    max 0 (inner.h - band_h - 1 - git_h - 3)
+                                  in
+                                  if avail <= 0 || pr_n = 0 then 1
+                                  else if pr_n <= min 3 avail then 1 + pr_n
+                                  else if avail = 1 then 2
+                                  else 2 + min 3 (avail - 1)
+                            | Wire_infra.Pulls_failed _ -> 1
+                            | Wire_infra.Pulls_not_read
+                            | Wire_infra.Pulls_not_github ->
+                                if Option.is_some reader_problem then 1 else 0)
                       in
                       (1, git_h + pr_h)
                 in

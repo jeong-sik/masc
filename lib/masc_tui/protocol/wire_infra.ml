@@ -11,7 +11,6 @@ let infra_sandbox_keeper_path ~keeper =
 
 let repositories_path = "/api/v1/repositories"
 let repositories_read_path = Repositories_graphql_query.get_path
-let repository_pulls_path = Repository_pulls_graphql_query.get_path
 
 let repository_detail_path ~repo_id =
   "/api/v1/repositories/" ^ percent_encode repo_id
@@ -968,16 +967,41 @@ type repo_status =
   | Repo_cloning
   | Repo_error of string
 
+type repository_pull_row = {
+  number : int;
+  draft : bool;
+  checks : Repositories_graphql_t.pull_check_state;
+  review : Repositories_graphql_t.pull_review_state;
+  mergeable : Repositories_graphql_t.pull_mergeable;
+  author : string option;
+  keeper : string option;
+  title : string option;
+  head_review : Repositories_graphql_t.pull_head_review;
+  head_approved : bool option;
+}
+
+type repository_pulls_state =
+  | Pulls_not_read
+  | Pulls_not_github
+  | Pulls_read of { pulls : repository_pull_row list; undecodable : int }
+  | Pulls_failed of string
+
 type repository = {
   id : string;
   name : string;
-  codebase : string option;
   url : string;
   resolved_local_path : string;
   default_branch : string option;
   status : repo_status;
   keepers : string list;
   auto_sync : bool;
+  pulls : repository_pulls_state;
+}
+
+type repository_list = {
+  repositories : repository list;
+  reader_problem : string option;
+  repositories_error : string option;
 }
 
 type line_range = {
@@ -1029,6 +1053,99 @@ type line_counts = {
   removed : int option;
 }
 
+let pull_check_text (v : Repositories_graphql_t.pull_check_state) =
+  match v with
+  | PASSING -> "passing"
+  | FAILING -> "failing"
+  | RUNNING -> "running"
+  | CHECKS_NONE -> "none"
+
+let pull_review_text (v : Repositories_graphql_t.pull_review_state) =
+  match v with
+  | APPROVED -> "approved"
+  | CHANGES_REQUESTED -> "changes_requested"
+  | WAITING -> "waiting"
+  | REVIEW_NONE -> "none"
+
+let pull_mergeable_text (v : Repositories_graphql_t.pull_mergeable) =
+  match v with
+  | MERGEABLE -> "mergeable"
+  | CONFLICTING -> "conflicting"
+  | MERGE_UNKNOWN -> "unknown"
+
+let pull_states_text (row : repository_pull_row) =
+  Printf.sprintf "%s/%s/%s" (pull_check_text row.checks)
+    (pull_review_text row.review)
+    (pull_mergeable_text row.mergeable)
+
+let pulls_token_file_error_text
+    (v : Repositories_graphql_t.pulls_token_file_error) =
+  match v with
+  | RELATIVE_PATH -> "relative_path"
+  | NOT_AN_OWNED_REGULAR_FILE -> "not_an_owned_regular_file"
+  | MISSING -> "missing"
+  | NOT_PRIVATE -> "not_private"
+  | EMPTY -> "empty"
+  | CONTROL_CHARACTER -> "control_character"
+  | JSON_DOCUMENT -> "json_document"
+
+let pull_row (row : Repositories_graphql_t.pull_request) :
+    repository_pull_row =
+  {
+    number = row.number;
+    draft = row.draft;
+    checks = row.checks;
+    review = row.review;
+    mergeable = row.mergeable;
+    author = nonblank_opt_str row.author;
+    keeper = nonblank_opt_str row.keeper;
+    title = nonblank_opt_str row.title;
+    head_review = row.head_review;
+    head_approved = row.head_approved;
+  }
+
+(* The one line the screen shows for a repository the reader could not read.
+   A failure that carries a message shows it; a blank message shows the
+   failure's name. *)
+let format_pull_failure (failure : Repositories_graphql_t.pulls_failure) :
+    string =
+  match failure with
+  | PullsRateLimited _ -> "GitHub rate limited"
+  | PullsTokenRejected _ -> "GitHub token rejected (401)"
+  | PullsRepositoryNotVisible _ -> "Repository not visible"
+  | PullsForbidden _ -> "GitHub access forbidden (403)"
+  | PullsHttpStatus h -> Printf.sprintf "GitHub HTTP %d" h.http_status
+  | PullsGraphqlErrors g -> (
+      match g.messages with m :: _ -> m | [] -> "GraphQL error")
+  | PullsTransportFailed t ->
+      Option.value (nonblank_text t.transport_message) ~default:"transport_failed"
+  | PullsResponseUnreadable u ->
+      Option.value
+        (nonblank_text u.unreadable_message)
+        ~default:"response_unreadable"
+
+let pulls_state (state : Repositories_graphql_t.repository_pulls_state) =
+  match state with
+  | PullsNotRead _ -> Pulls_not_read
+  | PullsNotGithub _ -> Pulls_not_github
+  | PullsRead r ->
+      Pulls_read
+        { pulls = List.map pull_row r.pulls; undecodable = r.undecodable }
+  | PullsFailed f -> Pulls_failed (format_pull_failure f.failure)
+
+let reader_problem (reader : Repositories_graphql_t.pulls_reader) =
+  match reader with
+  | PullsReaderNotDeclared _ -> Some "not_declared"
+  | PullsReaderDeclarationInvalid r -> (
+      match nonblank_text r.reason with
+      | Some reason -> Some (Printf.sprintf "declaration_invalid (%s)" reason)
+      | None -> Some "declaration_invalid")
+  | PullsReaderTokenUnreadable e ->
+      Some
+        (Printf.sprintf "token_unreadable (%s)"
+           (pulls_token_file_error_text e.error))
+  | PullsReaderReady _ -> None
+
 (* [ERROR] is the word for [Repo_manager_types.Error], and its reason arrives in
    [errorMessage]. An [ERROR] without its cause is not a status this can
    complete. *)
@@ -1054,13 +1171,13 @@ let decode_repository (row : Repositories_graphql_t.repository) =
     {
       id;
       name;
-      codebase = nonblank_opt_str row.codebase;
       url = row.url;
       resolved_local_path = row.resolved_local_path;
       default_branch = row.default_branch;
       status;
       keepers = row.keepers;
       auto_sync = row.auto_sync;
+      pulls = pulls_state row.pulls;
     }
 
 let encode_repo_add ~url = `Assoc [ "url", `String (String.trim url); "auto_sync", `Bool false ]
@@ -1092,8 +1209,16 @@ let decode_repositories json =
     | Yojson.Json_error msg ->
         Error ("repositories GraphQL JSON error: " ^ msg)
   in
-  decode_list "repositories" decode_repository
-    root.Repositories_graphql_t.repositories
+  let+ repositories =
+    decode_list "repositories" decode_repository
+      root.Repositories_graphql_t.repositories
+  in
+  let reading = root.Repositories_graphql_t.repository_pulls in
+  {
+    repositories;
+    reader_problem = reader_problem reading.reader;
+    repositories_error = nonblank_opt_str reading.repositories_error;
+  }
 
 (* Each change row is one logged file-writing tool call, as
    [Keeper_tool_call_file_change.to_json] writes it. *)
@@ -2122,183 +2247,7 @@ let decode_git_diff json =
   in
   Ok { has_changes; rows; no_hunk_change }
 
-(* --- Repository Open Pull Requests & Per-Repo Git Observation --- *)
-
-type repository_pull_row = {
-  repo_slug : string;
-  number : int;
-  draft : bool;
-  checks : Repository_pulls_graphql_t.pull_check_state;
-  review : Repository_pulls_graphql_t.pull_review_state;
-  mergeable : Repository_pulls_graphql_t.pull_mergeable;
-  author : string option;
-  keeper : string option;
-  title : string option;
-  head_review : Repository_pulls_graphql_t.pull_head_review;
-  head_approved : bool option;
-}
-
-type repository_pulls_state =
-  | Pulls_not_read
-  | Pulls_not_github
-  | Pulls_read of { pulls : repository_pull_row list; undecodable : int }
-  | Pulls_failed of string
-
-type repository_pulls_entry = {
-  repository_id : string;
-  slug : string option;
-  state : repository_pulls_state;
-}
-
-type repository_pulls_snapshot = {
-  reader_problem : string option;
-  repositories_error : string option;
-  entries : repository_pulls_entry list;
-}
-
-let pull_check_text (v : Repository_pulls_graphql_t.pull_check_state) =
-  match v with
-  | PASSING -> "passing"
-  | FAILING -> "failing"
-  | RUNNING -> "running"
-  | CHECKS_NONE -> "none"
-
-let pull_review_text (v : Repository_pulls_graphql_t.pull_review_state) =
-  match v with
-  | APPROVED -> "approved"
-  | CHANGES_REQUESTED -> "changes_requested"
-  | WAITING -> "waiting"
-  | REVIEW_NONE -> "none"
-
-let pull_mergeable_text (v : Repository_pulls_graphql_t.pull_mergeable) =
-  match v with
-  | MERGEABLE -> "mergeable"
-  | CONFLICTING -> "conflicting"
-  | MERGE_UNKNOWN -> "unknown"
-
-let pull_states_text (row : repository_pull_row) =
-  Printf.sprintf "%s/%s/%s" (pull_check_text row.checks)
-    (pull_review_text row.review)
-    (pull_mergeable_text row.mergeable)
-
-let pulls_token_file_error_text
-    (v : Repository_pulls_graphql_t.pulls_token_file_error) =
-  match v with
-  | RELATIVE_PATH -> "relative_path"
-  | NOT_AN_OWNED_REGULAR_FILE -> "not_an_owned_regular_file"
-  | MISSING -> "missing"
-  | NOT_PRIVATE -> "not_private"
-  | EMPTY -> "empty"
-  | CONTROL_CHARACTER -> "control_character"
-  | JSON_DOCUMENT -> "json_document"
-
-let decode_pull_row (row : Repository_pulls_graphql_t.pull_request) :
-    (repository_pull_row, string) result =
-  if String.equal (String.trim row.repo_slug) "" then
-    Error "repositoryPulls.repositories[].pulls[].repoSlug must not be blank"
-  else
-    Ok
-      {
-        repo_slug = row.repo_slug;
-        number = row.number;
-        draft = row.draft;
-        checks = row.checks;
-        review = row.review;
-        mergeable = row.mergeable;
-        author = nonblank_opt_str row.author;
-        keeper = nonblank_opt_str row.keeper;
-        title = nonblank_opt_str row.title;
-        head_review = row.head_review;
-        head_approved = row.head_approved;
-      }
-
-(* The one line the screen shows for a repository the reader could not read.
-   A failure that carries a message shows it; a blank message shows the
-   failure's name. *)
-let format_pull_failure (failure : Repository_pulls_graphql_t.pulls_failure) :
-    string =
-  match failure with
-  | PullsRateLimited _ -> "GitHub rate limited"
-  | PullsTokenRejected _ -> "GitHub token rejected (401)"
-  | PullsRepositoryNotVisible _ -> "Repository not visible"
-  | PullsForbidden _ -> "GitHub access forbidden (403)"
-  | PullsHttpStatus h -> Printf.sprintf "GitHub HTTP %d" h.http_status
-  | PullsGraphqlErrors g -> (
-      match g.messages with m :: _ -> m | [] -> "GraphQL error")
-  | PullsTransportFailed t ->
-      Option.value (nonblank_text t.transport_message) ~default:"transport_failed"
-  | PullsResponseUnreadable u ->
-      Option.value
-        (nonblank_text u.unreadable_message)
-        ~default:"response_unreadable"
-
-let decode_rows decode rows =
-  List.fold_left
-    (fun acc row ->
-      let* xs = acc in
-      let* decoded = decode row in
-      Ok (decoded :: xs))
-    (Ok []) rows
-  |> Result.map List.rev
-
-let decode_repository_pulls_entry
-    (entry : Repository_pulls_graphql_t.repository_pulls_entry) :
-    (repository_pulls_entry, string) result =
-  if String.equal (String.trim entry.repository_id) "" then
-    Error "repositoryPulls.repositories[].repositoryId must not be blank"
-  else
-    let* state =
-      match entry.pulls with
-      | PullsNotRead _ -> Ok Pulls_not_read
-      | PullsNotGithub _ -> Ok Pulls_not_github
-      | PullsRead r ->
-          let* pulls = decode_rows decode_pull_row r.pulls in
-          Ok (Pulls_read { pulls; undecodable = r.undecodable })
-      | PullsFailed f -> Ok (Pulls_failed (format_pull_failure f.failure))
-    in
-    Ok
-      {
-        repository_id = entry.repository_id;
-        slug = nonblank_opt_str entry.slug;
-        state;
-      }
-
-let decode_repository_pulls json =
-  let* data = Planning_graphql_normalize.extract_normalized_data json in
-  let* (root : Repository_pulls_graphql_t.query_root) =
-    try
-      Ok
-        (Repository_pulls_graphql_j.query_root_of_string
-           (Yojson.Safe.to_string data))
-    with
-    | Atdgen_runtime.Oj_run.Error msg ->
-        Error ("repository pulls GraphQL decode failed: " ^ msg)
-    | Yojson.Json_error msg ->
-        Error ("repository pulls GraphQL JSON error: " ^ msg)
-  in
-  let pulls = root.Repository_pulls_graphql_t.repository_pulls in
-  let reader_problem =
-    match pulls.reader with
-    | PullsReaderNotDeclared _ -> Some "not_declared"
-    | PullsReaderDeclarationInvalid r -> (
-        match nonblank_text r.reason with
-        | Some reason -> Some (Printf.sprintf "declaration_invalid (%s)" reason)
-        | None -> Some "declaration_invalid")
-    | PullsReaderTokenUnreadable e ->
-        Some
-          (Printf.sprintf "token_unreadable (%s)"
-             (pulls_token_file_error_text e.error))
-    | PullsReaderReady _ -> None
-  in
-  let* entries =
-    decode_rows decode_repository_pulls_entry pulls.repositories
-  in
-  Ok
-    {
-      reader_problem;
-      repositories_error = nonblank_opt_str pulls.repositories_error;
-      entries;
-    }
+(* --- Per-Repo Git Observation --- *)
 
 type repo_git_status =
   | Worktree_clean

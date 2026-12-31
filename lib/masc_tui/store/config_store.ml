@@ -1440,22 +1440,31 @@ let float_range_miss ~lower ~upper v =
           Some (Printf.sprintf "Value %g must be below %g" v hi)
       | Some (Wire_config.Inclusive _ | Wire_config.Exclusive _) | None -> None)
 
+(* A secret's value never reaches the terminal, so a change is typed somewhere
+   that does not need to show it. Only some secrets have a variable. *)
+let secret_not_edited_here (f : Wire_config.schema_field) =
+  match f.env with
+  | Some variable ->
+      Printf.sprintf
+        "Secret %s cannot be edited in the terminal; set the environment \
+         variable %s"
+        f.full_key variable
+  | None ->
+      Printf.sprintf
+        "Secret %s cannot be edited in the terminal; change it in the \
+         dashboard or the settings file"
+        f.full_key
+
 let step_field ~delta (f : Wire_config.schema_field) t =
   let f = editor_field t f in
   if not f.writable then
     Error (Printf.sprintf "Field %s is read-only" f.full_key)
   else if f.secret then
-    Error
-      (Printf.sprintf
-         "Secret %s cannot be edited inline; set via environment variable"
-         f.full_key)
+    Error (secret_not_edited_here f)
   else
     match f.kind with
     | Wire_config.Field_secret ->
-        Error
-          (Printf.sprintf
-             "Secret %s cannot be edited inline; set via environment variable"
-             f.full_key)
+        Error (secret_not_edited_here f)
     | Wire_config.Field_structured ->
         Error
           (Printf.sprintf
@@ -1852,17 +1861,11 @@ let begin_edit_field ?(step_enum = true) (f : Wire_config.schema_field) t =
   if not f.writable then
     Error (Printf.sprintf "Field %s is read-only" f.full_key)
   else if f.secret then
-    Error
-      (Printf.sprintf
-         "Secret %s cannot be edited inline; set via environment variable"
-         f.full_key)
+    Error (secret_not_edited_here f)
   else
     match f.kind with
     | Wire_config.Field_secret ->
-        Error
-          (Printf.sprintf
-             "Secret %s cannot be edited inline; set via environment variable"
-             f.full_key)
+        Error (secret_not_edited_here f)
     | Wire_config.Field_structured ->
         Error
           (Printf.sprintf

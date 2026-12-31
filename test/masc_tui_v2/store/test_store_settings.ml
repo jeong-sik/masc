@@ -165,6 +165,52 @@ let test_config_float_ends_the_value_stays_inside () =
   Alcotest.(check bool) "0.99 typed in is staged" true
     (Result.is_ok (typed "0.99"))
 
+(* A header or an account key has no variable to set, so the terminal must not
+   send its reader looking for one. *)
+let test_secret_says_where_to_change_it () =
+  let secret env : Wire_config.schema_field =
+    {
+      table = "providers.a.headers";
+      key = "X-Title";
+      full_key = "providers.a.headers.X-Title";
+      label = "X-Title";
+      env;
+      description = None;
+      kind = Wire_config.Field_secret;
+      value =
+        Wire_config.Val_secret
+          { configured = true; source = Wire_config.Secret_inline_redacted };
+      default_value = None;
+      provenance = Wire_config.Prov_default;
+      value_state = Wire_config.Inherited;
+      shipped_value = None;
+      reload_scope = Wire_config.Hot_reload;
+      secret = true;
+      writable = true;
+    }
+  in
+  let refusals env =
+    let error = function
+      | Ok _ -> Alcotest.fail "a secret was opened for editing"
+      | Error said -> said
+    in
+    let field = secret env in
+    [ error (Config_store.begin_edit_field field Config_store.empty)
+    ; error (Config_store.step_field ~delta:1 field Config_store.empty) ]
+  in
+  let nowhere =
+    "Secret providers.a.headers.X-Title cannot be edited in the terminal; \
+     change it in the dashboard or the settings file"
+  in
+  Alcotest.(check (list string)) "without a variable" [ nowhere; nowhere ]
+    (refusals None);
+  let variable =
+    "Secret providers.a.headers.X-Title cannot be edited in the terminal; \
+     set the environment variable A_TITLE"
+  in
+  Alcotest.(check (list string)) "with one" [ variable; variable ]
+    (refusals (Some "A_TITLE"))
+
 let test_round1_settings_and_overlay_transitions () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   (* P1-5: I -> Esc -> Ctrl+K -> Esc -> ? -> Esc *)
@@ -915,6 +961,8 @@ let suites =
   [ ( "domains"
     , [ Alcotest.test_case "knowledge defaults & config strict patch" `Quick
             test_knowledge_and_config_store
+      ; Alcotest.test_case "a secret says where to change it" `Quick
+          test_secret_says_where_to_change_it
       ; Alcotest.test_case "a float end the value stays inside" `Quick
             test_config_float_ends_the_value_stays_inside
       ; Alcotest.test_case "settings focus mode visibility, ordering & counts" `Quick

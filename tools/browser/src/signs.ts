@@ -1,8 +1,8 @@
-// Shows a person which tab a Keeper works in: a border around the page while
-// a command runs in it, an arrow in it where the mouse is, and at the tab the name of
+// Shows a person which tab a Keeper works in: a border around the page, thick at the
+// top, from its first command on, an arrow in it where the mouse is, and at the tab the name of
 // the task space, which is that of the Keeper. A site sees none of them. The border and
-// the arrow are what the developer tools draw over a page, to show the hinge of a folding
-// phone and to mark an element. The name is a tab group, made by an extension that enters no
+// the arrow are what the developer tools draw over a page, to show the hinge and the camera
+// of a phone and to mark an element. The name is a tab group, made by an extension that enters no
 // site. It also brings the tabs of one space together.
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -13,8 +13,10 @@ import type { Protocol } from './protocol.ts'
 import type { Space, Tab } from './space.ts'
 import { within } from './within.ts'
 
-/** How long a page still counts as worked in when its command has ended, so that the border does not blink from one to the next. */
-const LINGERS_MS = 5_000
+/** How long a page still counts as worked in when its command has ended. A Keeper thinks before the next one, mostly for less than this. */
+const LINGERS_MS = 60_000
+/** How long after a command a tab that the page opens is taken for the work of the command, and not of a person. */
+const OPENS_MS = 5_000
 /** How long a picture waits for the border to go. A page that is busy does not answer. */
 const PICTURE_MS = 500
 /** How long a tab that closes waits for its name to be taken off. */
@@ -27,6 +29,8 @@ const EXTENSION_MS = 5_000
 const LINE = { r: 255, g: 122, b: 0, a: 1 }
 /** The line is two pixels wide, and this is where its middle lies. */
 const INSET = 1
+/** How thick the border is at the top. */
+const BAR = 8
 const NOTHING = { r: 0, g: 0, b: 0, a: 0 }
 /** Sets the arrow off from a page that is orange itself. */
 const EDGE = { r: 255, g: 255, b: 255, a: 1 }
@@ -137,12 +141,17 @@ async function draw(send: Send): Promise<Scale> {
   await send('DOM.enable')
   await send('Overlay.enable')
   await send('Overlay.setShowHinge', { hingeConfig: { rect: { x: INSET, y: INSET, width, height }, contentColor: NOTHING, outlineColor: LINE } })
+  // A Chrome that does not know this one has the thin border alone.
+  await send('Overlay.setShowDisplayCutout', { displayCutoutConfig: { shape: 'rectangle', rect: { x: 0, y: 0, width: width + 2 * INSET, height: BAR }, contentColor: LINE } }).catch(() => undefined)
   return { zoom, dense }
 }
+async function erase(send: Send): Promise<void> {
+  await send('Overlay.setShowDisplayCutout').catch(() => undefined)
+  await send('Overlay.setShowHinge')
+}
 
-/** Puts the tip of the arrow at a point of the page, or takes the arrow away. */
-async function mark(send: Send, mouse: Point | undefined, { zoom, dense }: Scale): Promise<void> {
-  if (mouse === undefined) { await send('Overlay.hideHighlight'); return }
+/** Puts the tip of the arrow at a point of the page. */
+async function mark(send: Send, mouse: Point, { zoom, dense }: Scale): Promise<void> {
   // WORKAROUND: Chrome multiplies what it is given by `dense` twice (crbug.com/437807128), so it is divided by it
   // once here. To be removed when Chrome does it once; the contract test then misses the arrow on a dense screen.
   await send('Overlay.highlightQuad', { quad: ARROW.flatMap(([right, down]) => [mouse.x * zoom + right, mouse.y * zoom + down].map(place => place / dense)), color: LINE, outlineColor: EDGE })
@@ -154,6 +163,8 @@ interface Sign {
   readonly hands: Set<object>
   /** Runs while it still counts as worked in after the last of them. */
   lingers: NodeJS.Timeout | undefined
+  /** When the last of them ended, on the clock of this process. */
+  left: number
   /** The pictures that are being taken of it, each with the script that asked for it. */
   readonly pictures: Set<{ script: object }>
   /** Whether it has a border now. It is not known when the page has moved on or has another size. */
@@ -186,7 +197,7 @@ export class Signs {
   #of(tab: Tab): Sign {
     const known = this.#signs.get(tab)
     if (known) return known
-    const sign: Sign = { hands: new Set(), lingers: undefined, pictures: new Set(), drawn: false, scale: { zoom: 1, dense: 1 }, marked: undefined, turn: Promise.resolve(), tag: undefined }
+    const sign: Sign = { hands: new Set(), lingers: undefined, left: -Infinity, pictures: new Set(), drawn: false, scale: { zoom: 1, dense: 1 }, marked: undefined, turn: Promise.resolve(), tag: undefined }
     this.#signs.set(tab, sign)
     return sign
   }
@@ -211,12 +222,14 @@ export class Signs {
       // The browser owes a script that is gone no answer.
       for (const picture of sign.pictures) if (picture.script === script) this.#taken(tab, picture)
       if (!sign.hands.delete(script) || sign.hands.size > 0) continue
+      sign.left = performance.now()
       sign.lingers = setTimeout(() => { sign.lingers = undefined; this.#show(tab) }, LINGERS_MS).unref()
     }
   }
   /** A page opened a tab. If a script made it do so, the person goes on seeing what they saw. */
   async opened(tab: Tab, opener: Tab): Promise<void> {
-    if (this.#worked(opener)) await this.#ask(putBack, { page: tab.targetId, waitMs: FRONT_MS }).catch((error: unknown) => { console.error(`a new tab stays in front: ${reason(error)}`) })
+    const { hands, left } = this.#of(opener)
+    if (this.#worked(opener) && (hands.size > 0 || performance.now() - left < OPENS_MS)) await this.#ask(putBack, { page: tab.targetId, waitMs: FRONT_MS }).catch((error: unknown) => { console.error(`a new tab stays in front: ${reason(error)}`) })
   }
   /** Its name, its tabs or who has it may be others now. */
   changed(space: Space): void {
@@ -261,16 +274,18 @@ export class Signs {
     const sign = this.#of(tab)
     return sign.turn = sign.turn.then(async () => {
       const wanted = this.#worked(tab) && sign.pictures.size === 0, mouse = wanted ? this.#mouseIn(tab) : undefined
-      const anew = wanted !== sign.drawn
+      // Chrome leaves an arrow that is taken away on the screen until something else is drawn.
+      const anew = wanted !== sign.drawn || (mouse === undefined && sign.marked !== undefined)
       if (!anew && mouse === sign.marked) return
       const sessionId = await tab.watched
       if (sessionId === undefined) return
       const send: Send = (method, params) => this.#protocol.send(method, params, sessionId)
+      if (mouse === undefined && sign.marked !== undefined) await send('Overlay.hideHighlight')
       if (anew) {
-        if (wanted) sign.scale = await draw(send); else await send('Overlay.setShowHinge')
+        if (wanted) sign.scale = await draw(send); else await erase(send)
         sign.drawn = wanted
       }
-      await mark(send, mouse, sign.scale)
+      if (mouse !== undefined) await mark(send, mouse, sign.scale)
       sign.marked = mouse
       // A page that closes or moves on meanwhile has neither, and the next change draws them.
     }).catch(() => undefined)

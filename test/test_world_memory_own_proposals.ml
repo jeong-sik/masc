@@ -410,7 +410,7 @@ let a_text_proposed_again_and_settled_does_not_come_back () =
   promote fixture ~by:"keeper-b" ~now:204.0 (promotion ~from:[ "seen by b" ] shared_first);
   let again =
     World.fact_id_of_reproposal ~scope:(World.Shared "workspace") ~claim:shared_first
-      { keeper_id = "keeper-b"; source_fact_ids = [ "seen by b" ] }
+      { keeper_id = "keeper-b"; source_fact_ids = [ id_of "seen by b" ] }
   in
   check (list (pair string outcome)) "the second proposal is settled" [ again, Settlement.Settled ]
     (settle fixture ~now:301.0 [ again ]);

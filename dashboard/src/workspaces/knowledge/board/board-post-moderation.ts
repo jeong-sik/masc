@@ -64,7 +64,7 @@ export function BoardPostModeration(props: {
   const [commit, pinning] = useBoardMutation<BoardPostModerationPinMutation>(pinMutation, ({ input }) => ({
     field: 'setBoardPostPinned', id: input.postId, pinned: input.pinned,
   }))
-  const { tellError, tellFailure, tellRefusal, confirmedThread } = useBoardWriteFeedback()
+  const { tellError, tellFailure, tellRefusal, confirmedThread, confirmedReadStartedAt } = useBoardWriteFeedback()
   const observedRevision = `pinned:${String(pinned)}`
 
   // Subscribe to outbox state for this post's pin mutation so reconciling and
@@ -76,11 +76,12 @@ export function BoardPostModeration(props: {
   const pinReconciling = pinOutboxEntry?.state.kind === 'reconciling'
 
   useEffect(() => {
-    if (!confirmedThread) return
+    if (!confirmedThread || confirmedReadStartedAt === null) return
     mutationOutbox.reconcileByObservedRevision('board_pin', id, observedRevision, {
       authoritativeRead: true,
+      readStartedAt: confirmedReadStartedAt,
     })
-  }, [confirmedThread, id, observedRevision])
+  }, [confirmedThread, confirmedReadStartedAt, id, observedRevision])
 
   const pin = () => {
     if (!confirmedThread || pinning || pinInFlight || pinReconciling) return

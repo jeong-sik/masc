@@ -1,9 +1,13 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { mutationOutbox } from '../../core/mutation-outbox'
 import { resetObserverStateForTests } from '../../core/observer'
 import { html } from '../../lib/html'
+import { toolDecisionTarget } from '../../shell/inbox-decisions'
+import { resetShellStateForTests, submitInboxToolApproval } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { sendAskAnswer } from '../work/ask-answer'
 import { DecisionPanel } from './connector-decision-panel'
 import { useTimelineDecisions } from './connector-decision-read'
 import { TimelineColumns, type TimeScale } from './connector-timeline-columns'
@@ -25,8 +29,10 @@ function Gate({ layout }: { layout: 'stream' | 'hidden' | TimeScale }) {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  resetShellStateForTests()
   resetObserverStateForTests()
   resetAuthStateForTests()
+  mutationOutbox.clearAll()
 })
 
 it('retains a Gate rejection draft across layouts, filters and ambiguous sends, scoped to a single revision', async () => {
@@ -88,4 +94,249 @@ it('retains a Gate rejection draft across layouts, filters and ambiguous sends, 
   reject()
   await waitFor(() => expect(input().value).toBe(''))
   expect(submissions).toEqual(Array(2).fill({ id: 'req', decision: 'reject', reason: '수정 요청', remember_rule: false }))
+})
+
+it('routes connector timeline tool approvals through mutationOutbox and shares reconciling locks with Inbox/Shell', async () => {
+  authSession.value = makeSignedInSession()
+  let approvalPostCalls = 0
+  let approvalsReadFail = false
+  let nextPostSucceeds = false
+  const waitRow = {
+    approvalId: 'ap-1',
+    toolCallId: 'tc-1',
+    keeperName: 'studio',
+    tool: 'write',
+    args: '{}',
+    question: 'Write file?',
+    because: '',
+    askedAt: 700,
+    timeoutSec: 60,
+    pushedToOperator: true,
+    viewerCanAnswer: true,
+  }
+  const targetId = toolDecisionTarget({
+    keeper: waitRow.keeperName,
+    toolCallId: waitRow.toolCallId,
+    approvalId: waitRow.approvalId,
+    revision: `${waitRow.approvalId}:${waitRow.askedAt}`,
+  })
+
+  vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL) => {
+    const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
+    if (url.pathname === '/api/v1/connector-inputs') return Response.json({ pending: [] })
+    if (url.pathname === '/api/v1/external-activity/gate') {
+      return Response.json({
+        identity_operations: [],
+        approval_queue: [],
+        recent_resolved: [],
+        recent_resolved_page: { returned: 0, matched: 0, limit: 20, window_minutes: 1440, truncated: false, scan_exhausted: false },
+      })
+    }
+    if (url.pathname === '/api/v1/external-activity/decisions') {
+      return Response.json({ schema: 'masc.tool_decisions.v1', entries: [], next: null })
+    }
+    if (url.pathname === '/api/v1/keepers/tool-approval') {
+      approvalPostCalls += 1
+      if (!nextPostSucceeds) {
+        return Response.json({ error: 'gateway timeout' }, { status: 502 })
+      }
+      return Response.json({ ok: true, decision: 'approve', settled: true, remembered: false })
+    }
+    if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') {
+      return Response.json({
+        data: { keeperAsks: { __typename: 'KeeperAsksList', returned: 0, olderByKeeper: [], asks: [] } },
+      })
+    }
+    if (url.searchParams.get('operationName') === 'KeeperToolApprovalsQuery') {
+      if (approvalsReadFail) return Response.json({ error: 'unavailable' }, { status: 503 })
+      return Response.json({ data: { keeperToolApprovals: [waitRow] } })
+    }
+    return Response.json({ data: {} })
+  }))
+
+  const view = render(html`<${Gate} layout="stream" />`)
+  const approve = () => view.getByRole('button', { name: '이번만 승인' })
+  const refresh = () => view.getByRole('button', { name: '새로고침' })
+  const ready = () => waitFor(() => expect(refresh().hasAttribute('disabled')).toBe(false))
+  await ready()
+
+  // Trigger an ambiguous 502 write while follow-up reads are also down -> stays reconciling.
+  approvalsReadFail = true
+  fireEvent.click(approve())
+  await view.findByRole('status')
+  await ready()
+  expect(approvalPostCalls).toBe(1)
+  expect(mutationOutbox.isTargetReconciling('approval', targetId)).toBe(true)
+
+  // Calling Inbox's submitInboxToolApproval for the exact same target MUST be blocked with 0 extra POSTs.
+  const inboxRes = await submitInboxToolApproval(
+    {
+      approvalId: waitRow.approvalId,
+      toolCallId: waitRow.toolCallId,
+      keeper: waitRow.keeperName,
+      tool: waitRow.tool,
+      argsPreview: waitRow.args,
+      question: waitRow.question,
+      because: null,
+      askedAt: waitRow.askedAt,
+      timeoutSec: waitRow.timeoutSec,
+      revision: `${waitRow.approvalId}:${waitRow.askedAt}`,
+      viewerCanAnswer: true,
+    },
+    'approve',
+  )
+  expect(inboxRes.ok).toBe(false)
+  expect(approvalPostCalls).toBe(1)
+
+  // An authoritative post-write refresh reconciles the lock and permits an explicit retry.
+  approvalsReadFail = false
+  nextPostSucceeds = true
+  fireEvent.click(refresh())
+  await ready()
+  expect(mutationOutbox.isTargetReconciling('approval', targetId)).toBe(false)
+
+  fireEvent.click(approve())
+  await waitFor(() => expect(view.getByRole('status').textContent).toContain('승인했습니다'))
+  expect(approvalPostCalls).toBe(2)
+})
+
+it('routes connector timeline ask answers through mutationOutbox and shares reconciling locks with Inbox', async () => {
+  authSession.value = makeSignedInSession()
+  let askPostCalls = 0
+  let nextAskPostSucceeds = false
+  let asksReadFail = false
+  const askRow = {
+    id: 'ask-node-1',
+    askId: 'ask-99',
+    keeperName: 'studio',
+    askedAt: 400,
+    taskId: null,
+    goalId: null,
+    context: null,
+    returnsTo: null,
+    questions: [{
+      questionId: 'q1',
+      header: '확인',
+      prompt: '진행할까요?',
+      mode: 'SINGLE',
+      freeText: { allowed: true, hint: null },
+      choices: [],
+    }],
+    resolution: { __typename: 'KeeperAskOpen', open: true },
+  }
+
+  vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL) => {
+    const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
+    if (url.pathname === '/api/v1/connector-inputs') return Response.json({ pending: [] })
+    if (url.pathname === '/api/v1/external-activity/gate') {
+      return Response.json({
+        identity_operations: [],
+        approval_queue: [],
+        recent_resolved: [],
+        recent_resolved_page: { returned: 0, matched: 0, limit: 20, window_minutes: 1440, truncated: false, scan_exhausted: false },
+      })
+    }
+    if (url.pathname === '/api/v1/external-activity/decisions') {
+      return Response.json({ schema: 'masc.tool_decisions.v1', entries: [], next: null })
+    }
+    if (url.pathname === '/api/v1/keepers/ask-answer') {
+      askPostCalls += 1
+      if (!nextAskPostSucceeds) {
+        return Response.json({ error: 'upstream lost' }, { status: 502 })
+      }
+      return Response.json({ ok: true, ask_id: 'ask-99', recorded: true })
+    }
+    if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') {
+      if (asksReadFail) return Response.json({ error: 'unavailable' }, { status: 503 })
+      return Response.json({
+        data: { keeperAsks: { __typename: 'KeeperAsksList', returned: 1, olderByKeeper: [], asks: [askRow] } },
+      })
+    }
+    return Response.json({ data: { keeperToolApprovals: [] } })
+  }))
+
+  const view = render(html`<${Gate} layout="stream" />`)
+  const refresh = () => view.getByRole('button', { name: '새로고침' })
+  const ready = () => waitFor(() => expect(refresh().hasAttribute('disabled')).toBe(false))
+  await ready()
+
+  // Simulate an ambiguous Inbox sendAskAnswer leaving `ask-99` reconciling in the shared outbox.
+  const inboxOutcome = await sendAskAnswer(
+    { askId: 'ask-99', keeper: 'studio' },
+    [{ question_id: 'q1', response: { kind: 'wrote', text: '네' } }],
+  )
+  expect(inboxOutcome.kind).toBe('unsure')
+  expect(askPostCalls).toBe(1)
+  expect(mutationOutbox.isTargetReconciling('approval', 'ask-99')).toBe(true)
+
+  // Attempting to submit from Connector Timeline before an authoritative refresh MUST send 0 POSTs.
+  asksReadFail = true
+  fireEvent.change(view.getByRole('textbox'), { target: { value: '진행합니다' } })
+  fireEvent.click(view.getByRole('button', { name: '답변 보내기' }))
+  const status = await view.findByRole('status')
+  expect(status.textContent).toContain('확인하는 중입니다')
+  expect(askPostCalls).toBe(1)
+  await ready()
+
+  // Authoritative Connector Timeline refresh unlocks `ask-99` so an explicit retry succeeds.
+  asksReadFail = false
+  nextAskPostSucceeds = true
+  fireEvent.click(refresh())
+  await ready()
+  expect(mutationOutbox.isTargetReconciling('approval', 'ask-99')).toBe(false)
+
+  fireEvent.click(view.getByRole('button', { name: '답변 보내기' }))
+  await waitFor(() => expect(view.getByRole('status').textContent).toContain('답변이 기록되었습니다'))
+  expect(askPostCalls).toBe(2)
+})
+
+it('does not unlock reconciling gate_resolve when approval_queue is null and never unlocks gate_mode from queue reads', async () => {
+  authSession.value = makeSignedInSession()
+  let returnNullQueue = true
+  vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL) => {
+    const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
+    if (url.pathname === '/api/v1/connector-inputs') return Response.json({ pending: [] })
+    if (url.pathname === '/api/v1/external-activity/gate') {
+      return Response.json({
+        identity_operations: [],
+        approval_queue: returnNullQueue ? null : [],
+        recent_resolved: [],
+        recent_resolved_page: { returned: 0, matched: 0, limit: 20, window_minutes: 1440, truncated: false, scan_exhausted: false },
+      })
+    }
+    if (url.pathname === '/api/v1/external-activity/decisions') {
+      return Response.json({ schema: 'masc.tool_decisions.v1', entries: [], next: null })
+    }
+    if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') {
+      return Response.json({
+        data: { keeperAsks: { __typename: 'KeeperAsksList', returned: 0, olderByKeeper: [], asks: [] } },
+      })
+    }
+    return Response.json({ data: { keeperToolApprovals: [] } })
+  }))
+
+  await mutationOutbox.submit(
+    { domain: 'approval', actionKind: 'gate_resolve', targetId: 'gate-null-q', payload: { decision: 'approve' } },
+    async () => ({ ok: false, error: { kind: 'network', status: null, code: 'offline', message: 'offline', retryable: true } }),
+  )
+  await mutationOutbox.submit(
+    { domain: 'approval', actionKind: 'gate_mode', targetId: 'gate_mode', payload: { mode: 'manual' } },
+    async () => ({ ok: false, error: { kind: 'network', status: null, code: 'offline', message: 'offline', retryable: true } }),
+  )
+
+  const view = render(html`<${Gate} layout="stream" />`)
+  const refresh = () => view.getByRole('button', { name: '새로고침' })
+  const ready = () => waitFor(() => expect(refresh().hasAttribute('disabled')).toBe(false))
+  await ready()
+
+  // HTTP 200 with approval_queue: null MUST NOT unlock gate_resolve or gate_mode.
+  expect(mutationOutbox.isTargetReconciling('approval', 'gate-null-q')).toBe(true)
+  expect(mutationOutbox.isTargetReconciling('approval', 'gate_mode')).toBe(true)
+
+  // A valid approval_queue: [] unlocks gate_resolve, while keeping gate_mode reconciling.
+  returnNullQueue = false
+  fireEvent.click(refresh())
+  await ready()
+  expect(mutationOutbox.isTargetReconciling('approval', 'gate-null-q')).toBe(false)
+  expect(mutationOutbox.isTargetReconciling('approval', 'gate_mode')).toBe(true)
 })

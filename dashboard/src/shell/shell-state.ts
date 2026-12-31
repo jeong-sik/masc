@@ -1473,7 +1473,7 @@ function fetchSingleHitlSource(
           }
           clearHitlIncident('gate')
           mutationOutbox.reconcileDomain('approval', 'not_applied', {
-            actionKinds: ['gate_resolve', 'gate_retry', 'gate_rule_delete', 'gate_mode', 'gate_external_mode'],
+            actionKinds: ['gate_resolve', 'gate_retry'],
             readStartedAt,
           })
           setHitlSourceState('gate', { kind: 'ok' })
@@ -1769,6 +1769,7 @@ async function submitToolDecision(
                   code: 'unconfirmed_tool_receipt',
                 },
               },
+        classifyError: (error) => (mayBeDecided(error) || error.kind === 'aborted' ? 'reconciling' : 'rejected'),
       },
       () =>
         apiMutate<Record<string, unknown>>(

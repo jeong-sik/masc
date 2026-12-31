@@ -16,6 +16,7 @@ import {
   mutationOutbox,
   type OutboxMutationDomain,
 } from './mutation-outbox'
+import { ResourceCache } from './resource-cache'
 import { SERVER_BOOTING_CODE } from './server-boot'
 import { bumpPermissionRevision, type ApiError } from './transport'
 import { resolveGateApproval } from '../api/dashboard-gate'
@@ -643,5 +644,95 @@ describe('core/mutation-outbox', () => {
     const callsBeforeReconnect = fetchMock.mock.calls.length
     mutationOutbox.handleReconnect()
     expect(fetchMock.mock.calls.length).toBe(callsBeforeReconnect)
+  })
+
+  it('blocks reconcileByObservedRevision when readStartedAt predates reconciling settlement and blocks stale/coalesced ResourceCache reads', async () => {
+    let clock = 1_000
+    const outbox = new MutationOutbox(() => clock)
+    const cache = new ResourceCache(() => clock)
+    try {
+      // 1. reconcileByObservedRevision with readStartedAt guards pre-write reads
+      clock = 2_000
+      await outbox.submit(
+        {
+          domain: 'board_pin',
+          actionKind: 'set_board_post_pinned',
+          targetId: 'post-stale',
+          expectedRevision: 'pinned:false',
+          payload: { postId: 'post-stale', pinned: true },
+        },
+        async () => err(makeError({ kind: 'network' })),
+      )
+      expect(
+        outbox.reconcileByObservedRevision('board_pin', 'post-stale', 'pinned:true', {
+          authoritativeRead: true,
+          readStartedAt: 1_999,
+        }),
+      ).toBe('unchanged')
+      expect(outbox.isTargetReconciling('board_pin', 'post-stale')).toBe(true)
+
+      expect(
+        outbox.reconcileByObservedRevision('board_pin', 'post-stale', 'pinned:false', {
+          authoritativeRead: true,
+          readStartedAt: 2_000,
+        }),
+      ).toBe('cleared_not_applied')
+      expect(outbox.isTargetReconciling('board_pin', 'post-stale')).toBe(false)
+
+      // 2. ResourceCache TTL cache hit keeps old readStartedAt and MUST NOT unlock reconciling entries
+      clock = 3_000
+      await cache.fetch('inbox:gate', async () => ok({ items: [] }), { ttlMs: 8_000, reason: 'mount' })
+      clock = 3_500
+      await outbox.submit(
+        { domain: 'approval', actionKind: 'gate_resolve', targetId: 'g-ttl', payload: { decision: 'approve' } },
+        async () => err(makeError({ kind: 'network' })),
+      )
+      clock = 4_000
+      const ttlHit = await cache.fetch('inbox:gate', async () => ok({ items: [] }), { ttlMs: 8_000, reason: 'mount' })
+      expect(ttlHit.kind).toBe('value')
+      expect(cache.readStartedAt('inbox:gate')).toBe(3_000)
+      expect(
+        outbox.reconcileDomain('approval', 'not_applied', {
+          actionKinds: ['gate_resolve'],
+          readStartedAt: cache.readStartedAt('inbox:gate')!,
+        }),
+      ).toBe(0)
+      expect(outbox.isTargetReconciling('approval', 'g-ttl')).toBe(true)
+
+      // 3. Coalesced pre-write in-flight read keeps pre-write readStartedAt and MUST NOT unlock
+      clock = 5_000
+      const preWriteFlight = deferred<Result<{ items: readonly string[] }, ApiError>>()
+      const p1 = cache.fetch('goals:list', async () => preWriteFlight.promise, { ttlMs: 8_000, reason: 'mount' })
+      clock = 5_200
+      await outbox.submit(
+        { domain: 'goal', actionKind: 'goal_measure', targetId: 'goal-1', payload: { v: 1 } },
+        async () => err(makeError({ kind: 'network' })),
+      )
+      clock = 5_400
+      const p2 = cache.fetch('goals:list', async () => ok({ items: ['should-not-run'] }), { ttlMs: 8_000, reason: 'sse' })
+      preWriteFlight.resolve(ok({ items: [] }))
+      await Promise.all([p1, p2])
+      expect(cache.readStartedAt('goals:list')).toBe(5_000)
+      expect(
+        outbox.reconcileDomain('goal', 'not_applied', {
+          readStartedAt: cache.readStartedAt('goals:list')!,
+        }),
+      ).toBe(0)
+      expect(outbox.isTargetReconciling('goal', 'goal-1')).toBe(true)
+
+      // 4. Fresh manual post-write read advances readStartedAt and unlocks cleanly
+      clock = 6_000
+      await cache.fetch('goals:list', async () => ok({ items: [] }), { ttlMs: 8_000, reason: 'manual' })
+      expect(cache.readStartedAt('goals:list')).toBe(6_000)
+      expect(
+        outbox.reconcileDomain('goal', 'not_applied', {
+          readStartedAt: cache.readStartedAt('goals:list')!,
+        }),
+      ).toBe(1)
+      expect(outbox.isTargetReconciling('goal', 'goal-1')).toBe(false)
+    } finally {
+      outbox.dispose()
+      cache.dispose()
+    }
   })
 })

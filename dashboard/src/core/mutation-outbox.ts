@@ -264,10 +264,6 @@ export function classifyOutboxApiError(error: ApiError): 'rejected' | 'reconcili
     case 'aborted':
       return 'reconciling'
   }
-  if (error.status !== null && error.status >= 400 && error.status < 500 && error.status !== 408) {
-    return 'rejected'
-  }
-  return 'reconciling'
 }
 
 interface ActiveFlight {
@@ -863,17 +859,22 @@ export class MutationOutbox {
    * Reconciles a target using an authoritative observed revision token (e.g.
    * Board post `pinned` state, Schedule `instanceId`, Goal `criterionRevision`,
    * Gate `sequence:inputHash`).
+   * Pass `readStartedAt` (epoch ms captured before the read started) so a slow
+   * pre-write read arriving late cannot unlock a reconciling entry.
    */
   reconcileByObservedRevision(
     domain: OutboxMutationDomain,
     targetId: string,
     observedRevision: string,
-    opts?: { readonly authoritativeRead?: boolean },
+    opts?: { readonly authoritativeRead?: boolean; readonly readStartedAt?: number },
   ): 'unchanged' | 'confirmed_moved' | 'cleared_not_applied' {
     const { epoch, accountKey } = this.syncScope()
     const targetKey = buildOutboxTargetKey({ accountKey, sessionEpoch: epoch, domain, targetId })
     const entry = this.findReconcilingForTarget(targetKey)
     if (entry === null) return 'unchanged'
+    if (opts?.readStartedAt !== undefined && entry.updatedAt > opts.readStartedAt) {
+      return 'unchanged'
+    }
     if (entry.expectedRevision !== null && observedRevision !== entry.expectedRevision) {
       this.reconcileEntry(entry.fingerprint, 'confirmed')
       return 'confirmed_moved'

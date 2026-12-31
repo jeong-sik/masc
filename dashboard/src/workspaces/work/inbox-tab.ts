@@ -40,7 +40,7 @@ import type { DashboardGateQuery } from '../../__generated__/DashboardGateQuery.
 import type { DashboardGateReadModeStatus_mode$data } from '../../__generated__/DashboardGateReadModeStatus_mode.graphql'
 import { GoalConfirm } from './goal-confirm'
 import { useSettledDecision } from './settled-decision'
-import { inboxGoalsRead, useAwaitingGoals } from './inbox-goals'
+import { awaitingGoals, inboxGoalsRead, useAwaitingGoals } from './inbox-goals'
 import { readGoalMeasureText } from './planning-relay'
 import {
   activeWorkspaceId,
@@ -941,37 +941,49 @@ export function InboxTab(props: WorkspaceViewProps) {
     return Promise.all(sources.map(async (source) => {
       const rejected = rejectedSourceEpoch.current
       if (reason === 'sse' && rejected.get(source) === epoch) return
-      const readStartedAt = Date.now()
       const result = await refreshInboxSource(source, reason)
       if (!isEpochCurrent(epoch)) return
       if (result.kind === 'failed' && result.error.status === 401) rejected.set(source, epoch)
       if (result.kind === 'value') {
         rejected.delete(source)
-        if (source === 'channel_gate') {
-          mutationOutbox.reconcileDomain('approval', 'not_applied', {
-            actionKinds: ['gate_resolve', 'gate_retry', 'gate_rule_delete', 'gate_mode', 'gate_external_mode'],
-            readStartedAt,
-          })
-        } else if (source === 'tool_approval') {
-          mutationOutbox.reconcileDomain('approval', 'not_applied', {
-            actionKinds: ['tool_approval'],
-            readStartedAt,
-          })
-        } else if (source === 'keeper_ask') {
-          mutationOutbox.reconcileDomain('approval', 'not_applied', {
-            actionKinds: ['ask_answer'],
-            readStartedAt,
-          })
-        } else if (source === 'goal_confirmation') {
-          mutationOutbox.reconcileDomain('goal', 'not_applied', {
-            actionKinds: ['goal_confirm'],
-            readStartedAt,
-          })
-        } else if (source === 'schedule_failure') {
-          mutationOutbox.reconcileDomain('schedule', 'not_applied', {
-            actionKinds: ['schedule_create', 'schedule_edit', 'schedule_cancel', 'schedule_prune'],
-            readStartedAt,
-          })
+        const readStartedAt = !result.stale && !result.refreshError
+          ? resourceCache.readStartedAt(inboxReads[source].key)
+          : null
+        if (readStartedAt !== null) {
+          if (source === 'channel_gate') {
+            const gatePayload = result.data as InboxGatePayload
+            const gateKinds: string[] = []
+            if (gatePayload.queueError === null) gateKinds.push('gate_resolve', 'gate_retry')
+            if (gatePayload.rulesError === null) gateKinds.push('gate_rule_delete')
+            if (gatePayload.gateModeError === null) gateKinds.push('gate_mode')
+            if (gatePayload.externalGateModeError === null) gateKinds.push('gate_external_mode')
+            if (gateKinds.length > 0) {
+              mutationOutbox.reconcileDomain('approval', 'not_applied', {
+                actionKinds: gateKinds,
+                readStartedAt,
+              })
+            }
+          } else if (source === 'tool_approval') {
+            mutationOutbox.reconcileDomain('approval', 'not_applied', {
+              actionKinds: ['tool_approval'],
+              readStartedAt,
+            })
+          } else if (source === 'keeper_ask') {
+            mutationOutbox.reconcileDomain('approval', 'not_applied', {
+              actionKinds: ['ask_answer'],
+              readStartedAt,
+            })
+          } else if (source === 'goal_confirmation' && awaitingGoals.peek().problem === null) {
+            mutationOutbox.reconcileDomain('goal', 'not_applied', {
+              actionKinds: ['goal_confirm'],
+              readStartedAt,
+            })
+          } else if (source === 'schedule_failure') {
+            mutationOutbox.reconcileDomain('schedule', 'not_applied', {
+              actionKinds: ['schedule_create', 'schedule_edit', 'schedule_cancel', 'schedule_prune'],
+              readStartedAt,
+            })
+          }
         }
       }
       return result

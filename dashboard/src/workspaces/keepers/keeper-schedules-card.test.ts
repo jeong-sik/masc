@@ -74,7 +74,7 @@ function reconnect(): void {
 }
 
 const offline = (retryable: boolean) =>
-  err({ kind: 'http', status: 503, code: 'unavailable', message: 'ledger offline', retryable })
+  err({ kind: 'server', status: 503, code: 'unavailable', message: 'ledger offline', retryable })
 
 /** Longer than the window in which the card folds reasons to read again into one read. */
 const pastOneReadWindow = () => new Promise((resolve) => setTimeout(resolve, 700))
@@ -300,7 +300,7 @@ describe('Keeper schedules card', () => {
     const data = { status: 'error', error_kind: 'schedule_already_exists', schedule_id: existing.schedule_id,
       existing_instance_id: existing.schedule_instance_id, existing }
     vi.mocked(apiMutate).mockResolvedValueOnce(
-      err({ kind: 'http', status: 400, message: 'duplicate', body: { ok: false, data } }) as never,
+      err({ kind: 'validation', status: 400, message: 'duplicate', body: { ok: false, data } }) as never,
     )
     submitDialog()
     await waitFor(() => expect(document.querySelector('.wk-schedule-form')).toBeNull())
@@ -321,7 +321,7 @@ describe('Keeper schedules card', () => {
     // Someone else edited the schedule first: the ledger refuses, and the list reads the new instance.
     answerPage(listing([wake('morning-brief', 'Morning brief', { schedule_instance_id: 'edited-instance' })]))
     vi.mocked(apiMutate).mockResolvedValue(
-      err({ kind: 'http', status: 409, code: 'conflict', message: '다른 변경이 먼저 적용되었습니다.', retryable: false }) as never,
+      err({ kind: 'conflict_cas', status: 409, code: 'conflict', message: '다른 변경이 먼저 적용되었습니다.', retryable: false }) as never,
     )
     submitDialog()
     await waitFor(() => expect(document.querySelector('.wk-schedule-form [role="alert"]')?.textContent)

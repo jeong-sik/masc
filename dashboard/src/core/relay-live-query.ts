@@ -48,6 +48,8 @@ export interface LiveQuery<Q extends ListQuery> {
   readonly queryRef: PreloadedQuery<Q> | null
   /** Root fields as received for this question, before a different query can change the same record. */
   readonly confirmed: Q['response'] | null
+  /** Epoch-ms timestamp when the network read that produced `confirmed` started, or `null` when unconfirmed. */
+  readonly confirmedReadStartedAt: number | null
   /** The last answer there was, whatever became of the question after it. */
   readonly lastRef: PreloadedQuery<Q> | null
   /** The question asked last is being read and has no answer yet. */
@@ -104,8 +106,11 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
 }): LiveQuery<Q> {
   const environment = useRelayEnvironment()
   const [queryRef, show] = useStoreOnlyQuery<Q>(query)
-  const [standing, setStanding] = useState<Standing & { readonly confirmed: Q['response'] | null }>({
-    out: null, failure: null, drawnSince: null, confirmed: null,
+  const [standing, setStanding] = useState<Standing & {
+    readonly confirmed: Q['response'] | null
+    readonly confirmedReadStartedAt: number | null
+  }>({
+    out: null, failure: null, drawnSince: null, confirmed: null, confirmedReadStartedAt: null,
   })
   const rows = useRef(0)
   const asked = useRef<Asked<Q> | null>(null)
@@ -134,7 +139,7 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
     rows.current = 0
     if (question !== null) question.answered = false
     show(null)
-    setStanding({ out: null, failure, drawnSince: null, confirmed: null })
+    setStanding({ out: null, failure, drawnSince: null, confirmed: null, confirmedReadStartedAt: null })
     if (accessLost(failure)) onDenied()
     else if (question !== null) onMissing(environment, question.variables)
   }, [environment, onDenied, onMissing, show])
@@ -152,6 +157,7 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
     do {
       mine.again = false
       setStanding((now) => ({ ...now, out: question.answered ? 'again' : 'first' }))
+      const readStartedAt = Date.now()
       const answer = await fetchRelayQuery<Q>(query, { ...question.variables, count }, {
         environment,
         signal: mine.abort.signal,
@@ -168,11 +174,12 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
         return
       }
       setStanding((now) => answer.ok
-        ? { out: null, failure: null, drawnSince: Date.now(), confirmed: answer.value }
+        ? { out: null, failure: null, drawnSince: Date.now(), confirmed: answer.value, confirmedReadStartedAt: readStartedAt }
         : {
             out: null, failure: answer.error,
             drawnSince: question.answered ? now.drawnSince : null,
             confirmed: question.answered ? now.confirmed : null,
+            confirmedReadStartedAt: question.answered ? now.confirmedReadStartedAt : null,
           })
     } while (mine.again)
     reading.current = null
@@ -186,7 +193,7 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
     if (cause === 'uncertain-write') {
       // Keep the drawn rows and drafts. A failed read cannot restore the
       // previous confirmation. Only a successful full read can replace it.
-      setStanding(now => ({ ...now, confirmed: null }))
+      setStanding(now => ({ ...now, confirmed: null, confirmedReadStartedAt: null }))
     }
     // An explicit read starts over. If the superseded read was a page, its rows come with this one.
     await read(reading.current?.rows ?? 0)
@@ -200,8 +207,8 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
     asked.current = { variables, answered }
     rows.current = 0
     setStanding((now) => answered
-      ? { out: null, failure: null, drawnSince: held.fetchTime ?? Date.now(), confirmed: null }
-      : { out: 'first', failure: null, drawnSince: now.drawnSince, confirmed: null })
+      ? { out: null, failure: null, drawnSince: held.fetchTime ?? Date.now(), confirmed: null, confirmedReadStartedAt: null }
+      : { out: 'first', failure: null, drawnSince: now.drawnSince, confirmed: null, confirmedReadStartedAt: null })
     readBehind.current = answered ? variables : null
     if (answered) show(variables)
     else void read(0)
@@ -244,6 +251,7 @@ export function useLiveQuery<Q extends ListQuery>(query: GraphQLTaggedNode, { mo
   return {
     queryRef: standing.drawnSince === null ? null : queryRef,
     confirmed: standing.confirmed,
+    confirmedReadStartedAt: standing.confirmedReadStartedAt,
     lastRef: queryRef,
     waiting: standing.out === 'first',
     failure: standing.failure,

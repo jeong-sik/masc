@@ -5,6 +5,7 @@
  * schemas stay out of the critical first-load JS chunk.
  */
 
+import '../styles/features/command-palette.css'
 import { html } from '../lib/html'
 import { connectorSetupPath, connectorTimelineTarget, patchbayPath, patchbayTriggersPath, ROUTE, RUNTIME_TOML_PATH, settingsSearchPath } from '../routes/paths'
 import { useBackdropPress } from '../lib/backdrop-press'

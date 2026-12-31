@@ -1,0 +1,18 @@
+/* MASC Dashboard — Knowledge › Skills Resizable Split (lazy-loaded with knowledge/skills-tab.ts) */
+
+.rt-skills-split {
+  display: grid;
+  grid-template-columns: var(--skills-list-w, 320px) 6px minmax(0, 1fr);
+  gap: var(--sp-2);
+  align-items: start;
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .rt-skills-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rt-skills-split > .split-handle {
+    display: none;
+  }
+}

@@ -1,5 +1,6 @@
-/* MASC Dashboard — Base layer (Tailwind v4 + Local JetBrains Mono + Hangul & Flex/Grid safety) */
+/* MASC Dashboard — Base layer (Tailwind v4 + Preflight-replacement reset + Local JetBrains Mono + Hangul & Flex/Grid safety) */
 @import "tailwindcss";
+@import "./reset.css";
 
 @font-face {
   font-family: "JetBrains Mono";
@@ -20,10 +21,6 @@
 }
 
 @layer base {
-  *, *::before, *::after {
-    box-sizing: border-box;
-  }
-
   * {
     scrollbar-width: thin;
     scrollbar-color: var(--line-2) transparent;
@@ -133,11 +130,6 @@
     max-inline-size: 100%;
   }
 
-  button, input, select, textarea {
-    font: inherit;
-    color: inherit;
-  }
-
   :where(input, textarea)::placeholder {
     color: var(--input-placeholder);
     opacity: 1;
@@ -215,8 +207,9 @@
   margin: -1px;
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
   white-space: nowrap;
-  border: 0;
+  border-width: 0;
 }
 
 .sr-only:focus-visible {

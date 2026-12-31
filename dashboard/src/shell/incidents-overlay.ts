@@ -5,6 +5,7 @@
  * records transport/SSE/stream-gap errors without overwriting live fleet health.
  */
 
+import '../styles/features/quick-peek-overlays.css'
 import { html } from '../lib/html'
 import {
   type KeyboardEvent as ReactKeyboardEvent,

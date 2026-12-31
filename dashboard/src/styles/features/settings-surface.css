@@ -1,0 +1,296 @@
+/* MASC Dashboard — Settings Surface (lazy-loaded with settings/index.ts) */
+
+.set-shell {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: var(--sp-4);
+  padding: var(--ws-pad);
+  min-width: 0;
+}
+
+.set-shell:is([data-front="true"], [data-alone="true"]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.set-full {
+  grid-column: 1 / -1;
+}
+
+.set-head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.set-search-wrap {
+  position: relative;
+  min-width: min(200px, 100%);
+  max-width: 100%;
+}
+
+.set-search {
+  width: 100%;
+  min-width: 0;
+}
+
+/* On a narrow or short screen the search results stay in the page's flow
+   below the field, so they scroll with the page instead of being cut off. */
+@media (max-width: 767px), (max-height: 28rem) {
+  .set-head-actions {
+    width: 100%;
+    min-width: 0;
+  }
+  .set-search-wrap {
+    flex: 1 0 100%;
+  }
+  .set-search-wrap .ap-slash-menu {
+    position: static;
+    margin-top: var(--sp-1);
+    max-width: 100%;
+    min-width: 0;
+    max-height: min(300px, 40dvh);
+  }
+}
+
+:where(:root[data-mobile="true"]) {
+  .set-search-wrap .ap-slash-item {
+    flex-shrink: 0;
+    min-height: var(--mobile-touch-target-min);
+  }
+}
+
+.set-nav {
+  padding: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  align-self: start;
+}
+
+.set-nav-desktop {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.set-nav .set-nav-mobile {
+  display: none;
+}
+
+.set-nav-btn {
+  display: flex;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: var(--btn-h, 32px);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-2);
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+  font-size: var(--fs-12);
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.set-nav-btn:hover {
+  background: var(--bg-2);
+  color: var(--fg-1);
+}
+
+.set-nav-btn.is-active {
+  background: var(--selection-bg);
+  border-color: var(--selection-border);
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.set-nav-count {
+  flex: none;
+  white-space: nowrap;
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  color: var(--warn-fg);
+}
+
+.set-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.set-invalid-fields {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  color: var(--err-fg);
+}
+
+.set-invalid-fields button {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.set-field-title {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  font-size: var(--fs-13);
+  color: var(--fg-1);
+}
+
+.set-field-key {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  overflow-wrap: anywhere;
+}
+
+.set-pill {
+  display: inline-block;
+  vertical-align: middle;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  white-space: nowrap;
+}
+
+.set-pill--restart { background: var(--warn-soft); color: var(--warn-fg); }
+
+.set-field-desc {
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+.set-field-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.set-field-input {
+  flex: 1 1 200px;
+  min-width: min(100%, 200px);
+}
+
+.set-field-textarea {
+  flex: 1 1 220px;
+  min-width: min(100%, 220px);
+  /* As tall as its text, so a long value is read whole. */
+  field-sizing: content;
+  min-height: 3.6em;
+}
+
+.set-field-removed {
+  font-size: var(--fs-12);
+  color: var(--warn-fg);
+}
+
+.set-field-bool {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-12);
+}
+
+.set-field-btn {
+  padding: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-11);
+}
+
+.set-field-btn--revert {
+  color: var(--err-fg);
+}
+
+.set-field-controls > .ap-select {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.set-conflict {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.set-receipt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--ok-border);
+  border-radius: var(--radius-sm);
+  background: var(--ok-soft);
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+}
+
+.set-receipt strong {
+  color: var(--ok-fg);
+}
+
+.set-receipt-meta {
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.set-export-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.set-export-actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.set-shell[data-resizable="true"] {
+  grid-template-columns: minmax(180px, min(var(--set-nav-w, 220px), 40%)) 6px minmax(0, 1fr);
+  gap: var(--sp-2);
+}
+
+:where(:root[data-mobile="true"]) {
+  .set-shell,
+  .set-shell[data-resizable="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .set-nav {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .set-nav-desktop {
+    display: none;
+  }
+  .set-nav .set-nav-mobile {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .set-shell[data-resizable="true"] > .set-split-handle {
+    display: none;
+  }
+}
+
+.set-card-b {
+  padding: var(--card-pad);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+}

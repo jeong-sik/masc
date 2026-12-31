@@ -1,0 +1,22 @@
+/* MASC Dashboard — Infra Sandboxes Tables (lazy-loaded with infra/sandboxes-tables.ts) */
+
+.v2-sandbox-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.v2-sandbox-keeper-links {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+.v2-sandbox-keeper-btn,
+.v2-sandbox-row-btn {
+  min-height: var(--ctrl-h-sm, 26px);
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-11);
+}

@@ -21,6 +21,7 @@ import type {
 import { loadGraphqlHiveStatus, readGraphqlHiveStatus, type GraphqlHiveSettingsState, type GraphqlHiveStatus } from './graphql-hive-status-read'
 import { graphqlHiveUsageLines, type HiveFact } from './graphql-hive-usage-lines'
 import { formatUnixTime } from './types'
+import '../../styles/features/settings-surface.css'
 import './graphql-hive-status-card.css'
 
 export const GRAPHQL_HIVE_SETTINGS_LABEL: Record<GraphqlHiveSettingsState, string> = {

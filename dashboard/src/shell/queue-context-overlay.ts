@@ -5,6 +5,7 @@
  * Strictly read-only — links to `/work/inbox` or `/keepers` for actions.
  */
 
+import '../styles/features/quick-peek-overlays.css'
 import { resolveCopy } from '../lib/copy'
 import { html } from '../lib/html'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'

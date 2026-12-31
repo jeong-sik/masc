@@ -1,0 +1,70 @@
+/* MASC Dashboard — Resizable SplitHandle & Cursor Locks (lazy-loaded with split-handle.ts) */
+
+body[data-resizing="col"] {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+body[data-resizing="row"] {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+
+.split-handle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  background: transparent;
+  touch-action: none;
+  user-select: none;
+  transition: background var(--t-fast) var(--ease);
+}
+
+.split-handle[data-orientation="vertical"] {
+  width: 6px;
+  cursor: col-resize;
+  min-height: 100%;
+}
+
+.split-handle[data-orientation="horizontal"] {
+  height: 6px;
+  cursor: row-resize;
+  width: 100%;
+}
+
+.split-handle-grip {
+  display: block;
+  border-radius: var(--radius-pill);
+  background: var(--line-2);
+  transition: background var(--t-fast) var(--ease);
+}
+
+.split-handle[data-orientation="vertical"] .split-handle-grip {
+  width: 2px;
+  height: 28px;
+}
+
+.split-handle[data-orientation="horizontal"] .split-handle-grip {
+  height: 2px;
+  width: 28px;
+}
+
+/* At rest the short bar reads as a stain between two panes. The cursor and the hover bar say the edge moves; a
+   touch screen has neither, so the bar stays there. */
+@media not (any-pointer: coarse) {
+  .split-handle:not(:hover, :focus-visible) .split-handle-grip {
+    background: transparent;
+  }
+}
+
+.split-handle:hover,
+.split-handle:focus-visible {
+  background: color-mix(in oklch, var(--focus) 14%, transparent);
+}
+
+.split-handle:hover .split-handle-grip,
+.split-handle:focus-visible .split-handle-grip {
+  background: var(--focus);
+}

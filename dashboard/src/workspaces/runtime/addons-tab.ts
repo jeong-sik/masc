@@ -8,6 +8,7 @@
  *           plus the rack's open asks, package catalog, preview and attach form.
  */
 
+import '../../styles/features/addon-rack.css'
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { ShellPart } from '../../shell/shell-part'

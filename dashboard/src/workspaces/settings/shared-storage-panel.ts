@@ -18,6 +18,7 @@ import {
 import { FolderPlaces } from './storage-folder-places'
 import { S3BucketPlace } from './storage-s3-connect'
 import { VolumeMeter } from './storage-volume-meter'
+import '../../styles/features/settings-surface.css'
 import './shared-storage.css'
 
 const FOLDER_LIST = 'folders'

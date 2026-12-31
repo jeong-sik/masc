@@ -1,0 +1,114 @@
+/* MASC Dashboard — Logs Surface (lazy-loaded with infra/logs-tab.ts) */
+
+.v2-logs-surface {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--ws-pad);
+  min-width: 0;
+}
+
+.v2-logs-panel {
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+  overflow: hidden;
+}
+
+.v2-logs-panel :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.v2-logs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line-1);
+  background: var(--bg-2);
+}
+
+.v2-logs-table-header,
+.v2-logs-line {
+  display: grid;
+  grid-template-columns: 92px 62px 72px 120px minmax(0, 1fr);
+  gap: var(--sp-2);
+  align-items: baseline;
+  padding: var(--sp-1) var(--sp-3);
+  font-size: var(--fs-12);
+  min-width: 0;
+}
+
+.v2-logs-line > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+:where(:root[data-mobile="true"]) {
+  .v2-logs-table-header {
+    display: none;
+  }
+  .v2-logs-line {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    row-gap: var(--sp-1);
+  }
+  .v2-logs-line > :nth-child(4),
+  .v2-logs-line > :nth-child(5) {
+    grid-column: 1 / -1;
+  }
+}
+
+.v2-logs-table-header {
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line-1);
+  color: var(--fg-3);
+  font-weight: 600;
+}
+
+/* A row is one line of the five columns, cut at its height. */
+.v2-logs-row {
+  height: 34px;
+  min-width: 520px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line-1);
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease);
+}
+
+.v2-logs-row:hover {
+  background: var(--bg-3);
+}
+
+/* A phone lays a row out on three lines (time, kind and level; module; message), each
+   cut to one line, and the row fits the screen's width. */
+:where(:root[data-mobile="true"]) {
+  .v2-logs-row {
+    height: auto;
+    min-width: 0;
+    min-height: var(--mobile-touch-target-min);
+  }
+}
+
+.v2-logs-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+/* Logs inline wrap & expanded rows */
+.v2-logs-row--wrap {
+  height: auto;
+  min-height: 34px;
+  overflow: visible;
+  align-items: start;
+}
+
+.v2-logs-msg-wrap {
+  white-space: pre-wrap !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere;
+}

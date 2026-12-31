@@ -1,3 +1,4 @@
+import '../../styles/features/account-prefs.css'
 import type { ReactElement, ReactNode } from 'react'
 import { html } from '../../lib/html'
 

@@ -28,6 +28,8 @@ import {
   type SlackGuests,
   type SlackProfiles,
 } from './slack-guests-wire'
+import '../../styles/features/account-surface.css'
+import '../../styles/features/addon-rack.css'
 import './slack-guests-card.css'
 import { heldGuestStatus, slackGuestStatus } from './slack-guests-status'
 import { SLACK_GUEST_WORDS as words, slackGuestFailureWords, guestChangeFailure, type SlackGuestAct } from './slack-guests-words'

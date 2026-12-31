@@ -5,6 +5,7 @@ import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { tCommon } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { reloadScopeNotice } from './types'
+import '../../styles/features/settings-surface.css'
 import './settings-save-dock.css'
 
 type FocusRef = RefObject<HTMLElement | null>

@@ -1,6 +1,7 @@
 /** One Patchbay drawer for guided setup, Webhook bindings, device signals
  * and the delivery history for the selected installation. */
 
+import '../../styles/features/addon-rack.css'
 import { html } from '../../lib/html'
 import { canRestoreFocus, deepestActiveElement } from '../../lib/focus-scope'
 import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'

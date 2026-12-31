@@ -1,0 +1,241 @@
+/* MASC Dashboard — Fast Approval & Ask Strip (lazy-loaded with fast-approval-strip.ts / keeper-chat-approvals.ts) */
+
+/* ── The line for what waits on the operator (0px when nothing does) ── */
+.ap-fast-strip {
+  flex: none;
+  position: relative;
+  padding: var(--sp-0) var(--sp-3);
+  background: var(--warn-soft);
+  border-bottom: 1px solid var(--warn-border);
+  min-width: 0;
+}
+
+/* Inside its edge: the bar above and the page below lie over what is drawn outside it. */
+.ap-fast-strip:focus-visible {
+  outline-offset: -2px;
+}
+
+.ap-fast-strip--ask {
+  background: color-mix(in oklab, var(--info-soft) 50%, var(--bg-1));
+  border-bottom-color: var(--info-border);
+  border-left: 3px solid var(--brass-1);
+}
+
+.ap-fast-strip--ask .ap-fast-pill {
+  background: var(--brass-soft);
+  color: var(--brass-1);
+}
+
+/* A phone cannot open the question under the line, so it shows two lines of it. */
+.ap-fast-strip--ask.is-mobile .ap-fast-question {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  line-height: 1.4;
+}
+
+.tla.ap-fast-tla {
+  padding: 0;
+  gap: var(--sp-1);
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.tla.ap-fast-tla[data-locked="true"] {
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--err-border);
+  border-radius: var(--radius-sm);
+  background: var(--err-soft);
+}
+
+.ap-fast-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  width: 100%;
+  min-width: 0;
+}
+
+.ap-fast-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: 1 1 240px;
+  overflow: hidden;
+  font-size: var(--fs-12);
+}
+
+.ap-fast-pill {
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  background: var(--warn-soft);
+  color: var(--warn-fg);
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+/* Who asks is read whole; the question gives way. */
+.ap-fast-strip .kb-chip {
+  flex: none;
+  max-width: 200px;
+}
+
+.ap-fast-tool {
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-xs);
+  background: var(--bg-2);
+  font-size: var(--fs-11);
+  flex: 0 1 auto;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ap-fast-question {
+  color: var(--fg-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ap-fast-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: none;
+}
+
+/* A wide window keeps to one line. */
+.ap-fast-strip:not(.is-mobile) :is(.ap-fast-row, .ap-fast-summary) {
+  flex-wrap: nowrap;
+}
+
+/* The choices stand right after their question, and the button that opens it at the end of the line. */
+.ap-fast-summary:has(+ .ap-fast-choices) {
+  flex: 0 1 auto;
+}
+
+.ap-fast-choices {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+/* Under the button that sends the choice it is about. */
+.ap-fast-choices > .ap-popover {
+  right: 0;
+  font-size: var(--fs-12);
+}
+
+/* A tool approval that takes the line puts its three buttons in this room, the padding in px and the words in em, so
+   none of them comes up where a choice stood. */
+.ap-fast-choices + .ap-fast-actions {
+  min-width: calc(var(--sp-6) * 3 + 14em);
+  margin-left: auto;
+  justify-content: flex-end;
+  font-size: var(--fs-12);
+}
+
+.ap-fast-choices > [aria-pressed="true"] {
+  border-color: var(--selection-border);
+  background: var(--selection-bg);
+}
+
+/* The whole question, over the page. It scrolls inside itself. */
+.ap-fast-panel {
+  right: var(--sp-3);
+  width: 100%;
+  max-width: min(560px, calc(100% - var(--sp-3) * 2));
+  max-height: 70dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-bottom: 4.5rem;
+}
+
+/* The side drawer that stands in the page has the right side. */
+.ap-shell:has(.qpeek[data-mode="push"]) .ap-fast-panel {
+  right: auto;
+  left: var(--sp-3);
+}
+
+/* What came of sending, and the button that sends, stay in sight while the question scrolls. */
+.ap-fast-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--sp-3));
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0 calc(-1 * var(--sp-3)) calc(-1 * var(--sp-3));
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
+  background: var(--bg-2);
+}
+
+.ap-fast-send {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+
+.ap-fast-btn,
+.btn-primary.ap-fast-btn,
+.btn-ghost.ap-fast-btn {
+  min-height: 28px;
+  padding: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-12);
+}
+
+/* A deny button shows its tone as the danger fill. */
+.ap-fast-deny,
+.btn-ghost.ap-fast-deny {
+  background: var(--button-danger-bg);
+  color: var(--err-fg);
+}
+
+.btn-ghost.ap-fast-deny:hover:not(:disabled) {
+  background: var(--button-danger-bg-hover);
+}
+
+.btn-ghost.ap-fast-deny:active:not(:disabled, [aria-disabled="true"]) {
+  background: var(--button-danger-bg-pressed);
+}
+
+.ap-fast-strip.is-mobile {
+  padding: var(--sp-1) var(--sp-2);
+}
+
+/* A phone on its side has width to spare and little height: the question
+   sits beside who asks it, still on two lines, instead of under them. A
+   window too narrow for 16em of question beside the name (split screen)
+   still puts it under them. */
+.ap-fast-strip--ask.is-sideways .ap-fast-row {
+  flex-wrap: nowrap;
+}
+
+.ap-fast-strip--ask.is-sideways .ap-fast-question {
+  flex: 1 1 16em;
+}
+
+.ap-fast-strip.is-mobile .ap-fast-btn,
+.ap-fast-strip.is-mobile .btn-primary.ap-fast-btn,
+.ap-fast-strip.is-mobile .btn-ghost.ap-fast-btn {
+  min-width: var(--mobile-touch-target-min);
+  min-height: var(--mobile-touch-target-min);
+}

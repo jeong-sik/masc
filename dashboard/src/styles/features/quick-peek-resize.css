@@ -1,0 +1,19 @@
+/* MASC Dashboard — QuickPeekDrawer Resizable Width (lazy-loaded with quick-peek-drawer.ts) */
+
+.qpeek[data-resizable="true"] {
+  width: min(var(--qpeek-w, 480px), 100vw);
+}
+
+@media (min-width: 1440px) {
+  .qpeek[data-mode="push"][data-resizable="true"] {
+    flex: 0 0 var(--qpeek-w, 480px);
+  }
+}
+
+.qpeek-split-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  z-index: 4;
+}

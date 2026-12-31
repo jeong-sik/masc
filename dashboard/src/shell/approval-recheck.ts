@@ -1,3 +1,4 @@
+import '../styles/features/fast-approval-strip.css'
 import { html } from '../lib/html'
 import { hitlSourceStatus, recheckToolApprovals } from './shell-state'
 

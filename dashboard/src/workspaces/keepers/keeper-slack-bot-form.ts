@@ -18,6 +18,7 @@ import {
   slackAgentManifestJson, type SlackBotOption,
 } from '../runtime/slack-agent-manifest'
 import { slackConnectorChanged } from './keeper-slack-bot-read'
+import '../../styles/features/account-surface.css'
 import './keeper-config-sections.css'
 
 export const SLACK_APPS_PATH = '/api/v1/gate/connector/slack/apps'

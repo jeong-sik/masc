@@ -1,0 +1,503 @@
+/* MASC Dashboard — Command Palette (lazy-loaded with command-palette.ts) */
+
+.ap-cmdk-dialog {
+  width: min(640px, calc(100vw - var(--sp-5)));
+  max-height: 74dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-2);
+  border: 1px solid var(--dialog-panel-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-3);
+  overflow: hidden;
+  font-family: var(--ui-font-family, var(--font-sans));
+  letter-spacing: 0;
+  word-break: keep-all;
+  -webkit-font-smoothing: antialiased;
+  animation: ap-dialog-enter 90ms var(--ease-out);
+}
+
+@keyframes ap-dialog-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ap-cmdk-input-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 14px var(--sp-4);
+  border-bottom: 1px solid var(--line-quiet);
+  transition: border-color var(--t-fast) var(--ease);
+}
+
+.ap-cmdk-input-row:focus-within {
+  border-bottom-color: var(--line-1);
+}
+
+.ap-cmdk-search-icon {
+  flex: none;
+  color: var(--fg-3);
+}
+
+.ap-cmdk-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--fg-1);
+  font-family: var(--ui-font-family, var(--font-sans));
+  font-size: var(--font-size-md, var(--fs-16));
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: var(--track-heading);
+  word-break: keep-all;
+  outline: none;
+}
+
+.ap-cmdk-input::placeholder {
+  color: var(--fg-3);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+.ap-cmdk-dialog .ap-kbd {
+  font-family: var(--code-font-family, var(--font-mono));
+  font-size: var(--fs-11);
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-quiet);
+  background: color-mix(in oklch, var(--fg-1) 5%, transparent);
+  color: var(--fg-2);
+}
+
+.ap-cmdk-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: 1px solid var(--line-quiet);
+  background: transparent;
+}
+
+.ap-cmdk-scope-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: color-mix(in oklch, var(--fg-1) 5%, transparent);
+  color: var(--fg-2);
+  font-family: var(--ui-font-family, var(--font-sans));
+  font-size: var(--fs-12);
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0;
+  white-space: nowrap;
+  word-break: keep-all;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.ap-cmdk-scope-chip:hover {
+  background: color-mix(in oklch, var(--fg-1) 9%, transparent);
+  color: var(--fg-1);
+}
+
+.ap-cmdk-scope-chip.is-active {
+  background: var(--selection-bg);
+  border-color: transparent;
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.ap-cmdk-loading {
+  margin-left: auto;
+  font-family: var(--ui-font-family, var(--font-sans));
+  font-size: var(--fs-11);
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0;
+  color: var(--fg-3);
+}
+
+.ap-cmdk-error-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: 1px solid var(--err-border);
+  background: var(--err-soft);
+  color: var(--err-fg);
+  font-family: var(--ui-font-family, var(--font-sans));
+  font-size: var(--fs-12);
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+
+.ap-cmdk-error-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ap-cmdk-retry {
+  flex: none;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--err-border);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-family: var(--ui-font-family, var(--font-sans));
+  font-size: var(--fs-11);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+
+.ap-cmdk-retry:hover:not(:disabled) {
+  background: var(--bg-3);
+}
+
+.ap-cmdk-retry:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ap-cmdk-section {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-3) var(--sp-1);
+  font-family: var(--ui-font-family, var(--font-sans));
+  font-size: var(--fs-11);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0;
+  color: var(--fg-3);
+  word-break: keep-all;
+}
+
+.ap-cmdk-section:first-child {
+  padding-top: var(--sp-1);
+}
+
+.ap-cmdk-section-title {
+  min-width: 0;
+}
+
+.ap-cmdk-section-count {
+  flex: none;
+  font-family: var(--code-font-family, var(--font-mono));
+  font-size: var(--fs-11);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  color: var(--fg-4, var(--fg-3));
+}
+
+.ap-cmdk-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  contain: layout style;
+  padding: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ap-cmdk-dialog :focus-visible:not(.ap-cmdk-input),
+.ap-cmdk-list :focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+.ap-cmdk-empty {
+  padding: var(--sp-5);
+  text-align: center;
+  color: var(--fg-3);
+  font-family: var(--ui-font-family, var(--font-sans));
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  letter-spacing: 0;
+  word-break: keep-all;
+}
+
+.ap-cmdk-item {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  width: 100%;
+  min-height: 38px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-1);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.ap-cmdk-item:hover:not(.is-locked, .is-selected) {
+  background: color-mix(in oklch, var(--fg-1) 5%, transparent);
+}
+
+.ap-cmdk-item.is-selected,
+.ap-cmdk-item.is-selected:hover {
+  background: var(--selection-bg);
+  border-color: transparent;
+}
+
+.ap-cmdk-item.is-selected::before {
+  content: "";
+  position: absolute;
+  inset-block: 6px;
+  inset-inline-start: 2px;
+  width: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--focus);
+  pointer-events: none;
+}
+
+.ap-cmdk-item.is-locked {
+  color: var(--fg-2);
+  cursor: not-allowed;
+}
+
+.ap-cmdk-item-main {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+/* Compact contextual kind badge shown only in mixed sections (e.g. Recent, Goal/Task, Routes). */
+.ap-cmdk-group {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklch, var(--fg-1) 6%, transparent);
+  color: var(--fg-3);
+  font-family: var(--ui-font-family, var(--font-sans));
+  font-size: var(--fs-11);
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0;
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
+.ap-cmdk-label {
+  min-width: 0;
+  font-family: var(--ui-font-family, var(--font-sans));
+  font-size: var(--fs-14);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: var(--track-heading);
+  color: var(--fg-1);
+  word-break: keep-all;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ap-cmdk-item-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.ap-cmdk-sub {
+  font-family: var(--ui-font-family, var(--font-sans));
+  font-size: var(--fs-12);
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
+.ap-cmdk-more-hint {
+  padding: var(--sp-2) var(--sp-3);
+  text-align: center;
+  font-family: var(--ui-font-family, var(--font-sans));
+  font-size: var(--fs-12);
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+  word-break: keep-all;
+}
+
+.ap-cmdk-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-2) var(--sp-4);
+  border-top: 1px solid var(--line-quiet);
+  background: transparent;
+  font-family: var(--ui-font-family, var(--font-sans));
+  font-size: var(--fs-11);
+  line-height: 1.4;
+  letter-spacing: 0;
+  color: var(--fg-3);
+}
+
+.ap-cmdk-foot-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.ap-cmdk-key-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ap-cmdk-foot-more {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+  white-space: nowrap;
+}
+
+/* A phone opens the palette from the top bar and taps a command (the palette draws
+   no key hints there). The list runs from the top inset to the bottom one, as
+   Spotlight does: the field stays at the top, above the on-screen keyboard. */
+:where(:root[data-mobile="true"]) {
+  .cmdk-backdrop {
+    padding-top: max(var(--sp-3), env(safe-area-inset-top, 0px));
+    padding-bottom: max(var(--sp-3), env(safe-area-inset-bottom, 0px));
+  }
+  .ap-cmdk-dialog { max-height: 100%; }
+  .ap-cmdk-input-row { padding: var(--sp-2) var(--sp-3); }
+  .ap-cmdk-scopes {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: var(--sp-2) var(--sp-3);
+    -webkit-overflow-scrolling: touch;
+  }
+  .ap-cmdk-scope-chip {
+    flex: none;
+    min-height: 36px;
+    padding-inline: var(--sp-3);
+    font-size: var(--fs-12);
+    touch-action: manipulation;
+  }
+  .ap-cmdk-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+    min-height: var(--mobile-touch-target-min);
+    padding: 10px var(--sp-3);
+    touch-action: manipulation;
+  }
+  .ap-cmdk-item-main {
+    align-items: baseline;
+  }
+  .ap-cmdk-label {
+    white-space: normal;
+  }
+  .ap-cmdk-item-meta { justify-content: space-between; }
+  .ap-cmdk-sub { max-width: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-cmdk-dialog {
+    animation: none;
+  }
+
+  .ap-cmdk-scope-chip {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] {
+  .ap-cmdk-dialog {
+    animation: none;
+  }
+
+  .ap-cmdk-scope-chip {
+    transition: none;
+  }
+}
+
+:root[data-contrast="high"] .ap-cmdk-input-row:focus-within {
+  border-bottom-color: var(--focus);
+  box-shadow: inset 0 -1px 0 0 var(--focus);
+}
+
+:root[data-contrast="high"] .ap-cmdk-scope-chip {
+  border-color: var(--line-2);
+}
+
+:root[data-contrast="high"] .ap-cmdk-scope-chip.is-active,
+:root[data-contrast="high"] .ap-cmdk-item.is-selected {
+  border-color: var(--selection-border);
+}
+
+@media (prefers-contrast: more) {
+  :root:not([data-contrast="normal"]) .ap-cmdk-input-row:focus-within {
+    border-bottom-color: var(--focus);
+    box-shadow: inset 0 -1px 0 0 var(--focus);
+  }
+
+  :root:not([data-contrast="normal"]) .ap-cmdk-scope-chip {
+    border-color: var(--line-2);
+  }
+
+  :root:not([data-contrast="normal"]) .ap-cmdk-scope-chip.is-active,
+  :root:not([data-contrast="normal"]) .ap-cmdk-item.is-selected {
+    border-color: var(--selection-border);
+  }
+}
+
+@media (forced-colors: active) {
+  .ap-cmdk-scope-chip.is-active {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .ap-cmdk-item.is-selected::before {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .ap-cmdk-item.is-selected,
+  .ap-cmdk-item.is-selected:hover {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

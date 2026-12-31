@@ -9,6 +9,7 @@
  * what a save changes before it is made (`dry_run`). What came of either opens right above the bar.
  */
 
+import '../../styles/features/settings-surface.css'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'

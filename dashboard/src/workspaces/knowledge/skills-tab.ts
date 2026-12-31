@@ -6,6 +6,7 @@
  * /api/v1/skills/editor/*, by admins.
  */
 
+import '../../styles/features/skills-split.css'
 import { html } from '../../lib/html'
 import { canManageWorkspaceContent } from '../../core/auth'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'

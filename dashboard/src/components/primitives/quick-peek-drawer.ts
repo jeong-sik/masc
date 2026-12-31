@@ -6,6 +6,7 @@
  * - Strictly read-only inspector surface (never owns inline HITL mutations).
  */
 
+import '../../styles/features/quick-peek-resize.css'
 import { html } from '../../lib/html'
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { deepestActiveElement } from '../../lib/focus-scope'

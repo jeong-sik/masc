@@ -10,6 +10,7 @@
  *   `Enter` / double-click to reset to default.
  */
 
+import '../../styles/features/split-handle.css'
 import { html } from '../../lib/html'
 import type { Signal } from '@preact/signals-react'
 import {

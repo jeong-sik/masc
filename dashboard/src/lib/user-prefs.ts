@@ -12,6 +12,7 @@ import { batch, computed, effect, signal, type ReadonlySignal } from '@preact/si
 import { isPictureTheme, THEMES, type ThemePreset } from './appearance-names'
 import { DEFAULT_UI_LANG, parseUiLang, setUiLang, type UiLang } from './copy'
 import { FLOW_VIEW_IDS } from './flow-view-ids'
+import { ensureLookThemeLoaded, isLookThemeLoaded } from './look-theme-loader'
 import type { PictureId } from './picture-names'
 import { applyLocalPalette, paletteKey, parseChoice, selectedChoice, type ThemeChoice } from './local-palettes'
 import { parsePalette, type LocalPalette, type PaletteIssue } from './palette-format'
@@ -302,6 +303,8 @@ export const activeContrast = computed<ContrastId | null>(() => {
   return contrast === 'auto' ? null : contrast
 })
 
+let lookLoadVersion = 0
+
 function applyDocumentPrefs(): void {
   if (typeof document === 'undefined') return
   const prefs = userPrefs.value
@@ -316,6 +319,7 @@ function applyDocumentPrefs(): void {
   root.dataset.themePreset = concreteTheme.value
   const picture = pictureChoice().artwork
   const hidden = contrastHidesArtwork.value
+  const loadVersion = ++lookLoadVersion
   applyLocalPalette(root, hidden ? undefined : prefs.palettes.find(p => paletteKey(p) === prefs.theme))
   if (picture !== null) root.dataset.dashboardLook = picture
   else delete root.dataset.dashboardLook
@@ -339,6 +343,16 @@ function applyDocumentPrefs(): void {
   root.style.setProperty('--code-font-family', CODE_FONT_MAP[prefs.codeFont])
 
   syncBrowserBar()
+  if (picture !== null && !isLookThemeLoaded(picture)) {
+    void ensureLookThemeLoaded(picture).then(
+      () => {
+        if (lookLoadVersion === loadVersion) syncBrowserBar()
+      },
+      () => {
+        // Keep base theme tokens if the look stylesheet chunk fails to arrive.
+      },
+    )
+  }
 }
 
 /** The installed app starts with the manifest's default. Once CSS is
@@ -477,6 +491,7 @@ export function initUserPrefs(): () => void {
   // Safari can run this module before the style sheet has loaded.
   window.addEventListener('load', syncBrowserBar)
   return () => {
+    lookLoadVersion += 1
     disposeEffect()
     window.removeEventListener('load', syncBrowserBar)
     window.removeEventListener('storage', receivePreferences)

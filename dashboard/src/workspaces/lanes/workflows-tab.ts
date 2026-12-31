@@ -14,8 +14,12 @@ import { computed, useSignal } from '@preact/signals-react'
 import { RelayEnvironmentProvider, usePreloadedQuery, useRelayEnvironment } from 'react-relay'
 import type { WorkflowsTabQuery } from '../../__generated__/WorkflowsTabQuery.graphql'
 import { relayGoalStoreUnavailableError } from '../../api/dashboard-goals'
+import { ErrorBoundary } from '../../components/common/error-boundary'
 import { refreshIcon } from '../../components/common/list-head-buttons'
 import { RefreshButton } from '../../components/primitives/refresh-button'
+import type { LookId } from '../../lib/flow-view-ids'
+import { createPreloadableLazy } from '../../lib/lazy-component'
+import { PICTURE_NAMES } from '../../lib/picture-names'
 import { isMobileViewport } from '../../shell/shell-state'
 import {
   authSession,
@@ -78,18 +82,16 @@ import { listStepOrOpen, nextNavIndex } from '../../lib/list-keyboard-shortcuts'
 import { matchesSearchQuery, useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { KEEPER_CARDS_COLLAPSED_LIMIT, KeeperSection, type CountRead } from './lanes-keeper-section'
 import { buildLanesList, turnViewOf, type LanesGoal, type SpotlightActor } from './lanes-model'
-import { LOOKS, type LookId } from '../../flow-views/catalogue'
 import { LookPicker } from './looks/look-picker'
 import { LookFilterChoices, LookFilterMenu } from './looks/look-filter-menu'
 import { pictureFilters, type PictureFilters } from './looks/look-filters'
-import { LookRoom } from './looks/look-room'
+import type { LookRoomProps } from './looks/look-room'
 import type { LookFailure } from './looks/look-stage'
 import { useTooSmall } from './looks/look-size'
 import { keeperNowIndex, turnReadNames } from './patchbay-keeper-card'
 import { usePatchbayLiveReread } from './patchbay-live'
 import type { PatchbaySnapshot } from '../../patchbay/patchbay-model'
-import { PatchbayManualPage } from './patchbay-manual'
-import { PatchbayRack, type PatchbayRackProps } from './patchbay-rack'
+import type { PatchbayRackProps } from './patchbay-rack'
 import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 import {
   WORKFLOWS_GRAPHQL_KEY,
@@ -104,6 +106,26 @@ import {
   type WorkflowsTabQueryRef,
 } from './workflows-tab-reads'
 import './lanes.css'
+
+type PatchbayManualPageProps = Parameters<typeof import('./patchbay-manual').PatchbayManualPage>[0]
+
+const lazyPatchbayRack = createPreloadableLazy<PatchbayRackProps>(
+  async () => (await import('./patchbay-rack')).PatchbayRack,
+)
+const lazyPatchbayManualPage = createPreloadableLazy<PatchbayManualPageProps>(
+  async () => (await import('./patchbay-manual')).PatchbayManualPage,
+)
+const lazyLookRoom = createPreloadableLazy<LookRoomProps>(
+  async () => (await import('./looks/look-room')).LookRoom,
+)
+
+export function preloadPatchbayRack(): Promise<void> {
+  return lazyPatchbayRack.preload()
+}
+
+export function preloadPatchbayManualPage(): Promise<void> {
+  return lazyPatchbayManualPage.preload()
+}
 
 const RELEVANT_TOPICS = new Set([
   'lane_addons',
@@ -484,25 +506,29 @@ function WorkflowsTabPatchbayHost(props: {
   const personalKeepers = useMemo(() => new Set(owners.keys()), [owners])
 
   return html`
-    <${PatchbayRack}
-      practice=${props.practice}
-      isAdmin=${props.isAdmin}
-      canWrite=${props.canWrite}
-      goals=${graphql.goals}
-      keeperNames=${keeperNames}
-      personalKeepers=${personalKeepers}
-      refreshToken=${props.refreshToken}
-      refreshPatchbay=${props.refreshPatchbay}
-      transport=${props.transport}
-      requestedPatchId=${props.requestedPatchId}
-      requestedRecipe=${props.requestedRecipe}
-      requestedTriggers=${props.requestedTriggers}
-      onConsumeRequestedTriggers=${props.onConsumeRequestedTriggers}
-      onShownPatchChange=${props.onShownPatchChange}
-      keeperNow=${keeperNow}
-      turnsObservation=${turnsObservation}
-      onSnapshotChange=${props.onSnapshotChange}
-    />
+    <${ErrorBoundary} label="패치베이" severity="recoverable" resetKey=${props.practice ?? props.requestedPatchId}>
+      <${Suspense} fallback=${html`<p className="ln-empty" role="status">패치베이를 여는 중입니다.</p>`}>
+        <${lazyPatchbayRack.Component}
+          practice=${props.practice}
+          isAdmin=${props.isAdmin}
+          canWrite=${props.canWrite}
+          goals=${graphql.goals}
+          keeperNames=${keeperNames}
+          personalKeepers=${personalKeepers}
+          refreshToken=${props.refreshToken}
+          refreshPatchbay=${props.refreshPatchbay}
+          transport=${props.transport}
+          requestedPatchId=${props.requestedPatchId}
+          requestedRecipe=${props.requestedRecipe}
+          requestedTriggers=${props.requestedTriggers}
+          onConsumeRequestedTriggers=${props.onConsumeRequestedTriggers}
+          onShownPatchChange=${props.onShownPatchChange}
+          keeperNow=${keeperNow}
+          turnsObservation=${turnsObservation}
+          onSnapshotChange=${props.onSnapshotChange}
+        />
+      <//>
+    <//>
   `
 }
 
@@ -539,24 +565,34 @@ function WorkflowsTabLookHost(props: {
 }) {
   const { execTasksObs, listingObs, turnsObs, turnView, mergedKeepers, tasks } = useKeeperReads(props.turnPreviews)
   return html`
-    <${LookRoom}
-      look=${props.look}
-      filters=${props.filters}
-      keepers=${listingObs.kind === 'value' ? mergedKeepers : null}
-      turns=${turnView}
-      tasks=${tasks}
-      reads=${{ keepers: listingObs, turns: turnsObs, tasks: execTasksObs }}
-      flowRead=${props.flowRead}
-      flowsReadAt=${props.flowsReadAt}
-      flowsAsked=${props.flowsAsked}
-      flowsAnswered=${props.flowsAnswered}
-      askFlows=${props.askFlows}
-      transport=${props.transport}
-      isAdmin=${props.isAdmin}
-      canWrite=${props.canWrite}
-      keeperOwners=${useKeeperOwners(listingObs)}
-      onFail=${props.onFail}
-    />
+    <${ErrorBoundary}
+      label="Lanes 그림"
+      severity="recoverable"
+      resetKey=${props.look}
+      fallback=${() => null}
+      onError=${() => props.onFail('files')}
+    >
+      <${Suspense} fallback=${null}>
+        <${lazyLookRoom.Component}
+          look=${props.look}
+          filters=${props.filters}
+          keepers=${listingObs.kind === 'value' ? mergedKeepers : null}
+          turns=${turnView}
+          tasks=${tasks}
+          reads=${{ keepers: listingObs, turns: turnsObs, tasks: execTasksObs }}
+          flowRead=${props.flowRead}
+          flowsReadAt=${props.flowsReadAt}
+          flowsAsked=${props.flowsAsked}
+          flowsAnswered=${props.flowsAnswered}
+          askFlows=${props.askFlows}
+          transport=${props.transport}
+          isAdmin=${props.isAdmin}
+          canWrite=${props.canWrite}
+          keeperOwners=${useKeeperOwners(listingObs)}
+          onFail=${props.onFail}
+        />
+      <//>
+    <//>
   `
 }
 
@@ -970,6 +1006,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 data-testid="lanes-view-patchbay"
                 aria-description="이벤트와 Keeper를 연결해 깨울 조건을 설정합니다."
                 aria-pressed=${isPatchbayView}
+                onPointerEnter=${() => { void lazyPatchbayRack.preload().catch(() => {}) }}
+                onFocus=${() => { void lazyPatchbayRack.preload().catch(() => {}) }}
                 onClick=${() => onNavigate(patchbayPath())}
               >
                 <span className="ln-cable" aria-hidden="true"></span>
@@ -1035,7 +1073,13 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         ${practice === 'invalid' && html`
           <p><span role="alert">올바르지 않은 실습 주소입니다.</span> <a href=${`#${patchbayPracticePath('course-1')}`}>코스 1 열기</a></p>
         `}
-        ${practice === 'manual' && html`<${PatchbayManualPage} chapter=${routeQuery[LANES_CHAPTER_QUERY]} onNavigate=${onNavigate} />`}
+        ${practice === 'manual' && html`
+          <${ErrorBoundary} label="패치베이 매뉴얼" severity="recoverable" resetKey=${routeQuery[LANES_CHAPTER_QUERY]}>
+            <${Suspense} fallback=${html`<p className="ln-empty" role="status">매뉴얼을 여는 중입니다.</p>`}>
+              <${lazyPatchbayManualPage.Component} chapter=${routeQuery[LANES_CHAPTER_QUERY]} onNavigate=${onNavigate} />
+            <//>
+          <//>
+        `}
         ${isPatchbayView && practice !== 'invalid' && practice !== 'manual' && html`
           <${WorkflowsTabPatchbayHost}
             key=${practice ?? rackMount}
@@ -1085,7 +1129,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         `}
         ${viewMode === 'flows' && wantedLook !== null && lookAway !== null && html`
           <p className="lk-line" role="status" data-testid="lanes-look-failed">
-            ${LOOKS[wantedLook].name}: ${LOOK_AWAY_WORDS[lookAway]}
+            ${PICTURE_NAMES[wantedLook].ko}: ${LOOK_AWAY_WORDS[lookAway]}
             ${lookAway === 'files' && html`<button type="button" className="btn-ghost btn-sm" onClick=${() => window.location.reload()}>새로고침</button>`}
           </p>
         `}

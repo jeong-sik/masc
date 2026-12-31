@@ -40,6 +40,7 @@ import type {
   PatchbayRackLayout,
   PatchbaySnapshot,
 } from '../../patchbay/patchbay-model'
+import * as workflowsTabModule from './workflows-tab'
 import { WorkflowsTab } from './workflows-tab'
 import {
   WORKFLOWS_GRAPHQL_KEY,
@@ -1878,6 +1879,25 @@ describe('WorkflowsTab DOM integration', () => {
     expect(graphqlReads('WorkflowsTabQuery')).toBe(listReads)
   })
 
+  it('preloads PatchbayRack through registry preloadSubroute on ?view=patchbay without preloading it on bare /lanes', async () => {
+    stubServer({ patchbay: () => patchbayResponse([], { configuredKeeperNames: ['k-preload'] }) })
+    const rackPreload = vi.spyOn(workflowsTabModule, 'preloadPatchbayRack')
+
+    // Navigating to bare /lanes preloads workflow reads only, not the PatchbayRack bundle.
+    navigate(ROUTE.lanes)
+    await preloadWorkflows()
+    expect(rackPreload).not.toHaveBeenCalled()
+
+    // Navigating to ?view=patchbay preloads PatchbayRack so mount renders synchronously with no Suspense fallback.
+    navigate(patchbayPath())
+    await preloadWorkflows()
+    expect(rackPreload).toHaveBeenCalledTimes(1)
+
+    await mount()
+    expect(q('patchbay-rack-root')).not.toBeNull()
+    expect(container.textContent).not.toContain('패치베이를 여는 중입니다.')
+  }, 30_000)
+
   it('keeps the Patchbay editor mounted across awaiting_answer -> answered and hands it the goals each later read brings', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS, csrfToken: 'csrf-patchbay-host' })
     let resolveGraphql!: (res: Response) => void
@@ -1933,7 +1953,7 @@ describe('WorkflowsTab DOM integration', () => {
       const el = q('patchbay-rack-root')
       expect(el).not.toBeNull()
       return el
-    })
+    }, { timeout: 15_000 })
     // No goal has been read yet, so the group's goal tags can only show ids.
     await waitFor(() => {
       expect(goalTags()).toEqual(['g-late', 'g-later'])

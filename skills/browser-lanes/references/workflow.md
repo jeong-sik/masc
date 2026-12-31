@@ -34,7 +34,6 @@ Ego Lite 연결에서 이미 정해진 동작을 한 번에 보낼 때 읽는다
 | screenshot | 선택적 region: {x, y, width, height}, 선택적 zoom |
 | events | 없음; SDK 프로세스의 해당 Page 이벤트 버퍼를 읽고 비움 |
 | waitForQuiet | 선택적 milliseconds: 가장 오래 기다릴 시간. 없으면 5000 |
-| waitForTimeout | milliseconds: 0 이상 유한한 밀리초 |
 
 ## 조작하고, 기다리고, 보기
 
@@ -114,7 +113,7 @@ selectOption의 `selectionJson` 예시는 `"{\"label\":\"Beta\"}"`이며 `{value
 실행은 기존 호스트 권한과 명시적 취소를 따른다.
 
 `keyboard.type`·`keyboard.press`는 `options.delay`를 받는다. `evaluate`·`keyboard.insertText`·
-`keyboard.paste`·`download.cancel`·`url`·`title`·`info`·`screenshot`·`events`·`waitForQuiet`·`waitForTimeout`은
+`keyboard.paste`·`download.cancel`·`url`·`title`·`info`·`screenshot`·`events`·`waitForQuiet`은
 options를 받지 않는다.
 `label` 옵션은 포인터 동작에만 넣는다.
 현재 포커스가 입력 대상을 정하므로
@@ -148,10 +147,10 @@ subtree에만 같은 Page에서 관측한 현재 `root` ref를 넣고, subtree�
 
 `events`는 관측 버퍼를 읽고 비우므로 효과로 기록한다. 응답 유실이나 실패 뒤에 다시
 실행해도 이미 비워진 이벤트는 돌아오지 않는다. 버퍼는 SDK 프로세스 안에만 있다.
-네트워크 요청은 BrowserRead `mode=network`로 읽는다. `waitForTimeout`은 명시적
-고정 대기이며 화면 준비를 증명하지 않는다. 페이지가 먼저 준비돼도 정한 시간을 다 쉰다.
-입력을 멈추고 몇 초 뒤에 저장하는 화면처럼 페이지가 시간을 재는 일에 쓴다.
-이동하거나 누른 뒤 읽거나 찍기 전에는 `waitForQuiet`, 앱 준비 확인에는 상태 대기 메서드를 쓴다.
+네트워크 요청은 BrowserRead `mode=network`로 읽는다. 이동하거나 누른 뒤 읽거나 찍기 전에는
+`waitForQuiet`, 앱 준비 확인에는 상태 대기 메서드를 쓴다. 입력을 멈추고 몇 초 뒤에 저장하는 화면처럼
+페이지가 시간을 재는 일은 그동안 조용해 보인다. `waitForSelector`나 `waitForFunction`으로
+「저장됨」 같은 결과를 기다린다.
 
 `expectedUrl`은 실행을 시작할 때만 검사한다. 이후 이동이 일어나면 native wait로
 목적지·요소·로드 상태를 기다린다. 마지막에는 native snapshot이 돌아온다.

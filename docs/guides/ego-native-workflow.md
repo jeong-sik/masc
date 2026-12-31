@@ -73,7 +73,7 @@ selection; MASC preserves the requested selection forms.
 | `snapshot` | scope, root, includeActionMarks, includeStableLocator |
 
 `evaluate`, `keyboard.insertText`, `keyboard.paste`, `url`, `title`, `info`,
-`screenshot`, `events`, `waitForQuiet` and `waitForTimeout` accept no options.
+`screenshot`, `events` and `waitForQuiet` accept no options.
 `keyboard.paste` accepts step `text` and optional `html`. Only pointer actions
 accept an option `label`; MASC prefixes it with the actor's identity.
 `waitForSelector` takes step `state`. `waitForLoadState` has an optional step
@@ -321,10 +321,10 @@ final snapshot, controlled by top-level `snapshotScope` and `maxChars`.
 
 `events` reads **and clears** the SDK process's buffer for this Page. It counts
 as an effect: a lost or failed drain is not permission to replay it. This is
-not a persistent event history across SDK process restarts. `waitForTimeout`
-takes nonnegative finite `milliseconds`, including zero. Use `waitForSelector`,
-`waitForURL`, `waitForLoadState` or `waitForFunction` for readiness; elapsed time
-alone proves no app state. A dialog returned by `info` stops following steps.
+not a persistent event history across SDK process restarts. Use
+`waitForSelector`, `waitForURL`, `waitForLoadState` or `waitForFunction` for
+readiness; elapsed time alone proves no app state, so no step sleeps for a fixed
+time. A dialog returned by `info` stops following steps.
 Observation result types are validated before accepting a workflow receipt.
 
 An SDK `EGO_PAGE_EVALUATION_TIMED_OUT` error retains its structured diagnostics

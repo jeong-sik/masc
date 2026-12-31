@@ -310,7 +310,6 @@ async function nativeWorkflow(page, args, task, watchPage) {
           receipt = {before, after, path, ...(step.region === undefined ? {} : {region: part.region})};
           break;
         }
-        case 'waitForTimeout': await page.waitForTimeout(step.milliseconds); break;
         case 'waitForQuiet': receipt = await mascQuiet(page, args.watch, step.milliseconds); break;
         case 'events':
           // Draining consumes observations even though it does not change the site.

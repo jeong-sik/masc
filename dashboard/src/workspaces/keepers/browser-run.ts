@@ -68,7 +68,6 @@ const METHODS: ReadonlyMap<string, Method> = new Map<string, Method>([
     target: (step) => joined(' · ', asNonEmptyString(step.selector), asNonEmptyString(step.state)),
   }],
   ['waitForLoadState', { action: '불러오기 기다리기', target: field('state') }],
-  ['waitForTimeout', { action: '기다리기', target: waiting }],
   ['waitForQuiet', {
     action: '멈출 때까지 기다리기',
     target: (step) => { const most = waiting(step); return most && `최대 ${most}` },

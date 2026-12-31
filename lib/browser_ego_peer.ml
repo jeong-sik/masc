@@ -2893,7 +2893,7 @@ let workflow ?actor t args =
     | Click _|Click_and_wait_for_popup _|Double_click _|Hover _|Drag_and_drop _|Mouse_click _|Mouse_move _|Mouse_wheel _
     | Fill _|Press _|Focus _|Reload|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
     | Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
-    | Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Screenshot _|Events|Wait_for_timeout _
+    | Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Screenshot _|Events
     | Wait_for_quiet _ -> None)
       (List.mapi (fun index step->index,step) request.steps) in
   let scope=if List.exists (fun (step:Browser_lane.Native_workflow.step) -> match step.action with
@@ -2901,7 +2901,7 @@ let workflow ?actor t args =
       | Click _|Double_click _|Hover _|Drag_and_drop _|Mouse_click _|Mouse_move _|Mouse_wheel _
       | Fill _|Press _|Focus _|Reload|Keyboard_type _|Keyboard_insert_text _|Keyboard_paste _|Keyboard_press _
       | Select_option _|Goto _|Wait_for_url _|Wait_for_selector _|Wait_for_load_state _
-      | Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Screenshot _|Events|Wait_for_timeout _
+      | Evaluate _|Wait_for_function _|Fetch _|Cancel_download _|Url|Title|Info|Snapshot|Screenshot _|Events
       | Wait_for_quiet _ -> false) request.steps
     then Input.Space_scope else Input.Page_scope in
   let* source=match scope,raw_indices with

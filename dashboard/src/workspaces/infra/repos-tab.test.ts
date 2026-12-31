@@ -913,9 +913,7 @@ describe('settings: Git repositories', () => {
   })
 
   it('recovers from 0-match repo search via 1-click 검색어 지우기 CTA and restores focus', async () => {
-    stubServer((url, method) => (isRepositoriesRead(url)
-      ? listOf([repoRow('alpha'), repoRow('beta'), repoRow('gamma')])
-      : undefined))
+    stubServer(listAnswers(() => listOf([repoRow('alpha'), repoRow('beta'), repoRow('gamma')])))
     mount()
     await settled()
 

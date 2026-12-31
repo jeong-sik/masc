@@ -445,16 +445,20 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   }, [editing, editorViewMode, editBody])
 
   // The screen opens on a surviving restored tab when one exists, otherwise on the page changed last.
+  // A list read in part, or narrowed, cannot tell that a restored page is gone, so that tab still opens.
   // From then on the reader opens and closes pages: a list that is read again, or narrowed, moves nobody.
   const openedOnRef = useRef(false)
   const changedLast = displayedPages[0]?.slug
+  const listNarrowed = tagFilter.trim() !== '' || sourceFilter !== null
+  const listInPart = hasNext || listNarrowed
   useEffect(() => {
     if (openedOnRef.current || changedLast === undefined) return
     openedOnRef.current = true
     const existingSlugs = new Set(displayedPages.map((p) => p.slug))
     const restoredSlug = openSlugsRef.current.find((slug) => existingSlugs.has(slug))
+      ?? (listInPart ? openSlugsRef.current[0] : undefined)
     setSelectedSlug((prev) => prev ?? restoredSlug ?? changedLast)
-  }, [changedLast, displayedPages])
+  }, [changedLast, displayedPages, listInPart])
 
   const rereadIndex = props.index.reread
   const loadPickerPages = useCallback((reason: 'mount' | 'manual') => {
@@ -487,14 +491,14 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     && wikiIndex !== null
     && !hasNext
     && indexData?.pageFailure === null
-    && tagFilter.trim() === ''
-    && sourceFilter === null
+    && !listNarrowed
     && wikiIndex.pagesUnreadable === 0
     && displayedPages.length >= wikiIndex.pagesTotal
   const lastPrunedWikiRef = useRef<{
     readonly scopeKey: string
     readonly pages: readonly WikiPageListNode[]
   } | null>(null)
+  const readerScopeRef = useRef(tabScopeKey)
   useEffect(() => {
     if (!wikiIndexAuthoritative) return
     if (
@@ -509,6 +513,10 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     const preserveSlugs = new Set<string>(draftsBySlugRef.current.keys())
     if (props.entityId) preserveSlugs.add(props.entityId)
     const active = selectedSlugRef.current
+    // The page being read stays open when it leaves the list, and says there that it is gone.
+    // One chosen under another account or workspace does not come along.
+    if (active !== null && readerScopeRef.current === tabScopeKey) preserveSlugs.add(active)
+    readerScopeRef.current = tabScopeKey
     const activeMissing = active !== null && !existingSlugs.has(active) && !preserveSlugs.has(active)
     const fallbackSlug = activeMissing
       ? (pruneDocumentTabIds(openSlugsRef.current, existingSlugs, preserveSlugs).at(-1)

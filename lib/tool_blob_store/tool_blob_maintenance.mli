@@ -107,6 +107,10 @@ val error_to_string : error -> string
 (** Why a store holds no reference the scan must read. *)
 type exclusion =
   | Blob_store  (** The blob store a sweep deletes from. *)
+  | Private_blob_store
+      (** A blob store of its own below a store of records. Its files are
+          results, as in {!Blob_store}; the records beside it name them, and
+          its owner removes it with those records. *)
   | Sweep_record  (** This sweep's own records. *)
   | Truncated_copies
       (** Tool results cut to 500 bytes. A cut reference cannot be decoded,

@@ -22,13 +22,13 @@ let execution_file ~root:_ ~path =
   else M.Record
 ;;
 
-let execution_tree name =
+let execution_tree ?(exclude_directory = fun ~root:_ ~path:_ -> None) name =
   M.Store
     { name
     ; classification = M.In_scope (M.Classified_tree
         { databases = []
         ; classify_file = execution_file
-        ; exclude_directory = (fun ~root:_ ~path:_ -> None)
+        ; exclude_directory
         })
     }
 ;;
@@ -292,8 +292,14 @@ let classify entry =
   | Patchbay -> no_reference name
   | Tls -> no_reference name
   (* Completion-review execution checkpoints persist [History.Stored] media
-     references pointing into outer [.masc/tool_blobs]. *)
-  | Verifier_executions -> execution_tree name
+     references pointing into outer [.masc/tool_blobs]. The results of the
+     review's own tool calls are in a store inside its folder: bodies of any
+     type, not records. *)
+  | Verifier_executions ->
+    execution_tree name ~exclude_directory:(fun ~root ~path ->
+      if Verifier_review_execution.is_result_store ~executions_root:root path
+      then Some M.Private_blob_store
+      else None)
   | Web_push -> no_reference name
   | Connectors -> no_reference name
   | Cache -> no_reference name

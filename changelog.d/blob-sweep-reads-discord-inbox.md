@@ -10,3 +10,6 @@
   of the form or an argument of a tool call. A stored result whose digest the
   text holds is kept, and the server log counts the ones that name no stored
   result.
+- An image or a text that a completion review's own tool call returned no longer
+  stops the cleanup either. The review keeps those results in a store inside
+  its folder, and the cleanup read them as records.

@@ -1133,6 +1133,40 @@ let test_a_broken_reference_is_read_as_a_whole () =
       Alcotest.(check (list bool)) "the one no record names" [ true; true; true; false ]
         (List.map (on_disk store) [ beside; in_envelope; large; dead_old ]))
 
+(* A completion review stores the results of its own tool calls in its folder:
+   an image or plain text there is no record. *)
+let test_a_reviews_own_results_are_not_records () =
+  with_temp_dir (fun base_path ->
+      let store = B.create ~base_path in
+      let evidence = put store "evidence a review was given" in
+      let dead_old = put store "aged blob no record names" in
+      List.iter (fun r -> set_mtime store r (long_ago ())) [ evidence; dead_old ];
+      let review =
+        List.fold_left Filename.concat
+          (Common.masc_dir_from_base_path ~base_path)
+          [ Masc.Verifier_review_execution.dirname; String.make 64 'a' ]
+      in
+      let own_store = B.create ~base_path:review in
+      let (O.Stored image) =
+        B.put own_store ~bytes:"\137PNG\r\n\026\n" ~mime:"image/png"
+      in
+      let text = put own_store "plain text a tool of the review gave" in
+      let session =
+        Filename.concat
+          (Common.masc_dir_from_base_path ~base_path:review)
+          "keepers/reviewer/official-client-runtime/session.json"
+      in
+      Fs_compat.mkdir_p (Filename.dirname session);
+      Fs_compat.save_file session
+        (Yojson.Safe.to_string
+           (`Assoc [ "evidence", O.normalized_artifact_ref_to_json evidence ]));
+      let _report, deletion = sweep_ok ~base_path in
+      Alcotest.(check int) "one result is deleted" 1 deletion.deleted;
+      Alcotest.(check (list bool)) "what the review's record names stays" [ true; false ]
+        (List.map (on_disk store) [ evidence; dead_old ]);
+      Alcotest.(check (list bool)) "the review keeps its own results" [ true; true ]
+        (List.map (on_disk own_store) [ image; text ]))
+
 let test_stringified_malformed_blob_siblings_and_duplicate_blob_keys () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
@@ -1558,6 +1592,8 @@ let () =
             test_malformed_blob_without_a_digest_names_nothing
         ; Alcotest.test_case "a broken reference is read as a whole" `Quick
             test_a_broken_reference_is_read_as_a_whole
+        ; Alcotest.test_case "a review's own results are not records" `Quick
+            test_a_reviews_own_results_are_not_records
         ; Alcotest.test_case "stringified malformed _blob siblings and duplicate _blob keys protect all blobs" `Quick
             test_stringified_malformed_blob_siblings_and_duplicate_blob_keys
         ; Alcotest.test_case "legacy untyped _blob manifest expands children and unreadable fails closed" `Quick

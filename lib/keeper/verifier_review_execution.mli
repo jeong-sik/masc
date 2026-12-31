@@ -8,6 +8,9 @@ val dirname : string
 (** ["verifier-executions"], directly under [.masc]. *)
 val session_root : base_path:string -> Verifier_review_original.t -> (string, string) result
 (** Persistent private review tree, distinct from the producer and workspace. *)
+val is_result_store : executions_root:string -> string -> bool
+(** Whether the path is where a review below [executions_root] stores the
+    results of its own tool calls: the blob store of its {!session_root}. *)
 val capture : original:Verifier_review_original.t -> runtime_id:string -> execution:Types_core.verifier_execution_reference ->
   (Yojson.Safe.t, string) result
 val references : original:Verifier_review_original.t -> Lane_addon_request_progress.t ->

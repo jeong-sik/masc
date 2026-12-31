@@ -915,6 +915,7 @@ let same_directory_snapshot (left : Unix.stats) (right : Unix.stats) =
 
 type exclusion =
   | Blob_store
+  | Private_blob_store
   | Sweep_record
   | Truncated_copies
   | Finder_metadata

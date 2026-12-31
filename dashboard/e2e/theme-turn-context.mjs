@@ -2,48 +2,66 @@
 // body is a regression even if a later UI rendering happens to hide it.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import {
+  parseProviderInputManifestGql,
+  parseProviderInputPartGql,
+  parseTurnRecordGql,
+  providerInputManifestRelayData,
+  turnRecordRelayData,
+} from '../src/test-support/turn-diagnostics-graphql.ts'
 
 const sample = JSON.parse(readFileSync(new URL('../src/api/fixtures/turn-record-writer.jsonl', import.meta.url), 'utf8')
   .split('\n')[0])
 
 export async function contextFixture(page, origin, keeper, turnRef, otherRef) {
   const reads = []
-  const base = `/api/v1/keepers/${keeper}/`
-  await page.route(url => url.origin === origin && url.pathname.startsWith(base)
-    && ['turn-records', 'provider-input', 'provider-input/part'].includes(url.pathname.slice(base.length)), route => {
-    const url = new URL(route.request().url())
-    const name = url.pathname.slice(base.length)
-    const selected = url.searchParams.get('turn_ref')
-    const second = selected === otherRef
-    const prior = selected === 'sample#5'
-    reads.push([name, selected])
-    assert.ok(selected === turnRef || second || (prior && name === 'turn-records'))
-    if (name === 'turn-records') {
+  await page.route(url => url.origin === origin && url.pathname === '/graphql', route => {
+    const req = route.request()
+    const init = { body: req.postData() }
+    const turnRecordReq = parseTurnRecordGql(req.url(), init)
+    if (turnRecordReq && turnRecordReq.keeper === keeper) {
+      const selected = turnRecordReq.turnRef
+      const second = selected === otherRef
+      const prior = selected === 'sample#5'
+      reads.push(['turn-records', selected])
+      assert.ok(selected === turnRef || second || prior)
       const record = { ...sample, keeper, trace_id: 'sample', absolute_turn: prior ? 5 : second ? 12 : 7, turn_ref: selected,
         selected_model: 'example-model', usage_scope: 'per_request', input_provenance: 'measured_request',
         input_tokens: second ? 1030 : 1280, output_tokens: 90, cache_read_input_tokens: 576,
         blocks: sample.blocks.map((row, i) => ({ ...row, bytes: [1536, 2048, 512][i] })) }
-      return route.fulfill({ json: { keeper, turn_ref: selected, count: 1, skipped_rows: 0,
-        source: 'turn_record', entries: [{ record, diff_vs_prev: null }] } })
+      return route.fulfill({ json: turnRecordRelayData(keeper, selected, record) })
     }
-    if (name !== 'provider-input' || url.searchParams.get('reply_evidence') !== '1') {
+    const manifestReq = parseProviderInputManifestGql(req.url(), init)
+    if (manifestReq && manifestReq.keeper === keeper) {
+      const selected = manifestReq.turnRef
+      const second = selected === otherRef
+      reads.push(['provider-input', selected])
+      assert.ok(selected === turnRef || second)
+      if (manifestReq.includeReplyEvidence !== true) {
+        return route.fulfill({ status: 400, json: {} })
+      }
+      return route.fulfill({ json: providerInputManifestRelayData(keeper, selected, {
+        schema: 'masc.provider-input-manifest.v1',
+        keeper, trace_id: 'sample', absolute_turn: second ? 12 : 7, turn_ref: selected, runtime_profile: 'local',
+        captured_at: 1782522104, reply_request: { node_id: 'request-3' },
+        wire: { phase: 'Pre_dispatch_serialization', capture_id: 'capture-7', provider: 'openai-compatible',
+          model: 'example-model', http_codec: 'responses', stream: true, body_bytes: 8192, body_sha256: (second ? '9' : 'a').repeat(64) },
+        parts: [
+          { index: 0, kind: 'system_prompt', bytes: 4096, sha256: 'b'.repeat(64) },
+          { index: 1, kind: 'message', role: 'user', bytes: 512, sha256: 'c'.repeat(64) },
+          { index: 2, kind: 'message', role: 'user', bytes: 320, sha256: 'd'.repeat(64) },
+        ],
+        automatic_memory_digest: { part_index: 1, snapshot_revision: 42,
+          facts: [{ memory_id: 'sha256:' + 'e'.repeat(64), fact_version: 'sha256:' + 'f'.repeat(64) }] },
+        automatic_world_recall: { part_index: 2, facts: [{ fact_id: 'wf-' + 'a'.repeat(24), revision: second ? 4 : 3, updated_seq: second ? 90 : 89 }] },
+      }) })
+    }
+    const partReq = parseProviderInputPartGql(req.url(), init)
+    if (partReq && partReq.keeper === keeper) {
+      reads.push(['provider-input/part', partReq.turnRef])
       return route.fulfill({ status: 400, json: {} })
     }
-    return route.fulfill({ json: {
-      dashboard_surface: '/api/v1/keepers/:name/provider-input', schema: 'masc.provider-input-manifest.v1',
-      keeper, trace_id: 'sample', absolute_turn: second ? 12 : 7, turn_ref: selected, runtime_profile: 'local',
-      captured_at: 1782522104, reply_request: { node_id: 'request-3' },
-      wire: { phase: 'Pre_dispatch_serialization', capture_id: 'capture-7', provider: 'openai-compatible',
-        model: 'example-model', http_codec: 'responses', stream: true, body_bytes: 8192, body_sha256: (second ? '9' : 'a').repeat(64) },
-      parts: [
-        { index: 0, kind: 'system_prompt', bytes: 4096, sha256: 'b'.repeat(64) },
-        { index: 1, kind: 'message', role: 'user', bytes: 512, sha256: 'c'.repeat(64) },
-        { index: 2, kind: 'message', role: 'user', bytes: 320, sha256: 'd'.repeat(64) },
-      ],
-      automatic_memory_digest: { part_index: 1, snapshot_revision: 42,
-        facts: [{ memory_id: 'sha256:' + 'e'.repeat(64), fact_version: 'sha256:' + 'f'.repeat(64) }] },
-      automatic_world_recall: { part_index: 2, facts: [{ fact_id: 'wf-' + 'a'.repeat(24), revision: second ? 4 : 3, updated_seq: second ? 90 : 89 }] },
-    } })
+    return route.fallback()
   })
   const collaboration = vars => {
     reads.push(['delegations', vars.turn])

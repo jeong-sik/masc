@@ -12,6 +12,7 @@ import type {
   KeeperTurnTranscriptRelayQuery,
   KeeperTurnTranscriptRole,
 } from '../__generated__/KeeperTurnTranscriptRelayQuery.graphql'
+import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { fetchRelaySnapshot } from '../core/relay-environment'
 import { decodeFailed, type ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
@@ -172,7 +173,7 @@ export async function fetchKeeperTurnTranscriptRelay(
   const res = await fetchRelaySnapshot<KeeperTurnTranscriptRelayQuery>(
     keeperTurnTranscriptRelayQuery,
     { keeper, turnRef },
-    { signal, noStore: true },
+    { signal, noStore: true, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
   )
   if (!res.ok) return res
   return mapRelayTurnTranscript(res.value, keeper, turnRef)

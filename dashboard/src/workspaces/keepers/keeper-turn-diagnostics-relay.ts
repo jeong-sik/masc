@@ -27,6 +27,7 @@ import {
   type TurnRecordEntry,
 } from '../../api/dashboard-turn-records'
 import { fetchKeeperTurnTranscriptRelay } from '../../api/keeper-turn-transcript-relay'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { fetchRelaySnapshot } from '../../core/relay-environment'
 import { decodeFailed, type ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
@@ -198,7 +199,7 @@ export async function fetchKeeperTurnRecordRelay(
   const res = await fetchRelaySnapshot<KeeperTurnRecordRelayQuery>(
     keeperTurnRecordRelayQuery,
     { keeper, turnRef },
-    { signal, noStore: true },
+    { signal, noStore: true, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
   )
   if (!res.ok) return res
   return mapRelayTurnRecord(res.value, keeper, turnRef)
@@ -274,7 +275,7 @@ export async function fetchKeeperProviderInputRelay(
   const res = await fetchRelaySnapshot<KeeperProviderInputManifestRelayQuery>(
     keeperProviderInputManifestRelayQuery,
     { keeper, turnRef, includeReplyEvidence: true },
-    { signal, noStore: true },
+    { signal, noStore: true, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
   )
   if (!res.ok) return res
   return mapRelayProviderInputManifest(res.value, keeper, turnRef)
@@ -362,7 +363,7 @@ export async function fetchKeeperProviderInputPartRelay(
   const res = await fetchRelaySnapshot<KeeperProviderInputPartRelayQuery>(
     keeperProviderInputPartRelayQuery,
     { keeper, turnRef, index: part.index, includeReplyEvidence: replyEvidence },
-    { signal, noStore: true },
+    { signal, noStore: true, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
   )
   if (!res.ok) return res
   return mapRelayProviderInputPart(res.value, { keeper, turnRef, part }, replyEvidence)

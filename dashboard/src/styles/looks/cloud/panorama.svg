@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 320" width="960" height="320" fill="none">
+  <defs>
+    <radialGradient id="sky" cx="72%" cy="18%" r="64%">
+      <stop stop-color="#e8f0fe"/>
+      <stop offset=".62" stop-color="#f3f7fe"/>
+      <stop offset="1" stop-color="#f8fafd"/>
+    </radialGradient>
+    <linearGradient id="wave-back" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#e8f0fe" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#d3e3fd" stop-opacity=".95"/>
+    </linearGradient>
+    <linearGradient id="wave-front" x1=".15" y1="0" x2=".92" y2="1">
+      <stop stop-color="#d3e3fd" stop-opacity=".78"/>
+      <stop offset=".58" stop-color="#c2e7ff" stop-opacity=".54"/>
+      <stop offset="1" stop-color="#a8c7fa" stop-opacity=".46"/>
+    </linearGradient>
+    <linearGradient id="sheet" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#ffffff" stop-opacity=".96"/>
+      <stop offset="1" stop-color="#f4f8ff" stop-opacity=".86"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#4285f4"/>
+      <stop offset="1" stop-color="#7cacf8"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="960" height="320" fill="url(#sky)"/>
+
+  <!-- Airy Material 3 concentric arcs -->
+  <circle cx="760" cy="48" r="228" stroke="#d3e3fd" stroke-width="1.5" opacity=".72"/>
+  <circle cx="760" cy="48" r="158" stroke="#c2d7fa" stroke-width="1.25" opacity=".62"/>
+  <circle cx="204" cy="288" r="168" fill="#edf3fd" opacity=".7"/>
+
+  <!-- Translucent layered sky curves -->
+  <path d="M0 242C154 206 286 150 456 178c166 27 308-64 504-98v240H0Z" fill="url(#wave-back)"/>
+  <path d="M0 282c184-26 322-86 502-52 152 29 294-22 458-84v174H0Z" fill="url(#wave-front)"/>
+
+  <!-- Elevated pure-white Workspace sheets -->
+  <g transform="translate(528 74)">
+    <rect x="6" y="10" width="218" height="134" rx="20" fill="#a8c7fa" opacity=".18"/>
+    <rect width="218" height="134" rx="20" fill="url(#sheet)" stroke="#d3e3fd" stroke-width="1.5"/>
+    <rect x="22" y="24" width="66" height="12" rx="6" fill="#d3e3fd"/>
+    <rect x="22" y="48" width="144" height="8" rx="4" fill="#e8eef5"/>
+    <rect x="22" y="66" width="112" height="8" rx="4" fill="#e8eef5"/>
+    <rect x="22" y="94" width="54" height="18" rx="9" fill="#4285f4" opacity=".88"/>
+    <rect x="86" y="94" width="44" height="18" rx="9" fill="#e8f0fe"/>
+  </g>
+
+  <g transform="translate(692 146)">
+    <rect x="4" y="8" width="186" height="106" rx="18" fill="#a8c7fa" opacity=".2"/>
+    <rect width="186" height="106" rx="18" fill="url(#sheet)" stroke="#c7dbfc" stroke-width="1.5"/>
+    <circle cx="32" cy="34" r="11" fill="#e8f0fe"/>
+    <circle cx="32" cy="34" r="5" fill="#4285f4"/>
+    <rect x="54" y="26" width="84" height="8" rx="4" fill="#d3e3fd"/>
+    <rect x="54" y="40" width="56" height="6" rx="3" fill="#e8eef5"/>
+    <rect x="22" y="66" width="142" height="18" rx="9" fill="#f1f4fa"/>
+    <rect x="28" y="72" width="62" height="6" rx="3" fill="#a8c7fa"/>
+  </g>
+
+  <!-- Restrained Google 4-colour geometric accents + Gemini star -->
+  <circle cx="446" cy="112" r="24" fill="#e8f0fe"/>
+  <circle cx="446" cy="112" r="10" fill="#4285f4" opacity=".9"/>
+  <rect x="330" y="168" width="54" height="14" rx="7" fill="#34a853" opacity=".76"/>
+  <circle cx="398" cy="175" r="7" fill="#fbbc04" opacity=".88"/>
+  <circle cx="420" cy="175" r="5" fill="#ea4335" opacity=".82"/>
+  <path d="M840 62c2 14 8 20 22 22-14 2-20 8-22 22-2-14-8-20-22-22 14-2 20-8 22-22Z" fill="url(#spark)" opacity=".88"/>
+  <circle cx="888" cy="108" r="5" fill="#34a853" opacity=".72"/>
+  <circle cx="872" cy="126" r="3.5" fill="#fbbc04" opacity=".8"/>
+</svg>

@@ -202,7 +202,7 @@
   --pb-collar: inset 0 0 0 2px var(--bg-0), inset 0 0 0 3px var(--brass-1);
 }
 
-:root:is([data-dashboard-look="quiet"], [data-dashboard-look="dusk"]) .pb-root {
+:root:is([data-dashboard-look="quiet"], [data-dashboard-look="dusk"], [data-dashboard-look="cloud"]) .pb-root {
   --pb-rail-size: 1px;
   --pb-collar: none;
   --pb-sheen: transparent;

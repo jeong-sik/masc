@@ -21,6 +21,7 @@ const pictures = {
   lodge: { name: PICTURE_NAMES.lodge, scheme: 'dark', keywords: ['심야', '오컬트', '라디오', '숲', 'occult', 'radio', 'lodge'] },
   quiet: { name: PICTURE_NAMES.quiet, scheme: 'light', keywords: ['안개', '아침', '미니멀', '앰비언트', 'minimal', 'ambient'] },
   dusk: { name: PICTURE_NAMES.dusk, scheme: 'dark', keywords: ['수면', '노을', '미니멀', '앰비언트', 'minimal', 'ambient'] },
+  cloud: { name: PICTURE_NAMES.cloud, scheme: 'light', keywords: ['구글', 'google', '머티리얼', 'material', '워크스페이스', 'workspace', '클라우드', '깔끔', 'clean', 'gemini', '화이트'] },
 } as const satisfies {
   readonly [Id in PictureId]?: {
     readonly name: typeof PICTURE_NAMES[Id]

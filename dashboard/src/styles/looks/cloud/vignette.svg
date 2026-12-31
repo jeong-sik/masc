@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 240" width="300" height="240" fill="none">
+  <defs>
+    <radialGradient id="aura" cx="52%" cy="76%" r="68%">
+      <stop stop-color="#d3e3fd" stop-opacity=".75"/>
+      <stop offset=".58" stop-color="#e8f0fe" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="arc" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#d3e3fd" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#c2e7ff" stop-opacity=".18"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#ffffff" stop-opacity=".95"/>
+      <stop offset="1" stop-color="#f4f8ff" stop-opacity=".86"/>
+    </linearGradient>
+    <linearGradient id="star" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#4285f4"/>
+      <stop offset="1" stop-color="#7cacf8"/>
+    </linearGradient>
+  </defs>
+
+  <ellipse cx="152" cy="184" rx="146" ry="104" fill="url(#aura)"/>
+
+  <!-- Concentric Material 3 sky arcs rising from bottom -->
+  <circle cx="150" cy="238" r="144" stroke="#d3e3fd" stroke-width="1.4" opacity=".75"/>
+  <circle cx="150" cy="238" r="102" fill="url(#arc)"/>
+
+  <!-- Layered translucent Material 3 rounded sheets -->
+  <g transform="translate(56 96)">
+    <rect x="4" y="6" width="142" height="92" rx="16" fill="#a8c7fa" opacity=".18"/>
+    <rect width="142" height="92" rx="16" fill="url(#card)" stroke="#d3e3fd" stroke-width="1.4"/>
+    <rect x="16" y="18" width="46" height="9" rx="4.5" fill="#d3e3fd"/>
+    <rect x="16" y="36" width="96" height="6" rx="3" fill="#e8eef5"/>
+    <rect x="16" y="49" width="74" height="6" rx="3" fill="#e8eef5"/>
+    <rect x="16" y="66" width="38" height="12" rx="6" fill="#4285f4" opacity=".82"/>
+  </g>
+
+  <g transform="translate(128 134)">
+    <rect x="3" y="5" width="124" height="76" rx="14" fill="#a8c7fa" opacity=".2"/>
+    <rect width="124" height="76" rx="14" fill="url(#card)" stroke="#c7dbfc" stroke-width="1.4"/>
+    <circle cx="24" cy="24" r="8" fill="#e8f0fe"/>
+    <circle cx="24" cy="24" r="3.5" fill="#4285f4"/>
+    <rect x="40" y="18" width="58" height="6" rx="3" fill="#d3e3fd"/>
+    <rect x="40" y="29" width="38" height="5" rx="2.5" fill="#e8eef5"/>
+    <rect x="16" y="48" width="92" height="12" rx="6" fill="#f1f4fa"/>
+    <rect x="21" y="52" width="40" height="4" rx="2" fill="#a8c7fa"/>
+  </g>
+
+  <!-- Minimal 4-colour Google dot motif + Gemini sparkle -->
+  <circle cx="88" cy="64" r="6" fill="#4285f4" opacity=".88"/>
+  <circle cx="107" cy="64" r="4.5" fill="#ea4335" opacity=".8"/>
+  <circle cx="123" cy="64" r="4.5" fill="#fbbc04" opacity=".86"/>
+  <circle cx="139" cy="64" r="4.5" fill="#34a853" opacity=".8"/>
+  <path d="M214 54c1.5 10 6 14.5 16 16-10 1.5-14.5 6-16 16-1.5-10-6-14.5-16-16 10-1.5 14.5-6 16-16Z" fill="url(#star)" opacity=".88"/>
+</svg>

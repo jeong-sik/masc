@@ -14,6 +14,7 @@ export const PICTURE_NAMES = {
   lodge: { ko: '심야극장', en: 'Midnight Lodge' },
   quiet: { ko: '여백', en: 'Still landscape' },
   dusk: { ko: '잔광', en: 'Afterglow' },
+  cloud: { ko: '클라우드', en: 'Cloud' },
 } as const
 
 export type PictureId = keyof typeof PICTURE_NAMES

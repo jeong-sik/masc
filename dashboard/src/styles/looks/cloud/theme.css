@@ -1,0 +1,211 @@
+/* Crisp white Material 3 sheets over cool mist. Google Blue holds actions,
+   pills, and focus, with a whisper of four-colour geometry in the chrome. */
+:root[data-dashboard-look="cloud"] {
+  --theme-accent: oklch(0.487 0.197 261);
+  --bg-0: oklch(0.985 0.004 256);
+  --bg-1: oklch(1.000 0.000 256);
+  --bg-2: oklch(0.967 0.008 256);
+  --bg-3: oklch(0.946 0.011 256);
+  --bg-4: oklch(0.916 0.013 256);
+  --line-1: oklch(0.892 0.006 256);
+  --line-2: oklch(0.816 0.008 256);
+  --line-3: oklch(0.566 0.008 256);
+  --fg-1: oklch(0.239 0.003 256);
+  --fg-2: oklch(0.395 0.005 256);
+  --fg-3: oklch(0.478 0.009 256);
+  --fg-4: oklch(0.556 0.008 256);
+  --cta-bg: oklch(0.487 0.197 261);
+  --cta-bg-hover: oklch(0.409 0.169 261);
+  --cta-fg: oklch(1.000 0.000 256);
+  --ok: oklch(0.488 0.132 148);
+  --ok-fg: oklch(0.418 0.120 148);
+  --warn: oklch(0.525 0.145 65);
+  --warn-fg: oklch(0.432 0.128 64);
+  --err: oklch(0.495 0.189 26);
+  --err-fg: oklch(0.422 0.172 26);
+  --info: oklch(0.487 0.197 261);
+  --info-fg: oklch(0.422 0.172 261);
+  --stalled: oklch(0.455 0.175 303);
+  --stalled-fg: oklch(0.398 0.158 303);
+  --idle: oklch(0.488 0.009 256);
+  --idle-fg: oklch(0.435 0.009 256);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --card-radius: 16px;
+  --field-radius: 12px;
+  --chip-radius: 8px;
+  --button-radius: var(--radius-pill);
+  --card-bg: var(--bg-1);
+  --card-bg-quiet: var(--bg-2);
+  --card-bg-raised: color-mix(in oklab, var(--focus) 8%, var(--bg-1));
+  --card-border: var(--line-quiet);
+  --field-border: var(--line-2);
+  --input-edge-border: var(--line-3);
+  --button-ghost-border: transparent;
+  --dialog-panel-border: var(--line-1);
+
+  --scroll-shadow: oklch(0.25 0.02 256 / 0.10);
+  --shadow-1: 0 1px 2px oklch(0.25 0.02 256 / 0.08), 0 1px 3px 1px oklch(0.25 0.02 256 / 0.04);
+  --shadow-2: 0 1px 2px oklch(0.25 0.02 256 / 0.10), 0 4px 12px 2px oklch(0.25 0.02 256 / 0.08);
+  --shadow-3: 0 2px 6px oklch(0.25 0.02 256 / 0.10), 0 12px 28px 4px oklch(0.25 0.02 256 / 0.12);
+
+  --look-heading: var(--font-sans);
+  --look-paper: linear-gradient(180deg, oklch(1 0 256 / 0.55), transparent 28%);
+  --look-panel: linear-gradient(180deg, oklch(1 0 256 / 0.35), oklch(0.985 0.004 256 / 0.14));
+  --look-active: linear-gradient(180deg, color-mix(in oklab, var(--focus) 15%, var(--bg-1)), color-mix(in oklab, var(--focus) 19%, var(--bg-1)));
+  --look-rule: linear-gradient(90deg,
+    oklch(0.574 0.195 258 / 0.85) 0 12%,
+    oklch(0.585 0.212 28 / 0.80) 12% 18%,
+    oklch(0.820 0.168 85 / 0.85) 18% 24%,
+    oklch(0.585 0.155 148 / 0.80) 24% 30%,
+    var(--line-1) 30% 100%);
+  --look-shadow: 0 1px 2px oklch(0.25 0.02 256 / 0.08), 0 1px 3px 1px oklch(0.25 0.02 256 / 0.04);
+}
+
+:root[data-dashboard-look="cloud"][data-accent="brass"] {
+  --brass-2: oklch(0.409 0.169 261);
+  --brass-3: oklch(0.335 0.130 261);
+  --focus: oklch(0.548 0.198 259);
+}
+
+:root[data-dashboard-look="cloud"] .ap-brand-mark {
+  color: var(--cta-bg);
+  border-radius: var(--radius-circle);
+  border-color: transparent;
+  background:
+    radial-gradient(closest-side, var(--bg-1) 80%, transparent 82%),
+    conic-gradient(
+      from -45deg,
+      oklch(0.574 0.195 258) 0 32%,
+      oklch(0.585 0.155 148) 32% 58%,
+      oklch(0.820 0.168 85) 58% 76%,
+      oklch(0.585 0.212 28) 76% 100%
+    );
+  box-shadow: none;
+  font-family: var(--look-heading);
+  font-weight: 700;
+}
+
+:root[data-dashboard-look="cloud"] .ap-brand-name {
+  font-family: var(--look-heading);
+  font-weight: 600;
+  letter-spacing: var(--track-heading);
+}
+
+/* Material 3 navigation rail pill. Expanded rows gain generous inset; collapsed
+   rail keeps shell.css's centered 40px icon pill untouched. */
+:root[data-dashboard-look="cloud"] .ap-rail-item {
+  border-radius: var(--radius-pill);
+}
+
+:root[data-dashboard-look="cloud"] .ap-rail:not([data-expanded="false"]) .ap-rail-item {
+  padding-inline: var(--sp-3);
+}
+
+:root[data-dashboard-look="cloud"][data-accent="brass"]:not([data-local-palette])
+  .ap-shell:not([data-window-focused="false"])
+  .ap-rail .ap-rail-item.is-active {
+  color: var(--brass-3);
+}
+
+:root[data-dashboard-look="cloud"]
+  .ap-shell:not([data-window-focused="false"])
+  .ap-rail .ap-rail-item.is-active .ap-rail-icon {
+  color: var(--brass-1);
+}
+
+/* Material 3 primary sub-tabs: transparent surface, accent ink, crisp 3px indicator bar. */
+:root[data-dashboard-look="cloud"] .ap-subtab {
+  border-radius: var(--radius-md);
+}
+
+:root[data-dashboard-look="cloud"] .ap-subtab.is-active {
+  position: relative;
+}
+
+:root[data-dashboard-look="cloud"]
+  .ap-shell:not([data-window-focused="false"])
+  :is(.ap-subtabs, .ap-mobile-subtabs) .ap-subtab.is-active {
+  background: transparent;
+  background-image: none;
+  color: var(--brass-1);
+}
+
+:root[data-dashboard-look="cloud"]
+  .ap-shell:not([data-window-focused="false"])
+  :is(.ap-subtabs, .ap-mobile-subtabs) .ap-subtab.is-active:hover {
+  background: var(--bg-3);
+}
+
+:root[data-dashboard-look="cloud"] .ap-subtab.is-active:not(:focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset-inline: var(--sp-3);
+  bottom: 0;
+  height: 3px;
+  border-radius: var(--radius-pill) var(--radius-pill) 0 0;
+  background: var(--brass-1);
+  pointer-events: none;
+}
+
+:root[data-dashboard-look="cloud"]
+  .ap-shell[data-window-focused="false"]
+  .ap-subtab.is-active:not(:focus-visible)::after {
+  background: var(--line-3);
+}
+
+/* Material 3 mobile bottom navigation pill without inset border noise. */
+:root[data-dashboard-look="cloud"] .ap-mobile-tab {
+  border-radius: var(--radius-pill);
+}
+
+:root[data-dashboard-look="cloud"]
+  .ap-shell:not([data-window-focused="false"])
+  .ap-mobile-bar .ap-mobile-tab.is-active {
+  box-shadow: none;
+}
+
+:root[data-dashboard-look="cloud"][data-accent="brass"]:not([data-local-palette])
+  .ap-shell:not([data-window-focused="false"])
+  .ap-mobile-bar .ap-mobile-tab.is-active {
+  color: var(--brass-3);
+}
+
+:root[data-dashboard-look="cloud"]
+  .ap-shell:not([data-window-focused="false"])
+  .ap-mobile-bar .ap-mobile-tab.is-active .ap-icon {
+  color: var(--brass-1);
+}
+
+:root[data-dashboard-look="cloud"] .btn-primary:not(.ap-danger-solid, :disabled, :focus-visible):hover {
+  box-shadow: var(--shadow-1);
+}
+
+:root[data-dashboard-look="cloud"] .ap-seg,
+:root[data-dashboard-look="cloud"] .ap-seg-btn {
+  border-radius: var(--radius-pill);
+}
+
+:root[data-dashboard-look="cloud"] .ap-seg-btn[aria-checked="true"] {
+  background: var(--selection-bg);
+}
+
+:root[data-dashboard-look="cloud"] .ap-seg-btn[aria-checked="true"]:not(:focus-visible) {
+  box-shadow: none;
+}
+
+:root[data-dashboard-look="cloud"] :is(.ap-popover, .pm-popover) {
+  --scroll-bg: var(--bg-1);
+  --look-shadow: var(--shadow-2);
+  background-color: var(--bg-1);
+  box-shadow: var(--shadow-2);
+}
+
+:root[data-dashboard-look="cloud"] :is(.dl-gallery, .ap-cmdk-dialog, .ap-more-sheet) {
+  --look-shadow: var(--shadow-3);
+  background-color: var(--bg-1);
+  box-shadow: var(--shadow-3);
+}

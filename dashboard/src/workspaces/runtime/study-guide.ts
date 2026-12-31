@@ -63,6 +63,14 @@ function scene(look: PictureId) {
     case 'dusk': return html`
       <path fill="var(--warn-fg)" stroke="none" d="M29 12a17 17 0 1 0 6 29Q13 34 29 12" />
       <path fill="var(--fg-1)" stroke="none" d="m76 9 3 8 8 3-8 3-3 8-3-8-8-3 8-3zm10 27 2 5 5 2-5 2-2 5-2-5-5-2 5-2z" />`
+    case 'cloud': return html`
+      <path stroke="var(--focus)" strokeWidth="2.5" opacity=".45" d="M8 58a40 40 0 0 1 80 0" />
+      <rect x="6" y="42" width="22" height="14" rx="7" fill="var(--bg-2)" stroke="var(--focus)" strokeWidth="2" />
+      <rect x="68" y="42" width="22" height="14" rx="7" fill="var(--bg-2)" stroke="var(--focus)" strokeWidth="2" />
+      <circle cx="17" cy="24" r="5" fill="var(--focus)" stroke="none" />
+      <circle cx="80" cy="26" r="4" fill="var(--ok-fg)" stroke="none" />
+      <circle cx="72" cy="14" r="3.5" fill="var(--warn-fg)" stroke="none" />
+      <circle cx="26" cy="13" r="3" fill="var(--err-fg)" stroke="none" />`
   }
 }
 

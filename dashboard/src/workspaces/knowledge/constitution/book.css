@@ -341,6 +341,12 @@
   --cb-grain: linear-gradient(0deg, oklch(76% .106 32 / .1), transparent 37%);
 }
 .cb-root[data-illustration="dusk"] .cb-landscape { border-radius: 50%; }
+.cb-root[data-illustration="cloud"] {
+  --cb-binding: oklch(0.487 0.197 261);
+  --cb-face: var(--font-sans);
+  --cb-inlay: linear-gradient(90deg, oklch(0.574 0.195 258) 0 38%, oklch(0.585 0.212 28) 38% 58%, oklch(0.820 0.168 85) 58% 78%, oklch(0.585 0.155 148) 78%);
+}
+.cb-root[data-illustration="cloud"] .cb-paper::after { border: none; }
 
 /* Each printed side travels only as far as the binding. Hold it edge-on
    for the other half of the turn so its ink can never face us backwards.

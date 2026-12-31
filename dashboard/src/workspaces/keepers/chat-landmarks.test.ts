@@ -40,7 +40,7 @@ describe('destinations within the visible conversation', () => {
       { deliveryState: 'Streaming' },
     ])
     const targets: readonly [PictureId, number][] = [
-      ['glass', 0], ['news', 1], ['metro', 2], ['lodge', 3], ['ink', 4], ['dusk', 5], ['quiet', 5],
+      ['glass', 0], ['news', 1], ['metro', 2], ['lodge', 3], ['ink', 4], ['dusk', 5], ['quiet', 5], ['cloud', 5],
     ]
     for (const [id, index] of targets) {
       expect(chat.items[index]).toBeDefined()

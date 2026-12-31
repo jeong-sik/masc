@@ -121,12 +121,14 @@ function gqlGoal(opts: {
     priority: number
     lifecycle: { __typename: string; assigneeName?: string | null }
   }[]
+  archivedTasks?: number
   pendingApprovalCount?: number
   activity?: Record<string, unknown>
   verification?: Record<string, unknown>
   measurement?: Record<string, unknown>
 }) {
   const linkedTasks = opts.linkedTasks ?? []
+  const archived = opts.archivedTasks ?? 0
   const criterionRevision = opts.criterionRevision ?? `rev-${opts.id}`
   return {
     id: btoa(`Goal:${opts.id}`),
@@ -148,7 +150,7 @@ function gqlGoal(opts: {
       goalId: opts.id,
       completion: { __typename: 'GoalCompletionIdle', idle: true },
     },
-    linkedTaskSummary: { total: linkedTasks.length },
+    linkedTaskSummary: { total: linkedTasks.length + archived, archived },
     tasks: linkedTasks.map((t) => ({ id: btoa(`Task:${t.taskId}`), ...t })),
     pendingApprovalCount: opts.pendingApprovalCount ?? 0,
     activity: opts.activity ?? {
@@ -5901,6 +5903,39 @@ describe('workspaces/work', () => {
     expect(find.textContent?.replace(/\s+/g, ' ').trim()).toBe('「fix a/b」를 Task ID로 보관함까지 찾기')
     find.click()
     expect(onNavigate).toHaveBeenCalledWith('/work/tasks/fix%20a%2Fb')
+  })
+
+  it('Goals counts the archived Tasks of a goal and still reads its Task list as whole', async () => {
+    const goal = gqlGoal({
+      id: 'goal-archived',
+      title: 'Goal with archived Tasks',
+      linkedTasks: [
+        { taskId: 'task-open', title: 'Open task', priority: 1, lifecycle: { __typename: 'TaskTodo' } },
+      ],
+      archivedTasks: 3,
+    })
+    let answer = goal
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isGoalsVerificationRead(url, init)) return gqlVerificationRequests()
+      if (url.startsWith('/graphql')) return gqlGoals([answer])
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" entityId="goal-archived" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    await flushUi(4)
+    const linked = () => within(container).getByRole('region', { name: '연결된 Task' })
+    expect(within(linked()).getByRole('heading').textContent).toContain('(4)')
+    expect(linked().querySelectorAll('.wk-linked-row')).toHaveLength(1)
+    expect(linked().querySelector('[role="status"]')).toBeNull()
+
+    // One Task is neither in the list nor counted as archived: the list is not whole.
+    answer = { ...goal, linkedTaskSummary: { total: 5, archived: 3 } }
+    await rereadScreen()
+    expect(linked().querySelector('[role="status"]')).not.toBeNull()
   })
 
   it('Goals says a linked goal is not in the list, and shows no other goal in its place', async () => {

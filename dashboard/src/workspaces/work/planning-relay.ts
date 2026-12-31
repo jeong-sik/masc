@@ -12,6 +12,7 @@ import type { GoalsTabCriterion_criterion$key } from '../../__generated__/GoalsT
 import type { GoalsTabMeasure_measure$key } from '../../__generated__/GoalsTabMeasure_measure.graphql'
 import type { GoalsTabProofVerdict_verdict$key } from '../../__generated__/GoalsTabProofVerdict_verdict.graphql'
 import { goalMeasureText, type GoalMeasure } from '../../api/goal-measure'
+import { observedAbsent, observedValue, type Observed } from '../../core/resource-cache'
 import type {
   GoalConfirmationTiming,
   GoalProof,
@@ -427,6 +428,7 @@ export function mapRelayGoalToItem(row: RelayGoalFullShape): GoalItem {
     lastReviewNote: row.lastReviewNote ?? null,
     verification: mapRelayVerification(row.verification),
     linkedTaskCount: { kind: 'absent' },
+    archivedTaskCount: { kind: 'absent' },
     linkedTasks: [],
     pendingApprovalCount: null,
     activity: { kind: 'unknown' },
@@ -520,10 +522,14 @@ export interface RelayGoalTaskShape {
 }
 
 export interface RelayGoalWorkFieldsShape {
-  readonly linkedTaskSummary: { readonly total: number }
+  readonly linkedTaskSummary: { readonly total: number; readonly archived: number }
   readonly tasks: readonly RelayGoalTaskShape[]
   readonly pendingApprovalCount: number
   readonly activity: RelayGoalActivityShape
+}
+
+function observedTaskCount(count: number): Observed<number> {
+  return Number.isSafeInteger(count) && count >= 0 ? observedValue(count) : observedAbsent()
 }
 
 export function mapRelayWorkGoalToItem(
@@ -545,19 +551,10 @@ export function mapRelayWorkGoalToItem(
     Number.isSafeInteger(work.pendingApprovalCount) && work.pendingApprovalCount >= 0
       ? work.pendingApprovalCount
       : null
-  const linkedTaskTotal = work.linkedTaskSummary.total
-  const linkedTaskCount: GoalItem['linkedTaskCount'] =
-    Number.isSafeInteger(linkedTaskTotal) && linkedTaskTotal >= 0
-      ? {
-          kind: 'value',
-          data: linkedTaskTotal,
-          stale: false,
-          updatedAt: Date.now(),
-        }
-      : { kind: 'absent' }
   return {
     ...base,
-    linkedTaskCount,
+    linkedTaskCount: observedTaskCount(work.linkedTaskSummary.total),
+    archivedTaskCount: observedTaskCount(work.linkedTaskSummary.archived),
     linkedTasks,
     pendingApprovalCount,
     activity: mapRelayGoalActivity(work.activity),

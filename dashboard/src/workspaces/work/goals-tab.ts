@@ -150,6 +150,7 @@ const goalsTabWorkGoalFragment = graphql`
   fragment GoalsTabWorkGoal_goal on Goal @inline {
     linkedTaskSummary {
       total
+      archived
     }
     tasks {
       id
@@ -264,7 +265,8 @@ function goalListFromAnswer(answer: GoalsAnswer): Result<GoalListRead, ApiError>
         const goals = rows.map((row) => row.goal)
         const incompleteTaskLinks = new Set(
           goals
-            .filter((g) => g.linkedTaskCount.kind !== 'value' || g.linkedTaskCount.data !== g.linkedTasks.length)
+            .filter((g) => g.linkedTaskCount.kind !== 'value' || g.archivedTaskCount.kind !== 'value'
+              || g.linkedTaskCount.data !== g.linkedTasks.length + g.archivedTaskCount.data)
             .map((g) => g.id),
         )
         return ok({ goals, rejectedCount: 0, incompleteTaskLinks, detailRefs: detailRefsOf(rows) })
@@ -1229,7 +1231,7 @@ export function GoalsTab(props: GoalsTabProps) {
 
           <section className="wk-section" aria-label="연결된 Task">
             <div className="wk-section-head">
-              <h3 className="wk-section-title">연결된 Task (${taskLinksIncomplete || !goalsCurrent ? '—' : selectedGoal.linkedTasks.length})</h3>
+              <h3 className="wk-section-title">연결된 Task (${taskLinksIncomplete || !goalsCurrent ? '—' : formatObserved(selectedGoal.linkedTaskCount)})</h3>
               <button
                 type="button"
                 className="btn-ghost"
@@ -1241,8 +1243,12 @@ export function GoalsTab(props: GoalsTabProps) {
             ${taskLinksIncomplete && html`
               <div className="wk-notice wk-notice--warn" role="status">연결된 Task 목록을 모두 확인하지 못했습니다.</div>
             `}
+            ${selectedGoal.archivedTaskCount.kind === 'value' && selectedGoal.archivedTaskCount.data > 0 && html`
+              <div className="wk-muted-sm">끝난 뒤 보관한 Task ${selectedGoal.archivedTaskCount.data}개는 이 목록에 없습니다.</div>
+            `}
             ${selectedGoal.linkedTasks.length === 0
-              ? !taskLinksIncomplete && goalsCurrent && html`<span className="dtable-absent">연결된 Task가 없습니다.</span>`
+              ? !taskLinksIncomplete && goalsCurrent && selectedGoal.linkedTaskCount.kind === 'value'
+                && selectedGoal.linkedTaskCount.data === 0 && html`<span className="dtable-absent">연결된 Task가 없습니다.</span>`
               : html`
                   <div className="wk-stack-1">
                     ${selectedGoal.linkedTasks.map((t) => html`

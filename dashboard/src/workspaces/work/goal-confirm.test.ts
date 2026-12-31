@@ -80,7 +80,7 @@ function goal(goalId: string, phase: Phase, completion: Fixture) {
     pushedToOperator: null,
     criterionReview: { __typename: 'GoalCriterionReviewUnchecked', unchecked: true },
     verification: { __typename: 'GoalVerificationRecord', goalId, completion },
-    linkedTaskSummary: { total: 0 },
+    linkedTaskSummary: { total: 0, archived: 0 },
     tasks: [],
     pendingApprovalCount: 0,
     activity: { __typename: 'GoalActivityUnavailable', unavailable: true, detail: 'No activity' },

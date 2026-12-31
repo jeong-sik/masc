@@ -274,7 +274,11 @@ export interface GoalItem {
   readonly criterionVerdict: GoalCriterionVerdict
   readonly lastReviewNote: string | null
   readonly verification: GoalProof | null
+  /** Every linked Task, in the backlog or in the archive. */
   readonly linkedTaskCount: Observed<number>
+  /** The linked Tasks that the server moved to the archive after they ended. */
+  readonly archivedTaskCount: Observed<number>
+  /** The linked Tasks in the backlog. */
   readonly linkedTasks: readonly GoalLinkedTaskRef[]
   /** Open Gate approvals linked to this goal. Null when the payload has no
    *  count (the planning fallback does not send one). */

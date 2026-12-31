@@ -871,7 +871,7 @@ let entity_graph : entity_graph_types =
                              (Graphql_node_ref.answer_each
                                 (fun (t : Masc_domain.task) ->
                                   self.eg_task.Graphql_nodes.load live t.id)
-                                (Graphql_goal_ledgers.links_for_goal table g.id).Graphql_goal_ledgers.linked_tasks)
+                                (Graphql_goal_ledgers.links_for_goal table g.id).Graphql_goal_ledgers.backlog_tasks)
                              (fun tasks ->
                                Result.map (fun () -> tasks)
                                  (Graphql_request_context.consume_entity_edge_budget live

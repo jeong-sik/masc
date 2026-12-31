@@ -405,6 +405,133 @@ let test_goal_names_the_keepers_that_hold_its_tasks () =
   Alcotest.(check string) "a repeated receipt timestamp is not evidence"
     "2100-01-01T00:01:00.251Z" (activity |> member "lastActivityAt" |> to_string)
 
+(* The maintenance pass moves a finished Task to the archive days after it
+   ended. What a Goal answers about its Tasks is the same before and after. *)
+let test_archiving_a_task_changes_no_goal_answer () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let goal_id = "goal-kept" in
+  let measure =
+    Goal_measure.done_when
+      ~condition:(ok_or_fail "cond" (Goal_measure.make_label "Its Tasks are counted"))
+  in
+  (match
+     Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "tester")
+       ~id:goal_id ~title:"Kept Goal" ~measure ~procedure:"Count its Tasks" ~priority:1 ()
+   with
+  | Ok _ -> ()
+  | Error err -> Alcotest.fail (Goal_store.write_error_to_string err));
+  let builder = "builder" in
+  let meta =
+    ok_or_fail "Keeper meta"
+      (Masc_test_deps.meta_of_json_fixture (`Assoc [ ("name", `String builder) ]))
+  in
+  ok_or_fail "Keeper snapshot" (Masc.Keeper_meta_store.replace_snapshot config meta);
+  let add title =
+    match
+      Workspace.add_task_with_result config ~goal_id ~title ~description:"" ~priority:1
+    with
+    | Ok task -> task.task_id
+    | Error err -> Alcotest.fail (Workspace.add_task_error_to_string err)
+  in
+  let finished = add "Finished" and dropped = add "Dropped" and waiting = add "Waiting" in
+  let ended = "2020-01-01T00:00:00Z" in
+  (Workspace_backlog.read_backlog config).tasks
+  |> List.map (fun (task : Masc_domain.task) ->
+    if String.equal task.id finished then
+      { task with
+        created_at = ended
+      ; task_status =
+          Masc_domain.Done { assignee = builder; completed_at = ended; notes = None }
+      }
+    else if String.equal task.id dropped then
+      { task with
+        created_at = ended
+      ; task_status =
+          Masc_domain.Cancelled
+            { cancelled_by = builder; cancelled_at = ended; reason = None }
+      }
+    else task)
+  |> write_test_tasks config;
+  (* The Keeper is busy with something else long after it finished the Task. *)
+  let decisions = Masc.Keeper_types_support.keeper_decision_log_path config builder in
+  Fs_compat.mkdir_p (Filename.dirname decisions);
+  write_raw decisions {|{"ts_unix":4102444800.0,"turn_id":7}
+|};
+  let open Yojson.Safe.Util in
+  let read_goals () =
+    exec_ok ~config
+      {|{ goals { __typename
+            ... on GoalsSnapshot { goals {
+              linkedTaskSummary { total done awaitingVerification archived }
+              tasks { taskId }
+              linkedKeeperNames
+              activity { __typename ... on GoalActivityObserved { source lastActivityAt } } } }
+            ... on GoalTaskLinksUnavailable { detail goals { goalId } } } }|}
+    |> member "data" |> member "goals"
+  in
+  let read_goal () = read_goals () |> member "goals" |> to_list |> List.hd in
+  let summary row field = row |> member "linkedTaskSummary" |> member field |> to_int in
+  let listed row =
+    row |> member "tasks" |> to_list
+    |> List.map (fun task -> task |> member "taskId" |> to_string)
+    |> List.sort String.compare
+  in
+  let check_answers label row =
+    List.iter
+      (fun (field, expected) ->
+        Alcotest.(check int) (label ^ ": " ^ field) expected (summary row field))
+      [ ("total", 3); ("done", 1); ("awaitingVerification", 0) ];
+    Alcotest.(check (list string)) (label ^ ": its Keepers") [ builder ]
+      (row |> member "linkedKeeperNames" |> to_list |> List.map to_string)
+  in
+  let before = read_goal () in
+  check_answers "before" before;
+  Alcotest.(check int) "nothing is archived yet" 0 (summary before "archived");
+  Alcotest.(check (list string)) "all are listed"
+    (List.sort String.compare [ finished; dropped; waiting ]) (listed before);
+  Alcotest.(check bool) "a Keeper that owes no work gives no activity" false
+    (String.equal "2100-01-01T00:00:00Z"
+       (before |> member "activity" |> member "lastActivityAt" |> to_string));
+  ignore (Workspace.archive_terminal_tasks config ~days:1 ());
+  let after = read_goal () in
+  check_answers "after" after;
+  Alcotest.(check int) "the two that ended are archived" 2 (summary after "archived");
+  Alcotest.(check (list string)) "the backlog lists the rest" [ waiting ] (listed after);
+  Alcotest.(check bool) "the activity is the same" true
+    (Yojson.Safe.equal (before |> member "activity") (after |> member "activity"));
+  (* A link that names no Task adds none. *)
+  let links_path = Workspace_goal_index.goal_task_links_path config in
+  (match Yojson.Safe.from_file links_path with
+   | `Assoc fields ->
+     let with_unknown = function
+       | `Assoc row ->
+         `Assoc
+           (List.map
+              (function
+                | "task_ids", `List ids -> "task_ids", `List (`String "task-999" :: ids)
+                | field -> field)
+              row)
+       | other -> other
+     in
+     write_raw links_path
+       (Yojson.Safe.to_string
+          (`Assoc
+             (List.map
+                (function
+                  | "links", `List rows -> "links", `List (List.map with_unknown rows)
+                  | field -> field)
+                fields)))
+   | _ -> Alcotest.fail "the link registry is not an object");
+  check_answers "with a link to no Task" (read_goal ());
+  (* An archive that cannot be read is not an archive without the Tasks. *)
+  write_raw (Workspace_utils_paths_backend.archive_path config) "{not json";
+  let unread = read_goals () in
+  Alcotest.(check string) "the counts are not known" "GoalTaskLinksUnavailable"
+    (unread |> member "__typename" |> to_string);
+  Alcotest.(check (list string)) "the Goal is still there" [ goal_id ]
+    (unread |> member "goals" |> to_list
+     |> List.map (fun goal -> goal |> member "goalId" |> to_string))
+
 (* 9. Corrupt primary goal_task_links.json yields GoalTaskLinksUnavailable while
       still returning core Goal rows in the same single GraphQL response. *)
 let test_goals_task_links_unavailable_preserves_goals () =
@@ -1178,6 +1305,8 @@ let suites =
             test_goals_snapshot_and_linked_tasks
       ; test_case "a Goal names the Keepers that hold its tasks" `Quick
             test_goal_names_the_keepers_that_hold_its_tasks
+      ; test_case "archiving a Task changes no answer of its Goal" `Quick
+            test_archiving_a_task_changes_no_goal_answer
       ; test_case "corrupt task links returns GoalTaskLinksUnavailable with core goals"
             `Quick test_goals_task_links_unavailable_preserves_goals
       ; test_case "corrupt goals.json returns GoalStoreUnavailable on Query.goals"

@@ -522,6 +522,9 @@ let goal_verification_result_typ :
 
 let goal_linked_task_summary_typ =
   Schema.obj "GoalLinkedTaskSummary"
+    ~doc:
+      "Every Task linked to the Goal, in the backlog or in the archive. The \
+       Goal's tasks lists the ones in the backlog, and archived counts the rest."
     ~fields:
       [ Schema.field "total"
           ~typ:(Schema.non_null Schema.int)
@@ -536,6 +539,10 @@ let goal_linked_task_summary_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (s : Graphql_goal_ledgers.goal_linked_task_summary_view) ->
             s.Graphql_goal_ledgers.awaiting_verification)
+      ; Schema.field "archived"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Graphql_goal_ledgers.goal_linked_task_summary_view) -> s.Graphql_goal_ledgers.archived)
       ]
 
 let goal_activity_source_typ =

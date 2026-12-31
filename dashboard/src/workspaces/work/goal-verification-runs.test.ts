@@ -113,7 +113,7 @@ function goal(id: string, parts: { readonly verification?: Fixture }): Fixture {
       goalId: id,
       completion: { __typename: 'GoalCompletionIdle', idle: true },
     },
-    linkedTaskSummary: { total: 0 },
+    linkedTaskSummary: { total: 0, archived: 0 },
     tasks: [],
     pendingApprovalCount: 0,
     activity: {

@@ -42,7 +42,7 @@ const relayCoreGoal: RelayGoalFullShape = {
 
 function mapWorkGoal(overrides: Partial<RelayGoalWorkFieldsShape> = {}) {
   return mapRelayWorkGoalToItem(relayCoreGoal, {
-    linkedTaskSummary: { total: 0 },
+    linkedTaskSummary: { total: 0, archived: 0 },
     tasks: [],
     pendingApprovalCount: 0,
     activity: {
@@ -110,7 +110,10 @@ describe('Work › Relay Goals fields', () => {
     ).toEqual({ kind: 'unknown' })
     expect(mapWorkGoal({ pendingApprovalCount: -1 }).pendingApprovalCount).toBeNull()
     expect(mapWorkGoal({ pendingApprovalCount: 0 }).pendingApprovalCount).toBe(0)
-    expect(mapWorkGoal({ linkedTaskSummary: { total: -1 } }).linkedTaskCount).toEqual({
+    expect(mapWorkGoal({ linkedTaskSummary: { total: -1, archived: 0 } }).linkedTaskCount).toEqual({
+      kind: 'absent',
+    })
+    expect(mapWorkGoal({ linkedTaskSummary: { total: 0, archived: -1 } }).archivedTaskCount).toEqual({
       kind: 'absent',
     })
   })

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<35967e74d90ca82b585dd85121466d46>>
+ * @generated SignedSource<<49598a695654e73054607c0c68971375>>
  * @lightSyntaxTransform
  */
 
@@ -26,6 +26,7 @@ export type GoalsTabWorkGoal_goal$data = {
     readonly __typename: "%other";
   };
   readonly linkedTaskSummary: {
+    readonly archived: number;
     readonly total: number;
   };
   readonly pendingApprovalCount: number;
@@ -64,6 +65,6 @@ const node: ReaderInlineDataFragment = {
   "name": "GoalsTabWorkGoal_goal"
 };
 
-(node as any).hash = "27dc48517114e6a251fa6a5ce701a0d4";
+(node as any).hash = "c94f2cb63442e152d34c0d7eba42cdca";
 
 export default node;

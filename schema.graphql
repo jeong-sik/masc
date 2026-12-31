@@ -1966,6 +1966,7 @@ type GoalLinkedTaskSummary {
   total: Int!
   done: Int!
   awaitingVerification: Int!
+  archived: Int!
 }
 
 union GoalMeasure = GoalCountMeasure | GoalDoneWhenMeasure | GoalQuantityMeasure

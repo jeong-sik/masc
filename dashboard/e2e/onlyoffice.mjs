@@ -23,7 +23,8 @@ export const docker = (...args) => execFileSync('docker', args, { encoding: 'utf
 export function startEditor(secret, ...settings) {
   const id = docker('run', '--detach', '--memory', '4g', '--publish', '127.0.0.1::80', '--add-host', 'masc.internal:host-gateway',
     '--env', `JWT_SECRET=${secret}`, '--env', 'PLUGINS_ENABLED=false', '--env', 'ALLOW_PRIVATE_IP_ADDRESS=true',
-    '--volume', `${ours}/masc.html:/var/www/onlyoffice/documentserver${HOST_PAGE}:ro`, ...settings, image)
+    '--volume', `${ours}/masc.html:/var/www/onlyoffice/documentserver${HOST_PAGE}:ro`,
+    '--volume', `${ours}/start.sh:/start.sh:ro`, ...settings, '--entrypoint', 'bash', image, '/start.sh')
   try {
     return { id, where: `http://${docker('port', id, '80/tcp').split('\n')[0]}` }
   } catch (error) {
@@ -42,6 +43,9 @@ export async function until(what, limit, ready) {
 
 export const editorStarts = ({ where }) => until('an editor to start', START_MS,
   () => fetch(`${where}/healthcheck`).then(async answer => (await answer.text()) === 'true', () => false))
+
+/** Another number later means that the editor restarted, which drops what is open in it. */
+export const serverProcess = ({ id }) => docker('exec', id, 'supervisorctl', 'pid', 'ds:docservice')
 
 /** masc and the editor sign what they tell each other with one secret. */
 export function signer(secret) {

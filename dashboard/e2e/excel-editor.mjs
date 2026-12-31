@@ -12,7 +12,7 @@ import { createServer } from 'node:http'
 import { basename, extname, resolve } from 'node:path'
 import * as playwright from 'playwright'
 import {
-  compared, docker, editorStarts, fetchFrom, HOST_PAGE, MASC_SETTINGS, OPEN_MS, SAVE_MS, report, signer, spreadsheet, startEditor, typeOneInZ1, until,
+  compared, docker, editorStarts, fetchFrom, HOST_PAGE, MASC_SETTINGS, OPEN_MS, SAVE_MS, report, serverProcess, signer, spreadsheet, startEditor, typeOneInZ1, until,
 } from './onlyoffice.mjs'
 
 const LOOK_MS = 2_000
@@ -154,6 +154,7 @@ async function edit(view, workbook) {
 let browser, view
 try {
   await Promise.all((free ? [closed, free] : [closed]).map(editorStarts))
+  const serving = serverProcess(closed)
   browser = await playwright.chromium.launch({ channel: 'chrome' })
   view = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   if (reference) {
@@ -173,6 +174,7 @@ try {
     readNothing()
     console.log('a forged configuration asks for nothing')
   }
+  assert.equal(serverProcess(closed), serving, 'the editor served every edit without a restart')
 } catch (error) {
   await view?.screenshot({ path: `${folder}/failed.png` })
   console.error('the frame said', JSON.stringify(await view?.evaluate(() => window.said)), 'and asked outside', [...outside])

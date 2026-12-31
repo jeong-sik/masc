@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { basename, extname, join, resolve } from 'node:path'
 import * as playwright from 'playwright'
 import {
-  compared, docker, editorStarts, MASC_SETTINGS, OPEN_MS, root, SAVE_MS, START_MS, startEditor, typeOneInZ1, until,
+  compared, docker, editorStarts, MASC_SETTINGS, OPEN_MS, root, SAVE_MS, serverProcess, START_MS, startEditor, typeOneInZ1, until,
 } from './onlyoffice.mjs'
 
 const [binary, dashboard, folder, workbook] = process.argv.slice(2).map(path => resolve(path))
@@ -248,6 +248,7 @@ try {
       return fetch(`${origin}/health/ready`).then(answer => answer.status === 200, () => false)
     }),
   ])
+  const serving = serverProcess(editor)
   browser = await playwright.chromium.launch()
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'ko-KR' })
   view = await context.newPage()
@@ -263,6 +264,7 @@ try {
     await view.getByTestId('excel-editor-saved').waitFor({ timeout: SAVE_MS })
   })
   console.log(`saving and then closing with nothing more made ${copies} different copies`)
+  assert.equal(serverProcess(editor), serving, 'the editor served every edit without a restart')
 } catch (error) {
   failed = true
   await attempt('take failure screenshot', () => view?.screenshot({ path: join(folder, 'failed.png') }))

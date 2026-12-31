@@ -38,9 +38,9 @@ interface Held {
   readonly place: Point
 }
 
-export function usePinch({ stage, zoomBy }: Pick<Stand, 'stage' | 'zoomBy'>): void {
-  const latest = useRef(zoomBy)
-  latest.current = zoomBy
+export function usePinch({ stage, zoomBy, moveBy }: Pick<Stand, 'stage' | 'zoomBy' | 'moveBy'>): void {
+  const latest = useRef({ zoomBy, moveBy })
+  latest.current = { zoomBy, moveBy }
   useEffect(() => {
     const node = stage.current
     if (node === null) return
@@ -62,10 +62,7 @@ export function usePinch({ stage, zoomBy }: Pick<Stand, 'stage' | 'zoomBy'>): vo
       }
       const { left, width, height } = held.sheet.getBoundingClientRect()
       // A page that is shorter than the others sticks to its end while they go on. It lies where its pane begins.
-      const way = wayTo({ left, top: held.pane.getBoundingClientRect().top, width, height }, held.place, point)
-      node.scrollTop += way.y
-      // For a draft that stands alone, across can be which one it is.
-      if (node.dataset.free !== undefined) node.scrollLeft += way.x
+      latest.current.moveBy(wayTo({ left, top: held.pane.getBoundingClientRect().top, width, height }, held.place, point))
     }
     // The stage is scrolled when the browser has laid out the page at its new size, and before anything is drawn. Scrolled
     // right after the change, it lost a step across in Chrome, and the reason was not found.
@@ -85,7 +82,7 @@ export function usePinch({ stage, zoomBy }: Pick<Stand, 'stage' | 'zoomBy'>): vo
       const by = Math.exp(-turned / TURN)
       turned = 0
       held ??= hold()
-      if (held !== null) flushSync(() => latest.current(by))
+      if (held !== null) flushSync(() => latest.current.zoomBy(by))
     }
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) {

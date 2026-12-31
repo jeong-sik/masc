@@ -24,7 +24,7 @@ it('takes a pinch before the browser does, and leaves a wheel alone that only sc
   const grow = vi.fn()
   function Stage() {
     const stage = useRef<HTMLDivElement>(null)
-    usePinch({ stage, zoomBy: grow })
+    usePinch({ stage, zoomBy: grow, moveBy: () => undefined })
     return html`<div ref=${stage}><div className="db-pane"><div className="db-sheet" /></div></div>`
   }
   const stage = render(html`<${Stage} />`).container.firstElementChild!
@@ -62,7 +62,7 @@ it('brings back what was under the pointer at the first turn, whatever became of
     usePinch(stand)
     scale = stand.scale
     return html`
-      <div ref=${stand.stage} data-free=${stand.isFree || undefined}>
+      <div ref=${stand.stage}>
         <div className="db-pane"><div className="db-sheet" /></div>
       </div>`
   }

@@ -163,6 +163,7 @@ export async function checkDesignNear({ page, origin, size, journey, capture, de
     })
     // Fingers that go together make them smaller still.
     const whole = (await drawn.boundingBox()).width
+    await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2)
     await page.keyboard.down('ControlOrMeta')
     try {
       await page.mouse.wheel(0, 20)

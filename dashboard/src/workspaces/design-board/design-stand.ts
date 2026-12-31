@@ -118,6 +118,8 @@ export interface Stand {
   zoomOut(): void
   /** So many times as large as they are, without a step. */
   zoomBy(by: number): void
+  /** Goes on by so many pixels: down the page, and across where the stage goes every way. */
+  moveBy(way: { readonly x: number; readonly y: number }): void
   setWipe(percent: number): void
   setOpacity(percent: number): void
   swapOverlay(): void
@@ -186,8 +188,8 @@ export function useStand({ stage, count, page, tall, chosen, hasPanel }: {
   const isFree = view !== 'alone' || panning || (count === 1 && isWide(outer))
   const slot = isBeside && isLoose ? Math.max(drawnWidth, NARROWEST) : pane
   const { middle, hasSide } = groundFor(width, isBeside ? seats * slot : drawnWidth, hasPanel)
-  const bed = Math.max(width, drawnWidth)
-  const table: Row = isBeside ? rowOf({ stage: width, middle, slot, seats, count }) : { lefts: [0], slot: bed, width: bed }
+  const table: Row = isBeside ? rowOf({ stage: width, middle, slot, seats, count })
+    : { lefts: [middle - drawnWidth / 2], slot: drawnWidth, width: Math.max(width, drawnWidth) }
   /** Across, where nothing was moved. */
   const home = isBeside && isLoose ? table.width / 2 : width / 2
   const isSettled = isBeside && !isLoose && isHome
@@ -262,7 +264,7 @@ export function useStand({ stage, count, page, tall, chosen, hasPanel }: {
       setLying(was => (was.indexOf(main) < visible ? was : swapped(was, was.indexOf(main), 0)))
       goHome()
     }
-  }, [view, seats, width, isFree, zoom, slot, bed])
+  }, [view, seats, width, isFree, zoom, slot, drawnWidth])
 
   // Another frame, or the same one at another size, begins where the person was on the page.
   const top = useRef(0)
@@ -390,6 +392,15 @@ export function useStand({ stage, count, page, tall, chosen, hasPanel }: {
     zoomIn: stepZoomIn,
     zoomOut: stepZoomOut,
     zoomBy: by => resize(current => zoomBy(current, by, scales)),
+    moveBy({ x, y }) {
+      const node = stage.current
+      if (node === null) return
+      node.scrollTop += y
+      if (isFree) node.scrollLeft += x
+      // The browser tells of it with the next frame, and before that the stage can have another width.
+      top.current = node.scrollTop
+      across.current = node.scrollLeft
+    },
     setWipe,
     setOpacity,
     swapOverlay,

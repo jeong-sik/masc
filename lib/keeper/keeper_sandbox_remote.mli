@@ -709,7 +709,8 @@ val runner :
     ({!Keeper_ssh_connection}): a request takes a session slot, opens the
     connection when there is none, and is written only after the machine
     printed {!ready_line} on it. An open connection has
-    {!Keeper_ssh_connection.answers_within_sec} for that line. With a
+    {!Keeper_ssh_connection.answers_within_sec} for that line, and a pool's
+    [guest_start_timeout_sec] more, since its guest may have to boot. With a
     [deadline] the wait also ends once only the payload time and the drain
     grace are left. A request that did not get that far ends
     [Transport_failed] with [Connection_not_ready], and the lane keeps the

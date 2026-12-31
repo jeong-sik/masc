@@ -364,6 +364,19 @@ masc setup --base-path "$base" --workspace-pool status
 따른다. `--workspace-pool firecracker`로 검증과 설정 저장을 마치면 표시를 지운다.
 `network_mode = "inherit"`은 이 연결의 네트워크를 따른다.
 
+### VM이 뜨기를 기다리는 시간
+
+쉬던 VM은 Keeper의 다음 명령에서 다시 켜진다. MASC는 VM이 살아 있는 동안
+기다리고, VM이 꺼지면 바로 실패로 답한다. 켜져 있는데 끝내 답하지 않는 VM은
+120초 뒤에 포기한다. 이 시간은 `runtime.toml`에서 바꾼다.
+
+```toml
+[exec.ssh.endpoints.masc-firecracker]
+guest_start_timeout_sec = 300
+```
+
+워커에는 따로 정한 시간이 없다. MASC가 포기하면 워커가 뜨다 만 VM을 끈다.
+
 ### VM 인터넷 켜고 끄기
 
 처음에는 막혀 있다. 대시보드 **샌드박스 → Firecracker 작업 공간**의

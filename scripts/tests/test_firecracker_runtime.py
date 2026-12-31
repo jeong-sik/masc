@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 from threading import Thread
+import time
 from typing import cast
 import unittest
 import zipapp
@@ -100,6 +101,8 @@ def _fake_vmm(argv: list[str]) -> int:
         relay.bind(str(vsock))
         relay.listen()
         Thread(target=_fake_agent, args=(relay, store, args["--id"]), daemon=True).start()
+        while (store / "hold-api").exists() and (store / "active").exists():
+            time.sleep(0.02)
         listener.bind(str(api))
         listener.listen()
         listener.settimeout(0.2)
@@ -585,6 +588,41 @@ fcntl.flock = notified
         replacement = self.ensure(self.request())
         self.assertNotEqual(old["vsock"], replacement["vsock"])
         self.assertEqual(before, self.disk.stat().st_ino)
+
+    def test_giving_up_on_a_launch_ends_the_vm_that_had_not_come_up(self) -> None:
+        hold = self.store / "hold-api"
+        hold.touch()
+
+        def launched() -> int | None:
+            for record in self.store.glob("guests/*/*/guest.json"):
+                child = json.loads(record.read_text())["child"]
+                if child is not None:
+                    return child["pid"]
+            return None
+
+        with subprocess.Popen(
+            [sys.executable, "-I", "-c", _RUN, str(self.archive), str(self.store),
+             str(Path(__file__).resolve()), "ensure"],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True,
+        ) as launcher:
+            assert launcher.stdin is not None
+            launcher.stdin.write(json.dumps(self.request()))
+            launcher.stdin.close()
+            until = time.monotonic() + 10
+            while (pid := launched()) is None and time.monotonic() < until:
+                time.sleep(0.02)
+            assert pid is not None
+            vmm = os.pidfd_open(pid)
+            try:
+                launcher.terminate()
+                launcher.wait(timeout=15)
+                poller = select.poll()
+                poller.register(vmm, select.POLLIN)
+                self.assertTrue(poller.poll(0))
+            finally:
+                os.close(vmm)
+        hold.unlink()
+        self.assertTrue(self.ensure(self.request())["fresh"])
 
     def test_unreadable_identity_or_missing_volume_cannot_replace_a_guest(self) -> None:
         a = self.ensure(self.request())

@@ -520,10 +520,19 @@ default_for_new_keepers = true|}
   check bool "a pool that says nothing keeps its VMs closed" false (internet first);
   let opened = selected (pool "vm" ^ "\ninternet = true\n") in
   check bool "a pool opens its VMs only when declared" true (internet opened);
+  let guest_start (endpoint : Exec_ssh_endpoint.t) =
+    match endpoint.channel with
+    | Firecracker_pool { guest_start_timeout_sec; _ } -> guest_start_timeout_sec
+    | Shell -> fail "not a pool"
+  in
+  check int "a pool that says nothing has the default time to boot"
+    Exec_ssh_endpoint.default_guest_start_timeout_sec (guest_start first);
+  let patient = selected (pool "vm" ^ "\nguest_start_timeout_sec = 300\n") in
+  check int "a pool has the time it declares" 300 (guest_start patient);
   List.iter (fun endpoint ->
     let decoded = selected (Exec_ssh_endpoint.to_toml endpoint) in
     check bool "pool roundtrip" true (Exec_ssh_endpoint.equal endpoint decoded))
-    [ first; opened ];
+    [ first; opened; patient ];
   List.iter (fun toml ->
     match parse_cfg toml with
     | Error _ -> ()
@@ -531,6 +540,8 @@ default_for_new_keepers = true|}
     [ pool "one" ^ pool "two"
     ; endpoint_toml "shell" "default_for_new_keepers = true"
     ; endpoint_toml "shell" "internet = true"
+    ; endpoint_toml "shell" "guest_start_timeout_sec = 30"
+    ; pool "vm" ^ "\nguest_start_timeout_sec = 0\n"
     ; pool "vm" ^ "\ninternet = \"yes\"\n"
     ; endpoint_toml "bad-root" {|workspace_pool = "firecracker"|}
     ; pool "vm" ^ "\nprivate_home = true\n"

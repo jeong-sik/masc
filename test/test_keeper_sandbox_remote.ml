@@ -433,7 +433,7 @@ let openssh_stub ~dir ~mode endpoint : Keeper_sandbox_remote.openssh * string =
 let test_pool_follows_the_principal () =
   let base_path = temp_dir () in
   let endpoint = { build_box with remote_root = "/masc-work"
-    ; channel = Firecracker_pool { default_for_new_keepers = true; internet = false } } in
+    ; channel = Firecracker_pool { default_for_new_keepers = true; internet = false; guest_start_timeout_sec = 20 } } in
   let create keeper_name = Keeper_sandbox_ssh.create ~base_path ~keeper_name ~endpoint () in
   let route keeper =
     match create keeper with
@@ -1865,7 +1865,7 @@ let test_pool_limits_and_probes () =
   Ssh_stand_in.as_server ~sw @@ fun () ->
   let base_path = temp_dir () in
   let endpoint = { build_box with remote_root = "/masc-work"
-    ; channel = Firecracker_pool { default_for_new_keepers = true; internet = false } } in
+    ; channel = Firecracker_pool { default_for_new_keepers = true; internet = false; guest_start_timeout_sec = 20 } } in
   let openssh, frame_path = openssh_stub ~dir:base_path ~mode:"hold-until-eof" endpoint in
   let script = Filename.concat base_path "machine-bin/masc-workspace" in
   save script {|#!/bin/sh
@@ -1881,7 +1881,7 @@ esac
   (* Disable the creation default while Keepers remain on this endpoint. *)
   let manual =
     { openssh with endpoint =
-        { endpoint with channel = Firecracker_pool { default_for_new_keepers = false; internet = true } } }
+        { endpoint with channel = Firecracker_pool { default_for_new_keepers = false; internet = true; guest_start_timeout_sec = 20 } } }
   in
   let state = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"second" manual in
   let fleet assigned_keepers = Keeper_sandbox_remote.openssh_probe ~base_path ~assigned_keepers manual in
@@ -1901,29 +1901,33 @@ esac
    | _ -> fail "the latest failure was hidden or crossed into another Keeper")
 ;;
 
-(* The first request to a pool waits for a guest to boot. This one takes
-   longer than a machine that is already up gets to answer. *)
+(* The first request to a pool waits for a guest to boot, as long as the
+   endpoint declares. This guest takes longer than a machine that is already
+   up gets to answer. *)
 let test_a_pool_has_time_to_boot_its_guest () =
   with_ssh_server @@ fun () ->
-  let base_path = temp_dir () in
-  let endpoint = { build_box with remote_root = "/masc-work"
-    ; channel = Firecracker_pool { default_for_new_keepers = false; internet = false } } in
-  let openssh, _ = openssh_stub ~dir:base_path ~mode:"exit3" endpoint in
-  let script = Filename.concat base_path "machine-bin/masc-workspace" in
-  save script {|#!/bin/sh
+  let first_request ~guest_start_timeout_sec =
+    let base_path = temp_dir () in
+    let endpoint = { build_box with remote_root = "/masc-work"
+      ; channel = Firecracker_pool { default_for_new_keepers = false; internet = false; guest_start_timeout_sec } } in
+    let openssh, _ = openssh_stub ~dir:base_path ~mode:"exit3" endpoint in
+    let script = Filename.concat base_path "machine-bin/masc-workspace" in
+    save script {|#!/bin/sh
 case "$2" in
-  open) sleep 7; masc-exec-shim --probe && exec cat ;;
+  open) sleep 9; masc-exec-shim --probe && exec cat ;;
   probe) echo ready && exec masc-exec-shim --probe ;;
   run) echo ready && exec masc-exec-shim ;;
   *) exit 1 ;;
 esac
 |};
-  Unix.chmod script 0o700;
-  let state = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"keeper-a" openssh in
-  let status, _, stderr =
+    Unix.chmod script 0o700;
+    let state = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"keeper-a" openssh in
     run_request (Keeper_sandbox_remote.runner ~timeout_sec:2.0 state) ~env:[||] ()
   in
-  check status_testable ("the command ran in the guest: " ^ stderr) (Unix.WEXITED 3) status
+  let status, _, stderr = first_request ~guest_start_timeout_sec:20 in
+  check status_testable ("the command ran in the guest: " ^ stderr) (Unix.WEXITED 3) status;
+  let status, _, _ = first_request ~guest_start_timeout_sec:1 in
+  check status_testable "a guest that outlasts its limit runs nothing" (Unix.WEXITED 1) status
 ;;
 
 let test_trusted_remote_timeout_retains_receipt () =

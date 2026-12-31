@@ -13,7 +13,7 @@ import time
 from typing import Protocol
 
 from boot_plan import Refusal
-from compute_guest import GuestTransportError, Profile, WorkspaceSyncFailed
+from compute_guest import Cancellation, GuestTransportError, Profile, WorkspaceSyncFailed
 from workspace_history import History
 
 
@@ -27,8 +27,11 @@ class Workspace:
 class Backend(Protocol):
     identity: str
 
-    def start_guest(self, name: str, profile: Profile, /) -> dict: ...
-    def sync_guest(self, guest: dict, *, starting: bool) -> None: ...
+    def start_guest(self, name: str, profile: Profile, caller: Cancellation, /) -> dict: ...
+    def sync_guest(self, guest: dict, *, starting: Cancellation | None) -> None:
+        """[starting] ends the wait for a guest's first answer. None for one that has answered."""
+        ...
+
     def release_guest(self, name: str, guest: dict | None, /) -> None: ...
 
 
@@ -68,7 +71,7 @@ class Writeback(Enum):
 
 def flush_workspace(backend: Backend, name: str, guest: dict) -> Writeback:
     try:
-        backend.sync_guest(guest, starting=False)
+        backend.sync_guest(guest, starting=None)
     except (GuestTransportError, WorkspaceSyncFailed, OSError) as error:
         # Another syncfs on a new descriptor can succeed after an I/O
         # error without recovering the lost data. Never clear this result.
@@ -307,15 +310,15 @@ class Workspaces:
         self._release(name, entry, backend, flush=True)
 
     @contextmanager
-    def lease(self, name: str, spec: Workspace, budget: Budget, backend: Backend, *,
+    def lease(self, name: str, spec: Workspace, budget: Budget, backend: Backend, caller: Cancellation, *,
               terminal_generation: str | None = None) -> Iterator[dict]:
         entry, boot = self._take(name, spec, budget, terminal_generation)
         try:
             if boot is not None:
-                guest = backend.start_guest(name, boot)
+                guest = backend.start_guest(name, boot, caller)
                 entry.guest = guest
                 # Refuse an image without syncfs before the first write.
-                backend.sync_guest(guest, starting=True)
+                backend.sync_guest(guest, starting=caller)
                 with self.changed:
                     entry.phase = Phase.READY
                     entry.busy_since = time.monotonic()

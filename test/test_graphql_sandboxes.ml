@@ -850,7 +850,7 @@ let sample_server_snapshot =
   in
   let pool =
     { sp_pool_name = "gpu-box"; sp_host = "10.0.0.7"; sp_port = 2222; sp_unix_user = "masc"
-    ; sp_channel = Exec_ssh_endpoint.Firecracker_pool { default_for_new_keepers = true; internet = false }
+    ; sp_channel = Exec_ssh_endpoint.Firecracker_pool { default_for_new_keepers = true; internet = false; guest_start_timeout_sec = 20 }
     ; sp_remote_root = "/masc-work"; sp_note = Some "offline workspace pool"
     ; sp_private_home = false; sp_max_sessions = 4; sp_active_sessions = None
     ; sp_reachability = Ssh_reachable { rtt_ms = 3.2; measured_at = 1700000120. }
@@ -1194,7 +1194,7 @@ let test_server_reader_hook_states_and_selection () =
   check_channel Shell "SHELL";
   List.iter
     (fun default_for_new_keepers ->
-      check_channel (Firecracker_pool { default_for_new_keepers; internet = false })
+      check_channel (Firecracker_pool { default_for_new_keepers; internet = false; guest_start_timeout_sec = 20 })
         (if default_for_new_keepers then "FIRECRACKER_DEFAULT" else "FIRECRACKER_POOL"))
     [false; true]
 

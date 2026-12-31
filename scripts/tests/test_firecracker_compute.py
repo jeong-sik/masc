@@ -9,6 +9,7 @@ import hmac
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib.util import module_from_spec, spec_from_file_location
 import io
+from itertools import count
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Condition, Event, Thread
 import time
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 from zipfile import ZipFile
@@ -30,6 +32,7 @@ sys.path.insert(0, str(ROOT / "addons/compute"))
 sys.path.insert(0, str(ROOT / "addons"))
 
 from boot_plan import Refusal  # noqa: E402
+import compute_guest  # noqa: E402
 from compute_guest import (  # noqa: E402
     Cancellation, Cancelled, GuestHandshakeTimeout, GuestTransportError, Profile, WorkspaceSyncFailed,
     run_on_guest,
@@ -70,7 +73,7 @@ class Fixture:
         self.release_gates: dict[str, Event] = {}
         self.attempts: dict[str, int] = {}
 
-    def boot(self, job, _profile):
+    def boot(self, job, _profile, _caller):
         guest = {"id": "vm-" + job, "generation": job, "vsock": "fixture"}
         with self.changed:
             self.booted[job] = guest
@@ -696,15 +699,19 @@ class WorkspaceFixture(Fixture):
         self.flush_gate = Event()
         self.flush_gate.set()
         self.flush_error = False
+        self.can_answer = Event()
+        self.can_answer.set()
 
     def sync_guest(self, guest, *, starting):
-        if starting:
+        if starting is not None:
+            while not self.can_answer.wait(0.01):
+                starting.check()
             return
         self.flush_started.set()
         if not self.flush_gate.wait(timeout=8) or self.flush_error:
             raise GuestTransportError("workspace fixture flush failed")
 
-    def start_guest(self, name, profile):
+    def start_guest(self, name, profile, _caller):
         self.starting.set()
         if not self.can_start.wait(timeout=8):
             raise Refusal("workspace fixture did not release boot")
@@ -918,6 +925,34 @@ class WorkspaceTest(unittest.TestCase):
             until(lambda: self.capacity() == (2, 1024))
         sync.assert_called_once()
         self.assertTrue(self.backend.released["alpha"])
+
+    def test_a_guest_that_never_answers_is_given_up_when_its_client_leaves(self):
+        self.guest()
+        self.backend.can_start.set()
+        self.backend.can_answer.clear()
+        client = self.request("alpha")
+        until(lambda: self.backend.generations)
+        self.assertEqual(self.capacity(), (1, 512))
+        with self.assertLogs(level="WARNING"):
+            client.close()
+            until(lambda: self.capacity() == (2, 1024))
+        self.assertTrue(self.backend.released["alpha"])
+        self.assertFalse(self.backend.flush_started.is_set())
+        self.backend.can_answer.set()
+        self.borrow(self.request("alpha"))
+        self.assertEqual(len(self.backend.generations), 2)
+
+    def test_the_forced_command_stops_waiting_once_ssh_is_gone(self):
+        supervisor, worker = socket.socketpair()
+        reader, answers = os.pipe()
+        self.addCleanup(os.close, answers)
+        with supervisor, worker:
+            worker.sendall(b"+")
+            workspace_ssh.await_handoff(supervisor, answers)
+            self.assertEqual(supervisor.recv(1), b"+")
+            os.close(reader)
+            with self.assertRaises(Refusal):
+                workspace_ssh.await_handoff(supervisor, answers)
 
     def test_an_unconfirmed_workspace_release_holds_capacity_and_prevents_a_second_boot(self):
         self.guest()
@@ -1234,7 +1269,7 @@ class WorkspaceRecoveryTest(unittest.TestCase):
         self.assertTrue(backend.flush_started.wait(3))
         until(lambda: jobs.free_resources() == (1, 640))
         self.assertTrue(backend.released["stopped"])
-        old.sync_guest.assert_called_once_with(running, starting=False)
+        old.sync_guest.assert_called_once_with(running, starting=None)
         job = jobs.submit("alpha", {"request_id": "independent", "profile": "small", "argv": ["run"]})
         until(lambda: job["job_id"] in backend.entered)
         self.assertNotIn("removed", backend.released)
@@ -1292,6 +1327,55 @@ class GuestRelayTest(unittest.TestCase):
             workspace_ssh.with_guest(address, self.identity, Cancellation(),
                                      lambda conn, _: conn.sendall(b"P"), starting=False)
             self.assertEqual(future.result(timeout=4), b"P")
+
+    def greet_a_guest_still_booting(self, address, **limits):
+        """The first connection finds no agent, and an hour passes at each look at the clock."""
+        hours = SimpleNamespace(monotonic=count(step=3600).__next__)
+        with (socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, ThreadPoolExecutor() as pool,
+              mock.patch.object(compute_guest, "time", hours)):
+            listener.bind(address)
+            listener.listen()
+            listener.settimeout(4)
+
+            def relay():
+                early, _ = listener.accept()
+                early.close()
+                try:
+                    live, _ = listener.accept()
+                except TimeoutError:
+                    return None
+                with live, live.makefile("rb") as incoming:
+                    self.hello(live, incoming)
+                    return incoming.read()
+
+            answered = pool.submit(relay)
+            workspace_ssh.with_guest(address, self.identity, Cancellation(),
+                                     lambda conn, _: conn.sendall(b"P"), **limits)
+            return answered.result(timeout=6)
+
+    def test_a_starting_guest_has_as_long_as_its_caller_gives_it(self):
+        state = Path(self.enterContext(TemporaryDirectory()))
+        self.assertEqual(self.greet_a_guest_still_booting(str(state / "pool")), b"P")
+        with self.assertRaises(GuestHandshakeTimeout):
+            self.greet_a_guest_still_booting(str(state / "job"), within=30)
+
+    def test_a_vm_that_ended_while_starting_is_reported_at_once(self):
+        state = Path(self.enterContext(TemporaryDirectory()))
+        address = str(state / "relay")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(address)
+        attempts = []
+
+        class Watched(Cancellation):
+            def check(self):
+                attempts.append(1)
+                super().check()
+
+        with self.assertRaises(GuestTransportError) as ended:
+            workspace_ssh.with_guest(address, self.identity, Watched(), lambda *_: None)
+        # Not the error that has a warm guest replaced and asked again.
+        self.assertNotIsInstance(ended.exception, workspace_ssh.GuestUnavailable)
+        self.assertLessEqual(len(attempts), 2)
 
     def test_command_frame_includes_stdin_and_a_partial_result_is_not_replayed(self):
         state = Path(self.enterContext(TemporaryDirectory()))

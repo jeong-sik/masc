@@ -18,7 +18,6 @@ import socket
 import stat
 import struct
 import sys
-from time import monotonic
 from typing import BinaryIO, NoReturn
 
 from boot_plan import Refusal, text
@@ -27,7 +26,6 @@ from provision import check_dependencies
 
 
 _API_TIMEOUT = 2.0
-_START_TIMEOUT = 10.0
 _STOP_TIMEOUT = 5.0
 _SAVE_TIMEOUT = 10.0
 _API_POLL_SECONDS = 0.05
@@ -270,11 +268,12 @@ def _child(read: int, write: int, leases: tuple[int, ...], argv: tuple[str, ...]
 
 
 def _await_api(fd: int, pid: int, run: Path, generation: str) -> None:
-    until = monotonic() + _START_TIMEOUT
-    while monotonic() < until:
+    # Firecracker gets there or ends. A host without a free CPU delays both,
+    # so how long to wait is for whoever runs the launcher.
+    while True:
         try:
             state = api_state(run / "api", generation, pid)
-        except (FileNotFoundError, ConnectionRefusedError):
+        except (FileNotFoundError, ConnectionRefusedError, TimeoutError):
             state = State.BOOTING
         if state == State.RUNNING:
             return
@@ -287,7 +286,6 @@ def _await_api(fd: int, pid: int, run: Path, generation: str) -> None:
                 f"Firecracker exited before the API was running (status {detail}). "
                 "Check the kernel, rootfs, TAP and KVM permissions."
             )
-    raise Refusal("Firecracker API did not reach Running")
 
 
 def launch(command: tuple[str, ...], run: Path, generation: str, disk: Path,
@@ -296,6 +294,9 @@ def launch(command: tuple[str, ...], run: Path, generation: str, disk: Path,
     # The calling service may ignore SIGCHLD. Preserve this child's exit
     # status until the launcher has read it and released the pidfd.
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    # A caller that gives up terminates this process. Leave through the
+    # cleanup below, which takes a VM that has not come up along.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     argv = (*command, "--id", generation, "--api-sock", str(run / "api"),
             "--config-file", str(run / "machine.json"))
     with disk_lock(disk) as disk_fd:

@@ -30,10 +30,13 @@ MAX_FILES = 16
 MAX_WIRE_BYTES = 4 * 1024 * 1024
 _IDENTITY = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})/clean")
 _SEGMENT = re.compile(r"[A-Za-z0-9_.-]+")
+# How long a guest that has answered before may leave a new connection silent.
+_WARM_SILENCE_SECONDS = 25
+_CALLER_POLL_SECONDS = 0.25
 
 
 class Cancelled(Exception):
-    """The operator or Keeper requested cancellation of this job."""
+    """Whoever waited for this no longer does."""
 
 
 class GuestTransportError(Exception):
@@ -164,10 +167,15 @@ _T = TypeVar("_T")
 
 
 def with_guest(vsock: str, identity: str, cancellation: Cancellation,
-               request: Callable[[socket.socket, BinaryIO], _T], *, starting: bool = True) -> _T:
+               request: Callable[[socket.socket, BinaryIO], _T], *,
+               starting: bool = True, within: float | None = None) -> _T:
     # Readiness retries end before any request byte is sent. A broken
     # connection after submission never triggers a second command.
-    deadline = time.monotonic() + 25
+    #
+    # A host without a free CPU only delays a boot. A starting guest has until
+    # its VM ends or its caller gives up, by cancelling or with [within].
+    patience = within if starting else _WARM_SILENCE_SECONDS
+    deadline = None if patience is None else time.monotonic() + patience
     while True:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn, cancellation.connected(conn):
             conn.settimeout(2)
@@ -175,9 +183,11 @@ def with_guest(vsock: str, identity: str, cancellation: Cancellation,
                 try:
                     conn.connect(vsock)
                 except (FileNotFoundError, ConnectionRefusedError) as error:
-                    if not starting:
-                        raise GuestUnavailable("existing guest socket is unavailable") from error
-                    raise
+                    # The launcher returned after it saw Firecracker run, and
+                    # Firecracker listens here before it boots the guest.
+                    if starting:
+                        raise GuestTransportError("the VM ended before its guest answered") from error
+                    raise GuestUnavailable("existing guest socket is unavailable") from error
                 conn.sendall(b"CONNECT 1023\n")
                 with conn.makefile("rb") as stream:
                     ack = stream.readline(32)
@@ -212,13 +222,14 @@ def with_guest(vsock: str, identity: str, cancellation: Cancellation,
                 raise
             except OSError as error:
                 cancellation.check()
-                if time.monotonic() >= deadline:
+                if deadline is not None and time.monotonic() >= deadline:
                     raise GuestHandshakeTimeout("guest socket did not become available") from error
-        cancellation.event.wait(0.25)
+        cancellation.event.wait(_CALLER_POLL_SECONDS)
 
 
 def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
-                 cancellation: Cancellation, timeout: int, stdin: bytes = b"", starting: bool = True) -> Run:
+                 cancellation: Cancellation, timeout: int, stdin: bytes = b"",
+                 starting: bool = True, within: float | None = None) -> Run:
     data = json.dumps({
         "v": 3, "mode": "guest_local", "argv": [encode(arg.encode()) for arg in argv],
         "env": [], "cwd": encode(cwd.encode()), "remote_root": encode(b"/masc-work"),
@@ -230,7 +241,7 @@ def run_on_guest(vsock: str, identity: str, cwd: str, argv: list[str], *,
         conn.sendall(b"R" + struct.pack(">Q", len(data) + len(stdin)) + data + stdin)
         return receive(stream)
 
-    return with_guest(vsock, identity, cancellation, request, starting=starting)
+    return with_guest(vsock, identity, cancellation, request, starting=starting, within=within)
 
 
 def receive(stream: BinaryIO) -> Run:
@@ -289,10 +300,31 @@ class Firecracker:
         # The service directory is private and locked before construction.
         self.shim_config.write_text("remote_root=/masc-work\n", encoding="utf-8")
 
-    def boot(self, job: str, profile: Profile) -> dict:
-        return self.start_guest("compute-" + job, profile)
+    def boot(self, job: str, profile: Profile, caller: Cancellation) -> dict:
+        return self.start_guest("compute-" + job, profile, caller)
 
-    def start_guest(self, name: str, profile: Profile) -> dict:
+    def _ensure(self, plan: dict, caller: Cancellation) -> str:
+        # The launcher manages signal masks while spawning Firecracker.
+        # A fresh process has its own main thread and signal disposition.
+        request: str | None = json.dumps(plan)
+        with subprocess.Popen([*self.launcher, "ensure"], text=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as boot:
+            while True:
+                try:
+                    answer, _ = boot.communicate(request, timeout=_CALLER_POLL_SECONDS)
+                    break
+                except subprocess.TimeoutExpired:
+                    request = None  # communicate goes on with the first one
+                    try:
+                        caller.check()
+                    except Cancelled:
+                        boot.terminate()
+                        raise
+        if boot.returncode != 0:
+            raise Refusal(f"Firecracker launcher exited with status {boot.returncode}")
+        return answer
+
+    def start_guest(self, name: str, profile: Profile, caller: Cancellation) -> dict:
         labels = {
             "component": "keeper-sandbox", "kind": "keeper-vm", "microvm_backend": "firecracker",
             "base_path_hash": self.workspace, "keeper": name,
@@ -310,15 +342,7 @@ class Firecracker:
         }
         if self.internet is not None:
             plan["policy"] = self.internet.route(name)
-        # The launcher manages signal masks while spawning Firecracker.
-        # A fresh process has its own main thread and signal disposition.
-        boot = subprocess.run(
-            [*self.launcher, "ensure"], input=json.dumps(plan), text=True,
-            stdout=subprocess.PIPE, check=False,
-        )
-        if boot.returncode != 0:
-            raise Refusal(f"Firecracker launcher exited with status {boot.returncode}")
-        rows = json.loads(boot.stdout)
+        rows = json.loads(self._ensure(plan, caller))
         if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
             raise Refusal("Firecracker launcher did not identify one compute guest")
         guest = rows[0]
@@ -335,6 +359,7 @@ class Firecracker:
             return run_on_guest(
                 guest["vsock"], self.identity, "/masc-work/compute-" + job, argv,
                 cancellation=cancellation, timeout=profile.timeout_sec, stdin=stdin,
+                within=profile.timeout_sec,
             )
 
         for file in request["inputs"]:
@@ -371,13 +396,13 @@ class Firecracker:
         if not preserve_work:
             delete_volume(self.store, Volume(self.workspace, name))
 
-    def sync_guest(self, guest: dict, *, starting: bool):
+    def sync_guest(self, guest: dict, *, starting: Cancellation | None):
         # The agent saves at the end of a command. A program that the command
         # left running can have written since.
         # Use a program on the read-only root, never one from the work disk.
         result = run_on_guest(guest["vsock"], self.identity, "/masc-work",
-                              ["/usr/bin/sync", "-f", "/masc-work"], cancellation=Cancellation(),
-                              timeout=15, starting=starting)
+                              ["/usr/bin/sync", "-f", "/masc-work"], cancellation=starting or Cancellation(),
+                              timeout=15, starting=starting is not None)
         if result.trailer["timed_out"]:
             raise WorkspaceSyncFailed("guest syncfs timed out on /masc-work")
         if not result.ok:

@@ -28,6 +28,12 @@ val default_port : int
 val default_connect_timeout_sec : int
 (** [10] — maps to ssh [ConnectTimeout]. *)
 
+val default_guest_start_timeout_sec : int
+(** [120] — how long a pool's guest may take to answer before it counts as
+    hung. A guest whose VM has ended is reported at once, whatever this is.
+    On one Mac on 2026-12-31 a cleanup that had to boot its guest took up to
+    34 seconds, and one guest was not up after 58. *)
+
 val default_max_concurrent_sessions : int
 (** [8] concurrent SSH requests across all Keepers of this endpoint.
     A shell shares one connection. A Firecracker pool opens one per Keeper
@@ -60,6 +66,9 @@ type channel =
           (** The operator's switch for every guest of the pool: public
               addresses over https, never the host or its private network.
               Off unless declared. *)
+      ; guest_start_timeout_sec : int
+          (** Default {!default_guest_start_timeout_sec}. The worker keeps no
+              limit of its own: it waits as long as its caller does. *)
       }
 [@@deriving show, eq]
 (** A pool takes a server-bound Keeper name and one of three shim operations.

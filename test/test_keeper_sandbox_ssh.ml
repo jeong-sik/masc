@@ -1551,7 +1551,7 @@ let test_a_call_in_a_vm_reports_no_network () =
     { endpoint with
       name = "vm-pool"
     ; remote_root = "/masc-work"
-    ; channel = Exec_ssh_endpoint.Firecracker_pool { default_for_new_keepers = false; internet }
+    ; channel = Exec_ssh_endpoint.Firecracker_pool { default_for_new_keepers = false; internet; guest_start_timeout_sec = 20 }
     }
   in
   check string "a VM has none" "none" (reported (pool false));

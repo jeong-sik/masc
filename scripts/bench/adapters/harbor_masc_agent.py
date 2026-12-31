@@ -176,7 +176,8 @@ if [ -L "$target" ]; then echo symlink
 elif [ ! -e "$target" ]; then echo missing
 elif [ ! -f "$target" ]; then echo not_regular
 else
-  stage=$(mktemp -d) || exit 1
+  tmp=${{TMPDIR:-/tmp}}
+  stage=$(mktemp -d "${{tmp%/}}/masc-edit.XXXXXX") || exit 1
   if cat < "$target" > "$stage/original"; then echo "$stage"; else rm -rf -- "$stage"; exit 1; fi
 fi"""
 _STAGE_REFUSALS = {

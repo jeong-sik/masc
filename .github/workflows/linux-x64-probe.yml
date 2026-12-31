@@ -51,6 +51,11 @@ on:
         type: boolean
         default: false
 
+      capture_excel_edit:
+        description: linux-x64 only. Edit an Excel attachment of the installed server in an ONLYOFFICE container, from its dashboard
+        type: boolean
+        default: false
+
       exec_shim_notices:
         description: Exec shim targets only. Also write its license notice archive as the release build does (the candidate's build-shim.sh must accept --notices)
         type: boolean
@@ -69,6 +74,14 @@ permissions:
   contents: read
 
 jobs:
+  reject-unsupported-excel-capture:
+    if: inputs.capture_excel_edit && inputs.target != 'linux-x64'
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          echo '::error::capture_excel_edit requires target=linux-x64'
+          exit 1
+
   dashboard-looks:
     if: inputs.target == 'dashboard-looks'
     # The name tells a walk of some journeys from a walk of all of them.
@@ -386,13 +399,13 @@ jobs:
           retention-days: 7
 
       - name: Set up Node for installed HTTP acceptance
-        if: inputs.capture_item_http || inputs.capture_patchbay_http
+        if: inputs.capture_item_http || inputs.capture_patchbay_http || (inputs.target == 'linux-x64' && inputs.capture_excel_edit)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
 
       - name: Build exact-source production dashboard for installed HTTP acceptance
-        if: inputs.capture_item_http || inputs.capture_patchbay_http
+        if: inputs.capture_item_http || inputs.capture_patchbay_http || (inputs.target == 'linux-x64' && inputs.capture_excel_edit)
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/probe-playwright-browsers
         working-directory: dashboard
@@ -423,6 +436,24 @@ jobs:
         with:
           name: a12-installed-${{ inputs.target }}-${{ github.sha }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/patchbay-installed-acceptance/evidence/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Edit an Excel attachment in ONLYOFFICE
+        if: inputs.target == 'linux-x64' && inputs.capture_excel_edit
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/probe-playwright-browsers
+        run: |
+          scripts/harness/excel/public_files.sh excel/before
+          node dashboard/e2e/excel-attachment.mjs "$PROBE_OUT/main_eio.exe" assets/dashboard \
+            excel/after excel/before/ExcelPivotTableSample.xlsx
+
+      - name: Upload what the Excel edit saved
+        if: always() && inputs.target == 'linux-x64' && inputs.capture_excel_edit
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: excel-attachment-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: excel
           if-no-files-found: error
           retention-days: 14
 

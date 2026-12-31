@@ -6,17 +6,15 @@
 //
 //   node e2e/excel-editor.mjs <folder to save to> <workbook>...
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { basename, extname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import * as playwright from 'playwright'
+import {
+  compared, docker, editorStarts, HOST_PAGE, MASC_SETTINGS, OPEN_MS, SAVE_MS, spreadsheet, startEditor, typeOneInZ1, until,
+} from './onlyoffice.mjs'
 
-const START_MS = 240_000
-const OPEN_MS = 90_000
-const SAVE_MS = 60_000
 const LOOK_MS = 2_000
 const OUTSIDE_MS = 15_000
 const SAVED_WHILE_OPEN = 6
@@ -24,8 +22,6 @@ const SAVED_WHILE_OPEN = 6
 const [folder, ...workbooks] = process.argv.slice(2).map(path => resolve(path))
 if (workbooks.length === 0) throw new Error('Give a folder to save to and a workbook')
 await mkdir(folder, { recursive: true })
-const root = fileURLToPath(new URL('../../', import.meta.url))
-const image = (await readFile(`${root}scripts/harness/excel/onlyoffice.sh`, 'utf8')).match(/^image="([^"]+)"$/m)[1]
 
 const secret = randomUUID() + randomUUID()
 const encoded = value => Buffer.from(JSON.stringify(value)).toString('base64url')
@@ -72,24 +68,8 @@ const masc = createServer(async (request, response) => {
 await new Promise(done => masc.listen(0, '0.0.0.0', done))
 const { port } = masc.address()
 
-const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim()
-const ours = `${root}assets/excel-editor`
-const HOST_PAGE = '/web-apps/apps/api/documents/masc.html'
-function start(...settings) {
-  const id = docker('run', '--detach', '--memory', '4g', '--publish', '127.0.0.1::80', '--add-host', 'masc.internal:host-gateway',
-    '--env', `JWT_SECRET=${secret}`, '--env', 'PLUGINS_ENABLED=false', '--env', 'ALLOW_PRIVATE_IP_ADDRESS=true',
-    '--volume', `${ours}/masc.html:/var/www/onlyoffice/documentserver${HOST_PAGE}:ro`, ...settings, image)
-  return { id, where: `http://${docker('port', id, '80/tcp').split('\n')[0]}` }
-}
-const closed = start('--volume', `${ours}/local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro`)
-const free = start()
-
-async function until(what, limit, ready) {
-  for (const end = Date.now() + limit; Date.now() < end; await new Promise(next => setTimeout(next, 1_000))) {
-    if (await ready()) return
-  }
-  throw new Error(`Waited too long: ${what}`)
-}
+const closed = startEditor(secret, ...MASC_SETTINGS)
+const free = startEditor(secret)
 
 /** Sends a configuration to the frame and returns what the frame says. */
 async function open(view, { where }, config) {
@@ -162,8 +142,6 @@ async function fetchFrom({ where }, named) {
   return Buffer.from(await answer.arrayBuffer())
 }
 
-const spreadsheet = view => view.frames().find(frame => frame.url().includes('/spreadsheeteditor/'))
-
 /** Puts a picture in by its address, as a person can, and waits for the editor to fetch it. */
 async function askOutside(view, name) {
   await spreadsheet(view).evaluate(address => window.Asc.editor.asc_addImageDrawingObject([address]), `http://masc.internal:${port}/outside/${name}`)
@@ -180,12 +158,7 @@ async function edit(view, workbook) {
   })
   assert.equal(reached, 'SecurityError', 'the editor cannot reach into the dashboard')
 
-  const sheet = spreadsheet(view)
-  await sheet.locator('#ce-cell-name').fill('Z1')
-  await sheet.locator('#ce-cell-name').press('Enter')
-  await sheet.locator('#ce-cell-content').click()
-  await view.keyboard.type('1')
-  await view.keyboard.press('Enter')
+  await typeOneInZ1(view)
   await until('the edit to be noticed', SAVE_MS, async () => (await heard('changed')).some(({ detail }) => detail === true))
   await view.waitForTimeout(LOOK_MS)
   await view.screenshot({ path: `${folder}/${basename(workbook)}.png` })
@@ -195,13 +168,12 @@ async function edit(view, workbook) {
 
   const edited = `${folder}/${basename(workbook)}`
   await writeFile(edited, await fetchFrom(closed, saved().url))
-  console.log(`== ${basename(workbook)}\n${execFileSync('python3', ['-I', `${root}scripts/harness/excel/kept.py`, '--nothing-lost', workbook, edited, 'Z1=1'], { encoding: 'utf8' })}`)
+  console.log(`== ${basename(workbook)}\n${compared(workbook, edited)}`)
 }
 
 let browser, view
 try {
-  await Promise.all([closed, free].map(({ where }) => until('an editor to start', START_MS,
-    () => fetch(`${where}/healthcheck`).then(async answer => (await answer.text()) === 'true', () => false))))
+  await Promise.all([closed, free].map(editorStarts))
   browser = await playwright.chromium.launch({ channel: 'chrome' })
   view = await browser.newPage({ viewport: { width: 1280, height: 800 } })
   await loginStaysHome(view, workbooks[0])

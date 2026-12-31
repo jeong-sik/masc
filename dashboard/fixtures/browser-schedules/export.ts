@@ -4,7 +4,6 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import tailwindcss from '@tailwindcss/vite'
 import { build } from 'vite'
 import { dashboardRelayPlugin } from '../../dev/relay-plugin'
 import { readOnlyPreview } from './read-only'
@@ -27,7 +26,7 @@ const result = await build({
   root, configFile: false, envFile: false, publicDir: false,
   // The dashboard build's constants. Without a bundle hash the page sends query text, not a document id.
   define: { __MASC_SOURCE_IDENTITY__: 'null', __MASC_DASHBOARD_BUNDLE_HASH__: 'null' },
-  plugins: [dashboardRelayPlugin(), tailwindcss()],
+  plugins: [dashboardRelayPlugin()],
   resolve: { alias: { '/dashboard/assets/fonts': resolve(root, 'public/assets/fonts') } },
   build: {
     write: false, cssCodeSplit: false, modulePreload: false, target: 'es2022',

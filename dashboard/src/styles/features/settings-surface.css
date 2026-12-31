@@ -294,3 +294,8 @@
   border: 1px solid var(--line-1);
   background: var(--bg-1);
 }
+
+.set-code-block {
+  display: block;
+  font-size: var(--fs-12);
+}

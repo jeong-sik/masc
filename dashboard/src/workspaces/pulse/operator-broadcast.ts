@@ -1,3 +1,4 @@
+import '../../styles/features/operator-broadcast.css'
 import { html } from '../../lib/html'
 import { isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
 import {
@@ -161,21 +162,21 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
         describedBy=${descriptionId}
         onClose=${close}
         initialFocusRef=${textInput}
-        overlayClass="fixed inset-0 z-[var(--z-modal)] grid place-items-center bg-black/60 p-4"
-        panelClass="max-h-[90dvh] min-w-0 w-full max-w-lg overflow-auto break-keep [overflow-wrap:anywhere] rounded-[var(--r-2)] border border-[var(--dialog-panel-border)] bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-3)]"
+        overlayClass="ap-modal-backdrop"
+        panelClass="ap-modal-panel ap-modal-panel--lg"
       >
-        <h2 id=${titleId} className="text-base font-semibold">Keeper 방송</h2>
-        <p id=${descriptionId} className="mt-1 text-sm text-[var(--fg-2)]">이 작업 공간의 Keeper에게 운영자 이름으로 보냅니다.</p>
+        <h2 id=${titleId} className="op-bcast-title">Keeper 방송</h2>
+        <p id=${descriptionId} className="op-bcast-desc">이 작업 공간의 Keeper에게 운영자 이름으로 보냅니다.</p>
         ${preview ? html`
-          ${!result && html`<p className="mt-3">보낼 내용</p>`}
+          ${!result && html`<p className="op-bcast-notice">보낼 내용</p>`}
           <p ref=${previewText} tabIndex=${-1} className=${result
-            ? 'mt-3 whitespace-pre-wrap'
-            : 'mt-1 min-h-[6.5rem] whitespace-pre-wrap rounded-[var(--r-1)] bg-[var(--bg-2)] px-3 py-2'
+            ? 'op-bcast-preview--sent'
+            : 'op-bcast-preview'
           }>${preview.message}</p>
         ` : html`
-          <label className="mt-3 block" htmlFor=${messageId}>메시지</label>
+          <label className="op-bcast-label" htmlFor=${messageId}>메시지</label>
           <textarea
-            className="mt-1 w-full rounded-[var(--r-1)] border border-[var(--input-edge-border)] bg-[var(--input-bg)] px-3 py-2 text-[var(--input-fg)] focus-visible:border-[var(--input-border-focus)]"
+            className="op-bcast-textarea"
             id=${messageId}
             ref=${textInput}
             rows=${4}
@@ -199,21 +200,21 @@ function BroadcastControl({ session, epoch }: { session: BrowserSession; epoch: 
           ></textarea>
         `}
         ${notice && html`
-          <p ref=${feedback} tabIndex=${-1} className=${error ? 'mt-3 ap-error' : 'mt-3'}
+          <p ref=${feedback} tabIndex=${-1} className=${error ? 'op-bcast-notice ap-error' : 'op-bcast-notice'}
             role=${pending || result?.kind === 'recorded' ? 'status' : 'alert'}>${notice}</p>
         `}
-        <div className="mt-4 grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)] gap-2"
+        <div className="op-bcast-actions"
           aria-busy=${busy} onKeyDown=${preventRepeatedEnter}>
-          <button type="button" className=${result ? 'btn-ghost col-span-3 justify-self-end' : 'btn-ghost'}
+          <button type="button" className=${result ? 'btn-ghost op-bcast-close-full' : 'btn-ghost'}
             disabled=${busy} onClick=${close}>
             ${result ? '닫기' : '취소'}
           </button>
           ${!preview && !result && html`
-            <button type="button" className="btn-primary min-w-0 justify-self-start"
+            <button type="button" className="btn-primary op-bcast-preview-btn"
               disabled=${busy || !message} onClick=${() => void act('preview')}>미리보기</button>
           `}
           ${preview && !result && html`
-            <button type="button" className="btn-primary col-start-3 min-w-0 justify-self-end"
+            <button type="button" className="btn-primary op-bcast-confirm-btn"
               disabled=${busy} onClick=${(event: ReactMouseEvent) => {
                 // The preview occupies a different column. Also ignore the
                 // second click if a fast response arrives mid-double-click.

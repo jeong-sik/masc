@@ -1,3 +1,4 @@
+import '../../styles/features/work-modals.css'
 import { useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { DialogOverlay } from '../../components/common/dialog'
 import { authSession, canWriteWorkspaceContent, isEpochCurrent } from '../../core/auth'
@@ -117,11 +118,11 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh 
 
   return html`
     <${DialogOverlay} labelledBy="goal-editor-title" initialFocusRef=${titleRef} onClose=${close}
-      overlayClass="fixed inset-0 z-[var(--z-modal)] grid place-items-center bg-black/60 p-4"
-      panelClass="max-h-[90dvh] min-w-0 w-full max-w-xl overflow-auto rounded-[var(--r-2)] bg-[var(--dialog-panel-bg)] shadow-[var(--shadow-3)]">
+      overlayClass="ap-modal-backdrop"
+      panelClass="ap-modal-panel ap-modal-panel--xl">
       <form className="wk-form" onSubmit=${submit}>
         <h2 className="wk-heading" id="goal-editor-title">${goal ? '목표 수정' : '새 목표'}</h2>
-        <fieldset disabled=${busy} className="flex min-w-0 flex-col gap-3">
+        <fieldset disabled=${busy} className="wk-fieldset-stack">
           <div className="wk-field">
             <label htmlFor="goal-title">제목</label>
             <input ref=${titleRef} id="goal-title" className="wk-input" required ...${field('title')} />
@@ -207,7 +208,7 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh 
           <div className="wk-notice wk-notice--warn">
             <div role="alert">
               <p>그사이 목표가 바뀌었습니다. 새로 저장된 값을 확인해 주세요.</p>
-              <ul className="my-2 whitespace-pre-wrap break-keep [overflow-wrap:anywhere]">
+              <ul className="wk-review-list">
                 ${review.changes.map(change => html`
                   <li key=${change.label}><strong>${change.label}${change.conflict ? ' (양쪽에서 수정)' : ''}</strong> · ${change.value}</li>
                 `)}
@@ -229,7 +230,7 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh 
             ${goal && html`<button type="button" className="btn-ghost" onClick=${onRefresh}>목표 다시 읽기</button>`}
           </div>
         `}
-        <div className="wk-actions justify-end">
+        <div className="wk-actions wk-actions--end">
           <button type="button" className="btn-ghost" disabled=${busy} onClick=${close}>취소</button>
           <button type="submit" className="btn-primary" disabled=${busy || needsReview} onKeyDown=${preventRepeatedEnter}>
             ${busy ? '저장 중…' : '목표 저장'}

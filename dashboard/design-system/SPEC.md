@@ -1,7 +1,7 @@
 # MASC Design System Specification
 
 **Status**: canonical (Single OKLCH SSOT)
-**Scope**: `dashboard/` (React + Tailwind v4) & cross-surface TUI parity (`lib/masc_tui/core/{theme,say,glyph}.ml*`)
+**Scope**: `dashboard/` (React + pure OKLCH CSS) & cross-surface TUI parity (`lib/masc_tui/core/{theme,say,glyph}.ml*`)
 **Audience**: agents, contributors, reviewers adding tokens, primitives, or UI copy
 
 ---
@@ -12,7 +12,7 @@
 
 | Surface | 경로 | 스타일 시스템 | Active 테마 |
 |---------|------|----------------|------|
-| `dashboard/` | `/dashboard/*` | React + Tailwind v4 (`src/styles/tokens.generated.css`)와 화면별 CSS | `dark` (기본), `light`, 고대비, 색상과 그림 프리셋(§4) |
+| `dashboard/` | `/dashboard/*` | React + 순수 OKLCH CSS (`src/styles/tokens.generated.css`)와 화면별 CSS | `dark` (기본), `light`, 고대비, 색상과 그림 프리셋(§4) |
 | `lib/masc_tui/` | OCaml 5.5 + Eio TUI | `Theme.t` (Oklab 대비 보정 ≥ 4.5:1) + `Typography` 4-tier + `Say.t` | 14개 프리셋 (`config/themes/*.toml`) |
 
 디자인 시스템 토큰 정의는 `dashboard/design-system/tokens/source.ts` SSOT에서 codegen(`pnpm --dir dashboard tokens:build`)으로 2개 artifact를 emit한다 (§6.1). 대시보드는 생성된 토큰과 사용자 설정 스타일을 `src/main.ts`에서 읽는다. [CSS 구조](../CSS-ARCHITECTURE.md)를 참고한다.
@@ -297,7 +297,7 @@ Home과 End는 처음과 끝으로 이동한다. Enter 또는 Space를 누를 �
 1. 본 `SPEC.md`에 token 항목과 용도를 먼저 문서화한다.
 2. `dashboard/design-system/tokens/source.ts`의 `raw` / `semantic` / `themes`에 OKLCH 값 또는 `var()` / `color-mix(...)` 식으로 정의한다.
 3. `pnpm --dir dashboard tokens:build`를 실행해 2개 artifact를 생성한다:
-   - `dashboard/src/styles/tokens.generated.css` (`:root` + theme override + Tailwind v4 `@theme inline`)
+   - `dashboard/src/styles/tokens.generated.css` (`:root` + theme override)
    - `dashboard/design-system/tokens/build/tokens.json` (DTCG 2025.10)
 4. `pnpm --dir dashboard exec vitest run design-system/tokens/source.test.ts`로 토큰 이름이 겹치지 않는지 확인한다.
 

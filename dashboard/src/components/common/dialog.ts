@@ -21,18 +21,13 @@ interface DialogOverlayProps {
   children: ReactNode
 }
 
-// Animation tokens (#11747) wired through Tailwind arbitrary values.
+// Animation tokens (#11747) wired through semantic classes in primitives.css.
 // `data-state` toggles closed→open on the first animation frame after
 // mount so the transition triggers on every open (otherwise dialogs
 // mount as `open` and the transition fires zero times).
-const OVERLAY_BASE =
-  'transition-opacity duration-[var(--enter-duration)] ease-[var(--enter-easing)] ' +
-  'data-[state=closed]:opacity-0 data-[state=open]:opacity-100'
+const OVERLAY_BASE = 'ap-dialog-overlay'
 
-const PANEL_BASE =
-  'transition-[opacity,transform] duration-[var(--enter-duration)] ease-[var(--enter-easing)] ' +
-  'data-[state=closed]:opacity-0 data-[state=closed]:scale-95 ' +
-  'data-[state=open]:opacity-100 data-[state=open]:scale-100'
+const PANEL_BASE = 'ap-dialog-panel'
 
 // React preserves this relationship even when a preview portals to the body.
 const ParentPanel = createContext<RefObject<HTMLElement | null> | null>(null)

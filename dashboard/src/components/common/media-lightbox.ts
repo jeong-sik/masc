@@ -255,10 +255,10 @@ function LightboxBody({
       labelledBy=${labelledBy}
       initialFocusRef=${close}
       onClose=${onClose}
-      overlayClass="media-lightbox-overlay fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-[var(--dialog-overlay-bg)] backdrop-blur-sm"
-      panelClass="media-lightbox-panel relative flex flex-col overflow-auto rounded-[var(--radius-xl)] border border-[var(--dialog-panel-border)] bg-[var(--dialog-panel-bg)] shadow-[var(--shadow-3)]"
+      overlayClass="media-lightbox-overlay"
+      panelClass="media-lightbox-panel"
     >
-      <div className="contents" onKeyDown=${onKeyDown}>
+      <div className="media-lightbox-contents" onKeyDown=${onKeyDown}>
         <div className="media-lightbox-actions" data-expanded=${showDetails}>
           <div className="media-lightbox-title-wrap">
             <span id=${labelledBy} className="media-lightbox-title" title=${title}>${title}</span>
@@ -443,10 +443,10 @@ function LightboxBody({
                 `}
         </div>
         ${content.kind === 'video' && !footer && actions && html`
-          <div className="media-lightbox-files justify-end">${actions}</div>
+          <div className="media-lightbox-files media-lightbox-files--end">${actions}</div>
         `}
         ${thumbnail && html`
-          <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+          <div className="media-lightbox-thumb-status">
             <span role="status">${thumbnail === 'loading'
               ? '축소판 · 원본 불러오는 중…'
               : '원본을 불러오지 못했습니다. 축소판 표시 중'}</span>

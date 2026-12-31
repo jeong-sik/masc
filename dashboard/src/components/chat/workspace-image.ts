@@ -309,7 +309,7 @@ export function WorkspaceChatImage({
       ${current?.src ? html`
         <button
           type="button"
-          className="chat-block-media-frame img-frame cursor-zoom-in"
+          className="chat-block-media-frame img-frame img-frame--zoom"
           aria-label=${`${displayName} 크게 보기`}
           ...${previewTrigger(() => {
             setDownloadError(null)
@@ -319,7 +319,7 @@ export function WorkspaceChatImage({
           <img
             src=${current.src}
             alt=${displayName}
-            className=${`${framed ? 'h-full' : compact ? 'max-h-48' : 'max-h-96'} w-full rounded-[var(--r-1)] object-contain`}
+            className=${`img-frame-media ${framed ? 'img-frame-media--framed' : compact ? 'img-frame-media--compact' : 'img-frame-media--default'}`}
             onLoad=${(e: SyntheticEvent) => {
               const img = e.currentTarget as HTMLImageElement
               if (img.naturalWidth > 0 && img.naturalHeight > 0) {

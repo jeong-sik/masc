@@ -1,9 +1,8 @@
-/* MASC Dashboard — Explicit Tailwind v4 Preflight-replacement base reset.
+/* MASC Dashboard — Explicit cascade-safe base reset.
  *
  * Lives in `@layer base` so every unlayered component, surface, and look
  * stylesheet cleanly overrides these defaults regardless of selector
- * specificity, preventing silent visual drift when `@import "tailwindcss"` is
- * removed in the follow-up PR. */
+ * specificity. */
 
 @layer base {
   *,

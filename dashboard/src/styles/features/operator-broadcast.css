@@ -1,0 +1,72 @@
+/* MASC Dashboard — Operator Broadcast Dialog (lazy-loaded with operator-broadcast.ts) */
+
+.op-bcast-title {
+  font-size: var(--fs-16);
+  font-weight: 600;
+}
+
+.op-bcast-desc {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-14);
+  color: var(--fg-2);
+}
+
+.op-bcast-label {
+  display: block;
+  margin-top: var(--sp-3);
+}
+
+.op-bcast-preview {
+  margin-top: var(--sp-1);
+  min-height: 6.5rem;
+  white-space: pre-wrap;
+  border-radius: var(--r-1);
+  background: var(--bg-2);
+  padding: var(--sp-2) var(--sp-3);
+}
+
+.op-bcast-preview--sent {
+  margin-top: var(--sp-3);
+  white-space: pre-wrap;
+}
+
+.op-bcast-textarea {
+  margin-top: var(--sp-1);
+  width: 100%;
+  border-radius: var(--r-1);
+  border: 1px solid var(--input-edge-border);
+  background: var(--input-bg);
+  padding: var(--sp-2) var(--sp-3);
+  color: var(--input-fg);
+}
+
+.op-bcast-textarea:focus-visible {
+  border-color: var(--input-border-focus);
+}
+
+.op-bcast-notice {
+  margin-top: var(--sp-3);
+}
+
+.op-bcast-actions {
+  margin-top: var(--sp-4);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--sp-2);
+}
+
+.op-bcast-close-full {
+  grid-column: span 3 / span 3;
+  justify-self: end;
+}
+
+.op-bcast-preview-btn {
+  min-width: 0;
+  justify-self: start;
+}
+
+.op-bcast-confirm-btn {
+  grid-column-start: 3;
+  min-width: 0;
+  justify-self: end;
+}

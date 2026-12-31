@@ -1,3 +1,4 @@
+import '../../styles/features/work-modals.css'
 import { useState, type ChangeEvent } from 'react'
 import { html } from '../../lib/html'
 import { useLatestRead } from '../../lib/use-request'
@@ -41,7 +42,7 @@ function PreviousSources({ goalId, expected }: {
       <button type="button" className="btn-ghost" disabled=${read.loading} onClick=${load}>이전 근거 확인</button>
       ${answer && ('error' in answer ? html`<p role="alert">${answer.error}</p>`
         : answer.references.length === 0 ? html`<p role="status">이전 요청에 보관한 근거가 없습니다.</p>`
-          : html`<ul aria-label="이전 요청에 보관한 근거" className="break-keep [overflow-wrap:anywhere]">
+          : html`<ul aria-label="이전 요청에 보관한 근거" className="wk-wrap-list">
               ${answer.references.map(reference => html`<li key=${reference}>${reference}</li>`)}
             </ul>`)}
     </div>
@@ -112,7 +113,7 @@ export function GoalProofSources({ goal, busy, current, draft, setDraft, request
         </div>
       ` : html`
         ${refs.length > 0 && html`
-          <ul className="break-keep [overflow-wrap:anywhere]" aria-label="제출할 근거">
+          <ul className="wk-wrap-list" aria-label="제출할 근거">
             ${refs.map(ref => html`<li key=${ref}>${ref}</li>`)}
           </ul>
         `}

@@ -306,7 +306,7 @@ export const semantic: ReadonlyArray<TokenBase> = (() => {
   out.push(t('color-status-modified', 'var(--warn)', 'role', 'color'))
   out.push(t('color-status-deleted', 'var(--err-fg)', 'role', 'color'))
 
-  // Compat alpha helpers via OKLCH color-mix (keeps existing Tailwind arbitrary classes working)
+  // Semantic status and foreground alias tokens
   out.push(t('color-ok', 'var(--ok)', 'role', 'color'))
   out.push(t('color-warn', 'var(--warn)', 'role', 'color'))
   out.push(t('color-err', 'var(--err-fg)', 'role', 'color'))

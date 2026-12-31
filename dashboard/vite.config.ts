@@ -3,7 +3,6 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite'
-import tailwindcss from '@tailwindcss/vite'
 import { dashboardFiles } from './dev/dashboard-files'
 import { sourceContextPlugin } from './dev/source-context-plugin'
 import { keeperChunk } from './dev/keeper-chunks'
@@ -223,7 +222,6 @@ export default defineConfig(({ command }) => {
       sourceContextPlugin(),
       dashboardRelayPlugin(),
       remoteMcpPlugin(),
-      tailwindcss(),
       ...reportPlugins,
       dashboardModulePreloadContractPlugin(),
       dashboardBuildStampPlugin(),

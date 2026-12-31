@@ -1,0 +1,27 @@
+/* MASC Dashboard — Keeper Form Helpers (lazy-loaded with personal-keepers-workspace.ts & keeper-memory-correction.ts) */
+
+.kp-radio-row {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-4);
+}
+
+.kp-radio-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-block: var(--sp-2);
+}
+
+.kp-kv-k--split {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: var(--sp-2);
+}
+
+.kp-disc-list {
+  list-style-type: disc;
+  padding-left: var(--sp-4);
+}

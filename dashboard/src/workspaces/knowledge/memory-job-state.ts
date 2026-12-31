@@ -3,6 +3,7 @@
  * and what an admin can do about one.
  */
 
+import '../../styles/features/knowledge-prose.css'
 import type { ReactNode } from 'react'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
@@ -30,7 +31,7 @@ export function MemoryJobSection({ job, badges, children }: {
         <h2 className="kn-section-title">${resolveCopy(name)}</h2>
         ${badges}
       </div>
-      <p className="flex flex-wrap gap-3">
+      <p className="kn-job-links">
         ${about !== null && html`<span>${resolveCopy(about)}</span>`}
         ${canAccessAdmin(session) && html`<a href=${`#${modelJobPath(job)}`}>${canManageWorkspaceContent(session)
           ? say('이 작업의 모델 바꾸기 →', 'Change the model of this job →')

@@ -1,3 +1,4 @@
+import '../../styles/features/knowledge-prose.css'
 import { useEffect, useRef, useState, type ChangeEvent, type SyntheticEvent } from 'react'
 import { graphql } from 'relay-runtime'
 import type { CuratorConflictsQuery } from '../../__generated__/CuratorConflictsQuery.graphql'
@@ -122,7 +123,7 @@ function Classifications({ entries, loading }: { entries: readonly Conflict[]; l
     ${shown.map(entry => html`
       <article className="kn-conflict-card" key=${entry.id}>
         <div className="kn-row-meta mono">${entry.id}</div>
-        <p className="whitespace-pre-wrap break-keep [overflow-wrap:anywhere]">${entry.text}</p>
+        <p className="kn-pre-wrap">${entry.text}</p>
         <div className="kn-row-meta">
           ${!canCompare(entry) && html`<span>확인된 원문만으로는 두 주장을 대조할 수 없습니다. </span>`}
           ${entry.absent > 0 && html`<span>저장소에 없는 원문 ${entry.absent}건 </span>`}
@@ -132,7 +133,7 @@ function Classifications({ entries, loading }: { entries: readonly Conflict[]; l
           <details open=${expanded.has(entry.id)}
             onToggle=${(event: SyntheticEvent<HTMLDetailsElement>) => remember(entry.id, event.currentTarget.open)}>
             <summary>확인된 원문 ${entry.present.length}건 보기</summary>
-            <ol>${entry.present.map((claim, i) => html`<li key=${i} className="whitespace-pre-wrap break-keep [overflow-wrap:anywhere]">${claim}</li>`)}</ol>
+            <ol>${entry.present.map((claim, i) => html`<li key=${i} className="kn-pre-wrap">${claim}</li>`)}</ol>
           </details>
         `}
       </article>

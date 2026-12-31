@@ -147,7 +147,7 @@ it('keeps comparison choices across a reread and hides the old sources until acc
   expect(screen.queryByText('Open at dawn')).toBeNull()
 })
 
-it('offers a 1-click filter reset on zero matches that restores rows and focus, and applies break-keep to claim items', async () => {
+it('offers a 1-click filter reset on zero matches that restores rows and focus, and applies kn-pre-wrap to claim items', async () => {
   render(html`<${CuratorConflicts} />`)
   fireEvent.click(screen.getByRole('button'))
   const filter = await screen.findByRole<HTMLSelectElement>('combobox', { name: '확인 가능한 원문' })
@@ -161,11 +161,11 @@ it('offers a 1-click filter reset on zero matches that restores rows and focus, 
   expect(screen.getAllByRole('article')).toHaveLength(1)
   expect(document.activeElement).toBe(filter)
 
-  // Expanded claim list items carry break-keep alongside overflow-wrap:anywhere
+  // Expanded claim list items carry kn-pre-wrap (word-break: keep-all + overflow-wrap: anywhere)
   fireEvent.click(screen.getByText('확인된 원문 2건 보기'))
   const items = screen.getAllByRole('listitem')
   expect(items.length).toBeGreaterThan(0)
   for (const item of items) {
-    expect(item.className).toContain('break-keep')
+    expect(item.className).toContain('kn-pre-wrap')
   }
 })

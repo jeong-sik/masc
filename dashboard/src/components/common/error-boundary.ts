@@ -1,3 +1,4 @@
+import '../../styles/features/error-boundary.css'
 import { html } from '../../lib/html'
 import { Component, type ReactNode } from 'react'
 import { AlertOctagon, AlertTriangle, RefreshCcw, RotateCw } from 'lucide-react'
@@ -76,22 +77,20 @@ export class ErrorBoundary extends Component<Props, State> {
       const severity: ErrorBoundarySeverity = this.props.severity ?? 'fatal'
       if (severity === 'recoverable') {
         return html`
-          <div
-            className="error-card my-3 flex items-start gap-4 rounded-[var(--radius-md)] border border-[var(--color-status-warn)]/30 border-l-[3px] border-l-[var(--color-status-warn)] bg-[var(--color-status-warn)]/12 px-4 py-3 font-mono shadow-[var(--shadow-1)]"
-          >
-            <div className="mt-0.5 shrink-0 text-[var(--color-status-warn)]">
+          <div className="error-card error-card--recoverable">
+            <div className="error-card-icon">
               <${AlertTriangle} size=${18} />
             </div>
-            <div className="min-w-0 flex-1">
+            <div className="error-card-body">
               <div role="alert">
-                <h3 className="mb-1 text-xs font-semibold uppercase tracking-[var(--track-caps)] text-[var(--color-status-warn)]">
+                <h3 className="error-card-title">
                   recoverable · ${this.props.label ?? '컴포넌트'}
                 </h3>
-                <pre className="overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[var(--radius-sm)] border border-[var(--line-1)] bg-[var(--bg-0)] p-3 text-xs text-[var(--color-fg-primary)]">${message}</pre>
+                <pre className="error-card-message">${message}</pre>
               </div>
               <button
                 type="button"
-                className="mt-3 inline-flex min-h-[var(--ctrl-h-sm,26px)] cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-sm)] border border-[var(--color-status-warn)]/40 bg-transparent px-3 py-1.5 text-xs text-[var(--color-status-warn)] transition-colors hover:bg-[var(--color-status-warn)]/20 active:bg-[var(--bg-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+                className="error-card-btn error-card-btn--warn"
                 onClick=${this.reset}
               >
                 <${RefreshCcw} size=${12} />
@@ -104,21 +103,19 @@ export class ErrorBoundary extends Component<Props, State> {
 
       // severity === 'fatal' — spec G3: tinted bg, mono font, filled reload button
       return html`
-        <div
-          className="error-card my-3 flex items-start gap-4 rounded-[var(--radius-md)] border border-[var(--color-status-err)]/40 border-l-[3px] border-l-[var(--color-status-err)] bg-[var(--color-status-err)]/12 px-4 py-3 font-mono shadow-[var(--shadow-1)]"
-        >
-          <div className="mt-0.5 shrink-0 text-[var(--color-status-err)]">
+        <div className="error-card error-card--fatal">
+          <div className="error-card-icon">
             <${AlertOctagon} size=${18} />
           </div>
-          <div className="min-w-0 flex-1">
+          <div className="error-card-body">
             <div role="alert">
-              <h3 className="mb-1 text-xs font-semibold uppercase tracking-[var(--track-caps)] text-[var(--color-status-err)]">${this.props.label ?? 'Component'} 렌더링 오류</h3>
-              <pre className="overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[var(--radius-sm)] border border-[var(--line-1)] bg-[var(--bg-0)] p-3 text-xs text-[var(--color-fg-primary)]">${message}</pre>
+              <h3 className="error-card-title">${this.props.label ?? 'Component'} 렌더링 오류</h3>
+              <pre className="error-card-message">${message}</pre>
             </div>
-            <div className="mt-3 flex flex-wrap gap-2">
+            <div className="error-card-actions">
               <button
                 type="button"
-                className="inline-flex min-h-[var(--ctrl-h-sm,26px)] cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-sm)] border border-[var(--color-border-default)] bg-[var(--color-bg-elevated)] px-3 py-1.5 text-xs text-[var(--color-fg-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] active:bg-[var(--bg-2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+                className="error-card-btn error-card-btn--retry"
                 onClick=${this.reset}
               >
                 <${RefreshCcw} size=${12} />
@@ -126,7 +123,7 @@ export class ErrorBoundary extends Component<Props, State> {
               </button>
               <button
                 type="button"
-                className="inline-flex min-h-[var(--ctrl-h-sm,26px)] cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-sm)] border border-[var(--color-status-err)] bg-[var(--color-status-err)] px-3 py-1.5 text-xs font-semibold text-[var(--color-bg-page)] transition-colors hover:opacity-90 active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+                className="error-card-btn error-card-btn--reload"
                 onClick=${this.reload}
               >
                 <${RotateCw} size=${12} />

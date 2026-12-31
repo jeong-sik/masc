@@ -77,16 +77,17 @@ val mask_values
 (** The same lines with [mask] in place of every value whose key, as it is
     spelled left of the [=], is [secret]: at the top of a table, inside an
     inline table and inside an array of them, on however many lines it is
-    written. The text of a string is not read. [table] is the path of the header
-    the key is under. It is empty before the first header, and for a key inside
-    an inline table, whose own table is the key it is written to.
+    written. The text of a string is not read. [table] is the path of the table
+    the key is in: that of the header above it, then the keys of the inline
+    tables around it.
 
     A comment is read as TOML text of its own, one line at a time, so a setting
-    commented out on one line is masked too, as a key of the table commented out
-    above it and as one of the table the file is in. A value commented out over
-    several lines is masked on its first line only, and a quote left open in the
-    prose of a comment hides the settings after it on that line from this
-    reading. *)
+    commented out on one line is masked too, as a key of the tables commented
+    out above it and as one of the table the file is in. Only a header with a
+    comment line of its own counts, not one after other text. A value commented
+    out over several lines is masked on its first line only, and a quote left
+    open in the prose of a comment hides the settings after it on that line from
+    this reading. *)
 
 val skip_value : opening:string -> string list -> string list option
 (** Advance past the continuation lines of an assignment opened on [opening],

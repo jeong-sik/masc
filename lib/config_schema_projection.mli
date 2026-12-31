@@ -65,9 +65,9 @@ type env_binding =
 
 val is_secret_key : table:string list -> string -> bool
 (** Whether the value of a key is one to hide: API keys, auth headers, cookies,
-    sessions, signing keys, tokens, passwords and private keys. The key is as
-    the file spells it, dots and quotes included, and [table] is the path of the
-    table it is under; a full key needs none. *)
+    sessions, signing keys, tokens, passwords, private keys and every header an
+    account sends. The key is as the file spells it, dots and quotes included,
+    and [table] is the path of the table it is in; a full key needs none. *)
 
 val redact_value_secrets : string -> string
 val group_file_has_header : string -> bool

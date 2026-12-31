@@ -596,22 +596,36 @@ let comment_count content =
    value ends at the comma or the closing brace of that depth. One at depth 0
    has neither, so it runs until a line starts outside every value.
 
-   [secret] and [noted] say whether the key at a depth is one to hide, in the
-   file and in the text of its comments. *)
-let rec mask_line ~secret ~noted ~mask (state, hidden) line =
+   [keys] holds the keys whose values are open around the text, each with its
+   depth, the innermost first. *)
+type masking =
+  { scan : scan
+  ; hidden : int option
+  ; keys : (int * string list) list
+  }
+
+let unmasked = { scan = outside; hidden = None; keys = [] }
+
+(* The keys written outside [depth]. *)
+let keys_around depth keys = List.filter (fun (at, (_ : string list)) -> at < depth) keys
+
+(* [secret] and [noted] say whether a key is one to hide, in the file and in
+   the text of its comments. *)
+let rec mask_line ~secret ~noted ~mask masking line =
   let length = String.length line in
   let text first last = String.sub line first (last - first) in
-  let alone text = snd (mask_line ~secret:noted ~noted ~mask (outside, None) text) in
-  let header_comment = if is_structural state then header_trailing_comment line else None in
-  match header_comment with
-  | Some comment -> (state, None), text 0 (length - String.length comment) ^ alone comment
+  let alone text = snd (mask_line ~secret:noted ~noted ~mask unmasked text) in
+  let structural = is_structural masking.scan in
+  match if structural then header_trailing_comment line else None with
+  | Some comment ->
+    { unmasked with scan = masking.scan }, text 0 (length - String.length comment) ^ alone comment
   | None ->
-    let hidden = if is_structural state then None else hidden in
+    let hidden, keys = if structural then None, [] else masking.hidden, masking.keys in
     let tokens = ref [] in
-    let next =
+    let scan =
       scan_line
         ~on_inline_token:(fun index depth token -> tokens := (index, depth, token) :: !tokens)
-        state
+        masking.scan
         line
     in
     let blank index = Char.equal line.[index] ' ' || Char.equal line.[index] '\t' in
@@ -620,26 +634,39 @@ let rec mask_line ~secret ~noted ~mask (state, hidden) line =
     in
     let out = Buffer.create length in
     (* [shown] is the first byte not written yet, [key] where a key may start. *)
-    let rec walk ~shown ~key hidden = function
+    let rec walk ~shown ~key ~keys hidden = function
       | [] ->
         if Option.is_none hidden then Buffer.add_string out (text shown length);
-        hidden
+        hidden, keys
       | (index, depth, token) :: rest ->
+        let keys =
+          match token with
+          | Close_inline -> keys_around depth keys
+          | Open_inline | Comma | Equal | Comment -> keys
+        in
         (match hidden, token with
          | Some opened, (Comma | Close_inline) when opened > 0 && depth = opened ->
-           walk ~shown:(value_end index) ~key:(index + 1) None rest
+           walk ~shown:(value_end index) ~key:(index + 1) ~keys None rest
          | Some _, (Open_inline | Close_inline | Comma | Equal | Comment) ->
-           walk ~shown ~key hidden rest
-         | None, Equal when secret ~depth (String.trim (text key index)) ->
-           Buffer.add_string out (text shown (index + 1));
-           Buffer.add_string out (" " ^ mask);
-           walk ~shown ~key (Some depth) rest
+           walk ~shown ~key ~keys hidden rest
+         | None, Equal ->
+           let written = String.trim (text key index) in
+           let keys = keys_around depth keys in
+           let within = List.concat_map snd (List.rev keys) in
+           let path = Option.value ~default:[ written ] (parse_dotted_key written) in
+           let keys = (depth, path) :: keys in
+           if secret ~within written
+           then (
+             Buffer.add_string out (text shown (index + 1));
+             Buffer.add_string out (" " ^ mask);
+             walk ~shown ~key ~keys (Some depth) rest)
+           else walk ~shown ~key:(index + 1) ~keys None rest
          | None, Comment ->
            Buffer.add_string out (text shown (index + 1));
            Buffer.add_string out (alone (text (index + 1) length));
-           None
-         | None, (Open_inline | Close_inline | Comma | Equal) ->
-           walk ~shown ~key:(index + 1) None rest)
+           None, keys
+         | None, (Open_inline | Close_inline | Comma) ->
+           walk ~shown ~key:(index + 1) ~keys None rest)
     in
     (match hidden with
      | None -> ()
@@ -648,14 +675,16 @@ let rec mask_line ~secret ~noted ~mask (state, hidden) line =
          if index < length && blank index then indent (index + 1) else index
        in
        Buffer.add_string out (text 0 (indent 0) ^ mask));
-    let hidden = walk ~shown:0 ~key:0 hidden (List.rev !tokens) in
-    (next, hidden), Buffer.contents out
+    let hidden, keys = walk ~shown:0 ~key:0 ~keys hidden (List.rev !tokens) in
+    { scan; hidden; keys }, Buffer.contents out
 ;;
+
+let is_comment line = String.starts_with ~prefix:"#" (String.trim line)
 
 (* The table a line that is only a comment would open without its marks. *)
 let rec commented_header line =
   let line = String.trim line in
-  if String.starts_with ~prefix:"#" line
+  if is_comment line
   then (
     let text = String.sub line 1 (String.length line - 1) in
     match header_of_line text with
@@ -664,33 +693,32 @@ let rec commented_header line =
   else None
 ;;
 
-(* A commented setting belongs to the table commented out above it or to the
-   one the file is in: a comment does not say which, so both are asked. *)
+(* [commented] holds the tables commented out above a line, the last first. A
+   comment does not say which table its setting belongs to, and prose in
+   brackets reads as a header too. So a setting in a comment is asked as one of
+   every table in the same run of comments, and of the table the file is in.
+   Past the run, only the last one is kept. *)
 let mask_values ~secret ~mask lines =
-  let under tables ~depth key =
-    let tables = if depth = 0 then tables else [ [] ] in
-    List.exists (fun table -> secret ~table key) tables
+  let under tables ~within key =
+    List.exists (fun table -> secret ~table:(table @ within) key) tables
   in
-  let read (table, commented, ((state, (_ : int option)) as reading)) line =
+  let read (table, commented, masking) line =
     let table, commented =
-      if not (is_structural state)
+      if not (is_structural masking.scan)
       then table, commented
       else (
-        match header_of_line line with
-        | Some (Table path | Table_array path) -> path, path
-        | None -> table, Option.value ~default:commented (commented_header line))
+        match header_of_line line, commented_header line with
+        | Some (Table path | Table_array path), _ -> path, []
+        | None, Some path -> table, path :: commented
+        | None, None ->
+          table, if is_comment line then commented else List.filteri (fun at _ -> at = 0) commented)
     in
-    let reading, shown =
-      mask_line
-        ~secret:(under [ table ])
-        ~noted:(under [ table; commented ])
-        ~mask
-        reading
-        line
+    let masking, shown =
+      mask_line ~secret:(under [ table ]) ~noted:(under (table :: commented)) ~mask masking line
     in
-    (table, commented, reading), shown
+    (table, commented, masking), shown
   in
-  snd (List.fold_left_map read ([], [], (outside, None)) lines)
+  snd (List.fold_left_map read ([], [], unmasked) lines)
 ;;
 
 (* ── values left open ─────────────────────────────────────────────────── *)

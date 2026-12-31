@@ -239,13 +239,14 @@ let split_table_key full_key =
 ;;
 
 let is_secret_key ~table raw_key =
-  let written = List.map strip_toml_quotes (split_dotted_key_segments raw_key) in
-  match List.rev (table @ written) with
-  (* An account's key written in the file. The name says nothing of a secret;
-     the table it is in does. *)
-  | "value" :: "credentials" :: _ -> true
-  | name :: _ -> Secret_patterns.is_sensitive_config_key name
-  | [] -> false
+  let path = table @ List.map strip_toml_quotes (split_dotted_key_segments raw_key) in
+  (* An account's key written in the file, and what it sends in its headers.
+     The names say nothing of a secret; the tables they are in do. An export
+     seals the same two ({!Server_settings_capture}). *)
+  match path, List.rev path with
+  | "providers" :: _ :: "headers" :: _ :: _, _ | _, "value" :: "credentials" :: _ -> true
+  | _, name :: _ -> Secret_patterns.is_sensitive_config_key name
+  | _, [] -> false
 ;;
 
 let redact_value_secrets (text : string) : string =

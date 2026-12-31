@@ -199,6 +199,39 @@ let test_a_secret_is_hidden_where_it_is_written () =
         ; "[b]"
         ; {|# value = "shown"|}
         ] )
+    ; ( "a note in brackets between an account and its key"
+      , [ "# [providers.a.credentials]"
+        ; "# [optional]"
+        ; {|# value = "S1"|}
+        ; ""
+        ; {|# value = "shown"|}
+        ]
+      , [ "# [providers.a.credentials]"
+        ; "# [optional]"
+        ; "# value = " ^ hidden
+        ; ""
+        ; {|# value = "shown"|}
+        ] )
+    ; ( "what an account sends in its headers"
+      , [ "[providers]"
+        ; {|c = { headers = { X-Custom = "S4" }, display-name = "shown" }|}
+        ; "[providers.a.headers]"
+        ; {|X-Custom = "S1"|}
+        ; "[providers.b]"
+        ; {|headers = { X-Custom = "S2", "X.Other" = "S3" }|}
+        ; {|display-name = "shown"|}
+        ]
+      , [ "[providers]"
+        ; "c = { headers = { X-Custom = " ^ hidden ^ {| }, display-name = "shown" }|}
+        ; "[providers.a.headers]"
+        ; "X-Custom = " ^ hidden
+        ; "[providers.b]"
+        ; "headers = { X-Custom = " ^ hidden ^ {|, "X.Other" = |} ^ hidden ^ " }"
+        ; {|display-name = "shown"|}
+        ] )
+    ; ( "tables in a list, one after the other"
+      , [ "rows = ["; {|  { credentials.value = "S1" }, { value = "shown" },|}; "]" ]
+      , [ "rows = ["; "  { credentials.value = " ^ hidden ^ {| }, { value = "shown" },|}; "]" ] )
     ; ( "the rest of the table a key is in"
       , [ "[providers.a.credentials]"; {|type = "file"|}; {|path = "~/a.json"|} ]
       , [ "[providers.a.credentials]"; {|type = "file"|}; {|path = "~/a.json"|} ] )
@@ -215,12 +248,15 @@ let test_a_whole_key () =
       Alcotest.(check bool)
         key
         expected
-        (Config_schema_projection.is_secret_key ~table:[] key))
+        (Masc.Config_schema_projection.is_secret_key ~table:[] key))
     [ "providers.a.credentials.value", true
     ; {|providers."a.b".credentials.value|}, true
     ; "providers.a.credentials.type", false
     ; "providers.a.credentials.path", false
     ; "providers.a.value", false
+    ; "providers.a.headers.X-Custom", true
+    ; "providers.a.headers", false
+    ; "tui.headers.X-Custom", false
     ; "providers.a.api_key", true
     ]
 ;;

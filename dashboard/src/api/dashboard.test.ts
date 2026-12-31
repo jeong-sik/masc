@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { mutationOutbox } from '../core/mutation-outbox'
 import {
   deleteGateApprovalRule,
   resolveGateApproval,
@@ -16,7 +17,12 @@ import {
   saveRuntimeTomlConfig,
 } from './dashboard-runtime'
 
+beforeEach(() => {
+  mutationOutbox.clearAll()
+})
+
 afterEach(() => {
+  mutationOutbox.clearAll()
   vi.unstubAllGlobals()
 })
 

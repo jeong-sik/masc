@@ -25,7 +25,7 @@
     short credential-scoped window without dozens of blocking revalidations (at
     the cost of up to 60s fresh / 300s background-revalidated staleness on
     unbound reads); [expected_equipment]-bound reads send
-    [Cache-Control: no-cache] and [Vary: Cookie, Authorization] so
+    [Cache-Control: private, no-cache] and [Vary: Cookie, Authorization] so
     equipment-drift 409 checks always revalidate. A new binary gives new strong
     tags, so once revalidated a change to the drawing is never served under an
     old tag. Drawn images are kept in a small cache bounded by bytes.

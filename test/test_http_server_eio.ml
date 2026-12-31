@@ -537,7 +537,7 @@ let conditional_body = {|{"keepers":[],"generated_at":1.0}|}
 
 let tag_of body =
   match
-    Response.json_conditional ~status:`OK ~meth:`GET ~if_none_match:None ~body
+    Response.json_conditional ~status:`OK ~meth:`GET ~if_none_match:None body
   with
   | Response.Tagged etag -> etag
   | Response.Untagged -> Alcotest.fail "a 200 GET should carry a tag"
@@ -558,7 +558,7 @@ let test_json_conditional_matching_tag_is_not_modified () =
     "a client presenting the current tag is told nothing changed"
     "not_modified"
     (Response.json_conditional ~status:`OK ~meth:`GET
-       ~if_none_match:(Some etag) ~body:conditional_body)
+       ~if_none_match:(Some etag) conditional_body)
 
 let test_json_conditional_stale_tag_sends_the_body () =
   let stale = tag_of {|{"keepers":[],"generated_at":0.0}|} in
@@ -566,7 +566,7 @@ let test_json_conditional_stale_tag_sends_the_body () =
     "a tag from an older body does not suppress the new one"
     "tagged"
     (Response.json_conditional ~status:`OK ~meth:`GET
-       ~if_none_match:(Some stale) ~body:conditional_body)
+       ~if_none_match:(Some stale) conditional_body)
 
 (* If-None-Match compares weakly (RFC 9110 section 13.1.2): the W/ prefix on
    either side does not decide a match, the opaque part does. *)
@@ -589,7 +589,7 @@ let test_json_conditional_absent_header_sends_the_body () =
     "a client that claims no copy always receives the body"
     "tagged"
     (Response.json_conditional ~status:`OK ~meth:`GET ~if_none_match:None
-       ~body:conditional_body)
+       conditional_body)
 
 (* A tag on an error would invite a client to revalidate it and be told the
    failure is unchanged, so failures carry none — even if the client happens
@@ -602,7 +602,7 @@ let test_json_conditional_error_status_carries_no_tag () =
         "an unsuccessful response carries no validator"
         "untagged"
         (Response.json_conditional ~status ~meth:`GET
-           ~if_none_match:(Some etag) ~body:conditional_body))
+           ~if_none_match:(Some etag) conditional_body))
     [ `Bad_request; `Not_found; `Internal_server_error; `Accepted ]
 
 (* Mutations answer with the result of the mutation. Tagging one would let a
@@ -615,7 +615,7 @@ let test_json_conditional_unsafe_method_carries_no_tag () =
         "an unsafe method carries no validator"
         "untagged"
         (Response.json_conditional ~status:`OK ~meth
-           ~if_none_match:(Some etag) ~body:conditional_body))
+           ~if_none_match:(Some etag) conditional_body))
     [ `POST; `PUT; `DELETE ]
 
 let test_json_conditional_tag_is_weak_and_body_derived () =

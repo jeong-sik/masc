@@ -184,22 +184,24 @@ module Response : sig
     | Not_modified of string
 
   val json_conditional
-    :  status:Httpun.Status.t
+    :  ?caller_scope:string
+    -> ?etag:string
+    -> status:Httpun.Status.t
     -> meth:Httpun.Method.t
     -> if_none_match:string option
-    -> body:string
+    -> string
     -> json_conditional
-  (** What {!json} will send, decided before any socket work.
+  (** What {!prepare_json} / {!json} will send, decided before any socket work.
 
       [Untagged] when the response is not a [`OK] answer to [`GET]/[`HEAD]: a
       validator there would invite revalidation of something that should not be
-      reused. Otherwise [Not_modified] when [if_none_match] equals the body's
-      weak tag (or caller-supplied [?etag]), and [Tagged] with that tag when it
-      does not — including when the client sent nothing, since it has not claimed
-      to hold a copy.
+      reused. Otherwise computes the weak tag from [?etag] (or the body), scopes
+      it with [?caller_scope] when active, returns [Not_modified] when
+      [if_none_match] matches, and [Tagged] otherwise — including when the
+      client sent nothing, since it has not claimed to hold a copy.
 
-      Exposed so the rule is testable in full without constructing a
-      [Http_reqd.t]. *)
+      Exposed so the exact rule used by {!prepare_json} is testable in full
+      without constructing an [Http_reqd.t]. *)
 
   val prepare_json
     :  ?status:Httpun.Status.t

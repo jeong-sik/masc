@@ -155,6 +155,92 @@ let test_workspace_bound_read_preconditions () =
   check bool "POST retains its operation-owned precondition" true
     (read ~meth:`POST "/api/v1/board" ["expected_base_path",[base]]=Ok Server_auth.Workspace_read_unbound)
 
+let test_caller_cache_scope_key_varies_by_role_pat_and_narrowing () =
+  let uid = Result.get_ok (Authz_types.User_id.of_string "user-alice") in
+  let sid = Result.get_ok (Authz_types.Session_id.of_string "sess-1") in
+  let pid = Result.get_ok (Authz_types.Pat_id.of_string "pat-1") in
+  let psid = Result.get_ok (Authz_types.Permission_set_id.of_string "pset-1") in
+  let mk ~binding ~pat_binding ~role ~narrowing : Masc.Auth_gate.authenticated =
+    { Masc.Auth_gate.principal = Authz_types.Principal.Human uid
+    ; binding
+    ; pat_binding
+    ; role
+    ; narrowing
+    }
+  in
+  let key caller = Server_auth_context.caller_cache_scope_key ~caller () in
+  let admin_session =
+    mk
+      ~binding:(Masc.Auth_gate.Session sid)
+      ~pat_binding:Authz_types.Pat_binding.Not_pat
+      ~role:Masc_domain.Admin
+      ~narrowing:Auth.Unnarrowed
+  in
+  let worker_session =
+    mk
+      ~binding:(Masc.Auth_gate.Session sid)
+      ~pat_binding:Authz_types.Pat_binding.Not_pat
+      ~role:Masc_domain.Worker
+      ~narrowing:Auth.Unnarrowed
+  in
+  let narrowed_worker =
+    mk
+      ~binding:(Masc.Auth_gate.Session sid)
+      ~pat_binding:Authz_types.Pat_binding.Not_pat
+      ~role:Masc_domain.Worker
+      ~narrowing:
+        (Auth.Narrowed_by
+           { permission_set_id = psid
+           ; name = "readers"
+           ; permissions =
+               Authz_permission_set_event.Permissions.of_list [ Masc_domain.CanReadState ]
+           })
+  in
+  let pat_read_only =
+    let scope : Authz_types.Authorization_scope.t =
+      { Authz_types.Authorization_scope.all with
+        allowed_effects =
+          Authz_types.Effect_scope.only
+            (Authz_types.Effect.Set.singleton Authz_types.Effect.Read_state)
+      }
+    in
+    mk
+      ~binding:(Masc.Auth_gate.Pat pid)
+      ~pat_binding:(Authz_types.Pat_binding.Pat { scope; expires_at = None })
+      ~role:Masc_domain.Worker
+      ~narrowing:Auth.Unnarrowed
+  in
+  let pat_read_and_tool =
+    let scope : Authz_types.Authorization_scope.t =
+      { Authz_types.Authorization_scope.all with
+        allowed_effects =
+          Authz_types.Effect_scope.only
+            (Authz_types.Effect.Set.of_list
+               [ Authz_types.Effect.Read_state; Authz_types.Effect.Use_tool ])
+      }
+    in
+    mk
+      ~binding:(Masc.Auth_gate.Pat pid)
+      ~pat_binding:(Authz_types.Pat_binding.Pat { scope; expires_at = None })
+      ~role:Masc_domain.Worker
+      ~narrowing:Auth.Unnarrowed
+  in
+  check bool "same user admin vs worker role produces distinct scope key" false
+    (String.equal (key admin_session) (key worker_session));
+  check bool "same user unnarrowed vs narrowed worker produces distinct scope key" false
+    (String.equal (key worker_session) (key narrowed_worker));
+  check bool "same user session vs PAT produces distinct scope key" false
+    (String.equal (key worker_session) (key pat_read_only));
+  check bool "same PAT id with different allowed_effects produces distinct scope key" false
+    (String.equal (key pat_read_only) (key pat_read_and_tool));
+  check bool "authz_head changes scope key for the same caller" false
+    (String.equal
+       (Server_auth_context.caller_cache_scope_key ~caller:admin_session ())
+       (Server_auth_context.caller_cache_scope_key
+          ~caller:admin_session
+          ~authz_head:Authz_record.genesis
+          ()))
+
 let () =
   Eio_main.run @@ fun _env ->
   Server_request_authority.with_current
@@ -170,5 +256,7 @@ let () =
                  test_credential_source_precedence
              ; test_case "bearer authorization parsing" `Quick
                  test_bearer_authorization_parsing
+             ; test_case "caller_cache_scope_key varies by role, PAT scope, narrowing, and authz head" `Quick
+                 test_caller_cache_scope_key_varies_by_role_pat_and_narrowing
              ] )
          ])

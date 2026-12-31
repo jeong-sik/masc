@@ -3,7 +3,8 @@
 import { ApiRequestError, valueOrThrow } from './core'
 import { DEFAULT_POST_TIMEOUT_MS } from '../config/constants'
 import { runOutboxMutation } from '../core/mutation-outbox'
-import { apiMutate } from '../core/transport'
+import { apiMutate, type ApiError } from '../core/transport'
+import type { Result } from '../lib/result'
 import { decodeGateDecisionRoute, gateResolvePath, type GateDecisionPath, type GateDecisionRoute } from '../lib/gate-decision-route'
 import { asInt, asString } from '../lib/json-coerce'
 import { isCount, isNonBlank, isRecord } from '../lib/type-guards'
@@ -271,6 +272,15 @@ function decodeDeleteGateApprovalRuleResponse(
   return { ok: true, id: raw.id, audit }
 }
 
+function gateValueOrThrow<T>(path: string, result: Result<T, ApiError>): T {
+  // Preserve typed `ApiRequestError` (e.g. `protocol_drift`) thrown by strict
+  // response decoders while keeping the outbox entry in `reconciling`.
+  if (!result.ok && result.error.cause instanceof ApiRequestError) {
+    throw result.error.cause
+  }
+  return valueOrThrow('POST', path, result, DEFAULT_POST_TIMEOUT_MS)
+}
+
 export async function resolveGateApproval(
   id: string,
   resolution: GateApprovalResolution,
@@ -296,7 +306,7 @@ export async function resolveGateApproval(
         decode: (raw) => decodeResolveGateApprovalResponse(raw, id, resolution.decision, path),
       }),
   )
-  return valueOrThrow('POST', path, result, DEFAULT_POST_TIMEOUT_MS)
+  return gateValueOrThrow(path, result)
 }
 
 export async function retryGateAutoJudge(
@@ -322,7 +332,7 @@ export async function retryGateAutoJudge(
         },
       }),
   )
-  return valueOrThrow('POST', path, result, DEFAULT_POST_TIMEOUT_MS)
+  return gateValueOrThrow(path, result)
 }
 
 export async function deleteGateApprovalRule(
@@ -342,7 +352,7 @@ export async function deleteGateApprovalRule(
         decode: (raw) => decodeDeleteGateApprovalRuleResponse(raw, id),
       }),
   )
-  return valueOrThrow('POST', path, result, DEFAULT_POST_TIMEOUT_MS)
+  return gateValueOrThrow(path, result)
 }
 
 export interface SetGateModeResponse {
@@ -645,7 +655,7 @@ export async function setGateMode(mode: GateMode): Promise<SetGateModeResponse> 
         decode: (raw) => decodeSetGateModeResponse(raw, mode),
       }),
   )
-  return valueOrThrow('POST', path, result, DEFAULT_POST_TIMEOUT_MS)
+  return gateValueOrThrow(path, result)
 }
 
 /** The external-services lane. Same request and response contract as
@@ -666,5 +676,5 @@ export async function setExternalGateMode(mode: GateMode): Promise<SetGateModeRe
         decode: (raw) => decodeSetGateModeResponse(raw, mode),
       }),
   )
-  return valueOrThrow('POST', path, result, DEFAULT_POST_TIMEOUT_MS)
+  return gateValueOrThrow(path, result)
 }

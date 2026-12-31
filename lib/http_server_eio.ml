@@ -238,11 +238,16 @@ module Response = struct
     in
     ("etag", etag_value) :: (cache_control_headers @ vary_headers)
 
-  let json_conditional ~status ~(meth : Httpun.Method.t) ~if_none_match ~body =
+  let json_conditional ?caller_scope ?etag ~status ~(meth : Httpun.Method.t) ~if_none_match body =
     let safe_read = match meth with `GET | `HEAD -> true | _ -> false in
     if not (safe_read && status = `OK) then Untagged
     else
-      let etag_value = weak_etag_value body in
+      let raw_etag =
+        match etag with
+        | Some etag_value -> etag_value
+        | None -> weak_etag_value body
+      in
+      let etag_value = scope_weak_etag ?caller_scope raw_etag in
       match if_none_match with
       | Some client_tag when client_tag_matches ~etag:etag_value ~client_tag ->
         Not_modified etag_value
@@ -263,22 +268,13 @@ module Response = struct
            ~content_type:json_content_type status final_body), final_body
     in
     let outcome =
-      let safe_read = match request.Httpun.Request.meth with `GET | `HEAD -> true | _ -> false in
-      if not (safe_read && status = `OK) then Untagged
-      else
-        let raw_etag =
-          match etag with
-          | Some etag_value -> etag_value
-          | None -> weak_etag_value body
-        in
-        let etag_value = scope_weak_etag ?caller_scope raw_etag in
-        let if_none_match =
-          Httpun.Headers.get request.Httpun.Request.headers "if-none-match"
-        in
-        match if_none_match with
-        | Some client_tag when client_tag_matches ~etag:etag_value ~client_tag ->
-          Not_modified etag_value
-        | Some _ | None -> Tagged etag_value
+      json_conditional
+        ?caller_scope
+        ?etag
+        ~status
+        ~meth:request.Httpun.Request.meth
+        ~if_none_match:(Httpun.Headers.get request.Httpun.Request.headers "if-none-match")
+        body
     in
     match outcome with
     | Untagged -> send ~validator_headers:[]
@@ -374,7 +370,7 @@ module Response = struct
   let effective_strong_tag_value ?caller_scope etag =
     strong_tag_value (scope_etag ?caller_scope etag)
 
-  let bytes_validator ?caller_scope ~extra_headers ~etag ~cache_control =
+  let bytes_validator ~caller_scope ~extra_headers ~etag ~cache_control =
     let vary_headers =
       if has_credential_vary extra_headers then []
       else caller_vary_headers ?caller_scope ()
@@ -403,7 +399,7 @@ module Response = struct
       (Httpun.Response.create
          ~headers:
            (Httpun.Headers.of_list
-              (bytes_validator ?caller_scope ~extra_headers ~etag ~cache_control @ extra_headers))
+              (bytes_validator ~caller_scope ~extra_headers ~etag ~cache_control @ extra_headers))
          `Not_modified)
       ""
 
@@ -416,7 +412,7 @@ module Response = struct
       Http_reqd.respond_with_string reqd
         (response
            ~after_headers:
-             (bytes_validator ?caller_scope ~extra_headers ~etag ~cache_control @ extra_headers)
+             (bytes_validator ~caller_scope ~extra_headers ~etag ~cache_control @ extra_headers)
            ~content_type `OK body)
         body
 

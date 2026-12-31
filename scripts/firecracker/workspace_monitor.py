@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -25,8 +26,9 @@ _LABEL = re.compile(r"[a-zA-Z0-9_.-]{1,128}")
 _MAX = 2**53 - 1
 
 
-def command(mode, user):
-    return ["/usr/bin/python3", "-I", "-B", "-c", _LAUNCH, mode, user]
+def command(mode, user, seconds):
+    """[seconds] is when nobody waits for the sample any more. It ends itself then."""
+    return ["/usr/bin/python3", "-I", "-B", "-c", _LAUNCH, mode, user, str(max(1, math.ceil(seconds)))]
 
 
 def check(ok):
@@ -228,12 +230,12 @@ def probe(row, pin, key, bundle, deadline):
         argv = ["/usr/bin/ssh", "-F", "none", "-T", "-i", str(key), "-p", str(row["sshLocalPort"])]
         for option in (
             "BatchMode=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "ControlPath=none",
-            "ClearAllForwardings=yes", "ForwardAgent=no", "ConnectTimeout=3", "HostKeyAlgorithms=ssh-ed25519",
+            "ClearAllForwardings=yes", "ForwardAgent=no", "HostKeyAlgorithms=ssh-ed25519",
             "StrictHostKeyChecking=yes", "UpdateHostKeys=no", "GlobalKnownHostsFile=none",
             "UserKnownHostsFile=" + trusted.name,
         ):
             argv.extend(["-o", option])
-        argv.extend([user + "@127.0.0.1", shlex.join(command("linked", user))])
+        argv.extend([user + "@127.0.0.1", shlex.join(command("linked", user, deadline - time.monotonic()))])
         return receive(argv, bundle, deadline)
 
 
@@ -266,7 +268,7 @@ def read_instance(row, pins, bundle, deadline):
     return results
 
 
-def linked(base, endpoints, instances, managed_name, bundle, *, deadline):
+def linked(base, endpoints, instances, managed_name, bundle, *, within):
     """Join locally, before any SSH. One sample per instance, including its verified aliases."""
     by_port = defaultdict(list)
     names = Counter()
@@ -296,7 +298,7 @@ def linked(base, endpoints, instances, managed_name, bundle, *, deadline):
 
     # Share one SSH time budget across the fleet. A stalled address must
     # not consume a fresh timeout ahead of every subsequent worker.
-    end = min(deadline, time.monotonic() + 7)
+    end = time.monotonic() + within
 
     def sample(port):
         return read_instance(by_port[port][0], groups[port], bundle, end)

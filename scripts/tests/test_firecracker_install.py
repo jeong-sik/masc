@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
@@ -53,7 +54,7 @@ class Installation(unittest.TestCase):
 
         self.manage = Mock()
         self.enterContext(patch.dict(self.host["prepare"].__globals__, capture=capture, check_guest=self.guest,
-                                     manage=self.manage))
+                                     manage=self.manage, answer_seconds=30))
 
     def prepare(self, *args, memory_mib=3072, declared=False):
         return self.host["prepare"](*args, memory_mib=memory_mib, declared=declared)
@@ -273,6 +274,7 @@ class Installation(unittest.TestCase):
         for flag in ("--events", "--update-shim", "--update-worker"):
             start = Mock(return_value=other)
             argv = ["setup", "--base-path", str(self.base), "--source", "a" * 40 + "/clean", flag,
+                    "--answer-timeout-sec", "30",
                     "--memory-mib", "4096", "--declared-memory",
                     "--worker-files", *(str(p.relative_to(self.base)) for p in self.files)]
             with (patch.dict(main.__globals__, supports_nested=Mock(return_value=True), shutil=Mock(),
@@ -295,7 +297,8 @@ class Installation(unittest.TestCase):
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         main = self.host["main"]
         out = io.StringIO()
-        args = ["setup", "--base-path", str(self.base), "--source", "a" * 40 + "/clean", "--events"]
+        args = ["setup", "--base-path", str(self.base), "--source", "a" * 40 + "/clean", "--events",
+                "--answer-timeout-sec", "30"]
         args.extend(["--worker-files", *(str(root.relative_to(self.base) / p.name) for p in self.files)])
         mask = os.umask(0o077)
         self.addCleanup(os.umask, mask)
@@ -351,7 +354,7 @@ class Installation(unittest.TestCase):
                 self.calls.append(args)
                 return b""
             if "stop" in args:
-                raise subprocess.TimeoutExpired(args, 90)
+                raise subprocess.CalledProcessError(1, args)
             return capture(*args, **kwargs)
 
         archive = MagicMock()
@@ -364,7 +367,7 @@ class Installation(unittest.TestCase):
             with redirect_stderr(errors), self.assertRaisesRegex(ValueError, "guest not ready"):
                 self.prepare(self.base, self.files, "old", 0, False)
             self.assertIn(self.name, errors.getvalue().splitlines()[-1])
-            self.assertIn("timed out", errors.getvalue().splitlines()[-1])
+            self.assertIn("Could not stop", errors.getvalue().splitlines()[-1])
             self.assertFalse(json.loads(self.record.read_text())["installed"])
             self.row["status"] = "Running"
             self.guest.side_effect = None
@@ -432,6 +435,22 @@ class Installation(unittest.TestCase):
             # stdout is reserved for the JSON receipt decoded by the CLI.
             self.assertEqual(stdout.getvalue(), "")
 
+    def test_work_in_a_worker_goes_on_only_while_that_worker_answers(self):
+        capture = runpy.run_path(str(HOST))["capture"]
+        answers = Mock()
+
+        def work(seconds):
+            return capture(sys.executable, "-c", f"import time;time.sleep({seconds});print(42)", worker=self.name)
+
+        with patch.dict(capture.__globals__, answer_seconds=0.2, ask=answers):
+            self.assertEqual(work(1), b"42\n")
+            answers.assert_called_with("limactl", "shell", self.name, "--", "true", quiet=True)
+            answers.side_effect = subprocess.TimeoutExpired("limactl", 0.2)
+            started = time.monotonic()
+            with self.assertRaises(subprocess.TimeoutExpired):
+                work(120)
+            self.assertLess(time.monotonic() - started, 60)
+
     def test_real_curl_resumes_a_short_response_and_restarts_if_range_is_ignored(self):
         data = bytes(range(256)) * 100
         digest = hashlib.sha256(data).hexdigest()
@@ -496,7 +515,7 @@ class Installation(unittest.TestCase):
         partial = self.root / (disk.name + ".partial")
         starts = []
 
-        def resume(source, output, size, offset, _limit):
+        def resume(source, output, size, offset):
             self.assertEqual((source, size), (url, len(data)))
             starts.append(offset)
             output.write(data[offset:])
@@ -634,7 +653,7 @@ class Installation(unittest.TestCase):
         args = self.root, "https://fixture.invalid/kernel", digest, len(contents)
         starts = []
 
-        def incomplete(_url, output, _size, offset, _limit):
+        def incomplete(_url, output, _size, offset):
             starts.append(offset)
             output.write(contents[offset:offset + 2])
             return 28
@@ -645,7 +664,7 @@ class Installation(unittest.TestCase):
         self.assertEqual(starts, [0, 2, 4])
         self.assertFalse((self.root / digest).exists())
 
-        def complete(_url, output, _size, offset, _limit):
+        def complete(_url, output, _size, offset):
             starts.append(offset)
             output.write(contents[offset:])
             return 0

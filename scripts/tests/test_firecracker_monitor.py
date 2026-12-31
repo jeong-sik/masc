@@ -10,7 +10,6 @@ import subprocess
 import sys
 import tempfile
 from threading import Barrier
-import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -56,7 +55,7 @@ class LocalInventory(unittest.TestCase):
     def observe(self, endpoints=None, machines=None, *, managed=None, seconds=10):
         return monitor.linked(self.base, endpoints if endpoints is not None else [self.link],
                               machines if machines is not None else [self.machine],
-                              managed, b"fixture", deadline=time.monotonic() + seconds)
+                              managed, b"fixture", within=seconds)
 
     def test_one_verified_observation_per_local_worker_and_no_discovery_dials(self):
         other = dict(self.machine, name="unrelated", sshLocalPort=24568)
@@ -152,7 +151,7 @@ class LocalInventory(unittest.TestCase):
     def test_managed_read_failure_does_not_erase_an_independent_worker(self):
         host = runpy.run_path(str(SCRIPTS / "workspace-host.py"))
         inspect = host["inspect_fleet"]
-        with patch.dict(inspect.__globals__, supports_nested=lambda: True, monitor_bundle=lambda: b"",
+        with patch.dict(inspect.__globals__, supports_nested=lambda: True, monitor_bundle=lambda: b"", answer_seconds=10,
                         capture=lambda *a, **k: json.dumps(self.machine).encode()), \
                 patch("shutil.which", return_value="/test/limactl"), \
                 patch.dict(inspect.__globals__, inspect_worker=Mock(side_effect=ValueError)) as scope:

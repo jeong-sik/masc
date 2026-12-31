@@ -131,6 +131,7 @@ let with_command ~base_path ~expected_port purpose run =
     close_out out;
     run ([ python; "-I"; "-B"; path; "--base-path"; base_path; "--source"; source
          ; "--expected-port"; string_of_int expected_port
+         ; "--answer-timeout-sec"; Printf.sprintf "%.17g" (Settings.answer_timeout_sec ())
          ; "--worker-files"; Paths.worker_record; Paths.identity_file; Paths.known_hosts_file ]
          @ mode))
 ;;

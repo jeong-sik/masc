@@ -42,7 +42,7 @@ class Mac(unittest.TestCase):
         usage = dict(worker_current=True, shim_source=NEW, guests=[guest])
         known = dict(state="running", name=name, usage=usage)
         inspect, execute = Mock(), Mock()
-        with patch.dict(attach.__globals__, inspect_worker=inspect, ensure_key=Mock(),
+        with patch.dict(attach.__globals__, inspect_worker=inspect, ensure_key=Mock(), answer_seconds=30,
                         os=SimpleNamespace(execv=execute)):
             for measurement in ({**known, "name": "different"}, {**known, "state": "stopped"},
                                 {**known, "usage": {**usage, "worker_current": False}},
@@ -262,7 +262,7 @@ idle_sec = 30
             subprocess=Mock(check_output=worker, run=self.build_image, DEVNULL=subprocess.DEVNULL,
                             SubprocessError=subprocess.SubprocessError),
             wait_ready=self.ready, service_state=self.service_state,
-            install_packages=self.install,
+            install_packages=self.install, answer_seconds=30,
             time=SimpleNamespace(monotonic=lambda: self.elapsed, sleep=advance),
         ))
         self.unit.write_bytes(linux["service_definition"]())
@@ -467,6 +467,12 @@ idle_sec = 30
             self.update(self.bundle)
         self.assertEqual(self.config.read_bytes(), self.before)
         self.assertFalse(receipt.getvalue())
+
+    def test_a_service_that_stopped_is_not_waited_for(self):
+        wait = runpy.run_path(str(SCRIPTS / "workspace-linux.py"))["wait_ready"]
+        with patch.dict(wait.__globals__, STATE=self.state, answer_seconds=3600, service_state=self.service_state):
+            with self.assertRaisesRegex(ValueError, "service stopped"):
+                wait()
 
     def test_a_stale_pool_socket_cannot_confirm_a_restore(self):
         self.ready.side_effect = [TimeoutError("new service failed"), None]

@@ -105,7 +105,7 @@ let with_terminal ~base_path ~(selection : Pool.selection) ~worker ~keeper ~gene
       Error "the selected workspace terminal was not available")
 ;;
 
-let invoke ~base_path ~expected_port purpose ?(stdin_content = "") ?timeout_sec ~line () =
+let invoke ~base_path ~expected_port purpose ?(stdin_content = "") ~line () =
   (* Read the event stream, not the bounded preview or human stderr. *)
   let pending = Buffer.create 256 in
   let on_stdout_chunk chunk =
@@ -124,12 +124,12 @@ let invoke ~base_path ~expected_port purpose ?(stdin_content = "") ?timeout_sec 
   Pool.with_command ~base_path ~expected_port purpose (fun argv ->
     let env = helper_environment () in
     match Process_eio.run_argv_observed ~env ~stdin_content ~fallback_policy:Eio_only
-            ~on_stdout_chunk ?timeout_sec argv with
+            ~on_stdout_chunk argv with
     | Ok (Child_status (Unix.WEXITED 0), _, _) when Buffer.length pending = 0 -> Ok ()
     | Ok (Child_status (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, stderr) ->
       Error (failure_detail stderr)
-    | Ok (Deadline_expired _, _, _) -> Error "worker inspection timed out"
-    | Ok (Runner_failed, _, _) | Error _ -> Error "worker helper could not run")
+    | Ok ((Deadline_expired _ | Runner_failed), _, _) | Error _ ->
+      Error "worker helper could not run")
 ;;
 
 let inspect ~base_path ~(selection : Pool.selection) =
@@ -149,8 +149,7 @@ let inspect ~base_path ~(selection : Pool.selection) =
   in
   let view = ref None in
   let line text = view := Some text in
-  (* A non-mutating SSH inspection has no reason to wait on a wedged limactl. *)
-  let* () = invoke ~base_path ~expected_port Inspect ~stdin_content ~timeout_sec:30. ~line () in
+  let* () = invoke ~base_path ~expected_port Inspect ~stdin_content ~line () in
   match !view with
   | None -> Error "worker inspection returned no data"
   | Some text ->

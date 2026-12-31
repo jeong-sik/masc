@@ -8,6 +8,7 @@ import fcntl
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -45,6 +46,9 @@ KERNEL = (
 )
 HOST = "127.0.0.1"
 events = False
+# How long a worker that is on may leave a question without an answer. The
+# server gives its [sandbox] answer_timeout_sec.
+answer_seconds = None
 # The exit code of every worker for a request that its build does not know.
 UNKNOWN_REQUEST = 2
 
@@ -86,16 +90,40 @@ def supports_nested():
                              objc.sel_registerName(b"isNestedVirtualizationSupported"))
 
 
-def capture(*argv, data=None, timeout=60, quiet=False):
+def capture(*argv, data=None, timeout=None, quiet=False, worker=None):
+    """Run a command to its end. One that works inside [worker] may take as long as
+    that worker still answers, so that a worker that hangs does not hold it forever."""
     # Lima prints "READY" and an interactive SSH command before the guest is
     # usable. Keep that chatter out of the installer, retaining failure details.
     try:
-        return subprocess.run(argv, input=data or b"", stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE if quiet else None, timeout=timeout, check=True).stdout
+        with tempfile.TemporaryFile() as source:
+            source.write(data or b"")
+            source.seek(0)
+            with subprocess.Popen(argv, stdin=source, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE if quiet else None) as child:
+                try:
+                    while True:
+                        try:
+                            output, errors = child.communicate(timeout=timeout if worker is None else answer_seconds)
+                            break
+                        except subprocess.TimeoutExpired:
+                            if worker is None:
+                                raise
+                            ask("limactl", "shell", worker, "--", "true", quiet=True)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+        if child.returncode:
+            raise subprocess.CalledProcessError(child.returncode, argv, output, errors)
+        return output
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         if error.stderr:
             print(error.stderr[-2048:].decode(errors="replace").strip(), file=sys.stderr)
         raise
+
+
+def ask(*argv, data=None, quiet=False):
+    return capture(*argv, data=data, quiet=quiet, timeout=answer_seconds)
 
 
 def progress(message):
@@ -124,13 +152,15 @@ def phase(label, *, silent=False, interval=15):
         timer.join()
 
 
-def transfer(url, stream, size, offset, seconds):
+def transfer(url, stream, size, offset):
     # Keep the same descriptor open when curl continues a partial download.
     # Never combine retry responses on a pipe. Only a verified file can reach Linux.
     name = url.rsplit("/", 1)[-1]
+    # A slow line may take as long as it needs. Only one that brings nothing ends.
+    silence = str(math.ceil(answer_seconds))
     args = ["/usr/bin/curl", "--disable", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
-            "--connect-timeout", "20", "--speed-time", "45", "--speed-limit", "256",
-            "--max-time", str(seconds), "--max-filesize", str(size),
+            "--connect-timeout", silence, "--speed-time", silence, "--speed-limit", "1",
+            "--max-filesize", str(size),
             "--write-out", "%{stderr}\n%{http_code}"]
     if offset:
         args.extend(["--continue-at", str(offset)])
@@ -151,14 +181,10 @@ def transfer(url, stream, size, offset, seconds):
                         progress(message[:512].decode(errors="replace").strip() or f"curl exit {code}")
                     return code
                 except subprocess.TimeoutExpired:
-                    elapsed = time.monotonic() - started
-                    if elapsed >= seconds + 5:
-                        child.kill()
-                        child.wait()
-                        return 28
                     received = os.fstat(stream.fileno()).st_size
                     download(url, received, size)
-                    progress(f"{name}  {received / size:.0%}  {received:,}/{size:,} bytes  {int(elapsed)}s")
+                    progress(f"{name}  {received / size:.0%}  {received:,}/{size:,} bytes  "
+                             f"{int(time.monotonic() - started)}s")
         finally:
             if child.poll() is None:
                 child.kill()
@@ -204,7 +230,6 @@ def fetch_file(cache, url, digest, size):
             progress(f"{name}  verified cache hit")
             return path
         progress(f"Ignoring damaged cache entry for {name}")
-    deadline = time.monotonic() + (3600 if disk else 900)
     fd = os.open(partial, os.O_CREAT | os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     with os.fdopen(fd, "a+b", buffering=0) as stream:
         initial = os.fstat(fd)
@@ -215,13 +240,10 @@ def fetch_file(cache, url, digest, size):
         for attempt in range(1, 4):
             offset = os.fstat(fd).st_size
             if offset < size:
-                remaining = int(deadline - time.monotonic())
-                if remaining <= 0:
-                    break
                 action = f"Resuming at {offset / size:.0%}" if offset else "Downloading"
                 download(url, offset, size)
                 progress(f"{action}  {name}  {size:,} bytes  (attempt {attempt}/3)")
-                code = transfer(url, stream, size, offset, remaining if disk else min(600, remaining))
+                code = transfer(url, stream, size, offset)
                 received = os.fstat(fd).st_size
                 if received > size:
                     stream.truncate(0)
@@ -371,7 +393,7 @@ def record(path, data):
 
 
 def instances():
-    return [json.loads(line) for line in capture("limactl", "list", "--format", "json").splitlines()]
+    return [json.loads(line) for line in ask("limactl", "list", "--format", "json").splitlines()]
 
 
 def instance(name):
@@ -431,7 +453,7 @@ def prepare_disk(row, cache, name, port, memory_mib):
         image = debian_image(cache)
         with phase(f"[2/4] Creating the Linux worker {name} (Lima)"):
             capture("limactl", "create", "--tty=false", "--name=" + name, "-",
-                    data=json.dumps(plan(port, memory_mib, image=image)).encode(), timeout=900, quiet=True)
+                    data=json.dumps(plan(port, memory_mib, image=image)).encode(), quiet=True)
         return instance(name)
     # An older Lima create can leave only lima.yaml after a download error.
     # Repair just the image source on a stopped, diskless, uninstalled worker.
@@ -462,8 +484,8 @@ def prepare_disk(row, cache, name, port, memory_mib):
     return row
 
 
-def host_key(name, port, pin, installed, *, timeout=60):
-    raw = capture("limactl", "shell", name, "--", "cat", "/etc/ssh/ssh_host_ed25519_key.pub", timeout=timeout)
+def host_key(name, port, pin, installed):
+    raw = ask("limactl", "shell", name, "--", "cat", "/etc/ssh/ssh_host_ed25519_key.pub")
     public = b" ".join(raw.split()[:2])
     require(re.fullmatch(rb"ssh-ed25519 [A-Za-z0-9+/=]+", public), "invalid worker host key")
     expected = f"[{HOST}]:{port} ".encode() + public + b"\n"
@@ -477,13 +499,14 @@ def ssh_command(files, port, request, *, interactive=False):
     args = ["/usr/bin/ssh", "-T", "-F", "none", "-i", str(files.identity), "-p", str(port)]
     for option in ("IdentitiesOnly=yes", "IdentityAgent=none", "BatchMode=yes", "ForwardAgent=no",
                    "EscapeChar=none", "UpdateHostKeys=no",
-                   "ClearAllForwardings=yes", "StrictHostKeyChecking=yes", "ConnectTimeout=10",
+                   "ClearAllForwardings=yes", "StrictHostKeyChecking=yes",
                    "GlobalKnownHostsFile=none", "UserKnownHostsFile=" + str(files.pin)):
         args.extend(["-o", option])
     if interactive:
         # The browser heartbeat covers the other half of this connection.
         # Do not let a silent Linux worker hold a dead terminal indefinitely.
-        args.extend(["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"])
+        args.extend(["-o", f"ConnectTimeout={math.ceil(answer_seconds)}",
+                     "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"])
     return [*args, "masc-pool@" + HOST, request]
 
 
@@ -497,14 +520,14 @@ def check_guest(files, port):
     cwd = encoded("/masc-work/.install")
     command = 'git --version >/dev/null && rg --version >/dev/null && python3 -I -B -c "print(6*7)"'
     frame = json.dumps(dict(v=3, mode="guest_local", argv=list(map(encoded, ["/bin/sh", "-ec", command])),
-                            env=[], cwd=cwd, remote_root=cwd, stdin_len=0, timeout_sec=15)).encode()
+                            env=[], cwd=cwd, remote_root=cwd, stdin_len=0, timeout_sec=answer_seconds)).encode()
     with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as err:
         # Keep stdin open until the shim settles. Never replay an uncertain command.
         with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=output, stderr=err) as proc:
             try:
                 proc.stdin.write(struct.pack(">Q", len(frame)) + frame)
                 proc.stdin.flush()
-                proc.wait(timeout=65)
+                proc.wait(timeout=answer_seconds)
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -535,7 +558,8 @@ def change_linux(name, data, *operation):
         program = resources.read("workspace-linux.py").decode()
     capture("limactl", "shell", name, "--", "sudo", "-n", "systemd-run", "--quiet", "--pipe",
             "--wait", "--collect", "--expand-environment=no", "--unit=masc-pool-shim-update",
-            "/usr/bin/python3", "-I", "-B", "-c", program, *operation, data=data, quiet=True, timeout=900)
+            "/usr/bin/python3", "-I", "-B", "-c", program, str(answer_seconds), *operation,
+            data=data, quiet=True, worker=name)
 
 
 def manage(name, files, operation, memory_mib):
@@ -562,13 +586,14 @@ def resize(row, files, port, memory_mib, installed):
             # off, and a request that comes at the next boot finds the new split.
             report("idle")
             manage(name, files, "--close", memory_mib)
-        capture("limactl", "stop", name, quiet=True, timeout=90)
+        capture("limactl", "stop", name, quiet=True)
     return set_memory(name, port, memory_mib)
 
 
-def power_on(name, port, previous_mib, timeout):
+def power_on(name, port, previous_mib):
     try:
-        capture("limactl", "start", "--tty=false", name, timeout=timeout, quiet=True)
+        # Lima gives up on a boot by itself.
+        capture("limactl", "start", "--tty=false", name, quiet=True)
     except (OSError, subprocess.SubprocessError):
         # This Mac may be unable to give the new size. The worker does not keep it.
         row = instance(name)
@@ -636,20 +661,21 @@ def prepare(base, files, source, expected_port, resume, *, memory_mib, declared,
         report("worker")
         with phase(f"[2/4] {action} Linux worker {name}", silent=resume):
             if was_stopped:
-                power_on(name, port, previous_mib, 90 if resume else 900)
+                power_on(name, port, previous_mib)
             live = instance(name)
             require(live["sshLocalPort"] == port and live["sshAddress"] == HOST, "unexpected Lima SSH address")
         if payload is not None:
             report("image")
             with phase("[3/4] Preparing the guest image in Linux"):
                 capture("limactl", "shell", name, "--", "sudo", "-n", "/usr/bin/python3", "-I", "-c",
-                        provision, "--provision", str(live["memory"] >> 20), data=payload, timeout=900)
+                        provision, str(answer_seconds), "--provision", str(live["memory"] >> 20),
+                        data=payload, worker=name)
         report("identity")
         with phase("[3/4] Checking the worker identity and service", silent=resume):
             host_key(name, port, files.pin, installed)
             if installed and (follows or not resume or was_stopped):
                 manage(name, files, "--fit" if follows else "--keep", live["memory"] >> 20)
-            capture("limactl", "shell", name, "--", "systemctl", "is-active", "--quiet", "masc-pool.service")
+            ask("limactl", "shell", name, "--", "systemctl", "is-active", "--quiet", "masc-pool.service")
         if not resume:
             report("guest")
             with phase("[4/4] Running a command inside a guest"):
@@ -666,7 +692,7 @@ def prepare(base, files, source, expected_port, resume, *, memory_mib, declared,
                 if current and current["status"] == "Running":
                     check_instance(current, port)
                     progress(f"Stopping the incomplete worker {name}. Setup will reuse it.")
-                    capture("limactl", "stop", name, quiet=True, timeout=90)
+                    capture("limactl", "stop", name, quiet=True)
                 elif current and current["status"] == "Stopped":
                     progress(f"Worker {name} is already stopped. Setup will reuse it.")
                 else:
@@ -684,8 +710,8 @@ def monitor_bundle():
 
 def sample_worker(name):
     from workspace_monitor import command, project
-    raw = capture("limactl", "shell", name, "--", "sudo", "-n", "-H", "-u", "masc-pool",
-                  *command("managed", "masc-pool"), data=monitor_bundle(), quiet=True, timeout=12)
+    raw = ask("limactl", "shell", name, "--", "sudo", "-n", "-H", "-u", "masc-pool",
+              *command("managed", "masc-pool", answer_seconds), data=monitor_bundle(), quiet=True)
     usage = project(raw, managed=True)
     if "worker_hash" in usage:
         with ZipFile(sys.argv[0]) as files:
@@ -699,7 +725,7 @@ def inspect_worker(base, files, source, expected_port, *, listing=None):
         return dict(state="linux" if sys.platform == "linux" else "unsupported")
     if not shutil.which("limactl"):
         return dict(state="lima_missing")
-    version = capture("limactl", "--version", quiet=True, timeout=5).decode()
+    version = ask("limactl", "--version", quiet=True).decode()
     match = re.fullmatch(r"limactl version v?(\d+)\.\d+\.\d+[\w.+-]*\s*", version)
     if not match or int(match[1]) < 2:
         return dict(state="lima_version")
@@ -732,10 +758,9 @@ def inspect_worker(base, files, source, expected_port, *, listing=None):
     if row["status"] != "Running":
         return dict(result, state="transition")
     require(row["sshLocalPort"] == port and row["sshAddress"] == HOST, "unexpected Lima SSH address")
-    host_key(name, port, files.pin, installed=True, timeout=4)
-    service = capture("limactl", "shell", name, "--", "systemctl", "show",
-                      "--property=LoadState", "--property=ActiveState", "masc-pool.service",
-                      quiet=True, timeout=4).splitlines()
+    host_key(name, port, files.pin, installed=True)
+    service = ask("limactl", "shell", name, "--", "systemctl", "show",
+                  "--property=LoadState", "--property=ActiveState", "masc-pool.service", quiet=True).splitlines()
     if b"LoadState=loaded" in service:
         if b"ActiveState=active" in service:
             return dict(result, state="running", usage=sample_worker(name))
@@ -750,12 +775,10 @@ def inspect_fleet(base, files, source, expected_port, request):
     from workspace_monitor import linked
     managed = request.get("managed", True)
     endpoints = [ep for ep in request.get("local", []) if ep["port"] != expected_port]
-    deadline = time.monotonic() + 25
     listing = None
     if endpoints and supports_nested() and shutil.which("limactl"):
         try:
-            listing = [json.loads(line) for line in capture("limactl", "list", "--format", "json",
-                                                           quiet=True, timeout=5).splitlines()]
+            listing = [json.loads(line) for line in ask("limactl", "list", "--format", "json", quiet=True).splitlines()]
         except (OSError, ValueError, subprocess.SubprocessError):
             return dict(state="unavailable" if managed else "operator", reason="catalog", linked=None)
     try:
@@ -768,7 +791,8 @@ def inspect_fleet(base, files, source, expected_port, request):
     except (ValueError, KeyError, TypeError):
         view = dict(state="unavailable", reason="sample")
     if listing is not None:
-        view["linked"] = linked(base, endpoints, listing, view.get("name"), monitor_bundle(), deadline=deadline)
+        # A managed worker that hangs has not used up the time of the others.
+        view["linked"] = linked(base, endpoints, listing, view.get("name"), monitor_bundle(), within=answer_seconds)
     return view
 
 
@@ -796,7 +820,7 @@ def tell_internet(files, port, wanted):
     """The worker applies the change before it answers."""
     report("worker")
     try:
-        capture(*ssh_command(files, port, "masc-internet " + wanted), quiet=True, timeout=20)
+        ask(*ssh_command(files, port, "masc-internet " + wanted), quiet=True)
     except subprocess.CalledProcessError as error:
         # A worker from before the switch gives its guests no way out.
         if wanted != "off" or error.returncode != UNKNOWN_REQUEST:
@@ -841,7 +865,7 @@ def update_shim(base, files, source, expected_port, *, worker=False):
     try:
         change_linux(name, data.getvalue(), "--update-worker" if worker else "--update-shim")
     except subprocess.CalledProcessError as failure:
-        # A timeout can leave the unit running. A fresh sample by itself
+        # A lost connection can leave the unit running. A fresh sample by itself
         # cannot distinguish that case from a completed restoration.
         if failure.stdout == b"masc-pool-previous-service-ready-v1\n" and usage.get("worker_hash"):
             restored = inspect_worker(base, files, source, expected_port)
@@ -863,11 +887,12 @@ def update_shim(base, files, source, expected_port, *, worker=False):
 
 
 def main():
-    global events
+    global events, answer_seconds
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-path", type=Path, required=True)
     parser.add_argument("--worker-files", type=Path, nargs=3, required=True, metavar=("RECORD", "KEY", "PIN"))
     parser.add_argument("--source", required=True)
+    parser.add_argument("--answer-timeout-sec", type=float, required=True)
     parser.add_argument("--expected-port", type=int, default=0)
     parser.add_argument("--expected-record")
     parser.add_argument("--memory-mib", type=int)
@@ -882,6 +907,7 @@ def main():
     mode.add_argument("--internet", choices=("on", "off"))
     mode.add_argument("--terminal", nargs=3, metavar=("WORKER", "KEEPER", "GENERATION"))
     args = parser.parse_args()
+    answer_seconds = args.answer_timeout_sec
     os.umask(0o077)
     base = args.base_path.resolve(strict=True)
     files = worker_files(base, args.worker_files)

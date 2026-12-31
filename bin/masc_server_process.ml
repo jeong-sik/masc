@@ -411,10 +411,7 @@ let run ?schema_observation ?(record_default = false)
     let ready, ready_resolver = Eio.Promise.create () in
     Eio.Fiber.fork_daemon ~sw:runtime_sw (fun () ->
       Eio.Promise.await ready;
-      (try
-         Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 120. (fun () ->
-           Masc_cli_workspace_pool.resume_installed ~mgr:(Eio.Stdenv.process_mgr env) ~base_path)
-       with Eio.Time.Timeout -> Log.Server.warn "Linux worker resume timed out after 120 seconds");
+      Masc_cli_workspace_pool.resume_installed ~mgr:(Eio.Stdenv.process_mgr env) ~base_path;
       `Stop_daemon);
     let on_ready () =
       if record_default then record_as_default workspace ~base_path;

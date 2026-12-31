@@ -22,7 +22,9 @@ USER = "masc-pool"
 HOME = Path("/home") / USER
 SERVICE = Path("/etc/systemd/system/masc-pool.service")
 STATE = HOME / "state"
-READY_SECONDS = 30
+# How long the service or a guest may leave a question without an answer. The
+# Mac says it. What this program does itself has no limit.
+answer_seconds = None
 # What Linux and the workspace service keep for themselves. Guests split the rest.
 LINUX_MIB = 1024
 PATH = f"{ROOT}:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -316,8 +318,10 @@ def drain():
 
 def wait_ready(*, deadline=None):
     if deadline is None:
-        deadline = time.monotonic() + READY_SECONDS
+        deadline = time.monotonic() + answer_seconds
     while not (STATE / "pool.sock").is_socket():
+        if service_state()[0] == "failed":
+            raise ValueError("workspace service stopped")
         if time.monotonic() >= deadline:
             raise TimeoutError("workspace pool did not start")
         time.sleep(0.2)
@@ -338,7 +342,7 @@ def worker_output(account, *args, timeout, original=None, request=None):
     )
 
 
-def operator_reply(account, operation, *, timeout=10, **arguments):
+def operator_reply(account, operation, *, timeout, **arguments):
     request = dict(worker="masc-workspace", operation=operation, arguments=arguments)
     report = json.loads(worker_output(account, "compute-operator", STATE, timeout=timeout,
                                       request=json.dumps(request).encode() + b"\n"))
@@ -349,11 +353,11 @@ def operator_reply(account, operation, *, timeout=10, **arguments):
 
 def confirm_previous_service(account, deadline):
     # A failed daemon can leave pool.sock behind. Retry only the read from
-    # the operator socket, within the original service startup deadline.
+    # the operator socket, within the deadline that its start had.
     pause = 0.2
     while (remaining := deadline - time.monotonic()) > 0:
         try:
-            operator_reply(account, "workspace_activity", timeout=min(remaining, 10))
+            operator_reply(account, "workspace_activity", timeout=remaining)
         except subprocess.SubprocessError:
             time.sleep(min(pause, max(0, deadline - time.monotonic())))
             pause = min(pause * 2, 2)
@@ -368,7 +372,7 @@ def prove_guest(account, source, *, worker=False):
     # A running service alone cannot prove compatibility with an older
     # worker and rootfs. Use the same fixed probe channel as a Keeper.
     response = worker_output(account, "workspace-pool-request", STATE,
-                             original="masc-workspace .install probe", timeout=65)
+                             original="masc-workspace .install probe", timeout=answer_seconds)
     ready, _, body = response.partition(b"\n")
     answer = json.loads(body)
     if ready != b"ready" or answer["source_identity"] != source:
@@ -376,7 +380,7 @@ def prove_guest(account, source, *, worker=False):
     if worker:
         if "masc-workspace-ticket-v1" not in answer.get("capabilities", []):
             raise ValueError("updated workspace transport did not confirm correlation")
-        report = operator_reply(account, "workspace_overview", profile="offline")
+        report = operator_reply(account, "workspace_overview", timeout=answer_seconds, profile="offline")
         if not isinstance(report.get("capacity"), dict):
             raise ValueError("updated workspace service did not report capacity")
 
@@ -424,7 +428,7 @@ def activate(config, before, after, account, source, *, service=None):
                 run("systemctl", "reset-failed", SERVICE.name)
             finally:
                 run("systemctl", "start", SERVICE.name)
-                deadline = time.monotonic() + READY_SECONDS
+                deadline = time.monotonic() + answer_seconds
                 wait_ready(deadline=deadline)
         # Only our own completed rollback can emit the receipt. Preserve
         # the non-zero exit, including when the old service came back.
@@ -450,7 +454,7 @@ def owned_account(key):
 
 def running_guests(account):
     scope = md5(os.fsencode(STATE / "workspaces"), usedforsecurity=False).hexdigest()
-    return json.loads(worker_output(account, "list", "--workspace", scope, timeout=10))
+    return json.loads(worker_output(account, "list", "--workspace", scope, timeout=answer_seconds))
 
 
 def open_service():
@@ -532,26 +536,29 @@ def update_shim(bundle, *, worker=False):
 
 
 def main():
+    global answer_seconds
     if os.getuid() != 0 or os.geteuid() != 0 or platform.system() != "Linux" or platform.machine() != "aarch64":
         raise ValueError("requires a dedicated ARM Linux worker")
     if not Path("/dev/kvm").is_char_device():
         raise ValueError("nested KVM unavailable")
     os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
     os.umask(0o022)
+    seconds, *operation = sys.argv[1:]
+    answer_seconds = float(seconds)
     with ZipFile(BytesIO(sys.stdin.buffer.read())) as bundle:
-        match sys.argv[1:]:
+        match operation:
             case ["--provision", memory_mib]:
                 prepare(bundle, int(memory_mib))
                 wait_ready()
-            case ["--update-shim" | "--update-worker" as operation]:
-                update_shim(bundle, worker=operation == "--update-worker")
-            case ["--close" | "--fit" | "--keep" as operation, memory_mib]:
+            case ["--update-shim" | "--update-worker" as change]:
+                update_shim(bundle, worker=change == "--update-worker")
+            case ["--close" | "--fit" | "--keep" as change, memory_mib]:
                 account = owned_account(bundle.read("key").decode("ascii"))
                 open_service()
-                if operation == "--close":
+                if change == "--close":
                     close_resized(account, int(memory_mib))
                 else:
-                    fit(account, int(memory_mib), keep=operation == "--keep")
+                    fit(account, int(memory_mib), keep=change == "--keep")
             case _:
                 raise ValueError("unknown worker operation")
 

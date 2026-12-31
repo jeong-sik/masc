@@ -43,7 +43,7 @@ val look :
 type session =
   { ready : unit -> unit
       (** Opens the task space before an address is asked for. One that does
-          not open is not told of here: the look opens it again, and says why
+          not open is left to the log: the look opens it again, and says why
           when it cannot. *)
   ; browse : string -> (landing, failure) result
       (** Opens an address in a page of its own, waits until the page is at

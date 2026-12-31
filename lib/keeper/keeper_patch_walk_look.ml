@@ -231,6 +231,17 @@ let session ~config ~keeper ~space ~sites =
       | Error (No_browser detail | Not_loaded detail) ->
         Log.Keeper.warn "patch walk: the browser task space %S was left open: %s" space detail)
   in
-  let ready () = ignore (connection () : (Host.opened_space, failure) result) in
+  (* A browser that did not get ready is no end of the walk: its answer may
+     need no page. *)
+  let ready () =
+    let not_ready detail =
+      Log.Keeper.warn "patch walk: the browser task space %S did not get ready: %s" space detail
+    in
+    match connection () with
+    | Ok (_ : Host.opened_space) -> ()
+    | Error (No_browser detail | Not_loaded detail) -> not_ready detail
+    | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+    | exception exn -> not_ready (Printexc.to_string exn)
+  in
   { ready; browse; finish }
 ;;

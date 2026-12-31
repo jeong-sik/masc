@@ -5,6 +5,7 @@ import type { Measure } from '../kit/words'
 import type { Thing } from '../look'
 import { DAY_SLOTS, type FlowScene, type SceneKeeper } from '../scene'
 import { fitCrew, type Crew } from './crew'
+import { drawnAs } from './net'
 import { reachOf } from './reach'
 import { boxOf, groundOf, planOf, thingAt, type Held, type Plan } from './plan'
 import { skylineOf } from './skyline'
@@ -216,10 +217,20 @@ describe('the skyline', () => {
 
 it('tells a line nobody could read from one that carried something and one that did not', () => {
   const { plan: p } = plan(scene(['ada', 'bo', 'cy'].map(name => working(name)), [flow('mail', 0, [['ada', 5], ['bo', null], ['cy', 0]])]))
-  const drawn = new Map(p.threads.map(({ keeper: name, shows, unread }) => [name, { shows, unread }]))
-  expect(drawn.get('ada')).toEqual({ shows: 'light', unread: false })
-  expect(drawn.get('bo')).toEqual({ shows: 'light', unread: true })
-  expect(drawn.get('cy')).toEqual({ shows: 'dots', unread: false })
+  const drawn = new Map(p.threads.map(({ keeper: name, shows, traffic }) => [name, { shows, traffic }]))
+  expect(drawn.get('ada')).toEqual({ shows: 'light', traffic: 'full' })
+  expect(drawn.get('bo')).toEqual({ shows: 'light', traffic: 'broken' })
+  expect(drawn.get('cy')).toEqual({ shows: 'dots', traffic: 'bare' })
+})
+
+it('says the same of a line that comes out only when it is pointed at', () => {
+  const names = Array.from({ length: 60 }, (_, i) => 'keeper-' + i), counts = [5, null, 0]
+  const { plan: p } = plan(scene(names.map(name => working(name)), names.map((name, i) => flow(name, 0, [[name, counts[i % 3] ?? null]]))))
+  const hidden = p.threads.filter(t => t.shows === 'nothing')
+  const seen = (traffic: string, lit: boolean, whole: boolean) => [...new Set(hidden.filter(t => t.traffic === traffic).map(t => drawnAs(t, lit, whole)))]
+  expect(['full', 'broken', 'bare'].map(traffic => seen(traffic, true, false))).toEqual([['light'], ['light'], ['dots']])
+  expect(['full', 'broken', 'bare'].map(traffic => seen(traffic, false, false))).toEqual([['nothing'], ['nothing'], ['nothing']])
+  expect(['full', 'broken', 'bare'].map(traffic => seen(traffic, true, true))).toEqual([['nothing'], ['nothing'], ['nothing']])
 })
 
 it('keeps a group connection visible without assigning its volume to any member', () => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { canvasGround, findRegion } from '../kit/canvas'
 import { flow, keeper, sample, scene, working } from '../kit/scenes.test-fixture'
 import { checkTargets } from '../kit/targets.test-fixture'
-import { cornersOf, stretchesOf } from './map'
+import { cornersOf, stretchesOf, widthsOf } from './map'
 import { mapOf } from './plan'
 
 describe('the route map', () => {
@@ -76,6 +76,15 @@ describe('the route map', () => {
       for (const [i, { corners }] of stretches.entries()) if (i > 0) expect(corners[0]).toEqual(stretches[i - 1]?.corners.at(-1))
       expect(stretches.at(-1)?.corners.at(-1)).toEqual(strip.next ?? strip.stations.at(-1)?.point)
     }
+  })
+
+  it('measures lines by what could be read, also when no day is whole', () => {
+    const flows = [flow('much', 0, [['a', 900], ['b', null]]), flow('little', 1, [['a', 9], ['b', null]]), flow('none', 2, [['a', 0]])]
+    const unread = flows.map((f, i) => i < 2 ? { ...f, delivered: null } : f)
+    expect(widthsOf(unread)).toEqual(widthsOf(flows))
+    const [much = 0, little = 0, none = 0] = widthsOf(unread).values()
+    expect(much).toBeGreaterThan(little)
+    expect(little).toBeGreaterThan(none)
   })
 
   it('lays paper as far down as the timetable goes', () => {

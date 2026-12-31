@@ -1,5 +1,6 @@
 /** The ways of light: from the number of a flow to each Keeper it reached. */
 
+import type { Traffic } from '../kit/garland'
 import type { Rect } from './flow-rows'
 
 export interface Face { readonly x: number; readonly y: number; readonly r: number }
@@ -30,8 +31,8 @@ export interface SourceEnd {
   readonly goal: Goal
   readonly count: number | null
   readonly shows: Shows
-  /** Nobody could read how much came there. */
-  readonly unread: boolean
+  /** What is known of the day there, also where the line does not show. */
+  readonly traffic: Traffic
   readonly waiting: number
   /** A running turn of the Keeper has some of what waits. */
   readonly taken: boolean
@@ -64,7 +65,7 @@ export interface Thread {
   /** Null when this thread has no individual delivery count. */
   readonly load: number | null
   readonly shows: Shows
-  readonly unread: boolean
+  readonly traffic: Traffic
   /** From the left into the face, or from above. */
   readonly from: 'left' | 'top'
   readonly face: Face
@@ -147,7 +148,7 @@ export function threadsOf(sources: readonly Source[], edge: number): readonly Th
     const n = threads.length, wide = n > 1 ? Math.min(tall * 0.76 / (n - 1), 3.8) : 0
     // Those that go furthest take the top lane, so that no line crosses another where it turns down.
     const above = [...new Set(threads.filter(({ goal }) => !goal.near && !goal.passes && !goal.under).map(({ goal }) => goal))].sort((a, b) => b.face.x - a.face.x)
-    return threads.map(({ end, goal, load, shows, unread, waiting, taken, lost }, i): Thread => {
+    return threads.map(({ end, goal, load, shows, traffic, waiting, taken, lost }, i): Thread => {
       const off = i - (n - 1) / 2, way = new Way(x, y + off * wide), { face, place } = goal
       let from: Thread['from'] = 'left'
       if (goal.passes) { const slim = Math.min(2.4, face.r * 1.75 / Math.max(1, n - 1)); way.curve(edge - 4, face.y + off * slim).line(face.x, face.y + off * slim) }
@@ -166,7 +167,7 @@ export function threadsOf(sources: readonly Source[], edge: number): readonly Th
         way.bend(face.x, face.y - face.r * 0.9)
       }
       const points = way.points, broken = lost ? points.find(([px]) => px >= x + (edge - x) * BREAK) : undefined
-      return { flow, tint, end, keeper: goal.keeper, points, length: points.at(-1)?.[2] ?? 0, load, shows, unread, from, face, waiting, taken, breaksAt: broken?.[2] ?? null, crowded: (comers.get(goal.keeper)?.length ?? 0) > 1, until: goal.behind ? edge - 6 : null }
+      return { flow, tint, end, keeper: goal.keeper, points, length: points.at(-1)?.[2] ?? 0, load, shows, traffic, from, face, waiting, taken, breaksAt: broken?.[2] ?? null, crowded: (comers.get(goal.keeper)?.length ?? 0) > 1, until: goal.behind ? edge - 6 : null }
     })
   })
 }

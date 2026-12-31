@@ -31,8 +31,8 @@ export function stop(p: Paint, station: Station, colour: string) {
   const px = port.x + 12, py = port.y + 12, on = { fill: ink, outline: sheet }
   if (port.flow.on && receiver.delivered === null) {
     disk(c, px, py, 9.5, ink)
-    disk(c, px, py, 7.5, sheet)
-    label(c, '?', rect(px - 7, py - 7, 14, 14), digits, 13, ink, 'center')
+    disk(c, px, py, 7.5, port.flow.canChange ? sheet : colour)
+    label(c, '?', rect(px - 7, py - 7, 14, 14), digits, 13, port.flow.canChange ? ink : sheet, 'center')
   } else {
     disk(c, px, py, 7, ink)
     disk(c, px, py, 4.5, port.flow.canChange ? sheet : colour)

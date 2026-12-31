@@ -1,0 +1,54 @@
+/* A front page. The first paragraph of a post is its lead, in the type of a
+   headline, and the newest post has the largest. */
+:root[data-dashboard-look="news"] .cf-view {
+  --cf-face: 76px;
+  --feed-ink: var(--fg-1);
+
+  & .cf-bar { border-bottom: 1px solid var(--feed-ink); box-shadow: inset 0 -5px var(--bg-1), inset 0 -8px var(--feed-ink); padding-block-end: calc(var(--sp-3) + 8px); }
+  & .cf-bar h1 { font-family: var(--look-heading); font-size: var(--fs-20); font-weight: 800; }
+  & .cf-faces { border-bottom-color: var(--feed-ink); }
+
+  & .cf-post {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--sp-5);
+    margin-inline: var(--sp-5);
+    padding: var(--sp-5) 0;
+    border-bottom: 1px solid var(--feed-ink);
+  }
+  & .cf-post > .kb-root { order: 1; }
+  /* The portrait as a cut: ink on the paper of the page. */
+  & .cf-post > .kb-root :is(.kb-portrait, .kb-sigil) {
+    border: 2px solid var(--feed-ink);
+    border-radius: 0;
+    background: var(--bg-3);
+    color: var(--feed-ink);
+    filter: grayscale(1) contrast(1.1);
+  }
+  & .cf-text { max-height: 15em; }
+  & .cf-text .cp-prose > :first-child:is(p, .cp-heading) {
+    margin-block: 0 var(--sp-2);
+    font-family: var(--look-heading);
+    font-size: 1.3em;
+    font-weight: 800;
+    line-height: 1.42;
+    text-wrap: pretty;
+  }
+  & [data-index="0"] .cf-text { max-height: 20em; }
+  & [data-index="0"] .cf-text .cp-prose > :first-child:is(p, .cp-heading) { font-size: 1.75em; line-height: 1.34; }
+  & .cf-name { font-family: var(--look-heading); }
+  & .cf-subjects { border: 0; border-block: 1px solid var(--line-1); border-radius: 0; background: none; }
+  & .cf-subjects .cf-subject { padding-inline: 0 var(--sp-2); }
+  & .cf-subject-count { background: none; padding-inline: 0; color: var(--err-fg); }
+  & .cf-news { color: var(--err-fg); }
+
+  & .cf-line { margin-block-start: -1px; background: var(--feed-ink); color: var(--bg-1); padding-inline: var(--sp-5); }
+  & .cf-line::before { content: none; }
+  & .cf-line::after { border-top-color: var(--line-1); }
+}
+
+@container feed-pane (max-width: 28rem) {
+  :root[data-dashboard-look="news"] .cf-view {
+    & .cf-post { --cf-face: 52px; gap: var(--sp-3); margin-inline: var(--sp-4); }
+    & [data-index="0"] .cf-text .cp-prose > :first-child:is(p, .cp-heading) { font-size: 1.45em; }
+  }
+}

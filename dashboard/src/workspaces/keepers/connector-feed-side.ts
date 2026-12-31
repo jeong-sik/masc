@@ -130,7 +130,7 @@ export function OpenedPosts({ group, title, path, url, lead, below, line, older,
       return html`<div key=${turn.id} ref=${index === turns.length - 1 ? last : undefined}>
         ${(!before || dayOf(before.closedAt) !== dayOf(turn.closedAt)) && html`<h3 className="cf-day">${dayWords(turn.closedAt)}</h3>`}
         ${index > 0 && index === firstNew && html`<${Line} at=${line} now=${post.now} ref=${stopped} />`}
-        <${FeedPost} ...${post} turn=${turn} lead=${lead?.(turn)}>${below?.(turn)}<//>
+        <${FeedPost} ...${post} turn=${turn} isNew=${line !== null && turn.closedAt > line} lead=${lead?.(turn)}>${below?.(turn)}<//>
       </div>`
     })}
   `

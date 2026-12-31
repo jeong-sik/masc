@@ -1,0 +1,51 @@
+/* Sheets on the sky. News casts a shadow; a sheet that was read lies flat. */
+:root[data-dashboard-look="cloud"] .cf-view {
+  --feed-sky: oklch(0.905 0.050 256);
+  --cf-face: 48px;
+
+  & :is(.md-master, .md-detail) {
+    background:
+      url('./cloud-sky.svg?no-inline') center top / cover no-repeat,
+      linear-gradient(var(--feed-sky), oklch(0.950 0.026 256) 45%, oklch(0.982 0.012 60));
+  }
+  & :is(.cf-bar, .cf-head) { background: var(--feed-sky); border-bottom-color: transparent; }
+  & .cf-faces { border-bottom: 0; background: none; }
+  & .cf-faces button { color: var(--fg-2); }
+  & .cf-faces button:hover { background: oklch(1 0 0 / 0.55); }
+  & .cf-faces button[aria-pressed="true"] { background: var(--bg-1); color: var(--fg-1); }
+
+  & .cf-post {
+    grid-template-columns: 24px minmax(0, 1fr);
+    margin: 0 var(--sp-4) var(--sp-5) calc(var(--sp-4) + 24px);
+    border: 0;
+    border-radius: 18px;
+    background: oklch(1 0 0 / 0.74);
+  }
+  & .cf-post[data-news="true"] {
+    background: var(--bg-1);
+    box-shadow: 0 2px 3px oklch(0.42 0.11 262 / 0.12), 0 16px 28px -6px oklch(0.42 0.11 262 / 0.26);
+  }
+  & .cf-post > .kb-root { margin-inline-start: -36px; }
+  & .cf-post > .kb-root::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: -14px -22px -18px;
+    background: url('./cloud-seat.svg?no-inline') center / contain no-repeat;
+  }
+  & .cf-post:not([data-news="true"]) > .kb-root::before { opacity: 0.7; }
+  & .cf-subjects { border-color: transparent; background: oklch(0.962 0.018 258); }
+
+  & .cf-line { padding-block: 0 var(--sp-5); padding-inline-start: calc(var(--sp-4) + 24px); }
+  & .cf-line::before { border-top: 2px dashed oklch(0.690 0.130 258); }
+  & .cf-line::after {
+    flex: none;
+    width: 52px;
+    height: 34px;
+    border: 0;
+    background: url('./cloud-plane.svg?no-inline') center / contain no-repeat;
+  }
+  & .cf-kind ul { border-color: transparent; box-shadow: 0 6px 16px -4px oklch(0.42 0.11 262 / 0.18); }
+  & .cf-kind h3 small { background: var(--bg-1); }
+  & :is(.cf-older, .cf-unnamed, .cf-empty, .cf-head p) { color: var(--fg-2); }
+}

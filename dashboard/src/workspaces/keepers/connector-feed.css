@@ -120,12 +120,12 @@
 
 .cf-post {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-columns: var(--cf-face, 40px) minmax(0, 1fr);
   gap: var(--sp-3);
   padding: var(--sp-4);
   border-bottom: 1px solid var(--line-quiet);
 }
-.cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { width: 40px; height: 40px; border-radius: var(--radius-circle); }
+.cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { width: var(--cf-face, 40px); height: var(--cf-face, 40px); border-radius: var(--radius-circle); }
 .cf-body { display: grid; gap: var(--sp-2); min-width: 0; }
 .cf-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-2); min-width: 0; }
 .cf-who time { color: var(--fg-3); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }

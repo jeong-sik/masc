@@ -1,0 +1,32 @@
+/* The feed in the material of a dashboard look. A look changes how the posts
+   are set and never what they say; the marks of news and of the place where
+   the reader stopped stay in words. A theme's own stylesheet names no screen,
+   so what belongs to this one is here (design-system/SPEC.md §4.4).
+
+   A post brings two facts for them: data-news, and --cf-day-gone, which goes
+   from 0 to 1 in the day after it was written. */
+@import './cloud.css';
+@import './carbon.css';
+@import './najeon.css';
+@import './news.css';
+@import './metro.css';
+@import './cult.css';
+
+/* What the looks above have in common. The other looks keep the plain feed. */
+:root:is(
+  [data-dashboard-look="cloud"], [data-dashboard-look="carbon"], [data-dashboard-look="najeon"],
+  [data-dashboard-look="news"], [data-dashboard-look="metro"], [data-dashboard-look="cult"]
+) .cf-view {
+  /* The two panes have their own widths, and both hold posts. */
+  & :is(.md-master, .md-detail) { container: feed-pane / inline-size; }
+
+  /* What a look draws behind a post stays between its ground and its words. */
+  & :is(.cf-post, .cf-line) { position: relative; }
+  & .cf-post { isolation: isolate; }
+  & .cf-post > .kb-root { position: relative; align-self: start; justify-self: start; }
+
+  /* The first picture of a day stands clear of the day's name. */
+  & .cf-day { padding-block-end: var(--sp-4); }
+  /* A picture beside a short post is taller than its words, which stay together. */
+  & .cf-body { align-content: start; }
+}

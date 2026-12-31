@@ -1,0 +1,48 @@
+/* A vine of mother-of-pearl, in flower as far as the reader has news. */
+:root[data-dashboard-look="najeon"] .cf-view {
+  --cf-face: 48px;
+  --feed-rail: calc(var(--sp-5) + var(--cf-face) / 2);
+  --feed-pearl: linear-gradient(90deg, oklch(0.995 0.003 280), oklch(0.945 0.028 185) 25%, oklch(0.915 0.034 345) 48%, oklch(0.910 0.034 250) 72%, oklch(0.985 0.010 100));
+
+  & .md-master { background: radial-gradient(120% 70% at 30% 0, oklch(0.250 0.030 335), oklch(0.180 0.018 335) 70%); }
+  & .cf-faces { --scroll-bg: oklch(0.238 0.028 335); }
+  & .cf-post {
+    gap: calc(var(--sp-5) + var(--sp-1));
+    padding: var(--sp-5) var(--sp-5) var(--sp-5) var(--sp-5);
+    border-bottom: 0;
+  }
+  & .cf-post::before {
+    content: "";
+    position: absolute;
+    z-index: -2;
+    inset-block: 0;
+    inset-inline-start: calc(var(--feed-rail) - 48px);
+    width: 96px;
+    /* Whole tiles, so that the vine of one post meets the next one's. */
+    background: url('./najeon-vine-bare.svg?no-inline') center top / 96px 240px no-repeat round;
+  }
+  & .cf-post[data-news="true"]::before { background-image: url('./najeon-vine.svg?no-inline'); }
+  & .cf-post > .kb-root::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: -27px;
+    background: url('./najeon-bud.svg?no-inline') center / contain no-repeat;
+  }
+  & .cf-post[data-news="true"] > .kb-root::before { background-image: url('./najeon-flower.svg?no-inline'); }
+  & .cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { border: 2px solid var(--brass-1); }
+  & :is(.cf-name, .cf-bar h1, .cf-head h2) { font-family: var(--look-heading); }
+  & .cf-subjects { border-radius: var(--radius-sm); }
+
+  & .cf-line {
+    padding-inline-start: calc(2 * var(--sp-5) + var(--cf-face) + var(--sp-1));
+    color: var(--fg-1);
+    background: linear-gradient(oklch(0.525 0.022 318), oklch(0.525 0.022 318)) calc(var(--feed-rail) - 1px) 0 / 2px 100% no-repeat;
+  }
+  & .cf-line::before { content: none; }
+  & .cf-line::after { height: 5px; border: 0; border-radius: var(--radius-pill); background: var(--feed-pearl); }
+}
+
+@container feed-pane (max-width: 28rem) {
+  :root[data-dashboard-look="najeon"] .cf-view .cf-post { padding-inline-end: var(--sp-4); }
+}

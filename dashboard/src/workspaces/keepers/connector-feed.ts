@@ -44,6 +44,7 @@ import { feedQuery, heldFeed, useFeedRead, type FeedRead, type HeldFeed, type Un
 import { NearEnd, useGoUp, useKeptPlace } from './connector-feed-scroll'
 import { Continuing, OpenedPosts } from './connector-feed-side'
 import './connector-feed.css'
+import './connector-feed-looks/index.css'
 
 const feedFragment = graphql`
   fragment ConnectorFeed_turns on Query
@@ -528,6 +529,7 @@ function LoadedFeed({ held, only, read, missed, reread, readOlder, showNewer, ..
                     expanded=${expandedPosts.has(item.key)}
                     cardKey=${item.key}
                     onToggleExpanded=${togglePostExpanded}
+                    isNew=${newPosts > 0}
                     fresh=${newPosts > 0 && html`<span className="cf-news">새 글 ${newPosts}개</span>`}
                     lead=${html`<${CauseLine} turn=${item.latest} onOpen=${open('thread', 'list')} />`}>
                     ${subjectRows('list', item.key)(item.latest)}

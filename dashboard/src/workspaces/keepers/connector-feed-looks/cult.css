@@ -1,0 +1,68 @@
+/* A post burns for a day: its candle is as tall as what is left of it. News
+   is alight; a candle that was read is out. */
+:root[data-dashboard-look="cult"] .cf-view {
+  --cf-face: 44px;
+  --feed-candle: 60px;
+
+  & .cf-post { grid-template-columns: var(--feed-candle) minmax(0, 1fr); gap: var(--sp-4); border-bottom: 0; padding-block-end: var(--sp-5); }
+  /* Its light falls off before the next post begins. */
+  & .cf-post[data-news="true"]::before {
+    content: "";
+    position: absolute;
+    z-index: -2;
+    inset: 0;
+    background: radial-gradient(460px 300px at 46px 96px, oklch(0.500 0.120 28 / 0.80), oklch(0.380 0.095 12 / 0.40) 45%, transparent 74%);
+    mask-image: linear-gradient(transparent, black 64px calc(100% - 64px), transparent);
+    pointer-events: none;
+  }
+  & .cf-post > .kb-root {
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    box-sizing: border-box;
+    width: var(--feed-candle);
+    height: calc(62px + 84px * (1 - var(--cf-day-gone)));
+    margin-block: 46px 14px;
+    padding-block-start: 10px;
+    border-radius: 14px 14px 3px 3px;
+    background:
+      url('./cult-drip.svg?no-inline') center top / 100% 34px no-repeat,
+      linear-gradient(90deg, oklch(1 0 0 / 0.20), transparent 30% 62%, oklch(0.300 0.080 20 / 0.34)),
+      color-mix(in oklab, var(--kb-c) 34%, oklch(0.935 0.045 75));
+  }
+  & .cf-post > .kb-root::before {
+    content: "";
+    position: absolute;
+    inset: -48px -6px auto;
+    height: 50px;
+    background: url('./cult-wick.svg?no-inline') center bottom / contain no-repeat;
+  }
+  & .cf-post[data-news="true"] > .kb-root::before { height: 54px; inset-block-start: -52px; background-image: url('./cult-flame.svg?no-inline'); }
+  /* The dish it stands on. */
+  & .cf-post > .kb-root::after {
+    content: "";
+    position: absolute;
+    inset: auto -8px -10px;
+    height: 16px;
+    border-radius: 50%;
+    background: linear-gradient(oklch(0.735 0.110 72), oklch(0.500 0.090 62));
+    z-index: -1;
+  }
+  & .cf-post > .kb-root :is(.kb-portrait, .kb-sigil) { border: 2px solid oklch(0.300 0.070 350); }
+  & .cf-post:not([data-news="true"]) > .kb-root { filter: brightness(0.8) saturate(0.8); }
+  & .cf-subjects { border-color: transparent; border-radius: 12px; background: oklch(0.300 0.075 350); }
+  & .cf-news { color: var(--brass-1); }
+
+  /* What ran down from the candles above. */
+  & .cf-line {
+    justify-content: center;
+    align-items: start;
+    min-height: 74px;
+    margin-block-end: var(--sp-2);
+    padding-block: var(--sp-2) 0;
+    background: url('./cult-wax.svg?no-inline') center top / 100% 74px no-repeat;
+    color: oklch(0.290 0.070 5);
+  }
+  & .cf-line::before,
+  & .cf-line::after { content: none; }
+}

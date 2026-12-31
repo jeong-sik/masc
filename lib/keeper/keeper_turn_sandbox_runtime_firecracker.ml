@@ -121,11 +121,12 @@ let ensure_agent ~timeout_sec (t : t) ~plan ~validate ~launch =
     match probe ~timeout_sec t guest with
     | Agent.Agent_answered -> Ok guest
     | Agent.Check_unavailable detail -> Error (Agent_unchecked detail)
-    | Agent.Agent_unusable detail when not fresh ->
+    | (Agent.Agent_refused _ | Agent.Agent_unusable _) as unusable when not fresh ->
       Log.Keeper.info "Firecracker agent unavailable keeper=%s, replacing guest: %s"
-        guest.keeper_name detail;
+        guest.keeper_name (Agent.agent_check_message unusable);
       ensure (Guest.Replace guest)
-    | Agent.Agent_unusable detail ->
+    | (Agent.Agent_refused _ | Agent.Agent_unusable _) as unusable ->
+      let detail = Agent.agent_check_message unusable in
       forget ~base_path ~container_name:guest.name;
       (match Guest.delete ~base_path ~timeout_sec guest with
        | Error reason -> Error (Booted_guest_state_unknown
@@ -220,7 +221,7 @@ let resume ~timeout_sec (t : t) ~container_name =
       else match probe ~timeout_sec t guest with
         | Agent.Agent_answered -> Ok container_name
         | Agent.Check_unavailable detail -> Error (Agent_unchecked detail)
-        | Agent.Agent_unusable _ -> restart (Guest.Replace guest)
+        | Agent.Agent_refused _ | Agent.Agent_unusable _ -> restart (Guest.Replace guest)
 ;;
 
 (* Readers never boot. A stale route cannot use its old credential redaction

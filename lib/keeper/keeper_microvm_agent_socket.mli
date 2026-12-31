@@ -55,20 +55,24 @@ val publishes_agent :
 
 type agent_check =
   | Agent_answered
+  | Agent_refused of Keeper_guest_socket.refusal
+      (** the agent said hello, and this host does not send it requests *)
   | Agent_unusable of string
-      (** no hello within the connect budget, a hello this host refuses, an
-          answer it cannot read, or a probe that did not exit 0 *)
+      (** no hello within the connect budget, an answer this host cannot read,
+          or a probe that did not exit 0 *)
   | Check_unavailable of string
       (** nothing was asked: this caller has no Eio network and clock, or
           passed a budget that is not finite and positive *)
+
+val agent_check_message : agent_check -> string
 
 val check_agent :
   host_socket:string -> expected:Keeper_guest_socket.expected ->
   connect_budget_sec:float -> budget_sec:float -> agent_check
 (** One [Probe] through the agent's socket: what an attach reads
     before it adopts a running agent guest, since attaching does not go
-    through the boot plan assessment. Only [Agent_unusable] says anything
-    about the guest. *)
+    through the boot plan assessment. [Check_unavailable] says nothing about
+    the guest. *)
 
 val check_firecracker_agent :
   host_socket:string -> expected:Keeper_guest_socket.expected ->

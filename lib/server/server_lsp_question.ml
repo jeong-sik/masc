@@ -119,8 +119,18 @@ let handle (state : Server_route.state) (_identity : string) request reqd =
            | Some clock ->
              (* Reached without starting a stopped guest: the guest's life is
                 its Keeper's turn's, and a read from outside does not spend a
-                boot (D6). Docker has no endpoint and is refused here. *)
-             (match Keeper_sandbox_remote_lane.attached_guest_endpoint ~config ~meta () with
+                boot (D6). A running one that another build of masc started
+                answers nothing, so it is replaced first. Docker has no
+                endpoint and is refused here. *)
+             (match
+                Result.bind
+                  (Keeper_sandbox_remote_lane.replace_guest_of_another_build
+                     ~timeout_sec:
+                       (Env_config_sandbox.Shell_timeout.timeout_sec
+                          ~bucket:Env_config_sandbox.Shell_timeout.Read ())
+                     ~config ~meta)
+                  (fun () -> Keeper_sandbox_remote_lane.attached_guest_endpoint ~config ~meta ())
+              with
               | Error detail ->
                 refuse ~status:`Service_unavailable request reqd
                   ("the Keeper's sandbox is not reachable: " ^ detail)

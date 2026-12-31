@@ -355,14 +355,16 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
              t.meta.name container_name;
            Ok `Boot
          | Keeper_microvm_agent_socket.Agent_answered -> Ok `Adopt
-         | Keeper_microvm_agent_socket.Agent_unusable reason ->
+         | (Keeper_microvm_agent_socket.Agent_refused _
+           | Keeper_microvm_agent_socket.Agent_unusable _) as unusable ->
            (* The Boot arm verifies the mounted shim before it stops this
               guest, so a replacement is booted only with a shim built from
               this server's source: an agent refused for its source was
               started from older bytes, and the replacement does not repeat
               it. *)
            Log.Keeper.info "microvm agent guest replaced instead of adopted keeper=%s name=%s: %s"
-             t.meta.name container_name reason;
+             t.meta.name container_name
+             (Keeper_microvm_agent_socket.agent_check_message unusable);
            Ok `Boot
          | Keeper_microvm_agent_socket.Check_unavailable detail -> Error (Agent_unchecked detail)) in
   let* decision = decision in

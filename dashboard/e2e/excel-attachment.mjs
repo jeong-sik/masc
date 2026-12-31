@@ -65,7 +65,7 @@ install_server_and_dashboard "$2" "$3" "$4" workspace
 `, 'install', root, dashboard, prefix, binary], { stdio: 'inherit' })
   const installed = join(prefix, 'masc')
   const env = {
-    PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', MASC_KEEPER_AUTONOMOUS_ENABLED: '0', MASC_OTEL_ENABLED: '0',
+    PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', MASC_OTEL_ENABLED: '0',
     MASC_OFFICE_EDITOR_SECRET: secret,
   }
   execFileSync(installed, ['init', '--config-only', '--base-path', workspace], { env, stdio: 'inherit' })
@@ -74,8 +74,6 @@ install_server_and_dashboard "$2" "$3" "$4" workspace
 [transport]
 host = "127.0.0.1"
 https_port = 0
-[autonomous]
-enabled = false
 [reactive]
 enabled = false
 [dashboard]

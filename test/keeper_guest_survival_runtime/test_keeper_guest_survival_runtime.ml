@@ -1258,7 +1258,9 @@ let process_step root operation =
           write guest_path saved_guest;
           Turn.microvm_remote_endpoint ~timeout_sec:10. runtime))
     | "cleanup-then-turn" ->
-      let cleaned = Turn.cleanup_attached_builds ~config ~meta:(meta ()) ~retention_sec:0. () in
+      let cleanup () =
+        Turn.cleanup_attached_builds ~config ~meta:(meta ()) ~retention_sec:0. () in
+      let cleaned = cleanup () in
       let stands =
         match Keeper_sandbox_remote.lane_standing ~base_path:base ~keeper_name:keeper with
         | Some (Keeper_sandbox_remote.Lane_answering _) -> "answering"
@@ -1270,6 +1272,11 @@ let process_step root operation =
           (Keeper_status_bridge.sandbox_lane_blocker_observation config (meta ()))) in
       let blocked_by_cleanup = blocked () in
       let endpoint = Turn.microvm_remote_endpoint ~timeout_sec:10. runtime in
+      (* A start that failed leaves the old guest to the next cleanup. *)
+      (match endpoint with
+       | Ok _ -> ()
+       | Error _ ->
+         check bool "the next cleanup gets no answer either" true (Result.is_error (cleanup ())));
       save_json (Filename.concat root "lane-after-upgrade")
         (`Assoc
           [ "cleaned", `Bool (Result.is_ok cleaned)

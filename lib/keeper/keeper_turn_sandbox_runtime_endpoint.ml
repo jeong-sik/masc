@@ -178,15 +178,10 @@ let start_remote_endpoint ?timeout_sec (t : t) =
      | Ok () -> microvm_remote_endpoint_of_running_with_timeout ?timeout_sec ~admission:Prepared_execution t ~container_name)
 ;;
 
-(* Without a guest nothing is dispatched, so no request leaves a record of the
-   failure. The next request the guest answers replaces this one. *)
 let microvm_remote_endpoint ?timeout_sec (t : t) =
   let endpoint = start_remote_endpoint ?timeout_sec t in
-  Result.iter_error
-    (fun detail ->
-       Keeper_sandbox_remote.record_guest_not_started ~base_path:t.config.base_path
-         ~keeper_name:t.meta.name ~endpoint:(keeper_vm_name t) ~detail)
-    endpoint;
+  Keeper_guest_start_failure.record ~base_path:t.config.base_path ~keeper_name:t.meta.name
+    ~endpoint:(keeper_vm_name t) endpoint;
   endpoint
 ;;
 

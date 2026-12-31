@@ -464,7 +464,8 @@ val report : t -> lane_report
     [Lane_other_build] is a request that was not sent because the guest runs
     another build's agent ({!Preflight_other_build}). A request that starts no
     guest finds this after an upgrade, until the Keeper's next Execute
-    replaces the guest. Execute does not fail while it holds. *)
+    replaces the guest. A replacement that does not start is not a request,
+    so {!Keeper_guest_start_failure} keeps it. *)
 type lane_standing =
   | Lane_answering of { at : float }
   | Lane_failed of
@@ -476,11 +477,6 @@ type lane_standing =
       { at : float
       ; endpoint : string
       }
-
-val record_guest_not_started :
-  base_path:string -> keeper_name:string -> endpoint:string -> detail:string -> unit
-(** The guest a Keeper's command needs could not be started, so there is no
-    endpoint to send on: the Keeper's lane stands as [Lane_failed]. *)
 
 val lane_standing : base_path:string -> keeper_name:string -> lane_standing option
 (** The newest {!lane_standing} this process recorded for the Keeper of that

@@ -183,7 +183,7 @@ build's agent, which answers no request of the new server. The Keeper's next
 command replaces that guest, and so does a person who opens the Keeper's files
 in the dashboard: the first view waits for the new guest to boot. A stopped
 guest stays stopped. The Keeper is not shown as blocked for this. It is when
-its command could not start a guest, until a guest answers again.
+its guest could not be started, until a start succeeds.
 Attached file reads validate the host-side identity snapshot and shim without
 starting a guest or cleaning build output. For Apple they also inspect the
 guest's scope labels. Neither check proves that the guest can see or read the

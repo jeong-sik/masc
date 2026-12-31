@@ -1392,11 +1392,6 @@ let lane_standing ~base_path ~keeper_name =
     (Atomic.get lane_standings)
 ;;
 
-let record_guest_not_started ~base_path ~keeper_name ~endpoint ~detail =
-  set_lane_standing ~base_path ~keeper_name
-    (Lane_failed { at = Unix.gettimeofday (); endpoint; detail })
-;;
-
 (* A probe that gives no usable answer leaves this Keeper's Execute refused
    (the preflight stops at it), so it counts as the lane not delivering
    whether the endpoint was unreachable or its shim speaks a protocol this

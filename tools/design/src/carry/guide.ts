@@ -130,8 +130,8 @@ export function guide(whole: Told): string {
   const { name, version, decided, components, called, files, takes, starts, fonts, address, lost } = whole
   const has = (start: string) => [...files].some(f => f.startsWith(start)), isTaken = (start: string) => [...takes.values()].some(all => [...all].some(f => f.startsWith(start))), about = decided?.read.about, isPage = components.has(PAGE)
   const asComponents = [
-    ...(isPage ? ['the page as a component of React 19'] : []),
-    ...([...components.keys()].some(c => c !== PAGE) ? [`the parts as custom elements and as components of React${isPage ? '' : ' 19'}, with the same style sheets. An element stays where it is put, so React can change its attributes and what stands inside it. Where a server sends the page that React wakes up, take the components of React, since an element can draw itself before that and React then finds other children than it sent. With ${code(GIVES_WAY)} on its script${isPage ? `, as in ${code('sheet.html')},` : ''} what the part draws takes the place of the element`] : []),
+    ...(isPage ? ['the page as a component of React'] : []),
+    ...([...components.keys()].some(c => c !== PAGE) ? [`the parts as custom elements and as components of React, with the same style sheets. An element stays where it is put, so React can change its attributes and what stands inside it. Where a server sends the page that React wakes up, take the components of React, since an element can draw itself before that and React then finds other children than it sent. With ${code(GIVES_WAY)} on its script${isPage ? `, as in ${code('sheet.html')},` : ''} what the part draws takes the place of the element`] : []),
   ].join(', and ')
   const uses = [
     ['page.html', 'is the page as it was drawn. It opens alone, with its fonts and pictures inside.'],

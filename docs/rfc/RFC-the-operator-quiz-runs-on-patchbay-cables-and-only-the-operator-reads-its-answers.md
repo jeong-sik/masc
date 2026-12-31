@@ -3,7 +3,7 @@ rfc: "the-operator-quiz-runs-on-patchbay-cables-and-only-the-operator-reads-its-
 title: "운영자 퀴즈는 Patchbay 케이블로 움직이고, 답과 정답은 운영자만 읽는다"
 status: Draft
 created: 2026-12-19
-updated: 2026-12-20
+updated: 2026-12-31
 author: vincent + claude
 supersedes: []
 superseded_by: null
@@ -30,7 +30,7 @@ related: ["operator-quiz-lane", "a-patch-cable-connects-named-jacks-across-modul
   - 같은 attach 는 같은 번호를 한 번 보낸다. 받은 walk 가 없던 번호만 다시 보낸다. 호스트는 정비 박자(60초)나 다른 호스트 사건에 영수증을 읽는다.
   - 답이 없으면 walk 의 끝으로 정한다. 리뷰가 막았거나, 답이 틀렸거나, 요청이 너무 크거나, 모델이 출력 한도나 거절로 멈췄으면 결과로 적는다. 다시 돌아 지날 수 있는 끝이면 번호가 하나 늘고 다시 울린다.
   - provider 가 밝힌 시각이나 운영자의 바꿈을 기다려야 하는 끝이면 그때까지 쉰다. 쉬는 동안 다시 울리지 않는다. 패치를 저장하면 쉼을 버리고 한 번 더 울린다.
-  - Fusion 은 채우지 않는다. Fusion 의 답은 자유 글이다(`docs/constitution.xml:177`).
+  - 이 RFC 의 C4 층은 walk 만 다룬다. 심의(panel)도 채울 수 있게 하는 일은 라디오 대본 RFC 의 3층이 한다(운영자 결정 2026-12-31, §3.4 C4 「심의도 채운다」).
   - 채점 요청은 Keeper 에게 가지 않는다. walk 는 세션 없이 돌고 Keeper 이름으로 아무것도 적지 않는다.
 - Keeper 에게 여는 퀴즈 출력은 없다. 코치 Keeper 는 운영자가 골라 보낸 것만 받는다. 운영자 패치나 운영자의 증거 전달이다(§3.1).
 - `out.quiz` 는 지운다. 호환 경로는 없다. 그 잭을 부르던 케이블은 울리지 않고, 같은 패치의 다른 케이블은 그대로 돈다(§3.2 A1, §5).
@@ -145,7 +145,7 @@ related: ["operator-quiz-lane", "a-patch-cable-connects-named-jacks-across-modul
 - 옛 구독(`Lane_addon_subscription`) 기능을 지우기. 케이블 RFC 의 일이다. V1 뒤 퀴즈 구독을 지우는 일은 §5 에 있다.
 - 문제 품질 판정. 증명은 규칙만 본다.
 - 이미 Keeper 가 읽은 답을 되돌리기. V1 전에 Broadcast 로 낸 증거도 그대로 둔다.
-- Fusion 이 `author`·`grade` 를 채우기. Fusion 의 답은 자유 글이다(§3.4 C4).
+- 심의(panel)가 `author`·`grade` 를 채우는 길을 이 RFC 의 층에서 만들기. 허용은 정해졌고, 만드는 곳은 라디오 대본 RFC 의 3층이다(§3.4 C4 「심의도 채운다」).
 - 워커가 내는 exact 요청의 총수나 한 요청의 울림 수에 상한이나 쉬는 시간을 두기. slot 길에도 없다. 퀴즈의 상한은 D 가 증명한다(§3.4 C4d 「다시 묻기의 상한」).
 - 패키지 선언으로 퀴즈 출력 일부를 Keeper 에게 열기. 까닭은 §3.1 「Keeper 에게는 운영자가 고른 것만 간다」에 있다.
 - 선언에 없는 잭을 부르는 패치를 거절하기. 그 케이블은 울리지 않을 뿐이다(§3.2 A1).
@@ -600,7 +600,7 @@ output_binding = "chosen_installation"
 
 #### C4. walk 가 `author`·`grade` 를 채운다
 
-사용자가 2026-12-20 에 이 RFC 에 넣기로 정했다. 같은 날 방식을 다시 정했다. 호스트가 walk 의 결과를 읽는다(§6). walk 가 Add-on 에 답을 밀어 넣지 않는다. Fusion 은 채우지 않는다(아래 「Fusion 은 채우지 않는다」).
+사용자가 2026-12-20 에 이 RFC 에 넣기로 정했다. 같은 날 방식을 다시 정했다. 호스트가 walk 의 결과를 읽는다(§6). walk 가 Add-on 에 답을 밀어 넣지 않는다. 심의는 2026-12-31 결정으로 뒤에 더한다(아래 「심의도 채운다」).
 
 운영자가 긋는 배선은 케이블 하나다.
 
@@ -1110,12 +1110,15 @@ walk 가 정착해도 호스트를 깨우지 않는다. 호스트는 다음 호�
 - Gate 가 닫혔거나 walk host 가 받지 않았다: 박자 둘마다 같은 번호를 다시 보낸다. 기록은 그대로다. 호스트 상태에 `Patch_walk_unheard` 와 까닭이 보인다.
 - 케이블의 걸러내기가 그 사건에 늘 맞지 않는다: 위와 같다(`No_walk_took`). 박자 둘에 routing pass 하나다. 운영자가 걸러내기를 고치거나 케이블을 뽑을 때까지 이어진다.
 
-###### Fusion 은 채우지 않는다
+###### 심의도 채운다
 
-- Fusion 의 답은 자유 글이고 JSON 을 요구하지 않는다(`docs/constitution.xml:177`). 채우려면 Fusion 이 JSON 을 약속해야 한다. 그 계약을 이 RFC 가 바꾸지 않는다.
-- `out.exact` → Fusion 은 된다. 심의가 요청을 글로 읽는다. 호스트는 Fusion 의 결과를 읽지 않는다. `ring` 이 모으는 것은 walk 배달뿐이다.
-- 그 심의 뒤에 돈 walk 도 채우지 못한다. 그 walk 의 사건은 심의의 끝이고 울림이 아니다. 울림 사건으로 잡은 walk 만 `Reached` 에 든다.
-- Fusion 만 들으면 듣는 walk 가 없는 출력이다(`No_walk_listens`). 한 번 적고 쉰다. Fusion 은 같은 사건으로 다시 돌지 않는다(`lib/patchbay_fusion_host.mli:5~9`).
+운영자가 2026-12-31 에 정했다(질문 `ask76f9246212e82255`). 여러 모델이 함께 답하는 심의(panel)도 배선한 곳이면 요청에 답할 수 있다.
+
+- C4a~C4e 는 walk 만 다룬다. 심의를 더하는 일은 [라디오 대본 RFC](RFC-a-radio-script-is-judged-in-the-patchbay-and-the-station-records-and-airs-it.md) §4.6 과 그 3층이다. 그 층이 `ring`·`read`·`answered_by` 에 심의를 넣는다.
+- 심의의 답은 자유 글이다(`docs/constitution.xml:177`). walk 의 답도 글이다. 호스트가 둘 다 스키마로 확인한다. 맞지 않으면 `invalid_output` 이다.
+- 그 층이 들어오기 전에는 `ring` 이 walk 배달만 모은다. 심의만 들으면 듣는 walk 가 없는 출력이다(`No_walk_listens`). 한 번 적고 쉰다.
+- 심의 뒤에 돈 walk 는 채우지 못한다. 그 walk 의 사건은 심의의 끝이고 울림이 아니다. 울림 사건으로 잡은 것만 `Reached` 에 든다.
+- 심의에 연결하면 요청 글이 참여하는 모든 모델에 간다. 채점 요청에는 정답과 운영자의 답이 있다. 안내서에 적는다.
 
 ###### 다시 묻기의 상한
 
@@ -1339,7 +1342,8 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
 - walk 가 잠깐 실패하면 다음 번호로 다시 울린다. 계속 실패하면 exact 기록에 `Patch_walk_unanswered` 가, walk 영수증이 번호마다 하나씩 쌓인다. 그때 walk 의 주인 런타임을 고치거나 slot 표를 둔다.
 - walk 주인 런타임이 거절하거나, 주인의 메타가 없거나 프로필이 틀렸거나, 리뷰 설정이 깨졌으면 요청은 쉰다. 호스트 상태에 `Patch_walk_resting Walk_refused` 가 보인다. 고친 뒤 그 패치를 다시 저장한다.
 - provider 가 기다릴 시각을 밝혔으면 그 시각까지 쉰다. 시각이 지나면 다시 울린다.
-- Gate 가 닫혀 있거나 케이블의 걸러내기가 그 사건에 맞지 않으면 요청은 기다린다. 호스트 상태에 `Patch_walk_unheard` 와 그 까닭이 보인다. Fusion 만 듣는 출력은 듣는 walk 가 없는 출력이다.
+- Gate 가 닫혀 있거나 케이블의 걸러내기가 그 사건에 맞지 않으면 요청은 기다린다. 호스트 상태에 `Patch_walk_unheard` 와 그 까닭이 보인다. 심의도 채우는 층이 들어오기 전에는, 심의만 듣는 출력은 듣는 walk 가 없는 출력이다.
+- 심의에 연결하면 요청 글이 참여하는 모든 모델에 간다. 채점 요청에는 정답과 운영자의 답이 있다.
 - walk 의 `keeper` 는 운영 Keeper 다. 채점 walk 는 `tools = []`, `memory = "none"` 으로 둔다.
 - 다시 slot 으로 바꾸려면 표를 다시 둔다. 기다리던 요청은 다음 호스트 사건에 slot 이 채운다.
 - `out.all` 케이블은 울림을 받지 않는다. 지금의 `out.all` 케이블은 C4 뒤에도 같은 사건만 받는다. 울림을 받으려면 `out.exact:<출력>` 을 긋는다.
@@ -1353,8 +1357,10 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
 
 | 결정 | 내용 | 자리 |
 |---|---|---|
-| C4 를 넣는다 | walk 가 `author`·`grade` 를 채운다. 호스트가 walk 의 영수증을 읽는다(아래 고침). Fusion 은 채우지 않는다 | §3.4 C4, 층 C4a·C4b·C4c·C4d·C4e |
+| C4 를 넣는다 | walk 가 `author`·`grade` 를 채운다. 호스트가 walk 의 영수증을 읽는다(아래 고침) | §3.4 C4, 층 C4a·C4b·C4c·C4d·C4e |
 | 공부 코치 템플릿을 넣는다 | 템플릿 패치에 walk 가 있으면 적용할 때 운영 Keeper 를 고른다. 카드 키는 두지 않는다. 안내서의 절은 남긴다 | §3.2 A3·A4, 층 A4 |
+
+운영자가 2026-12-31 에 하나를 바꿨다(질문 `ask76f9246212e82255`). 심의(panel)도 배선한 곳이면 `author`·`grade` 를 채울 수 있다. 앞서 2026-12-20 에는 심의가 채우지 않는다고 정했다. 만드는 곳은 라디오 대본 RFC 의 3층이다.
 
 C4 방식은 같은 날 한 번 고쳤다.
 

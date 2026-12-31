@@ -128,7 +128,11 @@ let probe_error_of_dispatch = function
       Connection_failed (Public_address.refusal_to_string unread)
   | Host_refused
       ((Outbound_address.Missing_host | Local_host_name | No_address
-       | Refused_address _ | Non_ip_address) as refusal) ->
+       | Refused_address
+           Public_address.(
+             ( Loopback | Unspecified | Private_network | Shared_address_space
+             | Link_local | Multicast | Reserved | This_computer | Attached_network ))
+       | Non_ip_address) as refusal) ->
       Endpoint_refused (Outbound_address.host_refusal_to_string refusal)
   | Transport_failure Http.Pool_unavailable ->
       Connection_failed "HTTP client unavailable"

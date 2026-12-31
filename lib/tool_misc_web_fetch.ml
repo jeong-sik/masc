@@ -1032,7 +1032,11 @@ let fetch_failure_class : fetch_failure -> Tool_result.tool_failure_class =
       Tool_result.Runtime_failure
   | Destination_refused
       ( Outbound_address.Missing_host | Outbound_address.Local_host_name
-      | Outbound_address.Refused_address _ | Outbound_address.Non_ip_address ) ->
+      | Outbound_address.Refused_address
+          Public_address.(
+            ( Loopback | Unspecified | Private_network | Shared_address_space
+            | Link_local | Multicast | Reserved | This_computer | Attached_network ))
+      | Outbound_address.Non_ip_address ) ->
       Tool_result.Workflow_rejection
   | Destination_refused
       (Outbound_address.No_address | Outbound_address.Resolver_failed _) ->

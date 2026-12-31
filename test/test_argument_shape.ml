@@ -59,6 +59,16 @@ let test_choices () =
     (Ok [2; 3; 1]) (parse ["b"; "z"; "a"]);
   refuses "an unlisted word" (parse ["a"; "Z"])
 
+(* A server starts no worker that lists a schema with a member twice. *)
+let test_words_about_a_value () =
+  match schema (told "the last words" (told "the first words" text)) with
+  | `Assoc members ->
+    let names = List.sort String.compare (List.map fst members) in
+    Alcotest.(check (list string)) "every member once" (List.sort_uniq String.compare names) names;
+    Alcotest.(check bool) "what is said last stays" true
+      (List.assoc_opt "description" members = Some (`String "the last words"))
+  | _ -> Alcotest.fail "the schema is no object"
+
 let () =
   Alcotest.run "Add-on arguments"
     [ "edit",
@@ -67,4 +77,5 @@ let () =
       ; Alcotest.test_case "names that the caller chooses" `Quick test_names_of_the_caller
       ; Alcotest.test_case "fixed selection" `Quick test_fixed_selection
       ; Alcotest.test_case "indexed choices" `Quick test_choices
+      ; Alcotest.test_case "words about a value" `Quick test_words_about_a_value
       ] ]

@@ -186,6 +186,23 @@ test('a drawing has with it what it takes from another one of the page', { ...dr
   assert.deepEqual([5, 20, 30, 38].map(x => data[(20 * width + x) * channels]! < 128), [false, true, true, false])
 })
 
+test('a drawing looks alone as it does on its page, whatever the styles do to its strokes and to those that come again', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390'), found: string[] = [], bare = '<style>body { margin: 0 } svg { display: block }</style>'
+  t.after(() => eyes.close())
+  const page = `${bare}<style>
+    .rows use { stroke-width: 4; transform: translateX(2px) } .rows use:nth-of-type(odd) { stroke: #b06c34 } .rows use:nth-of-type(even) { stroke: #5c7a3d }
+    .hand { transform: rotate(90deg); transform-origin: 50% 50% } .lid { rotate: 90deg; transform-box: fill-box; transform-origin: center } .foot { transform: none }</style>
+    <svg viewBox="0 0 40 40" width="80" height="80"><defs><path id="row" d="M0 4H16"/></defs><g class="rows"><use href="#row"/><use href="#row" y="6"/><use href="#row" y="12"/></g>
+    <path class="hand" d="M22 2H38V6H22z"/><path class="lid" d="M4 26H16V30H4z"/><path class="foot" transform="translate(9 9)" d="M22 32H28V38H22z"/><path transform="rotate(45 24 24)" d="M20 20H28V28H20z"/>
+    <svg x="18" y="2" width="12" height="12" viewBox="0 0 6 6"><path class="hand" d="M0 0H4V2H0z"/></svg></svg>`
+  const walk = (box: LayoutBox): void => { if (box.drawing !== undefined) found.push(box.drawing); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
+  walk(await openHand(eyes, noFonts).layout(jobOf(page), frame))
+  const seen = await Promise.all([page, `${bare}${found[0]!}`].map(async html => { const one = await draw(eyes, `<!doctype html>${html}`); await one.wants(frame); return (await one.pixels({ x: 0, y: 0, width: 80, height: 80 })).data }))
+  assert.deepEqual(seen[1], seen[0])
+  // Somebody who reads the file finds a turn as it was written, unless the styles say another.
+  assert.deepEqual([...found[0]!.matchAll(/ transform="([^"]+)"/g)].map(m => m[1]!).filter(turn => !turn.startsWith('matrix')).toSorted(), ['rotate(45 24 24)', 'translate(0 12)', 'translate(0 6)'])
+})
+
 test('a drawing with what not every phone draws is a picture of what the browser shows, also where a style sheet asks for that', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), frame = frameOf('390'), pictures: Pixels[] = []
   t.after(() => eyes.close())
@@ -195,7 +212,7 @@ test('a drawing with what not every phone draws is a picture of what the browser
     <svg viewBox="0 0 9 9" width="24" height="24"><path d="M1 1h7"/></svg>
     <svg viewBox="0 0 40 20" width="80" height="40"><pattern id="stripes" width="30" height="20" patternUnits="userSpaceOnUse"><path d="M0 0H10V20H0z" fill="#b06c34"/></pattern><path d="M0 0H40V20H0z" fill="url(#stripes)"/></svg>`), frame)
   const { screen, lost } = screenOf(read, { frame, pictureAt: address => { pictures.push(readPng(Buffer.from(address.split(',')[1]!, 'base64'))); return 'clay.png' } })
-  assert.deepEqual(nodesOf(screen).flatMap(node => (node.is === 'picture' ? [[node.picture, node.fit]] : node.is === 'drawing' ? ['drawing'] : [])), [['clay.png', 'fill'], 'drawing', ['clay.png', 'fill']])
+  assert.deepEqual(nodesOf(screen).flatMap(node => (node.is === 'picture' ? [`${node.picture} ${node.fit}`] : node.is === 'drawing' ? ['drawing'] : [])), ['clay.png fill', 'drawing', 'clay.png fill'])
   assert.equal(pictures.length, 2)
   for (const { width, height, channels, data } of pictures) {
     const at = (x: number, y: number) => [...data.subarray((y * width + x) * channels, (y * width + x + 1) * channels)]
@@ -390,16 +407,17 @@ test('words in the second font of a list stand in lines of the first one, with i
 
 test('each font of the code for apps is a file that a phone opens, under a name that it may have, and with its licence', async () => {
   const kind = { above: 800, below: 200, space: 300, koreanSpace: 300 }, uploaded = (family: string, letters: string, postscript: string) => ({ family, type: 'font/ttf', weight: '400', data: fontWith({ ...kind, letters, postscript }).bytes } as const)
-  // One came in the form for web pages, one calls itself what is a path out of the folder, and two call themselves the same.
-  const own = [{ family: 'Woven', type: 'font/woff2', weight: '400', data: toWoff2(fontWith({ ...kind, letters: 'a' }).bytes) } as const, uploaded('Crumb', 'a', '../../Crumb'), uploaded('Crust', 'b', 'Loaf-Regular'), uploaded('Loaf', 'c', 'Loaf-Regular')]
-  const reserved = Buffer.from("Copyright 2021, with Reserved Font Name 'Pretendard'."), fonts = withCustomFound({ find: async () => fontWith({ ...kind, letters: '빵' }), licence: async ({ family }) => (family === 'Pretendard' ? reserved : undefined) }, own)
-  const { files, asks, lost } = await nativeOf({ name: 'slow-bread', phone: { frame: frameOf('390'), layout: pageOf([['Woven, Crumb', 'a'], ['Crust', 'b'], ['Loaf', 'c'], ['Pretendard Variable', '빵'], ['Gowun Batang, Pretendard', '빵']]), others: [], fonts }, values: undefined, pictures: new Map(), svgs: new Map() })
-  assert.deepEqual(drawnIn(JSON.parse(files.get('screen.json') as string) as Screen), [['a', 'Crumb'], ['b', 'Crust'], ['c', 'Loaf'], ['빵', 'Pretendard'], ['빵', 'Pretendard']])
+  // One came in the form for web pages, one calls itself what is a path out of the folder, two call themselves the same, and one says no name.
+  const own = [{ family: 'Woven', type: 'font/woff2', weight: '400', data: toWoff2(fontWith({ ...kind, letters: 'a' }).bytes) } as const, uploaded('Crumb', 'a', '../../Crumb'), uploaded('Crust', 'b', 'Loaf-Regular'), uploaded('Loaf', 'c', 'Loaf-Regular'), { ...uploaded('Rind', 'd', ''), data: Buffer.from(fontWith({ ...kind, letters: 'd' }).bytes.toString('latin1').replace('name', 'none'), 'latin1') }]
+  const reserved = Buffer.from("Copyright 2021, with Reserved Font Names 'Suit',\n'Pretendard'.\n\nThis Font Software is licensed."), fonts = withCustomFound({ find: async () => fontWith({ ...kind, letters: '빵' }), licence: async ({ family }) => (family === 'Pretendard' ? reserved : undefined) }, own)
+  const { files, asks, lost } = await nativeOf({ name: 'slow-bread', phone: { frame: frameOf('390'), layout: pageOf([['Woven, Crumb', 'a'], ['Crust', 'b'], ['Loaf', 'c'], ['Rind', 'd'], ['Pretendard Variable', '빵'], ['Gowun Batang, Pretendard', '빵']]), others: [], fonts }, values: undefined, pictures: new Map(), svgs: new Map() })
+  assert.deepEqual(drawnIn(JSON.parse(files.get('screen.json') as string) as Screen), [['a', 'Crumb'], ['b', 'Crust'], ['c', 'Loaf'], ['d', 'Rind'], ['빵', 'Pretendard'], ['빵', 'Pretendard']])
   const made = [...files].filter(([file]) => file.startsWith('fonts/') && !file.endsWith('.txt')), called = made.map(([, data]) => namesIn(openFont(data as Buffer)))
-  assert.deepEqual([made.length, asks.filter(file => !files.has(file)), made.filter(([file]) => !/^fonts\/[\w-][\w.-]*\.ttf$/.test(file))], [4, [], []])
+  assert.deepEqual([made.length, asks.filter(file => !files.has(file)), made.filter(([file]) => !/^fonts\/[\w-][\w.-]*\.ttf$/.test(file))], [5, [], []])
+  assert.deepEqual(called.map(names => names.get(POSTSCRIPT)).filter(name => !name), [])
   // Its letters were made level with the others, so it is another font than the one of that name.
   assert.deepEqual([called.filter(names => /pretendard/i.test([...names.values()].join(' '))), files.get('fonts/pretendard.licence.txt')], [[], reserved])
-  assert.deepEqual(['crumb', 'crust', 'loaf'].filter(family => !files.has(`fonts/${family}.licence.txt`)), [])
+  assert.deepEqual(['crumb', 'crust', 'loaf', 'rind'].filter(family => !files.has(`fonts/${family}.licence.txt`)), [])
   // One stays for its form, and one because nobody knows its licence.
   assert.deepEqual(lost.filter(one => one.in === 'fonts/').map(({ what }) => what).toSorted(), ['Gowun Batang 400', 'Woven 400'])
 })

@@ -160,9 +160,15 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     if (away.length) { const defs = document.createElementNS(SVG, 'defs'); defs.append(...away); svg.prepend(defs) }
     return away.length > 0
   }
+  /** What a style sheet says of these by their name, or by their place among others, would reach no group that stands for one. */
+  const dressed = (svg: SVGSVGElement): readonly SVGUseElement[] => {
+    const all = [...svg.querySelectorAll('use')], wear = all.map(use => { const s = getComputedStyle(use); return use.parentElement?.localName === 'clipPath' ? undefined : [...s].map(p => `${p}: ${s.getPropertyValue(p)} !important`).join('; ') })
+    for (const [i, style] of wear.entries()) if (style) all[i]!.setAttribute('style', style)
+    return all
+  }
   /** Hardly any toolkit knows how to draw something again that stands elsewhere, so it is written where it is seen. */
   const written = (svg: SVGSVGElement): void => {
-    for (let deep = 0; deep < 16 && (svg.querySelector('use') || brought(svg)); deep++) for (const use of svg.querySelectorAll('use')) {
+    for (let deep = 0; deep < 16 && (svg.querySelector('use') || brought(svg)); deep++) for (const use of dressed(svg)) {
       const id = linkOf(use), of = id ? isIn(svg, id) ?? document.getElementById(id) : null, { x, y, width, height } = use, at = [x, y].map(n => n.baseVal.value), own = Object.fromEntries(use.getAttributeNames().filter(name => !/^(x|y|width|height|href|xlink:href)$/.test(name)).map(name => [name, use.getAttribute(name) ?? '']))
       if (!of || of.contains(use)) { use.remove(); continue }
       if (use.parentElement?.localName === 'clipPath') {
@@ -214,6 +220,13 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
       const usual = around ? paintsOf(around) : PAINTS
       for (const [p, is] of Object.entries(paintsOf(s))) if (is === usual[p]) o.removeAttribute(p); else o.setAttribute(p, bare(is))
     }
+    /** What turns and moves a stroke within the group around it, where that is not what its attribute says: a style sheet can say it as well, and about which point. */
+    const turnOf = (e: Element, s: CSSStyleDeclaration): string | undefined => {
+      const around = e.parentElement, numbersOf = ({ a, b, c, d, e, f }: DOMMatrix) => [a, b, c, d, e, f].map(n => Math.round(n * 1e5) / 1e5).join(' ')
+      if (!(e instanceof SVGGraphicsElement && around instanceof SVGGraphicsElement)) return s.transform === 'none' || e.hasAttribute('transform') ? undefined : s.transform
+      const is = numbersOf(DOMMatrix.fromMatrix(around.getScreenCTM() ?? undefined).inverse().multiply(e.getScreenCTM() ?? undefined))
+      return e instanceof SVGSVGElement || is.includes('NaN') || is === numbersOf([...e.transform.baseVal].reduce((all, { matrix }) => all.multiply(matrix), new DOMMatrix())) ? undefined : `matrix(${is})`
+    }
     const strip = (o: Element) => { for (const name of o.getAttributeNames()) if (name.startsWith(OURS) || /^(class|style|role|color|font-.*|aria-.*|data-.*)$/.test(name)) o.removeAttribute(name) }
     for (const name of Object.keys(PAINTS)) copy.removeAttribute(name)
     strip(copy)
@@ -222,12 +235,12 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
       if (!copy.contains(o)) continue
       strip(o)
       if (s.display === 'none') { o.remove(); continue }
-      const around = e.parentNode === twin ? undefined : getComputedStyle(e.parentElement!)
+      const around = e.parentNode === twin ? undefined : getComputedStyle(e.parentElement!), turn = turnOf(e, s)
       paint(o, s, around)
       // A style sheet can ask for these as well, and does not go along.
       for (const [name, is] of Object.entries({ 'filter': s.filter, 'clip-path': s.clipPath, 'mask': s.maskImage, 'marker-start': s.markerStart, 'marker-mid': s.markerMid, 'marker-end': s.markerEnd })) if (is !== 'none') o.setAttribute(name, inHex(is).replace(NAMED, 'url(#$1)'))
       if (s.opacity !== '1') o.setAttribute('opacity', s.opacity)
-      if (s.transform !== 'none' && !e.hasAttribute('transform')) o.setAttribute('transform', s.transform)
+      if (turn) o.setAttribute('transform', turn)
       if (/^stop$/.test(e.localName)) { const [ink, share] = inkOf(s.stopColor, s.stopOpacity); o.setAttribute('stop-color', ink); o.setAttribute('stop-opacity', share) }
       if (e instanceof SVGTextElement) {
         const own = Object.fromEntries(['transform', 'opacity', 'clip-path', 'filter', 'mask'].flatMap(name => (o.hasAttribute(name) ? [[name, o.getAttribute(name)!]] : [])))

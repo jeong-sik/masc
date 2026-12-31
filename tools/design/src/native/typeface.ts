@@ -80,10 +80,10 @@ function leadOf({ level }: Family, font: Font, isKorean: boolean): Lead | undefi
   return room && { above: scale * room.above, below: scale * room.below, space: space === undefined ? undefined : scale * space }
 }
 const lettersOf = (name: string): string => name.replace(/[^A-Za-z\d]/g, '')
-/** One weight of the family, level with the other fonts of the design. A font of the author's own that does not vary goes out as it came. */
+/** One weight of the family, level with the other fonts of the design. A font of the author's own that does not vary goes out as it came, unless it says no name: a phone asks for it by that. */
 function madeOf({ family, axes, level }: Family, called: string, font: FontFile, isHeld: boolean, { weight, italic, stretch, drawnFor }: Type, lead: Lead): Pick<Typeface, 'called' | 'postscript' | 'style' | 'font'> {
   const before = postscriptOf(font), said = lettersOf(before.split('-')[1] ?? '') || weightName(weight)
-  if (!isHeld && !level) return { called: family, postscript: before, style: said, font }
+  if (!isHeld && !level && before) return { called: family, postscript: before, style: said, font }
   const wide = axes.wdth && stretch !== 1 ? `Width${Math.round(stretch * 100)}` : ''
   const style = isHeld ? `${wide}${WEIGHTS.find(([one]) => one === weight)?.[1] ?? `W${weight}`}${italic ? 'Italic' : ''}${drawnFor ? `${drawnFor}pt` : ''}` : said, postscript = `${lettersOf(called)}-${style}`
   return { called, postscript, style, font: openFont(ownFont(font, { names: { family: called, style, postscript }, scale: level ? levelled(level).scale : 1, ...lead })) }

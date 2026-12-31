@@ -50,9 +50,11 @@ function namedIn(screen: Screen, values: Values): ReadonlyMap<Hex, string> {
   }))
 }
 
-const RESERVES = /reserved font names?\s+([^\n]+)/gi, QUOTED = /(?<=["'“‘])[^"'“”‘’]+(?=["'”’])/g
+/** The names stand behind those words, on as many lines as they take. */
+const RESERVES = /reserved font names?:?\s+((?:.|\n(?!\s*\n))+)/gi, QUOTED = /["'“‘]([^"'“”‘’]+)["'”’]/g
 const KINDS: Readonly<Record<Family['category'], string>> = { 'sans serif': 'Sans', 'serif': 'Serif', 'display': 'Display', 'handwriting': 'Hand', 'monospace': 'Mono' }
-const isReserved = (family: string, licence: string): boolean => [...licence.matchAll(RESERVES)].flatMap(([, all = '']) => all.match(QUOTED) ?? [all.replace(/[.,;].*$/, '')]).some(name => name.trim() && ` ${family.toLowerCase()} `.includes(` ${name.trim().toLowerCase()} `))
+const reservedBy = (licence: string): readonly string[] => [...licence.replaceAll('\r', '').matchAll(RESERVES)].flatMap(([, all = '']) => { const quoted = [...all.matchAll(QUOTED)].map(([, name = '']) => name); return quoted.length ? quoted : all.replace(/[.;\n][^]*$/, '').split(/,|\band\b/) })
+const isReserved = (family: string, licence: string): boolean => reservedBy(licence).some(name => name.trim() && ` ${family.toLowerCase()} `.includes(` ${name.trim().toLowerCase()} `))
 /** SIL lets nobody call a changed font by a name that its licence reserves: openfontlicense.org/ofl-faq, 2.6 and 2.8. One weight of a font that varies is such a font, and has the name of the design. So has one whose own name has no letter that a font file can be called by. */
 const namesFor = (design: string): Names => worn => {
   const given = new Map<string, number>()

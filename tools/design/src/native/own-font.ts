@@ -43,19 +43,22 @@ export function ownFont(font: Font, { names: { family, style, postscript }, scal
   const { bytes, tables: places } = font, em = Math.round(bytes.readUInt16BE(places.get('head')! + EM) / scale), heights = [above, -below, 0].map(n => Math.round(n * em))
   // The last glyphs of a font can share one width, and then none of them has its own.
   const own = bytes.readUInt16BE(places.get('hhea')! + WIDTHS), spaces = space === undefined ? [] : SPACES.map(letter => glyphOf(font, letter)).filter(glyph => glyph && glyph < own)
-  const tables = Array.from({ length: bytes.readUInt16BE(4) }, (_, i) => HEAD + ROW * i).filter(row => !STALE.includes(bytes.toString('latin1', row, row + 4))).map(row => {
+  const given = Object.entries(ours).map(([id, text]): Said => ({ platform: WINDOWS, encoding: UNICODE, language: ENGLISH, id: Number(id), text: Buffer.from(text, 'utf16le').swap16() }))
+  const held = Array.from({ length: bytes.readUInt16BE(4) }, (_, i) => HEAD + ROW * i).filter(row => !STALE.includes(bytes.toString('latin1', row, row + 4))).map(row => {
     const tag = bytes.toString('latin1', row, row + 4), from = bytes.readUInt32BE(row + 8), data = Buffer.from(bytes.subarray(from, from + bytes.readUInt32BE(row + 12))), at = HEIGHTS[tag]
     if (tag === 'head') { data.writeUInt32BE(0, ADJUSTMENT); data.writeUInt16BE(em, EM) }
     if (tag === 'hmtx') for (const glyph of spaces) data.writeUInt16BE(Math.round(space! * em), 4 * glyph)
     if (at !== undefined) for (const [i, height] of heights.entries()) data.writeInt16BE(height, at + 2 * i)
     if (tag !== 'name') return { tag, data }
     // 25 is the name that a variable font begins those of its weights with.
-    const kept = saidIn(data).filter(({ id }) => ours[id] === undefined && id !== 25), given = Object.entries(ours).map(([id, text]): Said => ({ platform: WINDOWS, encoding: UNICODE, language: ENGLISH, id: Number(id), text: Buffer.from(text, 'utf16le').swap16() }))
-    return { tag, data: namesTable([...kept, ...given]) }
+    return { tag, data: namesTable([...saidIn(data).filter(({ id }) => ours[id] === undefined && id !== 25), ...given]) }
   })
+  const tables = places.has('name') ? held : [...held, { tag: 'name', data: namesTable(given) }].toSorted((a, b) => (a.tag < b.tag ? -1 : 1))
   const head = Buffer.alloc(HEAD + ROW * tables.length)
   bytes.copy(head, 0, 0, HEAD)
-  head.writeUInt16BE(tables.length, 4)
+  // The file says how to search its tables, by the largest power of two that is not above their number.
+  const steps = Math.floor(Math.log2(tables.length)), most = 2 ** steps
+  for (const [i, value] of [tables.length, most * ROW, steps, (tables.length - most) * ROW].entries()) head.writeUInt16BE(value, 4 + 2 * i)
   let from = head.length
   for (const [i, { tag, data }] of tables.entries()) {
     const row = HEAD + ROW * i

@@ -92,19 +92,25 @@ let decide_on_zone
        (match Auth_gate.decide trusted ~now_ms route_access gate_req with
         | Error reason -> Error (Refused (Auth_gate.answer reason))
         | Ok allowed ->
-          let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-          Ok (allowed, state, gate_req)))
+          let snap = (trusted :> Authz_zone.snapshot) in
+          Ok (allowed, snap.Authz_zone.state, snap.Authz_zone.head, gate_req)))
 ;;
 
 (* The judged request is bound to the fiber for the handler, which receives
    the request without its credentials, and handed to [f] for a caller that
    builds a stream's reader itself (RFC keeper-events-reach-their-readers D2). *)
-let authorize_on_zone_admitted ?forbid_query_token ~zone ~now_ms route_access request reqd f =
+let authorize_on_zone_with_head ?forbid_query_token ~zone ~now_ms route_access request reqd f =
   match decide_on_zone ?forbid_query_token ~zone ~now_ms route_access request with
   | Error reason -> respond_keeper_access_refusal reqd reason
-  | Ok (allowed, state, gate_req) ->
+  | Ok (allowed, state, authz_head, gate_req) ->
     let admission = Server_keeper_event_readers.admission route_access gate_req in
-    Server_keeper_event_readers.with_admission admission (fun () -> f allowed state admission)
+    Server_keeper_event_readers.with_admission admission (fun () ->
+      f allowed state authz_head admission)
+;;
+
+let authorize_on_zone_admitted ?forbid_query_token ~zone ~now_ms route_access request reqd f =
+  authorize_on_zone_with_head ?forbid_query_token ~zone ~now_ms route_access request reqd
+    (fun allowed state (_ : Authz_record.head) admission -> f allowed state admission)
 ;;
 
 let authorize_on_zone ?forbid_query_token ~zone ~now_ms route_access request reqd f =
@@ -158,6 +164,7 @@ let run_authorized_state
       ~check_read_precondition
       ~allowed
       ~authz_state
+      ~authz_head
       handler
       request
       reqd
@@ -182,11 +189,11 @@ let run_authorized_state
     in
     (match allowed with
      | Auth_gate.Authenticated caller ->
-       Ctx.with_caller ~caller ~state:authz_state (fun () -> run_checked (Some caller))
+       Ctx.with_caller ~caller ~state:authz_state ~authz_head (fun () -> run_checked (Some caller))
      | Auth_gate.Anonymous | Auth_gate.Judged_by_route -> run_checked None)
 ;;
 
-let run_private_authorized_state ~quota ~allowed ~authz_state handler request reqd =
+let run_private_authorized_state ~quota ~allowed ~authz_state ~authz_head handler request reqd =
   let refuse status message =
     Http.Response.with_scoped_headers
       [ "cache-control", "no-store"
@@ -206,7 +213,7 @@ let run_private_authorized_state ~quota ~allowed ~authz_state handler request re
   | Some state ->
     (match allowed with
      | Auth_gate.Authenticated caller ->
-       Ctx.with_caller ~caller ~state:authz_state (fun () ->
+       Ctx.with_caller ~caller ~state:authz_state ~authz_head (fun () ->
          match Server_auth.check_agent_rate_limit ~quota request reqd with
          | Error () -> ()
          | Ok () ->
@@ -220,39 +227,43 @@ let with_multi ~route_access ~require_ready ~quota ~check_read_precondition hand
   match Runtime_account_access.current_multi_account_zone () with
   | None -> respond_engine_starting reqd
   | Some (zone, now_ms) ->
-    authorize_on_zone ~zone ~now_ms:(now_ms ()) route_access request reqd (fun allowed authz_state ->
-      run_authorized_state
-        ~require_ready
-        ~quota
-        ~check_read_precondition
-        ~allowed
-        ~authz_state
-        (fun state (_ : Auth_gate.authenticated option) req reqd -> handler state req reqd)
-        request
-        reqd)
+    authorize_on_zone_with_head ~zone ~now_ms:(now_ms ()) route_access request reqd
+      (fun allowed authz_state authz_head (_ : Server_keeper_event_readers.admission) ->
+         run_authorized_state
+           ~require_ready
+           ~quota
+           ~check_read_precondition
+           ~allowed
+           ~authz_state
+           ~authz_head
+           (fun state (_ : Auth_gate.authenticated option) req reqd -> handler state req reqd)
+           request
+           reqd)
 ;;
 
 let with_multi_principal ~route_access ~quota ~check_read_precondition handler request reqd =
   match Runtime_account_access.current_multi_account_zone () with
   | None -> respond_engine_starting reqd
   | Some (zone, now_ms) ->
-    authorize_on_zone ~zone ~now_ms:(now_ms ()) route_access request reqd (fun allowed authz_state ->
-      match allowed with
-      | Auth_gate.Authenticated caller ->
-        let principal = caller.Auth_gate.principal in
-        let pat_binding = caller.Auth_gate.pat_binding in
-        run_authorized_state
-          ~require_ready:false
-          ~quota
-          ~check_read_precondition
-          ~allowed
-          ~authz_state
-          (fun state (_ : Auth_gate.authenticated option) req reqd ->
-             handler state principal pat_binding req reqd)
-          request
-          reqd
-      | Auth_gate.Anonymous | Auth_gate.Judged_by_route ->
-        Ctx.respond reqd (Auth_gate.answer Auth_gate.Credential_required))
+    authorize_on_zone_with_head ~zone ~now_ms:(now_ms ()) route_access request reqd
+      (fun allowed authz_state authz_head (_ : Server_keeper_event_readers.admission) ->
+         match allowed with
+         | Auth_gate.Authenticated caller ->
+           let principal = caller.Auth_gate.principal in
+           let pat_binding = caller.Auth_gate.pat_binding in
+           run_authorized_state
+             ~require_ready:false
+             ~quota
+             ~check_read_precondition
+             ~allowed
+             ~authz_state
+             ~authz_head
+             (fun state (_ : Auth_gate.authenticated option) req reqd ->
+                handler state principal pat_binding req reqd)
+             request
+             reqd
+         | Auth_gate.Anonymous | Auth_gate.Judged_by_route ->
+           Ctx.respond reqd (Auth_gate.answer Auth_gate.Credential_required))
 ;;
 
 let with_multi_actor ~route_access ~quota ~check_read_precondition handler =
@@ -319,17 +330,18 @@ let with_private_token_permission_auth ~permission handler request reqd =
   match Runtime_account_access.current_multi_account_zone () with
   | None -> respond_engine_starting reqd
   | Some (zone, now_ms) ->
-    authorize_on_zone
+    authorize_on_zone_with_head
       ~zone
       ~now_ms:(now_ms ())
       (Route_access.Private_token_permission permission)
       request
       reqd
-      (fun allowed authz_state ->
+      (fun allowed authz_state authz_head (_ : Server_keeper_event_readers.admission) ->
          run_private_authorized_state
            ~quota:Server_auth.Metered_operation
            ~allowed
            ~authz_state
+           ~authz_head
            handler
            request
            reqd)
@@ -382,7 +394,7 @@ let admit_keeper_subpath ~scope ~keeper request =
     in
     (match decide_on_zone ~zone ~now_ms:(now_ms ()) route_access request with
      | Error reason -> Error reason
-     | Ok (Auth_gate.Authenticated caller, authz_state, gate_req) ->
+     | Ok (Auth_gate.Authenticated caller, authz_state, authz_head, gate_req) ->
        (match
           Keeper_access.checked
             ~state:authz_state
@@ -402,47 +414,55 @@ let admit_keeper_subpath ~scope ~keeper request =
             Ok
               ( caller
               , authz_state
+              , authz_head
               , Server_keeper_event_readers.on_keeper admission ~scope ~keeper )))
-     | Ok ((Auth_gate.Anonymous | Auth_gate.Judged_by_route), _, (_ : Auth_gate.request)) ->
+     | Ok ((Auth_gate.Anonymous | Auth_gate.Judged_by_route), _, _, (_ : Auth_gate.request)) ->
        Error (Refused (Auth_gate.answer Auth_gate.Credential_required)))
 ;;
 
 let decide_keeper_subpath ~scope ~keeper request =
   admit_keeper_subpath ~scope ~keeper request
-  |> Result.map (fun (caller, state, (_ : Server_keeper_event_readers.admission)) -> caller, state)
+  |> Result.map
+       (fun (caller, state, (_ : Authz_record.head), (_ : Server_keeper_event_readers.admission)) ->
+          caller, state)
 ;;
 
 let authorize_keeper_subpath ~scope ~keeper request reqd on_allowed =
   match admit_keeper_subpath ~scope ~keeper request with
   | Error reason -> respond_keeper_access_refusal reqd reason
-  | Ok (caller, state, admission) ->
+  | Ok (caller, state, (_ : Authz_record.head), admission) ->
     Server_keeper_event_readers.with_admission admission (fun () -> on_allowed caller state)
 ;;
 
 let with_keeper_subpath_auth ~scope ~keeper handler request reqd =
-  authorize_keeper_subpath ~scope ~keeper request reqd (fun caller authz_state ->
-    let actor = Ctx.actor_of_principal caller.Auth_gate.principal in
-    run_authorized_state
-      ~require_ready:false
-      ~quota:(Server_auth.read_request_quota request.Httpun.Request.meth)
-      ~check_read_precondition:true
-      ~allowed:(Auth_gate.Authenticated caller)
-      ~authz_state
-      (fun state (_ : Auth_gate.authenticated option) req reqd -> handler state actor req reqd)
-      request reqd)
+  match admit_keeper_subpath ~scope ~keeper request with
+  | Error reason -> respond_keeper_access_refusal reqd reason
+  | Ok (caller, authz_state, authz_head, admission) ->
+    Server_keeper_event_readers.with_admission admission (fun () ->
+      let actor = Ctx.actor_of_principal caller.Auth_gate.principal in
+      run_authorized_state
+        ~require_ready:false
+        ~quota:(Server_auth.read_request_quota request.Httpun.Request.meth)
+        ~check_read_precondition:true
+        ~allowed:(Auth_gate.Authenticated caller)
+        ~authz_state
+        ~authz_head
+        (fun state (_ : Auth_gate.authenticated option) req reqd -> handler state actor req reqd)
+        request
+        reqd)
 ;;
 
 let with_keeper_body_mutation_auth handler request reqd =
   match Runtime_account_access.current_multi_account_zone () with
   | None -> respond_engine_starting reqd
   | Some (zone, now_ms) ->
-    authorize_on_zone
+    authorize_on_zone_with_head
       ~zone
       ~now_ms:(now_ms ())
       Route_access.Read_auth
       request
       reqd
-      (fun allowed authz_state ->
+      (fun allowed authz_state authz_head (_ : Server_keeper_event_readers.admission) ->
          match allowed with
          | Auth_gate.Authenticated caller ->
            if not (Keeper_access.pat_allows_keeper_mutation caller)
@@ -458,6 +478,7 @@ let with_keeper_body_mutation_auth handler request reqd =
                ~check_read_precondition:false
                ~allowed
                ~authz_state
+               ~authz_head
                (fun state (_ : Auth_gate.authenticated option) req reqd -> handler state actor req reqd)
                request
                reqd)

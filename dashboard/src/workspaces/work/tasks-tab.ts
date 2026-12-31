@@ -31,6 +31,7 @@ import { fetchRelayQuery } from '../../core/relay-environment'
 import type { TasksTabVerificationEvidenceQuery } from '../../__generated__/TasksTabVerificationEvidenceQuery.graphql'
 import { routedTaskFilter } from '../../routes/work-tasks-view'
 import { useLateRead } from '../../core/late-read'
+import { mutationOutbox, runOutboxMutation } from '../../core/mutation-outbox'
 import { resourceCache } from '../../core/resource-cache'
 import { cancelTask, linkGoal, submitVerdict, taskWriteFailure } from './task-operation'
 import { VerificationEvidenceFiles } from './verification-evidence-files'
@@ -508,7 +509,10 @@ export function TasksTab(props: TasksTabProps) {
     if (props.readsOwnedByWorkspace) void loadTaskSources('mount', 'retryable-failures')
   }, [props.readsOwnedByWorkspace, epoch])
   useEffect(() => {
-    if (tasksCurrent && !partial) markViewSynced()
+    if (tasksCurrent && !partial) {
+      mutationOutbox.reconcileDomain('task', 'not_applied')
+      markViewSynced()
+    }
   }, [planningObs, executionObs, tasksCurrent, partial])
   useFollowedReads(VERIFICATION_READS, () => setVerifRefreshTick(tick => tick + 1))
 
@@ -722,7 +726,15 @@ export function TasksTab(props: TasksTabProps) {
     setCreateError(null)
     let res: Awaited<ReturnType<typeof callMcpToolViaCore>>
     try {
-      res = await callMcpToolViaCore('masc_add_task', args)
+      res = await runOutboxMutation(
+        {
+          domain: 'task',
+          actionKind: 'task_create',
+          targetId: args.title,
+          payload: args,
+        },
+        () => callMcpToolViaCore('masc_add_task', args),
+      )
     } finally {
       if (isEpochCurrent(startEpoch)) {
         actionBusyRef.current = false
@@ -759,7 +771,16 @@ export function TasksTab(props: TasksTabProps) {
     setFeedback(null)
     let res: Awaited<ReturnType<typeof callMcpToolViaCore>>
     try {
-      res = await callMcpToolViaCore('masc_transition', { task_id: task.id, action })
+      const payload = { task_id: task.id, action }
+      res = await runOutboxMutation(
+        {
+          domain: 'task',
+          actionKind: `task_${action}`,
+          targetId: task.id,
+          payload,
+        },
+        () => callMcpToolViaCore('masc_transition', payload),
+      )
     } finally {
       if (isEpochCurrent(startEpoch)) {
         actionBusyRef.current = false
@@ -880,7 +901,7 @@ export function TasksTab(props: TasksTabProps) {
     setFeedback(null)
     let res: Awaited<ReturnType<typeof deleteTask>>
     try {
-      res = await deleteTask(taskId)
+      res = await deleteTask(taskId, { confirmRetry: true })
     } finally {
       if (isEpochCurrent(startEpoch)) {
         deleteBusyRef.current = false

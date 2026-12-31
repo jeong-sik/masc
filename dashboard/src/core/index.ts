@@ -3,6 +3,7 @@
 export * from './auth'
 export * from './transport'
 export * from './resource-cache'
+export * from './mutation-outbox'
 export * from './view-stream-slot'
 export * from './observer'
 export * from './time-window'

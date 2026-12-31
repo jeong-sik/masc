@@ -776,6 +776,108 @@ let test_json_response_matching_tag_sends_no_body () =
        (String.split_on_char '\n' response))
 ;;
 
+let response_headers response name =
+  let field = String.lowercase_ascii name ^ ":" in
+  String.split_on_char '\n' response
+  |> List.filter_map (fun line ->
+       let line = String.trim line in
+       if String.starts_with ~prefix:field (String.lowercase_ascii line)
+       then
+         Some
+           (String.trim
+              (String.sub
+                 line
+                 (String.length field)
+                 (String.length line - String.length field)))
+       else None)
+;;
+
+let test_caller_scoped_json_etag_isolates_callers_and_permission_revisions () =
+  let scope_a_r1 = "human:acct-a\000session:s1\000admin\000not_pat\000unnarrowed\000head:10:aaa" in
+  let scope_a_r2 = "human:acct-a\000session:s1\000worker\000not_pat\000unnarrowed\000head:11:bbb" in
+  let scope_b_r1 = "human:acct-b\000session:s2\000admin\000not_pat\000unnarrowed\000head:10:aaa" in
+  let serve_scoped ?if_none_match ?(extra_headers = []) scope =
+    serve_json_over_wire
+      ?if_none_match
+      ~respond:(fun ~request body reqd ->
+        Response.with_caller_cache_scope scope (fun () ->
+          Response.json ~extra_headers ~request body reqd))
+      conditional_body
+  in
+  let resp_a1 = serve_scoped scope_a_r1 in
+  Alcotest.(check string) "account A gets 200" "HTTP/1.1 200 OK" (response_status_line resp_a1);
+  Alcotest.(check (option string))
+    "authenticated JSON emits private, no-cache"
+    (Some "private, no-cache")
+    (response_header resp_a1 "cache-control");
+  Alcotest.(check bool)
+    "authenticated JSON varies on Cookie and Authorization"
+    true
+    (List.mem "Cookie, Authorization" (response_headers resp_a1 "vary"));
+  let etag_a1 =
+    match response_header resp_a1 "etag" with
+    | Some tag -> tag
+    | None -> Alcotest.fail "expected scoped ETag for account A"
+  in
+  Alcotest.(check bool)
+    "scoped ETag differs from unscoped body ETag"
+    false
+    (String.equal etag_a1 (tag_of conditional_body));
+  (* Same account & same permission revision revalidates cleanly to 304. *)
+  let resp_a1_304 = serve_scoped ~if_none_match:etag_a1 scope_a_r1 in
+  Alcotest.(check string)
+    "same caller & revision gets 304"
+    "HTTP/1.1 304 Not Modified"
+    (response_status_line resp_a1_304);
+  Alcotest.(check (option string))
+    "304 retains private, no-cache"
+    (Some "private, no-cache")
+    (response_header resp_a1_304 "cache-control");
+  Alcotest.(check bool)
+    "304 retains Vary: Cookie, Authorization"
+    true
+    (List.mem "Cookie, Authorization" (response_headers resp_a1_304 "vary"));
+  (* Account B presenting Account A's ETag for identical body MUST get 200, never 304. *)
+  let resp_b_cross = serve_scoped ~if_none_match:etag_a1 scope_b_r1 in
+  Alcotest.(check string)
+    "different account cannot hit 304 with account A ETag"
+    "HTTP/1.1 200 OK"
+    (response_status_line resp_b_cross);
+  let etag_b1 = response_header resp_b_cross "etag" in
+  Alcotest.(check bool)
+    "account B receives a distinct ETag for identical body"
+    false
+    (Option.equal String.equal (Some etag_a1) etag_b1);
+  (* Same account after role/permission revision bump MUST get 200, never 304. *)
+  let resp_a_demoted = serve_scoped ~if_none_match:etag_a1 scope_a_r2 in
+  Alcotest.(check string)
+    "permission/role revision bump invalidates prior ETag"
+    "HTTP/1.1 200 OK"
+    (response_status_line resp_a_demoted);
+  Alcotest.(check bool)
+    "revised permission receives distinct ETag"
+    false
+    (Option.equal String.equal (Some etag_a1) (response_header resp_a_demoted "etag"));
+  (* Explicit private, no-store is preserved without duplicate cache-control or vary. *)
+  let resp_no_store =
+    serve_scoped
+      ~extra_headers:
+        [ ("cache-control", "private, no-store"); ("vary", "Cookie, Authorization") ]
+      scope_a_r1
+  in
+  Alcotest.(check (list string))
+    "explicit cache-control is not duplicated"
+    [ "private, no-store" ]
+    (response_headers resp_no_store "cache-control");
+  Alcotest.(check int)
+    "explicit credential Vary is not duplicated"
+    1
+    (List.length
+       (List.filter
+          (String.equal "Cookie, Authorization")
+          (response_headers resp_no_store "vary")))
+;;
+
 let test_json_lazy_matching_tag_skips_body_evaluation () =
   Eio_main.run (fun _env ->
     let response_buf = Buffer.create 1024 in
@@ -1256,6 +1358,9 @@ let response_tests =
   ; ( "a matching tag sends no body"
     , `Quick
     , test_json_response_matching_tag_sends_no_body )
+  ; ( "caller-scoped JSON ETag isolates callers and permission revisions"
+    , `Quick
+    , test_caller_scoped_json_etag_isolates_callers_and_permission_revisions )
   ]
 ;;
 

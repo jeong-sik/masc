@@ -48,6 +48,7 @@ import type {
 import type { ShellVerificationRequestsQuery } from '../__generated__/ShellVerificationRequestsQuery.graphql'
 import { earliestFirst } from '../lib/earliest-first'
 import { readInstantMs } from '../lib/format-time'
+import { mutationOutbox, runOutboxMutation } from '../core/mutation-outbox'
 import { resourceCache, type Observed } from '../core/resource-cache'
 import { observerSseInstanceId, subscribeObserverFrames, subscribeObserverResync } from '../core/observer'
 import { followReads, readNotice, type ServerRead } from '../core/observer-notice'
@@ -1400,6 +1401,7 @@ function fetchSingleHitlSource(
             resourceCache.acceptFrame(INBOX_TOOL_APPROVALS_KEY, startEpoch, inboxToolWaits(approvalsRes.value))
             finishToolReads(startEpoch)
           }
+          mutationOutbox.reconcileDomain('approval', 'not_applied')
           setHitlSourceState('approvals', { kind: 'ok' })
         } else {
           if (checkingToolDecisions(startEpoch)) {
@@ -1422,6 +1424,7 @@ function fetchSingleHitlSource(
             prompt: promptSummary ?? 'Keeper awaiting operator answer',
             workspaceId,
           }))
+          mutationOutbox.reconcileDomain('approval', 'not_applied')
           setHitlSourceState('asks', { kind: 'ok' })
         } else {
           recordHitlReadFailure('asks', 'Keeper asks queue', asksRes.error, startEpoch, reqOpts.fetchImpl)
@@ -1435,6 +1438,7 @@ function fetchSingleHitlSource(
       if (read.kind === 'value' && !read.stale) {
         acceptHitlAnswer('addon_asks')
         clearHitlIncident('addon_asks')
+        mutationOutbox.reconcileDomain('approval', 'not_applied')
         setHitlSourceState('addon_asks', { kind: 'ok' })
       } else if (read.kind === 'failed') {
         recordHitlReadFailure('addon_asks', 'Add-on asks queue', read.error, startEpoch, reqOpts.fetchImpl)
@@ -1460,6 +1464,7 @@ function fetchSingleHitlSource(
             return
           }
           clearHitlIncident('gate')
+          mutationOutbox.reconcileDomain('approval', 'not_applied')
           setHitlSourceState('gate', { kind: 'ok' })
           pendingGateApprovals.value = decoded.rows.map((row) => ({
             id: row.id,
@@ -1730,16 +1735,37 @@ async function submitToolDecision(
     return { ok: false, message: '결정 응답을 기다리는 중입니다.', tone: 'warning' }
   }
   try {
-    const res = await apiMutate<Record<string, unknown>>(
-      'POST',
-      '/api/v1/keepers/tool-approval',
+    const body = {
+      name: item.keeper,
+      tool_call_id: item.toolCallId,
+      approval_id: item.approvalId,
+      decision,
+    }
+    const res = await runOutboxMutation<Record<string, unknown>>(
       {
-        name: item.keeper,
-        tool_call_id: item.toolCallId,
-        approval_id: item.approvalId,
-        decision,
+        domain: 'approval',
+        actionKind: 'tool_approval',
+        targetId: target,
+        expectedRevision: item.revision,
+        payload: body,
+        classifySuccess: (value) =>
+          isRecord(value) && (value.settled === true || value.remembered === true)
+            ? 'confirmed'
+            : {
+                kind: 'reconciling',
+                error: {
+                  ...decodeFailed('결정 접수를 확인하지 못했습니다.'),
+                  code: 'unconfirmed_tool_receipt',
+                },
+              },
       },
-      { fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS },
+      () =>
+        apiMutate<Record<string, unknown>>(
+          'POST',
+          '/api/v1/keepers/tool-approval',
+          body,
+          { fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS },
+        ),
     )
     if (!isEpochCurrent(startEpoch)) {
       return { ok: false, message: '세션 또는 작업 공간이 변경되어 요청이 취소되었습니다.', tone: 'error' }
@@ -1750,8 +1776,9 @@ async function submitToolDecision(
     if (!settled && !remembered) {
       const label = decision === 'approve' ? '승인' : '거절'
       const error = res.ok ? decodeFailed('결정 접수를 확인하지 못했습니다.') : res.error
-      const unconfirmed = mayBeDecided(error)
-      const message = res.ok && source === 'inbox'
+      const unconfirmedReceipt = res.ok || error.code === 'unconfirmed_tool_receipt'
+      const unconfirmed = unconfirmedReceipt || mayBeDecided(error)
+      const message = unconfirmedReceipt && source === 'inbox'
         ? item.keeper + ' / ' + item.tool + ' · 결정 접수를 확인하지 못했습니다.'
         : decisionFailureText(label, error)
       recordIncident({

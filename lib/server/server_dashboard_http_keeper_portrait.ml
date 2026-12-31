@@ -18,7 +18,7 @@ let default_size = 160
    [expected_equipment] still send [no-cache] so equipment-drift 409 responses
    always revalidate. *)
 let cache_control = "private, max-age=60, stale-while-revalidate=300"
-let equipment_bound_cache_control = "no-cache"
+let equipment_bound_cache_control = "private, no-cache"
 let credential_vary_headers = [ "vary", "Cookie, Authorization" ]
 
 (* A budget in bytes rather than a count of entries, because one 512 px

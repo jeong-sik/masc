@@ -385,11 +385,33 @@ let test_http_auth_and_upload_variants () =
     Alcotest.(check (option string)) "content-type" (Some "image/png") (List.assoc_opt "content-type" hdrs_get);
     Alcotest.(check (option string)) "nosniff" (Some "nosniff") (List.assoc_opt "x-content-type-options" hdrs_get);
     Alcotest.(check (option string)) "csp" (Some "default-src 'none'; sandbox") (List.assoc_opt "content-security-policy" hdrs_get);
-    Alcotest.(check (option string)) "etag" (Some ("\"" ^ sha256 ^ "\"")) (List.assoc_opt "etag" hdrs_get);
+    let etag_get =
+      match List.assoc_opt "etag" hdrs_get with
+      | Some tag -> tag
+      | None -> Alcotest.fail "missing attachment etag"
+    in
+    Alcotest.(check bool)
+      "etag is caller-scoped rather than raw sha256"
+      false
+      (String.equal etag_get ("\"" ^ sha256 ^ "\""));
     Alcotest.(check (option string)) "cache-control" (Some "private, max-age=31536000, immutable") (List.assoc_opt "cache-control" hdrs_get);
     Alcotest.(check (option string)) "inline disposition" (Some "inline; filename=\"hero.png\"") (List.assoc_opt "content-disposition" hdrs_get);
-    (* Conditional GET -> 304 Not Modified *)
+    (* Conditional GET with caller's scoped ETag -> 304 Not Modified *)
     let st_304, _, body_304 =
+      dispatch_in_eio
+        ~router
+        ~meth:"GET"
+        ~path:("/api/v1/attachments/" ^ id)
+        ~auth_headers:worker
+        ~headers:[ "If-None-Match", etag_get ]
+        ~body:""
+        ()
+      |> split_response
+    in
+    Alcotest.(check int) "If-None-Match 304" 304 st_304;
+    Alcotest.(check string) "304 empty body" "" body_304;
+    (* Raw unscoped sha256 ETag does not match caller-scoped validator *)
+    let st_raw_inm, _, _ =
       dispatch_in_eio
         ~router
         ~meth:"GET"
@@ -400,8 +422,7 @@ let test_http_auth_and_upload_variants () =
         ()
       |> split_response
     in
-    Alcotest.(check int) "If-None-Match 304" 304 st_304;
-    Alcotest.(check string) "304 empty body" "" body_304;
+    Alcotest.(check int) "unscoped raw sha256 ETag misses 304" 200 st_raw_inm;
     (* HEAD -> 200 with empty body *)
     let st_head, hdrs_head, body_head =
       dispatch_in_eio
@@ -469,10 +490,15 @@ let test_http_auth_and_upload_variants () =
     in
     Alcotest.(check int) "max_px=32 200" 200 st_thumb;
     Alcotest.(check (option string)) "thumb mime" (Some "image/png") (List.assoc_opt "content-type" hdrs_thumb);
-    Alcotest.(check (option string))
-      "max_px=32 ETag quantized to max160"
-      (Some ("\"" ^ sha_240 ^ "-max160\""))
-      (List.assoc_opt "etag" hdrs_thumb);
+    let etag_thumb =
+      match List.assoc_opt "etag" hdrs_thumb with
+      | Some tag -> tag
+      | None -> Alcotest.fail "missing max_px=32 ETag"
+    in
+    Alcotest.(check bool)
+      "max_px=32 ETag is caller-scoped"
+      false
+      (String.equal etag_thumb ("\"" ^ sha_240 ^ "-max160\""));
     (match Att.detect_image_dimensions body_thumb with
      | Some (w, h) -> Alcotest.(check bool) "thumb <= 160px" true (max w h <= 160 && min w h > 0)
      | None -> Alcotest.fail "thumb PNG unreadable");
@@ -489,7 +515,7 @@ let test_http_auth_and_upload_variants () =
     Alcotest.(check int) "max_px=100 200" 200 st_thumb2;
     Alcotest.(check (option string))
       "max_px=100 shares quantized max160 ETag"
-      (Some ("\"" ^ sha_240 ^ "-max160\""))
+      (Some etag_thumb)
       (List.assoc_opt "etag" hdrs_thumb2);
     (* /meta *)
     let st_meta, _, body_meta =

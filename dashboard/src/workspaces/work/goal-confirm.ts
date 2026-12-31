@@ -21,8 +21,10 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { TimeAgo } from '../../components/common/time-ago'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { mutationOutbox } from '../../core/mutation-outbox'
 import { apiErrorOf } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
+import { err, ok } from '../../lib/result'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import { pushShellToast } from '../../shell/shell-state'
@@ -176,32 +178,77 @@ function GoalProof(props: Omit<GoalConfirmProps, 'goal'> & {
       props.onAnswer(refusal)
       if (refusal === null) rereadAfterConfirmation()
     }
+    const input = {
+      goalId: props.goalId,
+      criterionRevision: verdict.criterion.revision,
+      requestId: verdict.requestId,
+      verificationRunId: verdict.verificationRunId,
+    }
+    const revision = `${verdict.criterion.revision}:${verdict.requestId}:${verdict.verificationRunId}`
+    if (mutationOutbox.isTargetInFlight('goal', props.goalId)) return
     props.onSend()
-    confirm({
-      variables: {
-        input: {
-          goalId: props.goalId,
-          criterionRevision: verdict.criterion.revision,
-          requestId: verdict.requestId,
-          verificationRunId: verdict.verificationRunId,
+    void mutationOutbox.submit<GoalConfirmMutation['response']>(
+      {
+        domain: 'goal',
+        actionKind: 'goal_confirm',
+        targetId: props.goalId,
+        expectedRevision: revision,
+        payload: input,
+        classifySuccess: (answer) => {
+          switch (answer.confirmGoal.__typename) {
+            case 'GoalConfirmed':
+              return 'confirmed'
+            case 'GoalConfirmationFailed':
+              return {
+                kind: 'rejected',
+                error: {
+                  kind: 'validation',
+                  status: null,
+                  code: 'goal_confirmation_failed',
+                  message: answer.confirmGoal.detail,
+                  retryable: false,
+                },
+              }
+            default:
+              return {
+                kind: 'reconciling',
+                error: {
+                  kind: 'decode',
+                  status: null,
+                  code: 'unknown_goal_confirm_result',
+                  message: `이 화면이 모르는 답입니다 (${answer.confirmGoal.__typename})`,
+                  retryable: false,
+                },
+              }
+          }
         },
       },
-      updater: (store, answer) => {
-        if (answer?.confirmGoal.__typename === 'GoalConfirmed') takeOffAwaitingGoals(store, props.goalId)
-      },
-      onError: (error) => answered(decisionFailureText('완료 확정', apiErrorOf(error))),
-      onCompleted: ({ confirmGoal }) => {
-        switch (confirmGoal.__typename) {
-          case 'GoalConfirmed':
-            return answered(null)
-          case 'GoalConfirmationFailed':
-            return answered(`완료 확정 실패: ${confirmGoal.detail}`)
-          default: {
-            const unnamed: '%other' = confirmGoal.__typename
-            return answered(`이 화면이 모르는 답입니다 (${unnamed})`)
-          }
-        }
-      },
+      () =>
+        new Promise((resolve) => {
+          confirm({
+            variables: { input },
+            updater: (store, answer) => {
+              if (answer?.confirmGoal.__typename === 'GoalConfirmed') takeOffAwaitingGoals(store, props.goalId)
+            },
+            onError: (error) => resolve(err(apiErrorOf(error))),
+            onCompleted: (response) => resolve(ok(response)),
+          })
+        }),
+    ).then((outcome) => {
+      if (outcome.ok) {
+        answered(null)
+        return
+      }
+      if (outcome.outcome === 'epoch_stale') return
+      if (outcome.outcome === 'rejected' && outcome.error.code === 'goal_confirmation_failed') {
+        answered(`완료 확정 실패: ${outcome.error.message}`)
+        return
+      }
+      if (outcome.error.code === 'unknown_goal_confirm_result') {
+        answered(outcome.error.message)
+        return
+      }
+      answered(decisionFailureText('완료 확정', outcome.error))
     })
   }
 

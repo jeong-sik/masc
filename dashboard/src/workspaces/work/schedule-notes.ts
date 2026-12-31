@@ -1,4 +1,5 @@
 import type { AuthSession } from '../../core/auth'
+import { runOutboxMutation } from '../../core/mutation-outbox'
 import { completedToolData } from '../../lib/completed-tool'
 import { apiMutate, type ApiError } from '../../core/transport'
 import { unixSecondsToDate } from '../../lib/format-time'
@@ -70,7 +71,17 @@ interface Submission {
 }
 
 export function addScheduleNote(input: Submission) {
-  return apiMutate<unknown>('POST', '/api/v1/tools/' + noteTool, input)
+  return runOutboxMutation<unknown>(
+    {
+      domain: 'schedule',
+      actionKind: 'schedule_note_add',
+      targetId: input.schedule_id,
+      expectedRevision: input.expected_schedule_instance_id,
+      payload: input,
+      classifyError: (error) => (refusedScheduleNote(error) ? 'rejected' : 'reconciling'),
+    },
+    () => apiMutate<unknown>('POST', '/api/v1/tools/' + noteTool, input),
+  )
 }
 
 export function confirmsScheduleNote(

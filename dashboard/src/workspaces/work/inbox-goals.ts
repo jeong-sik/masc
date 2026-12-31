@@ -19,6 +19,7 @@ import type {
 import inboxGoalsRequest, { type InboxGoalsQuery } from '../../__generated__/InboxGoalsQuery.graphql'
 import { relayGoalStoreUnavailableError } from '../../api/dashboard-goals'
 import { INBOX_READ_TTL_MS } from '../../config/constants'
+import { mutationOutbox } from '../../core/mutation-outbox'
 import { noticeNamesFor } from '../../core/observer-notice'
 import { answerRoot, createStoreRead, useStoreRead } from '../../core/relay-store-read'
 
@@ -145,6 +146,7 @@ effect(() => {
   const { environment } = held
   const follow = ({ data, isMissingData }: Snapshot): void => {
     const read = isMissingData ? partialAnswer : awaitingGoalsIn(data as InboxGoalsAwaiting_query$data)
+    if (read.problem === null) mutationOutbox.reconcileDomain('goal', 'not_applied')
     followed.value = read.problem === null ? read : { goals: followed.peek().goals, problem: read.problem }
   }
   const root = environment.lookup(inboxGoalsRead.operation.fragment).data

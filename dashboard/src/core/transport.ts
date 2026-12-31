@@ -114,6 +114,8 @@ interface EtagCacheEntry {
   readonly observerInstance: string | null
   readonly epoch: number
   readonly scopeGen: number
+  readonly authScope: string
+  readonly permissionRevision: number
   readonly etag: string
   readonly parsedBody: unknown
   readonly status: number
@@ -141,12 +143,13 @@ const mutationGenByFetch = new WeakMap<typeof fetch, number>()
 function authSessionScopeKey(session: AuthSession): string {
   switch (session.kind) {
     case 'signed_in':
-      return `signed_in:${session.accountId}:${session.role}:${session.workspaceId}:${session.contentAccess ?? ''}`
+      return `signed_in:${session.accountId}:${session.role}:${session.workspaceId}:${session.reportedWorkspaceId ?? ''}:${session.contentAccess ?? ''}`
     case 'account_changed':
       return `account_changed:${session.previousAccountId ?? ''}:${session.nextAccountId ?? ''}`
+    case 'access_denied':
+      return `access_denied:${session.lastAccountId}`
     case 'probing':
     case 'signed_out':
-    case 'access_denied':
     case 'unavailable':
       return session.kind
   }
@@ -164,6 +167,7 @@ function currentPageOrigin(): string {
 }
 
 let etagScopeGen = 0
+let permissionRevision = 0
 let lastObservedEpoch = sessionEpoch.peek()
 let lastObservedWorkspaceId = activeWorkspaceId.peek()
 let lastObservedBaseUrl = activeWorkspaceBaseUrl()
@@ -175,10 +179,65 @@ function resetEtagCaches(): void {
   etagCacheByFetch = new WeakMap()
 }
 
+/** Current client-side permission/role revision counter bound into 304 ETag keys. */
+export function currentPermissionRevision(): number {
+  return permissionRevision
+}
+
+/** Explicitly invalidates client 304 ETag entries on in-session permission/role revision updates. */
+export function bumpPermissionRevision(): number {
+  permissionRevision += 1
+  resetEtagCaches()
+  return permissionRevision
+}
+
+function hasNoStoreDirective(headers: Headers): boolean {
+  const raw = headers.get('cache-control')
+  if (!raw) return false
+  const parts = raw.split(',')
+  for (let i = 0; i < parts.length; i += 1) {
+    if (parts[i]!.trim().toLowerCase() === 'no-store') return true
+  }
+  return false
+}
+
+/** Validates a single HTTP entity-tag (`"..."` or `W/"..."`), rejecting `*` and lists. */
+function isValidSingleEntityTag(raw: string): boolean {
+  const trimmed = raw.trim()
+  const start = trimmed.startsWith('W/') ? 2 : 0
+  if (trimmed.length - start < 2) return false
+  if (trimmed[start] !== '"' || trimmed[trimmed.length - 1] !== '"') return false
+  for (let i = start + 1; i < trimmed.length - 1; i += 1) {
+    const code = trimmed.charCodeAt(i)
+    if (code === 0x22 || code < 0x21 || code === 0x7f) return false
+  }
+  return true
+}
+
+function opaqueEntityTag(raw: string): string {
+  const trimmed = raw.trim()
+  return trimmed.startsWith('W/') ? trimmed.slice(2) : trimmed
+}
+
+function weakEntityTagMatches(a: string, b: string): boolean {
+  return isValidSingleEntityTag(a) && isValidSingleEntityTag(b) && opaqueEntityTag(a) === opaqueEntityTag(b)
+}
+
 function syncOriginScope(): number {
   const origin = currentPageOrigin()
-  if (origin !== lastObservedOrigin) {
+  const authScope = authSessionScopeKey(authSession.peek())
+  const baseUrl = activeWorkspaceBaseUrl()
+  const workspaceId = activeWorkspaceId.peek()
+  if (
+    origin !== lastObservedOrigin
+    || authScope !== lastObservedAuthScope
+    || baseUrl !== lastObservedBaseUrl
+    || workspaceId !== lastObservedWorkspaceId
+  ) {
     lastObservedOrigin = origin
+    lastObservedAuthScope = authScope
+    lastObservedBaseUrl = baseUrl
+    lastObservedWorkspaceId = workspaceId
     resetEtagCaches()
   }
   return etagScopeGen
@@ -523,14 +582,16 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
     }
 
     const startScopeGen = syncOriginScope()
+    const startAuthScope = authSessionScopeKey(authSession.peek())
+    const startPermRev = permissionRevision
     const baseHeaders = buildHeaders('GET', false, opts.headers)
     const resolvedUrl = resolveWorkspaceUrl(opts.path)
     const hdrSig = getBodyFormat + '\0' + headerSignature(baseHeaders)
     const etagEligible = opts.cache !== 'no-store' && !hasHeaderCI(opts.headers, 'if-none-match')
-    const etagKey = `${lastObservedOrigin}\0${resolvedUrl}\0${hdrSig}`
+    const etagKey = `${lastObservedOrigin}\0e=${startEpoch}\0${startAuthScope}\0p=${startPermRev}\0${resolvedUrl}\0${hdrSig}`
 
     const flightGen = currentMutationGen(fetchImpl)
-    const flightKey = `${startEpoch}\0${startScopeGen}\0${flightGen}\0${resolvedUrl}\0${opts.cache ?? ''}\0${hdrSig}`
+    const flightKey = `${startEpoch}\0${startScopeGen}\0${startAuthScope}\0p=${startPermRev}\0${flightGen}\0${resolvedUrl}\0${opts.cache ?? ''}\0${hdrSig}`
     const flights = inflightMapFor(fetchImpl)
     let flight = flights.get(flightKey)
     if (flight && flight.controller.signal.aborted) {
@@ -549,7 +610,11 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
       })
       const cachedEtag = etagEligible ? etagCacheFor(fetchImpl).get(etagKey) : undefined
       const validCachedEtag =
-        cachedEtag && cachedEtag.epoch === startEpoch && cachedEtag.scopeGen === startScopeGen
+        cachedEtag
+        && cachedEtag.epoch === startEpoch
+        && cachedEtag.scopeGen === startScopeGen
+        && cachedEtag.authScope === startAuthScope
+        && cachedEtag.permissionRevision === startPermRev
           ? cachedEtag
           : undefined
       const wireHeaders = validCachedEtag
@@ -585,12 +650,32 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
             })
           }
 
-          if (!isEpochCurrent(startEpoch)) {
+          if (!isEpochCurrent(startEpoch) || syncOriginScope() !== startScopeGen || permissionRevision !== startPermRev) {
             return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: 'Dropped stale response after epoch change', retryable: false })
           }
 
           if (response.status === 304 && validCachedEtag) {
-            if (currentMutationGen(fetchImpl) === flightGen && syncOriginScope() === startScopeGen) {
+            const responseEtag = response.headers.get('etag')
+            if (responseEtag !== null && !weakEntityTagMatches(responseEtag, validCachedEtag.etag)) {
+              etagCacheByFetch.get(fetchImpl)?.delete(etagKey)
+              return err(decodeFailed('304 response ETag did not match cached validator', 'etag_mismatch'))
+            }
+            const responseInstance = response.headers.get(OBSERVER_INSTANCE_HEADER)
+            if (
+              responseInstance !== null
+              && validCachedEtag.observerInstance !== null
+              && responseInstance !== validCachedEtag.observerInstance
+            ) {
+              etagCacheByFetch.get(fetchImpl)?.delete(etagKey)
+              return err(decodeFailed('304 response observer instance changed', 'observer_instance_mismatch'))
+            }
+            if (hasNoStoreDirective(response.headers)) {
+              etagCacheByFetch.get(fetchImpl)?.delete(etagKey)
+            } else if (
+              currentMutationGen(fetchImpl) === flightGen
+              && syncOriginScope() === startScopeGen
+              && permissionRevision === startPermRev
+            ) {
               putEtagEntry(fetchImpl, etagKey, validCachedEtag)
             }
             return ok({
@@ -639,13 +724,20 @@ async function executeRequest<T>(opts: Transfer<T>): Promise<Result<T, ApiError>
             && etagEligible
             && currentMutationGen(fetchImpl) === flightGen
             && syncOriginScope() === startScopeGen
+            && permissionRevision === startPermRev
           ) {
             const responseEtag = response.headers.get('etag')
-            if (responseEtag) {
+            if (
+              responseEtag
+              && isValidSingleEntityTag(responseEtag)
+              && !hasNoStoreDirective(response.headers)
+            ) {
               putEtagEntry(fetchImpl, etagKey, {
                 epoch: startEpoch,
                 scopeGen: startScopeGen,
-                etag: responseEtag,
+                authScope: startAuthScope,
+                permissionRevision: startPermRev,
+                etag: responseEtag.trim(),
                 observerInstance: response.headers.get(OBSERVER_INSTANCE_HEADER),
                 parsedBody,
                 status: response.status,

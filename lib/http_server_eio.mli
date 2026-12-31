@@ -55,6 +55,17 @@ module Response : sig
   (** Headers admitted for this request, for streaming responses constructed
       directly instead of through {!json} or {!bytes}. *)
 
+  val with_caller_cache_scope : string -> (unit -> 'a) -> 'a
+  (** Bind an opaque caller/permission/authz-revision cache isolation scope key
+      to this request fiber and its children. When bound, validator-bearing
+      responses scope their [ETag] to this key, emit [Cache-Control: private,
+      no-cache] (unless the caller already supplied [Cache-Control]), and emit
+      [Vary: Cookie, Authorization] (unless already present). *)
+
+  val caller_cache_scope : unit -> string option
+  (** The active caller cache isolation scope key on this fiber, or [None] on
+      unauthenticated/public requests or outside Eio. *)
+
   (** JSON response content type used by {!json} and header-order
       regression tests. *)
   val json_content_type : string
@@ -137,7 +148,35 @@ module Response : sig
       ["x"] match each other. *)
 
   val json_revalidate_cache_control : string
-  (** Cache policy for JSON carrying a response validator. *)
+  (** Cache policy for unauthenticated JSON carrying a response validator. *)
+
+  val private_json_revalidate_cache_control : string
+  (** Cache policy for caller-scoped JSON carrying a response validator
+      (["private, no-cache"]). *)
+
+  val effective_json_revalidate_cache_control : ?caller_scope:string -> unit -> string
+  (** {!private_json_revalidate_cache_control} when a caller cache scope is
+      active (explicitly passed or bound on the current fiber), otherwise
+      {!json_revalidate_cache_control}. *)
+
+  val caller_vary_headers : ?caller_scope:string -> unit -> (string * string) list
+  (** [[("vary", "Cookie, Authorization")]] when a caller cache scope is active,
+      otherwise [[]]. *)
+
+  val scope_etag : ?caller_scope:string -> string -> string
+  (** Derives an opaque caller-scoped raw entity tag when a caller cache scope
+      is active; returns [etag] unchanged when unauthenticated. *)
+
+  val scope_weak_etag : ?caller_scope:string -> string -> string
+  (** Derives a caller-scoped weak entity tag ([W/"..."]) when a caller cache
+      scope is active; returns [etag] unchanged when unauthenticated. *)
+
+  val effective_strong_tag_value : ?caller_scope:string -> string -> string
+  (** Quoted strong entity tag (["\"<tag>\""]) after applying {!scope_etag}. *)
+
+  val weak_request_holds_tag : ?caller_scope:string -> etag:string -> Httpun.Request.t -> bool
+  (** Whether the request's [If-None-Match] matches {!scope_weak_etag} of [etag]
+      on a [`GET]/[`HEAD] request. *)
 
   type json_conditional =
     | Untagged
@@ -166,6 +205,7 @@ module Response : sig
     :  ?status:Httpun.Status.t
     -> ?compress:bool
     -> ?extra_headers:(string * string) list
+    -> ?caller_scope:string
     -> request:Httpun.Request.t
     -> ?etag:string
     -> string
@@ -240,10 +280,12 @@ module Response : sig
     -> unit
 
   (** Whether the request's [If-None-Match] names the strong tag
-      ["\"<etag>\""] (or is ["*"]), compared as {!client_tag_matches} does.
-      For a caller that can name the tag before it has the body, so a
-      revalidation is answered without producing the body at all. *)
-  val request_holds_tag : etag:string -> Httpun.Request.t -> bool
+      {!effective_strong_tag_value} (or is ["*"]), compared as
+      {!client_tag_matches} does. For a caller that can name the tag before it
+      has the body, so a revalidation is answered without producing the body at
+      all. Pass [?caller_scope] when invoking inside a worker pool outside the
+      request fiber. *)
+  val request_holds_tag : ?caller_scope:string -> etag:string -> Httpun.Request.t -> bool
 
   (** [`Not_modified] carrying the scoped headers and [headers] (validators,
       CORS, [Vary]) and nothing else: no body, no [content-length] and no

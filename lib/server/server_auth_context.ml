@@ -9,11 +9,73 @@ let current_key : caller_context Eio.Fiber.key = Eio.Fiber.create_key ()
 
 let current () = Eio.Fiber.get current_key
 
-let with_caller ~caller ~state f =
+let caller_cache_scope_key ~(caller : Auth_gate.authenticated) ?authz_head () =
+  let principal =
+    match caller.Auth_gate.principal with
+    | Authz_types.Principal.Human uid -> "human:" ^ Authz_types.User_id.to_string uid
+    | Authz_types.Principal.Service sid -> "service:" ^ Authz_types.Service_id.to_string sid
+  in
+  let binding =
+    match caller.Auth_gate.binding with
+    | Auth_gate.Session sid -> "session:" ^ Authz_types.Session_id.to_string sid
+    | Auth_gate.Pat pid -> "pat:" ^ Authz_types.Pat_id.to_string pid
+    | Auth_gate.Service_credential scid ->
+      "service_cred:" ^ Authz_types.Service_credential_id.to_string scid
+    | Auth_gate.Player_credential pcid ->
+      "player_cred:" ^ Authz_types.Player_credential_id.to_string pcid
+  in
+  let role =
+    match caller.Auth_gate.role with
+    | Masc_domain.Admin -> "admin"
+    | Masc_domain.Worker -> "worker"
+    | Masc_domain.Player -> "player"
+  in
+  let pat_binding =
+    match caller.Auth_gate.pat_binding with
+    | Authz_types.Pat_binding.Not_pat -> "not_pat"
+    | Authz_types.Pat_binding.Pat pat_scope ->
+      let scope_str =
+        match Authz_scope_body.to_body pat_scope.Authz_types.Pat_scope.scope with
+        | Ok body -> Authz_body.to_string body
+        | Error err -> "scope_err:" ^ Authz_body.error_to_string err
+      in
+      let exp_str =
+        match pat_scope.Authz_types.Pat_scope.expires_at with
+        | None -> "none"
+        | Some ts -> Int64.to_string (Int64.bits_of_float ts)
+      in
+      "pat:" ^ scope_str ^ "@" ^ exp_str
+  in
+  let narrowing =
+    match caller.Auth_gate.narrowing with
+    | Auth.Unnarrowed -> "unnarrowed"
+    | Auth.Narrowed_by { permission_set_id; name = _; permissions } ->
+      let perms =
+        Authz_permission_set_event.Permissions.to_list permissions
+        |> List.map Masc_domain.permission_to_string
+        |> String.concat ","
+      in
+      "narrowed:" ^ Authz_types.Permission_set_id.to_string permission_set_id ^ ":" ^ perms
+  in
+  let head_part =
+    match authz_head with
+    | None -> "head:none"
+    | Some head ->
+      Printf.sprintf "head:%d:%s"
+        (Authz_record.next_seq head)
+        (Authz_record.Hash.to_hex (Authz_record.head_hash head))
+  in
+  String.concat "\000" [ principal; binding; role; pat_binding; narrowing; head_part ]
+;;
+
+let with_caller ~caller ~state ?authz_head f =
   let ctx = { caller; state } in
-  Http_reqd.with_callback_context
-    (fun inner -> Eio.Fiber.with_binding current_key ctx inner)
-    (fun () -> Eio.Fiber.with_binding current_key ctx f)
+  let scope_key = caller_cache_scope_key ~caller ?authz_head () in
+  let bind inner =
+    Eio.Fiber.with_binding current_key ctx (fun () ->
+      Http_server_eio.Response.with_caller_cache_scope scope_key inner)
+  in
+  Http_reqd.with_callback_context bind (fun () -> bind f)
 ;;
 
 let keeper_caller () =

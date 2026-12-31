@@ -4,6 +4,7 @@
 // `ScheduleActionDialog`; what its answer is sent to, and how the ledger's
 // reply is read, is the same for both.
 
+import { mutationOutbox } from '../../core/mutation-outbox'
 import { apiMutate } from '../../core/transport'
 import { err, type Result } from '../../lib/result'
 import { scheduleCancelFailure } from './schedule-cancel-failure'
@@ -31,20 +32,34 @@ export async function writeSchedule(
   const body = row ? {
     ...args, schedule_id: row.scheduleId, expected_schedule_instance_id: row.scheduleInstanceId,
   } : args
-  const result = await apiMutate<unknown>('POST', '/api/v1/tools/' + tool, body)
-  if (!result.ok) {
-    if (kind === 'create' && (result.error.status === 400 || result.error.status === 409)) {
-      const duplicate = duplicateSchedule(body, result.error.body)
+  const targetId = row ? row.scheduleId : String(args.schedule_id)
+  const outboxOutcome = await mutationOutbox.submit<unknown>(
+    {
+      domain: 'schedule',
+      actionKind: `schedule_${kind}`,
+      targetId,
+      expectedRevision: row?.scheduleInstanceId ?? null,
+      payload: { tool, ...body },
+      // `create` uses a client-generated idempotent `schedule_id` that the dialog
+      // retains for deliberate retry after transport loss.
+      confirmRetry: kind === 'create',
+    },
+    () => apiMutate<unknown>('POST', '/api/v1/tools/' + tool, body),
+  )
+  if (!outboxOutcome.ok) {
+    const error = outboxOutcome.error
+    if (kind === 'create' && (error.status === 400 || error.status === 409)) {
+      const duplicate = duplicateSchedule(body, error.body)
       if (duplicate !== null) return duplicate
     }
-    if (kind === 'create' && ['network', 'timeout', 'decode', 'aborted', 'server'].includes(result.error.kind)) {
+    if (kind === 'create' && ['network', 'timeout', 'decode', 'aborted', 'server'].includes(error.kind)) {
       return err('등록 결과를 확인하지 못했습니다. 이 창에서 재시도하면 같은 예약 번호를 씁니다. · ' + args.schedule_id)
     }
     return err(kind === 'cancel' && row
-      ? scheduleCancelFailure(result.error, row.scheduleId)
-      : result.error.message)
+      ? scheduleCancelFailure(error, row.scheduleId)
+      : error.message)
   }
-  return scheduleReceipt(kind, row, body, result.value)
+  return scheduleReceipt(kind, row, body, outboxOutcome.value)
 }
 
 /**

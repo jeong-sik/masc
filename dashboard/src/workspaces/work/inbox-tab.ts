@@ -59,6 +59,7 @@ import { DEFAULT_POST_TIMEOUT_MS, INBOX_READ_TTL_MS } from '../../config/constan
 import { useLateRead } from '../../core/late-read'
 import type { StoreReadReceipt } from '../../core/relay-store-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
+import { mutationOutbox, runOutboxMutation } from '../../core/mutation-outbox'
 import { apiGet, apiMutate } from '../../core/transport'
 import { decodeScheduleFailures, scheduleFailuresPath, scheduleTime } from './schedule-observation'
 import { JUDGE_READS_MORE } from '../settings/judge-reading-name'
@@ -943,7 +944,16 @@ export function InboxTab(props: WorkspaceViewProps) {
       const result = await refreshInboxSource(source, reason)
       if (!isEpochCurrent(epoch)) return
       if (result.kind === 'failed' && result.error.status === 401) rejected.set(source, epoch)
-      if (result.kind === 'value') rejected.delete(source)
+      if (result.kind === 'value') {
+        rejected.delete(source)
+        if (source === 'channel_gate' || source === 'tool_approval' || source === 'keeper_ask' || source === 'addon_ask') {
+          mutationOutbox.reconcileDomain('approval', 'not_applied')
+        } else if (source === 'goal_confirmation') {
+          mutationOutbox.reconcileDomain('goal', 'not_applied')
+        } else if (source === 'schedule_failure') {
+          mutationOutbox.reconcileDomain('schedule', 'not_applied')
+        }
+      }
       return result
     }))
   }, [availableSources, epoch])
@@ -1162,14 +1172,24 @@ export function InboxTab(props: WorkspaceViewProps) {
         && item.outsideText === null && gateRememberRule,
     }
     if (decision === 'reject') body.reason = reason
-    const res = await apiMutate<ResolveGateApprovalResponse>(
-      'POST',
-      path,
-      body,
+    const res = await runOutboxMutation<ResolveGateApprovalResponse>(
       {
-        timeoutMs: DEFAULT_POST_TIMEOUT_MS,
-        decode: (raw) => decodeResolveGateApprovalResponse(raw, item.id, decision, path),
+        domain: 'approval',
+        actionKind: 'gate_resolve',
+        targetId: item.id,
+        expectedRevision: `${item.sequence}:${item.inputHash ?? ''}`,
+        payload: { path, ...body },
       },
+      () =>
+        apiMutate<ResolveGateApprovalResponse>(
+          'POST',
+          path,
+          body,
+          {
+            timeoutMs: DEFAULT_POST_TIMEOUT_MS,
+            decode: (raw) => decodeResolveGateApprovalResponse(raw, item.id, decision, path),
+          },
+        ),
     )
     if (!isEpochCurrent(epoch)) return
     end(key)

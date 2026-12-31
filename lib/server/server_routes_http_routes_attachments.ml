@@ -27,7 +27,7 @@ let cors_headers_of delivery request =
 let attachment_security_headers ?(playback = false) delivery ~etag ~disposition request =
   [ "x-content-type-options", "nosniff"
   ; "content-security-policy", "default-src 'none'; sandbox"
-  ; "etag", "\"" ^ etag ^ "\""
+  ; "etag", Http.Response.effective_strong_tag_value etag
   ; "cache-control", cache_control_of delivery ~playback
   ; "content-disposition", disposition
   ]
@@ -35,7 +35,7 @@ let attachment_security_headers ?(playback = false) delivery ~etag ~disposition 
 ;;
 
 let not_modified_headers delivery ~playback ~etag request =
-  [ "etag", "\"" ^ etag ^ "\""
+  [ "etag", Http.Response.effective_strong_tag_value etag
   ; "cache-control", cache_control_of delivery ~playback
   ; "x-content-type-options", "nosniff"
   ]
@@ -906,7 +906,7 @@ let serve_attachment_by_sha256 ~base_path ~sha256 request reqd =
            serve_loaded_meta
              ~delivery:Dashboard
              ~may_read
-             ~extra_headers:[ "vary", "Cookie" ]
+             ~extra_headers:[ "vary", "Cookie"; "vary", "Authorization" ]
              ~store
              ~meta
              ~query
@@ -929,7 +929,7 @@ let rendition_security_headers ~extra_headers request =
 
 let respond_rendition_not_modified ~etag ~extra_headers request reqd =
   let headers =
-    ("etag", "\"" ^ etag ^ "\"")
+    ("etag", Http.Response.effective_strong_tag_value etag)
     :: ("cache-control", rendition_cache_control)
     :: rendition_security_headers ~extra_headers request
   in
@@ -939,7 +939,7 @@ let respond_rendition_not_modified ~etag ~extra_headers request reqd =
 let respond_rendition_json ~status ~cache_control ?etag ~extra_headers request reqd body =
   let etag_headers =
     match etag with
-    | Some tag -> [ "etag", "\"" ^ tag ^ "\"" ]
+    | Some tag -> [ "etag", Http.Response.effective_strong_tag_value tag ]
     | None -> []
   in
   let headers =
@@ -1170,7 +1170,7 @@ let serve_document_rendition
              ~status:`OK
              ~content_type:Http.Response.json_content_type
              ~headers:
-               (("etag", "\"" ^ etag ^ "\"")
+               (("etag", Http.Response.effective_strong_tag_value etag)
                 :: ("cache-control", rendition_cache_control)
                 :: rendition_security_headers ~extra_headers request)
              body_str
@@ -1192,7 +1192,7 @@ let serve_document_rendition
               ~status:`OK
               ~content_type:Http.Response.json_content_type
               ~headers:
-                (("etag", "\"" ^ etag ^ "\"")
+                (("etag", Http.Response.effective_strong_tag_value etag)
                  :: ("cache-control", rendition_cache_control)
                  :: rendition_security_headers ~extra_headers request)
               body_str
@@ -1393,7 +1393,7 @@ let serve_document_page
                      Printf.sprintf "inline; filename=\"page-%d.png\"" page
                    in
                    let headers =
-                     ("etag", "\"" ^ etag ^ "\"")
+                     ("etag", Http.Response.effective_strong_tag_value etag)
                      :: ("cache-control", rendition_cache_control)
                      :: ("content-disposition", disposition)
                      :: rendition_security_headers ~extra_headers request
@@ -1462,7 +1462,7 @@ let serve_document_pdf
          else (
            let disposition = pdf_content_disposition_of ~download ~format ~meta in
            let headers =
-             ("etag", "\"" ^ etag ^ "\"")
+             ("etag", Http.Response.effective_strong_tag_value etag)
              :: ("cache-control", rendition_cache_control)
              :: ("content-disposition", disposition)
              :: rendition_security_headers ~extra_headers request
@@ -1539,7 +1539,7 @@ let serve_document_text
          then respond_rendition_not_modified ~etag ~extra_headers request reqd
          else (
            let headers =
-             ("etag", "\"" ^ etag ^ "\"")
+             ("etag", Http.Response.effective_strong_tag_value etag)
              :: ("cache-control", rendition_cache_control)
              :: rendition_security_headers ~extra_headers request
            in
@@ -1708,7 +1708,12 @@ let handle_get_subpath state request reqd =
     reqd
     ~on_member:(fun caller authz_state ->
       let may_read = Server_auth_context.may_read_attachment ~state:authz_state ~caller in
-      serve_get_subpath ~may_read ~extra_headers:[ "vary", "Cookie" ] ~base_path request reqd)
+      serve_get_subpath
+        ~may_read
+        ~extra_headers:[ "vary", "Cookie"; "vary", "Authorization" ]
+        ~base_path
+        request
+        reqd)
 ;;
 
 let add_routes router =

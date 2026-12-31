@@ -564,10 +564,14 @@ let live_workspace_precondition ~config fields =
 
 let respond_live_frame request reqd frame =
   let extra_headers = Server_auth.admitted_cors_headers request in
-  let validator = [ "etag", frame.etag
-                  ; "cache-control", Http.Response.json_revalidate_cache_control ] in
+  let scoped_etag = Http.Response.scope_weak_etag frame.etag in
+  let validator =
+    ("etag", scoped_etag)
+    :: ("cache-control", Http.Response.effective_json_revalidate_cache_control ())
+    :: Http.Response.caller_vary_headers ()
+  in
   match Httpun.Headers.get request.Httpun.Request.headers "if-none-match" with
-  | Some client_tag when Http.Response.client_tag_matches ~etag:frame.etag ~client_tag ->
+  | Some client_tag when Http.Response.client_tag_matches ~etag:scoped_etag ~client_tag ->
       Http.Response.not_modified
         ~headers:(extra_headers @ validator @ [ Http_response_payload.vary_accept_encoding ]) reqd
   | Some _ | None ->

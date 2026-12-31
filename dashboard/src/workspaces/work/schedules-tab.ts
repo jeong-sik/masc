@@ -11,6 +11,7 @@ import {
 } from '../../core/auth'
 import { useLateRead } from '../../core/late-read'
 import { markViewSynced } from '../../core/observer'
+import { mutationOutbox } from '../../core/mutation-outbox'
 import { resourceCache, type FetchReason } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
@@ -173,7 +174,10 @@ function ScheduleLedger({ scope, link, onNavigate }: {
     void loadSchedules('mount')
   }, [loadSchedules, epoch, canReadMember, lateWrite])
   useEffect(() => {
-    if (schedulesCurrent) markViewSynced()
+    if (schedulesCurrent) {
+      mutationOutbox.reconcileDomain('schedule', 'not_applied')
+      markViewSynced()
+    }
   }, [scheduleObs, schedulesCurrent])
 
   // The linked instance may be on a later page. A missing or replaced

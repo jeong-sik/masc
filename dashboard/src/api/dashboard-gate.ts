@@ -1,6 +1,9 @@
 // MASC Dashboard — Gate / HITL transport and normalization boundary.
 
-import { ApiRequestError, post } from './core'
+import { ApiRequestError, valueOrThrow } from './core'
+import { DEFAULT_POST_TIMEOUT_MS } from '../config/constants'
+import { runOutboxMutation } from '../core/mutation-outbox'
+import { apiMutate } from '../core/transport'
 import { decodeGateDecisionRoute, gateResolvePath, type GateDecisionPath, type GateDecisionRoute } from '../lib/gate-decision-route'
 import { asInt, asString } from '../lib/json-coerce'
 import { isCount, isNonBlank, isRecord } from '../lib/type-guards'
@@ -273,28 +276,73 @@ export async function resolveGateApproval(
   resolution: GateApprovalResolution,
   path: GateDecisionPath = gateResolvePath,
 ): Promise<ResolveGateApprovalResponse> {
-  const raw = await post<unknown>(path, {
+  const body = {
     id,
     decision: resolution.decision,
     remember_rule: resolution.decision === 'approve' ? resolution.rememberRule : false,
     reason: resolution.decision === 'reject' ? resolution.reason : undefined,
     rule_expires_at: resolution.decision === 'approve' ? resolution.ruleExpiresAt : undefined,
-  })
-  return decodeResolveGateApprovalResponse(raw, id, resolution.decision, path)
+  }
+  const result = await runOutboxMutation(
+    {
+      domain: 'approval',
+      actionKind: 'gate_resolve',
+      targetId: id,
+      payload: { path, ...body },
+    },
+    () =>
+      apiMutate<ResolveGateApprovalResponse>('POST', path, body, {
+        timeoutMs: DEFAULT_POST_TIMEOUT_MS,
+        decode: (raw) => decodeResolveGateApprovalResponse(raw, id, resolution.decision, path),
+      }),
+  )
+  return valueOrThrow('POST', path, result, DEFAULT_POST_TIMEOUT_MS)
 }
 
-export function retryGateAutoJudge(
+export async function retryGateAutoJudge(
   id: string,
   expected: KeeperAutoJudgeRearmExpectation,
 ): Promise<{ ok: boolean; id: string }> {
-  return post('/api/v1/dashboard/gate/retry', { id, ...expected })
+  const path = '/api/v1/dashboard/gate/retry'
+  const body = { id, ...expected }
+  const result = await runOutboxMutation(
+    {
+      domain: 'approval',
+      actionKind: 'gate_retry',
+      targetId: id,
+      expectedRevision: `${expected.sequence}:${expected.input_hash}`,
+      payload: body,
+    },
+    () =>
+      apiMutate<{ ok: boolean; id: string }>('POST', path, body, {
+        timeoutMs: DEFAULT_POST_TIMEOUT_MS,
+        decode: (raw) => {
+          if (typeof raw !== 'object' || raw === null) throw new Error('응답이 JSON 형식이 아닙니다.')
+          return raw as { ok: boolean; id: string }
+        },
+      }),
+  )
+  return valueOrThrow('POST', path, result, DEFAULT_POST_TIMEOUT_MS)
 }
 
 export async function deleteGateApprovalRule(
   id: string,
 ): Promise<DeleteGateApprovalRuleResponse> {
-  const raw = await post<unknown>('/api/v1/dashboard/gate/rules/delete', { id })
-  return decodeDeleteGateApprovalRuleResponse(raw, id)
+  const path = '/api/v1/dashboard/gate/rules/delete'
+  const result = await runOutboxMutation(
+    {
+      domain: 'approval',
+      actionKind: 'gate_rule_delete',
+      targetId: id,
+      payload: { id },
+    },
+    () =>
+      apiMutate<DeleteGateApprovalRuleResponse>('POST', path, { id }, {
+        timeoutMs: DEFAULT_POST_TIMEOUT_MS,
+        decode: (raw) => decodeDeleteGateApprovalRuleResponse(raw, id),
+      }),
+  )
+  return valueOrThrow('POST', path, result, DEFAULT_POST_TIMEOUT_MS)
 }
 
 export interface SetGateModeResponse {
@@ -583,14 +631,40 @@ function decodeSetGateModeResponse(raw: unknown, requestedMode: GateMode): SetGa
 }
 
 export async function setGateMode(mode: GateMode): Promise<SetGateModeResponse> {
-  const raw = await post<unknown>('/api/v1/dashboard/gate/mode', { mode })
-  return decodeSetGateModeResponse(raw, mode)
+  const path = '/api/v1/dashboard/gate/mode'
+  const result = await runOutboxMutation(
+    {
+      domain: 'approval',
+      actionKind: 'gate_mode',
+      targetId: 'workspace',
+      payload: { mode },
+    },
+    () =>
+      apiMutate<SetGateModeResponse>('POST', path, { mode }, {
+        timeoutMs: DEFAULT_POST_TIMEOUT_MS,
+        decode: (raw) => decodeSetGateModeResponse(raw, mode),
+      }),
+  )
+  return valueOrThrow('POST', path, result, DEFAULT_POST_TIMEOUT_MS)
 }
 
 /** The external-services lane. Same request and response contract as
  *  `setGateMode`; a different switch on the server, so opening the workspace
  *  lane never opens writes into an attached outside service. */
 export async function setExternalGateMode(mode: GateMode): Promise<SetGateModeResponse> {
-  const raw = await post<unknown>('/api/v1/dashboard/gate/external-mode', { mode })
-  return decodeSetGateModeResponse(raw, mode)
+  const path = '/api/v1/dashboard/gate/external-mode'
+  const result = await runOutboxMutation(
+    {
+      domain: 'approval',
+      actionKind: 'gate_external_mode',
+      targetId: 'external',
+      payload: { mode },
+    },
+    () =>
+      apiMutate<SetGateModeResponse>('POST', path, { mode }, {
+        timeoutMs: DEFAULT_POST_TIMEOUT_MS,
+        decode: (raw) => decodeSetGateModeResponse(raw, mode),
+      }),
+  )
+  return valueOrThrow('POST', path, result, DEFAULT_POST_TIMEOUT_MS)
 }

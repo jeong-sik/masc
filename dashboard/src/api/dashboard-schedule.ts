@@ -1,3 +1,4 @@
+import { runOutboxMutation } from '../core/mutation-outbox'
 import { apiMutate } from '../core/transport'
 import { isCount, isNonBlank, isRecord } from '../lib/type-guards'
 
@@ -19,22 +20,65 @@ export async function pruneSchedules(scope: SchedulePruneScope): Promise<Dashboa
   } else {
     throw new Error('삭제 대상의 예약 번호와 버전을 다시 확인하세요.')
   }
-  const result = await apiMutate<unknown>('POST', '/api/v1/dashboard/schedule/prune?' + query, {})
+  const result = await runOutboxMutation<unknown>(
+    {
+      domain: 'schedule',
+      actionKind: 'schedule_prune',
+      targetId: scope.kind === 'selected' ? scope.scheduleId : 'all_terminal',
+      expectedRevision: scope.kind === 'selected' ? scope.instanceId : null,
+      payload: scope,
+      classifySuccess: (receipt) => {
+        if (
+          !isRecord(receipt) || receipt.ok !== true || receipt.scope !== scope.kind
+          || receipt.error != null || receipt.error_code != null
+          || (receipt.success !== undefined && receipt.success !== true)
+          || !isCount(receipt.pruned_count) || !isCount(receipt.pruned_wake_count)
+        ) {
+          return {
+            kind: 'rejected',
+            error: {
+              kind: 'validation',
+              status: 200,
+              code: 'invalid_prune_receipt',
+              message: '이력 정리 결과를 확인할 수 없습니다.',
+              retryable: false,
+            },
+          }
+        }
+        if (scope.kind === 'selected') {
+          if (
+            receipt.schedule_id !== scope.scheduleId || receipt.schedule_instance_id !== scope.instanceId
+            || receipt.pruned_count > 1 || (receipt.pruned_count === 0 && receipt.pruned_wake_count !== 0)
+          ) {
+            return {
+              kind: 'rejected',
+              error: {
+                kind: 'validation',
+                status: 200,
+                code: 'mismatched_prune_receipt',
+                message: '선택한 예약과 삭제 결과가 일치하지 않습니다. 이력을 다시 확인하세요.',
+                retryable: false,
+              },
+            }
+          }
+        } else if (receipt.schedule_id !== undefined || receipt.schedule_instance_id !== undefined) {
+          return {
+            kind: 'rejected',
+            error: {
+              kind: 'validation',
+              status: 200,
+              code: 'invalid_prune_receipt',
+              message: '전체 이력 정리 결과를 확인할 수 없습니다.',
+              retryable: false,
+            },
+          }
+        }
+        return 'confirmed'
+      },
+    },
+    () => apiMutate<unknown>('POST', '/api/v1/dashboard/schedule/prune?' + query, {}),
+  )
   if (!result.ok) throw new Error(result.error.message)
-  const receipt = result.value
-  if (!isRecord(receipt) || receipt.ok !== true || receipt.scope !== scope.kind
-    || receipt.error != null || receipt.error_code != null
-    || (receipt.success !== undefined && receipt.success !== true)
-    || !isCount(receipt.pruned_count) || !isCount(receipt.pruned_wake_count)) {
-    throw new Error('이력 정리 결과를 확인할 수 없습니다.')
-  }
-  if (scope.kind === 'selected') {
-    if (receipt.schedule_id !== scope.scheduleId || receipt.schedule_instance_id !== scope.instanceId
-        || receipt.pruned_count > 1 || (receipt.pruned_count === 0 && receipt.pruned_wake_count !== 0)) {
-      throw new Error('선택한 예약과 삭제 결과가 일치하지 않습니다. 이력을 다시 확인하세요.')
-    }
-  } else if (receipt.schedule_id !== undefined || receipt.schedule_instance_id !== undefined) {
-    throw new Error('전체 이력 정리 결과를 확인할 수 없습니다.')
-  }
+  const receipt = result.value as { pruned_count: number; pruned_wake_count: number }
   return { pruned_count: receipt.pruned_count, pruned_wake_count: receipt.pruned_wake_count }
 }

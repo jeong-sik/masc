@@ -496,6 +496,17 @@ SlowBreadScreen()
 ```
 
 버튼과 링크는 눌러도 아직 아무 일도 하지 않습니다. `swift/SlowBreadScreen.swift`에서 `Button {}` 안에 할 일을 적습니다. 링크가 가던 주소는 `screen.json`에 있습니다.
+
+시안의 부품은 저마다 뷰로 나옵니다. 앱의 다른 화면에도 이름으로 놓을 수 있습니다.
+
+```swift
+OrderButton(label: "호밀빵 주문") { order() }
+```
+
+- 무엇을 넘겨야 하는지는 그 부품 파일(`swift/OrderButton.swift`)의 `init`에 있습니다. 화면에 놓인 모습은 `swift/SlowBreadScreen.swift`에서 봅니다.
+- 모습이 여럿인 부품은 `DayChip`, `DayChipOn`처럼 나뉩니다.
+- 뷰 하나로 그릴 수 없는 자리에서는 부품이 풀려 나옵니다. 어디가 왜 그런지는 `DESIGN.md` 맨 끝에 있습니다.
+
 밝은 화면의 색만 들어 있어서, 어두운 모드인 휴대폰에서도 밝게 보입니다.
 글자 크기는 시안의 크기 그대로입니다. 휴대폰에서 글자를 크게 해 두어도 커지지 않습니다.
 페이지와 다르게 나오는 곳은 `DESIGN.md` 맨 끝에 적혀 있습니다.

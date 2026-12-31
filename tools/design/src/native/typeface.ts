@@ -14,7 +14,7 @@ import { axesOf, type Font, type FontFile, glyphOf, isFile, openFont } from '../
 import { naming, weightName, WEIGHTS } from './code.ts'
 import { outlined, typesDrawn } from './outline.ts'
 import { type Own, ownFont } from './own-font.ts'
-import { type Node, nodesOf, type Run, type Screen, turned, type Type, withEach } from './screen.ts'
+import { type Field, type Node, nodesOf, type Run, type Screen, turned, type Type, withEach } from './screen.ts'
 import { spaceOf } from './spaces.ts'
 
 export interface Typeface {
@@ -80,10 +80,10 @@ function leadOf({ level }: Family, font: Font, isKorean: boolean): Lead | undefi
   return room && { above: scale * room.above, below: scale * room.below, space: space === undefined ? undefined : scale * space }
 }
 const lettersOf = (name: string): string => name.replace(/[^A-Za-z\d]/g, '')
-/** One weight of the family, level with the other fonts of the design. A font of the author's own that does not vary goes out as it came. */
+/** One weight of the family, level with the other fonts of the design. A font of the author's own that does not vary goes out as it came, unless it says no name: a phone asks for it by that. */
 function madeOf({ family, axes, level }: Family, called: string, font: FontFile, isHeld: boolean, { weight, italic, stretch, drawnFor }: Type, lead: Lead): Pick<Typeface, 'called' | 'postscript' | 'style' | 'font'> {
   const before = postscriptOf(font), said = lettersOf(before.split('-')[1] ?? '') || weightName(weight)
-  if (!isHeld && !level) return { called: family, postscript: before, style: said, font }
+  if (!isHeld && !level && before) return { called: family, postscript: before, style: said, font }
   const wide = axes.wdth && stretch !== 1 ? `Width${Math.round(stretch * 100)}` : ''
   const style = isHeld ? `${wide}${WEIGHTS.find(([one]) => one === weight)?.[1] ?? `W${weight}`}${italic ? 'Italic' : ''}${drawnFor ? `${drawnFor}pt` : ''}` : said, postscript = `${lettersOf(called)}-${style}`
   return { called, postscript, style, font: openFont(ownFont(font, { names: { family: called, style, postscript }, scale: level ? levelled(level).scale : 1, ...lead })) }
@@ -129,6 +129,14 @@ function split(run: Run, stack: readonly Stack[]): readonly Run[] {
   }
   return all.map(({ name, text }) => ({ ...run, text, type: name === undefined ? run.type : only(run.type, name) }))
 }
+/** What a component is given stays one run, since nobody knows its words. It says every font that draws some of those that it is given on the page. */
+function together({ letters = '', ...run }: Run, stack: readonly Stack[]): Run {
+  const drawn = new Set([...letters].flatMap(letter => (NO_LETTER.test(letter) ? [] : drawnBy(stack, letter) ?? []))), [first, ...others] = stack.filter(one => drawn.has(one)).map(one => only(run.type, one.name))
+  return first ? { ...run, type: first, ...(others.length ? { also: others } : {}) } : run
+}
+
+/** What somebody ticks or drags has a font as well, and shows no letter of it. */
+const isWritten = (node: Node): node is Field => node.is === 'field' && node.kind !== 'check' && node.kind !== 'one of' && node.kind !== 'range'
 
 /** What the files are called that are made of the families that a screen wears. */
 export type Names = (worn: readonly (readonly [family: Family, licence: Buffer])[]) => ReadonlyMap<Family, string>
@@ -137,7 +145,7 @@ export interface Dressed { readonly screen: Screen; readonly faces: ReadonlyMap<
 export async function dressed(screen: Screen, fonts: Finder, names: Names): Promise<Dressed> {
   const nodes = nodesOf(screen), lost = new Map<string, Loss>(), stackKey = ({ families: all, weight, italic }: Type) => [weight, italic, ...all].join('|')
   const tell = (family: string, weight: number, say: string) => { const what = `${family} ${weight}`; lost.set(what, { in: 'fonts/', what, outcome: 'approximated', say }) }
-  const asked = nodes.flatMap(node => (node.is === 'words' ? node.runs.map(({ text, type }) => ({ text, type })) : node.is === 'field' ? [{ text: node.value + node.hint, type: node.type }] : node.is === 'drawing' ? typesDrawn(node.svg) : []))
+  const asked = nodes.flatMap(node => (node.is === 'words' ? node.runs.map(({ text, type }) => ({ text, type })) : isWritten(node) ? [{ text: node.value + node.hint, type: node.type }] : node.is === 'drawing' ? typesDrawn(node.svg) : []))
   // A page that does not say its language is in the one that its words are in.
   const isKorean = screen.lang ? /^ko\b/i.test(screen.lang) : asked.some(({ text }) => /\p{Script=Hangul}/u.test(text))
   const once = <T>(all: Map<string, Promise<T>>, key: string, come: () => Promise<T>): Promise<T> => { const one = all.get(key) ?? come(); all.set(key, one); return one }
@@ -164,16 +172,16 @@ export async function dressed(screen: Screen, fonts: Finder, names: Names): Prom
   const mainly = (text: string, type: Type): Type => { const name = mostOf(drawing(text, type).map(one => one.name)) ?? stackOf(type).find(({ goes }) => 'font' in goes)?.name; return name === undefined ? type : only(type, name) }
   const spelled = (node: Node): Node => {
     const all = withEach(node, spelled)
-    return all.is === 'words' ? { ...all, runs: all.runs.flatMap(run => split(run, stackOf(run.type))) } : all.is === 'field' ? { ...all, type: mainly(all.value || all.hint, all.type) } : all
+    return all.is === 'words' ? { ...all, runs: all.runs.flatMap(run => (run.letters === undefined ? split(run, stackOf(run.type)) : [together(run, stackOf(run.type))])) } : all.is === 'field' ? { ...all, type: mainly(all.value || all.hint, all.type) } : all
   }
   /** The family that leads the words of a file. Where those of several do, it is the one of most letters. */
   const leaders = new Map([...Map.groupBy(asked.flatMap(({ text, type }) => drawing(text, type).map(({ name }) => ({ key: setKey(only(type, name)), first: stackOf(type)[0]!.family }))), one => one.key)].map(([key, all]) => [key, mostOf(all.map(one => one.first))] as const))
   const spoken = turned(screen, spelled)
-  const wornBy = (all: Screen): readonly Type[] => nodesOf(all).flatMap(node => (node.is === 'words' ? node.runs.map(run => run.type) : node.is === 'field' ? [node.type] : node.is === 'drawing' ? typesDrawn(node.svg).flatMap(({ text, type }) => [...new Set([...text].flatMap(letter => drawnBy(stackOf(type), letter)?.name ?? []))].map(name => only(type, name))) : []))
+  const wornBy = (all: Screen): readonly Type[] => nodesOf(all).flatMap(node => (node.is === 'words' ? node.runs.map(run => run.type) : isWritten(node) ? [node.type] : node.is === 'drawing' ? typesDrawn(node.svg).flatMap(({ text, type }) => [...new Set([...text].flatMap(letter => drawnBy(stackOf(type), letter)?.name ?? []))].map(name => only(type, name))) : []))
   const inRange = (type: Type): number | undefined => { const range = fonts.familyOf(type.families[0] ?? '')?.axes.opsz; return range && Math.min(Math.max(type.size, range[0]), range[1]) }
   const cuts = new Map([...Map.groupBy(wornBy(spoken), faceKey)].map(([key, all]) => [key, cutsOf(all.flatMap(type => inRange(type) ?? []))] as const))
   const cut = (type: Type): Type => { const size = inRange(type), at = size === undefined ? 0 : cuts.get(faceKey(type))?.findIndex(sizes => sizes.includes(size)) ?? 0; return at > 0 ? { ...type, drawnFor: Math.round(mostOf(cuts.get(faceKey(type))![at]!)!) } : type }
-  const fitted = (node: Node): Node => { const all = withEach(node, fitted); return all.is === 'words' ? { ...all, runs: all.runs.map(run => ({ ...run, type: cut(run.type) })) } : all.is === 'field' ? { ...all, type: cut(all.type) } : all }
+  const fitted = (node: Node): Node => { const all = withEach(node, fitted); return all.is === 'words' ? { ...all, runs: all.runs.map(run => ({ ...run, type: cut(run.type), ...(run.also ? { also: run.also.map(cut) } : {}) })) } : all.is === 'field' ? { ...all, type: cut(all.type) } : all }
   const said = turned(spoken, fitted), worn = wornBy(said).map(type => (type.drawnFor === undefined ? cut(type) : type)), families = new Set(worn.map(type => fonts.familyOf(type.families[0] ?? '')))
   const called = names([...new Map([...ready.values()].flatMap(({ stack }) => stack.flatMap(({ family, goes }) => ('font' in goes && families.has(family) ? [[family, goes.licence] as const] : []))))])
 

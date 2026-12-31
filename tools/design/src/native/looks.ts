@@ -1,7 +1,7 @@
 // What an element looks like, read from what its styles come to.
 import type { Area, LayoutBox, Style } from '../eyes/layout.ts'
 import { groundOf, type PictureAt } from './grounds.ts'
-import type { Corners, Edge, Edges, Fit, Free, Look, Shade, Turn } from './screen.ts'
+import { BARE, type Corners, type Edge, type Edges, EMPTY, FILLS, type Fit, type Free, type Look, PLAINLY, type Shade, type Turn } from './screen.ts'
 import { colourOf, edgeWidths, listed, type Miss, px } from './styles.ts'
 
 export const fitOf = (value: string | undefined): Fit => (value === 'cover' || value === 'contain' || value === 'none' ? value : value === 'scale-down' ? 'contain' : 'fill')
@@ -24,6 +24,17 @@ function cornersOf(style: Style, { w, h }: Pick<Area, 'w' | 'h'>): Corners {
   })
   const most = Math.min(1, w / (a + b || 1), w / (c + d || 1), h / (a + d || 1), h / (b + c || 1)), fit = (r: number) => Math.round(r * most * 100) / 100
   return [fit(a), fit(b), fit(c), fit(d)]
+}
+
+/** A line around it that takes no room, so far outside of its edge. */
+export function ringOf(style: Style, corners: Corners, { x, y, w, h }: Area): Free | undefined {
+  const width = px(style['outline-width']), colour = colourOf(style['outline-color']), far = px(style['outline-offset']) + width
+  if (style['outline-style'] === undefined || !width || !colour) return undefined
+  const edge: Edge = { width, colour, dashed: /dashed|dotted/.test(style['outline-style']) }, beside = { px: -far }, round = (r: number) => (r ? Math.max(0, r + far) : 0), [a, b, c, d] = corners
+  return {
+    from: { top: beside, right: beside, bottom: beside, left: beside }, held: false,
+    node: { ...PLAINLY, ...EMPTY, at: { x: x - far, y: y - far, w: w + 2 * far, h: h + 2 * far }, width: FILLS, height: FILLS, look: { ...BARE, edges: { top: edge, right: edge, bottom: edge, left: edge }, corners: [round(a), round(b), round(c), round(d)] } },
+  }
 }
 
 const shadesOf = (style: Style): Shade[] => listed(style['box-shadow'] ?? 'none').flatMap(one => {

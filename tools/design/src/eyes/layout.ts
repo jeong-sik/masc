@@ -3,8 +3,10 @@
 // them lie there, so that somebody who has no browser can lay them out again.
 // Runs inside the laid-out page, so it holds everything it uses.
 import type { Area } from './boxes.ts'
-import { barIn, hintOf, stateOf } from './controls.ts'
+import { barIn, hintOf, seenOf, stateOf } from './controls.ts'
+import { filteredOf } from './filtered.ts'
 import { openNumbers } from './numbers.ts'
+import { pointOf } from './points.ts'
 import { readRules } from './rules.ts'
 
 export type { Area } from './boxes.ts'
@@ -17,6 +19,9 @@ export interface Words {
   readonly rows: number
   /** None for these, and for what the styles write. */
   readonly at?: Area
+  /** Where the first of several lines begins, and where the last one ends. */
+  readonly from?: number
+  readonly to?: number
   /** From the highest to the lowest that their font reaches, which is how far the lines are apart where nothing says it. */
   readonly tall?: number
 }
@@ -26,7 +31,7 @@ export interface LayoutBox {
   readonly mark?: string
   /** `::before`, `::after` and `::marker` for these. */
   readonly tag: string
-  /** Where it lies without what turns it. None for one that has no box of its own, and for what the styles write, which nobody can ask for its place. */
+  /** Where it lies without what turns it. None for one that has no box of its own, and for words that the styles write, which nobody can ask for their place. */
   readonly at?: Area
   /** What its styles come to, where that is not what every element begins with. Every colour is in hex. */
   readonly style: Style
@@ -35,6 +40,8 @@ export interface LayoutBox {
   readonly attributes: Style
   /** A drawing as a file that stands alone. */
   readonly drawing?: string
+  /** The address of a picture of it, where a filter changes it. */
+  readonly still?: string
   /** How large the pictures in its ground are as files, in the order of its styles. */
   readonly files?: readonly Pick<Area, 'w' | 'h'>[]
   /** The title of a part that opens and closes, where it looks another way with the part the other way. */
@@ -54,7 +61,7 @@ export const PLAIN: Style = {
   'border-top-color': '', 'border-right-color': '', 'border-bottom-color': '', 'border-left-color': '',
   'border-top-left-radius': '0px', 'border-top-right-radius': '0px', 'border-bottom-right-radius': '0px', 'border-bottom-left-radius': '0px',
   'background-color': '#00000000', 'background-image': 'none', 'background-size': 'auto', 'background-position': '0% 0%', 'background-repeat': 'repeat', 'background-clip': 'border-box',
-  'box-shadow': 'none', 'overflow-x': 'visible', 'overflow-y': 'visible', 'transform': 'none', 'rotate': 'none', 'scale': 'none', 'translate': 'none', 'transform-origin': '',
+  'box-shadow': 'none', 'outline-style': 'none', 'overflow-x': 'visible', 'overflow-y': 'visible', 'transform': 'none', 'rotate': 'none', 'scale': 'none', 'translate': 'none', 'transform-origin': '',
   'filter': 'none', 'backdrop-filter': 'none', 'mix-blend-mode': 'normal', 'clip-path': 'none', 'mask-image': 'none', 'object-fit': 'fill', 'object-position': '50% 50%',
   'color': '', '-webkit-text-fill-color': '', 'font-family': '', 'font-size': '', 'font-weight': '', 'line-height': '', 'font-style': 'normal', 'font-stretch': '100%', 'letter-spacing': 'normal', 'word-spacing': '0px', 'text-align': 'start', 'text-transform': 'none',
   'text-decoration-line': 'none', 'text-decoration-color': '', 'text-decoration-style': 'solid', 'text-decoration-thickness': 'auto', 'text-underline-offset': 'auto', 'text-shadow': 'none', 'text-indent': '0px', 'text-overflow': 'clip', 'text-wrap-mode': 'wrap', 'text-wrap-style': 'auto', 'word-break': 'normal',
@@ -118,10 +125,14 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
   const moves = new Map<Element, Style>(turned.map(({ e, as }) => [e, as]))
   for (const { e } of turned) for (const p of MOVES.slice(0, -1)) e.style.setProperty(p, 'none', 'important')
 
-  const wears = (s: CSSStyleDeclaration, moved: Style = {}): Style => Object.fromEntries(Object.entries(PLAIN).flatMap(([property, plain]) => {
-    const is = moved[property] ?? inHex(s.getPropertyValue(property))
-    return is === plain ? [] : [[property, is]]
-  }))
+  const wears = (s: CSSStyleDeclaration, moved: Style = {}): Style => {
+    const style = Object.fromEntries(Object.entries(PLAIN).flatMap(([property, plain]) => {
+      const is = moved[property] ?? inHex(s.getPropertyValue(property))
+      return is === plain ? [] : [[property, is]]
+    }))
+    // A browser tells the colour and the width of an outline also where there is none.
+    return style['outline-style'] === undefined ? style : { ...style, ...Object.fromEntries(['outline-width', 'outline-color', 'outline-offset'].map(p => [p, inHex(s.getPropertyValue(p))])) }
+  }
   /** By their addresses. How large they are is known once the whole page was read. */
   const pictures = new Map<string, { w: number; h: number }>()
   const behind = (style: Style): Pick<LayoutBox, 'files'> => {
@@ -141,12 +152,33 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
   const SVG = 'http://www.w3.org/2000/svg', NAMED = /url\(["']?#([^"')]+)["']?\)/g, bare = (value: string) => inHex(value).replace(/(?<=\d)px\b/g, '').replace(NAMED, 'url(#$1)')
   const isIn = (all: Element, id: string) => all.querySelector(`#${CSS.escape(id)}`)
   const within = (outer: Element, inner: readonly Node[], attributes: Style): Element => { const g = document.createElementNS(SVG, 'g'); for (const [name, value] of Object.entries(attributes)) g.setAttribute(name, value); g.append(...inner); outer.replaceWith(g); return g }
+  const linkOf = (e: Element): string => (e.getAttribute('href') ?? e.getAttribute('xlink:href') ?? '').slice(1)
+  /** What a drawing asks for by a name can be kept in another one of the page: a colour, a clip, a mask, an arrow. */
+  const brought = (svg: SVGSVGElement): boolean => {
+    const asked = new Set([...svg.querySelectorAll('*')].flatMap(e => { const s = getComputedStyle(e); return [...['fill', 'stroke', 'clip-path', 'filter', 'mask-image', 'marker-start', 'marker-mid', 'marker-end'].map(p => s.getPropertyValue(p)), e.getAttribute('mask') ?? ''].flatMap(value => [...value.matchAll(NAMED)].map(m => m[1]!)).concat(/^(pattern|.*Gradient)$/.test(e.localName) ? linkOf(e) : []) }))
+    const away = [...asked].flatMap(id => (!id || isIn(svg, id) ? [] : [document.getElementById(id)?.cloneNode(true) ?? []].flat()))
+    if (away.length) { const defs = document.createElementNS(SVG, 'defs'); defs.append(...away); svg.prepend(defs) }
+    return away.length > 0
+  }
+  /** What a style sheet says of these by their name, or by their place among others, would reach no group that stands for one. */
+  const dressed = (svg: SVGSVGElement): readonly SVGUseElement[] => {
+    const all = [...svg.querySelectorAll('use')], wear = all.map(use => { const s = getComputedStyle(use); return use.parentElement?.localName === 'clipPath' ? undefined : [...s].map(p => `${p}: ${s.getPropertyValue(p)} !important`).join('; ') })
+    for (const [i, style] of wear.entries()) if (style) all[i]!.setAttribute('style', style)
+    return all
+  }
   /** Hardly any toolkit knows how to draw something again that stands elsewhere, so it is written where it is seen. */
   const written = (svg: SVGSVGElement): void => {
-    const named = (use: SVGUseElement) => { const id = (use.getAttribute('href') ?? use.getAttribute('xlink:href') ?? '').slice(1); return id ? isIn(svg, id) ?? document.getElementById(id) : null }
-    for (let deep = 0; deep < 8 && svg.querySelector('use'); deep++) for (const use of svg.querySelectorAll('use')) {
-      const of = named(use), { x, y, width, height } = use, at = [x, y].map(n => n.baseVal.value), own = Object.fromEntries(use.getAttributeNames().filter(name => !/^(x|y|width|height|href|xlink:href)$/.test(name)).map(name => [name, use.getAttribute(name) ?? '']))
+    for (let deep = 0; deep < 16 && (svg.querySelector('use') || brought(svg)); deep++) for (const use of dressed(svg)) {
+      const id = linkOf(use), of = id ? isIn(svg, id) ?? document.getElementById(id) : null, { x, y, width, height } = use, at = [x, y].map(n => n.baseVal.value), own = Object.fromEntries(use.getAttributeNames().filter(name => !/^(x|y|width|height|href|xlink:href)$/.test(name)).map(name => [name, use.getAttribute(name) ?? '']))
       if (!of || of.contains(use)) { use.remove(); continue }
+      if (use.parentElement?.localName === 'clipPath') {
+        // Shapes cut something, and no group of them does.
+        const shape = of.cloneNode(true) as Element, turns = [own['transform'], at.some(Boolean) ? `translate(${at.join(' ')})` : undefined, shape.getAttribute('transform')].filter(Boolean)
+        for (const [name, value] of Object.entries(own)) if (!shape.hasAttribute(name)) shape.setAttribute(name, value)
+        if (turns.length) shape.setAttribute('transform', turns.join(' '))
+        use.replaceWith(shape)
+        continue
+      }
       let to = `translate(${at.join(' ')})`, what: readonly Node[] = [of.cloneNode(true)]
       if (of instanceof SVGSymbolElement || of instanceof SVGSVGElement) {
         const view = use.viewportElement as SVGSVGElement, all = view.viewBox.baseVal?.width ? view.viewBox.baseVal : view.getBoundingClientRect(), its = of.viewBox.baseVal
@@ -157,10 +189,6 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
       within(use, [], own).append(...(to === 'translate(0 0)' ? what : (() => { const g = document.createElementNS(SVG, 'g'); g.setAttribute('transform', to); g.append(...what); return [g] })()))
     }
     for (const use of svg.querySelectorAll('use')) use.remove()
-    // A colour or a mask can be kept in another drawing of the page.
-    const asked = new Set([...svg.querySelectorAll('*')].flatMap(e => { const s = getComputedStyle(e); return ['fill', 'stroke', 'clip-path', 'filter'].map(p => s.getPropertyValue(p)).concat(e.getAttribute('mask') ?? '').flatMap(value => [...value.matchAll(NAMED)].map(m => m[1]!)) }))
-    const away = [...asked].flatMap(id => (isIn(svg, id) ? [] : [document.getElementById(id)?.cloneNode(true) ?? []].flat()))
-    if (away.length) { const defs = document.createElementNS(SVG, 'defs'); defs.append(...away); svg.prepend(defs) }
   }
   /** Every letter with its own place, so that whoever draws them knows nothing of anchors and spans. */
   const lettersIn = (words: SVGTextElement): readonly { readonly from: Element; readonly text: string; readonly x: readonly number[]; readonly y: readonly number[] }[] => {
@@ -181,13 +209,23 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     svg.after(twin)
     written(twin)
     const copy = twin.cloneNode(true) as SVGSVGElement, from = [...twin.querySelectorAll('*')], to = [...copy.querySelectorAll('*')]
+    /** Not every reader of drawings knows a colour that one sees through, so how much of it is seen stands beside it. */
+    const inkOf = (colour: string, share: string): readonly [ink: string, share: string] => { const is = inHex(colour); return /^#[0-9a-f]{8}$/.test(is) ? [is.slice(0, 7), `${hundredth((Number(share) * parseInt(is.slice(7), 16)) / 255)}`] : [is, share] }
+    const paintsOf = (s: CSSStyleDeclaration): Style => {
+      const [fill, fills] = inkOf(s.fill, s.fillOpacity), [stroke, strokes] = inkOf(s.stroke, s.strokeOpacity)
+      return { ...Object.fromEntries(Object.keys(PAINTS).map(p => [p, inHex(s.getPropertyValue(p))])), 'fill': fill, 'fill-opacity': fills, 'stroke': stroke, 'stroke-opacity': strokes }
+    }
     const paint = (o: Element, s: CSSStyleDeclaration, around: CSSStyleDeclaration | undefined) => {
-      for (const [p, usual] of Object.entries(PAINTS)) {
-        const is = inHex(s.getPropertyValue(p))
-        // What a stroke has from the group around it is written on that.
-        if (is === (around ? inHex(around.getPropertyValue(p)) : usual)) o.removeAttribute(p)
-        else o.setAttribute(p, bare(is))
-      }
+      // What a stroke has from the group around it is written on that.
+      const usual = around ? paintsOf(around) : PAINTS
+      for (const [p, is] of Object.entries(paintsOf(s))) if (is === usual[p]) o.removeAttribute(p); else o.setAttribute(p, bare(is))
+    }
+    /** What turns and moves a stroke within the group around it, where that is not what its attribute says: a style sheet can say it as well, and about which point. */
+    const turnOf = (e: Element, s: CSSStyleDeclaration): string | undefined => {
+      const around = e.parentElement, numbersOf = ({ a, b, c, d, e, f }: DOMMatrix) => [a, b, c, d, e, f].map(n => Math.round(n * 1e5) / 1e5).join(' ')
+      if (!(e instanceof SVGGraphicsElement && around instanceof SVGGraphicsElement)) return s.transform === 'none' || e.hasAttribute('transform') ? undefined : s.transform
+      const is = numbersOf(DOMMatrix.fromMatrix(around.getScreenCTM() ?? undefined).inverse().multiply(e.getScreenCTM() ?? undefined))
+      return e instanceof SVGSVGElement || is.includes('NaN') || is === numbersOf([...e.transform.baseVal].reduce((all, { matrix }) => all.multiply(matrix), new DOMMatrix())) ? undefined : `matrix(${is})`
     }
     const strip = (o: Element) => { for (const name of o.getAttributeNames()) if (name.startsWith(OURS) || /^(class|style|role|color|font-.*|aria-.*|data-.*)$/.test(name)) o.removeAttribute(name) }
     for (const name of Object.keys(PAINTS)) copy.removeAttribute(name)
@@ -197,13 +235,15 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
       if (!copy.contains(o)) continue
       strip(o)
       if (s.display === 'none') { o.remove(); continue }
-      const around = e.parentNode === twin ? undefined : getComputedStyle(e.parentElement!)
+      const around = e.parentNode === twin ? undefined : getComputedStyle(e.parentElement!), turn = turnOf(e, s)
       paint(o, s, around)
+      // A style sheet can ask for these as well, and does not go along.
+      for (const [name, is] of Object.entries({ 'filter': s.filter, 'clip-path': s.clipPath, 'mask': s.maskImage, 'marker-start': s.markerStart, 'marker-mid': s.markerMid, 'marker-end': s.markerEnd })) if (is !== 'none') o.setAttribute(name, inHex(is).replace(NAMED, 'url(#$1)'))
       if (s.opacity !== '1') o.setAttribute('opacity', s.opacity)
-      if (s.transform !== 'none' && !e.hasAttribute('transform')) o.setAttribute('transform', s.transform)
-      if (/^stop$/.test(e.localName)) { o.setAttribute('stop-color', hex(s.stopColor)); o.setAttribute('stop-opacity', s.stopOpacity) }
+      if (turn) o.setAttribute('transform', turn)
+      if (/^stop$/.test(e.localName)) { const [ink, share] = inkOf(s.stopColor, s.stopOpacity); o.setAttribute('stop-color', ink); o.setAttribute('stop-opacity', share) }
       if (e instanceof SVGTextElement) {
-        const own = Object.fromEntries(['transform', 'opacity', 'clip-path'].flatMap(name => (o.hasAttribute(name) ? [[name, o.getAttribute(name)!]] : [])))
+        const own = Object.fromEntries(['transform', 'opacity', 'clip-path', 'filter', 'mask'].flatMap(name => (o.hasAttribute(name) ? [[name, o.getAttribute(name)!]] : [])))
         within(o, lettersIn(e).map(({ from: holder, text, x, y }) => {
           const one = document.createElementNS(SVG, 'text'), style = getComputedStyle(holder)
           one.textContent = text
@@ -218,10 +258,12 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     for (const e of copy.querySelectorAll('[id]')) if (!asked.has(e.id)) { if (e.parentElement?.localName === 'defs' && ![...e.querySelectorAll('[id]')].some(k => asked.has(k.id))) e.remove(); else e.removeAttribute('id') }
     for (const e of copy.querySelectorAll('defs, symbol, metadata')) if (e.localName !== 'defs' || !e.childElementCount) e.remove()
     twin.remove()
-    const { width, height } = svg.getBoundingClientRect()
-    if (!copy.hasAttribute('viewBox')) copy.setAttribute('viewBox', `0 0 ${hundredth(width)} ${hundredth(height)}`)
-    copy.setAttribute('width', `${hundredth(width)}`)
-    copy.setAttribute('height', `${hundredth(height)}`)
+    // The room between it and its own edge is no part of the drawing.
+    const all = svg.getBoundingClientRect(), s = getComputedStyle(svg), taken = (side: string) => parseFloat(s.getPropertyValue(`padding-${side}`)) + parseFloat(s.getPropertyValue(`border-${side}-width`))
+    const width = `${hundredth(Math.max(0, all.width - taken('left') - taken('right')))}`, height = `${hundredth(Math.max(0, all.height - taken('top') - taken('bottom')))}`
+    if (!copy.hasAttribute('viewBox')) copy.setAttribute('viewBox', `0 0 ${width} ${height}`)
+    copy.setAttribute('width', width)
+    copy.setAttribute('height', height)
     return new XMLSerializer().serializeToString(copy)
   }
 
@@ -233,9 +275,9 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     const first = t.data.search(/\S/), end = t.data.trimEnd().length
     range.setStart(t, Math.max(0, first))
     range.setEnd(t, first < 0 ? t.length : end)
-    let rows = 0, last: DOMRect | undefined
-    for (const r of range.getClientRects()) if (r.width > 0) { if (!last || r.top > last.top + last.height / 2) rows++; last = r }
-    return last ? [{ text, rows, at: areaOf(range.getBoundingClientRect()), tall: hundredth(last.height) }] : []
+    let rows = 0, begin: DOMRect | undefined, last: DOMRect | undefined
+    for (const r of range.getClientRects()) if (r.width > 0) { begin ??= r; if (!last || r.top > last.top + last.height / 2) rows++; last = r }
+    return begin && last ? [{ text, rows, at: areaOf(range.getBoundingClientRect()), tall: hundredth(last.height), ...(rows > 1 ? { from: areaOf(begin).x, to: hundredth(last.right + scrollX) } : {}) }] : []
   }
   // Nobody can ask how large these were asked to be, so it is read from the rules that reach them.
   const STANDS = ['top', 'right', 'bottom', 'left', 'width', 'height'], apart = (list: string) => list.match(/(?:[^,(]|\((?:[^()]|\([^()]*\))*\))+/g) ?? []
@@ -252,7 +294,7 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     }
     return Object.fromEntries([...said].flatMap(([p, is]) => (is === 'auto' ? [] : [[p, s.getPropertyValue(p)]])))
   }
-  const numbers = openNumbers()
+  const numbers = openNumbers(), drawings: LayoutBox[] = []
   const beside = (e: Element, side: '::before' | '::after'): readonly LayoutBox[] => {
     const s = getComputedStyle(e, side)
     if (s.content === 'none' || s.content === 'normal' || s.display === 'none') return []
@@ -260,38 +302,37 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
     const { text, left } = numbers.written(e, s.content), style = wears(s)
     return [{ tag: side, style, asked: asksBeside(e, side, s), attributes: left ? { content: left } : {}, ...behind(style), kids: text ? [{ text, rows: 1 }] : [] }]
   }
-  /** Before a thing of a list. It hangs beside it, so far away as a browser has it. */
-  const pointOf = (e: Element, s: CSSStyleDeclaration): readonly LayoutBox[] => {
-    if (!s.display.includes('list-item') || (s.listStyleType === 'none' && s.listStyleImage === 'none')) return []
-    const point = getComputedStyle(e, '::marker'), { text, left } = point.content === 'normal' ? s.listStyleImage === 'none' ? numbers.point(e, s.listStyleType) : { text: '', left: s.listStyleImage } : numbers.written(e, point.content)
-    const apart = `${hundredth(parseFloat(s.fontSize) * (/\d/.test(text) ? 0.25 : 0.5))}px`, hangs = s.listStylePosition !== 'inside'
-    const style = { ...wears(point), 'line-height': s.lineHeight, ...(hangs ? { 'position': 'absolute', 'padding-right': apart, 'text-wrap-mode': 'nowrap' } : { 'display': 'inline-block', 'margin-right': apart }) }
-    return [{ tag: '::marker', style, asked: hangs ? { right: '100%', top: s.paddingTop } : {}, attributes: left ? { content: left } : {}, kids: text ? [{ text, rows: 1 }] : [] }]
-  }
   const heldIn = (e: Element, s: CSSStyleDeclaration): readonly (LayoutBox | Words)[] => [
-    ...pointOf(e, s),
+    ...pointOf(e, s, { numbers, pen: cell, wears, hex, areaOf }),
     ...beside(e, '::before'),
     ...[...e.childNodes].flatMap((n): readonly (LayoutBox | Words)[] => (n instanceof Text ? wordsOf(n, s) : !(n instanceof Element) || n.localName === 'wbr' ? [] : n.localName === 'br' ? [BREAK] : boxOf(n))),
     ...beside(e, '::after'),
   ]
-  const hinted = (e: Element): Style => ((e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) && e.placeholder ? { 'placeholder-color': hintOf(e, besides.filter(({ of, side }) => side.endsWith('placeholder') && reaches(e, of)).map(({ sets }) => sets), hex) } : {})
+  /** The colours of a control that are of none of its own styles. */
+  const inked = (e: Element, { accentColor }: CSSStyleDeclaration): Style => ({
+    ...((e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) && e.placeholder ? { 'placeholder-color': hintOf(e, besides.filter(({ of, side }) => side.endsWith('placeholder') && reaches(e, of)).map(({ sets }) => sets), hex) } : {}),
+    ...(e instanceof HTMLInputElement && accentColor !== 'auto' ? { 'accent-color': hex(accentColor) } : {}),
+  })
   const barOf = (e: HTMLProgressElement) => barIn(e, areaOf(e.getBoundingClientRect()), rules.filter(({ selector }) => reaches(e, selector)), besides.filter(({ of }) => reaches(e, of)), () => ({ style: wears(getComputedStyle(e)), asked: asks(e) }))
   const boxOf = (e: Element): readonly LayoutBox[] => {
     const s = getComputedStyle(e)
     if (UNSEEN.test(e.localName) || s.display === 'none') return []
     numbers.meet(s)
-    const mark = e.getAttribute(MARK), svg = e instanceof SVGSVGElement, attributes = { ...Object.fromEntries(e.getAttributeNames().filter(name => !name.startsWith(OURS) && !NOWHERE.test(name)).map(name => [name, e.getAttribute(name) ?? ''])), ...stateOf(e), ...hinted(e) }
+    const mark = e.getAttribute(MARK), svg = e instanceof SVGSVGElement, attributes = { ...Object.fromEntries(e.getAttributeNames().filter(name => !name.startsWith(OURS) && !NOWHERE.test(name)).map(name => [name, e.getAttribute(name) ?? ''])), ...stateOf(e), ...inked(e, s) }
     // An element in a text has a piece in each of its lines.
-    const isWhole = svg || !/^(inline|contents|ruby)$/.test(s.display) || e.getClientRects().length === 1, style = wears(s, moves.get(e))
-    return [{
+    const isWhole = svg || !/^(inline|contents|ruby)$/.test(s.display) || e.getClientRects().length === 1, style = seenOf(e, wears(s, moves.get(e)))
+    const box: LayoutBox = {
       ...(mark === null ? {} : { mark }), tag: e.localName, ...(isWhole ? { at: areaOf(e.getBoundingClientRect()) } : {}), style, asked: asks(e), attributes,
       ...(svg ? { drawing: drawingOf(e) } : {}), ...behind(style), ...(changing.has(e) ? { changes: true as const } : {}), kids: e instanceof HTMLProgressElement ? barOf(e) : svg || WHOLE.test(e.localName) ? [] : numbers.inside(() => heldIn(e, s)),
-    }]
+    }
+    if (svg) drawings.push(box)
+    return [box]
   }
   const root = document.documentElement, page = boxOf(document.body)
   for (const { e, before } of turned) if (before === null) e.removeAttribute('style'); else e.setAttribute('style', before)
   document.adoptedStyleSheets.pop()
   await Promise.all([...pictures].map(async ([address, size]) => { const file = new Image(); file.src = address; await file.decode().catch(() => undefined); Object.assign(size, { w: file.naturalWidth, h: file.naturalHeight }) }))
+  await Promise.all(drawings.map(async box => Object.assign(box, await filteredOf(box))))
   return { tag: 'html', at: { x: 0, y: 0, w: innerWidth, h: root.scrollHeight }, style: wears(getComputedStyle(root)), asked: {}, attributes: { lang: root.lang }, kids: page }
 }
-readLayout.uses = [readRules, openNumbers, stateOf, hintOf, barIn]
+readLayout.uses = [readRules, openNumbers, pointOf, stateOf, seenOf, hintOf, barIn, filteredOf]

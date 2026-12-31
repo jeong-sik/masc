@@ -5,7 +5,7 @@
 //
 //   node scripts/phone.ts --out shown                    the pages in planted/ and in phone/
 //   node scripts/phone.ts --out shown tasteful-bakery    one of them
-//   node scripts/phone.ts --out shown mine.html          another, whose pictures are in mine/
+//   node scripts/phone.ts --out shown mine.html          another, whose pictures and parts are in mine/
 //   node scripts/phone.ts --out shown --ios 18.6         on an older iOS that Xcode has
 //
 // The folder holds for each page its files, what the compiler said of them
@@ -19,12 +19,14 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { componentsOf } from '../src/carry/components/part.ts'
 import { laidOn, nativeOf, phoneAmong, SWIFT } from '../src/carry/native.ts'
 import { handed, SVG } from '../src/carry/pictures.ts'
 import { type Asset, dataUrl } from '../src/compose.ts'
 import { crew, PAGES } from '../src/crew.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
 import type { Area, LayoutBox } from '../src/eyes/layout.ts'
+import type { Part } from '../src/expand.ts'
 import { openFetcher } from '../src/fetch.ts'
 import { findBrowser } from '../src/find-browser.ts'
 import { openFonts, withCustomFound } from '../src/fonts.ts'
@@ -91,17 +93,19 @@ async function put(file: string, data: string | Buffer): Promise<string> {
   await writeFile(file, data)
   return file
 }
-const assetsOf = async (page: string): Promise<ReadonlyMap<string, Asset>> => {
-  const folder = page.slice(0, -extname(page).length), files = existsSync(folder) ? await readdir(folder) : []
-  return new Map(await Promise.all(files.map(async file => [file, { name: file, type: TYPES[extname(file)] ?? stop(`${file} is no picture`), data: await readFile(join(folder, file)) }] as const)))
+/** What lies beside a page in a folder of its name: the parts that it is built from, and its pictures. */
+async function besideOf(page: string): Promise<{ readonly parts: readonly Part[]; readonly assets: ReadonlyMap<string, Asset> }> {
+  const folder = page.slice(0, -extname(page).length), files = existsSync(folder) ? (await readdir(folder)).toSorted() : [], isPart = (file: string) => extname(file) === '.html'
+  const parts = await Promise.all(files.filter(isPart).map(async file => ({ name: basename(file, '.html'), html: await readFile(join(folder, file), 'utf8') })))
+  return { parts, assets: new Map(await Promise.all(files.filter(file => !isPart(file)).map(async file => [file, { name: file, type: TYPES[extname(file)] ?? stop(`${file} is no picture`), data: await readFile(join(folder, file)) }] as const))) }
 }
 
 async function build(name: string, page: string, sdk: string): Promise<App | undefined> {
-  const html = await readFile(page, 'utf8'), assets = await assetsOf(page), job = { html, lang: 'ko', foundation: undefined, parts: [], assets, frames: [] }, to = join(out, name), folder = join(made, name, 'Design.app'), id = `design.${name}`
-  await fetcher.bring(wantedBy([html], new Map()))
+  const html = await readFile(page, 'utf8'), { parts, assets } = await besideOf(page), job = { html, lang: 'ko', foundation: undefined, parts, assets, frames: [] }, to = join(out, name), folder = join(made, name, 'Design.app'), id = `design.${name}`
+  await fetcher.bring(wantedBy([html, ...parts.map(part => part.html)], new Map()))
   const laid = await laidOn(PHONE, frame => hand.layout(job, frame)), was: Record<string, Areas> = Object.fromEntries([PHONE.width, ...OTHER_WIDTHS].map((width, n) => [width, areasIn([laid.layout, ...laid.others][n]!)]))
   const { files, lost } = await nativeOf({
-    name, phone: { ...laid, fonts: withCustomFound(fonts, []) }, values: undefined, tells: true,
+    name, phone: { ...laid, fonts: withCustomFound(fonts, []) }, source: { sheet: html, lang: job.lang, parts, components: componentsOf(parts, html).components }, values: undefined, tells: true,
     pictures: new Map([...assets.values()].map(({ name: file, type, data }) => [dataUrl(type, data), file])),
     svgs: new Map([...assets.values()].flatMap(one => (one.type === SVG ? [[one.name, handed(one.name, one).data.toString()] as const] : []))),
   })
@@ -127,12 +131,12 @@ async function build(name: string, page: string, sdk: string): Promise<App | und
 
 // -- What stands where. --
 
-type Stood = readonly [x: number, y: number, w: number, h: number, isLoose: 0 | 1]
+type Stood = readonly [x: number, y: number, w: number, h: number, isWide: 0 | 1, isHigh: 0 | 1]
 const NEAR = 1, DOWN = 2, WORST = 12, shown = (all: readonly number[]) => all.map(n => n.toFixed(1)).join(' ')
-/** How far one is from where it stands on the page and from how large it is there. A line of words that is only as wide as its letters is on the page as wide as what is around it, and nobody sees that: its letters begin, end or have their middle at the same place. */
-const offOf = (was: Area, [x, , w, h, isLoose]: Stood): number => {
+/** How far one is from where it stands on the page and from how large it is there. A line of words that is only as wide as its letters is on the page as wide as what is around it, and nobody sees that: its letters begin, end or have their middle at the same place. The same goes for one that is only as high as they are. */
+const offOf = (was: Area, [x, , w, h, isWide, isHigh]: Stood): number => {
   const [left, middle, right] = [was.x - x, was.x + was.w / 2 - x - w / 2, was.x + was.w - x - w].map(Math.abs) as [number, number, number]
-  return Math.max(Math.abs(was.h - h), isLoose ? Math.min(left, middle, right) : Math.max(left, Math.abs(was.w - w)))
+  return Math.max(isHigh ? Math.abs(was.h - h) : 0, isWide ? Math.max(left, Math.abs(was.w - w)) : Math.min(left, middle, right))
 }
 /** How many boxes have the place across and the size that they have on the page, and which have not. */
 function compared(was: App['was'], is: Readonly<Record<string, Readonly<Record<string, Stood>>>>): { readonly line: string; readonly text: string } {

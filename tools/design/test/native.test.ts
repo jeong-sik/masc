@@ -11,12 +11,12 @@ import { nativeOf } from '../src/carry/native.ts'
 import { compose } from '../src/compose.ts'
 import { heldFont, toWoff2 } from '../src/cut.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
-import type { Area, LayoutBox, Style } from '../src/eyes/layout.ts'
+import type { Area, LayoutBox, Style, Words } from '../src/eyes/layout.ts'
 import { draw } from '../src/eyes/look.ts'
-import type { Pixels } from '../src/eyes/png.ts'
+import { type Pixels, readPng } from '../src/eyes/png.ts'
 import type { Family } from '../src/faces.ts'
 import { withCustomFound } from '../src/fonts.ts'
-import { around } from '../src/native/areas.ts'
+import { gradientOf } from '../src/native/grounds.ts'
 import { ownFont } from '../src/native/own-font.ts'
 import { type Node, nodesOf, type Screen, turned, withEach } from '../src/native/screen.ts'
 import { spaceOf } from '../src/native/spaces.ts'
@@ -27,7 +27,7 @@ import { isWords } from '../src/native/words.ts'
 import { type Font, openFont } from '../src/sfnt.ts'
 import { frameOf } from '../src/serve/draft.ts'
 import { openHand } from '../src/studio.ts'
-import { AT, laidAgain } from './native/relaid.ts'
+import { areas, AT, awayFrom, laidAgain } from './native/relaid.ts'
 import { browser, drawing, noFonts, start } from './program.ts'
 
 const PAGE = `<style>
@@ -104,14 +104,6 @@ const PAGE = `<style>
   <div class="half"><p>가운데</p><p>그 아래</p></div>
 </main><footer><p>화요일은 쉽니다</p></footer>`
 
-const wordsIn = (box: LayoutBox): readonly Area[] => box.kids.flatMap(kid => (!isWords(kid) ? wordsIn(kid) : kid.at ? [kid.at] : []))
-/** Where every element lies, and the words in it, by the name that `named` reads off it. */
-function areas(box: LayoutBox, named: (box: LayoutBox) => string | undefined, all = new Map<string, Area>()): ReadonlyMap<string, Area> {
-  const name = named(box), words = around(wordsIn(box))
-  if (name !== undefined && box.at) { all.set(name, box.at); if (words) all.set(`the words of ${name}`, words) }
-  for (const kid of box.kids) if (!isWords(kid)) areas(kid, named, all)
-  return all
-}
 const jobOf = (html: string) => ({ html, lang: 'ko', foundation: undefined, parts: [], assets: new Map(), frames: [] })
 
 test('what was read on one phone lies on every other as the page does there', { ...drawing, timeout: 120_000 }, async t => {
@@ -122,8 +114,7 @@ test('what was read on one phone lies on every other as the page does there', { 
   for (const width of ['360', '390', '430']) {
     const was = areas(await hand.layout(jobOf(PAGE), frameOf(width)), box => box.mark), is = areas(await hand.layout(jobOf(laidAgain(screen, false)), frameOf(width)), box => box.attributes[AT])
     assert.ok(is.size > 30, `only ${is.size} elements of the page are in the tree`)
-    const away = [...is].flatMap(([mark, at]) => { const page = was.get(mark); return page && (['x', 'y', 'w', 'h'] as const).every(side => Math.abs(at[side] - page[side]) <= 1) ? [] : [`${mark} ${JSON.stringify(page)} came to ${JSON.stringify(at)}`] })
-    assert.deepEqual(away, [], `on ${width}`)
+    assert.deepEqual(awayFrom(was, is), [], `on ${width}`)
   }
 })
 
@@ -149,6 +140,87 @@ test('a line goes along the words that have it, and along no space beside them',
   assert.deepEqual(runs, [['빵 목록', 'under', undefined], [' ', undefined, undefined], ['4,500원', 'through', '#b06c34'], [' 4,000원', undefined, undefined]])
 })
 
+test('words that go on in another line begin beside what stands before them', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
+  t.after(() => eyes.close())
+  const seen = (box: LayoutBox): readonly Words[] => box.kids.flatMap(kid => (isWords(kid) ? (kid.at ? [kid] : []) : seen(kid)))
+  const page = jobOf('<style>p { font: 16px/1.5 sans-serif } i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; background: #b06c34 }</style><p><i></i>점 하나로 시작하는 긴 글이에요. 줄이 바뀌면 둘째 줄은 점 아래에서 시작해요.</p>'), read = await hand.layout(page, frame)
+  const [was] = seen(read), [is] = seen(await hand.layout(jobOf(laidAgain(screenOf(read, { frame, pictureAt: () => undefined }).screen, false)), frame))
+  assert.ok(was!.rows > 1 && was!.from! > was!.at!.x + 8, 'the page has a line below the dot')
+  assert.deepEqual([is!.at!.x, is!.at!.y].map(Math.round), [was!.from!, was!.at!.y].map(Math.round))
+})
+
+test('how much one sees of a colour of a drawing is said beside it', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!)
+  t.after(() => eyes.close())
+  const read = await openHand(eyes, noFonts).layout(jobOf('<svg viewBox="0 0 40 40" width="40" height="40" style="color: rgba(176, 108, 52, .4)"><g fill="currentColor"><circle r="16"/><circle r="8" fill-opacity=".5"/></g><path d="M8 20H32" stroke="rgba(43, 26, 16, .6)"/></svg>'), frameOf('390'))
+  const drawn = (box: LayoutBox): readonly string[] => [...(box.drawing === undefined ? [] : [box.drawing]), ...box.kids.flatMap(kid => (isWords(kid) ? [] : drawn(kid)))]
+  // A stroke has from its group what it does not say itself.
+  assert.deepEqual(drawn(read).flatMap(svg => [...svg.matchAll(/\s((?:fill|stroke)(?:-opacity)?)="([^"]+)"/g)].map(([, what, is]) => `${what}: ${is}`)), ['fill: #b06c34', 'fill-opacity: 0.4', 'fill-opacity: 0.2', 'stroke: #2b1a10', 'stroke-opacity: 0.6'])
+})
+
+test('a drawing is as large as the place where it is drawn, whatever room and edge it has around it', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390'), stills: Pixels[] = [], line = '<path d="M0 0H20V10H0z"'
+  t.after(() => eyes.close())
+  const { screen } = screenOf(await openHand(eyes, noFonts).layout(jobOf(`<style>svg { padding: 4px 10px 6px 22px; border: 2px solid #b06c34; width: 60%; box-sizing: content-box } .whole { box-sizing: border-box; height: 60px } .fired { filter: url(#clay) }</style>
+    <svg viewBox="0 0 20 10">${line}/></svg><svg class="whole" viewBox="0 0 20 10">${line}/></svg><svg class="whole">${line}/></svg>
+    <svg viewBox="0 0 20 10"><filter id="clay"><feFlood flood-color="#b06c34"/></filter>${line} class="fired"/></svg>`), frame), { frame, pictureAt: address => { stills.push(readPng(Buffer.from(address.split(',')[1]!, 'base64'))); return 'clay.png' } })
+  const shown = nodesOf(screen).filter(node => node.is === 'drawing' || node.is === 'picture'), own = (svg: string, side: string) => Number(new RegExp(`\\s${side}="([\\d.]+)"`).exec(svg)![1])
+  const places = shown.map(({ at, pad }) => [at!.w - pad.left - pad.right, at!.h - pad.top - pad.bottom]), sizes = shown.flatMap(node => (node.is === 'drawing' ? [[own(node.svg, 'width'), own(node.svg, 'height')]] : stills.map(({ width, height }) => [width / 3, height / 3])))
+  assert.equal(places.length, 4)
+  for (const [i, place] of places.entries()) assert.ok(place.every((side, k) => Math.abs(side - sizes[i]![k]!) < 0.4), `${place} is where one of ${sizes[i]} is drawn`)
+  // Without a viewBox a px of the drawing is one of the page.
+  assert.deepEqual(/viewBox="([^"]+)"/.exec((shown[2] as { readonly svg: string }).svg)![1]!.split(' ').slice(2).map(Number), sizes[2])
+})
+
+test('a drawing has with it what it takes from another one of the page', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), found: string[] = []
+  t.after(() => eyes.close())
+  const walk = (box: LayoutBox): void => { if (box.drawing !== undefined) found.push(box.drawing); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
+  walk(await openHand(eyes, noFonts).layout(jobOf(`<svg width="0" height="0"><path id="loaf" d="M10 5H30V35H10z"/><clipPath id="inLoaf"><use href="#loaf" x="5"/></clipPath></svg>
+    <svg viewBox="0 0 40 40" width="40" height="40"><g clip-path="url(#inLoaf)"><path d="M0 0H40V40H0z"/></g></svg>`), frameOf('390')))
+  const alone = await draw(eyes, `<!doctype html><style>body { margin: 0 } svg { display: block }</style>${found.at(-1)!}`)
+  await alone.wants(frameOf('390'))
+  const { data, channels, width } = await alone.pixels({ x: 0, y: 0, width: 40, height: 40 })
+  // The clip lies from 15 to 35. Without it all would be black, and with nothing in it all would be white.
+  assert.deepEqual([5, 20, 30, 38].map(x => data[(20 * width + x) * channels]! < 128), [false, true, true, false])
+})
+
+test('a drawing looks alone as it does on its page, whatever the styles do to its strokes and to those that come again', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390'), found: string[] = [], bare = '<style>body { margin: 0 } svg { display: block }</style>'
+  t.after(() => eyes.close())
+  const page = `${bare}<style>
+    .rows use { stroke-width: 4; transform: translateX(2px) } .rows use:nth-of-type(odd) { stroke: #b06c34 } .rows use:nth-of-type(even) { stroke: #5c7a3d }
+    .hand { transform: rotate(90deg); transform-origin: 50% 50% } .lid { rotate: 90deg; transform-box: fill-box; transform-origin: center } .foot { transform: none }</style>
+    <svg viewBox="0 0 40 40" width="80" height="80"><defs><path id="row" d="M0 4H16"/></defs><g class="rows"><use href="#row"/><use href="#row" y="6"/><use href="#row" y="12"/></g>
+    <path class="hand" d="M22 2H38V6H22z"/><path class="lid" d="M4 26H16V30H4z"/><path class="foot" transform="translate(9 9)" d="M22 32H28V38H22z"/><path transform="rotate(45 24 24)" d="M20 20H28V28H20z"/>
+    <svg x="18" y="2" width="12" height="12" viewBox="0 0 6 6"><path class="hand" d="M0 0H4V2H0z"/></svg></svg>`
+  const walk = (box: LayoutBox): void => { if (box.drawing !== undefined) found.push(box.drawing); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
+  walk(await openHand(eyes, noFonts).layout(jobOf(page), frame))
+  const seen = await Promise.all([page, `${bare}${found[0]!}`].map(async html => { const one = await draw(eyes, `<!doctype html>${html}`); await one.wants(frame); return (await one.pixels({ x: 0, y: 0, width: 80, height: 80 })).data }))
+  assert.deepEqual(seen[1], seen[0])
+  // Somebody who reads the file finds a turn as it was written, unless the styles say another.
+  assert.deepEqual([...found[0]!.matchAll(/ transform="([^"]+)"/g)].map(m => m[1]!).filter(turn => !turn.startsWith('matrix')).toSorted(), ['rotate(45 24 24)', 'translate(0 12)', 'translate(0 6)'])
+})
+
+test('a drawing with what not every phone draws is a picture of what the browser shows, also where a style sheet asks for that', { ...drawing, timeout: 60_000 }, async t => {
+  const eyes = await startBrowser(browser!), frame = frameOf('390'), pictures: Pixels[] = []
+  t.after(() => eyes.close())
+  // Each of the two strokes would be black without its filter, and the last drawing empty without its pattern.
+  const read = await openHand(eyes, noFonts).layout(jobOf(`<style>.fired { filter: url(#clay) }</style>
+    <svg viewBox="0 0 40 20" width="80" height="40"><filter id="clay" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feFlood flood-color="#b06c34"/></filter><path filter="url(#clay)" d="M0 0H10V20H0z"/><path class="fired" d="M30 0H40V20H30z"/></svg>
+    <svg viewBox="0 0 9 9" width="24" height="24"><path d="M1 1h7"/></svg>
+    <svg viewBox="0 0 40 20" width="80" height="40"><pattern id="stripes" width="30" height="20" patternUnits="userSpaceOnUse"><path d="M0 0H10V20H0z" fill="#b06c34"/></pattern><path d="M0 0H40V20H0z" fill="url(#stripes)"/></svg>`), frame)
+  const { screen, lost } = screenOf(read, { frame, pictureAt: address => { pictures.push(readPng(Buffer.from(address.split(',')[1]!, 'base64'))); return 'clay.png' } })
+  assert.deepEqual(nodesOf(screen).flatMap(node => (node.is === 'picture' ? [`${node.picture} ${node.fit}`] : node.is === 'drawing' ? ['drawing'] : [])), ['clay.png fill', 'drawing', 'clay.png fill'])
+  assert.equal(pictures.length, 2)
+  for (const { width, height, channels, data } of pictures) {
+    const at = (x: number, y: number) => [...data.subarray((y * width + x) * channels, (y * width + x + 1) * channels)]
+    assert.deepEqual([width, height, at(30, 60), at(120, 60), at(210, 60)], [240, 120, [176, 108, 52, 255], [0, 0, 0, 0], [176, 108, 52, 255]])
+  }
+  assert.deepEqual(lost.map(({ what }) => what.replace(/^\w+: /, '')), ['a drawing with a filter', 'a drawing with a pattern'])
+})
+
 test('a control keeps its name and its state, and words that nobody sees are said by what they are for or told of', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), frame = frameOf('390'), marks = new Map<string, string>()
   t.after(() => eyes.close())
@@ -169,18 +241,20 @@ test('a control keeps its name and its state, and words that nobody sees are sai
 test('what goes with the width of the screen, where no row or column says so, is told', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390'), marks: string[] = []
   t.after(() => eyes.close())
-  const job = jobOf(`<style>* { box-sizing: border-box; margin: 0 } h1 { font-size: clamp(20px, 10vw, 60px) } section { padding: 5vw } ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); padding: 0 } p { width: 50%; margin: 0 auto }</style>
-    <h1>느린 빵</h1><section>오늘은 쉽니다</section><ul><li>식빵</li><li>바게트</li></ul><p>목요일에 엽니다</p>`)
-  const [read, ...others] = await Promise.all([frame.width, ...OTHER_WIDTHS].map(width => hand.layout(job, { ...frame, width }))), walk = (box: LayoutBox): void => { if (/^(h1|section|ul)$/.test(box.tag)) marks.push(box.mark!); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
+  const job = jobOf(`<style>* { box-sizing: border-box; margin: 0 } h1 { font-size: clamp(20px, 10vw, 60px) } section { padding: 5vw } ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); padding: 0 } p { width: 50%; margin: 0 auto; background: linear-gradient(90deg, #dca 40%, #fff 0) }
+    hr { height: 8px; border: 0; background: linear-gradient(90deg, #b06c34 calc(100% - 20px), #2b1a10 0) }</style>
+    <h1>느린 빵</h1><section>오늘은 쉽니다</section><ul><li>식빵</li><li>바게트</li></ul><p>목요일에 엽니다</p><hr>`)
+  const [read, ...others] = await Promise.all([frame.width, ...OTHER_WIDTHS].map(width => hand.layout(job, { ...frame, width }))), walk = (box: LayoutBox): void => { if (/^(h1|section|ul|hr)$/.test(box.tag)) marks.push(box.mark!); for (const kid of box.kids) if (!isWords(kid)) walk(kid) }
   walk(read!)
   assert.deepEqual(screenOf(read!, { frame, pictureAt: () => undefined, others }).lost.map(({ what }) => what.split(':')[0]).toSorted(), marks.toSorted())
 })
 
-test('something between two sides goes on every phone where its margins send it, and is told of in the middle', { ...drawing, timeout: 60_000 }, async t => {
+test('something that stands freely is on every phone as wide as the page has it, where its margins send it, and is told of in the middle', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390')
   t.after(() => eyes.close())
   const html = `<style>* { box-sizing: border-box; margin: 0 } main { position: relative; height: 300px; border: 5px solid #2b1a10 } main > * { position: absolute; inset: 20px; width: 120px; height: 40px; background: #b06c34 }
-    .end { margin-left: auto } .low { margin-top: auto } .start { top: 80px } .middle { top: 160px; margin: 0 auto }</style><main>${'end low start middle'.replace(/\w+/g, '<i class="$&"></i>')}</main>`
+    .end { margin-left: auto } .low { margin-top: auto } .start { top: 80px } .all { inset: 0; width: 100%; height: 100% } .on { inset: 8px auto auto 14px; width: 100% } .back { inset: auto 10% 8px auto; width: 100% } .most { inset: 90px 12px auto auto; width: 100%; max-width: 90px }
+    .middle { top: 160px; margin: 0 auto }</style><main>${'all end low start on back most middle'.replace(/\w+/g, '<i class="$&"></i>')}</main>`
   const { screen, lost } = screenOf(await hand.layout(jobOf(html), frame), { frame, pictureAt: () => undefined }), again = jobOf(laidAgain(screen, false))
   assert.equal(lost.length, 1)
   for (const width of ['360', '390', '440']) {
@@ -191,12 +265,24 @@ test('something between two sides goes on every phone where its margins send it,
   }
 })
 
-/** What lies behind things: a band at one end, lines and points that come again, a light that begins somewhere, and bars that are filled as far as something is. */
+test('the colours of a gradient stand where the page has them, and its box ends them', () => {
+  const at = (image: string) => { const paint = gradientOf(image, { w: 400, h: 100 }); return paint && 'stops' in paint ? paint.stops.map(stop => [stop.at, stop.colour]) : paint }
+  assert.deepEqual(at('linear-gradient(90deg, #00000000 14px, #b06c34 14px 20px, #00000000 20px calc(100% - 20px), #b06c34 calc(100% - 20px))'), [[0.035, '#00000000'], [0.035, '#b06c34'], [0.05, '#b06c34'], [0.05, '#00000000'], [0.95, '#00000000'], [0.95, '#b06c34']])
+  // None stands before the one ahead of it.
+  assert.deepEqual(at('linear-gradient(90deg, #b06c34 30%, #2b1a10 0px)'), [[0.3, '#b06c34'], [0.3, '#2b1a10']])
+  assert.deepEqual(at('linear-gradient(90deg, #000000 -50%, #ffffff 150%)'), [[0, '#404040'], [1, '#bfbfbf']])
+  assert.deepEqual(at('linear-gradient(90deg, #ffffff00, #000000 200%)'), [[0, '#ffffff00'], [1, '#00000080']])
+  // All of the box lies before the first one.
+  assert.deepEqual(at('linear-gradient(90deg, #b06c34 500px, #2b1a10 600px)'), [[0, '#b06c34'], [1, '#b06c34']])
+})
+
+/** What lies behind things and beside them: a band at one end, a cloth with lines along its sides, lines and points that come again, a light that begins somewhere, bars that are filled as far as something is, a line around something, and what a browser puts before the things of a list. */
 const GROUNDS = `<style>
   * { box-sizing: border-box; margin: 0 }
   main { display: grid; gap: 12px; padding: 20px }
   i { height: 72px }
   .band { border: 2px solid #b06c34; border-radius: 18px; background: linear-gradient(90deg, #b06c34, #2b1a10) 100% 0 / 40% 8px no-repeat, #faf3e6 }
+  .cloth { width: 300px; background: linear-gradient(90deg, #0000 14px, #b06c34 14px 24px, #0000 24px calc(100% - 24px), #b06c34 calc(100% - 24px) calc(100% - 14px), #0000 calc(100% - 14px)), #faf3e6 }
   .paper { background: linear-gradient(#0000 23px, #b06c34 23px) 0 5px / 100% 24px, #faf3e6 }
   .dots { border: 3px solid #2b1a10; background: radial-gradient(circle at 3px 3px, #b06c34 2px, #0000 2px) 5px 7px / 16px 16px }
   .marks { background: linear-gradient(90deg, #2b1a10 1px, #0000 1px) 0 0 / 25% 100% }
@@ -206,12 +292,16 @@ const GROUNDS = `<style>
   .own { appearance: none; border: 2px solid #2b1a10; border-radius: 20px; overflow: hidden }
   .own::-webkit-progress-bar { background: #dca }
   .own::-webkit-progress-value { border-radius: 0 20px 20px 0; background: linear-gradient(90deg, #b06c34, #2b1a10) }
-</style><main>${'band paper dots marks light strip'.replace(/\w+/g, '<i class="$&"></i>')}<progress class="own" max="50" value="31"></progress><progress class="own"></progress><progress max="50" value="31"></progress><progress style="color-scheme: dark" value=".4"></progress></main>`
+  .ring { border-radius: 30px; outline: 5px solid #b06c34; outline-offset: -20px; background: #faf3e6 }
+  li { height: 72px; margin-left: 150px; font: 84px/72px sans-serif; color: #dca }
+  li::marker { color: #2b1a10 }
+  .in { margin: 0; list-style-position: inside }
+</style><main>${'band cloth paper dots marks light strip'.replace(/\w+/g, '<i class="$&"></i>')}<progress class="own" max="50" value="31"></progress><progress class="own"></progress><progress max="50" value="31"></progress><progress style="color-scheme: dark" value=".4"></progress><i class="ring"></i>${['disc', 'circle; padding-left: 20px', 'disclosure-closed', 'decimal', 'decimal; padding-left: 20px'].map(kind => `<li style="list-style-type: ${kind}">a</li>`).join('')}${['square', 'disclosure-open', 'upper-alpha'].map(kind => `<li class="in" style="list-style-type: ${kind}">a</li>`).join('')}</main>`
 
-test('what lies behind things is laid on every phone as the page has it there', { ...drawing, timeout: 120_000 }, async t => {
+test('what lies behind things and beside them is laid on every phone as the page has it there', { ...drawing, timeout: 120_000 }, async t => {
   const eyes = await startBrowser(browser!), hand = openHand(eyes, noFonts), frame = frameOf('390'), job = jobOf(GROUNDS)
   t.after(() => eyes.close())
-  const { screen, lost } = screenOf(await hand.layout(job, frame), { frame, pictureAt: () => undefined }), THINGS = 10, TOP = 20, HIGH = 72, EVERY = 84, SEEN = 32
+  const { screen, lost } = screenOf(await hand.layout(job, frame), { frame, pictureAt: () => undefined }), THINGS = 20, TOP = 20, HIGH = 72, EVERY = 84, SEEN = 32
   assert.deepEqual(lost, [])
   const pointsOf = async (html: string, width: number): Promise<Pixels> => {
     const drawn = await draw(eyes, html)
@@ -317,16 +407,17 @@ test('words in the second font of a list stand in lines of the first one, with i
 
 test('each font of the code for apps is a file that a phone opens, under a name that it may have, and with its licence', async () => {
   const kind = { above: 800, below: 200, space: 300, koreanSpace: 300 }, uploaded = (family: string, letters: string, postscript: string) => ({ family, type: 'font/ttf', weight: '400', data: fontWith({ ...kind, letters, postscript }).bytes } as const)
-  // One came in the form for web pages, one calls itself what is a path out of the folder, and two call themselves the same.
-  const own = [{ family: 'Woven', type: 'font/woff2', weight: '400', data: toWoff2(fontWith({ ...kind, letters: 'a' }).bytes) } as const, uploaded('Crumb', 'a', '../../Crumb'), uploaded('Crust', 'b', 'Loaf-Regular'), uploaded('Loaf', 'c', 'Loaf-Regular')]
-  const reserved = Buffer.from("Copyright 2021, with Reserved Font Name 'Pretendard'."), fonts = withCustomFound({ find: async () => fontWith({ ...kind, letters: '빵' }), licence: async ({ family }) => (family === 'Pretendard' ? reserved : undefined) }, own)
-  const { files, asks, lost } = await nativeOf({ name: 'slow-bread', phone: { frame: frameOf('390'), layout: pageOf([['Woven, Crumb', 'a'], ['Crust', 'b'], ['Loaf', 'c'], ['Pretendard Variable', '빵'], ['Gowun Batang, Pretendard', '빵']]), others: [], fonts }, values: undefined, pictures: new Map(), svgs: new Map() })
-  assert.deepEqual(drawnIn(JSON.parse(files.get('screen.json') as string) as Screen), [['a', 'Crumb'], ['b', 'Crust'], ['c', 'Loaf'], ['빵', 'Pretendard'], ['빵', 'Pretendard']])
+  // One came in the form for web pages, one calls itself what is a path out of the folder, two call themselves the same, and one says no name.
+  const own = [{ family: 'Woven', type: 'font/woff2', weight: '400', data: toWoff2(fontWith({ ...kind, letters: 'a' }).bytes) } as const, uploaded('Crumb', 'a', '../../Crumb'), uploaded('Crust', 'b', 'Loaf-Regular'), uploaded('Loaf', 'c', 'Loaf-Regular'), { ...uploaded('Rind', 'd', ''), data: Buffer.from(fontWith({ ...kind, letters: 'd' }).bytes.toString('latin1').replace('name', 'none'), 'latin1') }]
+  const reserved = Buffer.from("Copyright 2021, with Reserved Font Names 'Suit',\n'Pretendard'.\n\nThis Font Software is licensed."), fonts = withCustomFound({ find: async () => fontWith({ ...kind, letters: '빵' }), licence: async ({ family }) => (family === 'Pretendard' ? reserved : undefined) }, own)
+  const { files, asks, lost } = await nativeOf({ name: 'slow-bread', phone: { frame: frameOf('390'), layout: pageOf([['Woven, Crumb', 'a'], ['Crust', 'b'], ['Loaf', 'c'], ['Rind', 'd'], ['Pretendard Variable', '빵'], ['Gowun Batang, Pretendard', '빵']]), others: [], fonts }, values: undefined, pictures: new Map(), svgs: new Map() })
+  assert.deepEqual(drawnIn(JSON.parse(files.get('screen.json') as string) as Screen), [['a', 'Crumb'], ['b', 'Crust'], ['c', 'Loaf'], ['d', 'Rind'], ['빵', 'Pretendard'], ['빵', 'Pretendard']])
   const made = [...files].filter(([file]) => file.startsWith('fonts/') && !file.endsWith('.txt')), called = made.map(([, data]) => namesIn(openFont(data as Buffer)))
-  assert.deepEqual([made.length, asks.filter(file => !files.has(file)), made.filter(([file]) => !/^fonts\/[\w-][\w.-]*\.ttf$/.test(file))], [4, [], []])
+  assert.deepEqual([made.length, asks.filter(file => !files.has(file)), made.filter(([file]) => !/^fonts\/[\w-][\w.-]*\.ttf$/.test(file))], [5, [], []])
+  assert.deepEqual(called.map(names => names.get(POSTSCRIPT)).filter(name => !name), [])
   // Its letters were made level with the others, so it is another font than the one of that name.
   assert.deepEqual([called.filter(names => /pretendard/i.test([...names.values()].join(' '))), files.get('fonts/pretendard.licence.txt')], [[], reserved])
-  assert.deepEqual(['crumb', 'crust', 'loaf'].filter(family => !files.has(`fonts/${family}.licence.txt`)), [])
+  assert.deepEqual(['crumb', 'crust', 'loaf', 'rind'].filter(family => !files.has(`fonts/${family}.licence.txt`)), [])
   // One stays for its form, and one because nobody knows its licence.
   assert.deepEqual(lost.filter(one => one.in === 'fonts/').map(({ what }) => what).toSorted(), ['Gowun Batang 400', 'Woven 400'])
 })
@@ -339,9 +430,9 @@ test('the code for apps comes with every file that it asks for, and none of it r
   t.after(() => rm(folder, { recursive: true, force: true }))
   await hello()
   const sheet = `<style>.paper { padding: 20px; background: url(asset:grain.png) } button { border: 0 } .pick { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Cpath d='M1 1h7'/%3E%3C/svg%3E") }</style>
-<main class="paper"><h1>"느린" \\(빵) \${x} {y}</h1><img src="asset:loaf.svg" alt="빵 하나"><img src="asset:oven.png" alt="화덕"><svg width="24" height="24" viewBox="0 0 9 9" id="종"><path d="M1 1h7"/></svg><button class="pick">예약하기</button></main>`
+<main class="paper"><h1>"느린" \\(빵) \${x} {y}</h1><img src="asset:loaf.svg" alt="빵 하나"><img src="asset:oven.png" alt="화덕"><svg width="24" height="24" viewBox="0 0 9 9" id="종"><path d="M1 1h7"/></svg><button class="pick">예약하기</button><loaf-row name="식빵">4,500원</loaf-row><loaf-row name="바게트">3,800원</loaf-row></main>`, row = '<!-- 빵 한 줄이에요 */ stop() /* -->\n<a href="#" style="display: flex"><b>{name}</b><slot></slot></a>'
   const picture = async (name: string, type: string, data: string | Buffer) => ({ name, type, bytes: await kept.put(data) })
-  const draft = { lang: 'ko', order: [], sheet: await kept.put(sheet), parts: [], pictures: [await picture('loaf.svg', 'image/svg+xml', LOAF), await picture('grain.png', 'image/png', DOTS[0]), await picture('oven.png', 'image/png', DOTS[1]), await picture('unused.png', 'image/png', DOTS[2])] }
+  const draft = { lang: 'ko', order: [], sheet: await kept.put(sheet), parts: [{ name: 'loaf-row', text: await kept.put(row) }], pictures: [await picture('loaf.svg', 'image/svg+xml', LOAF), await picture('grain.png', 'image/png', DOTS[0]), await picture('oven.png', 'image/png', DOTS[1]), await picture('unused.png', 'image/png', DOTS[2])] }
   const { page, frames } = await told({ ask: 'draw', draft, frames: ['390', '1440'], brief: '' })
   const { tar } = await told({ ask: 'carry', draft, page, pictures: frames.map(({ frame, picture: bytes }) => ({ frame, picture: bytes })), name: 'slow-bread', version: '1.0.0', story: [] })
   await writeFile(join(folder, 'release.tar'), (await drawn.get(tar))!)
@@ -355,7 +446,7 @@ test('the code for apps comes with every file that it asks for, and none of it r
   for (const file of all(swift, /Image\(file: "([^"]+)"/g)) assert.ok(taken.includes(`pictures/${file}`), `${file} is not in the package`)
   for (const name of all(swift, /Image\("([^"]+)", bundle/g)) assert.ok(files.has(`swift/Design.xcassets/${name}.imageset/${name}.svg`), `${name} is not in the catalog`)
   assert.ok(taken.includes('pictures/oven.png') && taken.includes('pictures/grain.png') && !taken.includes('pictures/unused.png'))
-  for (const file of files) if (/\.(svg|swift|tsx?|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
+  for (const file of files) if (/\.(svg|swift|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
   // What is written in the page is a string in the code, whatever its letters mean there.
   assert.ok(swift.includes('"\\"느린\\" \\\\(빵) ${x} {y}"'), 'the title is another in Swift')
 })

@@ -6,7 +6,7 @@ import { checkLandscape, checkStudyPlaces } from './theme-study-places.mjs'
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
-import { checkButton, checkRestoredPicture, resizeDashboard, setContrast, waitForColours } from './theme-inspection.mjs'
+import { checkButton, checkRestoredPicture, resizeDashboard, setContrast, tabKey, waitForColours } from './theme-inspection.mjs'
 import { useGalleryPalette } from './theme-palette-check.mjs'
 import { withStudyAccount } from './theme-study-setup.mjs'
 
@@ -257,7 +257,7 @@ async function answerAndReview({ page, mobile, size, choose, capture, notify }) 
     // Use the tab order an operator uses. Calling focus() directly can
     // preserve pointer modality and skips the focus-visible interaction.
     await scope.and(page.locator(':enabled')).waitFor()
-    await bar.getByRole('button', { name: '나중에', exact: true }).press('Shift+Tab')
+    await bar.getByRole('button', { name: '나중에', exact: true }).press(tabKey(page, { back: true }))
     await waitForColours(scope)
     const outline = await scope.evaluate(el => {
       const style = getComputedStyle(el)

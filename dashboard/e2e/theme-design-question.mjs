@@ -6,7 +6,7 @@ import { aDraft, aRound, designStudio, sha256 } from '../src/test-support/design
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { keeperChats } from '../src/test-support/keeper-chats.ts'
 import { FACETS } from '../src/workspaces/design-board/design-answers.ts'
-import { resizeDashboard } from './theme-inspection.mjs'
+import { resizeDashboard, tabKey } from './theme-inspection.mjs'
 
 // 200 characters are the most that `design_show` takes, of a question and of the reason for it.
 const LONGEST_QUESTION = '경기 안내를 동네 게시판에 붙이고 휴대폰으로도 보냅니다. 게시판은 지나가면서 멀리서 보고, '
@@ -133,15 +133,13 @@ async function reachLastSentence(page, row, sentences) {
   const engine = page.context().browser().browserType().name()
   const before = await row.evaluate(node => node.scrollLeft)
   const hidden = !(await inSight(sentences.last()))
-  // macOS WebKit sends Tab to text fields. Option-Tab visits buttons too.
-  const next = engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
   if (engine === 'chromium') {
     await swipeToTheEnd(page, row)
   } else {
     await sentences.first().focus()
     const count = await sentences.count()
     for (let i = 1; i < count; i++) {
-      await page.keyboard.press(next)
+      await page.keyboard.press(tabKey(page))
       await sentences.nth(i).and(page.locator(':focus')).waitFor()
     }
   }
@@ -154,7 +152,7 @@ async function reachLastSentence(page, row, sentences) {
   }
   const after = await row.evaluate(node => node.scrollLeft)
   if (hidden) assert(after > before, 'The row must reveal the last sentence before it is tapped')
-  console.info('Design sentence row', engine, engine === 'chromium' ? 'swipe' : next, { before, after })
+  console.info('Design sentence row', engine, engine === 'chromium' ? 'swipe' : tabKey(page), { before, after })
 }
 
 export async function checkDesignQuestion({ page, origin, size, capture, sheets }) {

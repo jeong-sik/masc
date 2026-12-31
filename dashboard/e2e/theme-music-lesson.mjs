@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
+import { tabKey } from './theme-inspection.mjs'
 import { leaveFirst, putAway, takeEveryOut, takeOut } from './theme-music-buttons.mjs'
 
 // In a bar the buttons, fields and menus are equally high, those on one line have
@@ -86,17 +87,16 @@ async function checkChoice(app, { el, directory }) {
   await choice.locator('summary').focus()
   await metronome.waitFor({ state: 'hidden' })
   // After closing with the pointer, move back without setting focus in
-  // script. A Mac may need Option to include buttons in Tab navigation.
+  // script.
   await takeOut(app, 'metronome')
   await metronome.click()
   await putAway(app, 'metronome')
   const page = app.page()
-  const option = process.platform === 'darwin' && page.context().browser().browserType().name() === 'webkit'
-  await page.keyboard.press(option ? 'Alt+Shift+Tab' : 'Shift+Tab')
+  await page.keyboard.press(tabKey(page, { back: true }))
   assert(await metronome.evaluate(button => button === document.activeElement))
   await page.keyboard.press('Enter')
   assert.equal(await metronome.getAttribute('aria-pressed'), 'false')
-  await page.keyboard.press(option ? 'Alt+Tab' : 'Tab')
+  await page.keyboard.press(tabKey(page))
   await metronome.waitFor({ state: 'hidden' })
   // A mouse can leave focus on the summary. Escape hands it to the
   // keyboard even when focus itself never changed. Space opens the menu.

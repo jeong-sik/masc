@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { PICTURE_THEMES, THEME_PRESETS, isPictureTheme } from '../src/lib/appearance-names.ts'
 
+// WebKit on a Mac sends Tab only to fields. Option-Tab visits buttons too, as
+// it does in Safari unless a person changes the setting.
+export function tabKey(page, { back = false } = {}) {
+  const option = process.platform === 'darwin' && page.context().browser().browserType().name() === 'webkit'
+  return (option ? 'Alt+' : '') + (back ? 'Shift+Tab' : 'Tab')
+}
+
 // WebKit can report the new innerWidth while the shell still paints the
 // previous frame. Read control bounds only after both surfaces have resized.
 export async function resizeDashboard(page, viewport) {

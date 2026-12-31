@@ -2,7 +2,8 @@
 //   gh workflow run linux-x64-probe.yml --ref BRANCH -f target=dashboard-looks \
 //     -f dashboard_journeys='readme world design-by-hand'
 // docs/assets/readme/ holds `desktop-readme-*` and `phone-readme-keeper-*` of its artifact without the
-// `readme-`, the upper part of `desktop-world` and all of `desktop-design-by-hand`.
+// `readme-`, `desktop-design-by-hand` as it is, and `desktop-world` down to the row of Keepers:
+//   magick desktop-world.png -crop 1232x436+208+62 +repage -strip docs/assets/readme/desktop-world.png
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { observerHeaders } from '../fixtures/observer/headers.ts'

@@ -1028,7 +1028,7 @@ let fetch_failure_class : fetch_failure -> Tool_result.tool_failure_class =
   (* This server could not judge the address, so the caller's URL is not at
      fault. *)
   | Destination_refused
-      (Outbound_address.Refused_address (Public_address.Own_addresses_unread _)) ->
+      (Outbound_address.Refused_address Public_address.Own_addresses_unread) ->
       Tool_result.Runtime_failure
   | Destination_refused
       ( Outbound_address.Missing_host | Outbound_address.Local_host_name

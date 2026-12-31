@@ -8,7 +8,7 @@ type refusal =
   | Reserved
   | This_computer
   | Attached_network
-  | Own_addresses_unread of string
+  | Own_addresses_unread
 
 let refusal_to_string = function
   | Loopback -> "loopback address"
@@ -20,8 +20,7 @@ let refusal_to_string = function
   | Reserved -> "reserved address"
   | This_computer -> "address of this computer"
   | Attached_network -> "address on a network this computer is attached to"
-  | Own_addresses_unread detail ->
-      "the addresses of this computer could not be read: " ^ detail
+  | Own_addresses_unread -> "the addresses of this computer could not be read"
 
 (* IANA IPv4 Special-Purpose Address Registry entries that are not covered by
    the [Ipaddr.V4.Prefix] constants used below. *)
@@ -130,10 +129,17 @@ let refusal_given ~own ip =
   | Some _ -> by_range
   | None -> (
       match own () with
-      | Error detail -> Some (Own_addresses_unread detail)
+      | Error () -> Some Own_addresses_unread
       | Ok own -> own_refusal own destination)
 
-let ip_refusal ip = refusal_given ~own:Own_addresses.read ip
+(* The detail names a network interface, which is for the operator and not for
+   whoever asked for the address. *)
+let own_addresses () =
+  Own_addresses.read ()
+  |> Result.map_error (fun detail ->
+         Log.Http.warn "the addresses of this computer could not be read: %s" detail)
+
+let ip_refusal ip = refusal_given ~own:own_addresses ip
 
 let of_eio ip =
   Eio.Net.Ipaddr.fold

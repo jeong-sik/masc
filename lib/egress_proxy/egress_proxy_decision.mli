@@ -33,6 +33,14 @@ type refusal =
       (** An allowlisted name or literal resolved to a loopback, private,
           link-local, CGNAT, multicast, or reserved address that a keeper
           proxy must never dial on the host network. *)
+  | Address_not_judged of
+      { host : string
+      ; detail : string
+      }
+      (** An allowlisted name or literal resolved to an address that no range
+          forbids, and the proxy could not learn whether it is one of this
+          computer. It does not dial it. Neither the request nor the allowlist
+          is at fault. *)
   | Upstream_unreachable of
       { host : string
       ; port : int
@@ -49,7 +57,7 @@ type refusal =
           normalized spelling, safe to record. *)
 
 val refusal_to_string : refusal -> string
-(** One line for the evidence row and the 403 body. Contains no raw request
+(** One line for the evidence row and the body of the answer. Contains no raw request
     bytes. *)
 
 val client_env : proxy_url:string -> (string * string) list

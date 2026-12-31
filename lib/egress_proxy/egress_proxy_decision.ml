@@ -11,6 +11,10 @@ type refusal =
       { host : string
       ; detail : string
       }
+  | Address_not_judged of
+      { host : string
+      ; detail : string
+      }
   | Upstream_unreachable of
       { host : string
       ; port : int
@@ -32,6 +36,8 @@ let refusal_to_string = function
       port
   | Forbidden_address { host; detail } ->
     Printf.sprintf "%s resolved to a non-public address: %s" host detail
+  | Address_not_judged { host; detail } ->
+    Printf.sprintf "cannot tell whether %s is at a public address: %s" host detail
   | Upstream_unreachable { host; port; detail } ->
     Printf.sprintf "%s:%d is allowed and did not answer: %s" host port detail
   | Not_in_allowlist { host } -> Printf.sprintf "%s is not in this keeper's allowlist" host
@@ -166,13 +172,15 @@ let decide ~rules ~request_line =
 ;;
 
 (* 403 says the client asked for something it may not have; 502 says the
-   request was fine and what is behind the proxy did not answer. An admitted
+   request was fine and what is behind the proxy did not answer; 503 says the
+   request was fine and the proxy could not judge the address. An admitted
    destination that will not connect is the second, and answering it with the
    first sends an operator to the allowlist for a problem that is not
    there. *)
 let status_line_of_refusal = function
   | Proxy_auth_required -> "HTTP/1.1 407 Proxy Authentication Required"
   | Upstream_unreachable _ -> "HTTP/1.1 502 Bad Gateway"
+  | Address_not_judged _ -> "HTTP/1.1 503 Service Unavailable"
   | Malformed_request _
   | Unparsable_host _
   | Port_not_allowed _
@@ -186,6 +194,7 @@ let extra_headers_of_refusal = function
   | Unparsable_host _
   | Port_not_allowed _
   | Forbidden_address _
+  | Address_not_judged _
   | Upstream_unreachable _
   | Not_in_allowlist _ -> ""
 ;;

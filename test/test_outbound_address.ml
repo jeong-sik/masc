@@ -109,8 +109,8 @@ let test_own_addresses_are_refused () =
     ; "10.0.0.1", Some "private-network address"
     ];
   check (option string) "addresses unread"
-    (Some "the addresses of this computer could not be read: fixture")
-    (refusal (Error "fixture") "8.8.4.4")
+    (Some "the addresses of this computer could not be read")
+    (refusal (Error ()) "8.8.4.4")
 ;;
 
 (* An address whose network is unknown is not passed over: it would leave the

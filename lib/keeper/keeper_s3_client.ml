@@ -124,7 +124,7 @@ let probe_error_of_dispatch = function
   | Host_refused (Outbound_address.Resolver_failed detail) ->
       Connection_failed ("DNS resolution failed: " ^ detail)
   | Host_refused
-      (Outbound_address.Refused_address (Public_address.Own_addresses_unread _ as unread)) ->
+      (Outbound_address.Refused_address (Public_address.Own_addresses_unread as unread)) ->
       Connection_failed (Public_address.refusal_to_string unread)
   | Host_refused
       ((Outbound_address.Missing_host | Local_host_name | No_address

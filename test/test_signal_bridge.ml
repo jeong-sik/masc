@@ -535,8 +535,83 @@ let test_a_redirect_comes_no_nearer () =
   Alcotest.(check bool) "not followed" true
     (Signal_follow_laws.follow String.equal request next = Signal_follow_laws.(Refuse Comes_nearer));
   Alcotest.check_raises "own addresses unread"
-    (Failure "the addresses of this computer could not be read: fixture")
-    (fun () -> ignore (first (Error "fixture") : string Signal_follow_laws.place))
+    (Failure "the addresses of this computer could not be read")
+    (fun () -> ignore (first (Error ()) : string Signal_follow_laws.place));
+  let own = Ok [ Own_addresses.V4 (Ipaddr.V4.of_string_exn "8.8.4.4") ] in
+  Alcotest.(check bool) "nor from inside to a public address of this computer" true
+    (Signal_follow_laws.follow String.equal { request with at_place = next }
+       (place own "https://own.example/" "\008\008\004\004") = Signal_follow_laws.(Refuse Comes_nearer))
+
+(* The network of this computer, but a name stands for what [names] says and an
+   address leads to the port here that [ports] says, or refuses. *)
+module Arranged_net = struct
+  type tag = [ `Generic | `Unix ]
+  type t = { here : tag Eio.Net.ty Eio.Resource.t;
+             names : (string * Eio.Net.Ipaddr.v4v6 list) list;
+             ports : (Eio.Net.Ipaddr.v4v6 * int) list }
+
+  let listen t ~reuse_addr ~reuse_port ~backlog ~sw address =
+    Eio.Net.listen ~reuse_addr ~reuse_port ~backlog ~sw t.here address
+
+  let connect t ~sw = function
+    | `Unix _ as address -> Eio.Net.connect ~sw t.here address
+    | `Tcp (ip, _) ->
+      (match List.assoc_opt ip t.ports with
+       | Some port -> Eio.Net.connect ~sw t.here (`Tcp (Eio.Net.Ipaddr.V4.loopback, port))
+       | None -> raise (Unix.Unix_error (Unix.ECONNREFUSED, "connect", "")))
+
+  let datagram_socket t ~reuse_addr ~reuse_port ~sw address =
+    Eio.Net.datagram_socket ~reuse_addr ~reuse_port ~sw t.here address
+
+  let getaddrinfo t ~service name =
+    List.map (fun ip -> `Tcp (ip, int_of_string service)) (List.assoc name t.names)
+
+  let getnameinfo t address = Eio.Net.getnameinfo t.here address
+end
+
+let with_net (env : Eio_unix.Stdenv.base) net : Eio_unix.Stdenv.base = object
+  method stdin = env#stdin
+  method stdout = env#stdout
+  method stderr = env#stderr
+  method net = net
+  method domain_mgr = env#domain_mgr
+  method process_mgr = env#process_mgr
+  method clock = env#clock
+  method mono_clock = env#mono_clock
+  method fs = env#fs
+  method cwd = env#cwd
+  method secure_random = env#secure_random
+  method debug = env#debug
+  method backend_id = env#backend_id
+end
+
+(* A name that stands for a public and a private address: what counts is the one
+   that the request reached. *)
+let test_a_redirect_from_the_address_reached env () =
+  let ip raw : Eio.Net.Ipaddr.v4v6 = Eio.Net.Ipaddr.of_raw raw in
+  let outside = ip "\008\008\008\008" and inside = ip "\010\000\000\001" and further_in = ip "\010\000\000\002" in
+  Eio.Switch.run (fun sw ->
+      let answers text = serve ~sw env (fun flow reader ->
+          let (_ : B.Doors.head) = head reader in
+          Eio.Flow.copy_string text flow) in
+      let redirects =
+        answers "HTTP/1.1 302 Found\r\nLocation: http://inside.example/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" in
+      let page = answers "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" in
+      let get reached =
+        let net = Eio.Resource.T
+            ({ Arranged_net.here = env#net;
+               names = [ "both.example", [ outside; inside ]; "inside.example", [ further_in ] ];
+               ports = (further_in, page) :: List.map (fun ip -> ip, redirects) reached },
+             Eio.Net.Pi.network (module Arranged_net)) in
+        match B.Web.url "http://both.example/" with
+        | Error why -> Alcotest.fail why
+        | Ok url ->
+          B.Web.get (B.Web.create (with_net env net)) url ~headers:[] ~own:[]
+            (fun (answer : B.Web.answer) -> answer.status) in
+      Alcotest.check_raises "reached outside, it stays outside"
+        (Failure "a redirect leads to an address nearer to this computer")
+        (fun () -> ignore (get [ outside; inside ] : int));
+      Alcotest.(check int) "reached inside, it may stay inside" 200 (get [ inside ]))
 
 let () =
   Unix.putenv "MASC_TEST_SECRET" secret;
@@ -555,7 +630,8 @@ let () =
                        case "MQTT comes back" (test_mqtt env);
                        case "a login to a broker" (test_a_login_to_a_broker env);
                        case "events and a redirect" (test_sse env);
-                       case "a redirect comes no nearer" test_a_redirect_comes_no_nearer ];
+                       case "a redirect comes no nearer" test_a_redirect_comes_no_nearer;
+                       case "a redirect from the address reached" (test_a_redirect_from_the_address_reached env) ];
           "watching", [ case "a page" (test_http env); case "a commit" (test_git env);
                         case "no repository" (test_no_repository env);
                         case "a silent device" (test_a_silent_device_does_not_hold_the_bridge env);

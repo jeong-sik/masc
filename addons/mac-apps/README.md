@@ -185,6 +185,10 @@ message. While an input method is on, such as the Korean one, Safari hands a lin
 to its page after the letters that follow it, so there the worker waits until each line
 and each break shows.
 
+An app that has just opened something can be busy with it, as a chat with a long history
+is, and answers nobody in that time. A look, and the last one of a run, wait some seconds
+for it before they take the picture. When no answer has come by then, they say so.
+
 Chrome and an app built with Electron, such as Slack or VS Code, tell of a page only
 to a screen reader that has made itself known. The worker does so once for every app
 that a Keeper uses. The app

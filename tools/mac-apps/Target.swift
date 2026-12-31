@@ -216,6 +216,7 @@ final class Things: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSText
         button("Above", NSRect(x: 250, y: 494, width: 40, height: 38), #selector(pressed))
         button("Link", NSRect(x: 20, y: 538, width: 80, height: 30), #selector(openAnotherApp))
         button("Alert…", NSRect(x: 115, y: 538, width: 80, height: 30), #selector(ask))
+        button("Busy…", NSRect(x: 210, y: 538, width: 80, height: 30), #selector(openAndWork))
         spinner.style = .spinning
         status.frame = NSRect(x: 20, y: 378, width: 290, height: 24)
         let rows = NSScrollView(frame: NSRect(x: 330, y: 20, width: 240, height: 560))
@@ -295,6 +296,12 @@ final class Things: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSText
         let screen = NSScreen.screens[0].frame
         let right = min(window.frame.maxX, screen.maxX) - 60, top = screen.maxY - window.frame.maxY + 14
         Diary.note("bar", ["name": window.title, "x": Double(right), "y": Double(top)])
+    }
+
+    /// As a chat does that has much to lay out: its window is there, and the app answers nobody for some seconds.
+    @objc func openAndWork(_ sender: NSButton) {
+        openSecond(sender)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { Thread.sleep(forTimeInterval: 5) }
     }
 
     @objc func openTab(_ sender: NSButton) {

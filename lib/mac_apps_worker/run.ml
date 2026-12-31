@@ -370,8 +370,17 @@ module Make (Mac : S) = struct
 
   let titled title line = function [] -> [] | windows -> title :: List.map line windows
 
+  (* The window of an app rests, too, while the app is busy with what it is going to show there. *)
+  let come_to_rest run =
+    let rest () = ignore (watch run ~still:still_at_the_end ~most:longest_at_the_end : Eye.quiet) in
+    rest ();
+    if Result.fold (window run) ~ok:(Looks_of.was_busy run.shared) ~error:(Fun.const false) then begin
+      run.rest <- None;
+      rest ()
+    end
+
   let last_look run =
-    let (_ : Eye.quiet) = watch run ~still:still_at_the_end ~most:longest_at_the_end in
+    come_to_rest run;
     match Session_of.place run.session with
     | None -> []
     | Some { pid; number; _ } ->

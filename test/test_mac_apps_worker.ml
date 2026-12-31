@@ -344,6 +344,27 @@ let an_app_that_hangs_holds_up_nobody_elsewhere () =
   List.iter Thread.join [ ada; bob ];
   check bool "another app is seen in the meantime" true is_seen
 
+(* As when it opens something that takes it seconds to lay out. *)
+let an_app_that_is_busy_is_waited_for () =
+  let module S = Scene () in
+  let is_busy_for seconds = S.Mac.busy := Some (S.notes.pid, !S.Mac.time +. seconds) in
+  is_busy_for 5.;
+  let told = S.look 1 in
+  check bool "a look has the elements" true (tells told "button \"New\"");
+  S.new_note.does <- [ "AXPress", (fun () ->
+      is_busy_for 5.;
+      S.Mac.after 5.1 (fun () -> S.Mac.drawing := 1; add S.window (S.label "Baked" (at 700. 250. 60. 20.)));
+      Ok ()) ];
+  let ran = S.run [ click [ on (number_of told "button \"New\"") ] ] in
+  went_well ran;
+  check bool "and so has the end of a run" true (tells ran "static text \"Baked\"");
+  let drawing, _, _, _ = drawn (last ran.pictures) in
+  check int "and its picture shows them" 1 drawing;
+  is_busy_for infinity;
+  let began = !S.Mac.time in
+  check bool "there are none of one that hangs" false (tells (S.look 1) "button \"New\"");
+  check bool "and nobody waits for it for long" true (!S.Mac.time -. began < 15.)
+
 (* -- Pressing. -- *)
 
 let an_app_presses_its_own_elements () =
@@ -3386,7 +3407,8 @@ let () =
       case "an app that fills the screen is used from another one" an_app_that_fills_the_screen_is_used_from_another_one;
       case "each window in another space has its turn" each_window_in_another_space_has_its_turn;
       case "an app made of web pages tells of them" an_app_made_of_web_pages_tells_of_them;
-      case "an app that hangs holds up nobody elsewhere" an_app_that_hangs_holds_up_nobody_elsewhere ];
+      case "an app that hangs holds up nobody elsewhere" an_app_that_hangs_holds_up_nobody_elsewhere;
+      case "an app that is busy is waited for" an_app_that_is_busy_is_waited_for ];
     "pressing", [
       case "an app presses its own elements" an_app_presses_its_own_elements;
       case "what an app cannot press gets the pointer" what_an_app_cannot_press_gets_the_pointer;

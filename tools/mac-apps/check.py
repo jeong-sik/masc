@@ -448,6 +448,14 @@ def a_question_that_stops_the_app_is_answered(s: Stage) -> None:
 
 
 @behind
+def an_app_that_is_busy_is_waited_for(s: Stage) -> None:
+    ran = s.run(click(s.look().number('button "Busy…"')), step("waitForWindow"))
+    s.went_well(ran)
+    s.expect(ran.tells('text field "Detail"'), "the run ends with what is in the new window", ran.words)
+    s.fact("it takes so many seconds", round(ran.seconds, 2))
+
+
+@behind
 def what_never_rests_is_named(s: Stage) -> None:
     ran = s.run(click(s.look().number('button "Spin"')), step("waitForQuiet"))
     s.went_well(ran)
@@ -1395,7 +1403,8 @@ SCENARIOS: tuple[Scenario, ...] = (
     sheets_and_popovers_belong_to_their_window, a_run_goes_on_in_another_window,
     a_closed_window_is_gone_until_it_opens_again, tabs_of_a_window_take_turns, an_app_that_comes_up_by_itself_goes_back,
     another_app_that_a_step_brings_up_goes_back, an_alert_goes_back_while_somebody_types,
-    whoever_goes_to_another_app_stays_there, a_question_that_stops_the_app_is_answered, what_never_rests_is_named,
+    whoever_goes_to_another_app_stays_there, a_question_that_stops_the_app_is_answered,
+    an_app_that_is_busy_is_waited_for, what_never_rests_is_named,
     a_window_in_the_dock, an_app_that_fills_the_screen_is_used_from_another_one,
     an_app_on_the_desktop_is_used_from_one_that_fills_the_screen, an_app_has_windows_in_two_spaces,
     somebody_is_in_the_other_window_of_the_app, whoever_comes_to_an_app_types_where_they_look,

@@ -9,6 +9,9 @@ type shared = { limits : View.limits; clock : Clock.t; pages : Pages.t; ending :
 (* So long between two readings of a window that waits for its page. *)
 let between_readings = 0.2
 
+(* An app that has just opened something can be busy with it. *)
+let longest_silence = 6.
+
 module Make (Mac : S) = struct
   module Tree_of = Tree.Make (Mac)
   module Menus_of = Menus.Make (Mac)
@@ -136,6 +139,22 @@ module Make (Mac : S) = struct
     Desk_of.tell_places desk ~window:window.number (List.filter_map placed (Tree.from_the_back seen.items));
     seen
 
+  let was_busy shared (window : window) =
+    let { Clock.now; sleep = _ } = shared.clock in
+    let began = now () in
+    let answers () = match Mac.read (Mac.app window.pid) [ "AXFrontmost" ] with
+      | Error No_answer -> false
+      | Ok _ | Error (Gone | Not_offered | Code _) -> true in
+    let (_ : bool) = Clock.until shared.clock ~every:between_readings ~most:longest_silence answers in
+    now () -. began >= between_readings
+
+  (* It draws after that what it was busy with, and the window can have another size by then. *)
+  let once_it_answers shared (window : window) =
+    if was_busy shared window then begin
+      shared.clock.sleep between_readings;
+      Option.value (Windows_of.find window.number) ~default:window
+    end else window
+
   (* -- Pictures. -- *)
 
   let whole_picture shared eye ?step (window : window) =
@@ -179,6 +198,7 @@ module Make (Mac : S) = struct
     Printf.sprintf "%s of %s, %s." (String.capitalize_ascii (Words.titled window)) window.app (size limits window)
 
   let window shared eye desk (window : window) =
+    let window = once_it_answers shared window in
     let picture = whole_picture shared eye window in
     let seen = read shared desk window in
     if Result.is_ok picture || Result.is_ok seen then tell_size shared desk window;
@@ -194,6 +214,7 @@ module Make (Mac : S) = struct
     (Part.Lines [ titled shared.limits window ] :: shown shared window picture) @ [ Part.Lines list ]
 
   let region shared eye desk (window : window) region =
+    let window = once_it_answers shared window in
     let* picture = close_up shared eye window region in
     tell_size shared desk window;
     let view = View.of_window shared.limits window.frame in
@@ -218,6 +239,7 @@ module Make (Mac : S) = struct
     @ if next < length then [ Printf.sprintf "%d more bytes: %s" (length - next) (read_on next) ] else []
 
   let element shared eye desk (window : window) number ~from ~read_on =
+    let window = once_it_answers shared window in
     let pid = window.pid in
     let* element, _ =
       Option.to_result (Desk_of.find desk ~pid number)

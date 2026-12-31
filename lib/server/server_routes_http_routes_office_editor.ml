@@ -86,23 +86,27 @@ let answer ?(status = `OK) request reqd json =
 
 let refuse request reqd status detail = answer ~status request reqd (Server_refusal.json detail)
 
-let when_connected connection request reqd use =
+let when_connected ?(on_refusal = ignore) connection request reqd use =
+  let refused status detail =
+    on_refusal detail;
+    refuse request reqd status detail
+  in
   match connection with
   | Connected connected -> use connected
-  | Not_set_up -> refuse request reqd `Not_found "no Excel editor is set up"
-  | Misconfigured detail -> refuse request reqd `Service_unavailable detail
+  | Not_set_up -> refused `Not_found "no Excel editor is set up"
+  | Misconfigured detail -> refused `Service_unavailable detail
 ;;
 
 (* Nobody sees the answer to a call of the editor itself, so the log keeps why it
    was refused. *)
 let when_the_editor_is_connected ~base_path request reqd use =
-  let connection = connection ~base_path in
-  let refused detail = Log.Server.error "a call of the Excel editor was refused: %s" detail in
-  (match connection with
-   | Connected _ -> ()
-   | Not_set_up -> refused "no Excel editor is set up"
-   | Misconfigured detail -> refused detail);
-  when_connected connection request reqd use
+  when_connected
+    ~on_refusal:(fun detail ->
+      Log.Server.error "a call of the Excel editor was refused: %s" detail)
+    (connection ~base_path)
+    request
+    reqd
+    use
 ;;
 
 let state_path = "/api/v1/office-editor"

@@ -228,7 +228,8 @@ let test_token_under_secrets_is_refused () =
   | Error reason ->
     List.iter
       (fun sub -> check bool ("names " ^ sub) true (contains ~sub reason))
-      [ "service_account_token_file"; Filename.concat base_path ".masc/secrets" ]
+      [ "service_account_token_file"; ".masc/secrets" ];
+    check bool "leaves out where the workspace is" false (contains ~sub:base_path reason)
 ;;
 
 let test_no_refs_runs_nothing () =

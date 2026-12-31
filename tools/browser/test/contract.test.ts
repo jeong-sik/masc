@@ -406,11 +406,11 @@ test('a site sees the browser that the person signed in with', async t => {
   assert.deepEqual(looks.get('keeper'), looks.get('person'))
 })
 
-test('a border marks the page that a script works in and a disc its mouse, and neither is in a picture that the script takes', async t => {
+test('a border marks the page that a script works in and an arrow its mouse, also when a person zoomed it, and neither is in a picture that the script takes', async t => {
   if (!browser.own || !browser.shown) { t.skip('looks at the window of a Keeper'); return }
-  const seen = await visit('/next', async (page, at) => {
+  const look = async (page: Page, at: string) => {
     const places = { mouse: [200, 150], before: [400, 260] }
-    /** What a picture has of the signs: the sides with the colour of the border, and the places of the mouse that are tinted with it. */
+    /** What a picture has of the signs: the sides with the colour of the border, and the places of the mouse that an arrow of it points to. */
     const signs = (data: unknown) => page.evaluate(`(async () => {
       const image = new Image()
       image.src = 'data:image/png;base64,${String(data)}'
@@ -418,10 +418,11 @@ test('a border marks the page that a script works in and a disc its mouse, and n
       const { width, height } = image, look = new OffscreenCanvas(width, height).getContext('2d')
       look.drawImage(image, 0, 0)
       const marked = (...part) => { const { data } = look.getImageData(...part); for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] > 80 && data[i + 1] < 180 && data[i + 2] < 90) return true; return false }
-      const tinted = ([x, y]) => { const [red, , blue] = look.getImageData(Math.round(x * width / innerWidth), Math.round(y * width / innerWidth), 1, 1).data; return red > 200 && blue < 200 }
+      const near = ([x, y], gap) => marked(...[x + gap, y + gap].map(place => Math.round(place * width / innerWidth)), 1, 1)
+      const pointed = place => near(place, 7) && !near(place, -3)
       const x = Math.floor(width / 2), y = Math.floor(height / 2)
       return [...Object.entries({ left: [0, y, 8, 1], right: [width - 8, y, 8, 1], top: [x, 0, 1, 8], bottom: [x, height - 8, 1, 8] }).filter(([, part]) => marked(...part)),
-        ...Object.entries(${JSON.stringify(places)}).filter(([, place]) => tinted(place))].map(([sign]) => sign).join(' ')
+        ...Object.entries(${JSON.stringify(places)}).filter(([, place]) => pointed(place))].map(([sign]) => sign).join(' ')
     })()`)
     /** What the window shows, which is not what a picture of the script shows: waits for all four sides and the mouse, and says the last it saw. */
     const window = async () => {
@@ -445,9 +446,20 @@ test('a border marks the page that a script works in and a disc its mouse, and n
     const moved = await window()
     await page.cdp('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: 2, mobile: false })
     return { first, taken, after, moved, dense: await window(), takenDense: await picture() }
-  }, pages.at)
-  const all = 'left right top bottom mouse'
-  assert.deepEqual(seen, { first: all, taken: '', after: all, moved: all, dense: all, takenDense: '' })
+  }
+  const all = 'left right top bottom mouse', expected = { first: all, taken: '', after: all, moved: all, dense: all, takenDense: '' }
+  assert.deepEqual(await visit('/next', look, pages.at), expected)
+  const { ask, close } = await tags(SPACE)
+  /** Chrome keeps it for the site. */
+  const zoom = (factor: number) => ask(`chrome.tabGroups.query({ title: ${JSON.stringify(SPACE)} }).then(([group]) => chrome.tabs.query({ groupId: group.id })).then(async ([tab]) => { await chrome.tabs.setZoom(tab.id, ${factor}); return chrome.tabs.getZoom(tab.id) })`)
+  try {
+    assert.equal(await zoom(1.5), 1.5)
+    assert.deepEqual(await visit('/next', look, pages.at), expected)
+  } finally {
+    // 0 is what it was.
+    await zoom(0)
+    await close()
+  }
 })
 
 /** The colours of the tab groups that have the name, read where the browser makes them. Works in a space of its own, on this process's own line to the browser. */

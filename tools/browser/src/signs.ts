@@ -1,8 +1,8 @@
 // Shows a person which tab a Keeper works in: a border around the page while
-// a command runs in it, a disc in it where the mouse is, and at the tab the name of
+// a command runs in it, an arrow in it where the mouse is, and at the tab the name of
 // the task space, which is that of the Keeper. A site sees none of them. The border and
-// the disc are what the developer tools draw over a page, to mark an element and to show
-// the camera of a phone. The name is a tab group, made by an extension that enters no
+// the arrow are what the developer tools draw over a page, to show the hinge of a folding
+// phone and to mark an element. The name is a tab group, made by an extension that enters no
 // site. It also brings the tabs of one space together.
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -27,9 +27,11 @@ const EXTENSION_MS = 5_000
 const LINE = { r: 255, g: 122, b: 0, a: 1 }
 /** The line is two pixels wide, and this is where its middle lies. */
 const INSET = 1
-/** What the mouse is at shows through the disc. */
-const DISC = { ...LINE, a: 0.5 }
-const DISC_RADIUS = 14
+const NOTHING = { r: 0, g: 0, b: 0, a: 0 }
+/** Sets the arrow off from a page that is orange itself. */
+const EDGE = { r: 255, g: 255, b: 255, a: 1 }
+/** The corners of the arrow, right of and below its tip. The mark of an element has four. */
+const ARROW = [[0, 0], [28, 11], [13, 13], [11, 28]] as const
 
 type Color = 'orange' | 'grey'
 type Send = (method: string, params?: Fields) => Promise<Fields>
@@ -119,28 +121,31 @@ const EXTENSION = {
   [WORKER]: `// masc-browser sends its work here.\n(${follow.toString()})()\n`,
 }
 
-/** Draws the line along the edge of what the page shows, and says how far a person has zoomed the page. */
-async function draw(send: Send): Promise<number> {
-  const { layoutViewport: { clientWidth, clientHeight }, cssLayoutViewport, cssVisualViewport: { zoom = 1 } } = await send('Page.getLayoutMetrics') as unknown as
-    Record<'layoutViewport' | 'cssLayoutViewport', { clientWidth: number; clientHeight: number }> & { cssVisualViewport: { zoom?: number } }
+interface Scale {
+  /** How far a person has zoomed the page. */
+  zoom: number
   /** The pixels of the screen in one of the window. */
-  const dense = clientWidth / (cssLayoutViewport.clientWidth * zoom)
-  // WORKAROUND: Chrome multiplies what it is given by this twice (crbug.com/437807128), so it is divided by it
-  // once more here. To be removed when Chrome does it once; the contract test then misses the line on a dense screen.
-  const [near, right, bottom] = [INSET, clientWidth / dense - INSET, clientHeight / dense - INSET].map(place => place / dense) as [number, number, number]
-  await send('DOM.enable')
-  await send('Overlay.enable')
-  await send('Overlay.highlightQuad', { quad: [near, near, right, near, right, bottom, near, bottom], outlineColor: LINE })
-  return zoom
+  dense: number
 }
 
-/** Lays the disc around a point of the page, or takes it away. Chrome takes whole pixels of the window from 0 on, and wants the box around it too. */
-async function mark(send: Send, mouse: Point | undefined, zoom: number): Promise<void> {
-  const [cx, cy] = [mouse?.x ?? 0, mouse?.y ?? 0].map(place => Math.max(0, Math.round(place * zoom))) as [number, number]
-  await send('Overlay.setShowDisplayCutout', mouse === undefined ? {} : { displayCutoutConfig: {
-    shape: 'circle', cx, cy, radius: DISC_RADIUS, contentColor: DISC,
-    rect: { x: Math.max(0, cx - DISC_RADIUS), y: Math.max(0, cy - DISC_RADIUS), width: 2 * DISC_RADIUS, height: 2 * DISC_RADIUS },
-  } })
+/** Draws the line along the edge of what the page shows, and says in what scale that is. */
+async function draw(send: Send): Promise<Scale> {
+  const { layoutViewport: { clientWidth, clientHeight }, cssLayoutViewport, cssVisualViewport: { zoom = 1 } } = await send('Page.getLayoutMetrics') as unknown as
+    Record<'layoutViewport' | 'cssLayoutViewport', { clientWidth: number; clientHeight: number }> & { cssVisualViewport: { zoom?: number } }
+  const dense = clientWidth / (cssLayoutViewport.clientWidth * zoom)
+  const [width, height] = [clientWidth, clientHeight].map(size => Math.round(size / dense) - 2 * INSET) as [number, number]
+  await send('DOM.enable')
+  await send('Overlay.enable')
+  await send('Overlay.setShowHinge', { hingeConfig: { rect: { x: INSET, y: INSET, width, height }, contentColor: NOTHING, outlineColor: LINE } })
+  return { zoom, dense }
+}
+
+/** Puts the tip of the arrow at a point of the page, or takes the arrow away. */
+async function mark(send: Send, mouse: Point | undefined, { zoom, dense }: Scale): Promise<void> {
+  if (mouse === undefined) { await send('Overlay.hideHighlight'); return }
+  // WORKAROUND: Chrome multiplies what it is given by `dense` twice (crbug.com/437807128), so it is divided by it
+  // once here. To be removed when Chrome does it once; the contract test then misses the arrow on a dense screen.
+  await send('Overlay.highlightQuad', { quad: ARROW.flatMap(([right, down]) => [mouse.x * zoom + right, mouse.y * zoom + down].map(place => place / dense)), color: LINE, outlineColor: EDGE })
 }
 
 /** What is shown of one tab. */
@@ -153,11 +158,11 @@ interface Sign {
   readonly pictures: Set<{ script: object }>
   /** Whether it has a border now. It is not known when the page has moved on or has another size. */
   drawn: boolean | undefined
-  /** How far the page was zoomed when the border was drawn. Another zoom is another size. */
-  zoom: number
-  /** Where it has the disc now. It is not known when the border is not. */
+  /** The scale of the page when the border was drawn. Another zoom is another size. */
+  scale: Scale
+  /** Where it has the arrow now. It is not known when the border is not. */
   marked: Point | undefined
-  /** One thing after the other is done to the border and the disc. */
+  /** One thing after the other is done to the border and the arrow. */
   turn: Promise<void>
   /** The name and the colour that it was given last. */
   tag: string | undefined
@@ -181,7 +186,7 @@ export class Signs {
   #of(tab: Tab): Sign {
     const known = this.#signs.get(tab)
     if (known) return known
-    const sign: Sign = { hands: new Set(), lingers: undefined, pictures: new Set(), drawn: false, zoom: 1, marked: undefined, turn: Promise.resolve(), tag: undefined }
+    const sign: Sign = { hands: new Set(), lingers: undefined, pictures: new Set(), drawn: false, scale: { zoom: 1, dense: 1 }, marked: undefined, turn: Promise.resolve(), tag: undefined }
     this.#signs.set(tab, sign)
     return sign
   }
@@ -226,7 +231,7 @@ export class Signs {
   }
   /** The mouse is somewhere else in the page, or has left it. */
   pointed(tab: Tab): void { void this.#border(tab) }
-  /** Takes the border and the disc away for a picture, until the picture is said to be taken. */
+  /** Takes the border and the arrow away for a picture, until the picture is said to be taken. */
   async bare(tab: Tab, script: object): Promise<() => void> {
     const picture = { script }
     this.#of(tab).pictures.add(picture)
@@ -262,10 +267,10 @@ export class Signs {
       if (sessionId === undefined) return
       const send: Send = (method, params) => this.#protocol.send(method, params, sessionId)
       if (anew) {
-        if (wanted) sign.zoom = await draw(send); else await send('Overlay.hideHighlight')
+        if (wanted) sign.scale = await draw(send); else await send('Overlay.setShowHinge')
         sign.drawn = wanted
       }
-      await mark(send, mouse, sign.zoom)
+      await mark(send, mouse, sign.scale)
       sign.marked = mouse
       // A page that closes or moves on meanwhile has neither, and the next change draws them.
     }).catch(() => undefined)

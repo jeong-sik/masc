@@ -17,6 +17,9 @@ const FLAGS = [
   '--disable-features=CalculateNativeWinOcclusion,MacWebContentsOcclusion',
 ]
 
+/** Lets this process, over the pipe, load the extension that names the windows (signs.ts). */
+const NAMES = '--enable-unsafe-extension-debugging'
+
 function pipes(write: Writable, read: Readable): Protocol {
   let rest: Buffer[] = []
   const protocol = new Protocol(message => { write.write(JSON.stringify(message) + '\0') })
@@ -39,7 +42,7 @@ export interface Running { protocol: Protocol; process: ChildProcess; ended: Pro
 
 /** Starts the program on a profile folder, which keeps its sign-ins from one start to the next. The signal ends the program. */
 export async function startChromium(options: { program: string; profile: string; headless: boolean; signal: AbortSignal }): Promise<Running> {
-  const child = spawn(options.program, [...FLAGS, ...(options.headless ? ['--headless'] : []), `--user-data-dir=${options.profile}`],
+  const child = spawn(options.program, [...FLAGS, ...(options.headless ? ['--headless'] : [NAMES]), `--user-data-dir=${options.profile}`],
     { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'], signal: options.signal })
   const ended = new Promise<void>(resolve => { child.once('exit', () => resolve()); child.once('error', () => resolve()) })
   const failed = new Promise<never>((_, reject) => {

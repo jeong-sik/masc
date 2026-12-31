@@ -10,6 +10,8 @@ export const home = (folder: string) => ({
   folder, socket: join(folder, 's'), starting: join(folder, 'starting'), profile: join(folder, 'profile'), spaces: join(folder, 'task-spaces.json'),
   /** Where the SDK writes down the pages of a space and puts downloads. */
   ledger: join(folder, 'sdk'),
+  /** The extension that names the windows. */
+  extension: join(folder, 'extension'),
 })
 export type Home = ReturnType<typeof home>
 

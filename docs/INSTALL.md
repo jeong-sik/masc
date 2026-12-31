@@ -692,7 +692,8 @@ below; run it after setup, once a Keeper needs the tool.
   the account. A profile is open in one browser at a time: while
   the Keepers' browser runs, close it with `masc-browser quit` first. The next
   browser command starts it again with its pages. A Keeper is given ego lite while
-  that has a connection, and this browser otherwise. The browser goes on when the
+  that has a connection, and this browser otherwise. A window that a Keeper works in
+  has an orange border, and the Keeper's name at its tab. The browser goes on when the
   MASC server ends. An installed update reaches it at the next browser command, once
   no script runs in it and no person has one of its windows. A page that a Keeper
   left open for a person counts as one; `masc-browser quit` makes it so at once.

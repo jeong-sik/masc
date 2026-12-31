@@ -23,7 +23,12 @@ export function camel(called: string): string | undefined {
 }
 /** No code begins a name with a digit, so one that does has a word before it. */
 export const typeFor = (called: string): string => { const name = camel(called) ?? camel(`design ${called}`)!; return capped(name) }
-const capped = (name: string): string => name[0]!.toUpperCase() + name.slice(1)
+export const capped = (name: string): string => name[0]!.toUpperCase() + name.slice(1)
+/** What stands above a component in a language that has remarks between signs: what its author says of it. */
+export function remark(about: readonly string[], part: string): Code {
+  const [only = `\`${part}\` of the design.`, ...more] = about.flatMap(text => text.replaceAll('*/', '* /').split('\n').map(line => line.trim()))
+  return more.length ? ['/**', ...[only, ...more].map(line => ` * ${line}`.trimEnd()), ' */'] : [`/** ${only} */`]
+}
 /** Gives every name once, and a number to those that come again. Many disks take Loaf and loaf for one file. */
 export function naming(): (wanted: string) => string {
   const taken = new Set<string>()

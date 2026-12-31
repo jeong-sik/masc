@@ -5,7 +5,7 @@ import { type Across, isBare, type Node, type Size } from './screen.ts'
 export const isFill = (size: Size): size is Extract<Size, { is: 'fill' }> => size.is === 'fill'
 export const kidsOf = (node: Node): readonly Node[] => (node.is === 'row' || node.is === 'column' ? node.kids : node.is === 'grid' ? node.cells.map(cell => cell.node) : [])
 export const isEmpty = (node: Node): boolean => (node.is === 'row' || node.is === 'column' || node.is === 'grid') && !kidsOf(node).length
-const isPressed = ({ means }: Node): boolean => means.button === true || means.link !== undefined
+export const isPressed = ({ means }: Node): boolean => means.button === true || means.link !== undefined
 /** Where something stands at the beginning of what holds it. */
 export const begins = (at: Across): boolean => at === 'start' || at === 'stretch'
 

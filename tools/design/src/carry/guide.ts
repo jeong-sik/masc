@@ -125,6 +125,8 @@ export interface Told {
   readonly components: Components
   /** What each of them is called in React. */
   readonly called: ReadonlyMap<string, string>
+  /** What each part is called in the code for apps, where there is any. */
+  readonly apps: ReadonlyMap<string, string> | undefined
   readonly files: ReadonlySet<string>
   /** The families that it has fonts of, each with whether its rules level it. */
   readonly fonts: ReadonlyMap<string, boolean>
@@ -133,7 +135,7 @@ export interface Told {
   readonly lost: readonly Loss[]
 }
 
-export function guide({ name, version, decided, components, called, files, fonts, address, lost }: Told): string {
+export function guide({ name, version, decided, components, called, apps, files, fonts, address, lost }: Told): string {
   const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about, isPage = components.has(PAGE)
   const asComponents = [
     ...(isPage ? ['the page as a component of React 19'] : []),
@@ -153,6 +155,7 @@ export function guide({ name, version, decided, components, called, files, fonts
     ['pictures/', 'has the pictures.'],
     ['fonts/', `has the whole fonts, for words that the drawing did not have.${has('screen.json') ? ` An app takes those that end in ${code('.ttf')} or ${code('.otf')}, one for each weight.` : ''} The licence of a font goes wherever the font goes.`],
     ['Package.swift', `makes this folder a package for Xcode, and ${code('swift/')} has its code: the page as it is on a phone, in SwiftUI.`],
+    ['react-native/', 'has the page as it is on a phone, as a component of React Native.'],
     ['screen.json', 'says how that page is laid out, as rows and columns with their sizes, colours and fonts, and has each part of the design once, with what it takes. It is there for whoever writes the page for another toolkit.'],
     ['drawings/', isPage ? 'shows how it has to look.' : `has pictures of ${code('specimen.html')}.`],
     ['story.txt', 'tells where the design came from, and when somebody chose it or that nobody did.'],
@@ -162,7 +165,7 @@ export function guide({ name, version, decided, components, called, files, fonts
   return `${[
     `# ${name}`,
     `Version ${version}, for whoever builds with it next.${about ? ` ${prose(about)}` : ''}`,
-    ...beginning({ name, foundation: decided?.read.name, components, called, files, address }),
+    ...beginning({ name, foundation: decided?.read.name, components, called, apps, files, address }),
     ...(decided ? decisions(decided, isPage) : []),
     ...componentsIn(components, called, address),
     '## Files',

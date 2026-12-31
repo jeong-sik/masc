@@ -76,10 +76,11 @@ function roads(p: Paint, area: Garland, peak: number) {
     { way: stepsAlong([...branch, { x: seatOf(place, area.heading), y: place.centre.y }], 4), traffic: trafficOf(flow, [place]), bright: lit(place), size: wide(place.stop.receiver.delivered ?? 0) },
   ])
   c.save()
-  for (const [more, surface] of [[6, ink], [4, '#ac7943'], [0, colour]] as const) for (const { way, bright, size } of parts) {
+  for (const [more, surface] of [[6, ink], [4, '#ac7943'], [0, colour]] as const) for (const { way, traffic, bright, size } of parts) {
     c.globalAlpha = bright ? 1 : 0.32
     const s = size + more
-    for (const { x, y } of way) fill(c, 2 * Math.round((x - s / 2) / 2), 2 * Math.round((y - s / 2) / 2), s, s, surface)
+    // A road that nobody could read is washed away in places.
+    for (const [i, { x, y }] of way.entries()) if (traffic !== 'broken' || i % 8 < 4) fill(c, 2 * Math.round((x - s / 2) / 2), 2 * Math.round((y - s / 2) / 2), s, s, surface)
   }
   // Footprints, where somebody came.
   for (const { way, traffic, bright } of parts) if (traffic === 'full') {

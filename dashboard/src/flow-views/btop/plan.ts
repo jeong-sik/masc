@@ -106,7 +106,7 @@ function sourcesOf(column: FlowColumn, seats: readonly Seat[], reach: Plan['reac
       const to = seat.get(keeper), personal = directKeeper(end) === keeper
       if (to === undefined) return []
       const shows: Shows = !flow.on || (chip && delivered !== 0) || (many && (chip || to.kind === 'bed')) ? 'nothing' : delivered === 0 ? 'dots' : 'light'
-      return [{ end: end.key, goal: goalFor(to, flow.id), count: personal ? delivered : null, shows,
+      return [{ end: end.key, goal: goalFor(to, flow.id), count: personal ? delivered : null, shows, unread: delivered === null,
         waiting: personal ? waiting?.count ?? 0 : 0, taken: personal && waiting?.takenBy?.includes(keeper) === true, lost: lost !== null }]
     }))
     return { flow: flow.id, tint: flow.tint, x: columnRight + 10, y: place.y + place.h / 2, tall: chip ? 0 : place.h, ends }

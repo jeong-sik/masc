@@ -133,7 +133,7 @@ let test_a_secret_is_hidden_where_it_is_written () =
     (fun (where, text, expected) ->
       let text = String.concat "\n" text ^ "\n" in
       (match Toml_line_editor.readable_lines text with
-       | Ok (_ : string list) -> ()
+       | Ok (_ : string list * bool) -> ()
        | Error refusal ->
          Alcotest.failf "%s: %s" where (Toml_line_editor.refusal_message refusal));
       Alcotest.(check (list string))

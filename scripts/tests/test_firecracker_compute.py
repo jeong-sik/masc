@@ -1167,6 +1167,7 @@ class WorkspaceTest(unittest.TestCase):
             until(lambda: self.capacity() == (2, 1024))
 
     def test_a_pool_command_sets_the_switch_and_a_check_leaves_it(self):
+        self.guest()
         switched = mock.Mock()
         specs = workspace_ssh.policy(
             {"workspace_pool": {"profile": "small", "work_size": "2g", "idle_sec": 30}}, self.jobs.profiles)

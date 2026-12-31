@@ -11,6 +11,7 @@ from ipaddress import IPv4Address
 import logging
 from pathlib import Path
 import re
+import resource
 import secrets
 import socket
 import socketserver
@@ -23,10 +24,14 @@ from fc_store import private
 HEAD_BYTES = 8192
 HEAD_SECONDS = 10
 CONNECT_SECONDS = 15
-# One supervisor process serves every guest, and a guest runs code nobody has
-# read. Its threads and descriptors are what an unbounded guest would use up.
-MAX_CONNECTIONS = 128
 _REQUEST = re.compile(rb"CONNECT ([A-Za-z0-9.-]{1,253}):([0-9]{1,5}) HTTP/1\.[01]")
+
+
+def connection_limit() -> int:
+    """One process serves every guest, and a guest runs code nobody has read. Its connections may take
+    half of the files that process may open, two for each connection. The other half runs the pool."""
+    files, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+    return files // 2 // 2
 
 
 class Refused(Exception):
@@ -176,12 +181,13 @@ class Internet(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         self.online = False
         self.tunnels: set[Tunnel] = set()
         self.owners: dict[bytes, str] = {}
-        self.slots = BoundedSemaphore(MAX_CONNECTIONS)
+        self.limit = connection_limit()
+        self.slots = BoundedSemaphore(self.limit)
         super().__init__(str(self.path), Request)
 
     def process_request(self, request, client_address):
         if not self.slots.acquire(blocking=False):
-            logging.warning("Workspace internet has %d connections open, closing a new one", MAX_CONNECTIONS)
+            logging.warning("Workspace internet has %d connections open, closing a new one", self.limit)
             self.shutdown_request(request)
             return
         try:

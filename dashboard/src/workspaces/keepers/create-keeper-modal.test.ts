@@ -376,9 +376,9 @@ describe('Keeper creation asks where its commands run', () => {
       const pick = view.getByRole('combobox', { name: '원격 SSH 연결' }) as HTMLSelectElement
       expect(pick.value).toBe('')
       fireEvent.change(pick, { target: { value: 'build' } })
-      expect(view.getByText(/게스트에서 인터넷에 연결할 수 없습니다/)).toBeTruthy()
+      expect(view.getByText(/‘VM 인터넷’ 설정을 따릅니다/)).toBeTruthy()
       fireEvent.change(pick, { target: { value: 'lab' } })
-      expect(view.queryByText(/게스트에서 인터넷에 연결할 수 없습니다/)).toBeNull()
+      expect(view.queryByText(/‘VM 인터넷’ 설정을 따릅니다/)).toBeNull()
     } else {
       fireEvent.input(view.getByLabelText('원격 SSH 연결'), { target: { value: 'lab' } })
     }

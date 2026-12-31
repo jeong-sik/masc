@@ -386,43 +386,47 @@ test('a site sees the browser that the person signed in with', async t => {
   assert.deepEqual(looks.get('keeper'), looks.get('person'))
 })
 
-test('a border marks the page that a script works in, and is in no picture that the script takes', async t => {
+test('a border marks the page that a script works in and a disc its mouse, and neither is in a picture that the script takes', async t => {
   if (!browser.own || !browser.shown) { t.skip('looks at the window of a Keeper'); return }
   const seen = await visit('/next', async (page, at) => {
-    /** The sides of a picture that have the colour of the border. */
-    const sides = (data: unknown) => page.evaluate(`(async () => {
+    const places = { mouse: [200, 150], before: [400, 260] }
+    /** What a picture has of the signs: the sides with the colour of the border, and the places of the mouse that are tinted with it. */
+    const signs = (data: unknown) => page.evaluate(`(async () => {
       const image = new Image()
       image.src = 'data:image/png;base64,${String(data)}'
       await image.decode()
       const { width, height } = image, look = new OffscreenCanvas(width, height).getContext('2d')
       look.drawImage(image, 0, 0)
       const marked = (...part) => { const { data } = look.getImageData(...part); for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] > 80 && data[i + 1] < 180 && data[i + 2] < 90) return true; return false }
+      const tinted = ([x, y]) => { const [red, , blue] = look.getImageData(Math.round(x * width / innerWidth), Math.round(y * width / innerWidth), 1, 1).data; return red > 200 && blue < 200 }
       const x = Math.floor(width / 2), y = Math.floor(height / 2)
-      return Object.entries({ left: [0, y, 8, 1], right: [width - 8, y, 8, 1], top: [x, 0, 1, 8], bottom: [x, height - 8, 1, 8] }).filter(([, part]) => marked(...part)).map(([side]) => side).join(' ')
+      return [...Object.entries({ left: [0, y, 8, 1], right: [width - 8, y, 8, 1], top: [x, 0, 1, 8], bottom: [x, height - 8, 1, 8] }).filter(([, part]) => marked(...part)),
+        ...Object.entries(${JSON.stringify(places)}).filter(([, place]) => tinted(place))].map(([sign]) => sign).join(' ')
     })()`)
-    /** What the window shows, which is not what a picture of the script shows: waits for all four sides, and says the last it saw. */
+    /** What the window shows, which is not what a picture of the script shows: waits for all four sides and the mouse, and says the last it saw. */
     const window = async () => {
       let last: unknown = 'no frame'
       await page.events()
       await page.cdp('Page.startScreencast', { format: 'png' })
-      for (let tries = 0; tries < 60 && last !== 'left right top bottom'; tries++) {
+      for (let tries = 0; tries < 60 && last !== 'left right top bottom mouse'; tries++) {
         await new Promise(resolve => { setTimeout(resolve, 100) })
         for (const { method, params } of await page.events() as { method: string; params: { data: string; sessionId: number } }[]) if (method === 'Page.screencastFrame') {
-          last = await sides(params.data)
+          last = await signs(params.data)
           await page.cdp('Page.screencastFrameAck', { sessionId: params.sessionId })
         }
       }
       await page.cdp('Page.stopScreencast')
       return last
     }
-    const picture = async () => sides((await page.cdp('Page.captureScreenshot', { format: 'png' }) as { data: string }).data)
+    const picture = async () => signs((await page.cdp('Page.captureScreenshot', { format: 'png' }) as { data: string }).data)
+    for (const [x, y] of [places.before, places.mouse] as [number, number][]) await page.mouse.move(x, y)
     const first = await window(), taken = await picture(), after = await window()
     await page.goto(`${at}/arrived`)
     const moved = await window()
     await page.cdp('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: 2, mobile: false })
     return { first, taken, after, moved, dense: await window(), takenDense: await picture() }
   }, pages.at)
-  const all = 'left right top bottom'
+  const all = 'left right top bottom mouse'
   assert.deepEqual(seen, { first: all, taken: '', after: all, moved: all, dense: all, takenDense: '' })
 })
 

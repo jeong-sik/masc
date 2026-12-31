@@ -48,6 +48,18 @@ let dive_sandbox (m : Model.t) keeper =
   let zoomed = not (Pane_layout.detail_visible { there with nav }) in
   Nav_jump.jump_to_workspace ~pane_index:1 ~zoomed ~return_from:m there Nav.Infra
 
+let fallback_workspace_repo_id (m : Model.t) =
+  match m.server_identity.workspace with
+  | None -> None
+  | Some ws ->
+      let name = Filename.basename ws.base_path in
+      let id =
+        if String.equal name "" || String.equal name "/" || String.equal name "."
+        then "workspace"
+        else name
+      in
+      Some id
+
 let scope_for_repository (m : Model.t) repository_id =
   let trimmed = String.trim repository_id in
   if String.equal trimmed "" then Wire_infra.Ws_project
@@ -59,7 +71,11 @@ let scope_for_repository (m : Model.t) repository_id =
                 (fun (r : Wire_infra.repository) -> String.equal r.id trimmed)
                 repos.repositories) ->
         Wire_infra.Ws_project
-    | Some _ | None -> Wire_infra.Ws_repo trimmed
+    | Some _ -> Wire_infra.Ws_repo trimmed
+    | None ->
+        if Option.equal String.equal (fallback_workspace_repo_id m) (Some trimmed)
+        then Wire_infra.Ws_project
+        else Wire_infra.Ws_repo trimmed
 
 let dive_code_location (m : Model.t) ~repository_id ~path ~line =
   let scope = scope_for_repository m repository_id in

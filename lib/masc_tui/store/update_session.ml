@@ -307,6 +307,10 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       m.personal_keepers
     else Personal_keepers_store.purge m.personal_keepers
   in
+  let global_search =
+    if Rbac.is_allowed session Rbac.Workspace_read then m.global_search
+    else Global_search_store.reset m.global_search
+  in
   let next =
     {
       m with
@@ -325,6 +329,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       work;
       account;
       personal_keepers;
+      global_search;
     }
   in
   if Rbac.can_admin session then next
@@ -431,6 +436,7 @@ let purge_session_scoped_state (m : Model.t) : Model.t =
     knowledge;
     account;
     personal_keepers;
+    global_search = Global_search_store.reset m.global_search;
     ask_drafts = Model.Ask_draft_map.empty;
     (* The next person may hold the same permission, and the address, the code
        and the output are of the login that the last one started. *)
@@ -601,6 +607,7 @@ let finish_auth_transition ~server_starting ~now ~(next_session : Rbac.auth_sess
         personal_keepers =
           (if changed then Personal_keepers_store.purge m.personal_keepers
            else m.personal_keepers);
+        global_search = Global_search_store.reset m.global_search;
       }
     in
     let base =

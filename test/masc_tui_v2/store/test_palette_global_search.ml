@@ -760,6 +760,293 @@ let test_hit_selection_navigates_all_seven_destinations () =
           ~path:"lib/ide_memo/ide_memo.ml" ())
        memo_cmds)
 
+(* ------------------------------------------------------------------------- *)
+(* 6. Default single-repo fallback basename -> Ws_project when unloaded      *)
+(* ------------------------------------------------------------------------- *)
+
+let test_unloaded_repositories_default_workspace_fallback_uses_ws_project () =
+  let mk_with_ws ~base_path =
+    let m0 = base_model () in
+    let ws : Wire_common.workspace_identity =
+      {
+        instance_id = Some "srv-1";
+        base_path;
+        masc_root = Filename.concat base_path ".masc";
+        workspace_sha256 = None;
+      }
+    in
+    {
+      m0 with
+      server_identity = { m0.server_identity with workspace = Some ws };
+    }
+  in
+  let settle_file_and_memo ~base_path ~repository_id ~file_path ~memo_path =
+    let m0 = mk_with_ws ~base_path in
+    let m_open, _ = step ~now:t0 m0 (Msg.Key_event (char_key ~ctrl:true "k")) in
+    let m_typed, _ = step ~now:t0 m_open (Msg.Paste_text "needle") in
+    let t1 = Clock.Mono.after_ms t0 200 in
+    let m_sent, cmds = tick ~now:t1 m_typed in
+    let epoch, scope, query, _, gen =
+      match global_search_cmds cmds with
+      | [ x ] -> x
+      | [] | _ :: _ :: _ -> Alcotest.fail "expected search cmd"
+    in
+    let res =
+      make_result ~query
+        ~buckets:
+          [
+            {
+              scope = Wire_global_search.Scope_files;
+              status = Wire_global_search.Bucket_ok;
+              hit_count = 1;
+              truncated = false;
+              searched_root_count = 1;
+              unsearched_sandbox_count = 0;
+              hits =
+                [
+                  Wire_global_search.Hit_file
+                    {
+                      repository_id;
+                      repository_name = repository_id;
+                      path = file_path;
+                      matched_line = Some 18;
+                      snippet = "let needle = 1";
+                      match_kind = Wire_global_search.Match_content;
+                    };
+                ];
+            };
+            {
+              scope = Wire_global_search.Scope_memos;
+              status = Wire_global_search.Bucket_ok;
+              hit_count = 1;
+              truncated = false;
+              searched_root_count = 1;
+              unsearched_sandbox_count = 0;
+              hits =
+                [
+                  Wire_global_search.Hit_memo
+                    {
+                      repository_id;
+                      repository_name = repository_id;
+                      path = memo_path;
+                      memo_line = 9;
+                      author = "alice";
+                      kind = Wire_global_search.Memo_comment;
+                      text = "needle memo";
+                    };
+                ];
+            };
+          ]
+        ()
+    in
+    let m_ready, _ =
+      step ~now:t1 m_sent
+        (Msg.Http_reply
+           {
+             epoch;
+             reply =
+               Msg.Reply_global_search
+                 { scope; query; generation = gen; result = Ok res };
+           })
+    in
+    let pick badge =
+      let entries = Palette_search.palette_entries m_ready in
+      let idx =
+        match
+          List.find_index
+            (fun (e : Palette_search.palette_entry) ->
+              Palette_search.equal_palette_section e.section
+                Palette_search.Pal_sec_global_search
+              && String.equal e.badge badge)
+            entries
+        with
+        | Some i -> i
+        | None -> Alcotest.fail ("missing badge " ^ badge)
+      in
+      let m_sel = Palette_search.pin_current_selection ~selected:idx m_ready in
+      step ~now:t1 m_sel (Msg.Key_event (mk_key Keymap.Input.Enter))
+    in
+    (pick "FILE", pick "MEMO")
+  in
+  (* Single-repo checkout '/Users/dev/masc' with unloaded m.infra.repositories ->
+     repository_id="masc" MUST map to Ws_project (not Ws_repo "masc" 404). *)
+  let (m_file, file_cmds), (m_memo, memo_cmds) =
+    settle_file_and_memo ~base_path:"/Users/dev/masc" ~repository_id:"masc"
+      ~file_path:"lib/search/global_search.ml" ~memo_path:"lib/ide_memo/ide_memo.ml"
+  in
+  Alcotest.(check bool) "unloaded repos + workspace basename FILE -> Ws_project" true
+    (Wire_infra.equal_workspace_scope m_file.infra.code.scope Wire_infra.Ws_project);
+  Alcotest.(check bool) "FILE fetches Ws_project workspace file path" true
+    (has_get_path
+       (Wire_infra.workspace_file_path ~scope:Wire_infra.Ws_project
+          ~path:"lib/search/global_search.ml" ())
+       file_cmds);
+  Alcotest.(check bool) "unloaded repos + workspace basename MEMO -> Ws_project" true
+    (Wire_infra.equal_workspace_scope m_memo.infra.code.scope Wire_infra.Ws_project);
+  Alcotest.(check bool) "MEMO fetches Ws_project workspace file path" true
+    (has_get_path
+       (Wire_infra.workspace_file_path ~scope:Wire_infra.Ws_project
+          ~path:"lib/ide_memo/ide_memo.ml" ())
+       memo_cmds);
+  (* Root '/' workspace falls back to repository_id="workspace" -> Ws_project *)
+  let (m_root_file, _), _ =
+    settle_file_and_memo ~base_path:"/" ~repository_id:"workspace"
+      ~file_path:"README.md" ~memo_path:"README.md"
+  in
+  Alcotest.(check bool) "root '/' fallback id 'workspace' -> Ws_project" true
+    (Wire_infra.equal_workspace_scope m_root_file.infra.code.scope Wire_infra.Ws_project);
+  (* Distinct repository_id != workspace basename stays Ws_repo *)
+  let (m_subrepo_file, _), _ =
+    settle_file_and_memo ~base_path:"/Users/dev/masc" ~repository_id:"repo-sub"
+      ~file_path:"src/main.ml" ~memo_path:"src/main.ml"
+  in
+  Alcotest.(check bool) "distinct repo_id keeps Ws_repo" true
+    (Wire_infra.equal_workspace_scope m_subrepo_file.infra.code.scope
+       (Wire_infra.Ws_repo "repo-sub"))
+
+(* ------------------------------------------------------------------------- *)
+(* 7. RBAC demotion & identity switch purge settled global_search state      *)
+(* ------------------------------------------------------------------------- *)
+
+let test_rbac_demotion_and_identity_switch_purge_global_search () =
+  let m0 = base_model ~auth_session:Rbac.admin_session ~lang:Say.Lang_ko () in
+  let m_open, _ = step ~now:t0 m0 (Msg.Key_event (char_key ~ctrl:true "k")) in
+  let m_typed, _ = step ~now:t0 m_open (Msg.Paste_text ":file secret") in
+  let t1 = Clock.Mono.after_ms t0 200 in
+  let m_sent, cmds = tick ~now:t1 m_typed in
+  let epoch, scope, query, _, gen =
+    match global_search_cmds cmds with
+    | [ x ] -> x
+    | [] | _ :: _ :: _ -> Alcotest.fail "expected :file search cmd"
+  in
+  let sensitive_res =
+    make_result ~query
+      ~buckets:
+        [
+          {
+            scope = Wire_global_search.Scope_files;
+            status = Wire_global_search.Bucket_unsearched;
+            hit_count = 1;
+            truncated = false;
+            searched_root_count = 1;
+            unsearched_sandbox_count = 1;
+            hits =
+              [
+                Wire_global_search.Hit_file
+                  {
+                    repository_id = "repo-main";
+                    repository_name = "MASC";
+                    path = "lib/private_secret.ml";
+                    matched_line = Some 7;
+                    snippet = "let secret_note = 1";
+                    match_kind = Wire_global_search.Match_content;
+                  };
+              ];
+          };
+        ]
+      ~unsearched_sandboxes:
+        [
+          {
+            keeper = "alice-private-keeper";
+            backend = Wire_global_search.Sandbox_micro_vm;
+            reason = Wire_global_search.Skip_stopped_vm_not_booted;
+            message = "MicroVM sandbox not searched";
+          };
+        ]
+      ()
+  in
+  let m_settled, _ =
+    step ~now:t1 m_sent
+      (Msg.Http_reply
+         {
+           epoch;
+           reply =
+             Msg.Reply_global_search
+               { scope; query; generation = gen; result = Ok sensitive_res };
+         })
+  in
+  let has_global_entry m =
+    List.exists
+      (fun (e : Palette_search.palette_entry) ->
+        Palette_search.equal_palette_section e.section
+          Palette_search.Pal_sec_global_search)
+      (Palette_search.palette_entries m)
+  in
+  Alcotest.(check bool) "admin sees settled file hit before transition" true
+    (has_global_entry m_settled);
+  Alcotest.(check bool) "admin sees private sandbox notice before transition" true
+    (List.exists
+       (fun (_, text) -> Text_util.contains_ci ~needle:"alice-private-keeper" text)
+       (notice_texts m_settled));
+  (* 7a. Demotion to Player purges settled hits & notices even with Palette open *)
+  let m_player, _ =
+    Update_session.apply_auth_session_transition ~now:t1
+      ~next_session:Rbac.player_session m_settled
+  in
+  Alcotest.(check bool) "Player demotion clears active_settled" true
+    (Option.is_none (Global_search_store.active_settled m_player.global_search));
+  Alcotest.(check bool) "Player demotion hides all global search entries" false
+    (has_global_entry m_player);
+  Alcotest.(check int) "Player demotion hides all global search notices" 0
+    (List.length (notice_texts m_player));
+  (* 7b. Defense-in-depth render gate: even unpurged global_search never renders for Player *)
+  let m_player_unpurged = { m_settled with auth_session = Rbac.player_session } in
+  Alcotest.(check bool) "render gate blocks global search entries for Player" false
+    (has_global_entry m_player_unpurged);
+  Alcotest.(check int) "render gate blocks notices & sandbox names for Player" 0
+    (List.length (notice_texts m_player_unpurged));
+  (* 7c. Identity switch to another Admin purges prior user's Direct/sandbox results *)
+  let other_admin =
+    Rbac.Signed_in
+      {
+        principal = { kind = Rbac.Human; id = "other-admin" };
+        role = Rbac.Admin;
+        binding = { kind = Rbac.Session; id = "sess-other-admin" };
+        auth_methods = Rbac.default_auth_methods;
+      }
+  in
+  let m_switched, _ =
+    Update_session.apply_auth_session_transition ~now:t1
+      ~next_session:other_admin m_settled
+  in
+  Alcotest.(check bool) "identity switch clears prior user's active_settled" true
+    (Option.is_none (Global_search_store.active_settled m_switched.global_search));
+  Alcotest.(check bool) "identity switch hides prior user's global search entries" false
+    (has_global_entry m_switched);
+  Alcotest.(check bool) "identity switch hides prior user's private sandbox name" false
+    (List.exists
+       (fun (_, text) -> Text_util.contains_ci ~needle:"alice-private-keeper" text)
+       (notice_texts m_switched));
+  (* 7d. Same-person demotion (Admin -> Worker, changed=false, demoted=true) also clears *)
+  let same_person_worker =
+    Rbac.Signed_in
+      {
+        principal = { kind = Rbac.Human; id = "operator-admin" };
+        role = Rbac.Worker;
+        binding = { kind = Rbac.Session; id = "ses-admin" };
+        auth_methods = Rbac.default_auth_methods;
+      }
+  in
+  let m_worker, _ =
+    Update_session.apply_auth_session_transition ~now:t1
+      ~next_session:same_person_worker m_settled
+  in
+  Alcotest.(check bool) "same-person Admin -> Worker demotion clears settled results" true
+    (Option.is_none (Global_search_store.active_settled m_worker.global_search));
+  (* Late reply from pre-transition epoch/generation is dropped *)
+  let m_after_late, _ =
+    step ~now:t1 m_switched
+      (Msg.Http_reply
+         {
+           epoch;
+           reply =
+             Msg.Reply_global_search
+               { scope; query; generation = gen; result = Ok sensitive_res };
+         })
+  in
+  Alcotest.(check bool) "late pre-switch reply cannot repopulate global_search" true
+    (Option.is_none (Global_search_store.active_settled m_after_late.global_search))
+
 let () =
   Alcotest.run "palette_global_search"
     [
@@ -775,5 +1062,9 @@ let () =
             `Quick test_honest_unsearched_sandbox_and_degraded_rendering;
           Alcotest.test_case "hit selection dispatches exact navigation for all 7 hit types"
             `Quick test_hit_selection_navigates_all_seven_destinations;
+          Alcotest.test_case "unloaded repositories default workspace basename maps to Ws_project"
+            `Quick test_unloaded_repositories_default_workspace_fallback_uses_ws_project;
+          Alcotest.test_case "RBAC demotion and identity switch purge settled global_search state"
+            `Quick test_rbac_demotion_and_identity_switch_purge_global_search;
         ] );
     ]

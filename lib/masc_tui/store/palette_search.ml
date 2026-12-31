@@ -327,15 +327,17 @@ let global_search_hit_entry (hit : Wire_global_search.hit) : palette_entry =
       }
 
 let server_global_search_entries ~skip_ids (m : Model.t) =
-  match Global_search_store.active_settled m.global_search with
-  | Some { outcome = Global_search_store.Settled_ok res; _ } ->
-      res.buckets
-      |> List.concat_map (fun (b : Wire_global_search.bucket) -> b.hits)
-      |> List.filter_map (fun hit ->
-             let entry = global_search_hit_entry hit in
-             if Model.String_set.mem (entry_id entry) skip_ids then None
-             else Some entry)
-  | Some { outcome = Global_search_store.Settled_error _; _ } | None -> []
+  if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then []
+  else
+    match Global_search_store.active_settled m.global_search with
+    | Some { outcome = Global_search_store.Settled_ok res; _ } ->
+        res.buckets
+        |> List.concat_map (fun (b : Wire_global_search.bucket) -> b.hits)
+        |> List.filter_map (fun hit ->
+               let entry = global_search_hit_entry hit in
+               if Model.String_set.mem (entry_id entry) skip_ids then None
+               else Some entry)
+    | Some { outcome = Global_search_store.Settled_error _; _ } | None -> []
 
 let is_scoped_server_input = function
   | Global_search_store.Input_awaiting_term _
@@ -893,6 +895,8 @@ let format_sandbox_names ~lang (sandboxes : Wire_global_search.unsearched_sandbo
   if extra > 0 then Printf.sprintf "%s +%d" base extra else base
 
 let global_search_notice_rows (m : Model.t) : command_row list =
+  if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then []
+  else
   let lang = m.lang in
   let parsed = Global_search_store.parse_input m.palette.query in
   match parsed with

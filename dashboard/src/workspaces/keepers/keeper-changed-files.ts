@@ -288,7 +288,7 @@ export function ChangedFilesPanel(props: {
           <span className="kp-changed-name">${path === '' ? '맨 위 폴더' : path.slice(path.lastIndexOf('/') + 1)}</span>
           <${FolderHead} head=${head} />
         </span>
-        ${workedAtMs !== null && html`<${TimeAgo} timestamp=${workedAtMs} class="kp-changed-worked" />`}
+        ${workedAtMs !== null && html`<${TimeAgo} timestamp=${workedAtMs} what="마지막 Git 작업" class="kp-changed-worked" />`}
       </button>
       ${isOpen(path) && html`
         <div className="kp-changed-inside">

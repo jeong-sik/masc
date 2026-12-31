@@ -25,6 +25,7 @@ import { checkKeeperPrompt } from './keeper-prompt-reading.mjs'
 import { checkKeeperServices } from './keeper-services.mjs'
 import { checkStepRuns } from './keeper-step-run.mjs'
 import { checkModelAccounts } from './model-accounts.mjs'
+import { takeReadmePictures } from './readme-pictures.mjs'
 import { checkDesignBoard } from './theme-design-board.mjs'
 import { checkDesignByHand } from './theme-design-by-hand.mjs'
 import { checkDesignFlow, checkFlowExample } from './theme-design-flow.mjs'
@@ -182,7 +183,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
   const size = mobile ? 'phone' : 'desktop'
   const label = [engine.name(), size, journey].join(' ')
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 }
-  const deviceScaleFactor = journey === 'design-near-twice' ? 2 : 1
+  const deviceScaleFactor = journey === 'design-near-twice' ? 2 : journey === 'readme' ? (mobile ? 2 : 1.5) : 1
   // Firefox takes the touch viewport directly, without mobile meta-viewport emulation.
   const context = await browser.newContext({ viewport, screen: viewport, hasTouch: mobile, isMobile: mobile && engine !== firefox,
     deviceScaleFactor,
@@ -233,6 +234,7 @@ async function scenario(origin, mobile, journey, { route, sheets, example } = {}
     }
     if (journey === 'runtime-cache') return await checkRuntimeCache({ page, origin, size, capture })
     if (journey === 'model-accounts') return await checkModelAccounts({ page, origin, size, capture })
+    if (journey === 'readme') return await takeReadmePictures({ page, origin, size, capture, directory })
     if (journey === 'keeper-prompt') return await checkKeeperPrompt({ page, origin, size, capture, notify: fixtures.notifyDataset })
     if (journey === 'approval-notice') return await checkApprovalNotice({ page, origin, size, capture })
     if (journey === 'palette-studio') return await checkStudioPalettes({ page, origin, size, capture, notify: fixtures.notifyDataset })
@@ -533,6 +535,7 @@ try {
   if (names.includes('skill-marketplaces')) journeys.push('skill-marketplaces')
   if (names.includes('webhook-conditions')) journeys.push('webhook-conditions')
   if (names.includes('goal-measurement')) journeys.push('goal-measurement')
+  if (names.includes('readme')) journeys.push('readme')
   assert.deepEqual(names.filter(name => !journeys.includes(name)), [],
     'Unknown journeys. Choose from ' + journeys.join(' '))
   const chosen = new Set(names.flatMap(name => [name, ...(sources[name] ?? [])]))

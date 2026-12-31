@@ -1038,14 +1038,22 @@ let discover_host_fs_inventory ~reader =
 let git_grep_scan_matches = 1_000
 let git_memo_grep_max_matches = 2_000
 
-let choose_anchor_token query =
-  match String_util.query_tokens query with
-  | [] -> query
-  | first :: rest ->
-    List.fold_left
-      (fun best tok ->
-        if String.length tok > String.length best then tok else best)
-      first rest
+let query_grep_patterns query =
+  let seen = Hashtbl.create 8 in
+  let tokens =
+    List.filter
+      (fun tok ->
+        let key = String.lowercase_ascii tok in
+        if Hashtbl.mem seen key
+        then false
+        else (
+          Hashtbl.add seen key ();
+          true))
+      (String_util.query_tokens query)
+  in
+  match tokens with
+  | [] -> [ query ]
+  | _ -> tokens
 ;;
 
 let root_prefix_of root =
@@ -1481,10 +1489,10 @@ let search_host_checkouts ~mode ~inventory ~limits ~query ~limit ~now ~deadline 
          if not ls_failed
          then (
            let grep_timeout = remaining_checkout_timeout budget.cb_deadline in
-           let anchor = choose_anchor_token query in
+           let patterns = query_grep_patterns query in
            match
-             Repo_git.grep_at_bounded ~timeout_sec:grep_timeout ~local_path:root
-               ~pathspec:"" ~pattern:anchor ~ignore_case:true
+             Repo_git.grep_all_at_bounded ~timeout_sec:grep_timeout ~local_path:root
+               ~pathspec:"" ~patterns ~ignore_case:true
                ~max_matches:git_grep_scan_matches ()
            with
            | Ok found ->

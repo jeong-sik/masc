@@ -1200,14 +1200,19 @@ let grep_scope_args = function
   | Tracked -> []
   | Untracked_not_ignored -> [ "--untracked"; "--exclude-standard" ]
 
-let grep_in_scope ~timeout_sec ~local_path ~pathspec ~pattern ~ignore_case ~max_matches scope =
+let rec grep_and_pattern_args = function
+  | [] -> []
+  | [ pattern ] -> [ "-e"; pattern ]
+  | pattern :: rest -> "-e" :: pattern :: "--and" :: grep_and_pattern_args rest
+
+let grep_in_scope ~timeout_sec ~local_path ~pathspec ~patterns ~ignore_case ~max_matches scope =
   let args =
     [ "--no-optional-locks"; "--literal-pathspecs"; "grep"; "-n"; "-I"; "-z"
     ; "-F"; "--no-color" ]
     @ grep_scope_args scope
     @ [ "-m"; string_of_int grep_max_matches_per_file ]
     @ (if ignore_case then [ "-i" ] else [])
-    @ [ "-e"; pattern ]
+    @ grep_and_pattern_args patterns
     @ (if String.equal pathspec "" then [] else [ "--"; pathspec ])
   in
   let status, stdout, stderr =
@@ -1247,6 +1252,47 @@ let join_grep_results ~max_matches (tracked : grep_result) (untracked : grep_res
       tracked.gr_truncated || untracked.gr_truncated || List.length joined > max_matches
   }
 
+let grep_all_at_bounded
+    ?(timeout_sec = inspection_timeout_sec)
+    ~local_path
+    ~pathspec
+    ~patterns
+    ~ignore_case
+    ~max_matches
+    ()
+  =
+  if patterns = [] || List.exists (String.equal "") patterns then
+    Stdlib.Error (Read_failed "git grep needs non-empty patterns")
+  else
+    let started_at = Mtime_clock.now () in
+    let remaining_sec () =
+      let elapsed =
+        Mtime.Span.to_float_ns (Mtime.span started_at (Mtime_clock.now ())) /. 1e9
+      in
+      timeout_sec -. elapsed
+    in
+    let first_timeout = remaining_sec () in
+    if Float.compare first_timeout 0.0 <= 0 then
+      Stdlib.Error (Read_timed_out "git grep time budget exhausted before scanning tracked files")
+    else
+      match
+        grep_in_scope ~timeout_sec:first_timeout ~local_path ~pathspec ~patterns
+          ~ignore_case ~max_matches Tracked
+      with
+      | Stdlib.Error _ as failure -> failure
+      | Stdlib.Ok tracked ->
+          let second_timeout = remaining_sec () in
+          if Float.compare second_timeout 0.0 <= 0 then
+            Stdlib.Error (Read_timed_out "git grep time budget exhausted before scanning untracked files")
+          else
+            (match
+               grep_in_scope ~timeout_sec:second_timeout ~local_path ~pathspec ~patterns
+                 ~ignore_case ~max_matches Untracked_not_ignored
+             with
+             | Stdlib.Error _ as failure -> failure
+             | Stdlib.Ok untracked ->
+                 Stdlib.Ok (join_grep_results ~max_matches tracked untracked))
+
 let grep_at_bounded
     ?(timeout_sec = inspection_timeout_sec)
     ~local_path
@@ -1258,13 +1304,8 @@ let grep_at_bounded
   =
   if String.equal pattern "" then Stdlib.Error (Read_failed "git grep needs a non-empty pattern")
   else
-    let search = grep_in_scope ~timeout_sec ~local_path ~pathspec ~pattern ~ignore_case ~max_matches in
-    match search Tracked with
-    | Stdlib.Error _ as failure -> failure
-    | Stdlib.Ok tracked ->
-        (match search Untracked_not_ignored with
-         | Stdlib.Error _ as failure -> failure
-         | Stdlib.Ok untracked -> Stdlib.Ok (join_grep_results ~max_matches tracked untracked))
+    grep_all_at_bounded ~timeout_sec ~local_path ~pathspec ~patterns:[ pattern ]
+      ~ignore_case ~max_matches ()
 
 let grep_at
     ?(timeout_sec = inspection_timeout_sec)

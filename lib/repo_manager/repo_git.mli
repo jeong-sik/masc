@@ -402,6 +402,21 @@ val join_grep_results : max_matches:int -> grep_result -> grep_result -> grep_re
     each path and line, in path then line order, at most [max_matches], and
     truncated when either run was or the join passed [max_matches]. *)
 
+val grep_all_at_bounded :
+  ?timeout_sec:float ->
+  local_path:string ->
+  pathspec:string ->
+  patterns:string list ->
+  ignore_case:bool ->
+  max_matches:int ->
+  unit ->
+  (grep_result, bounded_read_error) result
+(** Like {!grep_at_bounded}, matching only lines that contain every literal
+    fixed string in [patterns] (passed to [git grep] as
+    [-e p1 --and -e p2 ...]). Both the tracked and non-ignored untracked scans
+    share the single [timeout_sec] budget. Returns [Error (Read_failed _)] when
+    [patterns] is empty or contains [""]. *)
+
 val grep_at_bounded :
   ?timeout_sec:float ->
   local_path:string ->

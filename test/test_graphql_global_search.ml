@@ -902,6 +902,17 @@ let test_git_checkout_gitignore_deep_reachability_and_fair_budgets () =
    done;
    write_file (Filename.concat repo_abs "lib/deep/nested/zephyr_target.ml")
      "(* masc(alice) decision: zephyr deep architecture target *)\nlet zephyr_deep_value = 99\n";
+   (* Multi-term git grep regression: 25 lines with ONLY the longest term ("zephyr"),
+      exceeding git grep's -m 20 per-file cap, followed by line 26 matching ALL terms. *)
+   let multi_term_lines =
+     List.init 25 (fun i -> Printf.sprintf "let zephyr_only_line_%02d = %d" (i + 1) (i + 1))
+     @ [ "let zephyr_and_deep_target = \"zephyr deep match on line 26\"" ]
+   in
+   write_file (Filename.concat repo_abs "lib/deep/nested/multi_term_after_25.ml")
+     (String.concat "\n" multi_term_lines ^ "\n");
+   (* Leading-dash multi-term literal query regression (--and, -flag passed after -e) *)
+   write_file (Filename.concat repo_abs "lib/deep/nested/flag_literal.ml")
+     "let flag_sample = \"--and -flag literal token\"\n";
    register_repo ~base_path ~id:"git-main" ~name:"Git Main" ~local_path:repo_rel;
    let base_reader : Global_search.reader =
      { base_path
@@ -936,6 +947,8 @@ let test_git_checkout_gitignore_deep_reachability_and_fair_budgets () =
    in
    let files_bucket = find_direct_bucket Global_search.Files in
    Alcotest.(check int) "git FILES searchedRootCount" 1 files_bucket.bk_searched_root_count;
+   Alcotest.(check bool) "git FILES status OK (no false FILE_TRUNCATED/FILE_CAP_REACHED)" true
+     (files_bucket.bk_status = Global_search.Bucket_ok);
    let matched_file_paths =
      List.filter_map
        (function
@@ -951,11 +964,51 @@ let test_git_checkout_gitignore_deep_reachability_and_fair_budgets () =
    in
    Alcotest.(check bool) "deep git file found despite max_files_scanned=2" true
      (List.mem "lib/deep/nested/zephyr_target.ml" matched_file_paths);
+   Alcotest.(check bool) "multi-term hit on line 26 found after 25 single-term lines" true
+     (List.exists
+        (function
+          | Global_search.Hit_file f ->
+            String.equal f.fl_path "lib/deep/nested/multi_term_after_25.ml"
+            && f.fl_match_kind = Global_search.Match_content
+            && f.fl_line = Some 26
+          | Global_search.Hit_board_post _
+          | Global_search.Hit_board_comment _
+          | Global_search.Hit_wiki _
+          | Global_search.Hit_task _
+          | Global_search.Hit_goal _
+          | Global_search.Hit_memo _ ->
+            false)
+        files_bucket.bk_hits);
    List.iter
      (fun forbidden ->
        Alcotest.(check bool) ("git FILES never leaks " ^ forbidden) false
          (List.exists (fun p -> String_util.contains_substring p forbidden) matched_file_paths))
      [ "certs"; "trace.csexp"; "_build_alt"; ".env"; ".ssh"; "escape_zephyr" ];
+   (* Leading-dash tokens (--and -flag) stay literal patterns after -e *)
+   let flag_res =
+     ok_or_fail "git leading-dash multi-term search"
+       (Global_search.search ~scopes:[ Global_search.Files ] ~reader:base_reader
+          ~query:"--and -flag" ()
+        |> Result.map_error Global_search.query_error_to_string)
+   in
+   let flag_bucket = List.hd flag_res.gs_buckets in
+   Alcotest.(check bool) "leading-dash multi-term search returns OK" true
+     (flag_bucket.bk_status = Global_search.Bucket_ok);
+   Alcotest.(check bool) "leading-dash multi-term hit found on line 1" true
+     (List.exists
+        (function
+          | Global_search.Hit_file f ->
+            String.equal f.fl_path "lib/deep/nested/flag_literal.ml"
+            && f.fl_match_kind = Global_search.Match_content
+            && f.fl_line = Some 1
+          | Global_search.Hit_board_post _
+          | Global_search.Hit_board_comment _
+          | Global_search.Hit_wiki _
+          | Global_search.Hit_task _
+          | Global_search.Hit_goal _
+          | Global_search.Hit_memo _ ->
+            false)
+        flag_bucket.bk_hits);
    let memos_bucket = find_direct_bucket Global_search.Memos in
    Alcotest.(check int) "git MEMOS searchedRootCount" 1 memos_bucket.bk_searched_root_count;
    let memo_paths =
@@ -1008,6 +1061,31 @@ let test_git_checkout_gitignore_deep_reachability_and_fair_budgets () =
           String.equal (h |> member "path" |> to_string) "lib/deep/nested/zephyr_target.ml"
           && (h |> member "memoLine" |> to_int) = 1)
         gql_memos);
+   (* Verify GraphQL FILES CONTENT match returns concrete integer matchedLine = 26 *)
+   let gql_content_resp =
+     exec_ok ~config
+       ~variables_json:
+         (`Assoc
+           [ "query", `String "zephyr deep"
+           ; "scopes", `List [ `String "FILES" ]
+           ])
+       full_search_query
+   in
+   Alcotest.(check (list string)) "GraphQL git multi-term content search has no errors" []
+     (error_messages gql_content_resp);
+   let gql_content_files =
+     find_bucket
+       (gql_content_resp |> member "data" |> member "globalSearch" |> member "buckets" |> to_list)
+       "FILES"
+     |> member "hits" |> to_list
+   in
+   Alcotest.(check bool) "GraphQL FILES returns CONTENT match with matchedLine=26" true
+     (List.exists
+        (fun h ->
+          String.equal (h |> member "path" |> to_string) "lib/deep/nested/multi_term_after_25.ml"
+          && String.equal (h |> member "matchKind" |> to_string) "CONTENT"
+          && (h |> member "matchedLine") = `Int 26)
+        gql_content_files);
    (* Part B: Independent bucket deadlines — FILES timeout must NOT starve MEMOS *)
    let ticks = ref 0 in
    let files_timeout_memos_ok_clock () =

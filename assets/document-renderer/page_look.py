@@ -113,6 +113,12 @@ GO_TO = """(() => {
   down.scrollTo({ top, behavior: 'instant' })
 })()"""
 
+# pandoc drops the "data-" of a name, so the export reads both of these. Each
+# attribute is one formula there, and one here.
+COUNT_FORMULAS = """document.evaluate(
+  'count(//@data-masc-formula | //@masc-formula)', document, null, XPathResult.NUMBER_TYPE
+).numberValue"""
+
 # An entrance is over when the reader looks. One that repeats has no end.
 END_ENTRANCES = """(() => {
   for (const change of document.getAnimations()) {
@@ -149,7 +155,7 @@ def look(files: dict[str, str], workdir: str, screen: page_browser.Screen, first
             browser.run(GO_TO % (number - 1))
             browser.run(END_ENTRANCES)
             pictures.append((number, browser.screen_picture()))
-        formulas = browser.run("document.querySelectorAll('[data-masc-formula]').length")
+        formulas = browser.run(COUNT_FORMULAS)
         if not isinstance(formulas, int):
             raise page_browser.PageError("the formulas of the page could not be counted")
     return Look(tuple(pictures), screens, max(0, wider_by), formulas)

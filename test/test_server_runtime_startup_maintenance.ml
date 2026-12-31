@@ -1954,9 +1954,25 @@ let test_startup_sweep_orphan_hygiene_runs_in_systhread_without_eio_effects () =
            | exn -> Error (Printexc.to_string exn)
          in
          Eio.Promise.resolve resolve_sweep_done outcome);
-       (* Let the systhread reach the contended shutdown lock, then release the fiber lock. *)
-       Eio.Time.sleep (Eio.Stdenv.clock env) 0.05;
-       Eio.Promise.resolve resolve_release_holder ();
+       (* Release the fiber's lock only once the systhread has come for it. *)
+       let clock = Eio.Stdenv.clock env in
+       let rec until_the_sweep_waits () =
+         match
+           Masc.Keeper_shutdown_store.For_testing.operation_lock_users
+             ~config
+             ~keeper_name:"settled-systhread-keeper"
+             settled_op_id
+         with
+         | Error err -> Alcotest.fail (Masc.Keeper_shutdown_store.error_to_string err)
+         | Ok users when users > 1 -> ()
+         | Ok (_ : int) ->
+           Eio.Time.sleep clock 0.001;
+           until_the_sweep_waits ()
+       in
+       (* The holder defers cancellation, so it is let go however this ends. *)
+       Fun.protect
+         ~finally:(fun () -> Eio.Promise.resolve resolve_release_holder ())
+         (fun () -> Eio.Time.with_timeout_exn clock 30.0 until_the_sweep_waits);
        (match Eio.Promise.await sweep_done with
         | Ok () -> ()
         | Error detail ->

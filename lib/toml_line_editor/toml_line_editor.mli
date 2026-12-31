@@ -69,6 +69,17 @@ val structural_lines : string list -> bool list
     line. A header, key or comment is structure only on such a line: inside a
     triple-quoted string or a multi-line array the same text is data. *)
 
+val mask_values : secret:(string -> bool) -> mask:string -> string list -> string list
+(** The same lines with [mask] in place of every value whose key, as it is
+    spelled left of the [=], is [secret]: at the top of a table, inside an
+    inline table and inside an array of them, on however many lines it is
+    written. The text of a string is not read.
+
+    A comment is read as TOML text of its own, one line at a time, so a setting
+    commented out on one line is masked too. A value commented out over several
+    lines is masked on its first line only, and a quote left open in the prose
+    of a comment hides the settings after it on that line from this reading. *)
+
 val skip_value : opening:string -> string list -> string list option
 (** Advance past the continuation lines of an assignment opened on [opening],
     returning the remaining lines starting at the next structural line. [None]

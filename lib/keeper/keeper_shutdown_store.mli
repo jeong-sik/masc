@@ -180,6 +180,13 @@ module For_testing : sig
     Keeper_shutdown_types.Operation_id.t ->
     (unit -> 'a) ->
     ('a, error) result
+
+  val operation_lock_users :
+    config:Workspace.config ->
+    keeper_name:string ->
+    Keeper_shutdown_types.Operation_id.t ->
+    (int, error) result
+  (** Callers now holding the operation's lock or waiting for it. *)
 end
 
 type absence_acknowledgement_result =

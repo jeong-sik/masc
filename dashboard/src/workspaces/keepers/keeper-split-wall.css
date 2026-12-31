@@ -112,6 +112,10 @@
   background: var(--look-canvas, var(--bg-0));
 }
 
+.kp-wall > .kp-read-notice {
+  margin: var(--sp-2) var(--ws-pad, var(--sp-4)) 0;
+}
+
 .kp-wall-toolbar {
   display: flex;
   flex-wrap: wrap;

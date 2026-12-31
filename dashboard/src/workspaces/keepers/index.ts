@@ -114,6 +114,8 @@ export type KeepersScope = 'operator' | 'personal'
 const ROSTER_MIN = 200
 const ROSTER_MAX = 440
 const DETAIL_MIN = 260
+const SPLIT_WALL_VIEW = 'wall'
+const SPLIT_WALL_PATH = `${ROUTE.keepers}?view=${SPLIT_WALL_VIEW}`
 
 function parseKeepersScope(raw: string | undefined): KeepersScope | null {
   if (raw === 'operator' || raw === 'personal') return raw
@@ -517,13 +519,36 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   const rosterItems: readonly KeeperRosterItem[] = roster.kind === 'value' ? roster.data : []
 
-  const splitWallKey = splitWallStorageKey(session, scope, epoch)
+  const splitWallKey = splitWallStorageKey(session, scope)
   const authoritativeNames = useMemo<ReadonlySet<string> | null>(() => {
-    if (listing.kind !== 'value' || listing.data.truncated === true) return null
+    if (listing.kind !== 'value' || listing.data.truncated !== false) return null
     return new Set(listing.data.rows.map((k) => k.name))
   }, [listing])
   const splitWall = useSplitWallState(splitWallKey, authoritativeNames)
-  const splitWallActive = splitWall.state.active && splitWall.state.pinned.length >= SPLIT_WALL_MIN_PINS
+  const {
+    togglePin: toggleSplitWallPin,
+    unpin: unpinSplitWallKeeper,
+    setActive: setSplitWallActiveState,
+    setLayout: setSplitWallLayoutState,
+    clearPins: clearSplitWallPinsState,
+  } = splitWall
+  const routeWall = !props.entityId && route.query.view === SPLIT_WALL_VIEW
+  const wallRouteSig = `${route.path}\0${props.entityId ?? ''}\0${props.entityTab ?? ''}\0${route.query.view ?? ''}\0${route.query.scope ?? ''}`
+  const prevWallRouteSigRef = useRef(wallRouteSig)
+  useEffect(() => {
+    if (prevWallRouteSigRef.current === wallRouteSig) return
+    prevWallRouteSigRef.current = wallRouteSig
+    setSplitWallActiveState(routeWall)
+  }, [wallRouteSig, routeWall, setSplitWallActiveState])
+  useEffect(() => {
+    if (routeWall && splitWall.state.pinned.length < SPLIT_WALL_MIN_PINS && listing.kind === 'value') {
+      props.onNavigate(ROUTE.keepers)
+    }
+  }, [routeWall, splitWall.state.pinned.length, listing.kind, props])
+  const splitWallActive =
+    !props.entityId
+    && splitWall.state.pinned.length >= SPLIT_WALL_MIN_PINS
+    && (routeWall || splitWall.state.active)
 
   /** The Keeper on display while none is chosen: the first of the list at that time. It stays while the list changes. */
   const [unchosenName, setUnchosenName] = useState<string | null>(null)
@@ -572,30 +597,68 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   const handleSelectKeeper = useCallback(
     (name: string) => {
-      splitWall.setActive(false)
+      setSplitWallActiveState(false)
       setLocalSelectedName(name)
       props.onNavigate(keeperPath(name, activeTab))
     },
-    [splitWall, props, activeTab],
+    [setSplitWallActiveState, props, activeTab],
   )
 
   const handleTogglePinKeeper = useCallback(
     (name: string) => {
-      const outcome = splitWall.togglePin(name)
+      const prevCount = splitWall.state.pinned.length
+      const outcome = toggleSplitWallPin(name)
       if (outcome === 'limit_reached') {
         pushShellToast(`분할 월은 최대 ${SPLIT_WALL_MAX_PINS}개의 Keeper까지 고정할 수 있습니다.`, 'info')
+        return
+      }
+      if (outcome === 'pinned' && prevCount < SPLIT_WALL_MIN_PINS && prevCount + 1 >= SPLIT_WALL_MIN_PINS) {
+        props.onNavigate(SPLIT_WALL_PATH)
+      } else if (outcome === 'unpinned' && prevCount - 1 < SPLIT_WALL_MIN_PINS && routeWall) {
+        props.onNavigate(ROUTE.keepers)
       }
     },
-    [splitWall],
+    [splitWall.state.pinned.length, toggleSplitWallPin, props, routeWall],
   )
+
+  const handleUnpinKeeperFromWall = useCallback(
+    (name: string) => {
+      const remaining = splitWall.state.pinned.filter((item) => item !== name).length
+      unpinSplitWallKeeper(name)
+      if (remaining < SPLIT_WALL_MIN_PINS && routeWall) {
+        props.onNavigate(ROUTE.keepers)
+      }
+    },
+    [splitWall.state.pinned, unpinSplitWallKeeper, routeWall, props],
+  )
+
+  const handleToggleSplitWall = useCallback(() => {
+    if (splitWallActive) {
+      setSplitWallActiveState(false)
+      if (routeWall) props.onNavigate(ROUTE.keepers)
+    } else if (splitWall.state.pinned.length >= SPLIT_WALL_MIN_PINS) {
+      setSplitWallActiveState(true)
+      props.onNavigate(SPLIT_WALL_PATH)
+    }
+  }, [splitWallActive, setSplitWallActiveState, routeWall, props, splitWall.state.pinned.length])
+
+  const handleExitSplitWall = useCallback(() => {
+    setSplitWallActiveState(false)
+    if (routeWall) props.onNavigate(ROUTE.keepers)
+  }, [setSplitWallActiveState, routeWall, props])
+
+  const handleClearPinnedKeepers = useCallback(() => {
+    clearSplitWallPinsState()
+    if (routeWall) props.onNavigate(ROUTE.keepers)
+  }, [clearSplitWallPinsState, routeWall, props])
 
   const handleOpenFullChatFromWall = useCallback(
     (name: string) => {
-      splitWall.setActive(false)
+      setSplitWallActiveState(false)
       setLocalSelectedName(name)
       props.onNavigate(keeperPath(name, 'chat'))
     },
-    [splitWall, props],
+    [setSplitWallActiveState, props],
   )
 
   const handleSelectTab = useCallback(
@@ -614,11 +677,12 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   const handleCreatedKeeper = useCallback(
     (name: string) => {
+      setSplitWallActiveState(false)
       setLocalSelectedName(name)
       void refreshRoster('manual')
       props.onNavigate(keeperPath(name, 'chat'))
     },
-    [props, refreshRoster],
+    [setSplitWallActiveState, props, refreshRoster],
   )
 
   const handleDeletedKeeper = useCallback((names: readonly string[]) => {
@@ -733,7 +797,9 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   }
 
   // One announcement and retry action in a pane the operator can reach.
-  const noticeInDetail = mobile ? (splitWallActive || Boolean(props.entityId)) : (!splitWallActive && activeKeeper === null)
+  const noticeInDetail = mobile
+    ? (splitWallActive || Boolean(props.entityId))
+    : (rosterCollapsed || (!splitWallActive && activeKeeper === null))
   const turnUnavailable = (keeper: KeeperRosterItem) => turnRows !== null
     && (turnRows.get(keeper.name)?.status === 'unavailable' || missingTurn(keeper, turnRows))
   const selectedUnavailable = activeKeeper !== null && turnUnavailable(activeKeeper)
@@ -782,8 +848,8 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
           pinnedKeepers=${splitWall.state.pinned}
           splitWallActive=${splitWallActive}
           onTogglePinKeeper=${handleTogglePinKeeper}
-          onToggleSplitWall=${() => splitWall.setActive(!splitWallActive)}
-          onClearPinnedKeepers=${splitWall.clearPins}
+          onToggleSplitWall=${handleToggleSplitWall}
+          onClearPinnedKeepers=${handleClearPinnedKeepers}
         />
 
         <${SplitHandle}
@@ -807,15 +873,20 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
               <${KeeperSplitWall}
                 pinnedNames=${splitWall.state.pinned}
                 rosterItems=${rosterItems}
+                rosterStatus=${roster.kind}
+                rosterTruncated=${listing.kind === 'value' && listing.data.truncated !== false}
+                rosterError=${rosterReadError ?? null}
+                onRetryRoster=${() => void retryListing()}
                 turnPreviews=${fleetTurnPreviews}
                 turnsObservation=${turnsObservation}
+                turnSnapshot=${turns}
                 layout=${splitWall.state.layout}
                 rosterCollapsed=${!mobile && rosterCollapsed}
                 onToggleRoster=${toggleRosterCollapsed}
-                onLayoutChange=${splitWall.setLayout}
-                onUnpinKeeper=${splitWall.unpin}
+                onLayoutChange=${setSplitWallLayoutState}
+                onUnpinKeeper=${handleUnpinKeeperFromWall}
                 onOpenFullChat=${handleOpenFullChatFromWall}
-                onExitSplitWall=${() => splitWall.setActive(false)}
+                onExitSplitWall=${handleExitSplitWall}
                 onMutated=${() => void refreshRoster('manual')}
               />
             `

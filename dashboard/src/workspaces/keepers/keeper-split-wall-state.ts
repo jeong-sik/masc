@@ -42,11 +42,9 @@ function defaultSessionStorage(): StorageLike | null {
 export function splitWallStorageKey(
   session: AuthSession,
   scope: SplitWallScope,
-  epoch: number,
 ): string | null {
   if (!canAccessMemberWorkspace(session) || session.kind !== 'signed_in') return null
   return `${STORAGE_PREFIX}${JSON.stringify([
-    epoch,
     session.workspaceId,
     session.reportedWorkspaceId ?? null,
     session.accountId,

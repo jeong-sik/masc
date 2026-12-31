@@ -206,21 +206,28 @@ export function KeeperRoster(props: KeeperRosterProps) {
       if (isMobileViewport.peek() && root.closest('[data-keeper-pane="detail"]') !== null) return
       event.preventDefault()
       const last = rows.length - 1
-      const here = selectedKeeper ? rows.findIndex(({ name }) => name === selectedKeeper) : -1
+      const focusedName = props.splitWallActive && document.activeElement instanceof HTMLElement
+        ? document.activeElement.getAttribute('data-keeper')
+        : null
+      const anchorName = focusedName ?? selectedKeeper
+      const here = anchorName ? rows.findIndex(({ name }) => name === anchorName) : -1
       const next = rows[action === 'home' ? 0 : action === 'end' ? last : Math.max(0, Math.min(last, here + action))]
       if (next) {
-        onSelectKeeper(next.name)
+        if (!props.splitWallActive) onSelectKeeper(next.name)
         rosterListRef.current?.scrollToIndex(next.at)
         rosterListRef.current?.focusIndex(next.at)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [lines, selectedKeeper, onSelectKeeper, collapsed])
+  }, [lines, selectedKeeper, onSelectKeeper, collapsed, props.splitWallActive])
 
   // Keys choose as they go through the list. A pointer chooses with its click, and a line can be dragged without that.
+  // While Split Wall is open, keyboard focus traversal (Tab / j / k / arrows) never closes Split Wall;
+  // explicit click or Enter on a row still selects and opens that Keeper.
   const isByKey = useRef(false)
   const chooseByKey = ({ target, relatedTarget }: ReactFocusEvent) => {
+    if (props.splitWallActive) return
     const name = target instanceof HTMLElement ? target.dataset.keeper : undefined
     if (name === undefined || name === selectedKeeper || !isByKey.current) return
     if (relatedTarget instanceof Element && relatedTarget.closest('.kp-roster-list')) onSelectKeeper(name)
@@ -578,7 +585,11 @@ export function KeeperRoster(props: KeeperRosterProps) {
                 />
               `}
               ${props.onTogglePinKeeper && html`
-                <span className="kp-roster-pin-wrap" data-pinned=${isPinned ? 'true' : 'false'}>
+                <span
+                  className="kp-roster-pin-wrap"
+                  data-pinned=${isPinned ? 'true' : 'false'}
+                  data-group-key=${line.groupKey ?? undefined}
+                >
                   <button
                     type="button"
                     className="kp-roster-pin"

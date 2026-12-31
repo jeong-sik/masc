@@ -93,7 +93,7 @@ describe('keeper-split-wall-state', () => {
     expect(clearSplitWallPins(EMPTY_SPLIT_WALL_STATE)).toBe(EMPTY_SPLIT_WALL_STATE)
   })
 
-  it('scopes sessionStorage keys by epoch, workspace, reportedWorkspace, account, and scope (fail-closed for non-members)', () => {
+  it('scopes sessionStorage keys by workspace, reportedWorkspace, account, and scope (fail-closed for non-members)', () => {
     const adminA = makeSignedInSession({ accountId: 'acct-a', workspaceId: 'ws-1', role: 'admin' })
     const adminAReported = {
       ...makeSignedInSession({
@@ -106,24 +106,23 @@ describe('keeper-split-wall-state', () => {
     const workerB = makeSignedInSession({ accountId: 'acct-b', workspaceId: 'ws-1', role: 'worker' })
     const adminWs2 = makeSignedInSession({ accountId: 'acct-a', workspaceId: 'ws-2', role: 'admin' })
 
-    expect(splitWallStorageKey({ kind: 'probing' }, 'operator', 1)).toBeNull()
-    expect(splitWallStorageKey(makeSignedOutSession(), 'operator', 1)).toBeNull()
-    expect(splitWallStorageKey(makePlayerSession(), 'operator', 1)).toBeNull()
+    expect(splitWallStorageKey({ kind: 'probing' }, 'operator')).toBeNull()
+    expect(splitWallStorageKey(makeSignedOutSession(), 'operator')).toBeNull()
+    expect(splitWallStorageKey(makePlayerSession(), 'operator')).toBeNull()
 
-    const k1 = splitWallStorageKey(adminA, 'operator', 1)
-    const k1Epoch2 = splitWallStorageKey(adminA, 'operator', 2)
-    const k1Personal = splitWallStorageKey(adminA, 'personal', 1)
-    const k1Reported = splitWallStorageKey(adminAReported, 'operator', 1)
-    const kWorkerB = splitWallStorageKey(workerB, 'operator', 1)
-    const kWs2 = splitWallStorageKey(adminWs2, 'operator', 1)
+    const k1 = splitWallStorageKey(adminA, 'operator')
+    const k1Personal = splitWallStorageKey(adminA, 'personal')
+    const k1Reported = splitWallStorageKey(adminAReported, 'operator')
+    const kWorkerB = splitWallStorageKey(workerB, 'operator')
+    const kWs2 = splitWallStorageKey(adminWs2, 'operator')
 
-    const all = [k1, k1Epoch2, k1Personal, k1Reported, kWorkerB, kWs2]
+    const all = [k1, k1Personal, k1Reported, kWorkerB, kWs2]
     expect(all.every((key) => typeof key === 'string' && key.length > 0)).toBe(true)
     expect(new Set(all).size).toBe(all.length)
   })
 
   it('strictly decodes sessionStorage payloads (strict_parse_no_default) and cleans empty entries on write', () => {
-    const key = splitWallStorageKey(makeSignedInSession({ role: 'admin' }), 'operator', 1)
+    const key = splitWallStorageKey(makeSignedInSession({ role: 'admin' }), 'operator')
     expect(key).not.toBeNull()
 
     // Corrupt or unknown values fail closed to EMPTY_SPLIT_WALL_STATE
@@ -167,9 +166,9 @@ describe('keeper-split-wall-state', () => {
     expect(prunedToOne).toEqual({ pinned: ['alpha'], active: false, layout: '2-pane' })
   })
 
-  it('isolates hook state across scope/epoch changes, handles same-tick rapid pins, and auto-prunes', () => {
-    const keyEpoch1 = splitWallStorageKey(makeSignedInSession({ accountId: 'acct-1', role: 'admin' }), 'operator', 1)
-    const keyEpoch2 = splitWallStorageKey(makeSignedInSession({ accountId: 'acct-1', role: 'admin' }), 'operator', 2)
+  it('isolates hook state across workspace/account/scope changes, handles same-tick rapid pins, and auto-prunes', () => {
+    const keyScope1 = splitWallStorageKey(makeSignedInSession({ accountId: 'acct-1', role: 'admin' }), 'operator')
+    const keyScope2 = splitWallStorageKey(makeSignedInSession({ accountId: 'acct-2', role: 'admin' }), 'operator')
     let latest!: SplitWallController
 
     function Harness({ storageKey, present }: {
@@ -180,7 +179,7 @@ describe('keeper-split-wall-state', () => {
       return html`<div data-active=${String(latest.state.active)}>${latest.state.pinned.join(',')}</div>`
     }
 
-    const view = render(html`<${Harness} storageKey=${keyEpoch1} present=${null} />`)
+    const view = render(html`<${Harness} storageKey=${keyScope1} present=${null} />`)
 
     // Two synchronous pins in one tick must both land and activate Split Wall
     let firstOutcome = ''
@@ -192,17 +191,17 @@ describe('keeper-split-wall-state', () => {
     expect(firstOutcome).toBe('pinned')
     expect(secondOutcome).toBe('pinned')
     expect(latest.state).toEqual({ pinned: ['alpha', 'beta'], active: true, layout: '2-pane' })
-    expect(readSplitWallState(keyEpoch1)).toEqual({ pinned: ['alpha', 'beta'], active: true, layout: '2-pane' })
+    expect(readSplitWallState(keyScope1)).toEqual({ pinned: ['alpha', 'beta'], active: true, layout: '2-pane' })
 
     // Authoritative roster drops 'beta' -> auto-pruned + exits active wall + updates sessionStorage
-    view.rerender(html`<${Harness} storageKey=${keyEpoch1} present=${new Set(['alpha', 'gamma'])} />`)
+    view.rerender(html`<${Harness} storageKey=${keyScope1} present=${new Set(['alpha', 'gamma'])} />`)
     expect(latest.state).toEqual({ pinned: ['alpha'], active: false, layout: '2-pane' })
-    expect(readSplitWallState(keyEpoch1)).toEqual({ pinned: ['alpha'], active: false, layout: '2-pane' })
+    expect(readSplitWallState(keyScope1)).toEqual({ pinned: ['alpha'], active: false, layout: '2-pane' })
 
-    // Switching epoch immediately isolates state and never writes epoch 1 pins into epoch 2
-    view.rerender(html`<${Harness} storageKey=${keyEpoch2} present=${new Set(['alpha', 'gamma'])} />`)
+    // Switching account immediately isolates state and never writes account 1 pins into account 2
+    view.rerender(html`<${Harness} storageKey=${keyScope2} present=${new Set(['alpha', 'gamma'])} />`)
     expect(latest.state).toEqual(EMPTY_SPLIT_WALL_STATE)
-    expect(sessionStorage.getItem(keyEpoch2!)).toBeNull()
-    expect(readSplitWallState(keyEpoch1)).toEqual({ pinned: ['alpha'], active: false, layout: '2-pane' })
+    expect(sessionStorage.getItem(keyScope2!)).toBeNull()
+    expect(readSplitWallState(keyScope1)).toEqual({ pinned: ['alpha'], active: false, layout: '2-pane' })
   })
 })

@@ -37,15 +37,19 @@ import {
   isSharedWorkspaceReadOnly,
   sessionEpoch,
 } from '../../core/auth'
+import { keeperRosterSources, observerStreamLost } from '../../core/observer'
+import { resourceCache, type Observed } from '../../core/resource-cache'
 import { COMMON_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { isDismissEscape, isImeComposing } from '../../lib/keyboard'
+import type { KeeperOperationState } from '../../lib/keeper-chat-stream-contract'
 import { isUuid, randomUuid } from '../../lib/uuid'
 import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
 import { callWords } from '../runtime/call-words'
 import { callNames } from '../runtime/model-names'
 import { failureOutcome } from '../runtime/write-outcome'
 import { TURN_LANE_LABELS } from './chat-blocks'
+import type { TurnSnapshot } from './chat-live-turn'
 import { enqueueKeeperChat, type ChatSubmitMode } from './chat-submit'
 import { ContextGauge } from './context-gauge'
 import { withObservedTurn, type FleetTurnPreviews } from './fleet-turn-previews'
@@ -60,12 +64,19 @@ import {
   parseApprovalCommand,
   type KeeperChatApprovalsHandle,
 } from './keeper-chat-approvals'
+import {
+  keeperChatDraft,
+  keeperChatDraftScope,
+  returnedOperationId,
+  typeMessage,
+} from './keeper-chat-draft'
 import { OpenWorkRows } from './keeper-chat-live-turn'
 import { keeperHealthLabel, keeperHealthTone, NOT_STARTED_LABEL } from './keeper-health'
 import { interruptKeeperTurnAction } from './keeper-lifecycle-api'
 import { actionNotice, failedAction } from './keeper-lifecycle-feedback'
 import { assignedWords } from './keeper-model-words'
 import { fetchKeeperChatControl } from './keeper-roster-read'
+import type { KeeperTurns } from './keeper-turns-relay'
 import {
   contextPillTone,
   formatContextDetail,
@@ -140,10 +151,27 @@ interface TileFeedback {
   readonly text: string
 }
 
+/** Honest server-acceptance copy derived strictly from the returned `KeeperOperationState`. */
+export function splitWallAcceptedFeedback(state: KeeperOperationState): TileFeedback {
+  switch (state) {
+    case 'Queued':
+      return { tone: 'ok', text: '대기열에 접수되었습니다.' }
+    case 'Running':
+      return { tone: 'ok', text: '전달되어 처리 중입니다.' }
+    case 'Succeeded':
+      return { tone: 'ok', text: '처리가 완료되었습니다.' }
+    case 'Failed':
+      return { tone: 'bad', text: '작업이 실패로 끝났습니다.' }
+    case 'Cancelled':
+      return { tone: 'warn', text: '작업이 취소되었습니다.' }
+  }
+}
+
 export interface SplitWallTileProps {
   readonly keeper: KeeperRosterItem
   readonly turnPreviews: ReadonlySignal<FleetTurnPreviews>
   readonly turnsObservation: KeeperTurnsObservation | null
+  readonly turnSnapshot?: TurnSnapshot
   readonly onUnpin: (name: string) => void
   readonly onOpenFullChat: (name: string) => void
   readonly onMutated: () => void
@@ -155,8 +183,22 @@ function tileWaitingLabel(keeper: KeeperRosterItem): string | null {
   return waitingCounts(keeper.waiting_summary)
 }
 
+function tileTurnStatus(
+  keeper: KeeperRosterItem,
+  turnSnapshot: TurnSnapshot | undefined,
+): Observed<unknown>['kind'] | undefined {
+  if (turnSnapshot === undefined) return undefined
+  if (turnSnapshot.kind !== 'value') return turnSnapshot.kind
+  const row = turnSnapshot.data.get(keeper.name)
+  if (row?.status === 'unavailable') return 'unreported'
+  if (!keeper.declaration && keeper.phase === 'running' && !keeper.paused && row === undefined) {
+    return 'unreported'
+  }
+  return 'value'
+}
+
 export function SplitWallTile(props: SplitWallTileProps) {
-  const { keeper, turnPreviews, turnsObservation, onUnpin, onOpenFullChat, onMutated } = props
+  const { keeper, turnPreviews, turnsObservation, turnSnapshot, onUnpin, onOpenFullChat, onMutated } = props
   const name = keeper.name
 
   // Per-tile signal isolation: recomputes only when this Keeper's own preview list changes.
@@ -172,7 +214,10 @@ export function SplitWallTile(props: SplitWallTileProps) {
   const canOperateChat = canChat && !isDeclaration
   const readOnly = isSharedWorkspaceReadOnly(session)
 
-  const [draft, setDraft] = useState('')
+  const draftScope = canOperateChat ? keeperChatDraftScope(liveKeeper, session, epoch) : null
+  const chatDraft = draftScope !== null ? keeperChatDraft(draftScope) : null
+  const draft = chatDraft ? chatDraft.text.value : ''
+
   const [sending, setSending] = useState(false)
   const [interrupting, setInterrupting] = useState(false)
   const [feedback, setFeedback] = useState<TileFeedback | null>(null)
@@ -205,9 +250,16 @@ export function SplitWallTile(props: SplitWallTileProps) {
 
   const observedTurn = liveKeeper.active_turn
   const turnPreview = observedTurn?.preview ?? null
+  const turnStatus = tileTurnStatus(liveKeeper, turnSnapshot)
+  const isTurnObservationStale =
+    turnsObservation?.stale === true
+    || observerStreamLost.value
+    || (turnSnapshot?.kind === 'value' && turnSnapshot.stale === true)
+    || (turnStatus !== undefined && turnStatus !== 'value')
+  const isTurnLive = observedTurn !== null && !isTurnObservationStale
   const interruptToken =
     canOperateChat
-    && observedTurn !== null
+    && isTurnLive
     && observedTurn.lane !== 'maintenance'
     && isUuid(observedTurn.interrupt_token)
       ? observedTurn.interrupt_token
@@ -278,20 +330,30 @@ export function SplitWallTile(props: SplitWallTileProps) {
   }
 
   const handleSubmit = async (intent: 'queue' | 'steer') => {
-    if (!canOperateChat || readOnly || sendingRef.current) return
+    if (!canOperateChat || readOnly || sendingRef.current || chatDraft === null || draftScope === null) return
     const curSession = authSession.peek()
-    if (!canAccessKeeperChat(liveKeeper.ownership, curSession) || isSharedWorkspaceReadOnly(curSession)) return
-    const trimmed = draft.trim()
+    const startEpoch = currentSessionEpoch()
+    if (
+      !canAccessKeeperChat(liveKeeper.ownership, curSession)
+      || isSharedWorkspaceReadOnly(curSession)
+      || draftScope !== keeperChatDraftScope(liveKeeper, curSession, startEpoch)
+    ) {
+      return
+    }
+    const activeDraft = chatDraft
+    const submittedText = activeDraft.text.peek()
+    const trimmed = submittedText.trim()
     if (trimmed === '') return
 
     const approvalCmd = parseApprovalCommand(trimmed)
     if (approvalCmd !== null) {
       const handled = await approvalsRef.current?.run(approvalCmd)
-      if (handled && mountedRef.current) setDraft('')
+      if (handled && mountedRef.current && isEpochCurrent(startEpoch) && activeDraft.text.peek() === submittedText) {
+        activeDraft.text.value = ''
+      }
       return
     }
 
-    const startEpoch = currentSessionEpoch()
     sendingRef.current = true
     setSending(true)
     setFeedback(null)
@@ -300,28 +362,43 @@ export function SplitWallTile(props: SplitWallTileProps) {
     submitAbortRef.current = controller
 
     try {
-      let resolvedControlToken = localControlToken ?? liveKeeper.chat_control_token
+      let resolvedControlToken = liveKeeper.chat_control_token ?? localControlToken
       let resolvedTurn = observedTurn
 
-      if (intent === 'steer' && resolvedTurn !== null && resolvedTurn.lane !== 'maintenance') {
-        if (resolvedControlToken === null || !isUuid(resolvedTurn.interrupt_token)) {
-          const fetched = await fetchKeeperChatControl(name)
-          if (!mountedRef.current || !isEpochCurrent(startEpoch) || controller.signal.aborted) return
-          if (!fetched.ok) {
-            if (fetched.error === 'workspace_unconfirmed' || resolvedControlToken === null) {
-              setFeedback({
-                tone: 'bad',
-                text: 'Keeper 작업 공간을 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.',
-              })
-              return
-            }
+      if (intent === 'steer') {
+        if (resolvedTurn?.lane === 'maintenance') {
+          setFeedback({
+            tone: 'warn',
+            text: '유지보수 턴에는 끼어들 수 없습니다. Enter로 대기열에 넣으세요.',
+          })
+          return
+        }
+        // Always refresh the turn & control token right before a steer (matching `keeper-chat-send.ts`)
+        // so stale tokens never shadow fresh roster state and workspace switches fail closed.
+        const fetched = await fetchKeeperChatControl(name)
+        if (!mountedRef.current || !isEpochCurrent(startEpoch) || controller.signal.aborted) return
+        if (!fetched.ok) {
+          if (fetched.error === 'workspace_unconfirmed' || resolvedControlToken === null) {
+            setFeedback({
+              tone: 'bad',
+              text: 'Keeper 작업 공간을 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.',
+            })
+            return
+          }
+        } else {
+          const freshTurns = resourceCache.peek<KeeperTurns>(keeperRosterSources.turns)
+          const freshRow = freshTurns?.kind === 'value' ? freshTurns.data.rows.get(name) : undefined
+          if (freshRow?.status === 'ok') {
+            resolvedControlToken = fetched.value.controlToken
+            setLocalControlToken(fetched.value.controlToken)
+            resolvedTurn = freshRow.active
           } else {
             if (fetched.value.controlToken !== null) {
               resolvedControlToken = fetched.value.controlToken
               setLocalControlToken(fetched.value.controlToken)
             }
             if (
-              !isUuid(resolvedTurn.interrupt_token)
+              resolvedTurn !== null
               && fetched.value.autonomousTurnToken !== null
               && isUuid(fetched.value.autonomousTurnToken)
             ) {
@@ -342,10 +419,11 @@ export function SplitWallTile(props: SplitWallTileProps) {
         return
       }
 
+      const operationId = returnedOperationId(activeDraft) ?? `op-${randomUuid()}`
       const res = await enqueueKeeperChat({
         keeper: name,
         message: trimmed,
-        operationId: `op-${randomUuid()}`,
+        operationId,
         mode: resolution.mode,
         signal: controller.signal,
       })
@@ -355,16 +433,26 @@ export function SplitWallTile(props: SplitWallTileProps) {
       if (res.controlToken !== null) setLocalControlToken(res.controlToken)
 
       if (res.accepted) {
-        setDraft('')
-        setFeedback({
-          tone: 'ok',
-          text: resolution.mode.kind === 'steer' ? '끼어들기 요청을 보냈습니다.' : '대기열에 보냈습니다.',
-        })
+        activeDraft.returned = null
+        // Never wipe text the operator typed while the send was in flight.
+        if (activeDraft.text.peek() === submittedText) {
+          activeDraft.text.value = ''
+        }
+        setFeedback(splitWallAcceptedFeedback(res.state))
         onMutated()
         return
       }
 
       if (res.error === 'session_epoch_changed' || res.error === 'aborted') return
+
+      // Retain operationId so an unchanged retry deduplicates on the server.
+      if (activeDraft.text.peek() === submittedText) {
+        activeDraft.returned = {
+          operationId,
+          text: submittedText,
+          attachments: activeDraft.attachments.peek(),
+        }
+      }
 
       if (res.rejected) {
         setFeedback({ tone: 'bad', text: `전송 거절: ${res.error}` })
@@ -403,33 +491,36 @@ export function SplitWallTile(props: SplitWallTileProps) {
     && isUuid(observedTurn.interrupt_token)
 
   const doing = turnPreview ? turnDoing(turnPreview) : null
+  const isTurnWorking = isTurnLive && turnPreview?.activity !== 'failed' && doing?.tone !== 'bad'
   const openActivities = turnPreview?.open_activities ?? null
   const runtimeLabel = turnPreview?.runtime_id != null
     ? callWords(names, turnPreview.runtime_id)
     : assignedWords(names, liveKeeper)
   const idleStatus = !observedTurn && canOperateChat
-    ? keeperStatusSentence({ keeper: liveKeeper, turnStatus: undefined, restartButton: 'none' })
+    ? keeperStatusSentence({ keeper: liveKeeper, turnStatus, restartButton: 'none' })
     : null
   const declarationStatus = canChat && isDeclaration
     ? keeperStatusSentence({
         keeper: liveKeeper,
-        turnStatus: undefined,
+        turnStatus,
         restartButton: canAdminOperatorKeeper(liveKeeper.ownership, session) ? 'boot' : 'none',
       })
     : null
 
-  const interruptTitle = observedTurn?.lane === 'maintenance'
-    ? '유지보수 턴은 중단할 수 없습니다.'
-    : interruptToken === null
-      ? '대상 턴을 확인한 뒤 중단할 수 있습니다.'
-      : '실행 중인 턴 중단'
+  const interruptTitle = isTurnObservationStale
+    ? '연결이 복구되어 현재 턴을 다시 확인한 뒤 중단할 수 있습니다.'
+    : observedTurn?.lane === 'maintenance'
+      ? '유지보수 턴은 중단할 수 없습니다.'
+      : interruptToken === null
+        ? '대상 턴을 확인한 뒤 중단할 수 있습니다.'
+        : '실행 중인 턴 중단'
 
   return html`
     <article
       className="kp-wall-tile"
       data-testid=${`split-wall-tile-${name}`}
       data-keeper=${name}
-      data-in-turn=${canOperateChat && observedTurn !== null ? 'true' : 'false'}
+      data-in-turn=${canOperateChat && isTurnLive ? 'true' : 'false'}
       data-attention=${failing ? 'true' : 'false'}
       aria-label=${`${name} 라이브 타일`}
     >
@@ -440,7 +531,7 @@ export function SplitWallTile(props: SplitWallTileProps) {
             size="sm"
             variant="sigil"
             portrait=${canOperateChat}
-            beat=${canOperateChat && observedTurn !== null}
+            beat=${canOperateChat && isTurnLive}
           />
           <div className="kp-wall-tile-meta">
             <div className="kp-wall-tile-name-row">
@@ -476,7 +567,7 @@ export function SplitWallTile(props: SplitWallTileProps) {
               data-testid="split-tile-interrupt"
               aria-label=${`${name} 턴 중단`}
               title=${interruptTitle}
-              disabled=${readOnly || interrupting || interruptToken === null}
+              disabled=${readOnly || interrupting || interruptToken === null || isTurnObservationStale}
               onClick=${() => void handleInterrupt()}
             >
               <${Square} size=${12} aria-hidden="true" />
@@ -540,14 +631,17 @@ export function SplitWallTile(props: SplitWallTileProps) {
 
                 ${observedTurn !== null
                   ? html`
-                      <div className="kp-wall-tile-turn" data-testid="split-tile-live-turn">
+                      <div className="kp-wall-tile-turn" data-testid="split-tile-live-turn" data-stale=${isTurnObservationStale ? 'true' : 'false'}>
                         <div className="kp-wall-tile-turn-head">
-                          <span className="kp-pill" data-tone="brass">${TURN_LANE_LABELS[observedTurn.lane]}</span>
+                          <span className="kp-pill" data-tone=${isTurnLive ? 'brass' : 'warn'}>${TURN_LANE_LABELS[observedTurn.lane]}</span>
+                          ${isTurnObservationStale && html`
+                            <span className="kp-pill" data-tone="warn" data-testid="split-tile-stale-label">마지막 확인</span>
+                          `}
                           ${turnsObservation && observedTurn.started_at_unix > 0 && html`
                             <${KeeperTurnElapsed}
                               startedAt=${observedTurn.started_at_unix * 1000}
                               observedAt=${turnsObservation.observedAt}
-                              live=${!turnsObservation.stale}
+                              live=${isTurnLive}
                             />
                           `}
                           ${runtimeLabel !== null && html`<span className="kp-pill">${runtimeLabel}</span>`}
@@ -561,15 +655,17 @@ export function SplitWallTile(props: SplitWallTileProps) {
                         <div
                           className="kp-wall-tile-doing"
                           data-testid="split-tile-doing"
-                          data-tone=${doing?.tone}
+                          data-tone=${isTurnLive ? doing?.tone : 'warn'}
                         >
-                          ${doing ? doing.phrase : TURN_RUNNING_PHRASE}
+                          ${isTurnLive
+                            ? (doing ? doing.phrase : TURN_RUNNING_PHRASE)
+                            : (doing ? `마지막 확인 · ${doing.phrase}` : '마지막 확인')}
                         </div>
 
                         ${openActivities !== null && openActivities.length > 0 && html`
                           <${OpenWorkRows}
                             activities=${openActivities}
-                            live=${turnPreview?.activity !== 'failed'}
+                            live=${isTurnWorking}
                           />
                         `}
 
@@ -588,6 +684,9 @@ export function SplitWallTile(props: SplitWallTileProps) {
                       <div className="kp-wall-tile-idle" data-testid="split-tile-idle">
                         ${idleStatus && html`
                           <p className="kp-wall-tile-idle-lead" data-tone=${idleStatus.tone}>${idleStatus.says}</p>
+                        `}
+                        ${isTurnObservationStale && turnStatus === 'value' && html`
+                          <p className="kp-wall-tile-idle-sub" data-testid="split-tile-stale-label">마지막 확인 기준 (실시간 갱신 대기 중)</p>
                         `}
                         ${runtimeLabel !== null && html`
                           <p className="kp-wall-tile-idle-sub">모델: ${runtimeLabel}</p>
@@ -624,7 +723,7 @@ export function SplitWallTile(props: SplitWallTileProps) {
               : `${name}에게 Enter 대기열 · ⌘↵ 끼어들기…`}
             value=${draft}
             onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
-              setDraft(e.currentTarget.value)
+              if (chatDraft) typeMessage(chatDraft, e.currentTarget.value)
               if (feedback !== null) setFeedback(null)
             }}
             onKeyDown=${handleInputKeyDown}
@@ -676,8 +775,13 @@ export function SplitWallTile(props: SplitWallTileProps) {
 export interface KeeperSplitWallProps {
   readonly pinnedNames: readonly string[]
   readonly rosterItems: readonly KeeperRosterItem[]
+  readonly rosterStatus?: Observed<unknown>['kind']
+  readonly rosterTruncated?: boolean
+  readonly rosterError?: string | null
+  readonly onRetryRoster?: () => void
   readonly turnPreviews: ReadonlySignal<FleetTurnPreviews>
   readonly turnsObservation: KeeperTurnsObservation | null
+  readonly turnSnapshot?: TurnSnapshot
   readonly layout: SplitWallLayout
   readonly rosterCollapsed?: boolean
   readonly onToggleRoster?: () => void
@@ -692,8 +796,13 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
   const {
     pinnedNames,
     rosterItems,
+    rosterStatus,
+    rosterTruncated = false,
+    rosterError = null,
+    onRetryRoster,
     turnPreviews,
     turnsObservation,
+    turnSnapshot,
     layout,
     rosterCollapsed,
     onToggleRoster,
@@ -782,6 +891,22 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
         </div>
       </header>
 
+      ${rosterStatus === 'failed' && html`
+        <div className="kp-notice kp-read-notice" data-tone="bad" role="alert" data-testid="split-wall-roster-error">
+          <span>Keeper 목록을 읽지 못했습니다.${rosterError ? ` · ${rosterError}` : ''}</span>
+          ${onRetryRoster && html`
+            <button
+              type="button"
+              className="btn-ghost btn-sm"
+              data-testid="split-wall-retry-roster"
+              onClick=${onRetryRoster}
+            >
+              다시 불러오기
+            </button>
+          `}
+        </div>
+      `}
+
       <div
         className="kp-wall-grid"
         data-testid="split-wall-grid"
@@ -791,18 +916,52 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
         ${pinnedNames.map((name) => {
           const keeper = rosterByName.get(name)
           if (!keeper) {
+            const tileKind = rosterStatus === 'failed'
+              ? 'failed'
+              : rosterStatus === 'value'
+                ? 'missing'
+                : 'loading'
+            const statusText = tileKind === 'failed'
+              ? `Keeper 목록을 읽지 못했습니다.${rosterError ? ` (${rosterError})` : ''}`
+              : tileKind === 'missing'
+                ? (rosterTruncated
+                    ? '받은 명단에 없음 · 목록 일부만 받아 이 Keeper의 상태를 표시할 수 없습니다.'
+                    : '받은 명단에 없음 · 현재 목록에서 이 Keeper를 찾을 수 없습니다.')
+                : 'Keeper 상태를 읽는 중입니다…'
             return html`
               <article
-                key=${`loading:${epoch}:${name}`}
+                key=${`${tileKind}:${epoch}:${name}`}
                 className="kp-wall-tile"
-                data-testid=${`split-wall-tile-loading-${name}`}
-                aria-label=${`${name} 불러오는 중`}
+                data-testid=${`split-wall-tile-${tileKind}-${name}`}
+                aria-label=${`${name} ${tileKind === 'failed' ? '읽기 실패' : tileKind === 'missing' ? '명단에 없음' : '읽는 중'}`}
               >
                 <header className="kp-wall-tile-head">
                   <div className="kp-wall-tile-id">
                     <h3 className="kp-wall-tile-name">${name}</h3>
                   </div>
                   <div className="kp-wall-tile-actions">
+                    ${tileKind === 'missing' && html`
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        data-testid="split-tile-open-chat"
+                        aria-label=${`${name} 전체 채팅 열기`}
+                        onClick=${() => onOpenFullChat(name)}
+                      >
+                        <${ExternalLink} size=${12} aria-hidden="true" />
+                        <span>전체 채팅 열기</span>
+                      </button>
+                    `}
+                    ${tileKind !== 'loading' && onRetryRoster && html`
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        data-testid="split-tile-retry-roster"
+                        onClick=${onRetryRoster}
+                      >
+                        다시 불러오기
+                      </button>
+                    `}
                     <button
                       type="button"
                       className="btn-ghost btn-icon"
@@ -815,8 +974,12 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
                   </div>
                 </header>
                 <div className="kp-wall-tile-body">
-                  <div className="kp-wall-tile-locked" role="status">
-                    Keeper 상태를 불러오는 중입니다…
+                  <div
+                    className=${tileKind === 'failed' ? 'kp-wall-tile-feedback' : 'kp-wall-tile-locked'}
+                    data-tone=${tileKind === 'failed' ? 'bad' : undefined}
+                    role=${tileKind === 'failed' ? 'alert' : 'status'}
+                  >
+                    ${statusText}
                   </div>
                 </div>
               </article>
@@ -828,6 +991,7 @@ export function KeeperSplitWall(props: KeeperSplitWallProps) {
               keeper=${keeper}
               turnPreviews=${turnPreviews}
               turnsObservation=${turnsObservation}
+              turnSnapshot=${turnSnapshot}
               onUnpin=${onUnpinKeeper}
               onOpenFullChat=${onOpenFullChat}
               onMutated=${onMutated}

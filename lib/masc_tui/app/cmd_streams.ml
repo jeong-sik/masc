@@ -5,11 +5,30 @@ open Masc_tui_store
 
 let chat_stream_header_timeout_sec = 45.0
 
-let is_terminal_setup_login_status status =
-  Wire_setup_login.is_terminal_setup_login_status
-    (Wire_setup_login.classify_setup_login_status status)
+let read_named_event ~decode (name, (frame : Sse_wire.frame)) =
+  let open Result.Syntax in
+  let* event = Option.to_result ~none:"an event without a name" name in
+  let* json = Wire_common.parse_response_json frame.data in
+  decode ~event json
 
-let run_setup_login_stream
+(* A login stream has one start and one terminal event. Never change the
+   recovery ID in response to a hint, a different start or an end record. *)
+let login_decoder ~scope ~integration_id =
+  let started = ref None and finished = ref false in
+  let decode ~event json =
+    if !finished then Error "Login already ended"
+    else
+      let open Result.Syntax in
+      let* news = Wire_setup_login.decode_event ~scope ~integration_id ~started:!started ~event json in
+      (match news with
+       | Started receipt -> started := Some receipt
+       | Completed _ | Login_error _ -> finished := true
+       | Output _ | Hint _ | Input_ready _ -> ());
+      Ok news
+  in
+  decode, started, finished
+
+let run_setup_login_stream ~integration_id
     ?(on_output = fun ~text:_ ~auth_url:_ ~device_code:_ -> ())
     ?(on_input_ready = fun ~login_id:_ -> ())
     ~on_interrupted
@@ -17,138 +36,27 @@ let run_setup_login_stream
        (Wire_setup_login.setup_login_receipt, Msg.http_error) result -> unit)
     ~(stream : on_chunk:(string -> unit) -> (unit, Msg.http_error) result) () :
     unit =
-  let sse_decoder = Sse_wire.create_decoder () in
-  let terminal_published = ref false in
-  let last_login_id = ref None in
-  let interrupt error =
-    match !last_login_id with
-    | Some login_id -> on_interrupted ~login_id error
-    | None -> publish (Error error)
+  let exception Unreadable of string in
+  let decode, started, finished = login_decoder ~scope:Personal ~integration_id in
+  let decoder = Sse_wire.create_decoder () in
+  let accept frame =
+    if not !finished then
+      match read_named_event ~decode frame with
+      | Error message -> raise (Unreadable message)
+      | Ok (Started receipt | Completed receipt | Login_error (receipt, _)) -> publish (Ok receipt)
+      | Ok (Hint { address; code }) -> on_output ~text:"" ~auth_url:address ~device_code:code
+      | Ok (Output { text; _ }) -> on_output ~text ~auth_url:None ~device_code:None
+      | Ok (Input_ready id) -> on_input_ready ~login_id:(Some id)
   in
-  let string_field fields key =
-    match List.assoc_opt key fields with
-    | Some (`String s) when not (String.equal (String.trim s) "") ->
-        Some (String.trim s)
-    | Some _ | None -> None
+  let on_chunk raw = List.iter accept (Sse_wire.feed_named decoder raw) in
+  let stream_res =
+    try stream ~on_chunk with Unreadable message -> Error (Msg.Decode_error message)
   in
-  let first_string_field fields keys =
-    List.find_map (fun k -> string_field fields k) keys
-  in
-  (* Where to sign in: what the server names, or else what the text holds. *)
-  let page fields keys ~text =
-    Option.bind
-      (match first_string_field fields keys with
-      | Some _ as address -> address
-      | None -> Wire_setup_login.extract_https_url text)
-      External_url.of_string
-  in
-  let update_login_id fields =
-    match string_field fields "login_id" with
-    | Some id -> last_login_id := Some id
-    | None -> ()
-  in
-  let on_chunk raw =
-    let frames = Sse_wire.feed_named sse_decoder raw in
-    List.iter
-      (fun (event, (frame : Sse_wire.frame)) ->
-        if !terminal_published then () else
-        let ev_name =
-          Option.map
-            (fun s -> String.lowercase_ascii (String.trim s))
-            event
-        in
-        match ev_name with
-        | Some "input_ready" ->
-            (* The server sends {} on the stream of the login it belongs
-               to. A damaged frame cannot release an outstanding write. *)
-            (match Yojson.Safe.from_string frame.data with
-            | `Assoc [] -> on_input_ready ~login_id:!last_login_id
-            | `Assoc [ ("login_id", `String id) ]
-              when Option.equal String.equal !last_login_id (Some id) ->
-                on_input_ready ~login_id:(Some id)
-            | _ -> ()
-            | exception Yojson.Json_error _ -> ())
-        | Some "auth_url" -> (
-            match Yojson.Safe.from_string frame.data with
-            | `Assoc fields ->
-                update_login_id fields;
-                let text =
-                  Option.value (string_field fields "text") ~default:""
-                in
-                let auth_url = page fields [ "url"; "auth_url" ] ~text in
-                if (not (String.equal text "")) || Option.is_some auth_url then
-                  on_output ~text ~auth_url ~device_code:None
-            | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
-            | `List _ ->
-                ()
-            | exception Yojson.Json_error _ -> ())
-        | Some "device_code" -> (
-            match Yojson.Safe.from_string frame.data with
-            | `Assoc fields ->
-                update_login_id fields;
-                let text =
-                  Option.value (string_field fields "text") ~default:""
-                in
-                let device_code =
-                  match first_string_field fields [ "code"; "device_code" ] with
-                  | Some _ as c -> c
-                  | None -> Wire_setup_login.extract_device_code text
-                in
-                let auth_url =
-                  page fields [ "verification_uri"; "url"; "auth_url" ] ~text
-                in
-                if
-                  (not (String.equal text ""))
-                  || Option.is_some auth_url
-                  || Option.is_some device_code
-                then on_output ~text ~auth_url ~device_code
-            | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _
-            | `List _ ->
-                ()
-            | exception Yojson.Json_error _ -> ())
-        | Some _ | None -> (
-            match Yojson.Safe.from_string frame.data with
-            | json -> (
-                match Wire_setup_login.decode_setup_login_receipt json with
-                | Ok receipt ->
-                    last_login_id := Some receipt.login_id;
-                    if is_terminal_setup_login_status receipt.status then (
-                      terminal_published := true;
-                      publish (Ok receipt))
-                    else publish (Ok receipt)
-                | Error _ -> (
-                    match json with
-                    | `Assoc fields -> (
-                        update_login_id fields;
-                        match
-                          ( ev_name
-                          , first_string_field fields [ "error"; "message" ] )
-                        with
-                        | Some "error", Some err_msg ->
-                            terminal_published := true;
-                            interrupt (Msg.Transport (Health.Other_io err_msg))
-                        | (Some _ | None), (Some _ | None) ->
-                            (* Rely exclusively on server-side auth_url and
-                               device_code SSE events so partial PTY/pipe
-                               chunks never race ahead with truncated URLs or
-                               false-positive device codes. *)
-                            let text =
-                              Option.value (string_field fields "text")
-                                ~default:""
-                            in
-                            if not (String.equal text "") then
-                              on_output ~text ~auth_url:None ~device_code:None)
-                    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _
-                    | `String _ | `List _ ->
-                        ()))
-            | exception Yojson.Json_error _ -> ()))
-      frames
-  in
-  let stream_res = stream ~on_chunk in
-  if not !terminal_published then
-    match stream_res, !last_login_id with
-    | Error err, _ -> interrupt err
-    | Ok (), Some _ -> interrupt (Msg.Transport Health.Stream_eof)
+  if not !finished then
+    match stream_res, !started with
+    | Error err, Some receipt -> on_interrupted ~login_id:receipt.login_id err
+    | Ok (), Some receipt -> on_interrupted ~login_id:receipt.login_id (Msg.Transport Health.Stream_eof)
+    | Error err, None -> publish (Error err)
     | Ok (), None ->
         publish (Error (Msg.Decode_error "setup login stream closed without a login receipt"))
 
@@ -265,13 +173,7 @@ let run_github_login_stream ~publish_chunk ~publish_done ~stream =
 let follow_events t ~path ~body ~decode ~told =
   let exception Unreadable of string in
   let decoder = Sse_wire.create_decoder () in
-  let read (event, (frame : Sse_wire.frame)) =
-    let event = Option.to_result ~none:"an event without a name" event in
-    Result.bind event (fun event ->
-        match Yojson.Safe.from_string frame.data with
-        | json -> decode ~event json
-        | exception Yojson.Json_error problem -> Error problem)
-  in
+  let read = read_named_event ~decode in
   let on_chunk raw =
     List.iter
       (fun frame ->
@@ -486,9 +388,10 @@ let execute_post_stream t ~epoch req =
                 ~on_chunk ep ~path
               |> Result.map_error Executor_http.msg_error_of_http))
   | Cmd.Stream_model_login { attempt; start } ->
+      let decode, _, _ = login_decoder ~scope:Host ~integration_id:(Wire_model_login.integration_id start) in
       follow_for_models t ~epoch ~attempt ~path:Wire_model_login.start_path
-        ~body:(Wire_model_login.start_body start) ~decode:Wire_model_login.decode
-        ~told:(fun told -> Msg.Login_told told)
+        ~body:(Wire_model_login.start_body start) ~decode
+        ~told:(fun event -> Msg.Login_told (Wire_model_login.of_event event))
         ~ended:(fun result -> Msg.Login_ended result)
   | Cmd.Stream_model_check { attempt; steps } ->
       follow_for_models t ~epoch ~attempt ~path:Wire_model_check.path

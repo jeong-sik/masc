@@ -20,7 +20,7 @@ type t =
       login : string;
       input : Wire_setup_login.setup_login_input;
     }
-  | Look_up_login of { attempt : int; login : string }
+  | Look_up_login of { attempt : int; started : Wire_setup_login.setup_login_receipt }
       (** Its end was not told. *)
   | Stop_login of { attempt : int; login : string }
       (** At once: after {!Hang_up} alone the server takes a while to notice. *)

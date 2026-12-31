@@ -28,6 +28,7 @@ val run_chat_stream_result :
     [Reply_action_ack] and leaving the stream buffer open. *)
 
 val run_setup_login_stream :
+  integration_id:string ->
   ?on_output:
     (text:string ->
     auth_url:Masc_tui_core.External_url.t option ->

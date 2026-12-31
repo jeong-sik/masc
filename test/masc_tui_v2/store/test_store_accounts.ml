@@ -239,23 +239,7 @@ let test_oauth_auto_open_input_and_event_reads () =
   let t0 = Clock.Mono.of_ns 10_000_000_000L in
   let t1 = Clock.Mono.after_s t0 1.0 in
   let t10 = Clock.Mono.after_s t0 10.0 in
-  (* 1. Wire contracts: ANSI-safe URL/code extraction & exact 2-field login input *)
-  Alcotest.(check (option string)) "extract_https_url strips ANSI and trailing punct"
-    (Some "https://auth.openai.com/oauth/authorize?code_challenge=xyz")
-    (Wire_setup_login.extract_https_url
-       "\027[1;34mOpen https://auth.openai.com/oauth/authorize?code_challenge=xyz).\027[0m");
-  Alcotest.(check (option string)) "extract_device_code extracts hyphenated code"
-    (Some "ABCD-1234")
-    (Wire_setup_login.extract_device_code "Enter one-time code: ABCD-1234 now");
-  Alcotest.(check (option string)) "extract_device_code rejects pure digits date"
-    None
-    (Wire_setup_login.extract_device_code "Enter code on 2026-1124");
-  Alcotest.(check (option string)) "extract_device_code rejects unguarded HTTP-4000"
-    None
-    (Wire_setup_login.extract_device_code "Status: HTTP-4000 OK");
-  Alcotest.(check (option string)) "extract_device_code rejects colon label"
-    None
-    (Wire_setup_login.extract_device_code "Enter AUTH-CODE: pending");
+  (* Login hints are supplied only by the active stream. *)
   Alcotest.(check string) "setup login start path uses unconditional hint stream"
     "/api/v1/setup/accounts/login"
     (Cmd.post_request_path
@@ -449,6 +433,13 @@ let test_oauth_auto_open_input_and_event_reads () =
     | Some receipt -> receipt
     | None -> Alcotest.fail "missing running login"
   in
+  let other = { old_status with integration_id = "another"; status = "complete";
+                              account = Some "linked"; authentication = Some "authenticated" } in
+  let ignored, cmds = Update.step ~now:t0 broken (Msg.Http_reply { epoch = broken.epoch;
+      reply = Msg.Reply_setup_login_receipt
+        { origin = Login_status { login_id = "login-9" }; result = Ok other } }) in
+  Alcotest.(check bool) "status from a different integration cannot settle the interrupted login" true
+    (ignored.runtime.setup_login = broken.runtime.setup_login && not (can_send ignored) && cmds = []);
   let polled, _ = Update.step ~now:t0 broken (Msg.Http_reply { epoch = broken.epoch;
       reply = Msg.Reply_setup_login_receipt
         { origin = Login_status { login_id = "login-9" }; result = Ok old_status } }) in

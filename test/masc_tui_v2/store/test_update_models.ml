@@ -251,6 +251,10 @@ let test_a_paste_beside_the_field_of_a_key () =
   Alcotest.(check string) "a message that is being written takes it" "copied"
     (message (paste (writing (over (get_in key) m))))
 
+let started_login : Masc_tui_protocol.Wire_setup_login.setup_login_receipt =
+  { login_id = "l1"; integration_id = "claude-code"; status = "running";
+    account = None; account_ref = Some "host-1"; authentication = None }
+
 let login_told told (m : Model.t) =
   step (Msg.Models_told { epoch = m.epoch; attempt = 1; news = Login_told told }) m
 
@@ -260,7 +264,7 @@ let test_a_login_ends () =
   let m, _ = press Keymap.Input.Down m in
   let m, _ = letter "l" m in
   let m, _ = reply (Msg.Reply_model_connections (Ok Fixture.connections)) m in
-  let m, _ = login_told (Begun { login = "l1" }) m in
+  let m, _ = login_told (Begun started_login) m in
   let holds_a_letter m =
     let m, _ = login_told (Signed_in { login = "l1" }) m in
     Update.holds_input ~now m

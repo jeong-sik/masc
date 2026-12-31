@@ -326,29 +326,47 @@ let test_a_login_is_removed () =
         [ ok; removed; service; "kept_login", `String "codex-1" ];
         [ ok; removed; service; login; login ]; [ ok; removed; service; login; "error", `String "failed" ] ])
 
+let host_record status =
+  let auth = if String.equal status "complete" then [ "authentication", `String "authenticated" ] else [] in
+  `Assoc ([ "login_id", `String "l1"; "integration_id", `String "service";
+            "account_ref", `String "host"; "status", `String status;
+            "invocation_verified", `Bool false ] @ auth)
+
+let host_start =
+  match Wire_setup_login.decode_setup_login_receipt ~scope:Host (host_record "running") with
+  | Ok receipt -> receipt
+  | Error message -> Alcotest.fail message
+
 let test_a_login_is_followed () =
-  let read event text = Wire_model_login.decode ~event (json text) in
+  let frame started event raw =
+    Wire_setup_login.decode_event ~scope:Host ~integration_id:"service" ~started ~event raw
+    |> Result.map Wire_model_login.of_event
+  in
+  let read = frame (Some host_start) in
+  let error = `Assoc (("message", `String "why") :: Yojson.Safe.Util.to_assoc (host_record "failed")) in
   Alcotest.(check bool) "from its start to its end" true
-    (read "started" {|{"login_id":"l1","status":"running"}|} = Ok (Begun { login = "l1" })
-     && read "screen" {|{"text":"Sign in"}|}
-        = Ok (Wrote { is_screen = true; text = "Sign in" })
-     && read "device_code" {|{"login_id":"l1","code":"AB-12"}|}
+    (frame None "started" (host_record "running") = Ok (Begun host_start)
+     && read "screen" (json {|{"text":"Sign in"}|}) = Ok (Wrote { is_screen = true; text = "Sign in" })
+     && read "device_code" (json {|{"login_id":"l1","code":"AB-12"}|})
         = Ok (Page { address = None; code = Some "AB-12" })
-     && read "complete" {|{"login_id":"l1","status":"complete"}|}
-        = Ok (Signed_in { login = "l1" }));
-  Alcotest.(check bool) "or to why nobody signed in" true
-    (read "error" {|{"message":"why","login_id":"l1","status":"failed"}|}
-     = Ok (Not_signed_in "why"));
-  Alcotest.(check bool) "what it does not know is not passed over" true
-    (Result.is_error (read "resumed" "{}"))
+     && read "complete" (host_record "complete") = Ok (Signed_in { login = "l1" })
+     && read "error" error = Ok (Not_signed_in "why"));
+  Alcotest.(check bool) "events belong to one running login" true
+    (Result.is_error (frame None "complete" (host_record "complete"))
+     && Result.is_error (read "started" (host_record "running"))
+     && Result.is_error (read "resumed" (`Assoc []))
+     && Result.is_error (read "device_code" (json {|{"login_id":"other","code":"AB-12"}|}))
+     && Result.is_error (read "auth_url" (json {|{"login_id":"l1","url":"file:///tmp/code"}|})));
+  let ready data = read "input_ready" (json data) in
+  Alcotest.(check bool) "only the delivery frame can release a pending key" true
+    (ready "{}" = Ok Input_taken && Result.is_error (ready "null")
+     && Result.is_error (ready {|{"login_id":"other"}|}))
 
 let test_a_login_is_looked_up () =
   Alcotest.(check string) "by its name" "/api/v1/setup/host-accounts/login/l1"
     (Wire_model_login.state_path ~login:"l1");
-  let read status =
-    Wire_model_login.decode_state ~login:"l1"
-      (json (Printf.sprintf {|{"login_id":"l1","status":"%s"}|} status))
-  in
+  let decode = Wire_model_login.decode_state ~started:host_start in
+  let read status = decode (host_record status) in
   Alcotest.(check bool) "it is still open, somebody signed in, nobody did, or nobody knows" true
     (List.map read [ "running"; "complete"; "failed"; "cancelled"; "interrupted" ]
      = Ok Wire_model_login.Still_runs
@@ -356,16 +374,13 @@ let test_a_login_is_looked_up () =
        :: Ok Wire_model_login.Nobody_got_in
        :: Ok Wire_model_login.Nobody_knows
        :: [ Ok Wire_model_login.Nobody_knows ]);
-  Alcotest.(check bool) "what it does not know is not passed over" true
-    (Result.is_error (read "paused"));
-  Alcotest.(check bool) "a different or unnamed completed login is unusable" true
-    (List.for_all
-       (fun body -> Result.is_error (Wire_model_login.decode_state ~login:"l1" (json body)))
-       [ {|{"status":"complete"}|}; {|{"login_id":"other","status":"complete"}|} ]);
-  let ready data = Wire_model_login.decode ~event:"input_ready" (json data) in
-  Alcotest.(check bool) "only the delivery frame can release a pending key" true
-    (ready "{}" = Ok Input_taken && Result.is_error (ready "null")
-     && Result.is_error (ready {|{"login_id":"other"}|}))
+  let fields = Yojson.Safe.Util.to_assoc (host_record "complete") in
+  let replace key = `Assoc ((key, `String "other") :: List.remove_assoc key fields) in
+  Alcotest.(check bool) "status for a different or unconfirmed account is unusable" true
+    (Result.is_error (read "paused")
+     && List.for_all (fun body -> Result.is_error (decode body))
+          [ replace "login_id"; replace "integration_id"; replace "account_ref";
+            `Assoc (List.remove_assoc "authentication" fields); `Assoc (List.remove_assoc "login_id" fields) ])
 
 let test_an_account_lists_its_models () =
   let read ?(status = 200) rest =

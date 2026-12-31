@@ -20,8 +20,8 @@ let title settings { into; way } =
 
 let calm = Models_sentence.calm
 
-let about_login { id; address; code; failed; delivery; _ } =
-  match failed, id with
+let about_login { started; address; code; failed; delivery; _ } =
+  match failed, started with
   | Some says, _ -> [ { Models_sentence.urgent = true; says } ]
   | None, None -> [ calm ~ko:"로그인 화면을 여는 중입니다." ~en:"Opening sign-in." ]
   | None, Some _ when delivery = Admission_unknown ->
@@ -98,13 +98,13 @@ let field_hint { way; _ } =
   match way with
   | Key { attempt = None; _ } ->
       Some (Say.make ~ko:"API 키를 붙여 넣으세요" ~en:"Paste the API key")
-  | Login { failed = None; id = Some _; code = None; address = Some _; _ } ->
+  | Login { failed = None; started = Some _; code = None; address = Some _; _ } ->
       Some (Say.make ~ko:"코드를 여기에 붙여 넣으세요" ~en:"Paste the code here")
-  | Login { failed = None; id = Some _; code = None; address = None; _ } ->
+  | Login { failed = None; started = Some _; code = None; address = None; _ } ->
       Some
         (Say.make ~ko:"아래에서 값을 물으면 여기에 입력하세요"
            ~en:"If a value is asked for below, enter it here")
   | Key { attempt = Some _; _ } | Command _ | Login { failed = Some _; _ }
-  | Login { failed = None; id = None; _ }
-  | Login { failed = None; id = Some _; code = Some _; _ } ->
+  | Login { failed = None; started = None; _ }
+  | Login { failed = None; started = Some _; code = Some _; _ } ->
       None

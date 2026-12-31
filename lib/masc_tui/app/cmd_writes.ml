@@ -9,9 +9,9 @@ let publish_reply t ~epoch reply =
   Ui_bus.publish_stream_receipt t.Executor_state.bus (Msg.Http_reply { epoch; reply })
 
 (* The login's stream tells its own receipts, output and end. *)
-let start_setup_login t ~epoch ~attempt ~path ~body ~say =
+let start_setup_login t ~epoch ~attempt ~integration_id ~path ~body ~say =
   let endpoint = Executor_state.current_endpoint t in
-  Cmd_streams.run_setup_login_stream
+  Cmd_streams.run_setup_login_stream ~integration_id
     ~on_output:(fun ~text ~auth_url ~device_code ->
       Ui_bus.publish_stream t.Executor_state.bus
         (Msg.Setup_login_output { epoch; attempt; text; auth_url; device_code }))
@@ -189,8 +189,8 @@ let post t ~epoch ~sender (req : Cmd.post_request) =
       let expected = Account_store.verification_target request in
       let result = read (Wire_account.decode_account_verify_response ~expected) in
       say (Reply_setup_account_verify { request; result })
-  | Post_setup_login_start { attempt; _ } ->
-      start_setup_login t ~epoch ~attempt ~path ~body ~say
+  | Post_setup_login_start { attempt; integration_id; _ } ->
+      start_setup_login t ~epoch ~attempt ~integration_id ~path ~body ~say
   | Post_setup_login_input { login_id; modal_submission_id; _ } ->
       let result = Executor_http.post_login_control ~wait t ~path ~body ~login_id Input in
       say (Reply_setup_login_input { login_id; modal_submission_id; result })

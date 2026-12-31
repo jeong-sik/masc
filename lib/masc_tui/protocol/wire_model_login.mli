@@ -14,7 +14,7 @@ val start_path : string
 val start_body : start -> Yojson.Safe.t
 
 type told =
-  | Begun of { login : string }
+  | Begun of Wire_setup_login.setup_login_receipt
   | Wrote of { is_screen : bool; text : string }
       (** [is_screen] when it is everything the client shows now, and not only
           what it wrote last. *)
@@ -26,7 +26,8 @@ type told =
   | Not_signed_in of string  (** Why, in the words of the server. *)
 (** What the server says while the login runs, one event at a time. *)
 
-val decode : event:string -> Yojson.Safe.t -> (told, string) result
+val integration_id : start -> string
+val of_event : Wire_setup_login.event -> told
 
 type state =
   | Still_runs
@@ -38,7 +39,7 @@ type state =
 (** What the server knows of a login whose end was not told. *)
 
 val state_path : login:string -> string
-val decode_state : login:string -> Yojson.Safe.t -> (state, string) result
+val decode_state : started:Wire_setup_login.setup_login_receipt -> Yojson.Safe.t -> (state, string) result
 
 type request =
   | Write of { sequence : int; input : Wire_setup_login.setup_login_input }

@@ -119,7 +119,7 @@ type get_request =
   | Get_model_settings of int
   | Get_model_key_settings of { attempt : int; before : string }
   | Get_model_connections
-  | Get_model_login of { attempt : int; login : string }
+  | Get_model_login of { attempt : int; started : Wire_setup_login.setup_login_receipt }
   | Get_runtime_accounts
       (** The operator's accounts and their usage windows. Admin only. *)
   | Get_setup_inventory

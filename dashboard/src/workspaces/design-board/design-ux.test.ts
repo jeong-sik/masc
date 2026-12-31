@@ -17,6 +17,7 @@ import { chatFrame, chatResponse, runStarted } from '../../test-support/keeper-r
 import { isKeepersRosterGqlUrl, makeKeepersRosterGqlEnvelope } from '../../test-support/keepers-graphql'
 import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
+import { loadKeeperRosterSource } from '../keepers/keeper-roster-read'
 import type { Card, Pin, Release, Shot } from './design-answers'
 import { DesignBoard, type Board } from './design-board'
 import { DesignCases } from './design-cases'
@@ -220,7 +221,8 @@ describe('design-board UX interactions', () => {
   let serial = 0
 
   function setupBoard(designs: readonly KeptDesign[], options?: {
-    readonly keepers?: readonly { readonly name: string }[]
+    /** Read again whenever the roster is. */
+    readonly keepers?: readonly { readonly name: string; readonly paused?: boolean }[]
     readonly onChat?: (body: Record<string, unknown>) => void
     readonly chatReply?: () => Response
     readonly onUpload?: (body: unknown) => void
@@ -244,7 +246,7 @@ describe('design-board UX interactions', () => {
       }
       if (isKeepersRosterGqlUrl(url, init)) {
         return Response.json(makeKeepersRosterGqlEnvelope({
-          keepers: keepers.map(k => ({ name: k.name, ownership: 'operator' as const })),
+          keepers: keepers.map(k => ({ ...k, ownership: 'operator' as const })),
         }))
       }
       const path = new URL(url, 'https://dashboard.invalid').pathname
@@ -393,11 +395,39 @@ describe('design-board UX interactions', () => {
     const critic = screen.getByLabelText<HTMLSelectElement>('의견을 줄 Keeper')
     expect([...critic.options].map(({ value }) => value)).not.toContain('bakery')
     fireEvent.change(critic, { target: { value: 'flour' } })
+    // It can change the design from then on, and the person who lets it in is told so.
+    const request = within(screen.getByRole('group', { name: '시안 수정 요청' }))
+    expect(request.getByRole('status').textContent).toContain('flour')
     fireEvent.click(screen.getByRole('button', { name: '수정 요청 보내기' }))
 
     await screen.findByText(/서버가 접수했습니다/)
     expect(messages).toMatchObject([{ name: 'bakery', message: expect.stringContaining('flour') }])
     expect(seen).toEqual([['flour']])
+  })
+
+  it('says when the chosen Keeper can give no opinion any more, and sends the request without one', async () => {
+    const messages: Record<string, unknown>[] = []
+    const keepers: { name: string; paused?: boolean }[] = [{ name: 'bakery' }, { name: 'flour' }]
+    const { installation } = setupBoard([draftWithReader()], { keepers, onChat: body => messages.push(body) })
+    resetRouterForTests(designDraftLink(installation, 'slow-bread', 2))
+    render(html`<${RoutedScreen} screen=${DesignBoard} installationId=${installation} />`)
+
+    fireEvent.click(await screen.findByRole('button', { name: '수정 요청' }))
+    await waitFor(() => expect(screen.getByRole<HTMLOptionElement>('option', { name: /bakery/ }).disabled).toBe(false))
+    fireEvent.change(screen.getByLabelText('받는 Keeper'), { target: { value: 'bakery' } })
+    fireEvent.change(screen.getByLabelText('의견을 줄 Keeper'), { target: { value: 'flour' } })
+    const request = within(screen.getByRole('group', { name: '시안 수정 요청' }))
+    // It is in this design already, so nobody comes in.
+    expect(request.queryByRole('status')).toBeNull()
+    expect(request.queryByRole('alert')).toBeNull()
+
+    keepers[1] = { name: 'flour', paused: true }
+    await act(async () => { await loadKeeperRosterSource('listing', 'manual') })
+    expect(request.getByRole('alert').textContent).toContain('flour')
+    fireEvent.click(screen.getByRole('button', { name: '수정 요청 보내기' }))
+
+    await screen.findByText(/서버가 접수했습니다/)
+    expect(messages).toMatchObject([{ name: 'bakery', message: expect.not.stringContaining('flour') }])
   })
 
   it('keeps the request when the Keeper that gives its opinion cannot be let in', async () => {

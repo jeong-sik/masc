@@ -240,6 +240,9 @@ export function usePinning(board: Board, lot: Lot, frame: string, stage: Stand['
   }
 }
 
+/** The pin of what the person points at. */
+const pointedPin = () => document.querySelector<HTMLElement>('.db-pin:is([data-in-hand], [aria-expanded="true"])')
+
 /** From here to the right edge a tag has no room, so it hangs to the left. */
 const TAG_ROOM = 168
 
@@ -335,7 +338,11 @@ function About({ item, say, numbers, children }: {
     <div className="db-about">
       <h2>${item ? html`「<span className="db-about-name" title=${nameOf(item)}>${nameOf(item)}</span>」` : '이 자리'}<span>에 ${say}</span></h2>
       ${item && numbers && html`
-        <button type="button" aria-expanded=${numbers.value} onClick=${() => { numbers.value = !numbers.value }}>요소 속성</button>`}
+        <button type="button" aria-expanded=${numbers.value} onClick=${() => {
+          numbers.value = !numbers.value
+          // The numbers take their room from the page. What they are of stays in sight.
+          revealAfterLayout(pointedPin())
+        }}>요소 속성</button>`}
       ${children}
     </div>`
 }
@@ -425,7 +432,7 @@ function LeftWord({ pinning: { board, design, tool, takeBack: onTakeBack, send: 
   const words = useRef<HTMLDivElement>(null)
   // The focus comes here, and goes back to the pin — or to a surviving pin / stage when removed.
   useEffect(() => {
-    const pin = document.querySelector<HTMLElement>('.db-pin[aria-expanded="true"]')
+    const pin = pointedPin()
     const stage = pin?.closest<HTMLElement>('.db-stage') ?? document.querySelector<HTMLElement>('.db-stage')
     const initialPins = Array.from((stage ?? document).querySelectorAll<HTMLElement>('.db-pin:not(.db-was)'))
     const prevIndex = pin ? initialPins.indexOf(pin) : -1

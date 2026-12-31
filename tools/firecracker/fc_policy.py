@@ -21,6 +21,10 @@ _UNCONNECTED = b"01"
 _Listener: TypeAlias = tuple[int, int, int]
 
 
+# A server that a guest's own command starts is reached inside the guest.
+_LOOPBACK = "localhost,127.0.0.1,::1"
+
+
 def proxy_environment(proxy: str) -> dict[str, str]:
     return dict.fromkeys(_ENV, proxy)
 
@@ -90,4 +94,5 @@ class Policy:
                 and self.listener == _listener(self.socket))
 
     def environment(self) -> bytes:
-        return "".join(f"{name}={self.proxy}\n" for name in _ENV).encode("ascii")
+        env = {**proxy_environment(self.proxy), **dict.fromkeys(("no_proxy", "NO_PROXY"), _LOOPBACK)}
+        return "".join(f"{name}={value}\n" for name, value in env.items()).encode("ascii")

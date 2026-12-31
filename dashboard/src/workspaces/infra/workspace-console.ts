@@ -33,6 +33,9 @@ function retryHint({ action, progress: { step } }: PoolOperation): string {
   if (upgrade(action) && (step === 'updating' || step === 'guest')) {
     return '서비스 상태 확인이 필요합니다. 워커에서 작업이나 복구가 계속 진행 중일 수 있습니다. 워커를 강제로 끄지 마세요. 상태 확인을 눌러 빌드가 일치하면 실행 점검을 하세요.'
   }
+  if (turnsInternet(action) && step === 'worker') {
+    return '스위치는 바뀌지 않았습니다. 워커가 켜져 있는지 확인하세요. 이 스위치가 없던 빌드의 워커면 ‘워커 서비스와 게스트 업데이트’를 먼저 하세요.'
+  }
   switch (step) {
     case 'preflight': return 'Mac의 지원 여부와 Lima, 설치된 게스트 실행 파일을 확인하세요.'
     case 'busy': return '다른 설치나 워커 시작이 진행 중입니다. 끝난 뒤 상태 확인을 누르세요.'
@@ -158,15 +161,14 @@ function InternetRow({ view, saving, blocked, onPress }: {
   view: PoolView; saving: PoolAction | null; blocked: boolean; onPress: (action: PoolAction) => void
 }) {
   const on = saving === null ? view.internet : saving === 'internet_on'
-  const behind = view.worker?.state === 'running' && view.worker.usage.worker_current === false
   return html`
     <div className="fc-line fc-choice">
       <div>
         <strong id="fc-internet">VM 인터넷</strong>
-        <span>${behind ? '워커를 업데이트해야 VM에 적용됩니다.'
-          : '모든 VM에 다음 명령부터 적용합니다. 공개 인터넷만 열리고 이 Mac과 내부망은 계속 막습니다.'}</span>
+        <span id="fc-internet-scope">모든 VM에 바로 적용합니다. 끄면 열린 연결도 끊습니다. 공개 인터넷만 열리고 이 Mac과 내부망은 계속 막습니다.</span>
       </div>
       <button type="button" role="switch" className="ap-switch" aria-labelledby="fc-internet"
+        aria-describedby="fc-internet-scope"
         aria-checked=${on} aria-disabled=${blocked || saving !== null} aria-busy=${saving !== null}
         onClick=${() => { if (!blocked && saving === null) onPress(on ? 'internet_off' : 'internet_on') }}>
         <span className="ap-switch-word" data-other=${on ? '꺼짐' : '켜짐'}>${on ? '켜짐' : '꺼짐'}</span>
@@ -221,7 +223,7 @@ export function WorkspaceConsole({ refreshKey, onSettled, pools, complete, onOpe
   }
   const offer = (action: PoolAction, primary: boolean) => html`
     <button key=${action} type="button" className=${primary ? 'btn-primary' : 'btn-ghost'}
-      aria-expanded=${canConfirm && plan?.action === action}
+      aria-expanded=${canConfirm && plan?.action === action} disabled=${turning !== null}
       onClick=${(ev: { currentTarget: HTMLButtonElement }) => {
         if (!view) return
         origin.current = ev.currentTarget

@@ -1,4 +1,4 @@
-"""The pool's internet switch, from the guest's side of the proxy and from the worker's request channel."""
+"""The pool's internet switch, from the guest's side of the proxy."""
 
 from base64 import b64encode
 from pathlib import Path
@@ -11,10 +11,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "firecracker"))
 
-from boot_plan import Refusal
 import workspace_internet
 from workspace_internet import Internet
-from workspace_ssh import Channel, Command, Terminal, channel_fields
 
 
 def credential(route):
@@ -73,6 +71,15 @@ class InternetTest(unittest.TestCase):
         self.assertEqual(guest.recv(16), b"")
         self.assertEqual(self.ask(target)[1], 403)
 
+    def test_a_restarted_worker_keeps_the_switch(self):
+        state = self.state / "restarted"
+        for wanted in (True, False):
+            with self.subTest(wanted):
+                with Internet(state) as before:
+                    before.switch(wanted)
+                with Internet(state) as after:
+                    self.assertEqual(after.online, wanted)
+
     def test_an_open_switch_reaches_no_address_of_the_host_or_its_network(self):
         self.internet.switch(True)
         for host in ("127.0.0.1", "127.1", "localhost", "0.0.0.0", "192.168.5.2", "10.0.0.1", "172.16.0.1",
@@ -99,25 +106,6 @@ class InternetTest(unittest.TestCase):
         self.assertEqual(self.ask("http://example.com/", method="GET")[1], 405)
         self.assertEqual(accepted, [])
         self.assertEqual(self.ask(target)[1], 200)
-
-
-class ChannelTest(unittest.TestCase):
-    def test_a_request_keeps_its_switch_from_the_key_to_the_supervisor(self):
-        ticket, generation = "a" * 32, "b" * 32
-        for channel in (
-            Channel("alpha", Command.RUN), Channel("alpha", Command.RUN, ticket),
-            Channel("alpha", Command.RUN, online=True), Channel("alpha", Command.RUN, ticket, online=True),
-            Channel("alpha", Terminal("alpha", generation), online=True),
-            Channel("alpha", Command.OPEN), Channel("alpha", Command.PROBE), Channel("online", Command.RUN),
-        ):
-            with self.subTest(channel):
-                self.assertEqual(channel_fields(channel.words()), channel)
-
-    def test_a_check_of_the_worker_cannot_turn_the_switch(self):
-        for words in (["alpha", "open", "online"], ["alpha", "probe", "online"],
-                      ["alpha", "run", "online", "online"], ["online"]):
-            with self.subTest(words), self.assertRaises(Refusal):
-                channel_fields(words)
 
 
 if __name__ == "__main__":

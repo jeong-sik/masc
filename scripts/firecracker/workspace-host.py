@@ -638,7 +638,7 @@ def prepare(base, files, source, expected_port, resume, *, memory_mib, declared)
             require(live["sshLocalPort"] == port and live["sshAddress"] == HOST, "unexpected Lima SSH address")
         if payload is not None:
             report("image")
-            with phase("[3/4] Preparing the offline guest image in Linux"):
+            with phase("[3/4] Preparing the guest image in Linux"):
                 capture("limactl", "shell", name, "--", "sudo", "-n", "/usr/bin/python3", "-I", "-c",
                         provision, "--provision", str(live["memory"] >> 20), data=payload, timeout=900)
         report("identity")
@@ -649,7 +649,7 @@ def prepare(base, files, source, expected_port, resume, *, memory_mib, declared)
             capture("limactl", "shell", name, "--", "systemctl", "is-active", "--quiet", "masc-pool.service")
         if not resume:
             report("guest")
-            with phase("[4/4] Running a command inside an offline guest"):
+            with phase("[4/4] Running a command inside a guest"):
                 check_guest(files, port)
             if not installed:
                 record(state, json.dumps({**saved, "installed": True}).encode())
@@ -767,7 +767,7 @@ def inspect_fleet(base, files, source, expected_port, request):
     return view
 
 
-def attach_terminal(base, files, source, port, worker, keeper, generation, *, online):
+def attach_terminal(base, files, source, port, worker, keeper, generation):
     """Recheck the managed record under the setup lock. Never prepare or start a worker."""
     require(1024 <= port <= 65535 and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", keeper)
             and keeper not in (".", "..", ".install") and re.fullmatch("[a-f0-9]{32}", generation),
@@ -781,11 +781,20 @@ def attach_terminal(base, files, source, port, worker, keeper, generation, *, on
                 and "users" in g and not g.get("terminal") for g in (usage["guests"] or [])),
             "the selected workspace is no longer available")
     ensure_key(files.identity, new=False)
-    request = f"masc-workspace {keeper} terminal {generation}" + (" online" if online else "")
-    args = ssh_command(files, port, request, interactive=True)
+    args = ssh_command(files, port, f"masc-workspace {keeper} terminal {generation}", interactive=True)
     # No subprocess shell, stdin inspection or reconnection. The lock is
     # close-on-exec. The worker pins the boot under its own scheduler lock.
     os.execv(args[0], args)
+
+
+def turn_internet(base, files, port, wanted):
+    """The worker applies the change before it answers. One from before the switch refuses the request."""
+    require(1024 <= port <= 65535, "select a managed worker first")
+    name = worker_record(files.state, base, port)["name"]
+    ensure_key(files.identity, new=False)
+    report("worker")
+    capture(*ssh_command(files, port, "masc-internet " + wanted), quiet=True, timeout=20)
+    return dict(name=name, port=port)
 
 
 def update_shim(base, files, source, expected_port, *, worker=False):
@@ -849,13 +858,13 @@ def main():
     parser.add_argument("--expected-record")
     parser.add_argument("--memory-mib", type=int)
     parser.add_argument("--declared-memory", action="store_true")
-    parser.add_argument("--online", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--resume", action="store_true")
     mode.add_argument("--inspect", action="store_true")
     mode.add_argument("--events", action="store_true")
     mode.add_argument("--update-shim", action="store_true")
     mode.add_argument("--update-worker", action="store_true")
+    mode.add_argument("--internet", choices=("on", "off"))
     mode.add_argument("--terminal", nargs=3, metavar=("WORKER", "KEEPER", "GENERATION"))
     args = parser.parse_args()
     os.umask(0o077)
@@ -865,13 +874,13 @@ def main():
         raw = "" if sys.stdin.isatty() else sys.stdin.read()
         print(json.dumps(inspect_fleet(base, files, args.source, args.expected_port, json.loads(raw or "{}"))))
         return
-    events = args.events or args.update_shim or args.update_worker
+    events = args.events or args.update_shim or args.update_worker or args.internet is not None
     report("preflight")
     require(supports_nested(), "this Mac does not support nested Apple virtualization")
     require(shutil.which("limactl"), "install Lima 2 or later to prepare a Linux worker")
     require(not args.resume or 1024 <= args.expected_port <= 65535, "resume requires an installed port")
     root = worker_directory(base, files, create=not (args.resume or args.update_shim or args.update_worker
-                                                     or args.terminal))
+                                                     or args.internet or args.terminal))
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         try:
@@ -890,8 +899,10 @@ def main():
                 raise Refused("managed worker changed since review, refresh and try again")
         if args.terminal:
             require(args.expected_record is not None, "missing worker precondition")
-            return attach_terminal(base, files, args.source, args.expected_port, *args.terminal, online=args.online)
-        if args.update_shim or args.update_worker:
+            return attach_terminal(base, files, args.source, args.expected_port, *args.terminal)
+        if args.internet:
+            result = turn_internet(base, files, args.expected_port, args.internet)
+        elif args.update_shim or args.update_worker:
             result = update_shim(base, files, args.source, args.expected_port, worker=args.update_worker)
         else:
             require(args.memory_mib, "missing worker memory")

@@ -991,6 +991,8 @@ remote_root = "/srv/lab"
   let expected = success (Pool.workspace_pool opened) in
   check bool "the switch changes nothing else" true
     (expected = Managed_pool { port = 52022; selected = true; internet = true });
+  check string "turned off, the file is what it was before the switch" enabled
+    (success (Pool.set_workspace_internet opened ~expected ~internet:false));
   check bool "it survives a change of the default" true
     (success (Pool.workspace_pool
        (success (Pool.set_workspace_pool opened ~expected ~port:52022 ~selected:false)))

@@ -1,4 +1,4 @@
-"""Build the offline Keeper image as the Linux worker, using only Debian program files."""
+"""Build the Keeper image as the Linux worker, using only Debian program files."""
 
 import os
 from pathlib import Path

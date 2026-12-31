@@ -53,14 +53,13 @@ class Mac(unittest.TestCase):
                                     {"state": "stopped"}))):
                 inspect.return_value = measurement
                 with self.assertRaises(ValueError):
-                    attach(base, files, NEW, 22345, name, "pilot", generation, online=False)
+                    attach(base, files, NEW, 22345, name, "pilot", generation)
             inspect.return_value = known
             with self.assertRaises(ValueError):
-                attach(base, files, NEW, 22345, name, "pilot run", generation, online=False)
+                attach(base, files, NEW, 22345, name, "pilot run", generation)
             execute.assert_not_called()
-            attach(base, files, NEW, 22345, name, "pilot", generation, online=True)
-            self.assertEqual(execute.call_args.args[1][-1], f"masc-workspace pilot terminal {generation} online")
-            attach(base, files, NEW, 22345, name, "pilot", generation, online=False)
+            attach(base, files, NEW, 22345, name, "pilot", generation)
+            execute.assert_called_once()
             command = execute.call_args.args[1]
             self.assertEqual(command[-2:], ["masc-pool@127.0.0.1", f"masc-workspace pilot terminal {generation}"])
             self.assertIn("StrictHostKeyChecking=yes", command)
@@ -68,6 +67,25 @@ class Mac(unittest.TestCase):
             self.assertIn("ServerAliveInterval=15", command)
             self.assertIn("ServerAliveCountMax=3", command)
             self.assertNotIn("ServerAliveInterval=15", host["ssh_command"](files, 22345, "probe"))
+
+    def test_the_internet_switch_reaches_only_the_recorded_worker(self):
+        base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        host = runpy.run_path(str(SCRIPTS / "workspace-host.py"))
+        turn = host["turn_internet"]
+        files = host["WorkerFiles"](base / "worker.json", base / "key", base / "pin")
+        files.state.write_text(json.dumps(
+            dict(base=str(base), name="masc-fc-012345678abc", port=22345, installed=True)))
+        files.state.chmod(0o600)
+        send = Mock()
+        with patch.dict(turn.__globals__, ensure_key=Mock(), capture=send):
+            with self.assertRaises(ValueError):
+                turn(base, files, 22346, "on")
+            send.assert_not_called()
+            self.assertEqual(turn(base, files, 22345, "on"), dict(name="masc-fc-012345678abc", port=22345))
+            self.assertEqual(send.call_args.args[-2:], ("masc-pool@127.0.0.1", "masc-internet on"))
+            send.side_effect = subprocess.CalledProcessError(1, ["ssh"])
+            with self.assertRaises(subprocess.CalledProcessError):
+                turn(base, files, 22345, "off")
 
     def test_host_requires_fresh_idle_evidence_and_a_new_service_receipt(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -180,7 +198,7 @@ shim_source = "{OLD}"
 max_cpus = 2
 max_memory_mib = 1024
 [profiles.offline]
-image = "offline:imported"
+image = "masc-workspace:arm64-{"0" * 64}"
 cpus = 1
 memory_mib = 512
 [workspace_pool]
@@ -286,6 +304,14 @@ idle_sec = 30
 
     def image(self):
         return tomllib.loads(self.config.read_text())["profiles"]["offline"]["image"]
+
+    def test_an_update_leaves_an_image_that_masc_did_not_make(self):
+        own = self.before.replace(b"masc-workspace:arm64-" + b"0" * 64, b"operator:v1")
+        self.config.write_bytes(own)
+        with self.assertRaises(ValueError):
+            self.update(self.bundle)
+        self.assertEqual(self.config.read_bytes(), own)
+        self.build_image.assert_not_called()
 
     def test_an_update_moves_guests_to_the_image_its_files_make(self):
         self.update(self.bundle)

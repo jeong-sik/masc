@@ -140,7 +140,7 @@ let drain out err =
 (* One Effect request, run for real by the shim binary. [while_running] sees
    the shim's pid once the request is written, while the shim waits on its
    payload. *)
-let run_shim ?(while_running = fun _pid -> ()) ?trace_dir ?(live_paths = false) ~endpoint ~root
+let run_shim ?(while_running = fun _pid -> ()) ?trace_dir ?(live_paths = false) ?(mode = Exec_ssh_protocol.Effect) ~endpoint ~root
     ~argv () =
   let open Exec_ssh_protocol in
   let request =
@@ -151,7 +151,7 @@ let run_shim ?(while_running = fun _pid -> ()) ?trace_dir ?(live_paths = false) 
     ; remote_root = root
     ; timeout_sec = 60.0
     ; stdin = Framed 0L
-    ; mode = Effect
+    ; mode
     ; acceptance_frame = false
     ; live_paths
     }
@@ -363,6 +363,23 @@ let test_own_root_tmp_and_system_paths_stay_open () =
       refused "creating a file in /etc is refused" ("echo x > /etc/" ^ Filename.basename tmp_probe);
       refused "creating a file in /usr is refused" ("echo x > /usr/" ^ Filename.basename tmp_probe);
       (try Sys.remove tmp_probe with Sys_error _ -> ()))
+
+(* A person's terminal and the Keeper's commands run as one account, so only
+   the box keeps a command from reading what the person types. *)
+let test_only_a_terminal_reaches_the_devices () =
+  need_box ();
+  with_endpoint (fun e ->
+      let ask mode script = run_shim ~mode ~endpoint:e ~root:e.a ~argv:(sh script) () in
+      let pty = ": 3<> /dev/ptmx" and terminals = "ls /dev/pts" in
+      List.iter
+        (fun script ->
+           check_refused ("a command is refused: " ^ script) (ask Exec_ssh_protocol.Effect script);
+           let shell = ask Exec_ssh_protocol.Terminal script in
+           check bool "the terminal's box was on" true (sandbox_applied shell);
+           check int ("a terminal is not: " ^ script) 0 shell.exit)
+        [ pty; terminals ];
+      check_refused "a terminal does not reach the other Keeper's token"
+        (ask Exec_ssh_protocol.Terminal ("cat " ^ e.token_b)))
 
 (* The roots the endpoint grants open exactly what they declare: a read root
    is read and executed, a write root is written, the directory between is
@@ -996,6 +1013,8 @@ let () =
               test_a_link_inside_own_root_does_not_lead_out
           ; test_case "own root, /tmp and the system paths stay open" `Slow
               test_own_root_tmp_and_system_paths_stay_open
+          ; test_case "only a terminal reaches the devices" `Quick
+              test_only_a_terminal_reaches_the_devices
           ; test_case "granted roots open what they declare" `Quick
               test_granted_roots_open_what_they_declare
           ; test_case "HOME and TMPDIR are the Keeper's own" `Quick

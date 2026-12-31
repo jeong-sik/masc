@@ -85,8 +85,6 @@ let stub_main () =
         [Exec_ssh_protocol.interactive_stdin_capability;
          Exec_ssh_protocol.request_acceptance_capability]
       else if String.equal mode "probe-observe" then [ Exec_ssh_protocol.observe_capability ]
-      else if String.equal mode "pool-worker"
-      then [ "masc-workspace-ticket-v1"; "masc-workspace-internet-v1" ]
       else if String.starts_with ~prefix:"accept-" mode
       then [ Exec_ssh_protocol.request_acceptance_capability ]
       else []
@@ -202,7 +200,7 @@ let stub_main () =
   | "receipt" ->
     let code = match request.mode with
       | Exec_ssh_protocol.Observe -> 0
-      | Effect -> 7
+      | Effect | Terminal -> 7
       | Guest_local -> 3 in
     let execution_receipt : Exec_ssh_protocol.execution_receipt =
       { mode = request.mode; boundary = Sandbox_applied } in
@@ -219,7 +217,7 @@ let stub_main () =
             "signal", `Null; "timed_out", `Bool false; "shim_error", `Null;
             "execution_receipt", `Null]]) ^ "\x1e");
     exit 0
-  | "exit3" | "probe-observe" | "probe-plain" | "probe-v2" | "pool-worker" ->
+  | "exit3" | "probe-observe" | "probe-plain" | "probe-v2" ->
     write_all Unix.stdout "guest-out";
     write_all Unix.stderr ("guest-err" ^ trailer ~exit:3 ());
     exit 0
@@ -1924,43 +1922,6 @@ esac
   check status_testable ("the command ran in the guest: " ^ stderr) (Unix.WEXITED 3) status
 ;;
 
-(* The words after the Keeper's name in the command that ran a request. *)
-let pool_request ~mode ~internet =
-  let base_path = temp_dir () in
-  let endpoint = { build_box with remote_root = "/masc-work"
-    ; channel = Firecracker_pool { default_for_new_keepers = false; internet } } in
-  let openssh, _ = openssh_stub ~dir:base_path ~mode endpoint in
-  let script = Filename.concat base_path "machine-bin/masc-workspace" in
-  let request = Filename.concat base_path "request" in
-  save script (Printf.sprintf {|#!/bin/sh
-shift
-case "$1" in
-  open) masc-exec-shim --probe && exec cat ;;
-  probe) echo ready && exec masc-exec-shim --probe ;;
-  run) echo "$*" > %s; echo ready && exec masc-exec-shim ;;
-  *) exit 1 ;;
-esac
-|} (shell_quote request));
-  Unix.chmod script 0o700;
-  let state = Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name:"keeper-a" openssh in
-  let status, _, stderr = run_request (Keeper_sandbox_remote.runner ~timeout_sec:2.0 state) ~env:[||] () in
-  check status_testable ("the command ran: " ^ stderr) (Unix.WEXITED 3) status;
-  String.split_on_char ' ' (String.trim (In_channel.with_open_bin request In_channel.input_all))
-;;
-
-let test_a_pool_request_carries_the_internet_switch () =
-  with_ssh_server @@ fun () ->
-  (match pool_request ~mode:"pool-worker" ~internet:true with
-   | [ "run"; _ticket; "online" ] -> ()
-   | words -> fail ("an open pool sent: " ^ String.concat " " words));
-  (match pool_request ~mode:"pool-worker" ~internet:false with
-   | [ "run"; _ticket ] -> ()
-   | words -> fail ("a closed pool sent: " ^ String.concat " " words));
-  (* A worker from before the switch refuses a word it does not know. *)
-  check (list string) "an older worker gets the request it knows" [ "run" ]
-    (pool_request ~mode:"exit3" ~internet:true)
-;;
-
 let test_trusted_remote_timeout_retains_receipt () =
   with_eio @@ fun () ->
   let base_path = temp_dir () in
@@ -2495,8 +2456,6 @@ let () =
           ; test_case "pool routes follow the Keeper principal" `Quick test_pool_follows_the_principal
           ; test_case "a pool has time to boot its guest" `Quick
               test_a_pool_has_time_to_boot_its_guest
-          ; test_case "a pool request carries the internet switch" `Quick
-              test_a_pool_request_carries_the_internet_switch
           ; test_case "an outdated shim's repair is the transport's" `Quick
               test_the_outdated_shim_repair_is_the_transports
           ; test_case "the outdated-shim warning names the microVM repair" `Quick

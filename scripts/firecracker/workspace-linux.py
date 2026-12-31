@@ -157,7 +157,7 @@ def prepare(bundle, memory_mib):
             or account.pw_shell != "/bin/sh" or HOME.lstat().st_uid != account.pw_uid):
         raise ValueError("unexpected worker account")
     reference = image_reference(bundle)
-    progress("Building the offline guest image")
+    progress("Building the guest image")
     run("runuser", "-u", USER, "--", "env", f"PATH={PATH}", "/usr/bin/python3", "-I",
         ROOT / "workspace-image.py", reference)
     write_new(ROOT / "compute.toml", f"""worker_id = "masc-workspace"
@@ -222,6 +222,7 @@ def replacement(before, previous, source, image, *, worker=False):
             or cfg["workspace_pool"]["profile"] != "offline" or "workspaces" in cfg
             or old_path not in (str(HOME / "masc-exec-shim"), str(first), str(second))
             or not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})/clean", previous)
+            or not re.fullmatch(r"masc-workspace:arm64-(?:[a-f0-9]{40}|[a-f0-9]{64})", cfg["profiles"]["offline"]["image"])
             or cfg["shim_source"] != previous or (not worker and previous == source)):
         raise ValueError("workspace service settings changed")
     target = second if old_path == str(first) else first

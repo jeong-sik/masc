@@ -70,11 +70,10 @@ let memory_arguments ~base_path =
      | For_a_new_worker memory -> argument memory)
 ;;
 
-type web_task = Check_guest | Replace_shim | Replace_worker
+type web_task = Check_guest | Replace_shim | Replace_worker | Turn_internet of bool
 type helper =
   | Prepare | Resume | Inspect | Console of web_task * worker_record
-  | Terminal of
-      { worker : string; keeper : string; generation : string; record : worker_record; internet : bool }
+  | Terminal of { worker : string; keeper : string; generation : string; record : worker_record }
 
 let with_command ~base_path ~expected_port purpose run =
   let* mode =
@@ -85,9 +84,8 @@ let with_command ~base_path ~expected_port purpose run =
       Ok ("--resume" :: memory)
     | Inspect -> Ok [ "--inspect" ]
     | Terminal { record = (Unreadable _ | Missing); _ } -> Error "managed worker not registered"
-    | Terminal { worker; keeper; generation; record = Observed digest; internet } ->
-      Ok ([ "--expected-record"; digest; "--terminal"; worker; keeper; generation ]
-          @ if internet then [ "--online" ] else [])
+    | Terminal { worker; keeper; generation; record = Observed digest } ->
+      Ok [ "--expected-record"; digest; "--terminal"; worker; keeper; generation ]
     | Console (_, Unreadable detail) -> Error detail
     | Console (task, ((Missing | Observed _) as record)) ->
       let* flags = match task with
@@ -96,6 +94,7 @@ let with_command ~base_path ~expected_port purpose run =
           Ok ("--events" :: memory)
         | Replace_shim -> Ok [ "--update-shim" ]
         | Replace_worker -> Ok [ "--update-worker" ]
+        | Turn_internet on -> Ok [ "--internet"; (if on then "on" else "off") ]
       in
       Ok (flags @ [ "--expected-record"; record_token record ])
   in

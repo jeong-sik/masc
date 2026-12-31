@@ -1166,7 +1166,7 @@ class WorkspaceTest(unittest.TestCase):
             self.jobs.workspaces.close()
             until(lambda: self.capacity() == (2, 1024))
 
-    def test_a_pool_command_sets_the_switch_and_a_check_leaves_it(self):
+    def test_only_the_operators_request_turns_the_internet(self):
         self.guest()
         switched = mock.Mock()
         specs = workspace_ssh.policy(
@@ -1175,13 +1175,19 @@ class WorkspaceTest(unittest.TestCase):
             workspace_ssh.Server(self.state / "pool.sock", self.jobs, self.backend, specs, switched))
         self.enterContext(serving(pool, "test-pool"))
         self.backend.can_start.set()
+
+        def request(command):
+            with mock.patch.dict(os.environ, SSH_ORIGINAL_COMMAND=command):
+                self.assertEqual(workspace_ssh.forward_pool(self.state), 0)
+
+        request("masc-internet on")
         with mock.patch.object(workspace_ssh, "relay", return_value=0):
-            for words, expected in (("run online", [mock.call(True)]), ("probe", []), ("run", [mock.call(False)])):
-                switched.reset_mock()
-                with self.subTest(words), mock.patch.dict(
-                        os.environ, SSH_ORIGINAL_COMMAND="masc-workspace alpha " + words):
-                    self.assertEqual(workspace_ssh.forward_pool(self.state), 0)
-                    self.assertEqual(switched.switch.call_args_list, expected)
+            for verb in ("open", "probe", "run"):
+                with mock.patch.object(workspace_ssh.os, "read", return_value=b""):
+                    request("masc-workspace internet " + verb)
+        self.assertEqual(switched.switch.call_args_list, [mock.call(True)])
+        request("masc-internet off")
+        self.assertEqual(switched.switch.call_args_list, [mock.call(True), mock.call(False)])
 
     def test_pool_accepts_only_the_server_channel_grammar(self):
         for text in ("", "echo ready && exec masc-exec-shim", "masc-workspace alpha shell",
@@ -1192,6 +1198,7 @@ class WorkspaceTest(unittest.TestCase):
                      "masc-workspace a terminal", "masc-workspace a terminal " + "z" * 32,
                      "masc-workspace .install terminal " + "a" * 32,
                      "masc-workspace a terminal " + "f" * 32 + " cmd",
+                     "masc-internet", "masc-internet yes", "masc-internet on off", "masc-workspace internet on",
                      "masc-workspace " + "k" * 129 + " run"):
             with self.subTest(text=text), mock.patch.dict(os.environ, SSH_ORIGINAL_COMMAND=text):
                 with self.assertRaises(Refusal):

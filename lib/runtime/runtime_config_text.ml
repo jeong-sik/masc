@@ -251,12 +251,6 @@ let workspace_pool_and_endpoints text =
 
 let workspace_pool text = Result.map fst (workspace_pool_and_endpoints text)
 
-let edit_managed_pool text ~key ~value =
-  Toml_line_editor.edit_table_bool text
-    ~path:(table_path_under exec_ssh_endpoints_table workspace_pool_name) ~key ~value
-  |> Result.map_error Toml_line_editor.refusal_message
-;;
-
 let set_workspace_pool text ~expected ~port ~selected =
   let* current = workspace_pool text in
   let internet =
@@ -289,7 +283,10 @@ let set_workspace_pool text ~expected ~port ~selected =
       | Managed_pool existing ->
         if existing.port <> port then Error "refusing to redirect an installed worker"
         else
-          edit_managed_pool text ~key:"default_for_new_keepers" ~value:selected
+          Toml_line_editor.edit_table_bool text
+            ~path:(table_path_under exec_ssh_endpoints_table workspace_pool_name)
+            ~key:"default_for_new_keepers" ~value:selected
+          |> Result.map_error Toml_line_editor.refusal_message
     in
     let* actual = workspace_pool edited in
     if actual = wanted then Ok edited else Error "could not verify the workspace pool selection"
@@ -302,7 +299,14 @@ let set_workspace_internet text ~expected ~internet =
   | No_pool | Operator_pool _ -> Error "there is no managed pool to open to the internet"
   | Managed_pool pool when Bool.equal pool.internet internet -> Ok text
   | Managed_pool pool ->
-    let* edited = edit_managed_pool text ~key:"internet" ~value:internet in
+    (* Off is the default and leaves no line, so a server from before the
+       switch can still read the file. *)
+    let* edited =
+      Toml_line_editor.edit_table_value text
+        ~path:(table_path_under exec_ssh_endpoints_table workspace_pool_name)
+        ~key:"internet" ~value:(if internet then Some (Bool true) else None)
+      |> Result.map_error Toml_line_editor.refusal_message
+    in
     let* actual = workspace_pool edited in
     if actual = Managed_pool { pool with internet }
     then Ok edited

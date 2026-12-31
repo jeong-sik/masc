@@ -84,7 +84,7 @@ def main():
                "LANG": "C.UTF-8", "HISTFILE": "/dev/null"}
         # The shim read these from the guest's own boot files. They name the way out.
         env.update((name, value) for name, value in os.environ.items()
-                   if name.lower() in ("http_proxy", "https_proxy"))
+                   if name.lower() in ("http_proxy", "https_proxy", "no_proxy"))
         os.execve("/bin/bash", ["bash", "--noprofile", "--norc", "-i"], env)
 
     def stop(_signal, _frame):

@@ -265,7 +265,7 @@ Firecracker release. Debian installs tools from its signed package sources
 inside the dedicated VM. No Mac directory or SSH agent is shared.
 
 Follow the four stages in the installer. It checks the Firecracker archive and
-kernel, connects to the Linux worker, prepares the offline image, then runs a
+kernel, connects to the Linux worker, prepares the guest image, then runs a
 command inside a guest. Only a successful guest check and configuration save
 produce the final **Verified Firecracker workspace pool** message. The Linux
 worker can be running while the pool is still being prepared.
@@ -311,9 +311,9 @@ the setup command. The server resumes a previously installed Linux worker
 after its listeners are ready, without starting any Keeper VM. For removal
 and disk backup, see [the Mac worker removal guide](guides/FIRECRACKER.md#mac에서-관리-워커-제거).
 
-The default gives each new Keeper a persistent **offline** work disk. It
-cannot access the internet. Use an explicit sandbox for work requiring
-network access. The dashboard shows the default before creation. The CLI
+The default gives each new Keeper a persistent work disk in a VM without
+internet access. The **VM internet** switch on the dashboard's Sandboxes page
+opens public addresses to every VM of the pool. The dashboard shows the default before creation. The CLI
 uses it only with all sandbox options omitted and refuses an existing name.
 `off` preserves existing routes, keys, the Linux worker and all disks. Later
 automatic installs respect the disabled endpoint. The workspace's data in

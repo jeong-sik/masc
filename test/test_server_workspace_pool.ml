@@ -171,6 +171,7 @@ let update_shim () = fixture @@ fun ~sw ~base_path ~file ->
     tasks := (task, expected_port) :: !tasks;
     match task with
     | Selection.Check_guest -> Ok 24871
+    | Selection.Turn_internet _ -> fail "an update leaves the switch alone"
     | Selection.Replace_worker ->
       if !restored_once then Ok expected_port
       else (
@@ -218,10 +219,17 @@ let update_shim () = fixture @@ fun ~sw ~base_path ~file ->
   check string "service update preserves selection" before (In_channel.with_open_bin file In_channel.input_all)
 ;;
 
-let internet_switch () = fixture @@ fun ~sw ~base_path ~file:_ ->
+let internet_switch () = fixture @@ fun ~sw ~base_path ~file ->
+  let worker = ref false in
+  let answers = ref true in
+  let on_turn = ref ignore in
   let inspect ~base_path:_ ~selection:_ = Ok (`Assoc ["state", `String "stopped"]) in
   let prepare ~task ~base_path:_ ~selection:_ ~update:_ =
-    if task = Selection.Check_guest then Ok 24871 else fail "the switch touches no worker"
+    match task with
+    | Selection.Check_guest -> Ok 24871
+    | Selection.Turn_internet _ when not !answers -> Error "the worker did not answer"
+    | Selection.Turn_internet on -> worker := on; !on_turn (); Ok 24871
+    | Selection.Replace_shim | Selection.Replace_worker -> fail "the switch replaces nothing"
   in
   let controller = Pool.create ~sw ~base_path ~inspect ~prepare in
   check bool "there is nothing to open before an install" true
@@ -237,13 +245,32 @@ let internet_switch () = fixture @@ fun ~sw ~base_path ~file:_ ->
   check bool "an install stays closed" true (field "internet" installed = `Bool false);
   check bool "one request turns it on" true ((submit controller (input installed "internet_on")) ());
   let opened = read controller in
+  check bool "in the worker" true !worker;
   check bool "the next read shows it" true (field "internet" opened = `Bool true);
   check bool "beside the resources measured before it" true
     (field "worker" opened = field "worker" installed);
   check bool "an open terminal keeps its binding" true
     (field "terminal_revision" installed = field "terminal_revision" opened);
   check bool "and another turns it off" true ((submit controller (input opened "internet_off")) ());
-  check bool "closed again" true (field "internet" (read controller) = `Bool false)
+  check bool "closed again" true (not !worker && field "internet" (read controller) = `Bool false);
+  answers := false;
+  check bool "a worker that does not answer" false
+    ((submit controller (input (read controller) "internet_on")) ());
+  check bool "is not shown as open" true (field "internet" (read controller) = `Bool false);
+  answers := true;
+  (* The pool leaves the file between the worker's change and the save. *)
+  let saved = In_channel.with_open_bin file In_channel.input_all in
+  let request = input (read controller) "internet_on" in
+  on_turn := (fun () ->
+    on_turn := ignore;
+    Out_channel.with_open_bin file (fun out -> output_string out "[runtime]\ndefault = \"main\"\n"));
+  check bool "a change that cannot be saved" false ((submit controller request) ());
+  check bool "is taken back from the worker" false !worker;
+  Out_channel.with_open_bin file (fun out -> output_string out saved);
+  check bool "turned on" true ((submit controller (input (read controller) "internet_on")) ());
+  worker := false;
+  check bool "a check of a worker made again" true ((submit controller (input (read controller) "verify")) ());
+  check bool "tells it the setting" true !worker
 ;;
 
 let lifecycle () = fixture @@ fun ~sw ~base_path ~file ->

@@ -969,7 +969,8 @@ There is no switch where a press cannot do it:
 - A Keeper held to a list of allowed hosts keeps that list. Change it in the
   settings.
 - A Keeper on remote SSH uses the internet of the machine as it is. A managed
-  Firecracker workspace has none.
+  Firecracker workspace has none until the operator turns on **VM internet** on
+  the Sandboxes page.
 
 ### One isolated Apple microVM Keeper
 

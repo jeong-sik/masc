@@ -165,7 +165,8 @@ class Provision(unittest.TestCase):
                 variables = source / Path(settings["env_file"]).name
                 self.assertEqual(stat.S_IMODE(variables.stat().st_mode), 0o400)
                 lines = variables.read_text().splitlines()
-                self.assertEqual({key: value for key, value in (line.split("=", 1) for line in lines)}, env)
+                self.assertEqual({key: value for key, value in (line.split("=", 1) for line in lines)},
+                                 {**env, **dict.fromkeys(("no_proxy", "NO_PROXY"), "localhost,127.0.0.1,::1")})
                 for network_file in ("tap", "address", "gateway", "resolv.conf"):
                     self.assertFalse((source / network_file).exists())
             else:

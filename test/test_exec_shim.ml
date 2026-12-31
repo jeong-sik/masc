@@ -188,6 +188,7 @@ let plan_label = function
   | Exec_shim.Run_boxed Exec_shim.Observe_box -> "boxed:observe"
   | Exec_shim.Run_boxed Exec_shim.Guest_local_box -> "boxed:guest_local"
   | Exec_shim.Run_boxed Exec_shim.Effect_box -> "boxed:effect"
+  | Exec_shim.Run_boxed Exec_shim.Terminal_box -> "boxed:terminal"
   | Exec_shim.Refuse_observe_unsupported -> "refuse:observe_unsupported"
   | Exec_shim.Refuse_effect_unsupported -> "refuse:effect_unsupported"
 
@@ -203,6 +204,10 @@ let test_plan_for_mode () =
   check string "effect is refused, never unboxed, where its box cannot be built"
     "refuse:effect_unsupported"
     (plan ~supported:true ~effect_supported:false Exec_ssh_protocol.Effect);
+  check string "a terminal is boxed" "boxed:terminal"
+    (plan ~supported:true ~effect_supported:true Exec_ssh_protocol.Terminal);
+  check string "a terminal is refused where its box cannot be built" "refuse:effect_unsupported"
+    (plan ~supported:true ~effect_supported:false Exec_ssh_protocol.Terminal);
   check string "observe is boxed" "boxed:observe"
     (plan ~supported:true ~effect_supported:true Exec_ssh_protocol.Observe);
   check string "observe is refused where its box cannot be built" "refuse:observe_unsupported"

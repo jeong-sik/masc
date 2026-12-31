@@ -295,19 +295,35 @@ let perform t (expected : Pool.selection) action update =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       Pool.change ~base_path ~expected ~publish:(publish ~base_path) change)
   in
-  let check task =
+  let check ?(update = update) task =
     let expected_port = Pool.expected_port expected in
     let* port = t.prepare ~task ~base_path ~selection:expected ~update in
     if expected_port <> 0 && expected_port <> port then Error "worker port changed"
     else Ok port
   in
+  let turn ?update internet = Result.map ignore (check ?update (Pool.Turn_internet internet)) in
+  (* A worker made again has never heard of the switch. *)
+  let checked_guest () =
+    let* port = check Pool.Check_guest in
+    let* () = if Pool.internet expected then turn true else Ok () in
+    Ok port
+  in
   match action with
   | Disable -> save Disable
-  | Internet internet -> save (Internet internet)
+  | Internet wanted ->
+    let* () = turn wanted in
+    (match save (Internet wanted) with
+     | Ok () -> Ok ()
+     | Error detail ->
+       (* The setting has to say what the worker does. The operation still
+          shows the save as the step that failed. *)
+       (match turn ~update:ignore (not wanted) with
+        | Ok () -> Error detail
+        | Error left -> Error (detail ^ "; the worker keeps the change: " ^ left)))
   | Enable ->
-    let* port = check Pool.Check_guest in
+    let* port = checked_guest () in
     save (Enable_verified port)
-  | Verify -> Result.map ignore (check Pool.Check_guest)
+  | Verify -> Result.map ignore (checked_guest ())
   | Update_shim -> Result.map ignore (check Pool.Replace_shim)
   | Update_worker -> Result.map ignore (check Pool.Replace_worker)
 ;;

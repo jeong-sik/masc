@@ -67,11 +67,14 @@ val disable_current :
 (** An explicit CLI opt-out applies to the current managed endpoint under the
     lock, including a first installation completed while the CLI was waiting. *)
 
-type web_task = Check_guest | Replace_shim | Replace_worker
+type web_task =
+  | Check_guest | Replace_shim | Replace_worker
+  | Turn_internet of bool
+      (** For every guest of a running worker. An open connection ends before
+          [Turn_internet false] succeeds. *)
 type helper =
   | Prepare | Resume | Inspect | Console of web_task * worker_record
-  | Terminal of
-      { worker : string; keeper : string; generation : string; record : worker_record; internet : bool }
+  | Terminal of { worker : string; keeper : string; generation : string; record : worker_record }
 
 val with_command :
   base_path:string -> expected_port:int -> helper ->

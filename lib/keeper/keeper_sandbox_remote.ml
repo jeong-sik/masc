@@ -1532,7 +1532,7 @@ let boxed (answer : probe_answer) =
    (RFC-effect-mode-stays-inside-the-keeper-root, D5). *)
 let major_of_answer t ~(mode : Exec_ssh_protocol.mode) (answer : probe_answer) =
   match mode with
-  | Effect when not (boxed answer) ->
+  | (Effect | Terminal) when not (boxed answer) ->
     Error
       (Preflight_refused
          (Printf.sprintf
@@ -1542,7 +1542,7 @@ let major_of_answer t ~(mode : Exec_ssh_protocol.mode) (answer : probe_answer) =
             (code t "effect_box_missing") t.name
             (release_text answer.release)
             Exec_ssh_protocol.effect_box_capability (outdated_shim_repair t)))
-  | Effect | Observe | Guest_local -> Ok answer.major
+  | Effect | Observe | Guest_local | Terminal -> Ok answer.major
 ;;
 
 let unsent_without_probe t failure =
@@ -1948,10 +1948,11 @@ module Stdio_request = struct
         | Microvm _, Exec_ssh_protocol.Guest_local ->
           Error (Mode_unavailable microvm_guest_local_unavailable_reason)
         | (Microvm _ | Docker_exec _),
-            (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe)
+            (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Terminal)
         | Docker_exec _, Exec_ssh_protocol.Guest_local
         | Openssh _,
-            (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local) ->
+            (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local
+            | Exec_ssh_protocol.Terminal) ->
           Ok ()
       in
       match mode_check with
@@ -2033,7 +2034,8 @@ module Stdio_request = struct
         else
           let box =
             match prepared.request.mode with
-            | Exec_ssh_protocol.Effect -> Result.map ignore (effect_major prepared.endpoint)
+            | Exec_ssh_protocol.Effect | Exec_ssh_protocol.Terminal ->
+              Result.map ignore (effect_major prepared.endpoint)
             | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local -> Ok ()
           in
           match box with
@@ -2210,29 +2212,16 @@ let send_over_ssh (openssh : openssh) lease ~base_path ~trace ~(answer : probe_a
       ~ready_line ~ready_within_sec ~timeout_sec:budget ~request:frame ~on_request_write
       ~on_stdout_chunk ~on_stderr_chunk ~on_ended:(hand_over session)
   in
-  let advertises capability =
-    match answer with
-    | Some probe -> List.mem capability probe.capabilities
-    | None -> false
-  in
   let command = ssh_command openssh Run_shim in
-  (* The worker sets its switch to what each request carries, so the next
-     request after a change applies it. A worker from before the switch would
-     refuse the word, and its guests have no way out. *)
-  let online =
-    match openssh.endpoint.channel with
-    | Firecracker_pool { internet = true; _ } when advertises "masc-workspace-internet-v1" -> " online"
-    | Firecracker_pool _ | Shell -> ""
-  in
   let result =
-    match openssh.workspace_keeper with
-    | Some keeper when advertises "masc-workspace-ticket-v1" ->
+    match openssh.workspace_keeper, answer with
+    | Some keeper, Some probe when List.mem "masc-workspace-ticket-v1" probe.capabilities ->
       (* No task, tool, command or file data in the SSH command line. *)
       Keeper_workspace_trace.with_channel trace ~base_path
         ~keeper_name:(Keeper_id.Keeper_name.to_string keeper)
         (fun ~ticket ~writing ->
-          send (command ^ " " ^ ticket ^ online) (fun () -> on_request_write (); writing ()))
-    | Some _ | None -> send (command ^ online) on_request_write
+          send (command ^ " " ^ ticket) (fun () -> on_request_write (); writing ()))
+    | Some _, (Some _ | None) | None, _ -> send command on_request_write
   in
   match result with
   | Not_ready { cause; stderr; connection } ->
@@ -2375,13 +2364,16 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
           | Fs_compat.Non_eio -> notify !observation) on_receipt)
       (fun () ->
     match (match t.transport, mode with
-      | Docker_exec _, (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Guest_local) ->
+      | Docker_exec _,
+          (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Guest_local | Exec_ssh_protocol.Terminal) ->
         Error "docker_observe_mode_required: Docker host mounts require the filesystem and network Observe box"
       | Microvm _, Exec_ssh_protocol.Guest_local ->
         Error microvm_guest_local_unavailable_reason
       | Docker_exec _, Exec_ssh_protocol.Observe
-      | Microvm _, (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe)
-      | Openssh _, (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local) ->
+      | Microvm _, (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Terminal)
+      | Openssh _,
+          (Exec_ssh_protocol.Effect | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local
+          | Exec_ssh_protocol.Terminal) ->
         wire_env t env) with
     | Error error -> transport_failed ~failure:Not_sent error
     | Ok env ->
@@ -2404,7 +2396,7 @@ let runner_for_root ?(purpose = Keeper_command) ?(stdout_mode = Text_capture)
          them, not beside them. *)
       let major () =
         match mode with
-        | Exec_ssh_protocol.Effect ->
+        | Exec_ssh_protocol.Effect | Exec_ssh_protocol.Terminal ->
           Result.map_error preflight_failure_text (effect_major t)
         | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local -> Ok (wire_major t)
       in

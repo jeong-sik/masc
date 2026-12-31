@@ -189,8 +189,8 @@ let toml_of_endpoint (endpoint : t) : Otoml.t =
     | Firecracker_pool { default_for_new_keepers; internet } ->
       [ "workspace_pool", Otoml.string "firecracker"
       ; "default_for_new_keepers", Otoml.boolean default_for_new_keepers
-      ; "internet", Otoml.boolean internet
       ]
+      @ (if internet then [ "internet", Otoml.boolean true ] else [])
   in
   Otoml.TomlTable
     ([ ("host", Otoml.string endpoint.host)

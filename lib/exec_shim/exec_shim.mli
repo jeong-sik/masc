@@ -466,6 +466,7 @@ type box =
       (** A Landlock allowlist: the request root, /tmp and the granted roots
           writable, the system read roots read-only, sockets left alone
           ({!build_effect_box}). *)
+  | Terminal_box  (** [Effect_box] with /dev open, for a shell on a PTY. *)
 
 type execution_plan =
   | Run_boxed of box
@@ -473,7 +474,7 @@ type execution_plan =
   | Refuse_effect_unsupported
 
 val plan_for_mode : supported:bool -> effect_supported:bool -> Exec_ssh_protocol.mode -> execution_plan
-(** [Effect] gets the Effect box; [Observe] and [Guest_local] get theirs.
+(** [Effect] gets the Effect box; [Observe], [Guest_local] and [Terminal] get theirs.
     There is no unboxed run: a box this kernel cannot build is a refusal.
     Pure, so the decision is pinned by a test on every host. *)
 

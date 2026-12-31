@@ -1,8 +1,8 @@
 """The managed pool's way out: one CONNECT proxy that the operator's switch opens and closes.
 
 Every pool guest boots without a network card and with a route to this proxy
-over vsock, so the switch needs no new boot. It starts closed. A closed switch
-ends the tunnels that are open. The guest never learns an address: the worker
+over vsock, so the switch needs no new boot. It is closed until the operator
+opens it, and closing it ends the tunnels that are open. The guest never learns an address: the worker
 resolves the name and connects to that address only if it is a public one.
 """
 
@@ -178,7 +178,9 @@ class Internet(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             stale.unlink()
         self.path = folder / f"eg-{secrets.token_hex(8)}"
         self.lock = Lock()
-        self.online = False
+        # The operator's switch outlives this process and every guest.
+        self.setting = folder / "online"
+        self.online = self.setting.exists()
         self.tunnels: set[Tunnel] = set()
         self.owners: dict[bytes, str] = {}
         self.limit = connection_limit()
@@ -204,7 +206,7 @@ class Internet(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
     def server_close(self):
         super().server_close()
-        self.switch(False)
+        self.cut()
         self.path.unlink(missing_ok=True)
 
     def route(self, owner: str) -> dict:
@@ -226,12 +228,17 @@ class Internet(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
     def switch(self, online: bool):
         with self.lock:
-            if self.online == online:
-                return
+            if online:
+                self.setting.touch(mode=0o600)
+            else:
+                self.setting.unlink(missing_ok=True)
             self.online = online
-            ended = set() if online else self.tunnels
-            if not online:
-                self.tunnels = set()
         logging.info("Workspace internet is %s", "on" if online else "off")
+        if not online:
+            self.cut()
+
+    def cut(self):
+        with self.lock:
+            ended, self.tunnels = self.tunnels, set()
         for tunnel in ended:
             tunnel.cut()

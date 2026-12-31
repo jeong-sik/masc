@@ -67,6 +67,18 @@ export function routeQuery(request) {
     case 'DashboardShellPathsQuery':
       return data({ dashboardShell: { paths: { effectiveBasePath: '/preview', effectiveMascRoot: '/preview/.masc' } } })
     case 'DashboardGateQuery': return data(gqlDashboardGateData())
+    case 'KeeperBoardAttentionQuery': {
+      const now = Date.parse(iso) / 1000
+      return data({ keeperBoardAttention: {
+        keepers: [{
+          keeperName: vars.keeper,
+          waiting: { count: 2, oldestCreatedAt: now - 300 },
+          failed: { count: 1, latestFailedAt: now - 3_600 },
+          held: [],
+        }],
+        errors: [],
+      } })
+    }
     case 'KeeperCandleLedgerQuery': return data(gqlCandleLedgerReady())
     case 'CandleTabLedgerQuery': return data(gqlCandleLedgerReady({
       supply: { issuedMilli: '3000', burnedMilli: '0', circulatingMilli: '3000', totalSupplyMilli: '3000', activeKeepers: 2 },

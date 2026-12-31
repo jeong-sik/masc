@@ -298,7 +298,9 @@ export function MasterDetail(props: MasterDetailProps) {
   // A control that goes away may also raise no event: what is noted here
   // still names it.
   const lastFocus = useRef<{ readonly control: Node; readonly pane: Pane | null; readonly left: boolean } | null>(null)
-  useEffect(() => {
+  // Listening starts with the render that draws the panes. A passive effect
+  // runs later, and a focus put in between would go unheard.
+  useLayoutEffect(() => {
     const noteIn = (event: FocusEvent) => {
       const control = event.target
       if (!(control instanceof Node)) return

@@ -140,7 +140,8 @@ describe('names under a narrow chart', () => {
     // A heatmap names its columns, the other charts their rows.
     const table = [['날짜', '건수'], ...rows]
     const svg = draw(kind, kind === 'heatmap' ? table[0]!.map((_, i) => table.map((row) => row[i]!)) : table, 'narrow')!
-    return rows.flatMap(([whole]) => {
+    return rows.flatMap(([name]) => {
+      const whole = String(name)
       const el = Array.from(svg.querySelectorAll('text')).find((text) => text.querySelector('title')?.textContent === whole)
       if (!el) return []
       const said = el.firstChild!.textContent!

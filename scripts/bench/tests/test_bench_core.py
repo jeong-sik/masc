@@ -56,12 +56,15 @@ from scripts.bench.core.catalog import (
     entries_for_phase,
     suite_evidence_tier,
 )
+from scripts.bench.core.keeper_settings import KeeperSettings, settings_id
 from scripts.bench.core.masc_session import (
     IsolatedMascServer,
     KeeperTurnResult,
     _is_pid_alive,
     build_prompt_overrides_payload,
+    parse_attached_loading,
     parse_keeper_md_slots,
+    parse_optional_csv,
     pick_isolated_port,
     release_isolated_port,
 )
@@ -1634,9 +1637,144 @@ finally:
                 self.assertEqual(summary["system_prompt_sha256"], sha)
                 self.assertEqual(summary["tool_schema_count"], 1)
                 self.assertEqual(summary["tool_schema_bytes"], 495)
+                self.assertIsNone(summary["tools_allow"])
+                self.assertIsNone(summary["attached_loading"])
+                self.assertTrue(summary["disable_skills"])
                 self.assertIn("New upgraded preamble.", (cap_dir / "k1" / f"system_prompt_{sha[:12]}.txt").read_text(encoding="utf-8"))
             finally:
                 srv.stop()
+
+    def test_tools_allow_and_attached_loading_toml_and_env_parsing(self) -> None:
+        self.assertIsNone(parse_optional_csv(None))
+        self.assertEqual(parse_optional_csv(""), [])
+        self.assertEqual(parse_optional_csv("  , "), [])
+        self.assertEqual(parse_optional_csv("Execute, Read "), ["Execute", "Read"])
+
+        self.assertIsNone(parse_attached_loading(None))
+        self.assertIsNone(parse_attached_loading("   ", allow_blank=True))
+        with self.assertRaises(ValueError):
+            parse_attached_loading("", allow_blank=False)
+        self.assertEqual(parse_attached_loading("eager"), "eager")
+        self.assertEqual(parse_attached_loading(" deferred "), "deferred")
+        with self.assertRaises(ValueError):
+            parse_attached_loading("auto")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_bin = root / "fake_masc"
+            fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_bin.chmod(0o755)
+
+            clean_env = {
+                k: v
+                for k, v in os.environ.items()
+                if k
+                not in (
+                    "MASC_BENCH_TOOLS_ALLOW",
+                    "MASC_BENCH_TOOLS_DENY",
+                    "MASC_BENCH_ATTACHED_LOADING",
+                    "MASC_BENCH_DISABLE_SKILLS",
+                )
+            }
+
+            # 1) Unset env leaves tools_allow/attached_loading None and omits both TOML keys.
+            with mock.patch.dict(os.environ, clean_env, clear=True):
+                srv_default = IsolatedMascServer(models=[], work_dir=root / "w_default", masc_binary=fake_bin)
+                try:
+                    self.assertIsNone(srv_default.tools_allow)
+                    self.assertIsNone(srv_default.attached_loading)
+                    self.assertEqual(srv_default.extra_deny_tools, [])
+                    self.assertFalse(srv_default.disable_skills)
+                    with mock.patch.object(srv_default, "http_json", return_value={"ok": True}):
+                        srv_default.create_keeper(
+                            name="k-default",
+                            arm="deepseek:deepseek-flash",
+                            instructions="hi",
+                            disable_native_tools=True,
+                            disable_web_tools=True,
+                        )
+                    toml_default = (srv_default.config_dir / "keepers" / "k-default.toml").read_text(encoding="utf-8")
+                    self.assertNotIn("tools.allow =", toml_default)
+                    self.assertNotIn("tools.attached_loading =", toml_default)
+                    self.assertNotIn("skills.names =", toml_default)
+                finally:
+                    srv_default.stop()
+
+            # 2) Env MASC_BENCH_TOOLS_ALLOW="" + MASC_BENCH_ATTACHED_LOADING=eager + deny + disable_skills.
+            eager_env = dict(clean_env)
+            eager_env.update(
+                {
+                    "MASC_BENCH_TOOLS_ALLOW": "",
+                    "MASC_BENCH_ATTACHED_LOADING": "eager",
+                    "MASC_BENCH_TOOLS_DENY": "Execute",
+                    "MASC_BENCH_DISABLE_SKILLS": "1",
+                }
+            )
+            with mock.patch.dict(os.environ, eager_env, clear=True):
+                srv_eager = IsolatedMascServer(models=[], work_dir=root / "w_eager", masc_binary=fake_bin)
+                try:
+                    self.assertEqual(srv_eager.tools_allow, [])
+                    self.assertEqual(srv_eager.attached_loading, "eager")
+                    self.assertEqual(srv_eager.extra_deny_tools, ["Execute"])
+                    self.assertTrue(srv_eager.disable_skills)
+                    with mock.patch.object(srv_eager, "http_json", return_value={"ok": True}):
+                        srv_eager.create_keeper(
+                            name="k-eager",
+                            arm="deepseek:deepseek-flash",
+                            instructions="hi",
+                            disable_native_tools=True,
+                            disable_web_tools=True,
+                        )
+                        # Per-keeper overrides supersede server defaults.
+                        srv_eager.create_keeper(
+                            name="k-override",
+                            arm="deepseek:deepseek-flash",
+                            instructions="hi",
+                            tools_allow=["Read", "Edit"],
+                            attached_loading="deferred",
+                        )
+                        with self.assertRaises(ValueError):
+                            srv_eager.create_keeper(
+                                name="k-bad",
+                                arm="deepseek:deepseek-flash",
+                                instructions="hi",
+                                attached_loading="invalid",
+                            )
+                    toml_eager = (srv_eager.config_dir / "keepers" / "k-eager.toml").read_text(encoding="utf-8")
+                    self.assertIn("tools.allow = []", toml_eager)
+                    self.assertIn('tools.attached_loading = "eager"', toml_eager)
+                    self.assertIn("skills.names = []", toml_eager)
+                    self.assertIn('"Execute"', toml_eager)
+                    self.assertIn('"WebSearch"', toml_eager)
+
+                    # The capture of a Keeper reports what that Keeper got, not the server's defaults.
+                    srv_eager.capture_provider_inputs_dir = root / "captured"
+                    for keeper in ("k-eager", "k-override"):
+                        inputs = srv_eager.base_path / ".masc" / "keepers" / keeper / "provider-inputs"
+                        inputs.mkdir(parents=True)
+                        (inputs / "31.jsonl").write_text("{}\n", encoding="utf-8")
+                        srv_eager._capture_provider_inputs(keeper)
+                    captured = {
+                        path.parent.name: json.loads(path.read_text(encoding="utf-8"))
+                        for path in (root / "captured").glob("*/summary.json")
+                    }
+                    self.assertEqual(captured["k-eager"]["tools_allow"], [])
+                    self.assertEqual(captured["k-eager"]["attached_loading"], "eager")
+                    self.assertEqual(captured["k-override"]["tools_allow"], ["Read", "Edit"])
+                    self.assertEqual(captured["k-override"]["attached_loading"], "deferred")
+
+                    toml_override = (srv_eager.config_dir / "keepers" / "k-override.toml").read_text(encoding="utf-8")
+                    self.assertIn('tools.allow = ["Read", "Edit"]', toml_override)
+                    self.assertIn('tools.attached_loading = "deferred"', toml_override)
+                finally:
+                    srv_eager.stop()
+
+            # 3) Invalid MASC_BENCH_ATTACHED_LOADING fails closed before reserving a server process.
+            bad_env = dict(clean_env)
+            bad_env["MASC_BENCH_ATTACHED_LOADING"] = "bogus"
+            with mock.patch.dict(os.environ, bad_env, clear=True):
+                with self.assertRaises(ValueError):
+                    IsolatedMascServer(models=[], work_dir=root / "w_bad", masc_binary=fake_bin)
 
     def test_stop_kills_process_and_releases_lock_when_capture_fails_and_context_cleans_workdir(self) -> None:
         base = self._find_contiguous_free_range(4)
@@ -1878,12 +2016,21 @@ def _harbor_stubs() -> dict[str, types.ModuleType]:
     harbor_models_ctx = types.ModuleType("harbor.models.agent.context")
 
     class _BaseAgent:
-        def __init__(self, logs_dir: Path, model_name: str | None = None, **_: object) -> None:
+        def __init__(
+            self,
+            logs_dir: Path,
+            model_name: str | None = None,
+            extra_env: dict[str, str] | None = None,
+            **_: object,
+        ) -> None:
             self.logs_dir = logs_dir
             self.model_name = model_name
             self.session_id = "sess-test"
+            self._extra_env: dict[str, str] = dict(extra_env) if extra_env else {}
 
         def _get_env(self, key: str) -> str | None:
+            if key in self._extra_env:
+                return self._extra_env[key]
             return os.environ.get(key)
 
     harbor_agents_base.BaseAgent = _BaseAgent  # type: ignore[attr-defined]
@@ -1900,6 +2047,57 @@ def _harbor_stubs() -> dict[str, types.ModuleType]:
         "harbor.models.agent": harbor_models_agent,
         "harbor.models.agent.context": harbor_models_ctx,
     }
+
+
+class _ExecResult:
+    def __init__(self, return_code: int, stdout: str = "", stderr: str = "") -> None:
+        self.return_code = return_code
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+class _ShellContainer:
+    """A Harbor environment whose container is a directory: /app is <root>/app, and commands run in a real shell."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.app = root / "app"
+        self.tmp = root / "tmp"
+        self.app.mkdir(parents=True, exist_ok=True)
+        self.tmp.mkdir(exist_ok=True)
+        self.downloads: list[str] = []
+
+    def host_path(self, path: str) -> Path:
+        return Path(path) if path.startswith(str(self.root)) else self.root / path.lstrip("/")
+
+    async def exec(self, *, command: str, cwd: str | None = None, timeout_sec: int | None = None) -> _ExecResult:
+        done = await asyncio.to_thread(
+            subprocess.run,
+            ["sh", "-c", command.replace("/app/", f"{self.app}/")],
+            cwd=self.host_path(cwd) if cwd else self.app,
+            env={**os.environ, "TMPDIR": str(self.tmp)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return _ExecResult(done.returncode, done.stdout, done.stderr)
+
+    async def upload_file(self, source_path: Path, target_path: str) -> None:
+        shutil.copyfile(source_path, self.host_path(target_path))
+
+    async def download_file(self, source_path: str, target_path: Path) -> None:
+        self.downloads.append(source_path)
+        shutil.copyfile(self.host_path(source_path), target_path)
+
+
+@contextlib.contextmanager
+def _harbor_adapter() -> Iterator[types.ModuleType]:
+    with mock.patch.dict(sys.modules, _harbor_stubs()):
+        sys.modules.pop("scripts.bench.adapters.harbor_masc_agent", None)
+        try:
+            yield importlib.import_module("scripts.bench.adapters.harbor_masc_agent")
+        finally:
+            sys.modules.pop("scripts.bench.adapters.harbor_masc_agent", None)
 
 
 class TestReviewP2Fixes(unittest.TestCase):
@@ -2296,7 +2494,11 @@ class TestReviewP2Fixes(unittest.TestCase):
                             asyncio.run(agent.setup(object()))
                     self.assertEqual(
                         json.loads((Path(tmp) / "logs" / "masc-arm.json").read_text(encoding="utf-8")),
-                        {"arm": "deepseek:deepseek-flash", "masc_timeout_sec": None},
+                        {
+                            "arm": "deepseek:deepseek-flash",
+                            "masc_timeout_sec": None,
+                            "masc_settings": KeeperSettings.from_env().harbor_record(),
+                        },
                     )
                     self.assertTrue(stopped_flags["server"], "setup() failure must stop IsolatedMascServer")
                     self.assertTrue(stopped_flags["proxy"], "setup() failure must stop LoopbackMcpToolProxy")
@@ -2304,6 +2506,546 @@ class TestReviewP2Fixes(unittest.TestCase):
                     self.assertIsNone(agent._proxy)
                 finally:
                     sys.modules.pop("scripts.bench.adapters.harbor_masc_agent", None)
+
+    def test_harbor_forwards_native_tools_allow_attached_loading_and_ae_env(self) -> None:
+        stubs = _harbor_stubs()
+        captured_kwargs: list[dict[str, object]] = []
+        proxy_stopped = {"count": 0}
+
+        class _CapturingServer:
+            def __init__(self, **kwargs: object) -> None:
+                captured_kwargs.append(dict(kwargs))
+
+            def start(self) -> None:
+                return None
+
+            def declare_loopback_mcp_provider(self, **_: object) -> None:
+                return None
+
+            def create_keeper(self, **_: object) -> None:
+                return None
+
+            def attach_identity_provider(self, *_: object) -> None:
+                return None
+
+            def stop(self, cleanup_work_dir: bool = False) -> None:
+                return None
+
+        class _FakeProxy:
+            url = "http://127.0.0.1:19998/mcp"
+
+            def __init__(self, **_: object) -> None:
+                pass
+
+            def register(self, **_: object) -> None:
+                return None
+
+            def read_only_tool_names(self) -> list[str]:
+                return []
+
+            def start(self) -> None:
+                return None
+
+            def stop(self) -> None:
+                proxy_stopped["count"] += 1
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch.dict(sys.modules, stubs):
+                sys.modules.pop("scripts.bench.adapters.harbor_masc_agent", None)
+                mod = importlib.import_module("scripts.bench.adapters.harbor_masc_agent")
+                try:
+                    with (
+                        mock.patch.object(mod, "IsolatedMascServer", _CapturingServer),
+                        mock.patch.object(mod, "LoopbackMcpToolProxy", _FakeProxy),
+                    ):
+                        # Harbor --ae (extra_env) overrides os.environ and preserves empty MASC_BENCH_TOOLS_ALLOW="".
+                        agent = mod.MascKeeperAgent(
+                            logs_dir=root / "logs-eager",
+                            model_name="deepseek/deepseek-flash",
+                            extra_env={
+                                "MASC_BENCH_BINARY": str(root / "masc"),
+                                "MASC_BENCH_TOOLS_ALLOW": "",
+                                "MASC_BENCH_ATTACHED_LOADING": "eager",
+                                "MASC_BENCH_DISABLE_SKILLS": "1",
+                                "MASC_BENCH_TOOLS_DENY": "Execute",
+                                "MASC_BENCH_CAPTURE_PROVIDER_INPUTS_DIR": str(root / "pi"),
+                            },
+                        )
+                        asyncio.run(agent.setup(object()))
+                        self.assertEqual(len(captured_kwargs), 1)
+                        kw = captured_kwargs[0]
+                        self.assertEqual(kw["masc_binary"], root / "masc")
+                        self.assertEqual(kw["tools_allow"], [])
+                        self.assertEqual(kw["attached_loading"], "eager")
+                        self.assertTrue(kw["disable_skills"])
+                        self.assertEqual(kw["extra_deny_tools"], ["Execute"])
+                        self.assertEqual(kw["capture_provider_inputs_dir"], root / "pi")
+
+                        # Invalid MASC_BENCH_ATTACHED_LOADING fails closed and cleans up the proxy.
+                        bad_agent = mod.MascKeeperAgent(
+                            logs_dir=root / "logs-bad",
+                            model_name="deepseek/deepseek-flash",
+                            extra_env={"MASC_BENCH_ATTACHED_LOADING": "unknown"},
+                        )
+                        with self.assertRaises(ValueError):
+                            asyncio.run(bad_agent.setup(object()))
+                        self.assertEqual(proxy_stopped["count"], 1)
+                finally:
+                    sys.modules.pop("scripts.bench.adapters.harbor_masc_agent", None)
+
+            # run_harbor_ab_matrix forwards empty MASC_BENCH_TOOLS_ALLOW="" + eager + disable_skills via --ae.
+            recorded_cmds: list[list[str]] = []
+
+            def _fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+                recorded_cmds.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with (
+                mock.patch.dict(
+                    os.environ,
+                    {
+                        "MASC_BENCH_TOOLS_ALLOW": "",
+                        "MASC_BENCH_ATTACHED_LOADING": "eager",
+                        "MASC_BENCH_DISABLE_SKILLS": "1",
+                    },
+                ),
+                mock.patch("scripts.bench.suites.run_campaign.subprocess.run", side_effect=_fake_run),
+            ):
+                run_harbor_ab_matrix(
+                    dataset="terminal-bench@2.0",
+                    suite_id="terminal-bench-2",
+                    harbor_model="deepseek/deepseek-flash",
+                    masc_arm="deepseek:deepseek-flash",
+                    harnesses=["masc"],
+                    jobs_dir=root / "jobs",
+                    episodes_jsonl=root / "episodes.jsonl",
+                    limit=1,
+                    n_concurrent=1,
+                    n_attempts=1,
+                )
+            self.assertEqual(len(recorded_cmds), 1)
+            cmd = recorded_cmds[0]
+            self.assertIn("MASC_BENCH_TOOLS_ALLOW=", cmd)
+            self.assertIn("MASC_BENCH_ATTACHED_LOADING=eager", cmd)
+            self.assertIn("MASC_BENCH_DISABLE_SKILLS=1", cmd)
+
+    def test_harbor_plain_exec_truncation_and_env_edit_file(self) -> None:
+        stubs = _harbor_stubs()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            container_fs = root / "container"
+            app_dir = container_fs / "app"
+            _FakeExecResult = _ExecResult
+
+            class _FakeEnv(_ShellContainer):
+                async def exec(
+                    self,
+                    *,
+                    command: str,
+                    cwd: str | None = None,
+                    timeout_sec: int | None = None,
+                ) -> _FakeExecResult:
+                    if command == "pwd":
+                        return _FakeExecResult(0, "/app\n", "")
+                    if command == "echo ok":
+                        return _FakeExecResult(0, "ok\n", "")
+                    if command == "big_fail":
+                        lines = [f"line-{i:04d} " + ("x" * 60) for i in range(400)]
+                        return _FakeExecResult(1, "\n".join(lines) + "\n", "AssertionError: final boom\n")
+                    if command.startswith("sed -n '"):
+                        return _FakeExecResult(0, "A" * 20000, "")
+                    if command.startswith("ls -la "):
+                        if "missing" in command:
+                            return _FakeExecResult(2, "", "ls: cannot access 'missing': No such file or directory\n")
+                        return _FakeExecResult(0, "total 0\n" + ("entry.txt\n" * 2500), "")
+                    return await super().exec(command=command, cwd=cwd, timeout_sec=timeout_sec)
+
+            with mock.patch.dict(sys.modules, stubs):
+                sys.modules.pop("scripts.bench.adapters.harbor_masc_agent", None)
+                mod = importlib.import_module("scripts.bench.adapters.harbor_masc_agent")
+                try:
+                    # 1) Pure formatting and UTF-8-safe middle truncation unit checks.
+                    self.assertEqual(mod.format_exec_output(0, "hello\n", ""), "hello\n")
+                    self.assertEqual(mod.format_exec_output(0, "", ""), "(no output)")
+                    self.assertEqual(mod.format_exec_output(0, "out\n", "warn\n"), "out\n[stderr]\nwarn\n")
+                    self.assertEqual(
+                        mod.format_exec_output(2, "", "boom\n"),
+                        "Exit code 2\n[stderr]\nboom\n",
+                    )
+                    with self.assertRaises(ValueError):
+                        mod.truncate_output_middle("abc", max_bytes=0)
+
+                    utf8_blob = "가나다🙂" * 2000  # 26,000 UTF-8 bytes, multi-byte codepoints, no newlines
+                    truncated_utf8 = mod.truncate_output_middle(utf8_blob, max_bytes=1024)
+                    self.assertIn("truncated ", truncated_utf8)
+                    self.assertLess(len(truncated_utf8.encode("utf-8")), 1500)
+                    self.assertTrue(truncated_utf8.startswith("가나다🙂"))
+                    self.assertTrue(truncated_utf8.endswith("가나다🙂"))
+
+                    # 2) Full MCP tool bridge exercise for all 5 harbor_env tools.
+                    async def _exercise() -> None:
+                        logs = root / "logs"
+                        logs.mkdir()
+                        agent = mod.MascKeeperAgent(logs_dir=logs, model_name="deepseek/deepseek-flash")
+                        agent._loop = asyncio.get_running_loop()
+                        env = _FakeEnv(container_fs)
+                        with LoopbackMcpToolProxy(server_name="test-harbor") as proxy:
+                            agent._register_environment_tools(proxy, env)
+                            self.assertEqual(
+                                proxy.tool_names(),
+                                ["env_edit_file", "env_exec", "env_list_dir", "env_read_file", "env_write_file"],
+                            )
+                            self.assertEqual(proxy.read_only_tool_names(), ["env_list_dir", "env_read_file"])
+
+                            async def _call(tool: str, arguments: dict[str, object]) -> dict[str, object]:
+                                _, _, resp = await asyncio.to_thread(
+                                    _post_json,
+                                    proxy.url,
+                                    {
+                                        "jsonrpc": "2.0",
+                                        "id": 1,
+                                        "method": "tools/call",
+                                        "params": {"name": tool, "arguments": arguments},
+                                    },
+                                )
+                                return resp["result"]
+
+                            # Plain-text env_exec (no JSON wrapper) + truncation preserves exit code and tail stderr.
+                            res_ok = await _call("env_exec", {"command": "echo ok"})
+                            self.assertFalse(res_ok["isError"])
+                            self.assertEqual(res_ok["content"][0]["text"], "ok\n")
+
+                            res_big = await _call("env_exec", {"command": "big_fail"})
+                            self.assertFalse(res_big["isError"])
+                            big_text = res_big["content"][0]["text"]
+                            self.assertTrue(big_text.startswith("Exit code 1\nline-0000"))
+                            self.assertIn("truncated ", big_text)
+                            self.assertIn("AssertionError: final boom", big_text)
+                            self.assertLess(len(big_text.encode("utf-8")), mod.MAX_INLINE_OUTPUT_BYTES + 512)
+
+                            # env_write_file resolves relative path via pwd and returns state-current ack.
+                            res_write = await _call(
+                                "env_write_file",
+                                {"path": "script.sh", "content": "#!/bin/sh\necho alpha\necho alpha\n"},
+                            )
+                            self.assertFalse(res_write["isError"])
+                            self.assertIn("no need to read it back", res_write["content"][0]["text"])
+                            script_path = app_dir / "script.sh"
+                            self.assertTrue(script_path.is_file())
+                            script_path.chmod(0o755)
+
+                            # env_edit_file rejects ambiguous match when replace_all=False without mutating file.
+                            res_ambig = await _call(
+                                "env_edit_file",
+                                {"path": "script.sh", "old_string": "alpha", "new_string": "beta"},
+                            )
+                            self.assertTrue(res_ambig["isError"])
+                            self.assertIn("matched 2 times", res_ambig["content"][0]["text"])
+                            self.assertEqual(script_path.read_text(encoding="utf-8"), "#!/bin/sh\necho alpha\necho alpha\n")
+
+                            # env_edit_file replace_all=True succeeds and preserves 0o755 executable bit.
+                            res_all = await _call(
+                                "env_edit_file",
+                                {
+                                    "path": "script.sh",
+                                    "old_string": "alpha",
+                                    "new_string": "beta",
+                                    "replace_all": True,
+                                },
+                            )
+                            self.assertFalse(res_all["isError"])
+                            self.assertIn("Replaced 2 occurrence(s)", res_all["content"][0]["text"])
+                            self.assertEqual(script_path.read_text(encoding="utf-8"), "#!/bin/sh\necho beta\necho beta\n")
+                            self.assertEqual(script_path.stat().st_mode & 0o777, 0o755)
+
+                            # env_edit_file preserves read-only 0o444 permissions and handles unique absolute-path edit.
+                            ro_path = app_dir / "readonly.txt"
+                            ro_path.write_text("value=1\n", encoding="utf-8")
+                            ro_path.chmod(0o444)
+                            res_ro = await _call(
+                                "env_edit_file",
+                                {"path": "/app/readonly.txt", "old_string": "value=1", "new_string": "value=2"},
+                            )
+                            self.assertFalse(res_ro["isError"])
+                            self.assertEqual(ro_path.read_text(encoding="utf-8"), "value=2\n")
+                            self.assertEqual(ro_path.stat().st_mode & 0o777, 0o444)
+                            ro_path.chmod(0o644)
+
+                            # env_edit_file fails closed on missing text, empty old_string, identical strings, binary, non-bool replace_all.
+                            bin_path = app_dir / "blob.bin"
+                            bin_path.write_bytes(b"\xff\xfe\x00\x01")
+                            for bad_args, expected_err in (
+                                ({"path": "/app/readonly.txt", "old_string": "absent", "new_string": "x"}, "not found"),
+                                ({"path": "/app/readonly.txt", "old_string": "", "new_string": "x"}, "non-empty"),
+                                ({"path": "/app/readonly.txt", "old_string": "value=2", "new_string": "value=2"}, "identical"),
+                                ({"path": "/app/readonly.txt", "old_string": "value=2", "new_string": "value=3", "replace_all": "false"}, "boolean"),
+                                ({"path": "/app/blob.bin", "old_string": "a", "new_string": "b"}, "UTF-8"),
+                            ):
+                                bad_res = await _call("env_edit_file", bad_args)
+                                self.assertTrue(bad_res["isError"], f"expected error for {bad_args}")
+                                self.assertIn(expected_err, bad_res["content"][0]["text"])
+
+                            # env_edit_file refuses downloaded symlinks (file or dir) without touching host targets or leaking tmp links.
+                            host_secret = root / "host_secret.txt"
+                            host_secret.write_text("do-not-touch\n", encoding="utf-8")
+                            host_dir = root / "host_dir"
+                            host_dir.mkdir()
+                            (host_dir / "keep.txt").write_text("intact\n", encoding="utf-8")
+                            os.symlink(str(host_secret), app_dir / "link_to_host_file")
+                            os.symlink(str(host_dir), app_dir / "link_to_host_dir")
+
+                            res_sym_file = await _call(
+                                "env_edit_file",
+                                {"path": "/app/link_to_host_file", "old_string": "do-not-touch", "new_string": "pwned"},
+                            )
+                            self.assertTrue(res_sym_file["isError"])
+                            self.assertIn("not a regular file", res_sym_file["content"][0]["text"])
+                            self.assertEqual(host_secret.read_text(encoding="utf-8"), "do-not-touch\n")
+
+                            res_sym_dir = await _call(
+                                "env_edit_file",
+                                {"path": "/app/link_to_host_dir", "old_string": "a", "new_string": "b"},
+                            )
+                            self.assertTrue(res_sym_dir["isError"])
+                            self.assertIn("not a regular file", res_sym_dir["content"][0]["text"])
+                            self.assertTrue((host_dir / "keep.txt").is_file())
+                            self.assertEqual(list(logs.glob("edit-*")), [])
+                            self.assertEqual(list(env.tmp.iterdir()), [])
+
+                            # env_read_file validates line bounds and middle-truncates oversized reads.
+                            bad_read = await _call("env_read_file", {"path": "/app/x", "start_line": 0})
+                            self.assertTrue(bad_read["isError"])
+                            big_read = await _call("env_read_file", {"path": "/app/big.txt"})
+                            self.assertFalse(big_read["isError"])
+                            self.assertIn("truncated ", big_read["content"][0]["text"])
+
+                            # env_list_dir formats errors and middle-truncates oversized listings.
+                            err_ls = await _call("env_list_dir", {"path": "missing"})
+                            self.assertFalse(err_ls["isError"])
+                            self.assertTrue(err_ls["content"][0]["text"].startswith("Exit code 2\n"))
+                            big_ls = await _call("env_list_dir", {"path": "."})
+                            self.assertFalse(big_ls["isError"])
+                            self.assertIn("truncated ", big_ls["content"][0]["text"])
+
+                    asyncio.run(_exercise())
+                finally:
+                    sys.modules.pop("scripts.bench.adapters.harbor_masc_agent", None)
+
+    def test_harbor_edit_writes_through_the_existing_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, _harbor_adapter() as mod:
+            root = Path(tmp)
+            (root / "logs").mkdir()
+
+            class _Container(_ShellContainer):
+                during_upload: str | None = None
+
+                async def download_file(self, source_path: str, target_path: Path) -> None:
+                    await super().download_file(source_path, target_path)
+                    await asyncio.sleep(0.05)  # long enough for an edit that did not wait to read the same text
+
+                async def upload_file(self, source_path: Path, target_path: str) -> None:
+                    await super().upload_file(source_path, target_path)
+                    if self.during_upload is not None:
+                        (self.app / "conf").write_text(self.during_upload, encoding="utf-8")
+
+            async def _exercise() -> None:
+                agent = mod.MascKeeperAgent(logs_dir=root / "logs", model_name="deepseek/deepseek-flash")
+                agent._loop = asyncio.get_running_loop()
+                env = _Container(root / "container")
+                proxy = LoopbackMcpToolProxy(server_name="test-harbor-edit")
+                agent._register_environment_tools(proxy, env)
+                proxy.start()
+                self.addCleanup(proxy.stop)
+
+                async def _edit(path: str, old: str, new: str) -> tuple[bool, str]:
+                    call = {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "env_edit_file",
+                            "arguments": {"path": path, "old_string": old, "new_string": new},
+                        },
+                    }
+                    _, _, resp = await asyncio.to_thread(_post_json, proxy.url, call)
+                    return bool(resp["result"]["isError"]), resp["result"]["content"][0]["text"]
+
+                conf = env.app / "conf"
+                conf.write_text("a=1\nb=1\n", encoding="utf-8")
+                conf.chmod(0o640)
+                os.link(conf, env.app / "conf.link")
+                before = conf.stat()
+
+                # Two edits at once, naming the file by different paths, both survive.
+                results = await asyncio.gather(_edit("/app/conf", "a=1", "a=2"), _edit("./conf", "b=1", "b=2"))
+                self.assertEqual([err for err, _ in results], [False, False], results)
+                self.assertEqual(conf.read_text(encoding="utf-8"), "a=2\nb=2\n")
+                # The same inode means the same owner and links; a file that was uploaded in its place has neither.
+                after = conf.stat()
+                self.assertEqual((after.st_ino, after.st_mode, after.st_nlink), (before.st_ino, before.st_mode, 2))
+
+                # A change made by another command during the edit is kept, and the edit says so.
+                env.during_upload = "a=9\n"
+                failed, text = await _edit("/app/conf", "a=2", "a=3")
+                self.assertTrue(failed)
+                self.assertIn("changed by something else", text)
+                self.assertEqual(conf.read_text(encoding="utf-8"), "a=9\n")
+                env.during_upload = None
+
+                # Nothing but a regular file is ever copied to the host.
+                env.downloads.clear()
+                (env.app / "dir").mkdir()
+                os.symlink("conf", env.app / "alias")
+                for path, reason in (("/app/dir", "not a regular"), ("/app/alias", "symbolic link"), ("/app/no", "not exist")):
+                    failed, text = await _edit(path, "a", "b")
+                    self.assertTrue(failed)
+                    self.assertIn(reason, text)
+                self.assertEqual(env.downloads, [])
+                self.assertEqual(list(env.tmp.iterdir()), [])
+                self.assertEqual(list((root / "logs").iterdir()), [])
+
+                # A call that runs out of time has ended before its caller goes on to remove files.
+                ended: list[str] = []
+
+                async def _slow() -> None:
+                    try:
+                        await asyncio.sleep(30)
+                    finally:
+                        await asyncio.sleep(0.05)
+                        ended.append("slow")
+
+                def _wait() -> list[str]:
+                    with self.assertRaisesRegex(TimeoutError, "did not answer within"):
+                        agent._run_coro_sync(_slow(), timeout=0.05)
+                    return list(ended)
+
+                self.assertEqual(await asyncio.to_thread(_wait), ["slow"])
+
+            asyncio.run(_exercise())
+
+            # Long output on both streams keeps the marker between them, and an unused share goes to the other.
+            both = mod.format_exec_output(1, "o" * 20000, "e" * 20000)
+            self.assertEqual(both.count("[stderr]\n"), 1)
+            out_part, err_part = both.split("[stderr]\n")
+            self.assertNotIn("e" * 100, out_part)
+            self.assertNotIn("o" * 100, err_part)
+            self.assertNotIn("(0 lines)", both)
+            self.assertLess(len(both), mod.MAX_INLINE_OUTPUT_BYTES + 512)
+            self.assertIn("boom\n", mod.format_exec_output(1, "o" * 20000, "boom\n"))
+            self.assertGreater(mod.format_exec_output(1, "o" * 20000, "boom\n").count("o"), 10000)
+
+    def test_runs_with_other_keeper_settings_are_not_one_cohort(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prompt = root / "prompt.md"
+            prompt.write_text("one", encoding="utf-8")
+            plain = KeeperSettings.from_env({}.get).harbor_record()
+            eager = KeeperSettings.from_env({"MASC_BENCH_ATTACHED_LOADING": "eager"}.get).harbor_record()
+            no_tools = KeeperSettings.from_env({"MASC_BENCH_TOOLS_ALLOW": ""}.get).harbor_record()
+            prompted = KeeperSettings.from_env({"MASC_BENCH_PROMPT_OVERRIDE": str(prompt)}.get)
+            first_prompt = prompted.harbor_record()
+            prompt.write_text("two", encoding="utf-8")
+            records = [plain, eager, no_tools, first_prompt, prompted.harbor_record()]
+            self.assertEqual(len({settings_id(record) for record in records}), 5)
+
+            ep_path = root / "episodes.jsonl"
+
+            def _trial(job: str, settings: dict[str, object] | None) -> Path:
+                trial = root / job / "fix-git__t1"
+                (trial / "agent").mkdir(parents=True)
+                result = {
+                    "task_name": "fix-git",
+                    "agent_info": {"name": "masc-keeper"},
+                    "verifier_result": {"rewards": {"reward": 1.0}},
+                }
+                (trial / "result.json").write_text(json.dumps(result), encoding="utf-8")
+                arm = {"arm": "deepseek:deepseek-flash", "masc_timeout_sec": None, "masc_settings": settings}
+                (trial / "agent" / "masc-arm.json").write_text(json.dumps(arm), encoding="utf-8")
+                return root / job
+
+            def _ingest(job: Path, override: dict[str, object] | None = None) -> int:
+                return ingest_harbor_job(
+                    job_dir=job, suite_id="terminal-bench-2", episodes_jsonl=ep_path, settings_override=override
+                )
+
+            for job, settings in (("plain", plain), ("eager", eager), ("old", None)):
+                self.assertEqual(_ingest(_trial(job, settings)), 1)
+            # A trial that failed before it recorded its settings counts against the ones it was started with.
+            self.assertEqual(_ingest(_trial("failed-early", None), eager), 1)
+            with self.assertRaisesRegex(ValueError, "disagree with settings_override"):
+                _ingest(_trial("mixed", plain), eager)
+
+            episodes = load_episodes(ep_path)
+            self.assertEqual([ep.run_index for ep in episodes], [1, 1, 1, 2])
+            scorecard = build_scorecard(episodes, campaign_id="settings")
+            self.assertEqual(
+                {row["settings_id"]: row["episodes"] for row in scorecard["cohorts"]},
+                {settings_id(plain): 1, settings_id(eager): 2, "unspecified": 1},
+            )
+            self.assertIn(f"- `{settings_id(eager)}`: ", render_scorecard_markdown(scorecard))
+
+            job_names: list[str] = []
+
+            def _fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+                job_names.append(cmd[cmd.index("--job-name") + 1])
+                return subprocess.CompletedProcess(cmd, 0)
+
+            for env in ({}, {"MASC_BENCH_DISABLE_SKILLS": "1"}, {}):
+                with (
+                    mock.patch.dict(os.environ, env),
+                    mock.patch("scripts.bench.suites.run_campaign.subprocess.run", side_effect=_fake_run),
+                ):
+                    run_harbor_ab_matrix(
+                        dataset="terminal-bench@2.0",
+                        suite_id="terminal-bench-2",
+                        harbor_model="deepseek/deepseek-flash",
+                        masc_arm="deepseek:deepseek-flash",
+                        harnesses=["masc"],
+                        jobs_dir=root / "jobs",
+                        episodes_jsonl=ep_path,
+                        limit=1,
+                        n_concurrent=1,
+                        n_attempts=1,
+                    )
+            self.assertNotEqual(job_names[0], job_names[1])
+            self.assertEqual(job_names[0], job_names[2])
+
+    def test_a_blank_harbor_setting_does_not_return_to_the_environment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, _harbor_adapter() as mod:
+            root = Path(tmp)
+            fake_bin = root / "fake_masc"
+            fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_bin.chmod(0o755)
+            servers: list[IsolatedMascServer] = []
+
+            class _Stopped(Exception):
+                pass
+
+            def _start(server: IsolatedMascServer) -> None:
+                servers.append(server)
+                raise _Stopped
+
+            host_env = {
+                "MASC_BENCH_ATTACHED_LOADING": "eager",
+                "MASC_BENCH_PROMPT_OVERRIDE": str(root / "missing.md"),
+                "MASC_BENCH_CAPTURE_PROVIDER_INPUTS_DIR": str(root / "capture"),
+            }
+            blank = {key: "" for key in host_env}
+            with mock.patch.dict(os.environ, host_env), mock.patch.object(IsolatedMascServer, "start", _start):
+                agent = mod.MascKeeperAgent(
+                    logs_dir=root / "logs",
+                    model_name="deepseek/deepseek-flash",
+                    extra_env={**blank, "MASC_BENCH_BINARY": str(fake_bin)},
+                )
+                with self.assertRaises(_Stopped):
+                    asyncio.run(agent.setup(object()))
+            self.assertIsNone(servers[0].attached_loading)
+            self.assertIsNone(servers[0].prompt_override_path)
+            self.assertIsNone(servers[0].capture_provider_inputs_dir)
+            arm_record = json.loads((root / "logs" / "masc-arm.json").read_text(encoding="utf-8"))
+            self.assertIsNone(arm_record["masc_settings"]["attached_loading"])
 
     def test_harbor_run_leaves_the_time_limit_to_harbor_and_ends_with_it(self) -> None:
         seen: list[float | None] = []

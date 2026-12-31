@@ -16,7 +16,9 @@ import zipfile
 from typing import Any
 
 from scripts.bench.core.catalog import BENCHMARK_CATALOG, CATALOG_BY_ID
+from scripts.bench.core.keeper_settings import KeeperSettings, settings_id
 from scripts.bench.core.scorecard import (
+    SETTINGS_ID_UNSPECIFIED,
     EpisodeRecord,
     append_episode,
     build_scorecard,
@@ -24,6 +26,7 @@ from scripts.bench.core.scorecard import (
     load_episodes,
     render_scorecard_html,
     render_scorecard_markdown,
+    resolve_episode_settings_id,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -272,17 +275,22 @@ def ingest_harbor_job(
     episodes_jsonl: Path,
     harness_override: str | None = None,
     arm_override: str | None = None,
+    settings_override: dict[str, Any] | None = None,
     split_total: int | None = None,
 ) -> int:
-    """Ingest official Harbor trial verifier results from a Harbor job directory (idempotent)."""
+    """Ingest official Harbor trial verifier results from a Harbor job directory (idempotent).
+
+    settings_override names the Keeper settings the job was started with. A trial that recorded
+    other settings is refused; one that failed before it could record any counts against these.
+    """
     existing_eps = load_episodes(episodes_jsonl)
     seen_trials: set[tuple[str, str, str, str]] = set()
-    max_run_by_task: dict[tuple[str, str, str, str], int] = {}
+    max_run_by_task: dict[tuple[str, str, str, str, str], int] = {}
     for prev in existing_eps:
         prev_dir = prev.metadata.get("harbor_trial_dir") if isinstance(prev.metadata, dict) else None
         if isinstance(prev_dir, str) and prev_dir:
             seen_trials.add((prev.suite_id, prev.harness, prev.arm, str(Path(prev_dir).resolve())))
-        tkey = (prev.suite_id, prev.task_id, prev.harness, prev.arm)
+        tkey = (prev.suite_id, prev.task_id, prev.harness, prev.arm, resolve_episode_settings_id(prev))
         max_run_by_task[tkey] = max(max_run_by_task.get(tkey, 0), prev.run_index)
 
     pending_episodes: list[EpisodeRecord] = []
@@ -367,15 +375,25 @@ def ingest_harbor_job(
                 f"Harbor trial {trial_dir} recorded model/arm {recorded_arm!r}, "
                 f"which disagrees with arm_override={arm_override!r}"
             )
+        settings: dict[str, Any] | None = None
+        if harness == "masc":
+            settings = masc_arm_record.get("masc_settings")
+            if settings_override is not None and settings is not None and settings != settings_override:
+                raise ValueError(
+                    f"Harbor trial {trial_dir} recorded Keeper settings {settings!r}, "
+                    f"which disagree with settings_override={settings_override!r}"
+                )
+            settings = settings or settings_override
         # A trial that failed before setup() ran no model, so it counts against the requested arm.
         arm = str(recorded_arm or arm_override or agent_cfg.get("model_name") or "unknown")
+        settings_meta = {"masc_settings": settings, "masc_settings_id": settings_id(settings)} if settings else {}
         dedupe_key = (suite_id, harness, arm, str(trial_dir.resolve()))
         if dedupe_key in seen_trials:
             continue
         seen_trials.add(dedupe_key)
 
         task_name = str(result.get("task_name") or trial_dir.name)
-        tkey = (suite_id, task_name, harness, arm)
+        tkey = (suite_id, task_name, harness, arm, settings_meta.get("masc_settings_id", SETTINGS_ID_UNSPECIFIED))
         run_idx = max_run_by_task.get(tkey, 0) + 1
         max_run_by_task[tkey] = run_idx
 
@@ -426,6 +444,7 @@ def ingest_harbor_job(
                 "harbor_trial_dir": str(trial_dir),
                 "rewards": rewards,
                 **({"masc_timeout_sec": masc_arm_record.get("masc_timeout_sec")} if harness == "masc" else {}),
+                **settings_meta,
             },
         )
         pending_episodes.append(ep)
@@ -491,6 +510,7 @@ def ingest_inspect_log(
         sample_meta = sample.get("metadata") if isinstance(sample.get("metadata"), dict) else {}
         meta = sample_meta.get("masc") if isinstance(sample_meta.get("masc"), dict) else {}
         arm = str(arm_override or meta.get("arm") or "unknown")
+        settings = meta.get("settings")
 
         dedupe_key = (suite_id, sample_id, run_idx, "masc", arm, str(eval_log_path.resolve()))
         if dedupe_key in existing_keys:
@@ -563,7 +583,11 @@ def ingest_inspect_log(
             confidence=confidence,
             safety_violation=safety_violation,
             error=error_msg,
-            metadata={"inspect_log": str(eval_log_path), "scores": _sanitize_json(scores_dict)},
+            metadata={
+                "inspect_log": str(eval_log_path),
+                "scores": _sanitize_json(scores_dict),
+                **({"masc_settings": settings, "masc_settings_id": settings_id(settings)} if settings else {}),
+            },
         )
         append_episode(episodes_jsonl, ep)
         count += 1
@@ -585,10 +609,14 @@ def run_harbor_ab_matrix(
 ) -> None:
     """Run Harbor across MASC + baseline harnesses (claude-code/codex/hermes/openclaw) on identical tasks."""
     jobs_dir.mkdir(parents=True, exist_ok=True)
+    masc_settings = KeeperSettings.from_env().harbor_record() if "masc" in harnesses else None
     for harness in harnesses:
         selected_arm = masc_arm if harness == "masc" else harbor_model
         arm_slug = re.sub(r"[^A-Za-z0-9._-]+", "_", selected_arm).strip("_") or "unknown"
         job_name = f"{suite_id}-{harness}-{arm_slug}".replace("/", "_").replace("@", "_")
+        if harness == "masc" and masc_settings is not None:
+            # Harbor resumes an existing job directory, so other settings need another directory.
+            job_name += f"-{settings_id(masc_settings)}"
         job_path = jobs_dir / job_name
         job_existed_before = job_path.exists()
         cmd = [
@@ -612,8 +640,17 @@ def run_harbor_ab_matrix(
         if harness == "masc":
             cmd.extend(["--agent", "scripts.bench.adapters.harbor_masc_agent:MascKeeperAgent"])
             cmd.extend(["--ae", f"MASC_BENCH_ARM={masc_arm}"])
-            if os.environ.get("MASC_BENCH_BINARY"):
-                cmd.extend(["--ae", f"MASC_BENCH_BINARY={os.environ['MASC_BENCH_BINARY']}"])
+            for env_key in (
+                "MASC_BENCH_BINARY",
+                "MASC_BENCH_TOOLS_ALLOW",
+                "MASC_BENCH_TOOLS_DENY",
+                "MASC_BENCH_ATTACHED_LOADING",
+                "MASC_BENCH_DISABLE_SKILLS",
+                "MASC_BENCH_PROMPT_OVERRIDE",
+                "MASC_BENCH_CAPTURE_PROVIDER_INPUTS_DIR",
+            ):
+                if env_key in os.environ and (env_key == "MASC_BENCH_TOOLS_ALLOW" or os.environ[env_key]):
+                    cmd.extend(["--ae", f"{env_key}={os.environ[env_key]}"])
         else:
             cmd.extend(["--agent", harness])
 
@@ -635,6 +672,7 @@ def run_harbor_ab_matrix(
                 episodes_jsonl=episodes_jsonl,
                 harness_override=harness,
                 arm_override=selected_arm,
+                settings_override=masc_settings if harness == "masc" else None,
             )
             print(f"[campaign] ingested {ingested} Harbor trials for harness={harness}", flush=True)
         if done.returncode != 0:

@@ -596,7 +596,7 @@ server as successful model inference or tool execution.
 
 To let work reach the Keeper without a chat message, connect a cable on the
 Patchbay from an event output, such as a submitted Task, to the Keeper's input,
-and save the patch. The [Patchbay section of the README](../README.md#patchbay) walks through the
+and save the patch. The [dashboard guide](guides/dashboard.md#patchbay) walks through the
 practice examples.
 
 To open the browser dashboard on the same computer, run
@@ -643,7 +643,7 @@ start, and the TUI does not play it. Nothing plays on this computer while
 
 [VOICE-RUNBOOK.md](VOICE-RUNBOOK.md) has the measured runs behind each step.
 
-For an MCP-only server, use `masc start --base-path "$HOME/masc-workspace"` and follow the [client setup](../README.md#mcp-client-setup).
+For an MCP-only server, use `masc start --base-path "$HOME/masc-workspace"` and follow the [client setup](guides/sign-in.md#mcp-clients).
 
 ### Giving a Keeper a browser and a GitHub login
 
@@ -801,7 +801,10 @@ start the local server for that workspace. For `keeper-create`, `--base-path`
 locates the workspace's local-operator Admin credential
 (`<base_path>/.masc/auth/local-operator.{session,key}`), and `--host` and
 `--port` select the local loopback server (`127.0.0.1`, `localhost`, or `::1`).
-The server saves the selected backend in the Keeper TOML.
+The server saves the selected backend in the Keeper TOML. The command starts a
+new Keeper at once. With the name of an existing Keeper it changes that Keeper's
+settings, including its sandbox and network mode. Add `--create-only` to refuse
+such a name.
 
 ```bash
 masc sandbox-image promote --base-path "$HOME/masc-workspace" \

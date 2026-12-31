@@ -329,6 +329,16 @@ let boot_replay operation =
   | Superseded _ -> None
 ;;
 
+let created_after later earlier =
+  match
+    ( Masc_domain.parse_iso8601_opt later.created_at
+    , Masc_domain.parse_iso8601_opt earlier.created_at )
+  with
+  | Some later_created, Some earlier_created ->
+    Float.compare later_created earlier_created > 0
+  | None, _ | _, None -> false
+;;
+
 let boot_replay_abandonment_to_string = function
   | Newer_operation operation_id ->
     "newer_operation:" ^ Operation_id.to_string operation_id

@@ -325,6 +325,10 @@ val boot_replay : t -> blocked_replay option
 (** The replay for a [Blocked] operation at a replayable stage; [None] for
     every other phase. *)
 
+val created_after : t -> t -> bool
+(** [created_after later earlier]: [later] was created strictly after
+    [earlier]. [false] when either [created_at] does not parse. *)
+
 val boot_replay_abandonment_to_string : boot_replay_abandonment -> string
 val cleanup_reason_label : cleanup_reason -> string
 val meta_disposition_of_cleanup_reason : cleanup_reason -> meta_disposition

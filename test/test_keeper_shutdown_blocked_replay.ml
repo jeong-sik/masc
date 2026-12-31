@@ -70,10 +70,10 @@ let write_keeper_meta_exn ~(config : Workspace.config) ~keeper_name ~trace =
   | Error detail -> failf "meta fixture rejected: %s" detail
 ;;
 
-let make_operation ~keeper_name ~phase ~created_at =
+let make_operation ?(operation_id = Operation_id.generate ()) ~keeper_name ~phase ~created_at () =
   { schema_version = Keeper_shutdown_types.schema_version
   ; revision = 1
-  ; operation_id = Operation_id.generate ()
+  ; operation_id
   ; keeper_name
   ; lane_ownership = Dormant_meta
   ; trace_id = trace_id_exn operation_trace
@@ -148,7 +148,7 @@ let test_meta_update_operator_stop_is_replayed () =
     write_keeper_meta_exn ~config ~keeper_name ~trace:operation_trace;
     check bool "fixture Keeper starts unpaused" false (keeper_meta_exn ~config ~keeper_name).paused;
     let operation =
-      make_operation ~keeper_name ~phase:latch_write_failed ~created_at:(Masc_domain.now_iso ())
+      make_operation ~keeper_name ~phase:latch_write_failed ~created_at:(Masc_domain.now_iso ()) ()
     in
     persist_exn ~config operation;
     let recovered = recovered_exn (Masc_test_deps.recover_shutdowns_at_boot ~config) operation in
@@ -176,7 +176,7 @@ let test_trace_change_closes_instead_of_replaying () =
     let keeper_name = "blocked-replay-trace-moved" in
     write_keeper_meta_exn ~config ~keeper_name ~trace:"trace-blocked-replay-later-run";
     let operation =
-      make_operation ~keeper_name ~phase:latch_write_failed ~created_at:(Masc_domain.now_iso ())
+      make_operation ~keeper_name ~phase:latch_write_failed ~created_at:(Masc_domain.now_iso ()) ()
     in
     persist_exn ~config operation;
     let recovered = recovered_exn (Masc_test_deps.recover_shutdowns_at_boot ~config) operation in
@@ -198,13 +198,14 @@ let test_newer_operation_overtakes_blocked_stop () =
     let keeper_name = "blocked-replay-overtaken" in
     write_keeper_meta_exn ~config ~keeper_name ~trace:operation_trace;
     let older =
-      make_operation ~keeper_name ~phase:latch_write_failed ~created_at:"2026-09-01T00:00:00Z"
+      make_operation ~keeper_name ~phase:latch_write_failed ~created_at:"2026-09-01T00:00:00Z" ()
     in
     let newer =
       make_operation
         ~keeper_name
         ~phase:(Blocked { stage = Meta_remove; detail = "fixture: newer fenced failure" })
         ~created_at:"2026-09-02T00:00:00Z"
+        ()
     in
     persist_exn ~config older;
     persist_exn ~config newer;
@@ -219,6 +220,206 @@ let test_newer_operation_overtakes_blocked_stop () =
     check bool "newer fenced operation keeps the fence" true (requires_admission_fence kept);
     check bool "Keeper is not paused by the overtaken stop" false (keeper_meta_exn ~config ~keeper_name).paused;
     check_reclaimed ~config older)
+;;
+
+(* The later operation is settled, so recovery reclaims its record.
+   That record is the only evidence that the older blocked stop was overtaken.
+   Records are recovered in operation id order, so the ids choose which of the
+   two goes first; the Keeper the operator resumed stays unpaused either way. *)
+let operation_id_exn value =
+  match Operation_id.of_string value with
+  | Ok operation_id -> operation_id
+  | Error detail -> failf "operation id rejected: %s" detail
+;;
+
+let low_operation_id = "shutdown-00000000-0000-4000-8000-000000000001"
+let high_operation_id = "shutdown-00000000-0000-4000-8000-000000000002"
+
+let persist_overtaken_pair_exn
+    ?(newer_created_at = "2026-09-02T00:00:00Z")
+    ~config
+    ~keeper_name
+    ~older_id
+    ~newer_id
+    ()
+  =
+  let older =
+    make_operation
+      ~operation_id:(operation_id_exn older_id)
+      ~keeper_name
+      ~phase:latch_write_failed
+      ~created_at:"2026-09-01T00:00:00Z"
+      ()
+  in
+  let newer =
+    make_operation
+      ~operation_id:(operation_id_exn newer_id)
+      ~keeper_name
+      ~phase:(Superseded (Operator_metadata_update { actor = "operator" }))
+      ~created_at:newer_created_at
+      ()
+  in
+  persist_exn ~config older;
+  persist_exn ~config newer;
+  older, newer
+;;
+
+let check_overtaken_stop_closed
+    ~config
+    ~keeper_name
+    ~older
+    ~(newer : Keeper_shutdown_types.t)
+  =
+  let closed = recovered_exn (Masc_test_deps.recover_shutdowns_at_boot ~config) older in
+  (match closed.phase with
+   | Superseded (Boot_replay_abandoned { abandonment = Newer_operation by; _ }) ->
+     check
+       string
+       "names the newer operation"
+       (Operation_id.to_string newer.operation_id)
+       (Operation_id.to_string by)
+   | phase -> failf "older stop ended in %s" (phase_to_string phase));
+  check_reclaimed ~config older;
+  (* The newer record may outlive this boot; the next one reclaims it. *)
+  ignore
+    (Masc_test_deps.recover_shutdowns_at_boot ~config
+     : (Keeper_shutdown_types.t, string) result list);
+  check_reclaimed ~config newer;
+  check
+    bool
+    "Keeper is not paused by the overtaken stop"
+    false
+    (keeper_meta_exn ~config ~keeper_name).paused;
+  check_admission_released ~config ~keeper_name
+;;
+
+let test_settled_newer_operation_recovered_first () =
+  with_workspace (fun ~config ->
+    let keeper_name = "blocked-replay-newer-first" in
+    write_keeper_meta_exn ~config ~keeper_name ~trace:operation_trace;
+    let older, newer =
+      persist_overtaken_pair_exn
+        ~config
+        ~keeper_name
+        ~older_id:high_operation_id
+        ~newer_id:low_operation_id
+        ()
+    in
+    check_overtaken_stop_closed ~config ~keeper_name ~older ~newer)
+;;
+
+let test_settled_newer_operation_recovered_last () =
+  with_workspace (fun ~config ->
+    let keeper_name = "blocked-replay-older-first" in
+    write_keeper_meta_exn ~config ~keeper_name ~trace:operation_trace;
+    let older, newer =
+      persist_overtaken_pair_exn
+        ~config
+        ~keeper_name
+        ~older_id:low_operation_id
+        ~newer_id:high_operation_id
+        ()
+    in
+    check_overtaken_stop_closed ~config ~keeper_name ~older ~newer)
+;;
+
+(* The startup sweep of aged records removes settled operations too, before a
+   later boot has closed the blocked stop. *)
+let test_settled_newer_operation_survives_sweep () =
+  with_workspace (fun ~config ->
+    let keeper_name = "blocked-replay-sweep" in
+    write_keeper_meta_exn ~config ~keeper_name ~trace:operation_trace;
+    let older, newer =
+      persist_overtaken_pair_exn
+        ~config
+        ~keeper_name
+        ~older_id:low_operation_id
+        ~newer_id:high_operation_id
+        ()
+    in
+    (match
+       Keeper_shutdown_store.prune_terminal_and_empty_dirs
+         ~now:(Unix.gettimeofday () +. 60.)
+         ~config
+         ~older_than_seconds:0.
+         ()
+     with
+     | Ok (_ : Keeper_shutdown_store.prune_report) -> ()
+     | Error error -> failf "sweep failed: %s" (Keeper_shutdown_store.error_to_string error));
+    check_overtaken_stop_closed ~config ~keeper_name ~older ~newer)
+;;
+
+(* A record that cannot be read may be a blocked stop. The settled record stays
+   while it is unreadable, so the stop is still overtaken once it reads again. *)
+let test_settled_newer_operation_survives_unreadable_sibling () =
+  with_workspace (fun ~config ->
+    let keeper_name = "blocked-replay-unreadable" in
+    write_keeper_meta_exn ~config ~keeper_name ~trace:operation_trace;
+    let older, newer =
+      persist_overtaken_pair_exn
+        ~config
+        ~keeper_name
+        ~older_id:low_operation_id
+        ~newer_id:high_operation_id
+        ()
+    in
+    let older_path =
+      match Keeper_shutdown_store.path ~config ~keeper_name older.operation_id with
+      | Ok path -> path
+      | Error error -> failf "record path failed: %s" (Keeper_shutdown_store.error_to_string error)
+    in
+    let older_record = In_channel.with_open_bin older_path In_channel.input_all in
+    let write_older_record content =
+      Out_channel.with_open_bin older_path (fun channel ->
+        Out_channel.output_string channel content)
+    in
+    write_older_record "{not-json";
+    (match
+       Keeper_shutdown_store.delete_terminal ~config ~keeper_name ~operation_id:newer.operation_id
+     with
+     | Error (Keeper_shutdown_store.Decode_error _) -> ()
+     | Error error ->
+       failf "unexpected delete error: %s" (Keeper_shutdown_store.error_to_string error)
+     | Ok Keeper_shutdown_store.Terminal_deleted ->
+       fail "settled record was deleted beside an unreadable one"
+     | Ok Keeper_shutdown_store.Terminal_retained ->
+       fail "the unreadable record was not reported");
+    write_older_record older_record;
+    check_overtaken_stop_closed ~config ~keeper_name ~older ~newer)
+;;
+
+(* [created_at] has whole seconds, so two operations can share one. Their order
+   is then unknown and the stop is left unreplayed, on every later boot too:
+   the first boot must not remove the record that says so. *)
+let test_same_second_operation_keeps_stop_unreplayed () =
+  with_workspace (fun ~config ->
+    let keeper_name = "blocked-replay-same-second" in
+    write_keeper_meta_exn ~config ~keeper_name ~trace:operation_trace;
+    let blocked, _settled =
+      persist_overtaken_pair_exn
+        ~newer_created_at:"2026-09-01T00:00:00Z"
+        ~config
+        ~keeper_name
+        ~older_id:low_operation_id
+        ~newer_id:high_operation_id
+        ()
+    in
+    List.iter
+      (fun boot ->
+         let left = recovered_exn (Masc_test_deps.recover_shutdowns_at_boot ~config) blocked in
+         check
+           bool
+           (boot ^ " leaves the stop blocked")
+           true
+           (match left.phase with
+            | Blocked _ -> true
+            | _ -> false);
+         check
+           bool
+           (boot ^ " leaves the Keeper unpaused")
+           false
+           (keeper_meta_exn ~config ~keeper_name).paused)
+      [ "first boot"; "second boot" ])
 ;;
 
 let () =
@@ -237,6 +438,26 @@ let () =
             "newer operation overtakes a blocked stop"
             `Quick
             test_newer_operation_overtakes_blocked_stop
+        ; test_case
+            "settled newer operation recovered first"
+            `Quick
+            test_settled_newer_operation_recovered_first
+        ; test_case
+            "settled newer operation recovered last"
+            `Quick
+            test_settled_newer_operation_recovered_last
+        ; test_case
+            "settled newer operation survives the sweep"
+            `Quick
+            test_settled_newer_operation_survives_sweep
+        ; test_case
+            "settled newer operation survives an unreadable sibling"
+            `Quick
+            test_settled_newer_operation_survives_unreadable_sibling
+        ; test_case
+            "same-second operation keeps the stop unreplayed"
+            `Quick
+            test_same_second_operation_keeps_stop_unreplayed
         ] )
     ]
 ;;

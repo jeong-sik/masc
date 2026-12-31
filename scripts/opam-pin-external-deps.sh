@@ -221,7 +221,17 @@ readonly WS_DIRECT_SHA="d812d6fec4153efc11235661e0d4b4d0d789c45b"
 # without the controller, so only a program that drives the WD2793 itself sees
 # that timing. The top-level lib source digest moves
 # 368f1221c574412c41defee8ae8680ca -> 92ffd835e95593c20c25a94c770a91c3.
-readonly OCAML_MSX_SHA="0076e4e54cd1680b3afa7c7d0853268ec4bfa4f8"
+# ca178ea = ocaml-msx main, #77 squash-merged on cfd25be (#72), four commits
+# after 0076e4e, all in the VDP. #186 runs block commands one VRAM access slot at
+# a time, so the CPU and the screen see a command half done. #70 draws 212 lines
+# in every mode, the TEXT2 blink and the R#13 page alternation; #72 moves the
+# picture by R#18 and fills blanked lines with the border colour; #77 lets the
+# mode, BL, SPD and the horizontal adjust count from the next line. The save-state
+# format stays 19 and gains the sections vdp-engine, vdp-blink, vdp-adjust and
+# vdp-waiting: a checkpoint written on 0076e4e restores, one written on this pin
+# is refused by a build on 0076e4e. The top-level lib source digest moves
+# 92ffd835e95593c20c25a94c770a91c3 -> 53788e26113068f4d75cbbfd872ca1e8.
+readonly OCAML_MSX_SHA="ca178ead81db3f76a9d5863a2b2be33d724c973d"
 # DOS emulator core (8086 + BIOS/DOS interrupt surface + CGA/EGA/VGA video).
 # Path-pinned locally for core development; SHA-pinned here for CI.
 # d887e45 = ocaml-dos #11: keys have names, so lib/dos_lane can take "up" and

@@ -86,7 +86,7 @@ test('what a part is called does not hang on how many of it are off', { ...drawi
   // The button is off twice by what it is given and once by the fieldset. Two of the three chips have a radio that is off, and since nobody sees that, all of them look the same.
   const parts = [
     { name: 'gift-button', html: '<button disabled="{disabled}">포장</button>' },
-    { name: 'pick-chip', html: '<label style="position: relative"><input type="radio" style="position: absolute; inset: 0; opacity: 0">10시</label>' },
+    { name: 'pick-chip', html: '<label style="display: inline-block; position: relative; padding: 8px 12px; border: 1px solid #333"><input type="radio" style="position: absolute; inset: 0; opacity: 0">10시</label>' },
   ]
   const html = `<style>body { font: 16px/1.5 Pretendard, sans-serif } * { margin: 0 }</style><fieldset disabled><gift-button></gift-button><pick-chip></pick-chip><pick-chip></pick-chip></fieldset>
     <gift-button disabled></gift-button><gift-button disabled></gift-button><pick-chip></pick-chip>`

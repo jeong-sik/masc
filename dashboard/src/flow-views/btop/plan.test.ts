@@ -255,7 +255,9 @@ it('tears a flow in one place, also while a line that does not show comes out', 
   expect(torn(null)).toEqual({ spills: 1, stubs: 1 })
   expect(torn({ kind: 'flow', id: line.flow })).toEqual({ spills: 1, stubs: 0 })
   expect(torn({ kind: 'keeper', id: line.keeper })).toEqual({ spills: 1, stubs: 0 })
+  // Neither another flow nor the other Keeper of this one brings that line out.
   expect(torn({ kind: 'flow', id: other })).toEqual({ spills: 1, stubs: 1 })
+  expect(torn({ kind: 'keeper', id: pairs.find(({ id }) => id === line.flow)?.near ?? '' })).toEqual({ spills: 1, stubs: 1 })
 })
 
 it('keeps a group connection visible without assigning its volume to any member', () => {

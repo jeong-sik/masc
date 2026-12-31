@@ -8,4 +8,7 @@
   전에는 `review_error`였습니다.
 - Keeper 설정이나 리뷰어 설정이 틀려서 돌 수 없는 walk 는 `runtime_refused`나 `review_runtime_refused`로 끝납니다.
   전에는 `walk_error`와 `review_error`였습니다. 설정 파일을 잠깐 못 읽은 것은 전처럼 `walk_error`와 `review_error`입니다.
+
+### Upgrade notes
+
 - 새 까닭이 적힌 walk 기록은 이전 버전이 읽지 못합니다. 이전 버전으로 되돌리면 그 기록은 깨진 것으로 보입니다.

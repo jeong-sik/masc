@@ -163,16 +163,27 @@ module For_testing : sig
   (** Reads every image-format binary artifact's filed body. An unavailable
       snapshot yields two empty lists. Item order is preserved in both. *)
 
+  (** Why the judge did not receive an image. [Read_failed]: the processing
+      that captured the review's original could not read the filed body.
+      [Captured_earlier]: an earlier processing captured the original without
+      it, and the original does not keep why. *)
+  type unread_reason =
+    | Read_failed of Workspace_verification_store.read_binary_error
+    | Captured_earlier
+
   val review_notes :
     request:Verification.verification_request ->
     evidence_access:Workspace_verification_store.submitted_evidence_access ->
-    unread_images:(string * Workspace_verification_store.read_binary_error) list ->
+    unread_images:(string * unread_reason) list ->
     result:Task.Anti_rationalization.review_result ->
     authority:Masc_domain.completion_authority ->
     string
   (** The notes the verdict commits with. [unread_images] lands under
       [review.unread_images] as [{reference; reason = {kind; ...}}] so the
-      record names each image the judge did not see and why. *)
+      record names each image the judge did not see and why. The review reads
+      them off the original the judge answered from, not off a later read.
+      A verdict on such a submission stays as it is; submitting again captures
+      the image anew. *)
 
   (** What one review attempt asks of the retry scheduler. A request, not an
       outcome: whether a retry is armed is known only once the scheduler

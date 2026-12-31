@@ -99,6 +99,30 @@ describe('heatmap', () => {
   })
 })
 
+describe('numbers on a drawing', () => {
+  const says = (svg: SVGElement) =>
+    Array.from(svg.querySelectorAll('text')).map((text) =>
+      Array.from(text.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join(''))
+  const team = [['팀', '득점', '실점'], ['우리은행', '63.9', '63.0'], ['KB스타즈', '67.8', '0.0']] as const
+
+  it('keep the closing zero that the table wrote', () => {
+    expect(says(draw('bar', team)!)).toEqual(expect.arrayContaining(['63.9', '63.0', '67.8', '0.0']))
+    expect(says(draw('heatmap', team)!)).toEqual(expect.arrayContaining(['63.9', '63.0', '67.8', '0.0']))
+    expect(says(draw('pie', [['팀', '점'], ['가', '63.0'], ['나', '36.0']])!)).toEqual(
+      expect.arrayContaining(['63.0 (63.6%)', '36.0 (36.4%)', '99.0']))
+  })
+
+  it('claim no decimals that the table did not write', () => {
+    const said = says(draw('bar', [['항목', '값'], ['가', '120'], ['나', '-3'], ['다', '0.5']])!)
+    expect(said).toEqual(expect.arrayContaining(['120', '-3', '0.5']))
+  })
+
+  it('add up to as many decimals as the parts have', () => {
+    expect(says(draw('stacked', [['달', '가', '나'], ['1월', '1.5', '2.5'], ['2월', '3', '4']])!)).toEqual(
+      expect.arrayContaining(['4.0', '7']))
+  })
+})
+
 describe('names beside bars', () => {
   /** What the drawing says for the name, and where it begins and ends. */
   function name(svg: SVGElement, whole: string) {

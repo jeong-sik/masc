@@ -80,7 +80,7 @@ let test_exact_ids_reach_past_the_recent_calls () =
     ask ~config
       ~variables_json:(`Assoc [ "ids", `List (List.map (fun id -> `String id) requested) ])
       "query($ids: [String!]!) { keeperToolCallsByExecutionIds(keeper: \"editor\", executionIds: \
-       $ids) { executionId input output } }"
+       $ids) { executionId inputJson output } }"
   in
   let found = exact [ "twice"; opaque; "not-kept" ] |> data "keeperToolCallsByExecutionIds" in
   Alcotest.(check string_list) "both rows of one ID are said, and none is made up"
@@ -89,7 +89,7 @@ let test_exact_ids_reach_past_the_recent_calls () =
   let old = List.find (fun call -> Json.member "executionId" call = `String opaque) (Json.to_list found) in
   Alcotest.(check string) "the row is this Keeper's" "original" Json.(member "output" old |> to_string);
   Alcotest.(check string) "its input is kept" {|{"path":"story.md"}|}
-    Json.(member "input" old |> to_string);
+    Json.(member "inputJson" old |> to_string);
   List.iter
     (fun (label, requested) -> Alcotest.(check bool) label true (refused (exact requested)))
     [ "a blank ID is refused", [ " " ]; "a repeated ID is refused", [ "x"; "x" ] ]

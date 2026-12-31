@@ -56,7 +56,19 @@ val create :
   unit ->
   t
 (** Create an empty factory.  [default_network_override], when supplied,
-    is applied to every runtime created via {!resolve}. *)
+    is applied to every runtime created via {!resolve}. The caller owes it a
+    {!cleanup}: a runtime that was not cleaned up holds its Docker container
+    until the server stops, and [Keeper_superseded_docker_containers] never
+    removes a container that is held. *)
+
+val create_for_switch :
+  sw:Eio.Switch.t ->
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  t
+(** {!create}, with the {!cleanup} owed to [sw]: it runs when [sw] ends,
+    whether the work returned, raised or was cancelled. An earlier {!cleanup}
+    is allowed. *)
 
 val execution_profile :
   t -> Keeper_types_profile_sandbox.sandbox_profile * Keeper_types_profile_sandbox.network_mode

@@ -227,8 +227,7 @@ let answer (execution : Keeper_tool_execution.t) : Keeper_msg_async.answer =
 let run_command ~config ~meta ~run request_sw =
   Eio_context.with_turn_switch request_sw
   @@ fun () ->
-  let factory = Keeper_sandbox_factory.create ~config ~meta () in
-  Eio.Switch.on_release request_sw (fun () -> Keeper_sandbox_factory.cleanup factory);
+  let factory = Keeper_sandbox_factory.create_for_switch ~sw:request_sw ~config ~meta in
   answer (run ~turn_sandbox_factory:(Some factory))
 ;;
 

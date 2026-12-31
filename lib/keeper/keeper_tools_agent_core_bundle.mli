@@ -30,6 +30,11 @@ val make_tool_bundle_for_capability_surface
          ({!Keeper_direct_native_continuation.accepted_receipt_waits}). The
          terminal state starts with these waits, so the turn ends on them as it
          would have in the process that accepted them. *)
+  -> turn_sandbox_factory:Keeper_sandbox_factory.t
+     (** The sandbox runtimes of the turn, made for the same [meta]. The caller
+         owns it, for example with {!Keeper_sandbox_factory.create_for_switch}:
+         building the bundle runs approved calls, which can start a container
+         before there is a bundle whose [cleanup] could release it. *)
   -> capability_surface:Keeper_capability_surface.t
   -> unit
   -> (Keeper_tools_agent_core.tool_bundle, Tool_bridge.schema_error) result

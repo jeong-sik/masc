@@ -18,6 +18,20 @@ val start_microvm_container :
    github_identity_preparation_error)
   result
 
+type docker_removal =
+  | In_use  (** A runtime of this process uses the container or is starting it. *)
+  | Removed  (** The daemon no longer lists it. *)
+  | Not_removed of string
+
+val remove_docker_container_unless_used :
+  timeout_sec:float ->
+  container_name:string ->
+  container_id:string ->
+  docker_removal
+(** Remove a persistent container that no runtime of this process uses. A
+    start of the same name waits for the removal and then creates the
+    container anew. *)
+
 val start_container :
   ?timeout_sec:float ->
   t ->

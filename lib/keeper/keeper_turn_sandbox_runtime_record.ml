@@ -25,6 +25,7 @@ type t =
   ; network_mode : network_mode
   ; state : state Atomic.t
   ; github_identity_snapshots : github_identity_snapshots Atomic.t
+  ; docker_holds : Keeper_docker_container_holds.holder
   }
 
 let get_state t = Atomic.get t.state
@@ -103,6 +104,7 @@ let prepare_turn
   ; network_mode
   ; state = Atomic.make Not_started
   ; github_identity_snapshots = Atomic.make no_github_identity_snapshots
+  ; docker_holds = Keeper_docker_container_holds.holder ()
   }
 ;;
 
@@ -144,9 +146,9 @@ let image t =
    version mounted those files from the tree that the Keeper writes, and what
    lies there now must not decide what such a start mounts. Its container has
    another name, so it is neither adopted nor started. Existing
-   turn runtimes keep their cached container until that turn ends. Teardown
-   lists by label rather than by name and takes all builds that remain: a new
-   turn cannot know whether another turn still uses an older container. *)
+   turn runtimes keep their cached container until that turn ends, and
+   [Keeper_superseded_docker_containers] removes it after that. Teardown
+   lists by label rather than by name and takes all that remain. *)
 let docker_container_name (t : t) ~launch =
   Keeper_sandbox_container_name.make
     (Keeper_sandbox_container_name.Docker_persistent
@@ -161,6 +163,23 @@ let docker_container_name (t : t) ~launch =
              ~gid:t.gid
        })
   |> Keeper_sandbox_container_name.to_string
+;;
+
+let resolved_image ~(config : Workspace.config) meta =
+  Keeper_sandbox_image_resolver.for_keeper ~base_path:config.base_path meta
+  |> Result.map (fun pinned -> pinned.Keeper_sandbox_image_catalog.reference)
+;;
+
+let next_docker_container_name ~config ~(meta : keeper_meta) =
+  match meta.sandbox_profile with
+  | Micro_vm | Remote_ssh -> Ok None
+  | Docker ->
+    let _profile, network_mode = Keeper_sandbox_runner.effective_sandbox_profile ~meta in
+    let t = prepare_turn ~config ~meta ~image:(resolved_image ~config meta) ~network_mode in
+    (match t.launch with
+     | Docker_launch launch -> Ok (Some (docker_container_name t ~launch))
+     | Microvm_image _ -> Ok None
+     | Launch_unavailable error -> Error (image_unresolved_message error))
 ;;
 
 module For_testing = struct
@@ -178,6 +197,7 @@ module For_testing = struct
     ; network_mode = Network_none
     ; state = Atomic.make state
     ; github_identity_snapshots = Atomic.make no_github_identity_snapshots
+    ; docker_holds = Keeper_docker_container_holds.holder ()
     }
   ;;
 

@@ -54,10 +54,7 @@ let turn_builder (t : t) =
   match t.make_runtime with
   | Some build -> build
   | None ->
-    let image =
-      Keeper_sandbox_image_resolver.for_keeper ~base_path:t.config.Workspace.base_path t.meta
-      |> Result.map (fun pinned -> pinned.Keeper_sandbox_image_catalog.reference)
-    in
+    let image = Keeper_turn_sandbox_runtime.resolved_image ~config:t.config t.meta in
     let build =
       Keeper_turn_sandbox_runtime.prepare_turn ~config:t.config ~meta:t.meta ~image
     in
@@ -152,3 +149,8 @@ let cleanup (t : t) =
   match !first_err with
   | None -> ()
   | Some (exn, bt) -> Printexc.raise_with_backtrace exn bt
+
+let create_for_switch ~sw ~config ~meta =
+  let t = create ~config ~meta () in
+  Eio.Switch.on_release sw (fun () -> cleanup t);
+  t

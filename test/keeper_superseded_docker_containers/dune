@@ -1,0 +1,6 @@
+; Uses the real Docker daemon and the Keeper sandbox image. Manual Test workflow
+; suite=test/keeper_superseded_docker_containers/test_keeper_superseded_docker_containers
+(test
+ (name test_keeper_superseded_docker_containers)
+ (modules test_keeper_superseded_docker_containers)
+ (libraries masc_test_deps))

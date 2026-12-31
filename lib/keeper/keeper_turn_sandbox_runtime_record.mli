@@ -32,6 +32,8 @@ type t =
   ; network_mode : network_mode
   ; state : state Atomic.t
   ; github_identity_snapshots : github_identity_snapshots Atomic.t
+  ; docker_holds : Keeper_docker_container_holds.holder
+      (** The persistent Docker containers this runtime uses until its cleanup. *)
   }
 
 val get_state : t -> state
@@ -79,6 +81,19 @@ val image_unresolved_message : Keeper_sandbox_image_resolver.error -> string
 val image : t -> (string, Keeper_sandbox_image_resolver.error) result
 
 val docker_container_name : t -> launch:Keeper_sandbox_docker_launch.t -> string
+
+val resolved_image :
+  config:Workspace.config ->
+  keeper_meta ->
+  (string, Keeper_sandbox_image_resolver.error) result
+(** The reference of the image a turn of this Keeper starts from now. *)
+
+val next_docker_container_name :
+  config:Workspace.config -> meta:keeper_meta -> (string option, string) result
+(** The persistent Docker container a turn that starts now with [meta] uses,
+    running or not. [None] when the Keeper does not run in Docker. [Error]
+    when the image does not resolve: such a turn starts no container, and
+    which one it would use is unknown. *)
 
 module For_testing :
   sig

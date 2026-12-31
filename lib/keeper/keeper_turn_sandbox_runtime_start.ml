@@ -50,12 +50,14 @@ module Docker_start = struct
         Hashtbl.add starts name attempt;
         attempt)
 
+  let finish name attempt phase =
+    attempt.phase <- phase;
+    Stdlib.Mutex.protect registry (fun () -> Hashtbl.remove starts name)
+  ;;
+
   let rec share name prepare =
     let attempt = reserve name in
-    let finish phase =
-      attempt.phase <- phase;
-      Stdlib.Mutex.protect registry (fun () -> Hashtbl.remove starts name)
-    in
+    let finish = finish name attempt in
     let participate () =
       match attempt.phase with
       | Settled result -> Some result
@@ -73,7 +75,58 @@ module Docker_start = struct
     (* A cancelled starter has no answer for another caller. Rejoin by name
        so the next probe also sees a container that started meanwhile. *)
     | None -> share name prepare
+  ;;
+
+  (* Runs [work] while no start of this name runs. A start that arrives
+     meanwhile waits and then asks the daemon again, as after a cancelled
+     starter. [None]: a start has the name now. *)
+  let between_starts name work =
+    let attempt = { lock = Cross_context_mutex.create (); phase = Pending } in
+    let reserved =
+      Stdlib.Mutex.protect registry (fun () ->
+        if Hashtbl.mem starts name
+        then false
+        else (
+          Hashtbl.add starts name attempt;
+          true))
+    in
+    if not reserved
+    then None
+    else
+      Cross_context_mutex.with_lock attempt.lock (fun () ->
+        match attempt.phase with
+        | Settled _ | Interrupted -> None
+        | Pending ->
+          Fun.protect
+            ~finally:(fun () -> finish name attempt Interrupted)
+            (fun () -> Some (work ())))
+  ;;
 end
+
+type docker_removal =
+  | In_use
+  | Removed
+  | Not_removed of string
+
+(* A runtime holds the name before it asks for the start, so a start is
+   either seen here as a hold or waits until the removal is over and then
+   finds no container. *)
+let remove_docker_container_unless_used ~timeout_sec ~container_name ~container_id =
+  let unless_held () =
+    if Keeper_docker_container_holds.is_held container_name
+    then In_use
+    else (
+      let result =
+        Keeper_sandbox_runtime.remove_containers_by_ids
+          ~container_ids:[ container_id ]
+          ~timeout_sec
+      in
+      match result.errors with
+      | [] -> Removed
+      | errors -> Not_removed (String.concat "; " errors))
+  in
+  Option.value (Docker_start.between_starts container_name unless_held) ~default:In_use
+;;
 
 let prepare_docker ?timeout_sec ~(launch : Keeper_sandbox_docker_launch.t) ~container_name (t : t) =
   let image = launch.image in
@@ -320,6 +373,7 @@ let start_container ?timeout_sec (t : t) =
   | Launch_unavailable error -> Error (Sandbox_unavailable (image_unresolved_message error))
   | Docker_launch launch ->
     let container_name = docker_container_name t ~launch in
+    Keeper_docker_container_holds.hold t.docker_holds container_name;
     Docker_start.share container_name (fun () ->
       prepare_docker ?timeout_sec ~launch ~container_name t)
     |> Result.map (fun () ->

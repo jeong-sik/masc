@@ -1,7 +1,8 @@
 (** Contracts of the keeper-lifetime Docker container and microVM guest.
 
     The container is persistent: one per keeper, adopted across turns and
-    server restarts, removed only when the keeper is. Two things make that
+    server restarts, removed when the keeper is or when its settings name
+    another. Two things make that
     safe, and both are testable without a docker daemon:
 
     - the name is a pure function of (keeper, network mode, base path, resolved image reference), so

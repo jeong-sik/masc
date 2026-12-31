@@ -30,8 +30,8 @@ size strings. Two spellings of the same size can select different guests.
 
 The first start after this change creates a new persistent guest. The old
 name does not establish which limits were applied. Both guests can consume
-resources until teardown. A later return to an earlier configuration may
-reuse its guest. This design describes what MASC requests at creation.
+resources until no turn uses the old one; the server then removes it. A
+return to an earlier configuration before that reuses its guest. This design describes what MASC requests at creation.
 It does not detect changes made directly to a container by a Docker operator
 or new image contents behind the same tag.
 

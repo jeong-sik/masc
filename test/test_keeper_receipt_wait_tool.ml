@@ -414,6 +414,7 @@ let test_a_receipt_under_the_schedule_id_is_not_the_schedules () =
 let bundle_for ?(execution_scope = Some chat_scope) ?accepted_receipt_waits config =
   Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface
     ~principal:None
+    ~turn_sandbox_factory:(Keeper_sandbox_factory.create ~config ~meta:(meta ()) ())
     ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
     ?execution_scope
     ?accepted_receipt_waits

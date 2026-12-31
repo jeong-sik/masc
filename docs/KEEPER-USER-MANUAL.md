@@ -1034,9 +1034,13 @@ network_mode = "inherit"
 instructions = "Review the current diff and report exact evidence."
 ```
 
-The Keeper reuses its own persistent container across turns. Its playground is
-a host directory mounted into that container. Memory/pids hardening is a
-shared workspace policy; `microvm_memory` and `microvm_cpus` do not apply.
+The Keeper reuses its own persistent container across turns. After a change to
+its network, image or limits, the next turn starts in a new container. The old
+one is removed within about a minute of the end of the last turn or background
+command that uses it. While the Keeper's image name cannot be resolved, nothing
+is removed and the server logs a warning. The playground is a host directory
+mounted into the container. Memory/pids hardening is a shared workspace policy; `microvm_memory`
+and `microvm_cpus` do not apply.
 
 ### Three Keepers on one SSH endpoint, including one container
 

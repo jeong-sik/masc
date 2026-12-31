@@ -271,6 +271,7 @@ let make_tool_bundle_for_capability_surface
       ?(tool_result_inline_ceiling_bytes = fun () -> Common.max_tool_result_wire_bytes)
       ?execution_scope
       ?(accepted_receipt_waits = [])
+      ~turn_sandbox_factory
       ~capability_surface
       ()
   : (tool_bundle, Tool_bridge.schema_error) result
@@ -350,8 +351,12 @@ let make_tool_bundle_for_capability_surface
      The profile itself is not deferred in any meaningful sense:
      [Keeper_sandbox_runner.effective_sandbox_profile] takes only [~meta] and
      projects [meta.sandbox_profile], so every call in this turn gets the same
-     answer from the [meta] captured here. *)
-  let turn_sandbox_factory = Some (Keeper_sandbox_factory.create ~config ~meta ()) in
+     answer from the [meta] the factory was created with.
+
+     The caller made it and owns its end. The replay below can already start a
+     container, and a turn that stops there never gets the [cleanup] of this
+     bundle. *)
+  let turn_sandbox_factory = Some turn_sandbox_factory in
   (* While the judges may not read what the calls gave back, it is neither masked for them
      nor kept in the row of a waiting call. *)
   let for_judge ?tool_description context =
@@ -1237,6 +1242,7 @@ module For_testing = struct
       ?on_gate_deferred
       ?turn_ctx_cell
       ?execution_scope
+      ~turn_sandbox_factory:(Keeper_sandbox_factory.create ~config ~meta ())
       ~capability_surface
       ()
     |> Result.get_ok

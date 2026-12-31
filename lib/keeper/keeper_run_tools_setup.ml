@@ -309,6 +309,7 @@ let prepare_agent_setup
       ~(approval_admission : Keeper_approval_origin.admission)
       ~(principal : Keeper_turn_principal.principal)
       ~release_post
+      ~(turn_sandbox_factory : Keeper_sandbox_factory.t)
       ~(turn_kind : Turn_record.turn_kind)
       ~(runtime_id : string)
       ~(config_root : string)
@@ -606,6 +607,7 @@ let prepare_agent_setup
       ~meta
       ~publication_recovery
       ~ctx_snapshot
+      ~turn_sandbox_factory
       ~capability_surface
       ?continuation_channel
       ~principal:(Some principal)

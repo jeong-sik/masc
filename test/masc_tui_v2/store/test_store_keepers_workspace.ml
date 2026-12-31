@@ -708,7 +708,8 @@ let suites =
                   let when_it_fits shown =
                     match tab with
                     | Nav.Keeper_chat | Nav.Keeper_memory -> Keeper_banner.No_hero
-                    | Nav.Keeper_trace | Nav.Keeper_work_sandbox | Nav.Keeper_config
+                    | Nav.Keeper_trace | Nav.Keeper_work_sandbox
+                    | Nav.Keeper_files | Nav.Keeper_config
                     | Nav.Keeper_identity ->
                         shown
                   in

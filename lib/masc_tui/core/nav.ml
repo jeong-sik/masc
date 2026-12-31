@@ -45,6 +45,7 @@ type keeper_tab =
   | Keeper_trace
   | Keeper_memory
   | Keeper_work_sandbox
+  | Keeper_files
   | Keeper_config
   | Keeper_identity
 
@@ -414,6 +415,7 @@ let all_keeper_tabs =
     Keeper_trace;
     Keeper_memory;
     Keeper_work_sandbox;
+    Keeper_files;
     Keeper_config;
     Keeper_identity;
   ]
@@ -423,6 +425,7 @@ let keeper_tab_label = function
   | Keeper_trace -> Say.make ~ko:"트레이스" ~en:"Trace"
   | Keeper_memory -> Say.make ~ko:"기억" ~en:"Memory"
   | Keeper_work_sandbox -> Say.make ~ko:"작업 · 샌드박스" ~en:"Work & Sandbox"
+  | Keeper_files -> Say.make ~ko:"파일 · 변경" ~en:"Files & Changes"
   | Keeper_config -> Say.make ~ko:"설정" ~en:"Config"
   | Keeper_identity -> Say.make ~ko:"아이덴티티" ~en:"Identity"
 
@@ -430,7 +433,8 @@ let next_keeper_tab = function
   | Keeper_chat -> Keeper_trace
   | Keeper_trace -> Keeper_memory
   | Keeper_memory -> Keeper_work_sandbox
-  | Keeper_work_sandbox -> Keeper_config
+  | Keeper_work_sandbox -> Keeper_files
+  | Keeper_files -> Keeper_config
   | Keeper_config -> Keeper_identity
   | Keeper_identity -> Keeper_chat
 
@@ -439,7 +443,8 @@ let prev_keeper_tab = function
   | Keeper_trace -> Keeper_chat
   | Keeper_memory -> Keeper_trace
   | Keeper_work_sandbox -> Keeper_memory
-  | Keeper_config -> Keeper_work_sandbox
+  | Keeper_files -> Keeper_work_sandbox
+  | Keeper_config -> Keeper_files
   | Keeper_identity -> Keeper_config
 
 let all_settings_tabs =
@@ -539,8 +544,9 @@ let keeper_tab_index = function
   | Keeper_trace -> 1
   | Keeper_memory -> 2
   | Keeper_work_sandbox -> 3
-  | Keeper_config -> 4
-  | Keeper_identity -> 5
+  | Keeper_files -> 4
+  | Keeper_config -> 5
+  | Keeper_identity -> 6
 
 let equal_keeper_tab a b = Int.equal (keeper_tab_index a) (keeper_tab_index b)
 
@@ -1103,6 +1109,12 @@ let all_menu_items =
     };
     {
       section = Sec_fleet;
+      target = Menu_keeper_tab Keeper_files;
+      label = keeper_tab_label Keeper_files;
+      shortcut = None;
+    };
+    {
+      section = Sec_fleet;
       target = Menu_keeper_tab Keeper_config;
       label = keeper_tab_label Keeper_config;
       shortcut = None;
@@ -1222,23 +1234,24 @@ let menu_item_index = function
   | Menu_keeper_tab Keeper_trace -> 13
   | Menu_keeper_tab Keeper_memory -> 14
   | Menu_keeper_tab Keeper_work_sandbox -> 15
-  | Menu_keeper_tab Keeper_config -> 16
-  | Menu_keeper_tab Keeper_identity -> 17
-  | Menu_runtime Runtime_models -> 18
-  | Menu_runtime Runtime_efficiency_spend -> 19
-  | Menu_runtime Runtime_job_runs -> 20
-  | Menu_runtime Runtime_tools_usage -> 21
-  | Menu_runtime Runtime_connectors -> 22
-  | Menu_runtime Runtime_addons_browser -> 23
-  | Menu_infra Infra_sandboxes -> 24
-  | Menu_infra Infra_repos_changes -> 25
-  | Menu_infra Infra_code -> 26
-  | Menu_infra Infra_activity_logs -> 27
-  | Menu_account -> 28
-  | Menu_settings -> 29
-  | Menu_incidents -> 30
-  | Menu_queue_context -> 31
-  | Menu_help -> 32
+  | Menu_keeper_tab Keeper_files -> 16
+  | Menu_keeper_tab Keeper_config -> 17
+  | Menu_keeper_tab Keeper_identity -> 18
+  | Menu_runtime Runtime_models -> 19
+  | Menu_runtime Runtime_efficiency_spend -> 20
+  | Menu_runtime Runtime_job_runs -> 21
+  | Menu_runtime Runtime_tools_usage -> 22
+  | Menu_runtime Runtime_connectors -> 23
+  | Menu_runtime Runtime_addons_browser -> 24
+  | Menu_infra Infra_sandboxes -> 25
+  | Menu_infra Infra_repos_changes -> 26
+  | Menu_infra Infra_code -> 27
+  | Menu_infra Infra_activity_logs -> 28
+  | Menu_account -> 29
+  | Menu_settings -> 30
+  | Menu_incidents -> 31
+  | Menu_queue_context -> 32
+  | Menu_help -> 33
 
 let menu_item_of_index idx = List.nth_opt all_menu_items idx
 

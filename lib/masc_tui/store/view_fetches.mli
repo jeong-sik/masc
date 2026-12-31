@@ -59,6 +59,14 @@ val internal_agent_run_fetches : Model.t -> Cmd.t list
     run also needs its detail. The run-registry push marks the named slots
     stale and then asks for these, so a slot it left fresh is not read. *)
 
+val patchbay_runs_fetches : Model.t -> Cmd.t list
+(** Patchbay group check-run read when [Runtime_job_runs] is visible and the
+    slot needs a read (for example after a [patchbay] SSE dataset notice). *)
+
+val keeper_files_fetches : ?force:bool -> Model.t -> Cmd.t list
+(** Checkout discovery and opened-folder changed-file reads when
+    [Nav.Keeper_files] is visible for the selected Keeper. *)
+
 val overlay_fetches : Model.t -> Cmd.t list
 (** The open overlay's GETs that are not held fresh. An overlay opens over any
     workspace or dive, so a reply that leaves its slots stale asks for these

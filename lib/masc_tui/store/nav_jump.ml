@@ -12,6 +12,7 @@ let sync_config_for_keeper_tab ~name ~tab (config : Config_store.t) =
   | Nav.Keeper_trace
   | Nav.Keeper_memory
   | Nav.Keeper_work_sandbox
+  | Nav.Keeper_files
   | Nav.Keeper_identity ->
       Config_store.cancel_edit_field config
 
@@ -257,6 +258,7 @@ let jump_to_keeper ?tab ?trace_section ?zoomed ?pane_index
         |> Knowledge_memory_store.close_memory_diagram
         |> Knowledge_memory_store.set_memory_diff_keeper (Some name)
     | Nav.Keeper_work_sandbox
+    | Nav.Keeper_files
     | Nav.Keeper_chat
     | Nav.Keeper_trace
     | Nav.Keeper_config

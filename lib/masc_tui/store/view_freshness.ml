@@ -97,6 +97,16 @@ let keeper_feed (m : Model.t) ~keeper =
           |> Infra_store.keeper_sandbox_detail |> Option.map snd;
           read_at m.infra.sandboxes;
         ]
+  | Nav.Keeper_files ->
+      let folder_reads =
+        Keeper_changes_store.opened_folders_for ~keeper m.keeper_changes
+        |> List.map (fun folder ->
+            read_at
+              (Keeper_changes_store.changes_for ~keeper ~folder m.keeper_changes))
+      in
+      on_notice
+        (read_at (Keeper_changes_store.checkouts_for ~keeper m.keeper_changes)
+        :: folder_reads)
   | Nav.Keeper_config -> on_notice [ read_at m.config.schema ]
   | Nav.Keeper_identity ->
       on_notice
@@ -182,7 +192,9 @@ let runtime_feed (m : Model.t) =
       streamed Subscriptions.Stream_tool_metrics_series
         [ tools; read_at (Runtime_tools_store.selected_tool_usage m.runtime) ]
   | Nav.Runtime_models -> on_notice [ read_at m.runtime.models.settings ]
-  | Nav.Runtime_job_runs -> on_notice [ read_at m.runtime.exact_lane_runs ]
+  | Nav.Runtime_job_runs ->
+      on_notice
+        [ read_at m.runtime.exact_lane_runs; read_at m.runtime.patchbay_runs ]
   | Nav.Runtime_connectors ->
       on_notice [ read_at m.runtime.connectors; read_at m.runtime.mcp_clients ]
   | Nav.Runtime_addons_browser -> (

@@ -438,6 +438,31 @@ let apply_move ~delta ~pane_index ~viewport_rows (m : Model.t) (dir : Keymap.mov
                   (m.nav.keeper_detail_scroll_offset + delta)
               in
               ( { m with nav = { m.nav with keeper_detail_scroll_offset } }
+              , [] )
+          | Nav.Keeper_files ->
+              let keeper_changes =
+                Keeper_changes_store.move_selection ~keeper:name ~delta
+                  m.keeper_changes
+              in
+              let max_scroll =
+                Update_nav_scroll_limits.keeper_tab_max_scroll ~embedded m ~name
+                  ~tab:Nav.Keeper_files
+              in
+              let sel =
+                Keeper_changes_store.selected_index_for ~keeper:name
+                  keeper_changes
+              in
+              let keeper_detail_scroll_offset =
+                Store_scroll.clamp_scroll ~max_scroll
+                  (if delta > 0 then
+                     Int.max m.nav.keeper_detail_scroll_offset (sel - 4)
+                   else Int.min m.nav.keeper_detail_scroll_offset sel)
+              in
+              ( {
+                  m with
+                  keeper_changes;
+                  nav = { m.nav with keeper_detail_scroll_offset };
+                }
               , [] ))
     else
       move_roster ~delta ~viewport_rows m

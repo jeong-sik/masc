@@ -334,6 +334,7 @@ type t = {
       can change the instance within the same workspace. *)
   fleet : Fleet_state.t;
   keeper_context : Keeper_context_store.t;
+  keeper_changes : Keeper_changes_store.t;
   work : Work_store.t;
   knowledge : Knowledge_state.t;
   runtime : Runtime_state.t;
@@ -545,6 +546,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     chat_origin = (if Rbac.is_authenticated auth_session then Some (auth_session, None) else None);
     fleet = Fleet_roster.set_wall_unix last_wall_unix Fleet_state.empty;
     keeper_context = Keeper_context_store.empty;
+    keeper_changes = Keeper_changes_store.empty;
     work = Work_store.empty;
     knowledge = Knowledge_state.empty;
     runtime = Runtime_state.empty;
@@ -868,6 +870,7 @@ let mark_all_answers_stale m =
     m with
     fleet = Fleet_transcript_view.mark_stale_all m.fleet;
     keeper_context = Keeper_context_store.mark_stale_all m.keeper_context;
+    keeper_changes = Keeper_changes_store.mark_stale_all m.keeper_changes;
     work = Work_store.mark_stale_all m.work;
     knowledge = Knowledge_store.mark_stale_all m.knowledge;
     runtime = Runtime_store.mark_stale_all ~now:m.freshness.last_mono m.runtime;

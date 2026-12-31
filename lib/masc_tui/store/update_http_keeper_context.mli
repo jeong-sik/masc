@@ -155,6 +155,23 @@ val keeper_board_attention_status :
   Model.t ->
   Model.t * Cmd.t list
 
+val keeper_git_checkouts :
+  now:Clock.Mono.t ->
+  keeper:string ->
+  generation:int ->
+  (Wire_keeper_git_changes.work_folders, Msg.http_error) result ->
+  Model.t ->
+  Model.t * Cmd.t list
+
+val keeper_git_changes :
+  now:Clock.Mono.t ->
+  keeper:string ->
+  folder:string ->
+  generation:int ->
+  (Wire_keeper_git_changes.folder_changes, Msg.http_error) result ->
+  Model.t ->
+  Model.t * Cmd.t list
+
 val keeper_waiting_inventory :
   now:Clock.Mono.t ->
   keeper:string ->

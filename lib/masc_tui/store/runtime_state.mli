@@ -123,6 +123,7 @@ type t = {
          stream the user left behind cannot rewrite the login now shown. *)
   exact_lane_runs : Wire_lane_runs.exact_lane_run list Observed.t;
   exact_run_detail : (string * Wire_lane_runs.exact_lane_run_detail) Observed.t;
+  patchbay_runs : Wire_patchbay_runs.snapshot Observed.t;
   addon_declaration_doc :
     (string * Wire_lane_addons.addon_declaration_document) Observed.t;
   pending_addon_decl_path : (string * int) option;

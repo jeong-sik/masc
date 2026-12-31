@@ -512,6 +512,8 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       reply (Reply_setup_login_receipt { origin = Login_status { login_id }; result })
   | Get_exact_lane_runs _ ->
       reply (Reply_exact_lane_runs (read Wire_lane_runs.decode_exact_lane_runs))
+  | Get_patchbay_runs ->
+      reply (Reply_patchbay_runs (read Wire_patchbay_runs.decode_patchbay_runs))
   | Get_tool_series query ->
       let result = read (Tool_usage.decode query) in
       reply (Reply_tool_series { query; started_at = requested_at; result })
@@ -679,6 +681,12 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
   | Get_keeper_board_attention_status { keeper } ->
       let result = read Wire_board_attention.decode_board_attention_status in
       reply (Reply_keeper_board_attention_status { keeper; result })
+  | Get_keeper_git_checkouts { keeper; generation } ->
+      let result = read Wire_keeper_git_changes.decode_work_folders in
+      reply (Reply_keeper_git_checkouts { keeper; generation; result })
+  | Get_keeper_git_changes { keeper; folder; generation } ->
+      let result = read Wire_keeper_git_changes.decode_folder_changes in
+      reply (Reply_keeper_git_changes { keeper; folder; generation; result })
   | Get_skill_editor_sources ->
       reply (Reply_skill_editor_sources (read Wire_skills.decode_skill_editor_sources))
   | Get_async_requests ->

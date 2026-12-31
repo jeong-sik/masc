@@ -51,6 +51,7 @@ type keeper_tab =
   | Keeper_trace
   | Keeper_memory
   | Keeper_work_sandbox
+  | Keeper_files
   | Keeper_config
   | Keeper_identity
 

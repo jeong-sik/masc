@@ -287,6 +287,7 @@ let hero_of ~embedded ~tab ~has_keeper ~inner_h =
     | Nav.Keeper_chat | Nav.Keeper_memory -> No_hero
     | Nav.Keeper_trace
     | Nav.Keeper_work_sandbox
+    | Nav.Keeper_files
     | Nav.Keeper_config
     | Nav.Keeper_identity ->
         if embedded && inner_h >= 10 then One_line

@@ -676,6 +676,7 @@ let compact_keeper_tab_label ~(lang : Say.lang) ~compact tab =
     | Nav.Keeper_trace -> Say.resolve lang (Say.make ~ko:"트레이스" ~en:"Trace")
     | Nav.Keeper_memory -> Say.resolve lang (Say.make ~ko:"기억" ~en:"Mem")
     | Nav.Keeper_work_sandbox -> Say.resolve lang (Say.make ~ko:"작업·격리" ~en:"Work")
+    | Nav.Keeper_files -> Say.resolve lang (Say.make ~ko:"파일" ~en:"Files")
     | Nav.Keeper_config -> Say.resolve lang (Say.make ~ko:"설정" ~en:"Cfg")
     | Nav.Keeper_identity -> Say.resolve lang (Say.make ~ko:"인증" ~en:"Auth")
 

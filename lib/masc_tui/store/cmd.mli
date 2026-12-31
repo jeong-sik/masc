@@ -125,6 +125,7 @@ type get_request =
   | Get_setup_inventory
   | Get_setup_login_status of { login_id : string }
   | Get_exact_lane_runs of { limit : int }
+  | Get_patchbay_runs
   | Get_tool_series of Tool_usage.request
   | Get_tools_catalog of { keeper : string option }
   | Get_skills
@@ -219,6 +220,12 @@ type get_request =
   | Get_gate_tool_events of { window_minutes : int option }
   | Get_keeper_waiting_inventory of { keeper : string }
   | Get_keeper_board_attention_status of { keeper : string }
+  | Get_keeper_git_checkouts of { keeper : string; generation : int }
+  | Get_keeper_git_changes of {
+      keeper : string;
+      folder : string;
+      generation : int;
+    }
   (* Wave 4 Layer 3: Skill Editor, Async Requests, Prompts, Presets *)
   | Get_skill_editor_sources
   | Get_async_requests

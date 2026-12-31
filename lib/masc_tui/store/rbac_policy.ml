@@ -107,6 +107,9 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_keeper_operator_note _
   | Cmd.Get_keeper_waiting_inventory _
   | Cmd.Get_keeper_board_attention_status _
+  | Cmd.Get_keeper_git_checkouts _
+  | Cmd.Get_keeper_git_changes _
+  | Cmd.Get_patchbay_runs
   | Cmd.Get_oauth_providers
   | Cmd.Get_oauth_attached_tools _
   | Cmd.Get_keeper_memory_health _
@@ -320,6 +323,7 @@ let route_access_of_keeper_tab : Nav.keeper_tab -> Rbac.route_access = function
   | Nav.Keeper_trace
   | Nav.Keeper_memory
   | Nav.Keeper_work_sandbox
+  | Nav.Keeper_files
   | Nav.Keeper_identity ->
       Rbac.Workspace_read
   | Nav.Keeper_config -> Rbac.Admin_only
@@ -678,6 +682,7 @@ let edit_or_export_access (m : Model.t) : Rbac.route_access =
           | Nav.Keeper_memory -> Rbac.Workspace_read
           | Nav.Keeper_chat -> Rbac.Workspace_write
           | Nav.Keeper_work_sandbox
+          | Nav.Keeper_files
           | Nav.Keeper_config
           | Nav.Keeper_trace
           | Nav.Keeper_identity ->

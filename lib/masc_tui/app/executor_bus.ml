@@ -91,6 +91,10 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   (* A re-read must not join the read of an earlier view. *)
   | Cmd.Get_keeper_personal_memory { generation; _ } ->
       scoped (Printf.sprintf "#personal=%d" generation)
+  | Cmd.Get_keeper_git_checkouts { generation; _ } ->
+      scoped (Printf.sprintf "#git-checkouts=%d" generation)
+  | Cmd.Get_keeper_git_changes { generation; _ } ->
+      scoped (Printf.sprintf "#git-changes=%d" generation)
   | Cmd.Get_keeper_row { observer_instance_id; _ } ->
       scoped ("#owner=" ^ Wire_common.percent_encode observer_instance_id)
   | Cmd.Get_sandboxes | Cmd.Get_keeper_sandbox _ -> scoped ""
@@ -167,6 +171,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_setup_inventory
   | Cmd.Get_setup_login_status _
   | Cmd.Get_exact_lane_runs _
+  | Cmd.Get_patchbay_runs
   | Cmd.Get_tools_catalog _
   | Cmd.Get_skills
   | Cmd.Get_browser_lane

@@ -48,6 +48,12 @@ val exact_lane_runs :
   Model.t ->
   Model.t * Cmd.t list
 
+val patchbay_runs :
+  now:Clock.Mono.t ->
+  (Wire_patchbay_runs.snapshot, Msg.http_error) result ->
+  Model.t ->
+  Model.t * Cmd.t list
+
 val tool_series :
   now:Clock.Mono.t ->
   query:Tool_usage.request ->

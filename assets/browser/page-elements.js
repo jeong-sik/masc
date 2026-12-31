@@ -7,7 +7,7 @@ const actionRoles = new Set('button link checkbox radio switch menuitem menuitem
 // [within] is a CSS selector read by the page's own engine: only controls that
 // match it, or sit inside an element that matches it, are observed. An invalid
 // selector is refused rather than read as the whole page.
-const {within, selector: requestedSelector} = arguments[0] || {};
+const {within, selector: requestedSelector, answerLimit} = arguments[0];
 let scope = null;
 if (within !== undefined) {
   try { scope = new Set(document.querySelectorAll(within)); }
@@ -150,8 +150,27 @@ function observe(el) {
   }
   return result;
 }
-return {url:location.href,title:document.title,
+// The connection carries an answer of [answerLimit] UTF-16 units of JSON or
+// none of it, and a page sets how long these fields are. When the answer is
+// longer, the largest of them go until it fits. One is never cut, since a cut
+// value or link reads as a whole one: its name goes in the element's [omitted].
+function fit(answer) {
+  const units = value => JSON.stringify(value).length;
+  let total = units(answer);
+  if (total <= answerLimit) return answer;
+  const fields = answer.elements.flatMap(element => ['name','href','value','options']
+    .filter(key => element[key] !== undefined).map(key => ({element,key,size:units(element[key])})));
+  for (const {element,key} of fields.sort((a,b) => b.size - a.size)) {
+    if (total <= answerLimit) break;
+    const before = units(element);
+    delete element[key];
+    (element.omitted ??= []).push(key);
+    total += units(element) - before;
+  }
+  return answer;
+}
+return fit({url:location.href,title:document.title,
   ...(scope === null ? {} : {within,withinMatches:scope.size}),
   ...(requestedSelector === undefined ? {} : {selector:requestedSelector,selectorMatches:matches.length}),
   total:visible.length,truncated:visible.length>200,
-  elements:visible.slice(0,200).map(observe)};
+  elements:visible.slice(0,200).map(observe)});

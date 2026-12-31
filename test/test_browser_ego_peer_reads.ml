@@ -41,7 +41,7 @@ let test_reads_run_the_shared_page_scripts () =
   (match dispatch peer Live.Page_elements (obj ["tabId",`Int 1;"within",str "#main"]) with
    | Ok page -> check int "withinMatches" 1 (Yojson.Safe.Util.to_int (field "withinMatches" page))
    | Error _ -> fail "the element read failed");
-  check string "within reaches the page" {|{"within":"#main"}|} (text (field "input" (List.hd !asked).args));
+  check string "within reaches the page" {|{"within":"#main","answerLimit":2097152}|} (text (field "input" (List.hd !asked).args));
   ignore (before_effect "an empty within" (dispatch peer Live.Page_elements (obj ["tabId",`Int 1;"within",str ""])));
   (match dispatch peer Live.Page_scene (obj ["tabId",`Int 2;"maxChars",`Int 100]) with
    | Ok page -> check int "the page of label p2" 2 (Yojson.Safe.Util.to_int (field "tabId" page))

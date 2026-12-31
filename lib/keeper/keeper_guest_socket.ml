@@ -224,9 +224,7 @@ let request_vsock flow buffer =
   | [] | [ _ ] | [ _; _ ] | _ :: _ :: _ :: _ -> false
 ;;
 
-let unsaved_text reason =
-  "the VM could not save the work disk, so files may be lost: " ^ reason
-;;
+let unsaved_text reason = "the VM could not save the work disk: " ^ reason
 
 let read_hello connection flow buffer inbox =
   let hello () =

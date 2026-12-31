@@ -136,8 +136,7 @@ def chunk(stream: BinaryIO) -> tuple[int, bytes]:
         raise GuestTransportError("guest frame exceeds the relay limit")
     data = read_exact(stream, size)
     if kind == 5:
-        raise GuestUnsaved("the VM could not save the work disk, so files may be lost: "
-                           + data.decode(errors="replace"))
+        raise GuestUnsaved("the VM could not save the work disk: " + data.decode(errors="replace"))
     return kind, data
 
 

@@ -371,12 +371,17 @@ let exercise ~base_path ~fs ~net ~clock ~stage =
     let last, _ = command recovered ["cat"; "last-write"] in
     expect "a finished command's file was lost with its VM" (last = "saved");
     report "a finished command's file outlived a VM that was ended unsaved";
-    (* A planned stop also keeps what a program writes after its command. *)
+    (* A planned stop also keeps what a program writes after its command. The
+       command waits until the program has its own session, because the shim
+       kills a finished command's process group. Nothing runs in the guest
+       between the write and the stop: another command would save the file. *)
     ignore (command recovered
       ["sh"; "-ec"; "printf alive > /tmp/first-boot; \
-                     setsid sh -c 'sleep 1; printf later > left-behind' </dev/null >/dev/null 2>&1 &"]);
-    Eio.Time.sleep clock 2.;
+                     setsid sh -c 'touch /tmp/detached; sleep 1; printf later > left-behind' \
+                       </dev/null >/dev/null 2>&1 & \
+                     while [ ! -e /tmp/detached ]; do sleep 0.05; done"]);
     let before_stop = capture () in
+    Eio.Time.sleep clock 3.;
     stop ();
     check_inventory ~base_path ~running:None;
     expect "read restarted a stopped guest" (Result.is_error (attach ()));

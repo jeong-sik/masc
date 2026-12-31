@@ -23,7 +23,7 @@ export function quiltOf(s: FlowScene, view: View, held: Quilt | null = null): Qu
     place: { width: 138, tall: 146, aside: 0, down: 68, radius: 55 },
     wide: { width: 206, tall: 146, aside: 0, down: 68, radius: 89 },
     lane: 16, between: 40, apart: 18, swing: 24, length: 640,
-  })
+  }, held?.vines)
   const hem = strandsIn(routes, front.bottom + (front.garlands.length === 0 ? 64 : 30), 12, view.width - 24, 116, 96, 9)
   return { routes, head, vines: front.garlands, hem: hem.regions, height: Math.max(view.height, hem.bottom + 14),
     regions: [...top.regions, ...front.regions, ...hem.regions], terminals: front.terminals }

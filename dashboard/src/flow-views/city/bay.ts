@@ -74,7 +74,7 @@ function island(p: Paint, street: Garland, house: House) {
   const { c } = p, { route: { flow, number }, heart, places, heading, continued } = street
   const hue = flow.on ? tone(flow.tint) : '#8d8299'
   const own = continued ? 52 : number === 1 ? 118 : 84
-  const spots = [{ at: heart, reach: own, name: flow.id }, ...places.map(place => ({ at: house(place, heading), reach: place.width > 150 ? 72 : 60, name: place.stop.receiver.end.key }))]
+  const spots = [{ at: heart, reach: own, name: flow.id }, ...places.map(place => ({ at: house(place, heading), reach: place.large ? 72 : 60, name: place.stop.receiver.end.key }))]
   const ways = limbsOf(street).flatMap(({ stem, branch, place }) => [stem, [...branch, house(place, heading)]])
   c.save()
   for (const { at, reach, name } of spots) reflection(c, { x: at.x, y: at.y + reach * 0.4 + 12 }, reach, 54, hue, name)

@@ -32,7 +32,7 @@ export function inlayOf(scene: FlowScene, view: View, held: Inlay | null = null)
       place: { width: 126, tall: 142, aside: 12, down: 62, radius: 38 },
       wide: { width: 186, tall: 154, aside: 34, down: 68, radius: 46 },
       lane: 20, between: 24, apart: 4, swing: 30, length: 560,
-    })
+    }, held?.sprays)
     const edge = edgeAt(front.bottom + (front.garlands.length === 0 ? 66 : 26))
     return { front, edge: edge.regions, bottom: edge.bottom, start }
   }, 77, 392, 9)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Box } from '../look'
-import { garlandsIn, trailTo, alongTrail, type Measures } from './garland'
+import { alongTrail, garlandsIn, trafficOf, trailTo, type Measures } from './garland'
 import { routesOf } from './routes'
 import { flow, keeper, sample, scene, working } from './scenes.test-fixture'
 
@@ -42,6 +42,30 @@ describe('flows along waving lines', () => {
     const calm = scene(names.map(n => keeper(n)), [flow('a', 0, names.map(n => [n, 0]))])
     const busy = scene(names.map(n => working(n, 3)), [flow('a', 0, names.map(n => [n, 900]))])
     expect(at(busy)).toEqual(at(calm))
+  })
+
+  it('moves nobody while a long queue goes a little under its mark and back', () => {
+    const names = Array.from({ length: 12 }, (_, i) => 'writer-' + i)
+    const lines = (backlog: number) => routesOf(scene(names.map((n, i) => keeper(n, { backlog: i === 2 ? backlog : 1 })),
+      [flow('a', 0, names.map(n => [n, 4]))]), null)
+    const at = ({ regions }: ReturnType<typeof garlandsIn>) => regions.map(({ x, y }) => ({ x, y }))
+    const long = garlandsIn(lines(20), room, size), shorter = garlandsIn(lines(19), room, size, long.garlands)
+    expect(at(shorter)).toEqual(at(long))
+    expect(at(garlandsIn(lines(20), room, size, shorter.garlands))).toEqual(at(long))
+    const short = garlandsIn(lines(3), room, size)
+    expect(at(garlandsIn(lines(3), room, size, shorter.garlands))).toEqual(at(short))
+    expect(at(garlandsIn(lines(19), room, size, short.garlands))).toEqual(at(short))
+  })
+
+  it('tells a way that carried something from one that did not, and from one nobody could read', () => {
+    const line = flow('a', 0, [['some', 3], ['none', 0], ['unread', null]])
+    const { garlands } = garlandsIn(routesOf(scene(['some', 'none', 'unread'].map(n => keeper(n)), [line]), null), room, size)
+    const places = garlands.flatMap(g => g.places), [some, none, unread] = places
+    if (!some || !none || !unread) throw new Error('a receiver has no place')
+    expect([some, none, unread].map(place => trafficOf(line, [place]))).toEqual(['full', 'bare', 'broken'])
+    expect(trafficOf(line, places)).toBe('full')
+    expect(trafficOf(line, [none, unread])).toBe('broken')
+    expect(trafficOf({ on: false }, [some])).toBe('broken')
   })
 
   it('leads each way from the source to the port a hand can take', () => {

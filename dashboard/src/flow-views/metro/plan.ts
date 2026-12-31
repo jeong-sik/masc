@@ -141,6 +141,6 @@ export function mapOf(scene: FlowScene, view: View, before: MapPage | null = nul
     return { keeper, ...box }
   })
   const end = Math.max(skyline.bottom(), ...free.map(b => b.y + b.height))
-  return { routes, legend, key, strips: linked, regions, terminals, above, free, paper: { ...paper, height: Math.max(view.height, end + PAD) - above },
-    height: Math.max(view.height, end + PAD, above + legend.height + PAD) }
+  const height = Math.max(view.height, end + PAD, above + legend.height + PAD)
+  return { routes, legend, key, strips: linked, regions, terminals, above, free, paper: { ...paper, height: height - above }, height }
 }

@@ -1,6 +1,6 @@
 ---
 name: browser-lanes
-description: "Reads and operates web pages in a connected browser: lists tabs, reads text, snapshots, scenes and screenshots, clicks, fills, navigates, runs several steps as one workflow. On an ego lite browser a Keeper also opens a task space of its own in the Profile whose sign-ins the work needs, and lists the browser's Profiles and spaces. Use for any Browser tool call, Slack Web collection, public feeds, and when a browser call is refused or a connection is lost. References are read when the work reaches them: connection (own spaces, Profiles, sign-in hand-off, lost connections), observation (read scope, selectors), workflow (native methods and waits), advanced (frames, dialogs, uploads, downloads), verification, extraction, and one file per site."
+description: "Reads and operates web pages in a connected browser: lists tabs, reads text, snapshots, scenes and screenshots, clicks, fills, navigates, runs several steps as one workflow. On an ego lite browser a Keeper also opens a task space of its own in the Profile whose sign-ins the work needs, and lists the browser's Profiles and spaces. Use for any Browser tool call, Slack Web collection, public feeds, and when a browser call is refused or a connection is lost. References are read when the work reaches them: spaces (own spaces, Profiles), connection (sign-in hand-off, lost connections), observation (read scope, selectors), workflow (native methods and waits), advanced (frames, dialogs, uploads, downloads), verification, extraction, and one file per site."
 ---
 
 # Browser Lane
@@ -23,7 +23,7 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
   응답 `browserSelection`의 clientId를 이후 모든 호출에 쓴다. clientId를 준 호출은 그 연결로만 간다.
   `lane`은 넣지 않는다. BrowserInteract와 BrowserGoto는 `lane`이 있으면 인자 오류로 거절한다.
 - Space 더 열기: 다른 로그인이 필요하거나 여러 일을 동시에 하면 BrowserAct `{"action":"open_space","name":"<이름>"}`를 부르고 응답의 clientId로 이어 간다.
-  자세한 것은 [연결과 소유권](references/connection.md)의 「이름으로 Space 열기」에 있다.
+  자세한 것은 [Profile과 Space](references/spaces.md)의 「이름으로 Space 열기」에 있다.
 - 신원: Profile은 로그인(신원) 묶음이고 Space는 한 Profile 안의 탭 묶음이다.
   BrowserAct `list_spaces`(ego 연결의 clientId)에서 그 Profile을 찾아 `open_space`의 `profile`에 그 id를 준다.
   운영자가 말한 이름은 Profile일 수도 Space일 수도 있다.
@@ -46,7 +46,7 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
 
 **코너 케이스**
 
-- 작업 중인 브라우저가 끊겼거나 조작을 지원하지 않으면 현재 연결의 상태부터 확인한다([연결과 소유권](references/connection.md)).
+- 작업 중인 브라우저가 끊겼거나 조작을 지원하지 않으면 현재 연결의 상태부터 확인한다([연결과 복구](references/connection.md)).
   연결을 다시 이어 live 인증 화면에서 계속한다. 별도 API·수집 버퍼는 그 화면의 관측이 아니다.
 - 불가능한 기능 조합은 입력 전에 `required_browser_actions_unavailable`와 후보별 `missingActions`로 거절된다.
   ego 연결은 브라우저 줌(`page_zoom`)과 프레임 전용 읽기(`read_frames`)를 구현하지 않아 그 요구는 거절된다. Safari는 현재 어댑터가 없다.
@@ -161,7 +161,8 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
 
 ## 참고 문서
 
-- 내 Space·Profile·로그인 인계·끊긴 연결: [연결과 소유권](references/connection.md).
+- 내 Space 더 열기, Profile 고르기: [Profile과 Space](references/spaces.md).
+- 로그인 인계, 끊긴 연결, 사용자 소유로 남은 Space: [연결과 복구](references/connection.md).
 - scene 범위·참조 오류, CSS selector, screenshot·큰 artifact: [읽기와 관측 복구](references/observation.md).
 - 정해진 여러 동작을 한 번에 실행: [여러 동작을 workflow로](references/workflow.md).
 - iframe, JS 대화상자, 업로드·다운로드: [고급 조작](references/advanced.md).

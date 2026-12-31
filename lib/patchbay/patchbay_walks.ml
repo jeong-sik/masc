@@ -455,30 +455,19 @@ let law_cable ~patch_id ~walks (cable : Patchbay_signal.cable) =
 
 (* What a walk answers to an add-on's exact request. The host reads that answer
    for the add-on, so no cable shows it leaving. The laws are given it as a
-   cable to another jack. Only a jack that sends an exact request points to one,
-   and what leaves a Gate or a Switch is followed from the cable that entered. *)
+   cable to another jack. *)
 let answers_to_add_ons ~walks (patch : Patchbay_loop.patch) :
     (law_walk, connector_keeper) Laws.cable list =
-  let asks (cable : Patchbay_signal.cable) =
-    List.exists
-      (FC.equal_payload_ref_kind FC.Exact_request_ref)
-      (FC.produced_ref_kinds cable.from_jack.port)
-  in
-  let declared walk_id = List.exists (fun walk -> FC.equal_slug walk.id walk_id) walks in
-  List.filter_map
-    (function
-      | FC.Mod_walk walk_id when declared walk_id ->
-          Some
-            {
-              Laws.cable_from =
-                Laws.From_walk ((patch.patch_id, walk_id), Laws.Walk_answered);
-              cable_to = Laws.To_other;
-            }
-      | FC.Mod_walk _ | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _
-      | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_panel _ | FC.Mod_board _
-      | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
-          None)
-    (Patchbay_loop.arrivals patch ~leaves:asks)
+  Patchbay_loop.walks_asked patch
+    ~asks:(fun (_ : FC.module_addr) ~output_id:(_ : string) -> true)
+  |> List.filter (fun walk_id ->
+         List.exists (fun walk -> FC.equal_slug walk.id walk_id) walks)
+  |> List.map (fun walk_id ->
+         {
+           Laws.cable_from =
+             Laws.From_walk ((patch.patch_id, walk_id), Laws.Walk_answered);
+           cable_to = Laws.To_other;
+         })
 
 (* Each wiring rule runs on the domain it describes. Pairing belongs to the
    whole patch: an owner may opt into just the answer gate. A second request

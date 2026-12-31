@@ -1982,6 +1982,25 @@ let allows_steer (source : out_jack) (destination : in_jack) =
   | Out_check_invalid | Out_connector_message | Out_owner_mention
   | Out_connector_answer _ | Out_tool_input _ -> false
 
+let exact_output_of_port = function
+  | Out_addon_exact output_id -> Some output_id
+  | Out_all | Out_turn_closed | Out_approval_requested | Out_approval_approved
+  | Out_approval_rejected | Out_task_submitted | Out_task_created
+  | Out_task_claimed | Out_task_started | Out_task_done | Out_task_cancelled
+  | Out_verdict_approved | Out_verdict_rejected | Out_verdict_stopped
+  | Out_group_all_idle
+  | Out_goal_phase_changed | Out_goal_executing | Out_goal_verifying
+  | Out_goal_awaiting_confirmation | Out_goal_completed | Out_goal_blocked
+  | Out_goal_paused | Out_goal_dropped | Out_goal_measured | Out_goal_criterion_reviewed
+  | Out_panel_settled | Out_panel_degraded | Out_board_post_published
+  | Out_board_comment_published | Out_board_upvoted | Out_schedule_tick
+  | Out_addon_output _ | Out_addon_action_completed _ | Out_tool_called
+  | Out_tool_succeeded | Out_tool_failed | Out_utility_fire | Out_switch_branch _
+  | Out_walk_answered | Out_walk_blocked | Out_walk_failed
+  | Out_check_passed | Out_check_failed | Out_check_stopped
+  | Out_check_invalid | Out_connector_message | Out_owner_mention
+  | Out_connector_answer _ | Out_tool_input _ -> None
+
 type path_source =
   | Connector_message_source
   | Connector_answer_source of slug option

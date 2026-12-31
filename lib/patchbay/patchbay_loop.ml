@@ -328,10 +328,20 @@ let ways_in (patch : patch) =
           else [])
     patch.cables
 
-let arrivals patch ~leaves =
+let walks_asked patch ~asks =
   List.filter_map
     (fun way ->
-      if leaves way.hearing then Some way.delivering.to_jack.target else None)
+      let source = way.hearing.from_jack in
+      match FC.exact_output_of_port source.port with
+      | Some output_id when asks source.owner ~output_id -> (
+          match way.delivering.to_jack.target with
+          | FC.Mod_walk walk_id -> Some walk_id
+          | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
+          | FC.Mod_verifier | FC.Mod_panel _ | FC.Mod_board _
+          | FC.Mod_schedule _ | FC.Mod_addon _ | FC.Mod_tool _
+          | FC.Mod_utility _ ->
+              None)
+      | Some _ | None -> None)
     (ways_in patch)
 
 (* What the way hears, and the action whose completion its first cable

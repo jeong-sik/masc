@@ -24,25 +24,19 @@ let envelope (asked : Rings.asked) =
     }
   |> Patchbay_producer.envelope
 
-(* Whether a cable of the patch leads the event to a walk. The cable that hears
-   it is matched as the engine matches it: by the module and the port, before
-   its filter. *)
-let leads_to_a_walk (event : Patchbay_signal.trigger_envelope)
+(* Whether a cable of the patch leads the request to a walk, whatever the filters
+   on the way say. *)
+let leads_to_a_walk (asked : Rings.asked) (event : Patchbay_signal.trigger_envelope)
     (patch : Patchbay_toml.patch_doc) =
-  Patchbay_loop.arrivals
+  Patchbay_loop.walks_asked
     { Patchbay_loop.patch_id = patch.id
     ; utilities = patch.utilities
     ; cables = patch.cables
     }
-    ~leaves:(fun (cable : Patchbay_signal.cable) ->
-      FC.equal_module_addr cable.from_jack.owner event.source
-      && Patchbay_signal.out_port_matches_fact cable.from_jack.port event.fact)
-  |> List.exists (function
-       | FC.Mod_walk (_ : FC.slug) -> true
-       | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-       | FC.Mod_verifier | FC.Mod_panel _ | FC.Mod_board _ | FC.Mod_schedule _
-       | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
-           false)
+    ~asks:(fun owner ~output_id ->
+      FC.equal_module_addr owner event.source
+      && String.equal output_id asked.output_id)
+  |> List.is_empty |> not
 
 let walk_that_took (effect_, outcome) : Lane_addon_exact.patch_walk_ref option =
   match effect_ with
@@ -90,7 +84,7 @@ let route (asked : Rings.asked) =
       match List.filter_map walk_that_took (pass.run pass.effects) with
       | walk :: walks -> Rings.Reached (walk, walks)
       | [] ->
-          if List.exists (leads_to_a_walk event) patches.enabled then
+          if List.exists (leads_to_a_walk asked event) patches.enabled then
             Rings.Unheard Rings.No_walk_took
           else Rings.No_walk_listens)
 

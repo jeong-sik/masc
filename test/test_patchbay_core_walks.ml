@@ -504,11 +504,13 @@ let test_saving_runs_the_walk_laws () =
           "[[cables]]\nid = \"asks\"\nfrom = \"addon:desk/quiz.out.exact:grade\"\nto = %S\n" to_
       in
       let hears_it = asks ~to_:"walk:imp-guest.in.run" in
+      let relay = "[[utilities]]\nid = \"relay\"\nkind = \"gate\"\ngate = \"true\"\n" in
+      let on_to_the_walk =
+        "[[cables]]\nid = \"on\"\nfrom = \"utility:relay.out.fire\"\n\
+         to = \"walk:imp-guest.in.run\"\n"
+      in
       let hears_it_through_a_gate =
-        "[[utilities]]\nid = \"relay\"\nkind = \"gate\"\ngate = \"true\"\n"
-        ^ asks ~to_:"utility:relay.in.trigger"
-        ^ "[[cables]]\nid = \"on\"\nfrom = \"utility:relay.out.fire\"\n\
-           to = \"walk:imp-guest.in.run\"\n"
+        relay ^ asks ~to_:"utility:relay.in.trigger" ^ on_to_the_walk
       in
       List.iter
         (fun (way, wired) ->
@@ -522,12 +524,28 @@ let test_saving_runs_the_walk_laws () =
             (save ~id:(refused "reports") (on_a_site ^ wired)
             = [ Patch_walk_laws.Private_answer_elsewhere (refused "reports", guest) ]))
         [ "straight", hears_it; "gate", hears_it_through_a_gate ];
-      Alcotest.(check bool) "a walk with memory hears what an add-on says" true
-        (save ~id:"listens"
-           (recalls
-           ^ "[[cables]]\nid = \"says\"\nfrom = \"addon:desk/quiz.out.feed\"\n\
-              to = \"walk:imp-guest.in.run\"\n")
-        = []);
+      (* Only that jack asks. Another one may point to the same request, and the
+         walk it starts answers nobody. *)
+      List.iter
+        (fun (id, from) ->
+          let started = Printf.sprintf "[[cables]]\nid = \"starts\"\nfrom = %S\nto = %S\n" from in
+          let straight = started "walk:imp-guest.in.run" in
+          let through_a_gate =
+            relay ^ started "utility:relay.in.trigger" ^ on_to_the_walk
+          in
+          List.iter
+            (fun (name, walk) ->
+              Alcotest.(check bool) (name ^ " started from " ^ from) true
+                (save ~id:(id ^ "-" ^ name) (walk ^ straight) = []);
+              Alcotest.(check bool) (name ^ " started from " ^ from ^ " past a Gate") true
+                (save ~id:(id ^ "-" ^ name ^ "-gate") (walk ^ through_a_gate) = []))
+            [ "recalls", recalls; "looks", on_a_site ])
+        [ "feed", "addon:desk/quiz.out.feed"
+        ; "done", "addon:desk/quiz.out.action_completed:go"
+        ; "closed", "keeper:ana.out.turn_closed"
+        ];
+      Alcotest.(check int) "and a scan takes every saved patch" 0
+        (List.length (Patchbay_toml.scan_dir ~config_root).refused_patches);
       (* A reviewer is a walk of the same patch that runs only as a step of
          the walks it reviews. *)
       let reviewed = walk "imp" ^ "review = \"check\"\n" in

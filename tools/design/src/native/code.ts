@@ -1,7 +1,7 @@
 // Pieces of code in any language, a line each.
 export type Code = readonly string[]
 
-export const STEP = '  '
+const STEP = '  '
 export const indented = (code: Code): string[] => code.map(line => (line ? STEP + line : line))
 /** `HStack {`, what stands in it, and its end. */
 export const block = (head: string, held: Code, end = '}'): string[] => [`${head} {`, ...indented(held), end]

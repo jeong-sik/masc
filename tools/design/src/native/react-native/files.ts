@@ -29,7 +29,7 @@ const OURS: ReadonlyMap<string, string> = new Map([['Folds', './folds'], ['Tick'
 const SHARED = ['screen', 'canvas', 'below', 'held'] as const
 
 export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(), tells = false }: Given): Made {
-  const theme = theming(faces, named), type = typeFor(name), file = `${type}Screen.tsx`, lost = new Map<string, Loss>()
+  const theme = theming(faces, named), whole = `${typeFor(name)}Screen`, file = `${whole}.tsx`, lost = new Map<string, Loss>()
   const all = drawingsBy(nameFor), pictures = new Set<string>(), drawing: Names['drawing'] = one => `drawings.${all.nameOf(one)}`
   /** Every way that a part looks is in the file of the first one. */
   const homeOf = (part: string): string => screen.components.find(one => one.part === part)!.name
@@ -40,7 +40,7 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
     if (/\.avif$/.test(file)) lost.set(file, { in: `pictures/${file}`, what: 'AVIF', outcome: 'approximated', say: "Metro takes it once 'avif' is among its assetExts, and phones show it from iOS 16 and Android 12 on." })
     return svg === undefined ? { is: 'file', source: `require(${quoted(`../pictures/${file}`)})` } : { is: 'drawing', xml: drawing({ svg, called: file.replace(/\.\w+$/, ''), means: {} }) }
   }
-  const { page, held, states, parts, sheet, groups } = writeScreen(screen, { ink: theme.ink, face: theme.face, tall: theme.tall, drawing, picture, tells }, missAt, SHARED), ground = theme.ink(screen.ground), ends = screen.ends && theme.ink(screen.ends)
+  const { page, held, states, parts, sheet, groups } = writeScreen(screen, { whole, ink: theme.ink, face: theme.face, tall: theme.tall, drawing, picture, tells }, missAt, SHARED), ground = theme.ink(screen.ground), ends = screen.ends && theme.ink(screen.ends)
 
   // -- A file: what it takes from others, its views, and their styles. --
   const homes = new Map(screen.components.map(one => [one.name, homeOf(one.part)])), themed = new Set<string>()
@@ -63,7 +63,7 @@ export function reactNativeFiles({ name, screen, faces, named, svgs = new Map(),
     ...(ends ? [`canvas: { backgroundColor: ${valued(ground)} },`, '// The room below the page goes on in the colour that the page ends in.', `below: { position: 'absolute', right: 0, bottom: 0, left: 0, height: '50%', backgroundColor: ${valued(ends)} },`] : []),
   ]
   const views = [
-    `export function ${type}Screen() {`, ...indented(['const { top, bottom } = useSafeAreaInsets()', ...states, ...returned([
+    `export function ${whole}() {`, ...indented(['const { top, bottom } = useSafeAreaInsets()', ...states, ...returned([
       '<View style={styles.screen}>', ...indented([
         `<StatusBar barStyle="${isDark(screen.ground) ? 'light' : 'dark'}-content" />`, ...(ends ? ['<View style={styles.below} />'] : []),
         ...element('ScrollView', ['contentContainerStyle={{ paddingTop: top, paddingBottom: bottom }}'], ends ? element('View', ['style={styles.canvas}'], page) : page),

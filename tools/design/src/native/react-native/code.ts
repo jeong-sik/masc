@@ -8,8 +8,8 @@ export class Live extends Said {}
 export type Value = string | number | Said | readonly Value[] | { readonly [key: string]: Value }
 export type Style = Readonly<Record<string, Value>>
 
-/** Words of TypeScript, and what every file calls its styles. */
-export const WORDS: ReadonlySet<string> = new Set('await break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof let new null package return static super switch this throw true try typeof var void while with yield styles'.split(' '))
+/** Words of TypeScript, with those that a module keeps for itself, and what every file calls its styles. */
+export const WORDS: ReadonlySet<string> = new Set('arguments await break case catch class const continue debugger default delete do else enum eval export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield styles'.split(' '))
 export const nameFor = (called: string): string | undefined => { const name = camel(called); return name !== undefined && WORDS.has(name) ? `${name}View` : name }
 /** What a part cannot be called, because React Native has it, or a file that goes with every screen. */
 export const NAMES: ReadonlySet<string> = new Set('Array Children Folds Image ImageStyle Math Number Object Platform Pressable ReactNode ScrollView StatusBar String StyleProp StyleSheet SvgXml Switch Text TextInput TextProps TextStyle Tick Tiles View ViewProps ViewStyle Words'.split(' '))

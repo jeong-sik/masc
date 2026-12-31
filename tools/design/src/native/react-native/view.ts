@@ -14,6 +14,8 @@ import { type Ink, padded, type Place, roomOf, said, wornBy } from './style.ts'
 
 /** What the code calls the things that stand beside it. */
 export interface Names {
+  /** The component of the whole page. */
+  readonly whole: string
   readonly ink: Ink
   /** None for words in a font of the system. */
   readonly face: (type: Type) => string | undefined
@@ -99,6 +101,7 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, sheet, c
   /** `isLevel` is for words that stand on one line with others. */
   const textOf = (node: Words, place: Place, room: Style, called: string, given: Given, isLevel: boolean): Code => {
     const { align, straight, balanced, mostRows, byWord } = node, runs = node.runs.map(inOne(node)), main = runs.reduce((a, b) => (b.text.length > a.text.length ? b : a)), isLined = runs.every(run => JSON.stringify(run.type.lined) === JSON.stringify(main.type.lined))
+    if (runs.some(run => run.to !== undefined)) missAt(node)('a link among other words', 'It looks like one, and leads nowhere yet.')
     // A line with some of the words is not taken back for the others.
     const around = letters(isLined ? main.type : { ...main.type, lined: undefined }, ink)
     const inside = (run: Run): Code => {
@@ -147,6 +150,7 @@ function writing({ names: { ink, face, tall, drawing, picture, tells }, sheet, c
       const head = [wearsAt(place, called, { ...box, ...padded(field), justifyContent: 'center' }), 'role="combobox"', ...saying, keeps !== undefined && `onPress={${openOf(keeps, takes)}}`]
       return element(use('Pressable'), head, around(element(use('Text'), [wears('chosen', words, set)], [keeps === undefined ? says.shown(value || hint || ' ') : `{${keeps}}`])))
     }
+    if (kind === 'other') miss('a field with a picker', 'It is a field to write in. React Native has no picker of its own.', 'approximated')
     // Android keeps room free in a field and around its letters by itself, and a browser does not make one narrower than it would have it.
     const inside: Style = { padding: 0, includeFontPadding: new Said('false'), ...padded(field), ...(kind === 'long text' ? { textAlignVertical: 'top' } : {}) }, frame: Style = 'flex' in room || 'flexGrow' in room ? { ...box, minWidth: 0 } : box, { now, change } = kept()
     const input = (its: string | undefined, given: Given): Code => element(use('TextInput'), [its, ...given, `value={${now}}`, `onChangeText={${change}}`, ...(hint ? [says.given('placeholder', hint, made), giving('placeholderTextColor', ink(hintInk))] : []), kind === 'long text' && 'multiline'])
@@ -244,7 +248,7 @@ export function writeScreen({ body, over, under, components }: Screen, names: Na
     return componentAt(name)
   }
   // All of the page, and the one thing that it can be in, need no name of their own.
-  const sheet = sheeting(shared), { viewOf, freeOf, parts, states } = writing({ names, sheet, componentAt, missAt, page: [body, ...(isStack(body) && body.kids.length === 1 ? body.kids : [])], taken: components.map(one => one.name) })
+  const sheet = sheeting(shared), { viewOf, freeOf, parts, states } = writing({ names, sheet, componentAt, missAt, page: [body, ...(isStack(body) && body.kids.length === 1 ? body.kids : [])], taken: [names.whole, ...components.map(one => one.name)] })
   const free = (all: readonly Free[], isHeld: boolean) => all.filter(one => one.held === isHeld).flatMap(one => freeOf(one, { look: BARE }))
   const main = viewOf(body, { in: 'column', across: 'stretch', hugs: true }), loose = [free(under, false), free(over, false)] as const
   const page = loose.some(code => code.length) ? element(sheet.use('View'), [], [...loose[0], ...main, ...loose[1]]) : main, held = [...free(under, true), ...free(over, true)]

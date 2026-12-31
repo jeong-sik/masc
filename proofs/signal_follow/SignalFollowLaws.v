@@ -24,8 +24,8 @@ Record origin := Origin { secure : bool; host : name; port : nat }.
     network too, or the internet. *)
 Inductive reach := This_computer | Inside | Everyone.
 
-(** [reached_by] is the nearest one of the addresses that the host stands for.
-    The bridge connects to one of the addresses that were looked at. *)
+(** [reached_by] is the nearest one of the addresses that the bridge may connect
+    to for this host. *)
 Record place := Place { origin_of : origin; reached_by : reach }.
 
 (** [carries]: the request has the operator's token. [hops]: how many more
@@ -46,6 +46,11 @@ Definition nearer (one other : reach) : bool :=
   | Everyone => false
   end.
 
+(** The bridge connected to one of the addresses. From here on the request counts
+    as being where that one is. *)
+Definition arrive (now : request) (reached : reach) : request :=
+  Request (Place (origin_of (at_place now)) reached) (carries now) (hops now).
+
 (** A token that was left behind is not taken up again, so another server
     cannot send the bridge back with it to a path of its choice. *)
 Definition follow (now : request) (next : place) : step :=
@@ -57,15 +62,20 @@ Definition follow (now : request) (next : place) : step :=
     else Follow (Request next (carries now && same_origin (origin_of (at_place now)) (origin_of next)) rest)
   end.
 
-Fixpoint chain (now : request) (nexts : list place) : list request :=
+(** Each step names the address that was reached and the place that its server
+    sends the request to. The bridge reaches one of the addresses it may connect
+    to, so never a nearer one than the nearest of them. *)
+Fixpoint chain (now : request) (nexts : list (reach * place)) : list request :=
   now ::
   match nexts with
   | [] => []
-  | next :: rest =>
-    match follow now next with
-    | Refuse _ => []
-    | Follow later => chain later rest
-    end
+  | (reached, next) :: rest =>
+    if nearer reached (reached_by (at_place now)) then []
+    else
+      match follow (arrive now reached) next with
+      | Refuse _ => []
+      | Follow later => chain later rest
+      end
   end.
 
 Lemma same_origin_iff one other : same_origin one other = true <-> one = other.
@@ -97,14 +107,16 @@ Proof.
 Qed.
 
 Lemma chain_keeps (P : request -> Prop) :
-  (forall now next later, P now -> follow now next = Follow later -> P later) ->
+  (forall now reached next later, P now -> nearer reached (reached_by (at_place now)) = false ->
+    follow (arrive now reached) next = Follow later -> P later) ->
   forall nexts now, P now -> forall one, In one (chain now nexts) -> P one.
 Proof.
-  intros K. induction nexts as [|next rest IH]; intros now H one I.
+  intros K. induction nexts as [|[reached next] rest IH]; intros now H one I.
   - cbn in I. destruct I as [E|[]]. subst one. exact H.
   - cbn [chain In] in I. destruct I as [E|I]; [subst one; exact H|].
-    destruct (follow now next) as [later|why] eqn:F; [|destruct I].
-    exact (IH later (K now next later H F) one I).
+    destruct (nearer reached (reached_by (at_place now))) eqn:N; [destruct I|].
+    destruct (follow (arrive now reached) next) as [later|why] eqn:F; [|destruct I].
+    exact (IH later (K now reached next later H N F) one I).
 Qed.
 
 (** The token goes to the origin that the operator wrote and to no other. *)
@@ -114,7 +126,7 @@ Theorem the_token_stays_with_its_origin first nexts one :
 Proof.
   intros I C. refine (chain_keeps (fun one => carries one = true ->
     origin_of (at_place one) = origin_of (at_place first)) _ nexts first _ one I C); cbn beta.
-  - intros now next later H F Taken. destruct (follow_spec now next later F) as [_ [A [_ [_ T]]]].
+  - intros now reached next later H _ F Taken. destruct (follow_spec _ _ _ F) as [_ [A [_ [_ T]]]].
     destruct (T Taken) as [Had O]. rewrite A, <- O. exact (H Had).
   - intros _. reflexivity.
 Qed.
@@ -125,7 +137,7 @@ Theorem an_https_chain_stays_https first nexts one :
   secure (origin_of (at_place one)) = true.
 Proof.
   intros H I. refine (chain_keeps (fun one => secure (origin_of (at_place one)) = true) _ nexts first H one I).
-  cbn beta. intros now next later Held F. destruct (follow_spec now next later F) as [_ [A [T _]]].
+  cbn beta. intros now reached next later Held _ F. destruct (follow_spec _ _ _ F) as [_ [A [T _]]].
   rewrite A. exact (T Held).
 Qed.
 
@@ -137,16 +149,30 @@ Theorem nobody_sends_the_bridge_nearer first nexts one :
 Proof.
   intros I. refine (chain_keeps (fun one =>
     nearer (reached_by (at_place one)) (reached_by (at_place first)) = false) _ nexts first _ one I); cbn beta.
-  - intros now next later Held F. destruct (follow_spec now next later F) as [_ [A [_ [N _]]]].
-    rewrite A. exact (nearer_goes_on _ _ _ Held N).
+  - intros now reached next later Held N F. destruct (follow_spec _ _ _ F) as [_ [A [_ [M _]]]].
+    rewrite A. exact (nearer_goes_on _ reached _ (nearer_goes_on _ _ _ Held N) M).
   - destruct (reached_by (at_place first)); reflexivity.
+Qed.
+
+(** What counts is the address that the bridge reached a server at. Whatever else
+    the name of the server stands for, it cannot send the bridge nearer than
+    that, and neither can anyone it sends the bridge to. *)
+Theorem a_server_sends_no_nearer_than_where_it_was_reached now reached next later nexts one :
+  follow (arrive now reached) next = Follow later -> In one (chain later nexts) ->
+  nearer (reached_by (at_place one)) reached = false.
+Proof.
+  intros F I. destruct (follow_spec _ _ _ F) as [_ [A [_ [M _]]]].
+  pose proof (nobody_sends_the_bridge_nearer later nexts one I) as K. rewrite A in K.
+  exact (nearer_goes_on _ (reached_by next) _ M K).
 Qed.
 
 Theorem a_chain_ends first nexts : length (chain first nexts) <= S (hops first).
 Proof.
-  revert first. induction nexts as [|next rest IH]; intros first; cbn [chain length]; [lia|].
-  destruct (follow first next) as [later|why] eqn:F; cbn [length]; [|lia].
-  destruct (follow_spec first next later F) as [H _]. specialize (IH later). lia.
+  revert first. induction nexts as [|[reached next] rest IH]; intros first; cbn [chain length]; [lia|].
+  destruct (nearer reached (reached_by (at_place first))); cbn [length]; [lia|].
+  destruct (follow (arrive first reached) next) as [later|why] eqn:F; cbn [length]; [|lia].
+  destruct (follow_spec _ _ _ F) as [H _]. change (hops first = S (hops later)) in H.
+  specialize (IH later). lia.
 Qed.
 
 (** A server may move the bridge within its own origin, token and all. *)

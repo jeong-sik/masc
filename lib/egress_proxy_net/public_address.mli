@@ -21,9 +21,9 @@ type refusal =
   | Attached_network
       (** In the IPv6 prefix of one of this computer's network interfaces. *)
   | Own_addresses_unread
-      (** The system did not say which addresses this computer has. {!ip_refusal}
-          writes why to the log and gives no detail here, because a refusal is
-          shown to whoever asked for the address. *)
+      (** The system did not say which addresses this computer has.
+          {!own_addresses} writes why to the log. No detail is given here,
+          because a refusal is shown to whoever asked for the address. *)
 
 val refusal_to_string : refusal -> string
 (** A phrase for a reply a model or an operator reads, such as
@@ -39,5 +39,13 @@ val refusal_given :
   own:(unit -> (Own_addresses.t list, unit) result) -> Ipaddr.t -> refusal option
 (** {!ip_refusal} with the reading of this computer's addresses given. It is
     read only for an address that no special-purpose range refuses. *)
+
+val own_addresses : unit -> (Own_addresses.t list, unit) result
+(** This computer's addresses, as {!ip_refusal} reads them. The log says why they
+    could not be read once, and again when the cause changes. *)
+
+val is_own : Own_addresses.t list -> Ipaddr.t -> bool
+(** Whether the address leads to one of these, in a private range too. It is
+    judged by the IPv4 address it carries, as in {!ip_refusal}. *)
 
 val of_eio : Eio.Net.Ipaddr.v4v6 -> Ipaddr.t

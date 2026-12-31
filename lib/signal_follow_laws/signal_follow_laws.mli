@@ -35,6 +35,8 @@ val same_origin : ('a1 -> 'a1 -> bool) -> 'a1 origin -> 'a1 origin -> bool
 
 val nearer : reach -> reach -> bool
 
+val arrive : 'a1 request -> reach -> 'a1 request
+
 val follow : ('a1 -> 'a1 -> bool) -> 'a1 request -> 'a1 place -> 'a1 step
 
 type 'text call = { asks_rightly : bool; from_a_page : bool; said : 'text list }

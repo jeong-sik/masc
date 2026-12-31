@@ -67,6 +67,12 @@ let nearer one other =
      | Everyone -> true)
   | Everyone -> false
 
+(** val arrive : 'a1 request -> reach -> 'a1 request **)
+
+let arrive now reached =
+  { at_place = { origin_of = now.at_place.origin_of; reached_by = reached };
+    carries = now.carries; hops = now.hops }
+
 (** val follow :
     ('a1 -> 'a1 -> bool) -> 'a1 request -> 'a1 place -> 'a1 step **)
 

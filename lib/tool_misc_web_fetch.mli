@@ -25,7 +25,13 @@ val source_host : string -> string option
 type destination
 (** A URL that passed the destination boundary {!handle} describes. *)
 
-val validate_redirect_target : string -> (destination, string) result
+type rejection =
+  | Rejected of string  (** The URL is at fault. The text says why. *)
+  | Address_unjudged
+      (** The host is an address, and this server could not read its own
+          addresses to compare it with. *)
+
+val validate_redirect_target : string -> (destination, rejection) result
 (** [validate_redirect_target target] accepts a redirect hop only when
     it is a valid http(s) URL whose destination passes the literal
     boundary above (no loopback / private / link-local / unspecified

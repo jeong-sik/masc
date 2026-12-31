@@ -97,16 +97,21 @@ let v6_refusal v6 =
   then Some Reserved
   else None
 
+let has_address own destination =
+  List.exists
+    (function
+      | Own_addresses.V4 v4 -> Ipaddr.compare (Ipaddr.V4 v4) destination = 0
+      | Own_addresses.V6 { address; network = _ } ->
+          Ipaddr.compare (Ipaddr.V6 address) destination = 0)
+    own
+
+let is_own own ip = has_address own (destination ip)
+
 (* Another device on the same network has a private address in IPv4, which its
    range refuses. In IPv6 it usually has a global one, so the network is
    compared too. Public IPv4 neighbours are other people's servers at a hosting
    provider and stay admitted. *)
 let own_refusal own destination =
-  let is_own = function
-    | Own_addresses.V4 v4 -> Ipaddr.compare (Ipaddr.V4 v4) destination = 0
-    | Own_addresses.V6 { address; network = _ } ->
-        Ipaddr.compare (Ipaddr.V6 address) destination = 0
-  in
   let is_attached = function
     | Own_addresses.V4 _ -> false
     | Own_addresses.V6 { address = _; network } -> (
@@ -114,7 +119,7 @@ let own_refusal own destination =
         | Ipaddr.V4 _ -> false
         | Ipaddr.V6 v6 -> Ipaddr.V6.Prefix.mem v6 network)
   in
-  if List.exists is_own own then Some This_computer
+  if has_address own destination then Some This_computer
   else if List.exists is_attached own then Some Attached_network
   else None
 
@@ -132,12 +137,25 @@ let refusal_given ~own ip =
       | Error () -> Some Own_addresses_unread
       | Ok own -> own_refusal own destination)
 
+(* Why the last reading failed. Every request reads, so one lasting cause would
+   fill the log. *)
+let unread_because : string option Atomic.t = Atomic.make None
+
 (* The detail names a network interface, which is for the operator and not for
    whoever asked for the address. *)
 let own_addresses () =
-  Own_addresses.read ()
-  |> Result.map_error (fun detail ->
-         Log.Http.warn "the addresses of this computer could not be read: %s" detail)
+  match Own_addresses.read () with
+  | Ok own ->
+      (match Atomic.exchange unread_because None with
+      | None -> ()
+      | Some _ -> Log.Http.info "the addresses of this computer can be read again");
+      Ok own
+  | Error detail ->
+      (match Atomic.exchange unread_because (Some detail) with
+      | Some known when String.equal known detail -> ()
+      | Some _ | None ->
+          Log.Http.warn "the addresses of this computer could not be read: %s" detail);
+      Error ()
 
 let ip_refusal ip = refusal_given ~own:own_addresses ip
 

@@ -129,27 +129,38 @@ let post t url ~headers body =
       let _, answer = call t ~sw url (addresses t url) ~body:(Cohttp_eio.Body.of_string body) ~headers `POST in
       answer.status)
 
-let place ~refusal url ips =
-  let reach ip =
-    if Address.is_this_computer ip then Laws.This_computer
-    else match (refusal (Public_address.of_eio ip) : Public_address.refusal option) with
-      | None -> Laws.Everyone
-      | Some This_computer -> Laws.This_computer
-      | Some (Own_addresses_unread as unread) -> failwith (Public_address.refusal_to_string unread)
-      | Some
-          ( Loopback | Unspecified | Private_network | Shared_address_space | Link_local | Multicast | Reserved
-          | Attached_network ) -> Laws.Inside in
+(* An address of this computer in a private range is as near as any other of its
+   addresses, so whose it is comes before its range. *)
+let reach ~own ip =
+  if Address.is_this_computer ip then Laws.This_computer
+  else match (own () : (Own_addresses.t list, unit) result) with
+    | Error () -> failwith (Public_address.refusal_to_string Own_addresses_unread)
+    | Ok own ->
+      let ip = Public_address.of_eio ip in
+      if Public_address.is_own own ip then Laws.This_computer
+      else match Public_address.refusal_given ~own:(fun () -> Ok own) ip with
+        | None -> Laws.Everyone
+        | Some _ -> Laws.Inside
+
+let place ~own url ips =
   let nearest = List.fold_left (fun nearest ip ->
-      let reach = reach ip in
+      let reach = reach ~own ip in
       if Laws.nearer reach nearest then reach else nearest) Laws.Everyone ips in
   { Laws.origin_of = { secure = url.secure; host = url.host; port = url.port }; reached_by = nearest }
+
+(* A name may stand for a nearer address beside the ones that a redirect may lead
+   to. The request goes to the others. With none left the law refuses. *)
+let no_nearer ~own reached ips =
+  match List.filter (fun ip -> not (Laws.nearer (reach ~own ip) reached)) ips with
+  | [] -> ips
+  | allowed -> allowed
 
 let most_hops = 5
 
 type 'a next = Done of 'a | Goes_to of { location : string; from : Address.ip }
 
 let get t first ~headers ~own answered =
-  let place = place ~refusal:Public_address.ip_refusal in
+  let here = Public_address.own_addresses in
   let rec go url ips (request : string Laws.request) =
     let headers = if request.carries then headers @ own else headers in
     let next = Eio.Switch.run (fun sw ->
@@ -161,14 +172,13 @@ let get t first ~headers ~own answered =
     match next with
     | Done said -> said
     | Goes_to { location; from } ->
-      (* Before the connection any address could be the one. Now one was. *)
-      let request = { request with at_place = place url [ from ] } in
+      let reached = reach ~own:here from in
       let next = Trouble.or_fail (of_uri (Uri.with_fragment (Uri.resolve "" url.uri (Uri.of_string location)) None)) in
-      let ips = addresses t next in
-      (match Laws.follow String.equal request (place next ips) with
+      let ips = no_nearer ~own:here reached (addresses t next) in
+      (match Laws.follow String.equal (Laws.arrive request reached) (place ~own:here next ips) with
        | Laws.Follow later -> go next ips later
        | Laws.Refuse Laws.Too_many_hops -> failwith "too many redirects"
        | Laws.Refuse Laws.Leaves_https -> failwith "a redirect leaves https"
        | Laws.Refuse Laws.Comes_nearer -> failwith "a redirect leads to an address nearer to this computer") in
   let ips = addresses t first in
-  go first ips { Laws.at_place = place first ips; carries = true; hops = most_hops }
+  go first ips { Laws.at_place = place ~own:here first ips; carries = true; hops = most_hops }

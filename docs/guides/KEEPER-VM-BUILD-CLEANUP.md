@@ -43,11 +43,13 @@ process that only starts to read a two-day-old entry during the run does not
 keep it. An endpoint whose shim is older than this answer
 removes nothing; the server replaces the shim when it starts.
 
-A pass cleans the operator's Keepers only. A person's Keeper is counted in the
-pass line as `not_the_operators` and its declaration is not read. The cleanup
-section of the dashboard gives the same count, beside those of the Keepers
-whose sandbox no step cleans, whose steps are switched off, or that hold no
-stored meta.
+A pass cleans the operator's Keepers only. A person's Keeper, or one that no
+record says whose it is, is counted in the pass line as `not_the_operators`
+and its declaration is not read. The cleanup section of the dashboard gives
+the same count, beside those of the Keepers whose sandbox no step cleans,
+whose steps are switched off, or whose stored meta is missing or in a schema
+this build does not read. For the last, the server log has a warning with the
+file and the reason.
 
 The binary embeds `config/scripts/keeper-build-cleanup.py` and passes both the
 Keeper work root and the canonical build-volume root to its framed exec-shim

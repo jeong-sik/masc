@@ -1561,11 +1561,17 @@ let test_edit_manifest_through_model_projection () =
         check string "edit happened exactly once" "after\n" (Fs_compat.load_file target);
         let refs = match fail_manifest, result with
           | false, Ok output ->
-            (match Tool_output.decode_from_agent_core output.Agent_core.Types.content with
-             | Tool_output.Decoded reference ->
+            (match Tool_output.decode_structured_reference output.Agent_core.Types.content with
+             | Tool_output.Result_envelope_manifest reference ->
                check string "model receives durable manifest" Tool_output.artifact_manifest_mime reference.mime
-             | _ -> fail "successful Edit omitted durable manifest");
+             | Tool_output.No_structured_reference
+             | Tool_output.Structured_handle _
+             | Tool_output.Invalid_structured_handle _
+             | Tool_output.Invalid_result_envelope_manifest _ ->
+               fail "successful Edit omitted inline durable manifest envelope");
             let payload = structured_tool_output_exn ~base_path:config.base_path output.content in
+            check bool "model reads Edit confirmation inline without a second call" true
+              (Yojson.Safe.equal (Yojson.Safe.Util.member "ok" payload) (`Bool true));
             Tool_output.normalized_artifact_refs_in_json payload
           | true, Error error ->
             let payload = Yojson.Safe.from_string error.Agent_core.Types.message in

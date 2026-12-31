@@ -2,8 +2,11 @@
     [Keeper_tool_filesystem_runtime].
 
     [file_write_attempt_to_execution] turns a [file_write_attempt] into a tool
-    outcome. For a successful write it attaches the artifact manifest to the
-    result, then the file change evidence.
+    outcome. For a successful write it attaches the artifact manifest with
+    {!Tool_output.Inline_with_reference} so the edit confirmation payload and
+    snapshot references reach the model inline beside the durable manifest when
+    they fit the lane ceiling (falling back to the manifest marker otherwise),
+    then attaches the file change evidence.
     [publication_recovery_unavailable_attempt] is the failed attempt for a
     publication whose recovery is unavailable.
     [content_write_observation] says how far a content write got: its

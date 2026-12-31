@@ -70,10 +70,12 @@ val put : t -> bytes:string -> mime:string -> Tool_output.t
     Returns [Tool_output.Stored {sha256; bytes; preview; mime}] where
     [preview] is {!make_preview} of [bytes]: the whole sanitized body when
     it is at most {!preview_max} bytes, and otherwise its head and tail
-    around a note of how many bytes are left out, at most {!preview_max}
-    bytes in all. Valid Unicode is preserved; malformed UTF-8 sequences
-    (including a sequence cut at the prefix boundary) and control bytes are
-    replaced with [?], and newline, carriage return and tab become spaces.
+    around an exact note of how many bytes are left out, at most
+    {!preview_max} bytes in all. Valid Unicode is preserved, and head/tail
+    cuts align to UTF-8 code-point boundaries so valid multi-byte characters
+    at the cut are not split; malformed source UTF-8 bytes and control bytes
+    are replaced with [?], and newline, carriage return and tab become
+    spaces.
 
     Idempotent: the same bytes always yield the same content address. The
     first put of an address in this process writes it atomically, repairing

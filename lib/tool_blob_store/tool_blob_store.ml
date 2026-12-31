@@ -206,36 +206,70 @@ let sanitize_utf8_slice slice =
   done;
   Buffer.contents buf
 
+(* Largest prefix of at most [max_bytes] bytes that does not split a valid
+   multi-byte UTF-8 sequence starting before [max_bytes] and ending past it.
+   Malformed bytes are left for [sanitize_utf8_slice] without shrinking the
+   slice. *)
+let utf8_prefix_slice ~max_bytes s =
+  if max_bytes <= 0 then ""
+  else
+    let len = String.length s in
+    if len <= max_bytes then s
+    else
+      let first = max 0 (max_bytes - (Uchar.max_utf_8_decode_length - 1)) in
+      let rec find_split i =
+        if i >= max_bytes then max_bytes
+        else
+          let decoded = String.get_utf_8_uchar s i in
+          if Uchar.utf_decode_is_valid decoded
+             && i + Uchar.utf_decode_length decoded > max_bytes
+          then i
+          else find_split (i + 1)
+      in
+      String.sub s 0 (find_split first)
+
+(* Suffix of at most [max_bytes] bytes whose start does not land inside a valid
+   multi-byte UTF-8 sequence starting before [len - max_bytes]. *)
+let utf8_suffix_slice ~max_bytes s =
+  if max_bytes <= 0 then ""
+  else
+    let len = String.length s in
+    if len <= max_bytes then s
+    else
+      let raw_start = len - max_bytes in
+      let first = max 0 (raw_start - (Uchar.max_utf_8_decode_length - 1)) in
+      let rec find_start i =
+        if i >= raw_start then raw_start
+        else
+          let decoded = String.get_utf_8_uchar s i in
+          let stop = i + Uchar.utf_decode_length decoded in
+          if Uchar.utf_decode_is_valid decoded && stop > raw_start
+          then stop
+          else find_start (i + 1)
+      in
+      let start = find_start first in
+      String.sub s start (len - start)
+
 let make_head_tail_preview ~total_bytes ~head ~tail =
   if total_bytes <= preview_max then sanitize_utf8_slice head
   else
-    let head_len = String.length head in
-    let tail_len = String.length tail in
-    let omitted = max 0 (total_bytes - head_len - tail_len) in
-    let separator = Printf.sprintf " ... [%d bytes omitted] ... " omitted in
-    let budget = max 0 (preview_max - String.length separator) in
-    let head_budget = budget / 2 in
-    let tail_budget = budget - head_budget in
-    let head_part =
-      if head_len <= head_budget then head else String.sub head 0 head_budget
+    let format_sep omitted =
+      Printf.sprintf " ... [%d bytes omitted] ... " omitted
     in
-    let tail_part =
-      if tail_len <= tail_budget then tail
-      else String.sub tail (tail_len - tail_budget) tail_budget
+    let rec fit sep_len =
+      let budget = max 0 (preview_max - sep_len) in
+      let head_budget = budget / 2 in
+      let tail_budget = budget - head_budget in
+      let h = utf8_prefix_slice ~max_bytes:head_budget head in
+      let t = utf8_suffix_slice ~max_bytes:tail_budget tail in
+      let omitted = max 0 (total_bytes - String.length h - String.length t) in
+      let sep = format_sep omitted in
+      if String.length sep <= sep_len
+      then sanitize_utf8_slice h ^ sep ^ sanitize_utf8_slice t
+      else fit (String.length sep)
     in
-    let actual_omitted = max 0 (total_bytes - String.length head_part - String.length tail_part) in
-    let final_sep = Printf.sprintf " ... [%d bytes omitted] ... " actual_omitted in
-    let final_head_budget = max 0 ((preview_max - String.length final_sep) / 2) in
-    let final_tail_budget = max 0 (preview_max - String.length final_sep - final_head_budget) in
-    let h =
-      if String.length head_part <= final_head_budget then head_part
-      else String.sub head_part 0 final_head_budget
-    in
-    let t =
-      if String.length tail_part <= final_tail_budget then tail_part
-      else String.sub tail_part (String.length tail_part - final_tail_budget) final_tail_budget
-    in
-    sanitize_utf8_slice h ^ final_sep ^ sanitize_utf8_slice t
+    let initial_sep = format_sep (max 0 (total_bytes - preview_max)) in
+    fit (String.length initial_sep)
 
 (* Preview metadata travels inside JSON strings, even when the stored bytes
    are binary. Decode bounded head+tail slices before copying Unicode sequences;

@@ -5,7 +5,11 @@
   upgraded server.
 - `POST` and `PUT /api/v1/repositories` ignore `default_branch`, and the
   registration forms no longer ask for it. It is `null` in the answers and in
-  GraphQL (`Repository.defaultBranch`) where the checkout does not record it.
+  GraphQL (`Repository.defaultBranch`) where the checkout does not record it,
+  and `is_default` of its branches is then `null` too.
+- An earlier server cannot read a repository whose default branch is not
+  known: its row in `repositories.toml` has no `default_branch`. Before you go
+  back to one, add the branch to those rows.
 
 ### Fixed
 

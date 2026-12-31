@@ -707,6 +707,30 @@ let test_the_default_branch_is_what_the_folder_says () =
             (Repo_store.find ~base_path repo.id |> get).updated_at)
         rows)
 
+(* Asked in such a folder, git answers for the checkout around it. *)
+let test_a_folder_that_is_no_checkout_says_no_default_branch () =
+  if not (git_available ()) then Alcotest.skip ()
+  else
+    with_temp_base_path (fun base_path ->
+      let get = function Ok value -> value | Error msg -> Alcotest.fail msg in
+      let mkdir name = Unix.mkdir (Filename.concat base_path name) 0o755 in
+      mkdir "around";
+      init_git_repo (Filename.concat base_path "around") "https://github.com/test/around";
+      record_default_branch (Filename.concat base_path "around") "develop";
+      mkdir "around/inside";
+      mkdir "alone";
+      let row id local_path = { (sample_repo id) with local_path } in
+      let added = Repo_store.add ~base_path (row "moved" "around") |> get in
+      ignore (Repo_store.add ~base_path (row "added" "around/inside") |> get);
+      in_store "registered" [ "added", None; "moved", Some "develop" ] ~base_path;
+      ignore
+        (Repo_store.update ~base_path "moved" { added with local_path = "around/inside" } |> get);
+      in_store "moved into it" [ "added", None; "moved", None ] ~base_path;
+      Repo_store.save_all ~base_path [ row "alone" "alone"; row "inside" "around/inside" ] |> get;
+      in_store "listed wrongly" [ "alone", Some "main"; "inside", Some "main" ] ~base_path;
+      Repo_store.refresh_default_branches ~base_path |> get;
+      in_store "read again" [ "alone", None; "inside", None ] ~base_path)
+
 let test_the_default_branch_at_an_address () =
   let row id url branch =
     { (sample_repo id) with
@@ -1151,6 +1175,8 @@ let () =
         [
           Alcotest.test_case "is what the folder says" `Quick
             test_the_default_branch_is_what_the_folder_says;
+          Alcotest.test_case "of a folder that is no checkout" `Quick
+            test_a_folder_that_is_no_checkout_says_no_default_branch;
           Alcotest.test_case "at an address" `Quick test_the_default_branch_at_an_address;
         ] );
       ( "find",

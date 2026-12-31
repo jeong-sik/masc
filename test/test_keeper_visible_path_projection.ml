@@ -248,7 +248,7 @@ let allow_repo ~config ~(meta : Masc.Keeper_meta_contract.keeper_meta) repo_id =
              (Printf.sprintf "https://example.invalid/%s.git" repo_id))
     ; local_path = repo_path
     ; aliases = []
-    ; default_branch = None
+    ; default_branch = Result.to_option (Repo_manager_types.Branch.of_string "main")
     ; keepers = []
     ; status = Repo_manager_types.Active
     ; auto_sync = false

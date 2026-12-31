@@ -641,9 +641,11 @@ let checkout_inspection_of_remote ~catalog (ic : Keeper_sandbox_remote_checkouts
   in
   let freshness =
     match catalog_resolution with
-    | Registered { id; _ } ->
+    | Registered { id; default_branch; _ } ->
       (match ic.target_ref with
-       | None -> default_branch_not_known id
+       | None ->
+         if Option.is_none default_branch then default_branch_not_known id
+         else Freshness_unavailable "target_ref unavailable"
        | Some target_ref ->
          (match ic.upstream_head with
           | None ->

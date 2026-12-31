@@ -87,8 +87,9 @@ val run_git_within :
 val default_branch :
   ?timeout_sec:float -> local_path:string -> unit -> (Branch.t option, string) result
 (** The default branch of [origin], as the repository at [local_path] records
-    it ([origin/HEAD]). [None] where it records none, or one it did not fetch.
-    Read-only and offline, with a bounded timeout. *)
+    it ([origin/HEAD]). [None] where it records none, or one it did not fetch,
+    and for a folder that is not a checkout itself. Read-only and offline, with
+    a bounded timeout. *)
 
 val default_branch_not_recorded : string
 (** Why something that needs {!default_branch} was not done where it is [None]. *)

@@ -270,7 +270,7 @@ let test_sync_fast_forward_suppresses_post_merge_hook () =
           Unix.chmod hook 0o755;
           commit_origin origin "two\n" "second";
           (match sync_ok ~base_path repo with
-           | Repo_sync.Advanced { behind } ->
+           | Repo_sync.Advanced { onto = _; behind } ->
                Alcotest.(check int) "advanced over one commit" 1 behind
            | other -> check_outcome "advanced" other);
           Alcotest.(check string)

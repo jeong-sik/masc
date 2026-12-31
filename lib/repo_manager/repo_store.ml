@@ -403,12 +403,11 @@ let git_folder ~base_path (repo : repository) =
 let not_read (repo : repository) reason =
   Log.Misc.warn "repository %s: its default branch was not read: %s" repo.id reason
 
-(* A folder that is not there, or in which git must not work, says none. *)
+(* A folder in which git must not work says none. *)
 let read_default_branch ~base_path repo =
   match git_folder ~base_path repo with
-  | Stdlib.Ok folder when Sys.file_exists folder ->
-    Repo_git.default_branch ~local_path:folder ()
-  | Stdlib.Ok _ | Stdlib.Error _ -> Stdlib.Ok None
+  | Stdlib.Ok folder -> Repo_git.default_branch ~local_path:folder ()
+  | Stdlib.Error _ -> Stdlib.Ok None
 
 let default_branch_in_folder ~base_path repo =
   match read_default_branch ~base_path repo with
@@ -516,17 +515,29 @@ let update_with ~base_path id ~in_folder choose =
           let* () = write_all ~base_path (replace_row catalog persisted) in
           Ok (Some persisted))
 
+(* What the folder of [repo] says, asked before the store is locked. A row that
+   has this folder already said it. *)
+let in_folder_of ~base_path ~(stored : repository) (repo : repository) =
+  if String.equal repo.local_path stored.local_path then stored.default_branch
+  else default_branch_in_folder ~base_path repo
+
 let update ~base_path id repo =
-  let in_folder = default_branch_in_folder ~base_path repo in
+  let* stored = find ~base_path id in
+  let in_folder = in_folder_of ~base_path ~stored repo in
   let* result = update_with ~base_path id ~in_folder (fun _ -> Some repo) in
   match result with
   | Some persisted -> Ok persisted
   | None -> not_found id
 
 let update_if_current ~base_path id ~matches (repo : repository) =
-  let in_folder = default_branch_in_folder ~base_path repo in
-  update_with ~base_path id ~in_folder (fun current ->
-    if matches current then Some { repo with status = current.status } else None)
+  let* catalog = load_all ~base_path in
+  let* found = find_row catalog id in
+  match found with
+  | Some stored when matches stored ->
+    let in_folder = in_folder_of ~base_path ~stored repo in
+    update_with ~base_path id ~in_folder (fun current ->
+      if matches current then Some { repo with status = current.status } else None)
+  | Some _ | None -> Ok None
 
 (* A row whose folder changed since it was read keeps what it has. *)
 let record_default_branches ~base_path read =

@@ -319,22 +319,26 @@ let origin_branch_refs = "refs/remotes/origin/"
 (* A clone records the default branch of origin as [origin/HEAD], and so does a
    fetch that finds none, from git 2.48.0 on. [git init] with a fetch of single
    branches does not. [for-each-ref] prints nothing where it is not recorded,
-   and nothing where the branch it names was not fetched or is gone. *)
+   and nothing where the branch it names was not fetched or is gone.
+
+   In a folder that is no checkout git answers for the one around it. *)
 let default_branch ?(timeout_sec = inspection_timeout_sec) ~local_path () =
-  match
-    run_git_within ~timeout_sec ~cwd:local_path
-      [ "for-each-ref"; "--format=%(symref)"; origin_branch_refs ^ "HEAD" ]
-  with
-  | Stdlib.Error (Read_timed_out detail | Read_failed detail | Read_too_large detail) ->
-    Stdlib.Error detail
-  | Stdlib.Ok [] -> Stdlib.Ok None
-  | Stdlib.Ok (target :: _) ->
-    if String.starts_with ~prefix:origin_branch_refs target then
-      let start = String.length origin_branch_refs in
-      Branch.of_string (String.sub target start (String.length target - start))
-      |> Result.map Option.some
-      |> Result.map_error (fun reason -> "the default branch of origin " ^ reason)
-    else Stdlib.Error (Printf.sprintf "origin/HEAD names %s, no branch of origin" target)
+  if not (Sys.file_exists (Filename.concat local_path ".git")) then Stdlib.Ok None
+  else
+    match
+      run_git_within ~timeout_sec ~cwd:local_path
+        [ "for-each-ref"; "--format=%(symref)"; origin_branch_refs ^ "HEAD" ]
+    with
+    | Stdlib.Error (Read_timed_out detail | Read_failed detail | Read_too_large detail) ->
+      Stdlib.Error detail
+    | Stdlib.Ok [] -> Stdlib.Ok None
+    | Stdlib.Ok (target :: _) ->
+      if String.starts_with ~prefix:origin_branch_refs target then
+        let start = String.length origin_branch_refs in
+        Branch.of_string (String.sub target start (String.length target - start))
+        |> Result.map Option.some
+        |> Result.map_error (fun reason -> "the default branch of origin " ^ reason)
+      else Stdlib.Error (Printf.sprintf "origin/HEAD names %s, no branch of origin" target)
 
 let default_branch_not_recorded = "the checkout records no default branch of origin"
 

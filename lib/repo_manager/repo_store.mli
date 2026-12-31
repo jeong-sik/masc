@@ -107,8 +107,8 @@ val record_default_branches :
 
 val refresh_default_branches : base_path:string -> (unit, string) result
 (** Reads the default branch from the folder of every repository and records
-    it. A folder that is gone, or in which git must not work ({!git_folder}),
-    says none. Where git failed, the reason is logged and the row stays. *)
+    it. A folder that is gone or holds no checkout, or in which git must not
+    work ({!git_folder}), says none. Where git failed, the reason is logged and the row stays. *)
 
 val default_branch_at : catalog -> string -> Branch.t option
 (** [default_branch_at catalog url] is the default branch of the repository at

@@ -1041,7 +1041,7 @@ let replace_host_key =
 
 let tenant =
   let doc =
-    "Optional operator/tenant slug for multi-tenant shared SSH hosts. Installs the shim and 0600 config under the remote user's $HOME without requiring root or sudo. The server uses them once the endpoint declares the tenant in runtime.toml. For an endpoint that declares none, the lines to add are printed at the end."
+    "Optional operator/tenant slug for multi-tenant shared SSH hosts. Installs the shim and 0600 config under the remote user's home folder without requiring root or sudo. The server uses them once the endpoint declares the tenant in runtime.toml. For an endpoint that declares none, the lines to add are printed at the end."
   in
   Arg.(value & opt (some string) None & info [ "tenant" ] ~docv:"TENANT" ~doc)
 ;;

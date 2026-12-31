@@ -717,7 +717,7 @@ wake = "now"
   - walk: 주인 Keeper 에 지금 모양의 메타가 없음, 주인의 프로필 설정이 틀림(`keeper_patch_walk_run.ml:45~54`, `:99`), walk 도구를 못 만듦(`:233~236`).
   - 리뷰: 판정 도구를 못 만듦(`:283~284`), 리뷰 글을 못 그림(`:285`), 리뷰 도구를 못 만듦(`:296`), 리뷰어가 없음(`:311~313`), walk 가 그 리뷰어를 이름하지 않음(`:328~330`), 리뷰어 호스트의 메타나 프로필이 위와 같음(`:104`).
   - 시간이 지나면 풀린다는 근거가 코드에 없다. 페르소나는 Keeper 메타와 프로필에서 읽고(`keeper_patch_walk_run.ml:45~54`), 리뷰 글은 프롬프트 파일에서 그린다(`:245~254`). 둘 다 운영자가 고친다.
-  - 메타가 없거나 이 바이너리가 풀지 못하는 것은 타입으로 안다(`lib/keeper/keeper_meta_store.mli:34~42`). 프로필의 오류는 모두 `Config InvalidConfig` 다(`lib/keeper/keeper_unified_turn_pre_dispatch.mli:17~20`, `lib/keeper/keeper_unified_turn_pre_dispatch.ml:29~32`).
+  - 메타가 없거나 이 바이너리가 풀지 못하는 것은 타입으로 안다(`lib/keeper/keeper_meta_store.mli:34~42`). 프로필도 파일을 못 읽은 것(`Read_error`)과 틀린 설정을 타입으로 안다(`lib/keeper/keeper_types_profile.mli:59~68`).
   - 「다시」로 두면 리뷰 설정이 깨진 동안 울릴 때마다 walk 단계의 모델 호출 값을 낸다.
   - 주인 권한을 정하지 못함(`Authorization_undecided`)과 실행 폴더를 못 만듦(`keeper_patch_walk_run.ml:195~213`)은 그대로 crashed 다. 권한 판정과 파일 시스템은 다시 하면 지날 수 있다.
   - 메타 파일을 읽다 난 오류도 그대로 crashed 다. 그 오류는 I/O 오류와 JSON 이 아닌 파일을 같은 글로 준다(`lib/keeper/keeper_meta_store.ml:266~268`, `:285~287`). 글을 읽어 가르지 않는다.
@@ -776,7 +776,7 @@ OCaml.
   - `review_end_of_result`(`:175~191`)는 `Window_full` 만 `Review_too_large Size_context_overflow` 로 옮긴다. `Model_stop _` 과 `Unfinished` 는 지금처럼 `Review_crashed` 다. 판정을 적고 빈 글로 턴을 끝낸 리뷰는 `Turn_ended` 라 판정대로다(`keeper_patch_walk_ending.ml:33~37`).
 - 설정 끝을 거절로 옮긴다.
   - 호스트를 못 세우는 까닭 `host_refusal`(`keeper_patch_walk_run.ml:27~31`)에 `Persona_unset of string` 을 더한다.
-  - `resolve_host` 는 메타를 `read_meta_presence`(`lib/keeper/keeper_meta_store.mli:203`)로 읽는다. `Meta_absent`, `Meta_not_current _`, 프로필의 오류는 `Persona_unset` 이다. `read_meta_presence` 의 `Error` 는 지금처럼 `Persona_unreadable` 이다.
+  - `resolve_host` 는 메타를 `read_meta_presence`(`lib/keeper/keeper_meta_store.mli:203`)로 읽는다. `Meta_absent`, `Meta_not_current _`, 틀린 프로필은 `Persona_unset` 이다. `read_meta_presence` 의 `Error` 와 프로필 파일을 못 읽은 `Read_error` 는 `Persona_unreadable` 이다. 프로필의 까닭은 `Keeper_unified_turn_pre_dispatch.profile_and_meta` 가 타입째 준다.
   - `walk_end_of_host_refusal`·`review_end_of_host_refusal`(`keeper_patch_walk_run.ml:97~105`)에서 `Persona_unset _` 은 `Walk_refused`·`Review_refused` 다. `Persona_unreadable _` 은 지금처럼 `Walk_crashed`·`Review_crashed` 다. `admitted_as_operator`(`:109~111`)와 `host_refusal_to_string`(`:114~118`)도 갈래를 받는다.
   - 위 「설정」의 나머지 자리도 `Walk_refused`·`Review_refused` 를 준다. 로그는 지금처럼 자리마다의 까닭을 적는다.
   - 인터페이스의 끝 목록(`keeper_patch_walk_run.mli:68~75`, `:107~113`)을 같이 고친다.
@@ -1093,7 +1093,7 @@ walk 가 정착해도 호스트를 깨우지 않는다. 호스트는 다음 호�
 - walk 가 늘 「다시」로 끝난다: 번호가 늘고 `Patch_walk_unanswered` 가 쌓인다. 운영자는 walk 의 주인 런타임을 고치거나 slot 표를 둔다. 그렇게 도는 끝과 울림 하나의 값이다.
   - 모델이 빈 답을 내거나, 읽지 못한 도구 사용이나 `StopToolUse`·`PauseTurn` 으로 멈춘다(C4b 의 `Unfinished`): walk 실행 하나다. 도구 없는 walk 는 모델 호출 하나다.
   - 리뷰어가 멈춘다(`Review_error`): walk 실행과 리뷰 실행 둘이다.
-  - walk 주인의 메타 파일을 읽다 오류가 난다: 모델을 부르지 않는다.
+  - walk 주인의 메타 파일이나 프로필 파일을 읽다 오류가 난다: 모델을 부르지 않는다.
   - walk 주인의 런타임 설정이 lane 앞에서 깨졌다: 모델을 부르지 않는다. 런타임 id 가 `runtime.toml` 에 없거나(`lib/keeper/keeper_turn_driver.ml:2907`, `:2915~2921`), 카탈로그 항목을 쓸 수 없거나(`:2908~2910`), lane 의 후보를 하나도 찾지 못한 경우다(`:2961~2968`).
   - 어느 것이든 울림마다 walk 영수증 하나(채점 글 사본)와 `Deferred` 한 줄이 남는다.
   - 마지막 둘을 `Walk_refused` 로 쉬게 하지 않는 까닭: 설정 탓인지 가를 타입이 없다. 글을 읽어 가르지 않는다.

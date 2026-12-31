@@ -1358,6 +1358,16 @@ let expect_profile_load_error ~base_path ~keeper_name ~kind ~failing_path =
     check string "failing path" failing_path error.failing_path;
     error
 
+(* What a turn of [keeper_name] reads before it builds its execution. *)
+let turn_profile ~base_path keeper_name =
+  match
+    Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String keeper_name; "trace_id", `String ("trace-" ^ keeper_name) ])
+  with
+  | Error detail -> failf "meta fixture: %s" detail
+  | Ok entry_meta ->
+    Masc.Keeper_unified_turn_pre_dispatch.turn_profile_and_meta ~base_path ~entry_meta
+
 let test_invalid_child_profile_fails_closed_before_dispatch () =
   with_profile_base @@ fun ~base_path ~config_dir:_ ~keepers_dir ->
   let keeper_path = Filename.concat keepers_dir "broken.toml" in
@@ -1371,11 +1381,7 @@ let test_invalid_child_profile_fails_closed_before_dispatch () =
       ~failing_path:keeper_path
   in
   check string "keeper path" keeper_path error.keeper_path;
-  match
-    Masc.Keeper_unified_turn_pre_dispatch.load_profile_defaults
-      ~base_path
-      ~keeper_name:"broken"
-  with
+  match turn_profile ~base_path "broken" with
   | Ok _ -> fail "invalid profile reached runtime execution construction"
   | Error
       (Agent_core.Error.Config
@@ -1463,11 +1469,7 @@ let test_unknown_deny_tool_refuses_load () =
    | Ok _ -> fail "snapshot admitted the unnamed deny entry"
    | Error captured ->
      check bool "snapshot preserves the refusal" true (captured = error));
-  (match
-     Masc.Keeper_unified_turn_pre_dispatch.load_profile_defaults
-       ~base_path
-       ~keeper_name:"denier"
-   with
+  (match turn_profile ~base_path "denier" with
    | Ok _ -> fail "unnamed deny entry reached runtime execution construction"
    | Error (Agent_core.Error.Config (Agent_core.Error.InvalidConfig { field; _ }))
      ->

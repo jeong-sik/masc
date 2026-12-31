@@ -46,6 +46,19 @@ let runtime_of (walk : Patchbay_walks.walk) =
       (Keeper_meta_contract.runtime_route_of_keeper_name walk.keeper)
 ;;
 
+(* A settings file that could not be read may be read by the next run. The
+   other refusals stand until somebody edits the file. *)
+let host_refusal_of_profile (refusal : Keeper_unified_turn_pre_dispatch.profile_refusal) =
+  match refusal with
+  | Profile_not_overlaid detail -> Persona_unset detail
+  | Profile_not_loaded error ->
+    let detail = Keeper_types_profile.keeper_toml_load_error_to_string error in
+    (match error.kind with
+     | Read_error -> Persona_unreadable detail
+     | Parse_error | Profile_error _ | Invalid_name | Invalid_file_name
+     | Declaration_not_found _ | Unknown_allow_tool _ | Unknown_deny_tool _ -> Persona_unset detail)
+;;
+
 (* The host as its own turns read it: the persisted meta with the profile
    laid over it. *)
 let resolve_host ~(config : Workspace.config) (walk : Patchbay_walks.walk) =
@@ -66,11 +79,11 @@ let resolve_host ~(config : Workspace.config) (walk : Patchbay_walks.walk) =
           Error (Persona_unset ("the Keeper's meta is not the current schema: " ^ detail))
         | Ok (Keeper_meta_store.Meta_present entry_meta) ->
           (match
-             Keeper_unified_turn_pre_dispatch.turn_profile_and_meta
+             Keeper_unified_turn_pre_dispatch.profile_and_meta
                ~base_path:config.Workspace.base_path
                ~entry_meta
            with
-           | Error error -> Error (Persona_unset (Agent_core.Error.to_string error))
+           | Error refusal -> Error (host_refusal_of_profile refusal)
            | Ok (profile_defaults, meta) ->
              let keeper_always_allow =
                match meta.Keeper_meta_contract.always_allow with

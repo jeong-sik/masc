@@ -79,9 +79,9 @@ val run :
     - a run its settings do not allow: [Walk_refused], which
       {!Patch_walk_laws.after_walk} decides as [Failed Runtime_refused]. The
       host is not an operator Keeper, has no runtime, has no meta this binary
-      reads or a profile that does not load; the walk names a [runtime] that
-      is not set up; the walk's tools could not be made; or every candidate of
-      the lane refused the walk
+      reads or a profile that is missing or wrong; the walk names a [runtime]
+      that is not set up; the walk's tools could not be made; or every
+      candidate of the lane refused the walk
       ({!Keeper_patch_walk_ending.of_failure}). An operator has to mend it;
     - an input too large for the model: [Walk_too_large], decided as
       [Failed (Input_too_large _)];
@@ -90,7 +90,8 @@ val run :
     - a stop the provider stated as final for this input: [Walk_stopped],
       decided as [Failed (Model_stopped _)];
     - every other ending: [Walk_crashed], decided as [Failed Walk_error]. The
-      same walk may end otherwise if it is run again.
+      same walk may end otherwise if it is run again. A host whose meta or
+      profile file could not be read ends here.
 
     A walk that names no reviewer ends there. One that names a reviewer and
     answered is reviewed in the same slot of [pool], and nothing of the draft

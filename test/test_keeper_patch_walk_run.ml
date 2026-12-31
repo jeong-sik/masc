@@ -461,7 +461,7 @@ let test_what_a_walk_opened_is_closed () =
            run (fun ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ ->
              Eio.Cancel.cancel cancel Exit;
              Eio.Fiber.check ();
-             Ok None))
+             Ok (Ending.Walk_text "late")))
        with
        | (_ : Run.finished) -> fail "the run was not cancelled"
        | exception Eio.Cancel.Cancelled _ -> ());
@@ -487,7 +487,7 @@ let test_a_looking_walk_leaves_the_other_slots () =
       let looks_on ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ =
         Eio.Promise.resolve set_looks ();
         Eio.Promise.await seen;
-        Ok (Some "found")
+        Ok (Ending.Walk_text "found")
       in
       Eio.Switch.run (fun sw ->
         let looking =
@@ -974,6 +974,86 @@ let test_what_a_reviewer_is_given () =
            || String_util.contains_substring system_prompt "DRAFT")))
 ;;
 
+(* ── Reading the host ─────────────────────────────────────────────── *)
+
+let host_runtime_toml =
+  {|
+[runtime]
+default = "main"
+
+[providers.test_provider]
+display-name = "Test Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+max-concurrent = 1
+
+[runtime.orders.main]
+steps = [{ service = "test_provider", model = "test-model" }]
+
+[runtime.services.test_provider.models.test-model]
+max-context = 8192
+tools-support = true
+|}
+;;
+
+let write_file path text =
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun out -> output_string out text)
+;;
+
+(* The host is read as a server reads it, from its meta and its settings file.
+   Only that file differs between the two readings: one is wrong until somebody
+   edits it, the other may be read by the next run. No model is called. *)
+let test_a_host_that_could_not_be_read_is_not_a_wrong_one () =
+  if Unix.geteuid () = 0 then skip ();
+  with_temp_dir "patch-walk-host-" (fun base_path ->
+    let runtime_path = Filename.concat base_path "runtime.toml" in
+    write_file runtime_path host_runtime_toml;
+    (match Runtime.init_default ~config_path:runtime_path with
+     | Ok () -> ()
+     | Error detail -> failf "runtime: %s" detail);
+    Masc_test_deps.with_workspace base_path (fun () ->
+      let config = Workspace.default_config base_path in
+      let settings =
+        Config_dir_resolver.keeper_toml_path_for_base_path ~base_path host_name
+      in
+      (match
+         Masc_test_deps.meta_of_json_fixture
+           (`Assoc [ "name", `String host_name; "trace_id", `String "trace-walk-host" ])
+       with
+       | Error detail -> failf "meta fixture: %s" detail
+       | Ok meta ->
+         (match Keeper_meta_store.replace_snapshot config meta with
+          | Ok () -> ()
+          | Error detail -> failf "meta: %s" detail));
+      let endings () =
+        Eio_main.run (fun _env ->
+          let pool = Run.For_testing.pool ~max_concurrent:1 in
+          let walked =
+            Run.run ~pool ~config ~patch_id ~run_id:"walk-host" (walk ()) ~memory:None ~reviewer:None
+              ~event:"EVENT TEXT" ~record_tool_call:ignore
+          in
+          let reviewed =
+            Run.review_connector_answer ~pool ~config ~patch_id
+              ~reviewer:{ Run.walk = { (checker ()) with keeper = host_name }; memory = None }
+              ~event:"EVENT TEXT" ~draft:"DRAFT" ~record_tool_call:ignore
+          in
+          outcome_label walked.Run.outcome, outcome_label reviewed.Run.outcome)
+      in
+      write_file settings "[keeper]\ninstructions = [\n";
+      check (pair string string) "settings that are wrong"
+        ("failed runtime_refused", "failed review_runtime_refused")
+        (endings ());
+      write_file settings "[keeper]\ninstructions = \"Answer the question.\"\n";
+      Unix.chmod settings 0o000;
+      Fun.protect
+        ~finally:(fun () -> Unix.chmod settings 0o644)
+        (fun () ->
+          check (pair string string) "settings that could not be read"
+            ("failed walk_error", "failed review_error")
+            (endings ()))))
+;;
+
 let () =
   run "keeper_patch_walk_run"
     [ ( "run"
@@ -1005,6 +1085,10 @@ let () =
         ; test_case "what a reviewer is given" `Quick test_what_a_reviewer_is_given
         ; test_case "a connector answer needs one pass" `Quick test_a_connector_answer_needs_one_pass
         ; test_case "a connector answer waits for a slot" `Quick test_a_connector_answer_waits_for_a_slot
+        ] )
+    ; ( "host"
+      , [ test_case "a host that could not be read is not a wrong one" `Quick
+            test_a_host_that_could_not_be_read_is_not_a_wrong_one
         ] )
     ]
 ;;

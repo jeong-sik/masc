@@ -15,7 +15,9 @@ authoritative destination first. With effect_committed, preserve completed \
 changes. Failure to get a reply does not show that nothing happened. \
 request_failure_kind, when present, says why the turn gave no answer: \
 no_visible_reply is a turn that ended without text, such as one that only \
-called tools. failure_kind is the kind of the operation's own failure.
+called tools. failure_kind is the kind of the operation's own failure. When \
+it is Delivery_failed, the turn had ended and its result could not be \
+delivered, so request_failure_kind does not show that the turn gave no answer.
 
 For a succeeded operation, completed_reply returns the original full assistant \
 reply for its exact outcome_ref, or an explicit unavailable reason. Do not \

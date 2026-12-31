@@ -24,7 +24,12 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: qt-drawn }
+          - { os: ubuntu-24.04, what: drawings-android }
+          - { os: macos-26, what: drawings-iphone }
+          - { os: ubuntu-24.04, what: drawings-rn }
+          - { os: ubuntu-24.04, what: drawings-flutter }
+          - { os: ubuntu-24.04, what: compose-touched }
+          - { os: ubuntu-24.04, what: whole-tests }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

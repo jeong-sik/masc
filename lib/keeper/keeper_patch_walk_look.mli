@@ -41,7 +41,11 @@ val look :
 
 (** The browser of one run of a walk. *)
 type session =
-  { browse : string -> (landing, failure) result
+  { ready : unit -> unit
+      (** Opens the task space before an address is asked for. One that does
+          not open is left to the log: the look opens it again, and says why
+          when it cannot. *)
+  ; browse : string -> (landing, failure) result
       (** Opens an address in a page of its own, waits until the page is at
           rest, reads it and closes it. Several may run at once. *)
   ; finish : unit -> unit
@@ -53,7 +57,7 @@ type session =
 val session :
   config:Workspace.config -> keeper:string -> space:string -> sites:Url_host.t list -> session
 (** A session in MASC's own browser, never in another one: its task space
-    [space] is opened by the first look, for the operator Keeper [keeper]. That
-    look takes over a space of this name that an earlier server left, so its
-    pages are closed too. Its pages ask for documents of [sites] and of no
+    [space] is opened by [ready] or by the first look, for the operator Keeper
+    [keeper]. A space of this name that an earlier server left is taken over
+    then, so its pages are closed too. Its pages ask for documents of [sites] and of no
     other host. *)

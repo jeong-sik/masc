@@ -97,11 +97,11 @@ let pool () =
     ~max_browsing:(Env_config_keeper.KeeperPatchWalks.browser_max_concurrent ())
 ;;
 
+let opens_pages (walk : Patchbay_walks.walk) = List.exists Laws.opens_sites walk.tools
+
 (* A walk that opens pages can go on for long, and a guest's answer waits for
    its review in the other slots. *)
-let slots pool (walk : Patchbay_walks.walk) =
-  if List.exists Laws.opens_sites walk.tools then pool.browsing else pool.answering
-;;
+let slots pool walk = if opens_pages walk then pool.browsing else pool.answering
 
 (* A run past the bound waits here; the slot is given back however the run
    ends, cancellation included. *)
@@ -257,7 +257,8 @@ let tool_context ~base_path ~(walk : Patchbay_walks.walk) ~browse ~record_tool_c
 
 (* The browser of a run that opens no pages. *)
 let no_browser =
-  { Look.browse = (fun (_ : string) -> Error (Look.No_browser "this run opens no pages"))
+  { Look.ready = (fun () -> ())
+  ; browse = (fun (_ : string) -> Error (Look.No_browser "this run opens no pages"))
   ; finish = (fun () -> ())
   }
 ;;
@@ -288,12 +289,32 @@ let finishing (session : Look.session) f =
     raise exn
 ;;
 
+(* The model takes a while to ask for its first page, and the browser to get
+   ready, so both begin together. What [f] raised waits for the browser, so
+   that what was opened is there to be closed. *)
+let beside_its_browser ~walk (session : Look.session) f =
+  if not (opens_pages walk)
+  then f ()
+  else (
+    match
+      Eio.Switch.run (fun sw ->
+        Eio.Fiber.fork ~sw session.ready;
+        match f () with
+        | ended -> Ok ended
+        | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+        | exception exn -> Error (exn, Printexc.get_raw_backtrace ()))
+    with
+    | Ok ended -> ended
+    | Error (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace)
+;;
+
 (* [host] came from [resolve_host], or from a test standing in for it, so it
    is a registered operator Keeper. *)
 let walk_on_host ~drive ~session ~base_path ~config_dir ~patch_id ~(walk : Patchbay_walks.walk)
     ~memory ~event ~record_tool_call host =
   let log = log_ending ~patch_id ~walk in
   finishing session @@ fun () ->
+  beside_its_browser ~walk session @@ fun () ->
   let context =
     tool_context ~base_path ~walk ~browse:session.Look.browse ~record_tool_call host
   in

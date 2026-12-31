@@ -14,6 +14,8 @@ export interface Edges {
   readonly stage: HTMLElement
   /** What of the stage is in sight. */
   readonly area: DOMRect
+  /** The page that it is on. */
+  readonly page: Element | null
   /** Nothing scrolls while the pointer is in here. */
   readonly calm: DOMRect
 }
@@ -25,7 +27,7 @@ export function sightOf(thing: Element): Omit<Edges, 'calm'> | null {
   const bounds = stage.getBoundingClientRect()
   const area = new DOMRect(bounds.left + stage.clientLeft, bounds.top + stage.clientTop,
     stage.clientWidth, stage.clientHeight)
-  return area.width && area.height ? { stage, area } : null
+  return area.width && area.height ? { stage, area, page: thing.closest('.db-sheet') } : null
 }
 
 /** Where an element was pressed near an edge, nothing scrolls until the pointer goes on from there. */
@@ -45,7 +47,7 @@ export interface Pull {
 }
 
 /** `follow` brings what is carried back under the pointer, whatever scrolled the page away from there. */
-export function openPull({ stage, area, calm }: Edges, { pointer, isAtEnd, follow }: {
+export function openPull({ stage, area, page, calm }: Edges, { pointer, isAtEnd, follow }: {
   pointer: () => Pointer
   /** Whether it can go no further on the page. `way` is 1 to the right and down, and -1 back. */
   isAtEnd: (axis: Axis, way: number) => boolean
@@ -56,14 +58,20 @@ export function openPull({ stage, area, calm }: Edges, { pointer, isAtEnd, follo
     const past = at - Math.max(start, Math.min(at, end))
     return past !== 0 && isAtEnd(axis, Math.sign(past)) ? 0 : past
   }
+  /** Whether the page goes on beyond that edge. */
+  const goesOn = (way: number) => {
+    const box = page?.getBoundingClientRect()
+    return box !== undefined && (way < 0 ? box.left < area.left - 1 : box.right > area.right + 1)
+  }
   const begin = () => {
     let last: number | undefined, x = 0, y = 0
     const step = (now: number) => {
       frame = null
       const { clientX, clientY } = pointer()
-      // Leave horizontal swiping between drafts to the person. A zoomed
-      // stage can pan both ways, without scrolling the surrounding page.
-      let vx = stage.hasAttribute('data-zoomed') ? beyond('x', clientX, calm.left, calm.right) : 0
+      // Leave horizontal swiping between drafts to the person. Where the
+      // stage goes every way, it goes on for as long as the page does.
+      let vx = stage.hasAttribute('data-free') ? beyond('x', clientX, calm.left, calm.right) : 0
+      if (vx && !goesOn(vx)) vx = 0
       let vy = beyond('y', clientY, calm.top, calm.bottom)
       // Sizes are whole CSS pixels but scroll offsets can be fractional.
       // A blocked axis must not stop slow movement along the other one.

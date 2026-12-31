@@ -21,10 +21,11 @@
   scrollbar-gutter: stable;
 }
 
-/* Use the browser's scrollbar when comparing drawings. In WebKit the
-   custom one can shift them as the editor opens. Its width must not
-   depend on panning, which itself depends on the available width. */
-.db-stage[data-comparing] {
+/* The drafts lie on a mat that goes on around them, and are moved every way.
+   Use the browser's scrollbar there. In WebKit the custom one can shift the
+   drafts as the editor opens. */
+.db-stage[data-free] {
+  overflow: auto;
   scrollbar-width: thin;
 }
 
@@ -33,12 +34,6 @@
   overflow-x: auto;
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
-}
-
-/* Zoomed beyond the available pane width: free 2D scrolling without snap interference. */
-.db-stage[data-zoomed] {
-  overflow: auto;
-  scroll-snap-type: none;
 }
 
 .db-stage:focus-visible {

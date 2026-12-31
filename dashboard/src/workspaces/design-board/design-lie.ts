@@ -12,6 +12,7 @@ export type Held =
 
 /** From this width on two drafts have room beside each other. */
 const ROOM_FOR_TWO = 720
+export const isWide = (width: number) => width >= ROOM_FOR_TWO
 /** A page that is nearly as wide as its pane is drawn up to its edges. */
 const NEARLY = 1.15
 
@@ -31,7 +32,7 @@ export function lyingWhile(lying: Lying, held: Held | null): Lying {
 
 /** As many drafts as fit at real size, but two where there is room for two: one alone has nothing beside it. */
 export function seatsFor(width: number, page: number, count: number): number {
-  return Math.max(1, Math.min(count, Math.max(width < ROOM_FOR_TWO ? 1 : 2, Math.floor(width / page))))
+  return Math.max(1, Math.min(count, Math.max(isWide(width) ? 2 : 1, Math.floor(width / page))))
 }
 
 /** The width of one place. Drafts beside each other touch; a draft alone has the whole width. */
@@ -47,22 +48,82 @@ export function groundFor(stage: number, across: number, hasPanel: boolean): { r
   return { hasSide, middle: hasSide ? Math.min(stage / 2, stage - PANEL - across / 2) : Math.max(stage, across) / 2 }
 }
 
+/** The places of the drafts, across. */
+export interface Row {
+  /** Where each of them begins. */
+  readonly lefts: readonly number[]
+  /** How wide each of them is. */
+  readonly slot: number
+  readonly width: number
+}
+
+/** The drafts that stand lie around the middle, and touch. The others follow at the right, from the edge of the stage on. */
+export function rowOf({ stage, middle, slot, seats, count }: {
+  readonly stage: number; readonly middle: number; readonly slot: number; readonly seats: number; readonly count: number
+}): Row {
+  const first = middle - (seats * slot) / 2
+  const edge = Math.max(stage, seats * slot)
+  const lefts = Array.from({ length: count }, (_, place) => (place < seats ? first + place * slot : edge + (place - seats) * slot))
+  return { lefts, slot, width: edge + (count - seats) * slot }
+}
+
+/** The place that lies at so many pixels from the beginning of the row, or the last one before. */
+export const placeAt = ({ lefts }: Row, across: number) => Math.max(0, lefts.filter(left => left <= across).length - 1)
+
+/** Where that same spot of a draft lies when the row is laid out anew. */
+export function spotIn(was: Row, now: Row, across: number): number {
+  const place = Math.min(placeAt(was, across), now.lefts.length - 1)
+  return now.lefts[place]! + (across - was.lefts[place]!) * (now.slot / was.slot)
+}
+
+/** The places that are in front of the person when that spot of the row is in the middle of a stage of this width: half of
+ *  what could be in sight of them is. */
+export const placesIn = ({ lefts, slot }: Row, across: number, stage: number): readonly number[] => lefts.flatMap((left, place) => {
+  const inSight = Math.min(left + slot, across + stage / 2) - Math.max(left, across - stage / 2)
+  return inSight >= Math.min(slot, stage) / 2 - 1 ? [place] : []
+})
+
 /** How large the pages are drawn: as their panes allow, or at so many screen pixels to one of the page. */
-export type ZoomMode = 'fit' | number
+export type Size = 'fit' | number
+/** What the person asks for. `whole` is as large as all of the drafts can be, each from its top to its end, in one view. */
+export type ZoomMode = Size | 'whole'
 
 /** The sizes that have a button. */
 const BUTTONS = [0.5, 1, 2]
-export const ZOOM_LEVELS: readonly ZoomMode[] = ['fit', ...BUTTONS]
+export const ZOOM_LEVELS: readonly ZoomMode[] = ['whole', 'fit', ...BUTTONS]
 /** A pinch stops anywhere up to here. */
 const NEAREST = 8
 /** The sizes that a key goes to. It goes as near as a pinch, and there is no room for so many buttons. */
 const STEPS = [...BUTTONS, 4, NEAREST]
 const ZOOM_EPSILON = 0.01
 
+/** However small the drafts are drawn, their clips lie apart, and with so many drafts that they would not all be in view, close
+ *  to each other. */
+const APART = 168
+const CLOSE = 128
+/** Under the end of a page there is room for the clip, so that nothing of the page stays behind it. */
+export const UNDER_THE_END = 88
+/** So much of the width the drafts take when all of them are in view. The rest is the mat around them. */
+const WHOLE = 0.92
+
+/** How wide the places of the drafts are when all of them lie in one row. */
+export const slotFor = (drawn: number, stage: number, count: number) =>
+  Math.max(drawn, CLOSE, Math.min(APART, (stage * WHOLE) / count))
+
 /** How large a page of this width is drawn: at real size, and smaller only when its pane is, unless zoomed explicitly. */
-export function scaleFor(pane: number, page: number, zoom: ZoomMode = 'fit'): number {
-  if (zoom !== 'fit') return zoom
+export function scaleFor(pane: number, page: number, size: Size = 'fit'): number {
+  if (size !== 'fit') return size
   return pane < page * NEARLY ? pane / page : 1
+}
+
+/** How large the pages are when all of them are in view. `head` is as high as what stands above them. A long one goes out of
+ *  sight, so that the drafts have half of the stage at least. */
+export function wholeFor({ width, height, head, page, tall, count, fitScale }: {
+  readonly width: number; readonly height: number; readonly head: number
+  readonly page: number; readonly tall: number; readonly count: number; readonly fitScale: number
+}): number {
+  const down = Math.max(height / 2, height - head - UNDER_THE_END)
+  return Math.min(fitScale, (width * WHOLE) / (page * count), down / tall)
 }
 
 /** When a revision opens, keep the entire drawing in view if it fits.
@@ -73,25 +134,28 @@ export function revisionScrollTop(current: number, start: number, drawing: numbe
   return Math.min(start, Math.max(first, current))
 }
 
-/** The next larger step. `fitScale` is how large the pages are when they fit. */
-export function zoomIn(current: ZoomMode, fitScale: number): ZoomMode {
-  const scale = current === 'fit' ? fitScale : current
+/** How large the pages are in the two sizes that depend on the stage. */
+export interface Scales { readonly fit: number; readonly whole: number }
+
+const drawnAt = (mode: ZoomMode, scales: Scales) => (typeof mode === 'number' ? mode : scales[mode])
+
+/** The next larger step. */
+export function zoomIn(current: ZoomMode, scales: Scales): ZoomMode {
+  const scale = drawnAt(current, scales)
   return STEPS.find(step => step > scale + ZOOM_EPSILON) ?? current
 }
 
-/** The next smaller step. */
-export function zoomOut(current: ZoomMode, fitScale: number): ZoomMode {
-  const scale = current === 'fit' ? fitScale : current
-  const smaller = STEPS.filter(step => step < scale - ZOOM_EPSILON)
-  return smaller.at(-1) ?? (fitScale < scale ? 'fit' : current)
+/** The next smaller step. The last one has all of the drafts in view. */
+export function zoomOut(current: ZoomMode, scales: Scales): ZoomMode {
+  const scale = drawnAt(current, scales)
+  const smaller = STEPS.filter(step => step < scale - ZOOM_EPSILON).at(-1)
+  if (scales.whole < scale - ZOOM_EPSILON && (smaller === undefined || scales.whole > smaller)) return 'whole'
+  return smaller ?? (scales.fit < scale ? 'fit' : current)
 }
 
-/** So many times as large, for a pinch. Smaller than what fits is only what a button made so, and a pinch leads out of there. */
-export function zoomBy(current: ZoomMode, by: number, fitScale: number): ZoomMode {
-  const scale = current === 'fit' ? fitScale : current
-  const next = Math.min(NEAREST, scale * by)
-  if (scale < fitScale) return Math.max(scale, next)
-  return next > fitScale ? next : 'fit'
+/** So many times as large, for a pinch. It ends where the drafts are half as large as when all of them are in view. */
+export function zoomBy(current: ZoomMode, by: number, scales: Scales): number {
+  return Math.max(scales.whole / 2, Math.min(NEAREST, drawnAt(current, scales) * by))
 }
 
 /** The part of a page that one window shows, in rows of the page, and how far the page is scrolled in it. */

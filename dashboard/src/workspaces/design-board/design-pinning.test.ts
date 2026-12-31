@@ -952,7 +952,7 @@ it('previews a pin locally, abandons a cancelled drag and shows what lies under 
   // A fractional horizontal limit mustn't prevent a slow vertical pan
   // that takes more than one frame to accumulate a whole pixel.
   width = 220
-  stage.dataset.zoomed = 'true'
+  stage.dataset.free = 'true'
   offset = 0
   fireEvent.pointerDown(pin, start)
   fireEvent.pointerMove(pin, { ...start, clientX: 500, clientY: 189 })
@@ -965,7 +965,7 @@ it('previews a pin locally, abandons a cancelled drag and shows what lies under 
   expect(frames.size).toBe(0)
   fireEvent.pointerCancel(pin, start)
   width = 400
-  delete stage.dataset.zoomed
+  delete stage.dataset.free
   offset = 0
   fireEvent.pointerDown(pin, start)
   fireEvent.pointerMove(pin, { ...start, clientY: 180 })

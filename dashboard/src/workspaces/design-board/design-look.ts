@@ -45,7 +45,7 @@ function Thumb({ shelf, sheet, index, stand, held }: {
   const { name, number } = sheet
   const picture = sheet.draft === null || sheet.shot === undefined ? undefined : received(shelf.picture(sheet.shot.picture))
   const touch = useTapOrStay(() => stand.bring(index), () => stand.look(index), stand.letGo)
-  const stands = stand.standing.includes(index)
+  const stands = stand.shown.includes(index)
   const thumb = useRef<HTMLButtonElement>(null)
   // On a phone a long row of them goes along with the swiping.
   useEffect(() => { if (stands) thumb.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [stands])
@@ -145,7 +145,19 @@ export function DesignAlone({ stand }: { stand: Stand }) {
 }
 
 export function zoomLabel(zoom: ZoomMode): string {
-  return zoom === 'fit' ? '맞춤' : `${Math.round(zoom * 100)}%`
+  switch (zoom) {
+    case 'whole': return '전체'
+    case 'fit': return '맞춤'
+    default: return `${Math.round(zoom * 100)}%`
+  }
+}
+
+function zoomTitle(level: ZoomMode): string {
+  switch (level) {
+    case 'whole': return '시안을 모두 한눈에 (Shift 1)'
+    case 'fit': return '화면 맞춤 (0)'
+    default: return `${zoomLabel(level)} 확대`
+  }
 }
 
 export function DesignZoom({ stand }: { stand: Stand }) {
@@ -157,7 +169,7 @@ export function DesignZoom({ stand }: { stand: Stand }) {
         return html`
           <button
             key=${String(level)} type="button" className="db-sign db-sign-text" aria-pressed=${stand.zoom === level}
-            aria-label=${`확대 ${label}`} title=${level === 'fit' ? '화면 맞춤 (0)' : `${label} 확대`}
+            aria-label=${`확대 ${label}`} title=${zoomTitle(level)}
             onClick=${() => stand.setZoom(level)}
           >${label}</button>`
       })}

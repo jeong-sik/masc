@@ -13,6 +13,13 @@ const { engines, dependencies } = JSON.parse(await readFile(join(here, 'package.
 const [, major, minor] = /^>=(\d+)\.(\d+)$/.exec(engines.node) ?? []
 if (major === undefined || minor === undefined) throw new Error(`the package names its Node.js as ${engines.node}`)
 
+/** Puts `mine` where the SDK has `theirs`, which it has once. */
+function swap(contents: string, theirs: string, mine: string): string {
+  const [before, after, more] = contents.split(theirs)
+  if (before === undefined || after === undefined || more !== undefined) throw new Error(`the SDK no longer has this once: ${theirs}`)
+  return before + mine + after
+}
+
 const { outputFiles: [output], metafile } = await build({
   absWorkingDir: here, entryPoints: ['./cli.ts'], outfile: target,
   bundle: true, platform: 'node', target: 'node22', write: false, metafile: true, legalComments: 'none',
@@ -40,10 +47,13 @@ const __filename = process.argv[1], require = process.getBuiltinModule('node:mod
       onResolve({ filter: /^\.\/(clipboard|snapshot-result)\.js$/ }, ({ path, importer }) => importer === theirs('page-model.ts') ? { path: ours(path === './clipboard.js' ? 'clipboard.ts' : 'refs.ts') } : null)
       // It waits here at its top for its own command line, which this file does
       // not have, and a bundle of this format cannot wait at its top.
-      onLoad({ filter: /\/src\/index\.ts$/ }, async ({ path }) => {
-        const contents = await readFile(path, 'utf8'), START = 'process.exitCode = await runMain();'
-        if (contents.split(START).length !== 2) throw new Error('the SDK starts its command line in another way now')
-        return { contents: contents.replace(START, 'throw new Error("the SDK is not a program here");'), loader: 'ts' }
+      onLoad({ filter: /\/src\/index\.ts$/ }, async ({ path }) => ({
+        contents: swap(await readFile(path, 'utf8'), 'process.exitCode = await runMain();', 'throw new Error("the SDK is not a program here");'), loader: 'ts' }))
+      // A selector that asks for text goes to the page whole (src/text-selector.ts).
+      onLoad({ filter: /\/src\/element-resolver\.ts$/ }, async ({ path }) => {
+        const PARSE = '  const text = parseTerminalCssText(trimmed);'
+        const read = swap(await readFile(path, 'utf8'), PARSE, `  if (readTextSelector(trimmed)) return { kind: "css", selector: trimmed, raw };\n${PARSE}`)
+        return { contents: `import { QUERY, readTextSelector } from ${JSON.stringify(ours('text-selector.ts'))};\n${swap(read, 'root.querySelectorAll(selector)', '${QUERY}(root, selector)')}`, loader: 'ts' }
       })
     },
   }],

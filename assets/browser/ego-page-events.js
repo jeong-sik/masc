@@ -124,9 +124,12 @@ function mascReplaceDocument(state, frame) {
 // the answer to its own request for ever, or never, so for that one the answer
 // is the end. It is for a document as well: from then on the document says how
 // far it is, and one from another site ends where this page is not told.
+// The script that a worker starts from is not a part of the page. Chromium
+// tells the page that it is asked for, without a document that loads it, and
+// tells how it ended to the worker alone.
 function mascPageRequests(state) {
   const answered = ['Document', 'XHR', 'Fetch'], parts = ['Stylesheet', 'Script', 'Image', 'Font', ...answered];
-  const rows = state.rows.filter(row => parts.includes(row.type));
+  const rows = state.rows.filter(row => parts.includes(row.type) && row.loader !== '');
   return {newest: rows[rows.length - 1], open: rows.filter(row => state.open.get(row.id) === row && !row.lost
     && !(answered.includes(row.type) && row.response !== undefined))};
 }

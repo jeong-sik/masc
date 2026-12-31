@@ -70,6 +70,8 @@ description: "Reads and operates web pages in a connected browser: lists tabs, r
   SDK가 순서대로 실행하고 마지막 snapshot을 돌려준다.
   화면을 보며 하는 일은 `[조작, waitForQuiet, screenshot]`으로 묶는다. 페이지가 멈출 때까지 기다렸다가
   찍은 그림이 같은 답에 붙고, 좌표 클릭의 영수증은 실제로 눌린 요소를 말한다.
+  글을 읽는 일은 `[goto, waitForQuiet, evaluate]`로 묶는다. `waitForQuiet`은 페이지가 준비되면 바로 넘어가고,
+  `waitForTimeout`은 준비된 뒤에도 정한 시간을 다 쉰다.
 - snapshot 범위와 selector는 [읽기와 관측 복구](references/observation.md)에, workflow의 메서드별 필드와 대기는
   [여러 동작을 workflow로](references/workflow.md)에 있다.
 

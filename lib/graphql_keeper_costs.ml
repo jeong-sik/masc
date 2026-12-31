@@ -306,15 +306,6 @@ let keeper_cost_row_typ =
           ~typ:(Schema.non_null keeper_cost_sample_counts_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) -> r.cost_samples)
-      ; Schema.field "totalInputTokens" ~typ:Schema.int ~args:Arg.[]
-          ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) ->
-            r.total_input_tokens)
-      ; Schema.field "totalOutputTokens" ~typ:Schema.int ~args:Arg.[]
-          ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) ->
-            r.total_output_tokens)
-      ; Schema.field "p50LatencyMs" ~typ:Schema.float ~args:Arg.[]
-          ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) ->
-            r.p50_latency_ms)
       ; Schema.field "p95LatencyMs" ~typ:Schema.float ~args:Arg.[]
           ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) ->
             r.p95_latency_ms)

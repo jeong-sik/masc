@@ -15,18 +15,14 @@ let test_keeper_costs_query () =
   let counts reported unreported unread : Keeper_cost_view.sample_counts =
     { reported; unreported; unread }
   in
-  let row ?total_input_tokens ?total_output_tokens ?cache_hit_pct ?p50_latency_ms
-      ?p95_latency_ms keeper_name ~total_cost_usd ~total_tokens ~cost_samples
-      ~tokens_samples ~sample_count : Keeper_cost_view.keeper_row =
+  let row ?cache_hit_pct ?p95_latency_ms keeper_name ~total_cost_usd ~total_tokens
+      ~cost_samples ~tokens_samples ~sample_count : Keeper_cost_view.keeper_row =
     { keeper_name
     ; total_cost_usd
     ; cost_samples
-    ; total_input_tokens
-    ; total_output_tokens
     ; total_tokens
     ; cache_hit_pct
     ; tokens_samples
-    ; p50_latency_ms
     ; p95_latency_ms
     ; sample_count
     ; metrics_read = Keeper_cost_view.Read { malformed_rows = 0; unread_turn_rows = 0 }
@@ -35,8 +31,7 @@ let test_keeper_costs_query () =
   let reader ~window_minutes : (Keeper_cost_view.t, string) result =
     Ok
       { Keeper_cost_view.keepers =
-          [ row ~total_input_tokens:180 ~total_output_tokens:120
-              ~cache_hit_pct:50.0 ~p50_latency_ms:110.5 ~p95_latency_ms:420.25
+          [ row ~cache_hit_pct:50.0 ~p95_latency_ms:420.25
               "alpha" ~total_cost_usd:(Some 1.5) ~total_tokens:(Some 300)
               ~cost_samples:(counts 2 1 1) ~tokens_samples:(counts 3 1 0)
               ~sample_count:4
@@ -51,7 +46,7 @@ let test_keeper_costs_query () =
   let query =
     "query Q($w: Int!) { keeperCosts(windowMinutes: $w) { windowMinutes \
      generatedAt keepers { keeperName sampleCount totalTokens totalCostUsd \
-     totalInputTokens totalOutputTokens p50LatencyMs p95LatencyMs cacheHitPct \
+     p95LatencyMs cacheHitPct \
      tokensSamples { reported unreported unread } costSamples { reported \
      unreported unread } } } }"
   in
@@ -84,12 +79,6 @@ let test_keeper_costs_query () =
     (alpha |> member "totalCostUsd" |> to_float);
   Alcotest.(check int) "a reported token sum" 300
     (alpha |> member "totalTokens" |> to_int);
-  Alcotest.(check int) "a reported input token sum" 180
-    (alpha |> member "totalInputTokens" |> to_int);
-  Alcotest.(check int) "a reported output token sum" 120
-    (alpha |> member "totalOutputTokens" |> to_int);
-  Alcotest.(check (float 0.0)) "a reported p50 latency" 110.5
-    (alpha |> member "p50LatencyMs" |> to_float);
   Alcotest.(check (float 0.0)) "a reported p95 latency" 420.25
     (alpha |> member "p95LatencyMs" |> to_float);
   Alcotest.(check (float 0.0)) "a reported cache hit pct" 50.0
@@ -108,12 +97,7 @@ let test_keeper_costs_query () =
       Alcotest.(check bool)
         (field ^ " no sample reported is null, not 0")
         true (beta |> member field = `Null))
-    [ "totalInputTokens"
-    ; "totalOutputTokens"
-    ; "p50LatencyMs"
-    ; "p95LatencyMs"
-    ; "cacheHitPct"
-    ];
+    [ "p95LatencyMs"; "cacheHitPct" ];
   Alcotest.check triple "a row of nulls counts them as unreported" (0, 2, 0)
     (counts_of beta "costSamples");
   let refusal = "window must be a whole number of minutes from 1 to 1440, got 0" in
@@ -138,12 +122,9 @@ let test_keeper_costs_filters_by_reads_keeper () =
     { keeper_name
     ; total_cost_usd = Some cost
     ; cost_samples = counts
-    ; total_input_tokens = Some 100
-    ; total_output_tokens = Some 50
     ; total_tokens = Some 150
     ; cache_hit_pct = None
     ; tokens_samples = counts
-    ; p50_latency_ms = None
     ; p95_latency_ms = None
     ; sample_count = 1
     ; metrics_read = Keeper_cost_view.Read { malformed_rows = 0; unread_turn_rows = 0 }

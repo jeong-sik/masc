@@ -305,12 +305,9 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
   { Keeper_cost_view.keeper_name
   ; total_cost_usd = cost.reported
   ; cost_samples = sample_counts cost
-  ; total_input_tokens = Option.map (fun (sum : Usage.tokens) -> sum.input) tokens.reported
-  ; total_output_tokens = Option.map (fun (sum : Usage.tokens) -> sum.output) tokens.reported
   ; total_tokens = Option.map (fun (sum : Usage.tokens) -> sum.total) tokens.reported
   ; cache_hit_pct
   ; tokens_samples = sample_counts tokens
-  ; p50_latency_ms = Option.map (fun (s : Measured_samples.summary) -> s.median) latency
   ; p95_latency_ms = Option.map (fun (s : Measured_samples.summary) -> s.tail) latency
   ; sample_count = !sample_count
   ; metrics_read
@@ -322,7 +319,7 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
     reads ({!Dated_jsonl_kept_days}): the first read of a file reads it
     whole, later reads fold only the rows it gained. The window counts the
     turn rows at or after its start in the day files from the day it starts
-    in to today: p50/p95 latency and the cost and token sums. Cost and
+    in to today: p95 latency and the cost and token sums. Cost and
     tokens are summed only over samples that reported them;
     [cost_samples] and [tokens_samples] say how many samples reported the
     value, gave [null], or could not be read. A sum is [None] when no sample

@@ -171,7 +171,7 @@ let named ~source path =
 let own_space = function
   | Browser_lane.Backend.Ego -> None
   | Browser_lane.Backend.Masc ->
-    Some (Browser_configuration.Profiled_space { name = "masc"; profile_id = "Default" })
+    Some (Browser_configuration.Profiled_space { name = "masc"; profile_id = Browser_lane.Backend.masc_profile })
 
 (* A table that is not there is written with the command, and with the Space
    of [own_space] where there is one. A table that is there keeps its values and changes only

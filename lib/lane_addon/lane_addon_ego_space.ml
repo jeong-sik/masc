@@ -214,21 +214,24 @@ let why_not_opened ~name why =
 
 (* The browser a Space of this name opens in. A name an installation here
    declares stays with its browser. A new one goes to the first source, in
-   [Browser_lane.Backend.all]'s order, with an installation of the operator's
-   that serves or may serve. With none, ego's refusal says what is missing. *)
-let browser_for ~name entries =
+   [Browser_lane.Backend.all]'s order, that can have the Profile asked for and
+   has an installation of the operator's that serves or may serve. With none,
+   ego's refusal says what is missing. *)
+let browser_for ~name ~profile entries =
   let first holds = List.find_opt (fun backend ->
-    List.exists (fun e -> serves backend e && holds e) entries) Browser_lane.Backend.all in
-  let declares e = match ego_space_of e with
+    List.exists (fun e -> serves backend e && holds backend e) entries) Browser_lane.Backend.all in
+  let declares (_ : Browser_lane.Backend.t) e = match ego_space_of e with
     | Some (Browser_configuration.Profiled_space declared) -> String.equal declared.name name
     | Some (Browser_configuration.Agent_space _ | Claim_operator_space _) | None -> false in
-  let the_operators_and_alive (e : Lane_addon_instance.entry) = not e.Lane_addon_instance.caller_opened
+  let can_open_it backend (e : Lane_addon_instance.entry) =
+    Option.fold profile ~none:true ~some:(Browser_lane.Backend.may_have_profile backend)
+    && not e.Lane_addon_instance.caller_opened
     && (match standing e with
         | Serving _ | Coming_up | Recovering _ -> true
         | Ended _ | Leaving | Removed -> false) in
   match first declares with
   | Some backend -> backend
-  | None -> Option.value (first the_operators_and_alive) ~default:Browser_lane.Backend.Ego
+  | None -> Option.value (first can_open_it) ~default:Browser_lane.Backend.Ego
 
 let open_ego_space ~replacing ~config ~access ~name ~profile =
   let refused detail = Error (Ego_space_not_started (Lane_addon_operation.Request_rejected detail)) in
@@ -272,7 +275,7 @@ let open_ego_space ~replacing ~config ~access ~name ~profile =
      installation the first attached and waits for the same start. *)
   let step () = Eio.Mutex.use_ro m.Lane_addon_instance.configuration_mutex (fun () ->
     let entries = Lane_addon_instance.entries m in
-    let backend = browser_for ~name entries in
+    let backend = browser_for ~name ~profile entries in
     let known = List.filter_map (fun (e : Lane_addon_instance.entry) ->
       if serves backend e then Some (known_ego ~access ~replacing e) else None) entries in
     let attach (source : Lane_addon_instance.entry) ~profile_id =

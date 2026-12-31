@@ -339,6 +339,20 @@ let a_space_opens_in_mascs_own_browser_first () =
         (Lane_addon_browser_service.browser_services ~config ~access:Lane_addon_sources.Operator_configuration) in
       check bool "on an installation of its own source" true (service.backend=B.Backend.Ego))
 
+(* masc's own browser has one Profile, so another one is a choice among the
+   sign-ins of ego lite, also while masc's own browser goes first. *)
+let another_profile_opens_in_ego_beside_mascs_own_browser () =
+  let theirs=opened_client 6 "Keeper space" in
+  run_opening ~opened:[{F.name="Keeper space";profile="Profile 1";client=theirs}] [one Ego [ego];one Masc [own]]
+    (fun ~config ~own:_ ~attached:_ ->
+      check_space_receipt ~config ~profile:"Profile 1" ~expected:theirs ~profile_id:"Profile 1"
+        ~source:"requested" ~already_open:false "Keeper space";
+      let service=List.find (fun (service:Lane_addon_browser_service.browser_service) -> service.caller_opened)
+        (Lane_addon_browser_service.browser_services ~config ~access:Lane_addon_sources.Operator_configuration) in
+      check bool "on an installation of ego lite" true (service.backend=B.Backend.Ego);
+      answers ~config theirs;
+      answers ~config own)
+
 (* A name is not one Keeper's: the runtime records that a caller opened an
    installation, not which one. *)
 let another_keeper_that_asks_for_the_name_shares_the_space () =
@@ -871,6 +885,8 @@ let () = run "browser backend routes" ["one worker per source",[
   "a caller opens an ego Space by name",[
   test_case "a Space opens once, is answered again, and stays in its Profile" `Slow a_caller_opens_its_own_space;
   test_case "a Space opens in masc's own browser first" `Slow a_space_opens_in_mascs_own_browser_first;
+  test_case "another Profile opens in ego lite beside masc's own browser" `Slow
+    another_profile_opens_in_ego_beside_mascs_own_browser;
   test_case "a Space that does not open leaves no installation" `Slow a_space_that_does_not_open_leaves_nothing;
   test_case "a caller with no Keeper opens nothing" `Slow a_caller_with_no_keeper_opens_nothing;
   test_case "another Keeper that asks for the name shares the Space" `Slow

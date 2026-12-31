@@ -551,7 +551,9 @@ printf '200\naudio/mpeg'
       let account_request = Runtime_account_access.Operator_call in
       cancel_partial "render" (fun () -> ignore (render "cancel render"));
       cancel_partial "probe" (fun () ->
-        ignore (Voice_bridge.probe_tts ~account_request ~message:"cancel probe" ()));
+        ignore
+          (Voice_bridge.probe_tts ~account_request ~settings:Voice_bridge.Operator_workspace
+             ~message:"cancel probe" ()));
       let say message =
         Voice_bridge.agent_speak ~clock ~account_request
           ~agent_id:"speaker" ~message ()

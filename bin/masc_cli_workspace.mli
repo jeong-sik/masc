@@ -18,9 +18,16 @@ val base_path_or_new : string Term.t
 val requested_base_path : string option Term.t
 (** [--base-path] as it was typed. *)
 
-val requested_workspace_published : unit Term.t
+type workspace_choice =
+  | Named_by_operator  (** By [--base-path] or as the recorded default. *)
+  | Current_directory_only
+      (** Only the current directory led to it: a folder that holds
+          [.masc/config], or no workspace at all. *)
+
+val requested_workspace_published : workspace_choice Term.t
 (** For a command that can run without a workspace: when one is found, the
-    process works in it. *)
+    process works in it. The answer says who chose the folder the command reads
+    its settings from. *)
 
 val selected_base_path : string option -> string option
 (** The root {!base_path_or_new} would answer for this [--base-path]. *)

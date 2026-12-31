@@ -475,7 +475,7 @@ type probe_attempt = Voice_probe.probe_attempt = {
   outcome : probe_outcome;
 }
 
-let probe_tts ~account_request ?(agent_id = "probe") ~message () =
+let probe_tts ~account_request ~settings ?(agent_id = "probe") ~message () =
   match Voice_config.load_detailed () with
   | Error error -> Error (Voice_config.load_error_to_string error)
   | Ok config ->
@@ -524,6 +524,9 @@ let probe_tts ~account_request ?(agent_id = "probe") ~message () =
                 if not endpoint.Voice_config.enabled
                 then Skipped "disabled in the configuration"
                 else
+                  match Voice_probe.admit_endpoint settings endpoint with
+                  | Error reason -> Refused reason
+                  | Ok () ->
                   match Voice_runtime_overlay.speaker_of_endpoint endpoint with
                   | Voice_runtime_overlay.Does_not_speak ->
                     Skipped "this endpoint kind does not synthesize"

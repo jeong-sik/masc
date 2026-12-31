@@ -140,8 +140,17 @@ val probe_attempt_json : probe_attempt -> Yojson.Safe.t
     recorded answer can be replayed without a network. *)
 val catalogue_voices_of_json : Yojson.Safe.t -> (catalogue_voice list, string) result
 
+(** Where the voice settings that a probe reads came from. *)
+type settings_source =
+  | Operator_workspace  (** A workspace the operator chose. *)
+  | Unnamed_folder
+      (** The current directory, which nobody named as a workspace. An endpoint
+          there that sets [command], or that sends a key of this host, is
+          [Refused] before anything runs or is sent. *)
+
 val probe_tts
   :  account_request:Runtime_account_access.request
+  -> settings:settings_source
   -> ?agent_id:string
   -> message:string
   -> unit
@@ -183,6 +192,7 @@ val transcript_of_stt_json : Yojson.Safe.t -> (string, string) result
 
 val probe_stt
   :  account_request:Runtime_account_access.request
+  -> settings:settings_source
   -> audio_file:string
   -> unit
   -> (probe_attempt list, string) result

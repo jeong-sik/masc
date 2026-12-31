@@ -1,6 +1,6 @@
 (** Whether an address is a public global unicast destination, by the IANA
-    IPv4 and IPv6 special-purpose address registries (RFC 6890), on another
-    computer. The egress proxy and [Outbound_address] both refuse every other
+    IPv4 and IPv6 special-purpose address registries (RFC 6890), beyond this
+    computer and its IPv6 networks. The egress proxy and [Outbound_address] both refuse every other
     address. *)
 
 type refusal =
@@ -18,6 +18,8 @@ type refusal =
           every address outside global unicast [2000::/3], and inside it
           [2001::/23], [2001:db8::/32], 6to4 [2002::/16] and [3fff::/20]. *)
   | This_computer  (** On one of this computer's network interfaces. *)
+  | Attached_network
+      (** In the IPv6 prefix of one of this computer's network interfaces. *)
   | Own_addresses_unread of string
       (** The system did not say which addresses this computer has. The detail
           is for display. *)
@@ -33,7 +35,7 @@ val ip_refusal : Ipaddr.t -> refusal option
     carry. Reads this computer's addresses each time. *)
 
 val refusal_given :
-  own:(unit -> (Ipaddr.t list, string) result) -> Ipaddr.t -> refusal option
+  own:(unit -> (Own_addresses.t list, string) result) -> Ipaddr.t -> refusal option
 (** {!ip_refusal} with the reading of this computer's addresses given. It is
     read only for an address that no special-purpose range refuses. *)
 

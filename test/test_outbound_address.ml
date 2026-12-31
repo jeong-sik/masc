@@ -88,7 +88,15 @@ let test_own_addresses_are_refused () =
     Public_address.refusal_given ~own:(fun () -> own) (ip raw)
     |> Option.map Public_address.refusal_to_string
   in
-  let own = Ok [ ip "8.8.8.8"; ip "2606:4700:4700::1111" ] in
+  let own =
+    Ok
+      [ Own_addresses.V4 (Ipaddr.V4.of_string_exn "8.8.8.8")
+      ; Own_addresses.V6
+          { address = Ipaddr.V6.of_string_exn "2606:4700:4700::1111"
+          ; network = Ipaddr.V6.Prefix.of_string_exn "2606:4700:4700::/64"
+          }
+      ]
+  in
   List.iter
     (fun (raw, expected) -> check (option string) raw expected (refusal own raw))
     [ "8.8.8.8", Some "address of this computer"
@@ -96,7 +104,8 @@ let test_own_addresses_are_refused () =
     ; "64:ff9b::808:808", Some "address of this computer"
     ; "2606:4700:4700:0:0:0:0:1111", Some "address of this computer"
     ; "8.8.4.4", None
-    ; "2606:4700:4700::1001", None
+    ; "2606:4700:4700::1001", Some "address on a network this computer is attached to"
+    ; "2606:4700:4700:1::1111", None
     ; "10.0.0.1", Some "private-network address"
     ];
   check (option string) "addresses unread"
@@ -109,7 +118,11 @@ let test_own_addresses_are_read () =
   | Error detail -> fail detail
   | Ok own ->
     check bool "IPv4 loopback" true
-      (List.exists (fun found -> Ipaddr.compare found (ip "127.0.0.1") = 0) own)
+      (List.exists
+         (function
+           | Own_addresses.V4 v4 -> Ipaddr.V4.compare v4 Ipaddr.V4.localhost = 0
+           | Own_addresses.V6 _ -> false)
+         own)
 ;;
 
 (* The pin is what keeps curl on the admitted addresses: every spelling of

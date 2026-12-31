@@ -7,6 +7,7 @@ type refusal =
   | Multicast
   | Reserved
   | This_computer
+  | Attached_network
   | Own_addresses_unread of string
 
 let refusal_to_string = function
@@ -18,6 +19,7 @@ let refusal_to_string = function
   | Multicast -> "multicast address"
   | Reserved -> "reserved address"
   | This_computer -> "address of this computer"
+  | Attached_network -> "address on a network this computer is attached to"
   | Own_addresses_unread detail ->
       "the addresses of this computer could not be read: " ^ detail
 
@@ -96,6 +98,27 @@ let v6_refusal v6 =
   then Some Reserved
   else None
 
+(* Another device on the same network has a private address in IPv4, which its
+   range refuses. In IPv6 it usually has a global one, so the network is
+   compared too. Public IPv4 neighbours are other people's servers at a hosting
+   provider and stay admitted. *)
+let own_refusal own destination =
+  let is_own = function
+    | Own_addresses.V4 v4 -> Ipaddr.compare (Ipaddr.V4 v4) destination = 0
+    | Own_addresses.V6 { address; network = _ } ->
+        Ipaddr.compare (Ipaddr.V6 address) destination = 0
+  in
+  let is_attached = function
+    | Own_addresses.V4 _ -> false
+    | Own_addresses.V6 { address = _; network } -> (
+        match destination with
+        | Ipaddr.V4 _ -> false
+        | Ipaddr.V6 v6 -> Ipaddr.V6.Prefix.mem v6 network)
+  in
+  if List.exists is_own own then Some This_computer
+  else if List.exists is_attached own then Some Attached_network
+  else None
+
 let refusal_given ~own ip =
   let destination = destination ip in
   let by_range =
@@ -108,10 +131,7 @@ let refusal_given ~own ip =
   | None -> (
       match own () with
       | Error detail -> Some (Own_addresses_unread detail)
-      | Ok own ->
-          if List.exists (fun ip -> Ipaddr.compare ip destination = 0) own then
-            Some This_computer
-          else None)
+      | Ok own -> own_refusal own destination)
 
 let ip_refusal ip = refusal_given ~own:Own_addresses.read ip
 

@@ -5,7 +5,7 @@
  */
 
 import { onlySource, type SceneFlow } from '../scene'
-import { mostCarried } from '../kit/garland'
+import { carriedBy, mostCarried } from '../kit/garland'
 import type { Measure } from '../kit/words'
 import { roomForName } from './fonts'
 import { clamp, homesOf, reachesOf, runs, sum, type Reach } from './people'
@@ -50,10 +50,11 @@ export interface Vault {
  * through any. */
 export const busiestOf = (flows: readonly SceneFlow[]): number => flows.every((f) => f.delivered === 0) ? 0 : mostCarried(flows)
 
-/** Area is deliveries. A flow of which nobody knows the count is a small moon. */
-export function radiusOf(flow: Pick<SceneFlow, 'delivered'>, r: number, busiest: number): number {
+/** Area is deliveries, as many as could be read. A flow of which nothing could be read is a small moon. */
+export function radiusOf(flow: Pick<SceneFlow, 'delivered' | 'receivers'>, r: number, busiest: number): number {
   if (busiest === 0) return NEW_MOON
-  return Math.max(flow.delivered === 0 ? LEAST_R + 6 : LEAST_R, flow.delivered === null ? r * 0.2 : r * Math.sqrt(flow.delivered / busiest))
+  const carried = carriedBy(flow)
+  return Math.max(flow.delivered === 0 ? LEAST_R + 6 : LEAST_R, flow.delivered === null && carried === 0 ? r * 0.2 : r * Math.sqrt(carried / busiest))
 }
 
 /** The width of a run of wax. */
@@ -96,7 +97,8 @@ export interface VaultWish {
 }
 
 export function vaultOf({ flows, onFloor, sleepers, left, right, r: most, seat }: VaultWish, measure: Measure): Vault {
-  const busiest = busiestOf(flows), known = [...flows].sort((a, b) => (b.delivered ?? -1) - (a.delivered ?? -1)), brought = known.filter((f) => f.delivered !== 0)
+  // The busiest comes first and always hangs, so those that hang are measured by the same flow as all of them.
+  const busiest = busiestOf(flows), known = [...flows].sort((a, b) => carriedBy(b) - carriedBy(a)), brought = known.filter((f) => f.delivered !== 0)
   const feedsFloor = (f: SceneFlow) => reachesOf(f).some((r) => runs(r) && onFloor.has(r.keeper))
   let up = brought.filter((f) => (f.delivered ?? busiest) >= busiest * LEAST_SHARE || feedsFloor(f)).slice(0, MOST_MOONS)
   // On a quiet day the others hang there too, dark, and nothing is left to look for elsewhere.

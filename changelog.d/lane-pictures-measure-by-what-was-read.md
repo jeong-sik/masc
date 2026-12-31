@@ -6,4 +6,5 @@
   from is sized by that too, so it is no longer the smallest one when a single
   receiver could not be read.
 - On such a day the wax in 촛불 could be wider than the whole hall. It is
-  measured the same way now.
+  measured the same way now, and a moon is as large as what could be read of
+  its flow, so no wax is wider than the moon it runs from.

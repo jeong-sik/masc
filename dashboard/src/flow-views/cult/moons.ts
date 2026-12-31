@@ -14,7 +14,9 @@ export interface Moon {
   /** `vault` hangs upstairs and bleeds. The others are those of the crypt. */
   readonly as: 'vault' | 'named' | 'listed' | 'bead'
   /** Null for a flow that brought nothing, and for one whose count nobody knows: `unknown` tells them apart. */
-  readonly number: { readonly text: string; readonly size: number; readonly y: number } | null
+  readonly number: { readonly text: string; readonly size: number } | null
+  /** The height of that number, or of the word in its place. */
+  readonly countY: number
   readonly unknown: boolean
   readonly name: (FittedLines & { readonly inside: boolean; readonly x: number; readonly top: number; readonly align: 'middle' | 'left' }) | null
   readonly source: { readonly text: string; readonly y: number; readonly size: number } | null
@@ -67,7 +69,7 @@ export function moonsOf(hall: Hall, flows: readonly SceneFlow[], measure: Measur
       const from = large && whole ? onlySource(flow)?.title ?? null : null, sourceSize = Math.max(12.5, r * 0.125)
       return [{
         flow, x, y, r, as: 'vault', unknown,
-        number: number === null ? null : { ...number, y: whole ? y - r * (held.lines.length > 1 ? 0.2 : 0.14) : y },
+        number, countY: whole ? y - r * (held.lines.length > 1 ? 0.2 : 0.14) : y,
         name: { ...title, inside: whole, x, top: nameTop, align: 'middle' },
         source: from === null || measure(from, fontAt('small')(sourceSize)) > core * 1.3 ? null : { text: from, y: y - core * 0.72, size: sourceSize },
       }]
@@ -76,7 +78,7 @@ export function moonsOf(hall: Hall, flows: readonly SceneFlow[], measure: Measur
     const highest = sky + titled + head + r + 6, deepest = Math.max(highest, floorOfVault - r - 6)
     const own = hung.find((m) => m.x === x), y = Math.min(deepest, highest + (own === undefined ? 0 : levelOf(own)) * Math.max(44, 2 * r + 18))
     const number = numberIn(flow, r * 1.75, Math.max(14, r * 0.95))
-    return [{ flow, x, y, r, as: 'vault', unknown, number: number === null ? null : { ...number, size: Math.max(12, number.size), y }, name: { ...held, inside: false, x, top: y - r - 5 - head, align: 'middle' }, source: null }]
+    return [{ flow, x, y, r, as: 'vault', unknown, number: number === null ? null : { ...number, size: Math.max(12, number.size) }, countY: y, name: { ...held, inside: false, x, top: y - r - 5 - head, align: 'middle' }, source: null }]
   })
 
   const down = (crypt?.moons ?? []).flatMap(({ flow: id, x, y, w, as }): Moon[] => {
@@ -85,10 +87,10 @@ export function moonsOf(hall: Hall, flows: readonly SceneFlow[], measure: Measur
     const unknown = flow.delivered === null
     if (as === 'named') {
       const held = fitLines(flow.name, w - 2, { from: 13, to: 12 }, 2, fontAt('small'), measure), number = numberIn(flow, 24, 16)
-      return [{ flow, x, y, r: 14.5, as, unknown, number: number === null ? null : { ...number, size: Math.max(12, number.size), y }, name: { ...held, inside: false, x, top: y + 23, align: 'middle' }, source: null }]
+      return [{ flow, x, y, r: 14.5, as, unknown, number: number === null ? null : { ...number, size: Math.max(12, number.size) }, countY: y, name: { ...held, inside: false, x, top: y + 23, align: 'middle' }, source: null }]
     }
     const r = as === 'bead' ? 11 : 7
-    return [{ flow, x: as === 'bead' ? x : x + 7, y, r, as, unknown, number: null, name: as === 'bead' ? null : { ...fitLines(flow.name, w - 20, { from: 13, to: 12 }, 1, fontAt('small'), measure), inside: false, x: x + 20, top: y - 7.5, align: 'left' }, source: null }]
+    return [{ flow, x: as === 'bead' ? x : x + 7, y, r, as, unknown, number: null, countY: y, name: as === 'bead' ? null : { ...fitLines(flow.name, w - 20, { from: 13, to: 12 }, 1, fontAt('small'), measure), inside: false, x: x + 20, top: y - 7.5, align: 'left' }, source: null }]
   })
   return [...up, ...down]
 }

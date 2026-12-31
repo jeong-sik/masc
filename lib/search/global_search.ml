@@ -41,6 +41,7 @@ type degraded_reason =
   | Reason_truncated
   | Reason_file_cap_reached
   | Reason_byte_cap_reached
+  | Reason_file_truncated
   | Reason_timeout
   | Reason_store_unavailable
   | Reason_partial_checkout_read
@@ -52,6 +53,7 @@ let degraded_reason_name = function
   | Reason_truncated -> "TRUNCATED"
   | Reason_file_cap_reached -> "FILE_CAP_REACHED"
   | Reason_byte_cap_reached -> "BYTE_CAP_REACHED"
+  | Reason_file_truncated -> "FILE_TRUNCATED"
   | Reason_timeout -> "TIMEOUT"
   | Reason_store_unavailable -> "STORE_UNAVAILABLE"
   | Reason_partial_checkout_read -> "PARTIAL_CHECKOUT_READ"
@@ -866,8 +868,19 @@ let exact_path_kind_safe ~follow path =
 ;;
 
 let is_git_checkout_dir path =
-  match exact_path_kind_safe ~follow:false (Filename.concat path ".git") with
-  | Ok (Fs_compat.Exact_kind (Unix.S_DIR | Unix.S_REG)) -> true
+  let dot_git = Filename.concat path ".git" in
+  match exact_path_kind_safe ~follow:false dot_git with
+  | Ok (Fs_compat.Exact_kind Unix.S_REG) -> true
+  | Ok (Fs_compat.Exact_kind Unix.S_DIR) ->
+    (match exact_path_kind_safe ~follow:false (Filename.concat dot_git "HEAD") with
+     | Ok (Fs_compat.Exact_kind Unix.S_REG) -> true
+     | Ok
+         ( Fs_compat.Exact_kind
+             Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK)
+         | Fs_compat.Exact_missing
+         | Fs_compat.Exact_unknown )
+     | Error _ ->
+       false)
   | Ok
       ( Fs_compat.Exact_kind
           Unix.(S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK)
@@ -1016,31 +1029,95 @@ let discover_host_fs_inventory ~reader =
 (* Bounded host-checkout file & Ide_memo scanning                            *)
 (* ------------------------------------------------------------------------- *)
 
-(* Matches the confidential path component denylist in
-   [Server_routes_http_routes_workspace.component_is_confidential]. *)
-let is_confidential_component name =
-  let lower = String.lowercase_ascii name in
-  String.equal lower ".git"
-  || String_util.starts_with_ci ~prefix:Common.masc_dirname name
-  || String_util.starts_with_ci ~prefix:".env" name
-  || String.equal lower ".ssh"
-  || String_util.contains_substring_ci name "credentials"
+(* Raw row caps passed to [Repo_git.grep_at_bounded] per checkout.
+   - For [FILES], [git_grep_scan_matches] leaves headroom above
+     [max_limit_per_bucket] (50) so filtering confidential paths, multi-token
+     AND clauses, and per-file caps does not starve genuine hits.
+   - For [MEMOS], [git_memo_grep_max_matches] bounds candidate-file discovery
+     for ["masc("] lines before [Ide_memo.scan_content] parses each candidate. *)
+let git_grep_scan_matches = 1_000
+let git_memo_grep_max_matches = 2_000
+
+let choose_anchor_token query =
+  match String_util.query_tokens query with
+  | [] -> query
+  | first :: rest ->
+    List.fold_left
+      (fun best tok ->
+        if String.length tok > String.length best then tok else best)
+      first rest
 ;;
 
-(* Matches [Server_routes_http_routes_workspace.tree_noise_dirs]. *)
-let is_noise_dir = function
-  | "node_modules"
-  | "_build"
-  | ".obsidian"
-  | "__pycache__"
-  | ".worktrees"
-  | ".cache"
-  | ".tmp"
-  | "dist"
-  | "build" ->
-    true
-  | _ -> false
+let root_prefix_of root =
+  if String.equal root "/"
+  then "/"
+  else if String.ends_with ~suffix:"/" root
+  then root
+  else root ^ "/"
 ;;
+
+(* Vet a checkout-relative path before surfacing it or opening its contents.
+   Rejects empty/absolute/backslash/NUL/traversal paths, confidential path
+   components (both lexical and post-realpath), symlinks, deleted tracked
+   paths, non-regular entries, and directory symlink escapes outside [root]. *)
+let vet_checkout_relative_path ~root ~root_prefix rel_path =
+  if
+    String.equal rel_path ""
+    || Char.equal rel_path.[0] '/'
+    || String.contains rel_path '\x00'
+    || String.contains rel_path '\\'
+  then None
+  else (
+    let segments = String.split_on_char '/' rel_path in
+    let bad_segment seg =
+      String.equal seg ""
+      || String.equal seg "."
+      || String.equal seg ".."
+      || Workspace_confidential_path.component_is_confidential seg
+    in
+    if List.exists bad_segment segments
+    then None
+    else (
+      let abs_path = Filename.concat root rel_path in
+      match exact_path_kind_safe ~follow:false abs_path with
+      | Ok (Fs_compat.Exact_kind Unix.S_REG) ->
+        (match Fs_compat.realpath abs_path with
+         | resolved ->
+           if not (String.starts_with ~prefix:root_prefix resolved)
+           then None
+           else (
+             let pfx_len = String.length root_prefix in
+             let resolved_rel =
+               String.sub resolved pfx_len (String.length resolved - pfx_len)
+             in
+             if Workspace_confidential_path.path_has_confidential_component resolved_rel
+             then None
+             else Some resolved)
+         | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+         | exception (Unix.Unix_error _ | Sys_error _ | Invalid_argument _) -> None)
+      | Ok
+          ( Fs_compat.Exact_kind
+              Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK)
+          | Fs_compat.Exact_missing
+          | Fs_compat.Exact_unknown )
+      | Error _ ->
+        None))
+;;
+
+let fair_share ~remaining ~remaining_checkouts =
+  if remaining <= 0
+  then 0
+  else if remaining_checkouts <= 1
+  then remaining
+  else max 1 (remaining / remaining_checkouts)
+;;
+
+type checkout_budget =
+  { cb_deadline : float
+  ; cb_file_limit : int
+  ; cb_byte_limit : int
+  ; cb_dir_entry_limit : int
+  }
 
 let read_fd_bounded ~max_bytes fd =
   let cap = max 0 max_bytes in
@@ -1112,6 +1189,7 @@ let scan_content_lines ~query ~max_hits ~on_hit content =
 ;;
 
 exception Stop_host_scan
+exception Stop_checkout_scan
 
 type host_scan_mode =
   | Scan_files
@@ -1190,14 +1268,32 @@ let search_host_checkouts ~mode ~inventory ~limits ~query ~limit ~now ~deadline 
        let dir_entries_scanned = ref 0 in
        let file_cap_reached = ref false in
        let byte_cap_reached = ref false in
+       let single_file_truncated_count = ref 0 in
        let timed_out = ref false in
        let read_error_count = ref 0 in
        let searched_roots = ref 0 in
-       let check_deadline () =
-         if now () >= deadline
+       let check_checkout_deadline cb_deadline =
+         let t = now () in
+         if t >= deadline
          then (
            timed_out := true;
            raise Stop_host_scan)
+         else if t >= cb_deadline
+         then (
+           timed_out := true;
+           raise Stop_checkout_scan)
+       in
+       let remaining_checkout_timeout cb_deadline =
+         let t = now () in
+         if t >= deadline
+         then (
+           timed_out := true;
+           raise Stop_host_scan)
+         else if t >= cb_deadline
+         then (
+           timed_out := true;
+           raise Stop_checkout_scan)
+         else Float.max 0.05 (cb_deadline -. t)
        in
        let emit_hit hit =
          if !hit_count >= limit
@@ -1208,50 +1304,63 @@ let search_host_checkouts ~mode ~inventory ~limits ~query ~limit ~now ~deadline 
            hits_rev := hit :: !hits_rev;
            incr hit_count)
        in
-       let scan_regular_file (checkout : host_checkout) ~rel_path ~abs_path =
+       let scan_regular_file ~emit_path_hits (checkout : host_checkout)
+           (budget : checkout_budget) ~rel_path ~abs_path
+         =
          Eio_guard.fair_yield ();
-         check_deadline ();
-         if !files_scanned >= limits.max_files_scanned
+         check_checkout_deadline budget.cb_deadline;
+         if !files_scanned >= budget.cb_file_limit
          then (
            file_cap_reached := true;
-           raise Stop_host_scan);
-         if !bytes_scanned >= limits.max_total_bytes_scanned
+           raise Stop_checkout_scan);
+         if !bytes_scanned >= budget.cb_byte_limit
          then (
            byte_cap_reached := true;
-           raise Stop_host_scan);
+           raise Stop_checkout_scan);
          incr files_scanned;
-         let path_matched =
-           match mode with
-           | Scan_files -> String_util.contains_all_query_terms_ci rel_path query
-           | Scan_memos -> false
-         in
-         if path_matched
-         then
-           emit_hit
-             (Hit_file
-                { fl_repository_id = checkout.hc_repo_id
-                ; fl_repository_name = checkout.hc_repo_name
-                ; fl_path = rel_path
-                ; fl_line = None
-                ; fl_snippet = clip_text rel_path
-                ; fl_match_kind = Match_path
-                });
-         let remaining_bytes = limits.max_total_bytes_scanned - !bytes_scanned in
+         if emit_path_hits
+         then (
+           let path_matched =
+             match mode with
+             | Scan_files -> String_util.contains_all_query_terms_ci rel_path query
+             | Scan_memos -> false
+           in
+           if path_matched
+           then
+             emit_hit
+               (Hit_file
+                  { fl_repository_id = checkout.hc_repo_id
+                  ; fl_repository_name = checkout.hc_repo_name
+                  ; fl_path = rel_path
+                  ; fl_line = None
+                  ; fl_snippet = clip_text rel_path
+                  ; fl_match_kind = Match_path
+                  }));
+         let remaining_bytes = budget.cb_byte_limit - !bytes_scanned in
          if remaining_bytes <= 0
          then (
            byte_cap_reached := true;
-           raise Stop_host_scan);
+           raise Stop_checkout_scan);
          let read_cap = min limits.max_single_file_bytes remaining_bytes in
+         let counted_file_truncated = ref false in
+         let mark_file_truncated () =
+           if not !counted_file_truncated
+           then (
+             counted_file_truncated := true;
+             incr single_file_truncated_count)
+         in
          match read_regular_file_bounded ~max_bytes:read_cap abs_path with
          | Ok None -> ()
          | Error _ -> incr read_error_count
          | Ok (Some (content, next_is_newline, file_truncated)) ->
            bytes_scanned := !bytes_scanned + String.length content;
            let binary = is_binary_content content in
-           if
-             (file_truncated && not binary)
-             || (file_truncated && !bytes_scanned >= limits.max_total_bytes_scanned)
-           then byte_cap_reached := true;
+           if file_truncated
+           then (
+             if !bytes_scanned >= budget.cb_byte_limit
+             then byte_cap_reached := true
+             else if not binary
+             then mark_file_truncated ());
            if not binary
            then (
              let scannable =
@@ -1278,7 +1387,7 @@ let search_host_checkouts ~mode ~inventory ~limits ~query ~limit ~now ~deadline 
                  let scan =
                    Ide_memo.scan_content ~max_bytes:limits.max_single_file_bytes scannable
                  in
-                 if scan.Ide_memo.truncated then byte_cap_reached := true;
+                 if scan.Ide_memo.truncated then mark_file_truncated ();
                  List.iter
                    (fun ({ Ide_memo.line; memo } : Ide_memo.located) ->
                      let haystack =
@@ -1303,15 +1412,209 @@ let search_host_checkouts ~mode ~inventory ~limits ~query ~limit ~now ~deadline 
                             }))
                    scan.Ide_memo.entries))
        in
-       let walk_checkout (checkout : host_checkout) =
-         check_deadline ();
+       let scan_git_path_list ~emit_path_hits checkout budget ~vet paths =
+         List.iter
+           (fun rel_path ->
+             match vet rel_path with
+             | None -> ()
+             | Some resolved_path ->
+               scan_regular_file ~emit_path_hits checkout budget ~rel_path
+                 ~abs_path:resolved_path)
+           paths
+       in
+       let scan_checkout_git_files (checkout : host_checkout) (budget : checkout_budget) =
+         let root = checkout.hc_root_path in
+         let root_prefix = root_prefix_of root in
+         let vetted = Hashtbl.create 64 in
+         let vet rel_path =
+           match Hashtbl.find_opt vetted rel_path with
+           | Some answer -> answer
+           | None ->
+             let answer = vet_checkout_relative_path ~root ~root_prefix rel_path in
+             Hashtbl.add vetted rel_path answer;
+             answer
+         in
+         let counted_root = ref false in
+         let mark_root_searched () =
+           if not !counted_root
+           then (
+             counted_root := true;
+             incr searched_roots)
+         in
+         let ls_timeout = remaining_checkout_timeout budget.cb_deadline in
+         let git_paths, ls_failed =
+           match Repo_git.file_paths_at_bounded ~timeout_sec:ls_timeout ~local_path:root () with
+           | Ok paths ->
+             mark_root_searched ();
+             List.iteri
+               (fun idx rel_path ->
+                 if idx land 255 = 0
+                 then (
+                   Eio_guard.fair_yield ();
+                   check_checkout_deadline budget.cb_deadline);
+                 if String_util.contains_all_query_terms_ci rel_path query
+                 then (
+                   match vet rel_path with
+                   | Some _ ->
+                     emit_hit
+                       (Hit_file
+                          { fl_repository_id = checkout.hc_repo_id
+                          ; fl_repository_name = checkout.hc_repo_name
+                          ; fl_path = rel_path
+                          ; fl_line = None
+                          ; fl_snippet = clip_text rel_path
+                          ; fl_match_kind = Match_path
+                          })
+                   | None -> ()))
+               paths;
+             Some paths, false
+           | Error (Repo_git.Read_timed_out _) ->
+             timed_out := true;
+             raise Stop_checkout_scan
+           | Error (Repo_git.Read_too_large _) ->
+             file_cap_reached := true;
+             None, false
+           | Error (Repo_git.Read_failed _) ->
+             incr read_error_count;
+             None, true
+         in
+         if not ls_failed
+         then (
+           let grep_timeout = remaining_checkout_timeout budget.cb_deadline in
+           let anchor = choose_anchor_token query in
+           match
+             Repo_git.grep_at_bounded ~timeout_sec:grep_timeout ~local_path:root
+               ~pathspec:"" ~pattern:anchor ~ignore_case:true
+               ~max_matches:git_grep_scan_matches ()
+           with
+           | Ok found ->
+             mark_root_searched ();
+             let emitted_per_path = Hashtbl.create 32 in
+             let raw_per_vetted_path = Hashtbl.create 32 in
+             List.iteri
+               (fun idx (gm : Repo_git.grep_match) ->
+                 if idx land 31 = 0
+                 then (
+                   Eio_guard.fair_yield ();
+                   check_checkout_deadline budget.cb_deadline);
+                 match vet gm.gm_path with
+                 | None -> ()
+                 | Some _ ->
+                   let seen_raw =
+                     1
+                     + Option.value ~default:0
+                         (Hashtbl.find_opt raw_per_vetted_path gm.gm_path)
+                   in
+                   Hashtbl.replace raw_per_vetted_path gm.gm_path seen_raw;
+                   let emitted =
+                     Option.value ~default:0 (Hashtbl.find_opt emitted_per_path gm.gm_path)
+                   in
+                   if emitted < limits.max_content_hits_per_file
+                   then (
+                     let raw_line = String_util.strip_trailing_cr gm.gm_text in
+                     if String_util.contains_all_query_terms_ci raw_line query
+                     then (
+                       Hashtbl.replace emitted_per_path gm.gm_path (emitted + 1);
+                       emit_hit
+                         (Hit_file
+                            { fl_repository_id = checkout.hc_repo_id
+                            ; fl_repository_name = checkout.hc_repo_name
+                            ; fl_path = gm.gm_path
+                            ; fl_line = Some gm.gm_line
+                            ; fl_snippet = clip_text raw_line
+                            ; fl_match_kind = Match_content
+                            }))))
+               found.gr_matches;
+             if found.gr_truncated
+             then (
+               Hashtbl.iter
+                 (fun path raw_count ->
+                   let emitted =
+                     Option.value ~default:0 (Hashtbl.find_opt emitted_per_path path)
+                   in
+                   if
+                     raw_count >= Repo_git.grep_max_matches_per_file
+                     && emitted < limits.max_content_hits_per_file
+                   then incr single_file_truncated_count)
+                 raw_per_vetted_path;
+               if List.length found.gr_matches >= git_grep_scan_matches
+               then file_cap_reached := true)
+           | Error (Repo_git.Read_timed_out _) ->
+             timed_out := true;
+             raise Stop_checkout_scan
+           | Error (Repo_git.Read_too_large _) ->
+             (match git_paths with
+              | Some paths ->
+                scan_git_path_list ~emit_path_hits:false checkout budget ~vet paths
+              | None -> file_cap_reached := true)
+           | Error (Repo_git.Read_failed _) -> incr read_error_count)
+       in
+       let scan_checkout_git_memos (checkout : host_checkout) (budget : checkout_budget) =
+         let root = checkout.hc_root_path in
+         let root_prefix = root_prefix_of root in
+         let vetted = Hashtbl.create 64 in
+         let vet rel_path =
+           match Hashtbl.find_opt vetted rel_path with
+           | Some answer -> answer
+           | None ->
+             let answer = vet_checkout_relative_path ~root ~root_prefix rel_path in
+             Hashtbl.add vetted rel_path answer;
+             answer
+         in
+         let counted_root = ref false in
+         let mark_root_searched () =
+           if not !counted_root
+           then (
+             counted_root := true;
+             incr searched_roots)
+         in
+         let grep_timeout = remaining_checkout_timeout budget.cb_deadline in
+         match
+           Repo_git.grep_at_bounded ~timeout_sec:grep_timeout ~local_path:root
+             ~pathspec:"" ~pattern:"masc(" ~ignore_case:false
+             ~max_matches:git_memo_grep_max_matches ()
+         with
+         | Ok found ->
+           mark_root_searched ();
+           let seen_paths = Hashtbl.create 32 in
+           let candidate_paths =
+             List.filter_map
+               (fun (gm : Repo_git.grep_match) ->
+                 if Hashtbl.mem seen_paths gm.gm_path
+                 then None
+                 else (
+                   Hashtbl.add seen_paths gm.gm_path ();
+                   Some gm.gm_path))
+               found.gr_matches
+           in
+           scan_git_path_list ~emit_path_hits:false checkout budget ~vet candidate_paths;
+           if found.gr_truncated && List.length found.gr_matches >= git_memo_grep_max_matches
+           then file_cap_reached := true
+         | Error (Repo_git.Read_timed_out _) ->
+           timed_out := true;
+           raise Stop_checkout_scan
+         | Error (Repo_git.Read_too_large _) ->
+           let ls_timeout = remaining_checkout_timeout budget.cb_deadline in
+           (match Repo_git.file_paths_at_bounded ~timeout_sec:ls_timeout ~local_path:root () with
+            | Ok paths ->
+              mark_root_searched ();
+              scan_git_path_list ~emit_path_hits:false checkout budget ~vet paths
+            | Error (Repo_git.Read_timed_out _) ->
+              timed_out := true;
+              raise Stop_checkout_scan
+            | Error (Repo_git.Read_too_large _) -> file_cap_reached := true
+            | Error (Repo_git.Read_failed _) -> incr read_error_count)
+         | Error (Repo_git.Read_failed _) -> incr read_error_count
+       in
+       let walk_checkout_nongit (checkout : host_checkout) (budget : checkout_budget) =
+         check_checkout_deadline budget.cb_deadline;
          let queue = Queue.create () in
          Queue.add [] queue;
          let counted_root = ref false in
          while not (Queue.is_empty queue) do
            let segments = Queue.pop queue in
            Eio_guard.fair_yield ();
-           check_deadline ();
+           check_checkout_deadline budget.cb_deadline;
            let abs_dir =
              match segments with
              | [] -> checkout.hc_root_path
@@ -1332,21 +1635,23 @@ let search_host_checkouts ~mode ~inventory ~limits ~query ~limit ~now ~deadline 
            in
            List.iter
              (fun name ->
-               if !dir_entries_scanned >= limits.max_dir_entries
+               if !dir_entries_scanned >= budget.cb_dir_entry_limit
                then (
                  file_cap_reached := true;
-                 raise Stop_host_scan);
+                 raise Stop_checkout_scan);
                incr dir_entries_scanned;
-               if not (is_confidential_component name)
+               if not (Workspace_confidential_path.component_is_confidential name)
                then (
                  let child_abs = Filename.concat abs_dir name in
                  let child_segments = segments @ [ name ] in
                  match exact_path_kind_safe ~follow:false child_abs with
                  | Ok (Fs_compat.Exact_kind Unix.S_DIR) ->
-                   if not (is_noise_dir name) then Queue.add child_segments queue
+                   if not (Workspace_confidential_path.is_noise_dir name)
+                   then Queue.add child_segments queue
                  | Ok (Fs_compat.Exact_kind Unix.S_REG) ->
                    let rel_path = String.concat "/" child_segments in
-                   scan_regular_file checkout ~rel_path ~abs_path:child_abs
+                   scan_regular_file ~emit_path_hits:true checkout budget ~rel_path
+                     ~abs_path:child_abs
                  | Ok
                      ( Fs_compat.Exact_kind
                          Unix.(S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK)
@@ -1357,7 +1662,53 @@ let search_host_checkouts ~mode ~inventory ~limits ~query ~limit ~now ~deadline 
              entries
          done
        in
-       (try List.iter walk_checkout checkouts with
+       let rec scan_checkouts remaining_count = function
+         | [] -> ()
+         | checkout :: rest ->
+           let current_time = now () in
+           if current_time >= deadline
+           then (
+             timed_out := true;
+             raise Stop_host_scan);
+           let rem_time = deadline -. current_time in
+           let cb_deadline =
+             if remaining_count <= 1
+             then deadline
+             else current_time +. (rem_time /. float_of_int remaining_count)
+           in
+           let cb_file_limit =
+             !files_scanned
+             + fair_share
+                 ~remaining:(max 0 (limits.max_files_scanned - !files_scanned))
+                 ~remaining_checkouts:remaining_count
+           in
+           let cb_byte_limit =
+             !bytes_scanned
+             + fair_share
+                 ~remaining:(max 0 (limits.max_total_bytes_scanned - !bytes_scanned))
+                 ~remaining_checkouts:remaining_count
+           in
+           let cb_dir_entry_limit =
+             !dir_entries_scanned
+             + fair_share
+                 ~remaining:(max 0 (limits.max_dir_entries - !dir_entries_scanned))
+                 ~remaining_checkouts:remaining_count
+           in
+           let budget =
+             { cb_deadline; cb_file_limit; cb_byte_limit; cb_dir_entry_limit }
+           in
+           (try
+              if is_git_checkout_dir checkout.hc_root_path
+              then (
+                match mode with
+                | Scan_files -> scan_checkout_git_files checkout budget
+                | Scan_memos -> scan_checkout_git_memos checkout budget)
+              else walk_checkout_nongit checkout budget
+            with
+            | Stop_checkout_scan -> ());
+           scan_checkouts (remaining_count - 1) rest
+       in
+       (try scan_checkouts (List.length checkouts) checkouts with
         | Stop_host_scan -> ());
        let hits = List.rev !hits_rev in
        let cap_degraded =
@@ -1391,6 +1742,17 @@ let search_host_checkouts ~mode ~inventory ~limits ~query ~limit ~now ~deadline 
                 }
               ]
             else [])
+         @ (if !single_file_truncated_count > 0
+            then
+              [ { db_scope = scope
+                ; db_reason = Reason_file_truncated
+                ; db_message =
+                    Printf.sprintf
+                      "%d file(s) exceeded per-file scan limits and were only partially scanned"
+                      !single_file_truncated_count
+                }
+              ]
+            else [])
          @ (if !hit_limit_truncated
             then
               [ { db_scope = scope
@@ -1415,7 +1777,11 @@ let search_host_checkouts ~mode ~inventory ~limits ~query ~limit ~now ~deadline 
        in
        let degraded = cap_degraded @ partial_base_degraded @ sandbox_degraded in
        let truncated =
-         !hit_limit_truncated || !file_cap_reached || !byte_cap_reached || !timed_out
+         !hit_limit_truncated
+         || !file_cap_reached
+         || !byte_cap_reached
+         || !single_file_truncated_count > 0
+         || !timed_out
        in
        let status =
          if !timed_out
@@ -1461,7 +1827,6 @@ let search
       |> min limits.max_limit_per_bucket
     in
     let scopes = normalize_scopes scopes in
-    let deadline = now () +. limits.deadline_sec in
     let needs_fs =
       List.exists
         (function
@@ -1476,6 +1841,7 @@ let search
       List.map
         (fun scope ->
           Eio_guard.fair_yield ();
+          let deadline = now () +. limits.deadline_sec in
           match scope with
           | Board_posts -> search_board_posts ~reader ~query ~limit ~now ~deadline
           | Board_comments -> search_board_comments ~reader ~query ~limit ~now ~deadline

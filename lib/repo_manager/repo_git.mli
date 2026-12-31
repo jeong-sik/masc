@@ -248,6 +248,11 @@ type last_commit =
 val last_commit_of_porcelain_v2_z : string -> (last_commit, string) result
 (** Reads the headers of [git status --porcelain=v2 --branch -z]. *)
 
+val file_paths_at_bounded :
+  ?timeout_sec:float -> local_path:string -> unit -> (string list, bounded_read_error) result
+(** {!file_paths_at}, keeping timeout, capture overflow, and other Git failures
+    distinct via {!bounded_read_error}. *)
+
 val file_paths_at :
   ?timeout_sec:float -> local_path:string -> unit -> (string list, string) result
 (** Enumerate tracked and nonignored untracked paths relative to the checkout
@@ -396,6 +401,18 @@ val join_grep_results : max_matches:int -> grep_result -> grep_result -> grep_re
 (** The tracked run's and the untracked run's rows as one answer: one copy of
     each path and line, in path then line order, at most [max_matches], and
     truncated when either run was or the join passed [max_matches]. *)
+
+val grep_at_bounded :
+  ?timeout_sec:float ->
+  local_path:string ->
+  pathspec:string ->
+  pattern:string ->
+  ignore_case:bool ->
+  max_matches:int ->
+  unit ->
+  (grep_result, bounded_read_error) result
+(** {!grep_at}, keeping timeout, process capture overflow, and other Git
+    failures distinct via {!bounded_read_error}. *)
 
 val grep_at :
   ?timeout_sec:float ->

@@ -146,9 +146,10 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (h : Global_search.board_post_hit) -> h.bp_reply_count)
         ; Schema.field "updatedAt"
-            ~typ:(Schema.non_null Schema.float)
+            ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (h : Global_search.board_post_hit) -> h.bp_updated_at)
+            ~resolve:(fun _ (h : Global_search.board_post_hit) ->
+              Masc_domain.iso8601_of_unix_seconds h.bp_updated_at)
         ]
   in
   let board_comment_hit_typ =
@@ -183,9 +184,10 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (h : Global_search.board_comment_hit) -> h.bc_snippet)
         ; Schema.field "createdAt"
-            ~typ:(Schema.non_null Schema.float)
+            ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (h : Global_search.board_comment_hit) -> h.bc_created_at)
+            ~resolve:(fun _ (h : Global_search.board_comment_hit) ->
+              Masc_domain.iso8601_of_unix_seconds h.bc_created_at)
         ]
   in
   let wiki_hit_typ =
@@ -314,7 +316,7 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (h : Global_search.file_hit) -> h.fl_path)
-        ; Schema.field "line"
+        ; Schema.field "matchedLine"
             ~typ:Schema.int
             ~args:Arg.[]
             ~resolve:(fun _ (h : Global_search.file_hit) -> h.fl_line)
@@ -343,7 +345,7 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (h : Global_search.memo_hit) -> h.mm_path)
-        ; Schema.field "line"
+        ; Schema.field "memoLine"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
             ~resolve:(fun _ (h : Global_search.memo_hit) -> h.mm_line)

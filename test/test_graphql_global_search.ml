@@ -77,8 +77,13 @@ let with_search_workspace f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
+  Process_eio.init
+    ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / base_path)
+    ~proc_mgr:(Eio.Stdenv.process_mgr env)
+    ~clock:(Eio.Stdenv.clock env);
   Fun.protect
     ~finally:(fun () ->
+      Process_eio.reset_for_testing ();
       Board.reset_global_for_test ();
       Board_dispatch.reset_for_test ();
       cleanup_dir base_path)
@@ -229,10 +234,10 @@ let full_search_query =
               nodeId goalId title snippet phase priority updatedAt
             }
             ... on GlobalSearchFileHit {
-              repositoryId repositoryName path line snippet matchKind
+              repositoryId repositoryName path matchedLine snippet matchKind
             }
             ... on GlobalSearchMemoHit {
-              repositoryId repositoryName path line author kind text
+              repositoryId repositoryName path memoLine author kind text
             }
           }
         }
@@ -732,15 +737,21 @@ let test_stopped_sandboxes_caps_timeout_and_cancellation () =
        (fun (d : Global_search.degraded_bucket) ->
          d.db_reason = Global_search.Reason_byte_cap_reached)
        byte_cap_res.gs_degraded_buckets);
-  (* Mid-line byte-cap cut on d_cut.ts (line 1 = 34 bytes incl. LF; cut at 58 bytes drops partial line 2) *)
+  (* Mid-line byte-cap cut on d_cut.ts (line 1 = 34 bytes incl. LF; cut at 58 bytes drops partial line 2).
+     Per-file truncation must report FILE_TRUNCATED, NOT total BYTE_CAP_REACHED. *)
   let mid_line_memo_res =
-    ok_or_fail "mid-line memo byte cap"
+    ok_or_fail "mid-line memo per-file cap"
       (Global_search.search
          ~limits:{ Global_search.default_limits with max_single_file_bytes = 58 }
          ~scopes:[ Global_search.Memos ] ~reader:base_reader ~query:"needle" ()
        |> Result.map_error Global_search.query_error_to_string)
   in
-  Alcotest.(check bool) "mid-line memo cut reports BYTE_CAP_REACHED" true
+  Alcotest.(check bool) "mid-line memo cut reports FILE_TRUNCATED" true
+    (List.exists
+       (fun (d : Global_search.degraded_bucket) ->
+         d.db_reason = Global_search.Reason_file_truncated)
+       mid_line_memo_res.gs_degraded_buckets);
+  Alcotest.(check bool) "mid-line memo cut does NOT misreport BYTE_CAP_REACHED" false
     (List.exists
        (fun (d : Global_search.degraded_bucket) ->
          d.db_reason = Global_search.Reason_byte_cap_reached)
@@ -815,7 +826,286 @@ let test_stopped_sandboxes_caps_timeout_and_cancellation () =
 ;;
 
 (* ------------------------------------------------------------------------- *)
-(* 4. GraphQL RBAC permission table and schema.graphql byte-for-byte parity  *)
+(* 4. Git-aware checkout search (.gitignore, deep reachability, fair budget) *)
+(* ------------------------------------------------------------------------- *)
+
+let git_or_fail ~cwd args =
+  match Repo_git.run_git ~cwd args with
+  | Ok _ -> ()
+  | Error detail ->
+    Alcotest.failf "git %s failed: %s" (String.concat " " args) detail
+;;
+
+let test_git_checkout_gitignore_deep_reachability_and_fair_budgets () =
+  (* Shared confidential-path SSOT parity between Workspace_confidential_path
+     and Server_routes_http_routes_workspace (including *.env suffix). *)
+  List.iter
+    (fun (name, expected) ->
+      Alcotest.(check bool) ("Workspace_confidential_path: " ^ name) expected
+        (Workspace_confidential_path.component_is_confidential name);
+      Alcotest.(check bool) ("Server workspace route parity: " ^ name) expected
+        (Server_routes_http_routes_workspace.component_is_confidential name))
+    [ ".env", true
+    ; ".env.local", true
+    ; ".ENV", true
+    ; "prod.env", true
+    ; "PROD.ENV", true
+    ; ".git", true
+    ; ".masc", true
+    ; ".masc-owner", true
+    ; ".ssh", true
+    ; "credentials.json", true
+    ; "env.ml", false
+    ; "target.ml", false
+    ; "node_modules", false
+    ; "_build", false
+    ; "dist", false
+    ];
+  (* Part A & B: git checkout respects .gitignore, blocks tracked confidential
+     files and symlinks, reaches deep files past shallow file/byte caps, and
+     uses independent per-bucket deadlines. *)
+  (with_search_workspace @@ fun ~base_path ~config ->
+   let open Yojson.Safe.Util in
+   let repo_rel = "repos/git-main" in
+   let repo_abs = Filename.concat base_path repo_rel in
+   mkdir_p repo_abs;
+   git_or_fail ~cwd:repo_abs [ "init"; "-b"; "main" ];
+   write_file (Filename.concat repo_abs ".gitignore")
+     "certs/*.key\ncerts/*.pem\ntrace.csexp\n_build_alt/\n*.env\n";
+   write_file (Filename.concat repo_abs "certs/secret.key")
+     "(* masc(eve): zephyr deep private key *)\nzephyr deep private key\n";
+   write_file (Filename.concat repo_abs "certs/server.pem")
+     "(* masc(eve): zephyr deep cert *)\nzephyr deep cert\n";
+   write_file (Filename.concat repo_abs "trace.csexp")
+     "(* masc(eve): zephyr deep api key *)\nzephyr deep trace env\n";
+   write_file (Filename.concat repo_abs "_build_alt/leaked.ml")
+     "(* masc(eve): zephyr deep build leak *)\nlet zephyr_deep = 1\n";
+   write_file (Filename.concat repo_abs "infrastructure/prod.env")
+     "# masc(eve): zephyr deep prod secret\nZEPHYR_DEEP_TOKEN=secret\n";
+   (* Tracked confidential files must ALSO be filtered out after git ls-files/grep *)
+   write_file (Filename.concat repo_abs "config/prod.env")
+     "# masc(eve): zephyr deep tracked prod env\nZEPHYR_DEEP_TRACKED=secret\n";
+   write_file (Filename.concat repo_abs ".ssh/id_zephyr")
+     "# masc(eve): zephyr deep tracked ssh key\nzephyr deep ssh\n";
+   git_or_fail ~cwd:repo_abs [ "add"; "--force"; "--"; "config/prod.env"; ".ssh/id_zephyr" ];
+   (* Outside symlink must never leak *)
+   let outside_file = Filename.concat base_path "outside_zephyr_secret.ml" in
+   write_file outside_file
+     "(* masc(eve): zephyr deep outside *)\nlet zephyr_deep_outside = 1\n";
+   mkdir_p (Filename.concat repo_abs "src");
+   Unix.symlink outside_file (Filename.concat repo_abs "src/escape_zephyr.ml");
+   (* 10 shallow filler files + 1 deep nested target *)
+   for i = 0 to 9 do
+     write_file
+       (Filename.concat repo_abs (Printf.sprintf "%02d_shallow.ml" i))
+       (Printf.sprintf "let filler_%02d = %S\n" i (String.make 160 'x'))
+   done;
+   write_file (Filename.concat repo_abs "lib/deep/nested/zephyr_target.ml")
+     "(* masc(alice) decision: zephyr deep architecture target *)\nlet zephyr_deep_value = 99\n";
+   register_repo ~base_path ~id:"git-main" ~name:"Git Main" ~local_path:repo_rel;
+   let base_reader : Global_search.reader =
+     { base_path
+     ; is_human_member = true
+     ; board_reader = member_reader "tester"
+     ; reads_keeper = (fun _ -> true)
+     ; load_tasks = (fun () -> Ok [])
+     ; load_goals = (fun () -> Ok [])
+     }
+   in
+   let tight_limits =
+     { Global_search.default_limits with
+       max_files_scanned = 2
+     ; max_total_bytes_scanned = 256
+     }
+   in
+   let deep_res =
+     ok_or_fail "git deep multi-token search"
+       (Global_search.search ~limits:tight_limits
+          ~scopes:[ Global_search.Files; Global_search.Memos ]
+          ~reader:base_reader ~query:"zephyr deep" ()
+        |> Result.map_error Global_search.query_error_to_string)
+   in
+   let find_direct_bucket scope =
+     match
+       List.find_opt
+         (fun (b : Global_search.bucket) -> b.bk_scope = scope)
+         deep_res.gs_buckets
+     with
+     | Some b -> b
+     | None -> Alcotest.fail "missing expected direct bucket"
+   in
+   let files_bucket = find_direct_bucket Global_search.Files in
+   Alcotest.(check int) "git FILES searchedRootCount" 1 files_bucket.bk_searched_root_count;
+   let matched_file_paths =
+     List.filter_map
+       (function
+         | Global_search.Hit_file f -> Some f.fl_path
+         | Global_search.Hit_board_post _
+         | Global_search.Hit_board_comment _
+         | Global_search.Hit_wiki _
+         | Global_search.Hit_task _
+         | Global_search.Hit_goal _
+         | Global_search.Hit_memo _ ->
+           None)
+       files_bucket.bk_hits
+   in
+   Alcotest.(check bool) "deep git file found despite max_files_scanned=2" true
+     (List.mem "lib/deep/nested/zephyr_target.ml" matched_file_paths);
+   List.iter
+     (fun forbidden ->
+       Alcotest.(check bool) ("git FILES never leaks " ^ forbidden) false
+         (List.exists (fun p -> String_util.contains_substring p forbidden) matched_file_paths))
+     [ "certs"; "trace.csexp"; "_build_alt"; ".env"; ".ssh"; "escape_zephyr" ];
+   let memos_bucket = find_direct_bucket Global_search.Memos in
+   Alcotest.(check int) "git MEMOS searchedRootCount" 1 memos_bucket.bk_searched_root_count;
+   let memo_paths =
+     List.filter_map
+       (function
+         | Global_search.Hit_memo m ->
+           Some ((m.mm_path, m.mm_line), (m.mm_author, m.mm_text))
+         | Global_search.Hit_board_post _
+         | Global_search.Hit_board_comment _
+         | Global_search.Hit_wiki _
+         | Global_search.Hit_task _
+         | Global_search.Hit_goal _
+         | Global_search.Hit_file _ ->
+           None)
+       memos_bucket.bk_hits
+   in
+   Alcotest.(check (list (pair (pair string int) (pair string string))))
+     "git MEMOS finds only deep non-secret memo"
+     [ ( ("lib/deep/nested/zephyr_target.ml", 1)
+       , ("alice", "zephyr deep architecture target") )
+     ]
+     memo_paths;
+   (* Also verify end-to-end GraphQL execution with matchedLine / memoLine *)
+   let gql_resp =
+     exec_ok ~config
+       ~variables_json:
+         (`Assoc
+           [ "query", `String "zephyr_target"
+           ; "scopes", `List [ `String "FILES"; `String "MEMOS" ]
+           ])
+       full_search_query
+   in
+   Alcotest.(check (list string)) "GraphQL git search has no errors" []
+     (error_messages gql_resp);
+   let gql_buckets =
+     gql_resp |> member "data" |> member "globalSearch" |> member "buckets" |> to_list
+   in
+   let gql_files = find_bucket gql_buckets "FILES" |> member "hits" |> to_list in
+   Alcotest.(check bool) "GraphQL FILES finds deep path match" true
+     (List.exists
+        (fun h ->
+          String.equal (h |> member "path" |> to_string) "lib/deep/nested/zephyr_target.ml"
+          && String.equal (h |> member "matchKind" |> to_string) "PATH"
+          && (h |> member "matchedLine") = `Null)
+        gql_files);
+   let gql_memos = find_bucket gql_buckets "MEMOS" |> member "hits" |> to_list in
+   Alcotest.(check bool) "GraphQL MEMOS returns memoLine=1" true
+     (List.exists
+        (fun h ->
+          String.equal (h |> member "path" |> to_string) "lib/deep/nested/zephyr_target.ml"
+          && (h |> member "memoLine" |> to_int) = 1)
+        gql_memos);
+   (* Part B: Independent bucket deadlines — FILES timeout must NOT starve MEMOS *)
+   let ticks = ref 0 in
+   let files_timeout_memos_ok_clock () =
+     incr ticks;
+     if !ticks = 1 then 100.0 else 200.0
+   in
+   let indep_res =
+     ok_or_fail "independent bucket deadlines"
+       (Global_search.search
+          ~limits:{ Global_search.default_limits with deadline_sec = 5.0 }
+          ~now:files_timeout_memos_ok_clock
+          ~scopes:[ Global_search.Files; Global_search.Memos ]
+          ~reader:base_reader ~query:"zephyr deep" ()
+        |> Result.map_error Global_search.query_error_to_string)
+   in
+   let indep_files =
+     List.find (fun (b : Global_search.bucket) -> b.bk_scope = Global_search.Files)
+       indep_res.gs_buckets
+   in
+   let indep_memos =
+     List.find (fun (b : Global_search.bucket) -> b.bk_scope = Global_search.Memos)
+       indep_res.gs_buckets
+   in
+   Alcotest.(check bool) "FILES timed out -> DEGRADED" true
+     (indep_files.bk_status = Global_search.Bucket_degraded);
+   Alcotest.(check bool) "FILES degraded reason is TIMEOUT" true
+     (List.exists
+        (fun (d : Global_search.degraded_bucket) ->
+          d.db_scope = Global_search.Files && d.db_reason = Global_search.Reason_timeout)
+        indep_res.gs_degraded_buckets);
+   Alcotest.(check bool) "MEMOS got fresh deadline -> OK" true
+     (indep_memos.bk_status = Global_search.Bucket_ok);
+   Alcotest.(check int) "MEMOS still found its hit despite FILES timeout" 1
+     indep_memos.bk_hit_count;
+   Alcotest.(check bool) "MEMOS did NOT receive TIMEOUT" false
+     (List.exists
+        (fun (d : Global_search.degraded_bucket) ->
+          d.db_scope = Global_search.Memos && d.db_reason = Global_search.Reason_timeout)
+        indep_res.gs_degraded_buckets));
+  (* Part C: Fair per-checkout budget prevents an early large non-git checkout
+     from starving a second checkout. *)
+  with_search_workspace @@ fun ~base_path:fair_base ~config:_ ->
+  let repo_a_rel = "repos/a-large" in
+  let repo_b_rel = "repos/b-small" in
+  let repo_a_abs = Filename.concat fair_base repo_a_rel in
+  let repo_b_abs = Filename.concat fair_base repo_b_rel in
+  for i = 0 to 5 do
+    write_file
+      (Filename.concat repo_a_abs (Printf.sprintf "%02d_noise.ml" i))
+      "let unrelated_filler = 0\n"
+  done;
+  write_file (Filename.concat repo_b_abs "target_b.ml")
+    "let fair_budget_beacon = 7\n";
+  register_repo ~base_path:fair_base ~id:"a-large" ~name:"A Large" ~local_path:repo_a_rel;
+  register_repo ~base_path:fair_base ~id:"b-small" ~name:"B Small" ~local_path:repo_b_rel;
+  let fair_reader : Global_search.reader =
+    { base_path = fair_base
+    ; is_human_member = true
+    ; board_reader = member_reader "tester"
+    ; reads_keeper = (fun _ -> true)
+    ; load_tasks = (fun () -> Ok [])
+    ; load_goals = (fun () -> Ok [])
+    }
+  in
+  let fair_res =
+    ok_or_fail "fair per-checkout budget"
+      (Global_search.search
+         ~limits:{ Global_search.default_limits with max_files_scanned = 4 }
+         ~scopes:[ Global_search.Files ] ~reader:fair_reader
+         ~query:"fair_budget_beacon" ()
+       |> Result.map_error Global_search.query_error_to_string)
+  in
+  let fair_bucket = List.hd fair_res.gs_buckets in
+  Alcotest.(check int) "both checkouts searched under fair budget" 2
+    fair_bucket.bk_searched_root_count;
+  Alcotest.(check bool) "second checkout target_b.ml is reached (not starved)" true
+    (List.exists
+       (function
+         | Global_search.Hit_file f ->
+           String.equal f.fl_repository_id "b-small"
+           && String.equal f.fl_path "target_b.ml"
+         | Global_search.Hit_board_post _
+         | Global_search.Hit_board_comment _
+         | Global_search.Hit_wiki _
+         | Global_search.Hit_task _
+         | Global_search.Hit_goal _
+         | Global_search.Hit_memo _ ->
+           false)
+       fair_bucket.bk_hits);
+  Alcotest.(check bool) "FILE_CAP_REACHED honestly reported for capped first checkout" true
+    (List.exists
+       (fun (d : Global_search.degraded_bucket) ->
+         d.db_reason = Global_search.Reason_file_cap_reached)
+       fair_res.gs_degraded_buckets)
+;;
+
+(* ------------------------------------------------------------------------- *)
+(* 5. GraphQL RBAC permission table and schema.graphql byte-for-byte parity  *)
 (* ------------------------------------------------------------------------- *)
 
 let read_schema_file () =
@@ -848,6 +1138,8 @@ let () =
             `Quick test_privacy_and_rbac_isolation
         ; Alcotest.test_case "stopped sandboxes, caps, timeout, and cancellation"
             `Quick test_stopped_sandboxes_caps_timeout_and_cancellation
+        ; Alcotest.test_case "git checkout .gitignore, deep reachability, and fair budgets"
+            `Quick test_git_checkout_gitignore_deep_reachability_and_fair_budgets
         ; Alcotest.test_case "field_permissions and schema.graphql SDL parity"
             `Quick test_field_permissions_and_sdl_parity
         ] )

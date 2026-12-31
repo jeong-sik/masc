@@ -88,9 +88,10 @@ val rel_under : string -> string -> string
 (** [component_is_confidential name] is [true] when a single path
     component [name] names a secret or agent-internal store that must not
     be served by the file read routes nor listed in the file tree
-    ([.git], [.masc]*, [.env]*, [.ssh], any name containing
-    "credentials"). Single SSOT shared by the workspace-file resolver and
-    {!host_level}. Exposed for unit testing. *)
+    ([.git], [.masc]*, [.env]*, [*.env], [.ssh], any name containing
+    "credentials"). Delegates to {!Workspace_confidential_path.component_is_confidential},
+    shared by the workspace-file resolver, {!host_level}, and {!Global_search}.
+    Exposed for unit testing. *)
 val component_is_confidential : string -> bool
 
 type path_rejection =

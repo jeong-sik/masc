@@ -1746,7 +1746,7 @@ type GlobalSearchBoardCommentHit {
   offset: Int!
   author: String!
   snippet: String!
-  createdAt: Float!
+  createdAt: String!
 }
 
 type GlobalSearchBoardPostHit {
@@ -1758,7 +1758,7 @@ type GlobalSearchBoardPostHit {
   hearth: String
   visibility: GlobalSearchBoardVisibility!
   replyCount: Int!
-  updatedAt: Float!
+  updatedAt: String!
 }
 
 enum GlobalSearchBoardVisibility {
@@ -1797,6 +1797,7 @@ enum GlobalSearchDegradedReason {
   TRUNCATED
   FILE_CAP_REACHED
   BYTE_CAP_REACHED
+  FILE_TRUNCATED
   TIMEOUT
   STORE_UNAVAILABLE
   PARTIAL_CHECKOUT_READ
@@ -1807,7 +1808,7 @@ type GlobalSearchFileHit {
   repositoryId: String!
   repositoryName: String!
   path: String!
-  line: Int
+  matchedLine: Int
   snippet: String!
   matchKind: GlobalSearchFileMatchKind!
 }
@@ -1843,7 +1844,7 @@ type GlobalSearchMemoHit {
   repositoryId: String!
   repositoryName: String!
   path: String!
-  line: Int!
+  memoLine: Int!
   author: String!
   kind: GlobalSearchMemoKind!
   text: String!

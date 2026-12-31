@@ -38,6 +38,7 @@ type degraded_reason =
   | Reason_truncated
   | Reason_file_cap_reached
   | Reason_byte_cap_reached
+  | Reason_file_truncated
   | Reason_timeout
   | Reason_store_unavailable
   | Reason_partial_checkout_read

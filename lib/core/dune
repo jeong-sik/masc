@@ -21,6 +21,7 @@
   safe_ops
   common
   managed_workspace_paths
+  workspace_confidential_path
   frontmatter
   exec_buffer
   validation

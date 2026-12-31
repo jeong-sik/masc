@@ -134,7 +134,7 @@ let parse_json_search_results ?(url_field = "url") ~results_path ~title_field ~t
     List.filter_map
       (fun item ->
         match string_field item title_field, string_field item url_field with
-        | Some title, Some url when Tool_misc_web_fetch.valid_url url ->
+        | Some title, Some url when Page_text.valid_url url ->
             let row_text =
               match string_field item text_field with
               | Some value -> value
@@ -243,7 +243,7 @@ let parse_brave_llm_context_json payload =
           | _ -> []
         in
         match string_field entry "url", snippets with
-        | Some url, _ :: _ when Tool_misc_web_fetch.valid_url url ->
+        | Some url, _ :: _ when Page_text.valid_url url ->
             let title =
               match string_field entry "title" with
               | Some title -> title
@@ -336,7 +336,7 @@ let bound_snippet snippet =
 
 let normalize_hits ~source rows =
   rows
-  |> List.filter (fun (title, url, _text) -> not (String.equal title "") && Tool_misc_web_fetch.valid_url url)
+  |> List.filter (fun (title, url, _text) -> not (String.equal title "") && Page_text.valid_url url)
   |> List.mapi (fun idx (title, url, text) ->
          let preview, engine_text =
            match text with

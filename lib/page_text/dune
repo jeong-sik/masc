@@ -1,0 +1,11 @@
+(include_subdirs no)
+
+; Page_text -- what a web page says, as lines of text. Apart from masc, so that
+; the radio station reads the sources of a script as Keepers read a page.
+
+(library
+ (name masc_page_text)
+ (public_name masc.page_text)
+ (wrapped false)
+ (modules page_text)
+ (libraries masc.markup_document masc.page_encoding masc.string_util masc.url_text uri))

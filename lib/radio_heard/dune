@@ -14,20 +14,14 @@
   eio.unix
   masc.addon_database
   masc.addon_records
-  masc.http_client
   masc.json_field
-  masc.masc_eio_context
   masc.otoml_strings
-  masc.outbound_address
   masc.radio_heard_laws
-  masc.radio_outside
   masc.radio_reports
   masc.radio_station
   masc.result_list
   masc.sqlite_file
   masc.storage_locking
-  masc.url_text
   masc.voice_runtime_overlay
   unix
-  uri
   yojson))

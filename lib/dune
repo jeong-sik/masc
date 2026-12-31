@@ -225,8 +225,8 @@
   ptime
   masc.markup_document
   masc.artifact_foundation
-  ; Tool_misc_web_fetch reads a page in the encoding that it names.
-  masc.page_encoding
+  ; Tool_misc_web_fetch says what a page says, as the radio station does.
+  masc.page_text
   masc.watched_work
   masc.keeper_sandbox_image
   masc.build_commit

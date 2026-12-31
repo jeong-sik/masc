@@ -1,6 +1,6 @@
 (* Where an address that somebody else gave may lead. *)
 
-module Fetch = Radio_heard.Fetch
+module Address = Radio_outside.Address
 
 let reply ?(headers = []) ?(body = "") status = Ok { Masc_http_client.status; headers; body }
 let leads_to address = reply 302 ~headers:[ "Location", address ]
@@ -15,10 +15,9 @@ let fetch answers address =
   let send host url =
     asked := host :: !asked;
     answers url in
-  let result = Fetch.follow ~admit ~send address in
+  let result = Address.follow ~admit ~send address in
   result, List.rev !asked
 
-let body = Alcotest.(result string reject)
 let hosts = Alcotest.(list string)
 
 let test_every_address_is_admitted () =
@@ -28,7 +27,9 @@ let test_every_address_is_admitted () =
     | "https://cdn.example.org/c.mp3" -> reply 206 ~body:"sound"
     | _ -> reply 404 in
   let result, asked = fetch answers "https://count.example.org/a.mp3" in
-  Alcotest.check body "the sound" (Ok "sound") result;
+  let arrived = Result.map (fun (at : Address.arrived) -> at.address, at.reply.body) result in
+  Alcotest.(check (result (pair string string) reject)) "the sound, and where it was"
+    (Ok ("https://cdn.example.org/c.mp3", "sound")) arrived;
   Alcotest.check hosts "each on its own" [ "count.example.org"; "cdn.example.org"; "cdn.example.org" ] asked
 
 let stops_after_the_first address =
@@ -56,7 +57,7 @@ let test_a_circle_ends () =
 
 let () =
   let case name act = Alcotest.test_case name `Quick act in
-  Alcotest.run "radio heard fetch"
+  Alcotest.run "radio outside address"
     [ ( "an address from outside",
         [ case "every address is admitted" test_every_address_is_admitted;
           case "it does not lead inside" test_it_does_not_lead_inside;

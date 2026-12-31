@@ -1,6 +1,9 @@
 module Text = Radio_station.Text
+module Web = Radio_outside_web
 
 open Result.Syntax
+
+type arrived = { address : string; reply : Masc_http_client.response }
 
 (* A podcast's address often leads through the counters of several companies. *)
 let most_redirections = 10
@@ -20,7 +23,7 @@ let follow ~admit ~send address =
     let* admitted = admit uri in
     let* reply = send admitted address in
     match reply.Masc_http_client.status, location reply with
-    | (200 | 206), _ -> Ok reply.body
+    | (200 | 206), _ -> Ok { address; reply }
     | (301 | 302 | 303 | 307 | 308), Some next ->
       if left = 0 then Error "the address leads on and on"
       else
@@ -38,7 +41,7 @@ let ask ~net ~clock ~seconds ~most ~headers address =
     Result.map_error Outbound_address.host_refusal_to_string (Outbound_address.resolve_allowed_host ~net uri) in
   let send resolved_addresses url =
     Masc_http_client.request ~clock ~timeout_sec:seconds ~max_body_bytes:most ~resolved_addresses
-      ~path_encoding:`Unreserved ~method_:`GET ~url ~headers:(("User-Agent", Radio_outside.Web.station) :: headers) ()
+      ~path_encoding:`Unreserved ~method_:`GET ~url ~headers:(("User-Agent", Web.station) :: headers) ()
     |> Result.map_error Masc_http_client.failure_to_string in
   follow ~admit ~send address
 
@@ -47,4 +50,5 @@ let whole ~net ~clock ~seconds ~most address =
 
 let beginning ~net ~clock ~seconds ~bytes address =
   let headers = [ "Range", Printf.sprintf "bytes=0-%d" (bytes - 1); "Accept-Encoding", "identity" ] in
-  ask ~net ~clock ~seconds ~most:bytes ~headers address
+  let+ { reply; _ } = ask ~net ~clock ~seconds ~most:bytes ~headers address in
+  reply.body

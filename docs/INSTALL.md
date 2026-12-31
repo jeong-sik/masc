@@ -687,7 +687,8 @@ below; run it after setup, once a Keeper needs the tool.
   The browser has its own profile. Sign in to a site once with
   `masc-browser login <url>`, which opens that profile in an ordinary window, and
   close the window afterwards. What a Keeper does there is done by your account, and
-  the site sees an ordinary Chrome. A site whose terms forbid automation can restrict
+  the site sees an ordinary Chrome. On a machine without a screen its user agent still
+  says `HeadlessChrome`. A site whose terms forbid automation can restrict
   the account. A profile is open in one browser at a time: while
   the Keepers' browser runs, close it with `masc-browser quit` first. The next
   browser command starts it again with its pages. A Keeper is given ego lite while

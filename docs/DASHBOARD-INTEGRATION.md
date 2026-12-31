@@ -52,7 +52,9 @@ status: reference
 - `GET /api/v1/runtime/config/raw`
   - runtime config inspector read models
 - `GET /graphql?query=...` (`Query.laneRunsPage`, `Query.laneRun`)
-  - Run history of MASC's own jobs
+  - Admin-protected (`CanAdmin`) run history of MASC's own jobs. `laneRun` returns the
+    recorded input and output of one run as they were. A Librarian run's input can quote
+    the Keeper's conversation, and every Admin reads it, for a person's own Keeper too
 - [Patchbay](guides/patchbay-walkthrough.md) provides multi-model panel deliberation presets and cable wiring.
 - `GET /api/v1/lane-addons`, `GET /api/v1/dashboard/browser-lane/clients`
   - lane add-on instances and connected browser-lane clients

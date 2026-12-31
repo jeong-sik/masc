@@ -178,7 +178,8 @@ let current config task_id =
   match head with
   | Some _ -> Ok head
   | None ->
-      (* An interrupted first publication can leave plan.md alone. Only a
+      (* A server that still wrote plan.md first could leave it alone, and
+         plan.md is never read as a revision. Only a
          committed run can have an archive. Starting again at zero would
          let the next save overwrite that history. *)
       match list_dir_result config (revisions_dir config task_id) with

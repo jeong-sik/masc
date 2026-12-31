@@ -80,7 +80,7 @@ class EpisodeRecord:
     arm: str  # "service:model"
     passed: bool
     score: float  # [0.0, 1.0] or benchmark-native normalized score
-    status: str  # "ok" | "timeout" | "provider_error" | "transport_error" | "infra_error"
+    status: str  # "ok" | "no_answer" | "timeout" | "provider_error" | "transport_error" | "infra_error"
     duration_ms: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
@@ -940,7 +940,7 @@ def render_scorecard_html(
       <div class="controls">
         <input id="ep-search" type="search" placeholder="Filter task_id, suite, arm, error...">
         <select id="ep-tier"><option value="">All Evidence Tiers</option><option value="official_external">official_external</option><option value="internal_smoke">internal_smoke</option></select>
-        <select id="ep-status"><option value="">All Statuses</option><option value="ok">ok</option><option value="provider_error">provider_error</option><option value="timeout">timeout</option><option value="transport_error">transport_error</option><option value="infra_error">infra_error</option></select>
+        <select id="ep-status"><option value="">All Statuses</option><option value="ok">ok</option><option value="no_answer">no_answer</option><option value="provider_error">provider_error</option><option value="timeout">timeout</option><option value="transport_error">transport_error</option><option value="infra_error">infra_error</option></select>
       </div>
       <div class="table-wrap">
         <table>

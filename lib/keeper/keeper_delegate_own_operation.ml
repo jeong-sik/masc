@@ -99,3 +99,18 @@ let terminal_replies ~delivery_key messages =
             } ) -> None)
     messages
 ;;
+
+let request_failures ~delivery_key messages =
+  List.filter
+    (fun (message : Keeper_chat_store.chat_message) ->
+      match message.role, message.delivery_provenance with
+      | Keeper_chat_store.Role.Request_failure,
+        Some { Keeper_chat_delivery_identity.delivery_key = observed_key; _ } ->
+        Keeper_chat_delivery_identity.delivery_key_equal delivery_key observed_key
+      | ( Keeper_chat_store.Role.User
+        | Keeper_chat_store.Role.System
+        | Keeper_chat_store.Role.Assistant
+        | Keeper_chat_store.Role.Request_failure
+        | Keeper_chat_store.Role.Tool ), _ -> false)
+    messages
+;;

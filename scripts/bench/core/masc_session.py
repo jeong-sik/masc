@@ -414,7 +414,9 @@ def _toml_string(value: str) -> str:
 class KeeperTurnResult:
     keeper_name: str
     operation_id: str | None
-    status: str  # "ok" | "timeout" | "provider_error" | "transport_error"
+    # "ok" | "no_answer" | "timeout" | "provider_error" | "transport_error"
+    # "no_answer": the turn ended without text, as after a turn of tool calls only.
+    status: str
     reply_text: str
     duration_ms: int
     input_tokens: int | None = None
@@ -425,15 +427,18 @@ class KeeperTurnResult:
     raw_status: dict[str, Any] = field(default_factory=dict)
 
 
-def _completed_reply_text(status: dict[str, Any]) -> str | None:
-    """The answer the server stored for this operation; None when there is none.
+def _completed_reply(status: dict[str, Any]) -> tuple[str, str]:
+    """The turn status and the answer the server stored for an operation that succeeded.
 
     The server looks the answer up by operation, so it does not depend on how
     many messages the chat history endpoint returns.
     """
     completed = status.get("completed_reply")
-    if not isinstance(completed, dict) or completed.get("status") != "available":
-        return None
+    if not isinstance(completed, dict):
+        return "transport_error", ""
+    if completed.get("status") != "available":
+        # Every other reason says that the server could not look the answer up.
+        return ("no_answer" if completed.get("reason") == "reply_not_found" else "transport_error"), ""
     answers: list[str] = []
     for reply in completed.get("replies") or []:
         blocks = reply.get("blocks")
@@ -443,7 +448,7 @@ def _completed_reply_text(status: dict[str, Any]) -> str | None:
         text = str(reply.get("text") or "").strip()
         if text:
             answers.append(text)
-    return "\n\n".join(answers) or None
+    return ("ok" if answers else "no_answer"), "\n\n".join(answers)
 
 
 class IsolatedMascServer:
@@ -779,6 +784,7 @@ class IsolatedMascServer:
                     encoding="utf-8",
                 )
 
+            self._refuse_if_stopping()
             subprocess.run(
                 [str(self.binary_path), "login", "--base-path", str(self.base_path), "--port", str(self.port)],
                 env=env,
@@ -791,6 +797,7 @@ class IsolatedMascServer:
             if not self._session_cookie:
                 raise RuntimeError(f"Empty local-operator session file: {session_file}")
 
+            self._refuse_if_stopping()
             with self.server_log.open("wb") as log_fh:
                 self._proc = subprocess.Popen(
                     [str(self.binary_path), "--port", str(self.port), "--base-path", str(self.base_path)],
@@ -798,6 +805,8 @@ class IsolatedMascServer:
                     stdout=log_fh,
                     stderr=subprocess.STDOUT,
                 )
+            # stop() either found the process above or set the flag before this line.
+            self._refuse_if_stopping()
 
             self._wait_until_ready_and_authenticated(ready_timeout_sec=ready_timeout_sec)
             self._mcp_initialize()
@@ -806,6 +815,11 @@ class IsolatedMascServer:
         except BaseException:
             self.stop(cleanup_work_dir=True)
             raise
+
+    def _refuse_if_stopping(self) -> None:
+        """End a start() that stop() overtook in another thread; the caller removes what start() made."""
+        if self._stopping.is_set():
+            raise RuntimeError("the MASC server was stopped while it was starting")
 
     def _read_binary_commit(self) -> str | None:
         """Ask the server for its build stamp. The checkout's HEAD says nothing about MASC_BENCH_BINARY."""
@@ -1127,19 +1141,19 @@ class IsolatedMascServer:
             )
 
         if state == "Succeeded":
-            reply_text = _completed_reply_text(final_status)
+            status, reply_text = _completed_reply(final_status)
             return KeeperTurnResult(
                 keeper_name=keeper_name,
                 operation_id=operation_id,
-                status="ok" if reply_text is not None else "transport_error",
-                reply_text=reply_text or "",
+                status=status,
+                reply_text=reply_text,
                 duration_ms=duration_ms,
                 input_tokens=usage_in,
                 output_tokens=usage_out,
                 cost_usd=cost_usd,
                 error=(
                     None
-                    if reply_text is not None
+                    if status == "ok"
                     else f"the turn succeeded without a readable answer: {final_status.get('completed_reply')}"
                 ),
                 raw_status=final_status,
@@ -1147,13 +1161,14 @@ class IsolatedMascServer:
 
         detail_parts = [
             str(final_status.get(k))
-            for k in ("state", "failure_kind", "failure_detail")
+            for k in ("state", "failure_kind", "request_failure_kind", "failure_detail")
             if final_status.get(k)
         ]
         return KeeperTurnResult(
             keeper_name=keeper_name,
             operation_id=operation_id,
-            status="provider_error",
+            # The server fails a turn that ends without a word, and names it apart from other failures.
+            status="no_answer" if final_status.get("request_failure_kind") == "no_visible_reply" else "provider_error",
             reply_text="",
             duration_ms=duration_ms,
             input_tokens=usage_in,
@@ -1277,9 +1292,16 @@ class IsolatedMascServer:
                 _OWNED_PORT_LOCKS.pop(self.port, None)
         _release_lock_entry(lock_path, token)
 
+    def _remove_auth(self) -> None:
+        """Remove the sign-in of this server. A work_dir that the caller keeps is kept without it."""
+        auth_dir = self.base_path / ".masc" / "auth"
+        if os.path.lexists(auth_dir):
+            shutil.rmtree(auth_dir)
+
     def stop(self, cleanup_work_dir: bool = False) -> None:
         self._stopping.set()  # ends every send_and_wait() still waiting in another thread
         capture_err: BaseException | None = None
+        auth_err: OSError | None = None
         try:
             try:
                 self._capture_provider_inputs()
@@ -1308,10 +1330,20 @@ class IsolatedMascServer:
                             proc.wait(timeout=5.0)
                         except Exception:  # noqa: BLE001
                             pass
-                if cleanup_work_dir and self._owns_work_dir and self.work_dir.exists():
-                    shutil.rmtree(self.work_dir, ignore_errors=True)
             finally:
-                self._release_port_reservation()
+                try:
+                    self._remove_auth()
+                except OSError as exc:
+                    auth_err = exc
+                try:
+                    if cleanup_work_dir and self._owns_work_dir and self.work_dir.exists():
+                        shutil.rmtree(self.work_dir, ignore_errors=True)
+                finally:
+                    self._release_port_reservation()
+        if auth_err is not None:
+            if capture_err is not None:
+                raise auth_err from capture_err
+            raise auth_err  # keeps the failure that led here, such as that of start(), in the traceback
         if capture_err is not None:
             raise capture_err
 

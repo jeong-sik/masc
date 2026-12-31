@@ -1444,6 +1444,7 @@ finally:
                 self.assertIn("401", str(ctx_401.exception))
                 self.assertIsNone(srv_401._proc)
                 self.assertFalse(lock_401.exists(), "Port lockfile leaked after 401 start failure")
+                self.assertFalse((srv_401.base_path / ".masc" / "auth").exists(), "Sign-in left after start() failure")
                 spawned_pid_401 = int(pid_401.read_text(encoding="utf-8").strip())
                 self.assertFalse(_is_pid_alive(spawned_pid_401), "Background masc process leaked after 401 failure")
 
@@ -1649,7 +1650,26 @@ finally:
                         srv.stop()
                 self.assertIsNone(srv._proc)
                 self.assertFalse(lock_path.exists(), "Port lock leaked after _capture_provider_inputs failure")
+                # The caller keeps its work_dir: the log stays, and the sign-in does not.
+                self.assertTrue(srv.server_log.is_file())
+                self.assertFalse((srv.base_path / ".masc" / "auth").exists(), "Sign-in left in a kept work_dir")
                 self.assertFalse(_is_pid_alive(spawned_pid), "Background masc process leaked after capture failure")
+
+                # 1b) A sign-in that cannot be removed is reported, and the rest is still cleaned up.
+                srv = IsolatedMascServer(models=[], work_dir=root / "work_auth", masc_binary=fake_bin)
+                lock_path = root / "tmp" / "masc-bench-ports" / f"{srv.port}.lock"
+                srv.start(ready_timeout_sec=5.0)
+                spawned_pid = int(pid_file.read_text(encoding="utf-8").strip())
+                with mock.patch("scripts.bench.core.masc_session.shutil.rmtree", side_effect=PermissionError("denied")):
+                    with self.assertRaisesRegex(PermissionError, "denied") as kept:
+                        try:
+                            raise RuntimeError("the failure that led to stop()")
+                        except RuntimeError:
+                            srv.stop()
+                self.assertIsInstance(kept.exception.__context__, RuntimeError)
+                self.assertFalse(kept.exception.__suppress_context__)
+                self.assertFalse(_is_pid_alive(spawned_pid))
+                self.assertFalse(lock_path.exists(), "Port lock leaked after the sign-in could not be removed")
 
                 # 2) Context manager __exit__ removes auto-created temp work_dir.
                 with IsolatedMascServer(models=[], masc_binary=fake_bin) as managed:
@@ -1682,12 +1702,13 @@ finally:
 
         cases = [
             ("answer", _available({"message_id": "m101", "text": "the 51st answer", "blocks": None}), "ok", "the 51st answer"),
-            ("not found", {"status": "unavailable", "reason": "reply_not_found"}, "transport_error", ""),
-            ("blank", _available({"message_id": "m1", "text": "  ", "blocks": None}), "transport_error", ""),
+            ("not found", {"status": "unavailable", "reason": "reply_not_found"}, "no_answer", ""),
+            ("unreadable", {"status": "unavailable", "reason": "chat_store_unavailable"}, "transport_error", ""),
+            ("blank", _available({"message_id": "m1", "text": "  ", "blocks": None}), "no_answer", ""),
             (
                 "checkpoint notice",
                 _available({"message_id": "m1", "text": "paused", "blocks": [{"t": "status"}]}),
-                "transport_error",
+                "no_answer",
                 "",
             ),
             ("missing", None, "transport_error", ""),
@@ -1714,6 +1735,93 @@ finally:
                     self.assertEqual((res.status, res.reply_text), (status, reply_text))
                     self.assertEqual(res.error is None, status == "ok")
                     self.assertEqual(res.input_tokens, 50)
+
+    def test_openai_proxy_returns_the_calls_of_a_turn_without_text(self) -> None:
+        # What masc_keeper_delegate_status answers for a turn that ran a tool and ended without a word.
+        silent = {
+            "operation_id": "op-1",
+            "created_at": 1.0,
+            "state": "Failed",
+            "completed_at": 2.0,
+            "issue": "check_effect",
+            "failure_kind": "Turn_exception",
+            "failure_detail": "The Keeper finished without a reply.",
+            "outcome_ref": "trace-1#1",
+            "request_failure_kind": "no_visible_reply",
+        }
+        payload = {
+            "messages": [{"role": "user", "content": "Weather in Seoul?"}],
+            "tools": [{"type": "function", "function": {"name": "get_weather", "parameters": {"type": "object"}}}],
+        }
+        weather = {"name": "get_weather", "arguments": {"city": "Seoul"}}
+        client_tools: list[str] = []
+
+        def _ask(srv: IsolatedMascServer, calls: list[dict[str, object]], status: dict[str, object]) -> dict[str, object]:
+            """One request whose Keeper makes `calls` at the client's tools before its turn settles as `status`."""
+
+            def _fake_tool(name: str, *_: object, **__: object) -> dict[str, object]:
+                if name != "masc_keeper_msg":
+                    return status
+                for params in calls:
+                    req = urllib.request.Request(
+                        client_tools[-1],
+                        data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}).encode(),
+                        headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
+                    )
+                    with urllib.request.urlopen(req, timeout=5.0) as resp:
+                        resp.read()
+                return {"operation_id": "op-1"}
+
+            with mock.patch.object(srv, "call_tool", side_effect=_fake_tool):
+                return MascOpenAICompatServer(arm="claude:sonnet", server=srv).handle_chat_completion(payload)
+
+        with (
+            self._idle_server() as srv,
+            mock.patch.multiple(
+                srv,
+                declare_loopback_mcp_provider=lambda *, mcp_url, **_: client_tools.append(mcp_url),
+                create_keeper=mock.DEFAULT,
+                attach_identity_provider=mock.DEFAULT,
+                shutdown_keeper=mock.DEFAULT,
+                http_json=mock.DEFAULT,
+            ),
+        ):
+            choice = _ask(srv, [weather], silent)["choices"][0]
+            self.assertEqual(choice["finish_reason"], "tool_calls")
+            self.assertIsNone(choice["message"]["content"])
+            [call] = choice["message"]["tool_calls"]
+            self.assertEqual(call["function"]["name"], "get_weather")
+            self.assertEqual(json.loads(call["function"]["arguments"]), {"city": "Seoul"})
+
+            # Without a call there is nothing to return. Another failure is a failure, whatever was called before it.
+            other = {**silent, "request_failure_kind": "no_quota"}
+            unnamed = {key: value for key, value in silent.items() if key != "request_failure_kind"}
+            for label, calls, status, error_type in (
+                ("no call", [], silent, "masc_no_answer"),
+                ("other failure", [weather], other, "masc_provider_error"),
+                ("unnamed failure", [weather], unnamed, "masc_provider_error"),
+            ):
+                with self.subTest(label), self.assertRaises(ProxyTurnError) as refused:
+                    _ask(srv, calls, status)
+                self.assertEqual((refused.exception.status_code, refused.exception.error_type), (502, error_type))
+
+    def test_stop_during_start_leaves_no_server_and_no_sign_in(self) -> None:
+        base = self._find_contiguous_free_range(2)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pid_file = root / "pid.txt"
+            fake_bin = root / "fake_masc"
+            self._write_fake_masc_binary(fake_bin, "ok", pid_file)
+            env = {"TMPDIR": tmp, "MASC_BENCH_PORT_MIN": str(base), "MASC_BENCH_PORT_MAX": str(base + 1)}
+            with mock.patch.dict(os.environ, env):
+                srv = IsolatedMascServer(models=[], work_dir=root / "work", masc_binary=fake_bin)
+                # stop() finishes while start() is still busy before the sign-in, as when a caller gives up on start().
+                with mock.patch.object(srv, "_promote_sandbox_image", side_effect=srv.stop):
+                    with self.assertRaisesRegex(RuntimeError, "stopped while it was starting"):
+                        srv.start(ready_timeout_sec=5.0)
+            self.assertIsNone(srv._proc)
+            self.assertFalse(pid_file.exists(), "A server was started after stop()")
+            self.assertFalse((srv.base_path / ".masc" / "auth").exists(), "Sign-in made after stop()")
 
     def test_stop_ends_an_unlimited_wait_in_another_thread(self) -> None:
         polled = threading.Event()

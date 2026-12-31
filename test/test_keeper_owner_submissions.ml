@@ -689,6 +689,55 @@ let test_failed_delegate_effect_notices () =
       cases results)
 ;;
 
+(* The operation of a turn that ended without a word fails as [Turn_exception],
+   like any other. Its failure row says which of them it was. *)
+let test_failed_delegate_names_the_request_failure () =
+  with_delegate_lookup (fun ~base_path ~config ~meta ~install ->
+    let module Store = Keeper_chat_operation_store in
+    let path = Store.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config)
+        ~keeper_name:meta.name in
+    mkdir_p (Filename.dirname path);
+    let caller = "caller-a" in
+    let turn_ref = Ids.Turn_ref.make ~trace_id:"failed-delegate" ~absolute_turn:3 in
+    let turn = Some (Ids.Turn_ref.to_string turn_ref) in
+    let silent = Keeper_request_failure.Failure_kind.No_visible_reply in
+    let cases =
+      [ "kmsg-silent", turn, Some silent, Some "no_visible_reply"
+      ; "kmsg-kind-unknown", turn, None, None
+      ; "kmsg-no-turn", None, Some silent, None ]
+    in
+    let store_ok = function Ok v -> v | Error e -> fail (Store.error_to_string e) in
+    let seed = store_ok (Store.open_or_create ~path) in
+    let source = delegate_source caller in
+    Fun.protect ~finally:(fun () -> ignore (Store.close seed)) (fun () ->
+      List.iter (fun (id, outcome_ref, failure_kind, _) ->
+        let operation_id = operation_id id in
+        ignore (store_ok (Keeper_chat_operation_queue.submit seed ~now:1. ~operation_id ~source
+          ~input:(operation_input "call the tool")));
+        ignore (store_ok (Keeper_chat_operation_queue.claim_next seed ~now:2.));
+        Keeper_chat_store.append_request_failure_once ~base_dir:base_path ~keeper_name:meta.name
+          ~delivery_key:(Keeper_chat_delivery_identity.Operation
+            (Keeper_chat_delivery_identity.Request_id.of_string id |> Result.get_ok))
+          ~content:"no words" ?failure_kind ~turn_ref ()
+        |> Result.get_ok |> ignore;
+        ignore (store_ok (Keeper_chat_operation_settlement.fail_running
+          ~issue:Connector_laws.Check_effect seed ~now:3. ~operation_id ~kind:Turn_exception
+          ~detail:"no words" ~outcome_ref))) cases);
+    install ();
+    let open Yojson.Safe.Util in
+    List.iter (fun (id, _, _, expected) ->
+      let status =
+        Keeper_tool_surface_ops.keeper_delegate_status_body ~config ~caller
+          (`Assoc [ "target", `String meta.name; "operation_id", `String id ])
+        |> Tool_result.data
+      in
+      check string (id ^ " keeps the operation's own kind") "Turn_exception"
+        (member "failure_kind" status |> to_string);
+      check (option string) (id ^ " names what its own row recorded") expected
+        (member "request_failure_kind" status |> to_string_option))
+      cases)
+;;
+
 (* The operations are submitted to the Owner with chosen ids and submitters, so
    which of them begin alike is part of the fixture. *)
 let test_delegate_refusal_names_only_the_callers_own_operation () =
@@ -1437,6 +1486,8 @@ let suites =
             (test_agent_delegate_submits_owner_operation_without_waiting ~with_artifact:true)
       ; test_case "failed delegate effects survive a restart in both owned status reads" `Quick
             test_failed_delegate_effect_notices
+      ; test_case "failed delegate names the failure of its request" `Quick
+            test_failed_delegate_names_the_request_failure
       ; test_case "delegate refusal names only the caller's own operation" `Quick
             test_delegate_refusal_names_only_the_callers_own_operation
       ; test_case "polled delegate status transfers delegate taint to asking Keeper" `Quick

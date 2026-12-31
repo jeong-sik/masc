@@ -47,3 +47,9 @@ val terminal_replies :
   delivery_key:Keeper_chat_delivery_identity.delivery_key ->
   Keeper_chat_store.chat_message list ->
   Keeper_chat_store.chat_message list
+
+(** Only the failure rows of this delivery in an exact turn. *)
+val request_failures :
+  delivery_key:Keeper_chat_delivery_identity.delivery_key ->
+  Keeper_chat_store.chat_message list ->
+  Keeper_chat_store.chat_message list

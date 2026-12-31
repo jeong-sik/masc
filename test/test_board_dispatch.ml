@@ -1691,7 +1691,8 @@ let test_reaction_set_idempotent () =
   let post =
     match
       Board_dispatch.create_post ~author:"reaction-author"
-        ~content:"desired-state reaction post" ~post_kind:Board.Human_post ()
+        ~content:"desired-state reaction post" ~visibility:Board.Public
+        ~post_kind:Board.Human_post ()
     with
     | Ok post -> post
     | Error e -> Alcotest.fail (Board.Post_publication_failure.to_string e)

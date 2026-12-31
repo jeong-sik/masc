@@ -693,7 +693,7 @@ class Installation(unittest.TestCase):
         digest = hashlib.sha256(content).hexdigest()
         starts = []
 
-        def transfer(_url, output, _size, offset, _limit):
+        def transfer(_url, output, _size, offset):
             starts.append(offset)
             if len(starts) == 1:
                 output.write(content[:3])
@@ -717,7 +717,7 @@ class Installation(unittest.TestCase):
         partial.chmod(0o600)
         starts = []
 
-        def no_range(_url, output, _size, offset, _limit):
+        def no_range(_url, output, _size, offset):
             starts.append(offset)
             if offset:
                 return 33

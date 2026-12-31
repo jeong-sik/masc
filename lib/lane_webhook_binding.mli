@@ -39,6 +39,15 @@ val keeper_subject : string -> (string, error) result
     unknown Keeper has none, so it reads no retained body. A grant written
     while its owner was disabled is read once the owner is active again. *)
 val resolve_inbound : config:Workspace.config -> installation_id:string -> binding_id:string -> (inbound, error) result
+type turn_input = Whole_body | Project of Lane_webhook_turn_context.t
+type turn_policy =
+  | Evidence_only
+  | Inline of { authority_revision : string; input : turn_input }
+val resolve_turn_policy : config:Workspace.config -> installation_id:string -> binding_id:string ->
+  (turn_policy, error) result
+(** A connection that carries no turn content needs no signing key read.
+    For inline input, compare the authority revision to the retained one. *)
+
 val resolve_inbound_authorized : config:Workspace.config -> installation_id:string -> binding_id:string ->
   expected_source_revision:Agent_core_sha256.t option -> allow_keeper:(string -> bool) ->
   ([ `Authorized of inbound | `Forbidden | `Declaration_changed ], error) result

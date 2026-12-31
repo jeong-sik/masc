@@ -96,7 +96,6 @@ let receipt_to_json (r : registration_receipt) =
     ]
 ;;
 
-let github_api_base = "https://api.github.com"
 let linear_graphql_url = "https://api.linear.app/graphql"
 let linear_provider_id = "linear"
 
@@ -165,40 +164,7 @@ let build_public_webhook_url ~public_origin ~installation_id ~binding_id =
       Error "public HTTPS origin is required (loopback, HTTP, and IP literals are not accepted)")
 ;;
 
-let validate_github_owner owner =
-  let len = String.length owner in
-  len >= 1
-  && len <= 39
-  && owner.[0] <> '-'
-  && owner.[len - 1] <> '-'
-  && String.for_all
-       (function
-         | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' -> true
-         | _ -> false)
-       owner
-;;
-
-let validate_github_repo repo =
-  let len = String.length repo in
-  len >= 1
-  && len <= 100
-  && repo <> "."
-  && repo <> ".."
-  && String.for_all
-       (function
-         | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_' | '.' -> true
-         | _ -> false)
-       repo
-;;
-
-let validate_github_repo_slug raw =
-  let trimmed = String.trim raw in
-  match String.split_on_char '/' trimmed with
-  | [ owner; repo ] when validate_github_owner owner && validate_github_repo repo ->
-    Ok (owner, repo)
-  | [] | [ _ ] | [ _; _ ] | _ :: _ :: _ :: _ ->
-    Error "GitHub repository must be a valid owner/repo slug"
-;;
+let validate_github_repo_slug raw = Github_dotcom.repository (String.trim raw)
 
 let validate_allowlisted ~kind ~allowed ~defaults items =
   let cleaned =
@@ -500,7 +466,7 @@ let register_github_direct ?(http_post = default_http_post) ~token ~repo_slug
     validate_github_events events
     |> Result.map_error (fun m -> Invalid_request m)
   in
-  let url = Printf.sprintf "%s/repos/%s/%s/hooks" github_api_base owner repo in
+  let url = Printf.sprintf "%s/repos/%s/%s/hooks" Github_dotcom.rest_api_url owner repo in
   let payload =
     Yojson.Safe.to_string (github_payload_json ~endpoint_url ~secret ~events:validated_events)
   in

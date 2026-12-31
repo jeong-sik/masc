@@ -5,7 +5,7 @@
    GitHub read. *)
 open Repository_pulls
 
-type response =
+type response = Github_http.response =
   { status : int
   ; body : string
   ; rate_limit_remaining : int option
@@ -20,7 +20,7 @@ type http_post =
    without touching code, so a GitHub Enterprise host is configuration, not a
    patch. *)
 let default_github_host = "github.com"
-let default_graphql_url = "https://api.github.com/graphql"
+let default_graphql_url = Github_dotcom.rest_api_url ^ "/graphql"
 
 (* GitHub caps a connection page at 100 nodes; asking for the cap keeps a
    repository with fewer than 100 open pull requests at one request. *)
@@ -38,83 +38,11 @@ let author_window = 10
 
 (* --- Transport --- *)
 
-let curl_meta_marker = "\n--MASC-GITHUB-META--\n"
-
-(* [%header{...}] needs curl 7.84. An older curl prints the variable back
-   unexpanded, which fails the number parse below and reads as "GitHub sent
-   no such header" rather than as a wrong reset time. *)
-let curl_write_out =
-  curl_meta_marker
-  ^ "%{http_code}\n%header{x-ratelimit-remaining}\n%header{x-ratelimit-reset}\n%header{retry-after}"
-
-let curl_timeout_sec = 20
-
-let response_of_curl_output output =
-  match String_util.rfind_substring output curl_meta_marker with
-  | None -> Error "curl output carried no status trailer"
-  | Some idx ->
-    let body = String.sub output 0 idx in
-    let meta_start = idx + String.length curl_meta_marker in
-    let meta = String.sub output meta_start (String.length output - meta_start) in
-    (match String.split_on_char '\n' meta with
-     | status_raw :: remaining_raw :: reset_raw :: retry_after_raw :: _ ->
-       (match int_of_string_opt (String.trim status_raw) with
-        | None | Some 0 -> Error "curl reported no HTTP status"
-        | Some status ->
-          Ok
-            { status
-            ; body
-            ; rate_limit_remaining = int_of_string_opt (String.trim remaining_raw)
-            ; rate_limit_reset = Option.map Float.of_int (int_of_string_opt (String.trim reset_raw))
-            ; retry_after_s =
-                (* GitHub sends delay-seconds; an HTTP-date or a negative
-                   number is not a wait this reader can use, so it reads as
-                   no header. *)
-                (match int_of_string_opt (String.trim retry_after_raw) with
-                 | Some seconds when seconds >= 0 -> Some seconds
-                 | Some _ | None -> None)
-            })
-     | _ -> Error "curl status trailer is incomplete")
-
-(* One curl call. The token goes to curl on stdin ([-H @-]), never on the
-   command line where other local users could read it from the process table.
-   The [-H @-] option is written here, so no caller can leave it out; [options]
-   are the ones that differ between calls. *)
-let run_curl ~token ~url options =
-  let argv =
-    [ "curl"; "-q"; "-sS"; "--max-time"; Int.to_string curl_timeout_sec; "-H"; "@-" ]
-    @ options
-    @ [ "-w"; curl_write_out; url ]
-  in
-  let status, stdout, stderr =
-    Process_eio.run_argv_with_stdin_and_status_split
-      ~timeout_sec:(Float.of_int (curl_timeout_sec + 5))
-      ~stdin_content:("Authorization: bearer " ^ token ^ "\n")
-      argv
-  in
-  match status with
-  | Unix.WEXITED 0 -> response_of_curl_output stdout
-  | Unix.WEXITED code ->
-    Error (Printf.sprintf "curl exit code %d: %s" code (String.trim stderr))
-  | Unix.WSIGNALED signal -> Error (Printf.sprintf "curl killed by signal %d" signal)
-  | Unix.WSTOPPED signal -> Error (Printf.sprintf "curl stopped by signal %d" signal)
-
-let default_http_post ~url ~token ~body =
-  run_curl
-    ~token
-    ~url
-    [ "-H"
-    ; "Content-Type: application/json"
-    ; "-H"
-    ; "Accept: application/json"
-    ; "--data-binary"
-    ; Yojson.Safe.to_string body
-    ]
+let default_http_post = Github_http.post
 
 type http_get = url:string -> token:string -> (response, string) result
 
-let default_http_get ~url ~token =
-  run_curl ~token ~url [ "-H"; "Accept: application/vnd.github+json" ]
+let default_http_get = Github_http.get
 
 (* --- Remote slug --- *)
 
@@ -568,8 +496,7 @@ let rate_limited ~now_s (response : response) =
 let failure_of_status ~now_s (response : response) =
   match response.status with
   | 401 -> Some Token_rejected
-  | 429 -> Some (rate_limited ~now_s response)
-  | 403 when response.rate_limit_remaining = Some 0 || Option.is_some response.retry_after_s ->
+  | _ when Github_http.rate_limited response ->
     Some (rate_limited ~now_s response)
   | 403 -> Some (Forbidden { status = 403 })
   | status when status >= 200 && status < 300 -> None
@@ -993,8 +920,6 @@ let lane_addon_github ~now ~http_post ~(config : Workspace.config) : Lane_addon_
 
 (* --- REST requests --- *)
 
-let rest_api_url = "https://api.github.com"
-
 type rest_failure =
   | Reader_not_ready of reader
   | Reader_host_not_github of string
@@ -1023,7 +948,7 @@ let rest_request ~path ~read ~send =
     match rest_token (read ()) with
     | Error failure -> Error failure
     | Ok token ->
-      send ~url:(rest_api_url ^ path) ~token
+      send ~url:(Github_dotcom.rest_api_url ^ path) ~token
       |> Result.map_error (fun message -> Rest_transport_failed message)
 
 let rest_get ~http_get ~(config : Workspace.config) ~path =

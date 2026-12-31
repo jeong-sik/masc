@@ -25,6 +25,19 @@ module Branch = struct
   let of_string = git_argument_of_string
 end
 
+module Commit_id = struct
+  type t = string
+
+  let of_string value =
+    if (String.length value = 40 || String.length value = 64)
+       && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) value
+    then Some value
+    else None
+  ;;
+
+  let equal = String.equal
+end
+
 module Sync_interval = struct
   type t = int
 

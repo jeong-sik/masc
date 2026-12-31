@@ -334,6 +334,8 @@ Add-on의 특정 출력을 Keeper 한 명의 받은함에 직접 연결하면 `s
 GitHub 저장소의 `pull_request` Webhook을 `github_v1` 수신 연결에 바로 보낼 수 있습니다.
 [`deliver_when`](docs/guides/lane-webhooks.md#deliver-only-some-events)으로 저장소·동작·초안 여부를 거른 뒤
 Patchbay에서 받을 Keeper와 깨울 시점을 정합니다.
+[`turn_context`](docs/guides/lane-webhooks.md#choose-what-a-keeper-receives)로 필요한 본문 값만 전달하거나,
+공개 GitHub.com PR의 수신 당시 커밋과 턴 시작 시 조회한 상태를 함께 보낼 수 있습니다.
 [PR 검토 요청 추적 안내](docs/guides/keeper-review-wake.md)에서 `X-GitHub-Delivery`로
 요청을 받은 턴과 GitHub에 게시된 검토를 확인하세요.
 

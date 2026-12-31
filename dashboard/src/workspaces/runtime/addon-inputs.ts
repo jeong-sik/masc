@@ -17,6 +17,7 @@ import { expectRequiredStringField, expectWireRecord } from '../../lib/wire-deco
 import { decodeInput, decodeRecord, modulesOf, RECORD_KINDS, type Rack, type RackInput, type RackRecord, type RackRecordKind, type RackSourceKind, type RackVisibility } from './addon-rack'
 import { isRecord } from '../../lib/type-guards'
 import { conditionFields, type WebhookCondition } from './webhook-condition'
+import type { TurnContext } from './webhook-turn-context'
 
 export const DECLARATION_EDIT_PATH = '/api/v1/lane-addons/declaration/edit'
 
@@ -453,6 +454,7 @@ export type WebhookSpec =
       readonly deliverWhen?: WebhookCondition
       /** JSON Pointers, as `Lane_webhook_event_key` reads them. Absent when each delivery without an ID is a new event. */
       readonly eventKey?: readonly string[]
+      readonly turnContext?: TurnContext
     }
   | {
       readonly direction: 'outbound'
@@ -552,6 +554,7 @@ function webhookFields(spec: WebhookSpec): Record<string, unknown> {
         : {}),
       ...(spec.deliverWhen !== undefined ? { deliver_when: conditionFields(spec.deliverWhen) } : {}),
       ...(spec.eventKey !== undefined ? { event_key: [...spec.eventKey] } : {}),
+      ...(spec.turnContext !== undefined ? { turn_context: spec.turnContext } : {}),
     }
   }
   return {

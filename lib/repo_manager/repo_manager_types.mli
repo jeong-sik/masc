@@ -22,6 +22,15 @@ module Branch : sig
   (** The rule of {!Git_url.of_string}. *)
 end
 
+(** A full Git commit name in the spelling of [%H]. The name alone
+    establishes neither existence nor reachability in a repository. *)
+module Commit_id : sig
+  type t = private string
+
+  val of_string : string -> t option
+  val equal : t -> t -> bool
+end
+
 (** The seconds between two periodic syncs of a repository. *)
 module Sync_interval : sig
   type t = private int

@@ -30,7 +30,8 @@ type identity = Keeper of string | Installation
 type direction = Inbound of { output_id : string }
   | Outbound of { action_id : string; destination : string }
 type t = { id : string; identity : identity; direction : direction; secret_name : string; protocol : protocol; timestamp_tolerance_seconds : int option;
-  deliver_when : Lane_webhook_condition.t; event_key : Lane_webhook_event_key.t option }
+  deliver_when : Lane_webhook_condition.t; turn_context : Lane_webhook_turn_context.t option;
+  event_key : Lane_webhook_event_key.t option }
 
 let string pairs name = match List.assoc_opt name pairs with
   | Some (`String value) when String.trim value <> "" -> Ok value
@@ -65,7 +66,7 @@ let destination value =
     | _ -> Error "webhook destination must be HTTPS without userinfo or fragment"
 let parse_one json =
   let* f = Json_decode_fields.object_fields ~context:"webhook" ~required:["id";"identity";"direction";"secret_name";"protocol"]
-    ~optional:["output_id";"action_id";"destination";"timestamp_tolerance_seconds";"deliver_when";"event_key"] json in
+    ~optional:["output_id";"action_id";"destination";"timestamp_tolerance_seconds";"deliver_when";"event_key";"turn_context"] json in
   let* id = string f "id" in let* id = component id in
   let* secret_name = string f "secret_name" in let* secret_name = component secret_name in
   let* identity = identity_of_json (List.assoc "identity" f) in
@@ -107,7 +108,14 @@ let parse_one json =
     | None, (Inbound _ | Outbound _) -> Ok None
     | Some raw, Inbound _ -> Lane_webhook_event_key.parse ~protocol ~deliver_when raw |> Result.map Option.some
     | Some _, Outbound _ -> Error "webhook event_key is only for inbound connections" in
-  Ok {id;identity;direction;secret_name;protocol;timestamp_tolerance_seconds;deliver_when;event_key}
+  let* turn_context = match List.assoc_opt "turn_context" f, direction with
+    | None, (Inbound _ | Outbound _) -> Ok None
+    | Some _, Outbound _ -> Error "webhook turn_context is only for inbound connections"
+    | Some raw, Inbound _ ->
+        let installation = match identity with Installation -> true | Keeper _ -> false in
+        Lane_webhook_turn_context.parse ~protocol ~installation ~deliver_when raw
+        |> Result.map Option.some in
+  Ok {id;identity;direction;secret_name;protocol;timestamp_tolerance_seconds;deliver_when;event_key;turn_context}
 let keeper_owner items =
   match List.sort_uniq Stdlib.compare (List.map (fun item -> item.identity) items) with
   | [] | [Installation] -> Ok None
@@ -135,7 +143,8 @@ let to_json t =
   let condition = if Lane_webhook_condition.is_always t.deliver_when then []
     else ["deliver_when",Lane_webhook_condition.to_json t.deliver_when] in
   let event_key = Option.fold ~none:[] ~some:(fun key -> ["event_key",Lane_webhook_event_key.to_json key]) t.event_key in
-  `Assoc (["protocol",`String protocol;"id",`String t.id;"identity",identity_to_json t.identity;"secret_name",`String t.secret_name] @ route @ tolerance @ condition @ event_key)
+  let turn_context = Option.fold ~none:[] ~some:(fun v -> ["turn_context",Lane_webhook_turn_context.to_json v]) t.turn_context in
+  `Assoc (["protocol",`String protocol;"id",`String t.id;"identity",identity_to_json t.identity;"secret_name",`String t.secret_name] @ route @ tolerance @ condition @ event_key @ turn_context)
 let validate_ports ?(allow_dynamic_ports = false) ~run_id ~installation_id ~outputs ~action_ids items =
   let module Jack = Patchbay_first_class in
   let owner = Jack.Mod_addon {run_id;installation_id} in

@@ -12,8 +12,8 @@
 open Keeper_meta_contract
 open Keeper_types_profile
 
-let pending_board_event_of_stimulus ~base_path ~meta_after_triage stim =
-  Keeper_world_observation.pending_board_event_of_stimulus ~base_path ~meta:meta_after_triage stim
+let pending_board_event_of_stimulus ?webhooks ~base_path ~meta_after_triage stim =
+  Keeper_world_observation.pending_board_event_of_stimulus ?webhooks ~base_path ~meta:meta_after_triage stim
 ;;
 
 type stimulus_intake_result =
@@ -113,7 +113,7 @@ let completion_rejection_intake ~config ~(meta_after_triage : keeper_meta) stim
 (* A Board read that answers no row names a swept post or an id that does not
    parse, and reading again gives the same answer. The stimulus is consumed so
    it cannot be reselected on every snapshot. *)
-let pending_board_events_of_checked_stimulus ~(config : Workspace_utils.config) ~meta_after_triage stim =
+let pending_board_events_of_checked_stimulus ?webhooks ~(config : Workspace_utils.config) ~meta_after_triage stim =
   let base_path = config.base_path in
   match stim.Keeper_event_queue.payload with
   | Keeper_event_queue.Completion_authority_rejected rejection ->
@@ -137,7 +137,7 @@ let pending_board_events_of_checked_stimulus ~(config : Workspace_utils.config) 
   | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
   | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Check_run_finished _
   | Keeper_event_queue.Patchbay_event _ ->
-  let read_result = pending_board_event_of_stimulus ~base_path ~meta_after_triage stim in
+  let read_result = pending_board_event_of_stimulus ?webhooks ~base_path ~meta_after_triage stim in
   match read_result with
   | Ok _ -> classify_pending_board_event_result read_result
   | Error (unavailable : Keeper_world_observation_board_signal.board_unavailable) ->
@@ -164,10 +164,10 @@ let pending_board_events_of_checked_stimulus ~(config : Workspace_utils.config) 
     classify_pending_board_event_result read_result
 ;;
 
-let pending_board_events_of_stimulus_result ~config ~meta_after_triage stim =
+let pending_board_events_of_stimulus_result ?webhooks ~config ~meta_after_triage stim =
   match Keeper_verdict_input.check stim with
   | Error detail -> Stimulus_invalid_verdict detail
-  | Ok () -> pending_board_events_of_checked_stimulus ~config ~meta_after_triage stim
+  | Ok () -> pending_board_events_of_checked_stimulus ?webhooks ~config ~meta_after_triage stim
 ;;
 
 let record_event_queue_stimulus_turn_finished
@@ -283,6 +283,7 @@ let event_queue_trigger_of_stimulus (stim : Keeper_event_queue.stimulus) =
 let observe_single_heartbeat_stimulus
       ~(ctx : _ context)
       ~meta_after_triage
+      ?webhooks
       ?connector_attention_items
       ?ask_rows
       (stim : Keeper_event_queue.stimulus)
@@ -416,7 +417,7 @@ let observe_single_heartbeat_stimulus
         "turn entry: patchbay event observed event_id=%s (keeper=%s)"
         event.pe_event_id
         meta_after_triage.name;
-      pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
+      pending_board_events_of_stimulus_result ?webhooks ~config:ctx.config ~meta_after_triage stim
     | Keeper_event_queue.Check_run_finished finish ->
       Log.Keeper.info
         "turn entry: check run end observed run_id=%s (keeper=%s)"
@@ -1120,6 +1121,7 @@ let intake_for_wake
     let module Connector_item_map = Map.Make (String) in
     let connector_snapshot = ref None in
     let ask_snapshot = ref None in
+    let webhooks = Lane_webhook_turn_input.batch () in
     let admitted_scope = ref None in
     let prepare_connectors selections =
       let event_ids = List.filter_map
@@ -1322,6 +1324,7 @@ let intake_for_wake
               observe_single_heartbeat_stimulus
                 ~ctx
                 ~meta_after_triage
+                ~webhooks
                 ?connector_attention_items
                 ?ask_rows
                 selection.source

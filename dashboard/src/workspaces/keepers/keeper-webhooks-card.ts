@@ -28,6 +28,7 @@ import {
   type KeeperWebhooksPayload,
   type WebhookKey,
 } from '../runtime/addon-webhooks'
+import { contextLabel } from '../runtime/webhook-turn-context'
 import { WebhookKeyDrawer } from '../runtime/webhook-key-drawer'
 
 export interface KeeperWebhooksCardProps {
@@ -244,6 +245,12 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                       <span className="rack-wh-meta-k">서명 규격</span>
                       <span>${protocolSignatureGuide(conn.protocol, conn.timestampToleranceSeconds, conn.direction)} · secret <bdi className="mono">${conn.secretName}</bdi></span>
                     </div>
+                    ${conn.turnContext && html`
+                      <div className="rack-wh-meta-line">
+                        <span className="rack-wh-meta-k">Keeper 입력</span>
+                        <code className="mono rack-wh-code">${contextLabel(conn.turnContext)}</code>
+                      </div>
+                    `}
                     <div className="rack-wh-meta-line">
                       <span className="rack-wh-meta-k">Patchbay</span>
                       <code className="mono rack-wh-code">${conn.patchbayJack}</code>

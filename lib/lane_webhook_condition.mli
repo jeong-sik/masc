@@ -17,6 +17,10 @@ val is_always : t -> bool
 val pointers : t -> Json_pointer.t list
 (** Every place the condition reads. *)
 
+val allowed_strings : t -> string -> string list
+(** The finite set allowed by the condition on this pointer. Empty if
+    the pointer is absent or the condition does not constrain strings. *)
+
 val parse : Yojson.Safe.t -> (t, string) result
 (** A nonempty object with distinct pointers. A nonempty list of distinct
     strings matches a single string equal to any member. A boolean matches

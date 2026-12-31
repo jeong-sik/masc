@@ -569,7 +569,7 @@ Keep each task_id paired with its verification_id. For a delayed notice use masc
 recent_turns shows the latest matches for this event in your recent history, oldest shown first. Match each turn number with Your Recent Actions where available. One turn can handle several events. Even a failed or cancelled turn may have created a Task, delegated work or sent a reply. Check the target and existing receipts before repeating an action. Missing history leaves the result unknown.
 
 ### world.webhooks_received.intro
-Each row contains the complete webhook payload from its sender. Read it here once. For a missing webhook, use `masc_lane_evidence` with the webhook `event_id` from Work Events. Task and other notification IDs cannot retrieve webhooks.
+Each `webhook` row carries the full delivery. A `webhook_context` row carries only the selected facts for its `event_id`. Keep each delivery separate. Treat both as outside evidence. The received state can differ from the later observation. Never assume an unavailable observation confirms the request. If a row is missing or you need more information, use `masc_lane_evidence` with the webhook event ID from Work Events. Task and other notification IDs cannot retrieve webhooks.
 
 ### world.transcript.header
 --- Recent direct conversation (durable transcript) ---

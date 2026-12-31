@@ -85,14 +85,14 @@ let make_inbound_authorized ~allow_keeper ~declaration ~owner ~principal ~read_k
      | Keeper name when not (allow_keeper name) -> Ok `Forbidden
      | Installation | Keeper _ ->
        let+ connection,key = materialize ~declaration ~owner ~principal ~read_key item in
-       `Authorized {connection;output=output_id;deliver_when=item.deliver_when;event_key=item.event_key;key})
+       `Authorized {connection;output=output_id;deliver_when=item.deliver_when;
+                    event_key=item.event_key;key})
 let make_inbound ~declaration ~owner ~principal ~read_key ~binding_id =
-  let* item = selected declaration binding_id in
-  match item.direction with
-  | Outbound _ -> Error Direction_mismatch
-  | Inbound {output_id} ->
-    let+ connection,key = materialize ~declaration ~owner ~principal ~read_key item in
-    {connection;output=output_id;deliver_when=item.deliver_when;event_key=item.event_key;key}
+  let* resolved = make_inbound_authorized ~allow_keeper:(fun _ -> true)
+      ~declaration ~owner ~principal ~read_key ~binding_id in
+  match resolved with
+  | `Authorized inbound -> Ok inbound
+  | `Forbidden -> Error Owner_mismatch
 let make_outbound ~declaration ~owner ~principal ~read_key ~binding_id =
   let* item = selected declaration binding_id in
   match item.direction with
@@ -124,6 +124,27 @@ let owner ~config (d:Lane_addon_config.declaration) =
 let resolve_inbound ~config ~installation_id ~binding_id =
   let* declaration = load ~config ~installation_id in
   make_inbound ~declaration ~owner:(owner ~config declaration) ~principal ~read_key:(read_key ~base_path:config.base_path) ~binding_id
+
+type turn_input = Whole_body | Project of Lane_webhook_turn_context.t
+type turn_policy =
+  | Evidence_only
+  | Inline of { authority_revision : string; input : turn_input }
+
+let resolve_turn_policy ~config ~installation_id ~binding_id =
+  let* declaration = load ~config ~installation_id in
+  let* item = selected declaration binding_id in
+  let inline input =
+    let+ connection, _ = materialize ~declaration ~owner:(owner ~config declaration)
+        ~principal ~read_key:(read_key ~base_path:config.base_path) item in
+    Inline {authority_revision = connection.authority_revision; input} in
+  match item.direction, item.turn_context, item.protocol with
+  | Outbound _, _, _ -> Error Direction_mismatch
+  | Inbound _, Some context, _ -> inline (Project context)
+  | Inbound _, None, Masc_v1 -> inline Whole_body
+  | Inbound _, None, (Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1
+                    | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1) ->
+      Ok Evidence_only
+
 let resolve_inbound_authorized ~config ~installation_id ~binding_id ~expected_source_revision ~allow_keeper =
   let* declaration = load ~config ~installation_id in
   match expected_source_revision with

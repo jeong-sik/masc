@@ -482,6 +482,39 @@ async function checkCalendarChoice(page, main, screenshot) {
 
 // Only the declaration preview is requested. Never save a module or contact GitHub.
 export async function checkWebhookConditions({ page, size, capture, visit }) {
+  const source = {
+    installation_id: 'orders', run_id: 'ops', file_name: 'orders.toml', enabled: true,
+    source_path: '/cfg/lane-addons/orders.toml', source_revision: 'a'.repeat(64),
+  }
+  const binding = {
+    id: 'order', direction: 'inbound', identity: { kind: 'installation' }, port: 'paid',
+    protocol: 'masc_v1', destination: null, endpoint_path: '/api/v1/lane-webhooks/orders/order',
+    patchbay_jack: 'addon:ops/orders.out.paid', secret_name: 'orders_key',
+    timestamp_tolerance_seconds: null, deliver_when: {}, event_key: [],
+    turn_context: ['/order/id'], credential_status: 'ready', can_provision: true,
+  }
+  await page.route(url => url.pathname === '/api/v1/lane-addons/webhook-tunnel', route => {
+    assert.equal(route.request().method(), 'GET')
+    return route.fulfill({ json: {
+      state: 'stopped', provider: null, public_origin: null, configured_public_origin: null,
+      effective_public_origin: null, effective_source: 'none', local_target: null,
+      started_at: null, last_error: null, available_providers: [],
+      scope: 'POST /api/v1/lane-webhooks/<installation>/<binding>',
+    } })
+  })
+  await page.route(url => url.pathname === '/api/v1/lane-addons/webhooks', route =>
+    route.fulfill({ json: { complete: true, declarations: [{
+      ...source, package_id: 'webhook', operator_authority: true, forbids_binding_sources: true,
+      forbids_binding_records: true, available_outputs: ['paid'], available_actions: [], bindings: [binding],
+    }] } }))
+  await page.route(url => url.pathname === '/api/v1/lane-addons/declaration', route => {
+    assert.equal(route.request().method(), 'GET')
+    return route.fulfill({ json: {
+      ...source, source_text: 'id = "orders"\npackage = "webhook"\n',
+      validation: { valid: true, messages: [] }, binding: {},
+      webhook_ports: [{ id: binding.id, direction: binding.direction, port: binding.port }],
+    } })
+  })
   await visit(patchbayPath(), '[data-testid=patchbay-rack-root] .pb-chassis[data-loading=false]')
   await page.getByTestId('pb-webhooks-btn').click(wait)
   const drawer = page.getByTestId('patchbay-webhooks-drawer')
@@ -504,13 +537,42 @@ export async function checkWebhookConditions({ page, size, capture, visit }) {
   await draft.getByLabel('참 또는 거짓').selectOption('false', wait)
   await draft.scrollIntoViewIfNeeded(wait)
   await capture(page, 'webhook-conditions-' + size)
+  const repo = await add(3, '/repository/full_name', 'exact')
+  await repo.getByRole('textbox', { name: '비교할 문자열', exact: true }).fill('team/project', wait)
+  const context = form.getByLabel('Keeper에 전달할 정보')
+  await context.selectOption('github_public_pull_request', wait)
+  await context.scrollIntoViewIfNeeded(wait)
+  await capture(page, 'webhook-context-' + size)
   const endpoint = '**/api/v1/lane-addons/declaration/edit'
   await page.route(endpoint, route => route.fulfill({ status: 400, json: { error: 'Preview only' } }))
   const preview = page.waitForRequest(endpoint, wait)
   await form.getByTestId('pb-wiz-submit').click(wait)
   const { change } = (await preview).postDataJSON()
   assert.equal(change.fields.protocol, 'github_v1')
-  assert.deepEqual(change.fields.deliver_when, { '/action': actions, '/pull_request/draft': false })
+  assert.equal(change.fields.turn_context, 'github_public_pull_request')
+  assert.deepEqual(change.fields.deliver_when, {
+    '/action': actions, '/pull_request/draft': false, '/repository/full_name': 'team/project',
+  })
+
+  await drawer.getByTestId('pb-wh-mode-webhooks').click(wait)
+  await drawer.getByTestId('webhook-edit-btn-order').click(wait)
+  const editor = drawer.getByTestId('addon-webhook-editor-form')
+  const mode = editor.getByLabel('Keeper에 전달할 정보')
+  const paths = editor.getByLabel('본문 경로 · 한 줄에 하나씩')
+  assert.equal(await paths.inputValue(wait), '/order/id')
+  const revised = '/order/id\n"/order "'
+  await paths.fill(revised, wait)
+  await mode.selectOption('none', wait)
+  await mode.selectOption('fields', wait)
+  assert.equal(await paths.inputValue(wait), revised)
+  await paths.scrollIntoViewIfNeeded(wait)
+  await capture(page, 'webhook-edit-' + size)
+  const replacement = page.waitForRequest(endpoint, wait)
+  await editor.getByTestId('addon-webhook-editor-submit').click(wait)
+  const request = (await replacement).postDataJSON().change
+  assert.equal(request.kind, 'replace_webhook')
+  assert.equal(request.webhook_id, binding.id)
+  assert.deepEqual(request.fields.turn_context, ['/order/id', '/order '])
 }
 
 // Follow a real selection as focus moves between the row, another control

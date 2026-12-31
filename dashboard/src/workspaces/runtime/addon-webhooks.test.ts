@@ -37,6 +37,7 @@ import {
 } from './addon-webhooks'
 import { AddonDeclarationCard } from './addon-declaration-card'
 import { AddonWebhooksPanel } from './addon-webhooks-panel'
+import { decodeTurnContext, contextDraft } from './webhook-turn-context'
 import { decodeEventKey, eventKeyText } from './webhook-event-key'
 import { KeeperWebhooksCard } from '../keepers/keeper-webhooks-card'
 
@@ -130,6 +131,43 @@ describe('전달 조건', () => {
     if (!checked.ok) throw new Error(checked.error)
     expect(changeBody({ kind: 'replace_webhook', webhookId: 'gh', webhook: checked.value.spec }))
       .toMatchObject({ fields: { output_id: 'renamed', deliver_when: condition } })
+  })
+
+  it('Keeper에 전달하는 경로는 편집 후 유지되고 명시적으로 해제할 수 있다', () => {
+    const paths = ['/order/id', '/action', '/items/0/a~1b', '/trailing ', '/line\nbreak']
+    const binding = { ...held, turnContext: paths }
+    const save = (edit: Partial<WebhookDraft>) => {
+      const checked = validateWebhookDraft({ ...draft, ...edit }, [binding], 'gh')
+      if (!checked.ok) throw new Error(checked.error)
+      return changeBody({ kind: 'replace_webhook', webhookId: 'gh', webhook: checked.value.spec }).fields
+    }
+    expect(save({})).toMatchObject({ turn_context: paths })
+    expect(save({ turnContext: contextDraft(paths) })).toMatchObject({ turn_context: paths })
+    expect(save({ turnContext: { kind: 'none' } })).not.toHaveProperty('turn_context')
+    for (const values of [[], ['/a', '/a'], ['~'], ['/a~3'], [null], 'unknown']) {
+      expect(() => decodeTurnContext(values, 'binding')).toThrow()
+    }
+    for (const paths of ['', '/a\n/a', 'a', '/bad~']) {
+      expect(validateWebhookDraft({ ...draft, turnContext: { kind: 'fields', paths } }, [held], 'gh').ok).toBe(false)
+    }
+  })
+
+  it('공개 PR 조회는 설치 공용 GitHub 연결의 고정 저장소와 동작 목록을 요구한다', () => {
+    const turnContext = 'github_public_pull_request' as const
+    const binding = { ...held, turnContext, deliverWhen: {
+      '/repository/full_name': 'team/project', '/action': { oneOf: ['opened', 'synchronize'] },
+    } }
+    const checked = validateWebhookDraft(draft, [binding], 'gh')
+    if (!checked.ok) throw new Error(checked.error)
+    expect(changeBody({ kind: 'replace_webhook', webhookId: 'gh', webhook: checked.value.spec }))
+      .toMatchObject({ fields: { turn_context: turnContext } })
+    expect(validateWebhookDraft({ ...draft, conditions: [] }, [binding], 'gh').ok).toBe(false)
+    expect(validateWebhookDraft({ ...draft, protocol: 'masc_v1' }, [binding], 'gh').ok).toBe(false)
+    expect(validateWebhookDraft({ ...draft, identityKind: 'keeper', keeperName: 'maker' },
+      [{ ...binding, identity: { kind: 'keeper', keeper: 'maker' } }], 'gh').ok).toBe(false)
+    expect(validateWebhookDraft(draft, [{ ...binding, deliverWhen: { '/action': 'opened' } }], 'gh').ok).toBe(false)
+    expect(validateWebhookDraft(draft,
+      [{ ...binding, deliverWhen: { '/repository/full_name': 'team/project' } }], 'gh').ok).toBe(false)
   })
 
   function readCondition(value: unknown) {
@@ -258,6 +296,7 @@ describe('addon-webhooks wire decoding and validation', () => {
           secret_name: 'incoming_key',
           timestamp_tolerance_seconds: 300,
           deliver_when: { '/amount': { gte: 50_000 } },
+          turn_context: ['/amount', '/order_id'],
           event_key: [],
           credential_status: 'needs_reapproval',
           can_provision: true,
@@ -265,6 +304,7 @@ describe('addon-webhooks wire decoding and validation', () => {
       }],
     })
     expect(decoded.complete).toBe(true)
+    expect(decoded.declarations[0]?.bindings[0]?.turnContext).toEqual(['/amount', '/order_id'])
     expect(decoded.declarations[0]?.bindings[0]?.deliverWhen).toEqual({ '/amount': { operator: 'gte', threshold: 50_000 } })
     expect(decoded.declarations[0]?.bindings[0]?.identity).toEqual({ kind: 'keeper', keeper: 'maker' })
     expect(decoded.declarations[0]?.bindings[0]?.credentialStatus).toBe('needs_reapproval')
@@ -1191,6 +1231,24 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     const submit = async () => act(async () => { fireEvent.click(form.getByTestId('addon-webhook-editor-submit')) })
     return { view, form, saves, refresh, submit }
   }
+
+  it('기존 연결에서 보낼 정보를 바꿨다가 돌아와도 편집한 경로와 공백을 잃지 않는다', async () => {
+    const { form, saves, submit } = editShop({ turnContext: ['/orderId'] })
+    const mode = form.getByLabelText('Keeper에 전달할 정보')
+    const paths = () => form.getByLabelText<HTMLTextAreaElement>('본문 경로 · 한 줄에 하나씩')
+    expect(paths().value).toBe('/orderId')
+    fireEvent.input(paths(), { target: { value: '/status\n/order ' } })
+    await submit()
+    expect(saves).toEqual([])
+    fireEvent.change(mode, { target: { value: 'none' } })
+    fireEvent.change(mode, { target: { value: 'fields' } })
+    expect(paths().value).toBe('/status\n/order ')
+    fireEvent.input(paths(), { target: { value: '/status\n"/order "' } })
+    await submit()
+    expect(saves).toMatchObject([{ body: { kind: 'replace_webhook', webhook_id: 'shop',
+      fields: { turn_context: ['/status', '/order '], event_key: ['/orderId', '/status'] },
+    } }])
+  })
 
   it('수신 조건과 사건 번호를 함께 고치고 실제 저장 요청에 두 자료형을 담는다', async () => {
     const { form, saves, submit, refresh } = editShop()

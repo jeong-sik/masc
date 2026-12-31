@@ -18,7 +18,8 @@ open Keeper_types_profile
     continuity summary. A permanently absent row yields no observation. A queued signal
     whose original audience is unknown remains pending. *)
 val pending_board_event_of_stimulus
-  :  base_path:string
+  :  ?webhooks:Lane_webhook_turn_input.batch
+  -> base_path:string
   -> meta_after_triage:keeper_meta
   -> Keeper_event_queue.stimulus
   -> (Keeper_world_observation.pending_board_event option, Keeper_world_observation_board_signal.board_unavailable) result
@@ -66,7 +67,8 @@ val classify_pending_board_event_result
     returns [Stimulus_board_unavailable]; established absence is logged,
     counted and returned as an empty observation. *)
 val pending_board_events_of_stimulus_result
-  :  config:Workspace_utils.config
+  :  ?webhooks:Lane_webhook_turn_input.batch
+  -> config:Workspace_utils.config
   -> meta_after_triage:keeper_meta
   -> Keeper_event_queue.stimulus
   -> stimulus_intake_result
@@ -165,6 +167,7 @@ type heartbeat_event_intake = {
 val observe_single_heartbeat_stimulus
   :  ctx:_ context
   -> meta_after_triage:keeper_meta
+  -> ?webhooks:Lane_webhook_turn_input.batch
   -> ?connector_attention_items:((string * Keeper_external_attention.item) list, Keeper_external_attention.read_error) result
   -> ?ask_rows:(Keeper_ask_store.rows_snapshot, Keeper_ask_store.read_error) result
   -> Keeper_event_queue.stimulus

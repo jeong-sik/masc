@@ -34,6 +34,7 @@ import {
 } from './addon-inputs'
 
 import { decodeEventKey, draftEventKey } from './webhook-event-key'
+import { contextDraft, decodeTurnContext, readTurnContext, type ContextDraft, type TurnContext } from './webhook-turn-context'
 import { decodeCondition, readConditionRows, type ConditionDraft } from './webhook-condition'
 export { webhookConditionLabel } from './webhook-condition'
 import { WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, webhookGuide } from './webhook-protocols'
@@ -137,6 +138,7 @@ export interface WebhookBindingInventory {
   readonly deliverWhen: WebhookCondition
   /** JSON Pointers. Empty when each delivery without an ID is a new event. */
   readonly eventKey: readonly string[]
+  readonly turnContext?: TurnContext | null
   readonly credentialStatus: WebhookCredentialStatus
   readonly canProvision: boolean
 }
@@ -209,6 +211,7 @@ export interface KeeperWebhookConnection {
   readonly timestampToleranceSeconds: number | null
   /** Empty when the connection declares no condition. */
   readonly deliverWhen: WebhookCondition
+  readonly turnContext?: TurnContext | null
   readonly credentialStatus: WebhookCredentialStatus
   readonly canProvision: boolean
 }
@@ -1038,6 +1041,7 @@ function decodeBindingInventory(raw: unknown, context: string): WebhookBindingIn
     timestampToleranceSeconds: expectNullableIntField(rec, 'timestamp_tolerance_seconds', context),
     deliverWhen: decodeCondition(expectRequiredRecordField(rec, 'deliver_when', context), context),
     eventKey: decodeEventKey(rec, context),
+    turnContext: decodeTurnContext(rec.turn_context, context),
     credentialStatus: decodeCredentialStatus(expectRequiredStringField(rec, 'credential_status', context), context),
     canProvision: expectBooleanField(rec, 'can_provision', context),
   }
@@ -1108,6 +1112,7 @@ export function decodeKeeperWebhooksPayload(raw: unknown, context = 'GET /api/v1
         secretName: expectRequiredStringField(c, 'secret_name', path),
         timestampToleranceSeconds: expectNullableIntField(c, 'timestamp_tolerance_seconds', path),
         deliverWhen: decodeCondition(expectRequiredRecordField(c, 'deliver_when', path), path),
+        turnContext: decodeTurnContext(c.turn_context, path),
         credentialStatus: decodeCredentialStatus(expectRequiredStringField(c, 'credential_status', path), path),
         canProvision: expectBooleanField(c, 'can_provision', path),
       }
@@ -1558,6 +1563,7 @@ export interface WebhookDraft {
   readonly eventKey: string
   /** Omitted by forms that leave this setting alone. An empty list removes all conditions. */
   readonly conditions?: readonly ConditionDraft[]
+  readonly turnContext?: ContextDraft
 }
 
 /**
@@ -1580,12 +1586,16 @@ export function validateWebhookDraft(
   const deliverWhen = delivery.value
   const eventKey = draftEventKey(draft, deliverWhen)
   if (!eventKey.ok) return eventKey
+  const selected = readTurnContext(draft.turnContext ?? contextDraft(held?.turnContext),
+    draft.protocol, draft.identityKind, deliverWhen)
+  if (!selected.ok) return selected
   return ok({
     webhookId: checked.value.webhookId,
     spec: {
       ...checked.value.spec,
       ...(Object.keys(deliverWhen).length > 0 ? { deliverWhen } : {}),
       ...(eventKey.value.length > 0 ? { eventKey: eventKey.value } : {}),
+      ...(selected.value !== null ? { turnContext: selected.value } : {}),
     },
   })
 }

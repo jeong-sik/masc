@@ -490,6 +490,7 @@ deliver_when = { "/status\r\n/label" = "paid\r\nold" }
     "direction", `String "inbound"; "output_id", `String "order";
     "protocol", `String "hmac_sha256_v1"; "secret_name", `String "inbound_key";
     "identity", `Assoc ["kind", `String "installation"];
+    "turn_context", `List [`String "/order "; `String "/status\r\n/label"];
     "event_key", `List [`String "/order "; `String "/order\n/tenant";
                         `String "/status\r\n/label"; `String "/amount"];
     "deliver_when", `Assoc ["/status\r\n/label", `String "paid\r\nnew";
@@ -513,6 +514,17 @@ deliver_when = { "/status\r\n/label" = "paid\r\nold" }
     "status\r\n", `Assoc ["label", `String label]; "amount", `Int amount] in
   let passes = Lane_webhook_condition.holds connection.deliver_when in
   let paid id = order id "paid\r\nnew" 50_000 in
+  let fields = match connection.turn_context with
+    | None -> fail "the edit lost the event fields"
+    | Some context ->
+        let batch = Lane_webhook_turn_context.batch ~get:(fun ~url:_ -> fail "network") () in
+        Lane_webhook_turn_context.describe batch context
+          ~after_read:(fun () -> fail "unexpected remote read")
+          ~event:None ~payload:(paid 42) |> Yojson.Safe.Util.member "fields" in
+  check bool "the saved field picks the exact order"
+    true (Yojson.Safe.Util.member "/order " fields = `Int 42);
+  check bool "the saved field retains the selected allowed value"
+    true (Yojson.Safe.Util.member "/status\r\n/label" fields = `String "paid\r\nnew");
   check bool "threshold and original line endings" true (passes (paid 42));
   check bool "a different line ending does not match" false (passes (order 42 "paid\nnew" 50_000));
   check bool "a lower amount does not match" false (passes (order 42 "paid\r\nnew" 49_999));

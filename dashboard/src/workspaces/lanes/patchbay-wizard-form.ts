@@ -7,6 +7,8 @@ import { isDismissEscape, isImeComposing } from '../../lib/keyboard'
 import { useForgetOnPageHide } from '../../lib/page-hide'
 import { needsWebhookKey, WEBHOOK_PROTOCOL_INFO, webhookGuide, type WebhookDeclarationInventory } from '../runtime/addon-webhooks'
 import type { ConditionDraft } from '../runtime/webhook-condition'
+import type { ContextDraft } from '../runtime/webhook-turn-context'
+import { WebhookTurnContextEditor } from '../runtime/webhook-turn-context-editor'
 import { WebhookConditionEditor } from '../runtime/webhook-condition-editor'
 import type { WizardRefusal } from './patchbay-wizard-connect'
 import {
@@ -238,6 +240,9 @@ export function WizardForm(props: WizardFormProps) {
           ${isWebhook && direction === 'inbound' && html`
             <${WebhookConditionEditor} rows=${draft.conditions} disabled=${busy}
               onChange=${(conditions: readonly ConditionDraft[]) => section.edit({ conditions })} />
+            <${WebhookTurnContextEditor} value=${draft.turnContext} protocol=${protocol}
+              identity=${(locked ?? draft.identity).kind} disabled=${busy}
+              onChange=${(turnContext: ContextDraft) => section.edit({ turnContext })} />
           `}
         `}
       </div>

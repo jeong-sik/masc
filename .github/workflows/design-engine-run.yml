@@ -24,12 +24,9 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: follow-web }
-          - { os: ubuntu-24.04, what: follow-next }
-          - { os: ubuntu-24.04, what: follow-android }
-          - { os: ubuntu-24.04, what: follow-flutter }
-          - { os: ubuntu-24.04, what: follow-bare }
-          - { os: macos-26, what: follow-iphone }
+          - { os: ubuntu-24.04, what: native-tests }
+          - { os: ubuntu-24.04, what: native-tests-was }
+          - { os: ubuntu-24.04, what: code-of }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

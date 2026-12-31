@@ -27,8 +27,8 @@ from typing import NamedTuple
 
 from stage import (
     BLUE, GREEN, HERE, KEY_X, RED, Answer, Colour, Diary, Report, Row, Spot, Stage, Worker, build_apps, choose,
-    click, middle_of, place, pointer, press, put_pointer, put_up_cover, row_in, rows_in, seconds_since_a_hand, step,
-    type_by_hand, wait_for, write,
+    click, middle_of, place, pointer, press, put_pointer, put_up_cover, row_in, rows_in, runs, seconds_since_a_hand,
+    step, type_by_hand, wait_for, write,
 )
 
 Scenario = Callable[[Stage], None]
@@ -716,6 +716,21 @@ def a_run_in_front_keeps_the_screen(s: Stage) -> None:
     s.expect(moves == ["went to the back", "came to the front"], "and stays there", moves)
 
 
+@given_back
+def a_run_in_front_comes_back_from_an_app_that_it_has_started(s: Stage) -> None:
+    """Nobody is at the Mac who could have done that."""
+    subprocess.run(["pkill", "-x", CALCULATOR.stem], check=False)
+    s.expect(wait_for(lambda: not runs(CALCULATOR.stem)), "it does not run before")
+    look = s.look()
+    s.target.forget()
+    ran = s.run(click(look.number('button "Link"')), step("waitForTimeout", milliseconds=6000),
+                step("open", app=str(s.app)), click(look.number('button "Save"')), front=True)
+    s.went_well(ran)
+    s.expect(runs(CALCULATOR.stem), "the first press has started it")
+    s.expect(len(s.target.rows("came to the front")) == 2, "the run goes back from it", s.target.rows())
+    s.expect(s.target.names("pressed") == ["Link", "Save"], "and presses in the first app again", s.target.rows())
+
+
 def whoever_takes_the_screen_back_keeps_it(s: Stage) -> None:
     """In the app that they were in before the run, which is still at work."""
     save = s.look().number('button "Save"')
@@ -1182,7 +1197,8 @@ SCENARIOS: tuple[Scenario, ...] = (
     an_app_on_the_desktop_is_used_from_one_that_fills_the_screen, an_app_has_windows_in_two_spaces,
     somebody_is_in_the_other_window_of_the_app,
     keys_by_hand_go_to_the_app_in_front, an_app_hears_when_nobody_uses_it_any_more, a_run_in_front_does_it_by_hand,
-    a_run_in_front_keeps_the_screen, whoever_takes_the_screen_back_keeps_it, the_pointer_comes_to_what_is_listed,
+    a_run_in_front_keeps_the_screen, a_run_in_front_comes_back_from_an_app_that_it_has_started,
+    whoever_takes_the_screen_back_keeps_it, the_pointer_comes_to_what_is_listed,
     what_is_beyond_the_screen_is_pressed_or_refused, a_french_keyboard_changes_nothing,
     a_korean_keyboard_changes_nothing, nor_does_it_in_front, keepers_take_turns_in_an_app,
     a_run_that_is_called_off_lets_go, text_edit_saves_a_file, a_panel_saves_a_file, files_of_one_name_are_told_apart,

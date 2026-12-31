@@ -489,11 +489,12 @@ let whoever_goes_to_another_app_stays_there () =
       check int "they keep it" pid !S.Mac.front) [ 10, 0.1; 10, 2.; 20, 0.1; 20, 2. ]
 
 let whoever_starts_an_app_stays_in_it () =
-  let module S = Scene () in
-  S.Mac.after 0.2 S.Mac.by_hand;
-  S.Mac.after 6. (fun () -> S.open_mail (); S.Mac.bring_up S.mail.pid);
-  went_well (S.run (List.init 8 (fun _ -> wait 1_000)));
-  check int "they keep it" S.mail.pid !S.Mac.front
+  List.iter (fun front ->
+      let module S = Scene () in
+      S.Mac.after 1. S.Mac.by_hand;
+      S.Mac.after 6. (fun () -> S.open_mail (); S.Mac.bring_up S.mail.pid);
+      went_well (S.run ~front (List.init 8 (fun _ -> wait 1_000)));
+      check int "they keep it" S.mail.pid !S.Mac.front) [ false; true ]
 
 let an_app_that_a_run_starts_goes_back () =
   List.iter (fun has_a_window ->
@@ -830,11 +831,16 @@ let what_lies_over_a_thing_in_another_space_has_to_be_known () =
   List.iter (fun use -> went_well (run use)) (scroll by_number :: scroll by_place :: presses by_place);
   (* A popover takes what comes to its place, and nobody has read that there is one. *)
   let place = { left = 280.; top = 240.; wide = 100.; high = 60. } in
-  add inbox (S.Mac.window S.mail ~number:201 ~role:"AXPopover" place []);
+  let popover = S.Mac.window S.mail ~number:201 ~role:"AXPopover" place [] in
+  add inbox popover;
   S.Mac.goes_to_another_space 201;
   let sent = List.length (S.Mac.input ()) in
   List.iter (fun use -> stops_at 0 (run use)) (scroll by_place :: presses by_place);
-  check int "nothing goes there" sent (List.length (S.Mac.input ()))
+  check int "nothing goes there" sent (List.length (S.Mac.input ()));
+  set inbox "AXChildren" (elements (popover :: inside inbox));
+  went_well (run (click by_place));
+  let towards, _, _, _, _, _ = last (S.pointer ()) in
+  check bool "a press goes to one that was read" true (towards = In_the_back { pid = S.mail.pid; window = 201 })
 
 (* macOS lists only that one then. *)
 let a_window_in_another_space_is_known_when_another_one_has_opened () =
@@ -1274,6 +1280,24 @@ let a_text_goes_to_the_field_that_was_pressed () =
   stops_at 1 (S.run [ on_the_title; press "Backspace" ]);
   check (list string) "not even when the caret stays there" [ "Rye"; "Slow bread" ] [ held title; held S.body ];
   check int "nor does a key" 0 (List.length (S.keys ()))
+
+(* In another space the app does not say what is at a place, and here there is more than anybody reads. *)
+let a_text_goes_to_a_field_that_nobody_has_read_of () =
+  let module S = Scene () in
+  let subject = S.field "" (at 300. 250. 100. 20.) and answer = S.field "" (at 300. 300. 100. 20.) in
+  let inbox = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ subject; answer ] in
+  S.Mac.goes_to_another_space 200;
+  let more = List.init 20_000 (fun _ -> S.label "Rye" (at 500. 500. 40. 20.)) in
+  set inbox "AXChildren" (elements ((subject :: more) @ [ answer ]));
+  let on_the_subject = click (there (250., 60.)) and on_the_answer = click (there (250., 110.)) in
+  let run steps = S.run ~window:(Some 200) steps in
+  went_well (run [ on_the_subject; on_the_answer; write "Oat" ]);
+  check (list string) "and to no other" [ ""; "Oat" ] [ held subject; held answer ];
+  S.Mac.put_caret subject;
+  S.Mac.caret_stays := true;
+  went_well (run [ on_the_answer ]);
+  stops_at 1 (run [ on_the_answer; write "Rye" ]);
+  check (list string) "not even when the caret stays there" [ ""; "Oat" ] [ held subject; held answer ]
 
 (* The name of a file looks like a field. A press on it chooses the file, and one that brought the caret there would
    begin another name for it. *)
@@ -2225,13 +2249,17 @@ let a_step_that_fails_gives_the_screen_back () =
   check int "their app" 7 !S.Mac.front;
   check bool "their cursor" true (!S.Mac.pointer = still)
 
+(* One that is there already, or one that starts with it. *)
 let what_a_step_in_front_brings_up_goes_back () =
-  let module S = Scene () in
-  S.open_mail ();
-  S.Mac.on_press := (fun _ -> S.Mac.bring_up S.mail.pid);
-  went_well (S.run ~front:true [ click (there (10., 10.)) ]);
-  check int "the person has their app again" 7 !S.Mac.front;
-  check bool "and their cursor" true (!S.Mac.pointer = still)
+  List.iter (fun is_there ->
+      let module S = Scene () in
+      if is_there then S.open_mail ();
+      S.Mac.on_press := (fun _ ->
+          if not is_there then S.open_mail ();
+          S.Mac.bring_up S.mail.pid);
+      went_well (S.run ~front:true [ click (there (10., 10.)) ]);
+      check int "the person has their app again" 7 !S.Mac.front;
+      check bool "and their cursor" true (!S.Mac.pointer = still)) [ true; false ]
 
 let a_window_goes_back_into_the_dock_with_its_app () =
   let module S = Scene () in
@@ -2292,6 +2320,18 @@ let a_run_in_front_goes_on_in_the_app_that_a_step_brings_up () =
   S.Mac.on_press := (fun _ -> S.Mac.bring_up S.mail.pid);
   let press = click (there (10., 10.)) in
   went_well (S.run ~front:true [ press; step "open" [ "app", `String "Mail" ]; press ])
+
+let a_run_in_front_comes_back_from_an_app_that_a_step_has_started () =
+  let module S = Scene () in
+  let has_started = ref false in
+  S.Mac.on_press := (fun _ ->
+      if not !has_started then begin
+        has_started := true;
+        S.open_mail ();
+        S.Mac.bring_up S.mail.pid
+      end);
+  let press = click (there (10., 10.)) in
+  went_well (S.run ~front:true [ press; step "open" [ "app", `String "Notes" ]; press ])
 
 (* What they did last before the run began was in their own app. *)
 let whoever_typed_before_a_run_in_front_has_their_cursor_again () =
@@ -2449,32 +2489,38 @@ let beside on_sleep gates ~mine =
         | gate :: more -> left := more; gate.stand ()
         | [] -> ())
 
-(* The other run has begun before it and goes on in the back, where what it presses opens a link. *)
+(* The other run has begun before it and goes on in the back, where what it presses opens a link. The browser can start
+   with that. *)
 let a_run_in_front_keeps_the_screen () =
-  let module S = Scene () in
-  S.open_mail ();
-  let browser = S.Mac.new_app ~pid:30 "Browser" in
-  let (_ : element) = S.Mac.window browser ~number:300 S.frame [] in
-  let gate = gate () and goes_on = ref false and is_done = ref false and in_front = ref [] in
-  S.Mac.on_press := (fun _ ->
-      in_front := !in_front @ [ !S.Mac.front ];
-      if not !is_done then S.Mac.bring_up browser.pid);
-  beside S.Mac.on_sleep [ gate ] ~mine:(fun () ->
-      if !S.Mac.front = S.notes.pid && not !goes_on then begin
-        goes_on := true;
-        gate.go_on ();
-        ignore (comes_true is_done : bool)
-      end);
-  let steps = [ wait 300; click (there (10., 10.)); wait 300 ] in
-  let bob = Thread.create (fun () ->
-      went_well (S.run ~keeper:"bob" ~window:(Some 200) steps);
-      is_done := true) () in
-  gate.until_somebody_stands ();
-  went_well (S.run ~keeper:"ada" ~front:true [ wait 1_000; click (there (10., 10.)) ]);
-  Thread.join bob;
-  check (list int) "its app is in front for both of them" [ S.notes.pid; S.notes.pid ] !in_front;
-  check int "afterwards the person has their app again" 7 !S.Mac.front;
-  check bool "and their cursor" true (!S.Mac.pointer = still)
+  List.iter (fun is_there ->
+      let module S = Scene () in
+      S.open_mail ();
+      let browser = S.Mac.new_app ~pid:30 "Browser" in
+      let open_browser () = ignore (S.Mac.window browser ~number:300 S.frame [] : element) in
+      if is_there then open_browser ();
+      let gate = gate () and goes_on = ref false and is_done = ref false and in_front = ref [] in
+      S.Mac.on_press := (fun _ ->
+          in_front := !in_front @ [ !S.Mac.front ];
+          if not !is_done then begin
+            if not is_there then open_browser ();
+            S.Mac.bring_up browser.pid
+          end);
+      beside S.Mac.on_sleep [ gate ] ~mine:(fun () ->
+          if !S.Mac.front = S.notes.pid && not !goes_on then begin
+            goes_on := true;
+            gate.go_on ();
+            ignore (comes_true is_done : bool)
+          end);
+      let steps = [ wait 300; click (there (10., 10.)); wait 300 ] in
+      let bob = Thread.create (fun () ->
+          went_well (S.run ~keeper:"bob" ~window:(Some 200) steps);
+          is_done := true) () in
+      gate.until_somebody_stands ();
+      went_well (S.run ~keeper:"ada" ~front:true [ wait 1_000; click (there (10., 10.)) ]);
+      Thread.join bob;
+      check (list int) "its app is in front for both of them" [ S.notes.pid; S.notes.pid ] !in_front;
+      check int "afterwards the person has their app again" 7 !S.Mac.front;
+      check bool "and their cursor" true (!S.Mac.pointer = still)) [ true; false ]
 
 let a_run_that_begins_beside_one_in_front_knows_who_was_there () =
   let module S = Scene () in
@@ -2552,6 +2598,32 @@ let what_one_run_opens_nobody_has_gone_to_for_another () =
   let bob = Thread.create (fun () -> went_well (S.run ~keeper:"bob" [ wait 300; wait 300 ])) () in
   first.until_somebody_stands ();
   went_well (S.run ~keeper:"ada" ~window:None [ step "open" [ "app", `String "Mail" ] ]);
+  check bool "the other one has looked in the meantime" true !has_looked;
+  second.go_on ();
+  Thread.join bob;
+  check int "the person keeps their app" 7 !S.Mac.front
+
+(* The other run looks while the screen is on its way back. *)
+let nor_to_one_that_a_step_in_front_has_started () =
+  let module S = Scene () in
+  S.open_mail ();
+  let browser = S.Mac.new_app ~pid:30 "Browser" in
+  let first = gate () and second = gate () and has_looked = ref false in
+  S.Mac.on_press := (fun _ ->
+      let (_ : element) = S.Mac.window browser ~number:300 S.frame [] in
+      S.Mac.bring_up browser.pid;
+      S.Mac.unheard := 1);
+  beside S.Mac.on_sleep [ first; second ] ~mine:(fun () ->
+      let is_on_its_way = !S.Mac.front = browser.pid && !S.Mac.unheard = 0 in
+      if is_on_its_way && not !has_looked then begin
+        has_looked := true;
+        first.go_on ();
+        second.until_somebody_stands ()
+      end);
+  let steps = [ wait 300; wait 300 ] in
+  let bob = Thread.create (fun () -> went_well (S.run ~keeper:"bob" ~window:(Some 200) steps)) () in
+  first.until_somebody_stands ();
+  went_well (S.run ~keeper:"ada" ~front:true [ click (there (10., 10.)) ]);
   check bool "the other one has looked in the meantime" true !has_looked;
   second.go_on ();
   Thread.join bob;
@@ -2869,6 +2941,7 @@ let () =
       case "an app that takes only keys gets them" an_app_that_takes_only_keys_gets_them;
       case "keys stay out of another window" keys_stay_out_of_another_window;
       case "it goes to the field that was pressed" a_text_goes_to_the_field_that_was_pressed;
+      case "also when nobody has read of that" a_text_goes_to_a_field_that_nobody_has_read_of;
       case "keys go to the list that a name is in" keys_go_to_the_list_that_a_name_is_in;
       case "after a choice it goes to the box" what_is_typed_after_a_choice_goes_to_its_box;
       case "fill replaces what is there" fill_replaces_what_is_there;
@@ -2929,6 +3002,8 @@ let () =
       case "whoever takes the screen keeps it" whoever_takes_the_screen_keeps_it;
       case "whoever has taken it is left alone" whoever_has_taken_the_screen_is_left_alone;
       case "a run goes on in the app that a step brings up" a_run_in_front_goes_on_in_the_app_that_a_step_brings_up;
+      case "and comes back from one that a step has started"
+        a_run_in_front_comes_back_from_an_app_that_a_step_has_started;
       case "whoever typed before it has their cursor again" whoever_typed_before_a_run_in_front_has_their_cursor_again;
       case "whoever goes on while an app opens comes back there" whoever_goes_on_while_an_app_opens_comes_back_there;
       case "what floats over the app is not clicked" what_floats_over_the_app_is_not_clicked;
@@ -2946,6 +3021,7 @@ let () =
         whoever_leaves_the_app_of_a_run_in_front_is_left_alone;
       case "the next run in front begins when their app is back" the_next_run_in_front_begins_when_their_app_is_back;
       case "what one run opens nobody has gone to for another" what_one_run_opens_nobody_has_gone_to_for_another;
+      case "nor to one that a step in front has started" nor_to_one_that_a_step_in_front_has_started;
       case "nor to one that was started just before" nor_to_one_that_was_started_just_before ];
     "opening", [
       case "an app is opened by any of its names" an_app_is_opened_by_any_of_its_names;

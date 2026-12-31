@@ -228,19 +228,28 @@ module Make (Mac : S) = struct
   let other_with run pid =
     if is_of_the_run run pid then None else List.find_opt (fun other -> is_of_the_run other pid) (others run)
 
-  (* What they did in their own app before a run took the screen does not bring them back there. *)
-  let is_by_hand run pid =
-    let clock = run.shared.clock and since = run.before.since -. longest_way_to_an_app in
-    let since = match run.brought with
-      | (_, taken) :: _ when has_the_screen run && run.before.in_front = Some pid -> Float.max since taken
-      | _ :: _ | [] -> since in
+  let was_used (clock : Clock.t) ~since =
     Clock.until clock ~every:Aim.moment ~most:longest_to_be_told (fun () ->
         clock.now () -. Mac.untouched_for () >= since)
 
+  (* What they did in their own app before a run took the screen does not bring them back there. *)
+  let is_by_hand run pid =
+    let since = run.before.since -. longest_way_to_an_app in
+    was_used run.shared.clock ~since:(match run.brought with
+        | (_, taken) :: _ when has_the_screen run && run.before.in_front = Some pid -> Float.max since taken
+        | _ :: _ | [] -> since)
+
+  (* One that was not there when the run began. It comes up when it is ready, long after somebody has started it. While a
+     run has the screen, a step of that one can have done so, too. *)
+  let is_started_by_hand run = match List.find_opt has_the_screen run.turns.runs with
+    | None -> true
+    | Some in_front ->
+      let taken = List.fold_left (fun _ (_, at) -> at) in_front.began in_front.brought in
+      was_used run.shared.clock ~since:taken
+
   (* Whether somebody at the Mac has gone to the app that is in front now. The app of the run comes up by itself when it
      has something to show, so then it has opened a window, in this step or shortly before it, or is about to do so
-     because the run has asked for that. Another one can also be one that somebody has started, which comes up when it
-     is ready. *)
+     because the run has asked for that. *)
   let is_theirs run pid =
     let run = Option.value (other_with run pid) ~default:run in
     let of_it windows = numbers (List.filter (fun (window : window) -> window.pid = pid) windows) in
@@ -254,7 +263,8 @@ module Make (Mac : S) = struct
           run.shared.clock.now () -. since <= longest_way_to_an_app) in
     if is_of_the_run run pid then
       not (has_the_screen run || was_just_asked || has_opened_one ()) && is_by_hand run pid
-    else not (List.mem pid run.running) || is_by_hand run pid
+    else if List.mem pid run.running then is_by_hand run pid
+    else is_started_by_hand run
 
   (* Somebody at the Mac is in the app that is in front now, so no run has one there any more. *)
   let follow run now =
@@ -352,8 +362,10 @@ module Make (Mac : S) = struct
      the app that was in front can take its time. The window that they were in comes last, to be the one with the
      keyboard. The next run waits for its app, or it would take this one for theirs. *)
   let give_back run ~before ~window ~cursor () =
-    let is_taken () = Option.fold (Mac.app_in_front ()) ~none:false ~some:(is_theirs run) in
-    let stays = has_lost_the_screen run || is_taken () in
+    let now = Mac.app_in_front () in
+    let stays = has_lost_the_screen run || Option.fold now ~none:false ~some:(is_theirs run) in
+    (* A step of this run has brought it up, and the other runs see it for as long as the way back takes. *)
+    if not stays then Option.iter (has_started run) now;
     run.turns.lent <- None;
     if not stays then begin
       Mac.place_cursor cursor;

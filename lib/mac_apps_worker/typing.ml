@@ -131,22 +131,22 @@ module Make (Mac : S) = struct
     | Error No_answer -> Broke_off unsure
     | Error (Gone | Not_offered | Code _) -> Did_not_take
 
-  (* What is typed after a press on a field is meant for this field. *)
+  (* What is typed after a press on a field is meant for this field, and so it is when nobody has read of it. *)
   let find_the_caret (run : Aim_of.t) = match !(run.missing) with
     | None -> Ok (None, None)
     | Some caret ->
-      (* A page at rest can take its time, and says it only when it is asked. *)
       let is_said () = Option.is_some (Aim_of.focused run) in
-      let (_ : bool) = Aim_of.shows run caret.field ~most:Hand.longest_for_the_caret is_said in
+      let (_ : bool) = Aim_of.shows_caret run caret ~most:Hand.longest_for_the_caret is_said in
       (match Aim_of.focused run with
        | Some now when Aim_of.is_missing run caret ->
          let where = Result.fold (Tree_of.alone now) ~error:Fun.id
              ~ok:(fun (item : Mac.element Tree.item) -> Words.known item.told) in
-         Error ("the caret is not in the field that was clicked, and this would go to another place: " ^ where)
+         Error ("the caret is not where the last click was, and this would go to another place: " ^ where)
        | (Some _ | None) as now ->
          run.missing := None;
-         let is_known = Option.is_some now || Aim_of.has_the_keyboard run caret.field in
-         Ok (if is_known then None, None else Some Doubt.Caret_unsaid, Some caret.field))
+         let field = match caret.goal with In_field field -> Some field | At_place _ -> None in
+         let has_it = Option.fold field ~none:false ~some:(Aim_of.has_the_keyboard run) in
+         Ok (if Option.is_some now || has_it then None, None else Some Doubt.Caret_unsaid, field))
 
   let value element = match Mac.read element [ "AXValue" ] with Ok [ value ] -> value | Ok _ | Error _ -> Nothing
 

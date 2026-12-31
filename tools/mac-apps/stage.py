@@ -265,6 +265,11 @@ class Worker:
 # -- The apps.
 
 
+def runs(name: str) -> bool:
+    """Whether macOS has a program of this name at work."""
+    return subprocess.run(["pgrep", "-x", name], stdout=subprocess.DEVNULL, check=False).returncode == 0
+
+
 def wait_for(holds: Callable[[], bool], seconds: float = 10) -> bool:
     until = time.monotonic() + seconds
     while not (held := holds()) and time.monotonic() < until:
@@ -464,8 +469,7 @@ class Stage:
     def begin(self) -> None:
         self.put_away_alerts()
         subprocess.run(["pkill", "-x", "Target"], check=False)
-        is_there = ["pgrep", "-x", "Target"]
-        wait_for(lambda: subprocess.run(is_there, stdout=subprocess.DEVNULL, check=False).returncode != 0)
+        wait_for(lambda: not runs("Target"))
         self.target.path.unlink(missing_ok=True)
         self.target.known, self.mark = 0, None
         self.cover.forget()

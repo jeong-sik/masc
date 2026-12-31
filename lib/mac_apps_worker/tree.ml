@@ -369,6 +369,12 @@ module Make (Mac : S) = struct
   (* What an app names under a place is often the text of a button and not the button. *)
   let most_up = 4
 
+  let is_at element spot =
+    match Mac.read element [ "AXPosition"; "AXSize" ] with
+    | Ok [ place; extent ] ->
+      Option.fold (Value.frame ~place ~extent) ~none:false ~some:(fun frame -> holds frame spot)
+    | Ok _ | Error _ -> false
+
   let nearest is_it element =
     let rec up left element = match alone element with
       | Ok item when is_it item -> Some item

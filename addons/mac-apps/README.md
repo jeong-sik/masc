@@ -126,7 +126,8 @@ and the space that shows stays. Less can be known of it:
   the middle of an element, too, nobody says which of them is on top. Then the step fails
   and names both, and `front` does it. A press on an element fails, too, when not all of the
   window could be read. A place takes what comes to it, unless a sheet or a popover hangs
-  there of which nothing was read.
+  there of which nothing was read. What is typed next goes in when the caret went with the
+  press or stands at that place, and nowhere else.
 - An app can have a button off there that is on where its window shows. The tool bar of
   Safari comes on when the app takes itself for the one in front, so the worker tells it that
   before it takes a button for disabled. A panel for saving keeps its button off as long as
@@ -148,7 +149,9 @@ what it sees:
 
 - When the app that the run uses has opened a window, or was asked to open something, in
   that step or up to three seconds before it, it came by itself.
-- When another app has started since the run began, somebody wants it.
+- When another app has started since the run began, somebody wants it. A run in front can
+  have started it with a step. Then somebody wants it when they have used the mouse or the
+  keyboard since that run took the screen.
 - Otherwise it goes by the mouse and the keyboard. When somebody used one of them, or
   swiped to another space, in the step or up to three seconds before it, the app stays.
   When nobody did, it goes back. So the browser stays in front when a link opens there

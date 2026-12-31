@@ -121,10 +121,6 @@ module Make (Mac : S) = struct
     | Ok { place = Some place; _ } -> Tree.middle place
     | Ok _ | Error _ -> Tree.middle window.frame
 
-  let waker window element =
-    let wake = wake window and at = place_of window element in
-    fun () -> wake at
-
   let catch_up pages (clock : Clock.t) (window : window) elements =
     if may_rest pages window then begin
       List.iter (wake window) (Tree.middle window.frame :: List.map (place_of window) elements);

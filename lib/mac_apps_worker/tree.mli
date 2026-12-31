@@ -121,6 +121,9 @@ module Make (Mac : S) : sig
   (** Whether this text has gone from where it is now by about a point and no more,
       each time that it is asked. [None] when its app does not say where a text is. *)
 
+  val is_at : Mac.element -> point -> bool
+  (** This place on the screen is in its frame, whatever else is there. *)
+
   val belongs : Mac.element -> window:int -> bool
   (** It is in the window with this number, or in a sheet or a popover of it. *)
 end

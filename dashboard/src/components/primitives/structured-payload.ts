@@ -16,6 +16,7 @@ import { hasSensitiveHeaderValue, isSecretJsonKey } from '../../lib/secret-key-n
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type { CodeToken } from '../common/code-highlighter'
 import { copyToClipboard } from '../common/copyable-code'
+import '../../styles/features/structured-payload.css'
 import '../common/rich-code-preview.css'
 
 export { isSecretJsonKey }

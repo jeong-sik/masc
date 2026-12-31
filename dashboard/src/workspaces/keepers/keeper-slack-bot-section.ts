@@ -23,6 +23,7 @@ import {
   slackConnectorChanged,
   useKeeperSlackConnector,
 } from './keeper-slack-bot-read'
+import '../../styles/features/account-surface.css'
 import './keeper-config-sections.css'
 
 type Feedback = { readonly kind: 'ok' | 'err'; readonly text: string }

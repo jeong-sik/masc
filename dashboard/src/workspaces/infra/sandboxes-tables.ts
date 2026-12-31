@@ -4,6 +4,7 @@
  * once above it (RFC runtime-and-infra-screens D5, rules 3 and 4).
  */
 
+import '../../styles/features/sandbox-surface.css'
 import { html } from '../../lib/html'
 import { type ReactNode, useMemo } from 'react'
 import { DataTable, type DataTableColumn } from '../../components/primitives'

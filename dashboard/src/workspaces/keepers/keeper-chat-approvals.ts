@@ -7,6 +7,7 @@
  * decision before it does.
  */
 
+import '../../styles/features/fast-approval-strip.css'
 import { html } from '../../lib/html'
 import {
   useEffect,

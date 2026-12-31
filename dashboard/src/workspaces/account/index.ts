@@ -10,6 +10,7 @@
  * - `unavailable`: explicit error & retry bootstrap
  */
 
+import '../../styles/features/account-surface.css'
 import { html } from '../../lib/html'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { NAV_ACCESS_COPY, NAV_SUBTAB_COPY, NAV_TRUNK_COPY, currentUiLang, resolveCopy } from '../../lib/copy'

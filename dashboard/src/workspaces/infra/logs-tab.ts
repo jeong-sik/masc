@@ -13,6 +13,7 @@
  * - Strictly <1,000 DOM even with 1,000+ log entries thanks to VirtualList.
  */
 
+import '../../styles/features/logs-surface.css'
 import { html } from '../../lib/html'
 import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import {

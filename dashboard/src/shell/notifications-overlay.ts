@@ -7,6 +7,7 @@
  * badge and this list never depend on either.
  */
 
+import '../styles/features/quick-peek-overlays.css'
 import { html } from '../lib/html'
 import { type ReactElement, useLayoutEffect, useState, type SyntheticEvent } from 'react'
 import { authSession, canAccessAdmin } from '../core/auth'

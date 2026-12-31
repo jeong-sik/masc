@@ -11,6 +11,7 @@
  *   A decision never lands on a request that has just taken the place of another.
  */
 
+import '../styles/features/fast-approval-strip.css'
 import { html } from '../lib/html'
 import {
   type KeyboardEvent as ReactKeyboardEvent,

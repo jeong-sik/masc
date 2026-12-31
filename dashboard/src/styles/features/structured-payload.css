@@ -1,0 +1,138 @@
+/* MASC Dashboard — StructuredPayloadView (lazy-loaded with structured-payload.ts) */
+
+.spv-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.spv-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.spv-bar-left,
+.spv-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.spv-seg-btn {
+  padding: var(--sp-0) var(--sp-2);
+  font-size: var(--fs-11);
+}
+
+.spv-collapsed-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  width: 100%;
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-0);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+
+.spv-collapsed-preview:hover {
+  border-color: var(--line-2);
+  background: var(--bg-2);
+}
+
+.spv-preview-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spv-preview-hint {
+  flex-shrink: 0;
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+}
+
+.spv-tree {
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-0);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  max-height: 360px;
+  max-width: 100%;
+  overflow: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.spv-branch,
+.spv-leaf {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.spv-children {
+  padding-left: var(--sp-4);
+  border-left: 1px solid var(--line-1);
+  margin-left: var(--sp-1);
+  min-width: 0;
+}
+
+.spv-toggle {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--sp-1);
+  border: none;
+  background: transparent;
+  padding: var(--sp-0) 0;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.spv-caret { color: var(--fg-3); width: 1ch; display: inline-block; }
+.spv-key { color: var(--info-fg); }
+.spv-punct { color: var(--fg-3); }
+.spv-str { color: var(--ok-fg); overflow-wrap: anywhere; }
+.spv-num { color: var(--brass-1); }
+.spv-bool { color: var(--warn-fg); }
+.spv-null { color: var(--fg-3); font-style: italic; }
+.spv-omitted { color: var(--warn-fg); font-style: italic; }
+.spv-inline-btn { margin-left: var(--sp-1); }
+.spv-more-btn { margin-top: var(--sp-1); }
+
+.spv-pre {
+  margin: 0;
+  min-width: 0;
+}
+
+.spv-pre.spv-pre--wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.spv-pre.spv-pre--nowrap {
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}

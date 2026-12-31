@@ -1,3 +1,4 @@
+import '../../styles/features/short-id.css'
 import { html } from '../../lib/html'
 import { shortIdentifier } from '../../lib/short-id'
 import { useCopyFeedback } from './use-copy-feedback'

@@ -1,0 +1,293 @@
+/* MASC Dashboard — Quick-Peek Overlay Bodies (Queue&Ctx, Incidents, Notifications) */
+
+.ap-qpeek-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+.ap-mini-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.ap-mini-kpi {
+  padding: var(--sp-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.ap-mini-kpi-k {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+}
+
+.ap-mini-kpi-v {
+  font-family: var(--font-mono);
+  font-size: var(--fs-16);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  color: var(--fg-1);
+  min-width: 0;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.ap-mini-kpi-sub {
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+}
+
+.ap-qpeek-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.ap-qpeek-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.ap-qpeek-section-head h3 {
+  margin: 0;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  min-width: 0;
+}
+
+.ap-qpeek-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.ap-qpeek-card {
+  padding: var(--sp-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.ap-qpeek-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-12);
+  min-width: 0;
+}
+
+.ap-qpeek-card-top > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ap-qpeek-card-text {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+.ap-qpeek-card-meta {
+  font-size: var(--fs-10);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+}
+
+.ap-inc-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.ap-inc-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+.ap-inc-empty-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.ap-inc-empty-filter > p {
+  margin: 0;
+}
+
+.ap-inc-card.ap-inc--error {
+  border-color: var(--err-border);
+  border-inline-start: 3px solid var(--err);
+}
+
+.ap-inc-card.ap-inc--error .ap-inc-sev {
+  color: var(--err-fg);
+}
+
+.ap-inc-card.ap-inc--warn {
+  border-color: var(--warn-border);
+  border-inline-start: 3px solid var(--warn);
+}
+
+.ap-inc-card.ap-inc--warn .ap-inc-sev {
+  color: var(--warn-fg);
+}
+
+.ap-inc-card.is-dismissed {
+  background: var(--bg-1);
+  color: var(--fg-3);
+  border-style: dashed;
+}
+
+.ap-inc-sev {
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  font-weight: 700;
+}
+
+.ap-inc-summary {
+  font-size: var(--fs-13);
+  font-weight: 500;
+}
+
+.ap-inc-detail {
+  margin: 0;
+  padding: var(--sp-2);
+  border-radius: var(--radius-xs);
+  background: var(--bg-0);
+  font-size: var(--fs-11);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ap-inc-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ── Notification panel (Board · Task verdict · Ask answer · Schedule) ── */
+.ap-notif-toolbar .ap-notif-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-1);
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.ap-notif-toolbar .ap-notif-filter:hover {
+  background: var(--bg-2);
+  border-color: var(--line-2);
+  color: var(--fg-1);
+}
+
+.ap-notif-toolbar .ap-notif-filter .tnum {
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+
+.ap-notif-toolbar .ap-notif-filter.is-active {
+  border-color: var(--selection-border);
+  background: var(--selection-bg);
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.ap-notif-toolbar .ap-notif-filter:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.ap-notif-push-note,
+.ap-notif-empty {
+  margin: 0;
+  font-size: var(--fs-12);
+}
+
+/* A row is one target: the whole card is the button that opens the event. */
+.ap-notif-list .ap-notif-item {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+
+.ap-notif-list .ap-notif-item > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ap-notif-list .ap-notif-item:hover {
+  border-color: var(--line-2);
+  background: var(--bg-2);
+}
+
+.ap-notif-list .ap-notif-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.ap-notif-list .ap-notif-item.is-unread {
+  border-left: 3px solid var(--brass-1);
+  background: color-mix(in oklch, var(--brass-soft) 35%, var(--bg-1));
+}
+
+.ap-notif-kind {
+  font-family: var(--font-mono);
+  font-size: var(--fs-10);
+  font-weight: 700;
+  color: var(--fg-2);
+}
+
+@media (forced-colors: active) {
+  .ap-notif-toolbar .ap-notif-filter.is-active {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .ap-inc-card.ap-inc--error,
+  .ap-inc-card.ap-inc--warn,
+  .ap-notif-list .ap-notif-item.is-unread {
+    border-inline-start-color: Highlight;
+  }
+}

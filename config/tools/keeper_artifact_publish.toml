@@ -55,7 +55,7 @@ and button colors that follow the reader's light or dark mode. Setting data-masc
 <html> returns the raw HTML unmodified, disabling both foundation CSS injection \
 and data-masc-chart SVG synthesis. A report opens with two or three sentences on \
 what was looked at, what was found and what follows from it. Each section heading \
-states its finding, and a sentence beside each chart or table says what it shows. \
+states a finding that every value it covers bears out, and a sentence beside each chart or table says what it shows. \
 KPI grids, splits, timelines, inline <svg> and data-masc-chart are the evidence for \
 those sentences. A chart carries its own table, so its numbers do not appear in a \
 second one. Read the html-artifact-design skill before writing an HTML page: it has \

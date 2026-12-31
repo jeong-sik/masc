@@ -28,7 +28,7 @@
   <main class="masc-doc">
     <section class="masc-hero">
       <span class="masc-eyebrow">Release Verification</span>
-      <h1>게이트웨이 p95 지연이 38% 줄었다</h1>
+      <h1>게이트웨이 p95 지연이 세 시각 모두 35% 넘게 줄었다</h1>
       <p class="masc-subtitle">커넥션 풀을 조정하기 전과 뒤를 세 시각에 쟀다. 세 번 모두 줄었고, 가장 느리던 12시는 265ms에서 150ms가 됐다. 이 설정을 그대로 두면 된다.</p>
       <div class="masc-meta">
         <span class="masc-badge" data-tone="ok">PASS</span>

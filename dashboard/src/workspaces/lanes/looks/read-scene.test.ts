@@ -590,6 +590,11 @@ describe('the scene over time', () => {
     expect(read({ patches: patches([]), asks: [] })).toMatchObject({ flows: [], asks: [] })
   })
 
+  it('gives a picture the disk in whole percent', () => {
+    expect(read({ diskPct: 93.03213658062653 }).diskPct).toBe(93)
+    expect(read({ diskPct: 0 }).diskPct).toBe(0)
+  })
+
   it('puts the oldest question first', () => {
     const ask = (askId: string, askedAt: number | null): OpenKeeperAsk => ({
       askId, keeper: 'ember', askedAt, context: null, promptSummary: `${askId}?`, questionCount: 2, questions: [],

@@ -107,6 +107,7 @@ let runs host original expected =
   List.iteri (fun i expected ->
     check string (Printf.sprintf "run %d" (i + 1)) expected (came_to (run host original))) expected
 let rung host expected = check (list int) "the rings sent" expected host.rung
+let beat host = Rings.release_for_beat host.rings
 
 let good = Rings.Ended (Rings.Answer {|{"question":"Q?"}|})
 let fenced = Rings.Ended (Rings.Answer "```json\n{\"question\":\"Q?\"}\n```")
@@ -192,10 +193,35 @@ let test_a_ring_is_over_when_all_its_walks_are () = with_host (fun host ->
   rung host [ 1 ];
   (* One of them may answer another time, so the bad answer ends nothing. *)
   walks host [ "fast", crashed; "slow", fenced ];
-  runs host original [ "patch_walk_unanswered"; "patch_walk_ringing" ];
+  runs host original [ "patch_walk_unanswered" ];
+  beat host;
+  runs host original [ "patch_walk_ringing" ];
   rung host [ 1; 2 ];
   walks host [ "fast", good; "slow", fenced ];
   runs host original [ "answered" ])
+
+(* The end of a walk wakes the host, and one cycle runs every open request. Two
+   requests whose walks keep failing must not ring each other on. *)
+let test_failing_walks_are_asked_once_a_beat () = with_host (fun host ->
+  let first = request "fails" and second = request "fails-too" in
+  walks host [ "grader", crashed ];
+  let cycle expected =
+    runs host first [ expected ];
+    runs host second [ expected ] in
+  cycle "patch_walk_ringing";
+  rung host [ 1; 1 ];
+  List.iter cycle [ "patch_walk_unanswered"; "patch_walk_unanswered"; "patch_walk_unanswered" ];
+  rung host [ 1; 1 ];
+  check (list int) "each end is written once" [ 1; 1 ] [ attempts host first; attempts host second ];
+  beat host;
+  List.iter cycle [ "patch_walk_ringing"; "patch_walk_unanswered"; "patch_walk_unanswered" ];
+  rung host [ 1; 1; 2; 2 ];
+  (* A provider's time that is over when the walk is read is no other rule. *)
+  let held = request "held-until-now" in
+  host.time <- 5.;
+  walks host [ "grader", Rings.Ended (Rings.Held { until = 5. }) ];
+  runs host held [ "patch_walk_ringing"; "patch_walk_unanswered"; "patch_walk_unanswered" ];
+  rung host [ 1; 1; 2; 2; 1 ])
 
 let test_a_stated_time_is_waited_for () = with_host (fun host ->
   let held = Rings.Ended (Rings.Held { until = 100. }) in
@@ -253,11 +279,16 @@ let test_an_unheard_ring_is_sent_again () = with_host (fun host ->
   let original = request "unheard" in
   host.hears <- Some (Rings.Unheard Rings.No_walk_took);
   runs host original
-    [ "patch_walk_ringing"; "patch_walk_unheard"; "patch_walk_ringing"; "patch_walk_unheard" ];
+    [ "patch_walk_ringing"; "patch_walk_unheard"; "patch_walk_unheard" ];
+  rung host [ 1 ];
+  beat host;
+  runs host original [ "patch_walk_ringing"; "patch_walk_unheard" ];
   rung host [ 1; 1 ];
   check int "it writes nothing" 0 (attempts host original);
   walks host [ "grader", good ];
-  runs host original [ "patch_walk_ringing"; "answered" ])
+  host.saves <- host.saves + 1;
+  runs host original [ "patch_walk_ringing"; "answered" ];
+  rung host [ 1; 1; 1 ])
 
 let test_a_receipt_that_cannot_be_read_is_read_again () = with_host (fun host ->
   let original = request "unreadable" in
@@ -318,6 +349,7 @@ let () =
             test_ends_that_the_same_input_repeats_end_the_request
         ; test_case "one of two answers is taken by name" `Quick test_one_of_two_answers_is_taken_by_name
         ; test_case "a ring is over when all its walks are" `Quick test_a_ring_is_over_when_all_its_walks_are
+        ; test_case "failing walks are asked once a beat" `Quick test_failing_walks_are_asked_once_a_beat
         ; test_case "a stated time is waited for" `Quick test_a_stated_time_is_waited_for
         ; test_case "a refused walk waits for a saved patch" `Quick test_a_refused_walk_waits_for_a_saved_patch
         ; test_case "a request nothing listens to waits for a cable" `Quick

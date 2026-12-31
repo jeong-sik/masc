@@ -433,7 +433,7 @@ wake = "now"
 | `reason` | 뜻 | 할 일 |
 |---|---|---|
 | `patch_walk_ringing`, `patch_walk_awaited` | walk 를 부르는 중이거나 walk 가 도는 중이다 | 없다 |
-| `patch_walk_unanswered` | walk 가 잠깐 실패했다. 곧 다시 부른다 | 되풀이되면 그 Keeper 의 런타임을 본다 |
+| `patch_walk_unanswered` | walk 가 잠깐 실패했다. 다음 정비 박자(60초)에 다시 부른다 | 되풀이되면 그 Keeper 의 런타임을 본다 |
 | `patch_walk_unheard`, `cause` 가 `no_walk_took` | 이어 둔 케이블의 Gate 가 닫혔거나 걸러내기에 막혔다 | 케이블의 조건을 본다 |
 | `patch_walk_unheard`, `cause` 가 `walk_refused` | 요청이 walk 까지 갔지만 walk 가 시작되지 못했다 | `patch_walk` 와 `detail` 을 본다 |
 | `patch_walk_unheard`, `cause` 가 `patches_unread` | 읽지 못한 패치 파일이 있다 | 그 파일을 고친다 |

@@ -29,7 +29,8 @@ type asked = {
   ring : int;
 }
 
-(** Why a ring was not heard. The same ring is sent again. *)
+(** Why a ring was not heard. The same ring is sent again after the next
+    maintenance beat ({!release_for_beat}) or a saved patch. *)
 type unheard =
   | No_server_fiber  (** No server switch takes the routing pass. *)
   | Server_stopping
@@ -95,6 +96,10 @@ val installed_port : unit -> port option
 (** What a request waits for before it is rung again. A saved or deleted patch
     ends every rest. *)
 type rest =
+  | Until_beat of { patch_walks : Exact.patch_walk_ref list }
+      (** A walk of the last ring may answer another time. The next ring is sent
+          after the maintenance beat ({!release_for_beat}), whatever else wakes the
+          host before: a walk that always fails is asked once a beat. *)
   | Held_until of { until : float }
   | Walks_refused
   | Nothing_listens
@@ -111,7 +116,8 @@ val ring_wait_reason : ring_wait -> string
 
 val ring_wait_to_json : ring_wait -> Yojson.Safe.t
 (** The wait as the host shows it. [Resting Nothing_listens] is shown as the
-    lane that is not configured, as it is without a Patchbay. *)
+    lane that is not configured, as it is without a Patchbay, and
+    [Resting (Until_beat _)] as the [Patch_walk_unanswered] in its record. *)
 
 type t
 (** Where the rings of one attached worker stand. *)
@@ -124,6 +130,10 @@ val any : t -> bool
 val awaits : t -> Exact.patch_walk_ref -> bool
 (** Whether a ring of an open request reached this walk. A ring whose result has
     not come reached none yet: [heard] tells of it when it does ({!run}). *)
+
+val release_for_beat : t -> unit
+(** A maintenance beat came: every ring nobody heard and every [Until_beat] rest is
+    over, and the next {!run} of its request sends a ring. *)
 
 val keep_only : t -> string list -> unit
 (** Forgets every request but these. For a cycle that read the whole listing: a
@@ -156,9 +166,9 @@ val run :
     - The first usable answer, by patch and walk id, ends the request.
     - Otherwise the request waits while a walk runs or a receipt cannot be read.
     - Otherwise, when a walk may end differently, the ring is closed with
-      [Patch_walk_unanswered] and the next one is sent on a later run. It rests
-      first when every such walk waits for a stated time or for its set-up to
-      change.
+      [Patch_walk_unanswered] and the request rests: until the next beat, or, when
+      every such walk waits for a stated time or for its set-up to change, for
+      that. A stated time that has passed counts as the next beat.
     - Otherwise every walk ended for good and so does the request:
       [Input_refused] when a walk refused its size, else [Output_limit_reached]
       when one stopped at its output limit, else [Invalid_output].

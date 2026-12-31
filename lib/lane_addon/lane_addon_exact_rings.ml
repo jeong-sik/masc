@@ -62,6 +62,7 @@ let install_port installed = Atomic.set port (Some installed)
 let installed_port () = Atomic.get port
 
 type rest =
+  | Until_beat of { patch_walks : Exact.patch_walk_ref list }
   | Held_until of { until : float }
   | Walks_refused
   | Nothing_listens
@@ -88,6 +89,7 @@ let ring_wait_reason = function
   | Awaited -> "patch_walk_awaited"
   | Unreadable _ -> "patch_walk_unreadable"
   | Not_heard _ -> "patch_walk_unheard"
+  | Resting (Until_beat { patch_walks }) -> Exact.not_final_reason (Exact.Patch_walk_unanswered { patch_walks })
   | Resting (Held_until _) -> "patch_walk_held"
   | Resting Walks_refused -> "patch_walk_refused"
   | Resting Nothing_listens -> Exact.not_final_reason unconfigured
@@ -107,6 +109,7 @@ let ring_wait_to_json wait =
              | Walk_refused { walk; detail } -> of_walk walk ~detail
              | No_server_fiber | Server_stopping | Patches_unread | Pass_raised
              | No_walk_took -> []))
+  | Resting (Until_beat { patch_walks }) -> Exact.not_final_to_json (Exact.Patch_walk_unanswered { patch_walks })
   | Resting (Held_until { until }) -> because [ "until", `Float until ]
   | Resting Nothing_listens -> Exact.not_final_to_json unconfigured
 
@@ -137,6 +140,14 @@ let awaits t walk =
     | Rang (Reached (first, others)) -> List.exists (same_walk walk) (first :: others)
     | Rang (No_walk_listens | Unheard _) | Sent | Rests _ -> false in
   locked t (fun cells -> Hashtbl.fold (fun _ cell found -> found || reached cell) cells false)
+
+let release_for_beat t =
+  locked t (fun cells ->
+    Hashtbl.filter_map_inplace (fun _ cell ->
+      match cell.stage with
+      | Rang (Unheard _) | Rests (Until_beat _) -> None
+      | Sent | Rang (Reached _ | No_walk_listens)
+      | Rests (Held_until _ | Walks_refused | Nothing_listens) -> Some cell) cells)
 
 let keep_only t request_ids =
   locked t (fun cells ->
@@ -185,7 +196,7 @@ and over =
   | Over_output_limit
   | Over_unusable of string
 
-let came_to ~check = function
+let came_to ~check ~now = function
   | Still_running -> Running
   | Unreadable_now error -> Unread error
   | Ended (Answer body) ->
@@ -203,7 +214,7 @@ let came_to ~check = function
   | Ended (Unusable (Stopped Laws.Stop_repeating)) ->
       Over (Over_unusable "the provider cut the answer because it repeated itself")
   | Ended (Too_large refusal) -> Over (Over_size refusal)
-  | Ended (Held { until }) -> Later_at until
+  | Ended (Held { until }) -> if until <= now then Later else Later_at until
   | Ended Refused -> Later_when_changed
   | Ended (Again (Walk_error | Review_error | No_verdict | Answer_gone | Receipt_gone | Store_fault _)) -> Later
 
@@ -244,9 +255,12 @@ let run t ~(port : port) ~routes_generation ~now ~heard ~asked (request : Exact.
       ring_done t request_id ~ring ~generation result;
       heard ()) with
     | Ok () -> Ok (Awaiting Ringing)
-    | Error unheard -> forget (); Ok (Awaiting (Not_heard unheard)) in
+    | Error unheard ->
+        put { ring; generation; stage = Rang (Unheard unheard) };
+        Ok (Awaiting (Not_heard unheard)) in
   let read cell walks =
-    let read = List.map (fun walk -> walk, came_to ~check:request.check (port.read asked walk)) walks in
+    let now = now () in
+    let read = List.map (fun walk -> walk, came_to ~check:request.check ~now (port.read asked walk)) walks in
     let first pick = List.find_map (fun (walk, came) -> pick walk came) read in
     let usable walk = function
       | Usable output -> Some (walk, output)
@@ -281,28 +295,25 @@ let run t ~(port : port) ~routes_generation ~now ~heard ~asked (request : Exact.
         let earliest = List.fold_left (fun earliest -> function
           | _, Later_at until -> Some (Option.fold ~none:until ~some:(Float.min until) earliest)
           | _, (Usable _ | Over _ | Later | Later_when_changed | Running | Unread _) -> earliest) None read in
-        (if asked_again then forget ()
-         else
-           let rest = match earliest with
-             | Some until -> Held_until { until }
-             | None -> Walks_refused in
-           put { ring = ring + 1; generation = cell.generation; stage = Rests rest });
+        let rest = match asked_again, earliest with
+          | true, _ -> Until_beat { patch_walks = walks }
+          | false, Some until -> Held_until { until }
+          | false, None -> Walks_refused in
+        put { ring = ring + 1; generation = cell.generation; stage = Rests rest };
         Ok (Ran attempt) in
   match find t request_id ~ring with
   | None -> send ()
   | Some { stage = Sent; _ } -> Ok (Awaiting Ringing)
-  | Some { stage = Rang (Unheard unheard); _ } ->
-      (* Sent again by the next run, not by this one: a ring nobody can hear
-         yet is sent once a beat. *)
-      forget ();
-      Ok (Awaiting (Not_heard unheard))
   | Some ({ stage = Rang (Reached (walk, others)); _ } as cell) ->
       read cell (List.sort_uniq (fun (a : Exact.patch_walk_ref) (b : Exact.patch_walk_ref) ->
         match String.compare a.patch_id b.patch_id with
         | 0 -> String.compare a.walk_id b.walk_id
         | order -> order) (walk :: others))
-  | Some { stage = Rang No_walk_listens | Rests (Held_until _ | Walks_refused | Nothing_listens); generation; _ }
+  | Some { stage = Rang (No_walk_listens | Unheard _)
+                 | Rests (Until_beat _ | Held_until _ | Walks_refused | Nothing_listens)
+         ; generation; _ }
     when generation < routes_generation () -> send ()
+  | Some { stage = Rang (Unheard unheard); _ } -> Ok (Awaiting (Not_heard unheard))
   | Some ({ stage = Rang No_walk_listens; _ } as cell) ->
       let+ attempt = request.leave () in
       (match attempt with
@@ -310,5 +321,5 @@ let run t ~(port : port) ~routes_generation ~now ~heard ~asked (request : Exact.
        | Exact.Not_final _ -> put { cell with stage = Rests Nothing_listens });
       Ran attempt
   | Some { stage = Rests (Held_until { until }); _ } when until <= now () -> send ()
-  | Some { stage = Rests ((Held_until _ | Walks_refused | Nothing_listens) as rest); _ } ->
+  | Some { stage = Rests ((Until_beat _ | Held_until _ | Walks_refused | Nothing_listens) as rest); _ } ->
       Ok (Awaiting (Resting rest))

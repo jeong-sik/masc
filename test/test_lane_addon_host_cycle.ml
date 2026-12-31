@@ -971,22 +971,38 @@ exclude_actor = false
     save config "quiz-room";
     waits_for "patch_walk_awaited";
     check rung "the saved patch rings the same number" [ first; first ] !sent;
-    let looked = cycles config in
-    Lane_addon_configuration_pass.wake_expired_exact_waits (Lane_addon_instance.manager config)
-      ~now:(Eio.Time.now clock);
-    await clock (fun () -> cycles config > looked);
+    let manager = Lane_addon_instance.manager config in
+    let beat () =
+      Lane_addon_configuration_pass.wake_expired_exact_waits manager ~now:(Eio.Time.now clock) in
+    let after_a_cycle wake =
+      let before = cycles config in
+      wake ();
+      await clock (fun () -> cycles config > before) in
+    let walk_ends how =
+      stands := Rings.Ended how;
+      match
+        ( Patchbay_routing.walk_exits ~config ~patch_id:"quiz-room"
+        , Patch_walk_key.of_strings ~patch_id:"quiz-room" ~walk_id:"author" ~event_id:"ring" )
+      with
+      | Ok reading, Ok key -> reading.Patchbay_walk_host.settled key
+      | Error detail, _ | _, Error detail -> fail detail in
+    after_a_cycle beat;
     waits_for "patch_walk_awaited";
-    stands := Rings.Ended (Rings.Answer {|{"question":"Q?"}|});
-    (match
-       ( Patchbay_routing.walk_exits ~config ~patch_id:"quiz-room"
-       , Patch_walk_key.of_strings ~patch_id:"quiz-room" ~walk_id:"author" ~event_id:"ring" )
-     with
-     | Ok reading, Ok key -> reading.Patchbay_walk_host.settled key
-     | Error detail, _ | _, Error detail -> fail detail);
+    walk_ends (Rings.Again Rings.Walk_error);
+    waits_for "patch_walk_unanswered";
+    after_a_cycle (fun () -> List.iter Lane_addon_instance.wake_host (Lane_addon_instance.entries manager));
+    waits_for "patch_walk_unanswered";
+    check rung "a failed walk is not asked again before the beat" [ first; first ] !sent;
+    stands := Rings.Still_running;
+    beat ();
+    waits_for "patch_walk_awaited";
+    let second = "quiz", "r1", 2 in
+    check rung "the beat rings the next number" [ second; first; first ] !sent;
+    walk_ends (Rings.Answer {|{"question":"Q?"}|});
     await clock (fun () -> List.length !(worker.delivered) = 1);
     check (list string) "the walk's answer reaches the worker" [ "answered" ]
       (List.map delivered_status !(worker.delivered));
-    check rung "and no other ring is sent" [ first; first ] !sent;
+    check rung "and no other ring is sent" [ second; first; first ] !sent;
     hears := Rings.No_walk_listens)
 
 let test_a_request_listed_again_after_delivery_ends_the_cycle () =

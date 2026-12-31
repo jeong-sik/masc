@@ -567,7 +567,10 @@ let wake_expired_exact_waits m ~now =
               (fun wait -> Option.exists (fun until -> Float.compare until now <= 0)
                   (Lane_addon_instance.exact_retry_at wait))
               e.Lane_addon_instance.host_status.Lane_addon_instance.exact_waiting
-      then Lane_addon_instance.wake_host e))
+      then begin
+        Lane_addon_exact_rings.release_for_beat e.Lane_addon_instance.exact_rings;
+        Lane_addon_instance.wake_host e
+      end))
 
 (* A patch is written in a pool job, and a walk ends on a fiber of its own.
    Neither waits for the owner. *)

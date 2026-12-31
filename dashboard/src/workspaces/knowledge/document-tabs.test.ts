@@ -706,21 +706,24 @@ describe('WikiTab & ArtifactsTab persistence, authoritative pruning, and epoch i
     })
     view.unmount()
 
-    // None of the restored pages is in the part of the list read so far: a restored tab still opens
-    resetRelayEnvironmentForTest()
-    resourceCache.clearAll()
-    writePersistedDocumentTabs(scope, userSlugs)
-    setupWikiFetch({ pages: [makeWikiPageFixture('auto1', 'Auto First Page')], hasNextPage: true, pagesTotal: 9 })
-    const partView = render(html`
-      <${RoutedScreen} screen=${WikiTab} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
-    `)
-    await partView.findByRole('button', { name: /Auto First Page/ })
-    await waitFor(() => {
-      expect(partView.getByTestId('doc-tab-u1').getAttribute('aria-selected')).toBe('true')
-    })
-    expect(partView.queryByTestId('doc-tab-auto1')).toBeNull()
-    expect(readPersistedDocumentTabs(scope)).toEqual(userSlugs)
-    partView.unmount()
+    // None of the restored pages is in the list, which is read in part or lacks pages the server
+    // could not read: a restored tab still opens
+    for (const missing of [{ hasNextPage: true }, { pagesUnreadable: 8 }]) {
+      resetRelayEnvironmentForTest()
+      resourceCache.clearAll()
+      writePersistedDocumentTabs(scope, userSlugs)
+      setupWikiFetch({ pages: [makeWikiPageFixture('auto1', 'Auto First Page')], pagesTotal: 9, ...missing })
+      const partView = render(html`
+        <${RoutedScreen} screen=${WikiTab} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      `)
+      await partView.findByRole('button', { name: /Auto First Page/ })
+      await waitFor(() => {
+        expect(partView.getByTestId('doc-tab-u1').getAttribute('aria-selected')).toBe('true')
+      })
+      expect(partView.queryByTestId('doc-tab-auto1')).toBeNull()
+      expect(readPersistedDocumentTabs(scope)).toEqual(userSlugs)
+      partView.unmount()
+    }
   })
 
   it('preserves all 8 persisted ArtifactsTab tabs (u1..u8) without auto-selecting or evicting for an unrelated top artifact auto1', async () => {

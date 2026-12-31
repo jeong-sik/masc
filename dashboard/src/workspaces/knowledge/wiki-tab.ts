@@ -445,12 +445,12 @@ function WikiTabContentBody(props: WikiTabContentProps) {
   }, [editing, editorViewMode, editBody])
 
   // The screen opens on a surviving restored tab when one exists, otherwise on the page changed last.
-  // A list read in part, or narrowed, cannot tell that a restored page is gone, so that tab still opens.
+  // A list read in part, narrowed, or with pages the server could not read, cannot tell that a restored page is gone, so that tab still opens.
   // From then on the reader opens and closes pages: a list that is read again, or narrowed, moves nobody.
   const openedOnRef = useRef(false)
   const changedLast = displayedPages[0]?.slug
   const listNarrowed = tagFilter.trim() !== '' || sourceFilter !== null
-  const listInPart = hasNext || listNarrowed
+  const listInPart = hasNext || listNarrowed || (wikiIndex?.pagesUnreadable ?? 0) > 0
   useEffect(() => {
     if (openedOnRef.current || changedLast === undefined) return
     openedOnRef.current = true

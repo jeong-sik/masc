@@ -215,7 +215,7 @@ export function KeeperChatSidePanel(props: {
         cssVar="--kp-companion-w"
         targetRef=${props.shellRef}
         onChange=${props.onWidth}
-        label="Debug 패널 너비 조절"
+        label="사이드 패널 너비 조절"
         className="kp-companion-split-handle"
         testId="keeper-companion-split-handle"
       />

@@ -499,8 +499,8 @@
   color: var(--fg-3);
 }
 
-/* A pressed button is lighter than the page the grey was made for. */
-[aria-pressed="true"] > :is(.kn-count, .mg-seg-count) {
+/* A pressed button and a selected tab are lighter than the page the grey was made for. */
+:is([aria-pressed="true"], [aria-selected="true"]) > :is(.kn-count, .mg-seg-count) {
   color: inherit;
 }
 

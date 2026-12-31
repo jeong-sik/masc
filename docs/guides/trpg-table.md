@@ -316,8 +316,11 @@ Add-on은 쓰기마다 답의 크기를 미리 잽니다. 캠페인을 끝내는
 
 1. 서버를 멈춥니다.
 2. Add-on 의 상태 폴더(「다음 캠페인 열기」 1번)에서 `state/trpg-table` 을 작업 공간 밖으로 옮깁니다. 옛 캠페인은 이어서 할 수 없고, 파일은 그대로 읽을 수 있습니다.
-3. 서버를 켜고 「2. Patchbay에 프리셋 적용」을 다시 합니다. 옛 프리셋으로 만든 패치는 지웁니다. `trpg-party`·`trpg-gm`·`trpg-designer` 그룹은 이제 쓰지 않습니다.
-4. 설치 선언의 `max_exact_in_flight` 를 `5` 로 바꿉니다. 자리 넷과 그림을 한꺼번에 묻습니다.
+3. 장면도 walk 가 쓰게 하려면 `runtime.toml` 에서 `[runtime.addon_exact_lanes.trpg-table.narrate]` 표를 지웁니다. 앞 판에서 넣은 표가 남아 있으면 장면은 그 표의 모델이 쓰고 `scene-asked` 케이블은 쉽니다.
+4. 서버를 켜고 「2. Patchbay에 프리셋 적용」을 다시 합니다. 옛 프리셋으로 만든 패치는 지웁니다. `trpg-party`·`trpg-gm`·`trpg-designer` 그룹은 이제 쓰지 않습니다.
+5. 설치 선언의 `max_exact_in_flight` 를 `5` 로 바꿉니다. 자리 넷과 그림을 한꺼번에 묻습니다.
+
+앞 판으로 되돌릴 때는 서버를 멈추고, 새 판이 만든 `state/trpg-table` 을 작업 공간 밖으로 옮긴 뒤, 2번에서 옮겨 둔 폴더를 그 자리에 돌려놓고 앞 판을 켭니다. 지운 `narrate` 표와 옛 패치도 다시 넣습니다.
 
 ## 다시 보기
 

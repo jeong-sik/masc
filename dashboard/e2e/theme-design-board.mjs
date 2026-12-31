@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { buffer } from 'node:stream/consumers'
 import { designBoardPath, designDraftLink, designStoryLink, keeperPath } from '../src/routes/paths.ts'
 import { aDraft, designStudio, sha256 } from '../src/test-support/design-worker.ts'
@@ -167,12 +168,33 @@ async function closeAndReopen(page, panel, name, opener, close = panel.getByRole
   await panel.waitFor()
 }
 
-async function checkPublishedFiles({ page, size, capture, studio, files, kept }) {
-  const component = 'components/Schedule.tsx'
-  const sources = new Map([
-    [component, `import './Schedule.css'
+/** How to begin with this design, as the engine writes that for the one in the example that both sides of the board read. */
+async function beginsWith(design) {
+  const { release_files } = JSON.parse(await readFile(new URL('../src/api/fixtures/design-studio-answers.json', import.meta.url), 'utf8'))
+  const name = design[0].toUpperCase() + design.slice(1)
+  return JSON.parse(JSON.stringify(release_files.begin).replaceAll('slow-bread', design).replaceAll('SlowBread', name).replaceAll('slowbread', design))
+}
 
-export function Schedule() {
+/** A tar of these files, as the engine packs them. */
+async function packed(design, sources, files, begin) {
+  const parts = Object.entries(sources).map(([path, text]) => ({ name: design + '/' + path, data: Buffer.from(text) }))
+  const bytes = tar(parts), sha = await sha256(bytes)
+  const entries = await Promise.all(parts.map(async ({ name, data }) => ({
+    path: name.slice(design.length + 1), from: bytes.indexOf(data), bytes: data.length, sha: await sha256(data), text: true,
+  })))
+  files.set(sha, { type: 'application/x-tar', bytes, entries: entries.sort((a, b) => a.from - b.from), begin })
+  return { tar: sha, bytes: bytes.length }
+}
+
+/** 「코드 받기」 from a release that went out before there was code for apps, and then beside the draft. */
+async function checkCode({ page, size, capture, studio, files, kept, pack }) {
+  const { design } = kept
+  const web = {
+    'DESIGN.md': '# ' + design + '\n\nHow to begin.\n',
+    'components/Page.css': '.game { background: var(--night); color: white; }\n',
+    'components/Page.tsx': `import './Page.css'
+
+export function Page() {
   return (
     <article className="game">
       <h1>오후 2시</h1>
@@ -180,60 +202,111 @@ export function Schedule() {
     </article>
   )
 }
-`],
-    ['components/Schedule.css', '.game { background: var(--night); color: white; }'],
-    ['tokens.json', JSON.stringify({ night: { $type: 'color', $value: { colorSpace: 'srgb', components: [0.08, 0.16, 0.26] } } })],
-  ])
-  const parts = Array.from(sources, ([path, value]) => ({ name: kept.design + '/' + path, data: Buffer.from(value) }))
-  const bytes = tar(parts), sha = await sha256(bytes)
-  const entries = await Promise.all(parts.map(async ({ name, data }) => ({
-    path: name.slice(kept.design.length + 1), from: bytes.indexOf(data), bytes: data.length, sha: await sha256(data), text: true,
-  })))
-  entries.sort((a, b) => a.from - b.from)
-  files.set(sha, { type: 'application/x-tar', bytes, entries })
-  kept.releases = [{ version: '1.0.0', draft: 1, kind: 'first', at: kept.drafts[0].at + 1, who: kept.owner, chosen: null, tar: sha, bytes: bytes.length }]
-  await page.reload()
-  const open = page.getByRole('button', { name: '파일 보기', exact: true })
-  await open.scrollIntoViewIfNeeded()
-  await capture(page, size + '-design-published')
-  assert(!studio.calls.some(action => action.kind === 'release_files'))
-  if (size === 'desktop') await open.press('Enter')
-  else await open.click()
-  const dialog = page.getByRole('dialog', { name: '1.0.0 파일' })
-  const select = dialog.getByRole('combobox', { name: '파일 선택' })
-  await select.waitFor()
-  if (size === 'desktop') {
-    await closeAndReopen(page, dialog, '닫기', open)
-    await select.waitFor()
+`,
+    'sheet.html': '<article class="game"><h1>오후 2시</h1><p>새벽 vs 노을</p></article>\n',
   }
-  const reads = () => studio.calls.flatMap(action => action.of ?? []).filter(one => one.sha === sha)
-  assert.equal(reads().length, 0)
-  for (const [path, source] of sources) {
+  const old = await packed(design, web, files)
+  const begin = await beginsWith(design)
+  const apps = begin.filter(({ opens }) => !(opens in web)).map(({ opens }) => [opens, '// ' + opens + '\n\nshow("새벽 vs 노을")\n'])
+  const sources = { ...web, ...Object.fromEntries(apps) }
+  const next = await packed(design, sources, files, begin)
+  kept.releases = [{ version: '1.0.0', draft: 1, kind: 'first', at: kept.drafts[0].at + 1, who: kept.owner, chosen: null, ...old }]
+  await page.reload()
+  const out = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: '1.0.0', exact: true }) })
+  const take = out.getByRole('button', { name: '코드 받기', exact: true })
+  await take.scrollIntoViewIfNeeded()
+  await capture(page, size + '-design-published')
+  assert(!studio.calls.some(({ kind }) => kind === 'release_files' || kind === 'code'))
+
+  // One press: the studio makes the code of its draft, and the window waits for that.
+  if (size === 'desktop') await take.press('Enter')
+  else await take.click()
+  const waiting = page.getByRole('dialog', { name: design + ' 코드' })
+  await waiting.getByText('코드를 묶고 있습니다.').waitFor()
+  await capture(page, size + '-design-code-packing')
+  pack.made = next.tar
+  const dialog = page.getByRole('dialog', { name: design + ' 시안 1' })
+  const kits = dialog.getByRole('radiogroup', { name: '플랫폼' })
+  await kits.waitFor()
+  if (size === 'desktop') {
+    await closeAndReopen(page, page.getByRole('dialog', { name: new RegExp('^' + design) }), '닫기', take)
+    await kits.waitFor()
+  }
+  const saves = async (from, name, { tar }) => {
+    const saved = page.waitForEvent('download')
+    await from.getByRole('button', { name: /^내려받기 · / }).click()
+    const archive = await saved
+    assert.equal(archive.suggestedFilename(), name)
+    assert.deepEqual(await buffer(await archive.createReadStream()), Buffer.from(files.get(tar).bytes))
+  }
+  // The release itself stays in reach, and is what went out byte by byte.
+  await dialog.getByRole('button', { name: '1.0.0 그대로 보기', exact: true }).click()
+  const asItWent = page.getByRole('dialog', { name: design + ' 1.0.0' })
+  await asItWent.locator('.rich-code-line').first().waitFor()
+  await capture(page, size + '-design-code-as-it-went-out')
+  await saves(asItWent, design + '-1.0.0.tar', old)
+  await asItWent.getByRole('button', { name: '시안 1에서 새로 묶은 코드 보기', exact: true }).click()
+  await kits.waitFor()
+
+  const select = dialog.getByRole('combobox', { name: '파일 선택' })
+  const save = dialog.getByRole('link', { name: '이 파일 받기' })
+  const shown = dialog.getByRole('region', { name: '코드 보기' }).locator('.rich-code-line')
+  const reads = async path => {
+    await save.and(page.locator(`[download="${path.split('/').at(-1)}"]`)).waitFor()
+    // A line without a word can have a space in it.
+    assert.equal((await shown.allTextContents()).map(line => line.trimEnd()).join('\n') + '\n', sources[path])
+  }
+  const fits = async what => assert(await dialog.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1), what + ' must fit into the window')
+  const names = { 'web': '웹', 'react': 'React', 'swiftui': 'iOS', 'compose': 'Android', 'react-native': 'React Native' }
+  const stand = new Set()
+  for (const { kit, needs, opens, writes } of begin) {
+    await kits.getByRole('radio', { name: names[kit], exact: true }).click()
+    assert.equal(await select.inputValue(), opens)
+    await reads(opens)
+    const steps = dialog.getByRole('list').getByRole('listitem')
+    assert.equal(await steps.count(), 1 + writes.length)
+    for (const [index, { at, code }] of writes.entries()) {
+      const step = steps.nth(index + 1)
+      assert.equal(await step.locator('pre').textContent(), code)
+      if (at.file) assert((await step.innerText()).includes(at.file))
+    }
+    const told = await dialog.innerText()
+    for (const { name, from } of needs.flatMap(need => (need.or ? [need, need.or] : [need]))) assert(told.includes(`${name} ${from}`))
+    await fits(names[kit])
+    await dialog.evaluate(panel => panel.scrollTo(0, 0))
+    stand.add((await kits.boundingBox()).y)
+    // The rest look like these: one with nothing but its lines, and the longest.
+    if (kit === 'web' || kit === 'compose') await capture(page, size + '-design-code-' + kit)
+  }
+  assert.equal(stand.size, 1, 'the next kind of code must be where the last one was pressed')
+  for (const path of ['components/Page.tsx', 'components/Page.css']) {
     await select.selectOption(path)
-    const save = dialog.getByRole('link', { name: '이 파일 받기' })
-    await save.waitFor()
-    assert.equal(await dialog.locator('pre').textContent(), source)
-    assert(await dialog.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
-    if (path === component) await capture(page, size + '-design-release-files')
+    await reads(path)
+    await fits(path)
     const downloaded = page.waitForEvent('download')
     await save.click()
     const file = await downloaded
     assert.equal(file.suggestedFilename(), path.split('/').at(-1))
-    assert.deepEqual(await buffer(await file.createReadStream()), Buffer.from(source))
+    assert.deepEqual(await buffer(await file.createReadStream()), Buffer.from(sources[path]))
   }
+  await dialog.evaluate(panel => panel.scrollTo(0, panel.scrollHeight))
+  assert(await dialog.getByRole('button', { name: '닫기', exact: true }).evaluate(node => {
+    const { x, y, width, height } = node.getBoundingClientRect()
+    return document.elementFromPoint(x + width / 2, y + height / 2) === node
+  }), 'the window must be closed from its end too')
+  await capture(page, size + '-design-release-files')
+  await saves(dialog, design + '-draft-1.tar', next)
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
-  assert.equal(reads().reduce((sum, one) => sum + one.most, 0),
-    parts.reduce((sum, part) => sum + part.data.length, 0))
-  const bundled = page.waitForEvent('download')
-  await page.getByRole('button', { name: '전체 내려받기', exact: true }).click()
-  const archive = await bundled
-  assert.equal(archive.suggestedFilename(), kept.design + '-1.0.0.tar')
-  assert.deepEqual(await buffer(await archive.createReadStream()), bytes)
+
+  // Beside the draft it is the same code, at the kind that somebody took last.
   await page.getByRole('link', { name: '시안 1 비교', exact: true }).click()
   await page.locator('figure[data-draft="1"] img.db-page[src]').first().evaluate(image => image.decode())
-  console.info(size, 'release files opened and downloaded with identical React, CSS and token bytes')
-  console.info(size, 'release files, full archive and draft comparison were all reachable')
+  await page.locator('.db-room').getByRole('button', { name: '코드 받기', exact: true }).click()
+  assert.equal(await kits.getByRole('radio', { checked: true }).innerText(), names[begin.at(-1).kit])
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  console.info(size, 'the code of a draft for five kinds of app or site, and an old release as it went out, were read and saved byte by byte')
 }
 
 // Expand an offscreen draft after a return. Its neighbours must follow
@@ -506,7 +579,9 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
     drafts: cards.map(({ shot }, index) => aDraft(index + 1, [shot], { who: owner, note: index === 0 ? NOTE : '' })).reverse(),
   }
   const designs = [kept]
-  const studio = designStudio({ installation, files, pinTarget, designs })
+  /** What the studio makes of a draft, once it has. */
+  const pack = {}
+  const studio = designStudio({ installation, files, pinTarget, designs, pack: () => pack.made })
   const messages = [], readings = []
   const chats = keeperChats()
   // A word on a picture is a message of its own, and has the number of the word. The other messages are requests.
@@ -1024,7 +1099,7 @@ export async function checkDesignBoard({ page, origin, size, capture }) {
   await board.locator('.db-leaf img').first().evaluate(image => image.decode())
   await board.getByRole('link', { name: `${remark.who}의 메모 보기: ${remark.say}` }).waitFor()
   await capture(page, size + '-design-story')
-  await checkPublishedFiles({ page, size, capture, studio, files, kept })
+  await checkCode({ page, size, capture, studio, files, kept, pack })
   // The comparison link already opened this draft. Navigating to the same
   // URL can reload the document while it is refreshing the saved pins.
   assert.equal(page.url(), origin + '/dashboard/#' + designDraftLink(installation, design, 1))

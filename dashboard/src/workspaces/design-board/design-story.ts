@@ -1,6 +1,6 @@
 /** 「내력」: how a design came to be, the newest first. */
 
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo } from 'react'
 import './design-story.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
@@ -8,17 +8,16 @@ import { designBoardPath, designDraftLink, designQuestionLink, type DesignDraftL
 import { formatBytes } from '../settings/settings-number-format'
 import type { Draft, Facet, Release, Round, Shot } from './design-answers'
 import type { Board } from './design-board'
+import { TakeCode } from './design-code'
 import { faceOf, frameLike, framesOf, shotOf, whyNoPicture } from './design-frames'
 import { FACET_NAMES, personOf, Reasons, saidIn } from './design-hand'
 import { Leaf, useNear, useTable } from './design-leaf'
 import { frameLabel } from './design-look'
 import { sayingOf } from './design-marks'
 import { Note } from './design-note'
-import type { Shelf } from './design-pictures'
 import type { Left } from './design-pins'
 import { hueOf } from './design-pinning'
 import { DesignReaders } from './design-readers'
-import { ReleaseFiles } from './design-release-files'
 import { troubleIn, type Design } from './design-store'
 
 /** What came later stands above. What came in the same second lies as the studio works: a draft, a question, a release. */
@@ -209,38 +208,10 @@ function Asked({ board: { installationId, shelf, counter }, round }: { board: Bo
     </li>`
 }
 
-/** Fetches a release when it is asked for, and saves it as soon as it is here. */
-function Download({ shelf, tar, name }: { shelf: Shelf; tar: string; name: string }) {
-  const [tries, setTries] = useState(0)
-  const link = useRef<HTMLAnchorElement>(null)
-  const file = shelf.picture(tar).value
-  const here = file.kind === 'here'
-  useEffect(() => {
-    if (tries === 0) return
-    const drop = shelf.want([tar])
-    shelf.retry()
-    return drop
-  }, [shelf, tar, tries])
-  useEffect(() => {
-    if (tries === 0 || !here) return
-    // The button that asked for it is gone, and the focus with it.
-    if (document.activeElement === document.body) link.current?.focus({ preventScroll: true })
-    link.current?.click()
-  }, [tries, here])
-
-  if (here) return html`<a ref=${link} className="db-key db-whole" href=${file.url} download=${name}>전체 내려받기</a>`
-  const coming = tries > 0 && file.kind === 'coming'
-  return html`
-    ${file.kind === 'failed' && html`<p role="alert">${file.say}</p>`}
-    <button type="button" className="db-key db-whole" aria-disabled=${coming} onClick=${() => { if (!coming) setTries(tries + 1) }}>
-      ${coming ? `내려받는 중 ${Math.floor(file.share * 100)}%` : '전체 내려받기'}
-    </button>`
-}
-
 /** It says who chose the draft by the time it went out, and stays so. */
 function Out({ board, design, release }: { board: Board; design: string; release: Release }) {
-  const { installationId, shelf } = board
-  const { version, draft, chosen, who, at, tar, bytes } = release
+  const { installationId } = board
+  const { version, draft, chosen, who, at, bytes } = release
   return html`
     <li className="db-across">
       <div className="db-swing">
@@ -250,10 +221,7 @@ function Out({ board, design, release }: { board: Board; design: string; release
         </div>
         <p>${chosen === null ? '고른 사람 없음' : `고른 사람: ${personOf(chosen.who)} · ${formatRelativeTime(chosen.at)}`}</p>
         <p className="db-quiet">${who} · ${formatRelativeTime(at)} 내보냄 · ${formatBytes(bytes)}</p>
-        <div className="db-file-actions" key=${tar}>
-          <${ReleaseFiles} line=${board.line} design=${design} release=${release} />
-          <${Download} shelf=${shelf} tar=${tar} name=${`${design}-${version}.tar`} />
-        </div>
+        <${TakeCode} className="db-key db-take" board=${board} design=${design} draft=${draft} release=${release} />
       </div>
     </li>`
 }

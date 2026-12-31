@@ -23,15 +23,20 @@ let tar files =
 let lost place what outcome say =
   `Assoc [ "in", string place; "what", string what; "outcome", string outcome; "say", string say ]
 
-let packed ?(story = []) ?(version = "1.0.0") design files =
+let packed ?(story = []) ?version ?begins design files =
   let size (path, bytes) =
     path, `Assoc [ "sha256", string (Bytes.name bytes); "bytes", `Int (String.length bytes) ] in
-  let about = `Assoc [
-      "name", string design; "version", string version; "story", `List (List.map string story);
-      "files", `Assoc (List.map size files);
-      "lost", `List [ lost "tokens.json" "ink" "frozen" "it stands alone" ] ] in
+  let about = `Assoc ([
+      "name", string design; "story", `List (List.map string story); "files", `Assoc (List.map size files);
+      "lost", `List [ lost "tokens.json" "ink" "frozen" "it stands alone" ] ]
+      @ Option.to_list (Option.map (fun version -> "version", version) version)
+      @ Option.to_list (Option.map (fun begins -> "begin", begins) begins)) in
   tar (List.map (fun (path, bytes) -> design ^ "/" ^ path, bytes)
          (files @ [ "release.json", Yojson.Safe.to_string about ]))
+
+(* How to begin with them, as the engine writes it. The worker only hands it on. *)
+let begins : Yojson.Safe.t =
+  `List [ `Assoc [ "kit", string "web"; "needs", `List []; "opens", string "page.html"; "writes", `List [] ] ]
 
 (* -- An engine that knows as much as these tests need. -- *)
 
@@ -90,7 +95,8 @@ let knows ~kept ~drawn { ask; question; _ } =
     let named key = text_of (field key) in
     let files = [ "page.html", ok (Bytes.get drawn (named "page")) ] in
     let story = List.map text_of (list_of (field "story")) in
-    let tar = packed (named "name") files ~version:(named "version") ~story in
+    let version = if field "version" = `Null then None else Some (field "version") in
+    let tar = packed (named "name") files ?version ~story ~begins in
     Answers (`Assoc [ "tar", string (ok (Bytes.put drawn tar)); "bytes", `Int (String.length tar);
                       "files", `List []; "lost", `List [] ])
   | "lift" when field "from" = string "picture" ->

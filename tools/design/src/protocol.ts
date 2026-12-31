@@ -238,16 +238,17 @@ export interface Look {
 /** Drawings beside each other in one picture. */
 export interface Beside { readonly ask: 'beside'; readonly cells: readonly { readonly label: string; readonly picture: Sha; readonly width: number; readonly height: number }[] }
 
-/** The files of a release, in one tar. A foundation goes out without a page too, and with its specimen. */
+/** A draft as files for whoever builds with it, in one tar. A foundation goes out without a page too, and with its specimen. */
 export interface Carry {
   readonly ask: 'carry'
   readonly draft: Draft
   /** As `draw` answered it. */
   readonly page: Sha
   readonly pictures: readonly { readonly frame: string; readonly picture: Sha }[]
-  /** "slow-bread" and "1.0.0". */
+  /** "slow-bread" */
   readonly name: string
-  readonly version: string
+  /** "1.0.0". A draft that somebody takes without giving it out has none. */
+  readonly version?: string
   /** Where it came from and when somebody chose it, a line each, written by the add-on. */
   readonly story: readonly string[]
 }

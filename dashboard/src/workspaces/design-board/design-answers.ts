@@ -335,12 +335,34 @@ const DesignShape: WireSchema<DesignPage> = Schema.Struct({
 })
 
 // The names that the design engine can write inside the release folder.
+const ReleasedPath = Schema.String.pipe(Schema.pattern(/^[\w-][\w.-]*(?:\/[\w-][\w.-]*)*$/))
 const ReleasedFileShape = Schema.Struct({
-  path: Schema.String.pipe(Schema.pattern(/^[\w-][\w.-]*(?:\/[\w-][\w.-]*)*$/)),
+  path: ReleasedPath,
   from: FromOne, bytes: Schema.NonNegativeInt, sha: Sha, text: Schema.Boolean,
 })
 export type ReleasedFile = typeof ReleasedFileShape.Type
-const ReleaseFilesShape = Schema.Struct({ tar: Sha, files: Schema.NonEmptyArray(ReleasedFileShape) })
+const since = { name: Schema.NonEmptyString, from: Schema.NonEmptyString }
+/** How to begin with one kind of the code. */
+const StartShape = Schema.Struct({
+  kit: Schema.Literal('web', 'react', 'swiftui', 'compose', 'react-native'),
+  /** What has to be there, each from that version on. Either of the two is enough where there is an `or`. */
+  needs: Schema.Array(Schema.Struct({ ...since, or: Schema.optional(Schema.Struct(since)) })),
+  /** The file to read first. */
+  opens: ReleasedPath,
+  writes: Schema.Array(Schema.Struct({
+    /** The file that the lines are for, or else where they go or run. */
+    at: Schema.Union(Schema.Struct({ file: Schema.NonEmptyString }), Schema.Literal('start', 'page', 'shell', 'shell-without-expo')),
+    language: Schema.NonEmptyString, code: Schema.NonEmptyString,
+  })),
+})
+export type Start = typeof StartShape.Type
+/** What a tar has in it. A release that went out before that was written down does not say how to begin. */
+const CodeShape = Schema.Struct({
+  tar: Sha, bytes: FromOne, files: Schema.NonEmptyArray(ReleasedFileShape), begin: Schema.optional(Schema.Array(StartShape)),
+})
+export type Code = typeof CodeShape.Type
+/** There is none yet while the studio packs it. */
+const DraftCodeShape = Schema.Struct({ code: Schema.NullOr(CodeShape) })
 
 const PieceShape: WireSchema<Piece> = Schema.Struct({
   sha: Sha, type: Schema.NonEmptyString, bytes: FromOne, from: Schema.NonNegativeInt,
@@ -478,7 +500,8 @@ export interface Results {
   readonly save_flow: ReturnType<typeof readFlowSaved>
   readonly board: FrontPage
   readonly design: DesignPage
-  readonly release_files: typeof ReleaseFilesShape.Type
+  readonly release_files: Code
+  readonly code: typeof DraftCodeShape.Type
   /** Those of them that had room in one answer. The first that was asked for always has. */
   readonly pictures: { readonly pictures: readonly (Piece | Unread)[] }
   readonly page: Piece
@@ -505,7 +528,8 @@ export const readers: { readonly [K in keyof Results]: (raw: unknown) => Results
   save_flow: readFlowSaved,
   board: Schema.decodeUnknownSync(FrontShape),
   design: Schema.decodeUnknownSync(DesignShape),
-  release_files: Schema.decodeUnknownSync(ReleaseFilesShape),
+  release_files: Schema.decodeUnknownSync(CodeShape),
+  code: Schema.decodeUnknownSync(DraftCodeShape),
   pictures: Schema.decodeUnknownSync(Schema.Struct({ pictures: Schema.Array(Schema.Union(PieceShape, UnreadShape)) })),
   page: Schema.decodeUnknownSync(PieceShape),
   elements: Schema.decodeUnknownSync(MeasuredShape),

@@ -37,7 +37,8 @@ let the_example_fits () =
     | Ok _ -> ()
     | Error why -> Alcotest.fail why in
   fits Board.front "board"; fits Board.story "design"; fits Board.pictures "pictures"; fits Board.pin "pin";
-  fits Argument_shape.(closed Board.readers) "reader";
+  fits Argument_shape.(closed Board.readers) "reader"; fits Board.release_files "release_files";
+  fits Board.code "code";
   fits Protocol.measurements "elements"; fits Protocol.trial "hand_preview"; fits Board.kept "hand_apply"
 
 let questions_and_what_became_of_them ~sw folder =
@@ -258,6 +259,19 @@ let a_page_comes_by_its_draft ~sw folder =
   let ending, _, _ = operates run (action "page" (show [ "draft", `Int 1 ])) in
   check "and says so" "failed_before_effect" ending
 
+(* All of a tar, and one file out of it, as the list beside it tells. *)
+let comes_with_its_list run { Board.tar; bytes; files; begins = found } =
+  let all = in_pieces (picture_at run tar) tar ~says:(Printf.sprintf "application/x-tar, %d bytes" bytes) in
+  is "with how to begin" true (found = Some begins);
+  let start, size, sha, text = List.assoc "release.json" files in
+  let its_own = String.sub all start size in
+  check "each file is where the list says" sha (Bytes.name its_own);
+  is "what is in it can be read" true text;
+  let selected = picture_at run ~most:size tar start in
+  check "no header, padding or next file" its_own (Base64.decode_exn selected.base64);
+  is "offsets stay relative to the tar" true (selected.from = start && selected.next = Some (start + size));
+  all
+
 let what_went_out_comes_with_its_files ~sw folder =
   ignore (two_drafts ~sw folder : run);
   let run = start ~sw ~max_reply_bytes:room_for_a_piece folder in
@@ -291,21 +305,70 @@ let what_went_out_comes_with_its_files ~sw folder =
       | [ Either.Right _ ] -> true
       | _ -> false);
   List.iter (fun (_, (tar, bytes)) ->
-      let files = in_pieces (picture_at run tar) tar ~says:(Printf.sprintf "application/x-tar, %d bytes" bytes) in
-      is "these are its files" true (String.equal files (ok (Bytes.get run.kit.kept tar)));
       rejects "release_files" [ "design", string "ferry-ticket"; "tar", string tar ];
-      let indexed, entries = reads run Board.release_files "release_files" (show [ "tar", string tar ]) in
-      check "this release" tar indexed;
-      let offset, length, sha, plain = List.assoc "page.html" entries in
+      let listed = reads run Board.release_files "release_files" (show [ "tar", string tar ]) in
+      check "this release" tar listed.tar;
+      Alcotest.(check int) "all of it" bytes listed.bytes;
+      let files = comes_with_its_list run listed in
+      is "these are its files" true (String.equal files (ok (Bytes.get run.kit.kept tar)));
+      let offset, length, sha, plain = List.assoc "page.html" listed.files in
       is "the page contains binary data" false plain;
       check "the original file" (text_of longer_than_a_piece) sha;
       check "the whole file at this offset" sha (Bytes.name (String.sub files offset length));
-      let start, size, _, text = List.assoc "release.json" entries in
-      is "the manifest can be read" true text;
-      rejects "pictures" [ "of", `List [ wanted ~most:0 tar start ] ];
-      let selected = picture_at run ~most:size tar start in
-      check "no header, padding or next file" (String.sub files start size) (Base64.decode_exn selected.base64);
-      is "offsets stay relative to the tar" true (selected.from = start && selected.next = Some (start + size))) releases
+      rejects "pictures" [ "of", `List [ wanted ~most:0 tar offset ] ]) releases
+
+let takes run n = reads run Board.code "code" (show [ "draft", `Int n ])
+let times_packed run = List.length (List.filter (fun asked -> String.equal asked.ask "carry") run.played.heard)
+
+(* A person who builds with a draft wakes no Keeper, and takes nobody back to it. *)
+let a_person_takes_the_code_of_a_draft ~sw folder =
+  let run = two_drafts ~sw folder in
+  let before = observed run in
+  let tells () =
+    let code = Option.get (takes run 1) in
+    let all = comes_with_its_list run code in
+    let _, _, sha, _ = List.assoc "page.html" code.files in
+    check "it has the page of this draft" (Bytes.name page) sha;
+    (ok (Carried.read ~design:"slow-bread" all)).story in
+  let made = "Made of slow-bread/1, by bakery." in
+  texts "it tells where it is from" [ made; "Nobody has chosen it." ] (tells ());
+  is "whoever asks again has the same" true (takes run 1 = takes run 1);
+  Alcotest.(check int) "it is packed once" 1 (times_packed run);
+  is "no draft goes out" true ((story run).releases = []);
+  is "and the lanes show what they showed" true (before = observed run);
+  ignore (does run "design_show" (ask [ 1; 2 ]) : told);
+  let asked = Option.get (ok (Store.read run.kit.store (fun db -> Rounds.open_of db "slow-bread"))) in
+  let answer = { Rounds.said = This 1; because = []; words = ""; who = None; at = 7. } in
+  ok (Rounds.finish run.kit.store asked (Answered answer) ~now:7.);
+  texts "and it tells when somebody chose it" [ made; "Somebody chose it in round 1, at 1970-01-01T00:00:07Z." ] (tells ());
+  texts "what a Keeper gives out is still the first release" [ "file:///slow-bread-1.0.0.tar" ]
+    (List.map fst (does run "design_release" [ "draft", string "slow-bread/1" ]).files)
+
+let a_person_hears_what_becomes_of_the_code ~sw folder =
+  let run = two_drafts ~sw folder in
+  let knows = run.played.reply in
+  let refused n code =
+    let status, why, does_ = operates run (action "code" (show [ "draft", `Int n ])) in
+    check "there is none" "failed_before_effect" status;
+    is "nothing changed" true (does_ = Some Call.Reads_only);
+    check "for this reason" code (text_of (get "code" why)) in
+  refused 9 "missing";
+  run.played.reply <- (fun asked -> if String.equal asked.ask "carry" then Refuses "fault" else knows asked);
+  refused 1 "unavailable";
+  run.played.reply <- knows;
+  holding "carry" run;
+  let packs = later ~sw (fun () -> takes run 1) in
+  pass run.clock 9.;
+  is "it may be there in a moment" true (packs () = None);
+  pass run.clock 1.;
+  is "after that they are still packed" true (packs () = Some None);
+  goes_on ~ask:"carry" folder run;
+  is "whoever asks again has them" true (Option.is_some (takes run 1));
+  Alcotest.(check int) "they were refused once and packed once" 2 (times_packed run);
+  run.played.reply <- knows;
+  Fs_compat.remove_tree (Filename.concat folder "drawn");
+  refused 1 "unavailable";
+  is "and files that are gone are packed again" true (Option.is_some (takes run 1))
 
 let looks_without_leaving_words ~sw folder =
   let run = two_drafts ~sw folder in
@@ -840,6 +903,8 @@ let () =
       test "what went out, with its files" what_went_out_comes_with_its_files;
       test "a refusal" a_refusal_is_an_answer ];
     "the operator", [
+      test "takes the code of a draft, and nothing goes out" a_person_takes_the_code_of_a_draft;
+      test "hears what becomes of the code" a_person_hears_what_becomes_of_the_code;
       test "looks without leaving words" looks_without_leaving_words;
       test "finds the engine awake" an_open_design_wakes_the_engine;
       test "compares the chosen render results" compares_the_chosen_render_results;

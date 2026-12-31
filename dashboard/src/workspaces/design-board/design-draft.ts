@@ -10,6 +10,7 @@ import type { Draft, DraftPromise, MixApplied } from './design-answers'
 import type { Board } from './design-board'
 import { ByHandBars } from './design-by-hand-panel'
 import { DesignCases } from './design-cases'
+import { TakeCode } from './design-code'
 import { DesignDifference } from './design-difference'
 import { ElementPicker } from './design-element-picker'
 import { DesignFlow } from './design-flow-editor'
@@ -118,6 +119,8 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
     navigate(designDraftLink(installationId, design.design, made, { compare: from, frame }))
   }
   const picked = (n: number) => design.rounds.some(({ answer }) => answer?.answer === 'this' && answer.draft === n)
+  // Somebody has chosen this one, so it is to be built next. Another is still to be changed.
+  const isNext = picked(draft.n)
   const foot = (index: number) => {
     const { draft: n, name } = sheets[index]!
     return n !== null && picked(n)
@@ -217,8 +220,9 @@ function Beside({ board, design, draft, before, compare, reference, image, onUse
               <button type="button" className="db-key db-soft" aria-expanded=${open === 'mix'}
                 onClick=${() => setOpen(open === 'mix' ? null : 'mix')}>
                 ${open === 'mix' ? '섞기 접기' : '섞기'}
-              </button>`}
-            <button type="button" className="db-key" aria-expanded=${open === 'revision'}
+              </button>
+              <${TakeCode} className=${isNext ? 'db-key' : 'db-key db-soft'} board=${board} design=${design.design} draft=${draft.n} />`}
+            <button type="button" className=${isNext ? 'db-key db-soft' : 'db-key'} aria-expanded=${open === 'revision'}
               onClick=${() => {
                 if (open !== 'revision') stand.bring(sheets.length - 1)
                 setOpen(open === 'revision' ? null : 'revision')

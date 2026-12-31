@@ -44,7 +44,9 @@ export interface Readings {
   readonly board: { readonly offset?: number }
   readonly design: { readonly design: string; readonly offset?: number }
   readonly release_files: { readonly design: string; readonly tar: string }
-  /** Also the archive of a release, or `most` bytes of it. */
+  /** The files of a draft for a site or an app. Nothing goes out, and there are none yet while the studio packs them. */
+  readonly code: { readonly design: string; readonly draft: number }
+  /** Also a tar of such files, or `most` bytes of it. */
   readonly pictures: { readonly of: readonly { readonly sha: string; readonly from: number; readonly most?: number }[] }
   readonly page: { readonly design: string; readonly draft: number; readonly from?: number }
   /** All that was measured in a picture of a draft. */
@@ -129,7 +131,10 @@ function becameOf<T>(answer: Result<unknown, ApiError> | null, read: (raw: unkno
       }
     case 'failed_before_effect': {
       const result = isRecord(value.result) ? value.result : undefined
-      const refusal = refused(typeof result?.message === 'string' ? ` ${result.message}` : '')
+      const message = typeof result?.message === 'string' ? result.message : undefined
+      // What the studio could not do is no refusal, and its message says what that was.
+      if (result?.code === 'unavailable' && message !== undefined) return { kind: 'refused', say: message }
+      const refusal = refused(message === undefined ? '' : ` ${message}`)
       return result?.code === 'missing' ? { ...refusal, discardPrevious: true } : refusal
     }
     default:
@@ -157,6 +162,8 @@ export interface Line {
   read<K extends keyof Readings>(kind: K, fields: Readings[K]): Promise<Reply<Results[K]>>
   /** Leave superseded read calls out of the worker queue. */
   readIfCurrent<K extends keyof Readings>(kind: K, fields: Readings[K], current: () => boolean): Promise<Reply<Results[K]> | null>
+  /** For a reading that takes the studio long. It goes beside the others, so that none of them waits for it. */
+  readBeside<K extends keyof Readings>(kind: K, fields: Readings[K]): Promise<Reply<Results[K]>>
   /** What a person does goes before everything that is only read. */
   act<K extends keyof Acts>(kind: K, fields: Acts[K]): Promise<Became<Results[K]>>
   /** Check when the act reaches the front of the queue. A null result means it was never sent. */
@@ -222,6 +229,7 @@ export function openLine(post: Post): Line {
   return {
     read: (kind, fields) => queued(readings, async () => replyOf(await send(kind, fields))),
     readIfCurrent: (kind, fields, current) => queued(readings, async () => current() ? replyOf(await send(kind, fields)) : null),
+    readBeside: async (kind, fields) => replyOf(await send(kind, fields)),
     act: (kind, fields) => queued(acts, () => send(kind, fields)),
     actIfCurrent: (kind, fields, current) => queued(acts, async () => current() ? send(kind, fields) : null),
     fetchBeside: (source) => { next = source },

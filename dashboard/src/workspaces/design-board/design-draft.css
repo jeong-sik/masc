@@ -302,13 +302,17 @@
     flex-basis: calc(2 * 44px + var(--db-gap) + 10px);
   }
 
+  /* Five of them can stand here. Their words stay whole, and what has no room goes below. */
   .db-revision-actions {
-    flex: 1 0 auto;
+    flex: 1 1 auto;
+    max-width: 100%;
   }
 
   .db-revision-actions > .db-key {
-    flex: 1;
+    flex: 1 1 auto;
     padding-inline: var(--sp-2);
+    font-size: var(--fs-14);
+    white-space: nowrap;
   }
 }
 

@@ -37,6 +37,7 @@ type trouble =
   | Goes_on
 
 let file studio name = Bytes.get studio.drawn name
+let part studio name ~from ~most = Bytes.part studio.drawn name ~from ~most
 
 (* -- What is asked. -- *)
 

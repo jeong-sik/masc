@@ -11,7 +11,8 @@ import { composeFiles } from '../native/compose/files.ts'
 import { GRADLE, gradleFile } from '../native/compose/package.ts'
 import type { PictureAt } from '../native/grounds.ts'
 import { reactNativeFiles } from '../native/react-native/files.ts'
-import type { Screen } from '../native/screen.ts'
+import { nodesOf, type Screen } from '../native/screen.ts'
+import { isWritten } from '../native/seen.ts'
 import { swiftFiles } from '../native/swift/files.ts'
 import { SCREEN_JSON, screenOf } from '../native/tree.ts'
 import { dressed, type Names } from '../native/typeface.ts'
@@ -88,8 +89,8 @@ interface Given {
 }
 /** The fonts and the pictures that some code needs, by where they are in a release. */
 const asksOf = ({ fonts, pictures }: Made): readonly string[] => [...new Set([...fonts.map(face => `fonts/${face.file}`), ...pictures.map(file => `pictures/${file}`)])]
-/** `asks` are those of the code for iOS. `called` has the name of the first component of each part, whose file has the others too. */
-export interface Native { readonly files: ReadonlyMap<string, string | Buffer>; readonly asks: readonly string[]; readonly called: ReadonlyMap<string, string>; readonly lost: readonly Loss[] }
+/** `asks` are those of the code for iOS. `called` has the name of the first component of each part, whose file has the others too. `isTyped` says whether somebody writes in the page. */
+export interface Native { readonly files: ReadonlyMap<string, string | Buffer>; readonly asks: readonly string[]; readonly called: ReadonlyMap<string, string>; readonly isTyped: boolean; readonly lost: readonly Loss[] }
 export async function nativeOf({ name, phone: { frame, layout, others, fonts }, source, values, pictures, svgs: own, tells = false }: Given): Promise<Native> {
   const known = new Map(pictures), svgs = new Map(own), files = new Map<string, string | Buffer>(), found: Loss[] = []
   const pictureAt: PictureAt = (address, called = 'styles') => {
@@ -119,7 +120,7 @@ export async function nativeOf({ name, phone: { frame, layout, others, fonts }, 
   const renamed = [...made].flatMap(([file, { family, called }]): Loss[] => (called === family ? [] : [{ in: file, what: family, outcome: 'approximated', say: `This file was made of that font and is called ${called}. A licence can keep the name of a font for the font as it was.` }]))
   const night: Loss[] = values && !frame.dark && [...values.values()].some(value => value.dark) ? [{ in: SCREEN_JSON, what: 'the colours of a dark screen', outcome: 'dropped', say: 'The code for apps has those of a light one, and shows them on a dark phone as well.' }] : []
   return {
-    files, asks: asksOf(swift), called: new Map(screen.components.toReversed().map(({ part, name }) => [part, name])),
+    files, asks: asksOf(swift), called: new Map(screen.components.toReversed().map(({ part, name }) => [part, name])), isTyped: nodesOf(screen).some(isWritten),
     lost: [...found, ...lost, ...night, ...unset, ...renamed, ...swift.lost.map(at(SWIFT)), ...native.lost.map(at(REACT_NATIVE)), ...compose.lost.map(at(COMPOSE))],
   }
 }

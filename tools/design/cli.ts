@@ -22,7 +22,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { carry, NAME, type Release, VERSION } from './src/carry/carry.ts'
-import { placeOf, put } from './src/carry/folder.ts'
+import { type Called, placeOf, put } from './src/carry/folder.ts'
 import { laidOn, phoneAmong } from './src/carry/native.ts'
 import { startBrowser } from './src/eyes/browser.ts'
 import { cross, write } from './src/cross.ts'
@@ -140,7 +140,7 @@ async function drawing<T>(work: (make: (draft: Draft) => Promise<Made>, hand: Ha
   } finally { await browser.close() }
 }
 
-async function draw(sheet: string, release?: Pick<Release, 'name' | 'version'>): Promise<void> {
+async function draw(sheet: string, release?: Called): Promise<void> {
   const started = performance.now(), draft = await draftAt(sheet)
   const { made, phone } = await drawing(async (make, hand, jobOf) => {
     const made = await make(draft), frame = release && !made.specimen ? phoneAmong(made.shown.map(({ seen }) => seen.frame)) : undefined
@@ -177,7 +177,7 @@ async function read(path: string, name: string): Promise<void> {
   for (const [ending, text] of Object.entries(files)) if (text) { const path = join(values.out, `${name}.${ending}`); await writeFile(path, text); say(`written to ${path}`) }
 }
 
-async function pack(release: Release): Promise<void> {
+async function pack(release: Release & Called): Promise<void> {
   const { files, lost } = await carry(release, openFonts(values.fonts))
   await put(values.out, release, files)
   process.stdout.write(linesOf(lost))

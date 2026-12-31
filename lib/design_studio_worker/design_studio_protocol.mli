@@ -162,6 +162,7 @@ val look : draft -> frame:string -> at:string option -> scale:int -> how -> pict
 val beside : (string * picture) list -> picture question
 (** Each under its label. *)
 
-val carry : draft -> drawn -> name:string -> version:string -> story:string list -> string question
-(** Packs a draft and its drawing into the files of a release, with the story in
-    it, a line each. The answer names one tar, which lies where drawings lie. *)
+val carry : draft -> drawn -> name:string -> version:string option -> story:string list -> string question
+(** Packs a draft and its drawing into the files for whoever builds with it, with
+    the story in it, a line each. Only those of a release have a version. The
+    answer names one tar, which lies where drawings lie. *)

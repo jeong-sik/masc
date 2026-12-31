@@ -3,10 +3,9 @@
 // nothing of an older one stays among the files of the next.
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import type { Release } from './carry.ts'
 import { type Parcel, tar } from './tar.ts'
 
-type Called = Pick<Release, 'name' | 'version'>
+export interface Called { readonly name: string; readonly version: string }
 
 const called = ({ name, version }: Called) => `${name}-${version}`
 export const placeOf = (out: string, release: Called): string => join(out, called(release))

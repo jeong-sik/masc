@@ -4,7 +4,7 @@
 2. **고르기.** **볼 것**에서 기다리는 물음을 엽니다. 그림 아래의 **이것** → **맡기기**를 누릅니다.
 3. **다듬기.** 고른 시안을 열고 고칠 곳을 누릅니다. **말 남기기**나 **직접 고치기**를 씁니다.
 4. **부품으로 다음 화면 그리기.** **새 디자인 요청** → **기존 시안 변경**에서 부품이 든 시안을 고릅니다.
-5. **제품 코드에 넣기.** Keeper에게 「slow-bread/4를 내보내 줘」라고 합니다.
+5. **제품 코드에 넣기.** 시안을 열고 **코드 받기**를 누릅니다.
 
 `slow-bread/4`는 `slow-bread`라는 디자인의 4번 시안입니다. 시안 하나에 화면 하나가 들어 있습니다.
 
@@ -63,35 +63,31 @@
   나중에 부품을 고치면 새 시안에서만 바뀝니다. 먼저 그린 시안은 그대로입니다.
 - **다른 디자인:** 「slow-bread/4의 order-button을 써 줘」라고 합니다. Keeper가 옮겨 적습니다.
   나중에 원래 부품을 고쳐도 따라 바뀌지 않으니 다시 부탁합니다.
-- **제품 코드:** 「slow-bread/4를 내보내 줘」라고 합니다.
-  나중에 부품을 고치면 새 판을 내보내 파일을 바꿉니다. 쓴 곳이 모두 바뀝니다.
+- **제품 코드:** 시안에서 **코드 받기**를 누릅니다.
+  나중에 부품을 고치면 새 시안에서 다시 받아 파일을 바꿉니다. 쓴 곳이 모두 바뀝니다.
 
 한 화면에서 같은 부품을 모두 고칠 때는 **직접 고치기**에서 **「order-button」의 모든 자리**를 고릅니다.
 
 ## 제품 코드에 넣기
 
-1. Keeper에게 「slow-bread/4를 내보내 줘」라고 합니다. `slow-bread@1.0.0` 같은 판이 생깁니다.
-2. **볼 것**에서 디자인을 누르고, 그 판의 **전체 내려받기**를 누릅니다.
-3. 받은 묶음을 풀고 `DESIGN.md`부터 읽습니다. 스타일을 불러오는 순서와 부품마다 쓰는 법이 있습니다.
+1. 시안을 열고 **코드 받기**를 누릅니다. 처음에는 코드를 묶는 동안 기다립니다.
+2. **웹**, **React**, **iOS**, **Android**, **React Native** 가운데 하나를 고릅니다.
+3. 적힌 순서대로 합니다. **내려받기**로 묶음을 받아 풀고, 나오는 줄을 **복사**해 적힌 곳에 넣습니다.
 
-React에서는 이렇게 놓습니다.
+번호를 붙여 남기려면 Keeper에게 「slow-bread/4를 내보내 줘」라고 합니다.
+**내력**에 `slow-bread@1.0.0` 같은 판이 생기고, 그 판에서도 **코드 받기**를 누를 수 있습니다.
 
-```tsx
-import { OrderButton } from './slow-bread/components/OrderButton'
+부품은 다른 화면에도 이름으로 놓습니다.
 
-<OrderButton label="호밀빵 주문" />
-```
+- 웹: `<order-button label="호밀빵 주문"></order-button>`
+- React: `<OrderButton label="호밀빵 주문" />`
+- iOS: `OrderButton(label: "호밀빵 주문") { … }`
+- Android: `OrderButton(label = "호밀빵 주문", onClick = { … })`
+- React Native: `<OrderButton label="호밀빵 주문" onPress={…} />`
 
-React를 쓰지 않으면 `components/order-button.js`를 불러오고 `<order-button>`을 그대로 씁니다.
+앱에서 버튼과 링크가 할 일은 그 플랫폼 폴더의 `SlowBreadScreen`에 적습니다. 포스터, 카드, 슬라이드에는 앱 화면이 없습니다.
 
-iPhone 앱에서는 받은 폴더를 Xcode에 패키지로 더하고, `import SlowBreadDesign`을 적은 파일에 `SlowBreadScreen()`을 놓습니다. 글꼴과 그림도 함께 들어옵니다. iOS 18부터 되고, Xcode 26 이상이 필요합니다.
-Android 앱에서는 받은 폴더를 프로젝트에 넣고 `settings.gradle.kts`에 `include(":slow-bread")`를, 앱의 `dependencies`에 `implementation(project(":slow-bread"))`를 적습니다. 그다음 `SlowBreadScreen()`을 놓습니다. 입력칸이 있으면 화면을 여는 Activity에 `android:windowSoftInputMode="adjustResize"`도 적습니다. Android 7부터 되고, Android Gradle plugin 9.3.1 이상이 필요합니다.
-React Native 앱에서는 받은 폴더를 소스 폴더에 넣고 `react-native/SlowBreadScreen`을 불러옵니다. 글꼴은 `react-native/theme`의 `fontFiles`를 `expo-font`로 먼저 읽습니다. `react-native-safe-area-context`가 필요합니다.
-부품도 저마다 들어 있어서 다른 화면에 놓을 수 있습니다. SwiftUI에서는 `OrderButton(label: "호밀빵 주문") { … }`, Compose에서는 `OrderButton(label = "호밀빵 주문", onClick = { … })`, React Native에서는 `<OrderButton label="호밀빵 주문" onPress={…} />`처럼 적습니다.
-버튼과 링크가 할 일은 그 플랫폼 폴더의 `SlowBreadScreen`에 적습니다. 포스터, 카드, 슬라이드에는 앱 화면이 없습니다.
-이미 한 번 내보낸 시안은 그때의 묶음이 그대로 나옵니다. 앱 화면은 새 시안을 내보내면 들어옵니다.
-
-색, 글꼴, 간격은 `foundation.css`, `tailwind.css`, `tokens.json`에 있습니다.
+부품마다 쓰는 법은 묶음의 `DESIGN.md`에, 색과 글꼴과 간격은 `foundation.css`, `tailwind.css`, `tokens.json`에 있습니다.
 
 처음 켜는 법, 고른 뒤의 일까지 Keeper에게 맡기는 법, 문제가 생겼을 때 볼 것은
 [디자인 스튜디오 사용법](https://github.com/jeong-sik/masc/blob/main/docs/guides/design-studio.md)에 있습니다.

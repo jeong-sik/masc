@@ -67,7 +67,7 @@ let carried kit (release : Releases.t) =
 let how_to_use_it = "DESIGN.md"
 let what_is_in_it = "release.json"
 
-let told (release : Releases.t) { Carried.story; lost; files } =
+let told (release : Releases.t) { Carried.story; lost; files; begins = _ } =
   let read file = Tools.to_read (Releases.address release) ~file in
   let long title lines =
     Reply.Long { title = Some title; text = String.concat "\n" lines; from = 0; call = Fun.const (read what_is_in_it) } in
@@ -81,7 +81,8 @@ let told (release : Releases.t) { Carried.story; lost; files } =
         Printf.sprintf "All of it as one file, %d bytes: %s" release.bytes (read (whole_file release)) ])
   :: lost
   @ [ long "Its files, with their bytes:"
-        (List.map (fun (path, bytes) -> Printf.sprintf "  %s %d" path (String.length bytes)) files) ]
+        (List.map (fun { Carried.path; contents; offset = _ } ->
+             Printf.sprintf "  %s %d" path (String.length contents)) files) ]
 
 let of_release kit release =
   let+ (_ : string), carried = carried kit release in
@@ -113,10 +114,10 @@ let file kit release called ~from =
     { (Reply.lines [ title ^ ":" ]) with files = [ whole release tar ] }
   else
     let* (_ : string), { files; _ } = carried kit release in
-    match List.assoc_opt called files with
+    match Carried.contents files called with
     | None ->
       Error (Reply.Wrong (Printf.sprintf "There is no %s in %s. It has %s." (Address.quoted called) address
-          (String.concat ", " (List.map fst files))))
+          (String.concat ", " (List.map (fun (file : Carried.file) -> file.path) files))))
     | Some bytes ->
       let attached = { Reply.called = Printf.sprintf "%s/%s" address called; media = media bytes; bytes;
                        instead = called ^ " finds no room in an answer here." } in

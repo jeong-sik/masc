@@ -13,6 +13,7 @@ import { beginning } from './begin.ts'
 import { GIVES_WAY } from './components/element.ts'
 import { type Component, type Components, elementOf, PAGE, scopeRootOf, withNeeds } from './components/part.ts'
 import { type Decided, hasDark, valueOf, writtenOf } from './decided.ts'
+import type { Begins, Start } from './starts.ts'
 
 export const GUIDE = 'DESIGN.md'
 /** Whoever reads such a file again knows it for one of ours by this sentence. */
@@ -118,24 +119,18 @@ function losses(lost: readonly Loss[]): string {
   return [...together].map(([key, what]) => { const [file, say] = JSON.parse(key) as [string, string]; return `- ${code(file)}, ${what.map(code).join(', ')}: ${prose(say)}` }).join('\n')
 }
 
-export interface Told {
-  readonly name: string
-  readonly version: string
+export interface Told extends Begins {
+  readonly version: string | undefined
   readonly decided: Decided | undefined
-  readonly components: Components
-  /** What each of them is called in React. */
-  readonly called: ReadonlyMap<string, string>
-  /** What each part is called in the code for apps, where there is any. */
-  readonly apps: ReadonlyMap<string, string> | undefined
-  readonly files: ReadonlySet<string>
+  /** How to begin with each kind of code. */
+  readonly starts: readonly Start[]
   /** The families that it has fonts of, each with whether its rules level it. */
   readonly fonts: ReadonlyMap<string, boolean>
-  /** Where a picture lies for a page beside the folder. */
-  readonly address: (picture: string) => string | undefined
   readonly lost: readonly Loss[]
 }
 
-export function guide({ name, version, decided, components, called, apps, files, fonts, address, lost }: Told): string {
+export function guide(whole: Told): string {
+  const { name, version, decided, components, called, files, starts, fonts, address, lost } = whole
   const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about, isPage = components.has(PAGE)
   const asComponents = [
     ...(isPage ? ['the page as a component of React 19'] : []),
@@ -160,13 +155,13 @@ export function guide({ name, version, decided, components, called, apps, files,
     ['screen.json', 'says how that page is laid out, as rows and columns with their sizes, colours and fonts, and has each part of the design once, with what it takes. It is there for whoever writes the page for another toolkit.'],
     ['drawings/', isPage ? 'shows how it has to look.' : `has pictures of ${code('specimen.html')}.`],
     ['story.txt', 'tells where the design came from, and when somebody chose it or that nobody did.'],
-    ['release.json', 'names every file with its SHA-256.'],
+    ['release.json', 'names every file with its SHA-256, and tells a program how to begin with each kind of code, as it stands above.'],
     ['verify.mjs', `checks every file in ${code('release.json')} against its SHA-256 and verifies token completeness; run ${code('node verify.mjs')} in CI.`],
   ] as const
   return `${[
     `# ${name}`,
-    `Version ${version}, for whoever builds with it next.${about ? ` ${prose(about)}` : ''}`,
-    ...beginning({ name, foundation: decided?.read.name, components, called, apps, files, address }),
+    `${version === undefined ? 'For' : `Version ${version}, for`} whoever builds with it next.${about ? ` ${prose(about)}` : ''}`,
+    ...beginning(whole, starts),
     ...(decided ? decisions(decided, isPage) : []),
     ...componentsIn(components, called, address),
     '## Files',

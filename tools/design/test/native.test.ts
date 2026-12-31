@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { build } from 'esbuild'
 import { nativeOf } from '../src/carry/native.ts'
+import type { Start } from '../src/carry/starts.ts'
 import { compose } from '../src/compose.ts'
 import { heldFont, toWoff2 } from '../src/cut.ts'
 import { startBrowser } from '../src/eyes/browser.ts'
@@ -544,9 +545,13 @@ test('the code for apps comes with every file that it asks for, and none of it r
   assert.deepEqual([laid.toSorted(), laid.filter(file => !files.has(file))], [[...new Set(opens)].toSorted(), []])
   for (const file of all(native, /require\('\.\.\/([^']+)'\)/g)) assert.ok(files.has(file), `${file} is not in the release`)
   assert.ok(taken.includes('pictures/oven.png') && taken.includes('pictures/grain.png') && !taken.includes('pictures/unused.png'))
-  // An app that takes what the guide tells it to has every file of ours, and each of them finds what it takes from the others.
-  const taking = all(await read('DESIGN.md'), /^import (\{ \w+ \} from '\.\/slow-bread\/react-native\/\w+')$/gm)
-  const { metafile } = await build({ absWorkingDir: release, stdin: { contents: taking.map(one => `export ${one}`).join('\n'), resolveDir: folder }, bundle: true, write: false, metafile: true, packages: 'external', jsx: 'automatic', loader: { '.ttf': 'empty', '.png': 'empty' }, logLevel: 'silent' })
+  const { begin, lost } = JSON.parse(await read('release.json')) as { begin: readonly Start[]; lost: readonly Loss[] }, app = begin.at(-1)!.writes.at(-1)!.code
+  assert.deepEqual(begin.map(({ kit, opens }) => [kit, files.has(opens)]), ['web', 'react', 'swiftui', 'compose', 'react-native'].map(kit => [kit, true]))
+  // Somebody writes in this page, and Android says how high the keyboard is over it only to an activity that asks.
+  const android = begin.find(({ kit }) => kit === 'compose')!.writes
+  assert.ok(android.some(({ at, code }) => typeof at === 'object' && at.file.endsWith('AndroidManifest.xml') && code.includes('adjustResize')))
+  // An app that begins as it is told to has every file of ours, and each of them finds what it takes from the others.
+  const { metafile } = await build({ absWorkingDir: release, stdin: { contents: app, resolveDir: folder, loader: 'tsx' }, bundle: true, write: false, metafile: true, packages: 'external', jsx: 'automatic', loader: { '.ttf': 'empty', '.png': 'empty' }, logLevel: 'silent' })
   const isCode = (file: string) => /^react-native.*\.tsx?$/.test(file)
   assert.deepEqual(Object.keys(metafile.inputs).filter(isCode).toSorted(), [...files].filter(isCode).toSorted())
   for (const file of files) if (/\.(svg|swift|kts?|tsx?|json)$/.test(file) && file !== 'release.json') assert.doesNotMatch(await read(file), /alert\(1\)/, file)
@@ -554,7 +559,7 @@ test('the code for apps comes with every file that it asks for, and none of it r
   assert.match(swift, /@State private var internalView = false/)
   assert.match(native, /const \[publicView, setPublicView\] = useState\(false\)/)
   assert.match(native, /^function SlowBreadScreen2\(\) \{$/m)
-  const { lost } = JSON.parse(await read('release.json')) as { lost: readonly Loss[] }, inNative = 'react-native/SlowBreadScreen.tsx'
+  const inNative = 'react-native/SlowBreadScreen.tsx'
   const untold = ([[inNative, 'a field with a picker'], [inNative, 'a link among other words'], ['screen.json', 'one of several to choose from']] as const).filter(([file, what]) => !lost.some(one => one.in === file && one.what.endsWith(`: ${what}`)))
   assert.deepEqual(untold, [])
   // What stays on the screen while the page moves is in a view of its own, which has all that it shows and keeps.

@@ -7,8 +7,10 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { carry, type Release } from '../src/carry/carry.ts'
+import { componentsOf } from '../src/carry/components/part.ts'
 import { placeOf, put } from '../src/carry/folder.ts'
 import { facesIn } from '../src/carry/fonts.ts'
+import { type Start, startsOf } from '../src/carry/starts.ts'
 import { type Parcel, tar } from '../src/carry/tar.ts'
 import { type Asset, face } from '../src/compose.ts'
 import { OURS } from '../src/expand.ts'
@@ -64,7 +66,7 @@ test('a release comes to a disk whole or not at all, and leaves every other one 
 const HOSTILE = '# */ </style></script> ${x} `y` ``z`` <b> [a](javascript:x) *b* _c_ \\ "q" | 10시~6시, 1~2개 &lt;'
 const FONT = { family: 'Gowun Batang', weight: '400', italic: false, stretch: undefined, level: undefined, data: Buffer.from('letters') }
 const picture = (name: string, type = 'image/svg+xml'): [string, Asset] => [name, { name, type, data: Buffer.from(name) }]
-const release: Release = {
+const release = {
   name: 'slow-bread', version: '1.0.0', story: [`chosen by a person\n${HOSTILE}`], lang: 'ko',
   foundation: decided(`foundation bread "${HOSTILE.replaceAll('"', '')}"\nscreen = 390px..1440px\ncolour\n  ink = #111 | dark: #eee  because ${HOSTILE}\ntype\n  text.face = "Gowun Batang", "Dongle", serif`),
   sheet: '<img src="asset:a/../../Day"><img src="asset:day.svg"><img src="asset:a-day.svg"><img src="asset:.env"><day-row only="one"></day-row>',
@@ -72,12 +74,13 @@ const release: Release = {
   parts: [{ name: 'day-row', html: `<!-- ${HOSTILE} --><p title="{only}"><slot></slot></p>` }, { name: 'a-bc', html: '<i>1</i>' }, { name: 'a-b-c', html: '<i>2</i>' }],
   assets: new Map([picture('a/../../Day'), picture('day.svg'), picture('a-day.svg'), picture('unused.png', 'image/png'), picture('../../.zshenv')]),
   page: `<!doctype html>\n<html><head><style data-from="fonts">${face(FONT, FONT.data)}</style></head><body></body></html>\n`, drawings: [{ frame: '1440 dark', picture: Buffer.from('drawn') }], phone: undefined,
-}
+} satisfies Release
 const fontless: WholeFonts = { whole: async () => undefined }
 /** The files of a release by their paths inside it, and what it lost. */
 async function carried(change: Partial<Release> = {}, fonts = fontless) {
   const { files, lost } = await carry({ ...release, ...change }, fonts), held = new Map(files.map(f => [f.name.slice('slow-bread/'.length), f.data]))
-  return { files, lost, held, text: (name: string) => held.get(name)?.toString() ?? '' }
+  const text = (name: string) => held.get(name)?.toString() ?? '', { begin } = JSON.parse(text('release.json')) as { begin: readonly Start[] }
+  return { files, lost, held, text, begin }
 }
 
 test('a release holds what its list says, under paths that no name of an author reaches out of', async () => {
@@ -187,6 +190,7 @@ test('a foundation goes out before there is a page, in the same files, and none 
     const alone = await carried({ sheet: undefined, parts })
     for (const name of ['foundation.txt', 'foundation.css', 'ground.css', 'tailwind.css', 'tokens.json', 'tokens.dark.json']) assert.ok(whole.held.get(name)?.equals(alone.held.get(name) ?? Buffer.alloc(0)), name)
     for (const file of ['page.html', 'sheet.html', 'Page.tsx', '<Page']) assert.deepEqual([...alone.held].filter(([, data]) => data.includes(file)).map(([name]) => name), [], file)
+    assert.deepEqual(alone.begin.map(({ kit, opens }) => [kit, alone.held.has(opens)]), [['web', true], ['react', true]])
     assert.equal([...alone.held.keys()].filter(name => name.endsWith('.tsx')).length, parts.length)
   }
 })
@@ -220,7 +224,7 @@ test('whoever does what the guide says loads files that are there, each after wh
     { name: 'a-b', html: '<tr><td>1</td></tr>' }, { name: 'day-row', html: '<style>.day { color: red }</style><p class="day"><slot></slot><b-c></b-c></p>' },
     { name: 'b-c', html: '<style>.c { color: red }</style><i class="c">!</i>' }, { name: 'page', html: '<style>.a { color: red }</style><p class="a">1</p>' },
   ]
-  const { held, text } = await carried({ parts, sheet: '<style>.b { color: red }</style><table><tbody><a-b></a-b></tbody></table><day-row>Thursday</day-row><page></page>' })
+  const { held, text, begin } = await carried({ parts, sheet: '<style>.b { color: red }</style><table><tbody><a-b></a-b></tbody></table><day-row>Thursday</day-row><page></page>' })
   const asked = [...text('DESIGN.md').matchAll(/(?:href="|src="|import '\.\/|from '\.\/)slow-bread\/([^"']+)/g)].map(m => m[1]!), first = ['ground.css', 'foundation.css']
   // In a site of its own the page has the styles of a drawing. A part that goes into another site has those that keep to it.
   assert.deepEqual(asked, [
@@ -228,6 +232,16 @@ test('whoever does what the guide says loads files that are there, each after wh
     ...first, 'components/day-row.css', 'components/b-c.css', 'components/page.css', 'components/Page_.css', 'components/Page_',
   ])
   assert.deepEqual(asked.filter(file => !held.has(file) && !held.has(`${file}.tsx`)), [])
+  // A program is told the same lines, and which file to read first.
+  assert.deepEqual(begin.map(({ kit, opens }) => [kit, held.has(opens)]), [['web', true], ['react', true]])
+  for (const { code } of begin.flatMap(one => one.writes)) assert.ok(text('DESIGN.md').includes(`\n${code}\n`), code)
+})
+
+// The board shows no file of a release that says how to begin with something that it has no name for. Its own test reads this file, too.
+test('the board of the studio knows every kind of code that a release can have', async () => {
+  const known = JSON.parse(await readFile(new URL('../../../dashboard/src/api/fixtures/design-studio-answers.json', import.meta.url), 'utf8')) as { release_files: { begin: readonly Start[] } }
+  const { components } = componentsOf([], '<p>1</p>'), all = startsOf({ name: 'loaf', foundation: undefined, components, called: new Map(), apps: new Map(), isTyped: false, files: new Set(), address: () => undefined })
+  assert.deepEqual(known.release_files.begin.map(({ kit }) => kit), all.map(({ kit }) => kit))
 })
 
 test('the guide names what the styles of the parts can share with a site', async () => {
@@ -302,12 +316,13 @@ test('verify.mjs ships in every release and detects hash drift, missing files, e
   assert.match(broken.stderr, /missing custom property "--ghost"/)
   assert.match(broken.stderr, /tokens\.dark\.json: missing token "colour\.ghost"/)
 
-  // A release without a foundation also passes verify.mjs cleanly.
-  const plainOut = await mkdtemp(join(tmpdir(), 'design-verify-plain-'))
-  t.after(() => rm(plainOut, { recursive: true, force: true }))
-  const plain = await carried({ foundation: undefined })
-  await put(plainOut, release, plain.files)
-  const plainCheck = await check(join(placeOf(plainOut, release), release.name))
-  assert.equal(plainCheck.ok, true, plainCheck.stderr)
-  assert.match(plainCheck.stdout, /^OK slow-bread@1\.0\.0: \d+ files verified\n$/)
+  // One without a foundation passes as well, and so does a draft that somebody took without giving it out.
+  for (const [version, says] of [['1.0.0', /^OK slow-bread@1\.0\.0: \d+ files verified\n$/], [undefined, /^OK slow-bread: \d+ files verified\n$/]] as const) {
+    const plainOut = await mkdtemp(join(tmpdir(), 'design-verify-plain-'))
+    t.after(() => rm(plainOut, { recursive: true, force: true }))
+    await put(plainOut, release, (await carried({ foundation: undefined, version })).files)
+    const plainCheck = await check(join(placeOf(plainOut, release), release.name))
+    assert.equal(plainCheck.ok, true, plainCheck.stderr)
+    assert.match(plainCheck.stdout, says)
+  }
 })

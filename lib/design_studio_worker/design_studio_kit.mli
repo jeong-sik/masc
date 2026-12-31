@@ -26,7 +26,7 @@ type t = private {
   drawings : Drawings.t;
   looks : (Protocol.picture, Engine.trouble) result Jobs.t;
       (** Pictures of a part of a page, or of several beside each other. *)
-  tars : (string, Engine.trouble) result Jobs.t;  (** The files of releases. *)
+  tars : (string, Engine.trouble) result Jobs.t;  (** The files of drafts. *)
   lifts : (Lift.t, Engine.trouble) result Jobs.t;  (** What was made elsewhere. *)
   colours : (string list, Engine.trouble) result Jobs.t;  (** Of pictures. *)
   places : Pins.there option Jobs.t;  (** What lies at the place of a pin, by the pin's number. *)
@@ -105,6 +105,9 @@ val ask_for_long :
   t -> ('a, Engine.trouble) result Jobs.t -> 'a Protocol.question -> ('a, Engine.trouble) result option
 (** [None]: it takes longer than this call. The work goes on, and whoever asks
     the same later hears what came of it. *)
+
+val forget : ('a, Engine.trouble) result Jobs.t -> 'a Protocol.question -> unit
+(** Whoever asks the same later has it done again. *)
 
 val frames : t -> known:string list -> string list -> (string list, Reply.refusal) result
 (** As a drawing names them. Those that are known are named so already. *)

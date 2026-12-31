@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { guide } from '../src/carry/guide.ts'
+import { startsOf } from '../src/carry/starts.ts'
 import { cssName } from '../src/css.ts'
 import { type Browser, startBrowser } from '../src/eyes/browser.ts'
 import { Refusal } from '../src/expression.ts'
@@ -265,7 +266,10 @@ shape
 keep contrast(ink, paper) >= 7  because it is read by candlelight
 keep area(glaze) <= 4%
 `
-const ours = (source: string) => guide({ name: 'bowls', version: '1.0.0', decided: decided(source), components: new Map(), called: new Map(), apps: undefined, files: new Set(['foundation.css']), fonts: new Map(), address: () => undefined, lost: [] })
+function ours(source: string): string {
+  const given = decided(source), begins = { name: 'bowls', foundation: given.read.name, components: new Map(), called: new Map(), apps: undefined, isTyped: false, files: new Set(['foundation.css']), address: () => undefined }
+  return guide({ ...begins, version: '1.0.0', decided: given, starts: startsOf(begins), fonts: new Map(), lost: [] })
+}
 
 test('a DESIGN.md that went out from here comes back as the foundation that it tells of', async () => {
   // In CSS, and so in the file, a full stop is a hyphen.

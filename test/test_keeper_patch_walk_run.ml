@@ -436,7 +436,8 @@ let test_what_a_walk_opened_is_closed () =
       let pool = Run.For_testing.pool ~max_concurrent:1 in
       let closed = ref 0 in
       let session =
-        { Look.browse = (fun (_ : string) -> fail "this model opens nothing")
+        { Look.ready = (fun () -> ())
+        ; browse = (fun (_ : string) -> fail "this model opens nothing")
         ; finish = (fun () -> incr closed)
         }
       in
@@ -457,6 +458,49 @@ let test_what_a_walk_opened_is_closed () =
        | (_ : Run.finished) -> fail "the run was not cancelled"
        | exception Eio.Cancel.Cancelled _ -> ());
       check int "not after the server's stop" 2 !closed))
+;;
+
+(* The browser gets ready while the model thinks, and is closed once it was
+   ready, also when the model ended first. A walk that opens no pages has none
+   to get ready. *)
+let test_the_browser_gets_ready_beside_the_model () =
+  with_temp_dir "patch-walk-ready-" (fun base_path ->
+    Eio_main.run (fun env ->
+      let pool = Run.For_testing.pool ~max_concurrent:1 in
+      let happens ~walk ends =
+        let happened = ref [] in
+        let did what = happened := what :: !happened in
+        let thinks, think = Eio.Promise.create () in
+        let session =
+          { Look.ready =
+              (fun () ->
+                did "gets ready";
+                Eio.Promise.await thinks;
+                did "is ready")
+          ; browse = (fun (_ : string) -> fail "this model opens nothing")
+          ; finish = (fun () -> did "is closed")
+          }
+        in
+        let drive ~workspace:_ ~system_prompt:_ ~goal:_ ~tools:_ =
+          did "the model thinks";
+          Eio.Promise.resolve think ();
+          ends ()
+        in
+        (match
+           Eio.Time.with_timeout (Eio.Stdenv.clock env) 5. (fun () ->
+             match run_case ~walk ~session ~drive ~pool ~base_path () with
+             | (_ : Run.finished) -> Ok ()
+             | exception Failure _ -> Ok ())
+         with
+         | Ok () -> ()
+         | Error `Timeout -> fail "the browser and the model waited for each other");
+        List.rev !happened
+      in
+      let beside = [ "gets ready"; "the model thinks"; "is ready"; "is closed" ] in
+      check (list string) "an answer" beside (happens ~walk:looking (fun () -> Ok (Some "found")));
+      check (list string) "a raise" beside (happens ~walk:looking (fun () -> failwith "raised"));
+      check (list string) "no pages" [ "the model thinks"; "is closed" ]
+        (happens ~walk:(walk ()) (fun () -> Ok (Some "found")))))
 ;;
 
 (* A run that is started again has the space of the one it replaces, and no
@@ -924,6 +968,8 @@ let () =
         ; test_case "a full pool waits" `Quick test_a_full_pool_waits
         ; test_case "the run base is removed" `Quick test_the_run_base_is_removed
         ; test_case "what a walk opened is closed" `Quick test_what_a_walk_opened_is_closed
+        ; test_case "the browser gets ready beside the model" `Quick
+            test_the_browser_gets_ready_beside_the_model
         ; test_case "a run has its own task space" `Quick test_a_run_has_its_own_task_space
         ; test_case "a looking walk leaves the other slots" `Quick
             test_a_looking_walk_leaves_the_other_slots

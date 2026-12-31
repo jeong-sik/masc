@@ -43,7 +43,8 @@ let look ~sites browse address =
 ;;
 
 type session =
-  { browse : string -> (landing, failure) result
+  { ready : unit -> unit
+  ; browse : string -> (landing, failure) result
   ; finish : unit -> unit
   }
 
@@ -230,5 +231,6 @@ let session ~config ~keeper ~space ~sites =
       | Error (No_browser detail | Not_loaded detail) ->
         Log.Keeper.warn "patch walk: the browser task space %S was left open: %s" space detail)
   in
-  { browse; finish }
+  let ready () = ignore (connection () : (Host.opened_space, failure) result) in
+  { ready; browse; finish }
 ;;

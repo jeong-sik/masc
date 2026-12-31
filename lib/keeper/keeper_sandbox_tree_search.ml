@@ -606,7 +606,14 @@ let last_worked_with ~(run : run) ~root checkouts =
       let* found =
         match read group with
         | Error (Keeper_sandbox_tree_read.Refused Check_failed) -> read group
-        | (Ok _ | Error _) as answer -> answer
+        | ( Ok _
+          | Error
+              ( Keeper_sandbox_tree_read.Refused
+                  ( Directory_missing | Not_a_directory | Enter_failed | Outside_root | Unresolved
+                  | Root_moved | Git_missing | No_repository | Git_failed | Repository_unreadable
+                  | File_missing )
+              | Keeper_sandbox_tree_read.Not_running _ | Keeper_sandbox_tree_read.Unreadable _ ) )
+          as answer -> answer
       in
       ask (Set_util.StringMap.union (fun _ first _ -> Some first) worked found) rest
   in

@@ -1,6 +1,7 @@
 (** Whether an address is a public global unicast destination, by the IANA
-    IPv4 and IPv6 special-purpose address registries (RFC 6890). The egress
-    proxy and [Outbound_address] both refuse every other address. *)
+    IPv4 and IPv6 special-purpose address registries (RFC 6890), beyond this
+    computer and its IPv6 networks. The egress proxy and [Outbound_address] both refuse every other
+    address. *)
 
 type refusal =
   | Loopback
@@ -16,6 +17,12 @@ type refusal =
           and the reserved [240.0.0.0/4] block, broadcast included. For IPv6,
           every address outside global unicast [2000::/3], and inside it
           [2001::/23], [2001:db8::/32], 6to4 [2002::/16] and [3fff::/20]. *)
+  | This_computer  (** On one of this computer's network interfaces. *)
+  | Attached_network
+      (** In the IPv6 prefix of one of this computer's network interfaces. *)
+  | Own_addresses_unread of string
+      (** The system did not say which addresses this computer has. The detail
+          is for display. *)
 
 val refusal_to_string : refusal -> string
 (** A phrase for a reply a model or an operator reads, such as
@@ -25,6 +32,11 @@ val ip_refusal : Ipaddr.t -> refusal option
 (** [None] admits the address. An IPv4-mapped IPv6 address
     ([::ffff:a.b.c.d]) and a well-known-prefix NAT64 address
     ([64:ff9b::a.b.c.d], RFC 6052) are judged as the IPv4 address they
-    carry. *)
+    carry. Reads this computer's addresses each time. *)
+
+val refusal_given :
+  own:(unit -> (Own_addresses.t list, string) result) -> Ipaddr.t -> refusal option
+(** {!ip_refusal} with the reading of this computer's addresses given. It is
+    read only for an address that no special-purpose range refuses. *)
 
 val of_eio : Eio.Net.Ipaddr.v4v6 -> Ipaddr.t

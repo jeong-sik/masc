@@ -2122,6 +2122,9 @@
   ; test_server_startup_takeover names the bind addresses a port announcement
   ; is made for
   ipaddr
+  ; test_tool_misc_web_fetch names why an address was refused
+  masc.egress_proxy_net
+  masc.outbound_address
  masc_test_deps
   masc.server
   masc.config_dir_resolver

@@ -23,6 +23,13 @@ val secured : t -> host:string -> connection -> connection
 (** TLS over an open connection, once the other side shows a trusted
     certificate of this host. It raises when it does not. *)
 
+val place :
+  refusal:(Ipaddr.t -> Public_address.refusal option) -> url -> Signal_bridge_address.ip list -> string Signal_follow_laws.place
+(** What the law compares, of the addresses that a request goes to. It raises
+    when the addresses of this computer could not be read, because then nothing
+    tells whether the request stays near. {!get} gives it
+    {!Public_address.ip_refusal}. *)
+
 type answer = { status : int; headers : Http.Header.t; body : Eio.Flow.source_ty Eio.Resource.t }
 
 (** Both raise when the connection fails or the answer is not HTTP. Reading the

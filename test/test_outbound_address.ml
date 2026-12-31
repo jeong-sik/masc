@@ -81,6 +81,74 @@ let test_ipv6_documentation_prefix_boundary () =
     ]
 ;;
 
+(* The fixture addresses are public, so only the reading of this computer's own
+   addresses can refuse them. *)
+let test_own_addresses_are_refused () =
+  let refusal own raw =
+    Public_address.refusal_given ~own:(fun () -> own) (ip raw)
+    |> Option.map Public_address.refusal_to_string
+  in
+  let own =
+    Ok
+      [ Own_addresses.V4 (Ipaddr.V4.of_string_exn "8.8.8.8")
+      ; Own_addresses.V6
+          { address = Ipaddr.V6.of_string_exn "2606:4700:4700::1111"
+          ; network = Ipaddr.V6.Prefix.of_string_exn "2606:4700:4700::/64"
+          }
+      ]
+  in
+  List.iter
+    (fun (raw, expected) -> check (option string) raw expected (refusal own raw))
+    [ "8.8.8.8", Some "address of this computer"
+    ; "::ffff:8.8.8.8", Some "address of this computer"
+    ; "64:ff9b::808:808", Some "address of this computer"
+    ; "2606:4700:4700:0:0:0:0:1111", Some "address of this computer"
+    ; "8.8.4.4", None
+    ; "2606:4700:4700::1001", Some "address on a network this computer is attached to"
+    ; "2606:4700:4700:1::1111", None
+    ; "10.0.0.1", Some "private-network address"
+    ];
+  check (option string) "addresses unread"
+    (Some "the addresses of this computer could not be read: fixture")
+    (refusal (Error "fixture") "8.8.4.4")
+;;
+
+(* An address whose network is unknown is not passed over: it would leave the
+   computers beside it admitted. *)
+let test_an_unreadable_netmask_names_its_interface () =
+  let read netmask =
+    Own_addresses.of_octets ~interface:"en7"
+      ~address:(Ipaddr.V6.to_octets (Ipaddr.V6.of_string_exn "2606:4700:4700::1111"))
+      ~netmask
+  in
+  let ones n = String.make n '\255' and zeros n = String.make n '\000' in
+  (match read (ones 8 ^ zeros 8) with
+   | Ok (Own_addresses.V6 { network; _ }) ->
+     check int "a /64" 64 (Ipaddr.V6.Prefix.bits network)
+   | Ok (Own_addresses.V4 _) -> fail "an IPv6 address was read as IPv4"
+   | Error detail -> fail detail);
+  List.iter
+    (fun (name, netmask) ->
+      match read netmask with
+      | Ok _ -> fail (name ^ " was read")
+      | Error detail ->
+        check bool (name ^ " names the interface") true
+          (String.starts_with ~prefix:"en7: " detail))
+    [ "no netmask", ""; "a netmask with a gap", ones 4 ^ zeros 4 ^ ones 8 ]
+;;
+
+let test_own_addresses_are_read () =
+  match Own_addresses.read () with
+  | Error detail -> fail detail
+  | Ok own ->
+    check bool "IPv4 loopback" true
+      (List.exists
+         (function
+           | Own_addresses.V4 v4 -> Ipaddr.V4.compare v4 Ipaddr.V4.localhost = 0
+           | Own_addresses.V6 _ -> false)
+         own)
+;;
+
 (* The pin is what keeps curl on the admitted addresses: every spelling of
    the host curl may look up maps to them, and an environment proxy, which
    would resolve the name itself, is off. *)
@@ -201,6 +269,10 @@ let () =
             test_special_purpose_block_boundaries
         ; test_case "IPv6 documentation prefix boundary" `Quick
             test_ipv6_documentation_prefix_boundary
+        ; test_case "own addresses are refused" `Quick test_own_addresses_are_refused
+        ; test_case "an unreadable netmask names its interface" `Quick
+            test_an_unreadable_netmask_names_its_interface
+        ; test_case "own addresses are read" `Quick test_own_addresses_are_read
         ; test_case "pinned request keeps curl on admitted addresses" `Quick
             test_pinned_request_keeps_curl_on_admitted_addresses
         ; test_case "refused hosts" `Quick test_refused_hosts

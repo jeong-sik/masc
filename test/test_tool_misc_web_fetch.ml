@@ -432,6 +432,18 @@ let test_invalid_redirect_is_workflow_rejection () =
         (Tool_result.failure_class result
         |> Option.map Tool_result.tool_failure_class_to_string))
 
+let test_own_addresses_unread_is_runtime_failure () =
+  Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+    (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ _url ->
+      Error
+        (Masc.Tool_misc_web_fetch.Destination_refused
+           (Outbound_address.Refused_address
+              (Public_address.Own_addresses_unread "fixture"))))
+    (fun () ->
+      check (option string) "failure class" (Some "runtime_failure")
+        (Tool_result.failure_class (handle "https://example.com/own-unread")
+        |> Option.map Tool_result.tool_failure_class_to_string))
+
 (* The page is there and holds no text, so the caller picks another address.
    Nothing broke. *)
 let test_a_page_without_text_is_workflow_rejection () =
@@ -1085,6 +1097,8 @@ let () =
             test_a_page_is_read_in_its_own_encoding;
           test_case "a page in an encoding that is not read is refused" `Quick
             test_a_page_in_an_encoding_that_is_not_read_is_refused;
+          test_case "own addresses unread class" `Quick
+            test_own_addresses_unread_is_runtime_failure;
           test_case "invalid redirect class" `Quick
             test_invalid_redirect_is_workflow_rejection;
           test_case "a page without text" `Quick

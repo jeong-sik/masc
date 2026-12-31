@@ -125,9 +125,13 @@ let post t url ~headers body =
   Eio.Switch.run (fun sw ->
       (call t ~sw url (addresses t url) ~body:(Cohttp_eio.Body.of_string body) ~headers `POST).status)
 
-(* What the law compares, of the addresses that the request goes to. *)
-let place url ips =
-  let is_inside ip = Option.is_some (Egress_proxy_net.sockaddr_refusal (`Tcp (ip, url.port))) in
+let place ~refusal url ips =
+  let is_inside ip = match (refusal (Public_address.of_eio ip) : Public_address.refusal option) with
+    | None -> false
+    | Some (Own_addresses_unread _ as unread) -> failwith (Public_address.refusal_to_string unread)
+    | Some
+        ( Loopback | Unspecified | Private_network | Shared_address_space | Link_local | Multicast | Reserved
+        | This_computer | Attached_network ) -> true in
   { Laws.origin_of = { secure = url.secure; host = url.host; port = url.port };
     reached_by =
       (if List.exists Address.is_this_computer ips then Laws.This_computer
@@ -139,6 +143,7 @@ let most_hops = 5
 type 'a next = Done of 'a | Goes_to of string
 
 let get t first ~headers ~own answered =
+  let place = place ~refusal:Public_address.ip_refusal in
   let rec go url ips (request : string Laws.request) =
     let headers = if request.carries then headers @ own else headers in
     let next = Eio.Switch.run (fun sw ->

@@ -105,7 +105,12 @@ let dispatch ~max_body_bytes build_request =
   | Some now ->
       let req = build_request ~now in
       match transport.resolve (Uri.of_string req.S3_sigv4.url) with
-      | Error refusal -> Error (Host_refused refusal)
+      | Error refusal ->
+          (* Reads, writes and listings report only that the storage is
+             unavailable, so the reason is kept here. *)
+          Log.Keeper.warn "object storage endpoint not used: %s"
+            (Outbound_address.host_refusal_to_string refusal);
+          Error (Host_refused refusal)
       | Ok [] -> Error Empty_addresses
       | Ok resolved_addresses ->
           (match transport.send ~resolved_addresses ~max_body_bytes req with
@@ -119,8 +124,15 @@ let probe_error_of_dispatch = function
   | Host_refused (Outbound_address.Resolver_failed detail) ->
       Connection_failed ("DNS resolution failed: " ^ detail)
   | Host_refused
+      (Outbound_address.Refused_address (Public_address.Own_addresses_unread _ as unread)) ->
+      Connection_failed (Public_address.refusal_to_string unread)
+  | Host_refused
       ((Outbound_address.Missing_host | Local_host_name | No_address
-       | Refused_address _ | Non_ip_address) as refusal) ->
+       | Refused_address
+           Public_address.(
+             ( Loopback | Unspecified | Private_network | Shared_address_space
+             | Link_local | Multicast | Reserved | This_computer | Attached_network ))
+       | Non_ip_address) as refusal) ->
       Endpoint_refused (Outbound_address.host_refusal_to_string refusal)
   | Transport_failure Http.Pool_unavailable ->
       Connection_failed "HTTP client unavailable"

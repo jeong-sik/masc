@@ -1298,12 +1298,14 @@ let open_native_call () =
   |> Result.get_ok
 
 (* Only a request that stored a restart from its input asks the journal how its
-   earlier runs ended. *)
-let run_of_claim ?pending ?(events = []) ~native_call first_seq =
+   earlier runs ended, and only one with an open call asks it for the calls. *)
+let run_of_claim ?pending ?(events = [])
+    ?(trail = fun () -> Ok (Keeper_chat_tool_trail.create ())) ~native_call first_seq =
   let runs () =
     List.mapi (fun seq event -> { Journal.seq; ts = 1.; event }) events
     |> Keeper_chat_runs.of_journal |> Result.ok in
-  match Server_keeper_operation_transcript.run_of_claim ~first_seq ~runs ~pending ~native_call with
+  match Server_keeper_operation_transcript.run_of_claim ~first_seq ~runs ~trail ~pending
+      ~native_call with
   | Ok run -> run
   | Error detail -> fail detail
 
@@ -1348,7 +1350,7 @@ let test_words_before_an_approval_leave_room_for_the_answer () =
     Runs.Words_before_waiting
       { content; turn_ref = Ids.Turn_ref.make ~trace_id:"approval-wait" ~absolute_turn } in
   let first = Runs.First_run, waiting 1 "first draft", "exec-first" in
-  let reopened = Runs.Later_run { first_seq = 6; earlier = Runs.Open_call } in
+  let reopened = run_of_claim ~native_call:(Keeper_native_call.Active (open_native_call ())) 6 in
   let restarted = Runs.Later_run { first_seq = 12; earlier = Runs.Stored_wait } in
   check (list string) "each run keeps its words and the answer is saved"
     [ "exec-first"; "first draft"; "exec-second"; "second draft"; "exec-third"; "the answer" ]
@@ -1382,6 +1384,9 @@ let journal_of_a_cut_run ~base_path ~keeper_name ~operation opened =
   List.iteri (fun seq event -> append_event journal ~seq ~ts:1. event) events;
   List.length events
 
+let trail_of_journal ~base_path ~keeper_name ~operation () =
+  Keeper_chat_failure_projection.journal_trail ~base_path ~keeper_name ~operation_id:operation
+
 let read_call call_id execution : Keeper_chat_store.tool_call =
   { call_id; call_name = "Read"; args = "{}"
   ; execution_id = Option.map Ids.Execution_id.of_string execution }
@@ -1405,7 +1410,9 @@ let test_an_answered_request_keeps_the_calls_of_its_cut_run () =
     if cut_run_saved then
       persist Runs.First_run Runs.Runtime_deferred [ read_call "call-cut" (Some "exec-cut") ];
     let start first_seq =
-      let run = run_of_claim ~native_call first_seq in
+      let run =
+        run_of_claim ~trail:(trail_of_journal ~base_path ~keeper_name ~operation) ~native_call
+          first_seq in
       ok (Runs.keep_calls_of_cut_runs ~base_dir:base_path ~keeper_name ~operation_id ~run ());
       run in
     (* This one is cut before it does anything. *)
@@ -1455,8 +1462,14 @@ let test_a_cancelled_request_keeps_the_calls_of_its_cut_run () =
 (* The process died after a tool answered, and the next start opened the native
    call again. That run restores the call of the cut turn without its execution,
    runs one more, and a person stops it. The settlement reads the journal, which
-   names the execution of the restored call. *)
-let rows_of_a_stopped_reopened_run ~opened ~first_run_saved =
+   names the execution of the restored call. After the claim the journal can stop
+   being readable, until the settlement or for good. *)
+type journal_after_the_claim =
+  | Readable
+  | Readable_again_at_the_settlement
+  | Never_readable_again
+
+let rows_of_a_stopped_reopened_run ?(journal = Readable) ~opened ~first_run_saved () =
   with_workspace @@ fun base_path ->
   let module Runs = Server_keeper_operation_transcript in
   let module Transcript = Keeper_chat_store in
@@ -1473,7 +1486,16 @@ let rows_of_a_stopped_reopened_run ~opened ~first_run_saved =
     save Runs.First_run
       (List.map (fun (call_id, execution) -> read_call call_id (Some execution)) opened);
   let reopened =
-    run_of_claim ~native_call:(Keeper_native_call.Active (open_native_call ())) first_seq in
+    run_of_claim ~trail:(trail_of_journal ~base_path ~keeper_name ~operation)
+      ~native_call:(Keeper_native_call.Active (open_native_call ())) first_seq in
+  let journal_path =
+    Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id:operation in
+  let journal_rows = In_channel.with_open_bin journal_path In_channel.input_all in
+  let write_journal rows =
+    Out_channel.with_open_bin journal_path (fun channel -> output_string channel rows) in
+  (match journal with
+   | Readable -> ()
+   | Readable_again_at_the_settlement | Never_readable_again -> write_journal "not an event\n");
   let calls = [ read_call "call-cut" None; read_call "call-new" (Some "exec-new") ] in
   save reopened calls;
   (* The same write again, as a stop after a saved answer makes it. *)
@@ -1487,10 +1509,16 @@ let rows_of_a_stopped_reopened_run ~opened ~first_run_saved =
           Ids.Execution_id.to_string execution_id
         | _ -> fail "a commit event of another kind") events
     | Error detail -> fail detail in
-  (match Projection.persist ~base_path ~keeper_name
-      (failed_operation keeper_name (op_id operation)) with
-   | Ok (Projection.Projected { transcript = Ok (); journal = Ok _ }) -> ()
-   | Ok _ | Error _ -> fail "the stopped run was not settled");
+  (match journal with
+   | Readable | Never_readable_again -> ()
+   | Readable_again_at_the_settlement -> write_journal journal_rows);
+  (match
+     journal, Projection.persist ~base_path ~keeper_name (failed_operation keeper_name (op_id operation))
+   with
+   | ( (Readable | Readable_again_at_the_settlement)
+     , Ok (Projection.Projected { transcript = Ok (); journal = Ok _ }) )
+   | Never_readable_again, Ok (Projection.Projected { transcript = Ok (); journal = Error _ }) -> ()
+   | _, (Ok _ | Error _) -> fail "the stopped run was not settled");
   let rows =
     Transcript.load ~base_dir:base_path ~keeper_name
     |> List.map (fun (row : Transcript.chat_message) ->
@@ -1506,10 +1534,24 @@ let test_a_stopped_reopened_run_writes_each_call_once () =
   let opened = [ "call-cut", "exec-cut" ] in
   check_rows "the restored call has the execution of its result, and one row"
     ~committed:[ "exec-cut"; "exec-new" ] ~rows:[ "exec-cut"; "exec-new"; "failed" ]
-    (rows_of_a_stopped_reopened_run ~opened ~first_run_saved:false);
+    (rows_of_a_stopped_reopened_run ~opened ~first_run_saved:false ());
   check_rows "a call that the cut run saved gets no second row"
     ~committed:[ "exec-new" ] ~rows:[ "exec-cut"; "exec-new"; "failed" ]
-    (rows_of_a_stopped_reopened_run ~opened ~first_run_saved:true)
+    (rows_of_a_stopped_reopened_run ~opened ~first_run_saved:true ())
+
+(* The journal could be read when the run was claimed and not when it saved its
+   calls. *)
+let test_a_reopened_run_names_its_calls_without_a_second_read () =
+  let opened = [ "call-cut", "exec-cut" ] in
+  List.iter (fun (when_read, journal) ->
+    List.iter (fun (first_run_saved, committed) ->
+      check (pair (list string) (list string))
+        (Printf.sprintf "%s, rows of the cut run saved: %b" when_read first_run_saved)
+        (committed, [ "exec-cut"; "exec-new"; "failed" ])
+        (rows_of_a_stopped_reopened_run ~journal ~opened ~first_run_saved ()))
+      [ false, [ "exec-cut"; "exec-new" ]; true, [ "exec-new" ] ])
+    [ "the settlement can read the journal again", Readable_again_at_the_settlement
+    ; "nobody can read the journal again", Never_readable_again ]
 
 (* Retention removes the journal of an old failure. A start leaves it removed: a
    new file with one error line would read as a request whose tool rows are
@@ -2720,6 +2762,8 @@ let () =
             test_an_answered_request_keeps_the_calls_of_its_cut_run
         ; test_case "a stopped reopened run writes each call once" `Quick
             test_a_stopped_reopened_run_writes_each_call_once
+        ; test_case "a reopened run names its calls without a second read" `Quick
+            test_a_reopened_run_names_its_calls_without_a_second_read
         ; test_case "a start leaves a pruned journal removed" `Quick
             test_a_start_leaves_a_pruned_journal_removed
         ; test_case "record_terminal_error writes once" `Quick

@@ -524,6 +524,7 @@ streaming = false
       Server_keeper_operation_transcript.run_of_claim
         ~first_seq:(if fresh then 0 else 1)
         ~runs:(fun () -> Ok [])
+        ~trail:(fun () -> Ok (Keeper_chat_tool_trail.create ()))
         ~pending:
           (Keeper_direct_gate_continuation.pending ~base_path:root ~keeper_name ~operation_id
            |> require "pending continuation")
@@ -533,7 +534,7 @@ streaming = false
       (match run with
        | Server_keeper_operation_transcript.First_run
        | Later_run {earlier=Stored_wait; _} -> fresh
-       | Later_run {earlier=Open_call; _} -> not fresh && not runs_again
+       | Later_run {earlier=Open_call _; _} -> not fresh && not runs_again
        | Later_run {earlier=Cut_off; _} -> runs_again);
     if approved && child && not (Sys.file_exists (approval_path root)) then (
       stop_for_review ~config ~session_dir root;

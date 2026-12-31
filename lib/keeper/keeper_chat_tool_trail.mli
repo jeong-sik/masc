@@ -68,10 +68,10 @@ val cut_calls : t -> cut_call list
     started, and it may already have had its effect. On the trail of a turn
     that is still running they are the calls it waits for. *)
 
-val execution_of_provider_call : t -> call_id:string -> Ids.Execution_id.t option
-(** The execution of the one call that opened with this provider id. [None]
-    when that call has no result, and when the id is blank or no call or more
-    than one opened with it: then the id does not say which call is meant. *)
+val executions_by_provider_call : t -> Ids.Execution_id.t Set_util.StringMap.t
+(** The execution of each call that has a result, by the provider id it opened
+    with. A blank id and an id that more than one call opened with are left
+    out: they do not say which call is meant. *)
 
 val render : ?max_rows:int -> t -> string option
 (** The turn's calls as one text block, or [None] when the turn called no tools.

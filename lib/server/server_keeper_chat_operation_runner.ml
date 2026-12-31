@@ -209,13 +209,10 @@ type claimed_run =
    again. The model wrote their arguments in a turn the journal does not name.
    After a clear they can hold what others wrote in the conversation that
    ended, so those writers go on the session record before the calls are told. *)
-let cut_calls ~(config : Workspace.config) ~keeper_name ~operation_id =
+let cut_calls ~(config : Workspace.config) ~keeper_name ~trail =
   let open Result.Syntax in
   let base_path = config.base_path in
-  let* trail =
-    Keeper_chat_failure_projection.journal_trail ~base_path ~keeper_name
-      ~operation_id:(Keeper_chat_operation.Operation_id.to_string operation_id)
-  in
+  let* trail = trail () in
   match Keeper_chat_tool_trail.cut_calls trail with
   | [] -> Ok []
   | _ :: _ as calls ->
@@ -273,6 +270,10 @@ let claimed_run ~(config : Workspace.config) ~keeper_name ~operation_id ~pending
        read_result journal)
     |> Result.map Keeper_chat_runs.of_journal
   in
+  let trail () =
+    Keeper_chat_failure_projection.journal_trail ~base_path ~keeper_name
+      ~operation_id:(Keeper_chat_operation.Operation_id.to_string operation_id)
+  in
   let* first_seq =
     List.fold_left
       (fun highest (_, journal) ->
@@ -286,11 +287,12 @@ let claimed_run ~(config : Workspace.config) ~keeper_name ~operation_id ~pending
     |> Result.map_error Keeper_owner_registry.command_error_to_string
   in
   let* run =
-    Server_keeper_operation_transcript.run_of_claim ~first_seq ~runs ~pending ~native_call
+    Server_keeper_operation_transcript.run_of_claim ~first_seq ~runs ~trail ~pending
+      ~native_call
   in
   let+ after_cut_run =
     if Server_keeper_operation_transcript.takes_its_input_again run
-    then Result.map Option.some (cut_calls ~config ~keeper_name ~operation_id)
+    then Result.map Option.some (cut_calls ~config ~keeper_name ~trail)
     else Ok None
   in
   { journals; first_seq; run; after_cut_run }

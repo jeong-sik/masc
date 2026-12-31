@@ -209,8 +209,25 @@ let executed_calls t =
     (calls t)
 ;;
 
-let execution_of_provider_call t ~call_id =
-  Option.bind (only_call_with_id t call_id) (fun call -> call.execution_id)
+let executions_by_provider_call t =
+  let opened =
+    List.fold_left
+      (fun opened call ->
+         match call.provider_call_id with
+         | Some id when String.trim id <> "" ->
+           Set_util.StringMap.update id
+             (fun calls -> Some (call :: Option.value calls ~default:[]))
+             opened
+         | Some _ | None -> opened)
+      Set_util.StringMap.empty
+      t.rev_order
+  in
+  Set_util.StringMap.filter_map
+    (fun _ calls ->
+       match calls with
+       | [ call ] -> call.execution_id
+       | [] | _ :: _ :: _ -> None)
+    opened
 ;;
 
 (* --- Subject: the one argument a reader identifies a call by --------------- *)

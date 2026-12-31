@@ -21,10 +21,12 @@ type earlier_run =
       (** It stored a wait and ended itself, or the end of the process cut it
           before it took a stored wait up. It ran no tool in the second case.
           The request goes on from the wait. *)
-  | Open_call
+  | Open_call of { executions : Ids.Execution_id.t Set_util.StringMap.t }
       (** The end of the process cut it, and the request goes on with the
           native call it left open. It can have saved rows of that call's
-          tools. *)
+          tools. [executions] are those of the results that the journal held
+          at the claim, by provider call id
+          ({!Keeper_chat_tool_trail.executions_by_provider_call}). *)
   | Cut_off
       (** The end of the process cut it, and the request takes its input
           again. So does a request whose next run stored a restart from the
@@ -46,6 +48,7 @@ type run =
 val run_of_claim :
   first_seq:int ->
   runs:(unit -> (Keeper_chat_runs.t list, string) result) ->
+  trail:(unit -> (Keeper_chat_tool_trail.t, string) result) ->
   pending:Keeper_direct_gate_continuation.pending option ->
   native_call:Keeper_native_call.state ->
   (run, string) result
@@ -54,7 +57,9 @@ val run_of_claim :
     holds. A journal can be lost, and then only a stored wait or an open call
     tells a later run from a first one. [runs] reads the runs in the journal.
     It is called for a stored restart from the input, which does not say how
-    the runs before it ended. *)
+    the runs before it ended. [trail] reads the calls in the journal. It is
+    called for an open call, once, so every write of the run names a restored
+    call the same way. *)
 
 val takes_its_input_again : run -> bool
 (** The run follows one that was {!Cut_off}, and nothing has told its model. *)
@@ -110,13 +115,13 @@ val persist : base_dir:string -> keeper_name:string ->
   ?reply_capture:Keeper_reply_capture.t ->
   ?stream_lifecycle:Keeper_chat_store.stream_lifecycle_event list -> unit -> (unit, string) result
 (** A run that goes on with an open call restores the calls of the turn that was
-    cut, without the executions of their results. [persist] takes those from the
-    journal of the operation and leaves out a call whose execution already has a
-    row, so a call that had its result has one row, whether the cut run, this
-    run or the settlement of a failure writes it. A stop saves a call that had
-    no result yet without an execution, and the run that goes on writes it a
-    second time with its result. A restored call whose provider id the journal
-    holds more than once stays without an execution.
+    cut, without the executions of their results. [persist] takes those from
+    [run] and leaves out a call whose execution already has a row, so a call
+    that had its result has one row, whether the cut run, this run or the
+    settlement of a failure writes it. A stop saves a call that had no result
+    yet without an execution, and the run that goes on writes it a second time
+    with its result. A restored call whose provider id the journal holds more
+    than once stays without an execution.
 
     A supplied capture receipt belongs to [Reply] and must match [turn_ref].
     Invalid combinations fail before any transcript rows are written. *)

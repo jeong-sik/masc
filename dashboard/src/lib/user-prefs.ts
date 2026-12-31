@@ -344,14 +344,23 @@ function applyDocumentPrefs(): void {
 
   syncBrowserBar()
   if (picture !== null && !isLookThemeLoaded(picture)) {
+    root.dataset.dashboardLookLoading = 'true'
     void ensureLookThemeLoaded(picture).then(
       () => {
-        if (lookLoadVersion === loadVersion) syncBrowserBar()
+        if (lookLoadVersion === loadVersion) {
+          delete root.dataset.dashboardLookLoading
+          syncBrowserBar()
+        }
       },
       () => {
         // Keep base theme tokens if the look stylesheet chunk fails to arrive.
+        if (lookLoadVersion === loadVersion) {
+          delete root.dataset.dashboardLookLoading
+        }
       },
     )
+  } else {
+    delete root.dataset.dashboardLookLoading
   }
 }
 
@@ -492,6 +501,7 @@ export function initUserPrefs(): () => void {
   window.addEventListener('load', syncBrowserBar)
   return () => {
     lookLoadVersion += 1
+    if (typeof document !== 'undefined') delete document.documentElement.dataset.dashboardLookLoading
     disposeEffect()
     window.removeEventListener('load', syncBrowserBar)
     window.removeEventListener('storage', receivePreferences)

@@ -138,37 +138,50 @@ describe('look-theme-loader', () => {
       // Switch to A ('glass'): attribute updates immediately, chunk still pending.
       updateUserPrefs({ theme: 'glass' })
       expect(document.documentElement.dataset.dashboardLook).toBe('glass')
+      expect(document.documentElement.dataset.dashboardLookLoading).toBe('true')
       expect(bar.content).toBe('#0b121a')
 
       // Rapidly switch to B ('carbon') before A resolves.
       updateUserPrefs({ theme: 'carbon' })
       expect(document.documentElement.dataset.dashboardLook).toBe('carbon')
+      expect(document.documentElement.dataset.dashboardLookLoading).toBe('true')
 
-      // B resolves first: browser bar updates to B's surface.
+      // B resolves first: browser bar updates to B's surface and loading flag clears.
       flights.get('carbon')!.resolve()
       await flushMicrotasks()
+      expect(document.documentElement.dataset.dashboardLookLoading).toBeUndefined()
       expect(bar.content).toBe('#445566')
 
       // Switch back to A ('glass') while A's initial flight is still pending.
       updateUserPrefs({ theme: 'glass' })
       expect(document.documentElement.dataset.dashboardLook).toBe('glass')
+      expect(document.documentElement.dataset.dashboardLookLoading).toBe('true')
 
-      // A settles now: the latest request (version 3) wins and syncs A's surface.
+      // A settles now: the latest request (version 3) wins, clears loading, and syncs A's surface.
       flights.get('glass')!.resolve()
       await flushMicrotasks()
+      expect(document.documentElement.dataset.dashboardLookLoading).toBeUndefined()
       expect(bar.content).toBe('#112233')
+
+      // Switching back to an already-loaded look ('carbon') leaves dashboardLookLoading unset.
+      updateUserPrefs({ theme: 'carbon' })
+      expect(document.documentElement.dataset.dashboardLook).toBe('carbon')
+      expect(document.documentElement.dataset.dashboardLookLoading).toBeUndefined()
 
       // Rapidly switch to 'cult' (slow) then back to 'dark' before 'cult' arrives.
       updateUserPrefs({ theme: 'cult' })
       expect(document.documentElement.dataset.dashboardLook).toBe('cult')
+      expect(document.documentElement.dataset.dashboardLookLoading).toBe('true')
       updateUserPrefs({ theme: 'dark' })
       expect(document.documentElement.dataset.dashboardLook).toBeUndefined()
+      expect(document.documentElement.dataset.dashboardLookLoading).toBeUndefined()
       expect(bar.content).toBe('#0b121a')
 
       const getComputedSpy = vi.spyOn(window, 'getComputedStyle')
       flights.get('cult')!.resolve()
       await flushMicrotasks()
       expect(getComputedSpy).not.toHaveBeenCalled()
+      expect(document.documentElement.dataset.dashboardLookLoading).toBeUndefined()
       expect(bar.content).toBe('#0b121a')
     } finally {
       dispose()
@@ -178,7 +191,37 @@ describe('look-theme-loader', () => {
     }
   })
 
-  it('preloads look stylesheets on pointerenter and focus in ThemeChoices for picture looks and picture-based palettes only', async () => {
+  it('clears dashboardLookLoading on chunk rejection and on initUserPrefs cleanup', async () => {
+    const flights = new Map<PictureId, ReturnType<typeof deferred>>()
+    setLookThemeImporterForTests((look) => {
+      const d = deferred()
+      flights.set(look, d)
+      return d.promise
+    })
+
+    const dispose = initUserPrefs()
+    try {
+      updateUserPrefs({ theme: 'cloud' })
+      expect(document.documentElement.dataset.dashboardLook).toBe('cloud')
+      expect(document.documentElement.dataset.dashboardLookLoading).toBe('true')
+
+      flights.get('cloud')!.reject(new Error('network 503'))
+      await flushMicrotasks()
+      expect(document.documentElement.dataset.dashboardLookLoading).toBeUndefined()
+
+      // In-flight load cleared immediately when initUserPrefs is disposed.
+      updateUserPrefs({ theme: 'lodge' })
+      expect(document.documentElement.dataset.dashboardLookLoading).toBe('true')
+    } finally {
+      dispose()
+    }
+    expect(document.documentElement.dataset.dashboardLookLoading).toBeUndefined()
+    flights.get('lodge')?.resolve()
+    await flushMicrotasks()
+    expect(document.documentElement.dataset.dashboardLookLoading).toBeUndefined()
+  })
+
+  it('preloads look stylesheets on pointerenter, pointerdown, and focus in ThemeChoices for picture looks and picture-based palettes only', async () => {
     const importer = vi.fn(async (_look: PictureId) => {})
     setLookThemeImporterForTests(importer)
 
@@ -204,15 +247,17 @@ describe('look-theme-loader', () => {
       }
 
       fireEvent.pointerEnter(swatch('dark'))
+      fireEvent.pointerDown(swatch('dark'))
       fireEvent.focus(swatch('light'))
       expect(importer).not.toHaveBeenCalled()
 
       fireEvent.pointerEnter(swatch('carbon'))
+      fireEvent.pointerDown(swatch('dusk'))
       fireEvent.focus(swatch('cloud'))
       fireEvent.pointerEnter(swatch('palette:paper'))
       await flushMicrotasks()
 
-      expect(importer.mock.calls.map(([look]) => look)).toEqual(['carbon', 'cloud', 'ink'])
+      expect(importer.mock.calls.map(([look]) => look)).toEqual(['carbon', 'dusk', 'cloud', 'ink'])
     } finally {
       dispose()
     }

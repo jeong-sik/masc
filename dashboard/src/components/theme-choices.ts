@@ -58,6 +58,7 @@ export function ThemeChoices({ selectedRef, onChoose }: Partial<PickerControls>)
         aria-pressed=${selected}
         aria-describedby=${hidden && (palette || isPictureTheme(theme)) ? contrastNote : undefined}
         onPointerEnter=${preload}
+        onPointerDown=${preload}
         onFocus=${preload}
         onClick=${() => {
           if (!selected) updateUserPrefs({ theme: key })

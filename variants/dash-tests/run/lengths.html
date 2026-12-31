@@ -1,0 +1,3 @@
+<!doctype html><svg viewBox="0 0 340 120" width="340"><circle r="9"/><circle r="10"/><circle r="50"/><path d="M4 20A16 16 0 0 1 36 20"/><path d="M70 45A25 25 0 0 1 120 45"/><path d="M4 12L9 17L20 6"/><path d="M4 4C10 30 30 30 36 4"/></svg><pre></pre><script>
+document.querySelector('pre').textContent = [...document.querySelectorAll('circle, path')].map(e => { let real = 0, was; const long = e.getTotalLength(), many = 4000; for (let i = 0; i <= many; i++) { const at = e.getPointAtLength((long * i) / many); if (was) real += Math.hypot(at.x - was.x, at.y - was.y); was = at } return `${e.getAttribute('d') ?? `circle ${e.getAttribute('r')}`}: a browser counts ${long.toFixed(4)}, it is ${real.toFixed(4)}` }).join('\n')
+</script>

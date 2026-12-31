@@ -24,6 +24,11 @@ jobs:
       max-parallel: 4
       matrix:
         include:
+          - { os: ubuntu-24.04, what: dash-tests }
+          - { os: macos-26, what: drawings-iphone }
+          - { os: macos-26, what: drawings-iphone-was }
+          - { os: ubuntu-24.04, what: drawings-android }
+          - { os: ubuntu-24.04, what: drawings-android-was }
           - { os: ubuntu-24.04, what: rn-rings }
           - { os: ubuntu-24.04, what: rn-rings-before }
     defaults:

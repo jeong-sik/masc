@@ -12,5 +12,13 @@ test('the dashes of a ring begin where a browser begins them', () => {
 })
 
 test('a line that has not begun to draw itself is not a dot', () => {
-  assert.deepEqual(drawnFrom('<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="10" fill="none" stroke="#000" stroke-linecap="round" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/></svg>').shapes, [])
+  const left = (shape: string, long: number, more = '') => drawnFrom(`<svg viewBox="0 0 40 40"><${shape} fill="none" stroke="#000" stroke-linecap="round" stroke-dasharray="${long}" stroke-dashoffset="${long}" ${more}/></svg>`).shapes
+  assert.deepEqual(left('circle cx="20" cy="20" r="10"', 1, 'pathLength="1"'), [])
+  // As long as they are to four places: one is a little longer than that, and one a little shorter.
+  assert.deepEqual([...left('path d="M4 12L9 17L20 6"', 22.6274), ...left('path d="M6 6L18 18"', 16.9706)], [])
+})
+
+test('a line of dots begins with one', () => {
+  const [line] = drawnFrom('<svg viewBox="0 0 40 40"><path d="M5 20H25" fill="none" stroke="#000" stroke-linecap="round" stroke-dasharray="0 5"/></svg>').shapes
+  assert.deepEqual([...line!.path.matchAll(/M([\d.]+)/g)].map(([, x]) => Number(x)), [5, 10, 15, 20])
 })

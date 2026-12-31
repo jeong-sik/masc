@@ -70,7 +70,7 @@ let with_checkout f =
          "/** A closed figure. */\nexport type Shape = { sides: number }\n\nexport type Pair<T> = [T, T]\n";
        write
          (file "web/draw.ts")
-         "import { type Shape } from './shape'\nimport {\n  type Pair,\n} from './shape'\n\nexport function draw(shape: Shape): Pair<Shape> {\n  return [shape, shape]\n}\n";
+         "import { type Shape } from './shape'\nimport {\n  type Pair\n} from './shape'\n\nexport function draw(shape: Shape): Pair<Shape> {\n  return [shape, shape]\n}\n";
        (* A place the sandbox has and this host's tree does not hold. *)
        Unix.symlink "/etc" (Filename.concat tree "away");
        f ~config ~meta)

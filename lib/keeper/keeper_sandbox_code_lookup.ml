@@ -143,6 +143,10 @@ let search_script =
     ]
 ;;
 
+(* A line is read for the declaration it holds; a longer one is not read
+   whole. *)
+let line_max_bytes = 600
+
 (* One line that is not JSON after each file's tags, so a reader knows which
    files Ctags came to when it was stopped on the way. *)
 let file_done = "="
@@ -158,8 +162,9 @@ let ctags_present =
 
 let ctags_command =
   Printf.sprintf
-    {|ctags --options=NONE --links=no --output-format=json --fields=NnKlPE --extras='+{inputFile}' --filter=yes --filter-terminator='%s
+    {|ctags --options=NONE --links=no --output-format=json --pattern-length-limit=%d --fields=NnKlPE --extras='+{inputFile}' --filter=yes --filter-terminator='%s
 ' 2>/dev/null|}
+    line_max_bytes
     file_done
 ;;
 
@@ -184,10 +189,6 @@ let tags_script =
     ]
 ;;
 
-(* A window is for a declaration and its comment; a longer line is not read
-   whole. *)
-let window_line_max_bytes = 600
-
 (* [$1], [$2] and [$3] of each round: a file and its first and last line. *)
 let windows_script =
   String.concat
@@ -197,7 +198,7 @@ let windows_script =
     ; {|while [ "$#" -ge 3 ]; do|}
     ; Printf.sprintf
         {|  if [ -f "$1" ] && [ ! -L "$1" ]; then sed -n "${2},${3}p;${3}q" <"$1" | cut -b 1-%d | tr -d '\000'; fi|}
-        window_line_max_bytes
+        line_max_bytes
     ; {|  printf '\0'|}
     ; {|  shift 3|}
     ; {|done|}
@@ -347,20 +348,85 @@ type row =
   | Mention
   | The_file
 
+(* The line Ctags writes as [/^line$/], and whether it is all there: a line
+   that was cut ends in [/] alone. *)
+let line_of_pattern pattern =
+  let opens = "/^" in
+  if not (String.starts_with ~prefix:opens pattern)
+  then None
+  else (
+    let whole = String.ends_with ~suffix:"$/" pattern in
+    let from = String.length opens in
+    let stop = String.length pattern - if whole then 2 else 1 in
+    let line = Buffer.create (max 1 (stop - from)) in
+    let rec unescape at =
+      if at < stop
+      then
+        if pattern.[at] = '\\' && at + 1 < stop
+        then (
+          Buffer.add_char line pattern.[at + 1];
+          unescape (at + 2))
+        else (
+          Buffer.add_char line pattern.[at];
+          unescape (at + 1))
+    in
+    unescape from;
+    Some (Buffer.contents line, whole))
+;;
+
+(* The names and the signs of a line of TypeScript, without its comments. *)
+let typescript_words line =
+  let length = String.length line in
+  let in_name = function
+    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '$' | '\128' .. '\255' -> true
+    | _ -> false
+  in
+  let rec end_of_name at = if at < length && in_name line.[at] then end_of_name (at + 1) else at in
+  let followed_by next at = at + 1 < length && line.[at + 1] = next in
+  let rec words acc at =
+    if at >= length
+    then List.rev acc
+    else (
+      match line.[at] with
+      | ' ' | '\t' | '\r' -> words acc (at + 1)
+      | '/' when followed_by '/' at -> List.rev acc
+      | '/' when followed_by '*' at ->
+        (match String_util.find_substring ~pos:(at + 2) line "*/" with
+         | Some close -> words acc (close + 2)
+         | None -> List.rev acc)
+      | c when in_name c ->
+        let stop = end_of_name at in
+        words (String.sub line at (stop - at) :: acc) stop
+      | c -> words (String.make 1 c :: acc) (at + 1))
+  in
+  words [] 0
+;;
+
 (* Ctags' TypeScript parser gives a type alias for every name after [type],
    also in [import { type T }], and for the words that follow it there. An
-   alias is defined where its name is followed by what it stands for, by its
-   parameters, or by the end of the line. [pattern] is the line as Ctags
-   writes it, between [/^] and [$/]. A long line is cut and has no [$]: a name
-   at the cut is one of a long list. *)
+   alias is defined where [type T] goes on to its parameters or to what it
+   stands for. Where the line ends at the name, that is on the next line, or
+   the name is the last of a list: a list has something before [type], or
+   sets it in. *)
 let defines_type_alias ~name ~pattern =
-  let written = "type " ^ name in
-  match String_util.find_substring pattern written with
-  | None -> false
-  | Some at ->
-    let from = at + String.length written in
-    let after = String.trim (String.sub pattern from (String.length pattern - from)) in
-    List.exists (fun prefix -> String.starts_with ~prefix after) [ "="; "<"; "$/" ]
+  match line_of_pattern pattern with
+  | None -> true
+  | Some (line, whole) ->
+    let set_in = line <> "" && (line.[0] = ' ' || line.[0] = '\t') in
+    let rec defined before = function
+      | "type" :: named :: after when String.equal named name ->
+        (match after with
+         | ("=" | "<") :: _ -> true
+         | [] ->
+           whole
+           && (match before with
+               | None -> not set_in
+               | Some word -> List.mem word [ "export"; "declare" ])
+         | _ :: _ -> defined (Some named) after)
+      | word :: after -> defined (Some word) after
+      | [] -> false
+    in
+    defined None (typescript_words line)
 ;;
 
 let row_of_tag json tag =

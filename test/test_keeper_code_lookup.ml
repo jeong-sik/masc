@@ -209,6 +209,68 @@ let test_no_text_asks_nothing_more () =
 ;;
 
 (* Nothing found so far is not nothing there. *)
+(* Ctags gives TypeScript's type names wherever [type] stands before them. *)
+let test_a_listed_type_is_not_a_definition () =
+  let answer ?(cut = false) line =
+    let escaped =
+      String.to_seq line
+      |> Seq.concat_map (function
+        | ('/' | '\\') as c -> List.to_seq [ '\\'; c ]
+        | c -> Seq.return c)
+      |> String.of_seq
+    in
+    let row =
+      `Assoc
+        [ "_type", `String "tag"
+        ; "name", `String "alpha"
+        ; "pattern", `String ("/^" ^ escaped ^ if cut then "/" else "$/")
+        ; "language", `String "TypeScript"
+        ; "line", `Int 1
+        ; "kind", `String "alias"
+        ]
+      |> Yojson.Safe.to_string
+    in
+    let run, _ =
+      sandbox
+        [ finished (found [ "a.ts", 1 ])
+        ; finished
+            (folder
+             ^ {|{"_type": "tag", "name": "a.ts", "line": 1, "extras": "inputFile"}|}
+             ^ "\n"
+             ^ row
+             ^ "\n=\n")
+        ; finished (folder ^ window [ line ])
+        ]
+    in
+    by_name run
+  in
+  List.iter
+    (fun line -> says (answer line) "repo/a.ts:1 ")
+    [ "export type alpha = string"
+    ; "type alpha<T> = T[]"
+    ; "  type alpha = string"
+    ; "export type\talpha /* so far */ = string"
+    ; "export type alphabet = string; export type alpha = string"
+    ; "/* type alphabet */ export type alpha = string"
+    ; "/* prototype alpha */ export type alpha = string"
+      (* What it stands for is on the next line. *)
+    ; "export type alpha"
+    ; "type alpha // see below"
+    ];
+  let listed ?cut line = says (answer ?cut line) "repo/a.ts: 1" in
+  List.iter
+    (fun line -> listed line)
+    [ "import { type alpha } from './a'"
+    ; "import type alpha from './a'"
+    ; "  type alpha,"
+    ; "  type alpha"
+    ; "import { beta, type alpha"
+    ; "  type alpha as beta,"
+    ; "export type Alphas = readonly alpha[]"
+    ];
+  listed ~cut:true "export type alpha"
+;;
+
 let test_a_stopped_search_does_not_deny () =
   let whole, _ = sandbox [ finished folder ] in
   let partial, _ = sandbox [ stopped folder ] in
@@ -337,6 +399,7 @@ let () =
         ; case "its own comment is told" test_its_own_comment_is_told
         ; case "an unrecognised definition is not denied" test_an_unrecognised_definition_is_not_denied
         ; case "no text asks nothing more" test_no_text_asks_nothing_more
+        ; case "a listed type is not a definition" test_a_listed_type_is_not_a_definition
         ; case "a stopped search does not deny" test_a_stopped_search_does_not_deny
         ; case "many files are told apart in part" test_many_files_are_told_apart_in_part
         ; case "a cut search gives a lower bound" test_a_cut_search_gives_a_lower_bound

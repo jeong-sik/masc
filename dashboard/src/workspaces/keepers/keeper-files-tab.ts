@@ -21,11 +21,22 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { HighlightedCodeBlock } from '../../components/common/rich-code-preview'
 import { languageTagOfPath } from '../../components/common/source-payload'
-import { authSession, canAccessAdmin, resourceCache, sessionEpoch, type Observed } from '../../core'
+import { authSession, canAccessAdmin, currentSessionEpoch, resourceCache, sessionEpoch, type Observed } from '../../core'
+import {
+  appendMemoSteerDraft,
+  extractDiffIdeMemos,
+  extractIdeMemos,
+  formatMemoSteerDraft,
+  indexDiffIdeMemos,
+  indexLineIdeMemos,
+  type DiffIdeMemo,
+  type IdeMemo,
+} from '../../lib/ide-memo'
 import { sharedStoragePath } from '../../routes/paths'
+import { currentRoute, keeperTabAddress, navigate } from '../../routes/router'
 import {
   accessLabel,
   identityWarning,
@@ -41,6 +52,7 @@ import {
 } from '../shared-storage'
 import { OutlinePanel, loadOutline, outlineKey, type OutlineSymbol } from './keeper-code-outline'
 import { ChangedFilesPanel } from './keeper-changed-files'
+import { keeperChatDraft, keeperChatDraftScope, typeMessage } from './keeper-chat-draft'
 import { FileChangeView, FileHistoryPanel } from './keeper-file-history'
 import {
   changeKey,
@@ -603,6 +615,39 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
   const cursorText = lines !== null && cursorLine !== null ? lines[cursorLine - 1] ?? null : null
   const names = cursorText === null ? [] : namesOnLine(cursorText)
   const covered = openPath !== null && languageServerCovers(openPath)
+  const diffText =
+    change?.observed.kind === 'value' && change.observed.data.kind === 'lines'
+      ? change.observed.data.diffText
+      : null
+  const diffMemos = useMemo(() => {
+    if (diffText === null) return undefined
+    const extracted = extractDiffIdeMemos(diffText)
+    return extracted.length > 0 ? indexDiffIdeMemos(extracted) : undefined
+  }, [diffText])
+  const fileContent = file?.kind === 'value' ? file.data.content : null
+  const fileMemos = useMemo(() => {
+    if (fileContent === null) return undefined
+    const extracted = extractIdeMemos(fileContent)
+    return extracted.length > 0 ? indexLineIdeMemos(extracted) : undefined
+  }, [fileContent])
+
+  const { roster } = readKeeperRosterSources()
+  const keeperRow = roster.kind === 'value'
+    ? roster.data.rows.find((keeper) => keeper.name === keeperName) ?? null
+    : null
+  const canSteerMemo = keeperChatDraftScope(keeperRow, authSession.value, sessionEpoch.value) !== null
+  const steerWithMemo = useCallback(
+    (path: string, line: number | null, memo: IdeMemo) => {
+      const scope = keeperChatDraftScope(keeperRow, authSession.peek(), currentSessionEpoch())
+      if (scope === null) return
+      const draft = keeperChatDraft(scope)
+      const snippet = formatMemoSteerDraft({ path, line, memo })
+      typeMessage(draft, appendMemoSteerDraft(draft.text.peek(), snippet))
+      draft.focusOnOpen = true
+      navigate(keeperTabAddress(keeperName, currentRoute.peek().query, 'chat'))
+    },
+    [keeperName, keeperRow],
+  )
 
   // A click on a row of the code block picks its line; the block numbers
   // rows from 1 and marks the picked one.
@@ -731,6 +776,10 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                 path=${change.path}
                 comparison=${change.comparison}
                 onRetry=${() => readChange(change.path, change.comparison, 'manual')}
+                ideMemos=${diffMemos}
+                onMemoSteer=${canSteerMemo
+                  ? (entry: DiffIdeMemo) => steerWithMemo(change.path, entry.newLine ?? entry.oldLine, entry.memo)
+                  : undefined}
               />
             `
               : html`
@@ -774,6 +823,10 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                     firstLine=${1}
                     highlightLine=${cursorLine}
                     fold=${false}
+                    ideMemos=${fileMemos}
+                    onMemoSteer=${canSteerMemo
+                      ? (line: number, memo: IdeMemo) => steerWithMemo(openPath!, line, memo)
+                      : undefined}
                   />
                 </div>
                 ${cursorLine !== null && html`

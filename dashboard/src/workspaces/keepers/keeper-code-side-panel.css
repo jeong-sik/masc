@@ -1,0 +1,288 @@
+/* Dockable Side Panel Host & Live Keeper Code/Diff Workbench (keeper-chat-side-panel.ts + keeper-code-side-panel.ts). */
+
+.kp-side-dock-host {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.kp-side-dock-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-1);
+  flex: none;
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--line-quiet);
+  background: var(--bg-2);
+}
+
+.kp-side-dock-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.kp-side-dock-mode-btn:hover {
+  background: var(--bg-3);
+  color: var(--fg-1);
+}
+
+.kp-side-dock-mode-btn[aria-pressed="true"] {
+  border-color: var(--brass-border);
+  background: color-mix(in oklch, var(--brass-1) 14%, var(--bg-1));
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.kp-side-dock-mode-btn:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+.kp-side-dock-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Inner Debug or Code aside fills the dock host without duplicating the outer split border. */
+.kp-side-dock-content > .kp-companion {
+  flex: 1 1 auto;
+  border-left: none;
+  border-top: none;
+}
+
+/* Live Code & Diff Side Panel */
+.kp-code-panel-head-left,
+.kp-code-panel-head-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.kp-code-live-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--sp-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--ok-border);
+  background: var(--ok-soft);
+  color: var(--ok-fg);
+  font-size: var(--fs-10);
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.kp-code-live-pill.is-refreshing {
+  border-color: var(--info-border);
+  background: var(--info-soft);
+  color: var(--info-fg);
+}
+
+.kp-code-live-pill.is-snapshot {
+  border-color: var(--line-quiet);
+  background: var(--bg-2);
+  color: var(--fg-2);
+}
+
+.kp-code-live-pill.is-error {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn-fg);
+}
+
+.kp-code-retained-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex: none;
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn-fg);
+  font-size: var(--fs-11);
+  font-weight: 500;
+}
+
+.kp-code-files-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  font-size: var(--fs-11);
+  white-space: nowrap;
+}
+
+.kp-code-panel-body {
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+}
+
+.kp-code-panel-changes {
+  flex: 0 0 auto;
+  max-height: 36%;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+}
+
+.kp-code-panel-changes > .kp-changed {
+  border: 0;
+  border-radius: 0;
+  max-height: none;
+  overflow: visible;
+}
+
+.kp-code-panel-viewer {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+  overflow: hidden;
+}
+
+.kp-code-viewer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex: none;
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--line-quiet);
+  background: var(--bg-2);
+}
+
+.kp-code-viewer-path {
+  min-width: 0;
+  flex: 1 1 8rem;
+  font-size: var(--fs-11);
+  color: var(--fg-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kp-code-viewer-toggle {
+  display: inline-flex;
+  flex: none;
+  border: 1px solid var(--line-quiet);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-1);
+}
+
+.kp-code-viewer-toggle-btn {
+  border: 0;
+  background: transparent;
+  color: var(--fg-2);
+  padding: var(--sp-0) var(--sp-2);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.kp-code-viewer-toggle-btn:hover {
+  background: var(--bg-3);
+  color: var(--fg-1);
+}
+
+.kp-code-viewer-toggle-btn[aria-pressed="true"] {
+  background: var(--brass-1);
+  color: var(--bg-0);
+  font-weight: 700;
+}
+
+.kp-code-viewer-toggle-btn:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+.kp-code-viewer-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--sp-2);
+}
+
+.kp-code-panel-empty {
+  margin: var(--sp-3);
+  font-size: var(--fs-12);
+}
+
+.kp-code-panel-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: var(--sp-2);
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+:where(:root[data-mobile="true"]) .kp-side-dock-mode-btn,
+:where(:root[data-mobile="true"]) .kp-code-viewer-toggle-btn,
+:where(:root[data-mobile="true"]) .kp-code-files-link {
+  min-height: var(--mobile-touch-target-min, 44px);
+  touch-action: manipulation;
+}
+
+:where(:root[data-mobile="true"]) .kp-code-panel-changes {
+  max-height: 32dvh;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kp-side-dock-mode-btn,
+  .kp-code-viewer-toggle-btn {
+    transition: none;
+  }
+}
+
+:root[data-reduce-motion="on"] :is(.kp-side-dock-mode-btn, .kp-code-viewer-toggle-btn) {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .kp-side-dock-mode-btn[aria-pressed="true"],
+  .kp-code-viewer-toggle-btn[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .kp-code-live-pill,
+  .kp-code-retained-banner,
+  .kp-code-panel-changes,
+  .kp-code-panel-viewer,
+  .kp-code-viewer-toggle {
+    border-color: CanvasText;
+  }
+}

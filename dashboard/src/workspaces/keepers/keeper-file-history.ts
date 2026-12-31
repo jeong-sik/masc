@@ -4,6 +4,7 @@
  */
 
 import { html } from '../../lib/html'
+import type { DiffIdeMemo } from '../../lib/ide-memo'
 import { TimeAgo } from '../../components/common/time-ago'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { languageTagOfPath } from '../../components/common/source-payload'
@@ -133,6 +134,8 @@ export function FileChangeView(props: {
   readonly path: string
   readonly comparison: FileComparison
   readonly onRetry: () => void
+  readonly ideMemos?: ReadonlyMap<number, DiffIdeMemo>
+  readonly onMemoSteer?: (entry: DiffIdeMemo) => void
 }) {
   const { observed } = props
   switch (observed.kind) {
@@ -161,6 +164,8 @@ export function FileChangeView(props: {
             language=${languageTagOfPath(props.path) ?? undefined}
             allowSplit=${true}
             testId="files-change-lines"
+            ideMemos=${props.ideMemos}
+            onMemoSteer=${props.onMemoSteer}
           />`
       }
     }

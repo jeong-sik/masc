@@ -4,20 +4,25 @@ import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { ErrorBoundary } from '../../components/common/error-boundary'
 import { SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
+import { isMobileViewport } from '../../shell/shell-state'
 import { findRecordedOperationReply, parseChatMessageBlocks, summarizeCompact } from './chat-blocks'
 import { chatInstant } from './chat-message-labels'
 import type { DebugCompanionFocusTurn } from './keeper-debug-companion'
 import type { ReplyEvidenceTarget } from './keeper-reply-evidence'
 import type { ChatTranscriptEntry, KeeperRosterItem } from './types'
+import './keeper-code-side-panel.css'
 
 const debugCompanion = createPreloadableLazy(async () => (await import('./keeper-debug-companion')).KeeperDebugCompanion)
+const codeSidePanel = createPreloadableLazy(async () => (await import('./keeper-code-side-panel')).KeeperCodeSidePanel)
 const replyEvidence = createPreloadableLazy(async () => (await import('./keeper-reply-evidence')).KeeperReplyEvidence)
 
 const PANEL_ID = 'keeper-debug-companion'
 const PANEL_DEFAULT_PX = 380
 const PANEL_MIN_PX = 280
-const PANEL_MAX_PX = 680
+const PANEL_MAX_PX = 860
 const REPLY_PREVIEW_CHARS = 200
+
+export type CompanionSideView = 'debug' | 'code'
 
 interface ReplyEvidence {
   readonly keeperName: string
@@ -41,10 +46,13 @@ export interface ChatSidePanel {
   readonly openEvidence: (msg: ChatTranscriptEntry, bodyText: string) => void
   readonly closeEvidence: () => void
   readonly isCompanionOpen: boolean
+  readonly companionView: CompanionSideView
+  readonly setCompanionView: (view: CompanionSideView) => void
   readonly companionTurn: DebugCompanionFocusTurn | null
   readonly toggleCompanion: () => void
   readonly closeCompanion: () => void
   readonly openCompanionForTurn: (turnRef: string) => void
+  readonly focusComposer: () => void
 }
 
 function evidenceTarget(msg: ChatTranscriptEntry): ReplyEvidenceTarget {
@@ -88,6 +96,7 @@ export function useChatSidePanel(owner: {
 }): ChatSidePanel {
   const { keeperName, epoch, canReadPrivate, entries, composerRef } = owner
   const [isCompanionOpen, setCompanionOpen] = useState(false)
+  const [companionView, setCompanionView] = useState<CompanionSideView>('debug')
   const [companionTurn, setCompanionTurn] = useState<DebugCompanionFocusTurn | null>(null)
   const companionTurnSeq = useRef(0)
   const [opened, setOpened] = useState<ReplyEvidence | null>(null)
@@ -119,9 +128,38 @@ export function useChatSidePanel(owner: {
   const openCompanionForTurn = useCallback((turnRef: string) => {
     companionTurnSeq.current += 1
     setOpened(null)
+    setCompanionView('debug')
     setCompanionTurn({ turnRef, tab: 'context', seq: companionTurnSeq.current })
     setCompanionOpen(true)
   }, [])
+  const focusComposer = useCallback(() => {
+    const mobile = isMobileViewport.peek()
+    if (mobile) {
+      setCompanionOpen(false)
+      setCompanionTurn(null)
+    }
+    const input = composerRef.current
+    if (!input) return
+    if (!mobile) {
+      input.focus()
+      input.setSelectionRange(input.value.length, input.value.length)
+    }
+    const settleFocus = () => {
+      const el = composerRef.current
+      if (!el || !el.isConnected) return
+      if (mobile) {
+        el.focus()
+      } else if (document.activeElement !== el) {
+        return
+      }
+      const end = el.value.length
+      el.setSelectionRange(end, end)
+    }
+    queueMicrotask(settleFocus)
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(settleFocus)
+    }
+  }, [composerRef])
 
   return {
     isOpen: isCompanionOpen || evidence !== null,
@@ -142,10 +180,13 @@ export function useChatSidePanel(owner: {
     },
     closeEvidence,
     isCompanionOpen,
+    companionView,
+    setCompanionView,
     companionTurn,
     toggleCompanion,
     closeCompanion,
     openCompanionForTurn,
+    focusComposer,
   }
 }
 
@@ -211,29 +252,74 @@ export function KeeperChatSidePanel(props: {
       </${ErrorBoundary}>
     `}
     ${panel.isCompanionOpen && html`
-      <${ErrorBoundary} label="Keeper Debug" resetKey=${panel.companionTurn} fallback=${() => html`
-        <aside className="kp-companion" aria-label="Debug Companion (⌘.)">
-          <div className="kp-companion-head">
-            <span role="alert">Debug 패널을 불러오지 못했습니다.</span>
-            <button type="button" className="btn-ghost" onClick=${panel.closeCompanion}>닫기</button>
-          </div>
-        </aside>
-      `}>
-        <${Suspense} fallback=${html`
-          <aside className="kp-companion" role="status">
-            <div className="kp-companion-head">Debug 불러오는 중…</div>
-          </aside>
-        `}>
-          <${debugCompanion.Component}
-            keeperName=${keeper.name}
-            ownership=${keeper.ownership}
-            focusTurn=${panel.companionTurn}
-            onClose=${panel.closeCompanion}
-            onInspect=${props.onInspect}
-            onMutated=${props.onMutated}
-          />
-        </${Suspense}>
-      </${ErrorBoundary}>
+      <div className="kp-companion kp-side-dock-host" data-companion-view=${panel.companionView}>
+        <div className="kp-side-dock-switch" role="group" aria-label="사이드 패널 보기">
+          <button
+            type="button"
+            className="kp-side-dock-mode-btn"
+            aria-pressed=${panel.companionView === 'debug' ? 'true' : 'false'}
+            data-testid="side-panel-mode-debug"
+            onClick=${() => panel.setCompanionView('debug')}
+          >디버그</button>
+          <button
+            type="button"
+            className="kp-side-dock-mode-btn"
+            aria-pressed=${panel.companionView === 'code' ? 'true' : 'false'}
+            data-testid="side-panel-mode-code"
+            onClick=${() => panel.setCompanionView('code')}
+          >코드 · 변경</button>
+        </div>
+        <div className="kp-side-dock-content">
+          ${panel.companionView === 'debug'
+            ? html`
+                <${ErrorBoundary} label="Keeper Debug" resetKey=${panel.companionTurn} fallback=${() => html`
+                  <aside className="kp-companion" aria-label="Debug Companion (⌘.)">
+                    <div className="kp-companion-head">
+                      <span role="alert">Debug 패널을 불러오지 못했습니다.</span>
+                      <button type="button" className="btn-ghost" onClick=${panel.closeCompanion}>닫기</button>
+                    </div>
+                  </aside>
+                `}>
+                  <${Suspense} fallback=${html`
+                    <aside className="kp-companion" role="status">
+                      <div className="kp-companion-head">Debug 불러오는 중…</div>
+                    </aside>
+                  `}>
+                    <${debugCompanion.Component}
+                      keeperName=${keeper.name}
+                      ownership=${keeper.ownership}
+                      focusTurn=${panel.companionTurn}
+                      onClose=${panel.closeCompanion}
+                      onInspect=${props.onInspect}
+                      onMutated=${props.onMutated}
+                    />
+                  </${Suspense}>
+                </${ErrorBoundary}>
+              `
+            : html`
+                <${ErrorBoundary} label="Keeper Code Side Panel" resetKey=${keeper.name} fallback=${() => html`
+                  <aside className="kp-companion" aria-label="코드 · 변경 사이드 패널">
+                    <div className="kp-companion-head">
+                      <span role="alert">코드 패널을 불러오지 못했습니다.</span>
+                      <button type="button" className="btn-ghost" onClick=${panel.closeCompanion}>닫기</button>
+                    </div>
+                  </aside>
+                `}>
+                  <${Suspense} fallback=${html`
+                    <aside className="kp-companion" role="status">
+                      <div className="kp-companion-head">코드 · 변경 불러오는 중…</div>
+                    </aside>
+                  `}>
+                    <${codeSidePanel.Component}
+                      keeper=${keeper}
+                      onClose=${panel.closeCompanion}
+                      onFocusComposer=${panel.focusComposer}
+                    />
+                  </${Suspense}>
+                </${ErrorBoundary}>
+              `}
+        </div>
+      </div>
     `}
   `
 }

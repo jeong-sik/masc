@@ -59,7 +59,7 @@
     animation: dl-trace 380ms steps(5);
   }
 
-  :root[data-dashboard-look="cloud"]:not([data-reduce-motion="on"]) .ap-subtab.is-active::after {
+  :root:is([data-dashboard-look="cloud"], [data-dashboard-look="carbon"]):not([data-reduce-motion="on"]) .ap-subtab.is-active::after {
     transform-origin: center;
     animation: dl-glide-bar 260ms var(--ease-out);
   }
@@ -190,4 +190,9 @@
 @keyframes dl-glide-bar {
   from { transform: scaleX(0.35); opacity: 0.4; }
   to { transform: scaleX(1); opacity: 1; }
+}
+
+@keyframes dl-settle {
+  from { opacity: 0; transform: scale(0.985); }
+  to { transform: scale(1); }
 }

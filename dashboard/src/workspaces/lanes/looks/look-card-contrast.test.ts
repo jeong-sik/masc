@@ -266,7 +266,7 @@ const CARD_VARIANTS: readonly CardVariant[] = [
   { label: 'machine[data-kind="flow"]:has(.lk-big[data-off])', lookId: 'machine', kind: 'flow-off' },
 ]
 
-// Outer dashboard themes (dark, light, plus all 15 real styles/looks/*/theme.css
+// Outer dashboard themes (dark, light, plus all 16 real styles/looks/*/theme.css
 // token blocks) verify .lk-card isolates itself from every outer dashboard theme.
 const OUTER_THEMES: ReadonlyArray<readonly [string, Readonly<Record<string, string>>]> = [
   ['dark', {
@@ -366,7 +366,7 @@ describe('Lanes picture card polarity isolation and WCAG 2.1 AA contrast', () =>
     }
   })
 
-  it('keeps all 19 card variants at >= 4.5:1 AA (and >= 3.0:1 input border) across all 17 outer dashboard themes', () => {
+  it('keeps all 19 card variants at >= 4.5:1 AA (and >= 3.0:1 input border) across all 18 outer dashboard themes', () => {
     for (const [outerName, outerTokens] of OUTER_THEMES) {
       for (const variant of CARD_VARIANTS) {
         const { scheme, tokens, lostColor } = resolveCardContext(variant, outerTokens)
@@ -422,7 +422,7 @@ describe('Lanes picture card polarity isolation and WCAG 2.1 AA contrast', () =>
     }
   })
 
-  it('keeps surface-invariant inline <code> >= 4.5:1 AA across all 22 dashboard themes x 3 surfaces and all 19 look-card variants', () => {
+  it('keeps surface-invariant inline <code> >= 4.5:1 AA across all 23 dashboard themes x 3 surfaces and all 19 look-card variants', () => {
     const tokensCss = readFileSync(resolve(LOOKS_DIR, '../../../styles/tokens.generated.css'), 'utf8')
     const userPrefsCss = readFileSync(resolve(LOOKS_DIR, '../../../styles/user-prefs.css'), 'utf8')
     const primitivesCss = readFileSync(resolve(LOOKS_DIR, '../../../styles/primitives.css'), 'utf8')

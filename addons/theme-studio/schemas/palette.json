@@ -16,7 +16,7 @@
     "base": {
       "type": "string",
       "description": "The base supplies the artwork. Its group determines whether the surfaces are dark or light.",
-      "enum": ["dark", "light", "glass", "cult", "btop", "machine", "ink", "news", "metro", "stitch", "najeon", "city", "samguk", "lodge", "quiet", "dusk", "cloud"]
+      "enum": ["dark", "light", "glass", "cult", "btop", "machine", "ink", "news", "metro", "stitch", "najeon", "city", "samguk", "lodge", "quiet", "dusk", "cloud", "carbon"]
     },
     "background": {"type": "string", "description": "Page surface in #RRGGBB."},
     "panel": {"type": "string", "description": "Panel surface in #RRGGBB."},

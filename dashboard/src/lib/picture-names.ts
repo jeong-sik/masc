@@ -15,6 +15,7 @@ export const PICTURE_NAMES = {
   quiet: { ko: '여백', en: 'Still landscape' },
   dusk: { ko: '잔광', en: 'Afterglow' },
   cloud: { ko: '클라우드', en: 'Cloud' },
+  carbon: { ko: '카본', en: 'Carbon' },
 } as const
 
 export type PictureId = keyof typeof PICTURE_NAMES

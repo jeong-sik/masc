@@ -6,7 +6,7 @@ export const chatTopics = {
   glass: 'ownerInput', cult: 'runningTurn', btop: 'tools', machine: 'queue', ink: 'answer',
   news: 'broadcast', metro: 'external', stitch: 'attachment', najeon: 'memory',
   city: 'autonomous', samguk: 'evidence', lodge: 'interruption',
-  quiet: 'utterance', dusk: 'pending', cloud: 'utterance',
+  quiet: 'utterance', dusk: 'pending', cloud: 'utterance', carbon: 'utterance',
 } as const satisfies Readonly<Record<PictureId, string>>
 
 export type ChatTopic = typeof chatTopics[PictureId]

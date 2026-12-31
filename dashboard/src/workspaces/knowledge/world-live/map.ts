@@ -9,7 +9,7 @@ export const VOICES = {
   glass: '유리 성당의 종지기', cult: '촛불을 지키는 등지기', btop: '관제실 당직자', machine: '기관실 정비사',
   ink: '산수화를 그리는 화공', news: '촛불일보 현장 기자', metro: '환승역 안내원', stitch: '조각보 장인',
   najeon: '자개 공방의 이야기꾼', city: '항구의 야간 안내자', samguk: '전장을 기록하는 사관', lodge: '심야 라디오 진행자',
-  quiet: '숲길 해설자', dusk: '해 질 녘의 뱃사공', cloud: '클라우드 기록관',
+  quiet: '숲길 해설자', dusk: '해 질 녘의 뱃사공', cloud: '클라우드 기록관', carbon: '카본 기록관',
 } satisfies Record<PictureId, string>
 
 const NAMES: Partial<Record<PictureId, Record<Place, string>>> = {

@@ -206,6 +206,9 @@ let test_a_row_it_cannot_read_is_refused_naming_the_key () =
   named "keeper_turn_id" (base @ [ "keeper_turn_id", `String "7" ]);
   named "input_fingerprint" (base @ [ "input_fingerprint", `Int 1 ]);
   named "record_kind" (base @ [ "record_kind", `String "mystery" ]);
+  named "task_id" (base @ [ "task_id", `Int 1 ]);
+  named "has_mcp_view" (base @ [ "has_mcp_view", `String "yes" ]);
+  named "output" (base @ [ "output", `Assoc [ "_blob", `Assoc [ "sha256", `String "short" ] ] ]);
   named "failure_class" (base @ [ "failure_class", `String "mystery" ]);
   named "execution_mode" (base @ [ "execution_mode", `String "parallel" ]);
   named "file_target" (base @ [ "file_target", `String "a.ml" ]);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { observerHeaders } from '../fixtures/observer/headers.ts'
 import { entityPath, keeperPath, ROUTE } from '../src/routes/paths.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { toolCallsData, toolCallsRead } from '../src/test-support/tool-calls-graphql.ts'
 import {
   isKeeperSandboxGqlUrl, isSandboxesFleetGqlUrl, keeperSandboxFoundGqlBody, sandboxesFleetFromLegacy,
 } from '../src/test-support/sandboxes-graphql.ts'
@@ -179,13 +180,14 @@ async function restOfWorkTab(page, keeper, now) {
     [`/api/v1/keepers/${keeper}/operator-note`]: { keeper, pending: true, note: {
       text: '빌드 결과를 먼저 알려 주세요.', created_by: 'example', created_at: now, consumed_at: null, consumed_turn: null,
     } },
-    [`/api/v1/keepers/${keeper}/tool-calls`]: { keeper, count: 0, entries: [] },
     [`/api/v1/keepers/${keeper}/tool-stats`]: { keeper, window_hours: 24, tools: [] },
   }
   await page.route(url => url.pathname in reads, route =>
     route.fulfill({ headers, json: reads[new URL(route.request().url()).pathname] }))
   await page.route(url => url.pathname === '/api/v1/dashboard/execute-output/' + keeper, route =>
     route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ type: 'no_task', keeper })}\n\n` }))
+  await page.route(url => toolCallsRead(url.href)?.keeper === keeper, route =>
+    route.fulfill({ headers, json: { data: toolCallsData(toolCallsRead(route.request().url())) } }))
   await page.route(url => graphqlOperation(url.href) === 'KeeperLinkedTasksApiQuery', route =>
     route.fulfill({ headers, json: { data: { tasks: {
       __typename: 'TasksSnapshot', currentTasks: [],

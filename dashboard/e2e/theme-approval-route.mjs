@@ -7,6 +7,7 @@ import { inJack, moduleAddrKey, outJack } from '../src/lib/patchbay-address.ts'
 import { createEmptyPatch, renderPatchToml } from '../src/patchbay/patchbay-model.ts'
 import { patchbayPath } from '../src/routes/paths.ts'
 import { parseGraphqlRequest } from '../src/test-support/graphql-request.ts'
+import { toolCallsData, toolCallsRead } from '../src/test-support/tool-calls-graphql.ts'
 import { gqlDashboardGateData, gqlDashboardGateHitl, gqlDashboardGateResolvedItem } from '../src/test-support/gate-graphql.ts'
 import { resizeDashboard } from './theme-inspection.mjs'
 import { checkJudgeNames } from './theme-legibility.mjs'
@@ -101,35 +102,23 @@ export async function checkApprovalRoute({ page, origin, size, capture, choose, 
     })
     return route.fulfill({ response, json })
   })
-  await page.route(url => url.origin === origin && url.pathname === `/api/v1/keepers/${keeper}/tool-calls`, route => {
-    const ref = new URL(route.request().url()).searchParams.get('turn_ref')
-    if (!ref) return route.fallback()
-    assert.equal(new URL(route.request().url()).searchParams.get('projection'), 'patchbay')
-    callReads.push(ref)
-    if (ref === 'sample#5') return route.fulfill({ json: {
-      keeper, count: 1, health: 'ok',
-      window: { scope: 'turn', from: 1782522077, until: 1782522084, truncated: false, clock_reversed: false },
-      entries: [{ keeper, record_kind: 'tool_call', tool: 'reference_lookup', outcome: 'unsettled',
-        duration_ms: 4800, ts: 1782522082 }],
-    } })
-    if (ref === other.ref) return route.fulfill({ json: {
-      keeper, count: 0, entries: [], health: 'ok',
-      window: { scope: 'turn', from: other.opened, until: other.closed + 1, truncated: false, clock_reversed: false },
-    } })
-    const later = ref === follow.turnRef
-    return route.fulfill({ json: {
-      keeper, count: 1, health: 'ok',
-      window: { scope: 'turn', from: later ? follow.openedAt : 1782522102,
-        until: later ? follow.callsUntil : 1782522111, truncated: false, clock_reversed: false },
-      entries: [{ keeper, record_kind: 'tool_call', tool: later ? 'keeper_surface_post' : 'keeper_surface_read',
-        ts: later ? follow.openedAt + 2 : 1782522103, outcome: 'succeeded',
-        ...(later && { post_observation: { service: 'slack', has_receipt: true }, post_approval_ref: approvalRef }) }],
-    } })
-  })
+  const turnCalls = read => {
+    callReads.push(read.turnRef)
+    if (read.turnRef === 'sample#5') return toolCallsData(read, { from: 1782522077, until: 1782522084,
+      calls: [{ tool: 'reference_lookup', outcome: 'UNSETTLED', durationMs: 4800, ts: 1782522082 }] })
+    if (read.turnRef === other.ref) return toolCallsData(read, { from: other.opened, until: other.closed + 1 })
+    if (read.turnRef === follow.turnRef) return toolCallsData(read, { from: follow.openedAt, until: follow.callsUntil,
+      calls: [{ tool: 'keeper_surface_post', ts: follow.openedAt + 2, surfacePost: {
+        __typename: 'KeeperSurfacePostSent', service: 'SLACK', hasReceipt: true, approvalRef } }] })
+    return toolCallsData(read, { from: 1782522102, until: 1782522111,
+      calls: [{ tool: 'keeper_surface_read', ts: 1782522103 }] })
+  }
   await page.route(url => url.origin === origin && url.pathname === '/graphql', async route => {
     const req = route.request()
     const { op, vars } = parseGraphqlRequest(req.url(), { body: req.postData() }) ?? {}
     const answer = data => route.fulfill({ json: { data } })
+    const read = toolCallsRead(req.url(), { body: req.postData() })
+    if (read?.kind === 'turn' && read.keeper === keeper) return answer(turnCalls(read))
     if (op === 'KeeperForkParentAccessQuery') return answer(fork.access(vars))
     if (op === 'KeeperTurnCollaborationQuery') return answer(context.collaboration(vars))
     if (op === 'PatchbayRelayQuery') {

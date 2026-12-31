@@ -2,7 +2,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
-import { fetchKeeperToolCallsApi, fetchKeeperToolStatsApi } from './keeper-turn-evidence-api'
+import { toolCallsRead, toolCallsReply } from '../../test-support/tool-calls-graphql'
+import type { KeeperToolCallOutcome } from '../../__generated__/KeeperToolCallsRead_call.graphql'
+import { readKeeperToolCalls } from './keeper-tool-calls-read'
+import { fetchKeeperToolStatsApi } from './keeper-turn-evidence-api'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -11,38 +14,27 @@ afterEach(() => {
 
 it('shows the outcome the server judged and never reads an unknown one as success', async () => {
   authSession.value = makeSignedInSession({ role: 'admin' })
-  const entries = [
-    { outcome: 'deferred' }, { outcome: 'failed' }, { outcome: 'unsettled' }, { outcome: 'succeeded' },
-    { outcome: 'not-recorded' }, { outcome: null }, {},
-  ].map(fields => ({ ...fields, record_kind: 'tool_call', keeper: 'studio', tool: 'atlassian_getJiraIssue' }))
-  vi.stubGlobal('fetch', async () => Response.json({ keeper: 'studio', entries }))
-  const response = await fetchKeeperToolCallsApi('studio')
+  const outcomes = ['DEFERRED', 'FAILED', 'UNSETTLED', 'SUCCEEDED', 'MALFORMED', 'NOT_IN_THIS_BUILD'] as const
+  vi.stubGlobal('fetch', async (url: string) => toolCallsReply(toolCallsRead(url)!, {
+    calls: outcomes.map(outcome => ({ outcome: outcome as KeeperToolCallOutcome })),
+  }))
+  const response = await readKeeperToolCalls('studio', 50)
   if (!response.ok) throw Error(response.error.message)
   expect(response.value.entries.map(entry => recordedToolOutcomeTone(entry.outcome))).toEqual([
-    'warn', 'bad', 'warn', 'ok', 'bad', 'bad', 'bad',
+    'warn', 'bad', 'warn', 'ok', 'bad', 'bad',
   ])
 })
 
-it('preserves missing owner, kind and timing in a preview without relaxing workspace checks', async () => {
+it('keeps a measured zero apart from a duration nobody measured', async () => {
   authSession.value = makeSignedInSession({ role: 'admin' })
-  const entries = [
-    { tool: 'read', record_kind: 'other', ts: null, duration_ms: null },
-    { tool: 'read', keeper: 'studio', record_kind: 'tool_call', duration_ms: 0, ts: 0 },
-    { tool: 'read', keeper: 'studio', record_kind: 'tool_call', duration_ms: -3 },
-    { tool: 'read', keeper: 'studio', record_kind: 'lifecycle_event', duration_ms: 0.25 },
-  ]
-  vi.stubGlobal('fetch', async () => Response.json({ keeper: 'studio', entries }))
-  const response = await fetchKeeperToolCallsApi('studio')
+  vi.stubGlobal('fetch', async (url: string) => toolCallsReply(toolCallsRead(url)!, { calls: [
+    { durationMs: null }, { durationMs: 0 }, { durationMs: -3 }, { durationMs: 0.25, recordKind: 'LIFECYCLE_EVENT' },
+  ] }))
+  const response = await readKeeperToolCalls('studio', 50)
   if (!response.ok) throw Error(response.error.message)
-  expect(response.value.entries.map(r => [r.keeper, r.record_kind, r.duration_ms, r.ts])).toEqual([
-    [null, 'unknown', null, null],
-    ['studio', 'tool_call', 0, 0],
-    ['studio', 'tool_call', null, null],
-    ['studio', 'lifecycle_event', 0.25, null],
+  expect(response.value.entries.map(r => [r.record_kind, r.duration_ms])).toEqual([
+    ['tool_call', null], ['tool_call', 0], ['tool_call', null], ['lifecycle_event', 0.25],
   ])
-  expect((await fetchKeeperToolCallsApi('studio', 50, undefined, 'workspace')).ok).toBe(false)
-  vi.stubGlobal('fetch', async () => Response.json({ keeper: 'studio', entries: [{ keeper: 'other' }] }))
-  expect((await fetchKeeperToolCallsApi('studio')).ok).toBe(false)
 })
 
 it('does not invent the returned window or round fractional measurements into missing counters', async () => {

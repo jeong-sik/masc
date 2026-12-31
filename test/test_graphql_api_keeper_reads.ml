@@ -869,9 +869,8 @@ let test_gate_tool_events_filters_and_redacts_operator_detail () =
                 (String_util.contains_substring detail base_path))
             [ ("worker", worker); ("admin PAT", admin_pat) ]))
 
-(* Query.keeperCheckpoints, keeperPromptCaptures, keeperToolCalls and
-   keeperToolCallsByExecutionIds answer one Keeper's private records, as the GET
-   reads of the same records do. Those REST reads ask the caller's private-read
+(* Query.keeperCheckpoints, keeperPromptCaptures and the tool call reads
+   answer one Keeper's private records. They ask the caller's private-read
    right for that Keeper and no stronger capability, so these fields declare
    CanReadState and leave the Keeper to the resolver's read judge. A
    judge that refuses the Keeper refuses the read for an Admin and a Worker
@@ -882,6 +881,12 @@ let test_keeper_private_reads_declare_read_state_and_judge_the_keeper () =
   let queries keeper =
     [ ( "keeperToolCalls"
       , Printf.sprintf "{ keeperToolCalls(keeper: \"%s\") { count } }" keeper )
+    ; ( "keeperToolCallsBetween"
+      , Printf.sprintf "{ keeperToolCallsBetween(keeper: \"%s\", from: 1.0, until: 2.0) { truncated } }" keeper )
+    ; ( "keeperConnectorFailures"
+      , Printf.sprintf "{ keeperConnectorFailures(keeper: \"%s\", from: 1.0, until: 2.0) { truncated } }" keeper )
+    ; ( "keeperTurnToolCalls"
+      , Printf.sprintf "{ keeperTurnToolCalls(keeper: \"%s\", turnRef: \"trace#1\") { turnRef } }" keeper )
     ; ( "keeperToolCallsByExecutionIds"
       , Printf.sprintf
           "{ keeperToolCallsByExecutionIds(keeper: \"%s\", executionIds: \
@@ -1200,7 +1205,7 @@ let suites =
             `Quick test_keeper_late_approval_attempts_query
       ] )
   ; ( "keeperPrivateReads"
-    , [ test_case "four Keeper record reads declare CanReadState and are judged per Keeper"
+    , [ test_case "a Keeper's record reads declare CanReadState and are judged per Keeper"
             `Quick test_keeper_private_reads_declare_read_state_and_judge_the_keeper
       ; test_case "Worker reads four record views for an admitted Keeper"
             `Quick test_worker_reads_admitted_keeper_records

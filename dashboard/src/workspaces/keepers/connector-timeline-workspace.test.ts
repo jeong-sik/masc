@@ -24,6 +24,7 @@ import { chatFrame, chatResponse, runFinished, runStarted } from '../../test-sup
 import { makeExample } from '../../test-support/model-settings'
 import { renderInShell } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
+import { toolCallsRead, toolCallsReply, type ToolCallsRead } from '../../test-support/tool-calls-graphql'
 import { recentRange, timelinePreferenceKey } from './connector-timeline-preferences'
 import { toolText, turnText } from './connector-ask-followup'
 import { decodeSelections } from './connector-recorded-answers'
@@ -117,7 +118,7 @@ function network(options: {
   activity?: (url: URL) => Response | Promise<Response>
   catalog?: (url: URL) => Response | Promise<Response>
   patchbay?: () => Response | Promise<Response>
-  beforeRead?: (path: string, signal?: AbortSignal | null) => Promise<void>
+  beforeRead?: (path: string, signal: AbortSignal | null | undefined, calls: ToolCallsRead | null) => Promise<void>
 } = {}) {
   const calls: string[] = []
   const limits: number[] = []
@@ -127,7 +128,9 @@ function network(options: {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
     const { pathname } = url
-    if (options.beforeRead) await options.beforeRead(pathname, init?.signal ?? (input instanceof Request ? input.signal : null))
+    if (options.beforeRead) {
+      await options.beforeRead(pathname, init?.signal ?? (input instanceof Request ? input.signal : null), toolCallsRead(input, init))
+    }
     const provided = options.extra?.(url, init)
     if (provided) return provided
     const operation = url.searchParams.get('operationName')
@@ -162,32 +165,27 @@ function network(options: {
     if (isKeepersTurnsGqlUrl(rawUrl, init)) {
       return Response.json(makeKeepersTurnsGqlEnvelope({ keepers: [], observer_instance_id: instance.id }))
     }
-    const keeper = pathname.split('/').at(-2)
-    if (pathname.endsWith('/tool-calls')) {
-      calls.push(keeper ?? '')
-      limits.push(Number(url.searchParams.get('limit')))
+    const read = toolCallsRead(input, init)
+    if (read) {
+      calls.push(read.keeper)
+      limits.push(read.limit)
       if (options.hold) await options.hold
-      if (keeper === 'offline') return Response.json({ error: 'unavailable' }, { status: 503 })
-      const from = url.searchParams.get('from')
-      const until = url.searchParams.get('until')
-      if (from !== null && until !== null) {
+      if (read.keeper === 'offline') return Response.json({ error: 'unavailable' }, { status: 503 })
+      const shared = { tool: 'github_get_pr_info', executionId: 'shared', durationMs: 15, output: 'clipped preview' }
+      if (read.kind === 'between') {
         // A period read answers only the period's rows and says whether it cut any.
-        periods.push(`${keeper}:${from}-${until}`)
-        return Response.json({ keeper, health: 'ok', window: { truncated: false }, entries: [
-          { record_kind: 'tool_call', keeper, tool: 'github_get_pr_info', ts: Number(from) + 1,
-            execution_id: 'shared', outcome: 'succeeded', duration_ms: 15, output: 'clipped preview' },
-        ] })
+        periods.push(`${read.keeper}:${read.from}-${read.until}`)
+        return toolCallsReply(read, { calls: [{ ...shared, ts: read.from + 1 }] })
       }
-      return Response.json({
-        keeper, health: 'ok', entries: [
-          { record_kind: 'tool_call', keeper, tool: 'github_get_pr_info', ts: keeper === 'studio' ? 300 : 100,
-            input: options.githubInput, task_id: options.githubTask, execution_id: 'shared', outcome: 'succeeded', duration_ms: 15, output: 'clipped preview' },
-          { record_kind: 'tool_call', keeper, tool: 'notion_misc', ts: 200, outcome: 'failed', output: 'lookup error' },
-          { record_kind: 'tool_call', keeper, tool: 'notgithub_fake', ts: 201, outcome: 'succeeded', output: 'unrelated' },
-          ...(options.full ? Array.from({ length: 47 }, () => ({ keeper, record_kind: 'lifecycle_event' })) : []),
-        ],
-      })
+      if (read.kind === 'turn') return Response.json({ data: { keeperTurnToolCalls: null } })
+      return toolCallsReply(read, { calls: [
+        { ...shared, ts: read.keeper === 'studio' ? 300 : 100, input: options.githubInput, taskId: options.githubTask ?? null },
+        { tool: 'notion_misc', ts: 200, outcome: 'FAILED', output: 'lookup error' },
+        { tool: 'notgithub_fake', ts: 201, output: 'unrelated' },
+        ...(options.full ? Array.from({ length: 47 }, () => ({ recordKind: 'LIFECYCLE_EVENT' } as const)) : []),
+      ] })
     }
+    const keeper = pathname.split('/').at(-2)
     if (pathname.endsWith('/tool-result')) {
       originals.push(keeper ?? '')
       const content = JSON.stringify({ number: 1, title: keeper + ' revision' + (instance.id === 'one' ? '' : ' v2'), state: 'open' })
@@ -239,10 +237,10 @@ describe('Keeper workspace connector timeline', () => {
   }
 
   it('asks for the requested period of failed connector calls and opens the exact turn beyond that period', async () => {
-    const reads: string[] = []
+    const reads: object[] = []
     let start = 0
     let end = 0
-    network({ extra: url => {
+    network({ extra: (url, init) => {
       const { pathname, searchParams: params } = url
       if (pathname.endsWith('/activity-summary')) {
         if (!pathname.endsWith('/studio/activity-summary')) return summaryAnswer(url)
@@ -252,15 +250,12 @@ describe('Keeper workspace connector timeline', () => {
           truncated: true, ledger_from: 0, counted_from: start + 60, turns: [],
           attention: [{ kind: 'failed_calls', failure_class: null, calls: 1 }] })
       }
-      if (!pathname.endsWith('/tool-calls') || !(params.has('selection') || params.has('turn_ref'))) return
-      reads.push(pathname + url.search)
-      const call = { record_kind: 'tool_call', keeper: 'studio', tool: 'github_get_pr_info', ts: start,
-        trace_id: 'trace#studio', keeper_turn_id: 4, outcome: 'failed', duration_ms: 5004 }
-      const turn = params.has('turn_ref')
-      return Response.json({ keeper: 'studio', health: 'ok',
-        window: turn ? { scope: 'turn', from: start - 2, until: end, truncated: false, clock_reversed: false }
-          : { scope: 'connector_failures', from: start, until: end, truncated: false, ledger_from: 0 },
-        entries: turn ? [{ ...call, ts: start - 1, outcome: 'succeeded' }, call] : [call] })
+      const read = toolCallsRead(url, init)
+      if (read?.kind !== 'failures' && read?.kind !== 'turn') return
+      reads.push(read)
+      const call = { tool: 'github_get_pr_info', ts: start, turnRef: 'trace#studio#4', outcome: 'FAILED', durationMs: 5004 } as const
+      return read.kind === 'failures' ? toolCallsReply(read, { calls: [call] })
+        : toolCallsReply(read, { from: start - 2, until: end, calls: [{ ...call, ts: start - 1, outcome: 'SUCCEEDED' }, call] })
     } })
     resetRouterForTests(records)
     const view = render(html`<${route} />`)
@@ -268,21 +263,21 @@ describe('Keeper workspace connector timeline', () => {
     fireEvent.click(view.getByRole('button', { name: '요약' }))
     fireEvent.click(await view.findByRole('button', { name: 'studio 이 기간의 커넥터 실패' }))
     const show = await view.findByRole('button', { name: '같은 턴의 호출 보기' })
-    const query = `/api/v1/keepers/studio/tool-calls?limit=50&from=${start}&until=${end}&selection=connector_failures`
-    expect(reads).toEqual([query])
+    const failures = { kind: 'failures', keeper: 'studio', from: start, until: end }
+    expect(reads).toMatchObject([failures])
     fireEvent.click(show)
     await waitFor(() => expect(view.container.querySelector('.ct-turn-head')).not.toBeNull())
-    expect(reads).toEqual([query, '/api/v1/keepers/studio/tool-calls?limit=50&turn_ref=trace%23studio%234'])
+    expect(reads).toMatchObject([failures, { kind: 'turn', keeper: 'studio', turnRef: 'trace#studio#4' }])
     fireEvent.click(view.getByRole('button', { name: '기간의 실패 목록으로' }))
     await view.findByRole('button', { name: '같은 턴의 호출 보기' })
-    expect(reads.at(-1)).toBe(query)
+    expect(reads.at(-1)).toMatchObject(failures)
     fireEvent.click(view.getByRole('button', { name: /커넥터 실패 .*필터 해제/ }))
     await view.findByText('#1 · studio revision')
   })
 
-  it.each(['empty', 'mismatched', 'old-server', 'wrong-row', 'partial', 'unavailable'])(
+  it.each(['empty', 'partial', 'unavailable'])(
     'separates an empty failure period from an unconfirmed read (%s)', async mode => {
-      network({ extra: url => {
+      network({ extra: (url, init) => {
         const { pathname, searchParams: p } = url
         const from = Number(p.get('from'))
         const until = Number(p.get('until'))
@@ -290,13 +285,10 @@ describe('Keeper workspace connector timeline', () => {
           keeper: 'studio', from, until, calls: 1, calls_outside_turns: 1, truncated: true,
           ledger_from: 0, counted_from: from + 60, turns: [], attention: [],
         })
-        if (!p.has('selection')) return summaryAnswer(url)
+        const read = toolCallsRead(url, init)
+        if (read?.kind !== 'failures') return summaryAnswer(url)
         if (mode === 'unavailable') return Response.json({}, { status: 403 })
-        return Response.json({ keeper: 'studio', health: 'ok',
-          window: { from: mode === 'mismatched' ? from + 1 : from, until, truncated: false,
-            scope: mode === 'old-server' ? undefined : 'connector_failures', ledger_from: mode === 'partial' ? from + 1 : 0 },
-          entries: mode === 'wrong-row' ? [{ record_kind: 'tool_call', keeper: 'studio',
-            tool: 'github_get_pr_info', ts: from, outcome: 'succeeded', duration_ms: 1 }] : [] })
+        return toolCallsReply(read, { ledgerFrom: mode === 'partial' ? read.from + 1 : 0 })
       } })
       resetRouterForTests(records)
       const view = render(html`<${route} />`)
@@ -1987,20 +1979,19 @@ describe('Keeper workspace connector timeline', () => {
 
   it('requests only the linked turn, clears it on filter removal, and refuses an empty period', async () => {
     const turn = { kind: 'turn', keeper: 'studio', turnRef: 'trace#studio#4', from: 100.25, until: 160.5 } as const
-    const requested: string[] = []
-    const { calls } = network({ extra: url => {
-      if (!url.pathname.endsWith('/tool-calls') || !url.searchParams.has('turn_ref')) return
-      requested.push(url.pathname + url.search)
-      return Response.json({ keeper: 'studio', health: 'ok',
-        window: { scope: 'turn', from: turn.from, until: turn.until, truncated: false, clock_reversed: false }, entries: [
-          { record_kind: 'tool_call', keeper: 'studio', tool: 'github_get_pr_info', ts: 150,
-            execution_id: 'shared', outcome: 'succeeded', duration_ms: 15, output: 'clipped preview' },
-        ] })
+    const requested: object[] = []
+    const { calls } = network({ extra: (url, init) => {
+      const read = toolCallsRead(url, init)
+      if (read?.kind !== 'turn') return
+      requested.push(read)
+      return toolCallsReply(read, { from: turn.from, until: turn.until, calls: [
+        { tool: 'github_get_pr_info', ts: 150, executionId: 'shared', durationMs: 15, output: 'clipped preview' },
+      ] })
     } })
     resetRouterForTests(connectorTimelinePath(turn))
     const view = render(html`<${route} />`)
     await view.findByText('#1 · studio revision')
-    expect(requested).toEqual(['/api/v1/keepers/studio/tool-calls?limit=50&turn_ref=trace%23studio%234'])
+    expect(requested).toMatchObject([{ keeper: 'studio', turnRef: turn.turnRef, limit: 50 }])
     expect(calls).toEqual([])
     expect(view.getAllByRole('article').map(row => row.getAttribute('aria-label'))).toEqual(['studio · GitHub · PR 조회'])
     fireEvent.click(view.getByRole('button', { name: /이 턴 .*필터 해제/ }))
@@ -2011,25 +2002,22 @@ describe('Keeper workspace connector timeline', () => {
   })
 
   it.each([
-    { clock_reversed: true, truncated: false },
-    { clock_reversed: true, truncated: true },
-    { clock_reversed: false, truncated: true },
-    { clock_reversed: false, truncated: false },
-  ])('keeps the clock warning independent of pagination %o', async ({ clock_reversed, truncated }) => {
+    { clockReversed: true, truncated: false },
+    { clockReversed: true, truncated: true },
+    { clockReversed: false, truncated: true },
+    { clockReversed: false, truncated: false },
+  ])('keeps the clock warning independent of pagination %o', async ({ clockReversed, truncated }) => {
     const turn = { kind: 'turn', keeper: 'studio', turnRef: 'trace#5', from: 160, until: 160.00000000000003 } as const
-    const { calls } = network({ extra: url => {
-      if (url.searchParams.get('turn_ref') !== turn.turnRef) return
-      return Response.json({
-        keeper: turn.keeper, health: 'coverage_gap',
-        window: { scope: 'turn', from: turn.from, until: turn.until, truncated, clock_reversed },
-        entries: [],
-      })
+    const { calls } = network({ extra: (url, init) => {
+      const read = toolCallsRead(url, init)
+      if (read?.kind !== 'turn') return
+      return toolCallsReply(read, { health: 'coverage_gap', from: turn.from, until: turn.until, truncated, clockReversed })
     } })
     resetRouterForTests(connectorTimelinePath(turn))
     const view = render(html`<${route} />`)
     await view.findByText(/조회 실패 또는 일부 기록/)
     expect(view.getByText(/기록 공백/)).toBeTruthy()
-    expect(!!view.queryByText(/턴이 시작보다 이른 시각에 끝나/)).toBe(clock_reversed)
+    expect(!!view.queryByText(/턴이 시작보다 이른 시각에 끝나/)).toBe(clockReversed)
     expect(!!view.queryByRole('button', { name: /이전 호출/ })).toBe(truncated)
     fireEvent.click(view.getByRole('button', { name: /이 턴 .*필터 해제/ }))
     await waitFor(() => expect(calls).toContain('studio'))
@@ -2039,29 +2027,25 @@ describe('Keeper workspace connector timeline', () => {
   it('keeps the new turn when the previous turn between the same bounds arrives late', async () => {
     const target = { kind: 'turn', keeper: 'art', from: 130, until: 160.5 } as const
     const path = (turnRef: string) => connectorTimelinePath({ ...target, turnRef })
-    const answer = (tool: string, execution_id: string) => Response.json({
-      keeper: target.keeper, health: 'ok',
-      window: { scope: 'turn', from: target.from, until: target.until, truncated: false, clock_reversed: false },
-      entries: [{
-        record_kind: 'tool_call', keeper: target.keeper, ts: 150, duration_ms: 7,
-        outcome: 'succeeded', output: 'done', tool, execution_id,
-      }],
+    const answer = (read: ToolCallsRead, tool: string, executionId: string) => toolCallsReply(read, {
+      from: target.from, until: target.until, calls: [{ ts: 150, durationMs: 7, output: 'done', tool, executionId }],
     })
     const turns: string[] = []
-    let finish!: (response: Response) => void
-    const previous = new Promise<Response>(resolve => { finish = resolve })
-    network({ extra: url => {
-      if (url.pathname !== '/api/v1/keepers/art/tool-calls') return
-      const ref = url.searchParams.get('turn_ref') ?? ''
-      turns.push(ref)
-      return ref === 'trace#1' ? previous : answer('notion_misc', 'new')
+    let finish!: () => void
+    const previous = new Promise<void>(resolve => { finish = resolve })
+    network({ extra: (url, init) => {
+      const read = toolCallsRead(url, init)
+      if (read?.keeper !== target.keeper) return
+      turns.push(read.turnRef)
+      return read.turnRef === 'trace#1' ? previous.then(() => answer(read, 'github_get_pr_info', 'old'))
+        : answer(read, 'notion_misc', 'new')
     } })
     resetRouterForTests(path('trace#1'))
     const view = render(html`<${route} />`)
     await waitFor(() => expect(turns).toEqual(['trace#1']))
     act(() => resetRouterForTests(path('trace#2')))
     await view.findByRole('article', { name: 'art · Notion · misc' })
-    await act(async () => { finish(answer('github_get_pr_info', 'old')); await previous })
+    await act(async () => { finish(); await previous })
     expect(turns).toEqual(['trace#1', 'trace#2'])
     expect(view.getAllByRole('article').map(row => row.getAttribute('aria-label'))).toEqual(['art · Notion · misc'])
   })
@@ -3210,8 +3194,8 @@ describe('Keeper workspace connector timeline', () => {
     let release!: () => void
     const hold = new Promise<void>(resolve => { release = resolve })
     const blocked: AbortSignal[] = []
-    const { calls } = network({ roster, beforeRead: async (path, signal) => {
-      if (path.endsWith('/voice/tool-calls')) await hold
+    const { calls } = network({ roster, beforeRead: async (path, signal, read) => {
+      if (read?.keeper === 'voice') await hold
       if (path.endsWith('/tool-result') && !path.endsWith('/voice/tool-result') && signal) {
         blocked.push(signal)
         await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))

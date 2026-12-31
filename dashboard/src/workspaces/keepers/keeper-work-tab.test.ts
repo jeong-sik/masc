@@ -11,6 +11,7 @@ import { act, render, fireEvent, waitFor } from '@testing-library/react'
 import * as observer from '../../core/observer'
 import { authSession } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { toolCallsRead, toolCallsReply } from '../../test-support/tool-calls-graphql'
 import { shellToasts } from '../../shell/shell-state'
 import { decodeKeeperLinkedTasks } from './keeper-linked-tasks-api'
 import { decodeToolApprovalModes } from './keeper-tool-approval-modes'
@@ -126,9 +127,8 @@ describe('the Work tab', () => {
           },
         })
       }
-      if (url.includes('/tool-calls')) {
-        return json({ keeper: 'code-reviewer-sister', count: 1, health: 'ok', entries: [{ ts: 100, record_kind: 'tool_call', keeper: 'code-reviewer-sister', tool: 'rg', duration_ms: 18, outcome: 'succeeded', input: {}, output: {} }] })
-      }
+      const calls = toolCallsRead(url)
+      if (calls) return toolCallsReply(calls, { calls: [{ tool: 'rg', durationMs: 18, input: {}, output: '{}' }] })
       if (url.includes('/tool-stats')) {
         return json({ keeper: 'code-reviewer-sister', window_hours: 24, total_entries: 1, tools: [{ name: 'rg', call_count: 1, success_count: 1, failure_count: 0, avg_duration_ms: 18, p95_duration_ms: 18 }] })
       }
@@ -380,9 +380,9 @@ describe('the Work tab', () => {
         total_entries: Number(withRows), tools: withRows ? [{ name: 'retained-stat', call_count: 1 }] : [],
         projection_diagnostics: { cache_state: 'stale', stale_reason: 'cached observation' },
       })
-      if (url.includes('/tool-calls')) return Response.json({
-        health: 'coverage_gap', stale_reason: 'IO row was dropped', coverage_gaps: [{ stale_reason: 'IO row was dropped' }],
-        count: Number(withRows), entries: withRows ? [{ ts: 1, tool: 'retained-call', outcome: 'succeeded' }] : [],
+      const read = toolCallsRead(input)
+      if (read) return toolCallsReply(read, {
+        health: 'coverage_gap', staleReason: 'IO row was dropped', calls: withRows ? [{ ts: 1, tool: 'retained-call' }] : [],
       })
       return Response.json({}, { status: 404 })
     })
@@ -412,7 +412,8 @@ describe('the Work tab', () => {
           { name: 'read', call_count: 1, failure_count: 0 },
         ],
       })
-      return Response.json({ health: 'empty', entries: [], count: 0 })
+      const calls = toolCallsRead(input)
+      return calls ? toolCallsReply(calls, { health: 'empty' }) : Response.json({}, { status: 404 })
     })
     const view = render(html`<${KeeperWorkSandboxTab} keeperName="hermes" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const stats = view.getByRole('region', { name: '도구 호출 통계' })
@@ -430,7 +431,8 @@ describe('the Work tab', () => {
       if (url.includes('/tool-stats')) return Response.json({
         ...empty, total_entries: 0, tools: [], projection_diagnostics: { cache_state: 'stale', stale_reason: 'refresh interrupted' },
       })
-      if (url.includes('/tool-calls')) return Response.json({ ...empty, count: 0, entries: [] })
+      const calls = toolCallsRead(input)
+      if (calls) return toolCallsReply(calls, { health: 'empty', staleReason: 'no_entries' })
       return Response.json({}, { status: 404 })
     })
     const view = render(html`<${KeeperWorkSandboxTab} keeperName="hermes" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
@@ -446,7 +448,8 @@ describe('the Work tab', () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.includes('/tool-stats')) return Response.json({ ...history, window_hours: 24, total_entries: 1, tools: [{ name: 'rg', call_count: 1 }] })
-      if (url.includes('/tool-calls')) return Response.json({ ...history, count: 1, entries: [{ ts: 1, tool: 'rg' }] })
+      const calls = toolCallsRead(input)
+      if (calls) return toolCallsReply(calls, { calls: [{ ts: 1, tool: 'rg' }] })
       return Response.json({}, { status: 404 })
     })
     const view = render(html`<${KeeperWorkSandboxTab} keeperName="hermes" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)

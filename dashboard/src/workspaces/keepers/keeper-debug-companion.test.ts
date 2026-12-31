@@ -6,6 +6,7 @@ import { html } from '../../lib/html'
 import { render, fireEvent, waitFor, within } from '@testing-library/react'
 import { authSession } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { toolCallsRead, toolCallsReply } from '../../test-support/tool-calls-graphql'
 import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
 import { fetchKeeperProviderInputApi, fetchKeeperTurnRecordsApi } from './keeper-turn-evidence-api'
 import { buildContextFillSeries, KeeperDebugCompanion } from './keeper-debug-companion'
@@ -118,8 +119,11 @@ describe('the debug companion', () => {
     const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), window.location.href).pathname
       const endpoint = path.split('/').at(-1)
-      if (endpoint === 'turn-records' || endpoint === 'tool-calls' || endpoint === 'raw-traces') {
-        traceReads.push(endpoint)
+      const calls = toolCallsRead(input)
+      if (endpoint === 'turn-records' || endpoint === 'raw-traces') traceReads.push(endpoint)
+      if (calls) {
+        traceReads.push('tool calls')
+        return toolCallsReply(calls)
       }
       const body = path.endsWith('/chat/history/page')
         ? { messages: [], has_more: false, next_cursor: null }
@@ -139,7 +143,7 @@ describe('the debug companion', () => {
 
     fireEvent.keyDown(window, { key: '.', metaKey: true })
     expect(await view.findByRole('tab', { name: '실행 추적' })).toBeTruthy()
-    await waitFor(() => expect([...traceReads].sort()).toEqual(['raw-traces', 'tool-calls', 'turn-records']))
+    await waitFor(() => expect([...traceReads].sort()).toEqual(['raw-traces', 'tool calls', 'turn-records']))
 
     fireEvent.click(view.getByRole('button', { name: '닫기' }))
     expect(view.queryByRole('tab', { name: '실행 추적' })).toBeNull()
@@ -685,7 +689,7 @@ describe('the debug companion', () => {
       expect(Number(meter.getAttribute('aria-valuemax'))).toBe(100_000)
     })
     expect(requestedEndpoints).toContain(`/api/v1/keepers/${encodeURIComponent(keeper.name)}/turn-records?turn_ref=trace-c%231`)
-    expect(requestedEndpoints.some((u) => u.includes('/tool-calls') || u.includes('/raw-traces'))).toBe(false)
+    expect(requestedEndpoints.some((u) => toolCallsRead(u) !== null || u.includes('/raw-traces'))).toBe(false)
 
     // Closing and reopening via ⌘. opens the default Trace tab (not hijacked by stale focusTurn)
     fireEvent.click(chat.getByRole('button', { name: '닫기' }))
@@ -747,7 +751,8 @@ describe('the debug companion', () => {
           live_turn_in_progress: false, health: 'ok', entries: [],
         })
       }
-      if (url.pathname.endsWith('/tool-calls')) return json({ count: 0, entries: [] })
+      const calls = toolCallsRead(url)
+      if (calls) return toolCallsReply(calls)
       if (url.pathname.endsWith('/prompt-captures')) return json({ entries: [] })
       if (url.pathname.endsWith('/checkpoints')) {
         return json({ keeper: 'sangsu', trace_id: '', current_status: 'missing', current_error: null, current: null, history: [], history_errors: [] })

@@ -2,13 +2,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { toolCallsRead, toolCallsReply, type StubCalls } from '../../test-support/tool-calls-graphql'
 import { fetchKeeperToolResultApi } from './keeper-tool-result-read'
-import { fetchKeeperToolCallsApi } from './keeper-turn-evidence-api'
+import { readKeeperToolCalls } from './keeper-tool-calls-read'
 import { applyToolResultPage } from './tool-result-state'
 import { ok } from '../../lib/result'
 import { connectorCalls, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import type { KeeperToolCallsData, KeeperToolResultResponse } from './types'
-import { readConnectorCalls, timelinePageReader } from './connector-timeline-read'
+import type { TimelinePeriod } from './connector-call-window'
+import { readConnectorCalls, timelinePageReader, type KeeperCalls } from './connector-timeline-read'
 import { readPersonalCalls } from './connector-personal'
 
 const sources: TimelineSource[] = ['art', 'audio', 'design', 'voice', 'studio', 'print'].map(name => ({
@@ -23,7 +25,7 @@ function gate() {
 }
 
 function calls(keeper: string): KeeperToolCallsData {
-  return { keeper, entries: [], count: 0, health: 'ok', retained: null }
+  return { keeper, entries: [], count: 0, health: 'ok', stale_reason: null }
 }
 
 describe('Progressive connector reads', () => {
@@ -305,37 +307,65 @@ describe('Timeline original identity', () => {
     expect(response.ok).toBe(false)
   })
 
-  it('refuses a tail with a missing owner or unknown record kind in a combined history', async () => {
+  it('refuses calls the server answered for another Keeper', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
-    const row = { keeper: 'art', tool: 'notion_notion-search', record_kind: 'tool_call' }
-    for (const reply of [
-      { entries: [row] },
-      { keeper: 'art', entries: [{ ...row, keeper: undefined }] },
-      { keeper: 'art', entries: [{ ...row, record_kind: 'unknown' }] },
-      { keeper: 'art', entries: [{ ...row, keeper: 'studio' }] },
-    ]) {
-      vi.stubGlobal('fetch', async () => Response.json(reply))
-      expect((await fetchKeeperToolCallsApi('art', 50, undefined, 'workspace')).ok).toBe(false)
-    }
+    let keeper = 'studio'
+    vi.stubGlobal('fetch', async (url: string) =>
+      toolCallsReply({ ...toolCallsRead(url)!, keeper }, { calls: [{ tool: 'notion_notion-search' }] }))
+    expect((await readKeeperToolCalls('art', 50)).ok).toBe(false)
+    keeper = 'art'
+    expect(await readKeeperToolCalls('art', 50)).toMatchObject({ ok: true, value: { entries: [{ keeper: 'art' }] } })
   })
 
-  it('reads a period from the server and refuses a recent list in its place', async () => {
+  it('asks for exactly the calls it was told to and reads how complete they are', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
-    const row = { keeper: 'art', tool: 'notion_notion-search', record_kind: 'tool_call', ts: 150 }
-    const asked: string[] = []
-    let reply: Record<string, unknown> = { keeper: 'art', entries: [row], window: { truncated: true } }
-    vi.stubGlobal('fetch', async (url: string) => { asked.push(url); return Response.json(reply) })
-    const period = { from: 100, until: 200 }
-    const read = (name: string, limit?: number, signal?: AbortSignal, scope?: 'single' | 'workspace') =>
-      fetchKeeperToolCallsApi(name, limit, signal, scope, period)
-    const pages: { name: string; full?: boolean }[] = []
-    await readConnectorCalls(sources.slice(0, 1), 50, new AbortController().signal, page => pages.push(page), read)
-    expect(asked[0]).toContain('/api/v1/keepers/art/tool-calls?limit=50&from=100&until=200')
+    const asked: unknown[] = []
+    const answers: StubCalls = { calls: [{ tool: 'notion_notion-search', ts: 150 }], truncated: true, ledgerFrom: 120, clockReversed: true }
+    vi.stubGlobal('fetch', async (url: string) => {
+      const read = toolCallsRead(url)!
+      asked.push(read)
+      return toolCallsReply(read, read.kind === 'turn' ? { ...answers, from: 140, until: 160 } : answers)
+    })
+    const range = { from: 100, until: 200 }
+    const failures = { kind: 'failures', keeper: 'art', ...range } as const
+    const linked = { kind: 'turn', keeper: 'art', turnRef: 'trace#7', from: 140, until: 160 } as const
+    const pageOf = async (period?: TimelinePeriod) => {
+      const pages: KeeperCalls[] = []
+      await readConnectorCalls(sources.slice(0, 1), 50, new AbortController().signal, page => pages.push(page),
+        (name, limit, signal) => readKeeperToolCalls(name, limit, signal, period))
+      return pages
+    }
     // One row under the limit is still a cut period when the server says so.
-    expect(pages).toMatchObject([{ name: 'art', full: true }])
-    // A server that ignores the period answers its newest rows without a window.
-    reply = { keeper: 'art', entries: [row] }
-    expect((await fetchKeeperToolCallsApi('art', 50, undefined, 'workspace', period)).ok).toBe(false)
+    expect(await pageOf(range)).toMatchObject([{ name: 'art', full: true }])
+    expect(await pageOf(failures)).toMatchObject([{ name: 'art', full: true, warning: '기간 시작부터 보관된 기록이 없습니다.' }])
+    expect(await pageOf(linked)).toMatchObject([{ name: 'art', full: true, clockReversed: true }])
+    expect(await pageOf({ kind: 'failure-turn', keeper: 'art', turnRef: 'trace#7', back: failures }))
+      .toMatchObject([{ name: 'art', clockReversed: true }])
+    expect(await pageOf()).toMatchObject([{ name: 'art', full: false }])
+    expect(asked).toMatchObject([
+      { kind: 'between', ...range }, { kind: 'failures', ...range },
+      { kind: 'turn', turnRef: 'trace#7' }, { kind: 'turn', turnRef: 'trace#7' }, { kind: 'recent', limit: 50 },
+    ])
+    // A link that names other times than the log's is not this turn's.
+    expect((await readKeeperToolCalls('art', 50, undefined, { ...linked, until: 161 })).ok).toBe(false)
+  })
+
+  it('does not read an unfinished or missing turn as one without calls', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    vi.stubGlobal('fetch', async () => Response.json({ data: { keeperTurnToolCalls: null } }))
+    const turn = { kind: 'turn', keeper: 'art', turnRef: 'trace#8', from: 1, until: 2 } as const
+    expect((await readKeeperToolCalls('art', 50, undefined, turn)).ok).toBe(false)
+  })
+
+  it('tells a stored result from text that only looks like one', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const stored = { sha256: 'a'.repeat(64), bytes: 2048, mime: 'text/plain', preview: 'head' }
+    const text = JSON.stringify({ _blob: stored })
+    vi.stubGlobal('fetch', async (url: string) => toolCallsReply(toolCallsRead(url)!, {
+      calls: [{ output: text, storedOutput: stored }, { output: text }],
+    }))
+    const answer = await readKeeperToolCalls('art', 50)
+    expect(answer.ok && answer.value.entries.map(entry => entry.output)).toEqual([{ _blob: stored }, text])
   })
 
   it('releases list and result reads on the Dashboard GET timeout', async () => {
@@ -345,7 +375,7 @@ describe('Timeline original identity', () => {
       init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
     }))
     const ctrl = new AbortController()
-    const history = fetchKeeperToolCallsApi('art', 50, ctrl.signal, 'workspace')
+    const history = readKeeperToolCalls('art', 50, ctrl.signal)
     const result = timelinePageReader(ctrl.signal).read('art', 'x', 16384, ctrl.signal)
     await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS + 1)
     expect(await history).toMatchObject({ ok: false, error: { kind: 'timeout' } })

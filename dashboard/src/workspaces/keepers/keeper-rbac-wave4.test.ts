@@ -30,6 +30,7 @@ import { resetShellStateForTests } from '../../shell/shell-state'
 import { TopBar } from '../../shell/top-bar'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
+import { toolCallsRead, toolCallsReply } from '../../test-support/tool-calls-graphql'
 import {
   canAccessKeeperChat,
   canAccessKeeperPrivateContent,
@@ -169,9 +170,8 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
         if (isKeeperMemoryFactsGqlUrl(url)) return jsonResponse(keeperMemoryFactsFromLegacy({}, 'k-alpha'))
         if (isKeeperMemoryJournalGqlUrl(url)) return jsonResponse(keeperMemoryJournalFromLegacy({ entries: [] }, 'k-alpha'))
         if (isKeeperMemoryInternalsGqlUrl(url)) return jsonResponse(keeperMemoryInternalsFromLegacy({}, 'k-alpha'))
-        if (url.includes('/tool-calls')) {
-          return jsonResponse({ keeper: 'k-alpha', calls: [], has_more: false })
-        }
+        const calls = toolCallsRead(url)
+        if (calls) return toolCallsReply(calls)
         if (url.includes('/raw-traces')) {
           return jsonResponse({ keeper: 'k-alpha', files: [] })
         }
@@ -237,7 +237,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
       } else {
         expect(calledUrls.some((u) => u.includes('/turn-records'))).toBe(expectDebugTokenFetches)
         expect(calledUrls.some((u) => u.includes('/raw-traces'))).toBe(expectDebugAdminFetches)
-        expect(calledUrls.some((u) => u.includes('/tool-calls'))).toBe(expectDebugAdminFetches)
+        expect(calledUrls.some((u) => toolCallsRead(u) !== null)).toBe(expectDebugAdminFetches)
       }
     },
   )
@@ -827,9 +827,10 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
         turnRecordsFetches += 1
         return jsonResponse({ keeper: 'k-alpha', records: [] })
       }
-      if (url.includes('/tool-calls')) {
+      const calls = toolCallsRead(url)
+      if (calls) {
         toolCallsFetches += 1
-        return jsonResponse({ keeper: 'k-alpha', calls: [], has_more: false })
+        return toolCallsReply(calls)
       }
       if (url.includes('/raw-traces')) {
         rawTracesFetches += 1

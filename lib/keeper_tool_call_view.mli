@@ -1,10 +1,8 @@
 (** One Keeper's tool-call log, as a typed value.
 
-    The log stores one JSON row per call. [GET /api/v1/keepers/:name/tool-calls]
-    answers those rows as they are, and the dashboard reads every key of them.
-    This module reads the keys a client needs for one call and refuses a row
-    whose keys it cannot read, so [Query.keeperToolCalls] answers typed
-    fields and no JSON of the log's own shape.
+    The log stores one JSON row per call. This module reads the keys a client
+    needs for one call and refuses a row whose keys it cannot read, so GraphQL
+    answers typed fields and no JSON of the log's own shape.
 
     The row's result is {!Tool_result.recorded_call_outcome}: the record's
     execution disposition when it has one, its wire outcome otherwise. A
@@ -77,6 +75,17 @@ type row =
   ; input_fingerprint : string option
         (** The ledger's digest of the call's input. Two calls with the same
             tool and digest sent the same input. *)
+  ; task_id : string option  (** The Task the turn held when it made the call. *)
+  ; model : string option
+  ; stored_output : Tool_output.artifact_ref option
+        (** The stored result [output] stands for, when the row holds a
+            reference in place of the text. [output] is then the reference as
+            JSON text. A result whose own text looks like a reference has
+            [None]. *)
+  ; has_mcp_view : bool
+        (** The tool's own view of this result can be read from its execution. *)
+  ; surface_post : Keeper_surface_post_record.t option
+        (** What the row says of the message a [keeper_surface_post] sent. *)
   }
 
 val row_of_json : Yojson.Safe.t -> (row, string) result
@@ -102,12 +111,11 @@ val source_status :
   -> masc_root:string
   -> keeper_name:string
   -> now:float
-  -> Yojson.Safe.t list
+  -> row list
   -> source_status
 (** How current the tool-call source is for [keeper_name], from the rows just
-    read. The REST route and GraphQL both answer it from here. With [period]
-    [(from, until)] the rows are that period's, and only coverage gaps logged
-    in [[from, until)] (or with no timestamp) count. *)
+    read. With [period] [(from, until)] the rows are that period's, and only
+    coverage gaps logged in [[from, until)] (or with no timestamp) count. *)
 
 type error =
   | Store_unavailable of string
@@ -119,6 +127,10 @@ type error =
   | Invalid_request of string
 
 val error_message : error -> string
+
+val rows_of_entries : Yojson.Safe.t list -> (row list, error) result
+(** Read the rows an index answered, with each tool's definition file looked
+    up. One unreadable row is [Row_unreadable]. *)
 
 type page =
   { keeper : string

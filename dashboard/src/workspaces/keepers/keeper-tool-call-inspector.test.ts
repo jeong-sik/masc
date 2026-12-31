@@ -37,16 +37,16 @@ describe('the tool call inspector', () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     const preview: KeeperToolCallEntry = {
-      ts: null, record_kind: 'unknown', keeper: null, tool: 'read', duration_ms: null,
-      outcome: 'succeeded', execution_id: 'unverified-id', input: null, output: 'preview',
+      ts: 100, record_kind: 'tool_call', keeper: 'studio', tool: 'read', duration_ms: null,
+      outcome: 'succeeded', input: null, output: 'preview',
     }
     const inspector = (entry: KeeperToolCallEntry) => html`<${KeeperToolCallInspector} keeperName="studio" ownership=${{ kind: 'operator' }} entry=${entry} />`
     const view = render(inspector(preview))
     const meta = () => view.getByTestId('tool-call-inspector-meta').textContent
-    for (const label of ['미측정', '종류 미확인', '출처 미확인', '시각 미보고']) expect(meta()).toContain(label)
+    expect(meta()).toContain('미측정')
     expect(meta()).not.toContain('0ms')
     expect(fetch).not.toHaveBeenCalled()
-    const measured: KeeperToolCallEntry = { ...preview, ts: 100, keeper: 'studio', record_kind: 'tool_call', execution_id: undefined, duration_ms: 0 }
+    const measured: KeeperToolCallEntry = { ...preview, duration_ms: 0 }
     view.rerender(inspector(measured))
     expect(meta()).toContain('0ms')
     expect(meta()).not.toContain('미측정')

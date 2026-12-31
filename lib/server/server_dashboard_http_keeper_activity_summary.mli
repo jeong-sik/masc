@@ -2,8 +2,8 @@
     one Keeper's tool calls in [[from, until)], counted
     (RFC a-window-summary-starts-from-counted-facts §3.3).
 
-    The route sits under the Keeper routes, so it is read with the same
-    permission as [/tool-calls]. *)
+    The route sits under the Keeper routes, so it is read with the permission
+    of a Keeper's private records. *)
 
 val handle_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit

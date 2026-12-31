@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
+import { toolCallsData, toolCallsRead } from '../src/test-support/tool-calls-graphql.ts'
 import { keeperMemoryInternalsFromLegacy, KEEPER_MEMORY_INTERNALS_GQL_OP } from '../src/test-support/keeper-memory-graphql.ts'
 
 const keeper = 'dawn'
@@ -25,7 +26,6 @@ const reads = new Map([
   ['checkpoints', inventory],
   ['prompt-captures', { ...empty, schema: 'masc.prompt-capture-index.v1' }],
   ['raw-traces', { turns: [] }],
-  ['tool-calls', empty],
   ['turn-records', {
     ...empty, source: 'turn_record', producer: 'keeper_agent_run.run_turn|keeper_turn_record_writer',
     durable_store: `.masc/keepers/${keeper}/turn-records`,
@@ -53,6 +53,8 @@ export async function inspectCheckpointCleanup(page, mobile, capture) {
     const request = route.request()
     const url = new URL(request.url())
     if (url.pathname === '/graphql') {
+      const calls = toolCallsRead(request.url(), { body: request.postData() })
+      if (calls) return route.fulfill({ json: { data: toolCallsData(calls) } })
       if (graphqlOperation(request.url(), { body: request.postData() }) !== KEEPER_MEMORY_INTERNALS_GQL_OP) {
         return route.fallback()
       }

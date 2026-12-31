@@ -24,7 +24,7 @@ import { identityConnectionsFailure, loadKeeperIdentityConnections, readKeeperId
 import { nextAccount } from './keeper-model-words'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import type { KeeperListing } from './keeper-roster-read'
-import { fetchKeeperToolCallsApi } from './keeper-turn-evidence-api'
+import { readKeeperToolCalls } from './keeper-tool-calls-read'
 import type { KeeperRosterItem } from './types'
 import { ConnectorOAuthSummary } from '../settings/connector-oauth-summary'
 
@@ -370,8 +370,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     const reader = timelinePageReader(ctrl.signal)
     const period = read.period
     const readCalls = period
-      ? (name: string, limit?: number, signal?: AbortSignal, scope?: 'single' | 'workspace') =>
-        fetchKeeperToolCallsApi(name, limit, signal, scope, period)
+      ? (name: string, limit: number, signal?: AbortSignal) => readKeeperToolCalls(name, limit, signal, period)
       : undefined
     void readConnectorCalls(sources, read.limit, ctrl.signal, page => {
       if (ctrl.signal.aborted) return

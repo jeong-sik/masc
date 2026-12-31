@@ -14,6 +14,7 @@ import { passageEvidence } from '../../patchbay/passage-evidence'
 import { connectorTimelinePath, inboxItemPath } from '../../routes/paths'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
+import { toolCallsRead, toolCallsReply, type StubCall } from '../../test-support/tool-calls-graphql'
 import { waitBreakdown } from '../../components/patchbay/patchbay-wait'
 import { blankRackSnapshot, container, makeMockTransport, mountListening, mountRack, patchbayChanged, setUpRack } from './patchbay-rack.test-fixture'
 
@@ -498,33 +499,29 @@ describe('following a saved Keeper input to its own turn', () => {
     expect(trail.querySelector('[data-ack]')).toBeNull()
   })
 
-  it('keeps unreported post times out of the chronology and decision interval', async () => {
+  it('keeps a post nobody timed apart from one that took no time', async () => {
     const proof = '4'.repeat(64)
     const approval = { kind: 'decided', id: 'time', at, tool: 'keeper_surface_post', decision: 'approve',
       source: 'auto_judge', continuation: null, approvalRef: proof } as const
-    const common = { keeper, record_kind: 'tool_call', outcome: 'succeeded' }
-    const entries = [
-      { ...common, tool: approval.tool, ts: null, duration_ms: null,
-        post_observation: { service: 'slack', has_receipt: true }, post_approval_ref: proof },
-      { ...common, tool: 'measured', ts: at + 3, duration_ms: 0 },
-    ]
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
-      keeper, health: 'ok', entries, count: entries.length,
-      window: { scope: 'turn', from: attempt.start, until: attempt.until, truncated: false, clock_reversed: false },
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (input, init) => toolCallsReply(toolCallsRead(input, init)!, {
+      from: attempt.start, until: attempt.until, calls: [
+        { tool: 'measured', ts: at + 3, durationMs: 0 },
+        { tool: approval.tool, ts: at + 4, surfacePost: {
+          __typename: 'KeeperSurfacePostSent', service: 'SLACK', hasReceipt: true, approvalRef: proof } },
+      ],
     }))
     const calls = await passageEvidence.calls(keeper, attempt, new AbortController().signal)
-    expect(calls?.entries.map(call => [call.at, call.durationMs])).toEqual([[null, undefined], [at + 3, 0]])
+    expect(calls?.entries.map(call => [call.at, call.durationMs])).toEqual([[at + 3, 0], [at + 4, undefined]])
     const gate = { rows: [approval], partial: false, queueRead: true, windowMinutes: 10 }
     const turn = { ref: attempt.ref, start: attempt.start, closed: attempt }
     const view = render(html`<${TurnEvents} gate=${gate} calls=${calls} turn=${turn}
       keeper=${keeper} read=${passageEvidence} selected=${null} onSelect=${vi.fn()} />`)
     const events = within(view.getByRole('list', { name: '승인과 도구의 시간순 기록' })).getAllByRole('listitem')
-    expect(events.at(-1)?.querySelector('time')).toBeNull()
-    expect(events.at(-1)?.textContent).toContain('시각 미보고')
-    expect(events.at(-1)?.textContent).toContain('미측정')
+    expect(events.find(event => event.textContent?.includes(approval.tool)
+      && event.textContent.includes('도구 결과'))?.textContent).toContain('미측정')
     expect(events.find(event => event.textContent?.includes('measured'))?.textContent).toContain('성공 · 0초')
     const trail = view.getByRole('region', { name: '승인별 실행과 발신' })
-    expect(trail.textContent).toContain('판정 후 결과까지 시각 미보고')
+    expect(trail.textContent).toContain('판정 후 결과까지 4초')
     expect(trail.textContent).toContain('Slack 접수 확인')
   })
 
@@ -532,19 +529,17 @@ describe('following a saved Keeper input to its own turn', () => {
     const proof = '2'.repeat(64)
     const row = { kind: 'decided', id: 'approval', at, tool: 'keeper_surface_post', decision: 'approve',
       source: 'auto_judge', continuation: null, approvalRef: proof } as const
-    const entry = { keeper, record_kind: 'tool_call', tool: row.tool, ts: at + 1, outcome: 'succeeded',
-      input: { text: 'private content' }, output: '{"status":"posted","message_id":"private-id"}',
-      post_observation: { service: 'slack', has_receipt: true }, post_approval_ref: proof }
-    const entries = [
-      entry,
-      { ...entry, post_approval_ref: undefined },
-      { ...entry, outcome: 'failed', post_failure_effect: 'proven_post_effect' },
-      { ...entry, post_observation: undefined },
-      { ...entry, tool: 'other' },
-    ]
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
-      keeper, health: 'ok', entries, count: entries.length,
-      window: { scope: 'turn', from: attempt.start, until: attempt.until, truncated: false, clock_reversed: false },
+    const sent = { __typename: 'KeeperSurfacePostSent', service: 'SLACK', hasReceipt: true, approvalRef: proof } as const
+    const entry: StubCall = { tool: row.tool, ts: at + 1, input: { text: 'private content' },
+      output: '{"status":"posted","message_id":"private-id"}', surfacePost: sent }
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (input, init) => toolCallsReply(toolCallsRead(input, init)!, {
+      from: attempt.start, until: attempt.until, calls: [
+        entry,
+        { ...entry, surfacePost: { ...sent, approvalRef: null } },
+        { ...entry, outcome: 'FAILED', surfacePost: { __typename: 'KeeperSurfacePostFailed', effect: 'PROVEN_POST_EFFECT' } },
+        { ...entry, surfacePost: null },
+        { ...entry, tool: 'other', surfacePost: null },
+      ],
     }))
     const result = await passageEvidence.calls(keeper, attempt, new AbortController().signal)
     expect(result?.entries.map(call => call.post?.kind))
@@ -607,13 +602,11 @@ describe('following a saved Keeper input to its own turn', () => {
               { ...decision, approvalId: 'unbound', turnRef: null, heldTool: 'hidden_unknown' }] },
         } })
       }
-      const url = new URL(String(input), 'http://dashboard.test')
-      if (url.pathname.endsWith('/keepers/imp/tool-calls')) {
-        calls.push(url.searchParams.get('turn_ref') ?? '')
-        return Response.json({ keeper, health: 'ok', count: 1,
-          window: { scope: 'turn', from: attempt.start, until: attempt.until, truncated: false, clock_reversed: false },
-          entries: [{ keeper, record_kind: 'tool_call', tool: 'read_thread', outcome: 'succeeded', ts: at + 4,
-            input: 'private-input', output: 'private-output' }] })
+      const read = toolCallsRead(input, init)
+      if (read?.keeper === keeper) {
+        calls.push(read.turnRef)
+        return toolCallsReply(read, { from: attempt.start, until: attempt.until,
+          calls: [{ tool: 'read_thread', ts: at + 4, input: 'private-input', output: 'private-output' }] })
       }
       return new Response('{}', { status: 503 })
     })

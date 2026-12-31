@@ -3877,6 +3877,29 @@ type KeeperSandboxUnavailable {
   message: String!
 }
 
+union KeeperSurfacePost = KeeperSurfacePostFailed | KeeperSurfacePostSent
+
+type KeeperSurfacePostFailed {
+  effect: KeeperSurfacePostFailureEffect!
+}
+
+enum KeeperSurfacePostFailureEffect {
+  PROVEN_PRE_EFFECT
+  PROVEN_POST_EFFECT
+  EFFECT_OUTCOME_UNKNOWN
+}
+
+type KeeperSurfacePostSent {
+  service: KeeperSurfacePostService!
+  hasReceipt: Boolean!
+  approvalRef: String
+}
+
+enum KeeperSurfacePostService {
+  SLACK
+  DISCORD
+}
+
 type KeeperToolApproval implements Node {
   id: ID!
   approvalId: String!
@@ -3927,6 +3950,14 @@ type KeeperToolCall {
   resultBytes: Int
   truncatedTo: Int
   fileTarget: KeeperToolCallFileTarget
+  recordKind: KeeperToolCallRecordKind!
+  turnRef: String
+  inputFingerprint: String
+  taskId: String
+  model: String
+  storedOutput: KeeperToolCallStoredOutput
+  hasMcpView: Boolean!
+  surfacePost: KeeperSurfacePost
 }
 
 type KeeperToolCallFileTarget {
@@ -3945,6 +3976,29 @@ enum KeeperToolCallOutcome {
   FAILED
   UNSETTLED
   MALFORMED
+}
+
+enum KeeperToolCallRecordKind {
+  TOOL_CALL
+  LIFECYCLE_EVENT
+}
+
+type KeeperToolCallStoredOutput {
+  sha256: String!
+  bytes: Int!
+  mime: String!
+  preview: String!
+}
+
+type KeeperToolCallWindow {
+  keeper: String!
+  from: Float!
+  until: Float!
+  truncated: Boolean!
+  ledgerFrom: Float
+  health: String!
+  staleReason: String
+  calls: [KeeperToolCall!]!
 }
 
 type KeeperToolCalls {
@@ -4291,6 +4345,12 @@ type KeeperTurnSubject {
 type KeeperTurnTaskCause {
   taskId: String!
   task: Task
+}
+
+type KeeperTurnToolCalls {
+  turnRef: String!
+  clockReversed: Boolean!
+  window: KeeperToolCallWindow!
 }
 
 type KeeperTurnToolCohort {
@@ -6891,6 +6951,9 @@ type Query {
   keeperWaitingInventory(keeper: String!): KeeperWaitingInventory!
   keeperToolStats(keeper: String!, windowHours: Int): KeeperToolStats!
   keeperToolCalls(keeper: String!, limit: Int): KeeperToolCalls!
+  keeperToolCallsBetween(from: Float!, keeper: String!, limit: Int, until: Float!): KeeperToolCallWindow!
+  keeperConnectorFailures(from: Float!, keeper: String!, limit: Int, until: Float!): KeeperToolCallWindow!
+  keeperTurnToolCalls(keeper: String!, limit: Int, turnRef: String!): KeeperTurnToolCalls
   keeperToolCallsByExecutionIds(executionIds: [String!]!, keeper: String!): [KeeperToolCall!]!
   keeperFailedTurns(keepers: [String!]!): KeeperFailedTurns!
   keeperTurnRecords(keeper: String!, limit: Int): KeeperTurnRecords!

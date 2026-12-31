@@ -21,7 +21,7 @@ type outcome =
       (** A successful invocation says nothing about completion of the
           delegated work. Only a validated receipt supplies a lookup key. *)
   | Posted_call of
-      { post : Keeper_surface_post.posted
+      { post : Keeper_surface_post_record.posted
       ; recorded_at : string option
       }
       (** A connector reported a post. Keep the service and whether it

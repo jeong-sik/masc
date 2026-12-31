@@ -25,6 +25,7 @@ import { authSession } from '../../core/auth'
 import { canFetchPortraitForSession } from '../../lib/portrait-cache'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-screen'
+import { toolCallsRead } from '../../test-support/tool-calls-graphql'
 import { navigate } from '../../routes/router'
 import { fetchKeeperSandbox } from '../../api/sandboxes-relay'
 import { runQueuedChatOperationNext } from './chat-queue-api'
@@ -111,8 +112,9 @@ describe('what each account may do with a Keeper', () => {
       expect(urls.some((u) => isKeeperSandboxGqlUrl(u, 'alice-personal'))).toBe(true)
       expect(work.getByRole('region', { name: /이 Keeper의 도구 호출/ }).textContent).toContain('0건')
     })
-    expect(paths.some((p) => p.includes('/memory-') || p.includes('/chat/') || p.includes('/prompt-') || p.includes('/tool-calls') || p.includes('/tool-stats') || p.includes('/operator-note'))).toBe(false)
-    expect(urls.some((u) => isKeeperMemoryFactsGqlUrl(u) || isKeeperMemoryJournalGqlUrl(u) || isKeeperMemoryInternalsGqlUrl(u))).toBe(false)
+    expect(paths.some((p) => p.includes('/memory-') || p.includes('/chat/') || p.includes('/prompt-') || p.includes('/tool-stats') || p.includes('/operator-note'))).toBe(false)
+    expect(urls.some((u) => isKeeperMemoryFactsGqlUrl(u) || isKeeperMemoryJournalGqlUrl(u) || isKeeperMemoryInternalsGqlUrl(u)
+      || toolCallsRead(u) !== null)).toBe(false)
     work.unmount()
 
     // 6. Header -> Admin CAN trigger Emergency Shutdown on Person Keeper, CANNOT Boot/Pause/Delete
@@ -346,7 +348,7 @@ describe('what each account may do with a Keeper', () => {
 
     const workView = await act(async () => render(html`<${KeeperWorkSandboxTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`))
     expect(workView.getByTestId('keeper-tool-calls-admin-locked')).toBeTruthy()
-    expect(seenUrls.some((u) => u.includes('/tool-calls'))).toBe(false)
+    expect(seenUrls.some((u) => toolCallsRead(u) !== null)).toBe(false)
     workView.unmount()
 
     // CanAdmin chat helpers reject before fetch() for Worker

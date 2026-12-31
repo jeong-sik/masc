@@ -160,8 +160,6 @@ let handle_keeper_get_subroutes state req request reqd =
     Tool_calls.handle_stats_get state req reqd name
   | Some Route.(Keeper (Tool_result, keeper)) ->
     Tool_calls.handle_result_get state req reqd keeper
-  | Some Route.(Keeper (Tool_calls, name)) ->
-    Tool_calls.handle_calls_get state req reqd name
   | Some Route.(Keeper (Activity_summary, name)) ->
     Server_dashboard_http_keeper_activity_summary.handle_get state req reqd name
   | Some Route.(Keeper (Waiting_inventory, name)) -> (

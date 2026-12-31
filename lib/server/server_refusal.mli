@@ -253,11 +253,6 @@ module Code : sig
 
   type keeper_read =
     | Tool_call_store_unavailable
-    | Tool_call_not_found
-    | Tool_call_ambiguous
-    | Invalid_execution_id
-    | Invalid_execution_query
-    | Invalid_execution_ids
     | Turn_record_unavailable
     | Turn_record_not_found
     | Invalid_turn_ref

@@ -303,7 +303,7 @@ let format_own_recent_actions_turn ~limit ~current_task_id (turn : Keeper_own_re
     | Posted_call { post; recorded_at }, (Arguments _ | Artifact_reference | Unstated_input) ->
       let observation =
         `Assoc
-          [ "service", `String post.service
+          [ "service", `String (Keeper_surface_post_record.service_label post.service)
           ; "has_receipt", `Bool post.has_receipt
           ; "recorded_at", Json_encode.string_opt recorded_at
           ]

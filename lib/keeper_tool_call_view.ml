@@ -72,6 +72,11 @@ type row =
   ; record_kind : Keeper_tool_call_row.record_kind
   ; turn_ref : Ids.Turn_ref.t option
   ; input_fingerprint : string option
+  ; task_id : string option
+  ; model : string option
+  ; stored_output : Tool_output.artifact_ref option
+  ; has_mcp_view : bool
+  ; surface_post : Keeper_surface_post_record.t option
   }
 
 (* A key that is absent and a key that is null say the same thing. *)
@@ -157,6 +162,24 @@ let file_target_field json =
   | Some _ -> wrong_type "file_target" "an object"
 ;;
 
+let stored_output_of_json json =
+  match member "output" json with
+  | None -> Ok None
+  | Some value ->
+    (match Tool_output.normalized_artifact_ref_of_json value with
+     | Tool_output.Not_normalized_artifact_ref -> Ok None
+     | Tool_output.Decoded_normalized_artifact_ref reference -> Ok (Some reference)
+     | Tool_output.Invalid_normalized_artifact_ref { detail } ->
+       Error (Printf.sprintf "output: %s" detail))
+;;
+
+let has_mcp_view_of_json json =
+  match member "has_mcp_view" json with
+  | None -> Ok false
+  | Some (`Bool shown) -> Ok shown
+  | Some _ -> wrong_type "has_mcp_view" "a boolean"
+;;
+
 let row_of_json json =
   match json with
   | `Assoc _ ->
@@ -180,6 +203,10 @@ let row_of_json json =
     let* trace_id = string_opt "trace_id" json in
     let* keeper_turn_id = int_opt "keeper_turn_id" json in
     let* input_fingerprint = string_opt "input_fingerprint" json in
+    let* task_id = string_opt "task_id" json in
+    let* model = string_opt "model" json in
+    let* stored_output = stored_output_of_json json in
+    let* has_mcp_view = has_mcp_view_of_json json in
     let turn_ref = Keeper_tool_call_log_context.turn_ref_of_ids ~trace_id ~keeper_turn_id in
     let input_json =
       match member "input" json with
@@ -213,6 +240,11 @@ let row_of_json json =
       ; record_kind
       ; turn_ref
       ; input_fingerprint
+      ; task_id
+      ; model
+      ; stored_output
+      ; has_mcp_view
+      ; surface_post = Keeper_surface_post_record.of_row json
       }
   | _ -> Error "a tool call row must be a JSON object"
 ;;
@@ -255,18 +287,13 @@ let verify_io ~masc_root ~keeper_name requests =
     Execution_map.find_opt proof.execution_id seen = Some (Some (proof.trace_id, proof.recorded_at))
 ;;
 
-let source_status ?period ~masc_root ~keeper_name ~now entries =
+let source_status ?period ~masc_root ~keeper_name ~now rows =
   let latest_ts =
     List.fold_left
-      (fun acc json ->
-        match Safe_ops.json_float_opt "ts" json with
-        | Some ts ->
-          (match acc with
-           | Some existing when existing >= ts -> acc
-           | Some _ | None -> Some ts)
-        | None -> acc)
+      (fun latest (row : row) ->
+        Some (Option.fold ~none:row.ts ~some:(Float.max row.ts) latest))
       None
-      entries
+      rows
   in
   let latest_age_s =
     match latest_ts with
@@ -314,8 +341,9 @@ let row_refusal json detail =
 
 let rows_of_entries entries =
   List.fold_left
-    (fun acc json ->
+    (fun acc entry ->
       let* rows = acc in
+      let json = Keeper_tool_definition_source.annotate_row entry in
       match row_of_json json with
       | Ok row -> Ok (row :: rows)
       | Error detail -> Error (row_refusal json detail))
@@ -328,14 +356,13 @@ let read_page ~config ~keeper_name ~limit =
   match Keeper_tool_call_log.read_recent ~keeper_name ~n:limit () with
   | Error (Keeper_tool_call_log.Index_unavailable detail) -> Error (Store_unavailable detail)
   | Ok raw ->
-    let entries = List.map Keeper_tool_definition_source.annotate_row raw in
-    let* rows = rows_of_entries entries in
+    let* rows = rows_of_entries raw in
     let status =
       source_status
         ~masc_root:(Workspace.masc_dir config)
         ~keeper_name
         ~now:(Time_compat.now ())
-        entries
+        rows
     in
     Ok { keeper = keeper_name; count = List.length rows; status; rows }
 ;;
@@ -352,7 +379,7 @@ let read_between ~keeper_name ~from ~until ~limit =
     match Keeper_tool_call_log.read_between ~keeper_name ~from ~until ~limit () with
     | Error (Keeper_tool_call_log.Index_unavailable detail) -> Error (Store_unavailable detail)
     | Ok { Keeper_tool_call_index.entries; truncated; ledger_from } ->
-      let* entries = rows_of_entries (List.map Keeper_tool_definition_source.annotate_row entries) in
+      let* entries = rows_of_entries entries in
       Ok { entries; truncated; ledger_from }
 ;;
 
@@ -391,5 +418,5 @@ let read_by_execution_ids ~config ~keeper_name ~execution_ids =
     in
     match Keeper_tool_call_index.by_execution_ids ~store ~keeper_name ~execution_ids with
     | Error detail -> Error (Store_unavailable detail)
-    | Ok raw -> rows_of_entries (List.map Keeper_tool_definition_source.annotate_row raw))
+    | Ok raw -> rows_of_entries raw)
 ;;

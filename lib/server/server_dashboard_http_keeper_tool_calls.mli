@@ -1,25 +1,5 @@
-(** Keeper tool calls for the dashboard: the recent-call list, the exact execution
-    lookup, the per-tool statistics and one stored result. *)
-
-val keeper_tool_call_lookup_response :
-  config:Workspace.config ->
-  keeper_name:string ->
-  Httpun.Request.t ->
-  ([ `OK | `Bad_request | `Not_found | `Conflict | `Service_unavailable ]
-   * Yojson.Safe.t) option
-(** Exact execution lookup for the existing [GET /tool-calls] surface.
-    [None] means the execution query is absent and the recent-list route must
-    handle the request. Blank or repeated parameters return 400. A unique
-    authoritative row returns 200, absence 404, multiple canonical rows 409,
-    and unavailable storage 503. The request workspace and keeper scope every
-    lookup; the recent-row window is never used.
-
-    [execution_ids] is a JSON array of distinct non-blank identities. It
-    returns [keeper], [requested_execution_ids] in request order and all
-    matching [entries] in one index read. Duplicate stored rows remain visible
-    so a reader cannot silently choose one. Missing retained rows are unknown,
-    not proof that no effect happened. Malformed or mixed single/batch queries
-    return 400. Both forms use the existing Admin-protected tool-call door. *)
+(** Keeper tool calls for the dashboard: the per-tool statistics and one stored
+    result. The calls themselves are read from GraphQL. *)
 
 val handle_stats_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
@@ -32,18 +12,3 @@ val handle_result_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
 (** Answer [GET /api/v1/keepers/<keeper>/tool-result] with the status and body of
     [Server_keeper_tool_result.response]. *)
-
-val handle_calls_get :
-  Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
-(** Answer [GET /api/v1/keepers/<name>/tool-calls]: the exact lookup of
-    [keeper_tool_call_lookup_response] when the query names [execution_id] or
-    [execution_ids],
-    a reduced receipt-only projection when [projection=patchbay] and a single
-    [turn_ref] are given together, otherwise the most recent calls ([limit], default 50, from 1 to 200) with the
-    freshness of their source. With [from] and [until] (Unix seconds) it answers
-    the calls in [[from, until)] instead, newest [limit] kept, and a [window]
-    object saying whether rows were left out. A [turn_ref] alone selects one
-    finished turn, before limiting rows. Its window has [scope = "turn"].
-    A missing or invalid keeper name, or
-    a period that is not {!Server_utils.unix_window}, answers 400 and an
-    unreadable index 503. *)

@@ -149,7 +149,7 @@ function operationKey(row: TimelineRow) {
 function timestamp(row: TimelineRow) {
   switch (row.flow) {
     case 'decision': return row.ts ?? Number.NaN
-    case 'tool': return row.entry.ts ?? Number.NaN
+    case 'tool': return row.entry.ts
     case 'in':
     case 'out':
     case 'change':
@@ -289,12 +289,12 @@ export function connectorCalls(source: TimelineSource, entries: readonly KeeperT
     const remote = entry.tool.slice(connection.providerId.length + 1).trim()
     if (!remote) return
     const { known, args, operation, unregistered } = toolProjection(connection.providerId, entry.tool, remote, entry.input)
-    const time = entry.ts === null || entry.ts <= 0 ? null : new Date(entry.ts * 1000)
+    const time = entry.ts <= 0 ? null : new Date(entry.ts * 1000)
     const instant = time && Number.isFinite(time.getTime()) ? time : null
     const scopes = callScopes(connection.providerId, entry, args)
     // A new call can arrive ahead of this one. Only identical coordinates
     // in this Keeper's history need a tie-breaker, never the page offset.
-    const key = JSON.stringify([source.name, entry.trace_id, entry.keeper_turn_id,
+    const key = JSON.stringify([source.name, entry.turn_ref,
       entry.execution_id, entry.tool, entry.ts, entry.input_fingerprint])
     const ordinal = occurrences.get(key) ?? 0
     occurrences.set(key, ordinal + 1)
@@ -379,8 +379,7 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
     if (filters.to && (!row.day || row.day > filters.to)) continue
     if (filters.period?.kind === 'failures' && (row.flow !== 'tool' || row.outcome !== 'failed')) continue
     if (filters.period?.kind === 'failure-turn') {
-      if (row.flow !== 'tool' || row.summary || row.entry.trace_id !== filters.period.trace
-        || row.entry.keeper_turn_id !== filters.period.turn) continue
+      if (row.flow !== 'tool' || row.summary || row.entry.turn_ref !== filters.period.turnRef) continue
     } else if (filters.period) {
       const at = timestamp(row)
       if (!(at >= filters.period.from && at < filters.period.until)) continue

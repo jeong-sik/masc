@@ -19,52 +19,56 @@ let parse req =
 ;;
 
 type page =
-  { rows : Yojson.Safe.t list
-  ; period : (float * float) option
+  { rows : Keeper_tool_call_view.row list
+  ; health : string
   ; window : (string * Yojson.Safe.t) list
   }
 
 type error = Missing_turn | Unavailable of string
 
-let bounded ~from ~until ~truncated rows fields =
+let page ?(fields = []) (found : Keeper_tool_call_window.t) =
   let window =
-    `Assoc ([ "from", `Float from; "until", `Float until; "truncated", `Bool truncated ] @ fields)
+    `Assoc
+      ([ "from", `Float found.from
+       ; "until", `Float found.until
+       ; "truncated", `Bool found.truncated
+       ]
+       @ fields)
   in
-  { rows; period = Some (from, until); window = [ "window", window ] }
+  { rows = found.rows; health = found.status.health; window = [ "window", window ] }
 ;;
 
-let read ~config ~scope ~keeper_name ~limit selection =
+let read ~config ~keeper_name ~limit selection =
   let open Result.Syntax in
-  let available result = Result.map_error (fun detail -> Unavailable detail) result in
-  let store () =
-    Dated_jsonl.open_store
-      (Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Tool_calls)
+  let available result =
+    Result.map_error
+      (fun error -> Unavailable (Keeper_tool_call_view.error_message error))
+      result
   in
   match selection with
   | Recent ->
-    let* rows = available (Keeper_tool_call_index.recent_rows ~store:(store ()) ~keeper_name ~n:limit ()) in
-    Ok { rows; period = None; window = [] }
-  | Between (from, until, selection) ->
-    let* window =
+    let* recent = available (Keeper_tool_call_view.read_page ~config ~keeper_name ~limit) in
+    Ok { rows = recent.rows; health = recent.status.health; window = [] }
+  | Between (from, until, All) ->
+    let* found =
+      available (Keeper_tool_call_window.between ~config ~keeper_name ~from ~until ~limit)
+    in
+    Ok (page found)
+  | Between (from, until, Connector_failures) ->
+    let* found =
       available
-        (match selection with
-         | All -> Keeper_tool_call_index.rows_between ~store:(store ()) ~keeper_name ~from ~until ~limit ()
-         | Connector_failures -> Keeper_connector_turns.read_failures ~config ~keeper_name ~from ~until ~limit)
+        (Keeper_tool_call_window.connector_failures ~config ~keeper_name ~from ~until ~limit)
     in
-    let fields = match scope with
-      | `Workspace -> [ "ledger_from", Json_encode.float_opt window.ledger_from ]
-      | `Personal -> []
-    in
-    let fields = match selection with
-      | All -> fields
-      | Connector_failures -> ("scope", `String "connector_failures") :: fields
-    in
-    Ok (bounded ~from ~until ~truncated:window.truncated window.entries fields)
+    Ok (page ~fields:[ "scope", `String "connector_failures" ] found)
   | Turn turn_ref ->
-    let* found = available (Keeper_connector_turns.read_calls ~config ~keeper_name ~turn_ref ~limit) in
+    let* found =
+      available (Keeper_tool_call_window.of_turn ~config ~keeper_name ~turn_ref ~limit)
+    in
     (match found with
      | None -> Error Missing_turn
-     | Some { from; until; entries; truncated; clock_reversed } ->
-       Ok (bounded ~from ~until ~truncated entries
-             [ "scope", `String "turn"; "clock_reversed", `Bool clock_reversed ]))
+     | Some { window; clock_reversed; turn_ref = _ } ->
+       Ok
+         (page
+            ~fields:[ "scope", `String "turn"; "clock_reversed", `Bool clock_reversed ]
+            window))
 ;;

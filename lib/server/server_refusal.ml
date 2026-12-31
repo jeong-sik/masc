@@ -251,11 +251,6 @@ module Code = struct
 
   type keeper_read =
     | Tool_call_store_unavailable
-    | Tool_call_not_found
-    | Tool_call_ambiguous
-    | Invalid_execution_id
-    | Invalid_execution_query
-    | Invalid_execution_ids
     | Turn_record_unavailable
     | Turn_record_not_found
     | Invalid_turn_ref
@@ -577,11 +572,6 @@ module Code = struct
 
   let keeper_read_to_string = function
     | Tool_call_store_unavailable -> "tool_call_store_unavailable"
-    | Tool_call_not_found -> "tool_call_not_found"
-    | Tool_call_ambiguous -> "tool_call_ambiguous"
-    | Invalid_execution_id -> "invalid_execution_id"
-    | Invalid_execution_query -> "invalid_execution_query"
-    | Invalid_execution_ids -> "invalid_execution_ids"
     | Turn_record_unavailable -> "turn_record_unavailable"
     | Turn_record_not_found -> "turn_record_not_found"
     | Invalid_turn_ref -> "invalid_turn_ref"
@@ -875,13 +865,9 @@ module Code = struct
     | Silent -> `Gateway_timeout
 
   let keeper_read_default_status : keeper_read -> Httpun.Status.t = function
-    | Invalid_execution_id
-    | Invalid_execution_query
-    | Invalid_execution_ids
     | Invalid_turn_ref
     | Invalid_activity_window -> `Bad_request
-    | Tool_call_not_found | Turn_record_not_found -> `Not_found
-    | Tool_call_ambiguous -> `Conflict
+    | Turn_record_not_found -> `Not_found
     | Tool_call_store_unavailable
     | Turn_record_unavailable
     | Keeper_event_queue_audit_unavailable

@@ -160,7 +160,7 @@ let init ~base_path () =
          ~source:"tool_call_io"
          ~producer:"keeper_tool_call_log.init"
          ~durable_store:dir
-         ~dashboard_surface:"/api/v1/keepers/:name/tool-calls"
+         ~dashboard_surface:"/graphql"
          ~stale_reason:"tool_call_io_init_failed"
          ~exn
          ()
@@ -209,7 +209,7 @@ let record_append_coverage_gap ~store ~keeper_name ~tool_name ~row_ts ?execution
       ~source:"tool_call_io"
       ~producer:"keeper_hooks_agent_core|mcp_server_eio_call_tool"
       ~durable_store
-      ~dashboard_surface:"/api/v1/keepers/:name/tool-calls"
+      ~dashboard_surface:"/graphql"
       ~stale_reason:"tool_call_io_append_failed"
       ~row_ts ?execution_id ~keeper_name
       ?trace_id
@@ -236,7 +236,7 @@ let record_unavailable_coverage_gap ~keeper_name ~tool_name ?trace_id () =
          ~source:"tool_call_io"
          ~producer:"keeper_hooks_agent_core|mcp_server_eio_call_tool"
          ~durable_store
-         ~dashboard_surface:"/api/v1/keepers/:name/tool-calls"
+         ~dashboard_surface:"/graphql"
          ~stale_reason:"tool_call_io_store_unavailable"
          ~keeper_name
          ?trace_id

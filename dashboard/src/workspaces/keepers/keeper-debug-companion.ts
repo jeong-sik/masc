@@ -3,7 +3,7 @@ import './keeper-prompt-tab.css'
 /**
  * On-demand Debug Companion pane (`⌘.`)
  * with 4 tabs:
- * 1. `Trace`: Turn/Tool Gantt Waterfall (`/turn-records?limit=60`), paginated `/tool-calls?limit=50`, `/raw-traces` + `/raw-trace`
+ * 1. `Trace`: Turn/Tool Gantt Waterfall (`/turn-records?limit=60`), the newest 50 `keeperToolCalls`, `/raw-traces` + `/raw-trace`
  * 2. `Context`: 60-turn Context Fill and Cache Hit charts, recorded compaction epochs,
  *    request cache breakdown, prompt captures, provider input and checkpoints.
  * 3. `Memory`: Quick `Query.keeperMemoryFacts` + `Query.keeperMemoryJournal`
@@ -53,10 +53,10 @@ import {
   fetchKeeperProviderInputApi,
   fetchKeeperRawTracePageApi,
   fetchKeeperRawTracesApi,
-  fetchKeeperToolCallsApi,
   fetchKeeperTurnRecordApi,
   fetchKeeperTurnRecordsApi,
 } from './keeper-turn-evidence-api'
+import { readKeeperToolCalls } from './keeper-tool-calls-read'
 import { fetchKeeperPromptCaptureApi, fetchKeeperPromptCapturesApi } from './keeper-prompt-api'
 import { readKeeperMemoryFacts } from './keeper-memory-facts-read'
 import { readKeeperMemoryInternals } from './keeper-memory-internals-read'
@@ -326,7 +326,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     setTraceError(null)
     setTraceUnread('loading')
     const trPromise = allowTurnRead ? fetchKeeperTurnRecordsApi(keeperName, 60) : Promise.resolve(null)
-    const tcPromise = allowAdmin ? fetchKeeperToolCallsApi(keeperName, 50) : Promise.resolve(null)
+    const tcPromise = allowAdmin ? readKeeperToolCalls(keeperName, 50) : Promise.resolve(null)
     const rtPromise = allowAdmin ? fetchKeeperRawTracesApi(keeperName, 12) : Promise.resolve(null)
     const [tr, tc, rt] = await Promise.all([trPromise, tcPromise, rtPromise])
     if (!mountedRef.current || seq !== traceSeqRef.current || activeKeeperRef.current !== keeperName || !isEpochCurrent(startEpoch)) return
@@ -837,7 +837,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
                           ${toolDurationLabel(tc.duration_ms)}
                         </span>
                       </div>
-                      <span className="kp-roster-sub">${tc.outcome}${tc.keeper === null ? ' · 출처 미확인' : ''}${tc.record_kind === 'unknown' ? ' · 종류 미확인' : ''}</span>
+                      <span className="kp-roster-sub">${tc.outcome}</span>
                     </button>
                   `)}
           </div>

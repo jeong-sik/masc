@@ -2,6 +2,7 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from 're
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { authSession, canWriteWorkspaceContent, type AuthSession } from '../../core/auth'
 import { html } from '../../lib/html'
+import { turnNumber } from '../../lib/turn-ref'
 import type { ChatSurfaceContext } from './chat-submit'
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { TimelineAccounts } from './connector-timeline-columns'
@@ -48,7 +49,7 @@ function evidence(row: TimelineRow): Evidence | null {
       fields.tool = row.entry.tool
       if (!row.summary) {
         if (row.entry.execution_id) fields.execution_id = row.entry.execution_id
-        if (row.entry.keeper_turn_id !== undefined) fields.turn_id = row.entry.keeper_turn_id
+        if (row.entry.turn_ref) fields.turn_id = turnNumber(row.entry.turn_ref)
         if (row.entry.task_id) fields.task_id = row.entry.task_id
       }
       break

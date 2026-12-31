@@ -95,12 +95,15 @@ type t =
   | Presets
   | Presets_staging
   | Prompt_overrides
+  | Provider_dispatch
+  | Provider_dispatch_witness
   | Published_artifact_checks
   | Published_artifacts
   | Repos
   | Runs
   | Runtime
   | Runtime_params
+  | Runtime_sample_receipts
   | Runtime_tools
   | Schedule_notes
   | Schedules

@@ -40,6 +40,19 @@ let corrupt_receipt () = fixture (fun root ->
     Alcotest.(check string) "receipt was not rewritten" contents (In_channel.with_open_bin path In_channel.input_all))
     [""; "{"])
 
+(* The cleanup of old tool results deletes nothing while a name directly below
+   [.masc] is unknown to it. *)
+let results_are_cleaned_up_beside_receipts () = fixture (fun base_path ->
+  let root = Filename.concat base_path ".masc" in
+  Unix.mkdir root 0o700;
+  (match ok (Receipt.admit ~root (Receipt.fresh_id ()) ~input:(Agent_core_sha256.digest_string "sample")) with
+   | Fresh _ -> () | Existing _ -> Alcotest.fail "fresh admission expected");
+  let (_ : Tool_output.artifact_ref) =
+    Tool_blob_store.put_durable (Tool_blob_store.create ~base_path)
+      ~bytes:"a result no record names" ~mime:"text/plain" in
+  let _, deletion = Tool_result_sweep.sweep_ok ~base_path ~scope:Server_tool_blob_scope.scope in
+  Alcotest.(check int) "the unused result is deleted" 1 deletion.Tool_blob_sweep.deleted)
+
 let source_revision =
   `String
     Runtime_config_projection.(config_source_revision_to_string (config_source_revision_of_text "[runtime]\n"))
@@ -158,5 +171,6 @@ let () =
   Alcotest.run "workspace sample receipts"
     ["admission", [Alcotest.test_case "concurrent submitters and terminal verdict" `Quick concurrent_admission;
                    Alcotest.test_case "missing and corrupt records" `Quick corrupt_receipt;
+                   Alcotest.test_case "old results are cleaned up beside receipts" `Quick results_are_cleaned_up_beside_receipts;
                    Alcotest.test_case "backward-compatible POST identity" `Quick wire_identity;
                    Alcotest.test_case "hosted sample recovery after a lost stream" `Quick interrupted_stream]]

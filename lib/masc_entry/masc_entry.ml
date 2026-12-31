@@ -86,12 +86,15 @@ type t =
   | Presets
   | Presets_staging
   | Prompt_overrides
+  | Provider_dispatch
+  | Provider_dispatch_witness
   | Published_artifact_checks
   | Published_artifacts
   | Repos
   | Runs
   | Runtime
   | Runtime_params
+  | Runtime_sample_receipts
   | Runtime_tools
   | Schedule_notes
   | Schedules
@@ -218,12 +221,15 @@ let name = function
   | Presets -> "presets"
   | Presets_staging -> "presets-staging"
   | Prompt_overrides -> "prompt_overrides.json"
+  | Provider_dispatch -> "provider-dispatch.sqlite3"
+  | Provider_dispatch_witness -> "provider-dispatch-witness.sqlite3"
   | Published_artifact_checks -> "published_artifact_checks"
   | Published_artifacts -> "published_artifacts"
   | Repos -> "repos"
   | Runs -> "runs"
   | Runtime -> "runtime"
   | Runtime_params -> "runtime_params.json"
+  | Runtime_sample_receipts -> "runtime-sample-receipts"
   | Runtime_tools -> "runtime-tools"
   | Schedule_notes -> "schedule_notes.jsonl"
   | Schedules -> "schedules.json"

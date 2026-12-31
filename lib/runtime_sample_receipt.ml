@@ -67,7 +67,8 @@ let decode id contents =
      | Finished _ | Unsettled -> Error Storage_unavailable)
   | _ -> Error Storage_unavailable
 
-let path ~root id = Filename.concat (Filename.concat root "runtime-sample-receipts") (id ^ ".jsonl")
+let path ~root id =
+  Filename.concat (Filename.concat root Masc_entry.(name Runtime_sample_receipts)) (id ^ ".jsonl")
 
 let transaction f =
   try

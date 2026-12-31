@@ -163,6 +163,21 @@ let ledger_identity () = workspace @@ fun root ->
     (String.equal (S.id_to_string authority) (S.id_to_string replacement));
   check bool "old clients cannot dispatch against replacement" true (submit authority = Error S.Wrong_authority)
 
+(* The cleanup of old tool results deletes nothing while a name directly below
+   [.masc] is unknown to it. *)
+let results_are_cleaned_up_beside_the_ledger () =
+  Eio_main.run @@ fun _ ->
+  let base_path = Filename.temp_dir "provider-dispatch-base-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let root = Filename.concat base_path ".masc" in
+  Unix.mkdir root 0o700;
+  let (_ : S.id) = ok (S.provision ~root) in
+  let (_ : Tool_output.artifact_ref) =
+    Tool_blob_store.put_durable (Tool_blob_store.create ~base_path)
+      ~bytes:"a result no record names" ~mime:"text/plain" in
+  let _, deletion = Tool_result_sweep.sweep_ok ~base_path ~scope:Server_tool_blob_scope.scope in
+  check int "the unused result is deleted" 1 deletion.Tool_blob_sweep.deleted
+
 let restore_same_authority () = workspace @@ fun root ->
   let authority = ok (S.provision ~root) in
   let ledger = Filename.concat root "provider-dispatch.sqlite3" in
@@ -371,6 +386,7 @@ let () =
     [test_case "competing processes and duplicate dispatch" `Quick concurrent_claims;
      test_case "lost responses, delegated settlement and cap shrink" `Quick retirement_and_recovery;
      test_case "missing and replaced ledger" `Quick ledger_identity;
+     test_case "old results are cleaned up beside the ledger" `Quick results_are_cleaned_up_beside_the_ledger;
      test_case "same authority stale grant, settlement or delegation" `Quick restore_same_authority;
      test_case "witness failure rolls back the grant" `Quick refused_witness_write];
      "workers", [test_case "recheck after delayed settlement" `Quick local_guard_after_recovery;

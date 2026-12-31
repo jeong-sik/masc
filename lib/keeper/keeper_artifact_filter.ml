@@ -105,7 +105,10 @@ let run ~base_path ~answer_bytes ~filter content =
     let (status, _, stderr), stdout =
       Process_output_capture.with_stdout_bytes
         ~stdout_limit:(answer_bytes + first_line_bytes)
-        ~capture_dir:(Common.masc_dir_from_base_path ~base_path)
+        ~capture_dir:
+          (Filename.concat
+             (Common.masc_dir_from_base_path ~base_path)
+             Masc_entry.(name Execute_output))
         (fun output_capture ->
            Process_eio.run_argv_with_stdin_and_status_split
              ~env:[||]

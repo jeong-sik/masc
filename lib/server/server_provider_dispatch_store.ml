@@ -62,8 +62,8 @@ let prepare_file ~create path =
   else unavailable "Expected an owner-private dispatch authority file"
 
 let with_db ~root ~create ~write:writer f =
-  let path = Filename.concat root "provider-dispatch.sqlite3" in
-  let witness = Filename.concat root "provider-dispatch-witness.sqlite3" in
+  let path = Filename.concat root Masc_entry.(name Provider_dispatch) in
+  let witness = Filename.concat root Masc_entry.(name Provider_dispatch_witness) in
   try
     let* () = prepare_file ~create path in
     let* () = prepare_file ~create witness in

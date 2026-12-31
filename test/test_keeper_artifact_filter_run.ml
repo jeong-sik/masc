@@ -25,8 +25,7 @@ let with_program script f =
   Fun.protect ~finally:(fun () -> Sys.remove path) f
 ;;
 
-let filter_stored content =
-  let base_path = Filename.temp_dir "artifact-filter-run" "" in
+let filter_stored ?(base_path = Filename.temp_dir "artifact-filter-run" "") content =
   let stored : Tool_output.artifact_ref =
     Tool_blob_store.put_durable
       (Tool_blob_store.create ~base_path)
@@ -58,6 +57,24 @@ exec /usr/bin/tail -c +5|}
          let json = filter_stored "[1]\n[2]\n" in
          check string "the answer" "length[1]\n[2]\n" (field "content" json);
          check string "how it was read" "json-lines" (field "read_as" json)))
+;;
+
+(* The program's output is kept in a file while it runs. A server that stops then
+   leaves that file, and one directly below [.masc] is a name the cleanup of old
+   tool results does not know. The program answers with the file names there. *)
+let test_a_running_filter_leaves_no_file_directly_below_masc () =
+  with_runtime (fun () ->
+    let base_path = Filename.temp_dir "artifact-filter-run" "" in
+    let masc = Filename.concat base_path ".masc" in
+    with_program
+      (Printf.sprintf
+         {|/bin/cat > /dev/null
+echo "answer text"
+exec /usr/bin/find %s -maxdepth 1 -type f|}
+         (Filename.quote masc))
+      (fun () ->
+         let json = filter_stored ~base_path "kept" in
+         check string "files directly below .masc" "" (field "content" json)))
 ;;
 
 (* A caller that holds the text answers for its digest. The store has nothing

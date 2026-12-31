@@ -247,6 +247,9 @@ let init_cmd_exit_with ~report base_path force scope record_default =
 let init_cmd_exit base_path force work record_default =
   match work with
   | Seed scope -> init_cmd_exit_with ~report:Every_line base_path force scope record_default
+  | Record_only when force ->
+    prerr_endline "--force overwrites config files, and --record-only writes nothing in the workspace. Use one of them.";
+    Cmd.Exit.cli_error
   | Record_only -> if record_workspace base_path then 0 else 1
 
 let init_for_setup ~base_path ~record_default =

@@ -351,18 +351,24 @@ ol.masc-ranks > li::before { counter-increment: rank; content: counter(rank); mi
   background: transparent;
 }
 
+/* The drawing clears its lines around numbers with --bg-1, which is the page here. Both parts
+   also paint it: a document that keeps its own colours gets foundation text on a foundation
+   surface, and on a themed page the surface is invisible. */
+.masc-chart-wrap,
+.masc-chart-data { --bg-1: var(--bg-0); }
+
 .masc-chart-wrap {
-  /* The drawing clears its lines around numbers with --bg-1. It stands on the page, not on a panel. */
-  --bg-1: var(--bg-0);
   container-type: inline-size;
   box-sizing: border-box;
   width: 100%;
   overflow-x: auto;
+  background: var(--bg-1);
   color: var(--fg-1);
 }
 
-:is(.masc-card, .masc-callout, .masc-tile) .masc-chart-wrap { --bg-1: inherit; }
-@media print { .masc-chart-wrap { --bg-1: #ffffff; } }
+:is(.masc-card, .masc-callout, .masc-tile) :is(.masc-chart-wrap, .masc-chart-data) { --bg-1: inherit; }
+@media not print { .masc-paper :is(.masc-chart-wrap, .masc-chart-data) { --bg-1: inherit; } }
+@media print { :is(.masc-chart-wrap, .masc-chart-data) { --bg-1: #ffffff; } }
 
 .masc-chart-svg {
   width: 100%;
@@ -382,10 +388,14 @@ ol.masc-ranks > li::before { counter-increment: rank; content: counter(rank); mi
 
 .masc-chart-data {
   margin-top: 6px;
+  background: var(--bg-1);
+  color: var(--fg-1);
   font-size: 12.5px;
 }
 
 .masc-chart-data td {
+  background: var(--bg-1);
+  color: var(--fg-1);
   font-variant-numeric: tabular-nums;
 }
 

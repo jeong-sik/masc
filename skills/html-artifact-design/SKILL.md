@@ -23,13 +23,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 | 마음이 끌리거나 분위기를 느낀다. 첫인상·글꼴·그림이 내용만큼 중요하다 (제품·기능 소개, 발표 슬라이드, 포스터, 패럴랙스) | `design_*` 도구가 있으면 Design Studio에서 그린다. 그릴 때마다 그림과 잰 흠이 돌아와서, 게시하기 전에 보고 고친다. 도구가 없으면 직접 쓴다. 두 길 모두 패럴랙스, 고정 그림, 슬라이더를 쓰기 전에 `references/pages-with-motion.md` 를 읽는다 |
 | 값을 바꿔 보거나 조작한다 (계산기, 시뮬레이션, 3D 모형, 게임) | 스크립트를 넣고 `format="html_with_scripts"` 로 게시한다. 읽는 사람이 「움직이기」를 눌러야 돈다. `references/pages-with-scripts.md` 를 읽는다 |
 
-Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
-
-1. `design_release`에 시안을 `draft`로 준다(`slow-bread/4`). 답에 발행한 판의 주소가 있다(`slow-bread@1.0.0`).
-2. `design_read`에 `"of": "slow-bread@1.0.0", "file": "page.html"`을 준다. 답에 저장된 파일의 `sha256`이 있다. 12,000바이트까지의 페이지는 파일 없이 글로 온다.
-3. `keeper_artifact_publish`에 `format="html"`과 함께 그 값을 `artifact`로 준다. 글로 온 페이지는 `content`로 준다.
-
-이 페이지는 글꼴과 그림을 안에 담고 있고 파운데이션을 끈 채 나간다. 그래서 대시보드와 공유 링크에서 그린 모습 그대로 보이고, 대시보드 테마를 따라가지 않는다. 1절의 차단·금지 규칙은 이 페이지에도 해당하고, 2절부터는 이 스킬의 부품으로 쓰는 문서에 해당한다.
+Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다. 순서는 `references/publishing-a-design.md` 에 있다. 이 페이지는 그린 모습 그대로 보이고 대시보드 테마를 따라가지 않는다. 1절의 차단·금지 규칙은 이 페이지에도 해당하고, 2절부터는 이 스킬의 부품으로 쓰는 문서에 해당한다.
 
 게시한 페이지는 `keeper_artifact_draft`의 `look`이 읽는 사람의 휴대폰(`phone`), 노트북(`laptop`), 큰 화면(`desktop`) 그림으로 돌려준다. 겹친 글, 잘린 표, 빈 장면, 큰 화면에서 지나치게 늘어난 줄과 그림이 보이면 다음 판에서 고친다.
 
@@ -37,27 +31,20 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
 
 저장된 원본 HTML 바이트는 그대로 보존된다. 파운데이션 CSS는 보여 줄 때 덧붙는다.
 
-| 보는 곳 | 파운데이션 CSS | `data-masc-chart` 차트 | 라이트·다크 |
-|---|---|---|---|
-| 대시보드 프리뷰 | 붙는다 | SVG로 합성된다 | 대시보드 테마를 따른다 |
-| 대시보드 「다운로드」 | 프리뷰와 같은 HTML을 받는다 | 합성된 SVG가 들어 있다 | 받을 때의 대시보드 테마 |
-| 공유 링크(`/shared/artifacts/…`) | 붙는다 | 합성하지 않아 표로 보인다 | `on` 또는 `theme` 문서는 읽는 사람의 OS 설정, 그 밖은 라이트 |
-| 대시보드 「본문 복사」 | 붙지 않는다(원본) | — | — |
-
-공유 링크는 `<html data-masc-foundation="on">`(또는 `"theme"`)을 선언한 문서에만 테마 색을 입힌다. 이 속성은 문서의 첫 요소인 `<html>` 태그에 둔다. 선언이 없으면 글꼴과 `.masc-*` 부품만 받는다.
+공유 링크는 `<html data-masc-foundation="on">`(또는 `"theme"`)을 선언한 문서에만 테마 색을 입히고, `data-masc-chart` 를 차트가 아니라 표로 보여 준다. 대시보드, 다운로드, 공유 링크의 차이는 `references/foundation-opt-in-and-out.md` 의 「보는 곳마다 다른 점」에 있다.
 
 | 구분 | 항목 | 이유 |
 |---|---|---|
 | **허용** | 인라인 `<style>`, CSS 변수·Grid/Flexbox, `:checked` 라디오 탭, `<details>/<summary>` | 스크립트 없이 반응형 레이아웃과 접이식/탭 인터랙션을 제공한다 |
-| **허용** | 인라인 `<svg viewBox="...">`, `<figure data-masc-chart="column\|stacked\|bar\|line\|area\|pie\|heatmap">` | 인라인 `<svg>`는 선명한 벡터로 그려진다. `data-masc-chart` 표는 대시보드 프리뷰와 다운로드에서 자동 SVG 차트로 합성되고, 내보낸 PDF와 문서에도 차트로 들어간다. 공유 링크에서는 표로 보인다 |
+| **허용** | 인라인 `<svg viewBox="...">`, `<figure data-masc-chart="column\|stacked\|bar\|line\|area\|pie\|heatmap">` | `data-masc-chart` 표는 대시보드 프리뷰와 다운로드, 내보낸 PDF와 문서에서 차트가 된다 |
 | **허용** | `/api/v1/attachments/att_<sha256>` (`<img src>`) | 대시보드가 인증된 작업 공간 이미지를 인라인 `data:` URI로 사전 주입한다. 공유 링크는 주입하지 않아 그 자리가 빈다 |
-| **차단** (`format="html"`) | `<script>`, 인라인 `on*` 핸들러, `<canvas>` JS 렌더링, `<form>` 제출, 대시보드 API 직접 호출 | `sandbox=""`가 스크립트 실행·폼·동일 출처(인증 쿠키) 접근을 차단한다 |
-| **금지** | `<a href="#...">` 문서 내 앵커 목차·점프 링크 | `srcdoc` iframe은 프래그먼트 URL(`#...`)을 부모 대시보드 URL 기준으로 해석해 `about:srcdoc`을 벗어나 프리뷰를 비워 버린다. 섹션 전환에는 `<details>/<summary>` 아코디언이나 순수 CSS `:checked` 라디오 탭을 쓴다 |
+| **차단** (`format="html"`) | `<script>`, 인라인 `on*` 핸들러, `<canvas>` JS 렌더링, `<form>` 제출, 대시보드 API 직접 호출 | `sandbox=""`가 스크립트 실행·폼·동일 출처(인증 쿠키) 접근을 차단한다. Chart.js 같은 차트 라이브러리는 빈 칸만 남긴다. `data-masc-chart`나 `<svg>`로 그리고, 값을 바꿔 보는 차트는 `references/pages-with-scripts.md` 를 따른다 |
+| **금지** | `<a href="#...">` 문서 내 앵커 목차·점프 링크 | 누르면 iframe이 부모 대시보드 주소로 이동해 프리뷰가 빈다. 섹션 전환에는 `<details>/<summary>`나 `.masc-tabs`를 쓴다 |
 | **금지** | 외부 CDN `<link rel="stylesheet">`/`<script>`/`@import`/웹폰트/외부 이미지 URL | 대시보드와 공유 링크의 CSP가 외부 요청을 막아 그 자리가 비어 보인다. 내려받아 연 파일에는 이 CSP가 없어 제3자 요청이 나간다 |
 
 ## 2. MASC 파운데이션 디자인 시스템 (`@layer masc-foundation`)
 
-대시보드는 HTML 프리뷰의 `<head>` 맨 앞에 `<style data-masc-artifact-foundation="v1">`을 `@layer masc-foundation`으로 자동 주입한다.
+대시보드와 공유 링크가 이 스타일을 자동으로 넣는다.
 레이어 우선순위가 낮으므로 산출물 내부의 일반 `<style>` 규칙은 `!important` 없이 파운데이션을 덮어쓸 수 있다.
 
 ### 테마와 부품 고르기
@@ -119,22 +106,14 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
 | # | 표현 대상 | 기본 시각 구조 | 핵심 요소 |
 |---|---|---|---|
 | 1 | **핵심 지표·성능·비용 보고** | `.masc-hero` + `.masc-grid[data-cols="3\|4"]` | `.masc-kpi` (`.tnum` 수치 + `data-tone` 증감) + `.masc-bar` 또는 `data-masc-chart` |
-| 2 | **아키텍처·데이터 흐름·상태 머신** | `.masc-diagram` + `.masc-kv` | 인라인 `<svg viewBox>` (`<defs><marker>` 화살표, 계층 박스, `--info`/`--ok`/`--brass-1` 상태 색) |
+| 2 | **아키텍처·데이터 흐름·상태 머신** | `.masc-diagram` + `.masc-kv` | 인라인 `<svg viewBox>` (`<marker>` 화살표, 계층 박스, `--info`/`--ok` 상태 색) |
 | 3 | **비교·대안 평가·전후(Before/After)** | `.masc-split` + 매트릭스 표 + `.masc-callout` | 두 열로 나란히 놓은 글, 항목별 `.masc-badge` 판정, 하단 권장 결론 박스 |
 | 4 | **사건 타임라인·장애 RCA·로드맵** | `.masc-timeline` + `.masc-step` | 시각/단계별 점 색(`err`→`warn`→`ok`) + 원문 로그·증거는 `<details>` 접이식 |
-| 5 | **정량 추이·분포·비율 차트** | `<figure data-masc-chart="column\|stacked\|bar\|line\|area\|pie\|heatmap">` | 대시보드 프리뷰·다운로드의 자동 SVG 합성 + 원본 데이터 `<details>` (내보낸 PDF와 문서에도 차트와 표가 함께 들어간다) |
-| 6 | **감사·검증·규격 적합성 보고** | 상단 통과율 `.masc-bar` + 판정 테이블 | `PASS`/`WARN`/`FAIL` `.masc-badge`, 실패 항목만 `<details open>`으로 원인 노출 |
-| 7 | **다섹션 탐색형 문서 (No-JS)** | `.masc-tabs` + `<details>/<summary>` 아코디언 | `<input type="radio" id>`·`<label for>`·`.masc-tab` 묶음을 차례로 늘어놓는다. 쓰는 법은 `references/documents-and-sheets.md` 의 시트 부분 |
-| 8 | **형식 증명·이항 관계·상태 머신(FSM)** | `.masc-code-block` + `.masc-diagram` + 성질/전이 `<table>` | `<html lang="ko" data-masc-foundation="on">` 선언, `<pre><code class="language-...">`와 인라인 `<code>`, 짝지은 성질·상태 전이 `<table>`, 테마 안전 인라인 `<svg viewBox>` 또는 `<figure data-masc-chart="...">` |
+| 5 | **감사·검증·규격 적합성 보고** | 상단 통과율 `.masc-bar` + 판정 테이블 | `PASS`/`WARN`/`FAIL` `.masc-badge`, 실패 항목만 `<details open>`으로 원인 노출 |
+| 6 | **다섹션 탐색형 문서 (No-JS)** | `.masc-tabs` + `<details>/<summary>` 아코디언 | 라디오 단추, `<label for>`, `.masc-tab` 묶음을 차례로 늘어놓는다. 쓰는 법은 `references/documents-and-sheets.md` 의 시트 부분 |
+| 7 | **형식 증명·이항 관계·상태 머신(FSM)** | `.masc-code-block` + `.masc-diagram` + 성질/전이 `<table>` | `<pre><code class="language-...">`, 짝지은 성질·상태 전이 `<table>`, 테마 토큰으로 칠한 `<svg viewBox>` |
 
-### SVG 텍스트 가독성 규칙 (다크/라이트 공용)
-
-- 문서 루트에는 `<html lang="ko" data-masc-foundation="on">`을 선언해 다크/라이트 OKLCH 토큰 브리지를 활성화한다.
-- `<svg>`에 `fill`을 지정하지 않은 채 `<text>`의 `fill`도 생략하지 않는다. 모든 `<text>`/`<tspan>`에 `fill="var(--fg-1)"`(보조 라벨은 `fill="var(--fg-2)"` 또는 `fill="var(--fg-3)"`)를 명시한다.
-- 루트 `<svg fill="none">`을 두어 내부 `<text>`가 투명하게 사라지게 하지 않는다. 윤곽선만 필요한 도형에는 각 `<circle>`/`<path>`/`<rect>`에 `fill="none"`을 준다.
-- 다크·투명 표면 위에 `#000`/`#111`/`#222`/`#333`/`black` 같은 어두운 고정 색을 쓰지 않는다. 밝은 배경판 `<rect fill="#ffffff">` 위가 아닌 한 항상 `currentColor` 또는 `var(--fg-*)`를 사용한다.
-
-## 4. `data-masc-chart` 표 규격 (대시보드 프리뷰·다운로드·내보내기)
+## 4. `data-masc-chart` 표
 
 ```html
 <figure data-masc-chart="column">
@@ -156,32 +135,21 @@ Design Studio에서 마친 시안은 HTML을 다시 쓰지 않고 게시한다.
   | 시간에 따른 변화 | `line`, 계열이 하나이고 양이 중요하면 `area` |
   | 전체에서 차지하는 비율 | `pie` |
   | 행과 열이 만나는 자리마다의 크기(요일×시간대) | `heatmap` |
-- 첫 열 헤더는 범주 이름(예: `항목`), 나머지 열 헤더는 계열 이름, 각 데이터 행 첫 셀은 범주명이다.
-- 수치 셀은 순수 숫자(`12`, `-4.5`, `0`) 또는 결측 빈 셀만 허용한다(`12건`, `1,200`, `45%`처럼 단위·쉼표를 섞지 않는다). `line` 차트는 빈 셀에서 선을 자연스럽게 끊는다.
-- `pie`와 `area`는 계열이 하나여야 한다. `pie`, `stacked`, `heatmap`은 음수를 받지 않고, `pie`는 합계가 양수여야 한다. `stacked`는 빈 셀도 받지 않는다. 부분 하나를 모르면 합계도 모르기 때문이다. 맞지 않으면 차트 없이 표만 보인다.
-- 차트 표에서는 `rowspan`/`colspan` 병합이나 중첩 서식을 쓰지 않는다(일반 본문 표에서는 사용 가능).
-- 같은 `<figure>` 안에 직접 만든 `<svg>`를 넣으면 자동 차트 합성은 건너뛴다.
-- 루트 `<html>`에 `data-masc-foundation="off"`가 설정되어 있으면 파운데이션 CSS와 함께 `data-masc-chart` 자동 SVG 합성도 비활성화된다.
-- `data-masc-chart` 자동 차트 합성은 대시보드 프리뷰와 다운로드, PDF·HWPX·HWP·DOCX·PPTX·Markdown 내보내기에서 일어난다. XLSX에는 고칠 수 있는 엑셀 차트로 들어간다. 공유 링크와 내보낸 HTML에서는 표 그대로 보인다.
-- 산출물은 PDF·HWPX·HWP·DOCX·PPTX·XLSX·Markdown·HTML로 내보낼 수 있다. `<details>`와 `.masc-tabs`는 펼쳐진 채로 들어간다. 직접 만든 라디오 탭은 PDF에 고른 탭만 찍히니 `@media print`에서 모든 칸을 펼친다.
-- 내보낸 문서의 차례와 슬라이드는 `<h1>`~`<h6>`에서, 엑셀 시트는 `<table>`에서 나온다. 제목과 표를 `<div>`로 흉내 내지 않는다. 머리글은 `<thead>`, 합계는 `<tfoot>`에 쓴다. 그래야 엑셀에서 머리글이 고정되고 합계가 수식이 된다.
+- 수치 셀에는 순수 숫자(`12`, `-4.5`, `0`)만 쓰고, 모르는 값은 비운다. `12건`, `1,200`, `45%`처럼 적으면 차트 없이 표만 보인다. 단위는 `<figcaption>`이나 열 헤더에 적는다.
+- `pie`와 `area`는 계열이 하나여야 한다. `stacked`는 빈 셀을, `pie`·`stacked`·`heatmap`은 음수를 받지 않는다.
+- 차트를 넣거나 `<svg>` 그림을 그리기 전에 `references/charts-and-diagrams.md` 를 읽는다. 나머지 규격, 내보낸 파일에 들어가는 모양, 그림 속 글자 색이 있다.
 
 ## 5. 완성 예시
 
-`references/examples.md` 에 그대로 게시할 수 있는 문서 두 개가 있다. 하나는 큰 숫자·구조도·차트를 담은 보고서,
-하나는 형식 증명·상태 전이·성질 표를 담은 문서다. 부품을 쓰는 법을 볼 때 읽는다.
-문서의 짜임새는 담을 내용에서 정한다.
-`references/pages-with-motion.md` 에는 소개·발표·이야기 페이지에서 움직이는 방법과 완성된 페이지 하나가 있다.
-`keeper_skill` 을 이 스킬과 같은 `identity` 에 `file` 을 더해 부르면 온다.
+`references/examples.md` 에 그대로 게시할 수 있는 문서 두 개가 있다. 큰 숫자·구조도·차트를 담은 보고서와
+형식 증명·상태 전이·성질 표를 담은 문서다. 부품을 쓰는 법을 볼 때 읽고, 문서의 짜임새는 담을 내용에서 정한다.
+참조는 `keeper_skill` 을 이 스킬과 같은 `identity` 에 `file` 을 더해 부르면 온다.
 
 ## 6. 안티패턴 체크리스트
 
-- **배경 또는 글자색 한쪽만 고정 hex/rgb 지정(`background: #fff`만 지정 또는 `color: #333`만 지정)**: 반대쪽 색이 테마 기본값과 충돌해 읽히지 않는다. 항상 MASC 시맨틱 토큰(`var(--bg-*)`, `var(--fg-*)`)을 쓰거나 배경과 전경을 반드시 쌍으로 함께 지정한다.
-- **SVG `<text>`에 `fill` 생략 또는 다크 표면 위 `#000`/`#111`/`#222`/`#333`/`black` 고정색, 루트 `<svg fill="none">`**: 다크모드에서 라벨이 사라진다. `<html lang="ko" data-masc-foundation="on">`을 선언하고 `<text fill="var(--fg-1)">`·`<circle fill="none">`처럼 도형과 글자의 `fill`을 분리한다.
-- **`<canvas>` + `<script>` 차트 라이브러리(Chart.js/D3 CDN)**: 샌드박스에서 실행되지 않아 빈 영역만 나온다. `data-masc-chart` 또는 인라인 `<svg viewBox>`를 쓴다. 값을 바꿔 보는 차트라면 `references/pages-with-scripts.md` 를 따른다.
+- **배경 또는 글자색 한쪽만 고정 hex/rgb 지정(`background: #fff`만 지정 또는 `color: #333`만 지정)**: 반대쪽 색이 테마 기본값과 충돌해 읽히지 않는다. 토큰(`var(--bg-*)`, `var(--fg-*)`)을 쓰거나 배경과 글자색을 함께 지정한다.
+- **SVG `<text>`에 `fill` 생략, `#333` 같은 어두운 고정색, 루트 `<svg fill="none">`**: 다크모드에서 라벨이 사라진다. 모든 글자에 `fill="var(--fg-1)"`을 적는다. 자세한 규칙은 `references/charts-and-diagrams.md` 에 있다.
 - **고정 폭 픽셀 레이아웃(`width: 1200px`)**: 분할 패널에서 가로 스크롤이 생긴다. `.masc-doc`와 `.masc-grid`/`.masc-split`을 쓴다.
 - **열이 많거나 셀에 긴 식별자가 든 넓은 표를 그냥 두기**: 860px 칸에 맞추느라 열이 줄어 `APPROVED`가 `APPR/OVED`처럼 잘린다. `<div role="region" tabindex="0">`로 감싸면 단어를 통째로 두고 그 칸만 옆으로 스크롤한다.
 - **숫자 카드와 차트만 있고 말이 없는 보고서**: 무엇이 나왔는지 읽는 사람이 스스로 알아내야 한다. 3절의 「먼저 무엇을 말할지 정한다」를 따른다.
 - **장문 산문 덩어리**: 핵심 결론은 개괄이나 `.masc-callout`으로 끌어올리고, 긴 원문 로그는 `<details>`로 접어 둔다.
-- **`<a href="#...">` 문서 내 앵커 목차·점프 링크**: `srcdoc` iframe에서는 프래그먼트 URL이 부모 대시보드 URL 기준으로 해석되어 `about:srcdoc`을 벗어나 프리뷰가 사라진다. 대신 `<details>/<summary>` 아코디언이나 순수 CSS `:checked` 라디오 탭을 사용한다.
-- **차트 표 셀에 단위·쉼표 혼입(`1,200ms`)**: 자동 차트 파서가 숫자 열로 인식하지 못해 원시 표로만 남는다. 단위는 `<figcaption>`이나 열 헤더에 적고 셀에는 숫자만 넣는다.

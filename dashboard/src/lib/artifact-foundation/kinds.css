@@ -528,10 +528,12 @@ body:has(> .masc-story) { padding: 0; }
 
 /* A chart with one series takes the colour of the story. With more, the palette keeps them apart. */
 .masc-story [data-masc-chart]:not([data-masc-chart="pie"]) .masc-chart-wrap:not(:has(.masc-chart-legend)) { --brass-1: var(--accent); }
+/* A band has its own colour, so a chart on it paints nothing. */
+.masc-story :is(.masc-chart-wrap, .masc-chart-data, .masc-chart-data td) { background: none; }
 
 /* What happened, in order: <p class="masc-run"><b>won</b> <span>lost</span></p>. A document keeps the words. */
 .masc-run { --dot: 16px; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
-.masc-run > * { width: var(--dot); height: var(--dot); overflow: hidden; border: 2px solid var(--line-2); border-radius: 50%; color: transparent; font-size: 1px; }
+.masc-run > * { box-sizing: border-box; width: var(--dot); height: var(--dot); overflow: hidden; border: 2px solid var(--line-2); border-radius: 50%; color: transparent; font-size: 1px; }
 /* The border fills the dot, so it stays full where backgrounds are not drawn: in forced colours and in print. */
 .masc-run > b { border-width: calc(var(--dot) / 2); border-color: var(--accent, var(--brass-1)); background: var(--accent, var(--brass-1)); }
 
@@ -545,8 +547,9 @@ body:has(> .masc-story) { padding: 0; }
 .masc-versus tbody td:nth-child(2) { color: var(--fg-1); }
 
 /* A ranking whose lengths are drawn: <li style="--fill:79%">. The bar has a line of its own.
-   The words after a name keep the width of their longest word; a long name wraps instead. */
-.masc-ranks[data-look="bars"] > li { display: grid; grid-template-columns: auto minmax(min-content, 1fr) auto; gap: 8px 0.6em; padding: 18px 0; }
+   The words after a name keep six characters of width, so a long name wraps before they do.
+   A longer word, such as an address, breaks inside its column. */
+.masc-ranks[data-look="bars"] > li { display: grid; grid-template-columns: auto minmax(6em, 1fr) auto; gap: 8px 0.6em; padding: 18px 0; }
 .masc-ranks[data-look="bars"] > li::before { display: none; }
 .masc-ranks[data-look="bars"] > li > :is(b, data) { font-size: clamp(1.5rem, 4vw, 2.7rem); font-weight: 600; line-height: 1.2; letter-spacing: -0.04em; }
 .masc-ranks[data-look="bars"] > li > data { grid-column: 3; }

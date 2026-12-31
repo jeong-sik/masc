@@ -668,11 +668,11 @@ interface PlacedName {
   readonly end: number
 }
 
-/** Whether what is left of a cut name also begins another name beside it, as `12/…` does for `12/16` and `12/17`. */
-function readsAsAnother({ name, text }: PlacedName, placed: readonly PlacedName[]): boolean {
+/** Whether what is left of a cut name also begins another name of the chart, as `12/…` does for `12/16` and `12/17`. */
+function readsAsAnother({ name, text }: PlacedName, names: readonly string[]): boolean {
   if (text === name) return false
   const left = text.slice(0, -'…'.length)
-  return placed.some((other) => other.name !== name && other.name.startsWith(left))
+  return names.some((other) => other !== name && other.startsWith(left))
 }
 
 /**
@@ -699,8 +699,9 @@ function placeCategoryNames({ names, centerOf, step, leastStride, width }: Categ
     const placed = moved.some(({ start }, i) => i > 0 && start < moved[i - 1]!.end + 1)
       ? place((center) => Math.min(room, room / 2 + center, room / 2 + width - center))
       : moved
-    // A stride as long as the row leaves the last name alone, so this ends.
-    if (!placed.some((one) => readsAsAnother(one, placed))) return placed
+    // Alone, the last name stays whatever is left of it. A stride as long as the row
+    // comes to that, so this ends.
+    if (placed.length === 1 || !placed.some((one) => readsAsAnother(one, names))) return placed
   }
 }
 

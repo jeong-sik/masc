@@ -170,15 +170,16 @@ describe('names under a narrow chart', () => {
     ]
     for (const shape of shapes) {
       for (let count = 2; count <= 31; count += 1) {
+        const all = Array.from({ length: count }, (_, i) => shape(i + 1))
         const shown = names(kind, days(count, shape))
         shown.forEach(({ whole, said, start, end }, i) => {
           // The names are placed to a tenth of a unit.
           expect(start).toBeGreaterThanOrEqual(-0.1)
           expect(end).toBeLessThanOrEqual(320.1)
           if (i > 0) expect(start).toBeGreaterThanOrEqual(shown[i - 1]!.end)
-          if (said === whole) return
+          if (said === whole || shown.length === 1) return
           const left = said.replace(/…$/, '')
-          expect(shown.filter((other) => other.whole.startsWith(left)).map((other) => other.whole)).toEqual([whole])
+          expect(all.filter((other) => other.startsWith(left))).toEqual([whole])
         })
       }
     }

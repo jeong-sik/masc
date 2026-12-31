@@ -369,4 +369,50 @@ describe('live MCP answers', () => {
     expect(view.queryByDisplayValue('첫 질문')).toBeNull()
     expect(button('응답 보내기').disabled).toBe(true)
   })
+
+  it('inspects server-masked tool arguments via StructuredPayloadView without client re-redaction while preserving 64-bit bigint values', async () => {
+    const serverMaskedRequest = {
+      ...request,
+      arguments: {
+        ...request.arguments,
+        command: 'curl -H "Authorization: Bearer [REDACTED]" https://api.example.com/deploy && ./next.sh',
+        credentials: { host: 'prod.db.internal', user: 'readonly', password: '[REDACTED]' },
+      },
+    }
+    const rawPending = JSON.stringify({ pending: [serverMaskedRequest] }).replace('"pullNumber":5', '"pullNumber":9876543210987654321')
+    vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL) => {
+      const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
+      if (url.pathname === '/api/v1/connector-inputs') {
+        return new Response(rawPending, { headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url.searchParams.get('operationName') === 'ConnectorQuestionsQuery') {
+        return Response.json({ data: { keeperAsks: { __typename: 'KeeperAsksList', returned: 0, olderByKeeper: [], asks: [] } } })
+      }
+      return Response.json({ data: { keeperToolApprovals: [] } })
+    }))
+    let current: DecisionControls
+    function Reader() {
+      current = useTimelineDecisions(readers, true)
+      return html`<div>${current.rows.map(row => html`<${DecisionPanel} key=${row.id} row=${row} controls=${current} />`)}</div>`
+    }
+    const view = render(html`<${Reader} />`)
+    await waitFor(() => expect(current.pending).toBe(false))
+    const details = view.container.querySelector<HTMLDetailsElement>('details.ci-original')!
+    expect(details).not.toBeNull()
+    details.open = true
+    const payload = view.getByTestId('connector-input-arguments')
+    expect(payload.textContent).toContain('9876543210987654321')
+    expect(payload.textContent).toContain('"owner"')
+    expect(payload.textContent).toContain('https://api.example.com/deploy && ./next.sh')
+    expect(payload.textContent).toContain('prod.db.internal')
+    expect(payload.textContent).toContain('readonly')
+    expect(payload.textContent).not.toContain('[object Object]')
+    const rawBtn = payload.querySelector<HTMLButtonElement>('[data-testid="spv-mode-raw"]')!
+    fireEvent.click(rawBtn)
+    const rawText = payload.querySelector('pre')?.textContent ?? ''
+    expect(rawText).toContain('"pullNumber": 9876543210987654321')
+    expect(rawText).toContain('https://api.example.com/deploy && ./next.sh')
+    expect(rawText).toContain('prod.db.internal')
+    expect(rawText).toContain('readonly')
+  })
 })

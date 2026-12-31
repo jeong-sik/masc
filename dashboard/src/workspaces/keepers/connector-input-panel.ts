@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type ChangeEvent } from 'react'
 import { ArrowRight, Check, ChevronRight, CircleStop, Clock3, Globe2, Send, UserRound, X } from 'lucide-react'
+import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { formatDisplayJson } from '../../lib/display-json'
 import { html } from '../../lib/html'
 import type { DecisionControls } from './connector-decision-read'
@@ -135,7 +136,12 @@ export function ConnectorInputPanel({ item, row, controls }: {
     </div>
     <details className="ci-original">
       <summary><${ChevronRight} size=${14} aria-hidden="true" />호출 내용 <code>${item.tool}</code></summary>
-      <pre>${formatDisplayJson(item.arguments)}</pre>
+      <${StructuredPayloadView}
+        value=${item.arguments}
+        defaultCollapsed=${false}
+        redactSecrets=${false}
+        testId="connector-input-arguments"
+      />
     </details>
     <fieldset disabled=${!willing || !controls.fresh(row) || controls.sending !== null}>
       ${prompt.kind === 'state' && html`<p className="ci-message">이 서비스가 다음 단계를 기다리고 있습니다. 같은 요청을 이어서 실행하시겠습니까?</p>`}

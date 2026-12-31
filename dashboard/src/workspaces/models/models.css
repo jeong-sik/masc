@@ -355,9 +355,9 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
 :where(:root[data-mobile="true"]) .mdl-more { margin-block: calc((var(--mdl-keeper-h) - var(--mobile-touch-target-min)) / 2); }
 :where(:root[data-mobile="true"]) .mdl-close { inline-size: var(--mobile-touch-target-min); block-size: var(--mobile-touch-target-min); }
 
-:root[data-contrast="high"] :is(.mdl-card, .mdl-job-list, .mdl-step) { border-color: var(--card-border); }
+:where(:root[data-contrast="high"]) :is(.mdl-card, .mdl-job-list, .mdl-step) { border-color: var(--card-border); }
 @media (prefers-contrast: more) {
-  :root:not([data-contrast="normal"]) :is(.mdl-card, .mdl-job-list, .mdl-step) { border-color: var(--card-border); }
+  :where(:root:not([data-contrast="normal"])) :is(.mdl-card, .mdl-job-list, .mdl-step) { border-color: var(--card-border); }
 }
 
 @media (prefers-reduced-motion: reduce) {

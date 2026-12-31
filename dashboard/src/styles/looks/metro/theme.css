@@ -41,6 +41,7 @@
   --button-radius: var(--radius-lg);
   --button-ghost-border: var(--line-quiet);
   --input-edge-border: color-mix(in oklch, var(--fg-1) 62%, transparent);
+  --dialog-panel-border: var(--fg-1);
 
   --look-heading: 'Dashboard Gothic', 'Dashboard Barlow', var(--font-sans);
   --look-paper:

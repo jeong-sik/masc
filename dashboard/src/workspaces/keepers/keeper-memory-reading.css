@@ -8,7 +8,32 @@
 .km-line > span { color: var(--fg-3); overflow-wrap: anywhere; }
 .km-line p, .km-scene pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .km-excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.km-reading select { max-width: 100%; }
+.km-reading select {
+  max-width: 100%;
+  min-height: var(--btn-h);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--input-edge-border);
+  border-radius: var(--field-radius, var(--radius-sm));
+  background: var(--input-bg);
+  color: var(--input-fg);
+}
+.km-reading select:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--input-border-focus);
+  background-color: var(--input-bg-focus);
+  box-shadow: var(--focus-ring);
+}
+.km-reading select[aria-invalid="true"] {
+  border-color: var(--err-border);
+}
+.km-reading select[aria-invalid="true"]:focus-visible {
+  border-color: var(--err-fg);
+  box-shadow: var(--focus-ring-err);
+}
+:root[data-mobile="true"] .km-reading select {
+  min-height: var(--mobile-touch-target-min);
+  touch-action: manipulation;
+}
 .km-reading .kp-roster-sub, .km-delivery p { margin: 0; white-space: normal; }
 .km-delivery { padding-block: .25rem; border-top: 1px solid var(--line-quiet); }
 .km-delivery p { display: flex; flex-wrap: wrap; gap: .25rem .6rem; align-items: baseline; }

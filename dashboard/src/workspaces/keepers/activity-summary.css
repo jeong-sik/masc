@@ -25,6 +25,29 @@
   flex-wrap: wrap;
   gap: var(--sp-2);
 }
+.as-panel :is(select, input) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--btn-h);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--input-edge-border);
+  border-radius: var(--field-radius, var(--radius-sm));
+  background: var(--input-bg);
+  color: var(--input-fg);
+}
+.as-panel :is(select, input):focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--input-border-focus);
+  background-color: var(--input-bg-focus);
+  box-shadow: var(--focus-ring);
+}
+.as-panel :is(select, input)[aria-invalid="true"] {
+  border-color: var(--err-border);
+}
+.as-panel :is(select, input)[aria-invalid="true"]:focus-visible {
+  border-color: var(--err-fg);
+  box-shadow: var(--focus-ring-err);
+}
 .as-window,
 .as-loading {
   color: var(--fg-3);

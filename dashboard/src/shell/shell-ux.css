@@ -69,7 +69,7 @@
   max-height: min(680px, calc(100dvh - var(--sp-6) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
   background: var(--bg-2);
   color: var(--fg-1);
-  border: 1px solid var(--line-2);
+  border: 1px solid var(--dialog-panel-border);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-3);
   overflow: hidden;

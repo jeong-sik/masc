@@ -663,6 +663,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
 
           <input
             type="search"
+            className="ap-input"
             data-shortcut-search="true"
             aria-label="로그 검색"
             placeholder="모듈 / Keeper / 메시지 검색…"
@@ -678,7 +679,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
                 e.currentTarget.blur()
               }
             }}
-            style=${{ flex: '1 1 180px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', fontSize: 'var(--fs-12)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-edge-border)', borderRadius: 'var(--field-radius, var(--radius-md))' }}
+            style=${{ flex: '1 1 180px', minWidth: 0 }}
           />
 
           <button

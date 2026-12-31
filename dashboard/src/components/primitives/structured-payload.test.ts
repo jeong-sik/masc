@@ -428,6 +428,28 @@ describe('StructuredPayloadView', () => {
     expect(view.container.textContent).toContain('"param_38"')
     expect(view.queryByTestId('spv-object-more')).toBeNull()
   })
+
+  it('formats objects containing 64-bit bigint values as JSON instead of falling back to [object Object]', () => {
+    const payload = { owner: 'Demo', pullNumber: 9876543210987654321n, nested: { id: 9007199254740993n } }
+    const parsed = parseStructuredPayload(payload)
+    expect(parsed.isJson).toBe(true)
+    expect(parsed.formatted).toContain('"pullNumber": 9876543210987654321')
+    expect(parsed.formatted).toContain('"id": 9007199254740993')
+
+    const view = render(html`
+      <${StructuredPayloadView}
+        value=${payload}
+        defaultCollapsed=${false}
+        defaultMode="tree"
+        testId="bigint-payload"
+      />
+    `)
+    const root = view.getByTestId('bigint-payload')
+    expect(root.textContent).toContain('9876543210987654321')
+    expect(root.textContent).not.toContain('[object Object]')
+    fireEvent.click(view.getByTestId('spv-mode-raw'))
+    expect(root.querySelector('pre')?.textContent).toContain('"pullNumber": 9876543210987654321')
+  })
 })
 
 describe('proseHoldsSecret', () => {

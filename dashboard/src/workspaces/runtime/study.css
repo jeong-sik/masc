@@ -514,6 +514,12 @@
   .study-panel :is(input, textarea) { font-size: var(--fs-16); }
 }
 
+@media (max-height: 480px) {
+  :root[data-mobile="true"] .study-bar {
+    padding-block: var(--sp-0);
+  }
+}
+
 @media (forced-colors: active) {
   .study-bar {
     border-inline-start: var(--sp-1) solid Highlight;

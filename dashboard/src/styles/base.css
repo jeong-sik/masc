@@ -97,7 +97,7 @@
     outline-offset: 2px;
   }
 
-  :where(input, select, textarea):not(.ap-cmdk-input):focus-visible {
+  :where(input, select, textarea):not(.ap-cmdk-input, .ap-shortcuts-search):focus-visible {
     outline: 2px solid transparent;
     border-color: var(--input-border-focus);
     background-color: var(--input-bg-focus);

@@ -854,13 +854,14 @@ body[data-resizing="row"] {
   min-width: 0;
 }
 
-.spv-pre--wrap {
+.spv-pre.spv-pre--wrap {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.spv-pre--nowrap {
+.spv-pre.spv-pre--nowrap {
   white-space: pre;
+  overflow-wrap: normal;
   overflow-x: auto;
 }
 

@@ -163,7 +163,7 @@ const PANES = {
   masterLabel: '최신 글',
   detailLabel: '이어지는 일',
   defaultMasterWidth: 640,
-  minMasterWidth: 360,
+  minMasterWidth: 320,
   detailWithoutPick: true,
 } as const
 

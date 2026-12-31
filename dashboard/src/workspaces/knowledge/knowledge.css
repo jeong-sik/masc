@@ -1043,6 +1043,13 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+:root[data-mobile="true"] .kn-curator-ids summary {
+  box-sizing: border-box;
+  min-height: var(--mobile-touch-target-min, 44px);
+  padding-block: max(0px, calc((var(--mobile-touch-target-min, 44px) - 1lh) / 2));
+  touch-action: manipulation;
+}
+
 :root[data-mobile="true"] .kn-board-filter-bar > .kn-toolbar {
   flex: 1 1 100%;
   flex-wrap: wrap;

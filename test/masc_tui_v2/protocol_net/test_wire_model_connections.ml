@@ -347,9 +347,9 @@ let test_a_login_is_begun () =
     (sent (New_account "codex")
      = json {|{"service":"codex","terminal_size":{"rows":24,"columns":80}}|});
   Alcotest.(check bool) "or for an account that is connected" true
-    (sent (Account { account = "codex-2"; scope_id = Some "s1" })
+    (sent (Account { account = "codex-2"; scope_id = Some "s1"; revision = "r1" })
      = json
-         {|{"integration_id":"codex-2","expected_scope_id":"s1",
+         {|{"integration_id":"codex-2","expected_revision":"r1","expected_scope_id":"s1",
             "terminal_size":{"rows":24,"columns":80}}|})
 
 let test_a_login_is_removed () =

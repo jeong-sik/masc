@@ -236,7 +236,11 @@ let test_a_paste_beside_the_field_of_a_key () =
       ("while what can be connected is read", Connect (Reading None));
       ("when that could not be read", Connect (Unread why));
       ("when the key was sent", get_in (Models_entry.sent (Some 1) key));
-      ("before a login begins", get_in (Models_entry.login ~attempt:1 (Again "claude-home")));
+      ( "before a login begins",
+        get_in
+          (fst
+             (Option.get
+                (Models_entry.login ~settings:(Some Fixture.settings) ~attempt:1 (Again "claude-home")))) );
       ("beside a command", get_in (Models_entry.command "muse login" (Again "muse-team-a")));
       ("while an account is being connected", Joining joining);
       ("while the account is asked", Check asked);

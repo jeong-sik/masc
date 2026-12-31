@@ -164,10 +164,14 @@ let row_selection () =
           |> List.find_map (fun (account : Models_account_view.account) ->
             if String.equal account.name id then account.scope_id else None)
         in
+        let revision text =
+          Runtime_config_projection.(config_source_revision_of_text text |> config_source_revision_to_string)
+        in
         let sign_in ?(rows = 24) ?(columns = 80) ~account ~scope_id () =
+          let revision = revision (In_channel.with_open_bin runtime_file In_channel.input_all) in
           let body =
             Masc_tui_protocol.Wire_model_login.start_body
-              { into = Account { account; scope_id }; rows; columns }
+              { into = Account { account; scope_id; revision }; rows; columns }
             |> Yojson.Safe.to_string
           in
           request router ~headers:admin_post ~method_:"POST"
@@ -233,9 +237,6 @@ path = %S
         check bool "the settings say which login the account uses" true (Option.is_some shown);
         check string "a login for the account on the screen begins" "503"
           (sign_in ~account:"work" ~scope_id:shown ());
-        let revision text =
-          Runtime_config_projection.(config_source_revision_of_text text |> config_source_revision_to_string)
-        in
         let on_file text =
           let body = Yojson.Safe.to_string (`Assoc
             [ "integration_id", `String "work"

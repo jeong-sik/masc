@@ -2,7 +2,7 @@ open Masc_tui_core
 
 type into =
   | New_account of string
-  | Account of { account : string; scope_id : string option }
+  | Account of { account : string; scope_id : string option; revision : string }
 
 type start = { into : into; rows : int; columns : int }
 
@@ -25,8 +25,9 @@ let start_body { into; rows; columns } =
   let into =
     match into with
     | New_account service -> [ ("service", `String service) ]
-    | Account { account; scope_id } ->
+    | Account { account; scope_id; revision } ->
         ("integration_id", `String account)
+        :: ("expected_revision", `String revision)
         :: List.map
              (fun id -> ("expected_scope_id", `String id))
              (Option.to_list scope_id)

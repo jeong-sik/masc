@@ -26,6 +26,7 @@ type login = {
   sequence : int;
   delivery : delivery;
   attempt : int;  (** The number the app gave this login. *)
+  target : Wire_model_login.into;  (** Kept for both live and recovered completions. *)
   started : Wire_setup_login.setup_login_receipt option;  (** Unknown until the server has begun it. *)
   address : External_url.t option;  (** Where the person signs in. *)
   code : string option;  (** What the page there asks for. *)
@@ -49,7 +50,12 @@ type t = {
 
 val key : page:External_url.t option -> into -> t
 val command : string -> into -> t
-val login : attempt:int -> into -> t
+val login :
+  settings:Wire_models.t option -> attempt:int -> into -> (t * Wire_model_login.into) option
+(** A missing account is not a selection of the default keyring. *)
+
+val still_selected : Wire_models.t option -> login -> bool
+(** The same account and scope on the same revision as the start request. *)
 
 val joining : fresh -> Wire_models_write.way_in -> Models_save.joining
 

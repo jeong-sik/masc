@@ -695,7 +695,9 @@ let test_a_login_whose_end_is_lost () =
     = Connect (Models_connect.read Fixture.connections))
 
 let test_what_a_client_writes () =
-  let login = Models_entry.login ~attempt:1 (Again "claude-home") in
+  let login, _ =
+    Option.get (Models_entry.login ~settings:(Some Fixture.settings) ~attempt:1 (Again "claude-home"))
+  in
   let shown wrote =
     match login.way with
     | Login login -> Models_entry.shown (wrote login)
@@ -881,8 +883,8 @@ let test_a_late_answer_about_a_key () =
   Alcotest.(check bool) "over the list it is said" true
     (Option.is_some (fst (late closed)).told)
 
-let signs_in ~attempt scope : Models_request.t list =
-  let into = Wire_model_login.Account { account = "claude-home"; scope_id = Some scope } in
+let signs_in ~attempt ~revision scope : Models_request.t list =
+  let into = Wire_model_login.Account { account = "claude-home"; scope_id = Some scope; revision } in
   [ Sign_in { attempt; into } ]
 
 (* The file has another login for the account than the one on the screen. *)
@@ -904,7 +906,53 @@ let test_an_account_that_is_another_one_by_now () =
   let store, _ = read { settings with revision = "r2"; services } store in
   let _, sent = press [ enter ] store in
   Alcotest.check requests "and the next one is for the login that is on the screen then"
-    (signs_in ~attempt:2 "another") sent
+    (signs_in ~attempt:2 ~revision:"r2" "another") sent
+
+let test_an_account_checked_after_login () =
+  let name = "claude-home" in
+  let launch = Models_store.sign_in (Again name) ~behind:None in
+  let started = { started_login with integration_id = name } in
+  let opened_for_account, sent = launch (opened Fixture.settings) in
+  Alcotest.check requests "the server receives both selectors"
+    (signs_in ~attempt:1 ~revision:"r1" "scope-of-claude-home") sent;
+  let started = says (Begun started) opened_for_account in
+  let change_scope scope_id =
+    let service (s : service) =
+      let set (a : account) = if a.name = name then { a with scope_id } else a in
+      { s with accounts = List.map set s.accounts }
+    in
+    { Fixture.settings with services = List.map service Fixture.settings.services }
+  in
+  let uses_keyring = change_scope None in
+  Alcotest.check requests "a known row can use the default keyring"
+    [ Sign_in { attempt = 1; into = Account { account = name; scope_id = None; revision = "r1" } } ]
+    (snd (launch (opened uses_keyring)));
+  let missing = { Fixture.settings with services = [] } in
+  let unread = { Fixture.settings with file = Unread { revision = "r2"; is_running = true } } in
+  List.iter
+    (fun settings ->
+      Alcotest.check requests "missing account or stale file only triggers a read"
+        [ Settings Read ] (snd (launch (opened settings))))
+    [ missing; unread ];
+  let live = Models_joining.login_told ~attempt:1 (Signed_in { login = "l1" }) in
+  let recovered = Models_joining.login_known ~attempt:1 ~login:"l1" (Ok Somebody_got_in) in
+  List.iter
+    (fun finish ->
+      let _, sent = finish started in
+      let opus = List.nth (steps_of "main") 1 in
+      Alcotest.check requests "check the account that just signed in"
+        [ Settings Read;
+          Ask { attempt = 2; revision = "r1"; steps = [ { opus with accounts = Some [ name ] } ] } ]
+        sent;
+      List.iter
+        (fun settings ->
+          let moved, _ = read settings started in
+          let (done_ : Models_store.t), sent = finish moved in
+          Alcotest.check requests "settings changed during login, only read" [ Settings Read ] sent;
+          Alcotest.(check bool) "no check of the replacement" true
+            (Option.is_none done_.panel && Option.is_some done_.told))
+        [ { Fixture.settings with revision = "r2" }; change_scope (Some "moved"); missing; unread ])
+    [ live; recovered ]
 
 let test_another_login () =
   let again ?(settings = Fixture.settings) row =
@@ -913,7 +961,7 @@ let test_another_login () =
   let home = account ~service:"claude-code" "claude-home" in
   let _, sent = again home in
   Alcotest.check requests "the server opens the one of this account"
-    (signs_in ~attempt:1 "scope-of-claude-home")
+    (signs_in ~attempt:1 ~revision:"r1" "scope-of-claude-home")
     sent;
   let store, sent = again (account ~service:"muse_code" "muse-team-a") in
   Alcotest.check requests "or a person types what the server says" [] sent;
@@ -1568,6 +1616,7 @@ let () =
         ] );
       ( "getting in again",
         [
+          case "check only the same account after login" test_an_account_checked_after_login;
           case "another key" test_another_key;
           case "a key waits for a file nobody read"
             test_a_key_waits_for_a_file_nobody_read;

@@ -52,6 +52,13 @@ type gauge = {
   observed_at : Clock.Mono.t;
 }
 
+type progress =
+  | Counted of gauge
+  | Uncounted of {
+      row : Rect.t;
+      reason : string;
+    }
+
 type section = {
   heading : Rect.t;
   body : Rect.t;
@@ -71,7 +78,7 @@ type t = {
   content : Rect.t;
   title : Rect.t;
   stepper : Rect.t;
-  gauge : gauge option;
+  progress : progress option;
   note : (Rect.t * string) option;
   warnings : Rect.t;
   criteria : section;
@@ -154,7 +161,7 @@ let proof_with_rows ~rows verifications =
   | None, request :: _ when rows >= 9 -> Some (Submitted request, Int.min 4 (rows / 3))
   | (Some _ | None), _ -> None
 
-let of_goal ~bp ~warn_links ~linked ~verifications (inner : Rect.t) (m : Model.t)
+let of_goal ~bp ~warn_links ~verifications (inner : Rect.t) (m : Model.t)
     (g : Wire_goals.goal) =
   let content = Detail_text.ops_pad_content ~bp inner in
   let title, rest =
@@ -167,15 +174,19 @@ let of_goal ~bp ~warn_links ~linked ~verifications (inner : Rect.t) (m : Model.t
   in
   let stepper, below = take (stepper_rows g.phase) rest in
   let rest = skip (if rest.h >= 12 then 1 else 0) below in
-  let gauge, rest =
+  let progress, rest =
     match
-      ( Work_store.linked_task_completion m.work linked
+      ( Work_store.goal_task_counts ~goal_id:g.id m.work
       , Observed.observed_at m.work.planning )
     with
-    | Some (done_count, total), Some observed_at when rest.h >= 5 ->
+    | Some (Error reason), (Some _ | None) when rest.h > 0 ->
+        let row, rest = take 1 rest in
+        (Some (Uncounted { row; reason }), rest)
+    | Some (Ok { Wire_tasks.total; done_count }), Some observed_at
+      when total > 0 && rest.h >= 5 ->
         let gauge_rect, rest = take 2 rest in
-        (Some { gauge_rect; done_count; total; observed_at }, rest)
-    | Some _, (Some _ | None) | None, (Some _ | None) -> (None, rest)
+        (Some (Counted { gauge_rect; done_count; total; observed_at }), rest)
+    | Some (Ok _ | Error _), (Some _ | None) | None, (Some _ | None) -> (None, rest)
   in
   let note, rest =
     match Wire_goals.review_text g with
@@ -196,7 +207,7 @@ let of_goal ~bp ~warn_links ~linked ~verifications (inner : Rect.t) (m : Model.t
     content;
     title;
     stepper;
-    gauge;
+    progress;
     note;
     warnings;
     criteria = section ~headed criteria;

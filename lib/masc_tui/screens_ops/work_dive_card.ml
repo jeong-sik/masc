@@ -1,6 +1,7 @@
 open Masc_tui_core
 open Masc_tui_term
 open Masc_tui_ui
+open Masc_tui_protocol
 open Masc_tui_store
 
 type pen = {
@@ -47,6 +48,18 @@ let draw_heading pen (rect : Rect.t) ?focused label =
   if not (Rect.is_empty rect) then
     Card.draw_hairline ~pad_x:0 ~bg:(background pen) ?focused ~label pen.grid ~rect
       ~y:rect.y ~theme:pen.theme
+
+let no_listed_tasks pen (goal : Wire_goals.goal option) =
+  match
+    Option.bind goal (fun (goal : Wire_goals.goal) ->
+        Work_store.goal_task_counts ~goal_id:goal.id pen.model.work)
+  with
+  | Some (Ok { Wire_tasks.total; _ }) when total > 0 ->
+      Say.make
+        ~ko:(Printf.sprintf "연결된 작업 %d개가 이 목록에 없습니다" total)
+        ~en:(Printf.sprintf "Linked tasks not in this list: %d" total)
+  | Some (Ok _ | Error _) | None ->
+      Say.make ~ko:"표시할 연결 작업이 없습니다" ~en:"No linked tasks in this read"
 
 let draw_notices pen rect =
   ignore

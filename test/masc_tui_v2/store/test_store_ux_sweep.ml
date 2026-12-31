@@ -98,7 +98,6 @@ let test_ux_sweep_12_fixes () =
       last_review_note = None;
       last_review_at = None;
       proof = Wire_goals.Proof_idle;
-      linked_task_count = Observed.known ~observed_at:t0 0;
     }
   in
   let m_pulse =
@@ -107,7 +106,7 @@ let test_ux_sweep_12_fixes () =
       |> Work_store.apply_tool_approvals ~observed_at:t0 [ ta0 ]
       |> Work_store.apply_asks ~observed_at:t0 [ ask1 ]
       |> Work_store.apply_planning ~observed_at:t0
-           { goals = [ goal2 ]; tasks = [] }
+           (Tui_planning_fixture.snapshot ~goals:[ goal2 ] ~tasks:[])
     in
     Model.rebuild_attention { base_with_ws with work }
   in
@@ -457,7 +456,7 @@ let test_ux_sweep_12_fixes () =
       base_with_ws.work
       |> Work_store.set_tab Nav.Work_pipeline
       |> Work_store.apply_planning ~observed_at:t0
-           { goals = [ g_exec; g_ver; g_paused; g_done ]; tasks = [ tk1; tk2 ] }
+           (Tui_planning_fixture.snapshot ~goals:[ g_exec; g_ver; g_paused; g_done ] ~tasks:[ tk1; tk2 ])
       |> Work_store.apply_verifications ~observed_at:t0 [ v1; v2 ]
     in
     { base_with_ws with nav = { base_with_ws.nav with workspace = Nav.Work }; work }
@@ -783,7 +782,7 @@ let test_ux_sweep_12_fixes () =
       m_work.work
       |> Work_store.toggle_verification_view
       |> Work_store.apply_planning ~observed_at:t0
-           { goals = [ g_exec ]; tasks = [ tk_fail ] }
+           (Tui_planning_fixture.snapshot ~goals:[ g_exec ] ~tasks:[ tk_fail ])
       |> Work_store.apply_verifications ~coverage:awaiting_coverage ~observed_at:t0 [ v_fail ]
     in
     let m0 = { m_work with work } in
@@ -1223,7 +1222,7 @@ let test_ux_sweep_12_fixes () =
     let work =
       m_work.work
       |> Work_store.apply_planning ~observed_at:t0
-           { goals = [ g_exec ]; tasks = [ tk1; tk_nodesc ] }
+           (Tui_planning_fixture.snapshot ~goals:[ g_exec ] ~tasks:[ tk1; tk_nodesc ])
       |> Work_store.apply_verifications ~observed_at:t0 [ v1_big; v_nodesc ]
     in
     { m_work with work }

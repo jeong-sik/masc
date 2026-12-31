@@ -84,7 +84,7 @@ let draw_gauge pen
   let count n = Observed.known ~observed_at (Float.of_int n) in
   let spec : Chart.Spec.t =
     {
-      title = Say.make ~ko:"표시된 연결 작업" ~en:"Linked Task Rows";
+      title = Say.make ~ko:"연결 작업" ~en:"Linked Tasks";
       kind =
         Chart.Spec.Ratio_gauge
           {
@@ -100,6 +100,15 @@ let draw_gauge pen
   ignore
     (Chart.draw pen.grid ~rect:gauge_rect ~theme:pen.theme
        ~caps:Ops_common.default_caps ~lang:pen.model.lang ~show_title:false spec)
+
+let draw_progress pen = function
+  | Goal_detail_layout.Counted gauge -> draw_gauge pen gauge
+  | Goal_detail_layout.Uncounted { row; reason } ->
+      draw_fact pen ~row
+        ~key:(Say.make ~ko:"연결 작업" ~en:"Linked Tasks")
+        ~value:(Ops_common.say pen.model ~ko:"집계 실패 · " ~en:"not counted · " ^ reason)
+        ~val_fg:(Theme.status_color pen.theme Theme.Status_attention)
+        ()
 
 let draw_note pen (row, note) (g : Wire_goals.goal) =
   let reviewed_at =
@@ -195,7 +204,7 @@ let draw grid ~theme ~(model : Model.t) ~inner ~warnings (g : Wire_goals.goal)
   ignore
     (Work_goal_zoomed_view.draw_goal_pipeline_stepper grid ~rect:layout.stepper
        ~theme ~model g.phase);
-  Option.iter (draw_gauge pen) layout.gauge;
+  Option.iter (draw_progress pen) layout.progress;
   Option.iter (fun note -> draw_note pen note g) layout.note;
   draw_warnings pen layout.warnings warnings;
   draw_criteria pen ~scroll layout.criteria layout.criteria_content;

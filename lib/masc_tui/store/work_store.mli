@@ -413,9 +413,17 @@ val set_goal_sort_mode : goal_sort_mode -> t -> t
 val cycle_goal_sort_mode : t -> t
 
 val goal_linked_tasks : goal_id:string -> t -> Wire_tasks.task list
-val linked_task_completion : t -> Wire_tasks.task list -> (int * int) option
-(** Completed and total counts among the currently observed linked rows.
-    The Execution snapshot includes only a bounded history of terminal tasks. *)
+(** The linked rows a screen can list. The read leaves out Tasks that ended more
+    than a day ago, so their number is not how many Tasks the Goal has. *)
+
+val goal_task_counts :
+  goal_id:string -> t -> (Wire_tasks.linked_task_counts, string) result option
+(** How many Tasks the Goal has and how many are done, as the server counted
+    them, or why it could not. [None] unless the last read is fresh and names
+    the Goal. *)
+
+val completion_ratio : Wire_tasks.linked_task_counts -> float option
+(** [None] for a Goal without Tasks. *)
 
 val goal_linked_verifications :
   goal_id:string -> t -> Wire_verification.verification_request list

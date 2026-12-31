@@ -1,4 +1,3 @@
-open Masc_tui_core
 open Masc_tui_protocol
 open Test_protocol_net_fixture
 
@@ -237,8 +236,8 @@ let test_wire_work () =
     Wire_planning.decode_planning_graphql (parse_json json)
   in
   let check_resume kind expected =
-    let snapshot, _ = expect_ok kind (read_goal kind (Some "VERIFYING")) in
-    match snapshot.goals with
+    let goals, _ = expect_ok kind (read_goal kind (Some "VERIFYING")) in
+    match goals with
     | [ goal ] ->
         Alcotest.(check string) "id for transitions" "goal-1" goal.id;
         Alcotest.(check string) "node for confirmation" "node-goal-1" goal.node_id;
@@ -1201,15 +1200,15 @@ let test_live_round1_wire_payloads () =
         }
       }|}
   in
-  let snap, live_counts =
+  let goals, live_counts =
     expect_ok "live planning snapshot via GraphQL"
       (Wire_planning.decode_planning_graphql live_planning_json)
   in
   Alcotest.(check int) "live backlog done = 5" 5 live_counts.done_total;
-  Alcotest.(check int) "3 live goals decoded" 3 (List.length snap.goals);
-  let g0 = List.nth snap.goals 0 in
-  let g1 = List.nth snap.goals 1 in
-  let g2 = List.nth snap.goals 2 in
+  Alcotest.(check int) "3 live goals decoded" 3 (List.length goals);
+  let g0 = List.nth goals 0 in
+  let g1 = List.nth goals 1 in
+  let g2 = List.nth goals 2 in
   Alcotest.(check bool) "measurement and its author, date and Board reference travel together" true
     (g0.measurement = Wire_goals.Measurement_reported
        { observed_value = "2 of 3"; actor = "reviewer"; recorded_at = "2026-11-22T07:00:00Z";
@@ -1238,8 +1237,13 @@ let test_live_round1_wire_payloads () =
   | Wire_goals.Criterion_unavailable _ ->
       Alcotest.fail "expected state=needs_revision -> Criterion_invalid");
 
-  (* Live GraphQL Query.tasks + linked_task_count enrichment *)
-  let live_tasks_graphql_json contract =
+  (* Live GraphQL Query.tasks with the counts of Query.goals *)
+  let counted total done_count =
+    Printf.sprintf
+      {|{"__typename":"GoalsSnapshot","goals":[{"goalId":"g-count","linkedTaskSummary":{"__typename":"GoalLinkedTasksCounted","total":%d,"done":%d}}]}|}
+      total done_count
+  in
+  let live_tasks_graphql_json ?(goals = counted 9 8) contract =
     parse_json
       (Printf.sprintf
       {|{
@@ -1279,17 +1283,18 @@ let test_live_round1_wire_payloads () =
                 "unansweredRejection": null
               }
             ]
-          }
+          },
+          "goals": %s
         }
-      }|} contract)
+      }|} contract goals)
   in
-  let tasks =
+  let read =
     expect_ok "live GraphQL tasks"
       (Wire_tasks.decode_tasks_graphql
          (live_tasks_graphql_json
             {|{"completionContract":["PTY 재시도"],"requiredEvidence":["stderr","입력, 응답"]}|}))
   in
-  (match tasks with
+  (match read.tasks with
    | [ ({ contract = Some criteria; _ } as linked)
      ; ({ contract = None; _ } as unlinked)
      ] ->
@@ -1309,14 +1314,53 @@ let test_live_round1_wire_payloads () =
        (Wire_tasks.decode_tasks_graphql
           (live_tasks_graphql_json {|{"completionContract":[false],"requiredEvidence":[]}|}))
       : string);
-  let enriched = Wire_planning.enrich_planning_with_tasks ~observed_at:t0 snap tasks in
-  Alcotest.(check int) "enriched has 2 tasks" 2 (List.length enriched.tasks);
-  let g0_e = List.nth enriched.goals 0 in
-  let g1_e = List.nth enriched.goals 1 in
-  Alcotest.(check (option int)) "g-count linked_task_count=1" (Some 1)
-    (Observed.to_option g0_e.linked_task_count);
-  Alcotest.(check (option int)) "g-qty linked_task_count=0" (Some 0)
-    (Observed.to_option g1_e.linked_task_count)
+  (* The list holds one row of this Goal. The server counted nine. *)
+  let counts goal_id (read : Wire_tasks.tasks_read) =
+    Wire_tasks.goal_counts ~goal_id read.linked_counts
+    |> Option.map
+         (Result.map (fun ({ total; done_count } : Wire_tasks.linked_task_counts) ->
+              done_count, total))
+  in
+  let answer = Alcotest.(option (result (pair int int) string)) in
+  Alcotest.check answer "done and total of the Goal" (Some (Ok (8, 9))) (counts "g-count" read);
+  Alcotest.check answer "a Goal the server did not name has no count" None (counts "g-qty" read);
+  let mixed =
+    {|{"__typename":"GoalsSnapshot","goals":[
+        {"goalId":"g-count","linkedTaskSummary":{"__typename":"GoalLinkedTasksCounted","total":9,"done":8}},
+        {"goalId":"g-qty","linkedTaskSummary":{"__typename":"GoalLinkedTasksUncounted","detail":"row unread"}}]}|}
+  in
+  let read =
+    expect_ok "one Goal uncounted"
+      (Wire_tasks.decode_tasks_graphql (live_tasks_graphql_json ~goals:mixed "null"))
+  in
+  Alcotest.check answer "the other keeps its count" (Some (Ok (8, 9))) (counts "g-count" read);
+  Alcotest.check answer "the one says why" (Some (Error "row unread")) (counts "g-qty" read);
+  List.iter
+    (fun (label, goals, expected) ->
+      let read =
+        expect_ok label (Wire_tasks.decode_tasks_graphql (live_tasks_graphql_json ~goals "null"))
+      in
+      Alcotest.(check int) (label ^ ": the Tasks are still read") 2 (List.length read.tasks);
+      Alcotest.(check (option string)) (label ^ ": why there is no count") (Some expected)
+        (match read.linked_counts with Ok _ -> None | Error reason -> Some reason))
+    [ ( "links"
+      , {|{"__typename":"GoalTaskLinksUnavailable","detail":"archive is not JSON"}|}
+      , "goal task links unavailable: archive is not JSON" )
+    ; ( "store"
+      , {|{"__typename":"GoalStoreUnavailable","file":"/tmp/goals.json"}|}
+      , "goal store unavailable: /tmp/goals.json" )
+    ; ( "approvals"
+      , {|{"__typename":"ApprovalQueueUnavailable","operatorDetail":"queue locked"}|}
+      , "approval queue unavailable: queue locked" )
+    ];
+  List.iter
+    (fun (total, done_count) ->
+      ignore
+        (expect_err "more Tasks done than there are, or fewer than none"
+           (Wire_tasks.decode_tasks_graphql
+              (live_tasks_graphql_json ~goals:(counted total done_count) "null"))
+          : string))
+    [ (1, 2); (3, -1) ]
 
 let suites =
   [ ( "work_and_board"

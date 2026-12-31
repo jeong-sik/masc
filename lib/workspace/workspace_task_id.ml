@@ -60,9 +60,7 @@ let archive_index config =
   | Memory _ -> decode ()
   | FileSystem _ -> File_version_cache.load archive_status_cache (archive_path config) ~decode
 
-let read_archived_task_row_r config ~task_id =
-  let open Result.Syntax in
-  let* index = archive_index config in
+let archived_task_row index ~task_id =
   match Archive_ids.find_opt (String.trim task_id) index.rows with
   | _ when String.trim task_id <> task_id -> Error "archive lookup needs a canonical Task id"
   | Some Ambiguous -> Error "archive contains ambiguous requested Task identities"
@@ -70,10 +68,18 @@ let read_archived_task_row_r config ~task_id =
   | None when index.unidentified -> Error "archive has unidentified rows; requested Task absence is unconfirmed"
   | None -> Ok None
 
+let read_archived_task_row_r config ~task_id =
+  Result.bind (archive_index config) (archived_task_row ~task_id)
+
+let archived_tasks_r config =
+  archive_index config
+  |> Result.map (fun index ~task_id ->
+    Result.bind (archived_task_row index ~task_id) (function
+      | None -> Ok None
+      | Some row -> task_of_yojson row |> Result.map Option.some))
+
 let read_archived_task_r config ~task_id =
-  Result.bind (read_archived_task_row_r config ~task_id) (function
-    | None -> Ok None
-    | Some row -> task_of_yojson row |> Result.map Option.some)
+  Result.bind (archived_tasks_r config) (fun archived_task -> archived_task ~task_id)
 
 let read_archived_task_status_r config ~task_id =
   let open Result.Syntax in

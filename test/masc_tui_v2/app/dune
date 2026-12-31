@@ -33,6 +33,7 @@
    test_app_study
    test_app_streams)
  (libraries
+  tui_planning_fixture
   base64
   tui_sandbox_fixture
   tui_upload_fixture

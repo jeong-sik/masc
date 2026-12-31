@@ -11,6 +11,12 @@ open Masc_domain
     No storage read. The result is in ascending ID order. *)
 val unique_task_ids_in : candidates:string list -> task list -> string list
 
+val archived_tasks_r :
+  Workspace_utils_backend_setup.config ->
+  (task_id:string -> (Masc_domain.task option, string) result, string) result
+(** One read of the archive that answers any number of ids. A row that cannot
+    be decoded fails only the lookup of its own id. *)
+
 val read_archived_task_r :
   Workspace_utils_backend_setup.config -> task_id:string ->
   (Masc_domain.task option, string) result

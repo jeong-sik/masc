@@ -1,5 +1,4 @@
 open Result.Syntax
-open Masc_tui_core
 open Json_decode_fields
 
 let planning_path = Planning_graphql_query.get_path
@@ -7,6 +6,7 @@ let planning_path = Planning_graphql_query.get_path
 type planning_snapshot = {
   goals : Wire_goals.goal list;
   tasks : Wire_tasks.task list;
+  linked_counts : Wire_tasks.linked_counts;
 }
 
 type task_backlog_counts = {
@@ -17,42 +17,6 @@ type task_backlog_counts = {
   done_total : int;
   cancelled : int;
 }
-
-let enrich_planning_with_tasks ~observed_at (snap : planning_snapshot) tasks =
-  let needs_enrichment =
-    List.exists
-      (fun (g : Wire_goals.goal) ->
-        match g.Wire_goals.linked_task_count with
-        | Observed.Absent | Observed.Unreported -> true
-        | Observed.Value _ | Observed.Loading _ | Observed.Failed _ -> false)
-      snap.goals
-  in
-  if not needs_enrichment then { goals = snap.goals; tasks }
-  else
-    let counts : (string, int) Hashtbl.t = Hashtbl.create 16 in
-    List.iter
-      (fun (t : Wire_tasks.task) ->
-        match t.Wire_tasks.goal_link with
-        | Wire_tasks.Linked gid ->
-            let prev =
-              match Hashtbl.find_opt counts gid with Some n -> n | None -> 0
-            in
-            Hashtbl.replace counts gid (prev + 1)
-        | Wire_tasks.Unlinked -> ())
-      tasks;
-    let goals =
-      List.map
-        (fun (g : Wire_goals.goal) ->
-          match g.Wire_goals.linked_task_count with
-          | Observed.Absent | Observed.Unreported ->
-              let n =
-                match Hashtbl.find_opt counts g.Wire_goals.id with Some c -> c | None -> 0
-              in
-              { g with Wire_goals.linked_task_count = Observed.known ~observed_at n }
-          | Observed.Value _ | Observed.Loading _ | Observed.Failed _ -> g)
-        snap.goals
-    in
-    { goals; tasks }
 
 let map_graphql_backlog_counts (tb : Planning_graphql_t.task_backlog_counts) :
     (task_backlog_counts, string) result =
@@ -115,4 +79,4 @@ let decode_planning_graphql json =
       let* counts =
         map_graphql_backlog_counts snap.Planning_graphql_t.task_backlog
       in
-      Ok ({ goals; tasks = [] }, counts)
+      Ok (goals, counts)

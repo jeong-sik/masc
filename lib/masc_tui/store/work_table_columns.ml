@@ -9,9 +9,9 @@ let goals =
       ~priority:0 ~min_width:10 ~max_width:15 ~weight:2;
     column "goal" ~header:(Say.make ~ko:"목표" ~en:"Goal")
       ~priority:0 ~min_width:14 ~weight:5;
-    column "prog" ~header:(Say.make ~ko:"완료/표시" ~en:"Done/Shown")
+    column "prog" ~header:(Say.make ~ko:"완료/전체" ~en:"Done/All")
       ~priority:1 ~min_width:11 ~max_width:16 ~weight:2 ~align:Table.Right;
-    column "links" ~header:(Say.make ~ko:"표시" ~en:"Shown")
+    column "links" ~header:(Say.make ~ko:"작업" ~en:"Tasks")
       ~priority:2 ~min_width:5 ~max_width:8 ~weight:1 ~align:Table.Right;
   ]
 

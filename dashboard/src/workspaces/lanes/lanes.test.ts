@@ -19,7 +19,7 @@ import * as observer from '../../core/observer'
 import { resetObserverStateForTests, viewProvenance } from '../../core/observer'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resetUserPrefs, updateUserPrefs } from '../../lib/user-prefs'
-import { observedAbsent, observedValue, resourceCache } from '../../core/resource-cache'
+import { observedValue, resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { routed } from '../../test-support/routed-screen'
 import { keeperPath, patchbayCoursePath, patchbayManualPath, patchbayPath, patchbayPracticePath, patchbayRecipePath, ROUTE } from '../../routes/paths'
@@ -133,7 +133,7 @@ function makeGoal(id: string, title: string, phase: GoalItem['phase'] = 'Executi
     criterionVerdict: { kind: 'pending', state: 'pending', detail: null },
     lastReviewNote: null,
     verification: null,
-    linkedTaskCount: observedAbsent(),
+    taskCounts: { kind: 'not_read' },
     linkedTasks: [],
     pendingApprovalCount: null,
     activity: { kind: 'unavailable', detail: null },

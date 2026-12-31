@@ -22,7 +22,7 @@ export function goal(id: string, parts: { readonly measurement: Fixture; readonl
       goalId: id,
       completion: { __typename: 'GoalCompletionIdle', idle: true },
     },
-    linkedTaskSummary: { total: 0 },
+    linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 0, archived: 0 },
     tasks: [],
     pendingApprovalCount: 0,
     activity: {

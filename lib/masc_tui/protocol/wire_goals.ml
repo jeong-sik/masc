@@ -1,5 +1,4 @@
 open Result.Syntax
-open Masc_tui_core
 open Json_decode_fields
 open Wire_common
 
@@ -65,7 +64,6 @@ type goal = {
   proof : goal_proof;
   created_at : string option;
   updated_at : string option;
-  linked_task_count : int Observed.t;
 }
 
 let goal_phase_to_string = Goal_phase.to_string
@@ -252,7 +250,6 @@ let map_graphql_goal (g : Planning_graphql_t.goal) : (goal, string) result =
       proof = map_graphql_proof g.Planning_graphql_t.verification;
       created_at = nonblank_opt_str (Some g.Planning_graphql_t.created_at);
       updated_at = nonblank_opt_str (Some g.Planning_graphql_t.updated_at);
-      linked_task_count = Observed.unreported;
     }
 
 let string_of_unavailable_reason :

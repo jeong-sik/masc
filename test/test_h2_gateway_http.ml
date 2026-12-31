@@ -702,7 +702,7 @@ let test_goal_reads_follow_task_commits () =
       Uri.with_query (Uri.of_string "/graphql") [ "query", [ query ] ] |> Uri.to_string in
     let goals_path =
       gql_path
-        "{ goals { ... on GoalsSnapshot { goals { goalId linkedTaskSummary { total } tasks { taskId lifecycle { __typename } } } } } }"
+        "{ goals { ... on GoalsSnapshot { goals { goalId linkedTaskSummary { ... on GoalLinkedTasksCounted { total } } tasks { taskId lifecycle { __typename } } } } } }"
       in
     let player_code, _, _ =
       request_with_headers ~token:player ~meth:`GET client goals_path in

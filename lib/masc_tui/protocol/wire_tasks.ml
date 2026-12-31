@@ -314,6 +314,48 @@ let map_graphql_task (n : Tasks_graphql_t.task_node) : (task, string) result =
       unanswered_rejection;
     }
 
+module String_map = Map.Make (String)
+
+type linked_task_counts = {
+  total : int;
+  done_count : int;
+}
+
+type linked_counts = ((linked_task_counts, string) result String_map.t, string) result
+
+type tasks_read = {
+  tasks : task list;
+  linked_counts : linked_counts;
+}
+
+let goal_counts ~goal_id : linked_counts -> (linked_task_counts, string) result option =
+  function
+  | Ok by_goal -> String_map.find_opt goal_id by_goal
+  | Error reason -> Some (Error reason)
+
+let map_goal_tasks (g : Tasks_graphql_t.goal_tasks) =
+  let goal_id = g.Tasks_graphql_t.goal_id in
+  match g.Tasks_graphql_t.linked_task_summary with
+  | Tasks_graphql_t.GoalLinkedTasksUncounted { Tasks_graphql_t.detail } -> Ok (goal_id, Error detail)
+  | Tasks_graphql_t.GoalLinkedTasksCounted { Tasks_graphql_t.total; done_count } ->
+      if done_count < 0 || done_count > total then
+        Error
+          (Printf.sprintf "goal %s: linkedTaskSummary says %d of %d Tasks are done"
+             goal_id done_count total)
+      else Ok (goal_id, Ok { total; done_count })
+
+let map_linked_counts : Tasks_graphql_t.goals_result -> (linked_counts, string) result =
+  function
+  | Tasks_graphql_t.GoalsSnapshot snap ->
+      let* counts = decode_list "goals.goals" map_goal_tasks snap.Tasks_graphql_t.goals in
+      Ok (Ok (String_map.of_list counts))
+  | Tasks_graphql_t.GoalTaskLinksUnavailable u ->
+      Ok (Error ("goal task links unavailable: " ^ u.Tasks_graphql_t.detail))
+  | Tasks_graphql_t.GoalStoreUnavailable u ->
+      Ok (Error ("goal store unavailable: " ^ u.Tasks_graphql_t.file))
+  | Tasks_graphql_t.ApprovalQueueUnavailable u ->
+      Ok (Error ("approval queue unavailable: " ^ u.Tasks_graphql_t.operator_detail))
+
 let decode_tasks_graphql json =
   let* normalized = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Tasks_graphql_t.query_root) =
@@ -331,5 +373,9 @@ let decode_tasks_graphql json =
   | Tasks_graphql_t.TasksBacklogUnavailable u ->
       Error ("tasks backlog unavailable: " ^ u.Tasks_graphql_t.detail)
   | Tasks_graphql_t.TasksSnapshot snap ->
-      decode_list "tasks.currentTasks" map_graphql_task
-        snap.Tasks_graphql_t.current_tasks
+      let* tasks =
+        decode_list "tasks.currentTasks" map_graphql_task
+          snap.Tasks_graphql_t.current_tasks
+      in
+      let* linked_counts = map_linked_counts root.Tasks_graphql_t.goals in
+      Ok { tasks; linked_counts }

@@ -218,7 +218,6 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       proof = Wire_goals.Proof_idle;
       created_at = None;
       updated_at = None;
-      linked_task_count = Observed.known ~observed_at:t0 1;
     }
   in
   let goal_exec =
@@ -246,7 +245,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
         Work_store.empty
         |> Work_store.toggle_verification_view
         |> Work_store.apply_planning ~observed_at:t0
-             { goals = [ goal_confirm; goal_exec ]; tasks = [ task1 ] }
+             (Tui_planning_fixture.snapshot ~goals:[ goal_confirm; goal_exec ] ~tasks:[ task1 ])
         |> Work_store.apply_verifications ~coverage:awaiting_coverage ~observed_at:t0 [ ver1 ];
     }
   in
@@ -1414,7 +1413,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
 let open_goal_confirmation (goal : Wire_goals.goal) =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let work =
-    Work_store.apply_planning ~observed_at:t0 { goals = [ goal ]; tasks = [] }
+    Work_store.apply_planning ~observed_at:t0 (Tui_planning_fixture.snapshot ~goals:[ goal ] ~tasks:[])
       m0.work
   in
   let detail, _ = Nav_jump.jump_to_goal ~zoomed:true { m0 with work } goal.id in

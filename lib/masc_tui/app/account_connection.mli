@@ -40,13 +40,13 @@ val accept_local_login : t -> Http_client.credential -> (unit, string) result
 (** Use the credential of a finished local login, unless one of the conditions
     of {!local_login_endpoint} stopped holding meanwhile. *)
 
-type planning = Wire_planning.planning_snapshot * Wire_planning.task_backlog_counts
+type planning = Wire_goals.goal list * Wire_planning.task_backlog_counts
 
 val task_slot :
   t ->
   epoch:Epoch.t ->
   stream_epoch:Epoch.t ->
-  Http_client.endpoint * Wire_tasks.task list Http_client.revalidation_slot
+  Http_client.endpoint * Wire_tasks.tasks_read Http_client.revalidation_slot
 (** The endpoint and the slot that keeps the last Tasks body for [epoch]. A read
     in flight when the account changes can finish only into the slot it took. *)
 

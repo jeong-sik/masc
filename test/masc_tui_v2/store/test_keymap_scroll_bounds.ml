@@ -97,7 +97,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       work =
         base.work
         |> Work_store.apply_planning ~observed_at:t0
-             { goals = Work_store.goals base.work; tasks = many_alpha_tasks }
+             (Tui_planning_fixture.snapshot ~goals:(Work_store.goals base.work) ~tasks:many_alpha_tasks)
         |> Work_store.apply_schedules ~observed_at:t0 (many_alpha_scheds, None);
       knowledge =
         Knowledge_board_store.apply_board ~observed_at:t0
@@ -904,7 +904,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       work =
         base.work
         |> Work_store.apply_planning ~observed_at:t0
-             { goals = Work_store.goals base.work; tasks = done_and_cancel_tasks }
+             (Tui_planning_fixture.snapshot ~goals:(Work_store.goals base.work) ~tasks:done_and_cancel_tasks)
         |> Work_store.apply_schedules ~observed_at:t0
              (List.init 10 (fun i ->
                   mk_schedule
@@ -1146,7 +1146,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         base.work
         |> Work_store.set_tab Nav.Work_pipeline
         |> Work_store.apply_planning ~observed_at:t0
-             { goals = [ long_pipe_goal ]; tasks = Work_store.tasks base.work }
+             (Tui_planning_fixture.snapshot ~goals:[ long_pipe_goal ] ~tasks:(Work_store.tasks base.work))
         |> Work_store.apply_verifications ~observed_at:t0
              [ rejected_contract_verif ];
     }
@@ -1167,7 +1167,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       work =
         m_pipe_p2.work
         |> Work_store.apply_planning ~observed_at:t0
-             { goals = [ short_goal ]; tasks = Work_store.tasks base.work };
+             (Tui_planning_fixture.snapshot ~goals:[ short_goal ] ~tasks:(Work_store.tasks base.work));
     }
   in
   assert_scroll_exact ~label:"Work > Pipeline pane 2 (completion_contract diff)"
@@ -1467,7 +1467,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       work =
         base.work
         |> Work_store.apply_planning ~observed_at:t0
-             { goals = [ long_pipe_goal ]; tasks = dive_tasks }
+             (Tui_planning_fixture.snapshot ~goals:[ long_pipe_goal ] ~tasks:dive_tasks)
         |> Work_store.apply_verifications ~observed_at:t0 [ dive_verif ];
       knowledge =
         base.knowledge

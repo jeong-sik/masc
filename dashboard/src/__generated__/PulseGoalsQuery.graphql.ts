@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<2544285254198c468625cbe8fbdd093f>>
- * @relayHash 942b43b68181e7be5fee2ac5c80ef812
+ * @generated SignedSource<<3e02e076bf508310526c19a617baf186>>
+ * @relayHash a7150d558e7dab339cad2cb14019be86
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 63f09889b9ceb041e0af9b75ff5fef088f00e149b504aa9c72417b022015df94
+// @relayRequestID d9fae77986ba824145bff038390fc34ecea082b0043b01bc7f798f2f7eef5911
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -112,53 +112,76 @@ v5 = {
   "name": "updatedAt",
   "storageKey": null
 },
-v6 = {
+v6 = [
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "detail",
+    "storageKey": null
+  }
+],
+v7 = {
   "alias": null,
   "args": null,
-  "concreteType": "GoalLinkedTaskSummary",
+  "concreteType": null,
   "kind": "LinkedField",
   "name": "linkedTaskSummary",
   "plural": false,
   "selections": [
+    (v0/*:: as any*/),
     {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "total",
-      "storageKey": null
+      "kind": "InlineFragment",
+      "selections": [
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "total",
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "done",
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "awaitingVerification",
+          "storageKey": null
+        }
+      ],
+      "type": "GoalLinkedTasksCounted",
+      "abstractKey": null
     },
     {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "done",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "awaitingVerification",
-      "storageKey": null
+      "kind": "InlineFragment",
+      "selections": (v6/*:: as any*/),
+      "type": "GoalLinkedTasksUncounted",
+      "abstractKey": null
     }
   ],
-  "storageKey": null
-},
-v7 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "pendingApprovalCount",
   "storageKey": null
 },
 v8 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "linkedKeeperNames",
+  "name": "pendingApprovalCount",
   "storageKey": null
 },
 v9 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "linkedKeeperNames",
+  "storageKey": null
+},
+v10 = {
   "kind": "InlineFragment",
   "selections": [
     (v3/*:: as any*/),
@@ -173,7 +196,7 @@ v9 = {
   "type": "ApprovalQueueUnavailable",
   "abstractKey": null
 },
-v10 = {
+v11 = {
   "kind": "InlineFragment",
   "selections": [
     {
@@ -233,17 +256,9 @@ v10 = {
   "type": "GoalStoreUnavailable",
   "abstractKey": null
 },
-v11 = {
+v12 = {
   "kind": "InlineFragment",
-  "selections": [
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "detail",
-      "storageKey": null
-    }
-  ],
+  "selections": (v6/*:: as any*/),
   "type": "GoalTaskLinksUnavailable",
   "abstractKey": null
 };
@@ -283,9 +298,9 @@ return {
                       (v3/*:: as any*/),
                       (v4/*:: as any*/),
                       (v5/*:: as any*/),
-                      (v6/*:: as any*/),
                       (v7/*:: as any*/),
-                      (v8/*:: as any*/)
+                      (v8/*:: as any*/),
+                      (v9/*:: as any*/)
                     ],
                     "args": null,
                     "argumentDefinitions": []
@@ -297,9 +312,9 @@ return {
             "type": "GoalsSnapshot",
             "abstractKey": null
           },
-          (v9/*:: as any*/),
           (v10/*:: as any*/),
-          (v11/*:: as any*/)
+          (v11/*:: as any*/),
+          (v12/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -338,9 +353,9 @@ return {
                   (v3/*:: as any*/),
                   (v4/*:: as any*/),
                   (v5/*:: as any*/),
-                  (v6/*:: as any*/),
                   (v7/*:: as any*/),
                   (v8/*:: as any*/),
+                  (v9/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -355,21 +370,21 @@ return {
             "type": "GoalsSnapshot",
             "abstractKey": null
           },
-          (v9/*:: as any*/),
           (v10/*:: as any*/),
-          (v11/*:: as any*/)
+          (v11/*:: as any*/),
+          (v12/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "942b43b68181e7be5fee2ac5c80ef812",
-    "id": "63f09889b9ceb041e0af9b75ff5fef088f00e149b504aa9c72417b022015df94",
+    "cacheID": "a7150d558e7dab339cad2cb14019be86",
+    "id": "d9fae77986ba824145bff038390fc34ecea082b0043b01bc7f798f2f7eef5911",
     "metadata": {},
     "name": "PulseGoalsQuery",
     "operationKind": "query",
-    "text": "query PulseGoalsQuery {\n  goals {\n    __typename\n    ... on GoalsSnapshot {\n      pendingApprovalsTotal\n      goals {\n        ...PulseGoalRow_goal\n        id\n      }\n    }\n    ... on ApprovalQueueUnavailable {\n      title\n      operatorDetail\n    }\n    ... on GoalStoreUnavailable {\n      reason\n      field\n      file\n      mirror {\n        status\n        goalCount\n      }\n      resetStep\n    }\n    ... on GoalTaskLinksUnavailable {\n      detail\n    }\n  }\n}\n\nfragment PulseGoalRow_goal on Goal {\n  goalId\n  title\n  phase {\n    kind\n    resumePhase\n  }\n  updatedAt\n  linkedTaskSummary {\n    total\n    done\n    awaitingVerification\n  }\n  pendingApprovalCount\n  linkedKeeperNames\n}\n"
+    "text": "query PulseGoalsQuery {\n  goals {\n    __typename\n    ... on GoalsSnapshot {\n      pendingApprovalsTotal\n      goals {\n        ...PulseGoalRow_goal\n        id\n      }\n    }\n    ... on ApprovalQueueUnavailable {\n      title\n      operatorDetail\n    }\n    ... on GoalStoreUnavailable {\n      reason\n      field\n      file\n      mirror {\n        status\n        goalCount\n      }\n      resetStep\n    }\n    ... on GoalTaskLinksUnavailable {\n      detail\n    }\n  }\n}\n\nfragment PulseGoalRow_goal on Goal {\n  goalId\n  title\n  phase {\n    kind\n    resumePhase\n  }\n  updatedAt\n  linkedTaskSummary {\n    __typename\n    ... on GoalLinkedTasksCounted {\n      total\n      done\n      awaitingVerification\n    }\n    ... on GoalLinkedTasksUncounted {\n      detail\n    }\n  }\n  pendingApprovalCount\n  linkedKeeperNames\n}\n"
   }
 };
 })();

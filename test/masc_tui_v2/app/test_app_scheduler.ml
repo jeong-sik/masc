@@ -173,7 +173,7 @@ let check_late_task_frame_loss ~now ~input (model, selection, frame) =
 
 let test_scheduler_work_task_selection () =
   let open Frame_scheduler in
-  let open Masc_tui_protocol.Wire_planning in let open Masc_tui_protocol.Wire_tasks in
+  let open Masc_tui_protocol.Wire_tasks in
   let module Selection = App.Work_task_presentation in
   let now = Clock.Mono.of_ns 1L in
   let task id = { id; title = id; description = None; priority = 1; status = Todo;
@@ -182,7 +182,7 @@ let test_scheduler_work_task_selection () =
   let rows = [task "first"; task "second"] in
   let m = Model.initial ~auth_session:Rbac.admin_session () in
   let work = Work_store.apply_planning ~observed_at:(Clock.Mono.of_ns 0L)
-      { goals = []; tasks = rows } m.work in
+      (Tui_planning_fixture.snapshot ~goals:[] ~tasks:rows) m.work in
   let first = { m with nav = { m.nav with workspace = Nav.Work; pane_index = 0 };
     work = { work with active_tab = Nav.Work_tasks } } in
   let key k = Msg.Key_event { key = k; mods = Masc_tui_term.Input_decoder.no_mods } in
@@ -230,7 +230,7 @@ let test_scheduler_work_task_selection () =
     (Option.is_none (Work_store.selected_task filtered.work));
   check "an index reset with no Task" (filtered, filter_selection, filter_frame) normal;
   let with_tasks tasks =
-    {first with work = Work_store.apply_planning ~observed_at:now {goals = []; tasks} first.work} in
+    {first with work = Work_store.apply_planning ~observed_at:now (Tui_planning_fixture.snapshot ~goals:[] ~tasks) first.work} in
   let repeated = with_tasks [task "first"; task "first"] in
   check "two positions with the same Task identity" (step (displayed repeated (Some "first")) down) normal;
   let active = { (task "second") with status = InProgress {assignee = "worker"; started_at = ""} } in
@@ -259,7 +259,7 @@ let test_scheduler_work_task_selection () =
     check (label ^ " cannot revive old input on return") (transition invalid tick second) normal)
     invalidations;
   let reply model tasks = Msg.Http_reply { epoch = model.Model.epoch;
-    reply = Msg.Reply_planning (Ok {goals = []; tasks}) } in
+    reply = Msg.Reply_planning (Ok (Tui_planning_fixture.snapshot ~goals:[] ~tasks)) } in
   let three = with_tasks (rows @ [task "third"]) in
   let ((third, _, _) as at_third) = step (step (displayed three (Some "first")) down) down in
   let shrunk, _, _ = step at_third (reply third rows) in

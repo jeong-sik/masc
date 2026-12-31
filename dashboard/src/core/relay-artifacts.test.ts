@@ -408,7 +408,8 @@ describe('Relay schema, artifacts, and transport contract', () => {
     await act(() => opening)
     await waitFor(() => {
       expect(view.container.textContent).toContain('Relay Degraded Goal')
-      expect(view.container.textContent).toContain('연결된 Task 목록을 모두 확인하지 못했습니다.')
+      expect(view.container.textContent).toContain('연결된 Task 목록을 모두 확인하지 못했습니다. primary link registry unreadable')
+      expect(view.container.textContent).toContain('Tasks: 집계 실패')
     })
     const graphql = fetched.filter(call => call.path === '/graphql')
     expect(graphql.map(call => call.operation).sort()).toEqual([

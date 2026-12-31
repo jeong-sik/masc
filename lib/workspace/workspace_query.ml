@@ -102,25 +102,31 @@ type task_inspection =
   | Task_unobserved
   | Task_deletion_recorded of Masc_domain.task_deletion_receipt
 
-let read_task_inspection_r config ~task_id =
+let task_inspector config =
   let open Result.Syntax in
-  let primary () =
-    let* backlog=read_backlog_r config in
+  (* Forced in this order, whichever id needs them first. *)
+  let backlog = lazy (read_backlog_r config) in
+  let archived_tasks = lazy (Workspace_task_id.archived_tasks_r config) in
+  let backlog_again = lazy (read_backlog_r config) in
+  let task_in (backlog : (backlog, string) result Lazy.t) ~task_id =
+    let* backlog=Lazy.force backlog in
     match List.filter (fun (task : task) -> task.id=task_id) backlog.tasks with
     | [] -> Ok (backlog,None)
     | [task] -> Ok (backlog,Some task)
     | _ -> Error "backlog contains duplicate requested Task identities" in
+  fun ~task_id ->
   if String.trim task_id="" then Error "requested Task identity is blank"
   else
-    let* _,found=primary () in
+    let* _,found=task_in backlog ~task_id in
     match found with
     | Some task -> Ok (Inspected_task {task;location=Task_backlog})
     | None ->
-      let* archived=Workspace_task_id.read_archived_task_r config ~task_id in
+      let* archived_task=Lazy.force archived_tasks in
+      let* archived=archived_task ~task_id in
       (match archived with
        | Some task -> Ok (Inspected_task {task;location=Task_archive})
        | None ->
-         let* backlog,found=primary () in
+         let* backlog,found=task_in backlog_again ~task_id in
          match found with
          | Some task -> Ok (Inspected_task {task;location=Task_backlog})
          | None ->
@@ -130,6 +136,8 @@ let read_task_inspection_r config ~task_id =
            | [] -> Ok Task_unobserved
            | [receipt] -> Ok (Task_deletion_recorded receipt)
            | _ -> Error "backlog contains duplicate requested Task deletion records")
+
+let read_task_inspection_r config ~task_id = task_inspector config ~task_id
 
 (** Get raw task list (for orchestrator).
     Requires initialization. *)

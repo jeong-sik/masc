@@ -200,7 +200,6 @@ let sample_goals : Wire_goals.goal list =
       proof = Wire_goals.Proof_idle;
       created_at = Some "2026-11-18T00:00:00Z";
       updated_at = Some "2026-11-21T19:00:00Z";
-      linked_task_count = Observed.known ~observed_at:now_mono 2;
     };
     {
       id = "goal-runtime";
@@ -219,7 +218,6 @@ let sample_goals : Wire_goals.goal list =
       proof = Wire_goals.Proof_idle;
       created_at = Some "2026-11-15T00:00:00Z";
       updated_at = Some "2026-11-21T17:30:00Z";
-      linked_task_count = Observed.known ~observed_at:now_mono 0;
     };
     {
       id = "goal-tui-r6";
@@ -238,7 +236,6 @@ let sample_goals : Wire_goals.goal list =
       proof = Wire_goals.Proof_idle;
       created_at = None;
       updated_at = None;
-      linked_task_count = Observed.known ~observed_at:now_mono 0;
     };
   ]
 
@@ -883,7 +880,7 @@ let make_populated_model ~cols ~rows ~lang =
   let work =
     m0.work
     |> Work_store.apply_planning ~observed_at:now_mono
-         { goals = sample_goals; tasks = sample_tasks }
+         (Tui_planning_fixture.snapshot ~goals:sample_goals ~tasks:sample_tasks)
     |> Work_store.apply_verifications ~observed_at:now_mono sample_verifications
     |> Work_store.apply_schedules ~observed_at:now_mono (sample_schedules, None)
     |> Work_store.apply_asks ~observed_at:now_mono sample_asks

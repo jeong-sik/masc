@@ -1962,10 +1962,17 @@ type GoalHumanConfirmed {
   timing: GoalConfirmationTiming
 }
 
-type GoalLinkedTaskSummary {
+union GoalLinkedTaskSummary = GoalLinkedTasksCounted | GoalLinkedTasksUncounted
+
+type GoalLinkedTasksCounted {
   total: Int!
   done: Int!
   awaitingVerification: Int!
+  archived: Int!
+}
+
+type GoalLinkedTasksUncounted {
+  detail: String!
 }
 
 union GoalMeasure = GoalCountMeasure | GoalDoneWhenMeasure | GoalQuantityMeasure

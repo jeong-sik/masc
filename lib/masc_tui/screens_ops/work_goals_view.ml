@@ -88,7 +88,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
       | Work_store.Goal_sort_default -> Ops_common.say model ~ko:"기본순" ~en:"Default"
       | Work_store.Goal_sort_phase -> Ops_common.say model ~ko:"단계순" ~en:"Phase"
       | Work_store.Goal_sort_progress ->
-          Ops_common.say model ~ko:"표시 작업 완료율순" ~en:"Task completion"
+          Ops_common.say model ~ko:"작업 완료율순" ~en:"Task completion"
       | Work_store.Goal_sort_recent -> Ops_common.say model ~ko:"최신순" ~en:"Recent"
     in
     let filter_tone =
@@ -138,24 +138,30 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         let row_at idx =
           let g = Array.unsafe_get goals_arr idx in
           let pg, ptok, plbl = Ops_common.goal_phase_badge g.phase in
-          let linked = Work_store.goal_linked_tasks ~goal_id:g.id model.work in
+          let counts = Work_store.goal_task_counts ~goal_id:g.id model.work in
           let progress_cell =
-            match Work_store.linked_task_completion model.work linked with
+            match counts with
             | None -> dash_cell
-            | Some (done_count, total) ->
-                Table.Gauge
-                  {
-                    ratio = Float.of_int done_count /. Float.of_int total;
-                    gradient = Chart.Gradient.Efficiency;
-                    label =
-                      Some (Int.to_string done_count ^ "/" ^ Int.to_string total);
-                  }
+            | Some (Error _) ->
+                Table.text_cell
+                  ~fg:(Color.of_rgb (Theme.status_color theme Theme.Status_attention))
+                  (Ops_common.say model ~ko:"집계 실패" ~en:"not counted")
+            | Some (Ok ({ total; done_count } as counts)) -> (
+                match Work_store.completion_ratio counts with
+                | None -> dash_cell
+                | Some ratio ->
+                    Table.Gauge
+                      {
+                        ratio;
+                        gradient = Chart.Gradient.Efficiency;
+                        label =
+                          Some (Int.to_string done_count ^ "/" ^ Int.to_string total);
+                      })
           in
           let link_cell =
-            match task_notice with
-            | Some _ -> dash_cell
-            | None ->
-                Table.text_cell ~fg:sec_fg (Int.to_string (List.length linked))
+            match counts with
+            | None | Some (Error _) -> dash_cell
+            | Some (Ok { total; _ }) -> Table.text_cell ~fg:sec_fg (Int.to_string total)
           in
           {
             Table.id = g.id;
@@ -253,6 +259,6 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             else
               Goal_detail_layout.of_goal ~bp
                 ~warn_links:(Rect.is_empty panes.linked)
-                ~linked:links.tasks ~verifications:links.verifications r_inner model g
+                ~verifications:links.verifications r_inner model g
               |> Work_goal_detail_view.draw grid ~theme ~model ~inner:r_inner
                    ~warnings:link_warnings g

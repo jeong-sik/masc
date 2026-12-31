@@ -40,7 +40,7 @@ function goal(completion: typeof previous | typeof idle, goalId = id) {
     phase: { kind: 'EXECUTING', resumePhase: null }, createdAt: when, updatedAt: when,
     criterionReview: { __typename: 'GoalCriterionReviewUnchecked', unchecked: true },
     verification: { __typename: 'GoalVerificationRecord', goalId, completion },
-    linkedTaskSummary: { total: 1 }, tasks: [task], pendingApprovalCount: 0,
+    linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 1, archived: 0 }, tasks: [task], pendingApprovalCount: 0,
     activity: { __typename: 'GoalActivityUnavailable', unavailable: true, detail: 'No activity' },
     measurement: { __typename: 'GoalMeasurementNotRecorded', criterionRevision: revision },
   }

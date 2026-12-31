@@ -30,7 +30,7 @@ const linked = {
   __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0,
   goals: [{
     id: btoa('Goal:' + goalId), goalId, title, phase: { kind: 'EXECUTING', resumePhase: null },
-    updatedAt: '2026-12-27T09:00:00Z', linkedTaskSummary: { total: 2, done: 1, awaitingVerification: 0 },
+    updatedAt: '2026-12-27T09:00:00Z', linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 2, done: 1, awaitingVerification: 0 },
     pendingApprovalCount: 0, linkedKeeperNames: ['court', 'private', 'gone'],
   }],
 }

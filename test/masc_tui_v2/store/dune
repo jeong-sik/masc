@@ -130,6 +130,7 @@
    test_store_work
    test_store_zoom)
  (libraries
+  tui_planning_fixture
   tui_memory_diff_fixture
   tui_sandbox_fixture
   masc.sse_wire
@@ -191,6 +192,7 @@
    test_keymap_scroll_bounds
    test_keymap_surface_guards)
  (libraries
+  tui_planning_fixture
   tui_memory_diff_fixture
   tui_sandbox_fixture
   tui_tools_fixture
@@ -236,6 +238,7 @@
  (name test_notice_reads)
  (modules test_notice_reads)
  (libraries
+  tui_planning_fixture
   masc.sse_event
   masc_tui_core
   masc_tui_keymap
@@ -318,6 +321,7 @@
  (name test_task_state_age)
  (modules test_task_state_age)
  (libraries
+  tui_planning_fixture
   masc_tui_core
   masc_tui_protocol
   masc_tui_store

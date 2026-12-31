@@ -127,7 +127,6 @@ let mk_goal ~id ~title ~phase : Wire_goals.goal =
     proof = Wire_goals.Proof_idle;
     created_at = Some "2026-11-20T00:00:00Z";
     updated_at = Some "2026-11-22T00:00:00Z";
-    linked_task_count = obs 1;
   }
 
 let mk_task ~id ~title ~goal_id : Wire_tasks.task =
@@ -484,7 +483,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
   in
   let work =
     Work_store.empty
-    |> Work_store.apply_planning ~observed_at:t0 { goals; tasks }
+    |> Work_store.apply_planning ~observed_at:t0 (Tui_planning_fixture.snapshot ~goals ~tasks)
     |> Work_store.apply_verifications ~observed_at:t0 verifs
     |> Work_store.apply_schedules ~observed_at:t0 (schedules, None)
     |> Work_store.apply_asks ~observed_at:t0 asks

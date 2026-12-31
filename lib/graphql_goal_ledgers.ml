@@ -60,14 +60,21 @@ type goal_linked_task_summary_view = {
   total : int;
   done_count : int;
   awaiting_verification : int;
+  archived : int;
+}
+
+type linked_tasks_view = {
+  summary : goal_linked_task_summary_view;
+  last_transitions : string list;
+  linked_keeper_names : string list;
+  responsible_keeper_names : string list;
 }
 
 type goal_links_entry = {
-  linked_tasks : Masc_domain.task list;
+  backlog_tasks : Masc_domain.task list;
+  linked_tasks : (linked_tasks_view, string) result;
   linked_approvals : Yojson.Safe.t list;
-  summary : goal_linked_task_summary_view;
   pending_approval_count : int;
-  linked_keeper_names : string list;
 }
 
 type goal_links_table = {
@@ -172,11 +179,17 @@ let project_verification config =
 
 let empty_goal_links_entry =
   {
-    linked_tasks = [];
+    backlog_tasks = [];
+    linked_tasks =
+      Ok
+        {
+          summary = { total = 0; done_count = 0; awaiting_verification = 0; archived = 0 };
+          last_transitions = [];
+          linked_keeper_names = [];
+          responsible_keeper_names = [];
+        };
     linked_approvals = [];
-    summary = { total = 0; done_count = 0; awaiting_verification = 0 };
     pending_approval_count = 0;
-    linked_keeper_names = [];
   }
 
 let links_for_goal (table : goal_links_table) (goal_id : string) =
@@ -184,7 +197,7 @@ let links_for_goal (table : goal_links_table) (goal_id : string) =
   | Some entry -> entry
   | None -> empty_goal_links_entry
 
-let summarize_linked_tasks (tasks : Masc_domain.task list) :
+let summarize_linked_tasks ~backlog_tasks ~archived_tasks :
     goal_linked_task_summary_view =
   let total, done_count, awaiting_verification =
     List.fold_left
@@ -196,9 +209,50 @@ let summarize_linked_tasks (tasks : Masc_domain.task list) :
         | Masc_domain.Todo | Masc_domain.Claimed _ | Masc_domain.InProgress _
         | Masc_domain.Cancelled _ ->
             (total + 1, done_count, awaiting))
-      (0, 0, 0) tasks
+      (0, 0, 0)
+      (backlog_tasks @ archived_tasks)
   in
-  { total; done_count; awaiting_verification }
+  { total; done_count; awaiting_verification; archived = List.length archived_tasks }
+
+type linked_task =
+  | In_backlog of Masc_domain.task
+  | In_archive of Masc_domain.task
+  | Unread of string
+
+(* The linked Tasks that [by_id], one read of the backlog, does not hold. The
+   lookup is the one a Task node uses: it reads the archive after the backlog,
+   and the backlog once more when both miss, so a Task on its way between the
+   two is found. A link can outlive its Task, or be written just before it.
+   Such a link names no Task, so it adds none. A Task that cannot be read is
+   kept as [Unread]: its Goals cannot be counted, and the others still can. *)
+let linked_tasks_not_in config ~by_id goals_by_task =
+  let inspect = Workspace_query.task_inspector config in
+  Workspace_goal_index.Task_id_map.fold
+    (fun task_id goal_ids found ->
+      if StringMap.mem task_id by_id then found
+      else
+        match inspect ~task_id with
+        | Ok (Workspace_query.Inspected_task { task; location = Workspace_query.Task_backlog }) ->
+            (In_backlog task, goal_ids) :: found
+        | Ok (Workspace_query.Inspected_task { task; location = Workspace_query.Task_archive }) ->
+            (In_archive task, goal_ids) :: found
+        | Ok (Workspace_query.Task_unobserved | Workspace_query.Task_deletion_recorded _) ->
+            found
+        | Error detail ->
+            (Unread (Printf.sprintf "linked task %s: %s" task_id detail), goal_ids) :: found)
+    goals_by_task []
+
+let by_goal_id goals_of items =
+  List.fold_left
+    (fun acc item ->
+      StringSet.fold
+        (fun goal_id inner ->
+          let existing = Option.value ~default:[] (StringMap.find_opt goal_id inner) in
+          StringMap.add goal_id (item :: existing) inner)
+        (StringSet.of_list (goals_of item))
+        acc)
+    StringMap.empty items
+  |> StringMap.map List.rev
 
 let approval_goal_ids approval_json =
   let ids = Json_util.get_string_list approval_json "goal_ids" in
@@ -215,114 +269,118 @@ let project_goal_links config pending_approvals_lookup load_tasks =
       Error (Keeper_approval_queue_result.storage_error_to_string err)
   | Ok pending_approvals ->
       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          match Workspace_goal_index.read_task_goal_map_authoritative_r config with
-          | Error detail -> Error detail
-          | Ok goals_by_task -> (
-              match load_tasks () with
-              | Error detail -> Error detail
-              | Ok (mt : memoized_tasks) ->
-                  let tasks = mt.mt_tasks in
-                  let tasks_by_goal_id =
-                    List.fold_left
-                      (fun acc (task : Masc_domain.task) ->
-                        let goal_ids =
-                          Workspace_goal_index.goals_for_task goals_by_task ~task_id:task.id
-                          |> StringSet.of_list
-                        in
-                        StringSet.fold
-                          (fun goal_id inner ->
-                            let existing =
-                              Option.value ~default:[] (StringMap.find_opt goal_id inner)
-                            in
-                            StringMap.add goal_id (task :: existing) inner)
-                          goal_ids acc)
-                      StringMap.empty tasks
-                    |> StringMap.map List.rev
-                  in
-                  let keeper_names, keeper_names_unread =
-                    match Keeper_meta_store.keeper_names_result config with
-                    | Ok names -> (names, None)
-                    | Error detail ->
-                        Log.Keeper.warn "graphql goals: keeper names unread: %s" detail;
-                        ([], Some detail)
-                  in
-                  let keeper_name_set = StringSet.of_list keeper_names in
-                  let approvals_by_goal_id =
-                    List.fold_left
-                      (fun acc approval_json ->
-                        StringSet.fold
-                          (fun goal_id inner ->
-                            let existing =
-                              Option.value ~default:[] (StringMap.find_opt goal_id inner)
-                            in
-                            StringMap.add goal_id (approval_json :: existing) inner)
-                          (approval_goal_ids approval_json) acc)
-                      StringMap.empty pending_approvals
-                    |> StringMap.map List.rev
-                  in
-                  let all_goal_ids =
-                    StringSet.union
-                      (StringMap.fold
-                         (fun k _ acc -> StringSet.add k acc)
-                         tasks_by_goal_id StringSet.empty)
-                      (StringMap.fold
-                         (fun k _ acc -> StringSet.add k acc)
-                         approvals_by_goal_id StringSet.empty)
-                  in
-                  let entries =
-                    StringSet.fold
-                      (fun goal_id acc ->
-                        let linked_tasks =
-                          Option.value ~default:[]
-                            (StringMap.find_opt goal_id tasks_by_goal_id)
-                        in
-                        let linked_approvals =
-                          Option.value ~default:[]
-                            (StringMap.find_opt goal_id approvals_by_goal_id)
-                        in
-                        let summary = summarize_linked_tasks linked_tasks in
-                        let linked_keeper_names =
-                          linked_tasks
-                          |> List.filter_map (fun (task : Masc_domain.task) ->
-                                 match
-                                   Masc_domain.task_performer_of_status task.task_status
-                                 with
-                                 | Some assignee
-                                   when StringSet.mem assignee keeper_name_set ->
-                                     Some assignee
-                                 | Some _ | None -> None)
-                          |> List.sort_uniq String.compare
-                        in
-                        StringMap.add goal_id
-                          {
-                            linked_tasks;
-                            linked_approvals;
-                            summary;
-                            pending_approval_count = List.length linked_approvals;
-                            linked_keeper_names;
-                          }
-                          acc)
-                      all_goal_ids StringMap.empty
-                  in
-                  Ok { keeper_names_unread; entries }))
+          let open Result.Syntax in
+          let* goals_by_task =
+            Workspace_goal_index.read_task_goal_map_authoritative_r config
+          in
+          let+ (mt : memoized_tasks) = load_tasks () in
+          let found_elsewhere =
+            linked_tasks_not_in config ~by_id:mt.mt_by_id goals_by_task
+          in
+          let snapshot_tasks =
+            List.map
+              (fun (task : Masc_domain.task) ->
+                ( In_backlog task
+                , Workspace_goal_index.goals_for_task goals_by_task ~task_id:task.id ))
+              mt.mt_tasks
+          in
+          let linked_by_goal_id =
+            by_goal_id snd (snapshot_tasks @ found_elsewhere)
+            |> StringMap.map (List.map fst)
+          in
+          let approvals_by_goal_id =
+            by_goal_id
+              (fun approval_json -> StringSet.elements (approval_goal_ids approval_json))
+              pending_approvals
+          in
+          let keeper_names, keeper_names_unread =
+            match Keeper_meta_store.keeper_names_result config with
+            | Ok names -> (names, None)
+            | Error detail ->
+                Log.Keeper.warn "graphql goals: keeper names unread: %s" detail;
+                ([], Some detail)
+          in
+          let keeper_name_set = StringSet.of_list keeper_names in
+          let keepers_named_by actor_of tasks =
+            List.filter_map
+              (fun (task : Masc_domain.task) -> actor_of task.task_status)
+              tasks
+            |> StringSet.of_list
+            |> StringSet.inter keeper_name_set
+            |> StringSet.elements
+          in
+          let entry linked linked_approvals =
+            let backlog_tasks =
+              List.filter_map
+                (function In_backlog task -> Some task | In_archive _ | Unread _ -> None)
+                linked
+            in
+            let archived_tasks =
+              List.filter_map
+                (function In_archive task -> Some task | In_backlog _ | Unread _ -> None)
+                linked
+            in
+            let unread =
+              List.find_map
+                (function Unread detail -> Some detail | In_backlog _ | In_archive _ -> None)
+                linked
+            in
+            let linked_tasks =
+              match unread with
+              | Some detail -> Error detail
+              | None ->
+                  let tasks = backlog_tasks @ archived_tasks in
+                  Ok
+                    {
+                      summary = summarize_linked_tasks ~backlog_tasks ~archived_tasks;
+                      last_transitions = List.map Masc_domain.task_last_transition_at tasks;
+                      linked_keeper_names =
+                        keepers_named_by Masc_domain.task_performer_of_status tasks;
+                      responsible_keeper_names =
+                        keepers_named_by Masc_domain.task_assignee_of_status tasks;
+                    }
+            in
+            {
+              backlog_tasks;
+              linked_tasks;
+              linked_approvals;
+              pending_approval_count = List.length linked_approvals;
+            }
+          in
+          let entries =
+            StringMap.merge
+              (fun _goal_id linked approvals ->
+                match linked, approvals with
+                | None, None -> None
+                | (Some _ | None), (Some _ | None) ->
+                    Some
+                      (entry
+                         (Option.value ~default:[] linked)
+                         (Option.value ~default:[] approvals)))
+              linked_by_goal_id approvals_by_goal_id
+          in
+          { keeper_names_unread; entries })
 
 let project_goal_activity config goal_links_lookup =
   match Lazy.force goal_links_lookup with
   | Error detail -> Ok (fun _goal -> Activity_unavailable detail)
   | Ok table ->
       let now_ts = Time_compat.now () in
-      (* Only Keepers linked to at least one Goal can contribute to any Goal's
-         activity lookup; load their latest receipt and decision event
-         together off the main Eio domain. *)
-      let linked_keeper_names =
+      (* What a Keeper does now is activity of the Goals it owes work to, not of
+         every Goal it once finished a Task for. Load the latest receipt and
+         decision event of those Keepers together off the main Eio domain. *)
+      let responsible_keeper_names =
         StringMap.fold
           (fun _ (entry : goal_links_entry) acc ->
-            List.fold_left (fun s k -> StringSet.add k s) acc entry.linked_keeper_names)
+            match entry.linked_tasks with
+            | Error _ -> acc
+            | Ok linked ->
+                List.fold_left (fun s k -> StringSet.add k s) acc linked.responsible_keeper_names)
           table.entries StringSet.empty
         |> StringSet.elements
       in
       let activity_by_keeper =
-        match linked_keeper_names with
+        match responsible_keeper_names with
         | [] -> StringMap.empty
         | _ :: _ ->
             Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
@@ -335,18 +393,20 @@ let project_goal_activity config goal_links_lookup =
                     match keeper_event ~receipt ~decision with
                     | Some event -> StringMap.add keeper_name event acc
                     | None -> acc)
-                  StringMap.empty linked_keeper_names)
+                  StringMap.empty responsible_keeper_names)
       in
       let lookup (goal : Goal_store.goal) =
         let entry = links_for_goal table goal.id in
-        let runtime =
-          List.filter_map
-            (fun name -> StringMap.find_opt name activity_by_keeper)
-            entry.linked_keeper_names
-        in
-        project_activity ~now_ts ~updated_at:goal.updated_at
-          ~tasks:(List.map Masc_domain.task_last_transition_at entry.linked_tasks)
-          ~approvals:entry.linked_approvals ~runtime
+        match entry.linked_tasks with
+        | Error detail -> Activity_unavailable detail
+        | Ok linked ->
+            let runtime =
+              List.filter_map
+                (fun name -> StringMap.find_opt name activity_by_keeper)
+                linked.responsible_keeper_names
+            in
+            project_activity ~now_ts ~updated_at:goal.updated_at
+              ~tasks:linked.last_transitions ~approvals:entry.linked_approvals ~runtime
       in
       Ok lookup
 

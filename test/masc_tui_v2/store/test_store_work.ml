@@ -21,7 +21,7 @@ let test_selected_task_uses_filtered_row_order () =
       {assignee = "worker"; started_at = ""; submitted_at = ""; verification_id = "v"}) Unlinked;
     row "last" "작업 013" (Done {assignee = "worker"; completed_at = ""; notes = None}) (Linked "g")
   ] in
-  let base = Work_store.apply_planning ~observed_at:t0 {goals = []; tasks = rows} Work_store.empty in
+  let base = Work_store.apply_planning ~observed_at:t0 (Tui_planning_fixture.snapshot ~goals:[] ~tasks:rows) Work_store.empty in
   List.iter (fun status ->
     List.iter (fun query ->
       let work = {base with task_status_filter = status; filter_query = query} in
@@ -118,7 +118,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
   let w_ts =
     Work_store.empty
     |> Work_store.set_tab Nav.Work_tasks
-    |> Work_store.apply_planning ~observed_at:t0 { goals = []; tasks }
+    |> Work_store.apply_planning ~observed_at:t0 (Tui_planning_fixture.snapshot ~goals:[] ~tasks)
     |> Work_store.apply_schedules ~observed_at:t0
          ([ mk_sched "s-1"; mk_sched "s-2" ], None)
   in
@@ -186,7 +186,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
       work =
         Work_store.empty
         |> Work_store.set_tab Nav.Work_pipeline
-        |> Work_store.apply_planning ~observed_at:t0 { goals = goals5; tasks = [] }
+        |> Work_store.apply_planning ~observed_at:t0 (Tui_planning_fixture.snapshot ~goals:goals5 ~tasks:[])
         |> Work_store.apply_verifications ~observed_at:t0 verifs2;
     }
   in
@@ -597,7 +597,7 @@ let test_work_and_board_crud_requests_and_guards () =
       work =
         Work_store.empty
         |> Work_store.apply_planning ~observed_at:t0
-             { goals = [ sample_goal ~id:"g-1" ~phase:Wire_goals.Executing () ]; tasks = [ task_goalless; task_linked ] };
+             (Tui_planning_fixture.snapshot ~goals:[ sample_goal ~id:"g-1" ~phase:Wire_goals.Executing () ] ~tasks:[ task_goalless; task_linked ]);
     }
   in
   let set_fields pairs (m : Model.t) =
@@ -1234,7 +1234,7 @@ let suites =
               in
               let fresh =
                 Work_store.apply_planning ~observed_at:t0
-                  { goals = [a; b]; tasks = [a_task; b_task] } initial
+                  (Tui_planning_fixture.snapshot ~goals:[a; b] ~tasks:[a_task; b_task]) initial
               in
               let selected work =
                 Option.map (fun (goal : Wire_goals.goal) -> goal.id)
@@ -1245,16 +1245,69 @@ let suites =
               let stale = Work_store.mark_stale_all fresh in
               Alcotest.(check (option string)) "refresh keeps selected goal stable"
                 (Some b.id) (selected stale);
-              Alcotest.(check (option (pair int int))) "stale tasks yield no current completion"
-                None (Work_store.linked_task_completion stale [b_task]);
+              let ratio work =
+                match Work_store.goal_task_counts ~goal_id:b.id work with
+                | Some (Ok counts) -> Work_store.completion_ratio counts
+                | Some (Error _) | None -> None
+              in
+              Alcotest.(check (option (float 0.))) "a fresh read has the count" (Some 1.)
+                (ratio fresh);
+              Alcotest.(check (option (float 0.))) "a stale read has no current count" None
+                (ratio stale);
               let changed =
                 Work_store.apply_planning ~observed_at:t0
-                  { goals = [a; b]; tasks = [ { a_task with status = done_status };
-                                            { b_task with status = Wire_tasks.Todo } ] }
+                  (Tui_planning_fixture.snapshot ~goals:[a; b] ~tasks:[ { a_task with status = done_status };
+                                            { b_task with status = Wire_tasks.Todo } ])
                   stale
               in
               Alcotest.(check (option string)) "a new rank preserves the selected identity"
-                (Some b.id) (selected changed))
+                (Some b.id) (selected changed);
+              (* The row of [a] is done, that of [b] is open and [a] has the better
+                 priority. Only the Tasks that the list leaves out put [b] first. *)
+              let counted =
+                Work_store.apply_planning ~observed_at:t0
+                  { goals = [a; b];
+                    tasks = [ { a_task with status = done_status };
+                              { b_task with status = Wire_tasks.Todo } ];
+                    linked_counts =
+                      Ok
+                        (Wire_tasks.String_map.of_list
+                           [ a.id, Ok { Wire_tasks.total = 10; done_count = 1 };
+                             b.id, Ok { Wire_tasks.total = 10; done_count = 9 } ]) }
+                  initial
+              in
+              let order work =
+                List.map (fun (goal : Wire_goals.goal) -> goal.id)
+                  (Work_store.filtered_goals work)
+              in
+              Alcotest.(check (list string)) "the counts order the Goals, not the rows"
+                [b.id; a.id] (order counted);
+              let read linked_counts =
+                Work_store.apply_planning ~observed_at:t0
+                  { goals = [a; b]; tasks = [a_task; b_task]; linked_counts } initial
+              in
+              let why_not work (goal : Wire_goals.goal) =
+                match Work_store.goal_task_counts ~goal_id:goal.id work with
+                | Some (Error reason) -> Some reason
+                | Some (Ok _) | None -> None
+              in
+              let uncounted = read (Error "links unread") in
+              Alcotest.(check (list (option string))) "the rows stand in for no count"
+                [ Some "links unread"; Some "links unread" ]
+                (List.map (why_not uncounted) [ a; b ]);
+              Alcotest.(check int) "they are still listed" 1
+                (List.length (Work_store.goal_linked_tasks ~goal_id:b.id uncounted));
+              let one_unread =
+                read
+                  (Ok
+                     (Wire_tasks.String_map.of_list
+                        [ a.id, Ok { Wire_tasks.total = 10; done_count = 1 };
+                          b.id, Error "a row is unread" ]))
+              in
+              Alcotest.(check (list (option string))) "one Goal's failure is its own"
+                [ None; Some "a row is unread" ] (List.map (why_not one_unread) [ a; b ]);
+              Alcotest.(check (list string)) "and it ranks below the counted one"
+                [ a.id; b.id ] (order one_unread))
       ; Alcotest.test_case "Verification replies belong to the current filter and request"
             `Quick (fun () ->
               let base = Model.initial ~auth_session:Rbac.admin_session ~cols:150 ~rows:44 () in
@@ -1382,7 +1435,7 @@ let suites =
                     base.work
                     |> Work_store.set_tab Nav.Work_tasks
                     |> Work_store.apply_planning ~observed_at:t0
-                         { goals = [ g1; g2 ]; tasks = [ tk1; tk2 ] }
+                         (Tui_planning_fixture.snapshot ~goals:[ g1; g2 ] ~tasks:[ tk1; tk2 ])
                     |> Work_store.apply_verifications ~observed_at:t0 [ v1 ];
                 }
               in
@@ -1477,7 +1530,7 @@ let suites =
                   m_g2_tk with
                   work =
                     Work_store.apply_planning ~observed_at:t0
-                      { goals = [ g1 ]; tasks = [ tk1; tk2 ] } m_g2_tk.work;
+                      (Tui_planning_fixture.snapshot ~goals:[ g1 ] ~tasks:[ tk1; tk2 ]) m_g2_tk.work;
                 }
               in
               let gone_back1, _ = step_k gone (key Keymap.Input.Escape) in

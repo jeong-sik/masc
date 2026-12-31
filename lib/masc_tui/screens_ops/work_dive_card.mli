@@ -39,6 +39,11 @@ val draw_title :
   pen -> Rect.t -> title:string -> right_meta:string -> ?subtitle:string -> unit -> unit
 
 val draw_heading : pen -> Rect.t -> ?focused:bool -> string -> unit
+
+val no_listed_tasks : pen -> Wire_goals.goal option -> Say.t
+(** What an empty list of the Goal's Tasks says: how many it leaves out, when
+    the Goal has any. *)
+
 val draw_notices : pen -> Rect.t -> unit
 (** What is wrong with the verification read. *)
 

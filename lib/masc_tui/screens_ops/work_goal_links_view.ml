@@ -254,19 +254,18 @@ let draw_requests pen ~card (rect : Rect.t) requests =
   each_row rect (List.drop first numbered) (fun row (i, request) ->
       draw_request pen ~card ~selected:(takes_keys pen && Int.equal i selected) row request)
 
-let draw_tasks pen ~verifications : Goal_links_layout.tasks -> unit = function
+let draw_tasks pen ~goal ~verifications : Goal_links_layout.tasks -> unit = function
   | Unsaid -> ()
   | Linked { rows; tasks } -> each_row rows tasks (draw_linked_task pen ~verifications)
   | None_linked { notice; heading; rows; candidates } ->
       Ops_common.draw_observed_empty pen.grid ~rect:notice ~theme:pen.theme
         ~lang:pen.model.lang pen.model.work.planning
-        ~empty_msg:
-          (Say.make ~ko:"표시할 연결 작업이 없습니다" ~en:"No linked tasks in this read");
+        ~empty_msg:(no_listed_tasks pen goal);
       draw_heading pen heading
         (say pen ~ko:"연결 가능 활성 작업" ~en:"Active Unlinked Candidates");
       each_row rows candidates (draw_candidate pen)
 
-let draw_body pen ~card ~verifications : Goal_links_layout.body -> unit = function
+let draw_body pen ~card ~goal ~verifications : Goal_links_layout.body -> unit = function
   | No_verifications rect ->
       Ops_common.draw_observed_empty pen.grid ~rect ~theme:pen.theme
         ~lang:pen.model.lang pen.model.work.verifications
@@ -285,7 +284,7 @@ let draw_body pen ~card ~verifications : Goal_links_layout.body -> unit = functi
           (Say.make ~ko:"목표를 선택하면 연결 작업이 표시됩니다"
              ~en:"Select a goal to view linked tasks")
   | Links { tasks; heading; rows; requests } ->
-      draw_tasks pen ~verifications tasks;
+      draw_tasks pen ~goal ~verifications tasks;
       draw_heading pen heading
         (Printf.sprintf "%s (%d)"
            (say pen ~ko:"검증 결과" ~en:"Verifications")
@@ -322,6 +321,6 @@ let draw pen ~cache ~rect ~warnings (links : Goal_links_layout.links) =
         ~focused:(takes_keys pen) card pen.model links
     in
     draw_notices pen notices;
-    draw_body pen ~card ~verifications:links.verifications body;
+    draw_body pen ~card ~goal:links.goal ~verifications:links.verifications body;
     draw_backlog pen backlog warnings
   end

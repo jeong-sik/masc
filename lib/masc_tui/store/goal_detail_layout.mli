@@ -24,6 +24,13 @@ type gauge = {
   observed_at : Clock.Mono.t;
 }
 
+type progress =
+  | Counted of gauge
+  | Uncounted of {
+      row : Rect.t;
+      reason : string;
+    }  (** The Tasks were read, but the server could not count them by Goal. *)
+
 type section = {
   heading : Rect.t;  (** Empty when the section is too short for one. *)
   body : Rect.t;
@@ -39,7 +46,7 @@ type t = {
   content : Rect.t;
   title : Rect.t;  (** Two rows for the title band, or one for the criterion. *)
   stepper : Rect.t;
-  gauge : gauge option;
+  progress : progress option;
   note : (Rect.t * string) option;
   warnings : Rect.t;
   criteria : section;
@@ -64,14 +71,13 @@ val criteria_max_scroll : theme:Theme.t -> area:Rect.t -> criteria_content -> in
 val of_goal :
   bp:Masc_tui_ui.Layout.breakpoint ->
   warn_links:bool ->
-  linked:Wire_tasks.task list ->
   verifications:Wire_verification.verification_request list ->
   Rect.t ->
   Model.t ->
   Wire_goals.goal ->
   t
-(** The rect is the inside of the card. [linked] and [verifications] are the
-    Goal's own. [warn_links] when nothing else on the screen shows
+(** The rect is the inside of the card. [verifications] are the Goal's
+    own. [warn_links] when nothing else on the screen shows
     {!link_warnings}. *)
 
 val max_scroll : theme:Theme.t -> lang:Say.lang -> t -> int

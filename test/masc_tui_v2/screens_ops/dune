@@ -4,6 +4,7 @@
  (name test_screens_ops)
  (modules test_screens_ops)
  (libraries
+  tui_planning_fixture
   tui_memory_diff_fixture
   tui_sandbox_fixture
   masc.keeper_portrait
@@ -35,6 +36,7 @@
  (name test_work_panes)
  (modules test_work_panes)
  (libraries
+  tui_planning_fixture
   masc_tui_core
   masc_tui_term
   masc_tui_keymap

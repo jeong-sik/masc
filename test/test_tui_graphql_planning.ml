@@ -13,7 +13,6 @@ module Planning_query = Masc_tui_protocol.Planning_graphql_query
 module Planning_t = Masc_tui_protocol.Planning_graphql_t
 module Planning_j = Masc_tui_protocol.Planning_graphql_j
 module Normalize = Masc_tui_protocol.Planning_graphql_normalize
-module Observed = Masc_tui_core.Observed
 
 let temp_dir () =
   let dir = Filename.temp_file "test_tui_graphql_planning_" "" in
@@ -120,13 +119,12 @@ let test_live_graphql_snapshot_roundtrip () =
       | `Bad_request ->
           Alcotest.failf "%s returned 400: %s" label resp.body);
       let json = Yojson.Safe.from_string resp.body in
-      let snap, counts =
+      let goals, counts =
         ok_or_fail label (Wire_planning.decode_planning_graphql json)
       in
-      Alcotest.(check int) (label ^ " 3 goals") 3 (List.length snap.goals);
-      Alcotest.(check int) (label ^ " tasks empty") 0 (List.length snap.tasks);
+      Alcotest.(check int) (label ^ " 3 goals") 3 (List.length goals);
       let by_id id =
-        match List.find_opt (fun (g : Wire_goals.goal) -> g.id = id) snap.goals with
+        match List.find_opt (fun (g : Wire_goals.goal) -> g.id = id) goals with
         | Some g -> g
         | None -> Alcotest.failf "%s missing goal %s" label id
       in
@@ -140,9 +138,6 @@ let test_live_graphql_snapshot_roundtrip () =
       Alcotest.(check bool)
         (label ^ " paused resume verifying") true
         (dg2.phase = Wire_goals.Paused Wire_goals.Resume_verifying);
-      Alcotest.(check bool)
-        (label ^ " linked_task_count unreported before enrichment") true
-        (dg1.linked_task_count = Observed.unreported);
       Alcotest.(check int) (label ^ " backlog todo = 1") 1 counts.todo)
     [ ("formatted query", Planning_query.query)
     ; ("compact query", Planning_query.compact_query)
@@ -174,12 +169,12 @@ let test_live_refusal_is_read_from_the_ledger () =
         ~caller:(Masc_test_deps.operator_caller ()) ~allow_mutations:false
         ~query:Planning_query.compact_query ()
     in
-    let snap, _ =
+    let goals, _ =
       ok_or_fail "planning"
         (Wire_planning.decode_planning_graphql
            (Yojson.Safe.from_string resp.body))
     in
-    match snap.goals with
+    match goals with
     | [ (goal : Wire_goals.goal) ] -> goal
     | goals -> Alcotest.failf "expected one goal, got %d" (List.length goals)
   in
@@ -484,14 +479,14 @@ let test_atdgen_denormalize_roundtrip () =
     |> Yojson.Safe.from_string
     |> Normalize.wrap_graphql_data
   in
-  let snap, counts =
+  let goals, counts =
     ok_or_fail "atdgen snapshot roundtrip"
       (Wire_planning.decode_planning_graphql
          snap_env)
   in
-  Alcotest.(check int) "3 goals decoded" 3 (List.length snap.goals);
+  Alcotest.(check int) "3 goals decoded" 3 (List.length goals);
   let by_id id =
-    match List.find_opt (fun (g : Wire_goals.goal) -> String.equal g.id id) snap.goals with
+    match List.find_opt (fun (g : Wire_goals.goal) -> String.equal g.id id) goals with
     | Some g -> g
     | None -> Alcotest.failf "missing goal %s" id
   in

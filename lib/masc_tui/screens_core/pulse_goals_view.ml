@@ -96,15 +96,16 @@ let awaits_confirmation (goal : Wire_goals.goal) =
   | Wire_goals.Paused _ | Wire_goals.Blocked _ ->
       false
 
-let progress_text (model : Model.t) (goal : Wire_goals.goal) completion =
+let progress_text (model : Model.t) (goal : Wire_goals.goal) counts =
   let say ~ko ~en = Say.resolve model.lang (Say.make ~ko ~en) in
-  match (completion, goal.phase) with
-  | Some (done_count, total), _ ->
+  match (counts, goal.phase) with
+  | Some (Error _), _ -> say ~ko:"작업 집계 실패" ~en:"tasks not counted"
+  | Some (Ok { Wire_tasks.total; done_count }), _ when total > 0 ->
       let count = Render_util.int_s done_count ^ "/" ^ Render_util.int_s total in
-      say ~ko:("표시 " ^ count) ~en:(count ^ " shown")
-  | None, Wire_goals.Awaiting_confirmation -> say ~ko:"확정 대기" ~en:"confirm"
-  | None, Wire_goals.Verifying -> say ~ko:"검증 단계" ~en:"verification"
-  | ( None,
+      say ~ko:("작업 " ^ count) ~en:(count ^ " tasks")
+  | (Some (Ok _) | None), Wire_goals.Awaiting_confirmation -> say ~ko:"확정 대기" ~en:"confirm"
+  | (Some (Ok _) | None), Wire_goals.Verifying -> say ~ko:"검증 단계" ~en:"verification"
+  | ( (Some (Ok _) | None),
       ( Wire_goals.Executing | Wire_goals.Completed | Wire_goals.Dropped
       | Wire_goals.Paused _ | Wire_goals.Blocked _ ) ) ->
       Glyph.to_utf8 Glyph.Missing_absent
@@ -119,18 +120,14 @@ let draw_goal grid ~(content : Rect.t) ~theme ~(model : Model.t) (row : Pulse_ca
     (goal : Wire_goals.goal) =
   let { Pulse_card.bg; focused; clip } = row in
   let clip = Rect.make ~x:content.x ~y:clip.y ~w:content.w ~h:1 in
-  let completion =
-    Work_store.linked_task_completion model.work
-      (Work_store.goal_linked_tasks ~goal_id:goal.id model.work)
-  in
-  let progress = progress_text model goal completion in
+  let counts = Work_store.goal_task_counts ~goal_id:goal.id model.work in
+  let progress = progress_text model goal counts in
   let progress_w = Grapheme.display_width progress in
   let progress_x = Rect.right content - progress_w in
   let bar =
-    match completion with
-    | Some (done_count, total) when content.w >= 42 ->
-        Some (float_of_int done_count /. float_of_int total)
-    | Some _ | None -> None
+    match counts with
+    | Some (Ok counts) when content.w >= 42 -> Work_store.completion_ratio counts
+    | Some (Ok _ | Error _) | None -> None
   in
   let right_x =
     if Option.is_some bar then progress_x - progress_bar_w - 1 else progress_x

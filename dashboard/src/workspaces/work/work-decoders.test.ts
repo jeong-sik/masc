@@ -42,7 +42,7 @@ const relayCoreGoal: RelayGoalFullShape = {
 
 function mapWorkGoal(overrides: Partial<RelayGoalWorkFieldsShape> = {}) {
   return mapRelayWorkGoalToItem(relayCoreGoal, {
-    linkedTaskSummary: { total: 0 },
+    linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 0, archived: 0 },
     tasks: [],
     pendingApprovalCount: 0,
     activity: {
@@ -110,9 +110,14 @@ describe('Work › Relay Goals fields', () => {
     ).toEqual({ kind: 'unknown' })
     expect(mapWorkGoal({ pendingApprovalCount: -1 }).pendingApprovalCount).toBeNull()
     expect(mapWorkGoal({ pendingApprovalCount: 0 }).pendingApprovalCount).toBe(0)
-    expect(mapWorkGoal({ linkedTaskSummary: { total: -1 } }).linkedTaskCount).toEqual({
-      kind: 'absent',
-    })
+    for (const [total, archived] of [[-1, 0], [0, -1], [1, 2]] as const) {
+      expect(mapWorkGoal({ linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total, archived } }).taskCounts.kind)
+        .toBe('uncounted')
+    }
+    expect(mapWorkGoal({ linkedTaskSummary: { __typename: 'GoalLinkedTasksCounted', total: 0, archived: 0 } }).taskCounts)
+      .toEqual({ kind: 'counted', total: 0, archived: 0 })
+    expect(mapWorkGoal({ linkedTaskSummary: { __typename: 'GoalLinkedTasksUncounted', detail: 'row unread' } }).taskCounts)
+      .toEqual({ kind: 'uncounted', detail: 'row unread' })
   })
 
   it('maps every Task lifecycle typename and rejects unknown types', () => {

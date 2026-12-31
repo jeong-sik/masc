@@ -58,14 +58,28 @@ type goal_linked_task_summary_view = {
   total : int;
   done_count : int;
   awaiting_verification : int;
+  archived : int;
+}
+
+(** What the Tasks of a Goal say together. A finished Task moves from the
+    backlog to the archive and keeps its link, so all of it is read from the two
+    stores: no answer changes when a Task moves. *)
+type linked_tasks_view = {
+  summary : goal_linked_task_summary_view;
+  last_transitions : string list;
+  linked_keeper_names : string list;
+      (** The Keepers that do or did a linked Task. *)
+  responsible_keeper_names : string list;
+      (** The Keepers that owe work on a linked Task now. *)
 }
 
 type goal_links_entry = {
-  linked_tasks : Masc_domain.task list;
+  backlog_tasks : Masc_domain.task list;
+  linked_tasks : (linked_tasks_view, string) result;
+      (** [Error] when a linked Task could not be read. It says which one and
+          why, and stands for this Goal alone. *)
   linked_approvals : Yojson.Safe.t list;
-  summary : goal_linked_task_summary_view;
   pending_approval_count : int;
-  linked_keeper_names : string list;
 }
 
 type goal_links_table = {

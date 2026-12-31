@@ -337,7 +337,7 @@ let test_journeys_tab_multipane_dives_safety () =
       work =
         base.work
         |> Work_store.apply_planning ~observed_at:t0
-             { goals; tasks = Work_store.tasks base.work }
+             (Tui_planning_fixture.snapshot ~goals ~tasks:(Work_store.tasks base.work))
         |> Work_store.set_tab Nav.Work_pipeline
         |> Work_store.apply_verifications ~observed_at:t0 [];
     }
@@ -853,7 +853,7 @@ let test_journeys_tab_multipane_dives_safety () =
       work =
         m0.work
         |> Work_store.apply_planning ~observed_at:t0
-             { goals; tasks = Work_store.tasks m0.work }
+             (Tui_planning_fixture.snapshot ~goals ~tasks:(Work_store.tasks m0.work))
         |> Work_store.set_tab Nav.Work_pipeline;
     }
   in

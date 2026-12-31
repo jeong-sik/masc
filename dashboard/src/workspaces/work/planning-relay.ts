@@ -24,6 +24,7 @@ import type {
   GoalCriterionVerdict,
   GoalItem,
   GoalLinkedTaskRef,
+  GoalTaskCounts,
   GoalPhase,
   GoalResumablePhase,
   TaskStatus,
@@ -426,7 +427,7 @@ export function mapRelayGoalToItem(row: RelayGoalFullShape): GoalItem {
     criterionVerdict: mapRelayCriterionVerdict(row.criterionReview),
     lastReviewNote: row.lastReviewNote ?? null,
     verification: mapRelayVerification(row.verification),
-    linkedTaskCount: { kind: 'absent' },
+    taskCounts: { kind: 'not_read' },
     linkedTasks: [],
     pendingApprovalCount: null,
     activity: { kind: 'unknown' },
@@ -519,11 +520,31 @@ export interface RelayGoalTaskShape {
   }
 }
 
+export type RelayGoalLinkedTaskSummaryShape =
+  | { readonly __typename: 'GoalLinkedTasksCounted'; readonly total: number; readonly archived: number }
+  | { readonly __typename: 'GoalLinkedTasksUncounted'; readonly detail: string }
+  | { readonly __typename: '%other' }
+
 export interface RelayGoalWorkFieldsShape {
-  readonly linkedTaskSummary: { readonly total: number }
+  readonly linkedTaskSummary: RelayGoalLinkedTaskSummaryShape
   readonly tasks: readonly RelayGoalTaskShape[]
   readonly pendingApprovalCount: number
   readonly activity: RelayGoalActivityShape
+}
+
+function mapRelayGoalTaskCounts(raw: RelayGoalLinkedTaskSummaryShape): GoalTaskCounts {
+  switch (raw.__typename) {
+    case 'GoalLinkedTasksCounted': {
+      const { total, archived } = raw
+      return Number.isSafeInteger(total) && Number.isSafeInteger(archived) && archived >= 0 && total >= archived
+        ? { kind: 'counted', total, archived }
+        : { kind: 'uncounted', detail: `서버가 보낸 개수가 맞지 않습니다: 전체 ${total}, 보관 ${archived}` }
+    }
+    case 'GoalLinkedTasksUncounted':
+      return { kind: 'uncounted', detail: raw.detail }
+    case '%other':
+      return { kind: 'uncounted', detail: '이 화면이 모르는 응답입니다.' }
+  }
 }
 
 export function mapRelayWorkGoalToItem(
@@ -545,19 +566,9 @@ export function mapRelayWorkGoalToItem(
     Number.isSafeInteger(work.pendingApprovalCount) && work.pendingApprovalCount >= 0
       ? work.pendingApprovalCount
       : null
-  const linkedTaskTotal = work.linkedTaskSummary.total
-  const linkedTaskCount: GoalItem['linkedTaskCount'] =
-    Number.isSafeInteger(linkedTaskTotal) && linkedTaskTotal >= 0
-      ? {
-          kind: 'value',
-          data: linkedTaskTotal,
-          stale: false,
-          updatedAt: Date.now(),
-        }
-      : { kind: 'absent' }
   return {
     ...base,
-    linkedTaskCount,
+    taskCounts: mapRelayGoalTaskCounts(work.linkedTaskSummary),
     linkedTasks,
     pendingApprovalCount,
     activity: mapRelayGoalActivity(work.activity),

@@ -457,7 +457,7 @@ let an_editor_that_never_answers_is_given_up env () =
          "a server error, so the editor sends it again"
          503
          (report_a_save ~table ~ticket ~editing:edit 2);
-       same "on record" [ "closed"; "a failure of 60 from closing" ] (recorded ~base_path ~edit))
+       same "on record" [ "closed 1 times"; "a failure of 60 from closing" ] (recorded ~base_path ~edit))
 ;;
 
 (* What the editor's server sends when a connection is lost and comes back

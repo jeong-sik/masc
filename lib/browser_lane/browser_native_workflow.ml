@@ -359,7 +359,7 @@ let step_of_json value =
         | Some _ -> number "milliseconds" fields in
       if milliseconds>=0. then Ok (Wait_for_quiet milliseconds)
       else Error "waitForQuiet milliseconds must be nonnegative"
-    | _ -> Error "unsupported native Page method" in
+    | _ -> Error (Printf.sprintf "workflow has no method %S" method_) in
   let* options=match List.assoc_opt "options" fields with None -> Ok None
     | Some value -> Result.map Option.some (options_of_json action value) in
   Ok {action;options}

@@ -159,8 +159,13 @@ let most_hops = 5
 
 type 'a next = Done of 'a | Goes_to of { location : string; from : Address.ip }
 
+(* The addresses of this computer for one step of a request: read when the first
+   address needs them, and the same for every address compared in that step. *)
+let own_addresses_once () =
+  let read = lazy (Public_address.own_addresses ()) in
+  fun () -> Lazy.force read
+
 let get t first ~headers ~own answered =
-  let here = Public_address.own_addresses in
   let rec go url ips (request : string Laws.request) =
     let headers = if request.carries then headers @ own else headers in
     let next = Eio.Switch.run (fun sw ->
@@ -172,6 +177,7 @@ let get t first ~headers ~own answered =
     match next with
     | Done said -> said
     | Goes_to { location; from } ->
+      let here = own_addresses_once () in
       let reached = reach ~own:here from in
       let next = Trouble.or_fail (of_uri (Uri.with_fragment (Uri.resolve "" url.uri (Uri.of_string location)) None)) in
       let ips = no_nearer ~own:here reached (addresses t next) in
@@ -181,4 +187,4 @@ let get t first ~headers ~own answered =
        | Laws.Refuse Laws.Leaves_https -> failwith "a redirect leaves https"
        | Laws.Refuse Laws.Comes_nearer -> failwith "a redirect leads to an address nearer to this computer") in
   let ips = addresses t first in
-  go first ips { Laws.at_place = place ~own:here first ips; carries = true; hops = most_hops }
+  go first ips { Laws.at_place = place ~own:(own_addresses_once ()) first ips; carries = true; hops = most_hops }

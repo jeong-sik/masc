@@ -43,11 +43,12 @@ describe('the quilt', () => {
     checkTargets(facts, view, quilt)
     expect(quilt.vines.filter(vine => vine.continued).length).toBeGreaterThan(1)
     expect(quilt.hem.map(r => r.keeper.name)).toEqual(['spare'])
-    for (const { source, route, places } of quilt.vines) {
-      const hand = canvasGround(quilt, view, () => source.y)
-      expect(hand.gripAt(source.x + 10, 40)).toEqual(route.flow.canChange ? { kind: 'flow', id: line.id } : null)
+    for (const { y, source, route, places } of quilt.vines) {
+      // Some hoops stand higher than their bobbin.
+      const hand = canvasGround(quilt, view, () => y)
+      expect(hand.gripAt(source.x + 10, source.y - y + 40)).toEqual(route.flow.canChange ? { kind: 'flow', id: line.id } : null)
       for (const { port, stop } of places) {
-        expect(hand.gripAt(port.x + 12, port.y + 12 - source.y)).toEqual(route.flow.canChange
+        expect(hand.gripAt(port.x + 12, port.y - y + 12)).toEqual(route.flow.canChange
           ? { kind: 'end', flow: line.id, end: stop.receiver.end.key } : null)
       }
     }

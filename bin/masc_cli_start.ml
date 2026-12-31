@@ -215,7 +215,17 @@ let run_front_door host requested_port base_path options =
       ~is_executable:path_is_executable
   with
   | Masc_front_door.Open_tui _ ->
-    Masc_cli_onboarding.run ~base_path ~port:requested_port (Journey { resume = true })
+    let opening =
+      match Workspace_root.resolve_current ~flag:base_path with
+      | Ok workspace ->
+        (match Masc_cli_workspace.choice_of workspace with
+         | Masc_cli_workspace.Named_by_operator -> Masc_cli_onboarding.Resume
+         | Masc_cli_workspace.Current_directory_only -> Masc_cli_onboarding.Resume_once_confirmed)
+      | Error
+          ( Workspace_root.Not_created _ | Workspace_root.No_workspace _
+          | Workspace_root.Unanchored _ ) -> Masc_cli_onboarding.Resume
+    in
+    Masc_cli_onboarding.run ~base_path ~port:requested_port (Journey opening)
   | Masc_front_door.Serve ->
     let* port = port_error (Masc_cli_workspace.resolve_connection_port base_path requested_port) in
     let* host =

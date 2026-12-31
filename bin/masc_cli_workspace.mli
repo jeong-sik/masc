@@ -30,6 +30,10 @@ type workspace_choice =
       (** Only the current directory led to it: a folder that holds
           [.masc/config], or no workspace at all. *)
 
+val choice_of : Workspace_root.t -> workspace_choice
+(** Who chose this workspace. The recorded default is the operator's choice
+    also when the command runs inside it. *)
+
 val requested_workspace_published : workspace_choice Term.t
 (** For a command that can run without a workspace: when one is found, the
     process works in it. The answer says who chose the folder the command reads

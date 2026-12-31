@@ -112,7 +112,7 @@ let cmd =
       if Option.is_none pool && Option.is_none connect && not no_browser && not models_later && Option.is_none sandbox
          && Masc_cli_workspace.stdio_is_a_terminal ()
       then
-        `Ok (Masc_cli_onboarding.run ~base_path ~port:requested_port (Journey { resume = false }))
+        `Ok (Masc_cli_onboarding.run ~base_path ~port:requested_port (Journey Choose_workspace))
       else
         match Workspace_root.resolve_current ~flag:base_path with
         | Ok workspace | Error (Workspace_root.Not_created workspace) ->

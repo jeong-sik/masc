@@ -1,5 +1,6 @@
 """Exercise fresh-home and interrupted setup through the shipped journey."""
 import contextlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import io
 import json
@@ -13,6 +14,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -1510,6 +1512,163 @@ class VerifyThenPatchbay(unittest.TestCase):
         response = subprocess.CompletedProcess([], 0, json.dumps(self.STATE), '')
         with patch.object(SETUP.subprocess, 'run', return_value=response):
             self.assertEqual(SETUP.onboarding_status('/bin/masc')['opening'], 'verify_then_patchbay')
+
+
+class ConfirmWorkspace(StepByStep):
+    """Bare `masc` in a workspace that only the current folder led to."""
+
+    OPENINGS = ('open_existing_history', 'verify_then_patchbay')
+
+    def walk(self, opening, picks, typed=()):
+        """The journey from `/here`, where any other folder is ready to open."""
+        def status(_, base=None):
+            return observation(base or '/here', [('workspace', 'satisfied')], opening=opening)
+        order = []
+        def note(name, answer):
+            return lambda *arguments, **_: order.append((name, *arguments[1:])) or answer
+        def ran(argv, **_):
+            order.append(('run', *argv[1:]))
+            return subprocess.CompletedProcess(argv, 0)
+        with patch.object(SETUP, 'onboarding_status', side_effect=status), \
+                patch.object(SETUP, 'pick', side_effect=[[choice] for choice in picks]) as picker, \
+                patch.object(SETUP, 'ask_text', side_effect=list(typed)), \
+                patch.object(SETUP, 'workspace_port', return_value=8945), \
+                patch.object(SETUP, 'select_setup_server', side_effect=note('server', 8945)), \
+                patch.object(SETUP, 'open_workspace', side_effect=note('history', 0)), \
+                patch.object(SETUP, 'verify_then_patchbay', side_effect=note('model', 0)), \
+                patch.object(SETUP.subprocess, 'run', side_effect=ran), \
+                contextlib.redirect_stderr(io.StringIO()) as printed:
+            code = SETUP.journey('/bin/masc', None, None, resume=True, confirm=True)
+        self.assertEqual(code, 0)
+        self.assertIn('/here', printed.getvalue())
+        self.assertEqual(picker.call_count, 1)
+        return order
+
+    def test_a_workspace_in_use_becomes_the_default_before_anything_runs(self):
+        for opening, opened in zip(self.OPENINGS, ('history', 'model')):
+            with self.subTest(opening):
+                self.assertEqual(self.walk(opening, [0]), [
+                    ('run', 'init', '--base-path', '/here', '--record-only'),
+                    ('server', '/here', 8945), (opened, '/here', 8945)])
+
+    def test_another_workspace_opens_as_a_named_one_does(self):
+        for opening, opened in zip(self.OPENINGS, ('history', 'model')):
+            with self.subTest(opening), tempfile.TemporaryDirectory() as other:
+                other = str(Path(other).resolve())
+                # An empty line names no folder: it would resolve to this one.
+                self.assertEqual(self.walk(opening, [1], typed=['', other]),
+                                 [('server', other, 8945), (opened, other, 8945)])
+
+    def test_leaving_runs_nothing(self):
+        for opening in self.OPENINGS:
+            with self.subTest(opening):
+                self.assertEqual(self.walk(opening, [2]), [])
+
+    @unittest.skipUnless(BINARY, 'requires the CI-built native executable')
+    def test_native_bare_masc_asks_until_the_workspace_is_recorded(self):
+        asked = []
+
+        class Other(BaseHTTPRequestHandler):
+            """Another service on the port, so no server is started here."""
+
+            def do_GET(self):
+                asked.append(self.path)
+                self.send_response(404)
+                self.send_header('content-length', '0')
+                self.end_headers()
+
+            def log_message(self, *_):
+                pass
+
+        service = ThreadingHTTPServer(('127.0.0.1', 0), Other)
+        self.addCleanup(service.server_close)
+        self.addCleanup(service.shutdown)
+        threading.Thread(target=service.serve_forever, daemon=True).start()
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root).resolve()
+            started, programs = root / 'started', root / 'bin'
+            programs.mkdir()
+            for name, does in (('claude', f'echo started >> "{started}"'), ('masc-tui', 'exit 9')):
+                (programs / name).write_text(f'#!/bin/sh\n{does}\n')
+                (programs / name).chmod(0o700)
+            base, empty = root / 'workspace', root / 'empty'
+            empty.mkdir()
+            config = base / '.masc/config'
+            config.mkdir(parents=True)
+            (config / 'runtime.toml').write_text(
+                '[runtime]\ndefault = "main"\nmax-context = 400000\n\n'
+                '[providers.claude-code]\nprotocol = "claude-code"\ncommand = "claude"\n\n'
+                '[runtime.orders.main]\n'
+                'steps = [{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }]\n')
+            record = root / 'config/masc/default-base-path'
+            environment = {key: value for key, value in os.environ.items()
+                           if not key.startswith(('MASC_', 'AGENT_CORE_'))}
+            environment.update(HOME=str(root), XDG_CONFIG_HOME=str(root / 'config'), TERM='dumb',
+                               PATH=f'{programs}:' + environment['PATH'])
+
+            def bare(cwd, *steps, options=()):
+                """Runs bare `masc` in a terminal, answers each prompt, and
+                gives its exit status and all it said."""
+                asked.clear()
+                pid, fd = pty.fork()
+                if pid == 0:
+                    os.chdir(cwd)
+                    os.execve(BINARY, [BINARY, '--port', str(service.server_port), *options], environment)
+                said, status, unread = b'', None, 0
+                steps = list(steps)
+                deadline = time.monotonic() + 90
+                try:
+                    while status is None and time.monotonic() < deadline:
+                        if select.select([fd], [], [], 0.2)[0]:
+                            try:
+                                said += os.read(fd, 65536)
+                            except OSError:
+                                pass
+                        if steps and steps[0][0].encode() in said[unread:]:
+                            unread = len(said)
+                            os.write(fd, steps.pop(0)[1].encode() + b'\n')
+                        waited, ended = os.waitpid(pid, os.WNOHANG)
+                        status = ended if waited == pid else None
+                finally:
+                    os.close(fd)
+                    if status is None:
+                        os.kill(pid, signal.SIGKILL)
+                        os.waitpid(pid, 0)
+                said = said.decode(errors='replace')
+                self.assertIsNotNone(status, said)
+                self.assertEqual(steps, [], said)
+                return os.waitstatus_to_exitcode(status), said
+
+            question, menu = 'Use this workspace?', 'q cancels'
+            port_taken = 'Another service is using port'
+            before = {path: path.read_bytes() for path in base.rglob('*') if path.is_file()}
+            code, said = bare(base, (menu, '3'))
+            self.assertEqual(code, 0, said)
+            self.assertIn(question, said)
+            self.assertIn(str(base), said)
+            self.assertFalse(record.exists())
+            self.assertEqual(asked, [])
+            code, said = bare(base, (menu, '2'), ('Workspace directory', str(base)), (menu, '2'))
+            self.assertIn(port_taken, said)
+            self.assertFalse(record.exists())
+            _, said = bare(base, (menu, '2'), options=('--base-path', '.'))
+            self.assertNotIn(question, said)
+            self.assertFalse(record.exists())
+            code, said = bare(base, (menu, '1'), (menu, '2'))
+            self.assertIn(port_taken, said)
+            self.assertEqual(record.read_text().strip(), str(base))
+            for cwd in (base, empty):
+                with self.subTest('recorded', cwd=cwd):
+                    _, said = bare(cwd, (menu, '2'))
+                    self.assertIn(port_taken, said)
+                    self.assertNotIn(question, said)
+            record.unlink()
+            # No workspace leads here: the screens open as they did.
+            code, said = bare(empty, (menu, 'q'))
+            self.assertIn('Welcome', said)
+            self.assertNotIn(question, said)
+            self.assertFalse(started.exists())
+            self.assertEqual({path: path.read_bytes() for path in before}, before)
 
 
 class PickSeveral(unittest.TestCase):

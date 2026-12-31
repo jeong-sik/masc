@@ -1,5 +1,10 @@
+type opening =
+  | Choose_workspace
+  | Resume
+  | Resume_once_confirmed
+
 type step =
-  | Journey of { resume : bool }
+  | Journey of opening
   | Sandbox
   | Connect of string
 
@@ -24,8 +29,9 @@ let rec wait pid =
   | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait pid
 
 let step_arguments = function
-  | Journey { resume = false } -> ["--journey"]
-  | Journey { resume = true } -> ["--journey"; "--resume"]
+  | Journey Choose_workspace -> ["--journey"]
+  | Journey Resume -> ["--journey"; "--resume"]
+  | Journey Resume_once_confirmed -> ["--journey"; "--resume"; "--confirm-workspace"]
   | Sandbox -> ["--sandbox-step"]
   | Connect service -> ["--connect=" ^ service]
 

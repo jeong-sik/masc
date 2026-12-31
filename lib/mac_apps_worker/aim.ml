@@ -210,7 +210,7 @@ module Make (Mac : S) = struct
       if shows run first.element ~most:longest_to_come_on comes_on then !last
       else
         Error (Words.called ~number first.told ^ " is disabled"
-               ^ if window.on_screen then ""
+               ^ if run.front || window.on_screen then ""
                else ", and can be so only while its window does not show: set front to true to find out")
 
   (* A sheet is in the picture of its window. A palette has a picture of its own. *)

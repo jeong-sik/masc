@@ -1069,14 +1069,23 @@ def text_edit_saves_a_file(s: Stage) -> None:
 
 
 def save_with_a_panel(s: Stage, name: str, *, front: bool) -> None:
-    """A program of macOS draws what is in the panel, and TextEdit has it as a sheet."""
+    """A program of macOS draws what is in the panel, and TextEdit has it as a sheet. When all of it opens under another
+    window, that program leaves Save off now and then, for as long as the panel does not show."""
     file, saved = s.worker.out / f"{name}.txt", Path.home() / "Documents" / f"{name}, saved.pdf"
     file.write_text("Rye\n")
-    ran = s.worker.run(None, step("open", app="TextEdit", file=str(file)), choose("File", "Export as PDF…"),
-                       step("waitForWindow"), front=front)
-    s.went_well(ran)
-    s.went_well(s.worker.run(ran.window, step("fill", element=ran.number('text field "Save As:"'), text=saved.stem),
-                             click(ran.number('button "Save"')), front=front))
+    left = 4
+    while True:
+        ran = s.worker.run(None, step("open", app="TextEdit", file=str(file)), choose("File", "Export as PDF…"),
+                           step("waitForWindow"), front=front)
+        s.went_well(ran)
+        ended = s.worker.run(ran.window, step("fill", element=ran.number('text field "Save As:"'), text=saved.stem),
+                             click(ran.number('button "Save"')), front=front)
+        left -= 1
+        if left == 0 or ended.failure is None or "set front to true" not in ended.failure:
+            break
+        s.fact("Save is off in a panel that does not show", ended.failure)
+        s.went_well(s.worker.run(ran.window, click(ran.number('button "Cancel"')), front=front))
+    s.went_well(ended)
     s.expect(wait_for(saved.exists, 5), "the panel saves the file", os.listdir(saved.parent))
 
 

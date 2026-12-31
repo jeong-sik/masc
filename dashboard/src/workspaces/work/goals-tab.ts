@@ -101,8 +101,8 @@ import {
   type GoalsTabProps,
   type VerificationListRead,
 } from './goals-tab-reads'
-import { isDismissEscape, isEditableTarget, isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
-import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
+import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 
 interface GoalListRead {
@@ -956,13 +956,11 @@ export function GoalsTab(props: GoalsTabProps) {
     </div>
   `
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isImeComposing(event)) return
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
-      if (isEditableTarget(event.target)) return
-      if (hasOpenModalDialog()) return
-      if (filteredGoals.length === 0) return
+  useShortcutHandler(
+    'workspace',
+    (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false
+      if (filteredGoals.length === 0) return false
 
       const currentIdx = selectedGoal ? filteredGoals.findIndex((g) => g.id === selectedGoal.id) : -1
       const inList = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
@@ -970,35 +968,36 @@ export function GoalsTab(props: GoalsTabProps) {
         event.preventDefault()
         const next = filteredGoals[Math.min(filteredGoals.length - 1, currentIdx + 1)]
         if (next) setSelectedGoalId(next.id)
-        return
+        return true
       }
       if (event.code === 'KeyK' || (!inList && event.key === 'ArrowUp')) {
         event.preventDefault()
         const next = filteredGoals[currentIdx <= 0 ? 0 : currentIdx - 1]
         if (next) setSelectedGoalId(next.id)
-        return
+        return true
       }
       if (event.key === 'Home') {
         event.preventDefault()
         const first = filteredGoals[0]
         if (first) setSelectedGoalId(first.id)
-        return
+        return true
       }
       if (event.key === 'End') {
         event.preventDefault()
         const last = filteredGoals[filteredGoals.length - 1]
         if (last) setSelectedGoalId(last.id)
-        return
+        return true
       }
       if (event.key === 'Enter' && selectedGoal
         && !(event.target instanceof Element && event.target.closest('button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'))) {
         event.preventDefault()
         setSelectedGoalId(selectedGoal.id)
+        return true
       }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [filteredGoals, selectedGoal])
+      return false
+    },
+    { id: 'work:goals-nav' },
+  )
 
   const detailPane = selectedGoal
     ? html`

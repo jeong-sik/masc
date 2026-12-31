@@ -39,6 +39,7 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import { markViewSynced } from '../../core/observer'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { RelayEnvironmentProvider, useMutation } from 'react-relay'
 import type { Disposable } from 'relay-runtime'
 import { apiErrorOf, getRelayEnvironment } from '../../core/relay-environment'
@@ -804,13 +805,13 @@ function WikiTabContentBody(props: WikiTabContentProps) {
     searchInput?.setAttribute('data-shortcut-search', 'true')
   }, [leftView])
 
-  useEffect(() => {
-    if (leftView !== 'pages' || searchActive || editing) return
-    const onKeyDown = (event: KeyboardEvent) => {
+  useShortcutHandler(
+    'workspace',
+    (event) => {
       const action = listNavDelta(event)
-      if (action === null) return
+      if (action === null) return false
       const items = displayedPagesRef.current
-      if (items.length === 0) return
+      if (items.length === 0) return false
       const selectedIdx = items.findIndex((page) => page.slug === selectedSlugRef.current)
       const currentIdx = kbdCursorRef.current !== null && kbdCursorRef.current >= 0 && kbdCursorRef.current < items.length
         ? kbdCursorRef.current
@@ -818,11 +819,11 @@ function WikiTabContentBody(props: WikiTabContentProps) {
       if (action === 'enter') {
         const targetIdx = currentIdx >= 0 ? currentIdx : 0
         const page = items[targetIdx]
-        if (!page) return
+        if (!page) return false
         event.preventDefault()
         setKbdCursorIndex(targetIdx)
         selectWikiTab(page.slug)
-        return
+        return true
       }
       const nextIdx = action === 'home'
         ? 0
@@ -835,23 +836,23 @@ function WikiTabContentBody(props: WikiTabContentProps) {
       setKbdCursorIndex(nextIdx)
       wikiListRef.current?.scrollToIndex(nextIdx)
       wikiListRef.current?.focusIndex(nextIdx)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [leftView, searchActive, editing, selectWikiTab])
+      return true
+    },
+    { id: 'knowledge:wiki-list-nav', enabled: leftView === 'pages' && !searchActive && !editing },
+  )
 
-  useEffect(() => {
-    if (!editing) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+  useShortcutHandler(
+    'workspace',
+    (e) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's') {
         e.preventDefault()
         if (!saving) void submitSaveRef.current()
+        return true
       }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [editing, saving])
+      return false
+    },
+    { id: 'knowledge:wiki-save', enabled: editing, allowInEditable: true },
+  )
 
   const tags = wikiIndex?.tags ?? []
   const activeFilters = Number(Boolean(tagFilter)) + Number(sourceFilter !== null) + Number(sort !== DEFAULT_WIKI_PAGE_FILTERS.sort)

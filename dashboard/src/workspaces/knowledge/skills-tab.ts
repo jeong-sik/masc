@@ -12,6 +12,7 @@ import { canManageWorkspaceContent } from '../../core/auth'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { useEpochAdvance } from '../../lib/use-epoch-advance'
 import { shouldIgnoreListShortcut } from '../../lib/list-keyboard-shortcuts'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { Suspense, useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { BookOpen, Search, Store } from 'lucide-react'
 import { graphql } from 'relay-runtime'
@@ -305,10 +306,10 @@ export function SkillsTab() {
   }, [catalog, term])
   const rootRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    if (marketsOpen || !canReadMember || !canEdit || skillsList.length === 0) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (shouldIgnoreListShortcut(event)) return
+  useShortcutHandler(
+    'workspace',
+    (event) => {
+      if (shouldIgnoreListShortcut(event)) return false
       const currentKey = selectedSkill ? skillKey(selectedSkill) : ''
       const currentIdx = currentKey
         ? skillsList.findIndex((s) => skillKey(s) === currentKey)
@@ -323,9 +324,9 @@ export function SkillsTab() {
       } else if (event.key === 'End') {
         nextIdx = skillsList.length - 1
       }
-      if (nextIdx === null) return
+      if (nextIdx === null) return false
       const nextSkill = skillsList[nextIdx]
-      if (!nextSkill) return
+      if (!nextSkill) return false
       event.preventDefault()
       const nextKey = skillKey(nextSkill)
       const buttons = rootRef.current?.querySelectorAll<HTMLButtonElement>('button[data-skill-key]')
@@ -334,10 +335,10 @@ export function SkillsTab() {
       if (nextKey !== currentKey) {
         void handleOpenSkill(nextSkill)
       }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [marketsOpen, canReadMember, canEdit, skillsList, selectedSkill, handleOpenSkill])
+      return true
+    },
+    { id: 'knowledge:skills-nav', enabled: !marketsOpen && canReadMember && canEdit && skillsList.length > 0 },
+  )
 
   return html`
     <div ref=${rootRef} className="kn-scroll-body" data-testid="knowledge-skills-tab">

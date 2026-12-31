@@ -5,7 +5,7 @@ import '../../styles/features/addon-rack.css'
 import { html } from '../../lib/html'
 import { canRestoreFocus, deepestActiveElement } from '../../lib/focus-scope'
 import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
-import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { tomlBasicString } from '../../lib/toml-string'
 import { connectorTimelinePath } from '../../routes/paths'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
@@ -235,33 +235,32 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     }
   }, [open])
 
-  useEffect(() => {
-    if (!open) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.repeat || !isDismissEscape(event)) return
-      if (hasOpenModalDialog(undefined, { excluding: drawerRef.current })) return
+  useShortcutHandler(
+    'workspace',
+    (event) => {
+      if (event.repeat || !isDismissEscape(event)) return false
       const activeEl = document.activeElement
       if (
         activeEl instanceof HTMLInputElement
         && activeEl.type === 'search'
         && activeEl.value !== ''
       ) {
-        return
+        return false
       }
       event.preventDefault()
       event.stopPropagation()
-      if (createBusy) return
+      if (createBusy) return true
       if (createOpen && drawerTab !== 'wizard' && drawerTab !== 'logs') {
         setCreateOpen(false)
         setCreateError(null)
         createOpenBtnRef.current?.focus()
-        return
+        return true
       }
       onClose()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [open, onClose, createOpen, createBusy, drawerTab])
+      return true
+    },
+    { id: 'lanes:patchbay-webhooks-drawer', enabled: open, allowInEditable: true },
+  )
 
   useEffect(() => {
     if (tabSyncKey !== null) setCreateOpen(false)

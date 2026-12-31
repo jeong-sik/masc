@@ -45,6 +45,7 @@ import { resourceCache } from './core/resource-cache'
 import { isServerAway, serverBoot } from './core/server-boot'
 import { askServerBoot, startServerBootWatch } from './core/server-boot-watch'
 import { startDashboardServiceWorker } from './core/sw-registration'
+import { useShortcutHandler } from './core/shortcut-dispatcher'
 import { releaseAllViewStreams } from './core/view-stream-slot'
 import { isEditableTarget, isImeComposing, isNonEditableKeyCode } from './lib/keyboard'
 import { hasOpenModalDialog } from './lib/list-keyboard-shortcuts'
@@ -855,76 +856,88 @@ export function App(): ReactElement {
     }
   }, [])
 
-  // Global A+ Shell Keyboard Shortcuts
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isImeComposing(event)) return
+  // Global A+ Shell Keyboard Shortcuts (routed through priority-layered dispatcher:
+  // modal > terminal > IME/editable > workspace > global).
+  useShortcutHandler(
+    'global',
+    (event) => {
+      if (!shouldBootstrapCommandPaletteShortcut(event, false)) return false
+      event.preventDefault()
+      // A native modal makes the rest of the document, including the palette, inert.
+      if (document.querySelector('dialog[open]')) return true
+      if (
+        !commandPaletteOpen.peek() &&
+        (shortcutHelpOpen.peek() || hasOpenModalDialog())
+      ) {
+        return true
+      }
+      toggleCommandPalette()
+      return true
+    },
+    {
+      id: 'app:command-palette-toggle',
+      allowInEditable: true,
+      allowWhenModalOpen: true,
+    },
+  )
 
+  useShortcutHandler(
+    'global',
+    (event) => {
       const mod = (event.metaKey && !event.ctrlKey) || (event.ctrlKey && !event.metaKey)
       const lower = event.key.toLowerCase()
 
-      if (shouldBootstrapCommandPaletteShortcut(event, false)) {
-        event.preventDefault()
-        // A native modal makes the rest of the document, including the palette, inert.
-        if (document.querySelector('dialog[open]')) return
-        if (
-          !commandPaletteOpen.peek() &&
-          (shortcutHelpOpen.peek() || hasOpenModalDialog())
-        ) {
-          return
-        }
-        toggleCommandPalette()
-        return
-      }
-
       if (mod && !event.altKey && !event.shiftKey && lower === 't') {
-        if (commandPaletteOpen.peek()) return
-        if (hasOpenModalDialog()) return
-        if (toggleQueueContextOverlay()) event.preventDefault()
-        return
+        if (commandPaletteOpen.peek()) return false
+        if (toggleQueueContextOverlay()) {
+          event.preventDefault()
+          return true
+        }
+        return false
       }
 
-      if (mod || event.altKey || event.ctrlKey || event.metaKey) return
-      if (isEditableTarget(event.target)) return
-      if (commandPaletteOpen.peek()) return
+      if (mod || event.altKey || event.ctrlKey || event.metaKey) return false
+      if (isEditableTarget(event.target)) return false
+      if (commandPaletteOpen.peek()) return false
 
       const isHelpKey = event.key === '?' || (event.code === 'Slash' && event.shiftKey)
       if (isHelpKey) {
-        if (shortcutHelpOpen.peek()) {
-          event.preventDefault()
-          toggleShortcutHelp()
-          return
-        }
-        if (hasOpenModalDialog()) return
         event.preventDefault()
         toggleShortcutHelp()
-        return
+        return true
       }
-
-      if (hasOpenModalDialog()) return
 
       if (!event.shiftKey && (event.key === '[' || isNonEditableKeyCode(event, 'BracketLeft'))) {
-        if (cycleWorkspaceSubtab(-1)) event.preventDefault()
-        return
+        if (cycleWorkspaceSubtab(-1)) {
+          event.preventDefault()
+          return true
+        }
+        return false
       }
       if (!event.shiftKey && (event.key === ']' || isNonEditableKeyCode(event, 'BracketRight'))) {
-        if (cycleWorkspaceSubtab(1)) event.preventDefault()
-        return
+        if (cycleWorkspaceSubtab(1)) {
+          event.preventDefault()
+          return true
+        }
+        return false
       }
       if (!event.shiftKey && (event.key === '/' || isNonEditableKeyCode(event, 'Slash'))) {
-        if (focusCurrentSearchInput()) event.preventDefault()
-        return
+        if (focusCurrentSearchInput()) {
+          event.preventDefault()
+          return true
+        }
+        return false
       }
 
       if (!event.shiftKey && lower === 'b' && !isMobileViewport.peek()) {
         event.preventDefault()
         toggleRail()
-        return
+        return true
       }
       if (!event.shiftKey && lower === 'i') {
         event.preventDefault()
         toggleIncidentsOverlay()
-        return
+        return true
       }
       const nav = event.key === ',' ? WORKSPACE_NAV_BY_ID.settings
         : event.key >= '1' && event.key <= String(TRUNK_NAV.length) ? TRUNK_NAV[Number(event.key) - 1] : undefined
@@ -937,15 +950,21 @@ export function App(): ReactElement {
               : `${resolveCopy(nav.labelCopy)} 영역은 관리자 전용입니다.`,
             'info',
           )
-          return
+          return true
         }
         navigate(nav.defaultPath)
+        return true
       }
-    }
-
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [])
+      return false
+    },
+    {
+      id: 'app:shell-global',
+      allowInEditable: (event) => {
+        const mod = (event.metaKey && !event.ctrlKey) || (event.ctrlKey && !event.metaKey)
+        return mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 't'
+      },
+    },
+  )
 
   void sessionEpoch.value
   const relayEnvironment = getRelayEnvironment()

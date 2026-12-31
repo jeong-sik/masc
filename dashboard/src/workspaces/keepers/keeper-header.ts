@@ -91,7 +91,7 @@ import { assignedWords } from './keeper-model-words'
 import { ModelParts } from './model-parts'
 import { isWaitingUnavailable, waitingCountParts } from './turn-context'
 import { isImeComposing } from '../../lib/keyboard'
-import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import {
   DEBUG_FOLD_LABEL,
   formatDueAt,
@@ -271,18 +271,24 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   useEffect(() => {
     if (!deleteOpen) return
     queueMicrotask(() => deleteInputRef.current?.focus())
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-      if (event.key === 'Escape') {
-        if (hasOpenModalDialog(undefined, { excluding: deleteModalRef.current })) return
-        event.preventDefault()
-        event.stopPropagation()
-        closeDeleteModal()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
   }, [deleteOpen])
+
+  useShortcutHandler(
+    'modal',
+    (event) => {
+      if (event.key !== 'Escape') return false
+      event.preventDefault()
+      event.stopPropagation()
+      closeDeleteModal()
+      return true
+    },
+    {
+      id: 'keepers:delete-modal',
+      enabled: deleteOpen,
+      allowInEditable: true,
+      excludeModalElement: () => deleteModalRef.current,
+    },
+  )
 
   const session = authSession.value
   const isMember = canAccessMemberWorkspace(session)

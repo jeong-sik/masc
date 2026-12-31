@@ -22,7 +22,7 @@ import {
 import { KeeperBadge } from '../components/keeper-badge'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../lib/copy'
 import { isDismissEscape, isEditableTarget, preventRepeatedEnter } from '../lib/keyboard'
-import { hasOpenModalDialog } from '../lib/list-keyboard-shortcuts'
+import { useShortcutHandler } from '../core/shortcut-dispatcher'
 import { useSettled } from '../lib/settled-press'
 import {
   activeWorkspaceId,
@@ -118,13 +118,11 @@ export function FastApprovalStrip(): ReactElement | null {
 
   const empty = !headApproval && !headAsk && !headGate && !headGoalConfirm
 
-  useEffect(() => {
-    if (empty) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-      if (commandPaletteOpen.peek() || mobileMoreOpen.peek()) return
-      if (hasOpenModalDialog()) return
-      if (event.metaKey || event.ctrlKey) return
+  useShortcutHandler(
+    'workspace',
+    (event) => {
+      if (commandPaletteOpen.peek() || mobileMoreOpen.peek()) return false
+      if (event.metaKey || event.ctrlKey) return false
       const codeKey =
         event.code === 'KeyY' ? 'y'
         : event.code === 'KeyN' ? 'n'
@@ -140,7 +138,7 @@ export function FastApprovalStrip(): ReactElement | null {
       const inDrawer = event.target instanceof Element && event.target.closest('[role="complementary"]') !== null
       if (openAsk && !typing && !inDrawer && isDismissEscape(event)) {
         jump(event)
-        return
+        return true
       }
       const jumpNotTyping = !typing && event.shiftKey && !event.altKey && (codeKey === 'j' || key === 'j')
       const jumpWhileTyping = event.altKey && !event.shiftKey && codeKey === 'j'
@@ -148,17 +146,17 @@ export function FastApprovalStrip(): ReactElement | null {
         // A held key is one press.
         if (event.repeat) event.preventDefault()
         else jump(event)
-        return
+        return true
       }
-      if (!headApproval) return
+      if (!headApproval) return false
       // A letter meant for an open question, here or on the page, must not decide the approval above it.
       const answering = typing || (event.target instanceof Element && event.target.closest('[data-answering]') !== null)
       const allowedWhileTyping = event.altKey && !event.shiftKey && (key === 'y' || key === 'n')
-      if (answering && !allowedWhileTyping) return
-      if (!answering && event.altKey && key !== 'y' && key !== 'n') return
+      if (answering && !allowedWhileTyping) return false
+      if (!answering && event.altKey && key !== 'y' && key !== 'n') return false
 
       // Respect the row's answer right + TargetLockedAction epoch, revision & workspace fence before firing keyboard action
-      if (!headApproval.viewerCanAnswer) return
+      if (!headApproval.viewerCanAnswer) return false
       const epochLocked = sessionEpoch.peek() !== capturedEpoch
       const wsLocked = activeWorkspaceId.peek() !== headApproval.workspaceId
       const revisionLocked = lockedRevision !== null && headApproval.revision !== lockedRevision
@@ -167,16 +165,20 @@ export function FastApprovalStrip(): ReactElement | null {
         || wsLocked
         || revisionLocked
         || toolDecisionPhase(headApproval) !== undefined
-      ) return
+      ) return false
 
-      if (key !== 'y' && key !== 'n') return
+      if (key !== 'y' && key !== 'n') return false
       event.preventDefault()
       // A held key is one press.
       if (!event.repeat) decide(headApproval, key === 'y' ? 'approve' : 'deny')
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  })
+      return true
+    },
+    {
+      id: 'fast-approval-strip',
+      enabled: !empty,
+      allowInEditable: true,
+    },
+  )
 
   if (empty) return null
 

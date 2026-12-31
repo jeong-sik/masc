@@ -86,8 +86,7 @@ import { useKeeperChannelBindings } from './keeper-channel-bindings'
 import { connectorTimeline } from './connector-timeline-entry'
 import { useKeeperIdentityConnections } from './keeper-identity-connections'
 import type { KeeperOwnership, KeeperRosterItem } from './types'
-import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
-import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import './keepers.css'
 import './keeper-ux.css'
 import { ROUTE, keeperPath } from '../../routes/paths'
@@ -383,20 +382,20 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
       target?.focus({ preventScroll: true })
     }
   }, [rosterCollapsed, mobile])
-  useEffect(() => {
-    if (mobile || timelineOpen || !isOperatorScope) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isImeComposing(event)) return
-      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-      if (event.code !== 'KeyB') return
-      if (isEditableTarget(event.target)) return
-      if (hasOpenModalDialog()) return
+  useShortcutHandler(
+    'workspace',
+    (event) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
+      if (event.code !== 'KeyB') return false
       event.preventDefault()
       toggleRosterCollapsed()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [mobile, timelineOpen, isOperatorScope, toggleRosterCollapsed])
+      return true
+    },
+    {
+      id: 'keepers:roster-focus-toggle',
+      enabled: !mobile && !timelineOpen && isOperatorScope,
+    },
+  )
   // Reserve space for the header controls and editor. The splitter, its
   // keyboard steps and the grid must all start at the same visible width.
   const [rosterMax, setRosterMax] = useState(ROSTER_MAX)

@@ -41,6 +41,7 @@ import { markViewSynced } from '../../core/observer'
 import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { observedValue, resourceCache, type FetchReason } from '../../core/resource-cache'
 import { apiMutate } from '../../core/transport'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { formatRelativeTime } from '../../lib/format-time'
 import { isImeComposing } from '../../lib/keyboard'
 import { listNavDelta as sharedListNavDelta } from '../../lib/list-keyboard-shortcuts'
@@ -378,16 +379,16 @@ export function CandleTab(props: WorkspaceViewProps) {
     }
   }, [effectiveSelectedKeeper])
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    const onKeyDown = (event: KeyboardEvent) => {
+  useShortcutHandler(
+    'workspace',
+    (event) => {
       const action = listNavDelta(event)
-      if (action === null || filteredBalances.length === 0) return
+      if (action === null || filteredBalances.length === 0) return false
       if (action === 'enter') {
-        if (effectiveSelectedKeeper === null) return
+        if (effectiveSelectedKeeper === null) return false
         event.preventDefault()
         onNavigateRef.current(keeperPath(effectiveSelectedKeeper, 'portrait-candle'))
-        return
+        return true
       }
       const activeRows = sortedBalancesRef.current.length === filteredBalances.length
         ? sortedBalancesRef.current
@@ -399,14 +400,14 @@ export function CandleTab(props: WorkspaceViewProps) {
         ? 0
         : Math.max(0, Math.min(activeRows.length - 1, currentIdx + action))
       const nextRow = activeRows[nextIdx]
-      if (!nextRow) return
+      if (!nextRow) return false
       event.preventDefault()
       focusRowAfterNavRef.current = nextRow.keeper
       setSelectedKeeper(nextRow.keeper)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [filteredBalances, effectiveSelectedKeeper])
+      return true
+    },
+    { id: 'work:candle-nav' },
+  )
 
   const handleRowClick = useCallback((row: CandleBalanceRow) => {
     setSelectedKeeper(row.keeper)

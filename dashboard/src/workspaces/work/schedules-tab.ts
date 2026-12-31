@@ -15,8 +15,8 @@ import { mutationOutbox } from '../../core/mutation-outbox'
 import { resourceCache, type FetchReason } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
-import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
-import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
+import { isDismissEscape } from '../../lib/keyboard'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { routedScheduleScope, schedulesRoute, type ScheduleViewScope } from '../../routes/work-tasks-view'
 import type { WorkspaceViewProps } from '../types'
@@ -518,13 +518,11 @@ function ScheduleLedger({ scope, link, onNavigate }: {
     </div>
   `
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isImeComposing(event)) return
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
-      if (isEditableTarget(event.target)) return
-      if (hasOpenModalDialog()) return
-      if (filteredRows.length === 0) return
+  useShortcutHandler(
+    'workspace',
+    (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false
+      if (filteredRows.length === 0) return false
 
       const currentIdx = selectedSchedule ? filteredRows.findIndex((s) => matches(s, selectedSchedule)) : -1
       const inList = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
@@ -532,35 +530,36 @@ function ScheduleLedger({ scope, link, onNavigate }: {
         event.preventDefault()
         const next = filteredRows[Math.min(filteredRows.length - 1, currentIdx + 1)]
         if (next) select({ scheduleId: next.scheduleId, scheduleInstanceId: next.scheduleInstanceId })
-        return
+        return true
       }
       if (event.code === 'KeyK' || (!inList && event.key === 'ArrowUp')) {
         event.preventDefault()
         const next = filteredRows[currentIdx <= 0 ? 0 : currentIdx - 1]
         if (next) select({ scheduleId: next.scheduleId, scheduleInstanceId: next.scheduleInstanceId })
-        return
+        return true
       }
       if (event.key === 'Home') {
         event.preventDefault()
         const first = filteredRows[0]
         if (first) select({ scheduleId: first.scheduleId, scheduleInstanceId: first.scheduleInstanceId })
-        return
+        return true
       }
       if (event.key === 'End') {
         event.preventDefault()
         const last = filteredRows[filteredRows.length - 1]
         if (last) select({ scheduleId: last.scheduleId, scheduleInstanceId: last.scheduleInstanceId })
-        return
+        return true
       }
       if (event.key === 'Enter' && selectedSchedule
         && !(event.target instanceof Element && event.target.closest('button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'))) {
         event.preventDefault()
         select(selectedSchedule)
+        return true
       }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [filteredRows, selectedSchedule, select])
+      return false
+    },
+    { id: 'work:schedules-nav' },
+  )
 
   const scheduleViewRow = scheduleDetail?.request ?? selectedSchedule
   const actionsDisabled = busyAction !== null || !schedulesCurrent || !scheduleDetailCurrent || !detailInstance

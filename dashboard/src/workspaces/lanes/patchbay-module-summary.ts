@@ -11,7 +11,8 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent } from 'react'
 import { html } from '../../lib/html'
-import { isDismissEscape, isEditableTarget } from '../../lib/keyboard'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
+import { isDismissEscape } from '../../lib/keyboard'
 import type { JackShelf } from './patchbay-cables-svg'
 import {
   cableFlowStateLabel,
@@ -295,18 +296,19 @@ function ModuleSummaryCard(props: {
     }
   }, [anchor, onDismiss])
 
-  // Esc closes the card and nothing else. The window hears it first, in the capture phase, so the
-  // rack's own Esc handler, which runs later and returns on a handled key, never sees it. An Esc that
-  // belongs to a text field, or that ends an IME composition, stays with its owner.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!isDismissEscape(event) || isEditableTarget(event.target)) return
+  // Esc closes the card and nothing else. Because the card mounts after the rack, LIFO workspace
+  // dispatch hands Esc here before the rack's Esc handler, while still yielding to open modal dialogs,
+  // terminal capture, editable fields, and active IME composition.
+  useShortcutHandler(
+    'workspace',
+    (event) => {
+      if (!isDismissEscape(event)) return false
       event.preventDefault()
       onDismiss()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [onDismiss])
+      return true
+    },
+    { id: 'lanes:patchbay-module-summary' },
+  )
 
   return html`
     <div ref=${cardRef} id=${MODULE_SUMMARY_ID} role="tooltip" className="pb-module-summary" data-testid="pb-module-summary">

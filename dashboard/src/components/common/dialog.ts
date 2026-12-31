@@ -1,4 +1,5 @@
 import { useBackdropPress } from '../../lib/backdrop-press'
+import { registerShortcutLayer } from '../../core/shortcut-dispatcher'
 import { isDismissEscape } from '../../lib/keyboard'
 import { html } from '../../lib/html'
 import {
@@ -144,20 +145,24 @@ export function DialogOverlay({
     const panel = panelRef.current
     if (!panel) return
     const unregister = registerDialog(panel, parentPanel?.current ?? null, getInitialFocus() ?? panel)
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isDismissEscape(event)) return
+    const disposeShortcut = registerShortcutLayer('modal', (event) => {
+      if (!isDismissEscape(event)) return false
       const target = event.target instanceof Element ? event.target : document.activeElement
       // Escape in another editor belongs to that editor.
       const top = topModal()
-      if (top ? top.panel !== panel : !panel.contains(target)) return
+      if (top ? top.panel !== panel : !panel.contains(target)) return false
       const owner = target?.closest('[role="dialog"][aria-modal="true"], dialog[open]')
-      if (owner && owner !== panel) return
+      if (owner && owner !== panel) return false
       event.preventDefault()
       if (!event.repeat) dismiss()
-    }
-    document.addEventListener('keydown', onKeyDown)
+      return true
+    }, {
+      id: 'dialog-overlay',
+      allowInEditable: true,
+      modalElement: () => (panel.getAttribute('aria-modal') === 'true' ? panel : null),
+    })
     return () => {
-      document.removeEventListener('keydown', onKeyDown)
+      disposeShortcut()
       unregister()
     }
   }, [parentPanel])

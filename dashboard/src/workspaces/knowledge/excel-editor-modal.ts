@@ -24,6 +24,7 @@ import {
 import { formatAttachmentBytes } from '../../components/attachments/validation'
 import { authSession, canWriteWorkspaceContent, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { formatDateTimeKo } from '../../lib/format-time'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { isDismissEscape } from '../../lib/keyboard'
 import { isRecord } from '../../lib/type-guards'
 import { useFocusScope } from '../../lib/use-focus-scope'
@@ -286,16 +287,21 @@ export function ExcelEditorModal({ attachment, onClose, publishEdited, fetchImpl
     if (changed && state.kind === 'open') setState({ kind: 'leaving', trouble: state.trouble })
     else onClose()
   }
-  const escape = useEffectEvent((event: KeyboardEvent) => {
-    if (!isDismissEscape(event)) return
-    event.preventDefault()
-    leave()
-  })
-  useEffect(() => {
-    const listen = (event: KeyboardEvent) => escape(event)
-    window.addEventListener('keydown', listen)
-    return () => window.removeEventListener('keydown', listen)
-  }, [])
+  useShortcutHandler(
+    'modal',
+    (event) => {
+      if (!isDismissEscape(event)) return false
+      event.preventDefault()
+      leave()
+      return true
+    },
+    {
+      id: 'knowledge:excel-editor-modal',
+      enabled: canEdit,
+      allowInEditable: true,
+      excludeModalElement: () => dialog.current,
+    },
+  )
   useFocusScope({ containerRef: dialog, active: canEdit, initialFocus: 'container' })
 
   if (!canEdit) return null

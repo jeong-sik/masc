@@ -13,9 +13,9 @@ import { canAccessMemberWorkspace, type AuthSession } from '../../core/auth'
 import { html } from '../../lib/html'
 import { isDismissEscape, isEditableTarget, isImeComposing, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -407,23 +407,23 @@ export function DocumentTabs({
   })
   shortcutStateRef.current = { tabs, activeId, onSelect, requestClose }
 
-  useEffect(() => {
-    if (!enableShortcuts || typeof window === 'undefined') return undefined
-    const onWindowKeyDown = (event: KeyboardEvent) => {
+  useShortcutHandler(
+    'workspace',
+    (event) => {
       const action = documentTabShortcutAction(event)
-      if (action === null) return
+      if (action === null) return false
       const state = shortcutStateRef.current
-      if (state.tabs.length === 0) return
+      if (state.tabs.length === 0) return false
       if (action === 'close') {
         const activeTab = state.activeId
           ? state.tabs.find((t) => t.id === state.activeId) ?? null
           : null
-        if (!activeTab) return
+        if (!activeTab) return false
         event.preventDefault()
         state.requestClose(activeTab)
-        return
+        return true
       }
-      if (state.tabs.length < 2) return
+      if (state.tabs.length < 2) return false
       const curIdx = state.activeId
         ? state.tabs.findIndex((t) => t.id === state.activeId)
         : -1
@@ -432,13 +432,13 @@ export function DocumentTabs({
         ? (curIdx + delta + state.tabs.length) % state.tabs.length
         : (action === 'next' ? 0 : state.tabs.length - 1)
       const target = state.tabs[nextIdx]
-      if (!target) return
+      if (!target) return false
       event.preventDefault()
       state.onSelect(target.id)
-    }
-    window.addEventListener('keydown', onWindowKeyDown)
-    return () => window.removeEventListener('keydown', onWindowKeyDown)
-  }, [enableShortcuts])
+      return true
+    },
+    { id: 'knowledge:document-tabs', enabled: enableShortcuts },
+  )
 
   const handleKeyDown = useCallback((event: ReactKeyboardEvent, tab: DocumentTabItem, visibleIndex: number) => {
     const fullIndex = tabs.findIndex((t) => t.id === tab.id)

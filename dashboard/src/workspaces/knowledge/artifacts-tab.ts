@@ -12,6 +12,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { useThemeRevision } from '../../lib/use-theme-revision'
 import { NAV_SUBTAB_COPY, resolveCopy, tCommon } from '../../lib/copy'
 import {
@@ -685,13 +686,13 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   }, [artifacts, formatFilter, query])
   filteredRef.current = filtered
 
-  useEffect(() => {
-    if (!canListArtifacts) return
-    const onKeyDown = (event: KeyboardEvent) => {
+  useShortcutHandler(
+    'workspace',
+    (event) => {
       const action = listNavDelta(event)
-      if (action === null) return
+      if (action === null) return false
       const items = filteredRef.current
-      if (items.length === 0) return
+      if (items.length === 0) return false
       const selectedIdx = items.findIndex((item) => item.id === selectedIdRef.current)
       const currentIdx = kbdCursorRef.current !== null && kbdCursorRef.current >= 0 && kbdCursorRef.current < items.length
         ? kbdCursorRef.current
@@ -699,11 +700,11 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       if (action === 'enter') {
         const targetIdx = currentIdx >= 0 ? currentIdx : 0
         const item = items[targetIdx]
-        if (!item) return
+        if (!item) return false
         event.preventDefault()
         setKbdCursorIndex(targetIdx)
         openArtifactTab(item.id)
-        return
+        return true
       }
       const nextIdx = action === 'home'
         ? 0
@@ -716,10 +717,10 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       setKbdCursorIndex(nextIdx)
       artifactsListRef.current?.scrollToIndex(nextIdx)
       artifactsListRef.current?.focusIndex(nextIdx)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [canListArtifacts, openArtifactTab])
+      return true
+    },
+    { id: 'knowledge:artifacts-nav', enabled: canListArtifacts },
+  )
 
   const tabItems = useMemo<readonly DocumentTabItem[]>(() => {
     const byId = new Map(artifacts.map((a) => [a.id, a]))

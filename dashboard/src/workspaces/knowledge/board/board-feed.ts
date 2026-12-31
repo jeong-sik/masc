@@ -9,6 +9,7 @@ import type { BoardListQuery, BoardListQuery$variables } from '../../../__genera
 import { VirtualList, type VirtualListHandle } from '../../../components/primitives/virtual-list'
 import { fetchRelayQuery } from '../../../core/relay-environment'
 import { rowsToRead, useNextPage, type LiveQuery } from '../../../core/relay-live-query'
+import { useShortcutHandler } from '../../../core/shortcut-dispatcher'
 import { unreadBoardNote } from '../../../lib/board-sources'
 import { html } from '../../../lib/html'
 import { listNavDelta } from '../../../lib/list-keyboard-shortcuts'
@@ -115,32 +116,32 @@ export function BoardFeed(props: {
     if (openPostId === null && first !== undefined) openFirst(first, 'if-empty')
   }, [first, openPostId])
 
-  const steer = useEffectEvent((event: KeyboardEvent) => {
-    const step = listNavDelta(event, { arrows: 'outside-vlist', homeEnd: 'outside-vlist' })
-    if (step === null || posts.length === 0) return
-    event.preventDefault()
-    const last = posts.length - 1
-    const standing = posts.findIndex((post) => post.postId === cursor)
-    const from = standing >= 0 ? standing : posts.findIndex((post) => post.postId === openPostId)
-    const to = step === 'home' ? 0
-      : step === 'end' ? last
-        : step === 'enter' ? Math.max(0, from)
-          : from < 0 ? 0 : Math.max(0, Math.min(last, from + step))
-    const target = posts[to]
-    if (target === undefined) return
-    setCursor(target.postId)
-    if (step === 'enter') {
-      onOpen(target, 'pick')
-      return
-    }
-    list.current?.scrollToIndex(to)
-    list.current?.focusIndex(to)
-  })
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => steer(event)
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  useShortcutHandler(
+    'workspace',
+    (event) => {
+      const step = listNavDelta(event, { arrows: 'outside-vlist', homeEnd: 'outside-vlist' })
+      if (step === null || posts.length === 0) return false
+      event.preventDefault()
+      const last = posts.length - 1
+      const standing = posts.findIndex((post) => post.postId === cursor)
+      const from = standing >= 0 ? standing : posts.findIndex((post) => post.postId === openPostId)
+      const to = step === 'home' ? 0
+        : step === 'end' ? last
+          : step === 'enter' ? Math.max(0, from)
+            : from < 0 ? 0 : Math.max(0, Math.min(last, from + step))
+      const target = posts[to]
+      if (target === undefined) return true
+      setCursor(target.postId)
+      if (step === 'enter') {
+        onOpen(target, 'pick')
+        return true
+      }
+      list.current?.scrollToIndex(to)
+      list.current?.focusIndex(to)
+      return true
+    },
+    { id: 'knowledge:board-feed-nav' },
+  )
 
   return html`
     ${unread && html`<div className="kn-notice kn-notice--err kn-inset" role="status">${unread}</div>`}

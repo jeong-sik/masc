@@ -80,8 +80,8 @@ import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-stat
 import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
 import { SettingsLink } from '../settings/settings-link'
 import { canRestoreFocus, deepestActiveElement } from '../../lib/focus-scope'
-import { isDismissEscape, isEditableTarget, isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
-import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
+import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { TASK_STATUS_COPY, NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 
@@ -1159,13 +1159,11 @@ export function TasksTab(props: TasksTabProps) {
     </div>
   `
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isImeComposing(event)) return
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
-      if (isEditableTarget(event.target)) return
-      if (hasOpenModalDialog()) return
-      if (filteredTasks.length === 0) return
+  useShortcutHandler(
+    'workspace',
+    (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false
+      if (filteredTasks.length === 0) return false
 
       const currentIdx = selectedTask ? filteredTasks.findIndex((t) => t.id === selectedTask.id) : -1
       const inList = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
@@ -1173,35 +1171,36 @@ export function TasksTab(props: TasksTabProps) {
         event.preventDefault()
         const next = filteredTasks[Math.min(filteredTasks.length - 1, currentIdx + 1)]
         if (next) setSelectedTaskId(next.id)
-        return
+        return true
       }
       if (event.code === 'KeyK' || (!inList && event.key === 'ArrowUp')) {
         event.preventDefault()
         const next = filteredTasks[currentIdx <= 0 ? 0 : currentIdx - 1]
         if (next) setSelectedTaskId(next.id)
-        return
+        return true
       }
       if (event.key === 'Home') {
         event.preventDefault()
         const first = filteredTasks[0]
         if (first) setSelectedTaskId(first.id)
-        return
+        return true
       }
       if (event.key === 'End') {
         event.preventDefault()
         const last = filteredTasks[filteredTasks.length - 1]
         if (last) setSelectedTaskId(last.id)
-        return
+        return true
       }
       if (event.key === 'Enter' && selectedTask
         && !(event.target instanceof Element && event.target.closest('button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'))) {
         event.preventDefault()
         setSelectedTaskId(selectedTask.id)
+        return true
       }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [filteredTasks, selectedTask])
+      return false
+    },
+    { id: 'work:tasks-nav' },
+  )
 
   const detailPane =
     selectedTask

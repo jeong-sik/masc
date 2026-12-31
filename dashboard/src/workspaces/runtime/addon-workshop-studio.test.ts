@@ -3,6 +3,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  laneAddonActionStatusRelayData,
+  laneAddonActionStatusRelayUnavailable,
+  laneAddonActionStatusVars,
+} from '../../test-support/lane-addons-graphql'
 import { AddonWorkshop, workshopDecisions, workshopReply } from './addon-workshop'
 import { briefSchema, followKind, journalSchema } from './addon-workshop-contract'
 import {
@@ -25,7 +30,10 @@ const refresh = vi.fn()
 const mount = (rows: unknown[], enabled = true, source = coverage) => html`<${AddonWorkshop} epoch=${sessionEpoch.peek()}
   instance=${instance} rows=${rows} coverage=${source} wiring=${{ installationId: 'lab', runId: 'host' }} enabled=${enabled} unavailable=${null}
   offer=${workshopOffer(schema)} refresh=${refresh} showSettings=${vi.fn()} />`
-const post = vi.fn(async (_url: string, req: RequestInit) => {
+const post = vi.fn(async (url: string, req: RequestInit) => {
+  if (laneAddonActionStatusVars(url, req) !== null) {
+    return Response.json(laneAddonActionStatusRelayUnavailable('not found'))
+  }
   if (!req?.body) return Response.json({ ignored: true })
   const data = JSON.parse(String(req.body))
   return Response.json({ ...data, incarnation: data.expected_incarnation, state: 'confirmed', result: { run: 'r1' } })
@@ -315,10 +323,15 @@ it('identifies the selected request in the editor and sends its run even when th
   const earlier = { ...run, subject_id: 'wind-2', observed_at: run.observed_at - 1,
     fields: { ...run.fields, run: 'wind-2' } }
   let sent: { request_id: string } | undefined
-  post.mockImplementation(async (_url, req) => {
+  post.mockImplementation(async (url, req) => {
+    if (laneAddonActionStatusVars(url, req) !== null) {
+      return Response.json(laneAddonActionStatusRelayData({
+        ...sent, incarnation: instance.incarnation, state: 'confirmed', result: { run: earlier.subject_id },
+      }))
+    }
     if (req.method === 'POST') sent = JSON.parse(String(req.body))
     return Response.json({ ...sent, incarnation: instance.incarnation, state: 'confirmed',
-      result: { run: req.method === 'POST' ? run.subject_id : earlier.subject_id } })
+      result: { run: run.subject_id } })
   })
   render(mount([run, earlier]))
   await open(screen.getByText(/종료한 작업 1건/))
@@ -332,7 +345,7 @@ it('identifies the selected request in the editor and sends its run even when th
   fireEvent.click(form.getByRole('button', { name: /동의하고 수정 요청/ }))
   await old.findByText(/요청이 반영됐습니다/)
   expect(JSON.parse(String(post.mock.calls[0]![1].body)).action.run).toBe(earlier.subject_id)
-  expect(post.mock.calls.some(([url]) => url.includes('request_id=' + sent?.request_id))).toBe(true)
+  expect(post.mock.calls.some(([url, req]) => laneAddonActionStatusVars(url, req)?.requestId === sent?.request_id)).toBe(true)
   expect(post.mock.calls.filter(([, req]) => req.method === 'POST')).toHaveLength(1)
 })
 
@@ -371,14 +384,17 @@ it('requires a change and fresh consent, posts once, then only reads after an un
   const sent = JSON.parse(String(post.mock.calls[0]![1].body))
   expect(sent.action).toEqual({ kind: followKind, run: 'r1', operation: 'revise', note: '바람의 방향을 표시',
     expected_seq: 17, confirm: scope })
-  await waitFor(() => expect(post.mock.calls.some(([url]) => url.includes('request_id='))).toBe(true))
+  await waitFor(() => expect(post.mock.calls.some(([url, req]) => laneAddonActionStatusVars(url, req) !== null)).toBe(true))
   expect(post.mock.calls.filter(([, req]) => req.method === 'POST')).toHaveLength(1)
   view.unmount()
   render(mount([observe(18)]))
   expect(screen.queryByRole('button', { name: '수정 요청' })).toBeNull()
   expect(screen.queryByRole('button', { name: '작성한 요청 다시 열기' })).toBeNull()
   click(/^결과만 다시 조회$/)
-  await waitFor(() => expect(post.mock.calls.at(-1)?.[0]).toContain('request_id=' + sent.request_id))
+  await waitFor(() => {
+    const last = post.mock.calls.at(-1)
+    expect(last ? laneAddonActionStatusVars(last[0], last[1])?.requestId : undefined).toBe(sent.request_id)
+  })
   expect(post.mock.calls.filter(([, req]) => req.method === 'POST')).toHaveLength(1)
 })
 
@@ -405,17 +421,22 @@ it('keeps an oversize revision editable and submits only the shortened text', as
 it('only looks up a lost outcome and refuses a conflicting refusal until the exact action is confirmed', async () => {
   let submitted: { request_id: string; action: Record<string, unknown> } | undefined
   let confirmed = false
-  post.mockImplementation(async (_url, req) => {
+  post.mockImplementation(async (url, req) => {
+    if (laneAddonActionStatusVars(url, req) !== null) {
+      const state = confirmed ? 'confirmed' : 'failed_before_effect'
+      return Response.json(laneAddonActionStatusRelayData({
+        ...submitted, incarnation: instance.incarnation, state, result: { run: run.subject_id },
+      }))
+    }
     if (req.method === 'POST') submitted = JSON.parse(String(req.body))
-    const state = req.method === 'POST' ? 'outcome_unknown' : confirmed ? 'confirmed' : 'failed_before_effect'
-    return Response.json({ ...submitted, incarnation: instance.incarnation, state, result: { run: run.subject_id } })
+    return Response.json({ ...submitted, incarnation: instance.incarnation, state: 'outcome_unknown', result: { run: run.subject_id } })
   })
   const view = render(mount([run]))
   click(/^수정 요청$/)
   const text = '첫 장면의 바람 방향을 표시'
   fireEvent.input(within(screen.getByRole('region', { name: '수정 요청' })).getByRole('textbox'), { target: { value: text } })
   click(/비용·제출 동의하고 수정 요청/)
-  await waitFor(() => expect(post.mock.calls.some(([url]) => url.includes('request_id=' + submitted?.request_id))).toBe(true))
+  await waitFor(() => expect(post.mock.calls.some(([url, req]) => laneAddonActionStatusVars(url, req)?.requestId === submitted?.request_id)).toBe(true))
   await open(screen.getByText(/요청 번호와 보낸 내용/))
   expect(screen.getByText(text)).toBeDefined()
   expect(screen.queryByRole('button', { name: '작성한 요청 다시 열기' })).toBeNull()
@@ -426,7 +447,8 @@ it('only looks up a lost outcome and refuses a conflicting refusal until the exa
   confirmed = true
   click(/^결과만 다시 조회$/)
   await screen.findByRole('button', { name: '수정 요청' })
-  expect(post.mock.calls.at(-1)?.[0]).toContain('request_id=' + submitted?.request_id)
+  const lastCall = post.mock.calls.at(-1)
+  expect(lastCall ? laneAddonActionStatusVars(lastCall[0], lastCall[1])?.requestId : undefined).toBe(submitted?.request_id)
   expect(post.mock.calls.filter(([, req]) => req.method === 'POST')).toHaveLength(1)
 })
 

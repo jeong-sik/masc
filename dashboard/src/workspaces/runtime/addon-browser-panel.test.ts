@@ -8,7 +8,13 @@ import { html } from '../../lib/html'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { TopBar } from '../../shell/top-bar'
-import { isLaneAddonsRelayUrl, laneAddonsRelayData, laneAddonsRelayUnavailable } from '../../test-support/lane-addons-graphql'
+import {
+  isLaneAddonsRelayUrl,
+  laneAddonDeclarationRelayData,
+  laneAddonDeclarationSourcePath,
+  laneAddonsRelayData,
+  laneAddonsRelayUnavailable,
+} from '../../test-support/lane-addons-graphql'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { readLaneAddons } from './addon-address'
@@ -74,10 +80,10 @@ describe('Add-ons browser connections', () => {
       }
       if (path === rackPath + '/asks') return Response.json({ asks: [] })
       if (path === rackPath + '/subscriptions') return Response.json({ source_revision: null, reader_states: [], subscriptions: [] })
-      if (path.startsWith(rackPath + '/declaration?')) return Response.json({
+      if (laneAddonDeclarationSourcePath(input, init) !== null) return Response.json(laneAddonDeclarationRelayData({
         file_name: 'browser.toml', source_path: '/config/browser.toml', source_text: 'id = "browser"\n', source_revision: 'source',
         installation_id: 'browser', enabled: true, run_id: 'browsers', binding: { sources: [] }, validation: { messages: [] },
-      })
+      }))
       return Response.json({})
     }))
   })

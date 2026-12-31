@@ -173,6 +173,55 @@ let test_memory_journal_read_errors_are_retryable () =
   check_non_retryable "forbidden journal" journal
     {|{"errors":[{"message":"denied","extensions":{"code":"FORBIDDEN"}}]}|}
 
+let test_lane_addons_and_declaration_graphql_error_policy () =
+  let answer = ref (`Null : Yojson.Safe.t) in
+  with_loopback_executor ~respond:(fun ~meth:_ ~path:_ -> 200, !answer)
+  @@ fun clock bus exec ->
+  let rec next_error () =
+    match Ui_bus.drain bus with
+    | [] -> Eio.Time.sleep clock 0.001; next_error ()
+    | [ Ui_bus.Snapshot (_, Msg.Http_reply { reply = Msg.Reply_lane_addons (Error e); _ }) ]
+    | [ Ui_bus.Snapshot (_, Msg.Http_reply { reply = Msg.Reply_addon_history (Error e); _ }) ]
+    | [ Ui_bus.Snapshot (_, Msg.Http_reply { reply = Msg.Reply_lane_addon_declaration { result = Error e; _ }; _ }) ] ->
+        e
+    | _ -> Alcotest.fail "expected a lane addons or declaration read error"
+  in
+  let check_status label req body expected_status retry =
+    answer := Yojson.Safe.from_string body;
+    Cmd_executor.execute exec (Cmd.Http_get { epoch = Epoch.initial; req });
+    let err = next_error () in
+    Alcotest.(check bool) (label ^ " status") true
+      (match err with
+       | Msg.Http_error { status; _ } -> status = expected_status
+       | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ ->
+           false);
+    Alcotest.(check bool) (label ^ " retryable") retry
+      (Msg.http_error_retryable err)
+  in
+  let unavailable =
+    {|{"data":{"laneAddons":{"__typename":"LaneAddonsUnavailable","detail":"runtime busy"}}}|}
+  in
+  check_status "laneAddons unavailable" Cmd.Get_lane_addons unavailable 503 true;
+  check_status "addonHistory unavailable" Cmd.Get_addon_history unavailable 503 true;
+  let decl_req =
+    Cmd.Get_lane_addon_declaration
+      { source_path = ".masc/config/addons/demo.toml"; read_id = 1 }
+  in
+  let decl_err code =
+    Printf.sprintf
+      {|{"data":{"laneAddonDeclaration":{"__typename":"LaneAddonDeclarationError","code":"%s","message":"err"}}}|}
+      code
+  in
+  check_status "declaration IO_ERROR" decl_req (decl_err "IO_ERROR") 500 true;
+  check_status "declaration NOT_FOUND" decl_req (decl_err "NOT_FOUND") 404 false;
+  check_status "declaration INVALID_REQUEST" decl_req (decl_err "INVALID_REQUEST") 400 false;
+  check_status "declaration INVALID_DECLARATION" decl_req (decl_err "INVALID_DECLARATION") 400 false;
+  check_status "declaration REVISION_CONFLICT" decl_req (decl_err "REVISION_CONFLICT") 409 false;
+  answer := Yojson.Safe.from_string {|{"data":{"laneAddonDeclaration":{"__typename":"LaneAddonDeclarationError"}}}|};
+  Cmd_executor.execute exec (Cmd.Http_get { epoch = Epoch.initial; req = decl_req });
+  Alcotest.(check bool) "malformed declaration is not retryable" false
+    (Msg.http_error_retryable (next_error ()))
+
 let test_artifact_list_respects_invalidation_during_read () =
   let module Wire_artifacts = Masc_tui_protocol.Wire_artifacts in
   let first, first_started = Eio.Promise.create () in
@@ -1929,6 +1978,8 @@ let suites =
             `Quick test_artifact_store_outages_are_retryable
       ; Alcotest.test_case "Keeper memory journal/activity read errors map to retryable HTTP 500"
             `Quick test_memory_journal_read_errors_are_retryable
+      ; Alcotest.test_case "Lane Add-ons and declaration GraphQL error unions preserve HTTP retry policy"
+            `Quick test_lane_addons_and_declaration_graphql_error_policy
       ; Alcotest.test_case "Artifact list keeps invalidations during an admitted GET"
             `Quick test_artifact_list_respects_invalidation_during_read
       ; Alcotest.test_case "queue drawer follows HTTP keysets across overlapping refreshes"

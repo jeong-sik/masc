@@ -40,6 +40,9 @@ import { makeKeeper, makeOrder, makeSettings, makeStep } from '../../test-suppor
 import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 import {
   isLaneAddonsRelayUrl,
+  laneAddonDeclarationRelayData,
+  laneAddonDeclarationRelayError,
+  laneAddonDeclarationSourcePath,
   laneAddonsIncludeRetainedFromRequest,
   laneAddonsRelayData,
 } from '../../test-support/lane-addons-graphql'
@@ -2019,11 +2022,12 @@ describe('workspaces/runtime', () => {
         return jsonResponse({ source_path: '/cfg/lane-subscriptions.toml', source_revision: revision(), subscriptions: server.subscriptions, reader_states: [],
           ...(body.operation === 'save' && { write: { published: true, durability: 'durable', detail: null } }) })
       }
-      if (url.startsWith('/api/v1/lane-addons/declaration')) return jsonResponse({
+      if (laneAddonDeclarationSourcePath(input, init) !== null) return jsonResponse(laneAddonDeclarationRelayData({
         file_name: 'documents.toml', source_path: '/cfg/lane-addons/documents.toml', source_text: server.declaration.text,
-        source_revision: server.declaration.revision, desired_revision: null, validation: { valid: true, messages: [] },
+        source_revision: server.declaration.revision, desired_revision: null, installation_id: 'documents',
+        validation: { valid: true, messages: [] },
         enabled: true, run_id: /^run_id = "([^"]+)"$/m.exec(server.declaration.text)?.[1] ?? null, binding: null,
-      })
+      }))
       if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({
         configuration: {
           directory: '/cfg/lane-addons', complete: true, issues: [],
@@ -2279,13 +2283,16 @@ describe('workspaces/runtime', () => {
         }
         return jsonResponse({ error: 'unsupported edit', code: 'invalid_request' }, 400)
       }
-      if (url.startsWith('/api/v1/lane-addons/declaration')) {
-        if (init?.method !== 'POST') {
-          reads.push(url)
-          if (server.readHold) await server.readHold
-          if (server.readFails) return jsonResponse({ error: 'declaration file is unreadable' }, 500)
-          return jsonResponse(url.includes('other.toml') ? documentOf(otherPath, otherText) : documentOf(quizPath, server.text))
-        }
+      const declSourcePath = laneAddonDeclarationSourcePath(input, init)
+      if (declSourcePath !== null) {
+        reads.push(declSourcePath)
+        if (server.readHold) await server.readHold
+        if (server.readFails) return jsonResponse(laneAddonDeclarationRelayError('IO_ERROR', 'declaration file is unreadable'))
+        return jsonResponse(laneAddonDeclarationRelayData(
+          declSourcePath.includes('other.toml') ? documentOf(otherPath, otherText) : documentOf(quizPath, server.text),
+        ))
+      }
+      if (url.startsWith('/api/v1/lane-addons/declaration') && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         saves.push(body)
         server.readsAtSave = reads.length
@@ -2372,7 +2379,7 @@ describe('workspaces/runtime', () => {
     expect(card().textContent).not.toMatch(/(수신|발신) \d/)
   })
 
-  it.each(['other', undefined])('keeps a settings link off a replaced declaration with installation ID %s', async (id) => {
+  it.each(['other', null])('keeps a settings link off a replaced declaration with installation ID %s', async (id) => {
     const restore = keepRoute()
     try {
       const { card, button, server, saves, power } = await mountDeclarationCard(declarationOn, false, { settings: true })
@@ -2387,7 +2394,7 @@ describe('workspaces/runtime', () => {
     } finally { restore() }
   })
 
-  it.each(['other', undefined])('keeps a rack switch off a replaced file with installation ID %s', async (id) => {
+  it.each(['other', null])('keeps a rack switch off a replaced file with installation ID %s', async (id) => {
     const { card, server, saves, power } = await mountDeclarationCard(declarationOn)
     await vi.waitFor(() => expect(card().textContent).toContain('quiz'))
     server.installationId = id
@@ -2410,11 +2417,13 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(card().querySelector('textarea')?.value).toBe(server.text))
   })
 
-  it('permits a legacy rack switch while the listed revision still matches', async () => {
-    const { server, pressPower } = await mountDeclarationCard(declarationOn)
-    server.installationId = undefined
-    await pressPower()
-    expect(server.text).toBe(declarationOff)
+  it('refuses a rack switch when a GraphQL declaration read has null installationId even at the listed revision', async () => {
+    const { card, server, saves, power } = await mountDeclarationCard(declarationOn)
+    server.installationId = null
+    await act(() => power().click())
+    await vi.waitFor(() => expect(power().disabled).toBe(false))
+    expect(saves).toHaveLength(0)
+    expect(card().querySelector('[role="alert"]')?.textContent).toContain('설치')
   })
 
   it('does not move the replacement installation to a different run', async () => {
@@ -2468,7 +2477,6 @@ describe('workspaces/runtime', () => {
     const restore = keepRoute()
     try {
       const { card, button, server, saves } = await mountDeclarationCard(declarationOn, false, { settings: true })
-      if (id === undefined) server.installationId = undefined
       await act(() => button('TOML 열기').click())
       await vi.waitFor(() => expect(card().querySelector('textarea')).not.toBeNull())
       const field = card().querySelector('textarea')!
@@ -2516,7 +2524,7 @@ describe('workspaces/runtime', () => {
     server.apply()
     globalThis.fetch = async (input, init) => {
       const reply = await respond(input, init)
-      if (!held && String(input).startsWith('/api/v1/lane-addons/declaration?')) {
+      if (!held && laneAddonDeclarationSourcePath(input, init) !== null) {
         held = true
         await waiting
       }
@@ -2543,7 +2551,7 @@ describe('workspaces/runtime', () => {
     expect(saves[0]).toEqual({ mode: 'save', file_name: 'quiz.toml', source_text: declarationOff, expected_source_revision: revisionOf(declarationOn) })
     // Every read is of this module's file. The read the card makes when it is drawn and the one the switch makes
     // may go out as one request, so they are not counted.
-    expect(new Set(reads)).toEqual(new Set([`/api/v1/lane-addons/declaration?source_path=${encodeURIComponent('/cfg/lane-addons/quiz.toml')}`]))
+    expect(new Set(reads)).toEqual(new Set(['/cfg/lane-addons/quiz.toml']))
     expect(card().querySelector('textarea')).toBeNull()
     // The list still says enabled. The switch offers the way back and says the server has yet to apply the file.
     await vi.waitFor(() => expect(power().textContent?.trim()).toBe('켜기'))
@@ -2706,15 +2714,16 @@ describe('workspaces/runtime', () => {
       /** A read of the file of `source` waits for this before it is answered. */
       sourceHeld: null as Promise<void> | null,
     }
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/lane-addons/declaration')) {
-        if (!url.includes('reader.toml')) {
+      const declSourcePath = laneAddonDeclarationSourcePath(input, init)
+      if (declSourcePath !== null) {
+        if (!declSourcePath.includes('reader.toml')) {
           if (files.sourceHeld !== null) await files.sourceHeld
-          return jsonResponse(file('source', 'rA', 'file'))
+          return jsonResponse(laneAddonDeclarationRelayData(file('source', 'rA', 'file')))
         }
         await readerHeld
-        return jsonResponse(file('reader', files.readerRun, files.readerRun === 'rB' ? 'src' : 'ahead'))
+        return jsonResponse(laneAddonDeclarationRelayData(file('reader', files.readerRun, files.readerRun === 'rB' ? 'src' : 'ahead')))
       }
       if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({
         configuration: {
@@ -2946,12 +2955,13 @@ describe('workspaces/runtime', () => {
         server.afterEdit?.()
         return answer
       }
-      if (url.startsWith('/api/v1/lane-addons/declaration')) {
-        if (init?.method !== 'POST') {
-          reads.push(url)
-          if (server.readHold) await server.readHold
-          return jsonResponse(documentOf(server.text))
-        }
+      const declSourcePath = laneAddonDeclarationSourcePath(input, init)
+      if (declSourcePath !== null) {
+        reads.push(declSourcePath)
+        if (server.readHold) await server.readHold
+        return jsonResponse(laneAddonDeclarationRelayData(documentOf(server.text)))
+      }
+      if (url.startsWith('/api/v1/lane-addons/declaration') && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         saves.push(body)
         if (body.expected_source_revision !== revisionOf(server.text)) {
@@ -3419,8 +3429,8 @@ describe('workspaces/runtime', () => {
     const reads: string[] = []
     let names = ['other', 'old']
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://localhost')
-      if (url.pathname === '/api/v1/lane-addons/declaration') reads.push(url.searchParams.get('source_path')!)
+      const declSourcePath = laneAddonDeclarationSourcePath(input, init)
+      if (declSourcePath !== null) reads.push(declSourcePath)
       if (isLaneAddonsRelayUrl(String(input))) return jsonResponse(laneAddonsRelayData({
         configuration: {
           directory: '/cfg', complete: true, issues: [],

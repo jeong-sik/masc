@@ -1,0 +1,80 @@
+(* Lane Add-ons snapshot read in the TUI.
+
+   Source of truth for the fields TUI selects from [schema.graphql]
+   ([Query.laneAddons]). Run [python3 scripts/gen_tui_graphql_query.py]
+   after editing this file to regenerate the query module beside it. *)
+
+type lane_addon_application_kind = [
+  | App_starting <json name="STARTING">
+  | App_cleaning <json name="CLEANING">
+  | App_applied <json name="APPLIED">
+  | App_inactive <json name="INACTIVE">
+  | App_failed <json name="FAILED">
+  | App_unknown <json name="UNKNOWN">
+] <ocaml repr="classic">
+
+type lane_addon_category = [
+  | Cat_memory_judgment <json name="MEMORY_JUDGMENT">
+  | Cat_browser <json name="BROWSER">
+  | Cat_external_communications <json name="EXTERNAL_COMMUNICATIONS">
+  | Cat_voice_media <json name="VOICE_MEDIA">
+  | Cat_execution_environment <json name="EXECUTION_ENVIRONMENT">
+  | Cat_analysis <json name="ANALYSIS">
+] <ocaml repr="classic">
+
+type lane_addon_application = {
+  kind : lane_addon_application_kind;
+  messages : string list;
+}
+
+type lane_addon_declaration_summary = {
+  declaration_id <json name="declarationId"> : string;
+  source_path <json name="sourcePath"> : string;
+  enabled : bool;
+  title : string nullable;
+  source_revision <json name="sourceRevision"> : string nullable;
+  desired_revision <json name="desiredRevision"> : string nullable;
+  applied_revision <json name="appliedRevision"> : string nullable;
+  instance_id <json name="instanceId"> : string nullable;
+  ui_category <json name="uiCategory"> : lane_addon_category nullable;
+  application : lane_addon_application;
+  package_json <json name="packageJson"> : string nullable;
+}
+
+type lane_addon_configuration_issue = {
+  source_path <json name="sourcePath"> : string;
+  declaration_id <json name="declarationId"> : string nullable;
+  message : string;
+}
+
+type lane_addon_configuration = {
+  complete : bool;
+  issues : lane_addon_configuration_issue list;
+  declarations : lane_addon_declaration_summary list;
+}
+
+type lane_addon_instance = {
+  raw_json <json name="rawJson"> : string;
+}
+
+type lane_addons_snapshot = {
+  configuration : lane_addon_configuration nullable;
+  instances : lane_addon_instance list;
+}
+
+type lane_addons_unavailable = {
+  detail : string;
+}
+
+type lane_addons_result = [
+  | LaneAddonsSnapshot <json name="LaneAddonsSnapshot"> of lane_addons_snapshot
+  | LaneAddonsUnavailable <json name="LaneAddonsUnavailable"> of lane_addons_unavailable
+] <ocaml repr="classic">
+
+type query_variables = {
+  include_retained <json name="includeRetained"> : bool nullable;
+}
+
+type query_root = {
+  lane_addons <json name="laneAddons"> : lane_addons_result;
+}

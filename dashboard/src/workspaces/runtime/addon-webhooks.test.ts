@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  laneAddonDeclarationRelayData,
+  laneAddonDeclarationSourcePath,
+} from '../../test-support/lane-addons-graphql'
 import { changeBody, type WebhookProtocol } from './addon-inputs'
 import { rackOf } from './addon-rack'
 import { AddonModuleFacts } from './addon-rack-view'
@@ -979,8 +983,8 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       const url = String(input)
       const method = init?.method ?? 'GET'
       calls.push(`${method} ${url}`)
-      if (url.startsWith('/api/v1/lane-addons/declaration?') && method === 'GET') {
-        return jsonResponse({
+      if (laneAddonDeclarationSourcePath(input, init) !== null) {
+        return jsonResponse(laneAddonDeclarationRelayData({
           file_name: 'webhook.toml',
           source_path: '/cfg/lane-addons/webhook.toml',
           installation_id: 'webhook',
@@ -992,7 +996,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
           run_id: 'default',
           binding: { sources: [] },
           webhook_ports: [{ id: 'incoming', direction: 'inbound', port: 'received' }],
-        })
+        }))
       }
       if (url.startsWith('/api/v1/lane-addons/webhooks') && method === 'GET') {
         return jsonResponse({ complete: inventoryComplete, declarations: inventoryDeclarations })

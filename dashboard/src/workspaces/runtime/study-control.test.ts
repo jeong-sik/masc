@@ -7,6 +7,11 @@ import { html } from '../../lib/html'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { gqlScheduledAutomationPageData } from '../../test-support/gate-graphql'
+import {
+  laneAddonActionStatusRelayData,
+  laneAddonActionStatusRelayUnavailable,
+  laneAddonActionStatusVars,
+} from '../../test-support/lane-addons-graphql'
 import { studyReceipt } from '../../test-support/lane-schedule'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { SCHEDULE_CREATE_TOOL_PATH } from './addon-schedules-card'
@@ -168,5 +173,54 @@ describe('a study installation', () => {
     expect(view.getByText('lost')).toBeTruthy()
     expect(newRound.disabled).toBe(false)
     expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('polls queued study commands through LaneAddonActionStatusRelayQuery and handles unavailable honestly', async () => {
+    const source = studySource()
+    const study = studyInstallation(source, installation, [])
+    const refresh = vi.fn()
+    const statusReads: { readonly instanceId: string; readonly requestId: string }[] = []
+    let confirmed = false
+    let sentAction: Record<string, unknown> = {}
+    const baseFetch = globalThis.fetch
+    globalThis.fetch = async (input, init) => {
+      const vars = laneAddonActionStatusVars(input, init)
+      if (vars !== null) {
+        statusReads.push(vars)
+        return confirmed
+          ? Response.json(laneAddonActionStatusRelayData({
+              instance_id: source.instance_id,
+              incarnation: source.incarnation,
+              request_id: 'poll-1',
+              state: 'confirmed',
+              action: sentAction,
+              result: { session_id: 'sess-42' },
+              detail: null,
+            }))
+          : Response.json(laneAddonActionStatusRelayUnavailable('worker offline'))
+      }
+      if (String(input).startsWith('/api/v1/lane-addons/asks')) return Response.json({ asks: [] })
+      return baseFetch(input, init)
+    }
+    const send = vi.fn(async (action: Record<string, unknown>) => {
+      sentAction = action
+      return {
+        kind: 'accepted',
+        requestId: 'poll-1',
+        receipt: {
+          action, state: 'queued', instance_id: source.instance_id, incarnation: source.incarnation, request_id: 'poll-1',
+        },
+      } as const
+    })
+    const view = render(html`<${StudyControl} study=${study} instance=${source} unavailable=${null}
+      send=${send} refresh=${refresh} canAdmin onChanged=${vi.fn()} />`)
+    fireEvent.click(view.getByRole('button', { name: '지금 출제' }))
+    await view.findByRole('button', { name: /새 회차 준비/ })
+    expect(statusReads).toEqual([{ instanceId: source.instance_id, requestId: 'poll-1' }])
+    confirmed = true
+    fireEvent.click(view.getByRole('button', { name: '요청 확인' }))
+    await view.findByText('회차를 열었습니다. 문제가 준비되면 어디서든 풀 수 있습니다.')
+    expect(statusReads).toHaveLength(2)
+    expect(refresh).toHaveBeenCalledOnce()
   })
 })

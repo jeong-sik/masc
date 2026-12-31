@@ -3,6 +3,10 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { shellToasts } from '../../shell/shell-state'
+import {
+  laneAddonDeclarationRelayData,
+  laneAddonDeclarationSourcePath,
+} from '../../test-support/lane-addons-graphql'
 import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
 import type { WizardWireOutcome } from './patchbay-wizard-wire'
 import { jsonResponse, multiPortWebhookDecl, setUpWebhooks, triggerEditor } from './patchbay-webhooks.test-fixture'
@@ -295,8 +299,8 @@ describe('keys and tokens in the wizard', () => {
     let resolveKeyProvision: ((res: Response) => void) | null = null
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
-        return Promise.resolve(jsonResponse({
+      if (laneAddonDeclarationSourcePath(input, init) !== null) {
+        return Promise.resolve(jsonResponse(laneAddonDeclarationRelayData({
           file_name: 'webhook.toml',
           source_path: '/cfg/lane-addons/webhook.toml',
           source_text: 'id = "webhook"\nenabled = true\noperator_authority = true\n',
@@ -307,7 +311,7 @@ describe('keys and tokens in the wizard', () => {
           binding: { sources: [] },
           webhook_ports: [],
           validation: { valid: true, messages: [] },
-        }))
+        })))
       }
       if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
@@ -406,8 +410,8 @@ describe('keys and tokens in the wizard', () => {
   it('warns when the cable is only in an unsaved draft', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
-        return jsonResponse({
+      if (laneAddonDeclarationSourcePath(input, init) !== null) {
+        return jsonResponse(laneAddonDeclarationRelayData({
           file_name: 'webhook.toml',
           source_path: '/cfg/lane-addons/webhook.toml',
           source_text: 'id = "webhook"\nenabled = true\noperator_authority = true\n',
@@ -418,7 +422,7 @@ describe('keys and tokens in the wizard', () => {
           binding: { sources: [] },
           webhook_ports: [],
           validation: { valid: true, messages: [] },
-        })
+        }))
       }
       if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
@@ -485,8 +489,8 @@ describe('keys and tokens in the wizard', () => {
       if (url === '/api/v1/lane-addons/webhooks?installation_id=webhook') {
         return editor.inventory('webhook', 'ops', 'd'.repeat(64))
       }
-      if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
-        return jsonResponse({
+      if (laneAddonDeclarationSourcePath(input, init) !== null) {
+        return jsonResponse(laneAddonDeclarationRelayData({
           file_name: 'webhook.toml',
           source_path: '/cfg/lane-addons/webhook.toml',
           source_text: 'id = "webhook"\nrun_id = "ops"\noperator_authority = true\n[binding]\nsources = []\n',
@@ -497,7 +501,7 @@ describe('keys and tokens in the wizard', () => {
           binding: { sources: [] },
           webhook_ports: [],
           validation: { valid: true, messages: [] },
-        })
+        }))
       }
       if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
         return editor.edit(init)
@@ -631,9 +635,9 @@ describe('keys and tokens in the wizard', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       const method = (init?.method ?? 'GET').toUpperCase()
-      if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) {
-        return jsonResponse(submittedPorts.length
-          ? { ...baseDoc, source_revision: conflict === 'activate' ? 'rev-3' : 'rev-2' } : baseDoc)
+      if (laneAddonDeclarationSourcePath(input, init) !== null) {
+        return jsonResponse(laneAddonDeclarationRelayData(submittedPorts.length
+          ? { ...baseDoc, source_revision: conflict === 'activate' ? 'rev-3' : 'rev-2' } : baseDoc))
       }
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
         const { change } = JSON.parse(String(init?.body))
@@ -782,7 +786,7 @@ describe('keys and tokens in the wizard', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       const method = (init?.method ?? 'GET').toUpperCase()
-      if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) return jsonResponse(baseDoc)
+      if (laneAddonDeclarationSourcePath(input, init) !== null) return jsonResponse(laneAddonDeclarationRelayData(baseDoc))
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
         return editor.edit(init)
       }
@@ -874,8 +878,8 @@ describe('keys and tokens in the wizard', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       const method = (init?.method ?? 'GET').toUpperCase()
-      if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) {
-        return jsonResponse(baseDoc)
+      if (laneAddonDeclarationSourcePath(input, init) !== null) {
+        return jsonResponse(laneAddonDeclarationRelayData(baseDoc))
       }
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
         return editor.edit(init)

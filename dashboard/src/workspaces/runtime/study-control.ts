@@ -1,8 +1,8 @@
 import { Suspense, useEffect, useRef, useState } from 'react'
-import { apiGet } from '../../core/transport'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { decodeStudyLanes } from '../../api/addon-asks'
 import { readLaneAddonAsks } from './addon-asks-read'
+import { fetchLaneAddonActionStatusRelay } from './lane-addons-relay'
 import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { ShellPart } from '../../shell/shell-part'
@@ -166,13 +166,14 @@ function StudyRound({ study, instance, unavailable, send, refresh, plan, onPlan 
     if (!request || !needsRead) return
     const epoch = currentSessionEpoch()
     const controller = new AbortController()
-    const query = new URLSearchParams({ instance_id: request.instance, request_id: request.id })
-    void apiGet<unknown>(`/api/v1/lane-addons/actions?${query}`, { signal: controller.signal, cache: 'no-store' })
-      .then((result) => {
-        if (!isEpochCurrent(epoch) || controller.signal.aborted) return
-        const answer = result.ok ? readStudyReceipt(result.value, request) : { kind: 'unknown' } as const
-        setAttempt((prev) => prev?.request === request ? { request, answer } : prev)
-      })
+    void fetchLaneAddonActionStatusRelay(
+      { instanceId: request.instance, requestId: request.id },
+      { signal: controller.signal },
+    ).then((result) => {
+      if (!isEpochCurrent(epoch) || controller.signal.aborted) return
+      const answer = result.ok ? readStudyReceipt(result.value, request) : { kind: 'unknown' } as const
+      setAttempt((prev) => prev?.request === request ? { request, answer } : prev)
+    })
     return () => controller.abort()
   }, [needsRead, request, check, instance.observation_seq])
   useEffect(() => {

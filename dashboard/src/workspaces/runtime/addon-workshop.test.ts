@@ -4,7 +4,13 @@ import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache, s
 import { registerWorkspaceTargets, selectWorkspace } from '../../core/auth'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
+import {
+  isLaneAddonsRelayUrl,
+  laneAddonActionStatusRelayData,
+  laneAddonActionStatusRelayUnavailable,
+  laneAddonActionStatusVars,
+  laneAddonsRelayData,
+} from '../../test-support/lane-addons-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { AddonWorkshop } from './addon-workshop'
 import { libraryOf } from './addon-library'
@@ -59,7 +65,7 @@ beforeEach(() => {
   reads = []
   refresh.mockClear()
   submit = async request => json(envelope(request, 'queued'))
-  lookup = async request => json(envelope(request, 'confirmed', { run: 'one', stage: 'opened' }))
+  lookup = async request => json(laneAddonActionStatusRelayData(envelope(request, 'confirmed', { run: 'one', stage: 'opened' })))
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const target = new URL(url, 'https://example.invalid')
@@ -68,10 +74,11 @@ beforeEach(() => {
       posts.push(body)
       return submit(body)
     }
-    if (target.pathname.endsWith(actionPath) && target.search) {
-      reads.push(target.searchParams)
-      const requested = posts.find(body => body.request_id === target.searchParams.get('request_id'))
-      return requested ? lookup(requested) : json({}, 404)
+    const statusVars = laneAddonActionStatusVars(input, init)
+    if (statusVars !== null) {
+      reads.push(new URLSearchParams({ instance_id: statusVars.instanceId, request_id: statusVars.requestId }))
+      const requested = posts.find(body => body.request_id === statusVars.requestId)
+      return requested ? lookup(requested) : json(laneAddonActionStatusRelayUnavailable('not found'))
     }
     if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData({ configuration: null, rows: observations,
       coverage: observations.length ? [{ source_id: 'studio', incarnation: 'studio', complete: true }] : [], instances }))
@@ -507,14 +514,14 @@ it('does not reuse an old confirmation for a changed submission scope', async ()
 
 it('recovers the rejected question without discarding a new draft or confusing request IDs', async () => {
   submit = async () => json({}, 503)
-  lookup = async () => json({}, 404)
+  lookup = async () => json(laneAddonActionStatusRelayUnavailable('not found'))
   const page = render(form())
   review(page.container)
   consent(page.container)
   fireEvent.click(await page.findByRole('button', { name: '새 질문' }))
   const draft = '자동차의 차동 기어는 어떻게 작동할까?'
   fireEvent.input(page.getByRole('textbox'), { target: { value: draft } })
-  lookup = async request => json(envelope(request, 'failed_before_effect', { refused: 'scope_changed' }))
+  lookup = async request => json(laneAddonActionStatusRelayData(envelope(request, 'failed_before_effect', { refused: 'scope_changed' })))
   fireEvent.click(page.getByRole('button', { name: /기존 요청 확인/ }))
   fireEvent.click(await page.findByRole('button', { name: '다시 확인하기' }))
   expect((page.getByRole('textbox') as HTMLTextAreaElement).value).toBe(topic)
@@ -535,7 +542,7 @@ it('loads an editable example only on an empty form and leaves the cost decision
 
 it('returns to the unsent draft after inspecting more than one refused receipt', async () => {
   submit = async () => json({}, 503)
-  lookup = async () => json({}, 404)
+  lookup = async () => json(laneAddonActionStatusRelayUnavailable('not found'))
   const page = render(form())
   const questions = ['first', 'second']
   for (const question of questions) {
@@ -544,7 +551,7 @@ it('returns to the unsent draft after inspecting more than one refused receipt',
     fireEvent.click(await page.findByRole('button', { name: '새 질문' }))
   }
   fireEvent.input(page.getByRole('textbox'), { target: { value: 'not yet sent' } })
-  lookup = async request => json(envelope(request, 'failed_before_effect', { refused: 'scope_changed' }))
+  lookup = async request => json(laneAddonActionStatusRelayData(envelope(request, 'failed_before_effect', { refused: 'scope_changed' })))
   for (const question of questions) {
     fireEvent.click(page.getByRole('button', { name: new RegExp(`^${question}.*기존 요청 확인`) }))
     fireEvent.click(await page.findByRole('button', { name: '다시 확인하기' }))
@@ -560,7 +567,7 @@ it('keeps the active workspace receipt when adding a different target and drops 
   registerWorkspaceTargets([{ id: 'default', label: 'Default' }, team])
   selectWorkspace(team.id)
   submit = async () => json({}, 503)
-  lookup = async () => json({}, 404)
+  lookup = async () => json(laneAddonActionStatusRelayUnavailable('not found'))
   const page = render(form())
   review(page.container)
   consent(page.container)

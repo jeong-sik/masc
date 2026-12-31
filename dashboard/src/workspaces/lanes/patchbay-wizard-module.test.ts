@@ -3,6 +3,10 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
+import {
+  laneAddonDeclarationRelayData,
+  laneAddonDeclarationSourcePath,
+} from '../../test-support/lane-addons-graphql'
 import { readTriggerTicket, triggerTicketKey } from './patchbay-wizard-write-ticket'
 import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
 import { jsonResponse, multiPortWebhookDecl, savedUdpInventory, setUpWebhooks, triggerEditor } from './patchbay-webhooks.test-fixture'
@@ -103,15 +107,15 @@ describe('the module that the wizard writes to', () => {
             return nameReads === 1 ? jsonResponse({}, 404)
               : jsonResponse({ code: 'not_found', error: 'declaration file is absent', current: null }, 404)
           }
-          if (published && url.endsWith(`?source_path=${encodeURIComponent(published.source_path)}`)) {
+          if (published && laneAddonDeclarationSourcePath(input, init) === published.source_path) {
             if (failRead) {
               failRead = false
               return jsonResponse({}, 503)
             }
-            return jsonResponse({
+            return jsonResponse(laneAddonDeclarationRelayData({
               ...published, source_revision: 'b'.repeat(64), enabled: true, run_id: 'default',
               binding: { sources: [] }, webhook_ports: edited.ports, validation: { valid: true, messages: [] },
-            })
+            }))
           }
           return jsonResponse({}, 404)
         }
@@ -275,7 +279,7 @@ describe('the module that the wizard writes to', () => {
       })
       globalThis.fetch = async (input, init) => {
         const url = String(input)
-        if (url.startsWith('/api/v1/lane-addons/declaration?')) return jsonResponse(source())
+        if (laneAddonDeclarationSourcePath(input, init) !== null) return jsonResponse(laneAddonDeclarationRelayData(source()))
         if (url === '/api/v1/lane-addons/webhooks?installation_id=' + moduleId) {
           const inventory = await savedUdpInventory(revision).json()
           if (scenario === 'incomplete') inventory.complete = false
@@ -425,8 +429,8 @@ describe('the module that the wizard writes to', () => {
     const mutatedUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
-        return jsonResponse({
+      if (laneAddonDeclarationSourcePath(input, init) !== null) {
+        return jsonResponse(laneAddonDeclarationRelayData({
           file_name: 'webhook.toml',
           source_path: '/cfg/lane-addons/webhook.toml',
           source_text: 'id = "webhook"\nenabled = false\noperator_authority = false\n',
@@ -437,7 +441,7 @@ describe('the module that the wizard writes to', () => {
           binding: { sources: [] },
           webhook_ports: [],
           validation: { valid: true, messages: [] },
-        })
+        }))
       }
       if (init?.method === 'POST') mutatedUrls.push(url)
       return jsonResponse({}, 404)

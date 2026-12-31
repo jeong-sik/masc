@@ -9,6 +9,10 @@ import { ok, type Result } from '../../lib/result'
 import type { ApiError } from '../../core/transport'
 import type { PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
+import {
+  laneAddonDeclarationRelayData,
+  laneAddonDeclarationSourcePath,
+} from '../../test-support/lane-addons-graphql'
 import { PatchbayRack } from './patchbay-rack'
 import { PatchbayTriggerWizard } from './patchbay-trigger-wizard'
 import {
@@ -35,8 +39,8 @@ describe('the cable that the wizard plugs in', () => {
         if (savedState === 'deleted') return jsonResponse({ complete: true, declarations: [] })
         return savedUdpInventory(savedState === 'rollback' ? multiPortWebhookDecl.sourceRevision : freshRevision)
       }
-      if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
-        return jsonResponse({
+      if (laneAddonDeclarationSourcePath(input, init) !== null) {
+        return jsonResponse(laneAddonDeclarationRelayData({
           file_name: 'webhook.toml',
           source_path: '/cfg/lane-addons/webhook.toml',
           source_text: 'id = "webhook"\nrun_id = "ops"\noperator_authority = true\n[binding]\nsources = []\n',
@@ -47,7 +51,7 @@ describe('the cable that the wizard plugs in', () => {
           binding: { sources: [] },
           webhook_ports: [],
           validation: { valid: true, messages: [] },
-        })
+        }))
       }
       if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
@@ -259,8 +263,8 @@ describe('the cable that the wizard plugs in', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
-        return jsonResponse({
+      if (laneAddonDeclarationSourcePath(input, init) !== null) {
+        return jsonResponse(laneAddonDeclarationRelayData({
           file_name: 'webhook.toml',
           source_path: '/cfg/lane-addons/webhook.toml',
           source_text: 'id = "webhook"\nrun_id = "ops"\noperator_authority = true\n[binding]\nsources = []\n',
@@ -271,7 +275,7 @@ describe('the cable that the wizard plugs in', () => {
           binding: { sources: [] },
           webhook_ports: [],
           validation: { valid: true, messages: [] },
-        })
+        }))
       }
       if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
@@ -431,8 +435,8 @@ describe('the cable that the wizard plugs in', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/v1/lane-addons/webhooks') return savedUdpInventory(freshRevision)
-      if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
-        return jsonResponse({
+      if (laneAddonDeclarationSourcePath(input, init) !== null) {
+        return jsonResponse(laneAddonDeclarationRelayData({
           file_name: 'webhook.toml',
           source_path: '/cfg/lane-addons/webhook.toml',
           source_text: 'id = "webhook"\nrun_id = "ops"\noperator_authority = true\n[binding]\nsources = []\n',
@@ -443,7 +447,7 @@ describe('the cable that the wizard plugs in', () => {
           binding: { sources: [] },
           webhook_ports: [],
           validation: { valid: true, messages: [] },
-        })
+        }))
       }
       if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>

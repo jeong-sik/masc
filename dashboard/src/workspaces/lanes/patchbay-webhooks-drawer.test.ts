@@ -5,6 +5,10 @@ import { parse as parseToml } from 'smol-toml'
 import { describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
+import {
+  laneAddonDeclarationRelayData,
+  laneAddonDeclarationSourcePath,
+} from '../../test-support/lane-addons-graphql'
 import { DeleteButtons } from './patchbay-header-buttons'
 import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
 import { jsonResponse, multiPortWebhookDecl, setUpWebhooks } from './patchbay-webhooks.test-fixture'
@@ -204,8 +208,8 @@ describe('the webhook drawer', () => {
     const pokeCalls: Record<string, unknown>[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
-        return jsonResponse({
+      if (laneAddonDeclarationSourcePath(input, init) !== null) {
+        return jsonResponse(laneAddonDeclarationRelayData({
           file_name: 'signal-hub.toml',
           source_path: '/cfg/lane-addons/signal-hub.toml',
           source_text: 'id = "signal-hub"\nrun_id = "ops"\noperator_authority = true\n',
@@ -216,7 +220,7 @@ describe('the webhook drawer', () => {
           binding: { sources: [] },
           webhook_ports: [{ id: 'audio-freq', direction: 'inbound', port: 'audio_freq' }],
           validation: { valid: true, messages: [] },
-        })
+        }))
       }
       if (url === '/api/v1/lane-addons/declaration/edit' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
@@ -576,7 +580,7 @@ describe('the webhook drawer', () => {
     }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input)
-      if (path.startsWith('/api/v1/lane-addons/declaration?')) return jsonResponse(document)
+      if (laneAddonDeclarationSourcePath(input, init) !== null) return jsonResponse(laneAddonDeclarationRelayData(document))
       if (path.endsWith('/declaration/edit')) return jsonResponse({ source_text: document.source_text + '\n[webhooks.git-watch]' })
       if (path.endsWith('/declaration') && init?.method === 'POST') return jsonResponse({
         document: { ...document, source_text: JSON.parse(String(init.body)).source_text, source_revision: 'b'.repeat(64),
@@ -623,7 +627,7 @@ describe('the webhook drawer', () => {
     }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input)
-      if (path.startsWith('/api/v1/lane-addons/declaration?')) return jsonResponse(document)
+      if (laneAddonDeclarationSourcePath(input, init) !== null) return jsonResponse(laneAddonDeclarationRelayData(document))
       if (path.endsWith('/declaration/edit')) return jsonResponse({ source_text: document.source_text + '\n[webhooks.git-watch-2]' })
       if (path.endsWith('/declaration') && init?.method === 'POST') {
         return jsonResponse({

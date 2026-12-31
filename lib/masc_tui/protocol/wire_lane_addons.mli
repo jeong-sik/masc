@@ -1,9 +1,13 @@
 (** Lane Add-on wire codecs: instances, declarations, actions, evidence, and asks. *)
 
 val lane_addons_path : string
+(** GET of GraphQL [Query.laneAddons] with [includeRetained: false]. *)
+
 val lane_addon_history_path : string
+(** GET of GraphQL [Query.laneAddons] with [includeRetained: true]. *)
 
 val lane_addon_declaration_read_path : source_path:string -> string
+(** GET of GraphQL [Query.laneAddonDeclaration]. *)
 
 val lane_addon_declaration_save_path : string
 
@@ -96,6 +100,15 @@ type lane_addons_snapshot = {
 
 val decode_lane_addons : Yojson.Safe.t -> (lane_addons_snapshot, string) result
 
+type lane_addons_read =
+  | Lane_addons_ready of lane_addons_snapshot
+  | Lane_addons_unavailable of string
+
+val decode_lane_addons_read :
+  Yojson.Safe.t -> (lane_addons_read, string) result
+(** Decodes the GraphQL [Query.laneAddons] answer. [LaneAddonsUnavailable] stays
+    distinct from decode errors so the executor maps it to a retryable HTTP 503. *)
+
 type lane_addon_ask_keeper = {
   keeper_name : string;
   package_only : string option;
@@ -186,6 +199,26 @@ val encode_addon_declaration_save :
 
 val decode_addon_declaration_document :
   Yojson.Safe.t -> (addon_declaration_document, string) result
+
+type declaration_error_code =
+  | Decl_invalid_request
+  | Decl_not_found
+  | Decl_revision_conflict
+  | Decl_invalid_declaration
+  | Decl_io_error
+
+type addon_declaration_read =
+  | Declaration_ready of addon_declaration_document
+  | Declaration_error of {
+      code : declaration_error_code;
+      message : string;
+    }
+
+val decode_addon_declaration_read :
+  Yojson.Safe.t -> (addon_declaration_read, string) result
+(** Decodes the GraphQL [Query.laneAddonDeclaration] answer. Union errors carry
+    their typed code so the executor maps [Decl_io_error] to retryable HTTP 500
+    and validation/not-found/conflict errors to 400/404/409. *)
 
 type addon_declaration_durability =
   | Declaration_durable

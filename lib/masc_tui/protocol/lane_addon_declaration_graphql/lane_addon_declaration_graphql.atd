@@ -1,0 +1,41 @@
+(* Lane Add-on declaration file read in the TUI.
+
+   Source of truth for the fields TUI selects from [schema.graphql]
+   ([Query.laneAddonDeclaration]). Run [python3 scripts/gen_tui_graphql_query.py]
+   after editing this file to regenerate the query module beside it. *)
+
+type lane_addon_declaration_error_code = [
+  | Invalid_request <json name="INVALID_REQUEST">
+  | Not_found <json name="NOT_FOUND">
+  | Revision_conflict <json name="REVISION_CONFLICT">
+  | Invalid_declaration <json name="INVALID_DECLARATION">
+  | Io_error <json name="IO_ERROR">
+] <ocaml repr="classic">
+
+type lane_addon_declaration_document = {
+  file_name <json name="fileName"> : string;
+  source_path <json name="sourcePath"> : string;
+  source_text <json name="sourceText"> : string;
+  source_revision <json name="sourceRevision"> : string;
+  desired_revision <json name="desiredRevision"> : string nullable;
+  valid : bool;
+  messages : string list;
+}
+
+type lane_addon_declaration_error = {
+  code : lane_addon_declaration_error_code;
+  message : string;
+}
+
+type lane_addon_declaration_result = [
+  | LaneAddonDeclarationDocument <json name="LaneAddonDeclarationDocument"> of lane_addon_declaration_document
+  | LaneAddonDeclarationError <json name="LaneAddonDeclarationError"> of lane_addon_declaration_error
+] <ocaml repr="classic">
+
+type query_variables = {
+  source_path <json name="sourcePath"> : string;
+}
+
+type query_root = {
+  lane_addon_declaration <json name="laneAddonDeclaration"> : lane_addon_declaration_result;
+}

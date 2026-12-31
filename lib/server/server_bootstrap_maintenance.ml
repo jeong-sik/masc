@@ -188,6 +188,7 @@ let start_maintenance_jobs ~sw ~clock ~(config : Workspace.config) ~goal_produce
   let wake_for_unread_tool_results () =
     Keeper_client_tool_outbox_wake.pulse ~sw unread_tool_results
   in
+  let superseded_docker_containers = Server_superseded_docker_containers.create ~config in
   Server_bootstrap_loops_fiber.run_steps
     ~on_error:(Server_bootstrap_loops_fiber.log_server_step_failure "startup")
     [ "goal_events", deliver Goal_effects
@@ -221,6 +222,10 @@ let start_maintenance_jobs ~sw ~clock ~(config : Workspace.config) ~goal_produce
          a deliberation that its host listed and has not published is published
          again here too. *)
       each_pass "patchbay_sources" (fun () -> Patchbay_kept_sources.recover_sources ~config)
+    ; (* A turn's end removes nothing itself. The pass finds what it left, also
+         when the server restarted in between or a removal failed. *)
+      each_pass "superseded_docker_containers" (fun () ->
+        Server_superseded_docker_containers.pulse ~sw superseded_docker_containers)
     ; each_pass "idle_connections" (fun () -> Server_idle_connections.reap ~base_path)
     ; (* The start of the server prunes them too. *)
       daily After_one_period "day_files" (fun () -> Server_retention.prune_day_files ~base_path)

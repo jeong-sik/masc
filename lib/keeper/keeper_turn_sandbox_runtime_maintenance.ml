@@ -13,8 +13,10 @@ let cleanup (t : t) =
      the next turn (of this server or a later one) adopts what is still
      running. Removal is the keeper's teardown at shutdown finalization, the
      one point that knows the keeper is gone for good rather than between
-     turns. A stopped persistent container is collected by the stale sweep,
-     which removes stopped containers of any kind. *)
+     turns. A Docker container that the settings no longer name has no next
+     turn: once no runtime holds it, [Keeper_superseded_docker_containers]
+     removes it. *)
+  Keeper_docker_container_holds.release t.docker_holds;
   match get_state t with
   | Not_started -> ()
   | Running _ -> set_state t Not_started

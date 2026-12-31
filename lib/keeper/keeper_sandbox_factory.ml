@@ -54,10 +54,7 @@ let turn_builder (t : t) =
   match t.make_runtime with
   | Some build -> build
   | None ->
-    let image =
-      Keeper_sandbox_image_resolver.for_keeper ~base_path:t.config.Workspace.base_path t.meta
-      |> Result.map (fun pinned -> pinned.Keeper_sandbox_image_catalog.reference)
-    in
+    let image = Keeper_turn_sandbox_runtime.resolved_image ~config:t.config t.meta in
     let build =
       Keeper_turn_sandbox_runtime.prepare_turn ~config:t.config ~meta:t.meta ~image
     in

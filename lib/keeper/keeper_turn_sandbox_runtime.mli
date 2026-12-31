@@ -34,6 +34,12 @@ val host_root : t -> string
 val image : t -> (string, Keeper_sandbox_image_resolver.error) result
 (** The image this runtime's turn resolved, given to {!create}. *)
 
+val resolved_image :
+  config:Workspace.config ->
+  Keeper_meta_contract.keeper_meta ->
+  (string, Keeper_sandbox_image_resolver.error) result
+(** The reference of the image a turn of this Keeper starts from now. *)
+
 val image_unresolved_message : Keeper_sandbox_image_resolver.error -> string
 (** The refusal a start gives when the turn's image did not resolve. *)
 
@@ -72,7 +78,10 @@ val prepare_github_identity_secret_files :
     inode. *)
 
 val cleanup : t -> unit
-(** Best-effort teardown. Safe to call multiple times. *)
+(** Drops the handle and leaves the container or guest running. A persistent
+    Docker container that the Keeper's settings no longer name is removed
+    after the last runtime that uses it is cleaned up
+    ({!Keeper_superseded_docker_containers}). Safe to call multiple times. *)
 
 val microvm_remote_endpoint_of_running :
   t -> container_name:string -> (Keeper_sandbox_remote.t, string) result

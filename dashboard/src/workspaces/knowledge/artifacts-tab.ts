@@ -823,8 +823,11 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     }
     const title = `Sandboxed HTML Artifact: ${current.artifact.title}`
     const frameClass = preview.colorPreserving ? 'kn-artifact-frame kn-artifact-frame--author-colors' : 'kn-artifact-frame'
+    // WebKit keeps the earlier page when srcdoc changes again before that page
+    // has loaded, so each page gets a frame of its own.
     const still = html`
       <iframe
+        key=${preview.html}
         className=${frameClass}
         sandbox=""
         srcDoc=${preview.html}

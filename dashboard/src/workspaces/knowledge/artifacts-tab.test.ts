@@ -1222,12 +1222,16 @@ describe('ArtifactsTab while the server changes what is open', () => {
     const view = render(html`
       <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
-    const shown = () => view.container.querySelector<HTMLIFrameElement>('iframe.kn-artifact-frame')?.getAttribute('srcdoc')
+    const frame = () => view.container.querySelector<HTMLIFrameElement>('iframe.kn-artifact-frame')
+    const shown = () => frame()?.getAttribute('srcdoc')
     await waitFor(() => expect(shown()).toContain('first body'))
+    const first = frame()
 
     body = 'second body'
     act(() => rereadMountedViews())
     await waitFor(() => expect(shown()).toContain('second body'))
+    // WebKit can keep the first page in a frame that is given another one.
+    expect(frame()).not.toBe(first)
     resetRouterForTests('/knowledge/artifacts')
   })
 })

@@ -35,6 +35,7 @@ export interface TranscriptExpansion {
   /** Hoisted open/closed state for memory recall, autonomous turn, and delegation disclosures. */
   readonly details: OpenByKey
   readonly setDetail: (key: string, open: boolean) => void
+  readonly pruneDetails: (update: (prev: OpenByKey) => OpenByKey) => void
 
   readonly sections: Readonly<Record<string, ToolSectionView>>
   readonly setSection: (sectionKey: string, change: ToolSectionView) => void
@@ -113,6 +114,10 @@ export function useTranscriptExpansion({ isMounted }: ChatScope): TranscriptExpa
     setDetailKeys((prev) => (prev[key] === open ? prev : { ...prev, [key]: open }))
   }, [])
 
+  const pruneDetails = useCallback((update: (prev: OpenByKey) => OpenByKey) => {
+    setDetailKeys(update)
+  }, [])
+
   const setSection = useCallback((sectionKey: string, change: ToolSectionView) => {
     setSections((prev) => ({ ...prev, [sectionKey]: { ...prev[sectionKey], ...change } }))
   }, [])
@@ -152,6 +157,7 @@ export function useTranscriptExpansion({ isMounted }: ChatScope): TranscriptExpa
     setThinking,
     details,
     setDetail,
+    pruneDetails,
     sections,
     setSection,
     copiedSection,

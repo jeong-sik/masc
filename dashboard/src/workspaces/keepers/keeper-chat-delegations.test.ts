@@ -3,9 +3,10 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import type { CollaborationBranch } from '../../api/keeper-turn-collaboration'
-import { currentSessionEpoch } from '../../core/auth'
+import { authSession, currentSessionEpoch } from '../../core/auth'
 import { observerConnected, startObserverStream, subscribeObserverFrames } from '../../core/observer'
 import { html } from '../../lib/html'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { parseChatMessageBlocks } from './chat-blocks'
 import { decodeHistoryRow } from './chat-history-api'
 import { delegationAnchors, KeeperChatDelegations } from './keeper-chat-delegations'
@@ -375,5 +376,160 @@ describe('following a delegation at the original reply', () => {
     const recovered = await screen.findByRole('region', { name: 'beta의 답변' })
     expect(recovered.textContent).toBe('recovered reply')
     expect(replyCalls).toBe(2)
+  })
+
+  it('clears hoisted dispatch expansion across allowed: false -> true remount without auto-fetching reply', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    let allowed = true
+    let replyCalls = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) return json({ messages: [
+        { id: 'call', role: 'tool', ts: 2, turn_ref: turn, tool_call_name: 'masc_keeper_delegate', content: '{}' },
+        { id: 'answer', role: 'assistant', ts: 3, turn_ref: turn, content: 'Delegated' },
+      ], has_more: false, next_cursor: null })
+      if (url.includes('/chat/operations')) return json(queuedOperations())
+      if (url.endsWith('/graphql') && init?.method === 'POST') {
+        const { operationName } = JSON.parse(String(init.body))
+        if (operationName === 'KeeperTurnCollaborationQuery') {
+          return allowed ? status([done], false) : status([], true)
+        }
+        if (operationName === 'KeeperChatDelegationReplyQuery') {
+          replyCalls++
+          return allowed ? reply('Peer answer text') : json({ data: { keeperTurnCollaboration: { reply: null } } })
+        }
+      }
+      return json({ rows: [] })
+    }))
+
+    const screen = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper({ name: 'alpha' })}
+      onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const list = await screen.findByRole('list', { name: '위임한 작업' })
+    fireEvent.click(within(list).getByRole('button', { name: '동료 답변 보기' }))
+    const answer = await within(list).findByRole('region', { name: 'beta의 답변' })
+    expect(answer.textContent).toBe('Peer answer text')
+    expect(replyCalls).toBe(1)
+
+    // Access drops: partial empty branches unmount <Dispatch> and must prune hoisted disclosure state.
+    allowed = false
+    fireEvent.click(screen.getByRole('button', { name: '위임 기록 새로고침' }))
+    await waitFor(() => expect(screen.queryByRole('list', { name: '위임한 작업' })).toBeNull())
+    expect(screen.queryByText('Peer answer text')).toBeNull()
+    expect(replyCalls).toBe(1)
+
+    // Access returns: remounted <Dispatch> must stay collapsed and must not auto-fetch the reply.
+    allowed = true
+    fireEvent.click(screen.getByRole('button', { name: '위임 기록 새로고침' }))
+    const restoredList = await screen.findByRole('list', { name: '위임한 작업' })
+    const toggleBtn = within(restoredList).getByRole('button', { name: '동료 답변 보기' })
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
+    expect(within(restoredList).queryByRole('region', { name: 'beta의 답변' })).toBeNull()
+    expect(replyCalls).toBe(1)
+  })
+
+  it('clears hoisted approval handoff and nested reply disclosures across access loss, collapse, and private permission loss', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const later = 'another-trace#511'
+    let allowed = true
+    let successorCalls = 0
+    let replyCalls = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) return json({ messages: [
+        { id: 'request', role: 'user', ts: 1, content: 'Check',
+          delivery_key: { kind: 'operation', operation_id: 'first' }, transcript_slot: { kind: 'accepted_user' } },
+        { id: 'call', role: 'tool', ts: 2, turn_ref: turn, tool_call_name: 'masc_keeper_delegate', content: '{}',
+          delivery_key: { kind: 'operation', operation_id: 'first' }, transcript_slot: { kind: 'tool_delivery', ordinal: 1 } },
+        { id: 'wait', role: 'assistant', ts: 3, turn_ref: turn, content: 'Waiting',
+          delivery_key: { kind: 'operation_native', operation_id: 'first', continuation_id: 'run' },
+          transcript_slot: { kind: 'terminal_result' } },
+      ], has_more: false, next_cursor: null })
+      if (url.includes('/chat/operations')) return json(queuedOperations())
+      if (url.endsWith('/graphql') && init?.method === 'POST') {
+        const { operationName, variables } = JSON.parse(String(init.body))
+        if (operationName === 'KeeperTurnCollaborationQuery') {
+          if (!allowed) return json({ data: { keeperTurnCollaboration: null } })
+          if (variables.turn === later) {
+            successorCalls++
+            return status([done])
+          }
+          return json({ data: { keeperTurnCollaboration: {
+            branches: [], partial: false, approvalHandoff: { pending: false, turns: [span(later)] },
+          } } })
+        }
+        if (operationName === 'KeeperChatDelegationReplyQuery') {
+          replyCalls++
+          return reply('Nested reply text')
+        }
+      }
+      return json({ rows: [] })
+    }))
+
+    const ownerKeeper = makeRosterKeeper({ name: 'alpha', ownership: { kind: 'operator' } })
+    const screen = render(html`<${KeeperChatTab} keeper=${ownerKeeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+
+    // Open both the approval handoff turn and its nested peer reply.
+    fireEvent.click(await screen.findByRole('button', { name: '이 턴의 위임 보기' }))
+    fireEvent.click(await screen.findByRole('button', { name: '동료 답변 보기' }))
+    await screen.findByRole('region', { name: 'beta의 답변' })
+    expect(successorCalls).toBe(1)
+    expect(replyCalls).toBe(1)
+
+    // Revoking collaboration access drops both the handoff disclosure and its nested reply disclosure.
+    allowed = false
+    fireEvent.click(screen.getByRole('button', { name: '위임 기록 새로고침' }))
+    await screen.findByRole('alert')
+    expect(screen.queryByRole('button', { name: '이 턴의 위임 보기' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'beta의 답변' })).toBeNull()
+
+    // Restoring access must not auto-open the handoff turn or auto-fetch its reply.
+    allowed = true
+    fireEvent.click(screen.getByRole('button', { name: '위임 기록 새로고침' }))
+    const openHandoff = await screen.findByRole('button', { name: '이 턴의 위임 보기' })
+    expect(openHandoff.getAttribute('aria-expanded')).toBe('false')
+    expect(successorCalls).toBe(1)
+    expect(replyCalls).toBe(1)
+
+    // Manually re-opening the handoff turn must still leave the nested reply collapsed.
+    fireEvent.click(openHandoff)
+    const openReply = await screen.findByRole('button', { name: '동료 답변 보기' })
+    expect(openReply.getAttribute('aria-expanded')).toBe('false')
+    expect(successorCalls).toBe(2)
+    expect(replyCalls).toBe(1)
+
+    // Re-open reply, then manually collapse the handoff turn: nested reply must also reset.
+    fireEvent.click(openReply)
+    await screen.findByRole('region', { name: 'beta의 답변' })
+    expect(replyCalls).toBe(2)
+    fireEvent.click(screen.getByRole('button', { name: '이 턴의 위임 접기' }))
+    fireEvent.click(await screen.findByRole('button', { name: '이 턴의 위임 보기' }))
+    const afterCollapseReply = await screen.findByRole('button', { name: '동료 답변 보기' })
+    expect(afterCollapseReply.getAttribute('aria-expanded')).toBe('false')
+    expect(replyCalls).toBe(2)
+
+    // Re-open reply, then drop and restore private read permission while KeeperChatView stays mounted
+    // (operator keeper: admin -> worker -> admin keeps chat accessible while toggling canReadPrivate).
+    fireEvent.click(afterCollapseReply)
+    await screen.findByRole('region', { name: 'beta의 답변' })
+    expect(replyCalls).toBe(3)
+    const adminSession = authSession.value
+    const chatListBeforeRoleDrop = screen.getByRole('log', { name: 'Keeper 대화 기록' })
+    act(() => {
+      authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-keeper-worker' })
+    })
+    await waitFor(() => expect(screen.queryByRole('button', { name: '이 턴의 위임 접기' })).toBeNull())
+    expect(screen.queryByRole('region', { name: 'beta의 답변' })).toBeNull()
+    expect(screen.getByRole('log', { name: 'Keeper 대화 기록' })).toBe(chatListBeforeRoleDrop)
+    act(() => {
+      authSession.value = adminSession
+    })
+    const afterPermHandoff = await screen.findByRole('button', { name: '이 턴의 위임 보기' })
+    expect(afterPermHandoff.getAttribute('aria-expanded')).toBe('false')
+    expect(successorCalls).toBe(3)
+    expect(replyCalls).toBe(3)
+    fireEvent.click(afterPermHandoff)
+    const afterPermReply = await screen.findByRole('button', { name: '동료 답변 보기' })
+    expect(afterPermReply.getAttribute('aria-expanded')).toBe('false')
+    expect(replyCalls).toBe(3)
   })
 })

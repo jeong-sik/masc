@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { fetchDelegatedReply, type DelegatedReply } from '../../api/keeper-chat-delegation-reply'
 import { fetchTurnCollaboration, type CollaborationBranch } from '../../api/keeper-turn-collaboration'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
@@ -64,7 +64,110 @@ export interface DelegationSource {
   readonly followApproval?: boolean
   readonly openTurn: (turn: string) => void
   /** Hoisted disclosure state so virtualized row remounts preserve expanded panels. */
-  readonly expansion?: Pick<TranscriptExpansion, 'details' | 'setDetail'>
+  readonly expansion?: Pick<TranscriptExpansion, 'details' | 'setDetail' | 'pruneDetails'>
+}
+
+interface DelegationKeyScope {
+  readonly epoch: number
+  readonly keeper: string
+  readonly turn: string
+}
+
+type OpenDetails = Readonly<Record<string, boolean>>
+
+const REPLY_KEY_PREFIX = 'delegation:reply:'
+const TURN_KEY_PREFIX = 'delegation:turn:'
+
+function replyToggleKey(
+  scope: DelegationKeyScope, peer: string, operationRef: string, executionTurnRef: string,
+): string {
+  return `${REPLY_KEY_PREFIX}${JSON.stringify([scope.epoch, scope.keeper, scope.turn, peer, operationRef, executionTurnRef])}`
+}
+
+function approvalTurnToggleKey(scope: DelegationKeyScope, successorTurn: string): string {
+  return `${TURN_KEY_PREFIX}${JSON.stringify([scope.epoch, scope.keeper, scope.turn, successorTurn])}`
+}
+
+function parseDelegationDetailKey(key: string):
+  | { readonly kind: 'reply'; readonly epoch: number; readonly keeper: string; readonly turn: string }
+  | { readonly kind: 'turn'; readonly epoch: number; readonly keeper: string; readonly turn: string; readonly successorTurn: string }
+  | null {
+  if (key.startsWith(REPLY_KEY_PREFIX)) {
+    try {
+      const parsed: unknown = JSON.parse(key.slice(REPLY_KEY_PREFIX.length))
+      if (Array.isArray(parsed) && typeof parsed[0] === 'number' && typeof parsed[1] === 'string' && typeof parsed[2] === 'string') {
+        return { kind: 'reply', epoch: parsed[0], keeper: parsed[1], turn: parsed[2] }
+      }
+    } catch { return null }
+    return null
+  }
+  if (key.startsWith(TURN_KEY_PREFIX)) {
+    try {
+      const parsed: unknown = JSON.parse(key.slice(TURN_KEY_PREFIX.length))
+      if (Array.isArray(parsed) && typeof parsed[0] === 'number' && typeof parsed[1] === 'string'
+        && typeof parsed[2] === 'string' && typeof parsed[3] === 'string') {
+        return { kind: 'turn', epoch: parsed[0], keeper: parsed[1], turn: parsed[2], successorTurn: parsed[3] }
+      }
+    } catch { return null }
+    return null
+  }
+  return null
+}
+
+function omitDetailKeys(prev: OpenDetails, dropped: ReadonlySet<string>): OpenDetails {
+  if (dropped.size === 0) return prev
+  const next: Record<string, boolean> = {}
+  for (const [key, value] of Object.entries(prev)) {
+    if (!dropped.has(key)) next[key] = value
+  }
+  return next
+}
+
+function dropDetailKey(prev: OpenDetails, key: string): OpenDetails {
+  if (!(key in prev)) return prev
+  return omitDetailKeys(prev, new Set([key]))
+}
+
+function dropApprovalTurnDetails(prev: OpenDetails, toggleKey: string, successorScope: DelegationKeyScope): OpenDetails {
+  const dropped = new Set<string>()
+  if (toggleKey in prev) dropped.add(toggleKey)
+  for (const key of Object.keys(prev)) {
+    const parsed = parseDelegationDetailKey(key)
+    if (parsed && parsed.epoch === successorScope.epoch && parsed.keeper === successorScope.keeper
+      && parsed.turn === successorScope.turn) {
+      dropped.add(key)
+    }
+  }
+  return omitDetailKeys(prev, dropped)
+}
+
+function pruneDelegationDetails(
+  prev: OpenDetails,
+  scope: DelegationKeyScope,
+  validReplyKeys: ReadonlySet<string>,
+  validSuccessorTurns: ReadonlySet<string>,
+): OpenDetails {
+  const dropped = new Set<string>()
+  const droppedSuccessors = new Set<string>()
+  for (const [key, open] of Object.entries(prev)) {
+    if (!open) continue
+    const parsed = parseDelegationDetailKey(key)
+    if (!parsed || parsed.epoch !== scope.epoch || parsed.keeper !== scope.keeper || parsed.turn !== scope.turn) continue
+    if (parsed.kind === 'reply' && !validReplyKeys.has(key)) {
+      dropped.add(key)
+    } else if (parsed.kind === 'turn' && !validSuccessorTurns.has(parsed.successorTurn)) {
+      dropped.add(key)
+      droppedSuccessors.add(parsed.successorTurn)
+    }
+  }
+  if (droppedSuccessors.size > 0) {
+    for (const key of Object.keys(prev)) {
+      const parsed = parseDelegationDetailKey(key)
+      if (!parsed || parsed.epoch !== scope.epoch || parsed.keeper !== scope.keeper) continue
+      if (droppedSuccessors.has(parsed.turn)) dropped.add(key)
+    }
+  }
+  return omitDetailKeys(prev, dropped)
 }
 
 function Reply({ selection }: { readonly selection: DelegatedReply }) {
@@ -97,11 +200,15 @@ function Dispatch({ source, branch }: { readonly source: DelegationSource; reado
   const [localExpanded, setLocalExpanded] = useState(false)
   const [label, tone] = phases[branch.state]
   const { peer, operationRef, execution, returns } = branch
-  const toggleKey = `delegation:reply:${JSON.stringify([source.epoch, source.keeper, source.turn, peer, operationRef, execution?.turnRef ?? ''])}`
+  const toggleKey = replyToggleKey(source, peer, operationRef, execution?.turnRef ?? '')
   const expanded = source.expansion ? (source.expansion.details[toggleKey] ?? false) : localExpanded
   const expand = (next: boolean) => {
-    if (source.expansion) source.expansion.setDetail(toggleKey, next)
-    else setLocalExpanded(next)
+    if (source.expansion) {
+      if (next) source.expansion.setDetail(toggleKey, true)
+      else source.expansion.pruneDetails((prev) => dropDetailKey(prev, toggleKey))
+    } else {
+      setLocalExpanded(next)
+    }
   }
   const reply = execution && branch.state === 'SUCCEEDED' ? {
     keeper: source.keeper, turn: source.turn, peer, operation: operationRef, execution: execution.turnRef,
@@ -131,11 +238,17 @@ function Dispatch({ source, branch }: { readonly source: DelegationSource; reado
 // evidence under that turn, and only look it up when the operator opens it.
 function ApprovalTurn({ source, turn }: { readonly source: DelegationSource; readonly turn: string }) {
   const [localExpanded, setLocalExpanded] = useState(false)
-  const toggleKey = `delegation:turn:${JSON.stringify([source.epoch, source.keeper, source.turn, turn])}`
+  const toggleKey = approvalTurnToggleKey(source, turn)
   const expanded = source.expansion ? (source.expansion.details[toggleKey] ?? false) : localExpanded
   const expand = (next: boolean) => {
-    if (source.expansion) source.expansion.setDetail(toggleKey, next)
-    else setLocalExpanded(next)
+    if (source.expansion) {
+      if (next) source.expansion.setDetail(toggleKey, true)
+      else source.expansion.pruneDetails((prev) => dropApprovalTurnDetails(prev, toggleKey, {
+        epoch: source.epoch, keeper: source.keeper, turn,
+      }))
+    } else {
+      setLocalExpanded(next)
+    }
   }
   const label = turn.slice(turn.lastIndexOf('#'))
   return html`
@@ -158,6 +271,22 @@ function Evidence({ source, successor = false }: { readonly source: DelegationSo
   [keeper, turn, followApproval]), false, true, { retainOnError: false })
   const { data, refresh } = read
   const handoff = followApproval ? data?.approvalHandoff : undefined
+  const pruneDetails = source.expansion?.pruneDetails
+  useLayoutEffect(() => {
+    if (!pruneDetails || (!read.received && read.error === null)) return
+    const scope: DelegationKeyScope = { epoch: source.epoch, keeper, turn }
+    const validReplies = new Set<string>()
+    for (const branch of data?.branches ?? []) {
+      if (branch.relation === 'DISPATCHED' && branch.execution && branch.state === 'SUCCEEDED') {
+        validReplies.add(replyToggleKey(scope, branch.peer, branch.operationRef, branch.execution.turnRef))
+      }
+    }
+    const validTurns = new Set<string>()
+    if (data && followApproval && handoff) {
+      for (const hit of handoff.turns) validTurns.add(hit.turnRef)
+    }
+    pruneDetails((prev) => pruneDelegationDetails(prev, scope, validReplies, validTurns))
+  }, [pruneDetails, read.received, read.error, data, handoff, source.epoch, keeper, turn, followApproval])
   useEffect(() => {
     const outstanding = data?.branches.filter(b => b.relation === 'DISPATCHED'
       && (awaitingReturn(b) || b.state === 'QUEUED' || b.state === 'RUNNING'

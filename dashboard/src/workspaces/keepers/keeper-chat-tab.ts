@@ -56,6 +56,7 @@ import {
   canAccessKeeperPrivateContent,
   canAdminOperatorKeeper,
   isPersonKeeper,
+  keeperOwnershipKey,
 } from './keeper-access'
 import type { KeeperChatApprovalsHandle } from './keeper-chat-approvals'
 import { useAutonomousTurns } from './keeper-chat-autonomous'
@@ -349,13 +350,30 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const { reset: resetScroll } = scroll
   const { reset: resetHistory, forgetEarlier } = history
   const { reset: resetToolResults } = toolResults
-  const { reset: resetExpansion } = expansion
+  const { reset: resetExpansion, pruneDetails } = expansion
   const { reset: resetTurn } = liveTurn
   const { reset: resetQueue } = queue
   const { reset: resetRowPins } = rowPins
   const { write: writeMessages } = messages
   const { abortStream } = send
   const { abort: abortBtw } = btw
+  const ownershipKey = keeperOwnershipKey(keeper.ownership)
+  const prevAccessRef = useRef({ canReadPrivate, ownershipKey })
+  useEffect(() => {
+    const prev = prevAccessRef.current
+    prevAccessRef.current = { canReadPrivate, ownershipKey }
+    if (!canReadPrivate || prev.canReadPrivate !== canReadPrivate || prev.ownershipKey !== ownershipKey) {
+      pruneDetails((current) => {
+        let changed = false
+        const next: Record<string, boolean> = {}
+        for (const [key, value] of Object.entries(current)) {
+          if (key.startsWith('delegation:')) changed = true
+          else next[key] = value
+        }
+        return changed ? next : current
+      })
+    }
+  }, [canReadPrivate, ownershipKey, pruneDetails])
   useEffect(() => {
     const isAnotherKeeper = !scope.shows(keeperName)
     scope.show(keeperName)

@@ -64,13 +64,25 @@ async function readChat(chat) {
 async function checkReadingPosition(page, visit) {
   await visit(keeperPath('mist', 'chat'), '.kp-chat-feed .kp-msg')
   const chat = page.locator('.kp-chat-main')
+  const list = chat.locator('.kp-chat-list')
   const field = chat.locator('.kp-chat-picture')
-  const messages = chat.locator('.kp-chat-feed .kp-msg')
-  await messages.nth(23).waitFor()
-  assert.equal(await messages.count(), 24)
+  const lastMessage = chat.locator('.kp-chat-feed [data-index="23"][data-chat-item-key="message:answer-11"] .kp-msg')
+  await lastMessage.waitFor()
+  assert.equal(await chat.locator('.kp-chat-feed [data-index="24"]').count(), 0)
   await page.evaluate(() => document.fonts.ready)
-  const row = await messages.nth(8).elementHandle()
+  const target = chat.locator('.kp-chat-feed [data-index="8"][data-chat-item-key="message:question-4"] .kp-msg')
+  if (await target.count() === 0) {
+    await list.evaluate(node => {
+      node.scrollTop = Math.round(node.scrollHeight / 3)
+    })
+    await target.waitFor()
+  }
+  const waitFrames = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined)))))
+  await waitFrames()
+  const row = await target.elementHandle()
   await row.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await waitFrames()
   await chat.getByTestId('chat-scroll-bottom').waitFor()
   const read = () => row.evaluate(node => ({
     top: node.getBoundingClientRect().top, scrollTop: node.closest('.kp-chat-list').scrollTop,
@@ -90,8 +102,8 @@ async function checkReadingPosition(page, visit) {
   await page.locator('.kp-chat-main[data-illustration="quiet"]').waitFor()
   assert.deepEqual(await read(), anchor)
   await chat.locator('.kp-chat-jump').press('Enter')
-  await messages.last().and(page.locator('[data-chat-landmark]:focus')).waitFor()
-  assert.ok((await read()).scrollTop > anchor.scrollTop)
+  await lastMessage.and(page.locator('[data-chat-landmark]:focus')).waitFor()
+  assert.ok(await list.evaluate(node => node.scrollTop) > anchor.scrollTop)
 }
 
 async function checkPersonalBar(page, personal, size, capture) {

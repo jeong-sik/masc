@@ -34,7 +34,7 @@ interface Writing {
   draft: Draft
   paused: readonly Draft[]
   query: string
-  page: 'library' | 'make' | 'history'
+  page: 'library' | 'own' | 'make' | 'history'
 }
 // Tab-local, like outstanding requests. Authorization is never part of a draft.
 const drafts = new Map<string, Writing>()

@@ -8,6 +8,7 @@ import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/la
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { AddonWorkshop } from './addon-workshop'
 import { libraryOf } from './addon-library'
+import { shelfOf } from './addon-shelf'
 import { readReceipt, workshopOffer, workshopRuns, type QuestionRequest } from './addon-workshop-model'
 import { AddonsTab } from './addons-tab'
 
@@ -263,6 +264,53 @@ it('keeps a search and drafts in the same session without restoring the consent 
   fireEvent.click(nextSession.getByRole('button', { name: '찾아보기' }))
   expect((nextSession.getByRole('searchbox') as HTMLInputElement).value).toBe('')
   expect(posts).toHaveLength(0)
+})
+
+const shelf = (items: readonly unknown[]) => ({ kind: 'value', lane_id: 'studio/shelf', observed_at: 123,
+  fields: { shelf: { schema: 'masc.lane.workshop.shelf.v1', space: '@studio', items } } })
+const publicPage = { key: '@studio/gear', title: '기어', asked: '톱니바퀴', published: true, revised: '2026-11-22' }
+const waitingPage = { key: '@studio/moon', run: 'one', title: '달의 한쪽', published: false, work: 'waiting',
+  worked_at: Date.UTC(2026, 11, 20) / 1000, headline: '기획안을 골라 주세요' }
+const pausedPage = { run: 'long-gone', title: '무지개', published: false, work: 'paused',
+  worked_at: Date.UTC(2026, 9, 2) / 1000, headline: '원안을 보관했어요' }
+
+it('lists every page of one\'s own space from the newest, by state, with its page or its work', async () => {
+  const view = render(form([documents, row, shelf([pausedPage, publicPage, waitingPage])]))
+  fireEvent.click(view.getByRole('button', { name: '내 페이지' }))
+  const own = within(view.getByRole('region', { name: '내 페이지' }))
+  const titles = () => own.getAllByRole('listitem').map(item => item.querySelector('strong')!.textContent)
+  expect(titles()).toEqual(['달의 한쪽', '기어', '무지개'])
+  expect(own.getByRole('link', { name: '기어' }).getAttribute('href')).toBe('https://wiki.example/@studio/gear/')
+  expect(own.getByText(/톱니바퀴/)).toBeTruthy()
+  expect(own.queryByRole('link', { name: '달의 한쪽' })).toBeNull()
+
+  fireEvent.click(own.getByRole('button', { name: /^내 답을 기다림/ }))
+  expect(titles()).toEqual(['달의 한쪽'])
+  fireEvent.click(own.getByText('작업 기록'))
+  await own.findByText('Completed')
+
+  fireEvent.click(own.getByRole('button', { name: /^보류/ }))
+  expect(titles()).toEqual(['무지개'])
+  expect(own.queryByText('작업 기록')).toBeNull()
+
+  // The last page of a state can leave it while the state is chosen.
+  view.rerender(form([documents, row, shelf([publicPage, waitingPage])]))
+  expect(titles()).toEqual(['달의 한쪽', '기어'])
+  expect(posts).toHaveLength(0)
+})
+
+it('does not show a list it could read only in part, and offers none of a worker that sends none', () => {
+  for (const wrong of [{ ...waitingPage, work: 'elsewhere' }, { ...waitingPage, work: undefined }, { ...publicPage, key: undefined }, publicPage]) {
+    expect(shelfOf('studio', [shelf([publicPage, JSON.parse(JSON.stringify(wrong))])])).toBeNull()
+  }
+  expect(shelfOf('other', [shelf([publicPage])])).toBeNull()
+  const view = render(form([documents]))
+  expect(view.queryByRole('button', { name: '내 페이지' })).toBeNull()
+  view.rerender(form([documents, shelf([publicPage])]))
+  fireEvent.click(view.getByRole('button', { name: '내 페이지' }))
+  view.rerender(form([documents]))
+  fireEvent.click(view.getByRole('button', { name: '목록 다시 불러오기' }))
+  expect(refresh).toHaveBeenCalledTimes(1)
 })
 
 it('matches an explicit question contract and removes only that branch from the general form', () => {

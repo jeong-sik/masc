@@ -11,6 +11,7 @@ import { WorkshopJournal } from './addon-workshop-journal'
 import { catalogOf, sameBrief, type Brief, type Catalog } from './addon-workshop-contract'
 import { requestKey, useQuestionRequest, useWriting, type Draft, type QuestionTarget } from './addon-workshop-request'
 import { LibraryPanel, libraryOf, matches, type Library } from './addon-library'
+import { ShelfPanel, shelfOf } from './addon-shelf'
 import './addon-workshop.css'
 import { OriginalPreview, WorkshopDeliverySteps, WorkshopLinks, WorkshopPreviews } from './addon-workshop-preview'
 import type { LaneAddonAskRow, LaneAddonInstanceRow } from './types'
@@ -368,6 +369,7 @@ function WorkshopSession(props: Props) {
   const [reviewing, setReviewing] = useState(false)
   const { offer, instance, enabled } = props
   const library = useMemo(() => libraryOf(instance.instance_id, props.rows), [instance.instance_id, props.rows])
+  const shelf = useMemo(() => shelfOf(instance.instance_id, props.rows), [instance.instance_id, props.rows])
   const { attempt, submit, reading, check, clear, unresolved, restore } = useQuestionRequest(props)
   const draft = writing.text
   const catalog = useMemo(() => offer.planning ? catalogOf(instance.instance_id, props.rows) : null,
@@ -392,13 +394,14 @@ function WorkshopSession(props: Props) {
     && receipt.archived?.kind === 'closed' && !!receipt.archived.brief && !!receipt.archived.controls
   const editing = !attempt && !reviewing
   const browsing = page === 'library'
+  const own = page === 'own'
   const sources = props.coverage?.filter(item => item.incarnation === library?.origin)
   const stale = library && (!sources || sources.length !== 1 || sources[0]?.complete !== true)
   // The snapshot also includes other installations and their input sources.
   // Only the host's status for this instance describes its last observation.
   const workshop: WorkshopTarget = { ...props, catalog, library, wiring: observed ? props.wiring : undefined, enabled: enabled && observed }
   const history = page === 'history'
-  const composing = !browsing && !history
+  const composing = page === 'make'
   const related = library && draft.trim() && editing ? matches(library, draft).filter(item => item.href).slice(0, 3) : []
   const focusInput = useRef(false)
   useLayoutEffect(() => {
@@ -453,6 +456,14 @@ function WorkshopSession(props: Props) {
     focusInput.current = true
     setPage('make')
   }
+  function workRecord(id: string) {
+    const run = runs.find(item => item.id === id)
+    return run ? html`
+      <${HistoryDetails} summary=${html`<summary>작업 기록</summary>`}>
+        <${OriginalQuestion} topic=${run.topic} />
+        <${ProgressCard} progress=${run.progress} target=${workshop} run=${id} subject=${questionTitle(run.topic)} />
+      <//>` : null
+  }
   const pending = runs.filter(run => run.progress.kind !== 'closed').length
   return html`
     <section className="lw-shell" aria-label="질문 작업실" data-testid="addon-workshop">
@@ -468,6 +479,7 @@ function WorkshopSession(props: Props) {
         </div>
         <div role="group" aria-label="작업실 메뉴" className="lw-switch">
           ${(library || browsing) && html`<button type="button" aria-pressed=${browsing} onClick=${() => setPage('library')}>찾아보기</button>`}
+          ${(shelf || own) && html`<button type="button" aria-pressed=${own} onClick=${() => setPage('own')}>내 페이지</button>`}
           <button type="button" aria-pressed=${composing}
             onClick=${() => setPage('make')}>${attempt ? '내 질문' : '새로 만들기'}</button>
           <button type="button" aria-pressed=${history} onClick=${() => setPage('history')}>진행 상황
@@ -475,7 +487,7 @@ function WorkshopSession(props: Props) {
           </button>
         </div>
         ${props.unavailable && html`<p className="lw-warning" role="status">${props.unavailable}</p>`}
-        ${stale && (browsing || related.length > 0) && html`<p role="status" className="lw-warning">최근 문서를 모두 확인하지 못했습니다. 이전 목록을 표시합니다.</p>`}
+        ${stale && (browsing || own || related.length > 0) && html`<p role="status" className="lw-warning">최근 문서를 모두 확인하지 못했습니다. 이전 목록을 표시합니다.</p>`}
         ${!browsing && !observed && (history || !attempt || !!current || (!library && runs.length > 0)) && html`
           <div className="lw-row">
             <p className="lw-warning" aria-live="polite">${runs.length
@@ -490,6 +502,7 @@ function WorkshopSession(props: Props) {
             focusInput.current = true
             setPage('make')
           } : null} />`
+        : own ? html`<${ShelfPanel} shelf=${shelf} library=${library} target=${props} refresh=${props.refresh} detail=${workRecord} />`
         : history ? html`
           <div className="lw-row">
             <h2>진행 상황</h2>
@@ -594,7 +607,7 @@ function WorkshopSession(props: Props) {
           </div>
         `}
       </div>
-      ${!browsing && editing && unresolved.length > 0 && html`<section className="lw-recent">
+      ${!browsing && !own && editing && unresolved.length > 0 && html`<section className="lw-recent">
         <h3>접수 확인이 필요한 질문</h3>
         <ul className="lw-list">${unresolved.map(item => html`<li key=${item.request.request_id}>
           <button type="button" onClick=${() => {
@@ -607,7 +620,7 @@ function WorkshopSession(props: Props) {
           </button>
         </li>`)}</ul>
       </section>`}
-      ${!browsing && (history || !library) && html`<${RecentRuns} runs=${runs} current=${history ? null : runId} target=${workshop} />`}
+      ${!browsing && !own && (history || !library) && html`<${RecentRuns} runs=${runs} current=${history ? null : runId} target=${workshop} />`}
       <//>
     </section>
   `

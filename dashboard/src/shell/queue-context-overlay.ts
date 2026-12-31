@@ -13,6 +13,7 @@ import { MarkdownContent } from '../components/common/markdown-renderer'
 import { graphql } from 'relay-runtime'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../core/auth'
 import { extractObserverTopics, subscribeObserverFrames } from '../core/observer'
+import { noticeNamesFor } from '../core/observer-notice'
 import { fetchRelayQuery } from '../core/relay-environment'
 import { formatObserved, resourceCache } from '../core/resource-cache'
 import type { ApiError } from '../core/transport'
@@ -64,12 +65,9 @@ interface QuickPeekSchedule {
 }
 
 const SHELL_CACHE_KEY = 'shell:queue-context'
-const SCHEDULE_TOPICS = [
-  'schedules',
-  'schedule_store_changed',
-  'scheduled_automation_changed',
-  'scheduled_automation',
-]
+// Subscribe only to schedule topics here: `keeper_queue` fires on every busy
+// Keeper turn/queue update and would repeatedly abort in-flight schedule reads.
+const SCHEDULE_TOPICS: readonly string[] = ['schedules', 'scheduled_automation']
 
 interface QuickPeekAvailableSchedules {
   readonly state: 'available'
@@ -244,7 +242,7 @@ export function QueueContextOverlayBody(): ReactElement {
     void resourceCache.fetch(
       SHELL_CACHE_KEY,
       (signal) => fetchQueueContextShellSummary(signal),
-      { ttlMs: 10_000, topics: ['workspace_dataset_changed', 'keeper_heartbeat'], reason: 'mount' },
+      { ttlMs: 10_000, topics: [...noticeNamesFor(['shell'])], reason: 'mount' },
     )
     void loadSchedules(epoch)
     void refreshPendingHitl()

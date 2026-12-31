@@ -1,5 +1,5 @@
 /** Track readiness probes for the selected workspace and the mounted shell. */
-import { effect } from '@preact/signals-react'
+import { effect, signal, type ReadonlySignal } from '@preact/signals-react'
 import { authSession, currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl, sessionEpoch } from './auth'
 import { observerConnected, observerStreamLost } from './observer'
 import { decodeReadiness, serverBoot, setServerBoot, type ServerBoot } from './server-boot'
@@ -10,6 +10,28 @@ export const SERVER_BOOT_PROBE_TIMEOUT_MS = 3_000
 
 const READINESS_PATH = '/health/ready'
 const MAX_TIMEOUT_MS = 2 ** 31 - 1
+
+function readNavigatorOnline(): boolean {
+  return typeof navigator === 'undefined' || typeof navigator.onLine !== 'boolean'
+    ? true
+    : navigator.onLine
+}
+
+const browserOnlineSignal = signal<boolean>(readNavigatorOnline())
+
+/**
+ * Advisory browser network connectivity hint driven by `navigator.onLine` and
+ * `online`/`offline` events. Never suppresses `/health/ready` probes (loopback
+ * `localhost`/`127.0.0.1` servers remain reachable even when `navigator.onLine`
+ * is false).
+ */
+export const browserOnline: ReadonlySignal<boolean> = browserOnlineSignal
+
+export function syncBrowserOnline(): boolean {
+  const online = readNavigatorOnline()
+  browserOnlineSignal.value = online
+  return online
+}
 
 type ServerBootProbe = { boot: ServerBoot; retryAfterMs?: number }
 
@@ -69,6 +91,8 @@ export function startServerBootWatch(): () => void {
   let request: AbortController | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
 
+  syncBrowserOnline()
+
   const cancel = () => {
     request?.abort()
     request = undefined
@@ -100,6 +124,30 @@ export function startServerBootWatch(): () => void {
     }, intervalMs)
   }
 
+  const onOffline = () => {
+    // Advisory only: do not cancel readiness probes or override a serving local server.
+    browserOnlineSignal.value = false
+  }
+
+  const onOnline = () => {
+    browserOnlineSignal.value = true
+    // Cancel any pending backoff delay so recovery probes `/health/ready` immediately.
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+    probe()
+  }
+
+  const hasWindowEvents =
+    typeof window !== 'undefined'
+    && typeof window.addEventListener === 'function'
+    && typeof window.removeEventListener === 'function'
+  if (hasWindowEvents) {
+    window.addEventListener('offline', onOffline)
+    window.addEventListener('online', onOnline)
+  }
+
   const unsubscribe = effect(() => {
     const currentEpoch = sessionEpoch.value
     const boot = serverBoot.value
@@ -115,6 +163,10 @@ export function startServerBootWatch(): () => void {
     }
   })
   return () => {
+    if (hasWindowEvents) {
+      window.removeEventListener('offline', onOffline)
+      window.removeEventListener('online', onOnline)
+    }
     unsubscribe()
     cancel()
   }

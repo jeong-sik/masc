@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { build, type Plugin, type Rollup } from 'vite'
 
@@ -5,6 +7,21 @@ import { build, type Plugin, type Rollup } from 'vite'
 const SERVICE_WORKER_FILE = 'sw.js'
 const SERVICE_WORKER_ENTRY = fileURLToPath(new URL('../src/sw/service-worker.ts', import.meta.url))
 const SERVICE_WORKER_GLOBAL = 'mascDashboardServiceWorker'
+
+/**
+ * Deterministic version stamp for the service worker's hashed-asset cache.
+ * Changes whenever the worker source or any emitted dashboard bundle file
+ * changes, so `activate` evicts stale `masc-assets-*` buckets cleanly.
+ */
+function computeSwCacheVersion(bundle: Rollup.OutputBundle): string {
+  const hash = createHash('sha256')
+  hash.update(readFileSync(SERVICE_WORKER_ENTRY, 'utf8'))
+  for (const fileName of Object.keys(bundle).sort()) {
+    hash.update('\0')
+    hash.update(fileName)
+  }
+  return hash.digest('hex').slice(0, 12)
+}
 
 function onlyChunkCode(output: Rollup.RollupOutput): string {
   const chunks = output.output.filter((item): item is Rollup.OutputChunk => item.type === 'chunk')
@@ -28,14 +45,18 @@ export function serviceWorkerPlugin(): Plugin {
   return {
     apply: 'build',
     name: 'masc-dashboard-service-worker',
-    async generateBundle() {
+    async generateBundle(_options, bundle) {
+      const cacheVersion = computeSwCacheVersion(bundle)
       const result = await build({
         configFile: false,
         publicDir: false,
         logLevel: 'warn',
         // Library mode leaves `process.env` as it is, and a worker has no
         // `process`: a dependency that reads it would stop the worker loading.
-        define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+        define: {
+          'process.env.NODE_ENV': JSON.stringify('production'),
+          __MASC_SW_CACHE_VERSION__: JSON.stringify(cacheVersion),
+        },
         build: {
           write: false,
           emptyOutDir: false,

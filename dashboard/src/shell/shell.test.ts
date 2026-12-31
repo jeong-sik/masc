@@ -1693,6 +1693,76 @@ describe('Proposal A+ Shell components', () => {
       } finally { stopObserverStream() }
     })
 
+    it('does not abort or multiply in-flight schedule reads when keeper_queue fires on busy Keepers', async () => {
+      const reads: Array<{ signal: AbortSignal | null; resolve: (response: Response) => void }> = []
+      const encoder = new TextEncoder()
+      let pushFrame: ((payload: Record<string, unknown>) => void) | null = null
+      const observerStream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          pushFrame = (payload) => {
+            controller.enqueue(encoder.encode(`event: message\ndata: ${JSON.stringify(payload)}\n\n`))
+          }
+        },
+      })
+      const observerFetch: typeof fetch = vi.fn(async () => new Response(observerStream, {
+        status: 200,
+        headers: observerHeaders,
+      }))
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (isScheduledAutomationPageRead(url)) {
+          return new Promise<Response>((resolve) => {
+            reads.push({ signal: init?.signal ?? null, resolve })
+          })
+        }
+        return hitlJson(Object.entries(EMPTY_HITL).find(([path]) => url.includes(path))?.[1] ?? {})
+      }))
+
+      void startObserverStream({ fetchImpl: observerFetch })
+      try {
+        await act(async () => { render(h(QueueContextOverlayBody, {}), { container }) })
+        await waitFor(() => expect(reads).toHaveLength(1))
+
+        // Emit busy Keeper queue notices while the initial schedule read is in flight.
+        await act(async () => {
+          pushFrame?.({
+            type: 'workspace_dataset_changed',
+            dataset: 'dashboard_observation',
+            topic: 'keeper_queue',
+            scope: ['keeper', 'alpha'],
+          })
+          pushFrame?.({
+            type: 'workspace_dataset_changed',
+            dataset: 'dashboard_observation',
+            topic: 'keeper_queue',
+            scope: ['keeper', 'beta'],
+          })
+          await new Promise((r) => setTimeout(r, 30))
+        })
+
+        expect(reads).toHaveLength(1)
+        expect(reads[0]?.signal?.aborted).toBe(false)
+
+        await act(async () => reads[0]!.resolve(hitlJson({
+          data: gqlScheduledAutomationPageData([
+            gqlScheduleRequestFromRest({ schedule_id: 'sc-busy', status: 'scheduled', payload_summary: 'Busy-keeper patrol' }),
+          ], { requestCount: 1 }),
+        })))
+        await waitFor(() => expect(container.textContent).toContain('Busy-keeper patrol'))
+
+        // Real schedule changes still trigger a fresh schedule read.
+        await act(async () => {
+          pushFrame?.({
+            type: 'workspace_dataset_changed',
+            dataset: 'dashboard_observation',
+            topic: 'scheduled_automation',
+            scope: 'workspace',
+          })
+        })
+        await waitFor(() => expect(reads).toHaveLength(2))
+      } finally { stopObserverStream() }
+    })
+
     it('releases the previous workspace sample and request before reading the selected route', async () => {
       const reads: Array<{ url: string; signal: AbortSignal | null; finish: (response: Response) => void }> = []
       const encoder = new TextEncoder()

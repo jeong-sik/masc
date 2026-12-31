@@ -453,4 +453,74 @@ describe('CommandPalette live entities, prefixes & MRU', () => {
     expect(recentOpts[0]?.getAttribute('data-command-id')).toBe('route:work-tasks')
     expect(recentOpts[1]?.getAttribute('data-command-id')).not.toBe('route:obs-sandboxes')
   })
+
+  it('keeps in-flight WikiTabIndexQuery alive and clears loading when typing a second character mid-flight', async () => {
+    let resolveWiki!: (response: Response) => void
+    const wikiPending = new Promise<Response>((resolve) => { resolveWiki = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), window.location.origin)
+      const bodyText = typeof init?.body === 'string' ? init.body : ''
+      const isWiki = url.search.includes('WikiTabIndexQuery') || bodyText.includes('WikiTabIndexQuery')
+      if (isWiki) return wikiPending
+      return Response.json({ data: {} })
+    }))
+
+    commandPaletteOpen.value = true
+    const { container } = await act(async () => render(h(CommandPalette, {})))
+    const input = container.querySelector<HTMLInputElement>('.ap-cmdk-input')!
+
+    // Type 'a' and wait past 120ms debounce so WikiTabIndexQuery is in-flight
+    await act(async () => {
+      fireEvent.input(input, { target: { value: 'a' } })
+    })
+    await waitFor(() => expect(container.querySelector('.ap-cmdk-loading')).not.toBeNull())
+
+    // Type 'ab' while WikiTabIndexQuery is still pending — must NOT abort Wiki or stick loading
+    await act(async () => {
+      fireEvent.input(input, { target: { value: 'ab' } })
+    })
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 150))
+    })
+
+    await act(async () => {
+      resolveWiki(Response.json({
+        data: {
+          wikiIndex: {
+            pagesTotal: 1,
+            pagesReadable: 1,
+            pagesUnreadable: 0,
+            pages: {
+              totalCount: 1,
+              edges: [{
+                cursor: 'c1',
+                node: {
+                  id: 'wiki:ab-guide',
+                  slug: 'ab-guide',
+                  title: 'AB Testing Guide',
+                  summary: 'Experiment notes',
+                  source: 'RESEARCH',
+                  updated: '2026-12-31T00:00:00Z',
+                  revision: 1,
+                  tags: ['ab'],
+                  backlinkCount: 0,
+                  __typename: 'WikiPage',
+                },
+              }],
+              pageInfo: { endCursor: 'c1', hasNextPage: false },
+            },
+            tags: [],
+            sources: [],
+            lint: { totalFindings: 0 },
+          },
+        },
+      }))
+      await Promise.resolve()
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-command-id="wiki:ab-guide"]')).not.toBeNull()
+      expect(container.querySelector('.ap-cmdk-loading')).toBeNull()
+    })
+  })
 })

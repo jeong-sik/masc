@@ -653,12 +653,28 @@ export function useLivePaletteEntities(opts: {
 
   const [wikiRev, setWikiRev] = useState(0)
   const [loading, setLoading] = useState(false)
+  const sessionAbortRef = useRef<AbortController | null>(null)
   const filledRef = useRef<Set<string>>(new Set())
+  const inFlightRef = useRef(0)
 
+  // Open-session lifecycle: abort in-flight workspace snapshots ONLY when the palette
+  // closes, sessionEpoch advances, or the component unmounts — never mid-typing.
   useEffect(() => {
     if (!open) {
+      sessionAbortRef.current?.abort('palette_closed')
+      sessionAbortRef.current = null
       filledRef.current.clear()
+      inFlightRef.current = 0
       setLoading(false)
+      return
+    }
+    const controller = new AbortController()
+    sessionAbortRef.current = controller
+    return () => {
+      controller.abort('palette_session_ended')
+      if (sessionAbortRef.current === controller) sessionAbortRef.current = null
+      filledRef.current.clear()
+      inFlightRef.current = 0
     }
   }, [open, epoch])
 
@@ -690,28 +706,39 @@ export function useLivePaletteEntities(opts: {
   // Lazy background fill — NEVER runs when opened with empty query and `all` scope.
   useEffect(() => {
     if (!open || !isMember || effectiveScope === 'commands') {
-      setLoading(false)
       return
     }
     const isScoped = effectiveScope !== 'all'
     const hasQuery = term.length > 0
     if (!isScoped && !hasQuery) {
-      setLoading(false)
       return
     }
 
-    const controller = new AbortController()
     const startEpoch = currentSessionEpoch()
     const debounceMs = isScoped ? 0 : UNPREFIXED_FILL_DEBOUNCE_MS
 
     const triggerFill = () => {
-      if (!isEpochCurrent(startEpoch) || controller.signal.aborted) return
-      const tasks: Promise<unknown>[] = []
-      const need = (bucket: string): boolean => {
+      const controller = sessionAbortRef.current
+      if (!controller || controller.signal.aborted || !isEpochCurrent(startEpoch)) return
+
+      const trackBucket = (bucket: string, run: () => Promise<unknown>): void => {
         const key = `${startEpoch}:${bucket}`
-        if (filledRef.current.has(key)) return false
+        if (filledRef.current.has(key)) return
         filledRef.current.add(key)
-        return true
+        inFlightRef.current += 1
+        setLoading(true)
+        void run()
+          .catch(() => undefined)
+          .finally(() => {
+            inFlightRef.current = Math.max(0, inFlightRef.current - 1)
+            if (controller.signal.aborted || !isEpochCurrent(startEpoch)) {
+              filledRef.current.delete(key)
+              return
+            }
+            if (inFlightRef.current === 0) {
+              setLoading(false)
+            }
+          })
       }
 
       const wantKeepers = effectiveScope === 'keepers' || effectiveScope === 'all'
@@ -719,55 +746,45 @@ export function useLivePaletteEntities(opts: {
       const wantKnowledge = effectiveScope === 'knowledge' || effectiveScope === 'all'
       const wantSandboxes = isAdmin && (effectiveScope === 'sandboxes' || effectiveScope === 'all')
 
-      if (wantKeepers && need('keepers')) {
-        tasks.push(loadKeeperRoster('mount').catch(() => undefined))
+      if (wantKeepers) {
+        trackBucket('keepers', () => loadKeeperRoster('mount'))
       }
-      if (wantWork && need('work')) {
-        tasks.push(loadTaskSources('mount').catch(() => undefined))
+      if (wantWork) {
+        trackBucket('work', () => loadTaskSources('mount'))
       }
-      if (wantKnowledge && need('knowledge')) {
-        tasks.push(readBoardFeed('mount').catch(() => undefined))
-        tasks.push(readPublishedArtifactsList('mount').catch(() => undefined))
-        tasks.push(
-          fetchRelayQuery<WikiTabIndexQuery>(
+      if (wantKnowledge) {
+        trackBucket('knowledge:board', () => readBoardFeed('mount'))
+        trackBucket('knowledge:artifacts', () => readPublishedArtifactsList('mount'))
+        trackBucket('knowledge:wiki', async () => {
+          const res = await fetchRelayQuery<WikiTabIndexQuery>(
             wikiTabIndexQuery,
             wikiPageQueryVariables(DEFAULT_WIKI_PAGE_FILTERS),
             { signal: controller.signal },
           )
-            .then((res) => {
-              if (res.ok && isEpochCurrent(startEpoch) && !controller.signal.aborted) {
-                setWikiRev((v) => v + 1)
-              }
-            })
-            .catch(() => undefined),
-        )
+          if (res.ok && isEpochCurrent(startEpoch) && !controller.signal.aborted) {
+            setWikiRev((v) => v + 1)
+          }
+        })
       }
-      if (wantSandboxes && need('sandboxes')) {
-        tasks.push(loadSandboxFleet('mount').catch(() => undefined))
+      if (wantSandboxes) {
+        trackBucket('sandboxes', () => loadSandboxFleet('mount'))
       }
 
-      if (tasks.length === 0) return
-      setLoading(true)
-      void Promise.allSettled(tasks).finally(() => {
-        if (isEpochCurrent(startEpoch) && !controller.signal.aborted) {
-          setLoading(false)
-        }
-      })
+      if (inFlightRef.current === 0) {
+        setLoading(false)
+      }
     }
 
     if (debounceMs === 0) {
       triggerFill()
-      return () => {
-        controller.abort('palette_scope_changed')
-      }
+      return
     }
 
     const timer = setTimeout(triggerFill, debounceMs)
     return () => {
       clearTimeout(timer)
-      controller.abort('palette_query_changed')
     }
   }, [open, isMember, isAdmin, effectiveScope, term, epoch])
 
-  return { entities, loading }
+  return { entities, loading: loading && effectiveScope !== 'commands' }
 }

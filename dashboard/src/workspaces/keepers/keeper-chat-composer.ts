@@ -102,6 +102,7 @@ export function KeeperChatComposer(props: {
   const unsent = draft.unsent.value
   const openPicker = useRef<(() => void) | null>(null)
   const composingRef = useRef(false)
+  const [isComposing, setIsComposing] = useState(false)
   const menuId = useId()
   const [cursor, setCursor] = useState(0)
   const [activeIndex, setActiveIndex] = useState(0)
@@ -120,8 +121,8 @@ export function KeeperChatComposer(props: {
   }, [draft, inputRef])
 
   const trigger = useMemo(
-    () => detectComposerTrigger(text, cursor, composingRef.current),
-    [text, cursor],
+    () => detectComposerTrigger(text, cursor, isComposing),
+    [text, cursor, isComposing],
   )
   const isDismissed = trigger !== null
     && dismissed !== null
@@ -182,6 +183,7 @@ export function KeeperChatComposer(props: {
         onSubmit: props.onSubmit,
         onInsertToken: insertToken,
         onClearTriggerText: clearTriggerText,
+        onClearDraft: () => restoreCaret(0),
         onOpenBtw: props.onOpenBtw,
         onToggleDebug: props.onToggleDebug,
         onMutated: props.onMutated,
@@ -374,9 +376,13 @@ export function KeeperChatComposer(props: {
           aria-controls=${menuOpen ? menuId : undefined}
           aria-activedescendant=${menuOpen && clampedActive >= 0 ? slashOptionId(menuId, clampedActive) : undefined}
           value=${text}
-          onCompositionStart=${() => { composingRef.current = true }}
+          onCompositionStart=${() => {
+            composingRef.current = true
+            setIsComposing(true)
+          }}
           onCompositionEnd=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
             composingRef.current = false
+            setIsComposing(false)
             const el = e.currentTarget
             typeMessage(draft, el.value)
             setDismissed(null)

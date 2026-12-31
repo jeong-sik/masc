@@ -166,6 +166,7 @@ export interface BuildKeeperSlashOptions {
   readonly onSubmit: (intent: SendIntent) => Promise<void>
   readonly onInsertToken: (token: string) => void
   readonly onClearTriggerText: (keepFocus?: boolean) => void
+  readonly onClearDraft?: () => void
   readonly onOpenBtw?: () => void
   readonly onToggleDebug?: () => void
   readonly onMutated?: () => void
@@ -181,6 +182,7 @@ export function buildKeeperSlashCommands(opts: BuildKeeperSlashOptions): readonl
     onSubmit,
     onInsertToken,
     onClearTriggerText,
+    onClearDraft,
     onOpenBtw,
     onToggleDebug,
     onMutated,
@@ -376,6 +378,7 @@ export function buildKeeperSlashCommands(opts: BuildKeeperSlashOptions): readonl
       draft.text.value = ''
       draft.problem.value = null
       draft.returned = null
+      onClearDraft?.()
     },
   })
 
@@ -468,7 +471,6 @@ export function useComposerMenuSources(opts: {
     if (!mentionOpen) return
     const loadKey = `${epoch}:${keeper.name}:${canReadPrivate ? 'p' : 'n'}`
     if (loadedMentionKeyRef.current === loadKey) return
-    loadedMentionKeyRef.current = loadKey
 
     const controller = new AbortController()
     const startEpoch = currentSessionEpoch()
@@ -477,22 +479,26 @@ export function useComposerMenuSources(opts: {
       void loadKeeperRoster('mount').catch(() => undefined)
     }
 
-    if (canReadPrivate) {
-      void (async () => {
-        try {
-          const foldersRes = await loadWorkFolders(keeper.name, 'mount')
-          if (!isEpochCurrent(startEpoch) || controller.signal.aborted) return
-          if (foldersRes.kind !== 'value') return
-          await Promise.allSettled(
-            foldersRes.data.folders
-              .slice(0, MAX_OBSERVED_WORK_FOLDERS)
-              .map((folder) => loadFolderChanges(keeper.name, folder.path, 'mount')),
-          )
-        } catch {
-          // Silent background fill: composer stays usable even if git endpoints fail.
-        }
-      })()
+    if (!canReadPrivate) {
+      loadedMentionKeyRef.current = loadKey
+      return () => {
+        controller.abort('composer_mention_closed')
+      }
     }
+
+    void (async () => {
+      try {
+        const foldersRes = await loadWorkFolders(keeper.name, 'mount')
+        if (!isEpochCurrent(startEpoch) || controller.signal.aborted) return
+        if (foldersRes.kind !== 'value') return
+        const targets = foldersRes.data.folders.slice(0, MAX_OBSERVED_WORK_FOLDERS)
+        const changesPromises = targets.map((folder) => loadFolderChanges(keeper.name, folder.path, 'mount'))
+        loadedMentionKeyRef.current = loadKey
+        await Promise.allSettled(changesPromises)
+      } catch {
+        // Silent background fill: composer stays usable even if git endpoints fail.
+      }
+    })()
 
     return () => {
       controller.abort('composer_mention_closed')

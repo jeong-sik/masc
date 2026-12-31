@@ -220,6 +220,9 @@ describe('KeeperChatComposer `/` slash & `@` mention menu', () => {
     expect(draft.problem.peek()).toBeNull()
     expect(draft.attachments.peek()).toEqual([])
     expect(revokeSpy).toHaveBeenCalledWith('blob:local-shot')
+    await act(async () => { await Promise.resolve() })
+    expect(document.activeElement).toBe(textarea)
+    expect(textarea.selectionStart).toBe(0)
   })
 
   it('executes real /resume and /interrupt commands and hides /pause for workers', async () => {
@@ -386,6 +389,64 @@ describe('KeeperChatComposer `/` slash & `@` mention menu', () => {
     // Second Escape (menu closed) blurs textarea
     fireEvent.keyDown(textarea, { key: 'Escape' })
     expect(document.activeElement).toBe(document.body)
+
+    // Starting IME composition while menu is already open closes menu immediately
+    textarea.focus()
+    fireEvent.input(textarea, { target: { value: '/' } })
+    expect(screen.getByTestId('keeper-composer-menu')).not.toBeNull()
+    fireEvent.compositionStart(textarea)
+    expect(screen.queryByTestId('keeper-composer-menu')).toBeNull()
+    fireEvent.compositionEnd(textarea, { target: { value: '/' } })
+    expect(screen.getByTestId('keeper-composer-menu')).not.toBeNull()
+  })
+
+  it('reloads folder changes on reopening @ if @ was closed while checkouts was in-flight', async () => {
+    let resolveCheckouts!: (res: Response) => void
+    const checkoutsPending = new Promise<Response>((resolve) => { resolveCheckouts = resolve })
+    let changesCalls = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), window.location.origin)
+      if (url.pathname === '/api/v1/git/checkouts') return checkoutsPending
+      if (url.pathname === '/api/v1/git/changes') {
+        changesCalls += 1
+        return Response.json({
+          root: '',
+          uncommitted: {
+            files: [{ path: 'src/shell/command-palette-mru.ts', change: 'added' }],
+            total: 1,
+            withheld: 0,
+          },
+          committed: { kind: 'since_unknown' },
+        })
+      }
+      return Response.json({})
+    }))
+
+    const { textarea } = renderComposer({ keeper: runningKeeper })
+    // Open `@` -> starts checkouts fetch
+    fireEvent.input(textarea, { target: { value: '@' } })
+    expect(screen.getByTestId('keeper-composer-menu')).not.toBeNull()
+
+    // Close `@` via Escape BEFORE checkouts resolves
+    fireEvent.keyDown(textarea, { key: 'Escape' })
+    expect(screen.queryByTestId('keeper-composer-menu')).toBeNull()
+
+    // Now resolve checkouts while menu is closed
+    await act(async () => {
+      resolveCheckouts(Response.json({
+        folders: [{ path: '', state: 'branch', branch: 'main' }],
+        complete: true,
+      }))
+      await Promise.resolve()
+    })
+    expect(changesCalls).toBe(0)
+
+    // Reopen `@` -> must dispatch loadFolderChanges and surface the changed file
+    fireEvent.input(textarea, { target: { value: '@src' } })
+    await waitFor(() => {
+      expect(screen.getByTestId('keeper-composer-menu').textContent).toContain('@src/shell/command-palette-mru.ts')
+    })
+    expect(changesCalls).toBe(1)
   })
 
   it('opens Debug Companion on ?panel=debug in KeeperChatTab and strips only panel while keeping chatPicture', async () => {

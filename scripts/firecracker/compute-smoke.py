@@ -206,7 +206,7 @@ remote_root = "/masc-work"
         monitor = package.read("monitor.pyz")
 
     def measured():
-        data = subprocess.check_output(workspace_monitor.command("linked", user), input=monitor, timeout=8)
+        data = subprocess.check_output(workspace_monitor.command("linked", user, 8), input=monitor)
         return workspace_monitor.project(data, managed=False)["guests"]
 
     def inventory():

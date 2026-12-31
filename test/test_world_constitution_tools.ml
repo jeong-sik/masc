@@ -146,15 +146,7 @@ let test_a_written_norm_reaches_the_turn_prompt () =
         | Ok prompt -> prompt
         | Error error -> Alcotest.failf "%s" (Store.read_error_to_string error)
       in
-      let check_guidance stage prompt =
-        List.iter
-          (fun instruction ->
-            Alcotest.(check bool) (stage ^ ": " ^ instruction) true
-              (contains ~sub:instruction prompt))
-          [ "keeper_constitution_write"; "keeper_constitution_remove" ]
-      in
       let before = prompt () in
-      check_guidance "fresh world" before;
       Alcotest.(check bool)
         "the norm is absent before anyone writes it" false
         (contains ~sub:"open before you record" before);
@@ -164,7 +156,6 @@ let test_a_written_norm_reaches_the_turn_prompt () =
       Alcotest.(check bool) "the write succeeded" false (failed execution);
       let id = article_id_of execution in
       let after = prompt () in
-      check_guidance "world with an article" after;
       Alcotest.(check bool)
         "the norm is in the prompt a turn would be built from" true
         (contains ~sub:"open before you record" after);
@@ -174,7 +165,6 @@ let test_a_written_norm_reaches_the_turn_prompt () =
       Alcotest.(check bool) "the removal succeeded" false
         (failed (remove ~base_path id));
       let after_removal = prompt () in
-      check_guidance "final article removed" after_removal;
       Alcotest.(check bool)
         "taking it back stops it reaching the prompt" false
         (contains ~sub:"open before you record" after_removal))

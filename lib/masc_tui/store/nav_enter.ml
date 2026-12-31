@@ -147,15 +147,25 @@ let keeper_enter_plan ~name ~tab (m : Model.t) : enter_plan =
           Enter_toggle_keeper_folder { keeper = name; folder = folder.path }
       | Some (Keeper_changes_store.Row_uncommitted_file { file; _ }) -> (
           match file.change with
-          | Wire_keeper_git_changes.Repository -> Enter_noop
-          | Wire_keeper_git_changes.Tracked _
+          | Wire_keeper_git_changes.Repository
+          | Wire_keeper_git_changes.Tracked Wire_keeper_git_changes.Deleted ->
+              Enter_noop
+          | Wire_keeper_git_changes.Tracked
+              ( Wire_keeper_git_changes.Added
+              | Wire_keeper_git_changes.Modified
+              | Wire_keeper_git_changes.Type_changed )
           | Wire_keeper_git_changes.New_file
           | Wire_keeper_git_changes.Unmerged ->
               Enter_open_inspector
                 (Nav.File_inspector { keeper = name; path = file.path; line = 1 }))
-      | Some (Keeper_changes_store.Row_committed_file { file; _ }) ->
-          Enter_open_inspector
-            (Nav.File_inspector { keeper = name; path = file.path; line = 1 })
+      | Some (Keeper_changes_store.Row_committed_file { file; _ }) -> (
+          match file.change with
+          | Wire_keeper_git_changes.Deleted -> Enter_noop
+          | Wire_keeper_git_changes.Added
+          | Wire_keeper_git_changes.Modified
+          | Wire_keeper_git_changes.Type_changed ->
+              Enter_open_inspector
+                (Nav.File_inspector { keeper = name; path = file.path; line = 1 }))
       | None -> Enter_noop)
   | Nav.Keeper_chat
   | Nav.Keeper_memory

@@ -65,6 +65,26 @@ type list_row =
       file : Wire_keeper_git_changes.change_kind Wire_keeper_git_changes.changed_file;
     }
 
+type checkouts_view_state =
+  | Checkouts_pending
+  | Checkouts_absent
+  | Checkouts_failed of Observed.failure
+  | Checkouts_empty_complete
+  | Checkouts_empty_incomplete
+  | Checkouts_listed of Wire_keeper_git_changes.work_folders
+
+type file_section =
+  | Sec_uncommitted
+  | Sec_committed
+
+type row_identity =
+  | Id_folder of string
+  | Id_file of {
+      folder : string;
+      section : file_section;
+      path : string;
+    }
+
 let empty_ui =
   {
     opened_folders = String_set.empty;
@@ -90,6 +110,18 @@ let checkouts_for ~keeper t =
   match String_map.find_opt keeper t.checkouts with
   | Some entry -> entry.slot
   | None -> Observed.unreported
+
+let checkouts_view_state ~keeper t =
+  match checkouts_for ~keeper t with
+  | Observed.Loading _ | Observed.Unreported -> Checkouts_pending
+  | Observed.Absent -> Checkouts_absent
+  | Observed.Failed failure -> Checkouts_failed failure
+  | Observed.Value { data = wf; _ } -> (
+      match wf.folders with
+      | [] ->
+          if wf.complete then Checkouts_empty_complete
+          else Checkouts_empty_incomplete
+      | _ :: _ -> Checkouts_listed wf)
 
 let changes_for ~keeper ~folder t =
   match Folder_map.find_opt { Folder_key.keeper; folder } t.changes with
@@ -248,7 +280,7 @@ let list_rows ~keeper t =
                 let uncommitted_rows =
                   List.map
                     (fun file ->
-                      Row_uncommitted_file { folder = fc.root; file })
+                      Row_uncommitted_file { folder = folder.path; file })
                     fc.uncommitted.files
                 in
                 let committed_rows =
@@ -258,7 +290,7 @@ let list_rows ~keeper t =
                       List.map
                         (fun file ->
                           Row_committed_file
-                            { folder = fc.root; default_branch; fork; file })
+                            { folder = folder.path; default_branch; fork; file })
                         changes.files
                   | Wire_keeper_git_changes.Nothing_shared _
                   | Wire_keeper_git_changes.Since_unknown ->
@@ -267,13 +299,63 @@ let list_rows ~keeper t =
                 (head_row :: uncommitted_rows) @ committed_rows)
         wf.folders
 
-let clamp_ui_selection ~keeper t =
+let selected_row ~keeper t =
+  let rows = list_rows ~keeper t in
+  List.nth_opt rows
+    (Text_util.clamp_index (List.length rows) (selected_index_for ~keeper t))
+
+let row_identity_of = function
+  | Row_folder { folder; _ } -> Id_folder folder.path
+  | Row_uncommitted_file { folder; file } ->
+      Id_file { folder; section = Sec_uncommitted; path = file.path }
+  | Row_committed_file { folder; file; _ } ->
+      Id_file { folder; section = Sec_committed; path = file.path }
+
+let equal_file_section a b =
+  match a, b with
+  | Sec_uncommitted, Sec_uncommitted | Sec_committed, Sec_committed -> true
+  | Sec_uncommitted, Sec_committed | Sec_committed, Sec_uncommitted -> false
+
+let equal_row_identity a b =
+  match a, b with
+  | Id_folder x, Id_folder y -> String.equal x y
+  | Id_file x, Id_file y ->
+      String.equal x.folder y.folder
+      && equal_file_section x.section y.section
+      && String.equal x.path y.path
+  | Id_folder _, Id_file _ | Id_file _, Id_folder _ -> false
+
+let relocate_selection ~keeper ~before t =
   let ui = ui_for ~keeper t in
-  let len = List.length (list_rows ~keeper t) in
-  let clamped = Text_util.clamp_index len ui.selected_index in
-  if Int.equal clamped ui.selected_index then t
+  let rows = list_rows ~keeper t in
+  let next_index =
+    match Option.map row_identity_of (selected_row ~keeper before) with
+    | None -> Text_util.clamp_index (List.length rows) ui.selected_index
+    | Some prev_id -> (
+        match
+          List.find_index
+            (fun row -> equal_row_identity (row_identity_of row) prev_id)
+            rows
+        with
+        | Some idx -> idx
+        | None -> (
+            match prev_id with
+            | Id_file { folder; _ } -> (
+                match
+                  List.find_index
+                    (fun row ->
+                      equal_row_identity (row_identity_of row) (Id_folder folder))
+                    rows
+                with
+                | Some idx -> idx
+                | None ->
+                    Text_util.clamp_index (List.length rows) ui.selected_index)
+            | Id_folder _ ->
+                Text_util.clamp_index (List.length rows) ui.selected_index))
+  in
+  if Int.equal next_index ui.selected_index then t
   else
-    { t with ui = String_map.add keeper { ui with selected_index = clamped } t.ui }
+    { t with ui = String_map.add keeper { ui with selected_index = next_index } t.ui }
 
 let apply_checkouts ~observed_at ~active_keeper ~keeper ~generation
     (wf : Wire_keeper_git_changes.work_folders) t =
@@ -322,7 +404,7 @@ let apply_checkouts ~observed_at ~active_keeper ~keeper ~generation
             changes;
             ui = String_map.add keeper next_ui t.ui;
           }
-          |> clamp_ui_selection ~keeper
+          |> relocate_selection ~keeper ~before:t
         in
         Applied next
 
@@ -359,7 +441,7 @@ let apply_changes ~observed_at ~active_keeper ~keeper ~folder ~generation
             t with
             changes = Folder_map.add key { entry with slot } t.changes;
           }
-          |> clamp_ui_selection ~keeper
+          |> relocate_selection ~keeper ~before:t
         in
         Applied next
 
@@ -403,13 +485,9 @@ let toggle_folder ~keeper ~folder t =
   let next_ui = { ui with opened_folders; auto_opened = true } in
   let next =
     { t with changes; max_generation; ui = String_map.add keeper next_ui t.ui }
-    |> clamp_ui_selection ~keeper
+    |> relocate_selection ~keeper ~before:t
   in
   (next, not was_open)
-
-let selected_row ~keeper t =
-  let rows = list_rows ~keeper t in
-  List.nth_opt rows (Text_util.clamp_index (List.length rows) (selected_index_for ~keeper t))
 
 let move_selection ~keeper ~delta t =
   let ui = ui_for ~keeper t in

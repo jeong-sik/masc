@@ -683,6 +683,218 @@ let test_apply_checkouts_prunes_vanished_folder_changes () =
     (Keeper_changes_store.is_folder_open ~keeper:"alpha" ~folder:"repo-a"
        m4.keeper_changes)
 
+let test_selection_identity_preserved_across_late_changes_and_refresh () =
+  let m0 = initial_keepers () in
+  let m1, cmds1 = enter_keeper_files m0 in
+  let gen_co = Option.get (find_checkouts_cmd ~keeper:"alpha" cmds1) in
+  let m_two, _ =
+    step_reply ~now:t1 ~epoch:m1.epoch
+      (Msg.Reply_keeper_git_checkouts
+         { keeper = "alpha"; generation = gen_co; result = Ok two_folders_wf })
+      m1
+  in
+  (* 1. Open repo-a (loading), move cursor to repo-b (index 1), then receive repo-a's files *)
+  let m_open_a, cmds_a = press ~now:t1 Keymap.Input.Enter m_two in
+  let gen_a =
+    Option.get (find_changes_cmd ~keeper:"alpha" ~folder:"repo-a" cmds_a)
+  in
+  let m_on_b, _ = press ~now:t1 Keymap.Input.Down m_open_a in
+  (match Keeper_changes_store.selected_row ~keeper:"alpha" m_on_b.keeper_changes with
+  | Some (Keeper_changes_store.Row_folder { folder = { path = "repo-b"; _ }; _ }) ->
+      ()
+  | Some _ | None -> Alcotest.fail "expected cursor on repo-b before repo-a reply");
+  let m_after_a, _ =
+    step_reply ~now:t1 ~epoch:m_on_b.epoch
+      (Msg.Reply_keeper_git_changes
+         {
+           keeper = "alpha";
+           folder = "repo-a";
+           generation = gen_a;
+           result = Ok (sample_changes ~root:"repo-a" ());
+         })
+      m_on_b
+  in
+  (match Keeper_changes_store.selected_row ~keeper:"alpha" m_after_a.keeper_changes with
+  | Some (Keeper_changes_store.Row_folder { folder = { path = "repo-b"; _ }; _ }) ->
+      ()
+  | Some _ | None ->
+      Alcotest.fail
+        "cursor must stay anchored on repo-b after repo-a inserts rows above it");
+  (* Pressing Enter toggles repo-b (does NOT open repo-a's first file!) *)
+  let m_enter_b, cmds_b = press ~now:t1 Keymap.Input.Enter m_after_a in
+  Alcotest.(check bool) "Enter stays on repo-b and does not open File_inspector"
+    true (Option.is_none (Model.active_inspector m_enter_b));
+  Alcotest.(check bool) "Enter opened repo-b and fetched its changes" true
+    (Option.is_some (find_changes_cmd ~keeper:"alpha" ~folder:"repo-b" cmds_b));
+
+  (* 2. Refresh where an earlier file disappears keeps cursor on selected file,
+        and when the selected file disappears falls back to its parent folder row *)
+  let two_file_changes : Wire_keeper_git_changes.folder_changes =
+    {
+      root = "repo-a";
+      uncommitted =
+        {
+          files =
+            [
+              { path = "repo-a/first.ml"; change = Tracked Modified };
+              { path = "repo-a/second.ml"; change = Tracked Added };
+            ];
+          total = 2;
+          withheld = 0;
+        };
+      committed = Since_unknown;
+    }
+  in
+  let m_s0, cmds_s0 = enter_keeper_files m0 in
+  let g_co = Option.get (find_checkouts_cmd ~keeper:"alpha" cmds_s0) in
+  let m_s1, cmds_s1 =
+    step_reply ~now:t1 ~epoch:m_s0.epoch
+      (Msg.Reply_keeper_git_checkouts
+         { keeper = "alpha"; generation = g_co; result = Ok single_folder_wf })
+      m_s0
+  in
+  let g_ch1 =
+    Option.get (find_changes_cmd ~keeper:"alpha" ~folder:"repo-a" cmds_s1)
+  in
+  let m_s2, _ =
+    step_reply ~now:t1 ~epoch:m_s1.epoch
+      (Msg.Reply_keeper_git_changes
+         {
+           keeper = "alpha";
+           folder = "repo-a";
+           generation = g_ch1;
+           result = Ok two_file_changes;
+         })
+      m_s1
+  in
+  (* Move cursor: 0 (folder) -> 1 (first.ml) -> 2 (second.ml) *)
+  let m_f1, _ = press ~now:t1 Keymap.Input.Down m_s2 in
+  let m_f2, _ = press ~now:t1 Keymap.Input.Down m_f1 in
+  let m_ref, cmds_ref = press ~now:t2 (Keymap.Input.Char "r") m_f2 in
+  let g_ch2 =
+    Option.get (find_changes_cmd ~keeper:"alpha" ~folder:"repo-a" cmds_ref)
+  in
+  let after_first_gone : Wire_keeper_git_changes.folder_changes =
+    {
+      root = "repo-a";
+      uncommitted =
+        {
+          files = [ { path = "repo-a/second.ml"; change = Tracked Added } ];
+          total = 1;
+          withheld = 0;
+        };
+      committed = Since_unknown;
+    }
+  in
+  let m_still_f2, _ =
+    step_reply ~now:t2 ~epoch:m_ref.epoch
+      (Msg.Reply_keeper_git_changes
+         {
+           keeper = "alpha";
+           folder = "repo-a";
+           generation = g_ch2;
+           result = Ok after_first_gone;
+         })
+      m_ref
+  in
+  (match
+     Keeper_changes_store.selected_row ~keeper:"alpha" m_still_f2.keeper_changes
+   with
+  | Some
+      (Keeper_changes_store.Row_uncommitted_file
+         { file = { path = "repo-a/second.ml"; _ }; _ }) ->
+      ()
+  | Some _ | None ->
+      Alcotest.fail "cursor must stay on second.ml when first.ml disappears");
+  (* Now refresh so second.ml itself disappears while another file appears -> falls back to folder row *)
+  let m_ref2, cmds_ref2 = press ~now:t2 (Keymap.Input.Char "r") m_still_f2 in
+  let g_ch3 =
+    Option.get (find_changes_cmd ~keeper:"alpha" ~folder:"repo-a" cmds_ref2)
+  in
+  let after_selected_gone : Wire_keeper_git_changes.folder_changes =
+    {
+      root = "repo-a";
+      uncommitted =
+        {
+          files = [ { path = "repo-a/other.ml"; change = Tracked Deleted } ];
+          total = 1;
+          withheld = 0;
+        };
+      committed = Since_unknown;
+    }
+  in
+  let m_fallback, _ =
+    step_reply ~now:t2 ~epoch:m_ref2.epoch
+      (Msg.Reply_keeper_git_changes
+         {
+           keeper = "alpha";
+           folder = "repo-a";
+           generation = g_ch3;
+           result = Ok after_selected_gone;
+         })
+      m_ref2
+  in
+  (match
+     Keeper_changes_store.selected_row ~keeper:"alpha" m_fallback.keeper_changes
+   with
+  | Some (Keeper_changes_store.Row_folder { folder = { path = "repo-a"; _ }; _ }) ->
+      ()
+  | Some _ | None ->
+      Alcotest.fail
+        "cursor must fall back to parent folder row when selected file disappears");
+  (* Also verify Enter on a Deleted file does NOT open File_inspector *)
+  let m_on_del, _ = press ~now:t2 Keymap.Input.Down m_fallback in
+  let m_after_del_enter, _ = press ~now:t2 Keymap.Input.Enter m_on_del in
+  Alcotest.(check bool) "Enter on Deleted file does not open File_inspector" true
+    (Option.is_none (Model.active_inspector m_after_del_enter))
+
+let test_empty_checkouts_distinguishes_complete_vs_incomplete () =
+  let m0 = initial_keepers () in
+  let m1, cmds1 = enter_keeper_files m0 in
+  let g1 = Option.get (find_checkouts_cmd ~keeper:"alpha" cmds1) in
+  let empty_incomplete : Wire_keeper_git_changes.work_folders =
+    { folders = []; complete = false }
+  in
+  let m_inc, _ =
+    step_reply ~now:t1 ~epoch:m1.epoch
+      (Msg.Reply_keeper_git_checkouts
+         { keeper = "alpha"; generation = g1; result = Ok empty_incomplete })
+      m1
+  in
+  (match
+     Keeper_changes_store.checkouts_view_state ~keeper:"alpha"
+       m_inc.keeper_changes
+   with
+  | Keeper_changes_store.Checkouts_empty_incomplete -> ()
+  | Keeper_changes_store.Checkouts_pending
+  | Keeper_changes_store.Checkouts_absent
+  | Keeper_changes_store.Checkouts_failed _
+  | Keeper_changes_store.Checkouts_empty_complete
+  | Keeper_changes_store.Checkouts_listed _ ->
+      Alcotest.fail "expected Checkouts_empty_incomplete when complete=false");
+  let m_ref, cmds_ref = press ~now:t2 (Keymap.Input.Char "r") m_inc in
+  let g2 = Option.get (find_checkouts_cmd ~keeper:"alpha" cmds_ref) in
+  let empty_complete : Wire_keeper_git_changes.work_folders =
+    { folders = []; complete = true }
+  in
+  let m_comp, _ =
+    step_reply ~now:t2 ~epoch:m_ref.epoch
+      (Msg.Reply_keeper_git_checkouts
+         { keeper = "alpha"; generation = g2; result = Ok empty_complete })
+      m_ref
+  in
+  match
+    Keeper_changes_store.checkouts_view_state ~keeper:"alpha"
+      m_comp.keeper_changes
+  with
+  | Keeper_changes_store.Checkouts_empty_complete -> ()
+  | Keeper_changes_store.Checkouts_pending
+  | Keeper_changes_store.Checkouts_absent
+  | Keeper_changes_store.Checkouts_failed _
+  | Keeper_changes_store.Checkouts_empty_incomplete
+  | Keeper_changes_store.Checkouts_listed _ ->
+      Alcotest.fail "expected Checkouts_empty_complete when complete=true"
+
 (* --- Feature 2 behavioral tests --- *)
 
 let test_patchbay_runs_fetch_reserve_and_leave_old_epoch () =
@@ -803,6 +1015,12 @@ let () =
             `Quick test_switch_keeper_before_reply_return_no_zombie_loading;
           Alcotest.test_case "apply_checkouts prunes vanished folder changes"
             `Quick test_apply_checkouts_prunes_vanished_folder_changes;
+          Alcotest.test_case
+            "selection identity stays anchored across late changes and refresh"
+            `Quick test_selection_identity_preserved_across_late_changes_and_refresh;
+          Alcotest.test_case
+            "empty checkouts distinguishes complete vs incomplete scan" `Quick
+            test_empty_checkouts_distinguishes_complete_vs_incomplete;
         ] );
       ( "patchbay_runs",
         [

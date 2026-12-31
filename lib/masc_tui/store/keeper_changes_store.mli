@@ -74,6 +74,19 @@ type list_row =
       file : Wire_keeper_git_changes.change_kind Wire_keeper_git_changes.changed_file;
     }
 
+type checkouts_view_state =
+  | Checkouts_pending
+  | Checkouts_absent
+  | Checkouts_failed of Observed.failure
+  | Checkouts_empty_complete
+  | Checkouts_empty_incomplete
+  | Checkouts_listed of Wire_keeper_git_changes.work_folders
+
+val checkouts_view_state : keeper:string -> t -> checkouts_view_state
+(** Classify the Keeper's checkouts slot so views distinguish an empty complete
+    scan from an empty incomplete ([complete = false]) scan without collapsing
+    the latter into "no checkouts exist". *)
+
 val empty : t
 
 val checkouts_for :

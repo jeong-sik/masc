@@ -84,8 +84,8 @@ let build_rows ~(model : Model.t) ~(theme : Theme.t) ~name
          ( Theme.status_color theme Theme.Status_attention
          , Attr.italic
          , Glyph.to_utf8 Glyph.Warning_triangle ^ " "
-           ^ say ~ko:"작업 폴더가 더 있을 수 있습니다 (탐색 한도 도달)"
-               ~en:"More checkouts may exist past the scan limit" ));
+           ^ say ~ko:"작업 폴더가 더 있을 수 있습니다"
+               ~en:"More checkouts may exist" ));
   let push_truncation_notes ~listed ~total ~withheld =
     if total > listed then
       push
@@ -157,7 +157,10 @@ let build_rows ~(model : Model.t) ~(theme : Theme.t) ~name
                  (Printf.sprintf "%s (%d)"
                     (say ~ko:"커밋하지 않음" ~en:"Uncommitted")
                     fc.uncommitted.total));
-            if fc.uncommitted.files = [] && fc.uncommitted.total = 0 then
+            if
+              fc.uncommitted.files = [] && fc.uncommitted.total = 0
+              && fc.uncommitted.withheld = 0
+            then
               push
                 (Note
                    ( theme.text_muted
@@ -211,7 +214,10 @@ let build_rows ~(model : Model.t) ~(theme : Theme.t) ~name
                      (Printf.sprintf "%s %s@%s (%d)"
                         (say ~ko:"분기 이후 커밋" ~en:"Committed since")
                         default_branch (short_hash fork) changes.total));
-                if changes.files = [] && changes.total = 0 then
+                if
+                  changes.files = [] && changes.total = 0
+                  && changes.withheld = 0
+                then
                   push
                     (Note
                        ( theme.text_muted
@@ -253,21 +259,35 @@ let render_files_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
       let checkouts =
         Keeper_changes_store.checkouts_for ~keeper:name model.keeper_changes
       in
-      match checkouts with
-      | ( Observed.Loading _ | Observed.Unreported | Observed.Absent
-        | Observed.Failed _ ) as slot ->
-          Ops_common.draw_observed_empty grid ~rect:inner ~theme ~lang:model.lang
-            ~empty_msg:
-              (Say.make ~ko:"발견된 Git 작업 폴더가 없습니다"
-                 ~en:"No git checkouts found")
-            slot
-      | Observed.Value { data = wf; _ } when wf.folders = [] ->
+      match
+        Keeper_changes_store.checkouts_view_state ~keeper:name
+          model.keeper_changes
+      with
+      | Keeper_changes_store.Checkouts_pending
+      | Keeper_changes_store.Checkouts_absent
+      | Keeper_changes_store.Checkouts_failed _
+      | Keeper_changes_store.Checkouts_empty_complete ->
           Ops_common.draw_observed_empty grid ~rect:inner ~theme ~lang:model.lang
             ~empty_msg:
               (Say.make ~ko:"발견된 Git 작업 폴더가 없습니다"
                  ~en:"No git checkouts found")
             checkouts
-      | Observed.Value { data = wf; _ } ->
+      | Keeper_changes_store.Checkouts_empty_incomplete ->
+          let style =
+            Style.make
+              ~fg:(Color.of_rgb (Theme.status_color theme Theme.Status_attention))
+              ~bg ~attrs:Attr.italic ()
+          in
+          let msg =
+            Glyph.to_utf8 Glyph.Warning_triangle ^ " "
+            ^ Ops_common.say model
+                ~ko:"작업 폴더를 모두 탐색하지 못했습니다. 발견되지 않은 작업 폴더가 더 있을 수 있습니다."
+                ~en:"Checkout scan was incomplete; more checkouts may exist."
+          in
+          ignore
+            (Ops_common.put_line ~clip:inner grid ~x:inner.x ~y:inner.y
+               ~max_w:inner.w ~style msg)
+      | Keeper_changes_store.Checkouts_listed wf ->
           let rows = build_rows ~model ~theme ~name wf in
           let selected =
             Keeper_changes_store.selected_index_for ~keeper:name

@@ -38,6 +38,11 @@ before(async () => {
     '/hung': (_, response) => { response.setHeader('content-type', 'text/html'); response.end(`<!doctype html><title>hung</title><p>around it</p>${button('outer')}<iframe src="${abroad()}/busy" width="300" height="80"></iframe>`) },
     '/busy': `<p>busy</p><script>addEventListener('load', () => { setTimeout(() => { for (const until = Date.now() + ${BUSY_MS}; Date.now() < until;); }, 50) })</script>`,
     '/next': '<title>Next</title><h1>Next page</h1>',
+    '/rows': `<title>untouched</title><table>${['Lee', 'Kim', 'Park'].map(name => `<tr><td>${name}</td><td><button onclick="document.title = '${name}'">open</button></td></tr>`).join('')}</table>`,
+    '/works': `<title>works</title>${button('more', "fetch('/late').then(answer => answer.text()).then(text => { document.title = text })")}<script>
+      new Worker(URL.createObjectURL(new Blob(['onmessage = () => {}'], { type: 'text/javascript' }))); new Worker('/worker.js'); new SharedWorker('/worker.js')</script>`,
+    '/worker.js': (_, response) => { response.setHeader('content-type', 'text/javascript'); response.end('onmessage = () => {}') },
+    '/late': (_, response) => { setTimeout(() => { response.end('came late') }, 800) },
     '/covered': `<title>untouched</title>${button('under', "document.title = 'pressed'", 'style="position:absolute;left:0;top:0"')}
       <div id="veil" style="position:absolute;inset:0;background:#eee"></div>`,
     '/way': `<title>untouched</title><style>#menu, button { position: absolute } #list { display: none; position: absolute; left: 0; top: 100%; width: 500px; height: 400px; background: #ddd } #menu:hover #list { display: block }</style>
@@ -528,7 +533,21 @@ test('an update reaches the browser that runs, and not while someone is at work 
   assert.equal((await look()).mark, 'of the last')
 })
 
-test('what masc sends a workflow runs as it is', async () => {
+test('a text narrows a selector at any place in it', async () => {
+  const selectors = ['tr:has-text("kim") button', 'tr:has-text("open"):has-text("Park") > td:text-is("Park") + td button',
+    // ego lite takes no list.
+    ...(browser.own ? ['h6, tr:has-text("Lee") button'] : [])]
+  const titles = await visit('/rows', async (page, selectors) => {
+    const titles: string[] = []
+    for (const selector of selectors) { await page.click(selector); titles.push(await page.title()) }
+    return titles
+  }, selectors)
+  assert.deepEqual(titles, ['Kim', 'Park', 'Lee'].slice(0, selectors.length))
+})
+
+interface Ran { completed: { index: number; receipt?: unknown; landed?: { outcome: string } }[]; failure?: { index: number } }
+/** Runs the steps on the page as the server does. `pictures` says where the picture of a step goes. */
+async function workflow(path: string, steps: { method: string; [field: string]: unknown }[], pictures: Record<number, string> = {}): Promise<Ran> {
   // The scripts of assets/browser are the ones that the server embeds. The
   // frame around them is lib/browser_ego_peer.ml's, taken from its source.
   const root = new URL('../../../', import.meta.url), asset = (name: string) => readFile(new URL(`assets/browser/${name}`, root), 'utf8')
@@ -536,15 +555,8 @@ test('what masc sends a workflow runs as it is', async () => {
   const pageCall = JSON.parse(/let page_call =\n\s+("(?:[^"\\]|\\.)*")/.exec(peer)?.[1] ?? '""') as string
   const scene = await asset('scene.js')
   const inPage = (body: string) => `function(args) { ${scene}\nreturn JSON.stringify((function(){arguments[0]=JSON.parse(arguments[0]);\n${body}}).call(null,args)); }`
-  const pictures = join(browser.folder, 'pictures')
-  await mkdir(pictures, { recursive: true })
-  const steps = [
-    { method: 'screenshot' }, { method: 'fill', selector: '#name', text: 'Lee' }, { method: 'click', selector: 'role:button[name="save"]' },
-    { method: 'waitForQuiet', milliseconds: 5000 }, { method: 'title' }, { method: 'evaluate', source: 'innerWidth' },
-    { method: 'click', selector: 'text=Go on' }, { method: 'waitForURL', url: '**/next' }, { method: 'url' }, { method: 'click', selector: '#nowhere', options: { timeout: 200 } },
-  ]
   const request = {
-    tabId: 1, maxChars: 2000, snapshotScope: 'viewport', cursor: 'c', steps, expectedUrl: `${pages.at}/form`, pictures: { 0: join(pictures, '0.png') },
+    tabId: 1, maxChars: 2000, snapshotScope: 'viewport', cursor: 'c', steps, expectedUrl: pages.at + path, pictures,
     captureState: inPage("return {url:location.href,title:document.title,viewport:browserScene({mode:'viewport'})};"),
     watch: { page: inPage(await asset('page-watch.js')), windowMs: 500, everyMs: 100 },
     inputReceiptContract: { declaredMembers: ['popups', 'dialog'], popupMembers: ['label', 'targetId'], requiredPopupStringMembers: ['label', 'targetId'] },
@@ -555,7 +567,17 @@ test('what masc sends a workflow runs as it is', async () => {
     const task = await taskSpace(request.space)
     return nativeWorkflow(task.page(page.label), {...request, label: page.label}, task, () => {})
   })()`)
-  const answer = await visit('/form', run as never, { ...request, space: SPACE }) as { completed: { index: number; receipt?: unknown; landed?: { outcome: string } }[]; failure?: { index: number } }
+  return visit(path, run as never, { ...request, space: SPACE })
+}
+
+test('what masc sends a workflow runs as it is', async () => {
+  const pictures = join(browser.folder, 'pictures')
+  await mkdir(pictures, { recursive: true })
+  const answer = await workflow('/form', [
+    { method: 'screenshot' }, { method: 'fill', selector: '#name', text: 'Lee' }, { method: 'click', selector: 'role:button[name="save"]' },
+    { method: 'waitForQuiet', milliseconds: 5000 }, { method: 'title' }, { method: 'evaluate', source: 'innerWidth' },
+    { method: 'click', selector: 'text=Go on' }, { method: 'waitForURL', url: '**/next' }, { method: 'url' }, { method: 'click', selector: '#nowhere', options: { timeout: 200 } },
+  ], { 0: join(pictures, '0.png') })
   const done = (index: number) => answer.completed.find(step => step.index === index)
   assert.deepEqual(answer.completed.map(step => step.index), [0, 1, 2, 3, 4, 5, 6, 7, 8], JSON.stringify(answer.failure))
   assert.equal(done(2)?.landed?.outcome, 'clicked')
@@ -563,6 +585,12 @@ test('what masc sends a workflow runs as it is', async () => {
   assert.equal(done(8)?.receipt, `${pages.at}/next`)
   // One point of the picture is one CSS pixel, so a place in it can be pressed.
   assert.equal((await readFile(join(pictures, '0.png'))).readUInt32BE(16), done(5)?.receipt)
+})
+
+test('a page with workers comes to rest once its answer is there', async () => {
+  const { completed, failure } = await workflow('/works', [{ method: 'click', selector: '#more' }, { method: 'waitForQuiet', milliseconds: 5000 }, { method: 'title' }])
+  assert.equal((completed[1]?.receipt as { quiet: boolean } | undefined)?.quiet, true, JSON.stringify({ completed, failure }))
+  assert.equal(completed[2]?.receipt, 'came late')
 })
 
 test('masc types with real keys and reads the console, and the page does not see it listen', async () => {

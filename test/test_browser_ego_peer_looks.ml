@@ -60,8 +60,9 @@ let pictured run index =
 let same_json label expected actual = check string label (Yojson.Safe.to_string expected) (Yojson.Safe.to_string actual)
 
 (* The button asks the server, and the answer comes 900 ms later. The page also
-   has a spinner that never ends, a request whose answer it keeps open and a
-   frame from another site, whose document ends where the page is not told. *)
+   has a spinner that never ends, a request whose answer it keeps open, a frame
+   from another site, whose document ends where the page is not told, and a
+   worker, whose script does so as well. *)
 let panel_page = {js|
 const body = new Element('body', {box: [0, 0, 800, 600]}, [
   new Element('button', {box: [0, 0, 100, 40], text: 'Open', press() {
@@ -71,6 +72,7 @@ show('https://app.slack.com/', body);
 tab.document.animations = [{playState: 'running', effect: {target: body, getComputedTiming: () => ({endTime: Infinity})}}];
 send({url: 'https://app.slack.com/stream', answered: 0, ends: false});
 send({url: 'https://pay.example.org/', type: 'Document', frame: 'F1', answered: 0, ends: false});
+send({url: 'blob:https://app.slack.com/1', type: 'Script', loader: ''});
 |js}
 
 let test_one_run_presses_waits_and_looks () =

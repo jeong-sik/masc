@@ -421,7 +421,7 @@ test('a border marks the page that a script works in and an arrow its mouse, als
       const near = ([x, y], gap) => marked(...[x + gap, y + gap].map(place => Math.round(place * width / innerWidth)), 1, 1)
       const pointed = place => near(place, 7) && !near(place, -3)
       const x = Math.floor(width / 2), y = Math.floor(height / 2)
-      return [...Object.entries({ left: [0, y, 8, 1], right: [width - 8, y, 8, 1], bottom: [x, height - 8, 1, 8] }).filter(([, part]) => marked(...part)), ...(near([innerWidth / 2, 5], 0) ? ['top'] : []),
+      return [...Object.entries({ left: [0, y, 8, 1], right: [width - 8, y, 8, 1], bottom: [x, height - 8, 1, 8] }).filter(([, part]) => marked(...part)), ...(near([innerWidth / 2, 4], 0) ? [['top']] : []),
         ...Object.entries(${JSON.stringify(places)}).filter(([, place]) => pointed(place))].map(([sign]) => sign).join(' ')
     })()`)
     const sides = 'left right bottom top'

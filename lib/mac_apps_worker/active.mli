@@ -18,8 +18,22 @@ val while_ : float
 (** An app stays so for as many seconds after the last run in it. What it shows
     only in front, such as a popover, is still there when the Keeper goes on. *)
 
-val unused : t -> Clock.t -> int list
-(** The pids of the apps that have been so for that long since. *)
+val glance : float
+(** Somebody can go to such an app at any time. It gives them the keyboard in the
+    window where a run has left it, which need not be the one that they see. So
+    somebody has to look for that after so many seconds, again and again. *)
+
+val told : t -> int list
+(** The pids of these apps. *)
+
+val until_told : t -> unit
+(** Returns as soon as there is one. *)
+
+val is_unused : t -> Clock.t -> int -> bool
+(** No run has been in the app with this pid for {!while_}. *)
+
+val has_taken : t -> int -> bool
+(** A run has taken the keyboard in the app with this pid since this was asked last. *)
 
 module Make (Mac : S) : sig
   val says_so : int -> bool
@@ -36,6 +50,9 @@ module Make (Mac : S) : sig
   val shows_in_another_space : window -> bool
   (** Whether this one shows as soon as somebody goes to its space. It does not from
       the Dock, nor if its app is hidden. *)
+
+  val shows_a_menu : int -> bool
+  (** The app with this pid has one open. Any press beside it would close it. *)
 
   val give_keyboard : Ending.t -> window -> unit
   (** This window has it from now on, if its app takes itself for the one in front. *)

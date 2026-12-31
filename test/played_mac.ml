@@ -106,6 +106,8 @@ module Make () = struct
   let on_ask : (element -> unit) ref = ref ignore  (* an app is asked what is at a place, and this is *)
   let says_is_there : (point -> element option -> element option) ref = ref (fun _ there -> there)
   let reading_takes = ref 0.  (* seconds, for each element *)
+  let busy : (int * float) option ref = ref None  (* this app answers nothing until then *)
+  let longest_answer = 2.
   let grey : (window -> int -> int -> char) ref = ref (fun _ _ _ -> 'g')
   let drawing = ref 0  (* another picture for another number *)
   let weight = ref 0  (* bytes that every picture has more *)
@@ -116,6 +118,7 @@ module Make () = struct
   let on_key : (code:int -> text:string -> modifier list -> unit) ref = ref (fun ~code:_ ~text:_ _ -> ())
   let has_keys = ref american
   let hands : float list ref = ref []  (* when somebody at the Mac used the mouse or the keyboard, the last time first *)
+  let is_macos_26 = ref false
   let unheard = ref 0  (* so many times that an app is to come to the front, macOS lets it go by *)
   let holds_the_front = ref false  (* the app in front, for the next one that opens *)
   let arrives = ref false  (* the press that goes on *)
@@ -273,6 +276,8 @@ module Make () = struct
     let is_told at = began at +. 0.5 <= !time in
     Option.fold (List.find_opt is_told !hands) ~none:infinity ~some:(fun at -> !time -. began at)
 
+  let brings_up_what_is_pressed () = !is_macos_26
+
   let program pid = Option.map (fun app -> { bundle = app.bundle; path = "/Applications/" ^ app.name ^ ".app" }) (app_of pid)
   let real_path path =
     if List.mem path !nothing_at then None else Some (Option.value (List.assoc_opt path !links) ~default:path)
@@ -319,9 +324,19 @@ module Make () = struct
     | Text text -> Text (Uunf_string.normalize_utf_8 `NFC text)
     | value -> value
 
+  let app_that_has it = match app_with it with
+    | Some app -> Some app.pid
+    | None -> Option.map (fun (window : window) -> window.pid) (Option.bind (window_of it) numbered)
+
+  let is_busy_for it = match !busy with
+    | Some (pid, until) when app_that_has it = Some pid -> Float.max 0. (until -. !time)
+    | Some _ | None -> 0.
+
   let read it names =
-    time := !time +. !reading_takes;
+    let silence = is_busy_for it in
+    time := !time +. !reading_takes +. Float.min silence longest_answer;
     if it.gone then Error Gone
+    else if silence > longest_answer then Error No_answer
     else
       let one name = match app_with it, name with
         | Some _, "AXWindows" -> elements (List.filter is_a_window (inside it))
@@ -347,13 +362,14 @@ module Make () = struct
 
   (* Over the others of its app, and over all of them when the app is in front. That one also takes the keyboard there,
      and macOS goes to its space. *)
-  let raise_window number =
+  let raise_window ?(over_all = false) number =
     let is_it ((window : window), _) = window.number = number in
     let it, others = List.partition is_it !shown in
     let ({ pid; _ } : window), _ = List.hd it in
     let is_in_front = !front = pid in
     let rec put_in = function
-      | ((other : window), _) :: _ as below when other.pid = pid || (is_in_front && other.layer = 0) -> it @ below
+      | ((other : window), _) :: _ as below
+        when other.pid = pid || ((is_in_front || over_all) && other.layer = 0) -> it @ below
       | over :: below -> over :: put_in below
       | [] -> it in
     put (put_in others);
@@ -383,8 +399,12 @@ module Make () = struct
       set it "AXSelectedTextRange" (Span (from + String.length text, 0))
     | _ -> ()
 
-  let bring_up pid =
+  (* An app that hears of it has the window that it works in on top, and only that one comes up when somebody opens it.
+     One that takes itself for the app in front already leaves its windows in their order, and when somebody opens it,
+     under those of other apps, too. *)
+  let bring_up ?(its_windows_come = true) pid =
     let is_another = !front <> pid in
+    let has_known = Option.fold (app_of pid) ~none:true ~some:(fun app -> app.active) in
     if is_another then begin
       Option.iter (fun app -> app.active <- false; app.key <- false) (app_of !front);
       Option.iter (fun app -> app.active <- true; app.main <- main_window app; app.key <- true) (app_of pid)
@@ -393,7 +413,10 @@ module Make () = struct
     let floats ((window : window), _) = window.layer > 0 && window.pid <> pid in
     let floating, others = List.partition floats !shown in
     let ours, theirs = List.partition (fun ((window : window), _) -> window.pid = pid) others in
-    put (floating @ ours @ theirs);
+    let works_in = if has_known then None else Option.bind (app_of pid) main_window in
+    let is_first ((window : window), _) = Some window.number = works_in in
+    let first, more = List.partition is_first ours in
+    put (floating @ first @ (if its_windows_come then more @ theirs else List.filter (Fun.negate is_first) others));
     (* macOS stays where the app has a window, whichever one it works in. *)
     let has_one_here = List.exists (fun ((window : window), _) -> window.pid = pid && window.on_screen) !shown in
     let is_there number = List.mem number !in_the_other_space in
@@ -460,6 +483,7 @@ module Make () = struct
     Option.fold (app_of pid) ~none:false ~some:(fun app ->
         let has_it = app.active && app.key && main_window app = Some number in
         if app.active then begin
+          if !is_macos_26 && not has_it then raise_window ~over_all:true number;
           app.main <- Some number;
           app.key <- true
         end;

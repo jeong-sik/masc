@@ -303,6 +303,11 @@ class Diary:
         told = [row["now"] for row in self.lines() if row["what"] == "its space shows"]
         return told[-1:] == [True]
 
+    def lies_under(self, app: str) -> list[Row]:
+        """The windows of that app that lie over it now."""
+        last = {row["window"]: row for row in self.lines() if row["what"] in ("covered", "uncovered")}
+        return [row for row in last.values() if row["what"] == "covered" and row["by"] == app]
+
     def is_in_front(self) -> bool:
         moves = [row["what"] for row in self.lines() if row["what"] in ("came to the front", "went to the back")]
         return moves[-1:] == ["came to the front"]
@@ -357,21 +362,76 @@ def put_pointer(at: Spot) -> None:
     _graphics.CGWarpMouseCursorPosition(_Point(at.x, at.y))
 
 
-KEY_X, ARROW_RIGHT = 7, 124
-CONTROL_AND_ARROW = 0x40000 | 0x800000 | 0x200000
-"""Of CGEventFlags: Control, and the two that an arrow key has by itself."""
+KEY_X, TAB, COMMAND, CONTROL, ARROW_RIGHT = 7, 48, 55, 59, 124
+COMMAND_HELD, CONTROL_HELD, OF_AN_ARROW = 0x100000, 0x40000, 0x800000 | 0x200000
+"""Of CGEventFlags. An arrow key has the last two by itself."""
 _FROM_A_HAND, _HARDWARE, _LEFT_DOWN, _LEFT_UP, _KEY_DOWN = 0, 1, 1, 2, 10
 _HAND = _graphics.CGEventSourceCreate(_HARDWARE)
 
 
-def type_by_hand(key: int, held: int = 0) -> None:
+def type_by_hand(key: int) -> None:
     """As if somebody at the Mac pressed it: macOS decides which app it goes to, and counts it as a key of the hardware."""
     for pressed in (True, False):
-        event = _graphics.CGEventCreateKeyboardEvent(_HAND, key, pressed)
-        if held:
-            _graphics.CGEventSetFlags(event, held)
-        _graphics.CGEventPost(_FROM_A_HAND, event)
+        _graphics.CGEventPost(_FROM_A_HAND, _graphics.CGEventCreateKeyboardEvent(_HAND, key, pressed))
         time.sleep(0.01)
+
+
+def _press_while(holder: int, held: int, key: int, flags: int) -> None:
+    """macOS takes the first one for held until it has come up again."""
+    for which, pressed, now in ((holder, True, held), (key, True, flags), (key, False, flags), (holder, False, 0)):
+        event = _graphics.CGEventCreateKeyboardEvent(_HAND, which, pressed)
+        _graphics.CGEventSetFlags(event, now)
+        _graphics.CGEventPost(_FROM_A_HAND, event)
+        time.sleep(0.06)  # The Dock has to see each of them.
+
+
+def switch_by_hand() -> None:
+    """To the app that was in front before this one."""
+    _press_while(COMMAND, COMMAND_HELD, TAB, COMMAND_HELD)
+
+
+def slide_by_hand() -> None:
+    """To the space on the right of this one."""
+    _press_while(CONTROL, CONTROL_HELD, ARROW_RIGHT, CONTROL_HELD | OF_AN_ARROW)
+
+
+class Shown(NamedTuple):
+    """A window on the screen, and whose it is."""
+
+    app: str
+    left: float
+    top: float
+    wide: float
+    high: float
+
+    def holds(self, spot: Spot) -> bool:
+        return 0 <= spot.x - self.left < self.wide and 0 <= spot.y - self.top < self.high
+
+
+def on_the_screen() -> list[Shown]:
+    """The windows of documents, from the front to the back."""
+    ask = """ObjC.import('CoreGraphics');
+        const all = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID);
+        const documents = ObjC.deepUnwrap(ObjC.castRefToObject(all)).filter(it => it.kCGWindowLayer === 0);
+        JSON.stringify(documents.map(({kCGWindowOwnerName: app, kCGWindowBounds: {X, Y, Width, Height}}) =>
+            [app, X, Y, Width, Height]))"""
+    command = ["osascript", "-l", "JavaScript", "-e", ask]
+    told = subprocess.run(command, capture_output=True, text=True, check=True, timeout=30).stdout
+    return [Shown(*window) for window in json.loads(told)]
+
+
+def hide(app: str) -> None:
+    ask = f'tell application "System Events" to set visible of process "{app}" to false'
+    subprocess.run(["osascript", "-e", ask], capture_output=True, check=True, timeout=30)
+
+
+def in_the_dock(app: str) -> Spot:
+    """The middle of its picture there."""
+    ask = ('tell application "System Events" to tell process "Dock" to get {position, size} of '
+           f'(first UI element of list 1 whose name is "{app}")')
+    told = subprocess.run(["osascript", "-e", ask], capture_output=True, text=True, check=True, timeout=30).stdout
+    left, top, wide, high = (float(part) for part in told.split(","))
+    return Spot(left + wide / 2, top + high / 2)
 
 
 def click_by_hand(at: Spot) -> None:

@@ -1,21 +1,41 @@
 open Mac_apps.Mac_port
 
 type told = { window : int; used : float }  (* the window that the app was told of, and when it was used last *)
-type t = { told : (int, told) Hashtbl.t; lock : Mutex.t }
 
-let create () = { told = Hashtbl.create 8; lock = Mutex.create () }
+type t = {
+  told : (int, told) Hashtbl.t;
+  taken : (int, unit) Hashtbl.t;  (* the apps in which a run has taken the keyboard, until somebody asks *)
+  lock : Mutex.t;
+  one_more : Condition.t;
+}
+
+let create () =
+  { told = Hashtbl.create 8; taken = Hashtbl.create 8; lock = Mutex.create (); one_more = Condition.create () }
 
 (* Most Keepers go on much sooner. *)
 let while_ = 60.
 
+(* Nobody types as soon as that after they have come to an app. *)
+let glance = 0.05
+
 let longest_to_notice = 0.5
 let moment = 0.03
 
-let unused active (clock : Clock.t) =
-  let now = clock.now () in
+let told active = Mutex.protect active.lock (fun () -> List.of_seq (Hashtbl.to_seq_keys active.told))
+
+let until_told active =
   Mutex.protect active.lock (fun () ->
-      Hashtbl.fold (fun pid { used; window = _ } unused -> if used +. while_ <= now then pid :: unused else unused)
-        active.told [])
+      while Hashtbl.length active.told = 0 do Condition.wait active.one_more active.lock done)
+
+let is_unused active (clock : Clock.t) pid =
+  let is_old { used; window = _ } = used +. while_ <= clock.now () in
+  Option.fold (Mutex.protect active.lock (fun () -> Hashtbl.find_opt active.told pid)) ~none:false ~some:is_old
+
+let has_taken active pid =
+  Mutex.protect active.lock (fun () ->
+      let has = Hashtbl.mem active.taken pid in
+      Hashtbl.remove active.taken pid;
+      has)
 
 (* In no window and on no screen. *)
 let nowhere = { x = -10_000.; y = -10_000. }
@@ -66,9 +86,12 @@ module Make (Mac : S) = struct
     (* An open menu has the keyboard, and any press beside it would close it. *)
     let has_it knows = shows_a_menu pid || (knows && has_the_keyboard window) in
     let take_it knows =
-      if not knows then
-        Mutex.protect active.lock (fun () ->
-            Hashtbl.replace active.told pid { window = number; used = clock.now () });
+      Mutex.protect active.lock (fun () ->
+          Hashtbl.replace active.taken pid ();
+          if not knows then begin
+            Hashtbl.replace active.told pid { window = number; used = clock.now () };
+            Condition.signal active.one_more
+          end);
       Ending.movement ending (fun () ->
           if not knows then Mac.tell_active ~pid ~window:number true;
           press_nowhere window);
@@ -93,7 +116,5 @@ module Make (Mac : S) = struct
     | Some { window; used = _ } when Mac.app_in_front () <> Some pid -> Mac.tell_active ~pid ~window false; true
     | Some _ | None -> false
 
-  let leave_all active =
-    let told = Mutex.protect active.lock (fun () -> List.of_seq (Hashtbl.to_seq_keys active.told)) in
-    List.iter (fun pid -> ignore (leave active pid : bool)) told
+  let leave_all active = List.iter (fun pid -> ignore (leave active pid : bool)) (told active)
 end

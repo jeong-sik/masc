@@ -470,12 +470,14 @@ module Make (Mac : S) = struct
       far > 0. && far <= a_point in
     Option.map (fun before () -> Option.fold (place ()) ~none:false ~some:(has_gone before)) (place ())
 
-  let belongs element ~window:number =
+  let window_around element =
     let rec up left element =
-      left > 0
-      && match Mac.read element [ "AXRole"; "AXParent" ] with
-      | Ok [ role; _ ] when text role = window -> Mac.window_of element = Some number
-      | Ok [ _; parent ] -> Option.fold (Value.element parent) ~none:false ~some:(up (left - 1))
-      | Ok _ | Error _ -> false in
+      if left = 0 then None
+      else match Mac.read element [ "AXRole"; "AXParent" ] with
+        | Ok [ role; _ ] when text role = window -> Mac.window_of element
+        | Ok [ _; parent ] -> Option.bind (Value.element parent) (up (left - 1))
+        | Ok _ | Error _ -> None in
     up deepest element
+
+  let belongs element ~window = window_around element = Some window
 end

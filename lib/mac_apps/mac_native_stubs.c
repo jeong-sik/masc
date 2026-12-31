@@ -340,6 +340,11 @@ CAMLprim value masc_mac_untouched_for(value unit) {
   return caml_copy_double(last);
 }
 
+CAMLprim value masc_mac_brings_up_what_is_pressed(value unit) {
+  if (@available(macOS 27, *)) return Val_false;
+  return Val_true;
+}
+
 CAMLprim value masc_mac_program(value pid) {
   CAMLparam1(pid);
   CAMLlocal3(program, bundle, path);
@@ -1189,6 +1194,7 @@ ONLY_ON_MACOS(masc_mac_spaces_of, value a)
 ONLY_ON_MACOS(masc_mac_spaces_shown, value a)
 ONLY_ON_MACOS(masc_mac_app_in_front, value a)
 ONLY_ON_MACOS(masc_mac_untouched_for, value a)
+ONLY_ON_MACOS(masc_mac_brings_up_what_is_pressed, value a)
 ONLY_ON_MACOS(masc_mac_program, value a)
 ONLY_ON_MACOS(masc_mac_installed, value a)
 ONLY_ON_MACOS(masc_mac_with_bundle, value a)

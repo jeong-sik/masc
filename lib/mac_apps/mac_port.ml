@@ -112,6 +112,11 @@ module type S = sig
       tells of it at the end of the half second that it was in, and gives the time at
       which that began. What {!mouse}, {!wheel} and {!key} send does not count. *)
 
+  val brings_up_what_is_pressed : unit -> bool
+  (** Whether a window that gets the keyboard by what {!mouse} presses in it can come up
+      over all others, also when its app is in the back. It does so on macOS 26, though
+      not every time. *)
+
   val program : int -> program option
 
   val installed : unit -> installed list

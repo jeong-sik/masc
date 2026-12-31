@@ -55,7 +55,21 @@ module Make (Mac : S) = struct
 
   let now run = run.shared.clock.now ()
   let sleep run = run.shared.clock.sleep
-  let wait_for run ~most look = Clock.find run.shared.clock ~every:between_readings ~most look
+
+  (* A long wait is as many short ones. *)
+  let sleep_and_look run seconds =
+    sleep run seconds;
+    Session_of.look_again run.session
+  let wait_for run ~most look =
+    Clock.find { run.shared.clock with Clock.sleep = sleep_and_look run } ~every:between_readings ~most look
+  let wait run seconds =
+    let until = now run +. seconds in
+    let rec go_on left =
+      if left > 0. then begin
+        sleep_and_look run (Float.min left between_readings);
+        go_on (until -. now run)
+      end in
+    go_on seconds
   let window run = Session_of.window run.session
 
   (* Nobody may have looked at its app before. *)
@@ -70,7 +84,16 @@ module Make (Mac : S) = struct
   let watch run ~still ~most = match window run with
     | Error why -> Eye.Unseen why
     | Ok window ->
-      let quiet = Eye_of.watch run.eye run.shared.clock window ~still ~most in
+      (* There are many glimpses in the time between two looks at who has come or left. *)
+      let looked = ref (now run) in
+      let sleep_between_glimpses seconds =
+        if now run -. !looked < between_readings then sleep run seconds
+        else begin
+          sleep_and_look run seconds;
+          looked := now run
+        end in
+      let clock = { run.shared.clock with Clock.sleep = sleep_between_glimpses } in
+      let quiet = Eye_of.watch run.eye clock window ~still ~most in
       (match quiet with
        | Quiet glimpse | Moving { last = glimpse; _ } -> run.last_seen <- Some (window.number, glimpse)
        | Unseen _ -> sleep run still);
@@ -239,7 +262,7 @@ module Make (Mac : S) = struct
     | Type text -> alone (act run (fun aim -> Typing_of.text aim text))
     | Press { key; called; times } -> alone (act run (fun aim -> Typing_of.key aim key ~called ~times))
     | Menu { path; of_ } -> alone (act run (fun aim -> Hand_of.menu aim path of_))
-    | Wait time -> sleep run time; alone (only ("waited " ^ Words.seconds time))
+    | Wait time -> wait run time; alone (only ("waited " ^ Words.seconds time))
     | Wait_for_quiet { most } -> alone (wait_for_quiet run ~most)
     | Wait_for_text { text; most } -> alone (wait_for_text run ~text ~most)
     | Wait_for_window { title; most } -> alone (wait_for_window run ~title ~most)

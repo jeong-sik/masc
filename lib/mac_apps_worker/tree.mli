@@ -124,6 +124,10 @@ module Make (Mac : S) : sig
   val is_at : Mac.element -> point -> bool
   (** This place on the screen is in its frame, whatever else is there. *)
 
+  val window_around : Mac.element -> int option
+  (** The number of the window that this is in, or is itself. A sheet is in one, and the
+      desktop is not. *)
+
   val belongs : Mac.element -> window:int -> bool
   (** It is in the window with this number, or in a sheet or a popover of it. *)
 end

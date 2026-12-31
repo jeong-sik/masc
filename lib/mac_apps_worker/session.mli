@@ -30,6 +30,10 @@ module Make (Mac : S) : sig
   val give_way : t -> unit
   (** The same before all of it is done, for what has come up by now. *)
 
+  val look_again : t -> unit
+  (** In the middle of what is done there, as if it were done in two parts: somebody can
+      come to the app of the run meanwhile, or leave it. *)
+
   val take_turn : t -> int -> unit
   (** Waits until no other run is in the app with this pid. The one that it had
       is free then, and its keyboard is where somebody at the Mac had it. *)
@@ -65,7 +69,9 @@ module Make (Mac : S) : sig
   (** An error when its [longest] seconds are over. Those that it waits for its turns
       do not count. *)
 
-  val let_go : Looks.shared -> turns -> unit
-  (** The apps that no run has used for a while are in the back again, for all they
-      know. *)
+  val look_after : Looks.shared -> turns -> unit
+  (** Each app that a run has told that it is in front, and that no run is in now. When
+      somebody has come there, the window that they see has the keyboard, and not the one
+      of the run. An app that no run has used for a while is in the back again, for all it
+      knows, and it is that window which comes up with it later. *)
 end

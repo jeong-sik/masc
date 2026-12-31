@@ -42,6 +42,11 @@ final class App: NSApplication {
 /// It does the work of a tool bar: a button without a target finds the window that has the keyboard.
 final class Paper: NSWindow {
     @objc func stamp(_ sender: Any?) { Diary.note("stamped", ["by": sender is NSMenuItem ? "menu" : "button"]) }
+
+    override func becomeKey() {
+        super.becomeKey()
+        Diary.note("gets the keyboard")
+    }
 }
 
 func held(_ event: NSEvent) -> [String] {

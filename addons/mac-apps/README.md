@@ -113,7 +113,9 @@ to work on. So the worker tells the app that it is in front, with the event that
 sends for it, and one minute after the last run in it that it is not any more. Only the
 app hears of it: what is in front on the screen stays there and gets the keys of the
 person at the Mac. macOS 26 can put a window of the app over the one that somebody works
-in, and after the step theirs is on top again.
+in, and after the step theirs is on top again. Whoever comes to the app after a run has the
+keyboard in the window on top there. That is the same one as before the run, though on
+macOS 26 it can be the one of the run.
 
 An app in another space, such as one that fills the screen, is used there in the same way,
 and the space that shows stays. Less can be known of it:
@@ -163,8 +165,9 @@ what it sees:
   When nobody did, it goes back. So the browser stays in front when a link opens there
   while somebody works.
 
-macOS tells of a key only at the end of the half second that it was in, and the worker
-waits for that before it says that nobody was there.
+A step that waits counts as many short ones there. macOS tells of a key only at the end of
+the half second that it was in, and the worker waits for that before it says that nobody
+was there.
 
 A shortcut goes to the key that has its letter on the keyboard that the Mac has at that
 moment, whatever its language. A text says itself which letters it has.

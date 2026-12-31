@@ -437,10 +437,8 @@ let grant_worker_admin (installation : t) =
   Authz_zone.commit installation.zone { Authz_zone.author; kind = Authz_record.Kind.Admin_assignment; body }
 ;;
 
-(* The next append observes another writer's bytes and stops the log.
-   Publishing this zone for the check leaves the original fixture intact. *)
-let with_unreadable_zone f =
-  with_fixture @@ fun stopped ->
+(* The next append observes another writer's bytes and stops the log. *)
+let stop_log (stopped : t) =
   Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 stopped.log_path
     (fun out -> Out_channel.output_string out "{}\n");
   (match grant_worker_admin stopped with
@@ -448,7 +446,13 @@ let with_unreadable_zone f =
    | Error _ -> ());
   (match Authz_zone.read stopped.zone with
    | Ok _ -> failwith "the stopped log remained readable"
-   | Error _ -> ());
+   | Error _ -> ())
+;;
+
+(* Publishing this zone for the check leaves the original fixture intact. *)
+let with_unreadable_zone f =
+  with_fixture @@ fun stopped ->
+  stop_log stopped;
   f ()
 ;;
 

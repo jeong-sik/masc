@@ -29,6 +29,7 @@ let with_fixture f =
           Eio.Switch.on_release sw Eio_guard.disable;
           Fs_compat.set_fs (Eio.Stdenv.fs env);
           Masc_test_deps.init_eio_clock env;
+          Eio_context.set_env env;
           Fun.protect ~finally:Fs_compat.clear_fs (fun () ->
             Eio_context.with_test_env
               ~sw
@@ -50,8 +51,15 @@ let with_fixture f =
                  f ~server ~base_path))))))
 ;;
 
-(* The models of the job, in the order they are asked. *)
-let publish_models ?(lane_id = lane_id) base_path servers =
+(* The models of the job, in the order they are asked. [official_clients] come
+   after the servers. *)
+let publish_models
+      ?(lane_id = lane_id)
+      ?official_clients
+      ?requires_token_measurement
+      base_path
+      servers
+  =
   let slots =
     List.mapi
       (fun i (server : F.test_server) ->
@@ -61,8 +69,9 @@ let publish_models ?(lane_id = lane_id) base_path servers =
   ignore
     (F.publish_registry
        ~lane_id
+       ?official_clients
        ~slot_ids:(List.map (fun (slot : F.target_fixture) -> slot.id) slots)
-       (F.resolver_snapshot ~source:base_path slots))
+       (F.resolver_snapshot ?requires_token_measurement ~source:base_path slots))
 ;;
 
 let remember base_path ?(owner = keeper_name) ?(scope = "workspace") now claim =
@@ -151,10 +160,9 @@ let failed label expected (execution : Keeper_tool_execution.t) =
 ;;
 
 (* What the job itself says, by its type. *)
-let picked base_path text =
+let picked ?(may_send = fun (_ : World.world_fact list) -> true) base_path text =
   let snapshot = World_memory_snapshot.read ~base_path () |> world in
-  Pick.pick ~keeper_name ~base_path ~may_send:(fun (_ : World.world_fact list) -> true)
-    ~question:text
+  Pick.pick ~keeper_name ~base_path ~may_send ~question:text
     (World_memory_snapshot.shared_facts ~reads_keeper:(fun (_ : string) -> true) snapshot.facts)
   |> Result.map (List.map (fun (fact : World.world_fact) -> fact.claim))
 ;;
@@ -291,11 +299,11 @@ let with_an_owner_who_decides f =
   in
   ignore (remember base_path ~owner:"harbor" 1. shared);
   ignore (remember base_path ~owner:person 2. withheld);
-  f ~server ~base_path ~set_readers
+  f ~server ~base_path ~set_readers ~stop_records:(fun () -> Rbac.stop_log people)
 ;;
 
 let test_only_what_the_keeper_may_read_is_sent_and_shown () =
-  with_an_owner_who_decides @@ fun ~server ~base_path ~set_readers ->
+  with_an_owner_who_decides @@ fun ~server ~base_path ~set_readers ~stop_records:_ ->
   ignore (remember base_path ~scope:("keeper:" ^ keeper_name) 3. "A note of the pilot alone");
   let while_answering = ref (fun () -> ()) in
   let model =
@@ -320,9 +328,10 @@ let test_only_what_the_keeper_may_read_is_sent_and_shown () =
     (List.map claims (F.request_bodies model))
 ;;
 
+let outside_the_list = 9
+
 let test_nothing_more_is_sent_once_a_memory_is_taken_back () =
-  with_an_owner_who_decides @@ fun ~server ~base_path ~set_readers ->
-  let outside_the_list = 9 in
+  with_an_owner_who_decides @@ fun ~server ~base_path ~set_readers ~stop_records:_ ->
   let is_taken_back = ref false in
   let first =
     server (fun _ _ ->
@@ -342,6 +351,114 @@ let test_nothing_more_is_sent_once_a_memory_is_taken_back () =
     (bodies (ask base_path "Where can we moor?"));
   check (list (list string)) "without the memory that was taken back" [ [ shared ] ]
     (List.map claims (F.request_bodies next))
+;;
+
+let test_rights_that_cannot_be_read_count_as_lost () =
+  with_an_owner_who_decides @@ fun ~server ~base_path ~set_readers ~stop_records ->
+  let first =
+    server (fun _ _ ->
+      stop_records ();
+      picks [ outside_the_list ])
+  in
+  let next = server (fun _ body -> picks (List.map fst (memories body))) in
+  publish_models base_path [ first; next ];
+  set_readers Authz_keeper_event.Shared_pool;
+  let since_seq =
+    match Log.Ring.recent ~limit:1 () with
+    | entry :: _ -> entry.Log.Ring.seq
+    | [] -> -1
+  in
+  let warnings () =
+    Log.Ring.recent ~limit:Log.Ring.capacity ~since_seq ~order:`Oldest_first ()
+    |> List.filter_map (fun (entry : Log.Ring.entry) ->
+      if entry.level = Log.Warn && entry.keeper_name = Some keeper_name
+      then Some entry.message
+      else None)
+  in
+  failed "the question ends there" Tool_result.Dependency_unavailable
+    (call base_path (question "Where can we moor?"));
+  check (pair int int) "only the first model was asked" (1, 0)
+    (F.post_count first, F.post_count next);
+  let line =
+    match Keeper_access.turn_reader keeper_name with
+    | Ok (_ : string -> bool) -> fail "the access records can still be read"
+    | Error reason -> "shared memory access not confirmed: " ^ reason
+  in
+  check (list string) "the log says why, and holds no memory" [ line ] (warnings ());
+  failed "a search cannot be answered either" Tool_result.Dependency_unavailable
+    (call base_path (`Assoc [ "query", `String "harbor" ]));
+  check (list string) "and says why too" [ line; line ] (warnings ())
+;;
+
+(* A count of the tokens holds every memory, and a client gets them all in its
+   prompt. Each case runs twice: with the rights kept, the walk reaches the next
+   model, so what stops it the other time is the check. *)
+let with_rights_kept_and_lost scene =
+  List.iter
+    (fun (label, kept, expected) ->
+       with_fixture @@ fun ~server ~base_path ->
+       ignore (remember base_path 1. "The ferry leaves at nine");
+       let may_read = ref true in
+       let first reply =
+         server (fun _ _ ->
+           may_read := kept;
+           reply)
+       in
+       let ask () =
+         picked ~may_send:(fun (_ : World.world_fact list) -> !may_read) base_path "When does it leave?"
+       in
+       scene ~label ~kept ~expected ~server ~base_path ~first ~ask)
+    [ "rights kept", true, Error Pick.No_answer; "rights lost", false, Error Pick.Access_changed ]
+;;
+
+let test_no_tokens_are_counted_once_the_rights_are_lost () =
+  with_rights_kept_and_lost
+  @@ fun ~label ~kept ~expected ~server ~base_path ~first ~ask ->
+  let no_count = `OK, "no count of tokens" in
+  let first = first no_count in
+  let next = server (fun _ _ -> no_count) in
+  publish_models ~requires_token_measurement:true base_path [ first; next ];
+  check outcome label expected (ask ());
+  let count = "/v1/messages/count_tokens" in
+  check (list string) (label ^ ": the first model counts") [ count ] (F.request_paths first);
+  check (list string) (label ^ ": the next one") (if kept then [ count ] else [])
+    (F.request_paths next)
+;;
+
+let client_runtime ~command =
+  Printf.sprintf
+    {|
+[runtime]
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
+
+[providers.claude_code]
+protocol = "claude-code"
+command = %S
+max-concurrent = 1
+
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 1000000
+|}
+    command
+;;
+
+let test_no_client_starts_once_the_rights_are_lost () =
+  with_rights_kept_and_lost
+  @@ fun ~label ~kept ~expected ~server:_ ~base_path ~first ~ask ->
+  let ran = Filename.concat base_path "client-ran" in
+  let command = Filename.concat base_path "client" in
+  Out_channel.with_open_gen [ Open_creat; Open_wronly ] 0o700 command (fun out ->
+    Printf.fprintf out "#!/bin/sh\n: > %s\nexit 1\n" (Filename.quote ran));
+  F.with_official_client_runtimes ~config:(client_runtime ~command)
+  @@ fun () ->
+  let first = first (picks [ outside_the_list ]) in
+  publish_models ~official_clients:[ F.cli_primary_runtime ] base_path [ first ];
+  check outcome label expected (ask ());
+  check int (label ^ ": the first model is asked") 1 (F.post_count first);
+  check bool (label ^ ": the client ran") kept (Sys.file_exists ran)
 ;;
 
 let test_a_memory_that_changed_meanwhile_is_shown_as_it_stands () =
@@ -461,6 +578,12 @@ let () =
             test_only_what_the_keeper_may_read_is_sent_and_shown
         ; test_case "nothing more is sent once a memory is taken back" `Quick
             test_nothing_more_is_sent_once_a_memory_is_taken_back
+        ; test_case "rights that cannot be read count as lost" `Quick
+            test_rights_that_cannot_be_read_count_as_lost
+        ; test_case "no tokens are counted once the rights are lost" `Quick
+            test_no_tokens_are_counted_once_the_rights_are_lost
+        ; test_case "no client starts once the rights are lost" `Quick
+            test_no_client_starts_once_the_rights_are_lost
         ; test_case "a memory that changed meanwhile is shown as it stands" `Quick
             test_a_memory_that_changed_meanwhile_is_shown_as_it_stands
         ; test_case "a list no model takes is read in halves" `Quick

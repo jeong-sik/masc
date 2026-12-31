@@ -53,7 +53,10 @@ let host_wait_reason_json = function
   | Lane_addon_instance.Awaiting_operator -> `Assoc ["reason", `String "awaiting_operator"]
   | Lane_addon_instance.Source_unavailable detail ->
       `Assoc ["reason", `String "source_unavailable"; "detail", `String detail]
-  | Lane_addon_instance.Exact_waiting exact -> Lane_addon_exact.not_final_to_json exact.Lane_addon_instance.reason
+  | Lane_addon_instance.Exact_waiting { reason = Waiting_not_final reason; _ } ->
+      Lane_addon_exact.not_final_to_json reason
+  | Lane_addon_instance.Exact_waiting { reason = Waiting_ring wait; _ } ->
+      Lane_addon_exact_rings.ring_wait_to_json wait
 
 (* Keep the observation beside the wait, outside the durable exact outcome.
    No provider text or request body is needed to name the job or status. *)
@@ -140,6 +143,27 @@ let earliest_slot_wait waits =
         | Some until, _ -> Some (until, wait)) None waits
   |> Option.map snd |> Option.to_list
 
+(* Asks the patch walks for a request no lane table answers. A ring has its
+   result within a routing pass, so the host looks at it then and does not wait
+   for the maintenance beat: a request that asked to be refused without a lane
+   is refused as soon as no walk listens. *)
+let ring_patch_walks m e ~port ~installation_id (exact : Lane_addon_exact.request) request =
+  let request_digest = Lane_addon_exact.digest exact in
+  Lane_addon_exact_rings.run e.Lane_addon_instance.exact_rings ~port
+    ~routes_generation:(fun () -> Atomic.get m.Lane_addon_instance.routes_generation)
+    ~now:Time_compat.now
+    ~heard:(fun () -> Eio_context.run_on_owner_domain (fun () ->
+      if not e.Lane_addon_instance.stopping then Lane_addon_instance.wake_host e))
+    ~asked:(fun ~ring ->
+      { Lane_addon_exact_rings.config = m.Lane_addon_instance.workspace
+      ; run_id = e.Lane_addon_instance.run_id
+      ; installation_id
+      ; request_id = exact.request_id
+      ; output_id = exact.output
+      ; request_digest
+      ; ring })
+    request
+
 let run_host_cycle m e (port : Lane_addon_instance.host_port) =
   (* A cycle can read an open ask before the operator answers and settle after
      that answer. Remember terminal asks until this cycle publishes its view. *)
@@ -194,7 +218,8 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
         let attempt = match e.Lane_addon_instance.configuration, !exact_runner with
           | None, _ ->
               (* A manual Attach has no declaration id, so it owns no add-on lane. *)
-              Ok (Lane_addon_exact.Not_final (Lane_addon_exact.Lane_unavailable Lane_addon_exact.Lane_unconfigured))
+              Ok (Lane_addon_exact_rings.Ran
+                    (Lane_addon_exact.Not_final (Lane_addon_exact.Lane_unavailable Lane_addon_exact.Lane_unconfigured)))
           | Some _, None -> Error Lane_addon_instance.No_exact_runner
           | Some owner, Some runner ->
              (* One line per ended attempt (RFC host-cycle-runs-exact-requests-
@@ -240,7 +265,14 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
                     finished context raises. *)
                  Fun.protect ~finally:(fun () -> Hashtbl.remove e.Lane_addon_instance.cancel_exact exact.request_id) (fun () ->
                    check_live ();
-                   Lane_addon_exact.run ~store:m.Lane_addon_instance.store ~declaration_id:owner.Lane_addon_retained_binding.id ~package:e.Lane_addon_instance.package
+                   (* With no Patchbay a request without a lane table waits as it did
+                      before a patch walk could answer it. *)
+                   let without_table request =
+                     match Lane_addon_exact_rings.installed_port () with
+                     | None -> Result.map (fun attempt -> Lane_addon_exact_rings.Ran attempt) (request.Lane_addon_exact.leave ())
+                     | Some port -> ring_patch_walks m e ~port ~installation_id:owner.Lane_addon_retained_binding.id exact request in
+                   Lane_addon_exact.run_with ~ended:(fun attempt -> Lane_addon_exact_rings.Ran attempt) ~without_table
+                     ~store:m.Lane_addon_instance.store ~declaration_id:owner.Lane_addon_retained_binding.id ~package:e.Lane_addon_instance.package
                      ~runner exact))
                with
                | Eio.Cancel.Cancelled Lane_addon_instance.Worker_detached ->
@@ -264,18 +296,21 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
                  ended exact_attempt_raised;
                  Printexc.raise_with_backtrace exn backtrace in
              ended (match result with
-               | Ok (Lane_addon_exact.Final final) -> Lane_addon_exact.final_status final
-               | Ok (Lane_addon_exact.Not_final reason) -> Lane_addon_exact.not_final_reason reason
+               | Ok (Lane_addon_exact_rings.Ran (Lane_addon_exact.Final final)) -> Lane_addon_exact.final_status final
+               | Ok (Lane_addon_exact_rings.Ran (Lane_addon_exact.Not_final reason)) -> Lane_addon_exact.not_final_reason reason
+               | Ok (Lane_addon_exact_rings.Awaiting wait) -> Lane_addon_exact_rings.ring_wait_reason wait
                | Error (_ : string) -> exact_attempt_record_failed);
              result
               |> Result.map_error (fun detail ->
                 Lane_addon_instance.Exact_record_failed {request_id = exact.Lane_addon_exact.request_id; detail}) in
+        let wait reason =
+          Wait (Lane_addon_instance.Exact_waiting {
+            request_id = exact.request_id; output = exact.output; reason; model_attempt = !model_attempt
+          }) in
         Result.map (function
-          | Lane_addon_exact.Final final -> Deliver (Lane_addon_exact.final_to_json final)
-          | Lane_addon_exact.Not_final reason ->
-              Wait (Lane_addon_instance.Exact_waiting {
-                request_id = exact.request_id; output = exact.output; reason; model_attempt = !model_attempt
-              })) attempt
+          | Lane_addon_exact_rings.Ran (Lane_addon_exact.Final final) -> Deliver (Lane_addon_exact.final_to_json final)
+          | Lane_addon_exact_rings.Ran (Lane_addon_exact.Not_final reason) -> wait (Lane_addon_instance.Waiting_not_final reason)
+          | Lane_addon_exact_rings.Awaiting ring_wait -> wait (Lane_addon_instance.Waiting_ring ring_wait)) attempt
     | Lane_addon_host_request.Read_records {request_id; source_id; start} ->
         (match Lane_addon_records.grants ~operator_owned:(Lane_addon_operator_authority.operator_owned ~configuration:e.Lane_addon_instance.configuration
             ~source_access:e.Lane_addon_instance.source_access) e.Lane_addon_instance.binding with
@@ -442,9 +477,15 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
     | Error ((Lane_addon_instance.Listing_failed _ | Lane_addon_instance.Listing_refused _ | Lane_addon_instance.Relisted_delivered_request _
             | Lane_addon_instance.No_exact_runner | Lane_addon_instance.No_web_search_runner) as issue) ->
         Error issue in
+  (* The exact requests this cycle read in its listings. *)
+  let listed_exact = ref [] in
   let step request =
     check_live ();
     let request_id = Lane_addon_host_request.request_id request in
+    (match request with
+     | Lane_addon_host_request.Exact_output _ -> listed_exact := request_id :: !listed_exact
+     | Lane_addon_host_request.Read_records _ | Read_file _ | Read_result _ | Ask _
+     | Lane_addon_host_request.Withdraw_ask _ | Lane_addon_host_request.Web_search _ | Storage _ -> ());
     let position = !reached in
     incr reached;
     if Hashtbl.mem delivered request_id then Lane_addon_host_walk.Halt (Lane_addon_instance.Relisted_delivered_request request_id)
@@ -511,6 +552,12 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
           else pass ~pass_num:(pass_num + 1)
         else Ok () in
   let outcome = try pass ~pass_num:1 with Host_cycle_stopped -> Ok () in
+  (* Only a cycle that read the listing from its start to its end knows which
+     requests are gone. *)
+  (match window, !next_page, outcome with
+   | (From_start | Recheck_head _), None, Ok () when not e.Lane_addon_instance.stopping ->
+       Lane_addon_exact_rings.keep_only e.Lane_addon_instance.exact_rings !listed_exact
+   | (From_start | Recheck_head _ | Continue_after _ | Resume_tail _), (None | Some _), (Ok () | Error _) -> ());
   let in_order = List.sort (fun (left, _) (right, _) -> Int.compare left right) !ends |> List.map snd in
   let resolved_asks = Option.value e.Lane_addon_instance.host_cycle_resolved_asks ~default:String_set.empty in
   let waiting = List.filter_map (function

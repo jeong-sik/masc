@@ -569,6 +569,22 @@ let wake_expired_exact_waits m ~now =
               e.Lane_addon_instance.host_status.Lane_addon_instance.exact_waiting
       then Lane_addon_instance.wake_host e))
 
+let routes_changed ~config =
+  let wake_rung () =
+    match Hashtbl.find_opt Lane_addon_instance.managers (Lane_addon_instance.store_directory config) with
+    | None -> ()
+    | Some m ->
+        Atomic.incr m.Lane_addon_instance.routes_generation;
+        Lane_addon_instance.entries m
+        |> List.iter (fun e ->
+          if (not e.Lane_addon_instance.stopping)
+             && Lane_addon_exact_rings.any e.Lane_addon_instance.exact_rings
+          then Lane_addon_instance.wake_host e) in
+  (* A patch is written in a pool job, which does not wait for the owner. *)
+  match Eio_context.owner_post () with
+  | Some post -> post wake_rung
+  | None -> wake_rung ()
+
 (* [Expected]: the server has announced the service and not started it yet. *)
 type configuration_service = Expected | Running of { stop : unit -> unit }
 let configuration_services : (string, configuration_service) Hashtbl.t = Hashtbl.create 4

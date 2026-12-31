@@ -1065,11 +1065,30 @@ let incarnation () = Mutex.protect incarnation_lock (fun () ->
       process_incarnation := Some incarnation;
       incarnation)
 
-let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner request =
+type without_table = {
+  ring : int;
+  keep : unit -> (unit, string) result;
+  leave : unit -> (attempt, string) result;
+  check : Yojson.Safe.t -> (checked, string) result;
+  unanswered : patch_walk_ref list -> (attempt, string) result;
+  filled : patch_walk_ref list -> call_final -> (attempt, string) result;
+}
+
+(* The ring the next event of the request belongs to: walks that ended without
+   an answer that counts close the ring that asked them. *)
+let ring_of attempts =
+  1 + List.length (List.filter (function
+    | Deferred (Patch_walk_unanswered _) -> true
+    | Deferred (Lane_unavailable _ | Provider_refused _ | Attempt_in_progress)
+    | Started _ | Completed_call _ | Filled _ | Unknown_interrupted | Unknown_cut
+    | Unknown_raised _ | Delivery_refused _ | Reused -> false) attempts)
+
+let run_with ~ended ~without_table ~store ~declaration_id
+    ~(package : Lane_addon_types.package) ~runner request =
   let request_id = request.request_id in
   let* key = claim_key ~store ~declaration_id ~request_id in
   (* Identity precedes permission: even a refused request owns its id. *)
-  if not (claim key) then Ok (Not_final Attempt_in_progress)
+  if not (claim key) then Ok (ended (Not_final Attempt_in_progress))
   else Fun.protect ~finally:(fun () -> release key) (fun () ->
     let bound = Digested.make request in
     let save record =
@@ -1084,7 +1103,7 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner req
         let* _, stored = retained_record ~declaration_id ~request_id json in
         Ok (Some stored) in
     match retained with
-    | Some record when not (String.equal record.digest (Digested.digest bound)) -> Ok (Final Request_id_reused)
+    | Some record when not (String.equal record.digest (Digested.digest bound)) -> Ok (ended (Final Request_id_reused))
     | None | Some _ ->
       let previous = match retained with
         | Some record -> record
@@ -1122,13 +1141,17 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner req
               {previous with attempts = previous.attempts @ [Delivery_refused {reason}]} in
         let* () = save record in
         Ok (Final refusal) in
+      let ended_as attempt = Result.map ended attempt in
+      let keep () = match retained with
+        | Some _ -> Ok ()
+        | None -> save previous in
       match List.find_opt
         (fun (declared : Lane_addon_types.exact_output) -> String.equal declared.name request.output)
         package.exact_outputs with
-      | None -> deny ("the effective package declares no exact output " ^ request.output)
+      | None -> ended_as (deny ("the effective package declares no exact output " ^ request.output))
       | Some declared ->
         match schema_for_request ~output:declared request with
-        | Error reason -> deny reason
+        | Error reason -> ended_as (deny reason)
         | Ok schema ->
         let* lane = Runtime_schema.addon_lane ~declaration_id ~output:request.output in
         let lane_key = Runtime_schema.exact_lane_key (Runtime_schema.Addon lane) in
@@ -1142,8 +1165,8 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner req
           | (Call_final (Invalid_output _ | Input_refused _ | Output_limit_reached _) | Outcome_unknown | Not_allowed _ | Request_id_reused)
             as final -> final in
         match previous.final, recovered with
-        | Some final, (None | Some _) -> Ok (Final (deliver final))
-        | None, Some attempt -> Ok attempt
+        | Some final, (None | Some _) -> Ok (ended (Final (deliver final)))
+        | None, Some attempt -> Ok (ended attempt)
         | None, None ->
           Eio.Fiber.check ();
           (* The started marker says a generation request may be in flight, or
@@ -1186,23 +1209,43 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner req
           match runner ~before_dispatch ~after_failed_call ~lane_key ~schema
                   ~size_refused:(size_refused_slots ~schema proofs) request with
           | Error unavailable ->
-            (match request.unconfigured, unavailable with
-             | Refuse_when_unconfigured, Lane_unconfigured ->
-               deny ("exact lane " ^ lane_key ^ " is not configured in runtime.toml")
-             | Refuse_when_unconfigured, Lane_off ->
-               deny ("exact lane " ^ lane_key ^ " is turned off in runtime.toml")
-             | Refuse_when_unconfigured, No_admitted_slots ->
-               deny ("exact lane " ^ lane_key ^ " has no admitted model slots in runtime.toml")
-             | Wait_when_unconfigured, (Lane_unconfigured | Lane_off | No_admitted_slots | Every_slot_held _ | Lane_registry_unavailable _)
-             | Refuse_when_unconfigured, (Every_slot_held _ | Lane_registry_unavailable _) ->
-               let reason = Lane_unavailable unavailable in
-               let* () = save {previous with attempts = previous.attempts @ [Deferred reason]} in
-               Ok (Not_final reason))
+            let defer reason =
+              let* () = save {previous with attempts = previous.attempts @ [Deferred reason]} in
+              Ok (Not_final reason) in
+            let leave () =
+              match request.unconfigured, unavailable with
+              | Refuse_when_unconfigured, Lane_unconfigured ->
+                deny ("exact lane " ^ lane_key ^ " is not configured in runtime.toml")
+              | Refuse_when_unconfigured, Lane_off ->
+                deny ("exact lane " ^ lane_key ^ " is turned off in runtime.toml")
+              | Refuse_when_unconfigured, No_admitted_slots ->
+                deny ("exact lane " ^ lane_key ^ " has no admitted model slots in runtime.toml")
+              | Wait_when_unconfigured, (Lane_unconfigured | Lane_off | No_admitted_slots | Every_slot_held _ | Lane_registry_unavailable _)
+              | Refuse_when_unconfigured, (Every_slot_held _ | Lane_registry_unavailable _) ->
+                defer (Lane_unavailable unavailable) in
+            (match unavailable with
+             | Lane_unconfigured ->
+               without_table
+                 { ring = ring_of previous.attempts
+                 ; keep
+                 ; leave
+                 ; check = validate
+                 ; unanswered = (fun patch_walks ->
+                     match patch_walks with
+                     | [] -> Error "no patch walk was asked"
+                     | _ :: _ -> defer (Patch_walk_unanswered {patch_walks}))
+                 ; filled = (fun patch_walks final ->
+                     let record =
+                       {previous with attempts = previous.attempts @ [Filled {patch_walks; final}];
+                         final = Some (Call_final final)} in
+                     let* () = validate_record record in
+                     let* () = save record in
+                     Ok (Final (Call_final final))) }
+             | Lane_off | No_admitted_slots | Every_slot_held _ | Lane_registry_unavailable _ ->
+               ended_as (leave ()))
           | Ok call ->
             (* The request is retained before the first provider call. *)
-            let* () = match retained with
-              | Some _ -> Ok ()
-              | None -> save previous in
+            let* () = keep () in
             (* The save yields. A retiring incarnation must not enter a call
                after it returns. *)
             Eio.Fiber.check ();
@@ -1279,4 +1322,8 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner req
                 | Not_final _ ->
                     {previous with attempts = previous.attempts @ [recorded]} in
               let* () = save finished in
-              Ok attempt))
+              Ok (ended attempt)))
+
+let run ~store ~declaration_id ~package ~runner request =
+  run_with ~ended:Fun.id ~without_table:(fun open_request -> open_request.leave ())
+    ~store ~declaration_id ~package ~runner request

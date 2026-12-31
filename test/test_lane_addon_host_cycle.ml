@@ -848,7 +848,7 @@ let test_export_reading_retains_typed_provider_wait_without_dispatch () =
          check string "the package is observed" "quiz-package" entry.package_id;
          check bool "cycle has a measured boundary" true (Option.is_some entry.last_cycle_at);
          (match entry.exact_waiting with
-          | [{Lane_addon_instance.request_id;output;reason=Exact.Provider_refused (Provider_unavailable {detail});
+          | [{Lane_addon_instance.request_id;output;reason=Waiting_not_final (Exact.Provider_refused (Provider_unavailable {detail}));
               model_attempt = Some {job; http_429_observed; http_401_observed; http_403_observed}}] ->
             check string "original request id" "original-pending" request_id;
             check string "original output" "author" output;
@@ -922,6 +922,63 @@ let test_a_request_that_is_not_final_waits_for_the_next_event () =
     publish_lane_change ();
     await clock (fun () -> List.length !(worker.delivered) = 1);
     check int "the lane change asked again" 2 !(state.resolutions))
+
+(* No lane table answers and the Patchbay is there. The host looks at a ring's
+   result as soon as it comes, at the patches when one is saved, and at a walk
+   that still runs on the maintenance beat. *)
+let test_a_walk_answers_where_no_lane_table_does () =
+  let module Rings = Lane_addon_exact_rings in
+  let sent = ref [] and hears = ref Rings.No_walk_listens and stands = ref Rings.Still_running in
+  Rings.install_port
+    { ring = (fun asked ~on_done ->
+        match Eio_context.root_post () with
+        | None -> Error Rings.No_server_fiber
+        | Some post ->
+          sent := (asked.installation_id, asked.request_id, asked.ring) :: !sent;
+          post (fun () -> on_done !hears);
+          Ok ())
+    ; read = (fun _ _ -> !stands) };
+  let make_runner _ ~before_dispatch:_ ~after_failed_call:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
+    Error Exact.Lane_unconfigured in
+  let save config id =
+    let toml = {|[patch]
+name = "A cable for later"
+description = ""
+enabled = false
+operator_authority = false
+[[cables]]
+id = "tell"
+from = "domain:tasks.out.task_created"
+to = "keeper:reader.in.inbox"
+wake = "carry"
+when = "any"
+exclude_actor = false
+|} in
+    match Patchbay_patch_store.save ~config
+        ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
+        ~replaces:Patchbay_patch_store.Nothing ~id ~toml with
+    | Patchbay_patch_store.Saved _ -> ()
+    | _ -> fail "the patch was not saved" in
+  with_installation ~make_runner ~listing:[ exact "r1" ] (fun clock config worker _state _root ->
+    let waits_for expected =
+      await clock (fun () -> match member "waiting" (host_requests config) with
+        | `List [ waiting ] -> String.equal expected (text "reason" (member "reason" waiting))
+        | _ -> false) in
+    let rung = list (triple string string int) and first = "quiz", "r1", 1 in
+    waits_for "lane_unconfigured";
+    check rung "nothing listens yet" [ first ] !sent;
+    hears := Rings.Reached ({ patch_id = "quiz-room"; walk_id = "author" }, []);
+    save config "quiz-room";
+    waits_for "patch_walk_awaited";
+    check rung "the saved patch rings the same number" [ first; first ] !sent;
+    stands := Rings.Ended (Rings.Answer {|{"question":"Q?"}|});
+    Lane_addon_configuration_pass.wake_expired_exact_waits (Lane_addon_instance.manager config)
+      ~now:(Eio.Time.now clock);
+    await clock (fun () -> List.length !(worker.delivered) = 1);
+    check (list string) "the walk's answer reaches the worker" [ "answered" ]
+      (List.map delivered_status !(worker.delivered));
+    check rung "and no other ring is sent" [ first; first ] !sent;
+    hears := Rings.No_walk_listens)
 
 let test_a_request_listed_again_after_delivery_ends_the_cycle () =
   with_installation ~listing:[ exact "r3" ] ~consume:false (fun clock config worker _  _root->
@@ -3325,6 +3382,8 @@ let () =
             test_schema_key_order_edit_preserves_original_export_and_worker
         ; test_case "a request that is not final waits for the next event" `Quick
             test_a_request_that_is_not_final_waits_for_the_next_event
+        ; test_case "a walk answers where no lane table does" `Quick
+            test_a_walk_answers_where_no_lane_table_does
         ; test_case "live export preserves original provider wait without dispatch" `Quick
             test_export_reading_retains_typed_provider_wait_without_dispatch
         ; test_case "a transient wait retains mixed HTTP refusals for just one walk" `Quick

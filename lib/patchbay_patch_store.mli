@@ -126,7 +126,11 @@ val save :
     that does not parse included. With [Whatever_is_stored], only an
     [Operator] overwrites a stored file that does not parse. When [toml]
     fails the schema and declares walks, judges or a cable into an operator port, a
-    [Person] or [Service] is refused for authority, not for the schema. *)
+    [Person] or [Service] is refused for authority, not for the schema.
+
+    A save that wrote the file, or may have, has the add-on requests that rang
+    patch walks look at the patches again
+    ({!Lane_addon_configuration_pass.routes_changed}). *)
 
 val check :
   config:Workspace_utils.config ->
@@ -168,4 +172,5 @@ val delete :
     config root or file is [Delete_not_found]. Only an [Operator] deletes a
     stored file that does not parse. With [expected_revision], a different
     or unreadable document stays in place and the caller gets
-    [Delete_revision_conflict] after the authority check. *)
+    [Delete_revision_conflict] after the authority check. A delete is a change
+    of the patches as a save is. *)

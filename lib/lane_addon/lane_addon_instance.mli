@@ -87,10 +87,14 @@ type model_attempt = {
       determine why access was refused. *)
 }
 
+type exact_wait_reason =
+  | Waiting_not_final of Lane_addon_exact.not_final
+  | Waiting_ring of Lane_addon_exact_rings.ring_wait
+
 type exact_wait = {
   request_id : string;
   output : string;
-  reason : Lane_addon_exact.not_final;
+  reason : exact_wait_reason;
   model_attempt : model_attempt option;
   (** Absent when this pass never reached lane resolution. *)
 }
@@ -176,7 +180,10 @@ type host_listing =
     always owes this pass, even when no further hint arrived. *)
 
 val exact_retry_at : exact_wait -> float option
-(** Earliest known slot release, or [None] if only a new event can help. *)
+(** The time from which a maintenance beat asks for the request again, or [None]
+    if only a new event can help. A stated time is a slot's or a walk's. A
+    request whose patch walks still run, ended without an answer, or did not hear
+    the ring is asked for on the next beat: the time is then before every other. *)
 
 type host_wait_reason =
   | Awaiting_operator
@@ -261,6 +268,7 @@ type entry = {
   mutable cancel_worker : (unit -> unit) option;
   (* The cancel function of each exact call now running, by request id. *)
   cancel_exact : (string, exn -> unit) Hashtbl.t;
+  exact_rings : Lane_addon_exact_rings.t;
   mutable max_exact_in_flight : Lane_addon_config.exact_in_flight;
   mutable configuration : Lane_addon_retained_binding.configuration_owner option;
   delivery_origin : string option;
@@ -330,6 +338,9 @@ type machine_view = (string * (Yojson.Safe.t option, Lane_addon_unready.reason) 
 
 type manager = { store : Lane_addon_store.t; workspace : Workspace.config; base_path : string; artifact_store : Tool_blob_store.t; entries : (string, entry) Hashtbl.t;
   recovering : (string, recovery) Hashtbl.t;
+  (* Counts the patches saved and deleted since this process started. A ring
+     that found no walk is sent again when it grows. *)
+  routes_generation : int Atomic.t;
   configuration_mutex : Eio.Mutex.t; action_mutex : Eio.Mutex.t; broadcast_mutex : Eio.Mutex.t;
   action_repairs : ((string * string), Lane_addon_action.receipt) Hashtbl.t;
   fleet_journals : (string, unit) Hashtbl.t;

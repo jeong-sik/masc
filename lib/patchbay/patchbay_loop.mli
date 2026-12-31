@@ -71,6 +71,15 @@ type patch = {
   cables : Patchbay_signal.cable list;
 }
 
+val arrivals :
+  patch ->
+  leaves:(Patchbay_signal.cable -> bool) ->
+  Patchbay_first_class.module_addr list
+(** The modules an event may arrive at when it is heard by a cable [leaves]
+    holds for, one for each way: directly, or on through Gates and Switches. A
+    condition counts as open unless its constants shut it, and the filters on
+    the way are not read, so an event may still not arrive. *)
+
 type t
 (** The deliveries of a set of patches under one roster. *)
 

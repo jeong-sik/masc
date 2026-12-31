@@ -719,10 +719,13 @@ let walk_send_result ~patch routed cable_id =
       then Patch_walk_laws.Send_already_accepted
       else Patch_walk_laws.Send_refused
 
-(* A panel names the patch to read. A walk also supplies the reading it
+(* A caller that asks more of the patches than where the event goes supplies
+   its own reading ([Every_cable_of]), so both answers are of the same patches.
+   A panel names the patch to read. A walk also supplies the reading it
    compared with its receipt and the cable ids still waiting for an answer. *)
 type via =
   | Every_cable
+  | Every_cable_of of patches_read
   | Panel_cables of string
   | Walk_cables of {
       patches : patches_read;
@@ -808,6 +811,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
   let { enabled = enabled_patches; unread = patches_unread }, step =
     match via with
     | Every_cable -> (read_patches ~config_root (), Patchbay_engine.step_trigger)
+    | Every_cable_of patches -> (patches, Patchbay_engine.step_trigger)
     | Panel_cables patch_id ->
         (read_patches ~panel_patch_id:patch_id ~config_root (),
          Patchbay_engine.step_panel_end ~patch_id)

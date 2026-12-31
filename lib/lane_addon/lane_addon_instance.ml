@@ -115,17 +115,26 @@ type model_attempt = {
   http_401_observed : bool;
   http_403_observed : bool;
 }
+type exact_wait_reason =
+  | Waiting_not_final of Lane_addon_exact.not_final
+  | Waiting_ring of Lane_addon_exact_rings.ring_wait
 type exact_wait = {
   request_id : string;
   output : string;
-  reason : Lane_addon_exact.not_final;
+  reason : exact_wait_reason;
   model_attempt : model_attempt option;
 }
+let next_beat = Float.neg_infinity
 let exact_retry_at (wait : exact_wait) =
   match wait.reason with
-  | Lane_addon_exact.Lane_unavailable (Every_slot_held {until}) -> Some until
-  | Lane_unavailable (Lane_unconfigured | Lane_off | No_admitted_slots | Lane_registry_unavailable _)
-  | Provider_refused _ | Patch_walk_unanswered _ | Attempt_in_progress -> None
+  | Waiting_not_final (Lane_addon_exact.Lane_unavailable (Every_slot_held {until}))
+  | Waiting_ring (Lane_addon_exact_rings.Resting (Held_until {until})) -> Some until
+  | Waiting_not_final (Patch_walk_unanswered _)
+  | Waiting_ring (Ringing | Awaited | Unreadable _ | Not_heard _) -> Some next_beat
+  | Waiting_not_final
+      (Lane_unavailable (Lane_unconfigured | Lane_off | No_admitted_slots | Lane_registry_unavailable _)
+      | Provider_refused _ | Attempt_in_progress)
+  | Waiting_ring (Resting (Walks_refused | Nothing_listens)) -> None
 type host_wait_reason =
   | Awaiting_operator
   | Source_unavailable of string
@@ -214,6 +223,7 @@ type entry = {
   mutable cancel_worker : (unit -> unit) option;
   (* The cancel function of each exact call now running, by request id. *)
   cancel_exact : (string, exn -> unit) Hashtbl.t;
+  exact_rings : Lane_addon_exact_rings.t;
   mutable max_exact_in_flight : Lane_addon_config.exact_in_flight;
   mutable configuration : Lane_addon_retained_binding.configuration_owner option;
   delivery_origin : string option;
@@ -311,6 +321,9 @@ type machine_view = (string * (Yojson.Safe.t option, Lane_addon_unready.reason) 
 
 type manager = { store : Lane_addon_store.t; workspace : Workspace.config; base_path : string; artifact_store : Tool_blob_store.t; entries : (string, entry) Hashtbl.t;
   recovering : (string, recovery) Hashtbl.t;
+  (* Counts the patches saved and deleted since this process started. A ring
+     that found no walk is sent again when it grows. *)
+  routes_generation : int Atomic.t;
   configuration_mutex : Eio.Mutex.t; action_mutex : Eio.Mutex.t; broadcast_mutex : Eio.Mutex.t;
   action_repairs : ((string * string), Lane_addon_action.receipt) Hashtbl.t;
   fleet_journals : (string, unit) Hashtbl.t;
@@ -606,7 +619,8 @@ let manager config =
   | Some m -> m
   | None -> let m = { store = Lane_addon_store.create ~root; workspace = config; base_path = config.base_path;
                      artifact_store=Tool_blob_store.create ~base_path:config.Workspace.base_path; entries = Hashtbl.create 8;
-                     recovering = Hashtbl.create 4; configuration_mutex = Eio.Mutex.create ();
+                     recovering = Hashtbl.create 4; routes_generation = Atomic.make 0;
+                     configuration_mutex = Eio.Mutex.create ();
                      action_mutex = Eio.Mutex.create (); action_repairs = Hashtbl.create 0; broadcast_mutex = Eio.Mutex.create ();
                      fleet_journals=Hashtbl.create 8;
                      fleet_operations=Hashtbl.create 8; fleet_recipients=Hashtbl.create 16; fleet_nudge=(fun () -> ());

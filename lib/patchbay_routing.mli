@@ -185,6 +185,8 @@ val left_a_row : Patchbay_keeper_delivery.delivery_outcome -> bool
 
 type via =
   | Every_cable
+  | Every_cable_of of patches_read
+      (** Every cable, by a reading the caller made. *)
   | Panel_cables of string
   | Walk_cables of {
       patches : patches_read;

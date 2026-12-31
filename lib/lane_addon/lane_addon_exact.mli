@@ -321,6 +321,40 @@ val proof_directory : declaration_id:string -> string
 (** The Store directory below {!Lane_addon_store.root} that holds the original
     execution link of every request [declaration_id] ran. *)
 
+(** An open request whose output has no lane table in [runtime.toml], held by
+    the {!run_with} that found it. Each of the last four writes one attempt or
+    the final to the request's record. *)
+type without_table = {
+  ring : int;
+      (** 1, and one more for each retained [Patch_walk_unanswered]. *)
+  keep : unit -> (unit, string) result;
+      (** Retains the request if no record holds it yet. *)
+  leave : unit -> (attempt, string) result;
+      (** What {!run} does: a request that asked for [Refuse_when_unconfigured]
+          ends [Not_allowed], any other is deferred. *)
+  check : Yojson.Safe.t -> (checked, string) result;
+      (** What an answer must match, as a slot's answer must. *)
+  unanswered : patch_walk_ref list -> (attempt, string) result;
+      (** Every walk of this ring ended, none with an answer that counts. *)
+  filled : patch_walk_ref list -> call_final -> (attempt, string) result;
+      (** The walks ended the request with this. An answer is of the one walk it
+          names. *)
+}
+
+val run_with :
+  ended:(attempt -> 'ran) ->
+  without_table:(without_table -> ('ran, string) result) ->
+  store:Lane_addon_store.t ->
+  declaration_id:string ->
+  package:Lane_addon_types.package ->
+  runner:runner ->
+  request ->
+  ('ran, string) result
+(** {!run}, which hands an open request over to [without_table] when the runner
+    answers [Lane_unconfigured]. The request's claim is held until
+    [without_table] returns, so no other run of it reads or writes the record
+    meanwhile. *)
+
 val run :
   store:Lane_addon_store.t ->
   declaration_id:string ->

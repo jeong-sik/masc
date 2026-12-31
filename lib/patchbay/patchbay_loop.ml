@@ -328,6 +328,12 @@ let ways_in (patch : patch) =
           else [])
     patch.cables
 
+let arrivals patch ~leaves =
+  List.filter_map
+    (fun way ->
+      if leaves way.hearing then Some way.delivering.to_jack.target else None)
+    (ways_in patch)
+
 (* What the way hears, and the action whose completion its first cable
    names. One filter that never reads the event shuts the way. *)
 let heard_on (way : way_in) =

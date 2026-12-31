@@ -36,7 +36,7 @@ let covering db ~host ~playing ~fill ~awaiting ~since =
     started < since, not (fill || awaiting || colleague)
 
 let review db ~channel ~host ~current ~playing ~fill ~awaiting =
-  let* pending = Script.outstanding db ~channel () in
+  let* pending = Script.in_line db ~channel () in
   let rec first = function
     | [] -> Ok None
     | (draft : Script.kept) :: rest ->

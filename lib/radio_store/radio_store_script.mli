@@ -58,6 +58,12 @@ val outstanding :
 (** Those that wait for an editor or for their author, in the order in which
     they were written. *)
 
+val in_line :
+  Radio_store_database.t -> ?channel:string -> ?programme:string -> ?author:string -> unit ->
+  (kept list, string) result
+(** {!outstanding} without those that nobody could judge. Their authors have
+    them, but nothing waits for them. *)
+
 val is_presenters : kept -> bool
 (** Neither news nor the answer of a guest. *)
 
@@ -68,7 +74,9 @@ val to_record : Radio_store_database.t -> channel:string -> (kept list, string) 
 (** Those that an editor has accepted and that have no sound yet. *)
 
 val at_the_head : Radio_store_database.t -> kept -> (bool, string) result
-(** First outstanding script of the programme, including a rewrite. *)
+(** First script in line of the programme, including a rewrite. One that nobody
+    could judge has no place in the line, so its author may take it up at any
+    time. *)
 
 val for_the_editor : Radio_store_database.t -> kept -> (bool, string) result
 (** Whether an editor may read it now. *)
@@ -234,6 +242,21 @@ val decide :
   (kept, string) result
 (** Only somebody else than its author, whom [event] brought the script, may
     decide. *)
+
+val ruled : Radio_store_database.writing -> kept -> verdict -> by:string -> at:float -> (kept, string) result
+(** What was made of this very revision by whom the operator chose. [by] is
+    kept where the name of an editor is. *)
+
+val unanswered : Radio_store_database.writing -> kept -> (kept, string) result
+(** Nobody could judge the words, so they go back to their author without a
+    decision. *)
+
+val asked_again : Radio_store_database.writing -> kept -> (kept, string) result
+(** The same words wait for a judgment again. Refused when somebody judged
+    them. *)
+
+val dropped_question : string
+(** The end of a question to a patch whose script was given up. *)
 
 val credit :
   Radio_store_database.writing -> string -> Radio_store_copy.offer option -> (unit, string) result

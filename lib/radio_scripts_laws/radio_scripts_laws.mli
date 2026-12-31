@@ -7,6 +7,8 @@ module Nat :
  sig
  end
 
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
 val forallb : ('a1 -> bool) -> 'a1 list -> bool
 
 val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
@@ -27,6 +29,10 @@ type script = { sc_id : string; sc_author : string; sc_programme : string;
                 sc_decision : decision option }
 
 val outstanding : script -> bool
+
+val unjudged : script -> bool
+
+val keeps_place : script -> bool
 
 val accepts : decision -> bool
 
@@ -91,6 +97,34 @@ val keeps_request : script -> place -> bool
 val keeps_the_turn : bool -> bool -> script -> bool
 
 val keeps_story : script -> place -> bool
+
+val awaits_ruling : script -> bool
+
+val still_asked : int -> int -> int -> script -> bool
+
+val unanswered : script -> script option
+
+val asked_again : script -> script option
+
+type evidence = { ev_cited : string list; ev_held : string list;
+                  ev_excerpt : string option; ev_song : bool;
+                  ev_request : bool }
+
+type ruling = { ru_decision : decision; ru_note : bool;
+                ru_sources : string list; ru_excerpt : string option }
+
+type fault =
+| No_note
+| Source_not_held
+| Source_not_confirmed
+| Excerpt_not_confirmed
+| No_song_to_change
+
+val among : string list -> string -> bool
+
+val same_passage : string option -> string option -> bool
+
+val fault_of : evidence -> ruling -> fault option
 
 type turn = { tu_ask : string; tu_host : string; tu_guest : string;
               tu_answered : bool; tu_shared : bool }

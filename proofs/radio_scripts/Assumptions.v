@@ -70,3 +70,10 @@ Print Assumptions submission_needs_both_editor_and_return.
 Print Assumptions a_presenter_has_the_current_microphone.
 Print Assumptions a_planned_break_waits_for_the_guest.
 Print Assumptions a_followup_keeps_its_existing_report.
+Print Assumptions nothing_waits_for_words_nobody_judged.
+Print Assumptions only_words_nobody_judged_are_asked_about_again.
+Print Assumptions a_late_answer_decides_nothing.
+Print Assumptions among_in.
+Print Assumptions every_ruling_says_why.
+Print Assumptions an_approval_rests_on_what_was_sent.
+Print Assumptions only_a_presenters_own_song_is_reselected.

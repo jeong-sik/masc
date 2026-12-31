@@ -893,6 +893,17 @@ let () =
         station "a past programme cannot invite its next writer" Radio_author_cases.out_of_slot;
         station "a receipt for another channel cannot reissue this script" Radio_author_cases.unrelated_delivery;
         station "only the latest finished delivery can be replaced" Radio_author_cases.redispatch ];
+      "verdicts of a patch", [
+        station "an approval counts once" Radio_verdict_cases.approval;
+        station "new words are asked about anew" Radio_verdict_cases.rewrite;
+        station "a script that nobody judged lets the next one through" Radio_verdict_cases.unjudged;
+        station "an end without a usable answer" Radio_verdict_cases.faults;
+        station "a cited source is part of the question" Radio_verdict_cases.sourced;
+        station "a script decided while its question was open" Radio_verdict_cases.overtaken;
+        station "a script that is given up" Radio_verdict_cases.withdrawn;
+        case "a worker that starts again asks in the same words" (fun ~state ~file:_ ->
+          let asked = using state Radio_verdict_cases.before_the_restart in
+          using state (Radio_verdict_cases.after_the_restart asked)) ];
       "scripts", [ station "only the invited editor reads a still shared answer" Radio_review_cases.consent;
                    station "neither the invitation nor the answer can be substituted" Radio_review_cases.replacement;
                    station "a quoted exchange and a private queued answer" Radio_review_cases.broadcast;

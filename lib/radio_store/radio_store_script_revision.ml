@@ -71,7 +71,7 @@ let publish writer desk ~installation ~station ~at ~fits ~mark_effect (kept : Sc
     let* () = match copy with
       | Answers _ -> Ok ()
       | Presents _ | Reads _ ->
-        let* pending = Command.failed (Script.outstanding db ~channel:kept.channel
+        let* pending = Command.failed (Script.in_line db ~channel:kept.channel
             ~programme:kept.script.sc_programme ()) in
         Command.failed (desk.actions.retire writer revised pending) in
     let* latest = Command.failed (Script.find db id) in

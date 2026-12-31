@@ -1,7 +1,9 @@
 -- The radio station's records, radio.sqlite3. These are the tables that
 -- addons/radio/store_schema.py makes, with the columns its upgrades add. A
 -- test compares the two. Until the station runs in OCaml neither may change
--- alone (radio RFC #60381: no new table or column before layer 6).
+-- alone (radio RFC #60381: no new table or column before layer 6). The
+-- exception is radio_script_verdicts, which only the OCaml station reads or
+-- writes. The Python station makes it, so that either can open the file.
 
 CREATE TABLE meta (
     key TEXT PRIMARY KEY,
@@ -534,6 +536,22 @@ CREATE TABLE radio_script_versions (
     reviewed_at REAL,
     PRIMARY KEY(script_id, revision)
 );
+
+CREATE TABLE radio_script_verdicts (
+    request_id TEXT PRIMARY KEY,
+    script_id TEXT NOT NULL REFERENCES radio_scripts(script_id),
+    revision INTEGER NOT NULL,
+    round INTEGER NOT NULL,
+    request_json TEXT,
+    sources_json TEXT NOT NULL,
+    asked_at REAL NOT NULL,
+    outcome TEXT,
+    result_json TEXT,
+    settled_at REAL,
+    UNIQUE(script_id, revision, round)
+);
+
+CREATE INDEX idx_script_verdicts_open ON radio_script_verdicts(asked_at) WHERE settled_at IS NULL;
 
 CREATE TABLE shift_reflections (
     shift_id TEXT PRIMARY KEY,

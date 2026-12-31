@@ -42,7 +42,7 @@ let stale () = Command.refused "stale_script" "The revision or invitation change
    the head of the very same programme can receive a new invitation. *)
 let advance writer ~installation ~station (desk : desk) ~at (former : Script.kept) =
   let db = Database.reading writer in
-  let* pending = Script.outstanding db ~channel:former.channel ~programme:former.script.sc_programme () in
+  let* pending = Script.in_line db ~channel:former.channel ~programme:former.script.sc_programme () in
   match pending with
   | [] -> Ok ()
   | next :: _ ->
@@ -72,7 +72,7 @@ let redispatch writer ~installation ~at ~mark_effect desk (kept : Script.kept) m
     mark_effect ();
     let* (_ : string) =
       Command.failed (Script.invite_the_editor writer ~installation kept ~instead_of:message ~at ()) in
-    let* pending = Command.failed (Script.outstanding db ~channel:kept.channel ~programme:kept.script.sc_programme ()) in
+    let* pending = Command.failed (Script.in_line db ~channel:kept.channel ~programme:kept.script.sc_programme ()) in
     Command.failed (desk.retire writer kept pending)
   end
 

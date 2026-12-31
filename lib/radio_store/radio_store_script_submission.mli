@@ -1,10 +1,12 @@
-(** Presenters submit to this programme's editor inside the queue
-    writer that checked their connection and their view of the show. *)
+(** Presenters submit a script of this programme to the patch inside the
+    queue writer that checked their connection and their view of the show. *)
 
 type desk = {
   actions : Radio_store_script_actions.desk;
   outputs : string list;
   limits : bool; (** Whether the station limits repeat plays on this channel. *)
+  question : Radio_store_script.kept -> (Radio_store_script_verdict.question, string) result;
+  (** What the patch is asked about this script. *)
   origin : Radio_store_copy.song -> (Radio_store_copy.offer option, string) result;
   follow : Radio_store_copy.presenter -> reply:string -> (unit, Radio_store_command.trouble) result;
   music : Radio_store_copy.song -> reserve:bool -> planned:bool -> (unit, Radio_store_command.trouble) result;
@@ -23,7 +25,7 @@ val unreserved :
 
 val present :
   Radio_store_database.writing -> Radio_store_clock.context -> desk:desk ->
-  installation:string -> author:string -> delivery:Radio_station.Config.delivery -> consent:bool ->
+  author:string -> delivery:Radio_station.Config.delivery -> consent:bool ->
   mark_effect:(unit -> unit) -> fits:(Yojson.Safe.t -> bool) ->
   words:string -> reflection:Radio_store_copy.reflection option -> Radio_store_copy.presenter ->
   (outcome, Radio_store_command.trouble) result
@@ -31,5 +33,6 @@ val present :
     permission to quote, the invitation and any report. Recheck the
     channel, assignment, source of the music and previous exchange in
     the writer. [No_review] leaves live microphone checks to the caller.
-    [Repeated] is the existing receipt. Wake the sender on [Filed] after
+    [Repeated] is the existing receipt. The same words are asked about again
+    when nobody could judge them. Wake the sender on [Filed] after
     commit. Propagate all failures to [Command.in_one_piece]. *)

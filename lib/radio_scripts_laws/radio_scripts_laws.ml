@@ -677,7 +677,8 @@ type receipt =
     bool -> bool -> bool -> bool -> bool -> bool -> script -> receipt **)
 
 let earlier_submission revising story marked same plain pick s =
-  if (&&) (outstanding s) ((||) story ((&&) marked (negb revising)))
+  if (&&) (outstanding s)
+       ((||) story ((&&) ((||) marked (unjudged s)) (negb revising)))
   then if same
        then Existing_copy
        else if (&&) ((&&) ((&&) story (negb revising)) plain) pick

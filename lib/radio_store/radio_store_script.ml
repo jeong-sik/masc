@@ -211,13 +211,31 @@ let beside_it db kept =
   Result.map (List.map (fun kept -> kept.script)) (outstanding db ~programme:kept.script.sc_programme ())
 
 let at_the_head db kept =
-  if Laws.unjudged kept.script then Ok true
-  else Result.map (fun scripts -> Laws.at_the_head scripts kept.script) (beside_it db kept)
+  Result.map (fun scripts -> Laws.at_the_head scripts kept.script) (beside_it db kept)
+
+let asked_of_a_patch db ~programme =
+  Database.rows db
+    "SELECT DISTINCT script_id FROM radio_script_verdicts JOIN radio_scripts USING(script_id, revision) \
+     WHERE programme = ?"
+    [ Db.text programme ] (fun row -> Db.text_at row 0)
+
+(* The editor reads one script at a time. What a patch was asked about is not
+   for the editor, and keeps nobody waiting there. *)
+let editors_line db kept =
+  let* there = beside_it db kept in
+  let+ asked = asked_of_a_patch db ~programme:kept.script.sc_programme in
+  List.filter (fun (script : Laws.script) -> not (List.mem script.sc_id asked)) there
 
 let for_the_editor db kept =
   if Laws.outstanding kept.script then
-    Result.map (fun scripts -> Laws.for_the_editor scripts kept.script) (beside_it db kept)
-  else Ok (Laws.for_the_editor [] kept.script)
+    Result.map (fun line -> Laws.for_the_editor line kept.script) (editors_line db kept)
+  else Ok false
+
+(* Two presenters' scripts can be with a patch at once, and the later one can
+   come back first. *)
+let may_be_opened db kept =
+  if is_presenters kept && kept.script.sc_state = Laws.Sent_back then Ok true
+  else Result.map (fun line -> Laws.at_the_head line kept.script) (editors_line db kept)
 
 let latest_words db ~channel ~author =
   let* there = outstanding db ~channel ~author () in
@@ -410,6 +428,21 @@ let post db kept kind ~binding ~key ~at =
 
 let version_key kept = Printf.sprintf "%s:%d" kept.script.sc_id kept.script.sc_revision
 
+let last_round db kept =
+  let* counted =
+    Database.rows db
+      "SELECT COALESCE(MAX(round), 0) FROM radio_script_verdicts WHERE script_id = ? AND revision = ?"
+      [ Db.text kept.script.sc_id; Db.number kept.script.sc_revision ] (fun row -> Db.number_at row 0) in
+  Db.only counted
+
+(* The same words can come back more than once without a judgment, and their
+   author has to hear of each time. *)
+let notice_key db kept =
+  if Laws.unjudged kept.script then
+    let+ round = last_round db kept in
+    Printf.sprintf "%s:%d" (version_key kept) round
+  else Ok (version_key kept)
+
 let invite_the_editor db ~installation kept ?instead_of ?(recover = false) ~at () =
   let key = version_key kept in
   let* key = match instead_of with
@@ -456,7 +489,10 @@ let guest_wired ~outputs guest = review_lines ~outputs ~role:"panel" guest
 let tell_the_author db kept ~queued ~at =
   let kind = if queued then Radio_signals_laws.Script_queued else Radio_signals_laws.Script_changes in
   let* binding = line_of_the_author kept in
-  Result.map ignore (post db kept kind ~binding ~key:(version_key kept) ~at)
+  let* key = notice_key (Database.reading db) kept in
+  Result.map ignore (post db kept kind ~binding ~key ~at)
+
+let recall_notices db kept ~at = Signals.call_back db ~coalesce:(about kept.script.sc_id) ~at
 
 let names (signal : Signal.kept) = match List.assoc_opt "revision" signal.payload with
   | Some (`Int revision) ->
@@ -479,7 +515,8 @@ let destination db ~installation (notice : Signal.kept) kept revision =
     else for_the_editor db kept
   | Script_changes | Script_queued ->
     let* binding = line_of_the_author kept in
-    let+ id = Signal.id ~binding kind ~key:(version_key kept) in
+    let* key = notice_key db kept in
+    let+ id = Signal.id ~binding kind ~key in
     let back = kind = Script_changes in
     Laws.brings back kept.script.sc_author revision kept.script &&
     String.equal binding notice.binding && String.equal id notice.id
@@ -577,15 +614,15 @@ let becomes db (script : Laws.script) =
 let stale = "Stale script revision or decision. Read radio_scripts again."
 
 (* Whoever acts on a script has read this revision of it, and its turn has come. *)
-let in_turn db id ~revision =
+let in_turn db id ~revision turn =
   let* kept = there db id in
-  let* its_turn = at_the_head (Database.reading db) kept in
+  let* its_turn = turn (Database.reading db) kept in
   if not (Int.equal revision kept.script.sc_revision) then Error stale
   else if its_turn then Ok kept
   else Error "Review the first outstanding script of the current programme"
 
 let revise db id ~revision copy ~at =
-  let* kept = in_turn db id ~revision in
+  let* kept = in_turn db id ~revision may_be_opened in
   let* script = Option.to_result (Laws.revised kept.script) ~none:stale in
   let* () =
     add_version db id ~revision:script.sc_revision ~channel:kept.channel ~author:script.sc_author copy ~at in
@@ -635,7 +672,7 @@ let assess kept verdict ~by ~event =
   else Ok script
 
 let decide db id ~revision verdict ~by ~event ~at =
-  let* kept = in_turn db id ~revision in
+  let* kept = in_turn db id ~revision may_be_opened in
   let* script = assess kept verdict ~by ~event in
   if not (Laws.decides_anew (says_something verdict) kept.script) then Ok kept
   else
@@ -681,7 +718,7 @@ let credit db id offer =
     Error "only the recording of a presenter's script was offered by somebody"
 
 let queue db id ~revision ~voice ?song () =
-  let* kept = in_turn db id ~revision in
+  let* kept = in_turn db id ~revision at_the_head in
   let* script = Option.to_result (Laws.queued kept.script) ~none:stale in
   let* () = becomes db script in
   let* () =
@@ -708,7 +745,7 @@ let replaceable db ~installation (kept : kept) ~message =
     Ok (Option.fold ~none:false ~some:this last)
 
 let invite_again db ~installation id ~revision ~message ~at =
-  let* kept = in_turn db id ~revision in
+  let* kept = in_turn db id ~revision may_be_opened in
   let* valid = replaceable (Database.reading db) ~installation kept ~message in
   if valid then invite_the_editor db ~installation kept ~instead_of:message ~at ()
   else Error "This review delivery is pending or has changed. Read radio_scripts again."

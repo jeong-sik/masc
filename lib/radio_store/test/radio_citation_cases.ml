@@ -4,6 +4,7 @@ module Copy = Radio_store.Copy
 module Draft = Radio_script_cases
 module Json = Yojson.Safe.Util
 module Retake = Radio_retake_cases
+module Submission = Radio_submission_cases
 module Revision = Radio_revision_cases
 module Script = Radio_store.Script
 module Speech = Radio_store.Speech
@@ -49,23 +50,22 @@ let submit db =
   let request = offer [ reference fact ] in
   let id, fresh = accepted (receive ~writes:true request) in
   Alcotest.(check bool) "one new draft" true fresh;
-  let invitation = Draft.latest_for db id in
+  let asked = Submission.open_ db in
   refused "pending_script" (receive (offer []));
   refused "pending_script" (receive (offer [ reference "Eight daily" ]));
   Alcotest.(check (pair string bool)) "retry the same words and evidence" (id, false) (accepted (receive request));
-  Draft.check_delivery db "same editor, same version" invitation (Some (id, 1));
+  Alcotest.(check int) "one question" 1 (List.length asked);
+  Alcotest.(check (list string)) "the same one" asked (Submission.open_ db);
   Alcotest.(check (list string)) "no extra script" [id]
     (Radio_release_cases.ids db "SELECT script_id FROM radio_scripts");
-  let page = accepted (Radio_review_cases.invited db invitation) in
-  let latest = Json.index 0 (Json.member "history" page) in
-  view "the assigned editor can inspect the fact" (Some fact) (Json.member "copy" latest);
+  let kept = require "missing script" (ok (Script.find db id)) in
+  view "the fact stays with the copy" (Some fact) (Copy.to_json kept.version.copy);
   let direct name = Radio_review_cases.read db (Some name) None [ "script_id", `String id ] in
   refused "unauthorized_participant" (direct Studio.guest);
   refused "unknown_script" (direct "editor");
   Alcotest.(check (list string)) "no recording before the review" [] (Studio.queued db)
 
 let amend ~previous db =
-  Radio_store.Review_turns.controller_ready db ~generation:1;
   let original = Option.fold ~none:[] ~some:(fun value -> [reference value]) previous in
   let copy = ok (Copy.of_json (`Assoc (("text", `String words) :: original))) in
   let first = Revision.send_back db "host" copy in
@@ -82,13 +82,17 @@ let amend ~previous db =
      view "original stays unchanged" previous (Copy.to_json earlier.copy);
      Alcotest.(check bool) "never a publication for the panel" true (Option.is_none (Copy.report fresh.copy))
    | _ -> Alcotest.fail "expected the revised and the returned version");
-  let delivery = next db and station = Radio_store.Retakes.create db in
-  let approve = Retake.decide ~revision:2 in
-  refused "source_check" (approve ~feedback:"Weekdays" station delivery 121.);
-  refused "source_check" (approve ~verified_source:true station delivery 121.);
-  Retake.empty "the review is still open" station 121.;
-  let _ = accepted (approve ~feedback:"Weekdays" ~verified_source:true station delivery 122.) in
-  let take = Retake.only station 122. in
+  Retake.empty "the question is still open" (Radio_store.Retakes.create db) 121.;
+  let approve sources = Submission.settle db (Radio_verdict_cases.answer "approve" ~note:"Weekdays" ~sources) in
+  approve [] ~at:122.;
+  Retake.empty "nobody confirmed the source" (Radio_store.Retakes.create db) 122.;
+  let _again = write db (fun w ->
+    let open Result.Syntax in
+    let* kept = Script.find (Database.reading w) Draft.draft in
+    let kept = require "missing script" kept in
+    Radio_store.Script_verdict.ask_again w kept (Radio_verdict_cases.question kept) ~at:123.) in
+  approve [ "https://example.org/bus" ] ~at:124.;
+  let take = Retake.only (Radio_store.Retakes.create db) 124. in
   Alcotest.(check (option string)) "record only the spoken words" (Some words) (Copy.words take.version.copy)
 
 let invitation db =

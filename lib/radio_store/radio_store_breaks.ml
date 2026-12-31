@@ -7,6 +7,7 @@ module Piece = Radio_store_piece
 module Script = Radio_store_script
 module Scripts = Radio_scripts_laws
 module Shifts = Radio_store_shifts
+module Verdict = Radio_store_script_verdict
 
 open Result.Syntax
 
@@ -52,11 +53,18 @@ let review db ~channel ~host ~current ~playing ~fill ~awaiting =
     let scripts = List.map (fun (kept : Script.kept) -> kept.script) pending in
     let* front = Option.to_result (Scripts.head script.sc_programme scripts)
         ~none:"the pending script has no place in its own programme" in
-    let* message = Script.last_message db front.sc_id in
+    let* front_kept = Option.to_result ~none:"the pending script has gone"
+        (List.find_opt (fun (kept : Script.kept) -> String.equal kept.script.sc_id front.sc_id) pending) in
+    (* The host keeps a question until it has an answer, and what a patch
+       approved waits only for its sound. A letter to an editor can be lost. *)
+    let* on_its_way = Verdict.on_its_way db front_kept in
+    let* reached =
+      if on_its_way then Ok Laws.Received
+      else Result.map progress (Script.last_message db front.sc_id) in
     let* since = handed_over draft in
     let+ playing_before, substantial = covering db ~host ~playing ~fill ~awaiting ~since in
     let holds = Laws.holds_turn (front.sc_state = In_review) (script.sc_state = Sent_back)
-        (String.equal front.sc_id script.sc_id) (progress message) playing_before substantial in
+        (String.equal front.sc_id script.sc_id) reached playing_before substantial in
     { pending = true; holds }
 
 (* A check-in is the start time of the line, not the time the script

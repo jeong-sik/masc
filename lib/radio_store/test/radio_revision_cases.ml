@@ -6,16 +6,15 @@ module Copy = Radio_store.Copy
 module Draft = Radio_script_cases
 module Json = Yojson.Safe.Util
 module Recap = Radio_recap_cases
-module Review = Radio_store.Review_turns
 module Revision = Radio_store.Script_revision
 module Script = Radio_store.Script
 module Track = Radio_station.Track
 module Tracks = Radio_store.Tracks
-module Unread = Radio_unread_cases
+module Verdict = Radio_store.Script_verdict
 
 let station =
   { (Radio_aircheck_cases.schedule "host") with
-    hosts = ["sangsu"]; panelists = ["guest"]; recover_unread_reviews = true }
+    hosts = ["sangsu"]; panelists = ["guest"] }
 
 let context db at = Clock.inspect db station (Radio_recipient_cases.main station) ~at
 let programme db = require "missing show" (ok (context db now)).programme
@@ -34,11 +33,13 @@ let edit ?(id = Draft.draft) ?(revision = 1) ?(words = "A shorter line") fields 
     "text", `String words; "consent", `Bool true
   ] @ fields)))
 
-let invoke ?(actor = Some "host") ?(fits = Fun.const true) ?(following = []) db request =
+let invoke ?(actor = Some "host") ?(fits = Fun.const true) ?in_programme ?(ahead = []) ?(following = [])
+    db request =
   let load reading ~at =
     let open Result.Syntax in
     let* ctx = Command.failed (context reading at) in
-    let current (kept : Script.kept) = Ok (Option.equal String.equal ctx.programme (Some kept.script.sc_programme)) in
+    let programme = if Option.is_some in_programme then in_programme else ctx.programme in
+    let current (kept : Script.kept) = Ok (Option.equal String.equal programme (Some kept.script.sc_programme)) in
     let invitation asked =
       Command.failed (Radio_store.Transcript.for_invitation reading ~delivery:false ~preparing_for:actor
         ~waiting:[] ~ready:(Fun.const (Ok true)) asked) in
@@ -49,13 +50,14 @@ let invoke ?(actor = Some "host") ?(fits = Fun.const true) ?(following = []) db 
       let identify (kept : Script.kept) = kept.script.sc_id in
       Alcotest.(check string) "the presenter still owns the turn" Draft.draft (identify revised);
       Alcotest.(check int) "new revision at the microphone" 2 revised.version.revision;
-      Alcotest.(check (list string)) "pending on this programme" (Draft.draft :: following)
+      Alcotest.(check (list string)) "pending on this programme" (ahead @ Draft.draft :: following)
         (List.map identify pending);
       Author.retire_presenter writer in
     let desk : Revision.desk = {
       actions = { current_settings = true;
                   inputs = { current; usable = current; refusal = Fun.const None };
                   retire };
+      question = (fun kept -> Ok (Radio_verdict_cases.question kept));
       context = (fun _ -> Ok ctx); replace; invitation;
       origin = (fun _ (song : Copy.song) -> Ok song.offer);
     } in
@@ -77,7 +79,6 @@ let unchanged db id (notice : Signal.kept) =
   Draft.check_delivery db "the author can still receive feedback" notice (Some (id, 1))
 
 let resubmit db =
-  Review.controller_ready db ~generation:1;
   let notice = send_back db "host" (Draft.presenter ()) in
   let later = String.make 64 'b' and other = String.make 64 'c' in
   Author.add db other "a different show";
@@ -108,17 +109,39 @@ let resubmit db =
   Alcotest.(check int) "retry advanced just once" 2 (Json.to_int (Json.member "revision" page));
   refused "stale_script" (invoke db request);
   Draft.check_delivery db "old feedback retired" notice None;
-  let invited = next db in
-  Draft.check_delivery db "the editor sees the new words" invited (Some (Draft.draft, 2));
-  Radio_invitation_cases.claim db invited;
-  Unread.confirm db invited ~at:121.;
-  Review.controller_ready db ~generation:2;
-  Unread.programmes "recover the unread second revision" [programme db]
-    (write db (Unread.recover ~at:122. invited));
-  let again = Draft.latest db in
-  Alcotest.(check bool) "new delivery" false (String.equal invited.id again.id);
-  Draft.check_delivery db "the replacement still names revision two" again (Some (Draft.draft, 2));
-  Unread.programmes "do not replace it twice" [] (write db (Unread.recover ~at:123. again))
+  Alcotest.(check int) "nobody is written to" 0 (List.length (due db));
+  match ok (Verdict.open_ db) with
+  | [ asked ] ->
+    Alcotest.(check (pair string int)) "the patch is asked about the new words" (Draft.draft, 2)
+      (asked.script, asked.revision)
+  | others -> Alcotest.failf "expected one question, got %d" (List.length others)
+
+(* A patch is asked about both scripts at once, and the later one comes back
+   first. Its author can read why and write it anew before the other answer. *)
+let returned_first db =
+  let desk = Radio_review_cases.station in
+  let ctx = ok (Clock.inspect db desk (Radio_recipient_cases.main desk) ~at:Radio_review_cases.at) in
+  let programme = ok (Radio_store.Script_programme.of_context ctx) in
+  let file id author =
+    write db (fun w ->
+      let open Result.Syntax in
+      let* kept = Script.add w ~id ~channel:"main" ~author ~programme:programme.id ~context:[]
+          (Draft.presenter ()) ~at:100. in
+      Verdict.ask w kept (Radio_verdict_cases.question kept) ~at:101.) in
+  let earlier = String.make 64 'a' in
+  let _waits = file earlier "sangsu" in
+  let asked = file Draft.draft "host" in
+  let _asked, _kept = Radio_verdict_cases.settle db asked (Radio_verdict_cases.answer "revise" ~note:"Shorter") in
+  let notice = Draft.latest db in
+  Draft.check_delivery db "the author is told at once" notice (Some (Draft.draft, 1));
+  let grant = Draft.event notice in
+  let page = accepted (Radio_review_cases.read db (Some "host") (Some grant) [ "webhook_event_id", `String grant ]) in
+  Alcotest.(check string) "the notice opens the script" Draft.draft (Json.to_string (Json.member "script_id" page));
+  let page = accepted (invoke ~in_programme:programme.id ~ahead:[ earlier ] db (edit [])) in
+  Alcotest.(check int) "written anew" 2 (Json.to_int (Json.member "revision" page));
+  Alcotest.(check (list (pair string int))) "both are with the patch" [ earlier, 1; Draft.draft, 2 ]
+    (List.map (fun (one : Verdict.asked) -> one.script, one.revision) (ok (Verdict.open_ db)));
+  Alcotest.(check bool) "the recordings keep their order" false (ok (Script.at_the_head db (saved db Draft.draft)))
 
 let guest_reply db =
   let programme = programme db and thread = "discussion" in

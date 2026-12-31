@@ -26,6 +26,17 @@ let approve ?feedback db ~author copy =
   let _ = accepted (Retake.decide ?feedback ~origin station notice 110.) in
   station
 
+(* The whole way of a presenter's script: a patch says yes, and the booth
+   records it. Nobody was invited to review it. *)
+let judged db =
+  let programme = require "no programme" (context db).programme in
+  let kept = write db (fun w ->
+    Script.add w ~id:Draft.draft ~channel:"main" ~author:"rin" ~programme ~context:[] (Draft.presenter ()) ~at:100.) in
+  let asked = write db (fun w ->
+    Radio_store.Script_verdict.ask w kept { text = "Judge this"; sources = [] } ~at:101.) in
+  let _asked, _kept = Radio_verdict_cases.settle db asked (Radio_verdict_cases.answer "approve") in
+  Retakes.create db
+
 let record station =
   let open Result.Syntax in
   let script = Retake.only station now in
@@ -43,6 +54,10 @@ let record station =
     | Some (Some _) -> Ok Retakes.Settled
     | Some None -> Alcotest.fail "an unchanged independent approval was withheld"
     | None -> Alcotest.fail "the editor's approval went missing")
+
+let from_a_patch db =
+  Alcotest.(check bool) "the approval of a patch is recorded" true (ok (record (judged db)));
+  Alcotest.(check bool) "and waits in the queue" true (Option.is_some (latest db).voice)
 
 let presenter ?song ?request ?thread () =
   match Draft.presenter () with

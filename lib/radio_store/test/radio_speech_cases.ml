@@ -13,6 +13,7 @@ module Script = Radio_store.Script
 module Speech = Radio_store.Speech
 module Studio = Radio_store.Studio
 module Submission = Radio_store.Script_submission
+module Verdict = Radio_store.Script_verdict
 
 let host = "host"
 let guest = "guest"
@@ -70,13 +71,14 @@ let receive ?recorded ?(writes = false) ?(inviting = true) db ~at proposal consu
                     inputs = { current; usable = current; refusal = Fun.const None };
                     retire = (fun _ _ _ -> Ok ()) };
         outputs = []; limits = false; follow;
+        question = (fun kept -> Ok (Radio_verdict_cases.question kept));
         origin = Radio_release_cases.origin reading;
         music = (fun song ~reserve ~planned ->
           let selected = require "no selection in the plan" plan.selected in
           Alcotest.(check bool) "reserve the selected recording" true
             (reserve && not planned && Copy.matches selected song.recording);
           Ok ()) } in
-    let* intake = Speech.receive writer ctx ~checks ~actor:(Some host) ~desk ~installation:Draft.installation
+    let* intake = Speech.receive writer ctx ~checks ~actor:(Some host) ~desk
         ~mark_effect ~fits:(Fun.const true) ~recorded proposal in
     consume ~mark_effect intake in
   let result = Command.in_one_piece db ~now:(fun () -> at) invoke in
@@ -260,15 +262,17 @@ let play_request db order =
     check_ids "the same selection is pending" [Radio_station.Track.to_string selected.id]
       (ok (Requests.pending_tracks db ~channel:"main"))
 
+let open_questions db = List.map (fun (asked : Verdict.asked) -> asked.request_id) (ok (Verdict.open_ db))
+
 let submit db =
   air db first 1 100.;
   let filed ~mark_effect:_ = function
     | Speech.Filed page -> Ok Yojson.Safe.Util.(member "script_id" page |> to_string)
     | Preview _ | Record _ | Immediate _ | Repeated _ -> Alcotest.fail "expected a new receipt" in
   let id = accepted (receive ~writes:true db ~at:now (proposal "scripted" first) filed) in
-  id, (Draft.latest_for db id).id
+  id, open_questions db
 
-let reconnect (id, invitation) db =
+let reconnect (id, asked) db =
   air db second 3 121.;
   let old = proposal "scripted" first in
   let receipt ~mark_effect:_ = function
@@ -276,10 +280,7 @@ let reconnect (id, invitation) db =
     | Preview _ | Record _ | Immediate _ | Filed _ -> Alcotest.fail "expected the existing receipt" in
   let original = accepted (receive db ~at:125. old receipt) in
   Alcotest.(check string) "original script" id original;
-  let sent = Draft.latest_for db id in
-  Alcotest.(check string) "original editor invitation" invitation sent.id;
-  Draft.check_delivery db "still the first revision" sent (Some (id, 1));
-  Alcotest.(check (list string)) "no second invitation" [invitation]
-    (Radio_release_cases.ids db "SELECT id FROM signals WHERE kind = 'radio_script_review'");
+  Alcotest.(check int) "one question" 1 (List.length asked);
+  Alcotest.(check (list string)) "the original one" asked (open_questions db);
   Alcotest.(check (list string)) "one draft after reconnecting" [id]
     (Radio_release_cases.ids db "SELECT script_id FROM radio_scripts")

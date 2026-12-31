@@ -113,7 +113,23 @@ let review db =
     (write db (fun writing -> Signals.claim writing sent.signal));
   let lost = Signals.Lost { reconnected = false; never_left = None } in
   write db (fun writing -> Signals.failed writing id lost ~at:173.);
-  check "the draft remains pending after the failed attempt" ~current:true (true, false)
+  check "the draft remains pending after the failed attempt" ~current:true (true, false);
+  let asked = write db (fun writing ->
+    Radio_store.Script_verdict.ask writing draft (Radio_verdict_cases.question draft) ~at:174.) in
+  let sound = write db (fun writing ->
+    Database.change writing
+      "INSERT INTO segments(id, channel, kind, status, duration, created_at, started_at, ends_at) \
+       VALUES('song', 'main', 'track', 'playing', 180, 160, 170, 350)" []) in
+  Alcotest.(check int) "a song plays" 1 sound;
+  let playing = ok (Radio_store.Piece.find db "song") in
+  let holds reason =
+    let status = ok (Breaks.review db ~channel:"main" ~host:"rin" ~current:(fun _ -> Ok true)
+      ~playing ~fill:false ~awaiting:false) in
+    Alcotest.(check (pair bool bool)) reason (true, true) (status.pending, status.holds) in
+  holds "a question to a patch cannot be lost";
+  let _asked, approved = Radio_verdict_cases.settle db asked (Radio_verdict_cases.answer "approve") in
+  Alcotest.(check bool) "only the sound is missing" true (Script.Laws.to_record approved.script);
+  holds "approved words keep the turn until they are recorded"
 
 (* Close the station after a presenter call. On reopening, both the signal
    identity and the time already spent waiting must come from its records. *)

@@ -12,6 +12,7 @@ module Pages = Radio_store_script_pages
 module Receipts = Radio_store_script_receipts
 module Script = Radio_store_script
 module Transcript = Radio_store_transcript
+module Verdict = Radio_store_script_verdict
 
 open Result.Syntax
 
@@ -20,6 +21,7 @@ let request = Changes.request
 
 type desk = {
   actions : Actions.desk;
+  question : Script.kept -> (Verdict.question, string) result;
   context : Script.kept -> (Clock.context, string) result;
   replace : Script.kept -> prior:Copy.recording ->
     Radio_station.Track.t -> (Radio_store_tracks.kept, Command.trouble) result;
@@ -66,20 +68,27 @@ let publish writer desk ~installation ~station ~at ~fits ~mark_effect (kept : Sc
   let* valid = Command.failed (desk.actions.inputs.usable revised) in
   if not valid then Error (Command.Failed "This revision no longer has its turn")
   else
-    let* (_ : string) = Command.failed (Script.invite_first writer ~installation ~station
-        ~current:desk.actions.current_settings revised ~at) in
+    let invite () =
+      let+ (_ : string) = Command.failed (Script.invite_first writer ~installation ~station
+          ~current:desk.actions.current_settings revised ~at) in
+      () in
+    let retire () =
+      let* pending = Command.failed (Script.in_line db ~channel:kept.channel
+          ~programme:kept.script.sc_programme ()) in
+      Command.failed (desk.actions.retire writer revised pending) in
     let* () = match copy with
-      | Answers _ -> Ok ()
-      | Presents _ | Reads _ ->
-        let* pending = Command.failed (Script.in_line db ~channel:kept.channel
-            ~programme:kept.script.sc_programme ()) in
-        Command.failed (desk.actions.retire writer revised pending) in
+      | Copy.Answers _ -> invite ()
+      | Copy.Reads _ -> Result.bind (invite ()) retire
+      | Copy.Presents _ ->
+        let* question = Command.failed (desk.question revised) in
+        let* (_ : Verdict.asked) = Command.failed (Verdict.ask writer revised question ~at) in
+        retire () in
     let* latest = Command.failed (Script.find db id) in
     let* updated = Option.to_result latest ~none:(Command.Failed "Missing revised script") in
     Pages.after_change db ~fits ~refusal:desk.actions.inputs.refusal updated
 
 let invoke db ~load ~installation ~actor ~now ~mark_effect ~fits request =
-  let stale () = stale_script "Use the current returned revision at the front of your programme" in
+  let stale () = stale_script "Use the current revision that came back to you" in
   Command.in_one_piece db ~now (fun writer ~now:at ->
     let db = Database.reading writer in
     let* _ = Command.failed (Instant.exact "script revision" at) in
@@ -89,8 +98,8 @@ let invoke db ~load ~installation ~actor ~now ~mark_effect ~fits request =
     let* kept = Pages.by_id db ~actor target.id in
     if not (Laws.may_rewrite actor target.revision kept.script && desk.actions.current_settings) then stale ()
     else
-      let* first = Command.failed (Script.at_the_head db kept) in
-      let* usable = if first then Command.failed (desk.actions.inputs.usable kept) else Ok false in
+      let* its_turn = Command.failed (Script.may_be_opened db kept) in
+      let* usable = if its_turn then Command.failed (desk.actions.inputs.usable kept) else Ok false in
       if not usable then stale ()
       else
         let* ctx = Command.failed (desk.context kept) in

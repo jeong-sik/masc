@@ -40,10 +40,15 @@ let failed detail = function
   | Error (Command.Failed reason) -> Alcotest.(check string) "storage failure" detail reason
   | Error (Command.Refused _) | Ok _ -> Alcotest.fail "the writer should have rolled back"
 
-let add db id programme =
+let bulletin = Radio_store.Copy.Reads {
+  words = "The morning bulletin";
+  story = { origin = Private { created_at = 90. }; channel = "main"; title = "Morning"; kind = Bulletin;
+            author = "newsroom"; priority = 1 } }
+
+let add ?copy db id programme =
+  let copy = Option.value copy ~default:(Draft.presenter ()) in
   let _kept = write db (fun w ->
-    Script.add w ~id ~channel:"main" ~author:"sangsu" ~programme ~context:[]
-      (Draft.presenter ()) ~at:102.) in
+    Script.add w ~id ~channel:"main" ~author:"sangsu" ~programme ~context:[] copy ~at:102.) in
   ()
 
 let no_invitation db id =
@@ -66,8 +71,8 @@ let retire_presenter w = Signals.call_back w ~coalesce:presenter_line ~at:now
 let cancel_and_advance db =
   let notice = Draft.submit db ~author:"rin" (Draft.presenter ()) in
   let another = String.make 64 'a' and following = String.make 64 'b' in
-  add db another "another show";
-  add db following "show";
+  add db ~copy:bulletin another "another show";
+  add db ~copy:bulletin following "show";
   let waiting = waiting_presenter db in
   let identify (kept : Script.kept) = kept.script.sc_id in
   let usable kept = Ok (String.equal following (identify kept)) in
@@ -104,6 +109,72 @@ let cancel_and_advance db =
   refused "stale_script" (invoke db request);
   Draft.check_delivery db "one new editor invitation" (next db) (Some (following, 1));
   no_invitation db another
+
+(* The next presenter's script was asked about when it was filed. *)
+let cancel_before_a_presenter db =
+  let _notice = Draft.submit db ~author:"rin" (Draft.presenter ()) in
+  let following = String.make 64 'b' in
+  add db following "show";
+  let waiting = waiting_presenter db in
+  let retire w (kept : Script.kept) _ =
+    Alcotest.(check string) "the next speaker has written already" following kept.script.sc_id;
+    retire_presenter w in
+  let _page = accepted (invoke ~usable:(Fun.const (Ok true)) ~retire db (cancel 1)) in
+  Alcotest.(check bool) "the presenter no longer waits" false (waiting ());
+  no_invitation db following
+
+(* The editor has nothing to do with a script that a patch judges. *)
+let news_beside_a_question db =
+  let presenter = write db (fun w ->
+    Script.add w ~id:Draft.draft ~channel:"main" ~author:"rin" ~programme:"show" ~context:[]
+      (Draft.presenter ()) ~at:100.) in
+  let news = String.make 64 'b' in
+  add db ~copy:bulletin news "show";
+  let reads id = ok (Script.for_the_editor db (require "missing script" (ok (Script.find db id)))) in
+  Alcotest.(check (pair bool bool)) "one at a time, the older one first" (true, false) (reads Draft.draft, reads news);
+  let _asked = write db (fun w ->
+    Radio_store.Script_verdict.ask w presenter { text = "Judge this"; sources = [] } ~at:103.) in
+  Alcotest.(check (pair bool bool)) "the bulletin does not wait for the patch" (false, true)
+    (reads Draft.draft, reads news)
+
+(* The presenter's script goes back to its place in front of a bulletin that
+   the editor was already invited to read. *)
+let news_behind_a_question db =
+  let module Verdict = Radio_store.Script_verdict in
+  let presenter = write db (fun w ->
+    Script.add w ~id:Draft.draft ~channel:"main" ~author:"rin" ~programme:"show" ~context:[]
+      (Draft.presenter ()) ~at:100.) in
+  let asked = write db (fun w -> Verdict.ask w presenter (Radio_verdict_cases.question presenter) ~at:100.) in
+  let _asked, presenter = Radio_verdict_cases.settle db asked (`Assoc [ "status", `String "outcome_unknown" ]) in
+  let id = String.make 64 'b' in
+  let notice = Draft.submit ~id db ~author:"newsroom" bulletin in
+  let again = write db (fun w ->
+    Verdict.ask_again w presenter (Radio_verdict_cases.question presenter) ~at:103.) in
+  let news () = require "missing script" (ok (Script.find db id)) in
+  Draft.check_delivery db "the invitation still counts" notice (Some (id, 1));
+  Alcotest.(check bool) "and opens the bulletin" true (ok (Script.may_be_opened db (news ())));
+  let decided = write db (fun w ->
+    Script.decide w id ~revision:1 (Script.Accepts { feedback = None }) ~by:"editor"
+      ~event:(Draft.event notice) ~at:104.) in
+  Alcotest.(check bool) "the editor accepts it" true (Script.Laws.to_record decided.script);
+  Alcotest.(check bool) "it is recorded after the presenter" false (ok (Script.at_the_head db (news ())));
+  let _asked, presenter = Radio_verdict_cases.settle db again (Radio_verdict_cases.answer "approve") in
+  Alcotest.(check bool) "whose answer came last" true (Script.Laws.to_record presenter.script)
+
+let cancel_news_before_both db =
+  let _notice = Draft.submit db ~author:"rin" bulletin in
+  let presenter = String.make 64 'a' and news = String.make 64 'b' in
+  add db presenter "show";
+  let asked = require "missing script" (ok (Script.find db presenter)) in
+  let _asked = write db (fun w ->
+    Radio_store.Script_verdict.ask w asked { text = "Judge this"; sources = [] } ~at:103.) in
+  add db ~copy:bulletin news "show";
+  let retired = ref [] in
+  let retire _ (kept : Script.kept) _ = retired := kept.script.sc_id :: !retired; Ok () in
+  let _page = accepted (invoke ~usable:(Fun.const (Ok true)) ~retire db (cancel 1)) in
+  Alcotest.(check (list string)) "the presenter in front has written" [presenter] !retired;
+  no_invitation db presenter;
+  Draft.check_delivery db "the editor gets the bulletin behind it" (next db) (Some (news, 1))
 
 let out_of_slot db =
   let notice = Draft.submit db ~author:"rin" (Draft.presenter ()) in

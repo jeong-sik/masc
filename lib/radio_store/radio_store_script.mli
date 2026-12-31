@@ -74,12 +74,17 @@ val to_record : Radio_store_database.t -> channel:string -> (kept list, string) 
 (** Those that an editor has accepted and that have no sound yet. *)
 
 val at_the_head : Radio_store_database.t -> kept -> (bool, string) result
-(** First script in line of the programme, including a rewrite. One that nobody
-    could judge has no place in the line, so its author may take it up at any
-    time. *)
+(** First script in line of the programme, including a rewrite. Recordings go to
+    the queue in this order. One that nobody could judge has no place in it. *)
 
 val for_the_editor : Radio_store_database.t -> kept -> (bool, string) result
-(** Whether an editor may read it now. *)
+(** Whether an editor may read it now. What a patch was asked about is not for
+    the editor, and nobody waits for it there. *)
+
+val may_be_opened : Radio_store_database.t -> kept -> (bool, string) result
+(** Whether a notice about it can be opened and acted on now. A presenter's
+    script that came back does not wait for the ones before it. The others wait
+    for their place with the editor. *)
 
 val latest_words : Radio_store_database.t -> channel:string -> author:string -> (kept option, string) result
 (** A presenter's first outstanding script, or else the last one they wrote. *)
@@ -254,6 +259,9 @@ val unanswered : Radio_store_database.writing -> kept -> (kept, string) result
 val asked_again : Radio_store_database.writing -> kept -> (kept, string) result
 (** The same words wait for a judgment again. Refused when somebody judged
     them. *)
+
+val recall_notices : Radio_store_database.writing -> kept -> at:float -> (unit, string) result
+(** Nobody needs what was said about this script and has not left yet. *)
 
 val dropped_question : string
 (** The end of a question to a patch whose script was given up. *)

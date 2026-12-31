@@ -38,23 +38,31 @@ type desk = {
 
 let stale () = Command.refused "stale_script" "The revision or invitation changed. Read radio_scripts again."
 
-(* An author's withdrawal can uncover another speaker's turn. Only
-   the head of the very same programme can receive a new invitation. *)
+(* An author's withdrawal can uncover another speaker's turn. A presenter's
+   script was asked about when it was filed. Of the others the first of the
+   very same programme can receive a new invitation, also from behind a
+   presenter's script. *)
 let advance writer ~installation ~station (desk : desk) ~at (former : Script.kept) =
   let db = Database.reading writer in
   let* pending = Script.in_line db ~channel:former.channel ~programme:former.script.sc_programme () in
-  match pending with
-  | [] -> Ok ()
-  | next :: _ ->
+  let invited next =
     let* first = Script.for_the_editor db next in
-    if not first || Option.is_some next.version.event then Ok ()
+    if not first || Option.is_some next.version.event then Ok false
     else
       let* valid = desk.inputs.usable next in
-      if not valid then Ok ()
+      if not valid then Ok false
       else
-        let* (_ : string) = Script.invite_first writer ~installation ~station
+        let+ (_ : string) = Script.invite_first writer ~installation ~station
             ~current:desk.current_settings next ~at in
-        desk.retire writer next pending
+        true in
+  let* invitation = match List.find_opt (fun kept -> not (Script.is_presenters kept)) pending with
+    | None -> Ok false
+    | Some next -> invited next in
+  match pending with
+  | [] -> Ok ()
+  | front :: _ ->
+    let* its_turn = if Script.is_presenters front then desk.inputs.usable front else Ok invitation in
+    if its_turn then desk.retire writer front pending else Ok ()
 
 let cancel writer ~installation ~station ~at ~mark_effect desk (kept : Script.kept) =
   mark_effect ();

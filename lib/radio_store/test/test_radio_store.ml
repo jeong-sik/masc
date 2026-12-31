@@ -879,7 +879,8 @@ let () =
                            station "a citation belongs to one authorised revision" test_script_citation ];
       "returned scripts", [
         station "refuse a retired source but report a broken read" Radio_revision_cases.guest_reply;
-        station "only the author can retry and the editor can recover an unread revision" Radio_revision_cases.resubmit;
+        station "only the author can revise, and the patch is asked about the new words" Radio_revision_cases.resubmit;
+        station "the later of two scripts comes back first" Radio_revision_cases.returned_first;
         station "reselection replaces the recording and editorial choices" Radio_revision_cases.reselect;
         station "revising an introduction preserves the listener's song" Radio_revision_cases.requested ];
       "presenter submissions", [
@@ -887,9 +888,15 @@ let () =
           let original = using state Radio_submission_cases.first in
           using state (Radio_submission_cases.reconnect original));
         station "changed attribution and private notes do not duplicate the copy" Radio_submission_cases.recredited;
-        station "an introduction sent back for edits must be revised" Radio_submission_cases.returned ];
+        station "an introduction sent back for edits must be revised" Radio_submission_cases.returned;
+        station "words that nobody judged are asked about again" Radio_submission_cases.unjudged_words;
+        station "and so is an introduction for a listener" Radio_submission_cases.unjudged_song ];
       "author actions", [
         station "withdrawal and the next invitation commit together" Radio_author_cases.cancel_and_advance;
+        station "the next presenter was asked about already" Radio_author_cases.cancel_before_a_presenter;
+        station "a bulletin does not wait for a script that a patch judges" Radio_author_cases.news_beside_a_question;
+        station "the editor judges a bulletin behind an open question" Radio_author_cases.news_behind_a_question;
+        station "withdrawn news uncovers the next bulletin behind a presenter" Radio_author_cases.cancel_news_before_both;
         station "a past programme cannot invite its next writer" Radio_author_cases.out_of_slot;
         station "a receipt for another channel cannot reissue this script" Radio_author_cases.unrelated_delivery;
         station "only the latest finished delivery can be replaced" Radio_author_cases.redispatch ];
@@ -901,6 +908,7 @@ let () =
         station "a cited source is part of the question" Radio_verdict_cases.sourced;
         station "a script decided while its question was open" Radio_verdict_cases.overtaken;
         station "a script that is given up" Radio_verdict_cases.withdrawn;
+        station "an approved script is recorded and queued" Radio_release_cases.from_a_patch;
         case "a worker that starts again asks in the same words" (fun ~state ~file:_ ->
           let asked = using state Radio_verdict_cases.before_the_restart in
           using state (Radio_verdict_cases.after_the_restart asked)) ];
@@ -952,7 +960,7 @@ let () =
           using state (Radio_studio_cases.withdraw answer));
         station "a wire copy must still be published and unchanged" Radio_release_cases.wire;
         station "one private source and one receipt per spoken proposal" Radio_citation_cases.submit;
-        station "an editor can request a source for the same words" (Radio_citation_cases.amend ~previous:None);
+        station "a returned script can get a source for the same words" (Radio_citation_cases.amend ~previous:None);
         station "a correction leaves the earlier source with its version"
           (Radio_citation_cases.amend ~previous:(Some "Eight daily"));
         station "a guest invitation cannot take a private source" Radio_citation_cases.invitation;

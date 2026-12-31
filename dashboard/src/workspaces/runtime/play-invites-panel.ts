@@ -5,7 +5,6 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { isEpochCurrent } from '../../core/auth'
 import { useUnnamedReads } from '../../core/followed-reads'
 import { apiGet, apiMutate } from '../../core/transport'
-import { inputStyle } from './addon-instance-detail'
 import { decodeInvites, decodeIssuedInvite, decodeRevokedInvite, type Invite, type IssuedInvite } from './play-wire'
 
 const INVITES_PATH = '/api/v1/play/invites'
@@ -161,9 +160,9 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
         </div>
         <form style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)', alignItems: 'center' }}
           onSubmit=${(event: { preventDefault(): void }) => { event.preventDefault(); void issue() }}>
-          <input aria-label="초대할 사람 이름" placeholder="이름" value=${name} maxLength=${INVITE_NAME_MAX} style=${inputStyle}
+          <input aria-label="초대할 사람 이름" className="ap-input" placeholder="이름" value=${name} maxLength=${INVITE_NAME_MAX}
             onChange=${(event: { currentTarget: HTMLInputElement }) => setName(event.currentTarget.value)} />
-          <input aria-label="유효 시간(시간)" type="number" min=${1} step=${1} value=${hours} style=${{ ...inputStyle, width: '6em' }}
+          <input aria-label="유효 시간(시간)" className="ap-input" type="number" min=${1} step=${1} value=${hours} style=${{ width: '6em' }}
             onChange=${(event: { currentTarget: HTMLInputElement }) => setHours(event.currentTarget.value)} />
           <span style=${{ fontSize: 'var(--fs-12)' }}>시간</span>
           <button type="submit" className="btn-ghost" disabled=${busy || name.trim() === ''}>초대 링크 만들기</button>
@@ -174,7 +173,7 @@ export function PlayInvitesPanel({ epoch }: { epoch: number }) {
               ${issued.name} 님 초대 링크입니다. 이 링크는 지금 한 번만 보입니다.
             </div>
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-              <input aria-label="초대 링크" readOnly value=${issued.link} style=${{ ...inputStyle, flex: 1, minWidth: 0 }}
+              <input aria-label="초대 링크" className="ap-input" readOnly value=${issued.link} style=${{ flex: 1, minWidth: 0 }}
                 onFocus=${(event: { currentTarget: HTMLInputElement }) => event.currentTarget.select()} />
               <button type="button" className="btn-ghost" onClick=${() => { void copy(issued.link) }}>복사</button>
             </div>

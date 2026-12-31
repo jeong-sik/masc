@@ -3,6 +3,7 @@
 
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import * as observer from '../../core/observer'
 import { html } from '../../lib/html'
@@ -137,26 +138,32 @@ describe('the Add-on questions read', () => {
       return jsonRes({})
     }) as typeof fetch
     // Longer than the tab's 350 ms refresh wait.
-    const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 500)) })
+    const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(WORK_READ_COALESCE_MS + 50) })
 
-    render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    await vi.waitFor(() => expect(asksReads).toBeGreaterThan(0))
-    await settle()
-    const asksBefore = asksReads
-    const rackBefore = rackReads
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      await settle()
+      expect(asksReads).toBeGreaterThan(0)
+      const asksBefore = asksReads
+      const rackBefore = rackReads
 
-    notice('gate_queue')
-    await settle()
-    expect(asksReads).toBe(asksBefore)
+      act(() => { notice('gate_queue') })
+      await settle()
+      expect(asksReads).toBe(asksBefore)
 
-    // What the server sends for one change to the questions
-    // (server_dashboard_observation_broadcast.ml, Gate Installation_asks).
-    notice('installation_asks')
-    notice('gate_tool_events')
-    await vi.waitFor(() => expect(asksReads).toBe(asksBefore + 1))
-    await settle()
-    expect(asksReads).toBe(asksBefore + 1)
-    expect(rackReads).toBe(rackBefore)
+      // What the server sends for one change to the questions
+      // (server_dashboard_observation_broadcast.ml, Gate Installation_asks).
+      act(() => {
+        notice('installation_asks')
+        notice('gate_tool_events')
+      })
+      await settle()
+      expect(asksReads).toBe(asksBefore + 1)
+      expect(rackReads).toBe(rackBefore)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('supports / focus, rack filtering, Escape clear, and IME-safe KeyJ/KeyK module stepping', async () => {

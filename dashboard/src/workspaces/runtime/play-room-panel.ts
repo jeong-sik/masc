@@ -5,7 +5,6 @@ import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverR
 import { apiGet, apiMutate } from '../../core/transport'
 import { formatTimeHms } from '../../lib/format-time'
 import { isImeComposing } from '../../lib/keyboard'
-import { inputStyle } from './addon-instance-detail'
 import {
   decodeRoomPage, isPlayRoomChange, mergeMessages, roomIdentifier, ROOM_TEXT_MAX_BYTES,
   type PlayMachine, type RoomMember, type RoomMessage, type RoomPage,
@@ -81,10 +80,31 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
   const pending = useRef<{ readonly id: string; readonly text: string; readonly machine: PlayMachine } | null>(null)
   const list = useRef<HTMLOListElement>(null)
   const pinned = useRef(true)
+  const mountedRef = useRef(true)
+  const sendingRef = useRef(false)
+  const readingOlderRef = useRef(false)
+  const readOlderAbortRef = useRef<AbortController | null>(null)
+  const prevEpochRef = useRef(epoch)
   // The effect below owns the one-at-a-time read; the retry button asks it for one.
   const readAgain = useRef<() => void>(() => {})
 
   useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      readOlderAbortRef.current?.abort()
+      readOlderAbortRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    if (prevEpochRef.current !== epoch) {
+      prevEpochRef.current = epoch
+      readingOlderRef.current = false
+      sendingRef.current = false
+      setReadingOlder(false)
+      setSending(false)
+    }
     let disposed = false
     let inFlight: AbortController | null = null
     let again = false
@@ -99,7 +119,7 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
       inFlight = controller
       const result = await apiGet<unknown>(ROOM_PATH, { signal: controller.signal })
       inFlight = null
-      if (disposed || !isEpochCurrent(epoch)) return
+      if (disposed || !mountedRef.current || !isEpochCurrent(epoch)) return
       if (!result.ok) {
         if (result.error.kind !== 'aborted') {
           setRoom(held => withFailedRead(held, result.error.message))
@@ -123,6 +143,10 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
     return () => {
       disposed = true
       inFlight?.abort()
+      readOlderAbortRef.current?.abort()
+      readOlderAbortRef.current = null
+      readingOlderRef.current = false
+      sendingRef.current = false
       unsubscribeFrames()
       unsubscribeReconnect()
       unsubscribeResync()
@@ -130,27 +154,40 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
   }, [epoch])
 
   const readOlder = async () => {
-    if (room.kind !== 'read' || room.messages.length === 0 || readingOlder) return
+    if (room.kind !== 'read' || room.messages.length === 0 || readingOlderRef.current || readingOlder) return
     const { generation } = room
     const oldest = room.messages[0]!.id
+    const controller = new AbortController()
+    readOlderAbortRef.current = controller
+    readingOlderRef.current = true
     setReadingOlder(true)
-    const result = await apiGet<unknown>(ROOM_PATH + '?before=' + oldest)
-    setReadingOlder(false)
-    if (!isEpochCurrent(epoch)) return
-    const page = result.ok ? decodeRoomPage(result.value) : null
-    if (page === null) {
-      setStatus('이전 대화를 읽지 못했습니다.' + (result.ok ? '' : ' ' + result.error.message))
-      return
+    try {
+      const result = await apiGet<unknown>(ROOM_PATH + '?before=' + oldest, { signal: controller.signal })
+      if (!mountedRef.current || controller.signal.aborted || !isEpochCurrent(epoch)) return
+      const page = result.ok ? decodeRoomPage(result.value) : null
+      if (page === null) {
+        if (!result.ok && (result.error.kind === 'aborted' || result.error.kind === 'epoch_stale')) return
+        setStatus('이전 대화를 읽지 못했습니다.' + (result.ok ? '' : ' ' + result.error.message))
+        return
+      }
+      // A page asked for before the held messages were replaced belongs to them, not to these.
+      setRoom(held => held.kind === 'read' && held.generation === generation && held.messages[0]?.id === oldest
+        ? { ...held, messages: mergeMessages(page.messages, held.messages), olderAvailable: page.hasMore }
+        : held)
+    } finally {
+      if (readOlderAbortRef.current === controller) {
+        readOlderAbortRef.current = null
+      }
+      if (isEpochCurrent(epoch)) {
+        readingOlderRef.current = false
+        if (mountedRef.current) setReadingOlder(false)
+      }
     }
-    // A page asked for before the held messages were replaced belongs to them, not to these.
-    setRoom(held => held.kind === 'read' && held.generation === generation && held.messages[0]?.id === oldest
-      ? { ...held, messages: mergeMessages(page.messages, held.messages), olderAvailable: page.hasMore }
-      : held)
   }
 
   const send = async () => {
     const text = draft
-    if (sending || text.trim() === '') return
+    if (sendingRef.current || sending || text.trim() === '') return
     if (encoder.encode(text).length > ROOM_TEXT_MAX_BYTES) {
       setStatus('한 번에 ' + ROOM_TEXT_MAX_BYTES + '바이트까지 보낼 수 있습니다.')
       return
@@ -158,27 +195,34 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
     const retry = pending.current?.text === text ? pending.current : null
     const sent = retry ?? { id: roomIdentifier('say'), text, machine }
     pending.current = sent
+    sendingRef.current = true
     setSending(true)
     setStatus('보내는 중…')
-    const result = await apiMutate<unknown>('POST', ROOM_PATH, {
-      action: 'say', client_id: clientId, machine: sent.machine, message_id: sent.id, text,
-    })
-    setSending(false)
-    if (!isEpochCurrent(epoch)) return
-    if (!result.ok) {
-      // The server refused this message as sent; another try needs a new id.
-      const refused = result.error.status !== null && result.error.status >= 400 && result.error.status < 500
-      if (refused) pending.current = null
-      setStatus('보내지 못했습니다: ' + result.error.message
-        + (refused ? '' : ' 같은 글을 다시 보내도 한 번만 올라갑니다.'))
-      return
+    try {
+      const result = await apiMutate<unknown>('POST', ROOM_PATH, {
+        action: 'say', client_id: clientId, machine: sent.machine, message_id: sent.id, text,
+      })
+      if (!mountedRef.current || !isEpochCurrent(epoch)) return
+      if (!result.ok) {
+        // The server refused this message as sent; another try needs a new id.
+        const refused = result.error.status !== null && result.error.status >= 400 && result.error.status < 500
+        if (refused) pending.current = null
+        setStatus('보내지 못했습니다: ' + result.error.message
+          + (refused ? '' : ' 같은 글을 다시 보내도 한 번만 올라갑니다.'))
+        return
+      }
+      pending.current = null
+      pinned.current = true
+      setDraft(current => current === text ? '' : current)
+      setStatus('')
+      const page = decodeRoomPage(result.value)
+      if (page !== null) setRoom(held => withLatest(held, page))
+    } finally {
+      if (isEpochCurrent(epoch)) {
+        sendingRef.current = false
+        if (mountedRef.current) setSending(false)
+      }
     }
-    pending.current = null
-    pinned.current = true
-    setDraft(current => current === text ? '' : current)
-    setStatus('')
-    const page = decodeRoomPage(result.value)
-    if (page !== null) setRoom(held => withLatest(held, page))
   }
 
   // Keep the newest message in sight when one arrives, unless the person scrolled up to read.
@@ -243,7 +287,7 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
             </ol>
           `}
       `}
-      <textarea aria-label=${label + ' 대화 입력'} rows=${2} value=${draft} style=${inputStyle}
+      <textarea aria-label=${label + ' 대화 입력'} rows=${2} value=${draft} className="ap-input"
         placeholder="함께 보는 사람에게 말합니다. Enter로 보내고 Shift+Enter로 줄을 바꿉니다."
         onChange=${(event: { currentTarget: HTMLTextAreaElement }) => setDraft(event.currentTarget.value)}
         onKeyDown=${(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {

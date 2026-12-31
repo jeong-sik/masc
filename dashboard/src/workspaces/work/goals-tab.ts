@@ -493,8 +493,25 @@ export function GoalsTab(props: GoalsTabProps) {
   const goalWrite = useOneWrite<GoalAction | 'measure'>()
   const [otherAction, setOtherAction] = useState<string | null>(null)
   const actionBusy = goalWrite.running ?? otherAction
+  const actionBusyRef = useRef(false)
+  const mountedRef = useRef(true)
+  const prevEpochRef = useRef(epoch)
   const [actionFeedback, setActionFeedback] = useState<{ kind: 'err' | 'warn'; message: string } | null>(null)
   const [confirmFailure, setConfirmFailure] = useState<{ readonly goalId: string; readonly reason: string } | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (prevEpochRef.current === epoch) return
+    prevEpochRef.current = epoch
+    actionBusyRef.current = false
+    setOtherAction(null)
+  }, [epoch])
 
   // Verification verdict state
   const [verdictReasonByReq, setVerdictReasonByReq] = useState<Record<string, string>>({})
@@ -586,7 +603,7 @@ export function GoalsTab(props: GoalsTabProps) {
   }
 
   const handleGoalWrite = (goal: GoalItem, input: ProofRequest | PhaseRequest | MeasurementRequest) => {
-    if (!canWriteWorkspaceContent(authSession.peek()) || !isEpochCurrent(epoch) || !goalsCurrent || actionBusy !== null) return
+    if (!canWriteWorkspaceContent(authSession.peek()) || !isEpochCurrent(epoch) || !goalsCurrent || actionBusy !== null || actionBusyRef.current) return
     void goalWrite.run(input.action, async wanted => {
       setActionFeedback(null)
       const wsRes = await readWorkspacePrecondition()
@@ -675,34 +692,52 @@ export function GoalsTab(props: GoalsTabProps) {
     verdict: 'approve' | 'reject',
   ) => {
     if (!canManageWorkspaceContent(authSession.peek())) return
-    if (!isEpochCurrent(epoch) || !goalsCurrent || !verificationsCurrent || actionBusy !== null
+    const targetGoal = selectedGoal
+    const startEpoch = epoch
+    if (!isEpochCurrent(startEpoch) || !goalsCurrent || !verificationsCurrent
+        || actionBusy !== null || actionBusyRef.current || goalWrite.inFlight()
         || resourceCache.peek(goalListKey) !== goalsRecorded
         || resourceCache.peek(verificationListKey) !== verificationObservation
-        || selectedGoalRef.current !== selectedGoal?.id) return
+        || targetGoal === null || selectedGoalRef.current !== targetGoal.id) return
     const reason = (verdictReasonByReq[req.requestId] ?? '').trim()
     if (verdict === 'reject' && !reason) {
       setActionFeedback({ kind: 'err', message: '반려(reject) 시 사유를 반드시 입력해야 합니다.' })
       return
     }
+    actionBusyRef.current = true
     setOtherAction(`verif:${req.requestId}`)
     setActionFeedback(null)
-    const res = await submitVerdict(req.taskId, req.requestId, verdict, reason)
-    if (!isEpochCurrent(epoch)) return
-    setOtherAction(null)
+    let res: Awaited<ReturnType<typeof submitVerdict>>
+    try {
+      res = await submitVerdict(req.taskId, req.requestId, verdict, reason)
+    } finally {
+      if (isEpochCurrent(startEpoch)) {
+        actionBusyRef.current = false
+        if (mountedRef.current) setOtherAction(null)
+      }
+    }
+    if (!isEpochCurrent(startEpoch)) return
+    const isHere = mountedRef.current && selectedGoalRef.current === targetGoal.id
     if (!res.ok) {
       const { message, reread } = taskWriteFailure('검증 판정', res.error)
-      setActionFeedback({ kind: 'err', message })
+      if (isHere) {
+        setActionFeedback({ kind: 'err', message })
+      }
+      pushShellToast(`${targetGoal.title} · ${message}`, 'error')
       if (reread) {
         resourceCache.invalidateTopic('verification')
-        void loadData('manual')
+        if (mountedRef.current) void loadData('manual')
       }
       return
     }
-    setActionFeedback(null)
+    if (mountedRef.current) {
+      setVerdictReasonByReq(({ [req.requestId]: _done, ...rest }) => rest)
+      if (isHere) setActionFeedback(null)
+    }
     pushShellToast(`검증 ${req.requestId} (${req.taskId}) ${verdict === 'approve' ? '승인' : '반려'} 완료`, 'success')
     rereadHitlAfterDecision(['verification'])
     resourceCache.invalidateTopic('verification')
-    void loadData('manual')
+    if (mountedRef.current) void loadData('manual')
   }
 
   // Strictly scope verifications to the selected goal's linked tasks (zero cross-goal fallback!)

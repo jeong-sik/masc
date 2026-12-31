@@ -122,6 +122,8 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
       || (repo.local_path?.toLowerCase().includes(needle) ?? false))
   }, [repos, query])
   const selectedRepo = repos.find((repo) => repo.id === selectedRepoId) ?? firstByName(repos)
+  const scanningRef = useRef(false)
+  const removingRef = useRef(false)
   const syncingRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
@@ -215,8 +217,9 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
   }
 
   const handleScan = async () => {
-    if (!canAdminRepos(authSession.peek()) || scanning) return
+    if (!canAdminRepos(authSession.peek()) || scanningRef.current || scanning) return
     const startEpoch = currentSessionEpoch()
+    scanningRef.current = true
     setScanning(true)
     try {
       const registered = await discoverRepositories()
@@ -233,13 +236,15 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
       void loadRepos('manual')
       pushShellToast('저장소 검색과 등록 결과를 확인하지 못했습니다. 목록을 확인하세요.', 'error')
     } finally {
+      scanningRef.current = false
       if (mountedRef.current) setScanning(false)
     }
   }
 
   const handleRemove = async (repo: InfraRepository) => {
-    if (!canAdminRepos(authSession.peek()) || removingId !== null) return
+    if (!canAdminRepos(authSession.peek()) || removingRef.current || removingId !== null) return
     const startEpoch = currentSessionEpoch()
+    removingRef.current = true
     setRemovingId(repo.id)
     try {
       await removeRepository(repo.id)
@@ -260,6 +265,7 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
       void loadRepos('manual')
       pushShellToast('등록 해제 결과를 확인하지 못했습니다. 목록을 확인하세요.', 'error')
     } finally {
+      removingRef.current = false
       if (mountedRef.current) setRemovingId(null)
     }
   }

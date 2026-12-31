@@ -210,4 +210,39 @@ describe('PatchbayGroupChecks', () => {
     expect(container.textContent).toContain(GROUP_CHECKS_TEXT.unavailable)
     expect(container.textContent).not.toContain(GROUP_CHECKS_TEXT.noRuns)
   })
+
+  it('blocks same-tick double-click on stop and ignores settlement after unmount', async () => {
+    let settle!: (res: Result<CancelCheckRunOutcome, ApiError>) => void
+    const cancel = vi.fn((_runId: string) => new Promise<Result<CancelCheckRunOutcome, ApiError>>((resolve) => {
+      settle = resolve
+    }))
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const view = render(h(PatchbayGroupChecks, {
+      groupTitle: 'Page desk',
+      checks: [READY],
+      runs: listing([run('live', { kind: 'running', stopRequestedBy: null })]),
+      nowSec: NOW,
+      cancel,
+    }), { container })
+
+    try {
+      const stopBtn = container.querySelector<HTMLButtonElement>('[data-testid="pb-group-check-run-stop-live"]')!
+      // Two synchronous clicks in the same tick must fire cancel only once
+      act(() => {
+        stopBtn.click()
+        stopBtn.click()
+      })
+      expect(cancel).toHaveBeenCalledTimes(1)
+
+      // Unmount while cancel is pending -> settling produces zero post-unmount state writes / errors
+      view.unmount()
+      await act(async () => {
+        settle(ok('stop_requested'))
+        await Promise.resolve()
+      })
+      expect(errorSpy).not.toHaveBeenCalled()
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
 })

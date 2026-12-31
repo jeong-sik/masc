@@ -1249,12 +1249,21 @@ describe('workspaces/work', () => {
     const goalsNotice = { type: 'workspace_dataset_changed', dataset: 'goals' }
     const verificationNotice = { type: 'workspace_dataset_changed', dataset: 'verification_requests' }
 
-    async function notify(...notices: object[]) {
-      const delivered = new Promise<void>(resolve => {
-        const off = subscribeObserverFrames(() => { off(); resolve() })
+    async function flushMicrotasks(rounds = 8) {
+      await act(async () => {
+        for (let i = 0; i < rounds; i++) await Promise.resolve()
       })
-      events.enqueue(new TextEncoder().encode(notices.map(notice => `data: ${JSON.stringify(notice)}\n\n`).join('')))
-      await delivered
+    }
+
+    async function notify(...notices: object[]) {
+      await act(async () => {
+        const delivered = new Promise<void>(resolve => {
+          const off = subscribeObserverFrames(() => { off(); resolve() })
+        })
+        events.enqueue(new TextEncoder().encode(notices.map(notice => `data: ${JSON.stringify(notice)}\n\n`).join('')))
+        await delivered
+        for (let i = 0; i < 4; i++) await Promise.resolve()
+      })
     }
 
     function mount() {
@@ -1267,6 +1276,7 @@ describe('workspaces/work', () => {
       await connect()
       mount()
       releaseMount()
+      await flushMicrotasks()
       await vi.waitFor(() => expect(container.textContent).toContain('Goal revision 1'))
       await vi.waitFor(() => expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'value' }))
     }
@@ -1275,18 +1285,25 @@ describe('workspaces/work', () => {
       'observes changes during the first read: %s', async (visit) => {
         if (visit !== 'fresh connection') await connect()
         mount()
-        if (visit === 'fresh connection') await connect()
+        if (visit === 'fresh connection') await act(async () => { await connect() })
         else await notify(verificationNotice)
         if (visit === 'leave before refresh') {
           render(null, { container })
           await notify(verificationNotice)
-          releaseMount()
-          stopObserverStream()
-          await observer
-          await vi.runOnlyPendingTimersAsync()
+          await act(async () => {
+            releaseMount()
+            stopObserverStream()
+            await observer
+            await vi.runOnlyPendingTimersAsync()
+          })
           expect(reads).toEqual({ goals: 1, verification: 1 })
         } else {
           releaseMount()
+          await flushMicrotasks()
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(WORK_READ_COALESCE_MS)
+          })
+          await flushMicrotasks()
           await vi.waitFor(() => expect(container.textContent).toContain('Goal revision 2'))
           expect(reads).toEqual({ goals: 2, verification: 2 })
           expect(resourceCache.peek('work:goals:list')).toMatchObject({ kind: 'value', stale: false })
@@ -1304,7 +1321,10 @@ describe('workspaces/work', () => {
       await notify(goalsNotice)
       await notify(goalsNotice)
       expect(reads).toEqual({ goals: 2, verification: 2 })
-      await vi.runOnlyPendingTimersAsync()
+      await act(async () => {
+        await vi.runOnlyPendingTimersAsync()
+      })
+      await flushMicrotasks()
       await vi.waitFor(() => expect(container.textContent).toContain('Goal revision 3'))
       expect(reads).toEqual({ goals: 3, verification: 2 })
     })
@@ -1313,8 +1333,11 @@ describe('workspaces/work', () => {
       await openGoals()
       verificationStatus = 404
       await notify(verificationNotice, verificationNotice)
+      await flushMicrotasks()
       await vi.waitFor(() => expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'absent' }))
-      await vi.runOnlyPendingTimersAsync()
+      await act(async () => {
+        await vi.runOnlyPendingTimersAsync()
+      })
       expect(reads).toEqual({ goals: 2, verification: 2 })
     })
 
@@ -1322,13 +1345,18 @@ describe('workspaces/work', () => {
       await openGoals()
       nextGoalReply = new Promise<void>(resolve => { releaseUpdate = resolve })
       await notify(goalsNotice)
-      await vi.advanceTimersByTimeAsync(400)
+      await act(async () => { await vi.advanceTimersByTimeAsync(400) })
       await notify(goalsNotice)
-      await vi.advanceTimersByTimeAsync(200)
+      await act(async () => { await vi.advanceTimersByTimeAsync(200) })
       expect(reads.goals).toBe(2)
       releaseUpdate!()
+      await flushMicrotasks()
       await vi.waitFor(() => expect(container.textContent).toContain('Goal revision 2'))
       expect(resourceCache.peek('work:goals:list')).toMatchObject({ kind: 'value', stale: true })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(WORK_READ_COALESCE_MS)
+      })
+      await flushMicrotasks()
       await vi.waitFor(() => {
         expect(container.textContent).toContain('Goal revision 3')
         expect(resourceCache.peek('work:goals:list')).toMatchObject({ kind: 'value', stale: false })
@@ -2117,27 +2145,30 @@ describe('workspaces/work', () => {
       return jsonResponse({ goals: [] })
     })
     // Longer than the Inbox's 450 ms refresh queue.
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 600))
+    const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(WORK_READ_COALESCE_MS + 150) })
 
     try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-      await vi.waitFor(() => expect(gateReads).toBeGreaterThan(0))
       await settle()
+      expect(gateReads).toBeGreaterThan(0)
       const before = gateReads
 
-      notice('tool_approval_waits', ['keeper', 'reviewer'])
+      act(() => { notice('tool_approval_waits', ['keeper', 'reviewer']) })
       await settle()
       expect(gateReads).toBe(before)
 
       // What the server sends for one approval audit input
       // (server_dashboard_observation_broadcast.ml, Keeper_approval_audit).
-      notice('gate_queue', ['workspace'])
-      notice('gate_tool_events', ['workspace'])
-      notice('telemetry', ['workspace'])
-      await vi.waitFor(() => expect(gateReads).toBe(before + 1))
+      act(() => {
+        notice('gate_queue', ['workspace'])
+        notice('gate_tool_events', ['workspace'])
+        notice('telemetry', ['workspace'])
+      })
       await settle()
       expect(gateReads).toBe(before + 1)
     } finally {
+      vi.useRealTimers()
       spy.mockRestore()
     }
   })
@@ -2334,28 +2365,34 @@ describe('workspaces/work', () => {
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       return jsonResponse({ goals: [] })
     })
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 600))
+    const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(WORK_READ_COALESCE_MS + 150) })
     const open = () => render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const close = () => render(null, { container })
 
-    open()
-    await vi.waitFor(() => expect(gateReads).toBeGreaterThan(0))
-    await settle()
-    close()
-    const before = gateReads
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      open()
+      await settle()
+      expect(gateReads).toBeGreaterThan(0)
+      close()
+      const before = gateReads
 
-    // Opened again inside the list's 8 s TTL, the Inbox draws what it read.
-    open()
-    await settle()
-    expect(gateReads).toBe(before)
-    close()
+      // Opened again inside the list's 8 s TTL, the Inbox draws what it read.
+      open()
+      await settle()
+      expect(gateReads).toBe(before)
+      close()
 
-    // Another operator changes a Gate mode. `observer.ts` marks the answers filed under the names a frame
-    // carries stale before any screen hears it.
-    const data = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'gate_policy', scope: 'workspace' }
-    resourceCache.invalidateTopics(observerModule.extractObserverTopics({ id: null, event: 'message', data, raw: JSON.stringify(data) }))
-    open()
-    await vi.waitFor(() => expect(gateReads).toBe(before + 1))
+      // Another operator changes a Gate mode. `observer.ts` marks the answers filed under the names a frame
+      // carries stale before any screen hears it.
+      const data = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'gate_policy', scope: 'workspace' }
+      resourceCache.invalidateTopics(observerModule.extractObserverTopics({ id: null, event: 'message', data, raw: JSON.stringify(data) }))
+      open()
+      await settle()
+      expect(gateReads).toBe(before + 1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('restores the selected Channel Gate approval when returning from a linked Inbox Ask', async () => {
@@ -6854,5 +6891,116 @@ describe('workspaces/work', () => {
     })
     expect(getClaimBtn().disabled).toBe(false)
     expect(transitionCalls).toBe(1)
+  })
+
+  it('GoalsTab handleVerificationVerdict blocks same-tick double-submit, reports Goal A failure via toast without clobbering Goal B, clears reason on success, and keeps epoch-scoped toast/invalidation on unmount', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const goals = [
+      gqlGoal({
+        id: 'goal-a',
+        title: 'Goal Alpha',
+        phase: 'EXECUTING',
+        priority: 1,
+        linkedTasks: [
+          { taskId: 'task-a', title: 'Task A', priority: 1, lifecycle: { __typename: 'TaskAwaitingVerification', assigneeName: 'sangsu' } },
+        ],
+      }),
+      gqlGoal({
+        id: 'goal-b',
+        title: 'Goal Beta',
+        phase: 'EXECUTING',
+        priority: 2,
+        linkedTasks: [
+          { taskId: 'task-b', title: 'Task B', priority: 1, lifecycle: { __typename: 'TaskAwaitingVerification', assigneeName: 'sangsu' } },
+        ],
+      }),
+    ]
+    const verifications = [
+      gqlVerificationRequest({ requestId: 'vr-a', taskId: 'task-a', taskTitle: 'Task A', submittedBy: 'sangsu' }),
+      gqlVerificationRequest({ requestId: 'vr-b', taskId: 'task-b', taskTitle: 'Task B', submittedBy: 'sangsu' }),
+    ]
+    const verdictResolvers: Array<(res: Response) => void> = []
+    const verdictPayloads: Record<string, unknown>[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/verification/verdict' && init?.method === 'POST') {
+        verdictPayloads.push(JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>)
+        return new Promise<Response>((resolve) => { verdictResolvers.push(resolve) })
+      }
+      if (isGoalsVerificationRead(url, init)) return gqlVerificationRequests({ requests: verifications })
+      if (isPublishedArtifactsRead(url, init)) return gqlPublishedArtifacts()
+      if (url.startsWith('/graphql')) return gqlGoals(goals)
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" entityId="goal-a" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    const approveButton = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
+      .find((b) => b.textContent?.trim() === '검증 승인')
+    const rejectButton = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
+      .find((b) => b.textContent?.trim() === '검증 반려')
+
+    await vi.waitFor(() => {
+      expect(approveButton()).toBeTruthy()
+      expect(container.querySelector('input[aria-label="검증 vr-a 반려 사유"]')).not.toBeNull()
+    })
+
+    // 1. Two synchronous clicks in one tick must issue exactly 1 POST /api/v1/verification/verdict
+    const btnA = approveButton()!
+    act(() => {
+      btnA.click()
+      btnA.click()
+    })
+    await vi.waitFor(() => expect(verdictResolvers).toHaveLength(1))
+    expect(verdictPayloads).toHaveLength(1)
+    expect(verdictPayloads[0]).toMatchObject({ task_id: 'task-a', verification_id: 'vr-a', verdict: 'approve' })
+
+    // 2. Switch Goal A -> Goal B while verdict A is pending, then fail A -> Goal B shows no inline banner, while Goal A failure toast surfaces
+    const goalBRow = [...container.querySelectorAll<HTMLButtonElement>('.md-master .wk-row-btn')]
+      .find((b) => b.textContent?.includes('Goal Beta'))!
+    fireEvent.click(goalBRow)
+    await vi.waitFor(() => {
+      expect(container.querySelector('input[aria-label="검증 vr-b 반려 사유"]')).not.toBeNull()
+    })
+
+    await act(async () => {
+      verdictResolvers[0]!(jsonResponse({ ok: false, error: 'verdict failed for goal-a' }, 500))
+      await Promise.resolve()
+    })
+    await flushUi()
+    expect(container.querySelector('.md-detail .wk-notice--err')).toBeNull()
+    expect(shellToasts.value.some((t) => t.tone === 'error' && t.message.includes('Goal Alpha'))).toBe(true)
+
+    // 3. Succeeding verdict on Goal B clears its verdict reason input
+    const reasonInputB = container.querySelector<HTMLInputElement>('input[aria-label="검증 vr-b 반려 사유"]')!
+    fireEvent.input(reasonInputB, { target: { value: 'missing proof artifacts' } })
+    expect(reasonInputB.value).toBe('missing proof artifacts')
+
+    fireEvent.click(rejectButton()!)
+    await vi.waitFor(() => expect(verdictResolvers).toHaveLength(2))
+    await act(async () => {
+      verdictResolvers[1]!(jsonResponse({ ok: true, task_id: 'task-b', verification_id: 'vr-b', verdict: 'reject', noop: false }))
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => {
+      const updatedInput = container.querySelector<HTMLInputElement>('input[aria-label="검증 vr-b 반려 사유"]')!
+      expect(updatedInput.value).toBe('')
+    })
+
+    // 4. Unmounting GoalsTab within the same epoch while verdict is pending still pushes completion toast & invalidates verification cache
+    await vi.waitFor(() => expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'value', stale: false }))
+    resetShellStateForTests()
+    fireEvent.click(approveButton()!)
+    await vi.waitFor(() => expect(verdictResolvers).toHaveLength(3))
+    render(null, { container })
+    await act(async () => {
+      verdictResolvers[2]!(jsonResponse({ ok: true, task_id: 'task-b', verification_id: 'vr-b', verdict: 'approve', noop: false }))
+      await Promise.resolve()
+    })
+    await flushUi()
+    expect(shellToasts.value.some((t) => t.tone === 'success' && t.message.includes('vr-b'))).toBe(true)
+    expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'value', stale: true })
   })
 })

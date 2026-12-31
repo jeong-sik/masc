@@ -251,22 +251,33 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   }, [tab, keeperName])
 
   const traceSeqRef = useRef(0)
+  const rawTraceSeqRef = useRef(0)
+  const rawTraceAbortRef = useRef<AbortController | null>(null)
   const contextSeqRef = useRef(0)
   const exactTurnSeqRef = useRef(0)
   const turnArtifactSeqRef = useRef(0)
   const memorySeqRef = useRef(0)
   const mountedRef = useRef(true)
+  const tabRef = useRef<DebugCompanionTab>(tab)
   const activeKeeperRef = useRef(keeperName)
   const selectedTurnRefRef = useRef(selectedTurnRef)
+  tabRef.current = tab
   activeKeeperRef.current = keeperName
   selectedTurnRefRef.current = selectedTurnRef
+
+  const cancelRawTrace = useCallback(() => {
+    rawTraceSeqRef.current += 1
+    rawTraceAbortRef.current?.abort()
+    rawTraceAbortRef.current = null
+  }, [])
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      cancelRawTrace()
     }
-  }, [])
+  }, [cancelRawTrace])
 
   const prevKeeperRef = useRef(keeperName)
   useEffect(() => {
@@ -274,6 +285,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     prevKeeperRef.current = keeperName
     contextAction.current += 1
     traceSeqRef.current += 1
+    cancelRawTrace()
     contextSeqRef.current += 1
     turnArtifactSeqRef.current += 1
     memorySeqRef.current += 1
@@ -295,7 +307,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     setMemFacts(null)
     setMemJournal(null)
     setMemError(null)
-  }, [keeperName])
+  }, [keeperName, cancelRawTrace])
 
   const session = authSession.value
   const canReadTurns = canAccessKeeperChat(ownership, session)
@@ -485,9 +497,11 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
         }
       }
     } else {
+      tabRef.current = targetTab
+      if (targetTab !== 'trace') cancelRawTrace()
       setTab(targetTab)
     }
-  }, [props.focusTurn, tab, turns, promptIndex?.length, canTokenReadDebug, canAdminDebug, loadContext, handleSelectTurn])
+  }, [props.focusTurn, tab, turns, promptIndex?.length, canTokenReadDebug, canAdminDebug, loadContext, handleSelectTurn, cancelRawTrace])
 
   const loadMemory = useCallback(async () => {
     const cur = authSession.peek()
@@ -522,6 +536,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     }
     if (!canAdminDebug) {
       traceSeqRef.current += 1
+      cancelRawTrace()
       contextSeqRef.current += 1
       turnArtifactSeqRef.current += 1
       memorySeqRef.current += 1
@@ -536,13 +551,16 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
       setMemJournal(null)
       setMemError(null)
     }
-    if (tab !== 'trace') traceSeqRef.current += 1
+    if (tab !== 'trace') {
+      traceSeqRef.current += 1
+      cancelRawTrace()
+    }
     if (tab !== 'context') contextSeqRef.current += 1
     if (!canTokenReadDebug && !canAdminDebug) return
     if (tab === 'trace' && (canTokenReadDebug || canAdminDebug)) void loadTrace()
     else if (tab === 'context' && (canTokenReadDebug || canAdminDebug)) void loadContext()
     else if (tab === 'memory' && canAdminDebug) void loadMemory()
-  }, [tab, canTokenReadDebug, canAdminDebug, loadTrace, loadContext, loadMemory])
+  }, [tab, canTokenReadDebug, canAdminDebug, loadTrace, loadContext, loadMemory, cancelRawTrace])
 
   const turnRecords = useMemo(
     () => (turns ? turns.entries.map((e) => e.record) : []),
@@ -605,12 +623,27 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
 
   const handleOpenRawTrace = async (file: string) => {
     const cur = authSession.peek()
-    if (!canAccessKeeperPrivateContent(ownership, cur)) return
+    if (!canAccessKeeperPrivateContent(ownership, cur) || tabRef.current !== 'trace') return
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
+    cancelRawTrace()
+    const seq = rawTraceSeqRef.current
+    const controller = new AbortController()
+    rawTraceAbortRef.current = controller
     setTraceError(null)
-    const res = await fetchKeeperRawTracePageApi(targetKeeper, file, 30)
-    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
+    const res = await fetchKeeperRawTracePageApi(targetKeeper, file, 30, controller.signal)
+    if (
+      !mountedRef.current
+      || controller.signal.aborted
+      || seq !== rawTraceSeqRef.current
+      || tabRef.current !== 'trace'
+      || activeKeeperRef.current !== targetKeeper
+      || !isEpochCurrent(startEpoch)
+      || !canAccessKeeperPrivateContent(ownership, authSession.peek())
+    ) return
+    if (rawTraceAbortRef.current === controller) {
+      rawTraceAbortRef.current = null
+    }
     if (!res.ok) {
       if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
         setTraceError(`Raw Trace 읽기 실패 (${file}): ${res.error.message}`)
@@ -687,7 +720,11 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
             type="button"
             ...${debugTabs.tab(id)}
             className="kp-companion-tab"
-            onClick=${() => setTab(id)}
+            onClick=${() => {
+              tabRef.current = id
+              if (id !== 'trace') cancelRawTrace()
+              setTab(id)
+            }}
           >
             ${label}
           </button>

@@ -329,6 +329,10 @@ let classify entry =
   | Workspace_pool_disabled -> no_reference name
   (* A server starts beside this file only when it holds no setting. *)
   | Runtime_params -> no_reference name
+  (* A receipt keeps the digest of what was asked, and how it ended. *)
+  | Runtime_sample_receipts -> no_reference name
+  (* The ledger of provider calls keeps digests of requests and keys. *)
+  | Provider_dispatch | Provider_dispatch_witness -> no_reference name
   (* Copies a person saved from the TUI. *)
   | Exports -> no_reference name
 ;;

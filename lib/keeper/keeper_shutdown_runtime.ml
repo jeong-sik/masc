@@ -54,9 +54,9 @@ let operation_requires_fence (operation : Keeper_shutdown_types.t) =
 (* Where a replayable [Blocked] operation stands among its Keeper's durable
    operations. Only the newest operation of a Keeper may replay: an older one
    describes a Keeper that a later operation already acted on. The store keeps
-   that later record until the older one is closed
-   ([Keeper_shutdown_store.delete_terminal]), so the order in which a Keeper's
-   operations are recovered does not change the answer. Two operations
+   that later record, or one created at the same instant, until the older one is
+   closed ([Keeper_shutdown_store.delete_terminal]), so the order in which a
+   Keeper's operations are recovered does not change the answer. Two operations
    for one Keeper never both hold the boot fence, because a replay owner has no
    sibling that holds it. *)
 type replay_standing =

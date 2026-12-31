@@ -1092,16 +1092,24 @@ let scan_keeper_dir ~inventory_locked ~config ~keeper_name =
     | exn -> Error (Io_error (Printexc.to_string exn))))
 ;;
 
-(* A settled record that is newer than a [Blocked] sibling boot recovery would
-   replay is the only evidence that the sibling was overtaken. Removing it
-   first makes the sibling its Keeper's newest operation, and the next replay
-   applies a stop the operator already moved past. *)
-let overtakes_replayable_sibling operation inventory =
-  List.exists
-    (function
-      | Operation sibling ->
-        Option.is_some (boot_replay sibling) && created_after operation sibling
-      | Corrupt_record _ -> false)
+(* A settled record is what keeps a [Blocked] sibling from replaying when it is
+   newer than the sibling, or when their order is unknown because both were
+   created in the same second. Without it the sibling becomes its Keeper's
+   newest operation, and the next replay applies a stop the operator already
+   moved past. An unreadable sibling may be such a stop, so it is an error
+   rather than an absent one. *)
+let holds_back_replayable_sibling operation inventory =
+  List.fold_left
+    (fun holds_back entry ->
+       let* holds_back = holds_back in
+       match entry with
+       | Operation sibling ->
+         Ok
+           (holds_back
+            || (Option.is_some (boot_replay sibling)
+                && not (created_after sibling operation)))
+       | Corrupt_record corrupt -> Error corrupt.error)
+    (Ok false)
     inventory
 ;;
 
@@ -1124,10 +1132,13 @@ let delete_terminal ~config ~keeper_name ~operation_id =
                load_path_unlocked ~operation_path ~keeper_name ~operation_id
              with
              | Error error -> Error error
+             | Ok operation when not (reclaimable_terminal_phase operation) ->
+               Ok Terminal_retained
              | Ok operation ->
-               if reclaimable_terminal_phase operation
-                  && not (overtakes_replayable_sibling operation inventory)
-               then (
+               let* holds_back = holds_back_replayable_sibling operation inventory in
+               if holds_back
+               then Ok Terminal_retained
+               else (
                  match
                    Keeper_fs.remove_file_durable
                      ~ownership_root:config.Workspace.base_path
@@ -1137,8 +1148,7 @@ let delete_terminal ~config ~keeper_name ~operation_id =
                  | Error error ->
                    Error
                      (Io_error
-                        (Keeper_fs.durable_remove_error_to_string error)))
-               else Ok Terminal_retained)
+                        (Keeper_fs.durable_remove_error_to_string error))))
        in
        (match outcome with
         | Ok Terminal_deleted -> ignore (try_rmdir_empty_owner_dir keeper_dir)

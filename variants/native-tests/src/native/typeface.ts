@@ -39,7 +39,7 @@ export const faceKey = (type: Type): string => `${setKey(type)}|${type.drawnFor 
 
 interface Room { readonly above: number; readonly below: number }
 /** The room over and under the baseline that a font asks for, in em. None for one that does not say it. */
-function roomOf({ bytes, tables }: Font): Room | undefined {
+export function roomOf({ bytes, tables }: Font): Room | undefined {
   const hhea = tables.get('hhea'), head = tables.get('head')
   if (hhea === undefined || head === undefined) return undefined
   const em = bytes.readUInt16BE(head + 18)

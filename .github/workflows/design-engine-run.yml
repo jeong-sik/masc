@@ -24,9 +24,11 @@ jobs:
       max-parallel: 4
       matrix:
         include:
+          - { os: ubuntu-24.04, what: rn-large }
+          - { os: ubuntu-24.04, what: compose-large }
+          - { os: ubuntu-24.04, what: flutter-large }
           - { os: ubuntu-24.04, what: native-tests }
-          - { os: ubuntu-24.04, what: rn-pages }
-          - { os: ubuntu-24.04, what: native-before }
+          - { os: ubuntu-24.04, what: native-tests-5 }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

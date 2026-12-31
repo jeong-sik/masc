@@ -1119,7 +1119,8 @@ module Page () = struct
      it is counted without any. *)
   let telling () =
     let from, length = !chosen in
-    let breaks = List.length (String.split_on_char '\n' (String.sub !text from length)) - 1 in
+    let chosen_text = String.sub !text from length in
+    let breaks = List.length (String.split_on_char '\n' chosen_text) - 1 in
     let told, length = if !is_rich then !text ^ "\n", length - breaks else !text, length in
     let parts = if !is_rich && !text <> "" then [ label !text place ] else [] in
     let note = if !has_arrived then [ label "Delivered" (at 1_100. 600. 100. 20.) ] else [] in
@@ -1128,7 +1129,7 @@ module Page () = struct
       scrolled_as_told := scrolled;
       List.iter (fun (name, value) -> set draft name value)
         [ "AXValue", Text told; "AXNumberOfCharacters", Number (Float.of_int (String.length told));
-          "AXSelectedTextRange", Span (from, length) ];
+          "AXSelectedTextRange", Span (from, length); "AXSelectedText", Text chosen_text ];
       set send "AXEnabled" (Flag is_ready);
       has_now draft parts;
       has_now page (!bar @ draft :: send :: note @ !others);
@@ -1239,6 +1240,24 @@ module Page () = struct
     set window "AXChildren" (elements []);
     Mac.after seconds (fun () -> has_now window [ page ])
 
+  (* Its fields say, too, that they take a text as a whole. Its input method answers for one key after the other, and
+     for a line break later than for the letters behind it. *)
+  let is_of_safari ?(seconds_for_a_key = 0.) () =
+    chat.itself.takes <- [];
+    List.iter (fun it ->
+        it.has <- List.remove_assoc "ChromeAXNodeId" it.has;
+        set it "_AXPrimaryScreenHeight" (Number 1_080.)) [ page; draft; send ];
+    let takes = !Mac.on_key and answered = ref 0. in
+    Mac.on_key := (fun ~code ~text held ->
+        answered := Float.max !answered !Mac.time +. seconds_for_a_key;
+        let later = if code = Keys.line_break.code then 0.2 else 0. in
+        Mac.after (!answered +. later -. !Mac.time) (fun () -> takes ~code ~text held));
+    (* The app names the field a moment later. *)
+    let keeps = Option.get draft.keeps in
+    draft.keeps <- Some (fun name value ->
+        if name = "AXFocused" then set draft name value;
+        keeps name value)
+
   let look () = look 3
   let run ?front steps = run ?front ~window:(Some 3) steps
   let draft_in told = on (number_of told "text area \"Draft\"")
@@ -1288,6 +1307,49 @@ let a_plain_field_of_a_page_ends_with_the_text () =
       went_well ran;
       no_doubt ran;
       check string "it holds the text" "Rye" !P.heard) [ "Slow bread"; "" ]
+
+let safari_gets_every_line_in_its_turn () =
+  List.iter (fun (before, text) ->
+      let module P = Page () in
+      P.is_of_safari ();
+      P.has ~rich:true before;
+      let draft = P.draft_in (P.look ()) and began = !P.Mac.time in
+      let ran = P.run [ step "fill" [ draft; "text", `String text ] ] in
+      went_well ran;
+      no_doubt ran;
+      check string "the lines stand as they were given" text !P.heard;
+      check bool "and nobody waits for what does not come" true (!P.Mac.time -. began < 4.))
+    [ "Rye", "Rye\n귀리\n\nSpelt"; "Slow bread", "\n귀리\nSpelt" ]
+
+(* The first line takes longer than the page is waited for when nothing moves. *)
+let lines_are_typed_beside_what_is_there () =
+  let module P = Page () in
+  P.is_of_safari ~seconds_for_a_key:0.06 ();
+  P.has ~rich:true " and bread";
+  let text = "Rye that has slept in the cold\n귀리\nSpelt" in
+  let ran = P.run [ click [ P.draft_in (P.look ()) ]; write text ] in
+  went_well ran;
+  no_doubt ran;
+  P.Mac.sleep 1.;
+  check string "the lines stand before the rest" (text ^ " and bread") !P.heard
+
+let a_page_may_change_a_line () =
+  let module P = Page () in
+  P.is_of_safari ();
+  P.has ~rich:true "";
+  P.writes := (function "-" -> "" | letter -> letter);
+  went_well (P.run [ click [ P.draft_in (P.look ()) ]; write "- Rye\n- 귀리\n- Spelt" ]);
+  P.Mac.sleep 1.;
+  check string "the others keep their places" " Rye\n 귀리\n Spelt" !P.heard
+
+let a_field_that_shows_nothing_is_waited_for_once () =
+  let module P = Page () in
+  P.is_of_safari ();
+  P.has ~rich:true "";
+  P.Mac.on_key := (fun ~code:_ ~text:_ _ -> ());
+  let draft = P.draft_in (P.look ()) and began = !P.Mac.time in
+  went_well (P.run [ click [ draft ]; write "Rye\n귀리\nOat\nSpelt\nBarley" ]);
+  check bool "not with every line" true (!P.Mac.time -. began < 4.)
 
 let a_page_finds_out_what_lies_on_top () =
   let module P = Page () in
@@ -2222,6 +2284,10 @@ let () =
       case "a plain field of a page ends with the text" a_plain_field_of_a_page_ends_with_the_text;
       case "what a page at rest does not do is said" what_a_page_at_rest_does_not_do_is_said;
       case "a page at rest is told of as it is now" a_page_at_rest_is_told_of_as_it_is_now;
+      case "Safari gets every line in its turn" safari_gets_every_line_in_its_turn;
+      case "lines are typed beside what is there" lines_are_typed_beside_what_is_there;
+      case "a page may change a line" a_page_may_change_a_line;
+      case "a field that shows nothing is waited for once" a_field_that_shows_nothing_is_waited_for_once;
       case "a page finds out what lies on top" a_page_finds_out_what_lies_on_top;
       case "a covered page that goes on scrolls" a_covered_page_that_goes_on_scrolls;
       case "a page with nothing in view has come" a_page_with_nothing_in_view_has_come;

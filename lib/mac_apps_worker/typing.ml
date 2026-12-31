@@ -5,29 +5,32 @@ let between_keys = 0.003
 
 (* A page takes a text a moment after it has said so. What is taken for lost goes in a second time. *)
 let longest_for_a_text_to_show = 3.
+let longest_for_a_line_to_show = 1.
 
 (* What a reader sees as one letter goes into one key, however many characters make it up. *)
 let letters text = List.rev (Uuseg_string.fold_utf_8 `Grapheme_cluster (fun letters letter -> letter :: letters) [] text)
 
 let has_a_key_of_its_own letter = Char.code letter < 0x20
 
+type stroke = Press of Keys.t | Break of { behind : int }  (* so many letters of its line *)
+
 (* What a person presses for it. Where people chat, Enter alone sends the message. *)
-let keys_for text ~in_lines =
-  let lines = List.map letters (String.split_on_char '\n' text) in
-  let typed = List.map Keys.typed in
-  if List.exists (List.exists (String.exists has_a_key_of_its_own)) lines then None
-  else match lines with
-    | [] -> Some []
-    | [ line ] -> Some (typed line)
-    | first :: more when in_lines ->
-      Some (typed first @ List.concat_map (fun line -> Keys.line_break :: typed line) more)
-    | _ :: _ -> None
+let strokes_for text ~in_lines =
+  let typed line = List.map (fun letter -> Press (Keys.typed letter)) (letters line) in
+  let rec by_line = function
+    | [] -> []
+    | [ line ] -> typed line
+    | line :: more -> let keys = typed line in keys @ (Break { behind = List.length keys } :: by_line more) in
+  match String.split_on_char '\n' text with
+  | lines when List.exists (String.exists has_a_key_of_its_own) lines -> None
+  | _ :: _ :: _ when not in_lines -> None
+  | lines -> Some (by_line lines)
 
 (* A page has a line break of its own behind the last line of a rich text, and letters that nobody sees in an empty one. *)
 let is_the_text wanted now = Words.same_text wanted now || Words.same_text (wanted ^ "\n") now
 let invisible = [ "\n"; "\u{200B}"; "\u{FEFF}" ]
-let is_blank text =
-  String.equal "" (List.fold_left (fun text it -> String_util.replace_substring ~needle:it ~by:"" text) text invisible)
+let how_many text = List.length (List.filter (fun letter -> not (List.mem letter invisible)) (letters text))
+let is_blank text = how_many text = 0
 
 let unsure = "the app stopped answering while it took the text: look at what it holds"
 
@@ -52,6 +55,12 @@ module Make (Mac : S) = struct
     | Some element when Tree_of.belongs element ~window:run.window ->
       Ok { window = Aim_of.own_window element ~otherwise:window; field = Some element; doubt }
     | Some _ -> Error "another window of the app has the keyboard: click in this one, where the keys are to go"
+
+  (* How a text goes in depends on the field, and the app can say a moment later than the field that it is the one. *)
+  let keyboard_for_a_text run =
+    let says_which () = Option.is_some (Aim_of.focused run) in
+    let (_ : bool) = Aim_of.until run ~most:Hand.longest_for_the_caret says_which in
+    keyboard run
 
   let key_that_writes keys text ~with_command =
     let find written = List.find_index (fun key -> String.equal (written key) text) keys in
@@ -103,8 +112,10 @@ module Make (Mac : S) = struct
        | (Some _ | None), _ -> None)
     | Ok _ | Error _ -> None
 
-  (* Chromium says that it takes one, and does nothing with it. *)
-  let takes_a_text element = Mac.may_write element "AXSelectedText" && not (Pages_of.is_of_chromium element)
+  (* Chromium says that it takes one, and does nothing with it. So does WebKit:
+     https://github.com/WebKit/WebKit/blob/safari-7626-branch/Source/WebCore/accessibility/AccessibilityObject.h#L575 *)
+  let takes_a_text element =
+    Mac.may_write element "AXSelectedText" && not (Pages_of.is_of_chromium element || Pages_of.is_of_webkit element)
 
   (* Any text that goes in moves the caret. Other apps, too, say that they take one and leave everything as it is. *)
   let insert run element text =
@@ -131,33 +142,80 @@ module Make (Mac : S) = struct
          Ok (if Option.is_some now || Aim_of.has_the_keyboard run caret.field then None
              else Some Doubt.Caret_unsaid))
 
-  let type_all (run : Aim_of.t) window keys =
+  let value element = match Mac.read element [ "AXValue" ] with Ok [ value ] -> value | Ok _ | Error _ -> Nothing
+
+  let held element = match value element with
+    | Text now -> Some now
+    | Number now -> Some (Tree.number now)
+    | Nothing | Unread | Flag _ | Element _ | Many _ | Place _ | Extent _ | Span _ -> None
+
+  let holds element text = Option.fold (held element) ~none:false ~some:(is_the_text text)
+  let holds_nothing element = Option.fold (held element) ~none:false ~some:is_blank
+
+  (* What is selected makes way for what is typed. *)
+  let letters_that_stay element = match Mac.read element [ "AXValue"; "AXSelectedText" ] with
+    | Ok [ value; selected ] ->
+      let count value = Option.fold (Value.text value) ~none:0 ~some:how_many in
+      count value - count selected
+    | Ok _ | Error _ -> 0
+
+  (* The page goes on with a long text after its last key. *)
+  let rec gets_there run element ~most ~left is_there =
+    let before = held element in
+    let has_moved () = is_there () || held element <> before in
+    if left > 0 && Aim_of.shows run element ~most has_moved && not (is_there ()) then
+      gets_there run element ~most ~left:(left - 1) is_there
+
+  (* While an input method is on, Safari gives a key to its page when the method has answered for it. For a line break
+     that takes longer than for the letters behind it, and they come first then. A page can make something else of a
+     line, as of "- " where a list begins, so every line is counted for itself. *)
+  let in_its_turn run element =
+    let there = ref (letters_that_stay element) and shows_breaks = ref true in
+    fun ~behind press ->
+      if !shows_breaks then
+        gets_there run element ~most:longest_for_a_line_to_show ~left:behind (fun () ->
+            letters_that_stay element = !there + behind);
+      let before = held element in
+      let+ () = press () in
+      let is_in () = held element <> before in
+      shows_breaks := !shows_breaks && Aim_of.shows run element ~most:longest_for_a_line_to_show is_in;
+      there := letters_that_stay element
+
+  let at_once ~behind:_ press = press ()
+
+  (* Chromium asks the input method itself, and takes the next key when it has the answer. *)
+  let breaks_in run element = if Pages_of.is_of_webkit element then in_its_turn run element else at_once
+
+  let type_all (run : Aim_of.t) window ~break strokes =
     let layout = Mac.keyboard () in
-    one_by_one keys ~what:"letters" (fun key ->
+    one_by_one strokes ~what:"letters" (fun stroke ->
         let* () = run.in_time () in
         let* () = Aim_of.still_in_front run in
-        tap run window layout key)
+        match stroke with
+        | Press key -> tap run window layout key
+        | Break { behind } -> break ~behind (fun () -> tap run window layout Keys.line_break))
 
   let text run text =
     let* unsaid = find_the_caret run in
-    let* { window; field; doubt } = keyboard run in
+    let* { window; field; doubt } = keyboard_for_a_text run in
     let at = Option.bind field (fun field -> Result.to_option (Tree_of.alone field)) in
     let into = Option.fold at ~none:"" ~some:(fun (item : Mac.element Tree.item) -> " into " ^ Words.called item.told) in
     let typed = Printf.sprintf "typed %d letters%s" (List.length (letters text)) into in
     let outcome = Option.bind at (Aim_of.landing run) in
-    let at_once field = if takes_a_text field then insert run field text else Did_not_take in
-    match Option.fold field ~none:Did_not_take ~some:at_once with
+    let as_a_whole field = if takes_a_text field then insert run field text else Did_not_take in
+    match Option.fold field ~none:Did_not_take ~some:as_a_whole with
     | Took doubt -> Ok { Aim.said = typed; doubt; outcome }
     | Broke_off why -> Error why
     | Did_not_take ->
       let in_lines = Option.fold at ~none:false ~some:(fun (item : Mac.element Tree.item) ->
           item.role = Tree.text_area && Tree_of.is_in_a_page item.element) in
-      (match keys_for text ~in_lines with
+      (match strokes_for text ~in_lines with
        | None ->
          Error "what has the keyboard takes keys and no whole text, and a line break or a tab is a key of its own there: \
                 type the parts and press Enter or Tab between them"
-       | Some keys ->
-         let+ () = type_all run window keys in
+       | Some strokes ->
+         let break = Option.fold field ~none:at_once ~some:(breaks_in run) in
+         let+ () = type_all run window strokes ~break in
          { Aim.said = typed ^ ", key by key"; doubt = (if Option.is_some doubt then doubt else unsaid); outcome })
 
   let key run (key : Keys.t) ~called ~times =
@@ -182,16 +240,6 @@ module Make (Mac : S) = struct
       doubt = (if Option.is_some !doubted then !doubted else unsaid); outcome = None }
 
   (* -- A field as a whole. -- *)
-
-  let value element = match Mac.read element [ "AXValue" ] with Ok [ value ] -> value | Ok _ | Error _ -> Nothing
-
-  let held element = match value element with
-    | Text now -> Some now
-    | Number now -> Some (Tree.number now)
-    | Nothing | Unread | Flag _ | Element _ | Many _ | Place _ | Extent _ | Span _ -> None
-
-  let holds element text = Option.fold (held element) ~none:false ~some:(is_the_text text)
-  let holds_nothing element = Option.fold (held element) ~none:false ~some:is_blank
 
   (* What goes in shows a moment later. An app can make something else of it, as when an amount gets its commas. *)
   let writing run element wanted write =
@@ -231,30 +279,26 @@ module Make (Mac : S) = struct
       writing run element text (fun () -> insert run element text)
     else Did_not_take
 
-  (* The page goes on with a long text after its last key. *)
-  let rec wait_for_all run element text ~left =
-    let before = held element in
-    let has_moved () = holds element text || held element <> before in
-    if left > 0 && Aim_of.shows run element ~most:longest_for_a_text_to_show has_moved && not (holds element text) then
-      wait_for_all run element text ~left:(left - 1)
-
   (* The same with keys. *)
   let by_hand run (item : Mac.element Tree.item) text =
     let element = item.element in
     let has_the_keyboard () = Aim_of.has_the_keyboard run element in
     let comes () = Aim_of.shows run element ~most:longest_for_a_text_to_show has_the_keyboard in
-    match keys_for text ~in_lines:(item.role = Tree.text_area) with
-    | Some keys when comes () ->
+    match strokes_for text ~in_lines:(item.role = Tree.text_area) with
+    | Some strokes when comes () ->
       let is_empty = holds_nothing element in
-      (match keyboard run with
+      (match keyboard_for_a_text run with
        | Error _ -> Did_not_take
-       | Ok _ when is_empty && keys = [] -> Took None
+       | Ok _ when is_empty && List.is_empty strokes -> Took None
        | Ok _ when not (is_empty || select_all run element) -> Did_not_take
        | Ok { window; field = _; doubt = _ } ->
-         let keys = if keys = [] then [ Keys.backspace ] else keys in
-         match type_all run window keys with
+         let strokes = if List.is_empty strokes then [ Press Keys.backspace ] else strokes in
+         match type_all run window strokes ~break:(breaks_in run element) with
          | Error why -> Broke_off why
-         | Ok () -> wait_for_all run element text ~left:(List.length keys); Took None)
+         | Ok () ->
+           let is_all_there () = holds element text in
+           gets_there run element ~most:longest_for_a_text_to_show ~left:(List.length strokes) is_all_there;
+           Took None)
     | Some _ | None -> Did_not_take
 
   (* What stands in a rich text are elements of their own. An empty one looks like a plain field. *)

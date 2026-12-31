@@ -21,6 +21,9 @@ let for_chrome = "AXEnhancedUserInterface"
 (* Chromium has it on everything of its own, in a page and around it. *)
 let its_number = "ChromeAXNodeId"
 
+(* WebKit has it on everything in a page, and no other browser does. *)
+let height_of_its_screen = "_AXPrimaryScreenHeight"
+
 (* Both begin two seconds after they were asked last, and then have to go through the page. *)
 let longest = 5.
 
@@ -39,6 +42,7 @@ module Make (Mac : S) = struct
   module Tree_of = Tree.Make (Mac)
 
   let is_of_chromium element = Option.is_some (Value.only Value.text (Mac.read element [ its_number ]))
+  let is_of_webkit element = Option.is_some (Value.only Value.number (Mac.read element [ height_of_its_screen ]))
 
   let what_is_in_the_windows app =
     let inside name element = match Mac.read element [ name ] with

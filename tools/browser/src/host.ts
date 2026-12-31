@@ -222,9 +222,9 @@ export class Host {
 
   /** The pages of all spaces are tabs of one window. Chrome puts a new tab into the window that was used last, and the name of its space brings it to the others (signs.ts). */
   async #open(space: Space, url: string): Promise<Tab> {
-    // One after the other, or the first two would each open a window.
     const create = () => this.#protocol.send('Target.createTarget', { url, background: true, ...(this.#tabs.size === 0 ? { newWindow: true } : {}) })
-    const { targetId } = await (this.#opening = this.#opening.then(create, create))
+    // While there is no window, one after the other, or the first two would each open one.
+    const { targetId } = await (this.#tabs.size > 0 ? create() : this.#opening = this.#opening.then(create, create))
     // The browser tells of a new tab before it answers.
     const tab = this.#tabs.get(String(targetId))
     if (tab === undefined) throw new SdkError('the new tab closed before it could be used', 'EGO_WEB_CONTENTS_UNAVAILABLE')

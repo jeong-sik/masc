@@ -4,8 +4,8 @@ module C = Browser_capabilities
 open Result.Syntax
 
 (* A stale connection can disappear before the host resolves it or before
-   its worker checks it. In either case, observe the intended Space again.
-   A tab id from a previous connection does not identify a tab on a new one. *)
+   its worker checks it. In either case the Space is connected again by its
+   name. Its numbers are the same ones when it is the same Space. *)
 let selection_message = function
   | Host.Unconfirmed_client _ ->
       "The requested connection could not be confirmed. No browser command was dispatched. \
@@ -14,8 +14,9 @@ let selection_message = function
       let detail = Browser_lane.selection_error_message error in
       match error with
       | Browser_lane.Selected_client_disconnected _ ->
-          detail ^ ". Use BrowserTabs with mode=connections to locate the intended browser and Space. \
-                    List its tabs again with the observed clientId before acting."
+          detail ^ ". A Keeper's own Space connects again when BrowserTabs is called without clientId, and any other \
+                    Space when open_space is called with its name. A Space that is still there keeps its clientId \
+                    and the tabId of each managed tab. If the answer has another clientId, list its tabs before acting."
       | No_live_client ->
           detail ^ ". Use BrowserTabs with mode=connections to check which browsers are connected."
       | Ambiguous_clients _ ->

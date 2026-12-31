@@ -322,7 +322,8 @@ module Make (Mac : S) = struct
            gets_there run element ~most:longest_for_a_text_to_show ~left:(List.length strokes) is_all_there;
            (* The letters that are still on their way would come in behind a value. *)
            (match run.in_time () with
-            | Error why when not (is_all_there ()) -> Broke_off why
+            | Error why when not (is_all_there ()) ->
+              Broke_off (why ^ ". Some of the text can be there: look at what it holds")
             | Ok () | Error _ -> Took None))
     | Some _ | None -> Did_not_take
 

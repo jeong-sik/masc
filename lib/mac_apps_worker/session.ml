@@ -166,6 +166,13 @@ module Make (Mac : S) = struct
         && Clock.until clock ~every:Aim.moment ~most:longest_to_be_listed (fun () -> is_listed window) in
       ()
 
+  (* A step can open another one there, and then its app works in that. *)
+  let keep_it_listed run (window : window) =
+    let is_another_one () = match Windows_of.elements ~pid:window.pid with
+      | Ok (_ :: _ as listed) -> not (List.mem_assoc window.number listed)
+      | Ok [] | Error _ -> false in
+    if not window.on_screen && is_another_one () then get_it_listed run window
+
   (* -- The screen. -- *)
 
   let documents () = List.filter (fun (window : window) -> window.layer = 0) (Mac.windows ~on_screen_only:true)

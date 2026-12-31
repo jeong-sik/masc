@@ -11,8 +11,7 @@ type mine = {
   own : window list;
       (** The one in front of the others is first, and those that are not on the screen are last. *)
   parts : window list;
-      (** Sheets and popovers on the screen. macOS shows each as a window of its own, and its app lists it inside another
-          one. *)
+      (** Sheets and popovers. macOS shows each as a window of its own, and its app lists it inside another one. *)
 }
 
 module Make (Mac : S) : sig
@@ -33,6 +32,9 @@ module Make (Mac : S) : sig
 
   val in_every_space : unit -> window list
   (** And those that come up when somebody goes to another space. *)
+
+  val all_of : int -> window list
+  (** All that this app has open in every space, also what is only a part of a window. *)
 
   val has_arrived : window -> bool
   (** It is on the screen, and so is the space that it is in: what a hand does in it

@@ -119,15 +119,25 @@ An app in another space, such as one that fills the screen, is used there in the
 and the space that shows stays. Less can be known of it:
 
 - macOS lists one window of such an app, the one that the app works in. A run makes the
-  window that it is for that one. A look at another window of the app shows it without its
-  elements, and says so.
+  window that it is for that one, and does so again when a step has opened another. A look
+  at another window of the app shows it without its elements, and says so.
 - macOS asks an app what is at a place only where its window shows. In another space the
   worker goes by the places that the elements of the window have. When something else is at
   the middle of an element, too, nobody says which of them is on top. Then the step fails
-  and names both, and `front` does it.
+  and names both, and `front` does it. It also fails when not all of the window could be
+  read.
+- An app can have a button off there that is on where its window shows. The tool bar of
+  Safari comes on when the app takes itself for the one in front, so the worker tells it that
+  before it takes a button for disabled. A panel for saving keeps its button off as long as
+  it does not show. Then the step fails, and `front` does it.
+- macOS takes no picture there of a window together with what hangs on it, such as a sheet,
+  or the tool bar when the window fills the screen. So the worker takes one of each, and lays
+  them over each other.
 
 With `front` macOS goes to the space of the window. When the run is over, each display shows
-again what it did, and the window that somebody was in has the keyboard.
+again what it did, and the window that somebody was in has the keyboard. macOS goes to a
+space only for a window in it. So a desktop on which none is open does not come back, and
+the space of the run goes on showing.
 
 An app can come to the front by itself, as with an alert, or when a link opens in the
 browser. Then it goes back behind the one that was there. An app that somebody at the Mac

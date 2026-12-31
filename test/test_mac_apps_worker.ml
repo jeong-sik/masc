@@ -389,12 +389,34 @@ let an_app_in_another_space_does_what_it_does_in_front () =
       "in the Dock", (fun _ window -> set window "AXMinimized" (Flag true)), [];
       "with its app hidden", (fun app _ -> set app "AXHidden" (Flag true)), [] ]
 
+(* The tool bar of Safari is off there until its app takes itself for the one in front. A panel for saving has its button
+   off as long as it does not show. *)
+let what_is_off_in_another_space_can_come_on () =
+  let module S = Scene () in
+  let share = S.button "Share" (at 110. 210. 60. 24.) and save = S.button "Save" (at 210. 210. 60. 24.) in
+  let (_ : element) = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ share; save ] in
+  S.Mac.goes_to_another_space 200;
+  let shows () = List.mem 200 (List.map (fun (window : window) -> window.number) (S.Mac.windows ~on_screen_only:true)) in
+  S.Mac.on_sleep := (fun () ->
+      set share "AXEnabled" (Flag S.mail.active);
+      set save "AXEnabled" (Flag (shows ())));
+  S.Mac.sleep 1.;
+  let told = S.look 200 in
+  let press ?front called =
+    S.run ?front ~window:(Some 200) [ click [ on (number_of told ("button \"" ^ called ^ "\"")) ] ] in
+  went_well (press "Share");
+  stops_at 0 (press "Save");
+  check (list string) "only what comes on is pressed" [ "Share" ] !S.pressed;
+  went_well (press ~front:true "Save");
+  check bool "front does the rest" false (List.is_empty (S.pointer ()))
+
 (* The app says that it uses the window there, and nothing of the popover. *)
 let a_popover_in_another_space_is_pressed () =
   let module S = Scene () in
   let inbox = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [] in
   let later = S.button "Later" (at 310. 310. 60. 20.) in
-  add inbox (S.Mac.window S.mail ~number:201 ~listed:false { left = 300.; top = 300.; wide = 150.; high = 90. } [ later ]);
+  let place = { left = 300.; top = 300.; wide = 150.; high = 90. } in
+  add inbox (S.Mac.window S.mail ~number:201 ~role:"AXPopover" place [ later ]);
   List.iter S.Mac.goes_to_another_space [ 200; 201 ];
   let told = S.look 200 in
   let ran = S.run ~window:(Some 200) [ click [ on (number_of told "button \"Later\"") ] ] in
@@ -565,7 +587,7 @@ let somebody_with_a_window_in_each_space_has_the_same_one_again () =
 (* Finder is in front of the bare desktop, and the window that it works in can be in another space. *)
 let somebody_at_the_bare_desktop_stays_there () =
   let module S = Scene () in
-  let (_ : element) = S.Mac.window S.terminal ~number:71 ~layer:(-1) ~listed:false S.frame [] in
+  let (_ : element) = S.Mac.window S.terminal ~number:71 ~layer:(-1) ~role:"AXScrollArea" S.frame [] in
   S.terminal.main <- Some 70;
   S.Mac.goes_to_another_space 70;
   went_well (S.run ~front:true [ click (there (10., 10.)) ]);
@@ -751,8 +773,8 @@ let a_popover_is_in_the_way_only_in_front () =
   let place = at 720. 250. 60. 20. in
   add S.window (S.button ~by_app:false "Save" place);
   let number = number_of (S.look 1) "button \"Save\"" in
-  add S.window (S.Mac.window S.notes ~number:3 ~listed:false { left = 700.; top = 240.; wide = 150.; high = 90. }
-                  [ S.button "Inside" place ]);
+  let there = { left = 700.; top = 240.; wide = 150.; high = 90. } in
+  add S.window (S.Mac.window S.notes ~number:3 ~role:"AXPopover" there [ S.button "Inside" place ]);
   went_well (S.run [ click [ on number ] ]);
   let ways = S.pointer () in
   check (list bool) "the window gets it" [ true; true ]
@@ -783,6 +805,44 @@ let of_two_things_in_one_place_only_front_presses_one () =
       went_well (twice ~front:true "button \"Save\"");
       are_pressed "and the upper one of the two in front" [ { x = 330.; y = 260. }; { x = 170.; y = 260. } ])
     [ "AXButton", [ "AXTitle", Text "Delete" ], []; "AXGroup", [], [ "AXPress" ] ]
+
+(* An app can have more in a window than anybody reads. *)
+let what_lies_over_a_thing_in_another_space_has_to_be_known () =
+  let module S = Scene () in
+  let link = S.button ~by_app:false "Link" (at 300. 250. 60. 20.) in
+  let inbox = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ link ] in
+  S.Mac.goes_to_another_space 200;
+  let press_twice = click [ on (number_of (S.look 200) "button \"Link\"") ] ~more:[ "count", `Int 2 ] in
+  let run ?front () = S.run ?front ~window:(Some 200) [ press_twice ] in
+  S.Mac.reading_takes := 0.001;
+  set inbox "AXChildren" (elements (link :: List.init 20_000 (fun _ -> S.label "Rye" (at 500. 500. 40. 20.))));
+  stops_at 0 (run ());
+  S.nothing_is_sent ();
+  went_well (run ~front:true ());
+  check bool "front does it" false (List.is_empty (S.pointer ()))
+
+(* macOS lists only that one then. *)
+let a_window_in_another_space_is_known_when_another_one_has_opened () =
+  let module S = Scene () in
+  let answer = S.button "Answer" (at 110. 210. 60. 24.) and delete = S.button "Delete" (at 150. 240. 40. 40.) in
+  let save = S.button ~by_app:false "Save" (at 120. 250. 100. 20.) in
+  let link = S.button ~by_app:false "Link" (at 300. 250. 60. 20.) in
+  let (_ : element) = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ answer; delete; save; link ] in
+  S.Mac.goes_to_another_space 200;
+  let opened = ref 200 in
+  answer.does <- [ "AXPress", (fun () ->
+      incr opened;
+      let (_ : element) = S.Mac.window S.mail ~number:!opened ~title:"Re: Rye" S.frame [] in
+      S.Mac.goes_to_another_space !opened;
+      Ok ()) ];
+  let told = S.look 200 in
+  let on_ called = on (number_of told ("button \"" ^ called ^ "\"")) in
+  let after_that step = S.run ~window:(Some 200) [ click [ on_ "Answer" ]; step ] in
+  let press_twice called = click [ on_ called ] ~more:[ "count", `Int 2 ] in
+  stops_at 1 (after_that (press_twice "Save"));
+  S.nothing_is_sent ();
+  went_well (after_that (press_twice "Link"));
+  went_well (after_that (step "waitForText" [ "text", `String "Link" ]))
 
 (* What a list says is "Delete", a text without a name, a box with a mark: the same words for another thing. *)
 let what_stands_for_another_thing_by_now_is_not_pressed () =
@@ -1892,6 +1952,43 @@ let what_opens_in_another_space_is_gone_on_in () =
   went_well (S.run ~window:(Some 201) [ click [ on (number_of ran "button \"Send\"") ] ]);
   check (list string) "what is in it can be used" [ "Send" ] !S.pressed
 
+(* macOS lists neither a sheet nor a popover there, and a sheet can have a title as a window has. *)
+let a_sheet_that_opens_in_another_space_is_a_part_of_its_window () =
+  List.iter (fun title ->
+      let module S = Scene () in
+      let attach = S.button "Attach" (at 110. 210. 60. 24.) and choose = S.button "Choose" (at 310. 310. 60. 20.) in
+      let inbox = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ attach ] in
+      S.Mac.goes_to_another_space 200;
+      attach.does <- [ "AXPress", (fun () ->
+          S.Mac.after 0.5 (fun () ->
+              let place = { left = 300.; top = 300.; wide = 400.; high = 300. } in
+              add inbox (S.Mac.window S.mail ~number:201 ~title ~role:"AXSheet" place [ choose ]);
+              S.Mac.goes_to_another_space 201);
+          Ok ()) ];
+      let number = number_of (S.look 200) "button \"Attach\"" in
+      let ran = S.run ~window:(Some 200) [ click [ on number ]; step "waitForWindow" [] ] in
+      went_well ran;
+      let _, window, _, _ = drawn (last ran.pictures) in
+      check int "the run stays in the window" 200 window;
+      went_well (S.run ~window:(Some 200) [ click [ on (number_of ran "button \"Choose\"") ] ]);
+      check (list string) "and what is in the sheet can be used" [ "Choose" ] !S.pressed) [ ""; "Open" ]
+
+(* A browser has its own name in every title. *)
+let a_title_that_is_there_already_is_waited_for_until_it_changes () =
+  List.iter (fun is_elsewhere ->
+      let module S = Scene () in
+      let next = S.button "Next" (at 110. 210. 60. 24.) in
+      let (_ : element) = S.Mac.window S.mail ~number:200 ~title:"Rye - Mail" S.frame [ next ] in
+      if is_elsewhere then S.Mac.goes_to_another_space 200;
+      let comes_after = 5. in
+      next.does <- [ "AXPress", (fun () ->
+          S.Mac.after comes_after (fun () -> S.Mac.change 200 (fun window -> { window with title = "Oat - Mail" }));
+          Ok ()) ];
+      let number = number_of (S.look 200) "button \"Next\"" in
+      let began = !S.Mac.time in
+      went_well (S.run ~window:(Some 200) [ click [ on number ]; step "waitForWindow" [ "title", `String "Mail" ] ]);
+      check bool "no step begins before that" true (!S.Mac.time -. began >= comes_after)) [ false; true ]
+
 (* Whoever opens a file, or a page in a browser, often waits for its title next. *)
 let the_window_that_a_step_has_opened_need_not_open_again () =
   let module S = Scene () in
@@ -1918,7 +2015,8 @@ let a_sheet_belongs_to_its_window () =
   let module S = Scene () in
   let save = S.button ~by_app:false "Save" (at 420. 420. 60. 20.) in
   S.new_note.does <- [ "AXPress", (fun () ->
-      add S.window (S.Mac.window S.notes ~number:3 ~listed:false { left = 300.; top = 220.; wide = 400.; high = 300. } [ save ]);
+      let place = { left = 300.; top = 220.; wide = 400.; high = 300. } in
+      add S.window (S.Mac.window S.notes ~number:3 ~role:"AXSheet" place [ save ]);
       Ok ()) ];
   let number = number_of (S.look 1) "button \"New\"" in
   let ran = S.run [ click [ on number ]; step "waitForWindow" [] ] in
@@ -1936,7 +2034,8 @@ let a_sheet_belongs_to_its_window () =
 let an_app_with_a_sheet_is_seen_as_a_whole () =
   let module S = Scene () in
   let save = S.button "Save" (at 420. 420. 60. 20.) in
-  add S.window (S.Mac.window S.notes ~number:3 ~listed:false { left = 300.; top = 220.; wide = 400.; high = 300. } [ save ]);
+  let place = { left = 300.; top = 220.; wide = 400.; high = 300. } in
+  add S.window (S.Mac.window S.notes ~number:3 ~role:"AXSheet" place [ save ]);
   let seen = S.call "mac_look" [ "app", `String "Notes" ] in
   let _, window, _, _ = drawn (List.hd seen.pictures) in
   check int "in the window that the sheet hangs from" 1 window;
@@ -2025,12 +2124,15 @@ let a_press_in_front_waits_for_the_space_of_its_app () =
 
 let a_window_that_stays_in_another_space_is_not_pressed_in_front () =
   let module S = Scene () in
-  S.open_mail ();
+  let inbox = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [] in
+  inbox.takes <- [ "AXMinimized" ];
+  set inbox "AXMinimized" (Flag true);
   S.Mac.goes_to_another_space 200;
   S.Mac.follows_apps := false;
   let ran = S.run ~front:true ~window:(Some 200) [ click (there (10., 10.)) ] in
   check bool ("the window does not come: " ^ ran.words) true ran.refused;
   S.nothing_is_sent ();
+  check bool "it is in the Dock as before" true (get inbox "AXMinimized" = Flag true);
   check int "the person has their app again" 7 !S.Mac.front
 
 let an_app_that_comes_up_as_it_opens_goes_back () =
@@ -2586,6 +2688,7 @@ let () =
       case "what an app cannot press gets the pointer" what_an_app_cannot_press_gets_the_pointer;
       case "an app in the back does what it does in front" an_app_in_the_back_does_what_it_does_in_front;
       case "an app in another space does what it does in front" an_app_in_another_space_does_what_it_does_in_front;
+      case "what is off in another space can come on" what_is_off_in_another_space_can_come_on;
       case "a popover in another space is pressed" a_popover_in_another_space_is_pressed;
       case "an app is in the back again after a while" an_app_is_in_the_back_again_after_a_while;
       case "what comes up by itself goes back" what_comes_up_by_itself_goes_back;
@@ -2611,6 +2714,9 @@ let () =
       case "what is out of view in a page comes into view first" what_is_out_of_view_in_a_page_comes_into_view_first;
       case "what lies over an element does not get its press" what_lies_over_an_element_does_not_get_its_press;
       case "of two things in one place only front presses one" of_two_things_in_one_place_only_front_presses_one;
+      case "nor is a thing pressed when that is not known" what_lies_over_a_thing_in_another_space_has_to_be_known;
+      case "a window there is known when another one has opened"
+        a_window_in_another_space_is_known_when_another_one_has_opened;
       case "what is in an element or around it does not lie over it" what_is_in_an_element_or_around_it_does_not_lie_over_it;
       case "only what takes a press is in the way" only_what_takes_a_press_is_in_the_way;
       case "a popover is in the way only in front" a_popover_is_in_the_way_only_in_front;
@@ -2681,6 +2787,8 @@ let () =
       case "a text that comes later is waited for" a_text_that_comes_later_is_waited_for;
       case "a run goes on in the window that opens" a_run_goes_on_in_the_window_that_opens;
       case "what opens in another space is gone on in" what_opens_in_another_space_is_gone_on_in;
+      case "a sheet that opens there is a part of its window" a_sheet_that_opens_in_another_space_is_a_part_of_its_window;
+      case "a title that is there already has to change" a_title_that_is_there_already_is_waited_for_until_it_changes;
       case "the window that a step has opened need not open again" the_window_that_a_step_has_opened_need_not_open_again;
       case "a sheet belongs to its window" a_sheet_belongs_to_its_window;
       case "an app with a sheet is seen as a whole" an_app_with_a_sheet_is_seen_as_a_whole;

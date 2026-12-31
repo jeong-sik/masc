@@ -41,6 +41,10 @@ module Make (Mac : S) : sig
   val window : t -> (window, string) result
   (** The window as it is. *)
 
+  val keep_it_listed : t -> window -> unit
+  (** In another space macOS tells what is in one window of an app, the one that the app
+      works in. This one is it again when a step has opened another one there. *)
+
   val aim : t -> unchanged:int list -> (Aim.Make(Mac).t, string) result
 
   val note : t -> unit

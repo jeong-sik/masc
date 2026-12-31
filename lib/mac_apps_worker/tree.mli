@@ -51,6 +51,10 @@ val from_the_back : 'element item list -> 'element item list
 val menu : string
 (** The role of a menu. *)
 
+val on_top : string list
+(** The roles of a menu, a sheet and the like, which lie on top of a window and
+    are a part of it. *)
+
 val web_area : string
 (** The role of a web page. *)
 

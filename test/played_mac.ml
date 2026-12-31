@@ -149,8 +149,9 @@ module Make () = struct
     shown := windows @ below
 
   (* Comes up before the others of its app, and before all of them when the app is in front. *)
-  let window app ~number ?(title = "") ?(layer = 0) ?(on_screen = true) ?(listed = true) (frame : frame) children =
-    let itself = element ~window:number (if listed then "AXWindow" else "AXSheet")
+  let window app ~number ?(title = "") ?(layer = 0) ?(on_screen = true) ?(role = "AXWindow") (frame : frame) children =
+    let listed = role = "AXWindow" in
+    let itself = element ~window:number role
         (("AXTitle", Text title) :: at frame.left frame.top frame.wide frame.high) in
     List.iter (add itself) children;
     if listed then add app.itself itself;
@@ -321,8 +322,13 @@ module Make () = struct
       let one name = match app_with it, name with
         | Some _, "AXWindows" -> elements (List.filter is_a_window (inside it))
         | Some app, "AXFrontmost" -> Flag app.active
-        | Some app, ("AXMainWindow" | "AXFocusedWindow") ->
+        | Some app, "AXMainWindow" ->
           Option.fold (main_window app) ~none:Nothing ~some:(fun number -> listed_window (snd (with_number number)))
+        (* A sheet is named itself when it has the keyboard, and of anything else the window that it hangs from. *)
+        | Some app, "AXFocusedWindow" ->
+          Option.fold (main_window app) ~none:Nothing ~some:(fun number ->
+              let it = snd (with_number number) in
+              if get it "AXRole" = Text "AXSheet" then Element it else listed_window it)
         (* As Safari has it. *)
         | Some _, "AXFocusedUIElement" when List.length names > 1 || not !names_the_caret -> Nothing
         | Some app, "AXFocusedUIElement" ->

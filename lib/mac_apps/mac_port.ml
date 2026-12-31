@@ -134,7 +134,7 @@ module type S = sig
   (** Pixels in a point, where the window is. *)
 
   val picture : lens -> frame -> width:int -> height:int -> (string, string) result
-  (** PNG of this part of the window. *)
+  (** PNG of this part of the window, with what hangs on it, such as a sheet. *)
 
   val glimpse : lens -> frame -> width:int -> height:int -> (string, string) result
   (** The same as a byte of grey for each pixel. *)

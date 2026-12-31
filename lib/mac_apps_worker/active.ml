@@ -36,7 +36,7 @@ module Make (Mac : S) = struct
 
   let focused_window pid = Option.map fst (window_in_use pid)
 
-  (* A sheet has the keyboard in place of its window, and only what is in the sheet tells that. *)
+  (* When a popover has the keyboard, the app names the window below it, and only what is in the popover tells that. *)
   let has_the_keyboard ({ pid; number; _ } : window) =
     focused_window pid = Some number
     || Option.bind (ask pid "AXFocusedUIElement" Value.element) Mac.window_of = Some number

@@ -67,7 +67,8 @@ the person that you work for.
 
 - **Nothing has changed.** Some apps take a pointer or keys only when they are in front. Send the run again with
   `"front": true`: the app comes to the front, the real cursor moves, and both go back at the end. The person at this
-  Mac sees it happen. A step says so when the app may have let it go by.
+  Mac sees it happen. Only a desktop without any open window does not come back. A step says so when the app may have
+  let it go by.
 - **An app made of web pages**, such as Slack, VS Code or Chrome, can stop drawing while nothing of its window shows.
   Clicks, texts and shortcuts work there all the same. Where a picture does not agree with the elements, it is an old
   one. When a step says that the wheel moves nothing, name an element: the step that uses it brings it into view. When a
@@ -76,6 +77,7 @@ the person that you work for.
 - **`hover`** always needs `"front": true`: no app minds a pointer that only rests on something in the back.
 - **A window is not on the screen now.** It can fill the screen or be on another desktop. Use it like any other: the
   person stays where they are. When a look has no elements of it, a run in it brings them, such as one `waitForQuiet`.
+  A button that is disabled there can come on with the step that presses it.
 - **A window or a dialog has opened.** The answer names it. `waitForWindow` goes on in it within the same run. A
   sheet or a popover belongs to its window, which shows it and lists its elements.
 - **No picture or no elements.** `mac_windows` says which permission of macOS is missing, and in which app somebody at

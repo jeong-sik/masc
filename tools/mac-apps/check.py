@@ -507,9 +507,42 @@ def fill_the_screen(s: Stage) -> None:
     s.expect(wait_for(lambda: s.target.rows("fills the screen") != []), "it fills the screen", s.target.rows())
 
 
+@behind
+def what_a_step_opens_in_another_space_is_used(s: Stage) -> None:
+    look = s.look()
+    for opener, inside in (("Sheet…", "Send"), ("Popover…", "Inside")):
+        ran = s.run(click(look.number(f'button "{opener}"')), step("waitForWindow"))
+        s.went_well(ran)
+        s.expect(ran.window == s.window, f"{opener} opens a part of the window", ran.words)
+        s.went_well(s.run(click(ran.number(f'button "{inside}"'))))
+    s.went_well(s.run(click(look.number('table row "Row 5"'), count=2)))
+    s.expect([row["row"] for row in s.target.rows("opened")] == [5], "two presses open a row", s.target.rows())
+    # Another window of an app that fills the screen opens as a tab.
+    stopped = s.run(click(look.number('button "Second…"')), click(look.number('button "Save"'), count=2))
+    s.expect("another tab" in str(stopped.failure), "a run stops when another tab has come", stopped.words)
+    s.expect(s.target.names("pressed") == ["Send", "Inside"], "nothing is pressed in the one behind it", s.target.rows())
+
+
 def an_app_that_fills_the_screen_is_used_from_another_one(s: Stage) -> None:
     fill_the_screen(s)
     used_from_another_space(s)
+    for scenario in (sheets_and_popovers_belong_to_their_window, what_a_step_opens_in_another_space_is_used):
+        s.target.forget()
+        s.cover.forget()
+        scenario(s)
+
+
+@behind
+def a_window_is_known_when_another_one_has_come(s: Stage) -> None:
+    """In another space macOS lists only that one then, and says nothing of what is in the window of the run."""
+    s.went_well(s.run(step("waitForQuiet")))
+    look = s.look()
+    bring_another = click(look.number('button "Second…"'))
+    refused = s.run(bring_another, click(look.number('button "Below"'), count=2))
+    s.expect("at the same place" in str(refused.failure), "of two in one place none is pressed", refused.words)
+    s.went_well(s.run(bring_another, click(look.number('table row "Row 5"'), count=2)))
+    s.expect([row["row"] for row in s.target.rows("opened")] == [5], "two presses open a row", s.target.rows())
+    s.expect(not s.target.names("pressed"), "and nothing else is pressed", s.target.rows())
 
 
 def take_turns(s: Stage, second: int) -> None:
@@ -546,7 +579,9 @@ def an_app_on_the_desktop_is_used_from_one_that_fills_the_screen(s: Stage) -> No
         s.target.forget()
         movie.forget()
         take_turns(from_there, second.window)
-        for scenario in (text_edit_saves_a_file, a_calculator_calculates):
+        for scenario in (a_window_is_known_when_another_one_has_come, text_edit_saves_a_file,
+                         a_panel_saves_a_file_in_front, a_calculator_calculates):
+            s.target.forget()
             movie.forget()
             scenario(from_there)
     finally:
@@ -807,6 +842,29 @@ def text_edit_saves_a_file(s: Stage) -> None:
     s.expect(wait_for(lambda: file.read_text() == f"Rye\n{MIXED} and oats", 3), "so does the menu", file.read_text())
 
 
+def save_with_a_panel(s: Stage, name: str, *, front: bool) -> None:
+    """A program of macOS draws what is in the panel, and TextEdit has it as a sheet."""
+    file, saved = s.worker.out / f"{name}.txt", Path.home() / "Documents" / f"{name}, saved.pdf"
+    file.write_text("Rye\n")
+    ran = s.worker.run(None, step("open", app="TextEdit", file=str(file)), choose("File", "Export as PDF…"),
+                       step("waitForWindow"), front=front)
+    s.went_well(ran)
+    s.went_well(s.worker.run(ran.window, step("fill", element=ran.number('text field "Save As:"'), text=saved.stem),
+                             click(ran.number('button "Save"')), front=front))
+    s.expect(wait_for(saved.exists, 5), "the panel saves the file", os.listdir(saved.parent))
+
+
+@behind
+def a_panel_saves_a_file(s: Stage) -> None:
+    save_with_a_panel(s, "Slow bread", front=False)
+
+
+@given_back
+def a_panel_saves_a_file_in_front(s: Stage) -> None:
+    """In another space it has its button off as long as it does not show."""
+    save_with_a_panel(s, "Rye bread", front=True)
+
+
 @behind
 def files_of_one_name_are_told_apart(s: Stage) -> None:
     def opened(file: Path) -> Answer:
@@ -1047,10 +1105,22 @@ def browsers_are_used(s: Stage) -> None:
             s.expect(f'window {ran.window} "Chat"' in back.words, f"{app}: a tab comes up when it is pressed", back.words)
 
 
+def the_tool_bar_of_safari_comes_on(s: Stage, window: int) -> None:
+    """In another space it is off until Safari takes itself for the app in front."""
+    look = s.worker.look(window)
+    s.fact("its tool bar", [line for line in look.words.split("\n") if 'button "' in line and "disabled" in line])
+    opened = s.worker.run(window, click(look.number('button "show sidebar"')), step("waitForText", text="hide sidebar"))
+    s.went_well(opened)
+    s.went_well(s.worker.run(window, click(opened.number('button "hide sidebar"')),
+                             step("waitForText", text="show sidebar")))
+
+
 def use_a_page_from_another_space(s: Stage, name: str, window: int, *, of_chromium: bool) -> None:
     s.went_well(s.worker.run(window, click(s.worker.look(window).number("full screen button")), front=True))
     time.sleep(3)
     go_to_the_other_space(s)
+    if not of_chromium:
+        the_tool_bar_of_safari_comes_on(s, window)
     called, look = f"{name}, from another space", s.worker.look(window)
     s.expect(look.tells('button "Send"'), f"{called}: a look has what is in the page", look.words)
     at_rest = of_chromium and rests(s, called, window)
@@ -1086,8 +1156,8 @@ SCENARIOS: tuple[Scenario, ...] = (
     a_run_in_front_keeps_the_screen, the_pointer_comes_to_what_is_listed,
     what_is_beyond_the_screen_is_pressed_or_refused, a_french_keyboard_changes_nothing,
     a_korean_keyboard_changes_nothing, nor_does_it_in_front, keepers_take_turns_in_an_app,
-    a_run_that_is_called_off_lets_go, text_edit_saves_a_file, files_of_one_name_are_told_apart, a_calculator_calculates,
-    apps_of_macos_are_seen, a_file_is_chosen_by_its_name, an_electron_app_is_used,
+    a_run_that_is_called_off_lets_go, text_edit_saves_a_file, a_panel_saves_a_file, files_of_one_name_are_told_apart,
+    a_calculator_calculates, apps_of_macos_are_seen, a_file_is_chosen_by_its_name, an_electron_app_is_used,
     a_window_of_the_same_app_lies_over_the_page, a_page_that_is_covered_from_the_start_comes_in_front,
     browsers_are_used, pages_are_used_from_another_space,
 )

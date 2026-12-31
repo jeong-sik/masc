@@ -93,13 +93,14 @@ module Make (Mac : S) = struct
       Option.iter (fun window -> try_to window "AXRaise"; try_to_write window "AXMain" (Flag true)) window;
       until run ~most:longest_way_to_the_front (is_in_front run) || (left > 1 && comes (left - 1)) in
     let is_now holds () = Option.fold (Windows_of.find run.window) ~none:true ~some:holds in
-    if not (comes most_requests) then begin
+    let is_there =
+      if not (comes most_requests) then Error "macOS did not bring the app to the front"
+      else if until run ~most:longest_slide (is_now Windows_of.has_arrived)
+           || is_now (fun (window : window) -> window.on_screen) () then Ok ()
+      else Error "macOS brought the app to the front, and not this window: it stays in another space" in
+    if Result.is_error is_there then
       Option.iter (fun window -> try_to_write window "AXMinimized" (Flag true)) in_the_dock;
-      Error "macOS did not bring the app to the front"
-    end
-    else if until run ~most:longest_slide (is_now Windows_of.has_arrived)
-         || is_now (fun (window : window) -> window.on_screen) () then Ok ()
-    else Error "macOS brought the app to the front, and not this window: it stays in another space"
+    is_there
 
   let still_in_front run =
     if not run.front || is_in_front run () then Ok ()
@@ -167,14 +168,23 @@ module Make (Mac : S) = struct
     | Ok (item : Mac.element Tree.item) -> List.mem Tree.Disabled item.told.marks
     | Error _ -> false
 
-  (* A button can come on with what the step before has done, and its app says so a moment later. *)
+  (* A button can come on with what the step before has done, and its app says so a moment later. In another space some
+     are off until the app takes itself for the one in front, as in the tool bar of Safari, and some as long as their
+     window does not show, as in a panel for saving. *)
   let usable run number =
     let last = ref (item run number) in
     let comes_on () = last := item run number; not (is_off !last) in
     let* first = !last in
-    if is_off !last && not (shows run first.element ~most:longest_to_come_on comes_on) then
-      Error (Words.called ~number first.told ^ " is disabled")
-    else !last
+    if not (is_off !last) then !last
+    else
+      let* window = current run in
+      let window = own_window first.element ~otherwise:window in
+      if not run.front then ignore (attend run window : Doubt.t option);
+      if shows run first.element ~most:longest_to_come_on comes_on then !last
+      else
+        Error (Words.called ~number first.told ^ " is disabled"
+               ^ if window.on_screen then ""
+               else ", and can be so only while its window does not show: set front to true to find out")
 
   (* A sheet is in the picture of its window. A palette has a picture of its own. *)
   let shown_in run element =
@@ -207,15 +217,16 @@ module Make (Mac : S) = struct
   (* macOS asks an app only about its windows that show. In another one the elements say where they are, here from the
      back to the front, and of two in one place nobody says which lies over the other. *)
   let all_that_is_there run ~every ~shown_in on_screen =
-    let listed = Result.value (Windows_of.elements ~pid:run.pid) ~default:[] in
-    match Windows_of.find shown_in, List.assoc_opt shown_in listed with
-    | Some window, Some element ->
-      Pages_of.catch_up run.pages run.clock window [];
-      let is_there (item : Mac.element Tree.item) =
-        Option.fold item.place ~none:false ~some:(fun place -> Tree.holds place on_screen) in
-      Result.fold (Tree_of.in_window ~every window element) ~error:(Fun.const [])
-        ~ok:(fun (seen : Mac.element Tree.seen) -> List.filter is_there (Tree.from_the_back seen.items))
-    | (Some _ | None), _ -> []
+    let* window = Option.to_result (Windows_of.find shown_in) ~none:(Windows.has_closed shown_in) in
+    let* listed = Result.map_error (Fun.const Tree.no_answer) (Windows_of.elements ~pid:run.pid) in
+    let* element =
+      Option.to_result (List.assoc_opt shown_in listed) ~none:"macOS does not tell what is in its window there" in
+    Pages_of.catch_up run.pages run.clock window [];
+    let* (seen : Mac.element Tree.seen) = Tree_of.in_window ~every window element in
+    let is_there (item : Mac.element Tree.item) =
+      Option.fold item.place ~none:false ~some:(fun place -> Tree.holds place on_screen) in
+    if seen.cut then Error "the app has more elements than were read"
+    else Ok (List.filter is_there (Tree.from_the_back seen.items))
 
   (* What can get a press in this window that is meant for the element. *)
   let beside window all element =
@@ -241,7 +252,7 @@ module Make (Mac : S) = struct
           let there = what_is_there run ~window:run.window on_screen in
           Option.fold there ~none:window ~some:(own_window ~otherwise:window), there
         else
-          let all = all_that_is_there run ~every:false ~shown_in:run.window on_screen in
+          let all = Result.value (all_that_is_there run ~every:false ~shown_in:run.window on_screen) ~default:[] in
           match List.rev all with
           | [] -> window, None
           | last :: _ ->
@@ -271,6 +282,10 @@ module Make (Mac : S) = struct
     Printf.sprintf "%s and %s are at the same place, and nothing says which of them is on top while their window does \
                     not show: set front to true" (Words.called item.told) (Words.called other.told)
 
+  let not_all_is_known (item : Mac.element Tree.item) why =
+    Printf.sprintf "nothing says what lies over %s while its window does not show (%s): set front to true"
+      (Words.called item.told) why
+
   (* What lies over an element would get the press that is meant for it. A page can still be on its way when it has
      scrolled, and its app says a moment later where things are. *)
   let where_it_is run (item : Mac.element Tree.item) =
@@ -291,8 +306,10 @@ module Make (Mac : S) = struct
             let over = Option.bind there (Tree_of.in_the_way_of item.element) in
             there, Option.map (fun over () -> out_of_reach item over) over
           else
-            let all = all_that_is_there run ~every:true ~shown_in on_screen in
-            Some item.element, Option.map (fun other () -> at_one_place item other) (beside window all item.element) in
+            let in_the_way = match all_that_is_there run ~every:true ~shown_in on_screen with
+              | Ok all -> Option.map (fun other () -> at_one_place item other) (beside window all item.element)
+              | Error why -> Some (fun () -> not_all_is_known item why) in
+            Some item.element, in_the_way in
         match in_the_way with
         | Some it -> why := it; None
         | None -> Some { window; shown_in; on_screen; there; under = Option.bind there Tree_of.named } in

@@ -272,8 +272,10 @@ CAMLprim value masc_mac_spaces_of(value number) {
       NSArray<NSNumber *> *found =
         CFBridgingRelease(spaces_of(connection(), every_kind_of_space, (__bridge CFArrayRef)window));
       caml_leave_blocking_section();
-      spaces = ml_numbers(found);
-      spaces = caml_alloc_some(spaces);
+      if (found) {
+        spaces = ml_numbers(found);
+        spaces = caml_alloc_some(spaces);
+      }
     }
   }
   CAMLreturn(spaces);
@@ -456,12 +458,14 @@ CAMLprim value masc_mac_launch(value app, value file) {
 
 /* A sheet or a popover is a window of its own that hangs on the one below it. macOS draws both when it takes the
  * windows on a display, and then it counts from the corner of that display. What is not on the display has to be taken
- * from the window alone, which shows nothing that hangs on it, and is counted from the corner of the window. */
+ * from the window alone, which shows nothing that hangs on it, and is counted from the corner of the window. In
+ * another space macOS refuses to take the two together, so there each is taken alone. */
 @interface MascLens : NSObject
 @property(nonatomic) CGWindowID window;
 @property(nonatomic) CGRect display; /* Empty for a window that is not on the screen. */
 @property(nonatomic, strong) SCContentFilter *alone;
 @property(nonatomic, strong) SCContentFilter *on_display; /* nil for a window that is not on the screen. */
+@property(atomic, copy) NSDictionary<NSNumber *, SCContentFilter *> *hanging; /* By their numbers, each alone. */
 @end
 
 @implementation MascLens
@@ -489,6 +493,26 @@ static bool whereabouts(CGWindowID number, CGRect *window, CGRect *display) {
   return true;
 }
 
+/* All windows that macOS takes pictures of, or nil. */
+static SCShareableContent *shareable(NSString **why) {
+  __block SCShareableContent *shown = nil;
+  __block NSString *refused = nil;
+  dispatch_semaphore_t answer = dispatch_semaphore_create(0);
+  [SCShareableContent getShareableContentExcludingDesktopWindows:YES
+                                             onScreenWindowsOnly:NO
+                                               completionHandler:^(SCShareableContent *content, NSError *error) {
+    shown = content;
+    refused = error.localizedDescription;
+    dispatch_semaphore_signal(answer);
+  }];
+  if (!came(answer, capture_seconds)) {
+    *why = @"macOS did not list the windows in time";
+    return nil;
+  }
+  if (!shown) *why = refused ? refused : @"macOS did not list the windows";
+  return shown;
+}
+
 static MascLens *new_lens(CGWindowID number, SCShareableContent *content) {
   CGRect frame, display;
   if (!whereabouts(number, &frame, &display)) return nil;
@@ -511,22 +535,12 @@ CAMLprim value masc_mac_lens(value number) {
   CAMLlocal1(result);
   @autoreleasepool {
     CGWindowID wanted = (CGWindowID)Long_val(number);
-    __block SCShareableContent *shown = nil;
-    __block NSString *why = nil;
-    dispatch_semaphore_t answer = dispatch_semaphore_create(0);
+    NSString *why = nil;
     caml_enter_blocking_section();
-    [SCShareableContent getShareableContentExcludingDesktopWindows:YES
-                                               onScreenWindowsOnly:NO
-                                                 completionHandler:^(SCShareableContent *content, NSError *error) {
-      shown = content;
-      why = error.localizedDescription;
-      dispatch_semaphore_signal(answer);
-    }];
-    bool answered = came(answer, capture_seconds);
-    MascLens *lens = answered ? new_lens(wanted, shown) : nil;
+    SCShareableContent *shown = shareable(&why);
+    MascLens *lens = shown ? new_lens(wanted, shown) : nil;
     caml_leave_blocking_section();
     if (lens) result = ml_ok(ml_ref(CFBridgingRetain(lens)));
-    else if (!answered) result = ml_said(@"macOS did not list the windows in time");
     else result = ml_said(why ? why : @"macOS has no picture of this window");
   }
   CAMLreturn(result);
@@ -554,34 +568,20 @@ CAMLprim value masc_mac_sharpness(value lens) {
   CAMLreturn(result);
 }
 
-/* Lays what macOS takes of this part on its place in the picture, which counts from the top left. The place has the
- * size that it should have, whatever size macOS drew it in: a place in the picture is a place in the window.
- *
- * macOS draws nothing larger than it is on the screen. It leaves the rest of a larger picture black, so the sheet
- * does the enlarging. */
-static bool lay(CGContextRef sheet, CGRect place, SCContentFilter *filter, CGRect part, bool with_what_hangs_on_it,
-                NSString **why) {
-  SCScreenshotConfiguration *how = [[SCScreenshotConfiguration alloc] init];
-  double sharpest = filter.pointPixelScale;
-  how.sourceRect = part;
-  how.width = MAX(1, lround(MIN(place.size.width, part.size.width * sharpest)));
-  how.height = MAX(1, lround(MIN(place.size.height, part.size.height * sharpest)));
-  how.showsCursor = NO;
-  how.ignoreShadows = YES;
-  how.ignoreClipping = YES;
-  how.includeChildWindows = with_what_hangs_on_it;
-  how.dynamicRange = SCScreenshotDynamicRangeSDR;
+typedef void (^taken)(CGImageRef image, NSError *error);
+
+/* Lays what macOS takes on its place in the picture, which counts from the top left. The place has the size that it
+ * should have, whatever size macOS drew it in: a place in the picture is a place in the window. */
+static bool lay(CGContextRef sheet, CGRect place, void (^take)(taken), NSString **why) {
   __block id image = nil;
   __block NSString *refused = nil;
   dispatch_semaphore_t answer = dispatch_semaphore_create(0);
   @try {
-    [SCScreenshotManager captureScreenshotWithFilter:filter
-                                       configuration:how
-                                   completionHandler:^(SCScreenshotOutput *output, NSError *error) {
-      image = (__bridge id)output.sdrImage;
+    take(^(CGImageRef found, NSError *error) {
+      image = (__bridge id)found;
       refused = error.localizedDescription;
       dispatch_semaphore_signal(answer);
-    }];
+    });
   } @catch (NSException *exception) {
     refused = exception.reason;
     dispatch_semaphore_signal(answer);
@@ -597,6 +597,87 @@ static bool lay(CGContextRef sheet, CGRect place, SCContentFilter *filter, CGRec
   /* A sheet counts from the bottom. */
   place.origin.y = CGBitmapContextGetHeight(sheet) - CGRectGetMaxY(place);
   CGContextDrawImage(sheet, place, (__bridge CGImageRef)image);
+  return true;
+}
+
+/* macOS draws nothing larger than it is on the screen. It leaves the rest of a larger picture black, so the sheet
+ * does the enlarging. */
+static size_t pixels(double wanted, double points, SCContentFilter *filter) {
+  return MAX(1, lround(MIN(wanted, points * filter.pointPixelScale)));
+}
+
+static bool lay_part(CGContextRef sheet, CGRect place, SCContentFilter *filter, CGRect part, bool with_what_hangs_on_it,
+                     NSString **why) {
+  SCScreenshotConfiguration *how = [[SCScreenshotConfiguration alloc] init];
+  how.sourceRect = part;
+  how.width = pixels(place.size.width, part.size.width, filter);
+  how.height = pixels(place.size.height, part.size.height, filter);
+  how.showsCursor = NO;
+  how.ignoreShadows = YES;
+  how.ignoreClipping = YES;
+  how.includeChildWindows = with_what_hangs_on_it;
+  how.dynamicRange = SCScreenshotDynamicRangeSDR;
+  return lay(sheet, place, ^(taken answer) {
+    [SCScreenshotManager captureScreenshotWithFilter:filter
+                                       configuration:how
+                                   completionHandler:^(SCScreenshotOutput *output, NSError *error) {
+      answer(output.sdrImage, error);
+    }];
+  }, why);
+}
+
+/* The whole of a window that hangs on another one. The newer call gives the other one for it. */
+static bool lay_alone(CGContextRef sheet, CGRect place, SCContentFilter *filter, CGSize size, NSString **why) {
+  SCStreamConfiguration *how = [[SCStreamConfiguration alloc] init];
+  how.width = pixels(place.size.width, size.width, filter);
+  how.height = pixels(place.size.height, size.height, filter);
+  how.showsCursor = NO;
+  how.ignoreShadowsSingleWindow = YES;
+  how.includeChildWindows = NO;
+  return lay(sheet, place, ^(taken answer) {
+    [SCScreenshotManager captureImageWithFilter:filter configuration:how completionHandler:answer];
+  }, why);
+}
+
+/* Where [it] is in a picture of [there]. */
+static CGRect place_in(CGRect there, CGRect it, double across, double down) {
+  return CGRectMake((it.origin.x - there.origin.x) * across, (it.origin.y - there.origin.y) * down,
+                    it.size.width * across, it.size.height * down);
+}
+
+/* From the front to the back, without the window itself. No published call names them. */
+static NSArray<NSNumber *> *what_hangs_on(CGWindowID window) {
+  int (*connection)(void) = dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
+  CFArrayRef (*together)(int, CGWindowID) = dlsym(RTLD_DEFAULT, "SLSCopyAssociatedWindows");
+  NSArray<NSNumber *> *all = connection && together ? CFBridgingRelease(together(connection(), window)) : nil;
+  NSUInteger itself = all ? [all indexOfObject:@(window)] : NSNotFound;
+  return itself == NSNotFound ? @[] : [all subarrayWithRange:NSMakeRange(0, itself)];
+}
+
+static NSDictionary<NSNumber *, SCContentFilter *> *each_alone(NSArray<NSNumber *> *numbers, SCShareableContent *content) {
+  NSMutableDictionary<NSNumber *, SCContentFilter *> *filters = [NSMutableDictionary dictionary];
+  for (SCWindow *window in content.windows)
+    if ([numbers containsObject:@(window.windowID)])
+      filters[@(window.windowID)] = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
+  return filters;
+}
+
+/* Over the picture of this part of the screen, which has their window. */
+static bool lay_what_hangs(CGContextRef sheet, MascLens *lens, CGRect there, double across, double down, NSString **why) {
+  NSArray<NSNumber *> *numbers = what_hangs_on(lens.window);
+  for (NSNumber *number in numbers.reverseObjectEnumerator) {
+    CGRect frame, display;
+    if (!whereabouts(number.unsignedIntValue, &frame, &display) || !CGRectIntersectsRect(frame, there)) continue;
+    /* A sheet comes and goes while the lens of its window serves. */
+    if (!lens.hanging[number]) {
+      SCShareableContent *content = shareable(why);
+      if (!content) return false;
+      lens.hanging = each_alone(numbers, content);
+    }
+    /* An app can keep a window out of all pictures, and then macOS does not list it. */
+    SCContentFilter *alone = lens.hanging[number];
+    if (alone && !lay_alone(sheet, place_in(there, frame, across, down), alone, frame.size, why)) return false;
+  }
   return true;
 }
 
@@ -631,14 +712,13 @@ static NSData *picture_of(MascLens *lens, CGRect part, size_t wide, size_t high,
   CGContextSetInterpolationQuality(sheet, kCGInterpolationHigh);
   CGRect there = CGRectOffset(part, window.origin.x, window.origin.y);
   CGRect on_display = lens.on_display ? CGRectIntersection(there, lens.display) : CGRectNull;
+  double across = wide / there.size.width, down = high / there.size.height;
   bool laid = CGRectEqualToRect(on_display, there)
-              || lay(sheet, CGRectMake(0, 0, wide, high), lens.alone, part, false, why);
-  if (laid && !CGRectIsEmpty(on_display)) {
-    double across = wide / there.size.width, down = high / there.size.height;
-    CGRect place = CGRectMake((on_display.origin.x - there.origin.x) * across, (on_display.origin.y - there.origin.y) * down,
-                              on_display.size.width * across, on_display.size.height * down);
-    laid = lay(sheet, place, lens.on_display, CGRectOffset(on_display, -lens.display.origin.x, -lens.display.origin.y), true, why);
-  }
+              || lay_part(sheet, CGRectMake(0, 0, wide, high), lens.alone, part, false, why);
+  if (laid && !lens.on_display) laid = lay_what_hangs(sheet, lens, there, across, down, why);
+  if (laid && !CGRectIsEmpty(on_display))
+    laid = lay_part(sheet, place_in(there, on_display, across, down), lens.on_display,
+                    CGRectOffset(on_display, -lens.display.origin.x, -lens.display.origin.y), true, why);
   NSData *bytes = !laid ? nil : png ? png_of(sheet) : greys;
   CGContextRelease(sheet);
   return bytes;

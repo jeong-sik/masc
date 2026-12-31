@@ -266,9 +266,10 @@ let test_request_blocking_is_a_cdp_setting_on_the_page () =
   reply := failed "Network.setBlockedURLs failed: CDP request timed out";
   check string "a CDP call that threw leaves the change unknown" "unknown"
     (failure_kind (act (Lane.Action.Block_requests ["ads.example.com"])));
+  let mail = tab_number peer "T9" in
   let runs = List.length !asked in
   check string "an operator tab is refused before any change" "before effect"
-    (failure_kind (act ~tab_id:2 (Lane.Action.Block_requests ["ads.example.com"])));
+    (failure_kind (act ~tab_id:mail (Lane.Action.Block_requests ["ads.example.com"])));
   check int "and runs no script" runs (List.length !asked)
 
 let test_cookie_writes_go_into_the_ego_profile () =
@@ -329,9 +330,10 @@ let test_cookie_writes_go_into_the_ego_profile () =
    | Error (Live.Outcome_unknown detail) ->
      check bool "a CDP call that threw says how to find out" true (contains detail "read_storage")
    | other -> failf "a thrown setCookie was %s" (failure_kind other));
+  let mail = tab_number peer "T9" in
   let runs = List.length !asked in
   check string "an operator tab is refused before any change" "before effect"
-    (failure_kind (act ~tab_id:2 (Lane.Action.Delete_cookie "session")));
+    (failure_kind (act ~tab_id:mail (Lane.Action.Delete_cookie "session")));
   check int "and runs no script" runs (List.length !asked)
 
 (* The answer is rebuilt from what was parsed: a cookie value, or any field
@@ -388,8 +390,9 @@ let test_storage_names_withhold_every_value () =
        (match storage_answer () with `Assoc fields -> obj (fields @ ["extra",`Null]) | other -> other)];
   reply := failed "Network.getCookies failed: CDP request timed out";
   check string "a CDP call that threw is a failed read" "before effect" (failure_kind (read ()));
+  let mail = tab_number peer "T9" in
   let runs = List.length !asked in
-  check string "an operator tab is refused" "before effect" (failure_kind (read ~tab_id:2 ()));
+  check string "an operator tab is refused" "before effect" (failure_kind (read ~tab_id:mail ()));
   check string "a read without a tab is refused" "before effect" (failure_kind (dispatch peer Live.Page_cookies (obj [])));
   check int "and neither runs a script" runs (List.length !asked)
 
@@ -455,8 +458,9 @@ let test_network_log_rebuilds_every_row () =
        (match network_answer () with `Assoc fields -> obj (fields @ ["extra",`Null]) | other -> other)];
   reply := failed "the tab's network log was not read: ego returned a non-array event buffer";
   check string "a drain that threw is a failed read" "before effect" (failure_kind (read ()));
+  let mail = tab_number peer "T9" in
   let runs = List.length !asked in
-  check string "an operator tab is refused" "before effect" (failure_kind (read ~tab_id:2 ()));
+  check string "an operator tab is refused" "before effect" (failure_kind (read ~tab_id:mail ()));
   check string "a read without a tab is refused" "before effect" (failure_kind (dispatch peer Live.Page_network (obj [])));
   check int "and neither runs a script" runs (List.length !asked)
 
@@ -531,8 +535,9 @@ let test_console_read_rebuilds_every_entry () =
    | Error (Live.Outcome_unknown message) ->
      check bool "hiding that may be off is an unknown outcome that says so" true (contains message "may still be off")
    | other -> failf "a read that may have left the hiding off was %s" (failure_kind other));
+  let mail = tab_number peer "T9" in
   let runs = List.length !asked in
-  check string "an operator tab is refused" "before effect" (failure_kind (read ~tab_id:2 ()));
+  check string "an operator tab is refused" "before effect" (failure_kind (read ~tab_id:mail ()));
   check string "a read without a tab is refused" "before effect" (failure_kind (dispatch peer Live.Page_console (obj [])));
   check int "and neither runs a script" runs (List.length !asked)
 

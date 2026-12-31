@@ -367,8 +367,10 @@ let test_history_moves_one_entry () =
      check string "where it is now" {|{"inputReadiness":"command_settled","tabId":1,"action":"back","url":"https://b.test/","title":"B"}|} (Yojson.Safe.to_string receipt);
      check string "what failed" "net::ERR_ABORTED" message
    | other -> failf "a failed move was %s" (failure_kind other));
+  let mail = tab_number peer "T9" in
   let before = List.length !steps in
-  check string "the operator's tab" "before effect" (failure_kind (on_tab ~tab_id:2 Lane.Action.Back));
+  check bool "the operator's tab" true
+    (contains (before_effect "the operator's tab" (on_tab ~tab_id:mail Lane.Action.Back)) "is unmanaged");
   check int "ran no script" before (List.length !steps)
 
 (* ego times its own page.goto and page.reload, and the server sets no

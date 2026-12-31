@@ -596,12 +596,13 @@ let test_a_snapshot_reads_egos_own_tree () =
   check string "a cut after the pair keeps it"
     (expected ~scope:["scope",str "viewport"] ~snapshot:"ab\xF0\x9F\x98\x80" ~truncated:true ~chars:6)
     (answer "cut" (snapshot ~max_chars:4 Lane.Snapshot_viewport));
+  let mail = tab_number peer "T9" in
   let runs = List.length !asked in
   let refused label result = match result with
     | Error (Live.Before_effect detail) -> detail
     | other -> failf "%s was %s" label (failure_kind other) in
   check bool "an operator tab is refused" true
-    (contains (refused "operator tab" (snapshot ~tab_id:2 Lane.Snapshot_viewport)) "is unmanaged");
+    (contains (refused "operator tab" (snapshot ~tab_id:mail Lane.Snapshot_viewport)) "is unmanaged");
   ignore (refused "no tab" (dispatch peer Live.Page_snapshot (obj ["maxChars",`Int 10;"scope",str "viewport"])));
   check bool "a root that is not a ref is refused" true
     (contains (refused "root" (dispatch peer Live.Page_snapshot

@@ -975,8 +975,60 @@ let rec reaped pid = match Unix.waitpid [] pid with
   | exception Unix.Unix_error (Unix.EINTR, _, _) -> reaped pid
 
 (* The worker starts again over the same ego, and then over one that started
-   anew and counts its Spaces from 1 again. The stand-in names a process of this
-   case as the ego it belongs to. *)
+   anew and counts its Spaces from 1 again. A process has one owner for its whole
+   life, so each worker is a process of its own, as a real restart makes it.
+   What the first one saw goes to the others in a file. The stand-in names a
+   process of this case as the ego it belongs to. *)
+type worker = First | Again | Over_a_new_ego
+
+let worker_name = function First -> "first" | Again -> "again" | Over_a_new_ego -> "over-a-new-ego"
+
+let worker_of_name name = match List.find_opt (fun worker -> worker_name worker = name) [First; Again; Over_a_new_ego] with
+  | Some worker -> worker
+  | None -> failf "no worker is called %S" name
+
+let restarted_worker worker ~root ~temporary =
+  Filename.set_temp_dir_name temporary;
+  let seen = Filename.concat root "seen" in
+  let first_worker () = match lines seen with
+    | [client; tab] -> ok (B.client_id_of_string client), B.Page_read {tab_id=Some (int_of_string tab);max_chars=None}
+    | _ -> fail "the first worker left no numbers" in
+  let work client issue = match worker with
+    | First ->
+      (match Yojson.Safe.Util.(answered (issue client B.Tabs_list) |> member "data" |> to_list) with
+       | [tab] -> write seen (Printf.sprintf "%s\n%d\n" (B.client_id_to_string client) Yojson.Safe.Util.(tab |> member "id" |> to_int))
+       | _ -> fail "expected one tab")
+    | Again ->
+      let earlier, read = first_worker () in
+      check string "the worker that started again has the Space under the same number"
+        (B.client_id_to_string earlier) (B.client_id_to_string client);
+      check string "and the tab under its own, without a listing" "hi"
+        Yojson.Safe.Util.(answered (issue earlier read) |> member "data" |> member "text" |> to_string)
+    | Over_a_new_ego ->
+      let earlier, read = first_worker () in
+      check bool "a Space of the same number and name in an ego that started anew is another one" false
+        (String.equal (B.client_id_to_string earlier) (B.client_id_to_string client));
+      check bool "and the old number reaches nothing" true (match issue earlier read with
+        | W.Issue_result (Ok (B.Answered _)) -> false
+        | W.Issue_result (Ok (B.Lane_absent | Timed_out | Refused _ | Rejected_before_effect _)) | W.Issue_result (Error _)
+        | Snapshot_result _ | Download_reply _ | Poll_result _ | Receipt | Service_refusal _ -> true) in
+  let directory = Filename.concat root (worker_name worker) in
+  Unix.mkdir directory 0o700;
+  let worked = ref false in
+  Eio_main.run (fun env ->
+    Time_compat.set_clock (Eio.Stdenv.clock env);
+    let owner = ok (Owner.create ~incarnation:"0b000000-0000-4000-8000-000000000073") in
+    ok (Owner.attach_downloads owner (ok (Broker.create ~directory)));
+    let dispatch command = Owner.dispatch owner {W.incarnation=Owner.incarnation owner;command} in
+    Ego.run ~backend:Browser_lane.Backend.Ego ~env ~owner ~downloads:(Broker.downloads_directory ~directory)
+      {Browser_configuration.executable=Filename.concat root "ego-browser"; admission=declared_space "restarted"} (fun () ->
+        let client = match B.connected_clients () with [client] -> client.client_id | _ -> fail "expected one ego client" in
+        work client (fun client_id verb -> dispatch (W.Issue {route=B.Live_route (Some client_id);verb;
+          actor=Some "keeper/live-fixture";timeout_sec=B.default_timeout_sec;only_if_idle=false}));
+        worked := true;
+        ignore (dispatch W.Retire)));
+  check bool "the worker did its work" true !worked
+
 let restarted () =
   let root = Unix.realpath (Filename.temp_dir ~perms:0o700 "owned-live-ego-" "") in
   let temporary = Filename.temp_dir ~temp_dir:"/tmp" ~perms:0o700 "ego-tmp-" "" in
@@ -990,46 +1042,27 @@ let restarted () =
     let command = Filename.concat root "ego-browser" in
     write command ego; Unix.chmod command 0o700;
     write (Filename.concat root "mode") "restarted";
-    Filename.set_temp_dir_name temporary;
-    let connected work = Eio_main.run (fun env ->
-      Time_compat.set_clock (Eio.Stdenv.clock env);
-      let owner = ok (Owner.create ~incarnation:"0b000000-0000-4000-8000-000000000073") in
-      ok (Owner.attach_downloads owner (ok (Broker.create ~directory:root)));
-      let dispatch command = Owner.dispatch owner {W.incarnation=Owner.incarnation owner;command} in
-      let seen = ref None in
-      Ego.run ~backend:Browser_lane.Backend.Ego ~env ~owner ~downloads:(Broker.downloads_directory ~directory:root)
-        {Browser_configuration.executable=command; admission=declared_space "restarted"} (fun () ->
-          let client = match B.connected_clients () with [client] -> client.client_id | _ -> fail "expected one ego client" in
-          seen := Some (work client (fun client_id verb -> dispatch (W.Issue {route=B.Live_route (Some client_id);verb;
-            actor=Some "keeper/live-fixture";timeout_sec=B.default_timeout_sec;only_if_idle=false})));
-          ignore (dispatch W.Retire));
-      Option.get !seen) in
+    let run worker =
+      let name = worker_name worker in
+      let pid = Unix.create_process Sys.executable_name [|Sys.executable_name;"--worker";name;root;temporary|]
+        Unix.stdin Unix.stdout Unix.stderr in
+      check bool ("worker " ^ name) true (reaped pid = Unix.WEXITED 0) in
     start_ego ();
-    let client, tab = connected (fun client issue ->
-      match Yojson.Safe.Util.(answered (issue client B.Tabs_list) |> member "data" |> to_list) with
-      | [tab] -> client, Yojson.Safe.Util.(tab |> member "id" |> to_int)
-      | _ -> fail "expected one tab") in
-    let read = B.Page_read {tab_id=Some tab;max_chars=None} in
-    connected (fun again issue ->
-      check string "the worker that started again has the Space under the same number"
-        (B.client_id_to_string client) (B.client_id_to_string again);
-      check string "and the tab under its own, without a listing" "hi"
-        Yojson.Safe.Util.(answered (issue client read) |> member "data" |> member "text" |> to_string));
+    run First;
+    run Again;
     stop_ego (); start_ego ();
-    connected (fun other issue ->
-      check bool "a Space of the same number and name in an ego that started anew is another one" true (other <> client);
-      check bool "and the old number reaches nothing" true (match issue client read with
-        | W.Issue_result (Ok (B.Answered _)) -> false
-        | W.Issue_result (Ok (B.Lane_absent | Timed_out | Refused _ | Rejected_before_effect _)) | W.Issue_result (Error _)
-        | Snapshot_result _ | Download_reply _ | Poll_result _ | Receipt | Service_refusal _ -> true)))
+    run Over_a_new_ego)
 
 let child mode () =
   let pid = Unix.create_process Sys.executable_name [|Sys.executable_name;"--case";mode|] Unix.stdin Unix.stdout Unix.stderr in
   check bool ("isolated ego case " ^ mode) true (reaped pid = Unix.WEXITED 0)
 
 let () =
-  if Array.length Sys.argv = 3 && Sys.argv.(1) = "--case" then (match Sys.argv.(2) with "restarted" -> restarted () | mode -> scenario mode)
-  else run "browser_addon_live_ego" [
+  match Sys.argv with
+  | [|_; "--case"; "restarted"|] -> restarted ()
+  | [|_; "--case"; mode|] -> scenario mode
+  | [|_; "--worker"; name; root; temporary|] -> restarted_worker (worker_of_name name) ~root ~temporary
+  | _ -> run "browser_addon_live_ego" [
     "ego", [
       test_case "the table declares a Space" `Quick test_the_table_declares_a_space;
       test_case "an installation's Space replaces the workspace one" `Quick test_an_installation_declares_its_own_space;

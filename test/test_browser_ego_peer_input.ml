@@ -179,9 +179,10 @@ let test_input_acts_through_the_shared_page_scripts () =
   by_step ["page.input",(fun _ -> refusal ~started:true)];
   check string "a failure after the edit started" "unknown" (failure_kind (interact fill));
   (* Refused before any run. *)
+  let mail = tab_number peer "T9" in
   let before = runs () in
   check string "the operator's tab" "before effect"
-    (failure_kind (dispatch peer Live.Page_interact (interact_args ~tab_id:2 (Lane.Click_node {document_id="d1";node_id="send"}))));
+    (failure_kind (dispatch peer Live.Page_interact (interact_args ~tab_id:mail (Lane.Click_node {document_id="d1";node_id="send"}))));
   check string "control characters" "before effect" (failure_kind (interact (Lane.Type_text {document_id="d1";text="a\nb"})));
   check string "a key ego cannot press" "before effect"
     (failure_kind (interact (Lane.Press_key {document_id="d1";key=chord ~key:"é" ~modifiers:["Control"]})));
@@ -895,7 +896,7 @@ let test_a_snapshot_target_is_found_by_ego_and_checked_first () =
     {|["info","url","double_click @12"]|} (seen ());
   act := {|return {popups: [{label: "p7", targetId: "T7"}]};|};
   check bool "an opened page is answered with its tab number" true
-    (contains (answer "popup" (click (Lane.Target_ref 4))) {|"popups":[{"tabId":4,"label":"p7"}]|});
+    (contains (answer "popup" (click (Lane.Target_ref 4))) {|"popups":[{"tabId":7,"label":"p7"}]|});
   act := {|dialogOpen = true; return {dialog: {url: "u", frameId: "F", type: "prompt", message: "Name?", hasBrowserHandler: true, defaultPrompt: "Ada"}};|};
   let with_dialog = answer "dialog" (click (Lane.Target_ref 3)) in
   check bool "a raised dialog is answered in the surface's shape" true
@@ -929,9 +930,10 @@ let test_a_snapshot_target_is_found_by_ego_and_checked_first () =
    | Error (Live.Outcome_unknown detail | Live.Observed_failure {disposition=Live.Uncertain;message=detail;_}) -> check bool "a failed click is unknown and asks for a read" true (contains detail "read tab 1")
    | other -> failf "a failed click was %s" (failure_kind other));
   check int "each of them was one run" (runs + 4) (List.length !asked);
+  let mail = tab_number peer "T9" in
   let before = List.length !asked in
   check bool "an operator tab is refused without a run" true
-    (match dispatch peer Live.Page_interact (interact_args ~tab_id:2 (Lane.Click_target (Lane.Target_ref 1))) with
+    (match dispatch peer Live.Page_interact (interact_args ~tab_id:mail (Lane.Click_target (Lane.Target_ref 1))) with
      | Error (Live.Before_effect _) -> true | Ok _ | Error (Live.Partial_failure _ | Live.Outcome_unknown _ | Live.Observed_failure _) -> false);
   check int "no script ran for it" before (List.length !asked)
 
@@ -1013,8 +1015,9 @@ let test_dialog_inventory_and_answers_do_not_require_info () =
   (match act Lane.Action.Dismiss_dialog with
    | Error (Live.Outcome_unknown _ | Live.Observed_failure {disposition=Live.Uncertain;_}) -> ()
    | other -> failf "lost native answer was %s" (failure_kind other));
+  let mail = tab_number peer "T9" in
   let before=runs () in
-  ignore (before_effect "unmanaged Page" (act ~tab_id:2 Lane.Action.Dismiss_dialog));
+  ignore (before_effect "unmanaged Page" (act ~tab_id:mail Lane.Action.Dismiss_dialog));
   check int "unmanaged Page is never answered" before (runs ())
 
 (* An input whose page opened a dialog answers with it; a page already

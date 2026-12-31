@@ -16,9 +16,11 @@
 
 ### Upgrade notes
 
-- Run `masc-browser quit` once after the upgrade if MASC's own browser is running.
-  A browser that an earlier version started cannot say which spaces its numbers
-  mean, and connections to it fail. Sign-ins and spaces are kept.
+- Run `masc-browser quit` once after the upgrade if connections to MASC's own
+  browser fail. A browser that an earlier version started cannot say which spaces
+  its numbers mean. It ends by itself at the next connection, unless another
+  script is connected to it or a person has a tab in it. Sign-ins and spaces are
+  kept.
 - Resolve pending approvals of Codex and ACP Keepers that use browser tools before
   upgrading: the browser tool definitions changed, so their waiting conversations
   start over.

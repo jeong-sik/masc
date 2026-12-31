@@ -94,7 +94,7 @@ Keeper는 자기 Task를 스스로 끝났다고 할 수 없습니다. 근거를 
 Board와 공유 기억, Task와 Goal에 무엇이 있는지 보이고, 건물을 누르면 그곳의 기록을 따라갑니다.
 
 <p align="center">
-  <img src="docs/assets/readme/desktop-world.png" width="960" alt="해 질 녘 도시로 그린 예시 작업 공간의 세계 보기. 건물마다 Keeper, Board 글, 공유 기억, Task, Goal의 수가 적혀 있고, 아래에는 Keeper마다 지금 무엇을 하는지 나옵니다.">
+  <img src="docs/assets/readme/desktop-world.png" width="960" alt="해 질 녘 도시로 그린 예시 작업 공간의 세계 보기. 건물마다 Keeper, Board 글, 공유 기억, Task, Goal의 수가 적혀 있고, 아래 줄에는 Keeper들의 지금 상태가 나옵니다.">
 </p>
 
 ## 시작하기

@@ -1,0 +1,8 @@
+// What a component of a design cannot be called in Swift.
+import { LAYOUTS } from './layouts.ts'
+import { VIEWS } from './views.ts'
+
+/** An app that shows one of these beside a component of the same name would have to say each time which of them it means. */
+const SWIFTUI = 'ActionSheet Actions Alert Angle Animation AnyView App AsyncImage Axis Binding Body Bool Bundle Button Canvas Capsule Circle Color ColorPicker Content ContentUnavailableView ContextMenu ControlGroup DatePicker Description DisclosureGroup Divider Document DocumentGroup Double EditButton Ellipse EmptyView Environment Font ForEach Form Gauge Glass Gradient Grid GridItem GridRow Group GroupBox HStack HelpLink Image Int Label LabeledContent Layout LazyHGrid LazyVGrid Link List Locale Material Menu MenuButton MultiDatePicker Namespace NavigationLink NavigationSplitView NavigationStack NavigationView NewDocumentButton OutlineGroup PasteButton Path Picker ProgressView Prominence Rectangle RenameButton RoundedRectangle Scene ScrollView Section SecureField Settings SettingsLink ShareLink Slider Spacer State Stepper String SubscriptionView Tab TabSection TabView Table TableColumn Text TextEditor TextField TextFieldLink TimelineView Toggle ToolbarItem ToolbarItemGroup TouchBar Transaction Transition UnevenRoundedRectangle UnitPoint VStack View ViewBuilder ViewThatFits Visibility Void Widget Window ZStack'
+/** The files that go with every screen have the others. */
+export const NAMES: ReadonlySet<string> = new Set([...SWIFTUI.split(' '), 'Colors', 'DesignLayouts', 'DesignViews', 'Faces', 'Theme', ...`${LAYOUTS}${VIEWS}`.match(/\b[A-Z]\w*/g) ?? []])

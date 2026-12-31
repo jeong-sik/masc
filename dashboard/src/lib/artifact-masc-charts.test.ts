@@ -160,12 +160,12 @@ describe('names under a narrow chart', () => {
 
   it.each(KINDS)('gives the names of a %s chart room beside each other, inside the drawing', (kind) => {
     for (let count = 2; count <= 31; count += 1) {
-      const shown = names(kind, days(count, (n) => `12/${String(n).padStart(2, '0')}`))
+      const shown = names(kind, days(count, (n) => `packages/agent_${n}`))
+      expect(new Set(shown.map(({ said }) => said)).size).toBe(shown.length)
       shown.forEach(({ start, end }, i) => {
         expect(start).toBeGreaterThanOrEqual(0)
         expect(end).toBeLessThanOrEqual(320)
-        // The names are placed to a tenth of a unit.
-        if (i > 0) expect(start).toBeGreaterThanOrEqual(shown[i - 1]!.end - 0.1)
+        if (i > 0) expect(start).toBeGreaterThanOrEqual(shown[i - 1]!.end)
       })
     }
   })

@@ -497,6 +497,37 @@ let test_saving_runs_the_walk_laws () =
       Alcotest.(check bool) "a looking walk with memory" true
         (save ~id:"remembers" (on_a_site ^ "memory = \"digest\"\n")
         = [ Patch_walk_laws.Digest_sends_outside ("remembers", guest) ]);
+      (* A walk that hears an add-on ask for an exact output answers that
+         add-on, and no cable shows the answer. *)
+      let asks ~to_ =
+        Printf.sprintf
+          "[[cables]]\nid = \"asks\"\nfrom = \"addon:desk/quiz.out.exact:grade\"\nto = %S\n" to_
+      in
+      let hears_it = asks ~to_:"walk:imp-guest.in.run" in
+      let hears_it_through_a_gate =
+        "[[utilities]]\nid = \"relay\"\nkind = \"gate\"\ngate = \"true\"\n"
+        ^ asks ~to_:"utility:relay.in.trigger"
+        ^ "[[cables]]\nid = \"on\"\nfrom = \"utility:relay.out.fire\"\n\
+           to = \"walk:imp-guest.in.run\"\n"
+      in
+      List.iter
+        (fun (way, wired) ->
+          let refused id = Printf.sprintf "%s-%s" id way in
+          Alcotest.(check bool) (way ^ ": a walk answers an add-on") true
+            (save ~id:(refused "grades") (walk "imp" ^ wired) = []);
+          Alcotest.(check bool) (way ^ ": a walk with memory answers no add-on") true
+            (save ~id:(refused "recites") (recalls ^ wired)
+            = [ Patch_walk_laws.Digest_answer_elsewhere (refused "recites", guest) ]);
+          Alcotest.(check bool) (way ^ ": a looking walk answers no add-on") true
+            (save ~id:(refused "reports") (on_a_site ^ wired)
+            = [ Patch_walk_laws.Private_answer_elsewhere (refused "reports", guest) ]))
+        [ "straight", hears_it; "gate", hears_it_through_a_gate ];
+      Alcotest.(check bool) "a walk with memory hears what an add-on says" true
+        (save ~id:"listens"
+           (recalls
+           ^ "[[cables]]\nid = \"says\"\nfrom = \"addon:desk/quiz.out.feed\"\n\
+              to = \"walk:imp-guest.in.run\"\n")
+        = []);
       (* A reviewer is a walk of the same patch that runs only as a step of
          the walks it reviews. *)
       let reviewed = walk "imp" ^ "review = \"check\"\n" in

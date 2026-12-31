@@ -2,6 +2,7 @@ type patch = {
   patch_id : string;
   walks : Patchbay_walks.walk list;
   judges : Patchbay_judges.judge list;
+  utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list;
   cables : Patchbay_signal.cable list;
 }
 
@@ -12,7 +13,10 @@ type refusal =
 let check ~is_operator_keeper patches =
   let walk_laws =
     Patchbay_walks.check ~is_operator_keeper
-      (List.map (fun patch -> (patch.patch_id, patch.walks, patch.cables)) patches)
+      (List.map
+         (fun { patch_id; walks; judges = _; utilities; cables } ->
+           ({ Patchbay_loop.patch_id; utilities; cables }, walks))
+         patches)
   in
   let tool_cable_laws =
     Patchbay_tool_cables.check

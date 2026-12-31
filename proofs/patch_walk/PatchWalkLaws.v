@@ -47,6 +47,9 @@
       the Keeper. It hands [release] these facts as it read them. Which
       writers' answers must pass a cable is
       [answer_route_of] in [proofs/outside_text].
+    - The answer of a walk to an add-on's exact request. The host reads it for
+      the add-on and no cable carries it, so the caller gives it to [check] as
+      a cable from that walk's [Walk_answered] to [To_other].
     - The loop check and the operator authority a patch write needs; both
       stay in the patch store.
     - Whether each [walk_tool] value is what [reads_private],

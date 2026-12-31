@@ -6,6 +6,7 @@ type patch = {
   patch_id : string;
   walks : Patchbay_walks.walk list;
   judges : Patchbay_judges.judge list;
+  utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list;
   cables : Patchbay_signal.cable list;
 }
 

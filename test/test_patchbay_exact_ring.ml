@@ -105,7 +105,7 @@ let settle (asked : Rings.asked) walk_id result =
 let write_answer (asked : Rings.asked) walk_id body =
   stored
     (Answers.write ~masc_dir:(Workspace.masc_dir asked.config) ~key:(key asked walk_id)
-       ~input_rev:(R.input_rev input) ~policy ~body ~review:Answers.Unreviewed)
+       ~input_rev:(R.input_rev input) ~policy ~body ~sources:[] ~review:Answers.Unreviewed)
 
 let ring asked =
   let result, resolve = Eio.Promise.create () in

@@ -60,7 +60,13 @@ let authority_is_operator = function
 let has_operator_authority (doc : patch_doc) = authority_is_operator doc.authority
 
 let wiring (doc : patch_doc) : Patchbay_wiring.patch =
-  { patch_id = doc.id; walks = doc.walks; judges = doc.judges; cables = doc.cables }
+  {
+    patch_id = doc.id;
+    walks = doc.walks;
+    judges = doc.judges;
+    utilities = doc.utilities;
+    cables = doc.cables;
+  }
 
 let walk_ids (walks : Patchbay_walks.walk list) =
   List.map (fun (walk : Patchbay_walks.walk) -> walk.id) walks

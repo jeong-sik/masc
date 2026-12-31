@@ -404,7 +404,7 @@ let test_a_channel_can_be_drawn_one_cable_at_a_time () =
   in
   let rules (doc : Patchbay_toml.patch_doc) =
     Patchbay_walks.check ~is_operator_keeper:(String.equal "scout")
-      [ doc.id, doc.walks, doc.cables ]
+      [ { patch_id = doc.id; utilities = doc.utilities; cables = doc.cables }, doc.walks ]
   in
   let empty = patch_of "operator_authority = true\n" in
   let _, rejected = asked (draw ~dst:FC.In_connector_reply empty FC.Out_connector_message) in
@@ -464,7 +464,10 @@ let test_dock_agrees_with_the_saved_wiring () =
       ; filter = Patchbay_signal.Filter_any
       ; wake = FC.Wake_now; exclude_actor = false; gate = None }
     in
-    let walk = Patchbay_walks.check ~is_operator_keeper:(fun _ -> true) [ doc.id, [], [ cable ] ] in
+    let walk =
+      Patchbay_walks.check ~is_operator_keeper:(fun _ -> true)
+        [ { patch_id = doc.id; utilities = doc.utilities; cables = [ cable ] }, [] ]
+    in
     let tool = Patchbay_tool_cables.check [ doc.id, [], [ cable ] ] in
     let matches =
       List.for_all (function Patch_walk_laws.Connector_path_unpaired _ -> true | _ -> false) walk

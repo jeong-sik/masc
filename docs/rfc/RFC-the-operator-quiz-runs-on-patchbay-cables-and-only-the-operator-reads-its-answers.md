@@ -1166,6 +1166,8 @@ walk 둘이 받은 경우. walk A 가 2초에 실패하고 B 가 60초에 답한
 | walk 답 | 호스트가 읽는다. 운영자가 walk 의 끝을 다른 곳에 그으면 그 케이블로도 간다. 채점 walk 의 답을 Keeper 에게 긋는 것은 운영자 권한 패치의 선택이다 |
 
 - 채점 walk 는 `tools = []`, `memory = "none"` 으로 둔다. 웹 검색에 채점 글이 실리지 않는다.
+- 울림을 듣는 walk 의 답은 케이블 없이 Add-on 으로 간다. 저장 검사(`Patchbay_walks.check`)는 그 답을 「다른 잭으로 나가는 `out.answered`」 하나로 읽는다. Gate·Switch 를 지나 닿은 walk 도 그렇다.
+  - 그래서 기억을 읽는 walk(`memory = "digest"`)와 로그인한 화면을 보는 walk(`browser_look`)는 `out.exact` 를 들을 수 없다. 그 답은 주인 Keeper 의 받은함으로만 간다(`DIGEST_ANSWER_ELSEWHERE`, `PRIVATE_ANSWER_ELSEWHERE`).
 - V1 의 남은 길(Keeper 내장 도구가 `.masc` 를 직접 읽음)은 여기에도 같다(§3.1).
 
 채점 글의 사본.

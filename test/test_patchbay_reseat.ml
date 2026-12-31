@@ -200,7 +200,7 @@ keeper = "host"
   let module Path = Patchbay_connector_path in
   let refusals =
     Patchbay_walks.check ~is_operator_keeper:(String.equal "alice")
-      [ (next.id, next.walks, next.cables) ]
+      [ { patch_id = next.id; utilities = next.utilities; cables = next.cables }, next.walks ]
   in
   Alcotest.(check (list string)) "the reviewer and the reply have the same host"
     [] (List.map Patchbay_walks.refusal_to_string refusals);

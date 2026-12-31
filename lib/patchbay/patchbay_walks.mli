@@ -167,11 +167,16 @@ val law_decl :
 
 val check :
   is_operator_keeper:(string -> bool) ->
-  (string * walk list * Patchbay_signal.cable list) list ->
+  (Patchbay_loop.patch * walk list) list ->
   refusal list
 (** Check pair, endpoint and reviewer rules on the whole wiring. Each channel
     writer separately has at most one request and one answer path across all
-    enabled patches. The two directions can select different writers. *)
+    enabled patches. The two directions can select different writers.
+
+    A walk that an add-on's [out.exact:<output>] can reach, also through Gates
+    and Switches, answers that add-on with no cable that says so. That answer
+    is checked as one that leaves its Keeper: a walk that reads its Keeper's
+    memory or signed-in pages does not hear such a request. *)
 
 (** What a refusal is about: a walk of a patch, or the cables a patch plugs
     into the connector jacks of a Keeper. *)

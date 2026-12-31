@@ -433,12 +433,12 @@ let test_short_notes_follow_llm_approval () =
 (* Synthetic provider receipt, not a visual-quality verdict: real task dispatch
    and the authority daemon must deliver the persisted rendering through the
    production OpenAI-compatible HTTP encoder. *)
+let png_base64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+
 let test_rendered_image_reaches_verifier_http_request () =
   with_ws "completion_rendered_image"
     (fun ~sw ~net ~clock ~config ~meta ~publication_recovery ~ctx_work ->
-      let png_base64 =
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
-      in
       let png = Base64.decode_exn png_base64 in
       let root = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
       let source = Filename.concat root "render.PNG" in
@@ -890,9 +890,9 @@ let with_unreviewed_submissions ?runs_processes name fn =
             ignore (Masc_test_deps.add_task config ~title:"retained review" ~priority:1
               ~description:"An earlier run left an attempt of this review.");
             ignore (claim_via_dispatch ~config ~meta ~publication_recovery ~ctx_work ~task_id) in
-          let submit ?(task_id = "task-001") result =
-            let submitted = attempt_done ~config ~meta ~publication_recovery ~ctx_work
-              ~task_id ~result () in
+          let submit ?(task_id = "task-001") ?evidence_refs result =
+            let submitted = attempt_done ?evidence_refs ~config ~meta ~publication_recovery
+              ~ctx_work ~task_id ~result () in
             check string "submission is accepted" "success" (outcome_label submitted.KTE.disposition);
             awaiting_submission ~task_id config in
           fn ~clock ~config ~meta ~wake ~claim ~submit))
@@ -905,17 +905,24 @@ let with_unreviewed_submission ?runs_processes name fn =
 (* Attempt 0 of [verification_id] as an earlier run retained it, under the
    lookup authority [authority_of] derives from the current one. The host's own
    preparation gives the current one, so the question digest is the one the
-   processing computes. *)
+   processing computes. [with_images] says whether that run could read the
+   submitted images. *)
 let retain_first_attempt ?(authority_of = fun current -> current.V.authority_digest)
-    ~config ~meta ~verification_id () =
+    ?(with_images = false) ~config ~meta ~verification_id () =
   let task = match find_task config "task-001" with
     | Some task -> task
     | None -> fail "fixture task is missing" in
+  let evidence_access = Workspace_verification_store.inspect_submitted_evidence_for_authority
+    ~base_path:config.Workspace.base_path ~request_id:verification_id ~task_id:task.id
+    ~task_worker:meta.Masc.Keeper_meta_contract.name
+    ~authority:Masc.Verifier_review_publication.authority in
+  let evidence_images =
+    if with_images
+    then
+      (Masc.Completion_authority_agent.For_testing.evidence_images_of_snapshot
+         ~base_path:config.base_path evidence_access).images
+    else [] in
   let current =
-    let evidence_access = Workspace_verification_store.inspect_submitted_evidence_for_authority
-      ~base_path:config.Workspace.base_path ~request_id:verification_id ~task_id:task.id
-      ~task_worker:meta.Masc.Keeper_meta_contract.name
-      ~authority:Masc.Verifier_review_publication.authority in
     match Masc.Verification_authority_tools.create_task_review ~config ~verification_id
       ~task_id:task.id ~producer:meta.name ~evidence_access with
     | Ok authority -> V.lookup_of_authority authority
@@ -926,7 +933,7 @@ let retain_first_attempt ?(authority_of = fun current -> current.V.authority_dig
       ~lookup:{current with V.authority_digest=authority_of current}
       {AR.task_title=task.title;task_description=task.description;
        completion_notes="retained by an earlier run";
-       agent_name=meta.name;task_id=task.id;evidence_refs=[];evidence_images=[]} with
+       agent_name=meta.name;task_id=task.id;evidence_refs=[];evidence_images} with
     | Ok original -> original
     | Error detail -> fail ("retained original fixture failed: " ^ detail) in
   let store = Masc.Lane_addon_store.create
@@ -1020,6 +1027,54 @@ let test_an_attempt_left_by_an_ended_run_is_asked_again_in_the_same_processing (
     ~closed:(function
       | O.No_reviewer_reached -> true
       | O.Reviewer_refusal _ | Operator_reconciled _ -> false)
+
+(* The committed notes name the images the reviewer was not given. The reviewer
+   answers from the retained original, so what the evidence store answers after
+   the capture does not change that list. *)
+let test_the_notes_name_the_images_the_original_lacks () =
+  let reference = "artifact:render.PNG" in
+  let exercise name ~earlier_run ~body_is_gone ~unread =
+    with_unreviewed_submissions name (fun ~clock:_ ~config ~meta ~wake:_ ~claim ~submit ->
+      reviewer_response := Reviewer_verdict (AR.Approve "the rendering is as described");
+      claim "task-001";
+      Fs_compat.save_file
+        (Filename.concat (Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta) "render.PNG")
+        (Base64.decode_exn png_base64);
+      let verification_id = submit ~evidence_refs:[reference] "ready with a rendering" in
+      earlier_run ~config ~meta ~verification_id;
+      if body_is_gone then
+        Unix.unlink (Filename.concat (Workspace.masc_dir config)
+          ("evidence/" ^ verification_id ^ "/0.bin"));
+      take_turn ~verification_id ();
+      check int "the submission reaches a reviewer once" 1 (List.length !reviewer_calls);
+      let notes = match find_task config "task-001" with
+        | Some { task_status = Masc_domain.Done { notes = Some notes; _ }; _ } -> notes
+        | Some _ | None -> fail "the approved Task keeps no notes" in
+      let open Yojson.Safe.Util in
+      check (list (pair string string)) name unread
+        (parse_json notes |> member "review" |> member "unread_images" |> to_list
+         |> List.map (fun image ->
+              image |> member "reference" |> to_string,
+              image |> member "reason" |> member "kind" |> to_string))) in
+  let retained ?(left = []) ~with_images () ~config ~meta ~verification_id =
+    let store, _, _ = retain_first_attempt ~with_images ~config ~meta ~verification_id () in
+    let _ : O.retained =
+      List.fold_left (fun retained event ->
+        match O.advance ~store retained event with
+        | Ok retained -> retained
+        | Error _ -> fail "the earlier run's record was refused")
+        (load_attempt ~store ~verification_id 0) left in
+    () in
+  exercise "completion_image_gone_after_capture" ~body_is_gone:true ~unread:[]
+    ~earlier_run:(retained ~with_images:true ());
+  exercise "completion_image_gone_after_an_ended_run" ~body_is_gone:true ~unread:[]
+    ~earlier_run:(retained ~left:[P.Dispatch_intended] ~with_images:true ());
+  exercise "completion_image_back_after_capture" ~body_is_gone:false
+    ~unread:[reference, "captured_earlier"]
+    ~earlier_run:(retained ~with_images:false ());
+  exercise "completion_image_gone_before_capture" ~body_is_gone:true
+    ~unread:[reference, "body_unreadable"]
+    ~earlier_run:(fun ~config:_ ~meta:_ ~verification_id:_ -> ())
 
 (* The producer submits again before the first submission's turn comes. *)
 let test_a_replaced_submission_is_not_reviewed () =
@@ -1472,6 +1527,8 @@ let () =
             test_moved_authority_is_asked_again_in_the_same_processing
         ; test_case "an attempt left by an ended run is asked again in the same processing" `Quick
             test_an_attempt_left_by_an_ended_run_is_asked_again_in_the_same_processing
+        ; test_case "the notes name the images the original lacks" `Quick
+            test_the_notes_name_the_images_the_original_lacks
         ; test_case "a replaced submission is not reviewed" `Quick
             test_a_replaced_submission_is_not_reviewed
         ; test_case "the next reviewer sees only a currently shared quotation" `Quick

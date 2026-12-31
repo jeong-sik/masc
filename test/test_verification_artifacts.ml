@@ -767,7 +767,10 @@ let test_an_unreadable_image_body_is_named_in_the_review_record () =
         CA.For_testing.review_notes
           ~request
           ~evidence_access
-          ~unread_images:unread
+          ~unread_images:
+            (List.map
+               (fun (reference, reason) -> reference, CA.For_testing.Read_failed reason)
+               unread)
           ~result
           ~authority:(Masc_domain.System_llm_agent { agent_run_id = "system-run" })
       in

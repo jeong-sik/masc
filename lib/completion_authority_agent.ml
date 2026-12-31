@@ -164,23 +164,31 @@ let completion_verdict_of_review = function
     Masc_domain.Verdict_rejected { reason; flaws }
 ;;
 
+(* Why the judge did not receive an image. The original of a review keeps the
+   images it was captured with, not why another one is missing. So the store's
+   reason is known only to the processing that captured the original, and what
+   the store answers later says nothing about that capture. *)
+type unread_reason =
+  | Read_failed of Workspace_verification_store.read_binary_error
+  | Captured_earlier
+
 (* The notes projection of one unread image: the reference the producer
-   submitted and the store's reason, one JSON shape per constructor. The
+   submitted and the reason, one JSON shape per constructor. The
    ceiling case keeps the numbers it was decided on; the unreadable case
    keeps the OS message, which names the filed body under the masc dir, not
    anything in the producer's tree. *)
-let unread_image_to_yojson
-    ((reference, reason) : string * Workspace_verification_store.read_binary_error)
-  : Yojson.Safe.t =
+let unread_image_to_yojson ((reference, reason) : string * unread_reason) : Yojson.Safe.t =
   let reason_json =
     match reason with
-    | Workspace_verification_store.Not_binary -> `Assoc [ "kind", `String "not_binary" ]
-    | Workspace_verification_store.Body_not_filed ->
+    | Captured_earlier -> `Assoc [ "kind", `String "captured_earlier" ]
+    | Read_failed Workspace_verification_store.Not_binary ->
+      `Assoc [ "kind", `String "not_binary" ]
+    | Read_failed Workspace_verification_store.Body_not_filed ->
       `Assoc [ "kind", `String "body_not_filed" ]
-    | Workspace_verification_store.Body_unreadable detail ->
+    | Read_failed (Workspace_verification_store.Body_unreadable detail) ->
       `Assoc [ "kind", `String "body_unreadable"; "detail", `String detail ]
-    | Workspace_verification_store.Body_identity_mismatch
-        { expected_bytes; actual_bytes; expected_sha256; actual_sha256 } ->
+    | Read_failed (Workspace_verification_store.Body_identity_mismatch
+        { expected_bytes; actual_bytes; expected_sha256; actual_sha256 }) ->
       `Assoc
         [ "kind", `String "body_identity_mismatch"
         ; "expected_bytes", `Int expected_bytes
@@ -188,7 +196,7 @@ let unread_image_to_yojson
         ; "expected_sha256", `String (Agent_core_sha256.to_hex expected_sha256)
         ; "actual_sha256", `String (Agent_core_sha256.to_hex actual_sha256)
         ]
-    | Workspace_verification_store.Over_delivery_ceiling { bytes; ceiling } ->
+    | Read_failed (Workspace_verification_store.Over_delivery_ceiling { bytes; ceiling }) ->
       `Assoc
         [ "kind", `String "over_delivery_ceiling"
         ; "bytes", `Int bytes
@@ -400,6 +408,40 @@ let evidence_images_of_snapshot ~base_path
     { images = List.rev images; unread = List.rev unread }
 ;;
 
+(* The image artifacts of the snapshot that an original captured by an earlier
+   processing does not hold. The reviewer answers from the original, so a body
+   that went away since is not listed, and one that came back still is. *)
+let unread_images_of_earlier_original ~original
+      (snapshot : Workspace_verification_store.submitted_evidence_access) =
+  let module Store = Workspace_verification_store in
+  let held =
+    (Verifier_review_original.review_request original).Task.Anti_rationalization.evidence_images
+  in
+  match snapshot with
+  | Store.Evidence_unavailable _ -> []
+  | Store.Evidence_available { request = _; items } ->
+    List.filter_map
+      (fun (item : Store.submitted_evidence_item) ->
+         match item with
+         | Store.Evidence_artifact_binary { reference; bytes = _; sha256; format; body = _ } ->
+           let is_held (image : Task.Anti_rationalization.evidence_image) =
+             String.equal image.image_reference reference
+             && String.equal image.image_sha256 (Agent_core_sha256.to_hex sha256)
+           in
+           (match Store.image_media_type_of_binary_format format with
+            | None -> None
+            | Some _ when List.exists is_held held -> None
+            | Some _ -> Some (reference, Captured_earlier))
+         | Store.Evidence_collaboration _ -> None
+         | Store.Evidence_check _ -> None
+         | Store.Evidence_note _ -> None
+         | Store.Evidence_artifact _ -> None
+         | Store.Evidence_artifact_body _ -> None
+         | Store.Evidence_invalid_reference -> None
+         | Store.Evidence_artifact_unreadable _ -> None)
+      items
+;;
+
 (* The request owns the durable snapshot; the judge receives its transport
    projection below. Remove every copy of that output member from this local
    request projection so the stored bodies cannot bypass transport omissions.
@@ -439,8 +481,9 @@ type prepared_review =
   ; evidence_access : Workspace_verification_store.submitted_evidence_access
   ; review_request : Task.Anti_rationalization.review_request
   ; unread_images : (string * Workspace_verification_store.read_binary_error) list
-        (* Image artifacts whose body the judge did not receive, with the
-           store's reason; committed into the verdict notes. *)
+        (* Image artifacts whose body did not come back in this processing,
+           with the store's reason. The verdict notes carry them only when
+           this processing also captured the original from [review_request]. *)
   ; question : Task.Anti_rationalization.verdict_question
   }
 
@@ -1252,6 +1295,10 @@ let process_task_once ?(registry=Verification_run_registry.global ())
             in
             let installation_id = host_installation_id in
             let package_id = host_package_id in
+            (* Whether the subject of the attempt was captured from
+               [prepared] in this processing. An attempt opened after a
+               refusal copies that subject, so this holds for it too. *)
+            let captured_here = ref false in
             let prepare_attempt () : (int * Verifier_review_original.t, Verifier_review_worker.error) result =
               let* attempt =
                 Verifier_review_owner.next_attempt ~store:owner_store ~verification_id
@@ -1285,7 +1332,7 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                   prepared.review_request
                 |> Result.map_error (fun reason -> Verifier_review_worker.Original_corrupt reason)
               in
-              Verifier_review_owner.retain
+              let* () = Verifier_review_owner.retain
                   ~store:owner_store
                   ~verification_id
                   ~attempt
@@ -1297,6 +1344,9 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                   | Verifier_review_owner.Identity_mismatch d -> Verifier_review_worker.Original_corrupt d
                   | Verifier_review_owner.Retain_store_unavailable d -> Verifier_review_worker.Persistence_unavailable d
                   | Verifier_review_owner.Already_retained d -> Verifier_review_worker.Original_corrupt d)
+              in
+              captured_here := true;
+              Ok ()
               in
               let* original=Verifier_review_owner.load_for_destination ~store:owner_store
                 ~verification_id ~attempt ~installation_id ~package_id
@@ -1427,8 +1477,13 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                       evaluator_runtime=Some result.evaluator_runtime;tools=List.rev !tools;
                       elapsed_s=Eio.Time.now runtime.clock -. started_at}} in
                   Verifier_review_publication.execution_receipt ~original ~result ~before:task.task_status ~expected)
-                ~prepare_notes:(fun result -> review_notes ~request:prepared.request
-                  ~evidence_access:prepared.evidence_access ~unread_images:prepared.unread_images ~result ~authority)
+                ~prepare_notes:(fun result ->
+                  let unread_images =
+                    if !captured_here
+                    then List.map (fun (reference, reason) -> reference, Read_failed reason) prepared.unread_images
+                    else unread_images_of_earlier_original ~original prepared.evidence_access in
+                  review_notes ~request:prepared.request
+                    ~evidence_access:prepared.evidence_access ~unread_images ~result ~authority)
                 ~on_tool_result
                 ~on_execution
                 ~sw:(Some runtime.sw)
@@ -2420,6 +2475,11 @@ module For_testing = struct
   let evidence_refs_of_output = evidence_refs_of_output
   let verdict_question_of_request = verdict_question_of_request
   let completion_verdict_of_review = completion_verdict_of_review
+
+  type nonrec unread_reason = unread_reason =
+    | Read_failed of Workspace_verification_store.read_binary_error
+    | Captured_earlier
+
   let review_notes = review_notes
 
   type nonrec evidence_images = evidence_images =

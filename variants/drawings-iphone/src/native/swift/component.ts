@@ -7,7 +7,7 @@ export interface Views { readonly name: string; readonly code: Code }
 /** The code of a component: its view, and those that it needs a name for. */
 export interface Drawn { readonly component: Component; readonly body: Code; readonly views: readonly Views[] }
 
-const HELD: Readonly<Record<FieldKind, string>> = { 'text': 'String', 'long text': 'String', 'password': 'String', 'choice': 'String', 'other': 'String', 'check': 'Bool', 'one of': 'Bool', 'range': 'Double' }
+const HELD: Readonly<Record<FieldKind, string>> = { 'text': 'String', 'long text': 'String', 'choice': 'String', 'other': 'String', 'check': 'Bool', 'one of': 'Bool', 'range': 'Double' }
 /** What whoever uses a component calls the room that it fills. */
 export const FILLS_BY = { width: 'isWide', height: 'isTall' } as const
 /** The place that a component stands at, for a test. */

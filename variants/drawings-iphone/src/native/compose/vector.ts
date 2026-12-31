@@ -1,7 +1,6 @@
 // A drawing as an ImageVector. Android shows no SVG by itself.
 import { type Code, indented, thousandth } from '../code.ts'
-import type { Loss } from '../../loss.ts'
-import { drawnFrom, type Line, type Shape, type Shine } from '../drawn.ts'
+import { type Drawn, drawnFrom, type Line, type Shape, type Shine } from '../drawn.ts'
 import type { Point } from '../strokes.ts'
 import { dp, made, quoted } from './code.ts'
 import { literal } from './theme.ts'
@@ -60,10 +59,7 @@ private fun ImageVector.Builder.within(line: String, parts: ImageVector.Builder.
   parts()
   clearGroup()
 }`.split('\n')
-export function vectorOf(name: string, svg: string): { readonly code: Code; readonly lost: readonly Pick<Loss, 'what' | 'say'>[] } {
-  const { width, height, across, down, shapes, lost } = drawnFrom(svg)
-  return {
-    lost: shapes ? lost.map(what => ({ what, say: 'A drawing of Android has nothing like it, and shows the rest.' })) : [{ what: 'a drawing this large', say: 'The code of an app has no room for all of its shapes, and its place stays empty. A PNG or a WebP of it would show.' }],
-    code: made(`val ${name} by lazy`, [], made('drawing', [dp(width), dp(height), float(across), float(down)], within(shapes ?? []))),
-  }
+export function vectorOf(name: string, svg: string): { readonly code: Code; readonly isLeftOut: boolean; readonly lost: Drawn['lost'] } {
+  const { width, height, across, down, shapes, isLeftOut, lost } = drawnFrom(svg)
+  return { isLeftOut, lost, code: made(`val ${name} by lazy`, [], made('drawing', [dp(width), dp(height), float(across), float(down)], within(shapes))) }
 }

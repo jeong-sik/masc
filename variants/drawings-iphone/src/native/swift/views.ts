@@ -154,11 +154,6 @@ struct Tick: ToggleStyle {
   }
 }
 
-extension Binding<String> {
-  /// Whether it is this one. It becomes this one when that goes on.
-  func equals(_ name: String) -> Binding<Bool> { Binding<Bool>(get: { wrappedValue == name }, set: { if $0 { wrappedValue = name } }) }
-}
-
 // MARK: - What opens and closes
 
 /// A title that shows what lies below it, and hides that again.

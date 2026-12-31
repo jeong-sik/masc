@@ -21,10 +21,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
@@ -256,10 +254,7 @@ fun AnnotatedString.Builder.append(
 
 // -- What people fill in --
 
-/**
- * A field to write in. \`hint\` shows as long as nothing stands in it, \`name\` is what it is called for whoever
- * does not see it, and what somebody writes in a \`secret\` one shows as dots.
- */
+/** A field to write in. \`hint\` shows as long as nothing stands in it, and \`name\` is what it is called for whoever does not see it. */
 @Composable
 fun Field(
   state: TextFieldState,
@@ -275,32 +270,24 @@ fun Field(
   hint: String = "",
   hintInk: Color = ink,
   many: Boolean = false,
-  secret: Boolean = false,
   name: String = "",
 ) {
-  // A description would be read in place of what somebody wrote.
-  val called = if (name.isEmpty()) modifier else modifier.semantics { hintText = listOf(name, hint).filter { it.isNotEmpty() }.distinct().joinToString() }
-  val style = lettering(face, size, line, ink, tracking, lined, even, italic)
-  val hinted = TextFieldDecorator { field ->
-    Box(contentAlignment = if (many) Alignment.TopStart else Alignment.CenterStart) {
-      if (state.text.isEmpty() && hint.isNotEmpty()) {
-        Words(hint, face, size, line, hintInk, Modifier.clearAndSetSemantics {}, tracking, lined, even, italic, straight = !many)
+  BasicTextField(
+    state,
+    // A description would be read in place of what somebody wrote.
+    if (name.isEmpty()) modifier else modifier.semantics { hintText = listOf(name, hint).filter { it.isNotEmpty() }.distinct().joinToString() },
+    textStyle = lettering(face, size, line, ink, tracking, lined, even, italic),
+    lineLimits = if (many) TextFieldLineLimits.Default else TextFieldLineLimits.SingleLine,
+    cursorBrush = SolidColor(ink),
+    decorator = { field ->
+      Box(contentAlignment = if (many) Alignment.TopStart else Alignment.CenterStart) {
+        if (state.text.isEmpty() && hint.isNotEmpty()) {
+          Words(hint, face, size, line, hintInk, Modifier.clearAndSetSemantics {}, tracking, lined, even, italic, straight = !many)
+        }
+        Box(Modifier.fillMaxWidth(), propagateMinConstraints = true) { field() }
       }
-      Box(Modifier.fillMaxWidth(), propagateMinConstraints = true) { field() }
-    }
-  }
-  if (secret) {
-    BasicSecureTextField(state, called, textStyle = style, cursorBrush = SolidColor(ink), decorator = hinted)
-  } else {
-    BasicTextField(
-      state,
-      called,
-      textStyle = style,
-      lineLimits = if (many) TextFieldLineLimits.Default else TextFieldLineLimits.SingleLine,
-      cursorBrush = SolidColor(ink),
-      decorator = hinted,
-    )
-  }
+    },
+  )
 }
 
 /** A box to tick, or a \`round\` one of several, as a browser draws them. */

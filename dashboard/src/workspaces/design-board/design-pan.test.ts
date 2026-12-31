@@ -17,6 +17,7 @@ const WIDTH = 1200
 const HEIGHT = 800
 const PAGE = { width: 1000, height: 4000 }
 const DRAFTS = [1, 2, 3, 4]
+const PAIR = [{ from: 0, to: 600 }, { from: 600, to: 1200 }]
 
 const originalFetch = globalThis.fetch
 let count = 0
@@ -38,7 +39,7 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 
-async function openFour() {
+async function open(drafts = DRAFTS) {
   const installation = `pan-${count += 1}`
   const shots = (n: number): readonly Shot[] =>
     [{ frame: '1000', ...PAGE, picture: String(n).repeat(64), glance: String(n).repeat(64) }]
@@ -46,8 +47,8 @@ async function openFour() {
     installation,
     designs: [{
       design: 'slow-bread', brief: '동네 빵집', owner: 'bakery', frames: ['1000'],
-      drafts: DRAFTS.map(n => aDraft(n, shots(n))),
-      rounds: [aRound('slow-bread', 1, Object.fromEntries(DRAFTS.map(n => [n, shots(n)])), DRAFTS)],
+      drafts: drafts.map(n => aDraft(n, shots(n))),
+      rounds: [aRound('slow-bread', 1, Object.fromEntries(drafts.map(n => [n, shots(n)])), drafts)],
     }],
   })
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -71,16 +72,20 @@ async function openFour() {
     fireEvent.scroll(stage)
   }
   const press = (name: string) => { fireEvent.click(screen.getByRole('button', { name })) }
-  return { stage, pane, seen, move, press }
+  /** The drafts that the row below marks as the ones in front. */
+  const marked = () => drafts.filter(n => screen.getByRole('button', { name: `${n}번 보기` }).getAttribute('aria-current') === 'true')
+  return { stage, pane, seen, move, press, marked }
 }
 
 it('opens with the drafts that fit, and lets the person move on to the others and past the edge', async () => {
-  const { stage, pane, seen, move, press } = await openFour()
-  expect([1, 2].map(seen)).toEqual([{ from: 0, to: 600 }, { from: 600, to: 1200 }])
+  const { stage, pane, seen, move, press, marked } = await open()
+  expect([1, 2].map(seen)).toEqual(PAIR)
   expect(seen(3).from).toBeGreaterThanOrEqual(WIDTH)
   expect([1, 2, 3, 4].map(n => pane(n).hasAttribute('inert'))).toEqual([false, false, true, true])
 
   const start = stage.scrollLeft
+  move(start + 100)
+  expect(marked()).toEqual([1, 2])
   move(start + 900)
   expect(seen(3)).toEqual({ from: 300, to: 900 })
   // A pin can be left on what is in sight.
@@ -92,11 +97,37 @@ it('opens with the drafts that fit, and lets the person move on to the others an
 
   press('확대 맞춤')
   expect(stage.scrollLeft).toBe(start)
-  expect([1, 2].map(seen)).toEqual([{ from: 0, to: 600 }, { from: 600, to: 1200 }])
+  expect([1, 2].map(seen)).toEqual(PAIR)
+})
+
+it('has the same drafts in the same places after a look at all of them', async () => {
+  const { seen, press } = await open()
+  press('확대 전체')
+  press('확대 맞춤')
+  expect([1, 2].map(seen)).toEqual(PAIR)
+
+  press('4번 보기')
+  press('4번, 이것')
+  press('확대 전체')
+  press('확대 맞춤')
+  expect([1, 4].map(seen)).toEqual(PAIR)
+})
+
+it('has as many drafts as eight in view, and all of their ends again when asked once more', async () => {
+  const drafts = [1, 2, 3, 4, 5, 6, 7, 8]
+  const { stage, seen, press, marked } = await open(drafts)
+  press('확대 전체')
+  expect(seen(1).from).toBeGreaterThan(0)
+  expect(seen(8).to).toBeLessThan(WIDTH)
+  expect(marked()).toEqual(drafts)
+  const { scrollTop } = stage
+  stage.scrollTop = scrollTop + 50
+  press('확대 전체')
+  expect(stage.scrollTop).toBe(scrollTop)
 })
 
 it('shows all of every draft at once, and goes back to the one the person moved to', async () => {
-  const { stage, pane, seen, move, press } = await openFour()
+  const { stage, pane, seen, move, press } = await open()
   press('확대 전체')
   const all = DRAFTS.map(seen)
   expect(all[0]!.from).toBeGreaterThan(0)
@@ -115,4 +146,10 @@ it('shows all of every draft at once, and goes back to the one the person moved 
   press('확대 맞춤')
   expect(pane(3).hasAttribute('inert')).toBe(false)
   expect(seen(3)).toEqual({ from: 0, to: 600 })
+
+  // The one that the person was at comes back also from a look at all of them.
+  move(stage.scrollLeft + 1500)
+  press('확대 전체')
+  press('확대 맞춤')
+  expect(seen(4)).toEqual({ from: 0, to: 600 })
 })

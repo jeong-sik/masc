@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import {
-  asDrawn, groundFor, isWide, lyingWhile, NARROWEST, paneFor, placeAt, rowOf, scaleFor, seatsFor, spotIn, swapped, UNDER_THE_END,
+  asDrawn, groundFor, isWide, lyingWhile, paneFor, placeAt, placesIn, rowOf, scaleFor, seatsFor, slotFor, spotIn, swapped, UNDER_THE_END,
   wholeFor, zoomBy, zoomIn, zoomOut, type Held, type Lying, type Row, type Scales, type Size, type ZoomMode,
 } from './design-lie'
 
@@ -29,7 +29,7 @@ const DEFAULT_WIPE = 50
 const DEFAULT_OPACITY = 100
 const PAN_EPSILON = 0.5
 /** A browser rounds where it scrolls to. */
-const HOME_EPSILON = 1
+const ROUNDED = 1
 
 const clampPercent = (value: number) => Math.max(0, Math.min(100, Math.round(value)))
 
@@ -108,6 +108,8 @@ export interface Stand {
   readonly lying: Lying
   /** The drafts that stand, from the left. Whoever moves across can come to any of them. */
   readonly standing: Lying
+  /** Those of them that are in front of the person. */
+  readonly shown: Lying
   readonly held: boolean
   /** One draft at a time, or as many as there is room for. */
   alone(alone: boolean): void
@@ -155,7 +157,7 @@ export function useStand({ stage, count, page, tall, chosen, hasPanel }: {
   const [{ outer, width, height, head }, setBox] = useState({ outer: 0, width: 0, height: 0, head: 0 })
   const [viewChoice, setViewChoice] = useState<ViewMode>('beside')
   const [zoom, setZoomMode] = useState<ZoomMode>('fit')
-  const [isHome, setHome] = useState(true)
+  const [{ isHome, first, last }, setSight] = useState({ isHome: true, first: 0, last: 0 })
   // Only the curtain and its controls follow continuous slider input.
   const wipe = useSignal(DEFAULT_WIPE)
   const opacity = useSignal(DEFAULT_OPACITY)
@@ -186,7 +188,7 @@ export function useStand({ stage, count, page, tall, chosen, hasPanel }: {
   const isLoose = zoom !== 'fit'
   const seats = !isBeside ? 1 : isLoose ? count : room
   const isFree = view !== 'alone' || panning || (count === 1 && isWide(outer))
-  const slot = isBeside && isLoose ? Math.max(drawnWidth, NARROWEST) : pane
+  const slot = isBeside && isLoose ? slotFor(drawnWidth, width, count) : pane
   const { middle, hasSide } = groundFor(width, isBeside ? seats * slot : drawnWidth, hasPanel)
   const table: Row = isBeside ? rowOf({ stage: width, middle, slot, seats, count })
     : { lefts: [middle - drawnWidth / 2], slot: drawnWidth, width: Math.max(width, drawnWidth) }
@@ -203,12 +205,27 @@ export function useStand({ stage, count, page, tall, chosen, hasPanel }: {
 
   /** What of the row was in the middle of the stage when it was last heard of. */
   const across = useRef(0)
+  /** Whether the person brought that there. */
+  const isMoved = useRef(false)
+  const hear = (left: number) => {
+    if (Math.abs(left - across.current) > ROUNDED) isMoved.current = true
+    across.current = left
+  }
+  const see = (left: number) => {
+    const isHome = Math.abs(left - width / 2) <= ROUNDED, places = placesIn(table, left, width)
+    const first = places[0] ?? 0, last = places.at(-1) ?? first
+    setSight(was => (was.isHome === isHome && was.first === first && was.last === last ? was : { isHome, first, last }))
+  }
   const moveTo = (left: number) => {
     stage.current?.scrollTo?.({ left, behavior: 'instant' })
     across.current = left
-    setHome(left === width / 2)
+    see(left)
   }
-  const goHome = () => { if (isFree) moveTo(home) }
+  const goHome = () => {
+    if (!isFree) return
+    moveTo(home)
+    isMoved.current = false
+  }
   const goTo = (draft: number) => {
     if (draft !== at) setFront({ at: draft, before: at })
     moveTo(isFree ? home : draft * width)
@@ -216,7 +233,9 @@ export function useStand({ stage, count, page, tall, chosen, hasPanel }: {
   const middlePlace = () => placeAt(table, stage.current?.scrollLeft ?? across.current)
   const showPlace = (index: number) => {
     const left = table.lefts[Math.max(0, Math.min(count - 1, index))]
-    if (left !== undefined) moveTo(left + slot / 2)
+    if (left === undefined) return
+    moveTo(left + slot / 2)
+    isMoved.current = true
   }
 
   useLayoutEffect(() => {
@@ -242,8 +261,10 @@ export function useStand({ stage, count, page, tall, chosen, hasPanel }: {
 
   // Whoever stood goes on standing when there is room for more of them, or for fewer, and so does the one in the middle of
   // the stage for a person who moved them about.
-  const laid = { view, seats, isFree, isLoose, table, home: width / 2 }
+  const laid = { view, room, isFree, isLoose, table, home: width / 2 }
   const had = useRef(laid)
+  // In the row of all of them, the one that the person went to has no place of its own. It comes to one when they fit again.
+  const goal = useRef<number | null>(null)
   useLayoutEffect(() => {
     const was = had.current
     had.current = laid
@@ -252,11 +273,11 @@ export function useStand({ stage, count, page, tall, chosen, hasPanel }: {
       moveTo(spotIn(was.table, table, across.current))
       return
     }
-    const wasVisible = was.view === 'overlay' ? 2 : was.seats
-    const wasMoved = was.view === 'beside' && (was.isLoose || Math.abs(across.current - was.home) > HOME_EPSILON)
-    const main = was.view === 'alone' ? at
-      : wasMoved ? lying[placeAt(was.table, across.current)] ?? 0
-      : chosen !== null && lying.indexOf(chosen) < wasVisible ? chosen : lying[0] ?? 0
+    const wasVisible = was.view === 'overlay' ? 2 : was.room
+    const wasMoved = was.view === 'beside' && (was.isLoose ? isMoved.current : Math.abs(across.current - was.home) > ROUNDED)
+    const wanted = was.view === 'alone' ? at : wasMoved ? lying[placeAt(was.table, across.current)] ?? 0 : goal.current
+    goal.current = isBeside && isLoose ? wanted : null
+    const main = wanted ?? (chosen !== null && lying.indexOf(chosen) < wasVisible ? chosen : lying[0] ?? 0)
     if (view === 'alone') {
       goTo(main)
     } else {
@@ -269,14 +290,15 @@ export function useStand({ stage, count, page, tall, chosen, hasPanel }: {
   // Another frame, or the same one at another size, begins where the person was on the page.
   const top = useRef(0)
   const drawn = useRef(tall * scale)
+  // All of them, down to the clips at their ends. What is asked stays in sight above them where there is room for it.
+  const wholeTop = Math.max(0, head + tall * scale + UNDER_THE_END - height)
   useLayoutEffect(() => {
     const node = stage.current
     const was = drawn.current
     drawn.current = tall * scale
     if (node === null) return
     if (zoom === 'whole') {
-      // All of them, down to the clips at their ends. What is asked stays in sight above them where there is room for it.
-      node.scrollTop = Math.max(0, head + tall * scale + UNDER_THE_END - height)
+      node.scrollTop = wholeTop
       return
     }
     if (was <= 0 || was === drawn.current || top.current === 0) return
@@ -319,13 +341,17 @@ export function useStand({ stage, count, page, tall, chosen, hasPanel }: {
   }
   const resize = (next: (current: ZoomMode) => ZoomMode) => {
     // The person may have moved them since the browser last told of it.
-    across.current = stage.current?.scrollLeft ?? across.current
+    if (stage.current !== null) hear(stage.current.scrollLeft)
     setZoomMode(next)
   }
   const setZoom = (next: ZoomMode) => {
+    if (next !== zoom) {
+      resize(() => next)
+      return
+    }
     // Asked for once more, it brings back what was moved away.
-    if (next === zoom) goHome()
-    else resize(() => next)
+    goHome()
+    if (zoom === 'whole' && stage.current !== null) stage.current.scrollTop = wholeTop
   }
   const stepZoomIn = () => resize(current => zoomIn(current, scales))
   const stepZoomOut = () => resize(current => zoomOut(current, scales))
@@ -384,6 +410,7 @@ export function useStand({ stage, count, page, tall, chosen, hasPanel }: {
     isFree, isSettled, row: table,
     overlayPair, wipe, opacity, pinsHidden, helpOpen, lying: now,
     standing: overlayPair !== null ? overlayPair : !isBeside ? [now[at]!] : isSettled ? now.slice(0, seats) : now,
+    shown: overlayPair !== null ? overlayPair : !isBeside ? [now[at]!] : isSettled ? now.slice(0, seats) : now.slice(first, last + 1),
     held: held !== null,
     alone: isAlone => setViewChoice(isAlone ? 'alone' : 'beside'),
     setView: setViewChoice,
@@ -399,7 +426,7 @@ export function useStand({ stage, count, page, tall, chosen, hasPanel }: {
       if (isFree) node.scrollLeft += x
       // The browser tells of it with the next frame, and before that the stage can have another width.
       top.current = node.scrollTop
-      across.current = node.scrollLeft
+      hear(node.scrollLeft)
     },
     setWipe,
     setOpacity,
@@ -412,9 +439,9 @@ export function useStand({ stage, count, page, tall, chosen, hasPanel }: {
       const node = stage.current
       if (node === null) return
       top.current = node.scrollTop
-      across.current = node.scrollLeft
+      hear(node.scrollLeft)
       if (isFree) {
-        setHome(Math.abs(node.scrollLeft - width / 2) <= HOME_EPSILON)
+        see(node.scrollLeft)
         return
       }
       if (width === 0) return

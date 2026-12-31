@@ -45,7 +45,7 @@ function Thumb({ shelf, sheet, index, stand, held }: {
   const { name, number } = sheet
   const picture = sheet.draft === null || sheet.shot === undefined ? undefined : received(shelf.picture(sheet.shot.picture))
   const touch = useTapOrStay(() => stand.bring(index), () => stand.look(index), stand.letGo)
-  const stands = stand.standing.includes(index)
+  const stands = stand.shown.includes(index)
   const thumb = useRef<HTMLButtonElement>(null)
   // On a phone a long row of them goes along with the swiping.
   useEffect(() => { if (stands) thumb.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [stands])

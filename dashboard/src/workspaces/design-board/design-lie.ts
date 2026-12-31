@@ -76,6 +76,13 @@ export function spotIn(was: Row, now: Row, across: number): number {
   return now.lefts[place]! + (across - was.lefts[place]!) * (now.slot / was.slot)
 }
 
+/** The places that are in front of the person when that spot of the row is in the middle of a stage of this width: half of
+ *  what could be in sight of them is. */
+export const placesIn = ({ lefts, slot }: Row, across: number, stage: number): readonly number[] => lefts.flatMap((left, place) => {
+  const inSight = Math.min(left + slot, across + stage / 2) - Math.max(left, across - stage / 2)
+  return inSight >= Math.min(slot, stage) / 2 - 1 ? [place] : []
+})
+
 /** How large the pages are drawn: as their panes allow, or at so many screen pixels to one of the page. */
 export type Size = 'fit' | number
 /** What the person asks for. `whole` is as large as all of the drafts can be, each from its top to its end, in one view. */
@@ -90,12 +97,18 @@ const NEAREST = 8
 const STEPS = [...BUTTONS, 4, NEAREST]
 const ZOOM_EPSILON = 0.01
 
-/** The strap at the foot of a draft has words on it. However small the drafts are drawn, there is room for those. */
-export const NARROWEST = 168
+/** However small the drafts are drawn, their clips lie apart, and with so many drafts that they would not all be in view, close
+ *  to each other. */
+const APART = 168
+const CLOSE = 128
 /** Under the end of a page there is room for the clip, so that nothing of the page stays behind it. */
 export const UNDER_THE_END = 88
 /** So much of the width the drafts take when all of them are in view. The rest is the mat around them. */
 const WHOLE = 0.92
+
+/** How wide the places of the drafts are when all of them lie in one row. */
+export const slotFor = (drawn: number, stage: number, count: number) =>
+  Math.max(drawn, CLOSE, Math.min(APART, (stage * WHOLE) / count))
 
 /** How large a page of this width is drawn: at real size, and smaller only when its pane is, unless zoomed explicitly. */
 export function scaleFor(pane: number, page: number, size: Size = 'fit'): number {

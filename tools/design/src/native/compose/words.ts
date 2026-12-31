@@ -8,9 +8,9 @@ import type { Ink, Theme } from './theme.ts'
 
 /** Writes something once it is known what its modifier begins with. */
 export type Draw = (links: Links, on: string) => Code
-interface Names { readonly ink: Ink; readonly face: Theme['face']; /** A name that no other value of the screen has. */ readonly once: (wanted: string) => string; /** What the component is given that they are in. */ readonly takes: readonly Taken[] }
+interface Names { readonly ink: Ink; readonly face: Theme['face']; /** A name that no other value of the screen has. */ readonly once: (wanted: string) => string; /** What keeps which one of a group is on. */ readonly chosen: ReadonlyMap<string, string>; /** What the component is given that they are in. */ readonly takes: readonly Taken[] }
 /** What is in a field to begin with. */
-interface Start { readonly called?: string | undefined; readonly text: string; readonly on: boolean; readonly ends?: Field['ends'] }
+interface Start { readonly called?: string | undefined; readonly text: string; readonly on: boolean; readonly among?: string | undefined; readonly ends?: Field['ends'] }
 
 const LINED = { under: 'TextDecoration.Underline', through: 'TextDecoration.LineThrough' } as const
 const ALIGNED = { start: undefined, center: 'TextAlign.Center', end: 'TextAlign.End' } as const
@@ -18,7 +18,7 @@ const ALIGNED = { start: undefined, center: 'TextAlign.Center', end: 'TextAlign.
 const ANYWHERE = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
 
 export interface Writer { readonly says: Says; readonly words: (node: Words) => Draw; /** `box` is what is around what somebody writes. */ readonly field: (node: Field, box?: Links) => Draw; /** `keeps` is what the component around it has that under. */ readonly keptBy: (keeps: string | undefined, of: FieldKind, start: Start) => Kept }
-export function wording({ ink, face, once, takes }: Names, missAt: (node: Node) => Miss): Writer {
+export function wording({ ink, face, once, chosen, takes }: Names, missAt: (node: Node) => Miss): Writer {
   const says = sayingBy(takes)
   /** What is not set by the font and the size of some words. */
   const letters = ({ ink: colour, tracking, lined, even, italic }: Type) => ({ ink: ink(colour), tracking: sp(tracking), lined: lined ? LINED[lined.is] : 'TextDecoration.None', even: String(even), italic: String(italic) })
@@ -44,15 +44,17 @@ export function wording({ ink, face, once, takes }: Names, missAt: (node: Node) 
     ])
   }
 
-  const keptBy: Writer['keptBy'] = (keeps, of, { called = '', text, on, ends }) => {
+  const keptBy: Writer['keptBy'] = (keeps, of, { called = '', text, on, among, ends }) => {
     if (keeps !== undefined) return { before: [], now: keeps, ...(isTick(of) ? { change: changeOf(keeps, takes) } : {}) }
+    const all = among === undefined ? undefined : chosen.get(among)
+    if (all !== undefined) return { before: [], now: `${all} == ${quoted(text)}`, change: `{ ${all} = ${quoted(text)} }` }
     const now = once(nameFor(called) ?? (isTick(of) ? 'isOn' : 'field'))
     if (isTick(of)) return { before: [`var ${now} by remember { mutableStateOf(${on}) }`], now, change: `{ ${now} = it }` }
     return { before: [`val ${now} = ${of === 'range' ? call('rememberSliderState', [`${number(Number(text) || 0)}f`, ends && `trackRange = ${ends.map(end => `${number(end)}f`).join('..')}`]) : `rememberTextFieldState(${text ? quoted(text) : ''})`}`], now }
   }
   const field = (node: Field, box: Links = []): Draw => {
-    const { kind, value, hint, hintInk, type, on: isOn, ends, accent, means, called, keeps, made: hinted } = node, other = (what: string, say: string) => missAt(node)(what, say, 'approximated')
-    const label = means.label !== undefined ? says(means.label, means.made) : hint ? says(hint, hinted) : undefined, name = label !== undefined && `name = ${label}`, { before, now, change } = keptBy(keeps, kind, { called: means.label ?? called, text: value, on: isOn, ends })
+    const { kind, value, hint, hintInk, type, on: isOn, among, ends, accent, means, called, keeps, made: hinted } = node, other = (what: string, say: string) => missAt(node)(what, say, 'approximated')
+    const label = means.label !== undefined ? says(means.label, means.made) : hint ? says(hint, hinted) : undefined, name = label !== undefined && `name = ${label}`, { before, now, change } = keptBy(keeps, kind, { called: means.label ?? called, text: value, on: isOn, among, ends })
     if (kind === 'check' || kind === 'one of') return (links, on) => [...before, ...made('Tick', [now, change, kind === 'one of' && 'round = true', name, accent && `tint = ${ink(accent)}`, worn(links, on)])]
     if (kind === 'range') {
       other('a slider', 'It is the one of Material.')

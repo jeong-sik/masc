@@ -1,7 +1,7 @@
 // What a browser knows of a control and shows nobody: what is in it now, the
-// name that a label gives it, the colour of the words in an empty field, and the
-// parts of a progress bar. Runs inside the laid-out page, so it holds everything
-// it uses.
+// name that a label gives it, which others go off when it goes on, the colour of
+// the words in an empty field, and the parts of a progress bar. Runs inside the
+// laid-out page, so it holds everything it uses.
 import type { Area, LayoutBox, Style } from './layout.ts'
 
 /** What is in a control now, where its attributes say what it began with, and what an element is called by others: by those that it names, or by the label around it or for it. */
@@ -14,11 +14,14 @@ export function stateOf(e: Element): Style {
   // A button is called by its words before its title, and a field has none of its own.
   const isFilled = e.matches('select, textarea, input:not([type=submit], [type=button], [type=reset], [type=image])')
   const named = words((e.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean).map(id => document.getElementById(id))), label = named || e.getAttribute('aria-label') || words((e as Partial<HTMLInputElement>).labels ?? []) || (isFilled && e.getAttribute('title'))
+  // Of all radios with one name a browser lets one be on in every form, and one outside of them.
+  const radio = e instanceof HTMLInputElement && e.type === 'radio' ? e : undefined, forms = radio?.name ? [...new Set([...document.querySelectorAll<HTMLInputElement>('input[type="radio" i]')].filter(one => one.name === radio.name).map(one => one.form))] : []
   return {
     // A browser draws nothing of one that has no look, and leaves all of it to the styles of the page.
     ...(e instanceof HTMLInputElement && getComputedStyle(e).appearance === 'none' ? { appearance: 'none' } : {}),
-    ...(e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? { value: e.value } : e instanceof HTMLSelectElement ? { value: e.selectedOptions[0]?.textContent?.trim() ?? '' } : {}),
-    ...(e instanceof HTMLInputElement && e.checked ? { checked: '' } : {}), ...(label ? { 'aria-label': label } : {}),
+    // A radio whose page gives it no value has the same one as all of these.
+    ...(radio && !radio.hasAttribute('value') ? { value: '' } : e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? { value: e.value } : e instanceof HTMLSelectElement ? { value: e.selectedOptions[0]?.textContent?.trim() ?? '' } : {}),
+    ...(e instanceof HTMLInputElement && e.checked ? { checked: '' } : {}), ...(radio && forms.length ? { among: `${forms.indexOf(radio.form)} ${radio.name}` } : {}), ...(label ? { 'aria-label': label } : {}),
   }
 }
 

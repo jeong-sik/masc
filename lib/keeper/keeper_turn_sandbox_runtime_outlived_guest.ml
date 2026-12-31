@@ -32,11 +32,9 @@ let replace_apple_guest ~timeout_sec ~start_timeout_sec (t : t) =
          | Keeper_microvm_agent_socket.Agent_refused (Keeper_guest_socket.Other_source _) ->
            (* The start a Keeper's command takes. It checks whose guest this is
               and that the shim on disk is this server's before it stops one. *)
-           let started =
-             start_apple_microvm_container ~fs ~scope ~timeout_sec:start_timeout_sec t
-           in
-           record_microvm_start t started;
-           Result.map (fun (_ : string) -> ()) started
+           start_apple_microvm_container ~fs ~scope ~timeout_sec:start_timeout_sec t
+           |> record_microvm_start t
+           |> Result.map (fun (_ : string) -> ())
          | Keeper_microvm_agent_socket.Agent_refused
              ( Keeper_guest_socket.Root_writable | Keeper_guest_socket.Other_owner _
              | Keeper_guest_socket.New_privileges_allowed )

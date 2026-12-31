@@ -151,6 +151,24 @@ let process_step root operation =
     match Turn.cleanup_attached_builds ~config ~meta:(meta ()) ~retention_sec:0. () with
     | Ok _ -> exit 0
     | Error detail -> prerr_endline detail; exit 2);
+  let blocked () =
+    Option.is_some (Keeper_status_bridge.sandbox_lane_blocker_observation config (meta ())) in
+  if operation = "failed-read-then-teardown" then (
+    let read () = Turn.replace_guest_of_another_build ~timeout_sec:10. runtime in
+    let teardown () =
+      Turn.teardown_keeper_sandbox_by_name ~timeout_sec:10. ~config ~keeper_name:keeper
+        ~backend:Keeper_sandbox.Micro_vm
+        ~microvm_backend:Keeper_microvm_backend.Apple_container () in
+    let alone = read () in
+    let blocked_by_read = blocked () in
+    (* The second read holds the guest while the teardown waits for it. *)
+    let overlapped, (_ : (unit, string) result) = Eio.Fiber.pair read teardown in
+    save_json (Filename.concat root "lane-after-teardown")
+      (`Assoc
+        [ "read_failed", `Bool (Result.is_error alone && Result.is_error overlapped)
+        ; "blocked_by_read", `Bool blocked_by_read
+        ; "blocked_after_teardown", `Bool (blocked ()) ]);
+    exit 0);
   (* The error text names which side of the typed split failed, so a test
      can tell a guest failure from an identity failure. *)
   let prepare_identity () =
@@ -1267,9 +1285,6 @@ let process_step root operation =
         | Some (Keeper_sandbox_remote.Lane_failed _) -> "failed"
         | Some (Keeper_sandbox_remote.Lane_other_build _) -> "other build"
         | None -> "not asked" in
-      let blocked () =
-        `Bool (Option.is_some
-          (Keeper_status_bridge.sandbox_lane_blocker_observation config (meta ()))) in
       let blocked_by_cleanup = blocked () in
       let request () = Turn.microvm_remote_endpoint ~timeout_sec:10. runtime in
       (* An Execute prepares the Keeper's credentials before it asks for the
@@ -1287,8 +1302,8 @@ let process_step root operation =
         (`Assoc
           [ "cleaned", `Bool (Result.is_ok cleaned)
           ; "stands", `String stands
-          ; "blocked_by_cleanup", blocked_by_cleanup
-          ; "blocked_by_turn", blocked () ]);
+          ; "blocked_by_cleanup", `Bool blocked_by_cleanup
+          ; "blocked_by_turn", `Bool (blocked ()) ]);
       endpoint
     | "turn" | "new-keeper" | "override" -> Turn.microvm_remote_endpoint ~timeout_sec:10. runtime
     | _ -> fail "unknown fixture step" in
@@ -2280,6 +2295,17 @@ let test_a_replacement_that_does_not_start_blocks_its_keeper () =
       (blocked_after root command ~ended:(Unix.WEXITED 2));
     check int "no other guest was booted" 1 (count_guest_runs root))
 
+let test_a_teardown_leaves_no_failed_start_behind () = with_fixture @@ fun root ->
+  boot_then_upgrade_the_server root;
+  write (Filename.concat root "list-override") "[{}]";
+  check bool "the reads and the teardown end" true
+    (step root "failed-read-then-teardown" = Unix.WEXITED 0);
+  let seen = json (Filename.concat root "lane-after-teardown") in
+  let is name = field name seen = `Bool true in
+  check bool "no read got a guest" true (is "read_failed");
+  check bool "a person's read that starts none blocks the Keeper" true (is "blocked_by_read");
+  check bool "and a torn down Keeper is not blocked" false (is "blocked_after_teardown")
+
 let test_unknown_or_disagreeing_facts_never_churn () =
   List.iter (fun mutation -> with_fixture (fun root ->
     boot root;
@@ -2865,4 +2891,5 @@ let () =
         test_case "a person's read boots no stopped guest" `Quick test_a_persons_read_boots_no_stopped_guest;
         test_case "a guest of another build does not block its Keeper" `Quick test_a_guest_of_another_build_does_not_block_its_keeper;
         test_case "a replacement that does not start blocks its Keeper" `Quick test_a_replacement_that_does_not_start_blocks_its_keeper;
+        test_case "a teardown leaves no failed start behind" `Quick test_a_teardown_leaves_no_failed_start_behind;
         test_case "uncertain or disagreeing facts preserve guest repeatedly" `Quick test_unknown_or_disagreeing_facts_never_churn]]

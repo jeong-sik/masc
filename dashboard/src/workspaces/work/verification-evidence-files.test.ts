@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { triggerBlobDownload } from '../../api/attachments'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { html } from '../../lib/html'
+import { shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { VerificationEvidenceFiles } from './verification-evidence-files'
 
@@ -70,6 +71,46 @@ it('saves any other file under the name the server kept', async () => {
   await waitFor(() => expect(triggerBlobDownload).toHaveBeenCalledTimes(1))
   expect(vi.mocked(triggerBlobDownload).mock.calls[0]?.[1]).toBe('kept-name')
   expect(asked).toEqual(['2'])
+})
+
+/** Leaves the view while its one request waits, then answers that request. */
+async function leaveBeforeTheAnswer(file: RegExp, answer: Response): Promise<AbortSignal | null | undefined> {
+  let signal: AbortSignal | null | undefined
+  let settle: (response: Response) => void = () => {}
+  const fetched = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+    signal = init?.signal
+    return new Promise<Response>((resolve) => { settle = resolve })
+  })
+  vi.stubGlobal('fetch', fetched)
+  const view = show()
+  fireEvent.click(view.getByRole('button', { name: file }))
+  await waitFor(() => expect(fetched).toHaveBeenCalledTimes(1))
+  view.unmount()
+  settle(answer)
+  return signal
+}
+
+it('still saves a file when the reader leaves before it arrives', async () => {
+  await leaveBeforeTheAnswer(/^run\.log/, kept())
+
+  await waitFor(() => expect(triggerBlobDownload).toHaveBeenCalledTimes(1))
+  expect(vi.mocked(triggerBlobDownload).mock.calls[0]?.[1]).toBe('kept-name')
+})
+
+it('tells a reader who left that the file could not be read', async () => {
+  const before = shellToasts.peek().length
+  await leaveBeforeTheAnswer(/^run\.log/, Response.json({ error: 'gone' }, { status: 404 }))
+
+  await waitFor(() => expect(shellToasts.peek()).toHaveLength(before + 1))
+  expect(shellToasts.peek().some((toast) => toast.message.includes('run.log'))).toBe(true)
+  expect(triggerBlobDownload).not.toHaveBeenCalled()
+})
+
+it('drops a picture when the reader leaves before it arrives', async () => {
+  const signal = await leaveBeforeTheAnswer(/^shot\.png/, kept())
+
+  expect(signal?.aborted).toBe(true)
+  expect(URL.createObjectURL).not.toHaveBeenCalled()
 })
 
 it('says which file could not be read and lets the reader ask again', async () => {

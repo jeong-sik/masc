@@ -124,8 +124,8 @@ and the space that shows stays. Less can be known of it:
 - macOS asks an app what is at a place only where its window shows. In another space the
   worker goes by the places that the elements of the window have. When something else is at
   the middle of an element, too, nobody says which of them is on top. Then the step fails
-  and names both, and `front` does it. It also fails when not all of the window could be
-  read.
+  and names both, and `front` does it. A press fails, too, when not all of the window could
+  be read, for a place as for an element. A wheel goes there all the same.
 - An app can have a button off there that is on where its window shows. The tool bar of
   Safari comes on when the app takes itself for the one in front, so the worker tells it that
   before it takes a button for disabled. A panel for saving keeps its button off as long as

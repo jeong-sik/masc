@@ -78,6 +78,7 @@ module Make (Mac : S) = struct
 
   (* Says what is to doubt about it. *)
   let press (run : Aim_of.t) spot { Steps.button; count; held } =
+    let* () = Aim_of.known spot in
     let doubt = attend run spot in
     let* () = come_to run spot held in
     let rec from click =
@@ -151,6 +152,8 @@ module Make (Mac : S) = struct
 
   let drag (run : Aim_of.t) from to_ held =
     let* start, finish = Aim_of.both run from to_ in
+    let* () = Aim_of.known start in
+    let* () = Aim_of.known finish in
     let doubt = attend run start in
     let* () = Aim_of.reachable run finish in
     let* () = come_to run start held in

@@ -812,14 +812,18 @@ let what_lies_over_a_thing_in_another_space_has_to_be_known () =
   let link = S.button ~by_app:false "Link" (at 300. 250. 60. 20.) in
   let inbox = S.Mac.window S.mail ~number:200 ~title:"Inbox" S.frame [ link ] in
   S.Mac.goes_to_another_space 200;
-  let press_twice = click [ on (number_of (S.look 200) "button \"Link\"") ] ~more:[ "count", `Int 2 ] in
-  let run ?front () = S.run ?front ~window:(Some 200) [ press_twice ] in
-  S.Mac.reading_takes := 0.001;
+  let told = S.look 200 in
+  let by_number = [ on (number_of told "button \"Link\"") ] and by_place = there (place_of told "button \"Link\"") in
+  let run ?front step = S.run ?front ~window:(Some 200) [ step ] in
   set inbox "AXChildren" (elements (link :: List.init 20_000 (fun _ -> S.label "Rye" (at 500. 500. 40. 20.))));
-  stops_at 0 (run ());
+  let presses = List.concat_map (fun where ->
+      [ click where ~more:[ "count", `Int 2 ];
+        step "drag" [ "from", `Assoc where; "to", `Assoc (there (300., 300.)) ] ]) [ by_number; by_place ] in
+  List.iter (fun press -> stops_at 0 (run press)) presses;
   S.nothing_is_sent ();
-  went_well (run ~front:true ());
-  check bool "front does it" false (List.is_empty (S.pointer ()))
+  List.iter (fun where -> went_well (run (step "scroll" (("down", `Int 300) :: where)))) [ by_number; by_place ];
+  check int "a wheel goes there all the same" 2 (List.length (S.Mac.input ()));
+  List.iter (fun press -> went_well (run ~front:true press)) presses
 
 (* macOS lists only that one then. *)
 let a_window_in_another_space_is_known_when_another_one_has_opened () =

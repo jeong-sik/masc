@@ -103,6 +103,7 @@ module Make (Mac : S) : sig
     on_screen : point;
     there : Mac.element option;  (** What of the window is at this place. *)
     under : Mac.element Tree.item option;  (** The same, or what gives it its name. *)
+    unread : string option;  (** Why something else can be there, too, that the app has not told of. *)
   }
 
   val at_item : t -> Mac.element Tree.item -> (spot, string) result
@@ -117,6 +118,10 @@ module Make (Mac : S) : sig
 
   val reachable : t -> spot -> (unit, string) result
   (** In front nothing else lies over it. In the back an event names its window. *)
+
+  val known : spot -> (unit, string) result
+  (** An error when something can be there that the app has not told of. It could take a
+      press that is meant for something else. A wheel does no harm. *)
 
   val towards : t -> window -> towards
 

@@ -19,11 +19,15 @@ type 'element item = {
   depth : int;  (** How many others of the list it is in. *)
 }
 
+type cut_short = Too_many | Unanswered  (** The app stopped answering. *)
+
+val why_cut_short : cut_short -> string
+
 type 'element seen = {
   items : 'element item list;  (** An element comes before what is in it. *)
   beyond : int;  (** So many more are there, scrolled out of view. *)
   has_a_page : bool;  (** A web page is among them that has told what is in it, in view or not. *)
-  cut : bool;  (** The app has more than were read, or stopped answering. *)
+  cut : cut_short option;  (** Why these are not all of them. *)
 }
 
 val is_the_same : told -> _ item -> bool

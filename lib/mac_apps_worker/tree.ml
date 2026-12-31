@@ -13,7 +13,12 @@ type 'element item = {
   depth : int;
 }
 
-type 'element seen = { items : 'element item list; beyond : int; has_a_page : bool; cut : bool }
+type cut_short = Too_many | Unanswered
+type 'element seen = { items : 'element item list; beyond : int; has_a_page : bool; cut : cut_short option }
+
+let why_cut_short = function
+  | Too_many -> "the app has more elements than were read"
+  | Unanswered -> "the app stopped answering before all its elements were read"
 
 (* -- The vocabulary of AXRoleConstants.h. -- *)
 
@@ -286,7 +291,9 @@ module Make (Mac : S) = struct
     let walk = { left = most_read; beyond = 0; has_a_page = false; stuck = false; focus; every } in
     let items = read walk in
     if walk.stuck && items = [] then Error no_answer
-    else Ok { items; beyond = walk.beyond; has_a_page = walk.has_a_page; cut = walk.left = 0 || walk.stuck }
+    else
+      let cut = if walk.stuck then Some Unanswered else if walk.left = 0 then Some Too_many else None in
+      Ok { items; beyond = walk.beyond; has_a_page = walk.has_a_page; cut }
 
   let in_window ?every (window : window) element =
     match node element with

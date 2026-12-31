@@ -80,7 +80,7 @@ module Make (Mac : S) = struct
     (if untold = 0 then []
      else [ Printf.sprintf "%d more have no room here: name a region or an element to list what is there." untold ])
     @ (if beyond = 0 then [] else [ Printf.sprintf "%d more are scrolled out of view." beyond ])
-    @ if cut then [ "The app has more elements than were read." ] else []
+    @ Option.to_list (Option.map (fun why -> String.capitalize_ascii (Tree.why_cut_short why) ^ ".") cut)
 
   let state_of_the_screen () = match Mac.screen () with
     | Locked -> Some "the screen is locked"

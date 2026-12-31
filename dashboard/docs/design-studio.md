@@ -84,7 +84,7 @@
 - iOS: `OrderButton(label: "호밀빵 주문") { … }`
 - Android: `OrderButton(label = "호밀빵 주문", onClick = { … })`
 - React Native: `<OrderButton label="호밀빵 주문" onPress={…} />`
-- Flutter: `OrderButton(label: '호밀빵 주문', onPressed: …)`
+- Flutter: `SlowBreadOrderButton(label: '호밀빵 주문', onPressed: …)`
 
 앱에서 버튼과 링크가 할 일은 그 플랫폼 폴더의 `SlowBreadScreen`에 적습니다. 포스터, 카드, 슬라이드에는 앱 화면이 없습니다.
 

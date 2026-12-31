@@ -79,20 +79,27 @@ async function ledBy(read: Read): Promise<readonly (readonly [component: string,
 const componentsIn = async (read: Read): Promise<Screen['components']> => (JSON.parse(await read('screen.json')) as Screen).components
 
 test('a part has a file of its own in every app, also one that is called like the page or looks another way by a word of Korean, and the guide leads there', { ...drawing, timeout: 120_000 }, async t => {
-  const release = await releasing(t, '<main><order-desk-screen name="식빵"></order-desk-screen><day-tag tone="급함"></day-tag><day-tag tone="보통"></day-tag></main>', {
+  const release = await releasing(t, '<main><order-desk-screen name="식빵"></order-desk-screen><day-tag tone="급함"></day-tag><day-tag tone="보통"></day-tag><bread-note></bread-note><bread-note tone="급함"></bread-note></main>', {
     'order-desk-screen': '<p>{name}</p>', 'day-tag': '<style>.tag[data-tone="급함"] { padding: 12px; font-weight: 700 }</style><p class="tag" data-tone="{tone}">오늘</p>',
+    'bread-note': '<style>.note[data-tone="급함"] { padding: 12px; font-weight: 700 }</style><p class="note" data-tone="{tone}">내일</p>',
   })
   // The page of the second differs from the part in one capital, and many disks take the two for one file.
-  for (const name of ['order-desk', 'orderdesk']) {
-    const read = await release(name), led = await ledBy(read)
-    assert.deepEqual((await componentsIn(read)).filter(({ part }) => part === 'day-tag').map(one => one.name), ['DayTag', 'DayTag2'])
+  for (const [name, own] of [['order-desk', 'order_desk'], ['orderdesk', 'orderdesk']] as const) {
+    const read = await release(name), led = await ledBy(read), components = await componentsIn(read), type = own.split('_').map(word => word[0]!.toUpperCase() + word.slice(1)).join('')
+    const widgetsIn = async (part: string) => [...(await read(`lib/src/${own}_${part}.dart`)).matchAll(/^class (\w+) extends State(?:less|ful)Widget/gm)].map(([, widget]) => widget)
+    for (const [part, called, file] of [['day-tag', ['DayTag', 'DayTag보통'], 'day_tag'], ['bread-note', ['BreadNote', 'BreadNote급함'], 'bread_note']] as const) {
+      assert.deepEqual(components.filter(one => one.part === part).map(one => one.name), called)
+      // Dart has no letters of Korean for a name.
+      assert.deepEqual(await widgetsIn(file), [`${type}${called[0]}`, `${type}${called[0]}2`])
+      for (const one of called) assert.match(await read(`swift/${called[0]}.swift`), new RegExp(`struct ${one}: View`))
+    }
     assert.ok(led.length > 0)
     // The page gives it these words.
     for (const [, file] of led) assert.doesNotMatch(await read(file), /식빵/, file)
   }
 })
 
-test('a name that only Flutter has for something itself is another one there, and stays what it is in every other app', { ...drawing, timeout: 120_000 }, async t => {
+test('a part has the name of its design before its own in Flutter, which has many widgets itself, and is called what it is in every other app', { ...drawing, timeout: 120_000 }, async t => {
   const release = await releasing(t, '<main><progress-indicator percent="40"></progress-indicator></main>', {
     'progress-indicator': '<style>.bar { appearance: none; display: block; width: 100%; height: 8px; border: 0 } .bar::-webkit-progress-bar { background: #eeeeee } .bar::-webkit-progress-value { background: #b06c34 }</style><progress class="bar" max="100" value="{percent}" aria-label="굽는 중"></progress>',
   })

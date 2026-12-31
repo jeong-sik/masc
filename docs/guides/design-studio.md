@@ -518,10 +518,11 @@ OrderButton(label = "호밀빵 주문", onClick = { order() })
 ```
 
 ```dart
-OrderButton(label: '호밀빵 주문', onPressed: order)
+SlowBreadOrderButton(label: '호밀빵 주문', onPressed: order)
 ```
 
-- 부품에 무엇을 넘겨야 하는지는 그 부품 파일(`swift/OrderButton.swift`, `compose/OrderButton.kt`, `react-native/OrderButton.tsx`, `lib/src/order_button.dart`)에 있습니다. 화면에 놓인 모습은 `SlowBreadScreen`에서 봅니다.
+- 부품에 무엇을 넘겨야 하는지는 그 부품 파일(`swift/OrderButton.swift`, `compose/OrderButton.kt`, `react-native/OrderButton.tsx`, `lib/src/slow_bread_order_button.dart`)에 있습니다. 화면에 놓인 모습은 `SlowBreadScreen`에서 봅니다.
+- Flutter에서는 부품 이름 앞에도 디자인 이름이 붙습니다. Flutter에 이미 있는 위젯이나 다른 디자인의 부품과 섞이지 않습니다.
 - 모습이 여럿인 부품은 `DayChip`, `DayChipOn`처럼 나뉩니다.
 - 부품 하나로 그릴 수 없는 자리에서는 부품이 풀려 나옵니다. 어디가 왜 그런지는 `DESIGN.md` 맨 끝에 있습니다.
 

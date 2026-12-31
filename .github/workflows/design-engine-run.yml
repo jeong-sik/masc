@@ -24,10 +24,7 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: more-android }
-          - { os: ubuntu-24.04, what: more-flutter }
-          - { os: ubuntu-24.04, what: more-rn }
-          - { os: macos-26, what: more-iphone }
+          - { os: macos-26, what: iphone-tops }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

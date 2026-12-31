@@ -262,6 +262,7 @@ class WorkerTests(unittest.TestCase):
         for name, shown, source, gives in (
             ("another number", "7", "=2*3", Decimal(6)), ("fewer decimals", "12", "=C2*1.2", Decimal("2.4")),
             ("the last zero of a percentage", "20.0%", "=203/1000", Decimal("0.203")),
+            ("a zero that Excel shows as -0", "0", "=C2*-0.1", Decimal("-0.2")),
         ):
             with self.subTest(name):
                 refused = self.formulas([["", "값", "수"], ["가", shown, "2"]], {"B2": source})["B2"]
@@ -312,6 +313,50 @@ class WorkerTests(unittest.TestCase):
         rows = [["이름", "값"], ["가", "1"], ["나", "2"], ["합", "3"]]
         self.assertEqual(self.formulas(rows, {}, foot=1), {"B4": Decimal(3)})
         self.assertIsInstance(self.formulas(rows, {"B4": "=COUNT(B2:B3)+1"}, foot=1)["B4"], sheet_formula.Refused)
+
+    def test_a_running_sum_that_takes_in_its_own_row_is_left_out(self) -> None:
+        rows = [["", "값", "합"], *(["가", "1", str(row)] for row in range(1, 6))]
+        own = {f"C{row}": f"=SUM(C$2:C{row})" for row in range(2, 7)}
+        self.assertEqual({type(result) for result in self.formulas(rows, own).values()}, {sheet_formula.Refused})
+        # A cell that only leads into a circle counts with the numbers of the page.
+        rows = [["", "값"], ["가", "1"], ["나", "1"], ["다", "2"]]
+        found = self.formulas(rows, {"B2": "=B2", "B3": "=B2", "B4": "=B2+B3"})
+        self.assertEqual((type(found["B2"]), found["B3"], found["B4"]), (sheet_formula.Refused, Decimal(1), Decimal(2)))
+
+    def test_the_author_is_told_of_every_cell_that_does_not_follow(self) -> None:
+        def budget(name: str, total: str, *formulas: tuple[int, int, str]) -> workbook.Sheet:
+            rows = [["", "값", "평균"], ["가", "33", "1"], ["나", "33", "3"], ["합", total, "2"]]
+            return workbook.Sheet(name, rows, head=1, foot=1, formulas=formulas)
+
+        thirds = ((1, 1, "=100/3"), (2, 1, "=100/3"))
+        kept, problems = workbook.check_formulas([
+            budget("예산", "66", *thirds), budget("예산", "67", *thirds, (3, 1, "=SUM(B2:B3)")), budget("틀림", "66", (1, 1, "=2*3")),
+        ])
+        # The last sheet keeps the sum of its shown numbers. An average under no formula is nobody's problem.
+        self.assertEqual(kept, 2 + 3 + 1)
+        self.assertEqual(
+            [(one.sheet, one.cell, one.source, one.gives) for one in problems],
+            [("예산", "B4", None, None), ("틀림", "B2", "=2*3", Decimal(6))],
+        )
+        wrong = budget("틀림", "66", (1, 1, "=2*3"))
+        told = workbook.told([wrong] * 60, 63)
+        self.assertEqual((told["problem_count"], len(told["problems"])), (60, workbook.MOST_PROBLEMS_TOLD))
+        self.assertEqual(told["problems"][0], {"table": "틀림", "cell": "B2", "why": problems[1].why, "formula": "=2*3", "gives": "6"})
+        self.assertEqual(told["unread"], 3)
+
+    def test_every_total_row_is_looked_at(self) -> None:
+        def quote(*formulas: tuple[int, int, str]) -> list[str]:
+            rows = [["", "금액", "수량"], ["가", "200", "2"], ["나", "300", "3"], ["합계", "500", ""], ["부가세", "50", ""], ["총액", "550", ""]]
+            sheet = workbook.Sheet("견적", rows, head=1, foot=3, formulas=((1, 1, "=C2*100"), (2, 1, "=C3*100"), *formulas))
+            return [problem.cell for problem in workbook.check_formulas([sheet])[1]]
+
+        self.assertEqual(quote(), ["B5", "B6"])
+        self.assertEqual(quote((4, 1, "=ROUND(B4*10%,0)")), ["B6"])
+        self.assertEqual(quote((4, 1, "=ROUND(B4*10%,0)"), (5, 1, "=B4+B5")), [])
+        # The sum that the export writes by itself is a formula to follow, too.
+        rows = [["", "금액"], ["가", "2"], ["나", "3"], ["합계", "5"], ["작년", "4"]]
+        kept, problems = workbook.check_formulas([workbook.Sheet("표", rows, head=1, foot=2)])
+        self.assertEqual((kept, [problem.cell for problem in problems]), (1, ["B5"]))
 
     def test_a_sorted_table_keeps_the_formulas_of_its_rows(self) -> None:
         body = range(1, 4)  # rows 2 to 4, over a total in row 5

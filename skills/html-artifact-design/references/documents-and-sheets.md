@@ -23,6 +23,12 @@
 - 크기를 한눈에 보일 열에는 `class="masc-num masc-fill" style="--fill:57%"` 로 숫자 뒤에 막대를 깐다. 한 표에 한두 열만 쓴다.
 - 판정 칸에는 `data-tone="ok|warn|err|info"` 를 준다. 색만으로 말하지 않고 `부족` 처럼 글자로도 적는다.
 - 표마다 `<caption>` 을 쓴다. 내보낸 엑셀에서 시트 이름이 된다. 합계는 `<tfoot>` 에 쓴다.
+- 예산, 견적, 재고처럼 받은 사람이 엑셀로 고쳐 쓸 표에는 계산한 칸마다 수식을 적는다. `<td data-masc-formula="=C2*D2">900,000</td>` 처럼 칸에는 계산한 값을 쓰고 수식은 속성에 쓴다. 엑셀에서 수량을 고치면 금액이 따라 바뀐다.
+  - 주소는 내보낸 시트의 주소다. 머리글 첫 줄이 1행, 첫 칸이 A열이고 `<caption>` 은 세지 않는다. 같은 표의 칸만 가리킨다.
+  - 사칙연산, 괄호, `%`, `SUM`, `AVERAGE`, `MIN`, `MAX`, `ROUND` 만 쓴다.
+  - 수식이 가리키는 칸에는 숫자만 쓴다. `24명`, `12,000원` 은 글자라서 계산하지 못한다. 단위는 머리글에 쓴다.
+  - 위 칸을 더한 합계는 `<tfoot>` 첫 줄에 쓰면 저절로 수식이 된다. 그 아래의 부가세와 총액에는 `=ROUND(B7*10%,0)`, `=B7+B8` 처럼 직접 적는다. 위 칸이 반올림해 보인 값이면 합계에도 `=SUM(B2:B6)` 을 적는다.
+  - 계산한 값이 칸에 보이는 숫자와 다르면 수식이 빠진다. 게시한 뒤 `look` 의 `formulas.problems` 를 보고 다음 판에서 고친다. 작년 금액처럼 원래 고정된 숫자는 그대로 둔다. `unread` 가 0 보다 크면 `<td>` 가 아닌 곳에 적은 수식이 있다.
 - 시트가 여럿이면 `.masc-tabs` 를 쓴다. `<input type="radio">`, `<label for>`, `.masc-tab` 이 한 묶음이고, 묶음을 차례로 늘어놓는다. `name` 은 한 `.masc-tabs` 안에서 같게, 다른 `.masc-tabs` 와는 다르게 쓴다. 두 곳이 같은 `name` 을 쓰면 한쪽을 누를 때 다른 쪽 내용이 사라진다. `id` 는 문서 안에서 모두 다르게 쓴다. `data-side="bottom"` 이면 탭이 아래에 온다. 인쇄와 내보낸 파일에는 모든 탭이 들어간다.
 
 ## 예시: 문서지
@@ -76,13 +82,13 @@
 <caption>지점별 재고</caption>
 <thead><tr><th>지점</th><th class="masc-num">재고(개)</th><th class="masc-num">하루 판매</th><th class="masc-num">남은 날</th><th>상태</th><th>들어올 날</th><th>메모</th></tr></thead>
 <tbody>
-<tr><th>강남</th><td class="masc-num">1,840</td><td class="masc-num">92</td><td class="masc-num masc-fill" style="--fill:67%">20</td><td data-tone="ok">넉넉함</td><td>2027-01-11</td><td>연말 행사 물량이 남았습니다.</td></tr>
-<tr><th>홍대</th><td class="masc-num">1,120</td><td class="masc-num">80</td><td class="masc-num masc-fill" style="--fill:47%">14</td><td data-tone="ok">넉넉함</td><td>2027-01-08</td><td></td></tr>
-<tr><th>잠실</th><td class="masc-num">760</td><td class="masc-num">76</td><td class="masc-num masc-fill" style="--fill:33%">10</td><td data-tone="info">보통</td><td>2027-01-06</td><td></td></tr>
-<tr><th>서면</th><td class="masc-num">245</td><td class="masc-num">49</td><td class="masc-num masc-fill" style="--fill:17%">5</td><td data-tone="warn">부족</td><td>2027-01-04</td><td>주말 전에 잠실에서 옮깁니다.</td></tr>
-<tr><th>동성로</th><td class="masc-num">90</td><td class="masc-num">45</td><td class="masc-num masc-fill" style="--fill:7%">2</td><td data-tone="err">급함</td><td>2027-01-02</td><td>택배로 먼저 보냅니다.</td></tr>
-<tr><th>광주</th><td class="masc-num">528</td><td class="masc-num">33</td><td class="masc-num masc-fill" style="--fill:53%">16</td><td data-tone="ok">넉넉함</td><td>2027-01-13</td><td></td></tr>
-<tr><th>대전</th><td class="masc-num">396</td><td class="masc-num">36</td><td class="masc-num masc-fill" style="--fill:37%">11</td><td data-tone="info">보통</td><td>2027-01-08</td><td></td></tr>
+<tr><th>강남</th><td class="masc-num">1,840</td><td class="masc-num">92</td><td class="masc-num masc-fill" style="--fill:67%" data-masc-formula="=B2/C2">20</td><td data-tone="ok">넉넉함</td><td>2027-01-11</td><td>연말 행사 물량이 남았습니다.</td></tr>
+<tr><th>홍대</th><td class="masc-num">1,120</td><td class="masc-num">80</td><td class="masc-num masc-fill" style="--fill:47%" data-masc-formula="=B3/C3">14</td><td data-tone="ok">넉넉함</td><td>2027-01-08</td><td></td></tr>
+<tr><th>잠실</th><td class="masc-num">760</td><td class="masc-num">76</td><td class="masc-num masc-fill" style="--fill:33%" data-masc-formula="=B4/C4">10</td><td data-tone="info">보통</td><td>2027-01-06</td><td></td></tr>
+<tr><th>서면</th><td class="masc-num">245</td><td class="masc-num">49</td><td class="masc-num masc-fill" style="--fill:17%" data-masc-formula="=B5/C5">5</td><td data-tone="warn">부족</td><td>2027-01-04</td><td>주말 전에 잠실에서 옮깁니다.</td></tr>
+<tr><th>동성로</th><td class="masc-num">90</td><td class="masc-num">45</td><td class="masc-num masc-fill" style="--fill:7%" data-masc-formula="=B6/C6">2</td><td data-tone="err">급함</td><td>2027-01-02</td><td>택배로 먼저 보냅니다.</td></tr>
+<tr><th>광주</th><td class="masc-num">528</td><td class="masc-num">33</td><td class="masc-num masc-fill" style="--fill:53%" data-masc-formula="=B7/C7">16</td><td data-tone="ok">넉넉함</td><td>2027-01-13</td><td></td></tr>
+<tr><th>대전</th><td class="masc-num">396</td><td class="masc-num">36</td><td class="masc-num masc-fill" style="--fill:37%" data-masc-formula="=B8/C8">11</td><td data-tone="info">보통</td><td>2027-01-08</td><td></td></tr>
 </tbody>
 <tfoot><tr><th>합계</th><td class="masc-num">4,979</td><td class="masc-num">411</td><td></td><td></td><td></td><td></td></tr></tfoot>
 </table></div></section>
@@ -91,9 +97,9 @@
 <caption>지점별 매출 (만 원)</caption>
 <thead><tr><th>지점</th><th class="masc-num">10월</th><th class="masc-num">11월</th><th class="masc-num">12월</th><th class="masc-num">12월 비율</th></tr></thead>
 <tbody>
-<tr><th>강남</th><td class="masc-num">8,120</td><td class="masc-num">8,460</td><td class="masc-num">11,040</td><td class="masc-num masc-fill" style="--fill:40.7%">40.7%</td></tr>
-<tr><th>홍대</th><td class="masc-num">6,300</td><td class="masc-num">6,150</td><td class="masc-num">9,600</td><td class="masc-num masc-fill" style="--fill:35.4%">35.4%</td></tr>
-<tr><th>서면</th><td class="masc-num">4,010</td><td class="masc-num">4,380</td><td class="masc-num">6,480</td><td class="masc-num masc-fill" style="--fill:23.9%">23.9%</td></tr>
+<tr><th>강남</th><td class="masc-num">8,120</td><td class="masc-num">8,460</td><td class="masc-num">11,040</td><td class="masc-num masc-fill" style="--fill:40.7%" data-masc-formula="=D2/$D$5">40.7%</td></tr>
+<tr><th>홍대</th><td class="masc-num">6,300</td><td class="masc-num">6,150</td><td class="masc-num">9,600</td><td class="masc-num masc-fill" style="--fill:35.4%" data-masc-formula="=D3/$D$5">35.4%</td></tr>
+<tr><th>서면</th><td class="masc-num">4,010</td><td class="masc-num">4,380</td><td class="masc-num">6,480</td><td class="masc-num masc-fill" style="--fill:23.9%" data-masc-formula="=D4/$D$5">23.9%</td></tr>
 </tbody>
 <tfoot><tr><th>합계</th><td class="masc-num">18,430</td><td class="masc-num">18,990</td><td class="masc-num">27,120</td><td class="masc-num">100.0%</td></tr></tfoot>
 </table></div></section>

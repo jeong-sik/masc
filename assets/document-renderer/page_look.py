@@ -130,6 +130,8 @@ class Look:
     screens: int
     # How far the page reaches past the right edge, in CSS pixels.
     wider_by: int
+    # How many formulas for its Excel file the page carries, in a cell or elsewhere.
+    formulas: int
 
 
 def look(files: dict[str, str], workdir: str, screen: page_browser.Screen, first: int) -> Look:
@@ -147,4 +149,7 @@ def look(files: dict[str, str], workdir: str, screen: page_browser.Screen, first
             browser.run(GO_TO % (number - 1))
             browser.run(END_ENTRANCES)
             pictures.append((number, browser.screen_picture()))
-    return Look(tuple(pictures), screens, max(0, wider_by))
+        formulas = browser.run("document.querySelectorAll('[data-masc-formula]').length")
+        if not isinstance(formulas, int):
+            raise page_browser.PageError("the formulas of the page could not be counted")
+    return Look(tuple(pictures), screens, max(0, wider_by), formulas)

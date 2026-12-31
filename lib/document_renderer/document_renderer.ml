@@ -995,11 +995,60 @@ let validate_page_export_tar ~format =
          verify_document_bytes ~expected:(Export_format.to_document_format format))
 ;;
 
+type formula_problem =
+  { table : string
+  ; cell : string
+  ; written : string option
+  ; why : string
+  ; gives : string option
+  }
+
+type formulas =
+  { kept : int
+  ; problem_count : int
+  ; problems : formula_problem list
+  ; unread : int
+  }
+
 type look =
   { pictures : (int * string) list
   ; screens : int
   ; wider_by : int
+  ; formulas : formulas option
   }
+
+let expect_count fields name =
+  let* n = assoc_field fields name >>= expect_int name in
+  if n >= 0 then Ok n else Error (name ^ " must not be negative")
+;;
+
+let formula_problem_of_json json =
+  let* fields = expect_object json in
+  let text name = assoc_field fields name >>= expect_string name in
+  let text_if_any name =
+    match List.assoc_opt name fields with
+    | None -> Ok None
+    | Some value -> expect_string name value |> Result.map Option.some
+  in
+  let* table = text "table" in
+  let* cell = text "cell" in
+  let* why = text "why" in
+  let* written = text_if_any "formula" in
+  let+ gives = text_if_any "gives" in
+  { table; cell; written; why; gives }
+;;
+
+let formulas_of_json json =
+  let* fields = expect_object json in
+  let* kept = expect_count fields "kept" in
+  let* problem_count = expect_count fields "problem_count" in
+  let* listed = assoc_field fields "problems" >>= expect_list "problems" in
+  let* problems = Masc_result_list.map formula_problem_of_json listed in
+  let* unread = expect_count fields "unread" in
+  if List.length problems > problem_count
+  then Error "more problems than problem_count"
+  else Ok { kept; problem_count; problems; unread }
+;;
 
 let validate_look_tar ~first archive =
   let picture_number = parse_numbered_png ~prefix:"screen-" in
@@ -1013,11 +1062,7 @@ let validate_look_tar ~first archive =
       Output_invalid (Document_renderer_tar.error_to_string err))
   in
   let count name fields =
-    let* n =
-      (assoc_field fields name >>= expect_int name)
-      |> Result.map_error (fun m -> Output_invalid m)
-    in
-    if n >= 0 then Ok n else Error (Output_invalid (name ^ " must not be negative"))
+    expect_count fields name |> Result.map_error (fun m -> Output_invalid m)
   in
   let* manifest_raw =
     List.assoc_opt "manifest.json" entries
@@ -1031,6 +1076,14 @@ let validate_look_tar ~first archive =
   in
   let* screens = count "screens" fields in
   let* wider_by = count "wider_by" fields in
+  let* formulas =
+    match List.assoc_opt "formulas" fields with
+    | None -> Ok None
+    | Some json ->
+      formulas_of_json json
+      |> Result.map Option.some
+      |> Result.map_error (fun m -> Output_invalid m)
+  in
   let pictures =
     List.filter_map
       (fun (name, bytes) -> Option.map (fun n -> n, bytes) (picture_number name))
@@ -1053,7 +1106,7 @@ let validate_look_tar ~first archive =
     let+ _ =
       Masc_result_list.map (fun (index, bytes) -> verify_png_bytes ~index bytes) pictures
     in
-    { pictures; screens; wider_by }
+    { pictures; screens; wider_by; formulas }
 ;;
 
 type workbook_loss =

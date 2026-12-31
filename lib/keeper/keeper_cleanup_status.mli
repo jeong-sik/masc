@@ -60,7 +60,7 @@ type exclusion =
       deletes nothing in it and does not read its declaration. *)
   | Without_meta
   (** No meta is stored for it yet, or the stored one is not in the schema
-      this build reads. The server log says which. *)
+      this build reads. Only the second leaves a warning in the server log. *)
   | Unreadable of string
   (** Its declaration could not be read. The text says why. *)
   | No_step  (** Nothing in the step list cleans its sandbox. *)

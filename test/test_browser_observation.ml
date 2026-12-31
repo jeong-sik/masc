@@ -311,6 +311,7 @@ let test_stopped_workflow_names_the_pages_it_was_sent_to () = with_base (fun bas
           "steps",`List [step "goto" ["url",`String "https://next.example/list"];
             step "fetch" ["url",`String "https://data.example/rows"];
             step "fetch" ["url",`String "//mirror.example/rows"];
+            step "fetch" ["url",`String "/\\slanted.example\\rows"];
             step "click" ["selector",`String "#go"]]]) in
       check bool "a stopped workflow is a failure" false
         (result.disposition=Tool_result.Completed ());
@@ -319,7 +320,7 @@ let test_stopped_workflow_names_the_pages_it_was_sent_to () = with_base (fun bas
           List.mem (Outside_text_laws.Web_domain host) writers
         | Outside_text_laws.Unrecorded -> fail "the session record must read" in
       List.iter (fun host -> check bool host true (holds host))
-        ["start.example";"next.example";"data.example";"mirror.example"])))
+        ["start.example";"next.example";"data.example";"mirror.example";"slanted.example"])))
 
 let () = run "browser observation retention" ["shared scene",[
   test_case "duplicate fields are rejected before durable storage" `Quick test_duplicate_fields_never_enter_blobstore;

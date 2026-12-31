@@ -1025,6 +1025,11 @@ let fetch_failure_class : fetch_failure -> Tool_result.tool_failure_class =
   (* A name that resolves where the boundary forbids is the same caller-input
      violation as that address written as a literal. A name that does not
      resolve is what curl's own lookup reported as exit 6. *)
+  (* This server could not judge the address, so the caller's URL is not at
+     fault. *)
+  | Destination_refused
+      (Outbound_address.Refused_address (Public_address.Own_addresses_unread _)) ->
+      Tool_result.Runtime_failure
   | Destination_refused
       ( Outbound_address.Missing_host | Outbound_address.Local_host_name
       | Outbound_address.Refused_address _ | Outbound_address.Non_ip_address ) ->

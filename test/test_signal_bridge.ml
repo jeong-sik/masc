@@ -522,6 +522,22 @@ let test_readings () =
        ("1 /sbin/launchd\n3 ffmpeg\n4 masc-addon-worker signal-hub --routes ffmpeg\n"
         ^ "5 sudo masc-addon-worker signal-hub --routes ffmpeg\n12 /opt/bin/ffmpeg -i x\n"))
 
+(* A public page that sends the request on to a private address. *)
+let test_a_redirect_comes_no_nearer () =
+  let place own text ip =
+    match B.Web.url text with
+    | Error why -> Alcotest.fail why
+    | Ok url ->
+      B.Web.place ~refusal:(Public_address.refusal_given ~own:(fun () -> own)) url [ Eio.Net.Ipaddr.of_raw ip ] in
+  let first own = place own "https://page.example/" "\008\008\008\008" in
+  let request = { Signal_follow_laws.at_place = first (Ok []); carries = true; hops = 5 } in
+  let next = place (Ok []) "https://inside.example/" "\010\000\000\001" in
+  Alcotest.(check bool) "not followed" true
+    (Signal_follow_laws.follow String.equal request next = Signal_follow_laws.(Refuse Comes_nearer));
+  Alcotest.check_raises "own addresses unread"
+    (Failure "the addresses of this computer could not be read: fixture")
+    (fun () -> ignore (first (Error "fixture") : string Signal_follow_laws.place))
+
 let () =
   Unix.putenv "MASC_TEST_SECRET" secret;
   Unix.putenv "MASC_TEST_TOKEN" token;
@@ -538,7 +554,8 @@ let () =
                        case "a socket in use" (test_a_socket_in_use_stays env);
                        case "MQTT comes back" (test_mqtt env);
                        case "a login to a broker" (test_a_login_to_a_broker env);
-                       case "events and a redirect" (test_sse env) ];
+                       case "events and a redirect" (test_sse env);
+                       case "a redirect comes no nearer" test_a_redirect_comes_no_nearer ];
           "watching", [ case "a page" (test_http env); case "a commit" (test_git env);
                         case "no repository" (test_no_repository env);
                         case "a silent device" (test_a_silent_device_does_not_hold_the_bridge env);

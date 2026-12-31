@@ -116,7 +116,8 @@ val ask_effect :
 val browser_url_writers : url:string -> Outside_text_writer.identity list
 (** Writers whose text navigating the browser to [url] may bring into the
     session: [Unknown_writer], plus [Web_domain host] when [url] carries a
-    readable host ({!Tool_misc_web_fetch.source_host}). *)
+    readable host ({!Tool_misc_web_fetch.source_host}), with a backslash read
+    as a slash, the way a browser reads it. *)
 
 val browser_result_writers :
   tool_name:string -> Yojson.Safe.t -> Outside_text_writer.identity list

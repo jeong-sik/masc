@@ -118,6 +118,9 @@ let unanswered passed =
   | Error (_ : no_record_error Exact.flow_execution_error) -> slot, Outcome.Silent Outcome.Lost
 ;;
 
+(* A full window does not cut the list. The model had already written an answer
+   by then, and one that writes without end would do it again for every piece,
+   down to a single memory. *)
 let refused_the_size = function
   | Outcome.Refused (Outcome.Sized Outcome.Input_too_large) -> true
   | Outcome.Refused (Outcome.Sized (Outcome.Output_over_reserve | Outcome.Window_reached))

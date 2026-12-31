@@ -1155,7 +1155,15 @@ read, numbered in the order they were first written, and the question last.
 A fact that this Keeper may not read is never sent. The model answers with
 numbers alone. An answer with a number that is not in the list, or with one
 twice, is refused and the next model is asked. When every model refuses the
-list for its size, each half is asked about by itself.
+list for its size, each half is asked about by itself. A model whose window
+fills while it writes its answer counts as one that did not answer, so name
+models whose window is well above the list.
+
+The Keeper's turn waits for the answer. While every seat of an account is
+taken, the question waits for one without a limit. `exact-body-timeout-s`
+bounds one HTTP request and not that wait. A call through Claude Code, Codex
+or an ACP client has no deadline once it is admitted. Stopping the turn ends
+any of these.
 
 The rights and the facts are read again after the answer. A picked fact that
 ended or left this Keeper's reach meanwhile is left out and counted in

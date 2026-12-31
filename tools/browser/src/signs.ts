@@ -1,9 +1,9 @@
-// Shows a person which window a Keeper works in: a border around the page while
+// Shows a person which tab a Keeper works in: a border around the page while
 // a command runs in it, a disc in it where the mouse is, and at the tab the name of
 // the task space, which is that of the Keeper. A site sees none of them. The border and
 // the disc are what the developer tools draw over a page, to mark an element and to show
-// the camera of a phone. The name is a tab group, made by an extension that may not
-// enter any site.
+// the camera of a phone. The name is a tab group, made by an extension that enters no
+// site. It also brings the tabs of one space together.
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -19,6 +19,8 @@ const LINGERS_MS = 5_000
 const PICTURE_MS = 500
 /** How long a tab that closes waits for its name to be taken off. */
 const RELEASE_MS = 1_000
+/** How long a tab that a page opens may take to come to the front. */
+const FRONT_MS = 1_000
 /** How long the extension may take to start, and to do what it is asked. */
 const EXTENSION_MS = 5_000
 
@@ -32,26 +34,78 @@ const DISC_RADIUS = 14
 type Color = 'orange' | 'grey'
 type Send = (method: string, params?: Fields) => Promise<Fields>
 
-/** The part of the extension's `chrome` that is used here. A tab outside of any group has the group -1. */
+/** A tab outside of any group has the group -1. */
+interface ChromeTab { id: number; groupId: number; windowId: number }
+/** The part of the extension's `chrome` that is used here. */
 declare const chrome: {
   tabs: {
-    query: (which: { windowId?: number; windowType: 'normal' }) => Promise<{ id: number; groupId: number }[]>
+    query: (which: { windowType: 'normal' } | { active: true }) => Promise<ChromeTab[]>
+    update: (tabId: number, properties: { active: true }) => Promise<unknown>
     group: (options: { tabIds: number[]; groupId?: number; createProperties?: { windowId: number } }) => Promise<number>
     ungroup: (tabIds: number[]) => Promise<void>
+    onActivated: { addListener: (heard: (now: { tabId: number; windowId: number }) => void) => void }
+    onRemoved: { addListener: (heard: (tabId: number) => void) => void }
   }
-  tabGroups: { update: (groupId: number, properties: { title: string; color: Color }) => Promise<unknown> }
+  tabGroups: { get: (groupId: number) => Promise<unknown>; update: (groupId: number, properties: { title: string; color: Color }) => Promise<unknown> }
+  /** Says which tab has a page of the protocol. */
+  debugger: { getTargets: () => Promise<{ id: string; tabId?: number }[]> }
 }
 
-// These three run in the extension. They are sent there as text and see nothing of this file.
-async function nameWindow({ windowId, title, color }: { windowId: number; title: string; color: Color }): Promise<void> {
-  const tabs = await chrome.tabs.query({ windowId, windowType: 'normal' })
-  const known = tabs.find(({ groupId }) => groupId !== -1)?.groupId, tabIds = tabs.filter(({ groupId }) => groupId !== known).map(({ id }) => id)
-  const group = tabIds.length === 0 ? known : await chrome.tabs.group({ tabIds, ...(known === undefined ? { createProperties: { windowId } } : { groupId: known }) })
-  if (group !== undefined) await chrome.tabGroups.update(group, { title, color })
+/** The worker of the extension keeps these for `putBack`. `fronts` has the tabs of each window, the one that came to the front last first. */
+declare const fronts: Map<number, number[]>, opened: Set<number>
+
+// These five run in the extension. They are sent there as text and see nothing of this file.
+/**
+ * Starts the worker. Chrome's own `lastAccessed` is no help: it is when a tab was last drawn, and the pages of the
+ * Keepers are drawn behind the others as well.
+ */
+function follow(): void {
+  const fronts = new Map<number, number[]>()
+  Object.assign(globalThis, { fronts, opened: new Set() })
+  const came = ({ tabId, windowId }: { tabId: number; windowId: number }) => { fronts.set(windowId, [tabId, ...(fronts.get(windowId) ?? []).filter(id => id !== tabId)]) }
+  chrome.tabs.onActivated.addListener(came)
+  chrome.tabs.onRemoved.addListener(tabId => { for (const [windowId, tabs] of fronts) fronts.set(windowId, tabs.filter(id => id !== tabId)) })
+  void chrome.tabs.query({ active: true }).then(tabs => { for (const { id, windowId } of tabs) if (!fronts.has(windowId)) came({ tabId: id, windowId }) })
 }
-async function releaseWindow({ windowId, closing }: { windowId: number; closing: number }): Promise<void> {
-  const tabs = await chrome.tabs.query({ windowId, windowType: 'normal' }), named = tabs.filter(({ groupId }) => groupId !== -1)
-  if (tabs.length <= closing && named.length > 0) await chrome.tabs.ungroup(named.map(({ id }) => id))
+async function nameTabs({ pages, group, title, color }: { pages: string[]; group: number | undefined; title: string; color: Color }): Promise<number | undefined> {
+  const wanted = new Set((await chrome.debugger.getTargets()).filter(({ id }) => pages.includes(id)).map(({ tabId }) => tabId))
+  // A window that a page opened as a popup takes no groups.
+  const all = await chrome.tabs.query({ windowType: 'normal' }), tabs = all.filter(({ id }) => wanted.has(id)), [first] = tabs
+  if (first === undefined) return group
+  // A person may have opened another window. The groups stay together, and take a tab out of that one.
+  const { windowId } = all.find(({ groupId }) => groupId !== -1) ?? first
+  // A group goes with its last tab.
+  const known = group !== undefined && await chrome.tabGroups.get(group).then(() => true, () => false) ? group : undefined
+  const tabIds = tabs.filter(({ groupId }) => groupId !== known).map(({ id }) => id)
+  const now = known !== undefined && tabIds.length === 0 ? known : await chrome.tabs.group({ tabIds, ...(known === undefined ? { createProperties: { windowId } } : { groupId: known }) })
+  await chrome.tabGroups.update(now, { title, color })
+  return now
+}
+/** Chrome brings a tab that a page opens to the front. This puts back the one that was there. */
+async function putBack({ page, waitMs }: { page: string; waitMs: number }): Promise<void> {
+  let tabId: number | undefined
+  try {
+    for (const until = Date.now() + waitMs; Date.now() < until; await new Promise(resolve => { setTimeout(resolve, 20) })) {
+      // The page is told of before it is a tab.
+      tabId ??= (await chrome.debugger.getTargets()).find(({ id }) => id === page)?.tabId
+      if (tabId === undefined) continue
+      // Another one that a script opened at the same time is not what the person saw.
+      opened.add(tabId)
+      const tabs = [...fronts.values()].find(([front]) => front === tabId)
+      if (tabs === undefined) continue
+      const before = tabs.find(id => !opened.has(id))
+      if (before !== undefined) await chrome.tabs.update(before, { active: true })
+      return
+    }
+  } finally { if (tabId !== undefined) opened.delete(tabId) }
+}
+async function releaseTabs({ pages }: { pages: string[] }): Promise<void> {
+  const closing = new Set((await chrome.debugger.getTargets()).filter(({ id }) => pages.includes(id)).map(({ tabId }) => tabId))
+  const tabs = await chrome.tabs.query({ windowType: 'normal' })
+  for (const group of new Set(tabs.filter(({ id, groupId }) => closing.has(id) && groupId !== -1).map(({ groupId }) => groupId))) {
+    const members = tabs.filter(({ groupId }) => groupId === group).map(({ id }) => id)
+    if (members.every(id => closing.has(id))) await chrome.tabs.ungroup(members)
+  }
 }
 async function releaseEveryTab(): Promise<void> {
   const named = (await chrome.tabs.query({ windowType: 'normal' })).filter(({ groupId }) => groupId !== -1)
@@ -60,8 +114,8 @@ async function releaseEveryTab(): Promise<void> {
 
 const WORKER = 'worker.js'
 const EXTENSION = {
-  'manifest.json': JSON.stringify({ manifest_version: 3, name: 'masc', version: '1', description: 'Shows at a tab which Keeper has it.', permissions: ['tabGroups'], background: { service_worker: WORKER } }),
-  [WORKER]: '// masc-browser sends its work here.\n',
+  'manifest.json': JSON.stringify({ manifest_version: 3, name: 'masc', version: '1', description: 'Shows at a tab which Keeper has it.', permissions: ['tabGroups', 'debugger'], background: { service_worker: WORKER } }),
+  [WORKER]: `// masc-browser sends its work here.\n(${follow.toString()})()\n`,
 }
 
 /** Draws the line along the edge of what the page shows, and says how far a person has zoomed the page. */
@@ -104,7 +158,7 @@ interface Sign {
   marked: Point | undefined
   /** One thing after the other is done to the border and the disc. */
   turn: Promise<void>
-  /** The name and the colour that its window was given last. */
+  /** The name and the colour that it was given last. */
   tag: string | undefined
 }
 
@@ -113,6 +167,8 @@ export class Signs {
   readonly #folder: string
   readonly #mouseIn: (tab: Tab) => Point | undefined
   readonly #signs = new WeakMap<Tab, Sign>()
+  /** The tab group of each space. */
+  readonly #groups = new WeakMap<Space, number>()
   /** The extension is asked for one thing after the other. */
   #naming: Promise<void> = Promise.resolve()
   /** The session of its worker. */
@@ -152,6 +208,10 @@ export class Signs {
       sign.lingers = setTimeout(() => { sign.lingers = undefined; this.#show(tab) }, LINGERS_MS).unref()
     }
   }
+  /** A page opened a tab. If a script made it do so, the person goes on seeing what they saw. */
+  async opened(tab: Tab, opener: Tab): Promise<void> {
+    if (this.#worked(opener)) await this.#ask(putBack, { page: tab.targetId, waitMs: FRONT_MS }).catch((error: unknown) => { console.error(`a new tab stays in front: ${reason(error)}`) })
+  }
   /** Its name, its tabs or who has it may be others now. */
   changed(space: Space): void {
     for (const tab of space.tabs) void this.#border(tab)
@@ -173,14 +233,10 @@ export class Signs {
     return () => { this.#taken(tab, picture) }
   }
   #taken(tab: Tab, picture: { script: object }): void { if (this.#of(tab).pictures.delete(picture)) void this.#border(tab) }
-  /** Takes the name off each window that closes with these tabs. Chrome keeps a named group whose window closes, and offers it to the person from then on. */
+  /** Takes the name off the tabs that are the last of theirs. Chrome keeps a named group that closes, and offers it to the person from then on. */
   async release(tabs: Tab[]): Promise<void> {
     if (this.#extension === undefined || tabs.length === 0) return
-    await within(RELEASE_MS, this.#next(async () => {
-      const windows = new Map<number, number>()
-      for (const tab of tabs) { const windowId = await this.#windowOf(tab); if (windowId !== undefined) windows.set(windowId, (windows.get(windowId) ?? 0) + 1) }
-      for (const [windowId, closing] of windows) await this.#ask(releaseWindow, { windowId, closing })
-    }), () => undefined)
+    await within(RELEASE_MS, this.#next(() => this.#ask(releaseTabs, { pages: tabs.map(({ targetId }) => targetId) }).then(() => undefined)), () => undefined)
   }
   /** Leaves nothing of this in the profile, which a person also opens in an ordinary window. That is also what a browser left that did not come to this. */
   async end(): Promise<void> {
@@ -214,31 +270,28 @@ export class Signs {
     }).catch(() => undefined)
   }
 
-  #windowOf(tab: Tab): Promise<number | undefined> { return this.#protocol.send('Browser.getWindowForTarget', { targetId: tab.targetId }).then(({ windowId }) => typeof windowId === 'number' ? windowId : undefined, () => undefined) }
   #next(work: () => Promise<void>): Promise<void> {
-    return this.#naming = this.#naming.then(work).catch((error: unknown) => { console.error(`a window does not show its name: ${reason(error)}`) })
+    return this.#naming = this.#naming.then(work).catch((error: unknown) => { console.error(`a tab does not show its name: ${reason(error)}`) })
   }
   #name(space: Space): void {
     void this.#next(async () => {
       const color: Color = [...space.tabs].some(tab => this.#worked(tab)) ? 'orange' : 'grey', tag = JSON.stringify([space.name, color])
-      for (const tab of [...space.tabs]) {
-        const sign = this.#of(tab)
-        if (tab.closing || sign.tag === tag) continue
-        const windowId = await this.#windowOf(tab)
-        if (windowId === undefined) continue
-        sign.tag = tag
-        await this.#ask(nameWindow, { windowId, title: space.name, color })
-      }
+      const others = [...space.tabs].filter(tab => !tab.closing && this.#of(tab).tag !== tag)
+      if (others.length === 0) return
+      for (const tab of others) this.#of(tab).tag = tag
+      const group = await this.#ask(nameTabs, { pages: others.map(({ targetId }) => targetId), group: this.#groups.get(space), title: space.name, color })
+      if (group !== undefined) this.#groups.set(space, group)
     })
   }
-  async #ask<A>(work: (argument: A) => Promise<void>, argument: A): Promise<void> {
+  async #ask<A, T>(work: (argument: A) => Promise<T>, argument: A): Promise<T | undefined> {
     const sessionId = await (this.#extension ??= this.#load())
-    if (sessionId === undefined) return
-    const { exceptionDetails } = await within(EXTENSION_MS, this.#protocol.send('Runtime.evaluate', { expression: `(${work.toString()})(${JSON.stringify(argument)})`, awaitPromise: true }, sessionId),
-      () => { throw new SdkError(`the extension did not answer within ${EXTENSION_MS}ms`) }) as { exceptionDetails?: { text: string; exception?: { description?: string } } }
+    if (sessionId === undefined) return undefined
+    const { exceptionDetails, result } = await within(EXTENSION_MS, this.#protocol.send('Runtime.evaluate', { expression: `(${work.toString()})(${JSON.stringify(argument)})`, awaitPromise: true, returnByValue: true }, sessionId),
+      () => { throw new SdkError(`the extension did not answer within ${EXTENSION_MS}ms`) }) as { exceptionDetails?: { text: string; exception?: { description?: string } }; result?: { value?: T } }
     if (exceptionDetails) throw new SdkError(exceptionDetails.exception?.description ?? exceptionDetails.text)
+    return result?.value
   }
-  /** Starts the extension. Without it the windows have a border and no names, which is said once. */
+  /** Starts the extension. Without it the pages have a border and no names, which is said once. */
   async #load(): Promise<string | undefined> {
     try {
       await mkdir(this.#folder, { recursive: true, mode: 0o700 })
@@ -251,7 +304,7 @@ export class Signs {
       }
       throw new SdkError(`its worker did not start within ${EXTENSION_MS}ms`)
     } catch (error) {
-      console.error(`the windows show no names, because the extension for them did not start: ${reason(error)}`)
+      console.error(`the tabs show no names, because the extension for them did not start: ${reason(error)}`)
       return undefined
     }
   }

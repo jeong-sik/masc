@@ -17,7 +17,7 @@ const FLAGS = [
   '--disable-features=CalculateNativeWinOcclusion,MacWebContentsOcclusion',
 ]
 
-/** Lets this process, over the pipe, load the extension that names the windows (signs.ts). */
+/** Lets this process, over the pipe, load the extension that names the tabs (signs.ts). */
 const NAMES = '--enable-unsafe-extension-debugging'
 
 function pipes(write: Writable, read: Readable): Protocol {

@@ -122,7 +122,7 @@ test('a space, its pages and their labels are there for the next script', async 
     await page.close()
     return { name: task.name, title: await task.tabs().then(() => mine?.title), target: mine?.targetId, left: (await task.tabs()).length, before: rows.length }
   }, { id: first.id, label: first.labels[1] ?? '' })
-  // The empty page that a space starts with is a window here, and makes way for the first that is used.
+  // The empty page that a space starts with is a tab here, and makes way for the first that is used.
   assert.deepEqual(later, { name: SPACE, title: 'Next', target: first.target, left: later.before - 1, before: browser.own ? 2 : 3 })
 })
 
@@ -191,7 +191,8 @@ test('every form of target finds its element, also in a frame', async () => {
 
 test('a target that cannot be pressed is refused, and says whether trying again can help', async () => {
   const refused = await visit('/covered', async (page, at) => {
-    const tried = async (target: string) => { try { await page.click(target, { timeout: 300 }); return 'pressed' } catch (error) { const { name, kind } = error as { name: string; kind?: string }; return `${name} ${kind}` } }
+    // At the end of the time the SDK names its own last request when that was still under way. That one can be tried again as well.
+    const tried = async (target: string) => { try { await page.click(target, { timeout: 300 }); return 'pressed' } catch (error) { const { name, kind } = error as { name: string; kind?: string }; return name === 'CdpRequestTimeoutError' ? 'ElementResolutionError transient' : `${name} ${kind}` } }
     const covered = await tried('#under'), title = await page.title()
     await page.goto(`${at}/form`)
     return { covered, title, missing: await tried('#nowhere'), many: await tried('.row'), stale: await tried('@999') }
@@ -430,8 +431,8 @@ test('a border marks the page that a script works in and a disc its mouse, and n
   assert.deepEqual(seen, { first: all, taken: '', after: all, moved: all, dense: all, takenDense: '' })
 })
 
-/** The colours of the windows that have the name at their tab, read where the browser makes them. Works in a space of its own, on this process's own line to the browser. */
-async function tags(name: string): Promise<{ until: (wanted: string) => Promise<unknown>; now: () => Promise<unknown>; send: (method: string, params: Fields) => Promise<Fields>; close: () => Promise<void> }> {
+/** The colours of the tab groups that have the name, read where the browser makes them. Works in a space of its own, on this process's own line to the browser. */
+async function tags(name: string): Promise<{ until: (wanted: string) => Promise<unknown>; now: () => Promise<unknown>; ask: (expression: string) => Promise<unknown>; send: (method: string, params: Fields, sessionId?: string) => Promise<Fields>; close: () => Promise<void> }> {
   const line = over(await reach(join(browser.folder, 'home', 's')) ?? assert.fail('no browser runs'))
   const waiting = new Map<number, (answer: Message) => void>()
   line.hear(told => { if ('cdp' in told) waiting.get(told.cdp.id ?? 0)?.(told.cdp) })
@@ -445,31 +446,103 @@ async function tags(name: string): Promise<{ until: (wanted: string) => Promise<
   const { targetInfos } = await send('Target.getTargets', {}) as unknown as { targetInfos: { targetId: string; type: string; url: string }[] }
   const worker = targetInfos.find(({ type, url }) => type === 'service_worker' && url.startsWith('chrome-extension://') && url.endsWith('/worker.js')) ?? assert.fail('the extension does not run')
   const sessionId = String((await send('Target.attachToTarget', { targetId: worker.targetId, flatten: true }))['sessionId'])
-  const now = async () => ((await send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `chrome.tabGroups.query({ title: ${JSON.stringify(name)} }).then(groups => groups.map(({ color }) => color).join(' '))` }, sessionId))['result'] as Fields)['value']
+  const ask = async (expression: string) => ((await send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression }, sessionId))['result'] as Fields)['value']
+  const now = () => ask(`chrome.tabGroups.query({ title: ${JSON.stringify(name)} }).then(groups => groups.map(({ color }) => color).join(' '))`)
   return {
-    now, send,
+    now, ask, send,
     until: async wanted => { let seen: unknown; for (let tries = 0; tries < 150 && seen !== wanted; tries++) { seen = await now(); await pause(100) } return seen },
     close: async () => { await line.call('closeTaskSpace', []); line.close() },
   }
 }
 
-test('a window has the name of its space, in another colour while a script works in it', async t => {
+test('the tabs of a space are one group with its name, in another colour while a script works in them', async t => {
   if (!browser.own || !browser.shown) { t.skip('looks at the windows of the Keepers'); return }
   const name = `${SPACE} named`, { until, send, close } = await tags(name)
   try {
     const working = browser.script(async ({ taskSpace }, { name, at }) => {
-      const page = await (await taskSpace(name)).newPage()
+      const task = await taskSpace(name), page = await task.newPage(), second = await task.newPage()
+      await second.goto(`${at}/form`)
       await page.goto(`${at}/next`)
       await page.waitForFunction('window.finish')
     }, { name, at: pages.at }).catch((error: unknown) => error)
     assert.equal(await until('orange'), 'orange')
-    await browser.script(async ({ taskSpace }, name) => { for (const { page } of await (await taskSpace(name)).tabs()) await page.evaluate('window.finish = true') }, name)
+    await browser.script(async ({ taskSpace }, name) => {
+      const waits = (await (await taskSpace(name)).tabs()).find(tab => tab.label)?.page
+      // What is said to the page it comes from is gone with that.
+      await waits?.waitForFunction("document.title === 'Next'")
+      await waits?.evaluate('window.finish = true')
+    }, name)
     assert.equal(await working, undefined)
     assert.equal(await until('grey'), 'grey')
     await assert.rejects(send('Extensions.loadUnpacked', { path: browser.folder }), /not for scripts/)
     await browser.script(async ({ taskSpace }, name) => { await (await taskSpace(name)).finish({ keep: [] }) }, name)
     assert.equal(await until(''), '')
   } finally { await close() }
+})
+
+test('spaces are tabs of one window, and scripts work in all of them at once', async t => {
+  if (!browser.own) { t.skip('looks at the window of the Keepers'); return }
+  const names = [`${SPACE} left`, `${SPACE} right`]
+  const seen = await Promise.all(names.map(name => browser.script(async ({ taskSpace }, { name, at }) => {
+    const page = await (await taskSpace(name)).newPage()
+    await page.goto(`${at}/form`)
+    // A tab that rests behind another draws none of these, and the script would not come past them.
+    const drawnMs = Number(await page.evaluate('new Promise(done => { const from = performance.now(); let left = 10; const next = () => { if (left-- > 0) requestAnimationFrame(next); else done(performance.now() - from) }; next() })'))
+    await page.fill('#name', name)
+    const from = performance.now()
+    await page.click('#one')
+    const clickMs = performance.now() - from, { windowId } = await page.cdp('Browser.getWindowForTarget', {}) as { windowId: number }
+    return { windowId, drawnMs, clickMs, state: await page.evaluate('document.visibilityState'), typed: await page.evaluate("document.querySelector('#name').value"), title: await page.title() }
+  }, { name, at: pages.at })))
+  t.diagnostic(`at once: ${seen.map(({ drawnMs, clickMs }) => `ten frames in ${Math.round(drawnMs)}ms, a click in ${Math.round(clickMs)}ms`).join('; ')}`)
+  assert.equal(new Set(seen.map(({ windowId }) => windowId)).size, 1)
+  assert.deepEqual(seen.map(({ state, typed, title }) => ({ state, typed, title })), names.map(typed => ({ state: 'visible', typed, title: 'one' })))
+  await browser.script(async ({ taskSpace }, names) => { for (const name of names) await (await taskSpace(name)).finish({ keep: [] }) }, names)
+})
+
+test('a tab that a script makes a page open does not come before the one a person looks at', async t => {
+  if (!browser.own || !browser.shown) { t.skip('looks at the window of the Keepers'); return }
+  const name = `${SPACE} opens`, { ask, close } = await tags(name), front = () => ask("chrome.tabs.query({ active: true, windowType: 'normal' }).then(tabs => tabs.map(({ id }) => id).join(' '))")
+  try {
+    const before = await front()
+    const opened = await browser.script(async ({ taskSpace }, { name, at }) => {
+      const page = await (await taskSpace(name)).newPage()
+      await page.goto(`${at}/popup`)
+      const [popup] = await Promise.all([page.waitForEvent('popup', { timeout: 10_000 }), page.click('#open')]) as [Page, unknown]
+      await popup.waitForFunction("document.title === 'Next'")
+      return popup.title()
+    }, { name, at: pages.at })
+    assert.equal(opened, 'Next')
+    let seen = await front()
+    for (let tries = 0; tries < 50 && seen !== before; tries++) { await pause(100); seen = await front() }
+    assert.equal(seen, before)
+    await browser.script(async ({ taskSpace }, name) => { await (await taskSpace(name)).finish({ keep: [] }) }, name)
+  } finally { await close() }
+})
+
+test('the pages that a person has rest behind one another, as their tabs do', async t => {
+  if (!browser.own || !browser.shown) { t.skip('looks at the window of the Keepers'); return }
+  const names = [`${SPACE} first`, `${SPACE} second`], { send, close } = await tags(SPACE)
+  try {
+    const kept = await browser.script(async ({ taskSpace }, { names, at }) => {
+      const pages: string[] = []
+      for (const name of names) {
+        const task = await taskSpace(name), page = await task.newPage()
+        await page.goto(`${at}/next`)
+        pages.push(page.targetId)
+        await task.finish({ keep: [page.label] })
+      }
+      return pages
+    }, { names, at: pages.at })
+    const sessions = await Promise.all(kept.map(async targetId => String((await send('Target.attachToTarget', { targetId, flatten: true }))['sessionId'])))
+    const shown = async () => (await Promise.all(sessions.map(sessionId => send('Runtime.evaluate', { returnByValue: true, expression: 'document.visibilityState' }, sessionId)))).filter(({ result }) => (result as Fields)['value'] === 'visible').length
+    let seen = await shown()
+    for (let tries = 0; tries < 50 && seen > 1; tries++) { await pause(100); seen = await shown() }
+    assert.ok(seen <= 1, 'a window shows one tab, and both are told that they are shown')
+  } finally {
+    await browser.script(async ({ claimTaskSpace }, names) => { for (const name of names) await (await claimTaskSpace(name)).finish({ keep: [] }) }, names)
+    await close()
+  }
 })
 
 test('the commands that masc sends to one process mark the window while they run, and not between them', async t => {

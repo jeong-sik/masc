@@ -24,9 +24,8 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { os: ubuntu-24.04, what: drawings-android }
           - { os: macos-26, what: drawings-iphone }
-          - { os: ubuntu-24.04, what: drawings-rn }
+          - { os: macos-26, what: drawings-iphone-before }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

@@ -1,5 +1,6 @@
 // Writes the code of a screen in SwiftUI from its tree, and that of the
 // components that it is made of.
+import { type Choices, choicesOf } from '../choices.ts'
 import { block, call, type Code, fine, indented, naming, number } from '../code.ts'
 import { sideOf, TICK } from '../fields.ts'
 import { type Across, type Component, type Drawing, type Edges, type End, type Field, type FieldKind, FILLS, type Free, type Grid, type Inset, leadOf, type Made, type Node, type Part, type Row, type Run, type Screen, type Share, type Sides, type Size, type Slot, type Stack, type Track, type Type, type Use, type Words } from '../screen.ts'
@@ -50,15 +51,16 @@ const trackOf = (track: Track): string => (track.is === 'fixed' ? `.fixed(${numb
 /** A row is as high as what stands in it, but for one that says more. */
 const rowOf = (row: Row): string => (row.is === 'fixed' ? `.fixed(${number(row.px)})` : row.is === 'fill' ? call('.share', [number(row.share), row.least !== undefined && `least: ${number(row.least)}`]) : row.least === undefined ? '.content' : `.least(${number(row.least)})`)
 const far = (inset: Inset | undefined): string | undefined => inset && ('px' in inset ? `.points(${number(inset.px)})` : `.part(${fine(inset.part)})`)
-/** What is in a field to begin with. */
+/** What is in a field to begin with, and what keeps it. */
+interface Start { readonly called?: string | undefined; readonly text: string; readonly on: boolean; readonly among?: string | undefined }
 const stateOf = (name: string, kind: FieldKind, value: string, on: boolean): string => `@State private var ${name}${kind === 'check' || kind === 'one of' ? ` = ${on}` : kind === 'range' ? `: Double = ${number(Number(value) || 0)}` : ` = ${quoted(value)}`}`
 
 /** Where a component shows what it is given, for whoever writes that. */
 interface Slotted extends Drawn { readonly slots: ReadonlyMap<string, { readonly way: Way; readonly across: Across }> }
-interface Given { readonly names: Names; readonly measures: Measures; readonly componentAt: (name: string) => Slotted; readonly missAt: (node: Node) => Miss; /** What it writes as a whole, and the component that this is the view of. */ readonly root: Node; readonly own?: Component }
+interface Given { readonly names: Names; readonly measures: Measures; readonly choices: Choices; readonly componentAt: (name: string) => Slotted; readonly missAt: (node: Node) => Miss; /** What it writes as a whole, and the component that this is the view of. */ readonly root: Node; readonly own?: Component }
 interface Writing extends Pick<Slotted, 'slots'> { readonly views: Views[]; readonly states: string[]; readonly viewOf: (node: Node, way: Way, across: Across) => Code; readonly freeOf: (one: Free, where: 'overlay' | 'background') => Code }
 
-function writing({ names: { ink, face, drawing, picture, tells }, measures: { sticksOut, isLoose }, componentAt, missAt, root, own }: Given): Writing {
+function writing({ names: { ink, face, drawing, picture, tells }, measures: { sticksOut, isLoose }, choices, componentAt, missAt, root, own }: Given): Writing {
   const views: Views[] = [], states: string[] = [], slots = new Map<string, { readonly way: Way; readonly across: Across }>(), takes = own?.takes ?? [], say = wordsBy(takes), free = naming()
   // No view of its own has the name of something that the component is given.
   if (own) for (const name of ['body', TOLD, ...Object.values(FILLS_BY), ...takes.map(one => one.name)]) free(name)
@@ -108,19 +110,28 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
   }))
 
   // -- Fields --
+  /** What keeps which one of a group is on. */
+  const chosen = new Map<string, string>()
+  const keptAs = (wanted: string, of: FieldKind, first: string, on = false): string => { const name = free(wanted); states.push(stateOf(name, of, first, on)); return name }
+  const keeping = ({ called, text, on, among }: Start, of: FieldKind): string => {
+    if (among === undefined) return keptAs(nameFor(called ?? '') ?? 'field', of, text, on)
+    const name = chosen.get(among) ?? keptAs(nameFor(among) ?? 'choice', 'text', choices.first(among))
+    chosen.set(among, name)
+    return `${name}.equals(${quoted(text)})`
+  }
   const fieldOf = (field: Field): Code => {
-    const { kind, value, hint, hintInk, type, on, ends, accent, means, called, keeps, made } = field, name = keeps ?? free(nameFor(means.label ?? called ?? '') ?? 'field')
+    const { kind, value, hint, hintInk, type, on, among, ends, accent, means, called, keeps, made } = field
+    // A component leaves it to whoever uses it to keep what is in its fields.
+    const name = keeps ?? keeping({ called: means.label ?? called, text: value, on, among }, kind)
     // Nobody sees what it is called, and a screen reader says it.
     const says = means.label ? textOf(means.label, means.made) : hint ? textOf(hint, made) : undefined, label = says ? `{ ${says} }` : '{}', change = (what: string, say: string) => missAt(field)(what, say, 'approximated')
-    // A component leaves it to whoever uses it to keep what is in its fields.
-    if (keeps === undefined) states.push(stateOf(name, kind, value, on))
     if (kind === 'check' || kind === 'one of') { const side = sideOf(field); return changed([`Toggle(isOn: $${name}) ${label}`], [`.toggleStyle(${call('Tick', [kind === 'one of' && 'isRound: true', side !== TICK && `side: ${number(side)}`, accent && `tint: ${ink(accent)}`])})`]) }
     if (kind === 'range') { change('a slider', 'It is the one of the system.'); return changed([`${call('Slider', [`value: $${name}`, ends && `in: ${ends.map(number).join('...')}`])}${says ? ` ${label}` : ''}`], accent ? [`.tint(${ink(accent)})`] : []) }
     if (kind === 'choice' || kind === 'other') change('a field with a list or a picker', 'It is a field to write in. A Menu or a DatePicker can take its place.')
     const isLong = kind === 'long text', set = `.set(${face(type)}, ${number(type.size)}, line: ${number(type.lead)}, ink: ${ink(type.ink)}, typed: .${isLong ? 'many' : 'one'})`, words = [...styled({ text: hint, type: { ...type, ink: hintInk } }), `line: ${number(type.lead)}`], told = textOf(hint, made)
     const hinted = hint ? [`.hint(${told}.set(${words.join(', ')}), shows: ${name}.isEmpty${isLong ? ', many: true' : ''})`, ...(says === told ? [] : [`.accessibilityHint(${told})`])] : []
     // The system shows in an empty field what it is called, and lets nobody hear it.
-    return changed([call('TextField', ['""', `text: $${name}`, isLong && 'axis: .vertical'])], [...(says ? [`.accessibilityLabel(${says})`] : []), set, ...hinted, '.textFieldStyle(.plain)'])
+    return changed([call(kind === 'password' ? 'SecureField' : 'TextField', ['""', `text: $${name}`, isLong && 'axis: .vertical'])], [...(says ? [`.accessibilityLabel(${says})`] : []), set, ...hinted, '.textFieldStyle(.plain)'])
   }
 
   const contentOf = (node: Exclude<Node, Slot>): Code => {
@@ -222,7 +233,7 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
     const fills = component.fills.filter(side => node[side].is !== 'hug'), fixed = fills.flatMap(side => { const size = node[side]; return size.is === 'fixed' ? [`${side}: ${number(size.px)}`] : [] })
     const code = callOf(component, {
       use, takes, fills, told: tells ? toldAt(use.at) : undefined,
-      keeps: ({ text, on, called }, of) => { const name = free(nameFor(called ?? '') ?? 'field'); states.push(stateOf(name, of, text, on)); return name },
+      keeps: keeping,
       shows: (slot, { nodes }) => { const { way: its, across } = inside.get(slot)!; return nodes.flatMap(one => (its === 'column' ? below(one, across) : viewOf(one, its, across))) },
     })
     return changed(code, [...(fixed.length ? [`.frame(${fixed.join(', ')})`] : []), ...partsOf(node, way)])
@@ -257,17 +268,17 @@ function writing({ names: { ink, face, drawing, picture, tells }, measures: { st
   return { views, states, slots, viewOf, freeOf }
 }
 
-export function writeScreen({ frame, body, over, under, components }: Screen, names: Names, missAt: (node: Node, own?: Component) => Miss): Written {
-  const measures = measuring(frame.width), drawn = new Map<string, Slotted>()
+export function writeScreen(screen: Screen, names: Names, missAt: (node: Node, own?: Component) => Miss): Written {
+  const { frame, body, over, under, components } = screen, choices = choicesOf(screen), measures = measuring(frame.width), drawn = new Map<string, Slotted>()
   /** Written once somebody uses it, since that tells how what it is given stands in it. */
   const componentAt = (name: string): Slotted => {
     const known = drawn.get(name)
     if (known) return known
-    const own = components.find(one => one.name === name)!, { viewOf, views, slots } = writing({ names, measures, componentAt, missAt: node => missAt(node, own), root: own.body, own }), made = { component: own, body: viewOf(own.body, 'free', 'start'), views, slots }
+    const own = components.find(one => one.name === name)!, { viewOf, views, slots } = writing({ names, measures, choices, componentAt, missAt: node => missAt(node, own), root: own.body, own }), made = { component: own, body: viewOf(own.body, 'free', 'start'), views, slots }
     drawn.set(name, made)
     return made
   }
-  const { viewOf, freeOf, views, states } = writing({ names, measures, componentAt, missAt, root: body })
+  const { viewOf, freeOf, views, states } = writing({ names, measures, choices, componentAt, missAt, root: body })
   // The last of a list lies on the others, and the first background of a view is the one next to it.
   const placed = (all: readonly Free[], isHeld: boolean, where: 'overlay' | 'background') => (where === 'overlay' ? all : all.toReversed()).filter(one => one.held === isHeld).flatMap(one => freeOf(one, where))
   const written = changed(viewOf(body, 'column', 'stretch'), [...placed(under, false, 'background'), ...placed(over, false, 'overlay')]), page: Kept = { views: views.splice(0), states: states.splice(0) }

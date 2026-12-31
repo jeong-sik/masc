@@ -50,12 +50,7 @@ export function composeFiles({ name, screen, faces, named, svgs = new Map(), tel
   ]
   const inFile = (held: Code, uses = held) => { const imports = importsOf(uses); return written([`package ${pack}`, '', ...imports, ...(imports.length ? [''] : []), ...held]) }
   const files = new Map([[file, inFile(code)], ...groups.map(({ part, drawn }) => [homeOf(part), inFile(drawn.flatMap((one, i) => [...(i ? [''] : []), ...functionOf(one, tells)]))] as const), ['Theme.kt', inFile(theme.code())], ['DesignWords.kt', written(lettersFor(pack, screen.lang).trimEnd().split('\n'))], ['DesignViews.kt', written(viewsFor(pack, name).trimEnd().split('\n'))]])
-  const all = drawings.all().map(({ name, svg }) => {
-    const { code, isLeftOut, lost: more } = vectorOf(name, svg), miss = (what: string, say: string) => lost.set(`${name} ${what}`, { in: 'Drawings.kt', what: `${name}: ${what}`, outcome: 'dropped', say })
-    if (isLeftOut) miss('all of the drawing', 'It has more strokes than the code of an app can hold. Its place is there, and is empty.')
-    for (const what of more) miss(what, 'A drawing of Android has nothing like it, and shows the rest.')
-    return code
-  })
+  const all = drawings.all().map(({ name, svg }) => { const { code, lost: more } = vectorOf(name, svg); for (const { what, say } of more) lost.set(`${name} ${what}`, { in: 'Drawings.kt', what: `${name}: ${what}`, outcome: 'dropped', say }); return code })
   if (all.length) { const held = made('object Drawings', [], all.flatMap((one, i) => (i ? ['', ...one] : one))); files.set('Drawings.kt', inFile(['/** The drawings of this design. */', ...held, '', ...DRAWING], [...held, DRAWING_USES])) }
   return { files, fonts: theme.worn(), pictures: [...pictures], lost: [...lost.values()] }
 }

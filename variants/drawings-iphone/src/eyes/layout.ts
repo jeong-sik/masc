@@ -253,6 +253,12 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
       if (s.display === 'none') { o.remove(); continue }
       const around = e.parentNode === twin ? undefined : getComputedStyle(e.parentElement!), turn = turnOf(e, s)
       paint(o, s, around)
+      // An author can count a line as so long, and its dashes go by that. Hardly any toolkit knows of it.
+      if (e instanceof SVGGeometryElement && e.pathLength.baseVal > 0) {
+        const by = e.getTotalLength() / e.pathLength.baseVal
+        for (const p of ['stroke-dasharray', 'stroke-dashoffset']) { const is = s.getPropertyValue(p); if (is !== PAINTS[p]) o.setAttribute(p, bare(is).replace(/[\d.]+/g, n => `${Number((Number(n) * by).toFixed(4))}`)) }
+        o.removeAttribute('pathLength')
+      }
       // A style sheet can ask for these as well, and does not go along.
       for (const [name, is] of Object.entries({ 'filter': s.filter, 'clip-path': s.clipPath, 'mask': s.maskImage, 'marker-start': s.markerStart, 'marker-mid': s.markerMid, 'marker-end': s.markerEnd })) if (is !== 'none') o.setAttribute(name, inHex(is).replace(NAMED, 'url(#$1)'))
       if (s.opacity !== '1') o.setAttribute('opacity', s.opacity)

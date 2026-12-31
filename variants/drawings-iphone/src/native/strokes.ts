@@ -98,28 +98,26 @@ function flat(steps: readonly Step[]): readonly (readonly Point[])[] {
 }
 /** The room that the strokes take, without how wide they are. */
 export function roomOf(steps: readonly Step[]): Area {
-  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity]
-  // A path can have more points than a function takes arguments.
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
   for (const line of flat(steps)) for (const { x, y } of line) { left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x); bottom = Math.max(bottom, y) }
-  return left <= right ? { x: left, y: top, w: right - left, h: bottom - top } : { x: 0, y: 0, w: 0, h: 0 }
+  return left > right ? { x: 0, y: 0, w: 0, h: 0 } : { x: left, y: top, w: right - left, h: bottom - top }
 }
-const longOf = (line: readonly Point[]): number => line.reduce((sum, to, i) => (i ? sum + Math.hypot(to.x - line[i - 1]!.x, to.y - line[i - 1]!.y) : 0), 0)
-/** How long all of the strokes are together. */
-export const lengthOf = (steps: readonly Step[]): number => flat(steps).reduce((sum, line) => sum + longOf(line), 0)
-/** The pieces that are left of strokes that are dashed: so far drawn, so far not, and again. None where that would be more pieces than `most`. */
-export function dashedSteps(steps: readonly Step[], dashes: readonly number[], begins: number, most: number): readonly Step[] | undefined {
-  const pattern = dashes.length % 2 ? [...dashes, ...dashes] : dashes, whole = pattern.reduce((a, b) => a + b, 0), made: Step[] = []
+/** One text of an app has hardly room for more of them, and nobody sees that many apart. */
+const MOST = 3000
+/** The pieces that are left of strokes that are dashed: so far drawn, so far not, and again. An author can say how `long` all of it is taken to be, and the dashes go by that. None where they are too many. */
+export function dashedSteps(steps: readonly Step[], dashes: readonly number[], begins: number, long = 0): readonly Step[] | undefined {
+  const lines = flat(steps), is = lines.reduce((all, line) => line.reduce((n, to, i) => (i ? n + Math.hypot(to.x - line[i - 1]!.x, to.y - line[i - 1]!.y) : n), all), 0), by = long > 0 ? is / long : 1
+  const pattern = (dashes.length % 2 ? [...dashes, ...dashes] : dashes).map(n => n * by), whole = pattern.reduce((a, b) => a + b, 0), made: Step[] = []
   if (!(whole > 0) || pattern.some(n => n < 0)) return steps
-  // Asked for the other way round, so that a length without an end is too long as well.
-  if (!((lengthOf(steps) / whole) * pattern.length <= most)) return undefined
-  for (const line of flat(steps)) {
-    let i = 0, left = ((begins % whole) + whole) % whole, isOn = false
+  for (const line of lines) {
+    let i = 0, left = (((begins * by) % whole) + whole) % whole, isOn = false
     while (left >= pattern[i]!) { left -= pattern[i]!; i = (i + 1) % pattern.length }
     left = pattern[i]! - left
     for (const [k, to] of line.entries()) {
       if (!k) continue
       let from = line[k - 1]!
       for (let far = Math.hypot(to.x - from.x, to.y - from.y); far > 0;) {
+        if (made.length > MOST) return undefined
         const goes = Math.min(left, far), end = { x: from.x + ((to.x - from.x) * goes) / far, y: from.y + ((to.y - from.y) * goes) / far }
         if (i % 2 === 0) { if (!isOn) made.push({ is: 'M', points: [from] }); made.push({ is: 'L', points: [end] }) }
         isOn = i % 2 === 0

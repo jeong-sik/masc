@@ -231,6 +231,10 @@ let test_shared_memory_across_direct_and_autonomous_turns () =
   let held = same ~held (world_state_turn later)
       ~present:[wiki_reader; "second-output"; "CURRENT-CONVERSATION"]
       ~absent:["first-output"; "PRIVATE-CONVERSATION"] in
+  let third = resume ~held (world_state_turn (direct ~output:"third-output" current offered)) in
+  check bool "a new Lane notice goes out without the wiki the session holds" true
+    (contains third.prompt "third-output" && not (contains third.prompt "private-heading")
+     && List.mem (Layers.Layer Wiki) third.unchanged_sections);
   let changed = resume ~held (world_state_turn (direct current deferred)) in
   check bool "the same ledger reached through a loader needs new instructions" true
     (contains changed.prompt original

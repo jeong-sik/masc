@@ -1073,9 +1073,22 @@ let test_wiki_contents_come_from_the_pages_not_index_md () =
     check bool "direct reply uses the same wiki renderer" true (contains ~needle:paragraph direct);
     check bool "page count is reported" true
       (contains ~needle:(Printf.sprintf "Wiki files: %d." (List.length entries)) direct);
+    let through_the_loader =
+      Prompt.format_wiki_observation
+        ~access:(wiki_reader ~offered:["keeper_tool_search"] ~deferred:["keeper_wiki_read"]
+                   ~loader_alive:true) wiki_contents
+      |> Option.get in
     List.iter (fun page ->
-      check bool ("the turn names " ^ page) true (contains ~needle:page direct))
-      ["pm-setlist"; "rfc-map"; "broken"];
+      List.iter (fun turn ->
+        check bool ("the turn names " ^ page) true (contains ~needle:page turn))
+        [direct; through_the_loader];
+      let read = Wiki.dispatch ctx ~name:"masc_wiki_read" ~args:(`Assoc ["topic", `String page])
+        |> Option.get in
+      check bool ("the name opens its page: " ^ page) true
+        (contains ~needle:(page ^ " title") (Tool_result.message read)))
+      ["pm-setlist"; "rfc-map"];
+    check bool "a page whose header does not read is named too" true
+      (contains ~needle:"broken" direct);
     check bool "page bodies stay out" false (contains ~needle:"PAGE_BODY_STAYS_OUT" direct);
     let without_reader =
       Prompt.format_wiki_observation

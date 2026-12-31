@@ -6,7 +6,7 @@ type t =
   ; task_context : string option
   ; host_observations : string list
       (** The Lane references and the approval authority, after the memory and
-          wiki routes the request renders. *)
+          wiki layers the request renders. *)
   ; conversation : string option
   ; host_notes : string option  (** The telemetry feedback. *)
   ; turn_instructions : string option
@@ -59,11 +59,11 @@ let project_partition prepared ~workspace_memory_access =
       ?access:workspace_memory_access prepared.workspace_memory in
   let wiki =
     Keeper_unified_prompt.format_wiki_observation
-      ?access:workspace_memory_access prepared.wiki_contents
-    |> Option.to_list |> nonempty in
+      ?access:workspace_memory_access prepared.wiki_contents in
   (* The direct renderer prefixes each fragment with a separator. The
-     autonomous renderer carries the memory notice verbatim. Put the
-     separator in the frame so both issue the same layer and digest. *)
+     autonomous renderer carries the memory notice and the wiki paragraph
+     verbatim. Put the separator in the frame so both issue the same layer and
+     digest. *)
   let piece fragments = String.concat "" (List.map (fun text -> "\n\n" ^ text) fragments) in
   let append source fragments rendered =
     match fragments with
@@ -85,15 +85,17 @@ let project_partition prepared ~workspace_memory_access =
     | Pending_mentions | Own_board_posts | Board_activity | Own_recent_actions | Recent_work
     | Fleet_messages -> None) in
   let with_task = append Direct_task (Option.to_list prepared.task_context) observations in
-  let with_memory =
-    match memory with
+  let append_framed layer content rendered =
+    match content with
     | Some text when String.trim text <> "" ->
-      let framed = Keeper_context_layers.append_unattributed with_task World_frame "\n\n" in
-      Keeper_context_layers.append_layer framed Workspace_memory text
-    | Some _ | None -> with_task
+      let framed = Keeper_context_layers.append_unattributed rendered World_frame "\n\n" in
+      Keeper_context_layers.append_layer framed layer text
+    | Some _ | None -> rendered
   in
-  Keeper_context_layers.append_unattributed with_memory Direct_turn
-    (piece (wiki @ prepared.host_observations))
+  let with_wiki =
+    with_task |> append_framed Workspace_memory memory |> append_framed Wiki wiki in
+  Keeper_context_layers.append_unattributed with_wiki Direct_turn
+    (piece prepared.host_observations)
   |> append Direct_conversation (Option.to_list prepared.conversation)
   |> append Direct_host_notes (Option.to_list prepared.host_notes)
   |> append Direct_turn_instructions (Option.to_list prepared.turn_instructions)

@@ -81,9 +81,9 @@ val author_of_layer : layer_id -> author
 type unattributed =
   | World_frame | Host_workspace_recall | Connector_personal_memory
   | Direct_turn
-      (** A direct turn's wiki route, Lane references and approval authority.
-          Present even when empty. [Workspace_memory] identifies the shared
-          memory notice separately on both direct and autonomous turns. *)
+      (** A direct turn's Lane references and approval authority. Present even
+          when empty. [Workspace_memory] and [Wiki] identify the shared memory
+          notice and the wiki paragraph on both direct and autonomous turns. *)
   | Direct_task  (** The Task a direct turn holds, as its observation renders it. *)
   | Direct_conversation
       (** The recent conversation a dashboard direct turn shows

@@ -1520,10 +1520,10 @@ let git_output_lines output =
 (* A Git view asked in the sandbox checkout owning [host_dir]. The directory
    is where a link on the way led; one naming a secret is refused as the
    host refuses the spelling. *)
-let sandbox_git ?exit_one ~state ~name ~host_dir ~pathspec ~max_bytes args =
+let sandbox_git ~state ~name ~host_dir ~pathspec ~max_bytes args =
   sandbox_keeper_read ~state ~name (fun ~config ~meta ->
     match
-      Keeper_sandbox_tree_search.git ?exit_one ~config ~meta ~host_path:host_dir ~pathspec ~max_bytes
+      Keeper_sandbox_tree_search.git ~config ~meta ~host_path:host_dir ~pathspec ~max_bytes
         ~timeout_sec:(sandbox_read_timeout_sec ()) args
     with
     | Error error -> Error (sandbox_failure_of_error error)
@@ -1621,10 +1621,10 @@ let sandbox_file_view_with_history ~state ~name ~base ~path ~must_exist ~max_byt
 (* --- Where a Keeper works, and what it changed there --- *)
 
 (* Git asked about the checkout that holds the folder [path], as a whole. *)
-let sandbox_folder_git ~state ~name ~base ~path ~exit_one args =
+let sandbox_folder_git ~state ~name ~base ~path args =
   let open Result.Syntax in
   let* host_dir = sandbox_directory ~base path in
-  sandbox_git ~exit_one ~state ~name ~host_dir ~pathspec:Keeper_sandbox_tree_search.No_path
+  sandbox_git ~state ~name ~host_dir ~pathspec:Keeper_sandbox_tree_search.No_path
     ~max_bytes:sandbox_git_list_max_bytes args
 
 type work_folder_head =
@@ -1739,10 +1739,7 @@ let sandbox_work_folders ~state ~name ~base =
       if String.equal clone.relative_path "." then "" else clone.relative_path)
     |> List.filter (fun path -> sandbox_place_shown (String.split_on_char '/' path))
     |> Eio.Fiber.List.map ~max_fibers:work_folder_reads (fun folder_path ->
-      worktree_folders ~folder_path
-        ~ask:
-          (sandbox_folder_git ~state ~name ~base ~path:folder_path
-             ~exit_one:Keeper_sandbox_tree_search.Fails))
+      worktree_folders ~folder_path ~ask:(sandbox_folder_git ~state ~name ~base ~path:folder_path))
   in
   let found =
     { folders = distinct_folders (List.concat_map (fun clone -> clone.folders) listed)
@@ -1783,8 +1780,8 @@ type committed_changes =
   | Committed_since_unknown
   | Committed_with_nothing_shared of { default_branch : string }
   | Committed_with_fork_not_fetched of { default_branch : string }
-      (** The checkout is shallow: where the two parted may be older than what
-          it holds. *)
+      (** The checkout is shallow, and what it holds does not prove where the
+          two parted. *)
   | Committed_since of {
       default_branch : string;
       fork : string;
@@ -1825,13 +1822,13 @@ let listed_changes ~base ~checkout rows =
    which branch is the default one. [default_branch_at] then says it for the
    address of its origin.
 
-   In a shallow checkout the commits that join the two may be missing. The
-   default branch as it was fetched then says where the work began. *)
+   A shallow checkout answers only where the history it holds proves the
+   fork. A commit that merely looks like it would list files other people
+   changed as this checkout's. *)
 let work_changes ~ask ~default_branch_at ~base =
   let open Result.Syntax in
-  let module S = Keeper_sandbox_tree_search in
-  let read ?(exit_one = S.Fails) args reader =
-    let* (answer : S.git_answer) = ask ~exit_one args in
+  let read args reader =
+    let* (answer : Keeper_sandbox_tree_search.git_answer) = ask args in
     match reader answer.git_output with
     | Ok value -> Ok (answer.git_checkout, value)
     | Error detail -> Error (Sandbox_unreadable detail)
@@ -1845,39 +1842,36 @@ let work_changes ~ask ~default_branch_at ~base =
     let* recorded = read_fork Repo_changes.Recorded in
     let* fork =
       match recorded with
-      | Repo_changes.No_shared_commit _ | Repo_changes.Forked_at _ -> Ok recorded
+      | Repo_changes.No_shared_commit _ | Repo_changes.Fork_not_fetched _
+      | Repo_changes.Forked_at _ -> Ok recorded
       | Repo_changes.Fork_unknown ->
-        let* (origin : S.git_answer) =
-          ask ~exit_one:S.Fails Keeper_write_attribution.endpoint_origin_args
+        let* (origin : Keeper_sandbox_tree_search.git_answer) =
+          ask Keeper_write_attribution.endpoint_origin_args
         in
         (match default_branch_at (String.trim origin.git_output) with
          | None -> Ok recorded
          | Some branch -> read_fork (Repo_changes.Named branch))
     in
-    let read_changed ~since ~head =
-      read (Repo_changes.committed_args ~since ~head) Repo_changes.committed_of_output
-    in
-    let committed_since ~default_branch ~fork ~checkout rows =
-      Committed_since { default_branch; fork; changes = listed_changes ~base ~checkout rows }
-    in
     match fork with
     | Repo_changes.Fork_unknown -> Ok Committed_since_unknown
-    | Repo_changes.Forked_at { default_branch; fork; head } ->
-      let* checkout, rows = read_changed ~since:fork ~head in
-      Ok (committed_since ~default_branch ~fork ~checkout rows)
-    | Repo_changes.No_shared_commit { default_branch; default_branch_commit; head; shallow } ->
-      let* _checkout, fetched =
-        read ~exit_one:S.Finds_none
-          (Repo_changes.fetched_fork_args ~default_branch ~head)
-          Repo_changes.fetched_fork_of_output
+    | Repo_changes.No_shared_commit { default_branch } ->
+      Ok (Committed_with_nothing_shared { default_branch })
+    | Repo_changes.Fork_not_fetched { default_branch } ->
+      Ok (Committed_with_fork_not_fetched { default_branch })
+    | Repo_changes.Forked_at { default_branch; default_branch_commit; fork; head; shallow } ->
+      let* history_cut =
+        if shallow then
+          read (Repo_changes.history_cut_args ~default_branch_commit ~head) (fun output ->
+            Ok (Repo_changes.history_cut_of_output output))
+          |> Result.map snd
+        else Ok false
       in
-      (match fetched with
-       | Some fork ->
-         let* checkout, rows = read_changed ~since:fork ~head in
-         let* _checkout, apart = read_changed ~since:default_branch_commit ~head in
-         Ok (committed_since ~default_branch ~fork ~checkout (Repo_changes.also_in apart rows))
-       | None when shallow -> Ok (Committed_with_fork_not_fetched { default_branch })
-       | None -> Ok (Committed_with_nothing_shared { default_branch }))
+      if history_cut then Ok (Committed_with_fork_not_fetched { default_branch })
+      else
+        let* checkout, rows =
+          read (Repo_changes.committed_args ~fork ~head) Repo_changes.committed_of_output
+        in
+        Ok (Committed_since { default_branch; fork; changes = listed_changes ~base ~checkout rows })
   in
   let uncommitted, committed = Eio.Fiber.pair read_uncommitted read_committed in
   let* checkout, rows = uncommitted in
@@ -2000,7 +1994,7 @@ module For_testing_sandbox_git = struct
     |> work_folders_json
 
   let work_changes ~ask ~default_branch_at ~base =
-    work_changes ~base ~default_branch_at ~ask:(fun ~exit_one args -> asked (ask ~exit_one args))
+    work_changes ~base ~default_branch_at ~ask:(fun args -> asked (ask args))
     |> Result.map work_changes_json
     |> Result.map_error (fun _ -> "refused")
 

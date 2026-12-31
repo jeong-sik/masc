@@ -71,8 +71,8 @@ import type { BoardFeedPost } from './notifications/diff'
 import { readBoardFeed } from './notifications/feed'
 import { pushShellToast, type ShellToastTone } from './shell-state'
 
-export type PaletteScope = 'all' | 'keepers' | 'tasks' | 'goals' | 'knowledge' | 'sandboxes' | 'commands'
-export type PalettePrefixChar = '@' | '#' | '!' | '>'
+export type PaletteScope = 'all' | 'keepers' | 'tasks' | 'goals' | 'knowledge' | 'files' | 'memos' | 'sandboxes' | 'commands'
+export type PalettePrefixChar = '@' | '#' | '!' | '>' | ':file' | '~memo'
 
 export interface ParsedPaletteQuery {
   readonly scope: PaletteScope
@@ -86,6 +86,8 @@ export type PaletteSectionId =
   | 'keepers'
   | 'goals_tasks'
   | 'knowledge'
+  | 'files'
+  | 'memos'
   | 'sandboxes'
   | 'routes'
   | 'settings'
@@ -144,6 +146,9 @@ function bucketMatchesScope(bucket: LiveEntityBucket, scope: PaletteScope): bool
       return bucket === 'goals'
     case 'knowledge':
       return bucket === 'board' || bucket === 'artifacts' || bucket === 'wiki'
+    case 'files':
+    case 'memos':
+      return false
     case 'sandboxes':
       return bucket === 'sandboxes'
     case 'commands':
@@ -357,6 +362,8 @@ export const PALETTE_SCOPE_CHIPS: readonly PaletteScopeChip[] = [
   { scope: 'tasks', label: { ko: '# Task', en: '# Tasks' }, prefix: '#', memberOnly: true },
   { scope: 'goals', label: { ko: '! Goal', en: '! Goals' }, prefix: '!', memberOnly: true },
   { scope: 'knowledge', label: { ko: 'Board·Wiki', en: 'Board · Wiki' }, memberOnly: true },
+  { scope: 'files', label: { ko: ':file 파일', en: ':file Files' }, prefix: ':file', memberOnly: true },
+  { scope: 'memos', label: { ko: '~memo 메모', en: '~memo Memos' }, prefix: '~memo', memberOnly: true },
   { scope: 'sandboxes', label: { ko: 'Sandbox', en: 'Sandboxes' }, adminOnly: true },
   { scope: 'commands', label: { ko: '> 명령', en: '> Commands' }, prefix: '>' },
 ]
@@ -366,6 +373,8 @@ export const PALETTE_SECTION_ORDER: readonly PaletteSectionId[] = [
   'keepers',
   'goals_tasks',
   'knowledge',
+  'files',
+  'memos',
   'sandboxes',
   'routes',
   'settings',
@@ -377,6 +386,8 @@ const PALETTE_SECTION_COPY: Readonly<Record<PaletteSectionId, BilingualCopy>> = 
   keepers: { ko: 'Keepers', en: 'Keepers' },
   goals_tasks: { ko: 'Goal · Task', en: 'Goals & Tasks' },
   knowledge: { ko: 'Board · Wiki · Artifacts', en: 'Board · Wiki · Artifacts' },
+  files: { ko: '파일', en: 'Files' },
+  memos: { ko: '메모', en: 'Memos' },
   sandboxes: { ko: '샌드박스', en: 'Sandboxes' },
   routes: { ko: '화면 · 메뉴', en: 'Screens & Menus' },
   settings: { ko: '설정', en: 'Settings' },
@@ -387,9 +398,27 @@ export function paletteSectionLabel(section: PaletteSectionId): string {
   return resolveCopy(PALETTE_SECTION_COPY[section])
 }
 
-/** Pure: parse a leading `@`, `#`, `!`, or `>` scope prefix from raw palette input. */
+/** Pure: parse a leading `@`, `#`, `!`, `>`, `:file`, or `~memo` scope prefix from raw palette input. */
 export function parsePaletteQuery(raw: string): ParsedPaletteQuery {
   const trimmed = raw.trimStart()
+  const fileMatch = /^:file(?:\s+(.*))?$/i.exec(trimmed)
+  if (fileMatch) {
+    return {
+      scope: 'files',
+      term: (fileMatch[1] ?? '').trim(),
+      hasPrefix: true,
+      prefix: ':file',
+    }
+  }
+  const memoMatch = /^~memo(?:\s+(.*))?$/i.exec(trimmed)
+  if (memoMatch) {
+    return {
+      scope: 'memos',
+      term: (memoMatch[1] ?? '').trim(),
+      hasPrefix: true,
+      prefix: '~memo',
+    }
+  }
   const lead = trimmed[0]
   if (lead === '@' || lead === '#' || lead === '!' || lead === '>') {
     const scope: PaletteScope =
@@ -423,6 +452,10 @@ export function sectionOfPaletteCommand(cmd: PaletteCommand): PaletteSectionId {
     case 'Wiki':
     case 'Artifact':
       return 'knowledge'
+    case 'File':
+      return 'files'
+    case 'Memo':
+      return 'memos'
     case 'Sandbox':
       return 'sandboxes'
     case 'Route':
@@ -448,6 +481,10 @@ export function matchesPaletteScope(cmd: PaletteCommand, scope: PaletteScope): b
       return cmd.group === 'Goal'
     case 'knowledge':
       return cmd.group === 'Board' || cmd.group === 'Wiki' || cmd.group === 'Artifact'
+    case 'files':
+      return cmd.group === 'File'
+    case 'memos':
+      return cmd.group === 'Memo'
     case 'sandboxes':
       return cmd.group === 'Sandbox'
     case 'commands':
@@ -1237,9 +1274,16 @@ export function useLivePaletteEntities(opts: {
     }
   }
 
-  // Lazy background fill — NEVER runs when opened with empty query and `all` scope.
+  // Lazy background fill — NEVER runs when opened with empty query and `all` scope,
+  // nor for server-only `:file` / `~memo` scopes or local-only `>` commands.
   useEffect(() => {
-    if (!open || !isMember || effectiveScope === 'commands') {
+    if (
+      !open
+      || !isMember
+      || effectiveScope === 'commands'
+      || effectiveScope === 'files'
+      || effectiveScope === 'memos'
+    ) {
       return
     }
     const isScoped = effectiveScope !== 'all'
@@ -1288,7 +1332,7 @@ export function useLivePaletteEntities(opts: {
 
   return {
     entities,
-    loading: loading && effectiveScope !== 'commands',
+    loading: loading && effectiveScope !== 'commands' && effectiveScope !== 'files' && effectiveScope !== 'memos',
     failures,
     retryFailed,
   }

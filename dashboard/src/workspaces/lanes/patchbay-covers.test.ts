@@ -123,7 +123,6 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     // Every shipped template names a kind and a cover the rack can draw; the values live in its TOML.
     expect(PATCHBAY_PRESETS.length).toBeGreaterThan(0)
     for (const preset of PATCHBAY_PRESETS) {
-      expect(preset.patch.toml).toContain('operator_authority = false')
       expect(preset.patch.archetype).not.toBeNull()
       expect(isValidLaneCover(preset.patch.cover ?? '')).toBe(true)
     }

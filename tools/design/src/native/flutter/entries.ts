@@ -46,6 +46,7 @@ class Field extends StatelessWidget {
     this.hint,
     this.hintInk,
     this.isLong = false,
+    this.isSecret = false,
     this.label,
     this.padding = EdgeInsets.zero,
   });
@@ -65,6 +66,9 @@ class Field extends StatelessWidget {
 
   /// Whether what somebody writes goes on in the next line.
   final bool isLong;
+
+  /// Whether what somebody writes shows as dots.
+  final bool isSecret;
   final String? label;
 
   /// What it keeps free around its words. A tap there is one on the field.
@@ -91,6 +95,7 @@ class Field extends StatelessWidget {
             controller: controller,
             style: style,
             cursorColor: ink,
+            obscureText: isSecret,
             maxLines: isLong ? null : 1,
             expands: isLong,
             textAlignVertical: TextAlignVertical.top,

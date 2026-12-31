@@ -15,12 +15,9 @@ type keeper_row =
   { keeper_name : string
   ; total_cost_usd : float option
   ; cost_samples : sample_counts
-  ; total_input_tokens : int option
-  ; total_output_tokens : int option
   ; total_tokens : int option
   ; cache_hit_pct : float option
   ; tokens_samples : sample_counts
-  ; p50_latency_ms : float option
   ; p95_latency_ms : float option
   ; sample_count : int
   ; metrics_read : metrics_read

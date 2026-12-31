@@ -4,7 +4,7 @@
 // `globalThis.ego` (docs/native-bindings-api.md of citrolabs/ego-lite) and
 // carries the script's protocol messages. Its own session in a page only hears
 // of dialogs: one can stay open after the script that caused it has ended.
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { chmod, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { type Server, type Socket, createServer } from 'node:net'
@@ -64,6 +64,8 @@ export class Host {
   readonly #place: Home
   readonly #headless: boolean
   #nextSpace = 1
+  /** Tells this count of spaces from another one: where the file of the spaces is made anew, the numbers begin at 1 again. */
+  #numbering: string = randomUUID()
   #saving: Promise<void> = Promise.resolve()
   #held = true
   #ending: Promise<undefined> | undefined
@@ -162,7 +164,7 @@ export class Host {
     if (this.#held) return
     this.#saving = this.#saving.then(async () => {
       const draft = `${this.#place.spaces}.new`
-      await writeFile(draft, JSON.stringify({ nextSpace: this.#nextSpace, spaces: [...this.#spaces.values()].map(stored) }), { mode: 0o600 })
+      await writeFile(draft, JSON.stringify({ numbering: this.#numbering, nextSpace: this.#nextSpace, spaces: [...this.#spaces.values()].map(stored) }), { mode: 0o600 })
       await rename(draft, this.#place.spaces)
     }).catch((error: unknown) => { console.error(`the spaces were not saved: ${reason(error)}`) })
   }
@@ -173,7 +175,8 @@ export class Host {
   async #restore(): Promise<void> {
     const text = await readFile(this.#place.spaces, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error })
     if (text === undefined) return
-    const { nextSpace, spaces } = JSON.parse(text) as { nextSpace: number; spaces: Stored[] }
+    const { numbering = this.#numbering, nextSpace, spaces } = JSON.parse(text) as { numbering?: string; nextSpace: number; spaces: Stored[] }
+    this.#numbering = numbering
     this.#nextSpace = nextSpace
     const again: [string, string][] = []
     for (const { id, name, ownership, pages } of spaces) {
@@ -258,6 +261,7 @@ export class Host {
     switch (method) {
       case 'quit': return this.end()
       case 'stepAside': return this.#stepAside()
+      case 'numbering': return this.#numbering
       case 'listProfiles': return { profiles: [{ ...PROFILE }] }
       case 'listTaskSpaces': await this.#titles(); return { taskSpaces: [...this.#spaces.values()].map(space => space.listed()) }
       case 'useTaskSpace': caller.space = this.#found(first).id; return undefined

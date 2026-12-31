@@ -233,7 +233,7 @@ let browser_control = function
   (* Who drives the operator's browser changes, or the Space closes the pages
      it does not keep. *)
   | Browser.Hand_off | Browser.Take_over
-  | Browser.Adopt_tab { tab_id = (_ : int); label = (_ : string option) }
+  | Browser.Adopt_tab { tab_id = (_ : int); expected_url = (_ : string) }
   | Browser.Release_tab (_ : int)
   | Browser.Finish_space (_ : Browser.keep_pages) ->
     known L.Writes_outside At_handler

@@ -40,10 +40,10 @@ let test_reads_run_the_shared_page_scripts () =
    | Error _ -> fail "the element read failed");
   check string "within reaches the page" {|{"within":"#main"}|} (text (field "input" (List.hd !asked).args));
   ignore (before_effect "an empty within" (dispatch peer Live.Page_elements (obj ["tabId",`Int 1;"within",str ""])));
-  (match dispatch peer Live.Page_scene (obj ["tabId",`Int 3;"maxChars",`Int 100]) with
-   | Ok page -> check int "the page of label p2" 3 (Yojson.Safe.Util.to_int (field "tabId" page))
+  (match dispatch peer Live.Page_scene (obj ["tabId",`Int 2;"maxChars",`Int 100]) with
+   | Ok page -> check int "the page of label p2" 2 (Yojson.Safe.Util.to_int (field "tabId" page))
    | Error _ -> fail "the scene read failed");
-  check string "the scene reads" {|{"mode":"read","tabId":3,"maxChars":100}|} (text (field "input" (List.hd !asked).args));
+  check string "the scene reads" {|{"mode":"read","tabId":2,"maxChars":100}|} (text (field "input" (List.hd !asked).args));
   (* No tabId reads the active tab, which the script finds. *)
   ignore (dispatch peer Live.Page_read (obj []));
   check string "the active tab" "null" (Yojson.Safe.to_string (field "label" (List.hd !asked).args))
@@ -55,12 +55,12 @@ let test_refusals_run_no_script () =
     match sent.step with
     | "tabs.list" -> answered tabs
     | other -> failf "%s ran a script" other) in
-  ignore (dispatch peer Live.Tabs_list (obj []));
+  let mail = tab_number peer "T9" in
   ran := [];
-  let operator = before_effect "the operator's tab" (dispatch peer Live.Page_read (obj ["tabId",`Int 2])) in
+  let operator = before_effect "the operator's tab" (dispatch peer Live.Page_read (obj ["tabId",`Int mail])) in
   check bool "reports unmanaged status without attributing origin" true (String_util.contains_substring operator "is unmanaged");
-  check string "an unknown tab" "browser tab is no longer present"
-    (before_effect "an unknown tab" (dispatch peer Live.Page_capture (obj ["tabId",`Int 40])));
+  check string "a number no label has and this connection did not count" "browser tab is no longer present"
+    (before_effect "an unknown tab" (dispatch peer Live.Page_capture (obj ["tabId",`Int (mail + 1)])));
   ignore (before_effect "a cap past the limit" (dispatch peer Live.Page_read (obj ["tabId",`Int 1;"maxChars",`Int 100_001])));
   List.iter (fun verb -> ignore (before_effect (Live.verb_to_wire verb) (dispatch peer verb (obj ["tabId",`Int 1]))))
     [Live.Page_interact; Live.Page_act; Live.Page_goto];
@@ -218,7 +218,7 @@ let test_emulation_is_a_cdp_override_on_the_page () =
        "Mars/Olympus");
   reply := answered (obj ["before",`Null]);
   check string "a receipt without its steps leaves the change unknown" "unknown" (failure_kind (emulate Lane.Action.Clear_emulation));
-  let unmanaged = dispatch peer Live.Page_act (act_args (Lane.Action.On_tab {tab_id=2;interaction=seoul})) in
+  let unmanaged = dispatch peer Live.Page_act (act_args (Lane.Action.On_tab {tab_id=tab_number peer "T9";interaction=seoul})) in
   check string "an operator tab is refused before any change" "before effect" (failure_kind unmanaged)
 
 (* Request blocking is one CDP setting on the Page. The script keeps the

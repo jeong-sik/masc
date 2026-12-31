@@ -11,10 +11,11 @@ module Lane = Browser_lane
 let test_effects_answer_what_happened () =
   let asked = ref [] in
   let reply = ref (fun (_ : sent) -> fail "no reply set") in
+  let listing = ref tabs in
   let peer = opened (fun sent ->
     asked := sent :: !asked;
-    match sent.step with "tabs.list" -> answered tabs | _ -> !reply sent) in
-  ignore (dispatch peer Live.Tabs_list (obj []));
+    match sent.step with "tabs.list" -> answered !listing | _ -> !reply sent) in
+  let mail = tab_number peer "T9" in
   let last () = List.hd !asked in
   let runs () = List.length !asked in
   let opened_page label = answered (obj ["label",str label;"error",`Null;
@@ -47,13 +48,13 @@ let test_effects_answer_what_happened () =
   check string "a javascript: URL" "before effect"
     (failure_kind (dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "javascript:alert(1)"))));
   check string "the operator's tab" "before effect"
-    (failure_kind (dispatch peer Live.Page_goto (obj ["tabId",`Int 2;"url",str "https://slack.com/"])));
+    (failure_kind (dispatch peer Live.Page_goto (obj ["tabId",`Int mail;"url",str "https://slack.com/"])));
   check string "a move without a tab" "before effect"
     (failure_kind (dispatch peer Live.Page_goto (obj ["url",str "https://slack.com/"])));
   check int "none of those ran a script" before (runs ());
   reply := (fun _ -> refused "the SDK refused native navigation before acting");
   check string "a native navigation refusal remains before-effect" "before effect"
-    (failure_kind (dispatch peer Live.Page_goto (obj ["tabId",`Int 3;"url",str "https://slack.com/"])));
+    (failure_kind (dispatch peer Live.Page_goto (obj ["tabId",`Int 2;"url",str "https://slack.com/"])));
   reply := (fun _ -> answered (obj ["error",`Null;"tab",obj ["url",str "https://slack.com/c";"title",str "Channel"];"downloads",`List []]));
   (match dispatch peer Live.Page_goto (obj ["tabId",`Int 1;"url",str "https://slack.com/c"]) with
    | Ok receipt -> check string "the move" {|{"inputReadiness":"command_settled","tabId":1,"action":"goto","url":"https://slack.com/c","title":"Channel"}|}
@@ -76,15 +77,17 @@ let test_effects_answer_what_happened () =
     (failure_kind (dispatch peer Live.Page_goto (obj ["tabId",`Int 1;"url",str "https://slack.com/"])));
   reply := (fun _ -> failed "Target closed");
   check string "a close that may have happened" "unknown"
-    (failure_kind (dispatch peer Live.Page_act (act_args (Lane.Action.On_tab {tab_id=3;interaction=Lane.Action.Close_tab}))));
+    (failure_kind (dispatch peer Live.Page_act (act_args (Lane.Action.On_tab {tab_id=2;interaction=Lane.Action.Close_tab}))));
   reply := (fun _ -> answered (obj ["closed",`Bool true]));
-  (match dispatch peer Live.Page_act (act_args (Lane.Action.On_tab {tab_id=3;interaction=Lane.Action.Close_tab})) with
-   | Ok receipt -> check string "the close" {|{"inputReadiness":"command_settled","tabId":3,"action":"close_tab","closed":true}|} (Yojson.Safe.to_string receipt)
+  (match dispatch peer Live.Page_act (act_args (Lane.Action.On_tab {tab_id=2;interaction=Lane.Action.Close_tab})) with
+   | Ok receipt -> check string "the close" {|{"inputReadiness":"command_settled","tabId":2,"action":"close_tab","closed":true}|} (Yojson.Safe.to_string receipt)
    | Error _ -> fail "close failed");
+  listing := `List (List.filter (fun row -> field "label" row <> str "p2") (Yojson.Safe.Util.to_list tabs));
   let before = runs () in
   check string "a closed tab is gone" "browser tab is no longer present"
-    (before_effect "a closed tab" (dispatch peer Live.Page_read (obj ["tabId",`Int 3])));
-  check int "and its read ran no script" before (runs ())
+    (before_effect "a closed tab" (dispatch peer Live.Page_read (obj ["tabId",`Int 2])));
+  check int "and its read only looked for it in the listing" (before + 1) (runs ());
+  check string "which is what ran last" "tabs.list" (last ()).step
 
 (* Input finds its target and checks the page with the page scripts the BiDi
    connection runs; then ego moves the mouse or presses the keys. *)

@@ -66,6 +66,18 @@ val observe_space : run:runner -> by:space_target -> ownership_observation
     run, also when its answer was lost. *)
 val claim_space : run:runner -> space_id:int -> (int * string, Browser_outcome_laws.told * string) result
 
+(** Which count of Spaces the browser's numbers belong to: a text that stays
+    the same while a Space number means the same Space, and is another one once
+    the browser counts from 1 again. For ego lite that is while its process
+    runs; for masc's browser, while its folder is kept, over restarts too. *)
+val numbering : run:runner -> browser:Browser_lane.browser -> (string, string) result
+
+(** The number of a connection to a Space: the same one for the same Space of
+    the same count, whichever process connects and however often. It is not a
+    secret and grants nothing. *)
+val connection_id :
+  browser:Browser_lane.browser -> numbering:string -> Browser_lane.ego_space -> Browser_lane.client_id
+
 (** The prefix of the one line each script writes its answer on. *)
 val result_marker : string
 
@@ -119,8 +131,11 @@ val open_space
   -> downloads:downloads
   -> (t, string) result
 (** Input readiness starts as [command_settled] for the validated native Space
-    and lives with this connection. Stored tab numbers are original-command
-    history, never current Page authority. *)
+    and lives with this connection. The number of a Page is the one in the
+    label ego gave it ([p3] is 3), so it names the same Page on every
+    connection to the Space. A tab without such a label has a number of this
+    connection only, above every label's. Stored tab numbers are
+    original-command history, never current Page authority. *)
 
 
 val space_id : t -> int
@@ -258,10 +273,12 @@ val input_status : t -> Browser_ego_input.status
     use ego's native element resolver, including iframe refs; expectedUrl still
     identifies the top-level page.
     [adopt_tab] explicitly gives an observed unmanaged tab to the native Page
-    lifecycle, optionally with [pageLabel] as the SDK's [as] option.
+    lifecycle, when the tab is at [expectedUrl]: after a reconnection the
+    number of an unmanaged tab can be another tab's.
     [release_tab] unmanages an unknown-origin Page without closing its tab.
-    Both require this agent-controlled Space and preserve origin and tab
-    number. Reads and explicit Page effects support an adopted Page through
+    Both require this agent-controlled Space and preserve origin. The tab has
+    the number of its label while it is managed, so both change it, and the
+    receipt has the new one. Reads and explicit Page effects support an adopted Page through
     the same native SDK authority. Adoption does not grant Space takeover or
     change input readiness.
     Lost lifecycle receipts require inventory reconciliation, never replay.

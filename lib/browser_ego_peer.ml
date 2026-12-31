@@ -102,9 +102,26 @@ let space_observation t = t.space_observation
 let space_presence t = t.space_presence
 let input_status t = Input.status t.input
 
+(* ego labels the pages of a Space p1, p2 and on, and gives no label twice. The
+   number in the label is the page's number, so it names the same page on
+   every connection to the Space. A tab without such a label has only the
+   number this connection counts for it, from here on. *)
+let first_counted_tab = 1_000_000
+let number_of_label label =
+  let digits = String.length label - 1 in
+  if digits < 1 || label.[0] <> 'p' then None
+  else match int_of_string_opt (String.sub label 1 digits) with
+    | Some id when id > 0 && id < first_counted_tab && String.equal label ("p" ^ string_of_int id) -> Some id
+    | Some _ | None -> None
+
 let remember t page = match List.assoc_opt page t.pages with
   | Some id -> id
-  | None -> t.next_tab <- t.next_tab + 1; t.pages <- (page, t.next_tab) :: t.pages; t.next_tab
+  | None ->
+    let counted () = let id = t.next_tab in t.next_tab <- id + 1; id in
+    let id = match page with
+      | Managed label -> (match number_of_label label with Some id -> id | None -> counted ())
+      | Unmanaged _ -> counted () in
+    t.pages <- (page, id) :: t.pages; id
 
 (* A run that ended without an answer, an answer that is not the frame's, a
    refusal the script made before it acted ([before: true]), an error
@@ -334,6 +351,40 @@ let claim_space ~run ~space_id =
       (Printf.sprintf "ego answered the claim of Space %d with Space %d, %S, held by %S" space_id id name owner)
   | Error failure -> told (Outcome.No_answer (run_end failure)) (step_failure_message failure)
 
+(* A browser counts its Spaces from 1, and a Keeper's Space always has the
+   Keeper's name, so number and name alone do not tell a Space of this count
+   from one of an earlier count. ego lite counts anew each time it starts. It
+   is the parent of the SDK process, and a process is told from a later one of
+   the same number by when it started. masc's browser keeps its count in a file
+   with a value that is made with the file. *)
+let numbering ~run ~browser =
+  let read value =
+    match run ~window_s:read_window_s (frame ~step:"space.numbering" ~args:(obj [])
+      ["  emit({ok: true, value: " ^ value ^ "});"]) with
+    | Error failure -> Error (run_failure_message failure)
+    | Ok output -> Result.map_error step_failure_message (answer output) in
+  match browser with
+  | Browser_lane.Ego_lite ->
+    let* parent = read "process.ppid" in
+    (match parent with
+     (* The first process of the system is what an orphan has for a parent. *)
+     | `Int pid when pid > 1 ->
+       (match Posix_spawn_detached.process_start pid with
+        | Some started -> Ok (Printf.sprintf "%d %s" pid started)
+        | None -> Error (Printf.sprintf "when ego lite started could not be read: no process %d is there" pid))
+     | _ -> Error "the SDK process did not name ego lite as its parent, so when ego lite started is not known")
+  | Masc_browser ->
+    let* value = read "await globalThis.ego[Symbol.for(\"masc-browser.numbering\")]()"
+      |> Result.map_error (fun detail -> "masc's browser did not say which count its Space numbers belong to (" ^ detail
+        ^ "); one that was started by an earlier version ends with `masc-browser quit`") in
+    (match value with
+     | `String value when String.trim value <> "" -> Ok value
+     | _ -> Error "masc's browser answered the count of its Space numbers with something else than its text")
+
+let connection_id ~browser ~numbering (space : Browser_lane.ego_space) =
+  Uuidm.v5 Uuidm.ns_url ("masc-browser-space:" ^ Yojson.Safe.to_string
+    (`List [str (Browser_lane.browser_name browser); str numbering; `Int space.id; str space.name]))
+
 let asked ?profile_id run ~window_s ~step ~space ~holder ~args body = match run ~window_s (script ?profile_id ~step ~space ~holder ~args body) with
   | Error failure -> Error (Unanswered failure)
   | Ok output -> answer output
@@ -477,7 +528,7 @@ let open_space ~run ~run_native ~now ~admission ~browser ~version ~capture_direc
        Ok {run; run_native; now; space=bound_space; browser; version; capture_directory; downloads; published = Hashtbl.create 16;
          uploads = Browser_lane.Upload_lease.create_owner ();
          input; finishing=Outcome.Working; space_observation=Some observation;
-         space_presence={space_id=bound_space.id;observed_at=observation.observed_at;state=Present}; pages=[]; next_tab=0; captures=0}
+         space_presence={space_id=bound_space.id;observed_at=observation.observed_at;state=Present}; pages=[]; next_tab=first_counted_tab; captures=0}
      | Some _ | None ->
        Error (Printf.sprintf "ego task space %s belongs to %s, not to an agent" (Yojson.Safe.to_string reference) ownership))
   | _ -> Error "ego answered the task space without its owner"
@@ -577,14 +628,25 @@ let tab_rows t =
 
 let unmanaged_refused = "is unmanaged in the ego task space; this connection reads only the pages the space manages"
 
+(* The page of a number. One that comes from an earlier connection to this
+   Space is not known here yet, so the Space is asked for its tabs first. A
+   number that a connection counted means nothing on another one. *)
+let page_of t id =
+  let known () = Option.map fst (List.find_opt (fun (_, known) -> known = id) t.pages) in
+  let gone = "browser tab is no longer present" in
+  match known () with
+  | Some page -> Ok page
+  | None when id >= first_counted_tab -> Error gone
+  | None -> let* (_ : Yojson.Safe.t) = tab_rows t in Option.to_result ~none:gone (known ())
+
 (* The page a step acts on, by label; [`Null] is the space's active tab,
    which the script finds. *)
 let target t args = match field "tabId" args with
   | None -> Ok `Null
-  | Some (`Int id) -> (match List.find_opt (fun (_, known) -> known = id) t.pages with
-      | Some (Managed label, _) -> Ok (str label)
-      | Some (Unmanaged _, _) -> Error (Printf.sprintf "tab %d %s" id unmanaged_refused)
-      | None -> Error "browser tab is no longer present")
+  | Some (`Int id) -> let* page = page_of t id in
+      (match page with
+      | Managed label -> Ok (str label)
+      | Unmanaged _ -> Error (Printf.sprintf "tab %d %s" id unmanaged_refused))
   | Some _ -> Error "invalid tabId"
 
 (* A page script that throws is answered from inside the page: ego's own
@@ -986,10 +1048,10 @@ let finish t = finish_space t (Browser_lane.Action.Keep_labels []) |> Result.map
   | Live.Before_effect detail|Outcome_unknown detail -> detail
   | Partial_failure {message;_}|Observed_failure {message;_} -> message)
 
-let label_of t id = match List.find_opt (fun (_, known) -> known = id) t.pages with
-  | Some (Managed label, _) -> Ok label
-  | Some (Unmanaged _, _) -> Error (Live.Before_effect (Printf.sprintf "tab %d %s" id unmanaged_refused))
-  | None -> Error (Live.Before_effect "browser tab is no longer present")
+let label_of t id = match page_of t id with
+  | Ok (Managed label) -> Ok label
+  | Ok (Unmanaged _) -> Error (Live.Before_effect (Printf.sprintf "tab %d %s" id unmanaged_refused))
+  | Error detail -> Error (Live.Before_effect detail)
 
 (* What a moving step answers: the tab's row when ego lists it, and what the
    move itself said. *)
@@ -2610,7 +2672,9 @@ let page_management_script = {js|async (task, args) => {
     // Native inventory omits unmanaged labels; only our public JSON uses null.
     if (!tab || tab.label !== undefined || tab.openedBy !== "unknown")
       return {ok:false,before:true,error:"the observed unmanaged tab changed; list tabs before adopting"};
-    page = await task.adopt(tab.page, args.pageLabel === undefined ? {} : {as: args.pageLabel});
+    if (tab.url !== args.expectedUrl)
+      return {ok:false,before:true,error:"the tab is not at expectedUrl; list tabs before adopting"};
+    page = await task.adopt(tab.page);
     if (page.targetId !== tab.targetId || page.openedBy !== tab.openedBy)
       throw new Error("native adoption changed Page identity or origin");
   } else if (args.action === "release_tab") {
@@ -2624,15 +2688,14 @@ let page_management_script = {js|async (task, args) => {
   return {ok:true,value:{label:page.label ?? null,targetId:page.targetId,openedBy:page.openedBy}};
 }|js}
 
-type page_management = Adopt of string option | Release
+type page_management = Adopt of { expected_url : string } | Release
 let manage_tab t ~tab_id operation =
   let pre message=Error (Live.Before_effect message) in
-  let* previous=match List.find_opt (fun (_,id) -> id=tab_id) t.pages with
-    | Some (page,_) -> Ok page
-    | None -> pre "browser tab is no longer present; list this connection's tabs" in
+  let* previous=page_of t tab_id
+    |> Result.map_error (fun detail -> Live.Before_effect (detail ^ "; list this connection's tabs")) in
   let* action,args=match operation,previous with
-    | Adopt label,Unmanaged target_id -> Ok ("adopt_tab",
-        ["targetId",str target_id] @ Option.to_list (Option.map (fun value -> "pageLabel",str value) label))
+    | Adopt {expected_url},Unmanaged target_id ->
+        Ok ("adopt_tab",["targetId",str target_id;"expectedUrl",str expected_url])
     | Release,Managed label -> Ok ("release_tab",["label",str label])
     | Adopt _,Managed _ -> pre "this tab is already managed; adoption is explicit and never repeated"
     | Release,Unmanaged _ -> pre "this tab is already unmanaged; release is never repeated" in
@@ -2645,14 +2708,15 @@ let manage_tab t ~tab_id operation =
     let* provenance=Browser_surface.ego_page_of_json value
       |> Result.map_error (fun detail -> Live.Outcome_unknown (detail ^ "; " ^ unknown)) in
     let* next=match operation,previous,provenance with
-      | Adopt requested,Unmanaged target_id,{label=Some label;target_id=observed;opened_by=Unknown_origin}
-        when target_id=observed && (match requested with None -> true | Some requested -> requested=label) -> Ok (Managed label)
+      | Adopt _,Unmanaged target_id,{label=Some label;target_id=observed;opened_by=Unknown_origin}
+        when target_id=observed -> Ok (Managed label)
       | Release,Managed _,{label=None;target_id;opened_by=Unknown_origin} -> Ok (Unmanaged target_id)
       | (Adopt _|Release),(Managed _|Unmanaged _),
           {label=(None|Some _);opened_by=(Agent_created|Unknown_origin);_} ->
         Error (Live.Outcome_unknown ("invalid native Page management observation; " ^ unknown)) in
-    t.pages <- List.map (fun (page,id) -> (if id=tab_id then next else page),id) t.pages;
-    Ok (obj ["action",str action;"tabId",`Int tab_id;"spaceId",`Int t.space.id;
+    (* A page has the number of its label, so adopting and releasing change it. *)
+    t.pages <- List.filter (fun (_,id) -> id<>tab_id) t.pages;
+    Ok (obj ["action",str action;"tabId",`Int (remember t next);"spaceId",`Int t.space.id;
       "egoPage",Browser_surface.ego_page_to_json provenance])
 
 (* ego's Profiles and every task space it lists, read without a TaskSpace
@@ -2745,7 +2809,7 @@ let act ?actor t args =
   | Ok (Browser_lane.Action.Control Browser_lane.Action.Space_status) -> space_status t
   | Ok (Browser_lane.Action.Control Browser_lane.Action.List_spaces) -> list_spaces t
   | Ok (Browser_lane.Action.Control (Browser_lane.Action.Finish_space keep)) -> finish_space t keep
-  | Ok (Browser_lane.Action.Control (Browser_lane.Action.Adopt_tab {tab_id;label})) -> manage_tab t ~tab_id (Adopt label)
+  | Ok (Browser_lane.Action.Control (Browser_lane.Action.Adopt_tab {tab_id;expected_url})) -> manage_tab t ~tab_id (Adopt {expected_url})
   | Ok (Browser_lane.Action.Control (Browser_lane.Action.Release_tab tab_id)) -> manage_tab t ~tab_id Release
   | Ok (Browser_lane.Action.On_tab {tab_id; interaction = Browser_lane.Action.Close_tab}) -> close_tab t tab_id
   | Ok (Browser_lane.Action.On_tab {tab_id; interaction = Browser_lane.Action.Stop_loading}) -> stop_loading t tab_id

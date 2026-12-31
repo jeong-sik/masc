@@ -147,7 +147,7 @@ let revoke t =
       Option.iter Browser_addon_uploads.revoke t.uploads;
       Option.iter Browser_addon_downloads.revoke t.downloads;
       Eio.Promise.resolve t.retire ();
-      List.iter (fun client_id -> ignore (B.disconnect_client ~client_id)) t.clients;
+      List.iter (fun client_id -> B.disconnect_client ~client_id) t.clients;
       t.clients <- [])
 let cleanup t =
   (* Never hold admission while joining resources. A failing backend cannot skip
@@ -349,8 +349,14 @@ let dispatch t (request : W.request) =
       |> Result.map_error (refusal W.Not_started)) with
      | Error reply -> reply | Ok () -> W.Receipt)
   | W.Disconnect client_id ->
-    (match with_admission t request.incarnation (fun () -> B.disconnect_client ~client_id
-      |> Result.map_error (refusal W.Not_started)) with
+    (match with_admission t request.incarnation (fun () ->
+       B.disconnect_client ~client_id;
+       (* The next connection to this Space has the same number, and what this
+          one saw of the Space is not that one's. *)
+       t.ego_space <- (match t.ego_space with
+         | Some (served,_) when Uuidm.equal served client_id -> None
+         | Some _ | None as other -> other);
+       Ok ()) with
      | Error reply -> reply | Ok () -> W.Receipt)
   | W.Issue {route;verb;actor;timeout_sec;only_if_idle} ->
     issue t ~incarnation:request.incarnation ~upload_admission:Ordinary

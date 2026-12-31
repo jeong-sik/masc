@@ -426,8 +426,12 @@ unverified; a successful source fixture is below visible login handoff proof.
 
 For an observed unmanaged tab in an **agent-controlled** Space, explicit
 `BrowserAct action=adopt_tab` takes that tab's `tabId` and exact `clientId`.
-Optional `pageLabel` is forwarded as the SDK's `as` option; omission lets Ego
-assign the label. The receipt retains the tab number, target and unknown origin.
+It also takes the URL the tab was observed at as `expectedUrl`, and a tab that is
+elsewhere is not adopted: the number of an unmanaged tab holds for one connection
+only, so after a reconnection it can be another tab's. Ego assigns the label. A
+managed Page has the number of its label (`p3` is `tabId` 3), so adoption and
+release both change the number, and the receipt has the new one with the
+unchanged target and unknown origin.
 Reads and explicit Page effects can then use that native Page, including
 input, navigation and activation. Adoption preserves its origin;
 unmanaged tabs remain unavailable to those operations. Unknown-origin Pages

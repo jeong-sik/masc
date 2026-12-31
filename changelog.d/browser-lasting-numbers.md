@@ -1,0 +1,24 @@
+### Changed
+
+- The `clientId` of a browser task space and the `tabId` of a page in it stay the
+  same when MASC or the space's worker starts again. They were new after every
+  restart, so a Keeper that went on with the ones it had was refused with
+  `selected_client_disconnected`. They change when the space is made anew, when
+  ego lite starts again, and when the folder of MASC's own browser is made anew.
+- `adopt_tab` needs `expectedUrl`, the URL the tab was observed at, and answers
+  the tab's new `tabId`. So does `release_tab`. A tab that no agent manages still
+  has a number of one connection only.
+
+### Removed
+
+- `pageLabel` of `adopt_tab`. The browser names the page, and the number in that
+  name is its `tabId`.
+
+### Upgrade notes
+
+- Run `masc-browser quit` once after the upgrade if MASC's own browser is running.
+  A browser that an earlier version started cannot say which spaces its numbers
+  mean, and connections to it fail. Sign-ins and spaces are kept.
+- Resolve pending approvals of Codex and ACP Keepers that use browser tools before
+  upgrading: the browser tool definitions changed, so their waiting conversations
+  start over.

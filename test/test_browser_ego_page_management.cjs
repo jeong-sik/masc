@@ -8,17 +8,18 @@ const source = fs.readFileSync(path.join(__dirname, '../lib/browser_ego_peer.ml'
 const run = vm.runInNewContext('(' + source + ')');
 // The native inventory gives an unmanaged tab no `label` key at all; only a
 // managed Page carries one. Pass `label` to model a managed Page.
+const url='https://mail.example/';
 function fixture({label, origin='unknown', missing=false, fail=false, wrong=false}={}) {
   const calls=[];
   const handle={targetId:'T9',openedBy:origin};
-  const tab={...(label===undefined ? {} : {label}),targetId:'T9',openedBy:origin,page:handle};
+  const tab={...(label===undefined ? {} : {label}),targetId:'T9',openedBy:origin,url,page:handle};
   const task={
     tabs:async()=>missing ? [] : [tab],
-    adopt:async(page, options)=>{
+    adopt:async(page)=>{
       assert.equal(page,handle);
-      calls.push(['adopt',options.as]);
+      calls.push(['adopt']);
       if (fail) throw Error('SDK response lost');
-      return {label:options.as ?? 'generated',targetId:wrong ? 'other' : 'T9',openedBy:origin};
+      return {label:'p3',targetId:wrong ? 'other' : 'T9',openedBy:origin};
     },
     release:async(value)=>{
       assert.equal(value,label);
@@ -30,28 +31,32 @@ function fixture({label, origin='unknown', missing=false, fail=false, wrong=fals
   };
   return {task,calls};
 }
-test('adoption passes the actual unmanaged handle and preserves explicit or SDK-generated labels', async()=>{
-  for (const pageLabel of [undefined,'login']) {
-    const f=fixture();
-    // The tab is unmanaged because it has no label; targetId alone selects it.
-    assert.deepEqual((await f.task.tabs()).map(tab=>Object.keys(tab).sort()),[['openedBy','page','targetId']]);
-    const result=await run(f.task,{action:'adopt_tab',targetId:'T9',...(pageLabel ? {pageLabel} : {})});
-    assert.equal(result.ok,true);
-    assert.equal(result.value.label,pageLabel ?? 'generated');
-    assert.equal(result.value.targetId,'T9');
-    assert.equal(result.value.openedBy,'unknown');
-    assert.deepEqual(f.calls,[['adopt',pageLabel]]);
-  }
+test('adoption passes the actual unmanaged handle and answers the label the SDK gave', async()=>{
+  const f=fixture();
+  // The tab is unmanaged because it has no label.
+  assert.equal(Object.hasOwn((await f.task.tabs())[0],'label'),false);
+  const result=await run(f.task,{action:'adopt_tab',targetId:'T9',expectedUrl:url});
+  assert.equal(result.ok,true);
+  assert.equal(result.value.label,'p3');
+  assert.equal(result.value.targetId,'T9');
+  assert.equal(result.value.openedBy,'unknown');
+  assert.deepEqual(f.calls,[['adopt']]);
+});
+test('a tab at another URL than the observed one is not adopted', async()=>{
+  const f=fixture();
+  const result=await run(f.task,{action:'adopt_tab',targetId:'T9',expectedUrl:'https://other.example/'});
+  assert.equal(result.before,true);
+  assert.deepEqual(f.calls,[]);
 });
 test('missing, replaced and already-managed tabs cause no adoption', async()=>{
   for (const config of [{missing:true},{label:'already'},{origin:'agent'}]) {
     const f=fixture(config);
-    const result=await run(f.task,{action:'adopt_tab',targetId:'T9'});
+    const result=await run(f.task,{action:'adopt_tab',targetId:'T9',expectedUrl:url});
     assert.equal(result.before,true);
     assert.deepEqual(f.calls,[]);
   }
   const f=fixture();
-  assert.equal((await run(f.task,{action:'adopt_tab',targetId:'different'})).before,true);
+  assert.equal((await run(f.task,{action:'adopt_tab',targetId:'different',expectedUrl:url})).before,true);
   assert.deepEqual(f.calls,[]);
 });
 test('release preserves the browser tab and its unknown origin', async()=>{
@@ -74,14 +79,14 @@ test('release refuses agent-created, unmanaged and absent Pages', async()=>{
 test('SDK failure is preserved without replay or compensating calls', async()=>{
   for (const action of ['adopt_tab','release_tab']) {
     const f=fixture({...(action==='adopt_tab' ? {} : {label:'borrowed'}),fail:true});
-    await assert.rejects(run(f.task,{action,targetId:'T9',label:'borrowed'}),/SDK response lost/);
+    await assert.rejects(run(f.task,{action,targetId:'T9',expectedUrl:url,label:'borrowed'}),/SDK response lost/);
     assert.equal(f.calls.length,1);
   }
 });
 test('a response with a different target cannot establish a Page binding', async()=>{
   for (const action of ['adopt_tab','release_tab']) {
     const f=fixture({...(action==='adopt_tab' ? {} : {label:'borrowed'}),wrong:true});
-    await assert.rejects(run(f.task,{action,targetId:'T9',label:'borrowed'}),/changed Page identity or origin/);
+    await assert.rejects(run(f.task,{action,targetId:'T9',expectedUrl:url,label:'borrowed'}),/changed Page identity or origin/);
     assert.equal(f.calls.length,1);
   }
 });

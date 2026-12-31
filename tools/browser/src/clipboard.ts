@@ -2,7 +2,7 @@
 // pressed. The SDK does that with the clipboard of macOS and puts back what was
 // in it. Without a window, and on Linux, the browser has one that it fills itself.
 import { withTemporaryClipboardText as withTheirs } from 'ego-sdk/clipboard'
-import { OWN_CLIPBOARD } from './clipboard-key.ts'
+import { OWN_CLIPBOARD } from './own-keys.ts'
 
 type Content = Parameters<typeof withTheirs>[0]
 

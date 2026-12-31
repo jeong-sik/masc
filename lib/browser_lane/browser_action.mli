@@ -72,7 +72,7 @@ type keep_pages = Keep_all | Keep_labels of string list
     Space. [Keep_labels []] is the default completion policy. *)
 val keep_pages_to_json : keep_pages -> Yojson.Safe.t
 type control = Hand_off | Take_over | Space_status | List_spaces | Finish_space of keep_pages | Wait_for_control of control_wait
-  | Adopt_tab of { tab_id : int; label : string option }
+  | Adopt_tab of { tab_id : int; expected_url : string }
   | Release_tab of int
 (** [Space_status] reads metadata on the exact bound numeric Space, even when
     delegated, without Page calls or changing control. It is not admission.
@@ -90,7 +90,9 @@ type control = Hand_off | Take_over | Space_status | List_spaces | Finish_space 
     Space. It does not claim or take over a user-held Space, clear uncertain
     input state, or authorize later commands.
     [Adopt_tab] explicitly brings an observed unmanaged tab in this exact
-    Space under the SDK Page lifecycle; [None] lets Ego assign its label.
+    Space under the SDK Page lifecycle, when the tab is still at
+    [expected_url]: the number of an unmanaged tab holds for one connection
+    only, so after a reconnection it can be another tab's.
     [Release_tab] returns an unknown-origin managed Page without closing it.
     Neither transfers Space control or changes the Page's origin. *)
 type t = Open_tab of string | Control of control

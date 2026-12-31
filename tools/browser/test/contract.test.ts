@@ -2,7 +2,7 @@
 // same checks against ego.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -468,6 +468,28 @@ test('sign-ins and spaces outlive the browser, and no port is open to drive it',
     await task.finish({ keep: [] })
     return title
   }, { name: empty, url: `${pages.at}/next` }), 'Next')
+})
+
+test('the numbers of spaces are of one count until the folder is made anew', async t => {
+  if (!browser.own) { t.skip('ego lite counts from 1 each time it starts'); return }
+  const asked = (): Promise<unknown> => browser.script(async () => {
+    const { ego } = globalThis as unknown as { ego: Record<symbol, () => Promise<unknown>> }
+    return ego[Symbol.for('masc-browser.numbering')]?.()
+  }, null)
+  const first = await asked()
+  assert.ok(typeof first === 'string' && first !== '')
+  await browser.command('quit')
+  assert.equal(await asked(), first)
+  await browser.command('quit')
+  const file = join(browser.folder, 'home/task-spaces.json'), kept = await readFile(file)
+  await rm(file)
+  const anew = await asked()
+  // Told once, it is the one of the next start too, with no space made in between.
+  await browser.command('quit')
+  assert.equal(await asked(), anew)
+  assert.notEqual(anew, first)
+  await browser.command('quit')
+  await writeFile(file, kept)
 })
 
 test('a process that does not take `quit` is told of, and not waited for', async t => {

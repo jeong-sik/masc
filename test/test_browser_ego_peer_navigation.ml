@@ -74,7 +74,7 @@ let test_the_scripts_parse_as_modules () =
       Live.Page_interact, interact_args (Lane.Set_viewport (Lane.Fit {width=800;height=600}));
       Live.Page_interact, interact_args (Lane.Tap_at {point={x=0.5;y=0.5};viewport});
       Live.Page_interact, interact_args (Lane.Swipe {from={x=0.25;y=0.5};to_={x=0.75;y=0.5};viewport;via=[{x=0.5;y=0.25}];duration_ms=32});
-      Live.Page_act, act_args (Lane.Action.On_tab {tab_id=3;interaction=Lane.Action.Close_tab});
+      Live.Page_act, act_args (Lane.Action.On_tab {tab_id=2;interaction=Lane.Action.Close_tab});
       Live.Page_act, act_args (Lane.Action.On_tab {tab_id=1;interaction=Lane.Action.Reload});
       Live.Page_act, act_args (Lane.Action.On_tab {tab_id=1;interaction=Lane.Action.Stop_loading});
       Live.Page_act, act_args (Lane.Action.On_tab {tab_id=1;interaction=Lane.Action.Back});
@@ -166,7 +166,7 @@ let test_the_peer_serves_every_kind_of_work () =
     | "page.close" -> answered (obj ["closed",`Bool true])
     | "page.dialog" -> answered (obj ["answered",`Bool true;"dialog",ego_dialog "alert" "hello"])
     | "space.hand_off" -> answered (obj ["spaceId",`Int 51;"spaceName",str "masc"])
-    | "space.adopt_tab" -> answered (obj ["label",str "adopted";"targetId",str "T9";"openedBy",str "unknown"])
+    | "space.adopt_tab" -> answered (obj ["label",str "p3";"targetId",str "T9";"openedBy",str "unknown"])
     | "page.downloads" -> answered (obj ["since",`Null;"rows",`List []])
     | "page.cookies" -> answered (storage_answer ())
     | "page.network" -> answered (network_answer ())
@@ -180,7 +180,7 @@ let test_the_peer_serves_every_kind_of_work () =
     | "page.pointer" | "page.keyboard" | "page.viewport" | "page.touch" -> input_answer ()
     | "page.input" -> dom_answer (obj ["action",str "fill"])
     | other -> failf "unexpected step %s" other) in
-  ignore (dispatch peer Live.Tabs_list (obj []));
+  let mail = tab_number peer "T9" in
   let viewport : Lane.Pointer.viewport = {document_id="observed"; width=800.; height=600.; scroll_x=0.; scroll_y=0.} in
   let point : Lane.Pointer.point = {x=0.5;y=0.5} in
   let interact action = Lane.Page_interact {tab_id=1; expected_url=Some "https://app.slack.com/"; action} in
@@ -212,12 +212,12 @@ let test_the_peer_serves_every_kind_of_work () =
     interact Activate_tab;
     Page_act (Action.On_tab {tab_id=1;interaction=Action.Back});
     Page_goto {url="https://example.test/next";tab_id=Some 1};
-    Page_act (Action.On_tab {tab_id=3;interaction=Action.Close_tab});
+    Page_act (Action.On_tab {tab_id=2;interaction=Action.Close_tab});
     Page_act (Action.Open_tab "https://example.test/new");
     Page_context {tab_id=1};
     Page_act (Action.On_tab {tab_id=1;interaction=Action.Dismiss_dialog});
     Page_act (Action.Control Action.Hand_off);
-    Page_act (Action.Control (Action.Adopt_tab {tab_id=2;label=None}));
+    Page_act (Action.Control (Action.Adopt_tab {tab_id=mail;expected_url="https://mail.example/"}));
     Page_downloads {tab_id=1};
     Page_act (Action.On_tab {tab_id=1;interaction=Action.Upload {target=Action.File_input "#file";paths=[upload_file]}});
     Page_act (Action.On_tab {tab_id=1;interaction=Action.Set_emulation {geolocation=None;locale=Some "fr-FR";timezone=None}});

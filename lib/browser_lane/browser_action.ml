@@ -33,7 +33,7 @@ let keep_pages_to_json = function
   | Keep_all -> `String "all"
   | Keep_labels labels -> `List (List.map (fun label -> `String label) labels)
 type control = Hand_off | Take_over | Space_status | List_spaces | Finish_space of keep_pages | Wait_for_control of control_wait
-  | Adopt_tab of { tab_id : int; label : string option }
+  | Adopt_tab of { tab_id : int; expected_url : string }
   | Release_tab of int
 type t = Open_tab of string | Control of control
   | On_tab of { tab_id : int; interaction : interaction }
@@ -202,16 +202,13 @@ let parse = function
          | None -> `Assoc [] | Some value -> value) in
        Ok (Control (Wait_for_control options))
      | "adopt_tab" | "release_tab" ->
-       let* ()=only (if action="adopt_tab" then ["tabId";"pageLabel"] else ["tabId"]) in
+       let* ()=only (if action="adopt_tab" then ["tabId";"expectedUrl"] else ["tabId"]) in
        let* tab_id=integer "tabId" in
        let* ()=if tab_id>=0 then Ok () else Error "tabId must be nonnegative" in
        if action="release_tab" then Ok (Control (Release_tab tab_id))
        else
-         let* label=match List.assoc_opt "pageLabel" fields with
-           | None -> Ok None
-           | Some (`String value) when String.trim value<>"" -> Ok (Some value)
-           | Some _ -> Error "pageLabel must be nonempty text" in
-         Ok (Control (Adopt_tab {tab_id;label}))
+         let* expected_url=nonempty "expectedUrl" in
+         Ok (Control (Adopt_tab {tab_id;expected_url}))
      | "upload" ->
        let* target = match List.mem_assoc "selector" fields, List.mem_assoc "opener" fields with
          | true, false -> Result.map (fun selector -> File_input selector) (nonempty "selector")
@@ -255,8 +252,8 @@ let to_json = function
   | Control (Finish_space keep) -> `Assoc ["action",`String "finish_space";"keepPages",keep_pages_to_json keep]
   | Control (Wait_for_control options) -> `Assoc ["action",`String "wait_for_control";
       "controlOptions",control_wait_to_json options]
-  | Control (Adopt_tab {tab_id;label}) -> `Assoc (["action",`String "adopt_tab";"tabId",`Int tab_id]
-      @ Option.to_list (Option.map (fun value -> "pageLabel",`String value) label))
+  | Control (Adopt_tab {tab_id;expected_url}) ->
+    `Assoc ["action",`String "adopt_tab";"tabId",`Int tab_id;"expectedUrl",`String expected_url]
   | Control (Release_tab tab_id) -> `Assoc ["action",`String "release_tab";"tabId",`Int tab_id]
   | On_tab {tab_id;interaction} ->
     let action, args = match interaction with

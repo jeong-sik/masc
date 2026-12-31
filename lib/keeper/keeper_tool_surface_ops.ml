@@ -1152,7 +1152,8 @@ let rows_of_turn ~base_dir ~keeper_name ~turn_ref ~select =
 
 (* Why the turn answered nothing, as its failure row records it. The operation
    keeps only [Turn_exception] for every such turn. [None] when the row names no
-   kind or cannot be read. *)
+   kind or cannot be read; only the second is logged, so the two can be told
+   apart. *)
 let request_failure_kind ~base_dir ~keeper_name ~delivery_key ~outcome_ref =
   Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
     match Ids.Turn_ref.of_string outcome_ref with
@@ -1162,7 +1163,12 @@ let request_failure_kind ~base_dir ~keeper_name ~delivery_key ~outcome_ref =
          rows_of_turn ~base_dir ~keeper_name ~turn_ref
            ~select:(Keeper_delegate_own_operation.request_failures ~delivery_key)
        with
-       | Error _ -> None
+       | Error error ->
+         Log.Keeper.warn ~keeper_name
+           "delegate status omits request_failure_kind for turn %s: the chat transcript could not be read: %s"
+           outcome_ref
+           (Keeper_chat_store.strict_decode_error_to_string error);
+         None
        | Ok rows ->
          List.find_map (fun (row : Keeper_chat_store.chat_message) -> row.failure_kind) rows))
 ;;

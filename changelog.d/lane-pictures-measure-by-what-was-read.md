@@ -5,3 +5,5 @@
   could be read, as in 노선도. The flower, building or castle a flow starts
   from is sized by that too, so it is no longer the smallest one when a single
   receiver could not be read.
+- On such a day the wax in 촛불 could be wider than the whole hall. It is
+  measured the same way now.

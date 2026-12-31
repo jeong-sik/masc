@@ -23,6 +23,13 @@ describe('hallOf', () => {
     expect(wide.w).toBeGreaterThan(narrow.w)
   })
 
+  it('keeps wax narrower than the busiest moon on a day read in part', () => {
+    const { vault } = hall(scene(people, flows.map(f => ({ ...f, delivered: null })))).hall
+    const widths = [...vault.channels, ...vault.seats].map(({ w }) => w)
+    expect(widths.length).toBeGreaterThan(0)
+    expect(Math.max(...widths)).toBeLessThan(2 * vault.r)
+  })
+
   it('gives everybody one seat, however many come', () => {
     for (const count of [1, 14, 60, 200]) {
       const held = hall(scene([...names(count).map((n, i) => i % 3 === 0 ? working(n, i) : keeper(n))], flows)), seated = held.at.filter((n) => n !== null)

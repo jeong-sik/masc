@@ -5,6 +5,12 @@ import { checkTargets } from '../kit/targets.test-fixture'
 import { crown, inlayOf } from './plan'
 
 describe('the inlaid cabinet', () => {
+  it('measures by what could be read when no flow was read in full', () => {
+    const flows = [flow('much', 0, [['a', 900], ['b', null]]), flow('little', 1, [['a', 9]])]
+    const facts = scene([keeper('a'), keeper('b')], flows.map(f => ({ ...f, delivered: null })))
+    expect(inlayOf(facts, { width: 1600, height: 900 }).peak).toBe(900)
+  })
+
   for (const [width, height, keepers, flows] of [[1040, 504, 140, 45], [1600, 900, 59, 17],
     [1304, 730, 4, 2], [1040, 504, 56, 0], [1304, 730, 0, 0]] as const) {
     it(`opens each medallion and flower at ${width} by ${height} with ${keepers} people`, () => {

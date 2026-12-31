@@ -5,6 +5,7 @@
  */
 
 import { onlySource, type SceneFlow } from '../scene'
+import { mostCarried } from '../kit/garland'
 import type { Measure } from '../kit/words'
 import { roomForName } from './fonts'
 import { clamp, homesOf, reachesOf, runs, sum, type Reach } from './people'
@@ -45,8 +46,9 @@ export interface Vault {
   readonly below: readonly SceneFlow[]
 }
 
-/** At least 1, or 0 when it is known that nothing came through any of them. */
-export const busiestOf = (flows: readonly SceneFlow[]): number => flows.every((f) => f.delivered === 0) ? 0 : Math.max(1, ...flows.map((f) => f.delivered ?? 0))
+/** What came through the busiest of them, as far as it could be read: at least 1, or 0 when it is known that nothing came
+ * through any. */
+export const busiestOf = (flows: readonly SceneFlow[]): number => flows.every((f) => f.delivered === 0) ? 0 : mostCarried(flows)
 
 /** Area is deliveries. A flow of which nobody knows the count is a small moon. */
 export function radiusOf(flow: Pick<SceneFlow, 'delivered'>, r: number, busiest: number): number {

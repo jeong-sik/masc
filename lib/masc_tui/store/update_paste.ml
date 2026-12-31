@@ -20,12 +20,9 @@ let apply_paste ~now (m : Model.t) text =
     | Some (Nav.System_gate (Nav.Micro_viewport | Nav.Server_offline)) ->
         (m, [])
     | Some Nav.Palette ->
-        let query = m.palette.query ^ Update_key_text.strip_newlines text in
-        ( {
-            m with
-            palette = { m.palette with query; selected = 0 };
-            nav = { m.nav with palette_scroll_offset = 0 };
-          }
+        ( Palette_search.edit_query ~now
+            (fun q -> q ^ Update_key_text.strip_newlines text)
+            m
         , [] )
     | Some (Nav.Inline_action _) -> (
         match m.inline_modal with

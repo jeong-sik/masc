@@ -16,6 +16,7 @@ type palette_section =
   | Pal_sec_sandboxes
   | Pal_sec_settings
   | Pal_sec_slash
+  | Pal_sec_global_search
 
 type keeper_lifecycle_op =
   | Op_wake_or_online
@@ -36,7 +37,19 @@ type palette_action =
   | Pal_dive_goal of string
   | Pal_dive_task of string
   | Pal_dive_thread of string
+  | Pal_dive_comment of {
+      post_id : string;
+      comment_id : string;
+    }
   | Pal_dive_wiki of string
+  | Pal_dive_global_goal of string
+  | Pal_dive_global_task of string
+  | Pal_dive_code_location of {
+      repository_id : string;
+      path : string;
+      line : int option;
+      memo_author : string option;
+    }
   | Pal_dive_sandbox of string
   | Pal_open_infra_sandboxes of string
   | Pal_open_setting of {
@@ -63,11 +76,24 @@ val discord_sources_in_history : keeper:string -> Model.t -> Model.discord_sourc
 
 val palette_discord_sources : Model.t -> Model.discord_source list
 
+val entry_id : palette_entry -> string
+(** Deterministic stable identifier for ID-pinned palette selection across
+    async search updates and query edits. *)
+
 val equal_palette_section : palette_section -> palette_section -> bool
+
+type notice_tone =
+  | Notice_info
+  | Notice_warning
+  | Notice_error
 
 type command_row =
   | Row_header of palette_section
   | Row_overflow of int
+  | Row_notice of {
+      tone : notice_tone;
+      text : string;
+    }
   | Row_entry of {
       selectable_idx : int;
       entry : palette_entry;
@@ -105,6 +131,21 @@ val compute_scroll_for_selection : selected:int -> Model.t -> int
 val palette_len : Model.t -> int
 
 val open_palette : Model.t -> Model.palette_mode -> Model.t * Cmd.t list
+
+val edit_query :
+  now:Clock.Mono.t -> (string -> string) -> Model.t -> Model.t
+(** Apply a query edit in the open palette, scheduling debounced server global
+    search in [Palette_commands] (with 0 fetch on empty/slash/bare prefix) and
+    reconciling ID-pinned selection. *)
+
+val pin_current_selection : selected:int -> Model.t -> Model.t
+(** Move the palette selection to [selected], recompute scroll offset, and pin
+    the highlighted entry's stable ID in [Palette_commands]. *)
+
+val reconcile_selection : Model.t -> Model.t
+(** Preserve the user's pinned entry ID after async global search results
+    arrive; resets to index 0 and drops the pin if that entry is no longer
+    present. *)
 
 val palette_filtered_keepers : Model.t -> Wire_keepers_roster.keeper_summary list
 

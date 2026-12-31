@@ -1,0 +1,11 @@
+(rule
+ (targets global_search_graphql_t.ml global_search_graphql_t.mli)
+ (deps global_search_graphql.atd)
+ (action
+  (run atdgen -t %{deps})))
+
+(rule
+ (targets global_search_graphql_j.ml global_search_graphql_j.mli)
+ (deps global_search_graphql.atd)
+ (action
+  (run atdgen -j -j-std %{deps})))

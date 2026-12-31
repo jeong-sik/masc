@@ -910,6 +910,12 @@ type http_reply =
       generation : int;
       result : (Wire_infra.workspace_search_result, http_error) result;
     }
+  | Reply_global_search of {
+      scope : Wire_global_search.scope_filter;
+      query : string;
+      generation : int;
+      result : (Wire_global_search.global_search_result, http_error) result;
+    }
   | Reply_workspace_file of {
       scope : Wire_infra.workspace_scope;
       path : string;

@@ -16,6 +16,10 @@ let palette_modal_rect ~(rect : Rect.t) =
 type palette_row =
   | Palette_header of string
   | Palette_overflow of string
+  | Palette_notice of {
+      tone : Palette_search.notice_tone;
+      text : string;
+    }
   | Palette_item of {
       selectable_idx : int option;
       badge : string;
@@ -46,6 +50,8 @@ let palette_section_header ~lang = function
         (Say.make
            ~ko:(Printf.sprintf "슬래시 명령 (%d)" (List.length Slash.all))
            ~en:(Printf.sprintf "Slash Commands (%d)" (List.length Slash.all)))
+  | Palette_search.Pal_sec_global_search ->
+      Say.resolve lang (Say.make ~ko:"통합 검색" ~en:"Global Search")
 
 let build_universal_palette_rows (m : Model.t) =
   let lang = m.lang in
@@ -61,6 +67,8 @@ let build_universal_palette_rows (m : Model.t) =
                   ~en:(Printf.sprintf "  +%d more — type to narrow" n))
            in
            Palette_overflow msg
+       | Palette_search.Row_notice { tone; text } ->
+           Palette_notice { tone; text }
        | Palette_search.Row_entry { selectable_idx; entry } ->
            Palette_item
              {
@@ -136,9 +144,12 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               (match model.palette.mode with
                | Model.Palette_discord_replies _ ->
                    Say.make ~ko:"작성자, 본문, 원본 ID 검색" ~en:"Search author, message, or source ID"
-               | Model.Palette_commands | Model.Palette_keepers ->
-                   Say.make ~ko:"검색어 입력 (작업 공간, Keeper, Goal, 설정, /명령)..."
-                     ~en:"Fuzzy search workspaces, Keepers, Goals, settings, /commands...")
+               | Model.Palette_commands ->
+                   Say.make ~ko:"검색어 입력 (Keeper, :file, ~memo, #, /명령)..."
+                     ~en:"Search Keepers, :file, ~memo, #, /commands..."
+               | Model.Palette_keepers ->
+                   Say.make ~ko:"Keeper 이름 또는 조직 검색..."
+                     ~en:"Search Keeper name or organization...")
           in
           ignore
             (Cell_grid.put_text ~clip:q_row grid ~x:placeholder_x ~y:inner.y
@@ -258,6 +269,7 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Palette_item { selectable_idx = Some _; _ } -> acc + 1
                 | Palette_header _
                 | Palette_overflow _
+                | Palette_notice _
                 | Palette_item { selectable_idx = None; _ } ->
                     acc)
               0 rows
@@ -273,7 +285,10 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Palette_item { selectable_idx = Some si; _ }
                   when selectable_count > 0 && Int.equal si clamped_sel ->
                     i
-                | Palette_header _ | Palette_overflow _ | Palette_item _ ->
+                | Palette_header _
+                | Palette_overflow _
+                | Palette_notice _
+                | Palette_item _ ->
                     find (i + 1)
             in
             find 0
@@ -298,6 +313,19 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     (Cell_grid.put_text ~clip:row_r grid ~x:q_left ~y:py
                        ~style:whisper_st
                        (Grapheme.truncate_to_width ~max_width:q_w msg))
+              | Palette_notice { tone; text } ->
+                  let st =
+                    match tone with
+                    | Palette_search.Notice_info -> whisper_st
+                    | Palette_search.Notice_warning ->
+                        Typography.status ~bg theme Theme.Status_attention
+                    | Palette_search.Notice_error ->
+                        Typography.status ~bg theme Theme.Status_critical
+                  in
+                  ignore
+                    (Cell_grid.put_text ~clip:row_r grid ~x:q_left ~y:py
+                       ~style:st
+                       (Grapheme.truncate_to_width ~max_width:q_w text))
               | Palette_item { selectable_idx; badge; title; meta; tone } ->
                   let is_sel =
                     match selectable_idx with

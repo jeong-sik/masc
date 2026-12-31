@@ -55,6 +55,11 @@
  (libraries masc_tui_protocol yojson alcotest))
 
 (test
+ (name test_wire_global_search)
+ (modules test_wire_global_search)
+ (libraries masc_tui_protocol yojson alcotest))
+
+(test
  (name test_server_config_roundtrip)
  (modules test_server_config_roundtrip)
  (libraries

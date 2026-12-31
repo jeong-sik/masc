@@ -157,6 +157,12 @@ type get_request =
       query : string;
       generation : int;
     }
+  | Get_global_search of {
+      scope : Wire_global_search.scope_filter;
+      query : string;
+      limit_per_bucket : int;
+      generation : int;
+    }
   | Get_workspace_file of {
       scope : Wire_infra.workspace_scope;
       path : string;
@@ -931,6 +937,8 @@ let get_request_path = function
   | Get_workspace_files { scope } -> Wire_infra.workspace_files_path ~scope ()
   | Get_workspace_search { scope; query; generation = _ } ->
       Wire_infra.workspace_search_path ~scope ~query ()
+  | Get_global_search { scope; query; limit_per_bucket; generation = _ } ->
+      Wire_global_search.global_search_path ~scope ~query ~limit_per_bucket ()
   | Get_workspace_file { scope; path } ->
       Wire_infra.workspace_file_path ~scope ~path ()
   | Get_git_branches { scope } -> Wire_infra.git_branches_path ~scope ()
@@ -1515,6 +1523,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_keeper_sandbox_logs _
   | Get_workspace_files _
   | Get_workspace_search _
+  | Get_global_search _
   | Get_workspace_file _
   | Get_git_branches _
   | Get_git_worktrees _

@@ -324,6 +324,38 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_infra.workspace_files ~now ~scope result m
   | Msg.Reply_workspace_search { scope; query; generation; result } ->
       Update_http_infra.workspace_search ~now ~scope ~query ~generation result m
+  | Msg.Reply_global_search { scope; query; generation; result } -> (
+      match result with
+      | Ok res ->
+          let global_search, applied =
+            Global_search_store.apply_reply ~generation ~scope ~query
+              (Global_search_store.Settled_ok res) m.global_search
+          in
+          if not applied then (m, [])
+          else (Palette_search.reconcile_selection { m with global_search }, [])
+      | Error err ->
+          let outcome =
+            Global_search_store.Settled_error
+              {
+                message = Msg.http_error_reason err;
+                retryable = Msg.http_error_retryable err;
+              }
+          in
+          let global_search, applied =
+            Global_search_store.apply_reply ~generation ~scope ~query outcome
+              m.global_search
+          in
+          if not applied then
+            Update_reply_failure.stale_err_reply ~now
+              ~source:Masc_tui_core.Health.Source_client_http
+              ~ko:"통합 검색" ~en:"Global search" err m
+          else
+            Update_reply_failure.err_reply ~now
+              ~source:Masc_tui_core.Health.Source_client_http
+              ~ko:"통합 검색" ~en:"Global search"
+              ~fail:(fun m ->
+                Palette_search.reconcile_selection { m with global_search })
+              err m)
   | Msg.Reply_workspace_file { scope; path; result } ->
       Update_http_infra.workspace_file ~now ~scope ~path result m
   | Msg.Reply_git_branches { scope; result } ->

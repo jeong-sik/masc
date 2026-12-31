@@ -378,6 +378,7 @@ type t = {
   personal_keepers : Personal_keepers_store.t;
   personal_memory : Personal_memory_store.t;
   palette : palette_state;
+  global_search : Global_search_store.t;
   inline_modal : inline_modal_state option;
   direct_attempt : direct_attempt option;
   (** The author's single outstanding Direct post survives closing the

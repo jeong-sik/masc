@@ -79,15 +79,7 @@ let cycle_focus_pane ~now (m : Model.t) (dir : Keymap.cycle_dir) =
         let delta = match dir with Keymap.Next -> 1 | Keymap.Prev -> -1 in
         let cur = Text_util.clamp_index len m.palette.selected in
         let selected = (cur + delta + len) mod len in
-        let palette_scroll_offset =
-          Palette_search.compute_scroll_for_selection ~selected m
-        in
-        ( {
-            m with
-            palette = { m.palette with selected };
-            nav = { m.nav with palette_scroll_offset };
-          }
-        , [] )
+        (Palette_search.pin_current_selection ~selected m, [])
   | Some (Nav.Queue_context _) -> Nav_tabs.cycle_sub_tab m dir
   | Some (Nav.Inline_action _) -> (
       match m.inline_modal with

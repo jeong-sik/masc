@@ -526,8 +526,47 @@ let step_raw ~now (m : Model.t) = function
         Update_session.retry_server_starting ~now { next0 with keeper_context }
       in
       let next1, models_cmds = Update_models.wake next1 in
+      let next1, global_search_cmds =
+        let palette_commands_open =
+          Option.equal Nav.equal_overlay next1.nav.overlay (Some Nav.Palette)
+          && Model.equal_palette_mode next1.palette.mode Model.Palette_commands
+        in
+        if not palette_commands_open then
+          if Option.is_some next1.global_search.pending then
+            ( { next1 with global_search = Global_search_store.reset next1.global_search }
+            , [] )
+          else (next1, [])
+        else
+          let allowed = Rbac.is_allowed next1.auth_session Rbac.Workspace_read in
+          let global_search, due =
+            Global_search_store.take_due_search ~now ~allowed next1.global_search
+          in
+          let next2 =
+            if global_search == next1.global_search then next1
+            else { next1 with global_search }
+          in
+          match due with
+          | None -> (next2, [])
+          | Some (scope, query, generation) ->
+              ( next2
+              , [
+                  Cmd.Http_get
+                    {
+                      epoch = next2.epoch;
+                      req =
+                        Cmd.Get_global_search
+                          {
+                            scope;
+                            query;
+                            limit_per_bucket =
+                              Global_search_store.default_limit_per_bucket;
+                            generation;
+                          };
+                    };
+                ] )
+      in
       ( next1,
-        starting_cmds @ models_cmds
+        starting_cmds @ models_cmds @ global_search_cmds
         @ Rbac_policy.filter_cmds next0.auth_session
           (List.map
              (fun (keeper, provider, attempt_id) ->
@@ -1032,6 +1071,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         keeper_resume_op_ids = [];
         account = Account_store.disarm_clear_token after.account;
         personal_keepers;
+        global_search = Global_search_store.reset after.global_search;
         (* A first [U] asked about a target of the epoch that just ended. *)
         unbind_armed = None;
       }
@@ -1475,6 +1515,13 @@ let reserve_first_reads ~now (m : Model.t) cmds =
                }
              in
              { m with infra = { m.infra with code } }
+         | Cmd.Get_global_search { scope; query; generation; _ } ->
+             let global_search =
+               Global_search_store.mark_in_flight ~generation ~scope ~query
+                 m.global_search
+             in
+             if global_search == m.global_search then m
+             else { m with global_search }
          | _ -> m)
      | Cmd.Fetch_inspector_image { epoch; url; _ } when Epoch.equal epoch m.epoch -> (
          match m.image_inspector with

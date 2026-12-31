@@ -1,0 +1,264 @@
+(* Cross-domain global search reads in the TUI (Query.globalSearch).
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate the operation modules beside it.
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding. *)
+
+type global_search_scope = [
+  | Scope_board_posts <json name="BOARD_POSTS">
+  | Scope_board_comments <json name="BOARD_COMMENTS">
+  | Scope_wiki <json name="WIKI">
+  | Scope_tasks <json name="TASKS">
+  | Scope_goals <json name="GOALS">
+  | Scope_files <json name="FILES">
+  | Scope_memos <json name="MEMOS">
+] <ocaml repr="classic">
+
+type global_search_bucket_status = [
+  | Bucket_ok <json name="OK">
+  | Bucket_truncated <json name="TRUNCATED">
+  | Bucket_unsearched <json name="UNSEARCHED">
+  | Bucket_unauthorized <json name="UNAUTHORIZED">
+  | Bucket_degraded <json name="DEGRADED">
+] <ocaml repr="classic">
+
+type global_search_degraded_reason = [
+  | Reason_unauthorized <json name="UNAUTHORIZED">
+  | Reason_truncated <json name="TRUNCATED">
+  | Reason_file_cap_reached <json name="FILE_CAP_REACHED">
+  | Reason_byte_cap_reached <json name="BYTE_CAP_REACHED">
+  | Reason_file_truncated <json name="FILE_TRUNCATED">
+  | Reason_timeout <json name="TIMEOUT">
+  | Reason_store_unavailable <json name="STORE_UNAVAILABLE">
+  | Reason_partial_checkout_read <json name="PARTIAL_CHECKOUT_READ">
+  | Reason_sandbox_unsearched <json name="SANDBOX_UNSEARCHED">
+] <ocaml repr="classic">
+
+type global_search_board_visibility = [
+  | Vis_public <json name="PUBLIC">
+  | Vis_unlisted <json name="UNLISTED">
+  | Vis_internal <json name="INTERNAL">
+  | Vis_direct <json name="DIRECT">
+] <ocaml repr="classic">
+
+type global_search_task_status = [
+  | Task_todo <json name="TODO">
+  | Task_claimed <json name="CLAIMED">
+  | Task_in_progress <json name="IN_PROGRESS">
+  | Task_awaiting_verification <json name="AWAITING_VERIFICATION">
+  | Task_done <json name="DONE">
+  | Task_cancelled <json name="CANCELLED">
+] <ocaml repr="classic">
+
+type global_search_goal_phase = [
+  | Goal_executing <json name="EXECUTING">
+  | Goal_verifying <json name="VERIFYING">
+  | Goal_awaiting_confirmation <json name="AWAITING_CONFIRMATION">
+  | Goal_completed <json name="COMPLETED">
+  | Goal_dropped <json name="DROPPED">
+  | Goal_paused <json name="PAUSED">
+  | Goal_blocked <json name="BLOCKED">
+] <ocaml repr="classic">
+
+type global_search_file_match_kind = [
+  | Match_path <json name="PATH">
+  | Match_content <json name="CONTENT">
+] <ocaml repr="classic">
+
+type global_search_memo_kind = [
+  | Memo_comment <json name="COMMENT">
+  | Memo_decision <json name="DECISION">
+  | Memo_question <json name="QUESTION">
+  | Memo_bookmark <json name="BOOKMARK">
+] <ocaml repr="classic">
+
+type global_search_sandbox_backend = [
+  | Sandbox_docker <json name="DOCKER">
+  | Sandbox_micro_vm <json name="MICRO_VM">
+  | Sandbox_remote_ssh <json name="REMOTE_SSH">
+  | Sandbox_unknown <json name="UNKNOWN">
+] <ocaml repr="classic">
+
+type global_search_sandbox_skip_reason = [
+  | Skip_host_only_mode <json name="HOST_ONLY_MODE">
+  | Skip_stopped_vm_not_booted <json name="STOPPED_VM_NOT_BOOTED">
+  | Skip_endpoint_owned_tree <json name="ENDPOINT_OWNED_TREE">
+  | Skip_profile_unreadable <json name="PROFILE_UNREADABLE">
+] <ocaml repr="classic">
+
+type global_search_board_post_hit = {
+  node_id <json name="nodeId"> : string;
+  post_id <json name="postId"> : string;
+  title : string;
+  snippet : string;
+  author : string;
+  hearth : string nullable;
+  visibility : global_search_board_visibility;
+  reply_count <json name="replyCount"> : int;
+  updated_at <json name="updatedAt"> : string;
+}
+
+type global_search_board_comment_hit = {
+  node_id <json name="nodeId"> : string;
+  comment_id <json name="commentId"> : string;
+  post_id <json name="postId"> : string;
+  post_title <json name="postTitle"> : string;
+  offset : int;
+  author : string;
+  snippet : string;
+  created_at <json name="createdAt"> : string;
+}
+
+type global_search_wiki_hit = {
+  node_id <json name="nodeId"> : string;
+  slug : string;
+  title : string;
+  summary : string;
+  snippet : string;
+  snippet_line <json name="snippetLine"> : int nullable;
+  score : float;
+  updated : string;
+  tags : string list;
+}
+
+type global_search_task_hit = {
+  node_id <json name="nodeId"> : string;
+  task_id <json name="taskId"> : string;
+  title : string;
+  snippet : string;
+  status : global_search_task_status;
+  priority : int;
+  assignee : string nullable;
+  updated_at <json name="updatedAt"> : string;
+}
+
+type global_search_goal_hit = {
+  node_id <json name="nodeId"> : string;
+  goal_id <json name="goalId"> : string;
+  title : string;
+  snippet : string;
+  phase : global_search_goal_phase;
+  priority : int;
+  updated_at <json name="updatedAt"> : string;
+}
+
+type global_search_file_hit = {
+  repository_id <json name="repositoryId"> : string;
+  repository_name <json name="repositoryName"> : string;
+  path : string;
+  matched_line <json name="matchedLine"> : int nullable;
+  snippet : string;
+  match_kind <json name="matchKind"> : global_search_file_match_kind;
+}
+
+type global_search_memo_hit = {
+  repository_id <json name="repositoryId"> : string;
+  repository_name <json name="repositoryName"> : string;
+  path : string;
+  memo_line <json name="memoLine"> : int;
+  author : string;
+  kind : global_search_memo_kind;
+  text : string;
+}
+
+type global_search_hit = [
+  | GlobalSearchBoardPostHit <json name="GlobalSearchBoardPostHit"> of global_search_board_post_hit
+  | GlobalSearchBoardCommentHit <json name="GlobalSearchBoardCommentHit"> of global_search_board_comment_hit
+  | GlobalSearchWikiHit <json name="GlobalSearchWikiHit"> of global_search_wiki_hit
+  | GlobalSearchTaskHit <json name="GlobalSearchTaskHit"> of global_search_task_hit
+  | GlobalSearchGoalHit <json name="GlobalSearchGoalHit"> of global_search_goal_hit
+  | GlobalSearchFileHit <json name="GlobalSearchFileHit"> of global_search_file_hit
+  | GlobalSearchMemoHit <json name="GlobalSearchMemoHit"> of global_search_memo_hit
+] <ocaml repr="classic">
+
+type global_search_bucket = {
+  scope : global_search_scope;
+  status : global_search_bucket_status;
+  hit_count <json name="hitCount"> : int;
+  truncated : bool;
+  searched_root_count <json name="searchedRootCount"> : int;
+  unsearched_sandbox_count <json name="unsearchedSandboxCount"> : int;
+  hits : global_search_hit list;
+}
+
+type global_search_degraded_bucket = {
+  scope : global_search_scope;
+  reason : global_search_degraded_reason;
+  message : string;
+}
+
+type global_search_unsearched_sandbox = {
+  keeper : string;
+  backend : global_search_sandbox_backend;
+  reason : global_search_sandbox_skip_reason;
+  message : string;
+}
+
+type global_search_result <graphql fragment="GlobalSearchResult"> = {
+  query : string;
+  limit_per_bucket <json name="limitPerBucket"> : int;
+  scopes : global_search_scope list;
+  total_hit_count <json name="totalHitCount"> : int;
+  buckets : global_search_bucket list;
+  degraded_buckets <json name="degradedBuckets"> : global_search_degraded_bucket list;
+  unsearched_sandboxes <json name="unsearchedSandboxes"> : global_search_unsearched_sandbox list;
+}
+
+type query_variables = {
+  query : string;
+  limit_per_bucket <json name="limitPerBucket"> : int nullable;
+}
+
+type query_root = {
+  global_search <json name="globalSearch"> : global_search_result;
+}
+
+type global_search_files_query_variables = {
+  query : string;
+  limit_per_bucket <json name="limitPerBucket"> : int nullable;
+}
+
+type global_search_files_query_root = {
+  files_search <json name="globalSearch"> <graphql args="scopes: [FILES]"> : global_search_result;
+}
+
+type global_search_memos_query_variables = {
+  query : string;
+  limit_per_bucket <json name="limitPerBucket"> : int nullable;
+}
+
+type global_search_memos_query_root = {
+  memos_search <json name="globalSearch"> <graphql args="scopes: [MEMOS]"> : global_search_result;
+}
+
+type global_search_board_query_variables = {
+  query : string;
+  limit_per_bucket <json name="limitPerBucket"> : int nullable;
+}
+
+type global_search_board_query_root = {
+  board_search <json name="globalSearch"> <graphql args="scopes: [BOARD_POSTS, BOARD_COMMENTS]"> : global_search_result;
+}
+
+type global_search_wiki_query_variables = {
+  query : string;
+  limit_per_bucket <json name="limitPerBucket"> : int nullable;
+}
+
+type global_search_wiki_query_root = {
+  wiki_search <json name="globalSearch"> <graphql args="scopes: [WIKI]"> : global_search_result;
+}
+
+type global_search_work_query_variables = {
+  query : string;
+  limit_per_bucket <json name="limitPerBucket"> : int nullable;
+}
+
+type global_search_work_query_root = {
+  work_search <json name="globalSearch"> <graphql args="scopes: [TASKS, GOALS]"> : global_search_result;
+}

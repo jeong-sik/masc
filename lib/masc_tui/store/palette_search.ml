@@ -58,6 +58,7 @@ type palette_section =
   | Pal_sec_sandboxes
   | Pal_sec_settings
   | Pal_sec_slash
+  | Pal_sec_global_search
 
 type keeper_lifecycle_op =
   | Op_wake_or_online
@@ -78,7 +79,19 @@ type palette_action =
   | Pal_dive_goal of string
   | Pal_dive_task of string
   | Pal_dive_thread of string
+  | Pal_dive_comment of {
+      post_id : string;
+      comment_id : string;
+    }
   | Pal_dive_wiki of string
+  | Pal_dive_global_goal of string
+  | Pal_dive_global_task of string
+  | Pal_dive_code_location of {
+      repository_id : string;
+      path : string;
+      line : int option;
+      memo_author : string option;
+    }
   | Pal_dive_sandbox of string
   | Pal_open_infra_sandboxes of string
   | Pal_open_setting of {
@@ -108,6 +121,7 @@ let keeper_badge_tone_meta ~lang (k : Wire_keepers_roster.keeper_summary) =
 
 let open_palette (m : Model.t) mode =
   let palette = { Model.mode; query = ""; selected = 0 } in
+  let global_search = Global_search_store.reset m.global_search in
   let nav =
     {
       m.nav with
@@ -125,7 +139,7 @@ let open_palette (m : Model.t) mode =
     if Pane_layout.has_preserved_ask_return nav then m.ask_modal else None
   in
   let next =
-    { m with nav; drafts; config; palette; inline_modal = None; ask_modal }
+    { m with nav; drafts; config; palette; global_search; inline_modal = None; ask_modal }
   in
   (next, [])
 
@@ -158,8 +172,195 @@ let palette_filtered_keepers (m : Model.t) =
         Text_util.contains_ci ~needle:q k.name || Text_util.contains_ci ~needle:q k.company)
       all
 
+let entry_id (entry : palette_entry) =
+  match entry.action with
+  | Pal_keymap_action _ -> "cmd:" ^ entry.badge ^ ":" ^ entry.title
+  | Pal_create_keeper_group -> "cmd:create_keeper_group"
+  | Pal_keeper_lifecycle { keeper; op } ->
+      let op_tag =
+        match op with
+        | Op_wake_or_online -> "wake"
+        | Op_pause -> "pause"
+        | Op_resume -> "resume"
+        | Op_shutdown -> "shutdown"
+      in
+      "lifecycle:" ^ keeper ^ ":" ^ op_tag
+  | Pal_menu_target _ -> "menu:" ^ entry.badge ^ ":" ^ entry.title
+  | Pal_dive_keeper k -> "keeper:" ^ k
+  | Pal_select_company c -> "company:" ^ c
+  | Pal_dive_goal id | Pal_dive_global_goal id -> "goal:" ^ id
+  | Pal_dive_task id | Pal_dive_global_task id -> "task:" ^ id
+  | Pal_dive_thread id -> "post:" ^ id
+  | Pal_dive_comment { post_id; comment_id } ->
+      "comment:" ^ post_id ^ ":" ^ comment_id
+  | Pal_dive_wiki slug -> "wiki:" ^ slug
+  | Pal_dive_code_location { repository_id; path; line; memo_author } ->
+      let line_s =
+        match line with Some n -> string_of_int n | None -> "path"
+      in
+      let kind_s =
+        match memo_author with
+        | Some author -> "memo:" ^ author
+        | None -> "file"
+      in
+      Printf.sprintf "%s:%s:%s:%s" kind_s repository_id path line_s
+  | Pal_dive_sandbox k -> "sandbox:" ^ k
+  | Pal_open_infra_sandboxes p -> "pool:" ^ p
+  | Pal_open_setting { full_key; _ } -> "setting:" ^ full_key
+  | Pal_slash_spec s -> "slash:" ^ s.name
+
+let single_line_excerpt text =
+  text
+  |> String.map (function '\r' | '\n' | '\t' -> ' ' | c -> c)
+  |> String.trim
+
+let global_search_hit_entry (hit : Wire_global_search.hit) : palette_entry =
+  match hit with
+  | Wire_global_search.Hit_board_post h ->
+      let snippet = single_line_excerpt h.snippet in
+      let meta =
+        if String.equal snippet "" then h.author
+        else h.author ^ " · " ^ snippet
+      in
+      {
+        section = Pal_sec_global_search;
+        badge = "POST";
+        title = if String.equal (String.trim h.title) "" then h.post_id else h.title;
+        meta;
+        tone = None;
+        action = Pal_dive_thread h.post_id;
+      }
+  | Wire_global_search.Hit_board_comment h ->
+      let snippet = single_line_excerpt h.snippet in
+      let meta =
+        if String.equal snippet "" then h.author
+        else h.author ^ " · " ^ snippet
+      in
+      {
+        section = Pal_sec_global_search;
+        badge = "CMT";
+        title =
+          if String.equal (String.trim h.post_title) "" then h.post_id
+          else h.post_title;
+        meta;
+        tone = None;
+        action = Pal_dive_comment { post_id = h.post_id; comment_id = h.comment_id };
+      }
+  | Wire_global_search.Hit_wiki h ->
+      let meta =
+        match h.snippet_line with
+        | Some ln -> Printf.sprintf "%s:%d" h.slug ln
+        | None -> h.slug
+      in
+      {
+        section = Pal_sec_global_search;
+        badge = "WIKI";
+        title = if String.equal (String.trim h.title) "" then h.slug else h.title;
+        meta;
+        tone = Some Theme.Status_active;
+        action = Pal_dive_wiki h.slug;
+      }
+  | Wire_global_search.Hit_task h ->
+      {
+        section = Pal_sec_global_search;
+        badge = "TASK";
+        title = if String.equal (String.trim h.title) "" then h.task_id else h.title;
+        meta = h.task_id;
+        tone = None;
+        action = Pal_dive_global_task h.task_id;
+      }
+  | Wire_global_search.Hit_goal h ->
+      {
+        section = Pal_sec_global_search;
+        badge = "GOAL";
+        title = if String.equal (String.trim h.title) "" then h.goal_id else h.title;
+        meta = h.goal_id;
+        tone = Some Theme.Status_ok;
+        action = Pal_dive_global_goal h.goal_id;
+      }
+  | Wire_global_search.Hit_file h ->
+      let title =
+        match h.matched_line with
+        | Some ln -> Printf.sprintf "%s:%d" h.path ln
+        | None -> h.path
+      in
+      let snippet = single_line_excerpt h.snippet in
+      let meta =
+        if String.equal (String.trim h.repository_name) "" then snippet
+        else if String.equal snippet "" then h.repository_name
+        else h.repository_name ^ " · " ^ snippet
+      in
+      {
+        section = Pal_sec_global_search;
+        badge = "FILE";
+        title;
+        meta;
+        tone = Some Theme.Status_active;
+        action =
+          Pal_dive_code_location
+            {
+              repository_id = h.repository_id;
+              path = h.path;
+              line = h.matched_line;
+              memo_author = None;
+            };
+      }
+  | Wire_global_search.Hit_memo h ->
+      let tag = Wire_global_search.memo_kind_tag h.kind in
+      let text = single_line_excerpt h.text in
+      let title = Printf.sprintf "[%s] %s" tag text in
+      let meta = Printf.sprintf "%s:%d · %s" h.path h.memo_line h.author in
+      {
+        section = Pal_sec_global_search;
+        badge = "MEMO";
+        title;
+        meta;
+        tone = Some Theme.Status_attention;
+        action =
+          Pal_dive_code_location
+            {
+              repository_id = h.repository_id;
+              path = h.path;
+              line = Some h.memo_line;
+              memo_author = Some h.author;
+            };
+      }
+
+let server_global_search_entries ~skip_ids (m : Model.t) =
+  match Global_search_store.active_settled m.global_search with
+  | Some { outcome = Global_search_store.Settled_ok res; _ } ->
+      res.buckets
+      |> List.concat_map (fun (b : Wire_global_search.bucket) -> b.hits)
+      |> List.filter_map (fun hit ->
+             let entry = global_search_hit_entry hit in
+             if Model.String_set.mem (entry_id entry) skip_ids then None
+             else Some entry)
+  | Some { outcome = Global_search_store.Settled_error _; _ } | None -> []
+
+let is_scoped_server_input = function
+  | Global_search_store.Input_awaiting_term _
+  | Global_search_store.Input_search
+      {
+        scope =
+          ( Wire_global_search.Filter_files
+          | Wire_global_search.Filter_memos
+          | Wire_global_search.Filter_board
+          | Wire_global_search.Filter_wiki
+          | Wire_global_search.Filter_work );
+        _;
+      } ->
+      true
+  | Global_search_store.Input_empty
+  | Global_search_store.Input_local_only
+  | Global_search_store.Input_search { scope = Wire_global_search.Filter_all; _ } ->
+      false
+
 let palette_entries_with_overflow (m : Model.t) :
     palette_entry list * (palette_section * int) list =
+  let parsed = Global_search_store.parse_input m.palette.query in
+  if is_scoped_server_input parsed then
+    (server_global_search_entries ~skip_ids:Model.String_set.empty m, [])
+  else
   let lang = m.lang in
   let q = String.trim m.palette.query in
   let fuzzy_opt s = fuzzy_score ~query:q s in
@@ -564,10 +765,18 @@ let palette_entries_with_overflow (m : Model.t) :
              action = Pal_slash_spec s;
            })
   in
-  ( cmd_entries @ ws_entries @ keeper_entries @ company_entries
+  let local_entries =
+    cmd_entries @ ws_entries @ keeper_entries @ company_entries
     @ goals_tasks_entries @ board_wiki_entries @ sandbox_entries
     @ settings_entries @ slash_entries
-  , List.rev !overflow )
+  in
+  let local_ids =
+    List.fold_left
+      (fun acc entry -> Model.String_set.add (entry_id entry) acc)
+      Model.String_set.empty local_entries
+  in
+  let server_entries = server_global_search_entries ~skip_ids:local_ids m in
+  (local_entries @ server_entries, List.rev !overflow)
 
 let palette_entries (m : Model.t) : palette_entry list =
   fst (palette_entries_with_overflow m)
@@ -648,17 +857,214 @@ let palette_section_rank = function
   | Pal_sec_sandboxes -> 6
   | Pal_sec_settings -> 7
   | Pal_sec_slash -> 8
+  | Pal_sec_global_search -> 9
 
 let equal_palette_section a b =
   Int.equal (palette_section_rank a) (palette_section_rank b)
 
+type notice_tone =
+  | Notice_info
+  | Notice_warning
+  | Notice_error
+
 type command_row =
   | Row_header of palette_section
   | Row_overflow of int
+  | Row_notice of {
+      tone : notice_tone;
+      text : string;
+    }
   | Row_entry of {
       selectable_idx : int;
       entry : palette_entry;
     }
+
+let format_sandbox_names ~lang (sandboxes : Wire_global_search.unsearched_sandbox list) =
+  let shown = List.take 3 sandboxes in
+  let extra = List.length sandboxes - List.length shown in
+  let parts =
+    List.map
+      (fun (s : Wire_global_search.unsearched_sandbox) ->
+        Printf.sprintf "%s (%s)" s.keeper
+          (Say.resolve lang (Wire_global_search.sandbox_skip_reason_label s.reason)))
+      shown
+  in
+  let base = String.concat ", " parts in
+  if extra > 0 then Printf.sprintf "%s +%d" base extra else base
+
+let global_search_notice_rows (m : Model.t) : command_row list =
+  let lang = m.lang in
+  let parsed = Global_search_store.parse_input m.palette.query in
+  match parsed with
+  | Global_search_store.Input_empty | Global_search_store.Input_local_only -> []
+  | Global_search_store.Input_awaiting_term scope ->
+      let hint =
+        match scope with
+        | Wire_global_search.Filter_files ->
+            Say.make
+              ~ko:":file <검색어> — 호스트 저장소 파일 경로·내용 검색"
+              ~en:":file <query> — search host checkout file paths & contents"
+        | Wire_global_search.Filter_memos ->
+            Say.make
+              ~ko:"~memo <검색어> — 호스트 저장소 Ide_memo(masc(...)) 검색"
+              ~en:"~memo <query> — search host checkout Ide_memo annotations"
+        | Wire_global_search.Filter_board ->
+            Say.make
+              ~ko:"#<검색어> — 게시판 글·댓글 검색"
+              ~en:"#<query> — search board posts & comments"
+        | Wire_global_search.Filter_wiki ->
+            Say.make
+              ~ko:":wiki <검색어> — 위키 페이지 검색"
+              ~en:":wiki <query> — search wiki pages"
+        | Wire_global_search.Filter_work ->
+            Say.make
+              ~ko:":work <검색어> — Goal·Task 통합 검색"
+              ~en:":work <query> — search Goals & Tasks"
+        | Wire_global_search.Filter_all ->
+            Say.make ~ko:"검색어를 입력하세요" ~en:"Type a search query"
+      in
+      [ Row_notice { tone = Notice_info; text = Say.resolve lang hint } ]
+  | Global_search_store.Input_search _ ->
+      if Global_search_store.is_waiting m.global_search then
+        [
+          Row_notice
+            {
+              tone = Notice_info;
+              text =
+                Say.resolve lang
+                  (Say.make ~ko:"서버 통합 검색 중…" ~en:"Searching server...");
+            };
+        ]
+      else
+        match Global_search_store.active_settled m.global_search with
+        | None -> []
+        | Some { outcome = Global_search_store.Settled_error { message; retryable }; _ } ->
+            let prefix =
+              if retryable then
+                Say.make ~ko:"서버 검색 실패 (재시도 가능): "
+                  ~en:"Server search failed (retryable): "
+              else
+                Say.make ~ko:"서버 검색 실패: " ~en:"Server search failed: "
+            in
+            [
+              Row_notice
+                {
+                  tone = Notice_error;
+                  text = Say.resolve lang prefix ^ Say.resolve lang message;
+                };
+            ]
+        | Some { outcome = Global_search_store.Settled_ok res; _ } ->
+            let has_unsearched_bucket =
+              List.exists
+                (fun (b : Wire_global_search.bucket) ->
+                  Wire_global_search.equal_bucket_status b.status
+                    Wire_global_search.Bucket_unsearched)
+                res.buckets
+            in
+            let sandbox_rows =
+              match res.unsearched_sandboxes with
+              | [] when not has_unsearched_bucket -> []
+              | [] ->
+                  [
+                    Row_notice
+                      {
+                        tone = Notice_warning;
+                        text =
+                          Say.resolve lang
+                            (Say.make
+                               ~ko:"찾아보지 않음: 검색할 호스트 체크아웃이 없어 샌드박스를 조회하지 않았습니다"
+                               ~en:"찾아보지 않음 (Not searched): no host checkouts; sandboxes were not searched");
+                      };
+                  ]
+              | sandboxes ->
+                  let count = List.length sandboxes in
+                  let summary = format_sandbox_names ~lang sandboxes in
+                  let text =
+                    if res.total_hit_count = 0 && has_unsearched_bucket then
+                      Say.resolve lang
+                        (Say.make
+                           ~ko:
+                             (Printf.sprintf
+                                "찾아보지 않음: 샌드박스 %d곳은 검색하지 않았습니다 (%s)"
+                                count summary)
+                           ~en:
+                             (Printf.sprintf
+                                "찾아보지 않음 (Not searched): %d sandbox(es) skipped (%s)"
+                                count summary))
+                    else
+                      Say.resolve lang
+                        (Say.make
+                           ~ko:
+                             (Printf.sprintf
+                                "찾아보지 않음 · 샌드박스 %d곳 미검색 (%s)"
+                                count summary)
+                           ~en:
+                             (Printf.sprintf
+                                "찾아보지 않음 (Not searched) · %d sandbox(es) skipped (%s)"
+                                count summary))
+                  in
+                  [ Row_notice { tone = Notice_warning; text } ]
+            in
+            let other_degraded =
+              List.filter
+                (fun (d : Wire_global_search.degraded_bucket) ->
+                  not
+                    (res.unsearched_sandboxes <> []
+                     && Wire_global_search.equal_degraded_reason d.reason
+                          Wire_global_search.Reason_sandbox_unsearched))
+                res.degraded_buckets
+            in
+            let degraded_rows =
+              match other_degraded with
+              | [] -> []
+              | items ->
+                  let summary =
+                    items
+                    |> List.take 3
+                    |> List.map (fun (d : Wire_global_search.degraded_bucket) ->
+                           Printf.sprintf "%s (%s)"
+                             (Say.resolve lang (Wire_global_search.scope_label d.scope))
+                             (Say.resolve lang
+                                (Wire_global_search.degraded_reason_label d.reason)))
+                    |> String.concat ", "
+                  in
+                  let extra = List.length items - Int.min 3 (List.length items) in
+                  let detail =
+                    if extra > 0 then Printf.sprintf "%s +%d" summary extra
+                    else summary
+                  in
+                  [
+                    Row_notice
+                      {
+                        tone = Notice_warning;
+                        text =
+                          Say.resolve lang
+                            (Say.make
+                               ~ko:("부분 검색 경고: " ^ detail)
+                               ~en:("Partial search warning: " ^ detail));
+                      };
+                  ]
+            in
+            let empty_scoped_rows =
+              if
+                res.total_hit_count = 0
+                && sandbox_rows = []
+                && degraded_rows = []
+                && is_scoped_server_input parsed
+              then
+                [
+                  Row_notice
+                    {
+                      tone = Notice_info;
+                      text =
+                        Say.resolve lang
+                          (Say.make ~ko:"일치하는 서버 검색 결과가 없습니다."
+                             ~en:"No server search matches.");
+                    };
+                ]
+              else []
+            in
+            sandbox_rows @ degraded_rows @ empty_scoped_rows
 
 let command_rows (m : Model.t) =
   let entries, overflow = palette_entries_with_overflow m in
@@ -669,6 +1075,7 @@ let command_rows (m : Model.t) =
   in
   let rows = ref [] in
   let prev_sec = ref None in
+  let has_global_header = ref false in
   let flush_overflow () =
     match !prev_sec with
     | None -> ()
@@ -686,12 +1093,20 @@ let command_rows (m : Model.t) =
       in
       if changed then begin
         flush_overflow ();
+        if equal_palette_section entry.section Pal_sec_global_search then
+          has_global_header := true;
         rows := Row_header entry.section :: !rows;
         prev_sec := Some entry.section
       end;
       rows := Row_entry { selectable_idx; entry } :: !rows)
     entries;
   flush_overflow ();
+  let notices = global_search_notice_rows m in
+  if notices <> [] then begin
+    if not !has_global_header then
+      rows := Row_header Pal_sec_global_search :: !rows;
+    List.iter (fun row -> rows := row :: !rows) notices
+  end;
   List.rev !rows
 
 let show_mode_bar ~inner_h (mode : Model.palette_mode) =
@@ -724,7 +1139,7 @@ let visual_bounds ?selected (m : Model.t) =
         List.fold_left
           (fun acc -> function
             | Row_entry _ -> acc + 1
-            | Row_header _ | Row_overflow _ -> acc)
+            | Row_header _ | Row_overflow _ | Row_notice _ -> acc)
           0 rows
       in
       let total_rows = List.length rows in
@@ -734,7 +1149,7 @@ let visual_bounds ?selected (m : Model.t) =
         | Row_entry { selectable_idx; _ } :: _
           when selectable_len > 0 && Int.equal selectable_idx clamped_sel ->
             i
-        | (Row_header _ | Row_overflow _ | Row_entry _) :: rest ->
+        | (Row_header _ | Row_overflow _ | Row_notice _ | Row_entry _) :: rest ->
             find (i + 1) rest
       in
       { selectable_len; total_rows; selected_row_pos = find 0 rows }
@@ -769,3 +1184,92 @@ let palette_len (m : Model.t) =
   | Model.Palette_commands -> List.length (palette_entries m)
   | Model.Palette_keepers -> List.length (palette_filtered_keepers m)
   | Model.Palette_discord_replies _ -> List.length (palette_discord_sources m)
+
+let pin_current_selection ~selected (m : Model.t) =
+  let len = palette_len m in
+  let selected = Text_util.clamp_index len selected in
+  let palette_scroll_offset = compute_scroll_for_selection ~selected m in
+  let global_search =
+    match m.palette.mode with
+    | Model.Palette_commands -> (
+        match List.nth_opt (palette_entries m) selected with
+        | Some entry ->
+            Global_search_store.pin_entry_id (Some (entry_id entry)) m.global_search
+        | None -> Global_search_store.pin_entry_id None m.global_search)
+    | Model.Palette_keepers | Model.Palette_discord_replies _ -> m.global_search
+  in
+  {
+    m with
+    palette = { m.palette with selected };
+    nav = { m.nav with palette_scroll_offset };
+    global_search;
+  }
+
+let reconcile_selection_with ~reset_unpinned (m : Model.t) =
+  match m.palette.mode with
+  | Model.Palette_commands -> (
+      let entries = palette_entries m in
+      match m.global_search.pinned_entry_id with
+      | Some target_id -> (
+          match
+            List.find_index
+              (fun entry -> String.equal (entry_id entry) target_id)
+              entries
+          with
+          | Some idx ->
+              let palette_scroll_offset =
+                compute_scroll_for_selection ~selected:idx m
+              in
+              {
+                m with
+                palette = { m.palette with selected = idx };
+                nav = { m.nav with palette_scroll_offset };
+              }
+          | None ->
+              {
+                m with
+                palette = { m.palette with selected = 0 };
+                nav = { m.nav with palette_scroll_offset = 0 };
+                global_search =
+                  Global_search_store.pin_entry_id None m.global_search;
+              })
+      | None ->
+          let selected =
+            if reset_unpinned then 0
+            else Text_util.clamp_index (List.length entries) m.palette.selected
+          in
+          let palette_scroll_offset =
+            if reset_unpinned then 0
+            else compute_scroll_for_selection ~selected m
+          in
+          {
+            m with
+            palette = { m.palette with selected };
+            nav = { m.nav with palette_scroll_offset };
+          })
+  | Model.Palette_keepers | Model.Palette_discord_replies _ ->
+      if reset_unpinned then
+        {
+          m with
+          palette = { m.palette with selected = 0 };
+          nav = { m.nav with palette_scroll_offset = 0 };
+        }
+      else m
+
+let reconcile_selection (m : Model.t) =
+  reconcile_selection_with ~reset_unpinned:false m
+
+let edit_query ~now edit (m : Model.t) =
+  let query = edit m.palette.query in
+  let global_search =
+    match m.palette.mode with
+    | Model.Palette_commands ->
+        Global_search_store.on_query_changed ~now
+          ~allowed:(Rbac.is_allowed m.auth_session Rbac.Workspace_read)
+          ~raw_query:query m.global_search
+    | Model.Palette_keepers | Model.Palette_discord_replies _ -> m.global_search
+  in
+  let next =
+    { m with palette = { m.palette with query }; global_search }
+  in
+  reconcile_selection_with ~reset_unpinned:true next

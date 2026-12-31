@@ -222,6 +222,67 @@ let test_lane_addons_and_declaration_graphql_error_policy () =
   Alcotest.(check bool) "malformed declaration is not retryable" false
     (Msg.http_error_retryable (next_error ()))
 
+let test_global_search_graphql_error_retryability () =
+  let module W = Masc_tui_protocol.Wire_global_search in
+  let answer = ref (`Null : Yojson.Safe.t) in
+  with_loopback_executor ~respond:(fun ~meth:_ ~path:_ -> 200, !answer)
+  @@ fun clock bus exec ->
+  let rec next_reply () =
+    match Ui_bus.drain bus with
+    | [] -> Eio.Time.sleep clock 0.001; next_reply ()
+    | [ Ui_bus.Snapshot (_, Msg.Http_reply { reply = Msg.Reply_global_search { result; _ }; _ }) ] ->
+        result
+    | _ -> Alcotest.fail "expected Reply_global_search"
+  in
+  let req =
+    Cmd.Get_global_search
+      {
+        scope = W.Filter_all;
+        query = "aurora";
+        limit_per_bucket = 8;
+        generation = 1;
+      }
+  in
+  let run body =
+    answer := Yojson.Safe.from_string body;
+    Cmd_executor.execute exec (Cmd.Http_get { epoch = Epoch.initial; req });
+    next_reply ()
+  in
+  (match
+     run
+       {|{"errors":[{"message":"search backend unavailable","extensions":{"code":"UNAVAILABLE"}}],"data":null}|}
+   with
+  | Error (Msg.Http_error { status = 503; _ } as err) ->
+      Alcotest.(check bool) "UNAVAILABLE maps to retryable HTTP 503" true
+        (Msg.http_error_retryable err)
+  | Ok _ | Error _ -> Alcotest.fail "expected HTTP 503 for UNAVAILABLE");
+  (match
+     run {|{"errors":[{"message":"denied","extensions":{"code":"FORBIDDEN"}}],"data":null}|}
+   with
+  | Error (Msg.Http_error { status = 403; _ } as err) ->
+      Alcotest.(check bool) "FORBIDDEN maps to non-retryable HTTP 403" false
+        (Msg.http_error_retryable err)
+  | Ok _ | Error _ -> Alcotest.fail "expected HTTP 403 for FORBIDDEN");
+  (match run {|{"errors":[{"message":"query must not be blank"}],"data":null}|} with
+  | Error (Msg.Http_error { status = 400; _ } as err) ->
+      Alcotest.(check bool) "validation error maps to non-retryable HTTP 400" false
+        (Msg.http_error_retryable err)
+  | Ok _ | Error _ -> Alcotest.fail "expected HTTP 400 for validation error");
+  (match run {|{"data":{"globalSearch":{"query":"aurora"}}}|} with
+  | Error (Msg.Decode_error _ as err) ->
+      Alcotest.(check bool) "malformed payload maps to non-retryable Decode_error" false
+        (Msg.http_error_retryable err)
+  | Ok _ | Error _ -> Alcotest.fail "expected Decode_error for malformed payload");
+  match
+    run
+      {|{"data":{"globalSearch":{"query":"aurora","limitPerBucket":8,"scopes":["FILES"],"totalHitCount":0,"buckets":[{"scope":"FILES","status":"UNSEARCHED","hitCount":0,"truncated":false,"searchedRootCount":0,"unsearchedSandboxCount":1,"hits":[]}],"degradedBuckets":[],"unsearchedSandboxes":[{"keeper":"vm-1","backend":"MICRO_VM","reason":"STOPPED_VM_NOT_BOOTED","message":"not booted"}]}}}|}
+  with
+  | Ok res ->
+      Alcotest.(check string) "query decoded" "aurora" res.W.query;
+      Alcotest.(check int) "unsearched sandbox preserved" 1
+        (List.length res.W.unsearched_sandboxes)
+  | Error err ->
+      Alcotest.fail ("expected Ok globalSearch: " ^ Msg.http_error_detail err)
 let test_artifact_list_respects_invalidation_during_read () =
   let module Wire_artifacts = Masc_tui_protocol.Wire_artifacts in
   let first, first_started = Eio.Promise.create () in
@@ -1492,6 +1553,14 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
       ("Get_sandboxes", Cmd.Get_sandboxes);
       ( "Get_workspace_search"
       , Cmd.Get_workspace_search { scope = ws_scope; query = "timeout"; generation = 1 } );
+      ( "Get_global_search"
+      , Cmd.Get_global_search
+          {
+            scope = Masc_tui_protocol.Wire_global_search.Filter_all;
+            query = "aurora";
+            limit_per_bucket = 8;
+            generation = 1;
+          } );
       ("Get_workspace_files", Cmd.Get_workspace_files { scope = ws_scope });
       ( "Get_workspace_file"
       , Cmd.Get_workspace_file { scope = ws_scope; path = "dune" } );
@@ -1980,6 +2049,8 @@ let suites =
             `Quick test_memory_journal_read_errors_are_retryable
       ; Alcotest.test_case "Lane Add-ons and declaration GraphQL error unions preserve HTTP retry policy"
             `Quick test_lane_addons_and_declaration_graphql_error_policy
+      ; Alcotest.test_case "Global search GraphQL errors preserve HTTP retryability"
+            `Quick test_global_search_graphql_error_retryability
       ; Alcotest.test_case "Artifact list keeps invalidations during an admitted GET"
             `Quick test_artifact_list_respects_invalidation_during_read
       ; Alcotest.test_case "queue drawer follows HTTP keysets across overlapping refreshes"

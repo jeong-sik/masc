@@ -344,6 +344,7 @@ type t = {
   personal_keepers : Personal_keepers_store.t;
   personal_memory : Personal_memory_store.t;
   palette : palette_state;
+  global_search : Global_search_store.t;
   inline_modal : inline_modal_state option;
   direct_attempt : direct_attempt option;
   image_inspector : image_inspector_state option;
@@ -556,6 +557,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     personal_keepers = Personal_keepers_store.empty;
     personal_memory = Personal_memory_store.empty;
     palette = { mode = Palette_commands; query = ""; selected = 0 };
+    global_search = Global_search_store.empty;
     inline_modal = None;
     direct_attempt = None;
     image_inspector = None;

@@ -39,14 +39,7 @@ let press_on_machine_view ~now (m : Model.t) norm =
 
 let press_in_palette ~now (m : Model.t) norm =
   match Masc_tui_term.Text_cursor.edit_at_end_of_key norm with
-  | Some edit ->
-      let query = edit m.palette.query in
-      ( {
-          m with
-          palette = { m.palette with query; selected = 0 };
-          nav = { m.nav with palette_scroll_offset = 0 };
-        }
-      , [] )
+  | Some edit -> (Palette_search.edit_query ~now edit m, [])
   | None -> Update_key_dispatch.run ~now m norm
 
 let press_in_incidents ~now (m : Model.t) norm =

@@ -730,6 +730,7 @@ function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTM
   const isAdmin = canAccessAdmin(session)
   const [query, setQuery] = useState('')
   const [chipScope, setChipScope] = useState<PaletteScope>('all')
+  const [sandboxesExpanded, setSandboxesExpanded] = useState(false)
   const [mruIds, setMruIds] = useState<readonly string[]>(() => readPaletteMru())
   const [selection, setSelection] = useState<{
     readonly scopeKey: string
@@ -1184,27 +1185,54 @@ function CommandPaletteDialog({ dialogRef }: { readonly dialogRef: RefObject<HTM
         `}
 
         ${hasTerm && isMember && globalSearch.unsearchedSandboxes.length > 0 && html`
-          <div className="ap-cmdk-notice-bar is-unsearched" role="status" data-testid="cmdk-unsearched-sandboxes">
+          <div
+            className="ap-cmdk-notice-bar is-unsearched"
+            role="status"
+            data-testid="cmdk-unsearched-sandboxes"
+            data-expanded=${sandboxesExpanded ? 'true' : 'false'}
+          >
             <div className="ap-cmdk-notice-head">
               <span className="ap-cmdk-notice-badge">찾아보지 않음</span>
               <span className="ap-cmdk-notice-summary">
                 샌드박스 ${globalSearch.unsearchedSandboxes.length}곳은 찾아보지 않았습니다
               </span>
+              <button
+                type="button"
+                className="ap-cmdk-notice-toggle"
+                data-testid="cmdk-unsearched-toggle"
+                aria-expanded=${sandboxesExpanded}
+                aria-controls="ap-cmdk-unsearched-list"
+                onMouseDown=${(event: ReactMouseEvent) => {
+                  if (event.button === 0) event.preventDefault()
+                }}
+                onClick=${() => {
+                  setSandboxesExpanded((v) => !v)
+                  inputRef.current?.focus()
+                }}
+              >
+                ${sandboxesExpanded ? '목록 접기' : '목록 보기'}
+              </button>
             </div>
-            <div className="ap-cmdk-notice-list">
-              ${globalSearch.unsearchedSandboxes.map((sb) => html`
-                <span
-                  key=${sb.key}
-                  className="ap-cmdk-notice-chip"
-                  data-unsearched-keeper=${sb.keeper}
-                  data-unsearched-reason=${sb.reason}
-                  title=${sb.message}
-                >
-                  <span className="ap-cmdk-notice-keeper">${sb.keeper}</span>
-                  <span>(${sb.backendLabel} · ${sb.reasonLabel})</span>
-                </span>
-              `)}
-            </div>
+            ${sandboxesExpanded && html`
+              <div
+                id="ap-cmdk-unsearched-list"
+                className="ap-cmdk-notice-list is-scrollable"
+                data-testid="cmdk-unsearched-list"
+              >
+                ${globalSearch.unsearchedSandboxes.map((sb) => html`
+                  <span
+                    key=${sb.key}
+                    className="ap-cmdk-notice-chip"
+                    data-unsearched-keeper=${sb.keeper}
+                    data-unsearched-reason=${sb.reason}
+                    title=${sb.message}
+                  >
+                    <span className="ap-cmdk-notice-keeper">${sb.keeper}</span>
+                    <span>(${sb.backendLabel} · ${sb.reasonLabel})</span>
+                  </span>
+                `)}
+              </div>
+            `}
           </div>
         `}
 

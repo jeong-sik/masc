@@ -177,9 +177,12 @@
 }
 
 .ap-cmdk-notice-bar {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: min(176px, 26dvh);
+  overflow: hidden;
   padding: var(--sp-2) var(--sp-4);
   border-bottom: 1px solid var(--warn-border);
   background: var(--warn-soft);
@@ -192,6 +195,7 @@
 }
 
 .ap-cmdk-notice-head {
+  flex: none;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -217,15 +221,50 @@
 }
 
 .ap-cmdk-notice-summary {
+  flex: 1 1 auto;
   min-width: 0;
   font-weight: 500;
   overflow-wrap: anywhere;
+}
+
+.ap-cmdk-notice-toggle {
+  flex: none;
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warn-border);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-family: var(--ui-font-family, var(--font-sans));
+  font-size: var(--fs-11);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ap-cmdk-notice-toggle:hover {
+  background: var(--bg-3);
 }
 
 .ap-cmdk-notice-list {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.ap-cmdk-notice-bar:not(.is-unsearched) .ap-cmdk-notice-list {
+  max-height: min(64px, 11dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ap-cmdk-notice-list.is-scrollable {
+  max-height: min(116px, 18dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
 }
 
 .ap-cmdk-notice-chip {
@@ -288,6 +327,7 @@
 
 .ap-cmdk-list {
   flex: 1 1 auto;
+  min-height: min(160px, 28dvh);
   overflow-y: auto;
   overscroll-behavior: contain;
   contain: layout style;
@@ -486,6 +526,18 @@
   }
   .ap-cmdk-notice-bar {
     padding: var(--sp-2) var(--sp-3);
+    max-height: min(156px, 24dvh);
+  }
+  .ap-cmdk-notice-toggle {
+    min-height: 32px;
+    padding-inline: 10px;
+    touch-action: manipulation;
+  }
+  .ap-cmdk-notice-list.is-scrollable {
+    max-height: min(96px, 15dvh);
+  }
+  .ap-cmdk-list {
+    min-height: min(140px, 24dvh);
   }
   .ap-cmdk-scope-chip {
     flex: none;
@@ -548,6 +600,7 @@
 
 :root[data-contrast="high"] .ap-cmdk-notice-bar,
 :root[data-contrast="high"] .ap-cmdk-notice-badge,
+:root[data-contrast="high"] .ap-cmdk-notice-toggle,
 :root[data-contrast="high"] .ap-cmdk-notice-chip {
   border-color: var(--warn-fg);
 }
@@ -569,6 +622,7 @@
 
   :root:not([data-contrast="normal"]) .ap-cmdk-notice-bar,
   :root:not([data-contrast="normal"]) .ap-cmdk-notice-badge,
+  :root:not([data-contrast="normal"]) .ap-cmdk-notice-toggle,
   :root:not([data-contrast="normal"]) .ap-cmdk-notice-chip {
     border-color: var(--warn-fg);
   }
@@ -595,6 +649,7 @@
 
   .ap-cmdk-notice-bar,
   .ap-cmdk-notice-badge,
+  .ap-cmdk-notice-toggle,
   .ap-cmdk-notice-chip {
     border-color: CanvasText;
   }

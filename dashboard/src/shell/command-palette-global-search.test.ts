@@ -635,12 +635,22 @@ describe('CommandPalette Query.globalSearch integration', () => {
 
     const unsearchedBanner = container.querySelector('[data-testid="cmdk-unsearched-sandboxes"]')!
     expect(unsearchedBanner.textContent).toContain('찾아보지 않음')
-    expect(unsearchedBanner.textContent).toContain('sangsu')
-    expect(unsearchedBanner.textContent).toContain('microVM')
-    expect(unsearchedBanner.textContent).toContain('꺼진 VM은 켜지 않음')
-    expect(unsearchedBanner.textContent).toContain('dreamer')
-    expect(unsearchedBanner.textContent).toContain('Docker')
-    expect(unsearchedBanner.textContent).toContain('호스트 체크아웃만 검색')
+    expect(unsearchedBanner.textContent).toContain('샌드박스 2곳은 찾아보지 않았습니다')
+    // Collapsed by default: zero per-keeper chip flood until user expands
+    expect(unsearchedBanner.querySelectorAll('[data-unsearched-keeper]')).toHaveLength(0)
+
+    const toggle = container.querySelector<HTMLButtonElement>('[data-testid="cmdk-unsearched-toggle"]')!
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const expandedList = container.querySelector('[data-testid="cmdk-unsearched-list"]')!
+    expect(expandedList.classList.contains('is-scrollable')).toBe(true)
+    expect(expandedList.textContent).toContain('sangsu')
+    expect(expandedList.textContent).toContain('microVM')
+    expect(expandedList.textContent).toContain('꺼진 VM은 켜지 않음')
+    expect(expandedList.textContent).toContain('dreamer')
+    expect(expandedList.textContent).toContain('Docker')
+    expect(expandedList.textContent).toContain('호스트 체크아웃만 검색')
 
     const degradedBanner = container.querySelector('[data-testid="cmdk-degraded-buckets"]')!
     expect(degradedBanner.textContent).toContain('파일 수 상한 도달')
@@ -886,5 +896,108 @@ describe('CommandPalette Query.globalSearch integration', () => {
     })
     expect(container.querySelector('[data-command-id="file:repo-masc:leaked/after-epoch.ml:1"]')).toBeNull()
     expect(GLOBAL_SEARCH_DEBOUNCE_MS).toBeGreaterThan(0)
+  })
+
+  it('keeps large unsearchedSandbox rosters (67 Keepers) collapsed into a single summary bar until toggled and resets on reopen', async () => {
+    const manySandboxes = Array.from({ length: 67 }, (_, idx) => ({
+      keeper: `keeper-${String(idx + 1).padStart(2, '0')}`,
+      backend: (idx % 2 === 0 ? 'MICRO_VM' : 'DOCKER') as 'MICRO_VM' | 'DOCKER',
+      reason: (idx % 2 === 0 ? 'STOPPED_VM_NOT_BOOTED' : 'HOST_ONLY_MODE') as 'STOPPED_VM_NOT_BOOTED' | 'HOST_ONLY_MODE',
+      message: idx % 2 === 0 ? 'stopped microVM not booted' : 'host-only mode',
+    }))
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const { operationName } = parseGraphqlRequest(input, init)
+      if (operationName === 'GlobalSearchRelayQuery') {
+        return Response.json({
+          data: {
+            globalSearch: emptyGlobalSearchPayload({
+              query: 'router',
+              scopes: ['FILES'],
+              totalHitCount: 1,
+              buckets: [{
+                scope: 'FILES',
+                status: 'OK',
+                hitCount: 1,
+                truncated: false,
+                searchedRootCount: 1,
+                unsearchedSandboxCount: 67,
+                hits: [{
+                  __typename: 'GlobalSearchFileHit',
+                  repositoryId: 'repo-masc',
+                  repositoryName: 'masc',
+                  path: 'dashboard/src/routes/router.ts',
+                  matchedLine: 14,
+                  snippet: 'export function resolveRoute',
+                  matchKind: 'CONTENT',
+                }],
+              }],
+              degradedBuckets: [{
+                scope: 'FILES',
+                reason: 'SANDBOX_UNSEARCHED',
+                message: '67 sandbox(es) were not searched',
+              }],
+              unsearchedSandboxes: manySandboxes,
+            }),
+          },
+        })
+      }
+      return emptyNonGlobalGraphqlResponse(operationName)
+    }))
+
+    commandPaletteOpen.value = true
+    const { container } = render(h(CommandPalette, {}))
+    const input = container.querySelector<HTMLInputElement>('.ap-cmdk-input')!
+
+    await act(async () => {
+      fireEvent.input(input, { target: { value: ':file router' } })
+    })
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="cmdk-unsearched-sandboxes"]')).not.toBeNull()
+      expect(container.querySelector('[data-command-id="file:repo-masc:dashboard/src/routes/router.ts:14"]')).not.toBeNull()
+    })
+
+    // Default collapsed: 1 compact summary line, 0 per-keeper chips mounted
+    const banner = container.querySelector('[data-testid="cmdk-unsearched-sandboxes"]')!
+    expect(banner.getAttribute('data-expanded')).toBe('false')
+    expect(banner.textContent).toContain('찾아보지 않음')
+    expect(banner.textContent).toContain('샌드박스 67곳은 찾아보지 않았습니다')
+    expect(banner.querySelectorAll('[data-unsearched-keeper]')).toHaveLength(0)
+    expect(container.querySelector('[data-testid="cmdk-unsearched-list"]')).toBeNull()
+
+    // Expanding shows all 67 keepers inside a bounded scrollable container with per-keeper reasons
+    const toggle = container.querySelector<HTMLButtonElement>('[data-testid="cmdk-unsearched-toggle"]')!
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(banner.getAttribute('data-expanded')).toBe('true')
+    const list = container.querySelector('[data-testid="cmdk-unsearched-list"]')!
+    expect(list.classList.contains('is-scrollable')).toBe(true)
+    expect(list.querySelectorAll('[data-unsearched-keeper]')).toHaveLength(67)
+    expect(list.textContent).toContain('keeper-01')
+    expect(list.textContent).toContain('keeper-67')
+    expect(list.textContent).toContain('꺼진 VM은 켜지 않음')
+    expect(list.textContent).toContain('호스트 체크아웃만 검색')
+
+    // Collapsing hides per-keeper chips again
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('[data-testid="cmdk-unsearched-list"]')).toBeNull()
+
+    // Re-expand, close palette, reopen -> toggle state resets cleanly to collapsed
+    fireEvent.click(toggle)
+    expect(container.querySelector('[data-testid="cmdk-unsearched-list"]')).not.toBeNull()
+    await act(async () => { commandPaletteOpen.value = false })
+    await act(async () => { commandPaletteOpen.value = true })
+    const input2 = container.querySelector<HTMLInputElement>('.ap-cmdk-input')!
+    await act(async () => {
+      fireEvent.input(input2, { target: { value: ':file router' } })
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="cmdk-unsearched-sandboxes"]')).not.toBeNull()
+    })
+    expect(container.querySelector('[data-testid="cmdk-unsearched-toggle"]')?.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('[data-testid="cmdk-unsearched-list"]')).toBeNull()
   })
 })

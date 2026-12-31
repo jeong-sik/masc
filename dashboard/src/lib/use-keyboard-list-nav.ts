@@ -28,7 +28,7 @@ import {
   isUnmodifiedKeyDown,
   type KeyEvent,
 } from './keyboard'
-import { hasOpenModalDialog } from './list-keyboard-shortcuts'
+import { useShortcutHandler } from '../core/shortcut-dispatcher'
 
 export interface UseKeyboardListNavOptions<T> {
   readonly items: readonly T[]
@@ -196,17 +196,20 @@ export function useKeyboardListNav<T>(options: UseKeyboardListNavOptions<T>): Us
     }
   }, [activeIndex, allowArrowsInEditable, disabled, items, onActivate, onDismiss, setActiveIndex, wrap])
 
-  useEffect(() => {
-    if (!listenOnWindow || disabled) return
-    const listener = (event: KeyboardEvent) => {
-      if (hasOpenModalDialog()) {
-        return
-      }
+  useShortcutHandler(
+    'workspace',
+    (event) => {
       handleKeyEvent(event)
-    }
-    window.addEventListener('keydown', listener)
-    return () => window.removeEventListener('keydown', listener)
-  }, [disabled, handleKeyEvent, listenOnWindow])
+      return event.defaultPrevented
+    },
+    {
+      id: 'keyboard-list-nav',
+      enabled: listenOnWindow && !disabled,
+      allowInEditable: (event) =>
+        event.key === 'Escape'
+        || (allowArrowsInEditable && isUnmodifiedKeyDown(event) && (event.key === 'ArrowDown' || event.key === 'ArrowUp')),
+    },
+  )
 
   const onKeyDown = useCallback((event: ReactKeyboardEvent) => {
     handleKeyEvent(event)

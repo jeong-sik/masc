@@ -18,8 +18,8 @@
 import { html } from '../../lib/html'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { canRestoreFocus } from '../../lib/focus-scope'
-import { isDismissEscape, isEditableTarget, isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
-import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
+import { isDismissEscape, preventRepeatedEnter } from '../../lib/keyboard'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
   useCallback,
@@ -1459,41 +1459,39 @@ export function InboxTab(props: WorkspaceViewProps) {
       ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-answer-locked" role="status">${decisionLockedReason(selectedEntry, session)}</div>`
       : null
 
-  useEffect(() => {
-    if (filter === 'audit') return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isImeComposing(event)) return
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
-      if (isEditableTarget(event.target)) return
-      if (hasOpenModalDialog()) return
-      if (filteredEntries.length === 0) return
+  useShortcutHandler(
+    'workspace',
+    (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false
+      if (filteredEntries.length === 0) return false
 
       const inList = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
       if (event.code === 'KeyJ' || (!inList && event.key === 'ArrowDown')) {
         event.preventDefault()
         step(1)
-        return
+        return true
       }
       if (event.code === 'KeyK' || (!inList && event.key === 'ArrowUp')) {
         event.preventDefault()
         step(-1)
-        return
+        return true
       }
       if (event.key === 'Home') {
         event.preventDefault()
         const first = filteredEntries[0]
         if (first) pick(first)
-        return
+        return true
       }
       if (event.key === 'End') {
         event.preventDefault()
         const last = filteredEntries[filteredEntries.length - 1]
         if (last) pick(last)
+        return true
       }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  })
+      return false
+    },
+    { id: 'work:inbox-nav', enabled: filter !== 'audit' },
+  )
 
   const approvalRules = gate?.approvalRules
   useLayoutEffect(() => {

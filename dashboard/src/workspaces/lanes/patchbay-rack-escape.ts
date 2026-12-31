@@ -1,8 +1,7 @@
 /** What Escape puts away on the rack, one thing a press. */
 
-import { useEffect } from 'react'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { isDismissEscape } from '../../lib/keyboard'
-import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import type { CableFocus } from './patchbay-cable-focus'
 import type { PresetSheetState } from './patchbay-preset-apply'
 import type { RackDraft } from './patchbay-rack-draft'
@@ -38,63 +37,40 @@ export function useRackEscape(input: RackEscapeInput): void {
   const renaming = input.forms.rename !== null
   const namingPatch = input.forms.newPatch !== null
   const namingGroup = input.forms.newGroup !== null
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
+  useShortcutHandler(
+    sheetOpened ? 'modal' : 'workspace',
+    (event) => {
       // A key something nearer the reader already handled, such as the module card's Esc, is not the rack's.
-      if (!isDismissEscape(event) || yields) return
+      if (!isDismissEscape(event) || yields) return false
       if (sheetOpened) {
         // Keep Escape in this layer while the save is pending, including
         // the browser's default cancel action on a held key.
         event.preventDefault()
         if (!event.repeat) closeSheet()
-        return
+        return true
       }
       // An open dialog still owns Escape if its focused control is removed
       // or disabled and the key lands on document.body. The preset dialog
       // above is the only one whose close action belongs to the rack.
-      if (event.repeat || hasOpenModalDialog()) return
+      if (event.repeat) return false
       if (event.target instanceof Element && event.target.getAttribute('aria-controls') === keeperCardId) {
         event.preventDefault()
         closeKeeperCard()
-      } else if (armedOutJack !== null) dropCable()
-      else if (confirmsDelete) dropDelete()
-      else if (keeperCardOpen) closeKeeperCard()
-      else if (selectedCableId !== null || pinnedFlowId !== null) dismissCableSettings()
-      else if (renaming) closeRename()
-      else if (namingPatch) setNewPatch(null)
-      else if (namingGroup) closeNewGroup()
-      else if (walkFormOpen) closeWalk()
-      else if (practising) return
-      else if (leaveSandbox !== null) leaveSandbox()
-      else if (fullscreen) closeFullscreen()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [
-    yields,
-    sheetOpened,
-    closeSheet,
-    keeperCardId,
-    keeperCardOpen,
-    closeKeeperCard,
-    armedOutJack,
-    dropCable,
-    confirmsDelete,
-    dropDelete,
-    selectedCableId,
-    pinnedFlowId,
-    dismissCableSettings,
-    renaming,
-    closeRename,
-    namingPatch,
-    setNewPatch,
-    namingGroup,
-    closeNewGroup,
-    walkFormOpen,
-    closeWalk,
-    practising,
-    leaveSandbox,
-    fullscreen,
-    closeFullscreen,
-  ])
+        return true
+      }
+      if (armedOutJack !== null) { dropCable(); return true }
+      if (confirmsDelete) { dropDelete(); return true }
+      if (keeperCardOpen) { closeKeeperCard(); return true }
+      if (selectedCableId !== null || pinnedFlowId !== null) { dismissCableSettings(); return true }
+      if (renaming) { closeRename(); return true }
+      if (namingPatch) { setNewPatch(null); return true }
+      if (namingGroup) { closeNewGroup(); return true }
+      if (walkFormOpen) { closeWalk(); return true }
+      if (practising) return false
+      if (leaveSandbox !== null) { leaveSandbox(); return true }
+      if (fullscreen) { closeFullscreen(); return true }
+      return false
+    },
+    { id: 'lanes:patchbay-rack-escape', allowInEditable: true },
+  )
 }

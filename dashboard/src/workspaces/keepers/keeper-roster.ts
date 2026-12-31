@@ -23,6 +23,7 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { useToggleToolbar } from '../../components/primitives/use-manual-tabs'
 import { VirtualList, type VirtualListHandle } from '../../components/primitives/virtual-list'
 import { authSession, canAccessAdmin } from '../../core/auth'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { NO_MODEL_SETTINGS } from '../../api/keeper-diagnostics'
 import { useLateRead } from '../../core/late-read'
 import { RETAINED_VALUE_NOTE, type Observed } from '../../core/resource-cache'
@@ -190,21 +191,21 @@ export function KeeperRoster(props: KeeperRosterProps) {
     ? groupedLines(visible, isSearching ? NONE_CLOSED : closed, selectedKeeper)
     : visible.map((keeper) => keeperLine(keeper)), [visible, mode, mobile, isSearching, closed, selectedKeeper])
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    const onKeyDown = (event: KeyboardEvent) => {
+  useShortcutHandler(
+    'workspace',
+    (event) => {
       const action = listNavDelta(event, {
         arrows: 'outside-vlist', homeEnd: 'always', extraContainerSelector: '[role="toolbar"]',
       })
-      if (action === null || action === 'enter') return
+      if (action === null || action === 'enter') return false
       const rows = lines.flatMap((line, at) => line.kind === 'keeper' ? [{ name: line.key, at }] : [])
-      if (rows.length === 0) return
-      if (collapsed === true) return
+      if (rows.length === 0) return false
+      if (collapsed === true) return false
       const root = rosterRef.current
-      if (!root) return
-      if (root.closest('[data-roster-collapsed="true"]') !== null) return
-      if (typeof window.getComputedStyle === 'function' && window.getComputedStyle(root).display === 'none') return
-      if (isMobileViewport.peek() && root.closest('[data-keeper-pane="detail"]') !== null) return
+      if (!root) return false
+      if (root.closest('[data-roster-collapsed="true"]') !== null) return false
+      if (typeof window.getComputedStyle === 'function' && window.getComputedStyle(root).display === 'none') return false
+      if (isMobileViewport.peek() && root.closest('[data-keeper-pane="detail"]') !== null) return false
       event.preventDefault()
       const last = rows.length - 1
       const focusedName = props.splitWallActive && document.activeElement instanceof HTMLElement
@@ -218,10 +219,10 @@ export function KeeperRoster(props: KeeperRosterProps) {
         rosterListRef.current?.scrollToIndex(next.at)
         rosterListRef.current?.focusIndex(next.at)
       }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [lines, selectedKeeper, onSelectKeeper, collapsed, props.splitWallActive])
+      return true
+    },
+    { id: 'keepers:roster-nav' },
+  )
 
   // Keys choose as they go through the list. A pointer chooses with its click, and a line can be dragged without that.
   // While Split Wall is open, keyboard focus traversal (Tab / j / k / arrows) never closes Split Wall;

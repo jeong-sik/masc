@@ -20,6 +20,7 @@ import { NAV_ACCESS_COPY, currentUiLang, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { focusNavigationControl, isDismissEscape } from '../../lib/keyboard'
 import { listNavDelta } from '../../lib/list-keyboard-shortcuts'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
   type ReactNode,
@@ -344,25 +345,25 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   )
 
   const entityId = props.entityId
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    const onKeyDown = (event: KeyboardEvent) => {
+  useShortcutHandler(
+    'workspace',
+    (event) => {
       const inRosterList = event.target instanceof Element && Boolean(event.target.closest('.kp-roster-list'))
       const action = listNavDelta(event, {
         arrows: inRosterList ? 'never' : 'always', homeEnd: 'always', extraContainerSelector: '[role="toolbar"]',
       })
-      if (action === null || action === 'enter') return
-      if (filteredKeepers.length === 0) return
+      if (action === null || action === 'enter') return false
+      if (filteredKeepers.length === 0) return false
       const root = rosterRef.current
-      if (!root) return
-      if (typeof window.getComputedStyle === 'function' && window.getComputedStyle(root).display === 'none') return
-      if (isMobileViewport.peek() && Boolean(entityId)) return
+      if (!root) return false
+      if (typeof window.getComputedStyle === 'function' && window.getComputedStyle(root).display === 'none') return false
+      if (isMobileViewport.peek() && Boolean(entityId)) return false
       const lastIdx = filteredKeepers.length - 1
       const currentIdx = activeKeeper ? filteredKeepers.findIndex((k) => k.keeper_id === activeKeeper.keeper_id) : -1
       const next = filteredKeepers[action === 'home' ? 0
         : action === 'end' ? lastIdx
           : Math.max(0, Math.min(lastIdx, currentIdx + action))]
-      if (!next) return
+      if (!next) return false
       event.preventDefault()
       handleSelectKeeper(next.keeper_id)
       for (const btn of root.querySelectorAll<HTMLElement>('[data-keeper]')) {
@@ -371,10 +372,10 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
           break
         }
       }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [filteredKeepers, activeKeeper, entityId, handleSelectKeeper])
+      return true
+    },
+    { id: 'keepers:personal-roster-nav' },
+  )
 
   const handleSelectTab = useCallback(
     (tab: KeeperEntityTab) => {
@@ -1065,21 +1066,27 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
   useEffect(() => {
     mountedRef.current = true
     queueMicrotask(() => inputRef.current?.focus())
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        onCloseRef.current()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
     return () => {
       mountedRef.current = false
       submitAbortRef.current?.abort('modal_unmount')
-      window.removeEventListener('keydown', onKeyDown)
     }
   }, [])
+
+  useShortcutHandler(
+    'modal',
+    (event) => {
+      if (event.key !== 'Escape') return false
+      event.preventDefault()
+      event.stopPropagation()
+      onCloseRef.current()
+      return true
+    },
+    {
+      id: 'keepers:create-personal-modal',
+      allowInEditable: true,
+      excludeModalElement: () => modalRef.current,
+    },
+  )
 
   const handleSubmit = async (event: SyntheticEvent) => {
     event.preventDefault()

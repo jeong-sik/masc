@@ -6,6 +6,7 @@ import {
 } from 'react'
 import './design-pinning.css'
 import { formatRelativeTime } from '../../lib/format-time'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { html } from '../../lib/html'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import type { MeasuredElement, Shot, Word } from './design-answers'
@@ -172,17 +173,17 @@ export function usePinning(board: Board, lot: Lot, frame: string, stage: Stand['
   }), [reading, editable, isByHand, carried, remember, hands, hand, own, pages, drawn])
 
   const pointing = pointed !== null
-  useEffect(() => {
-    if (!pointing) return
-    const close = (event: globalThis.KeyboardEvent) => {
-      if (!isDismissEscape(event)) return
+  useShortcutHandler(
+    'workspace',
+    (event) => {
+      if (!isDismissEscape(event)) return false
       event.preventDefault()
       event.stopPropagation()
       point(null)
-    }
-    window.addEventListener('keydown', close)
-    return () => window.removeEventListener('keydown', close)
-  }, [pointing, point])
+      return true
+    },
+    { id: 'design-board:pinning', enabled: pointing, allowInEditable: true },
+  )
 
   return {
     board, design, words, pointed, point, details, reveal, tool, bench, sight,

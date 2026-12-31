@@ -37,6 +37,7 @@ import {
   subscribeObserverResync,
 } from '../../core/observer'
 import { resourceCache, RETAINED_VALUE_NOTE, type FetchReason, type Observed } from '../../core/resource-cache'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { getRelayEnvironment } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
@@ -1287,24 +1288,24 @@ function WorkflowsTabBoard(props: {
 
   const effectiveNavKey = navItems.some((item) => item.key === activeNavKey) ? activeNavKey : null
 
-  useEffect(() => {
-    if (props.viewMode !== 'flows') return undefined
-    const onKeyDown = (event: KeyboardEvent) => {
+  useShortcutHandler(
+    'workspace',
+    (event) => {
       const action = listStepOrOpen(event)
-      if (action === null || navItems.length === 0) return
+      if (action === null || navItems.length === 0) return false
       const currentIdx = effectiveNavKey === null ? -1 : navItems.findIndex((item) => item.key === effectiveNavKey)
       if (action === 'enter') {
-        if (currentIdx < 0) return
+        if (currentIdx < 0) return false
         const active = navItems[currentIdx]
-        if (active === undefined) return
+        if (active === undefined) return false
         event.preventDefault()
         if (active.kind === 'keeper') onNavigate(keeperPath(active.name, 'chat'))
         else onOpenPatch(active.patchId)
-        return
+        return true
       }
       const nextIdx = nextNavIndex(currentIdx, navItems.length, action)
       const nextItem = navItems[nextIdx]
-      if (nextItem === undefined) return
+      if (nextItem === undefined) return false
       event.preventDefault()
       onActiveNavKeyChange(nextItem.key)
       const scope = rootRef.current
@@ -1317,10 +1318,10 @@ function WorkflowsTabBoard(props: {
           }
         }
       }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [props.viewMode, navItems, effectiveNavKey, onActiveNavKeyChange, onNavigate, onOpenPatch, rootRef])
+      return true
+    },
+    { id: 'lanes:workflows-nav', enabled: props.viewMode === 'flows' },
+  )
 
   // A load that ran to its end leaves the page caught up, unless the page
   // still draws a value it could not read again or is rendering a loading fallback.

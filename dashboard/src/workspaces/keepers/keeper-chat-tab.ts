@@ -27,8 +27,8 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { useVirtualList } from '../../components/primitives/virtual-list'
 import { useVirtualRowPins, VirtualRowPinProvider } from '../../components/primitives/virtual-row-pin'
 import { authSession, canAccessAdmin, currentSessionEpoch, sessionEpoch } from '../../core/auth'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { html } from '../../lib/html'
-import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
 import { pictureChoice, userPrefs } from '../../lib/user-prefs'
 import { useDisplayedPicture } from '../../lib/workspace-picture'
 import { currentRoute, navigate, routeAddress, type ResolvedRoute } from '../../routes/router'
@@ -410,23 +410,23 @@ function KeeperChatView(props: KeeperChatTabProps) {
     return currentRoute.subscribe(consumeDebugPanelQuery)
   }, [keeperName, toggleDebug])
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
-      if (hasOpenModalDialog()) return
+  useShortcutHandler(
+    'workspace',
+    (e) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key === '.') {
         e.preventDefault()
         toggleDebug()
-        return
+        return true
       }
       if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && (e.code === 'KeyT' || e.key.toLowerCase() === 't')) {
         e.preventDefault()
         updatePrefs((cur) => ({ ...cur, thinking: nextThinkingMode(cur.thinking) }))
+        return true
       }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [toggleDebug, updatePrefs])
+      return false
+    },
+    { id: 'keepers:chat-tab', allowInEditable: true },
+  )
 
   // The render window counts direct rows only. Autonomous turns join inside
   // its span, so up to 200 retained turns never push the conversation off screen.

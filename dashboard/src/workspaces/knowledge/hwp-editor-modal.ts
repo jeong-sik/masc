@@ -12,6 +12,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { tCommon } from '../../lib/copy'
 import {
   useCallback,
@@ -222,17 +223,21 @@ export function HwpEditorModal({
   useFocusScope({ containerRef: dialogRef, active: canEdit, initialFocus: 'container' })
 
   // Close on Escape (ignored while a save is in progress).
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (isDismissEscape(event)) {
-        event.preventDefault()
-        if (savingRef.current) return
-        onCloseRef.current()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  useShortcutHandler(
+    'modal',
+    (event) => {
+      if (!isDismissEscape(event)) return false
+      event.preventDefault()
+      if (!savingRef.current) onCloseRef.current()
+      return true
+    },
+    {
+      id: 'knowledge:hwp-editor-modal',
+      enabled: canEdit,
+      allowInEditable: true,
+      excludeModalElement: () => dialogRef.current,
+    },
+  )
 
   // Close automatically when sessionEpoch changes (account/workspace switch).
   useEffect(() => {

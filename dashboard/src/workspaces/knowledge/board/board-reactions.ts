@@ -8,7 +8,7 @@ import type { BoardReactions_entry$key } from '../../../__generated__/BoardReact
 import { currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import { html } from '../../../lib/html'
 import { isDismissEscape } from '../../../lib/keyboard'
-import { hasOpenModalDialog } from '../../../lib/list-keyboard-shortcuts'
+import { useShortcutHandler } from '../../../core/shortcut-dispatcher'
 import { useBoardWriteFeedback } from './board-entry-write'
 import {
   classifyBoardMutationError,
@@ -76,20 +76,24 @@ export function BoardReactions(props: { readonly entry: BoardReactions_entry$key
     const onPress = (event: MouseEvent) => {
       if (event.target instanceof Node && !bar.current?.contains(event.target)) setPicking(false)
     }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isDismissEscape(event) || hasOpenModalDialog()) return
+    document.addEventListener('mousedown', onPress)
+    return () => {
+      document.removeEventListener('mousedown', onPress)
+    }
+  }, [picking])
+
+  useShortcutHandler(
+    'workspace',
+    (event) => {
+      if (!isDismissEscape(event)) return false
       event.preventDefault()
       event.stopPropagation()
       setPicking(false)
       opener.current?.focus()
-    }
-    document.addEventListener('mousedown', onPress)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('mousedown', onPress)
-      document.removeEventListener('keydown', onKeyDown)
-    }
-  }, [picking])
+      return true
+    },
+    { id: 'knowledge:board-reactions', enabled: picking, allowInEditable: true },
+  )
 
   if (!reactions) return html`<div className="kn-reactions"><span className="dtable-absent">반응을 읽지 못했습니다.</span></div>`
 

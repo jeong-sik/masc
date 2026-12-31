@@ -46,7 +46,7 @@ import {
 } from '../core/observer'
 import { signOut, signingOut } from './sign-out'
 import { focusNavigationControl, isDismissEscape } from '../lib/keyboard'
-import { hasOpenModalDialog } from '../lib/list-keyboard-shortcuts'
+import { useShortcutHandler } from '../core/shortcut-dispatcher'
 import { NAV_ACCESS_COPY, NAV_L2_SEGMENT_COPY, NAV_SUBTAB_COPY, currentUiLang, resolveCopy } from '../lib/copy'
 import {
   KEEPER_NAV_GROUPS,
@@ -202,25 +202,24 @@ function AccountWorkspaceSwitcher(): ReactElement {
         setOpen(false)
       }
     }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-      if (event.key === 'Escape') {
-        if (hasOpenModalDialog()) {
-          return
-        }
-        event.preventDefault()
-        event.stopPropagation()
-        setOpen(false)
-        triggerRef.current?.focus?.()
-      }
-    }
     document.addEventListener('mousedown', onOutside)
-    document.addEventListener('keydown', onKey)
     return () => {
       document.removeEventListener('mousedown', onOutside)
-      document.removeEventListener('keydown', onKey)
     }
   }, [open])
+
+  useShortcutHandler(
+    'workspace',
+    (event) => {
+      if (event.key !== 'Escape') return false
+      event.preventDefault()
+      event.stopPropagation()
+      setOpen(false)
+      triggerRef.current?.focus?.()
+      return true
+    },
+    { id: 'top-bar:account-switcher', enabled: open, allowInEditable: true },
+  )
 
   const handleSignOut = () => signOut(epoch, () => {
     setOpen(false)
@@ -421,24 +420,23 @@ function ProvenancePill({ besideRef }: { readonly besideRef: RefObject<HTMLButto
         connectionPanelOpen.value = false
       }
     }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-      if (event.key === 'Escape') {
-        if (hasOpenModalDialog()) {
-          return
-        }
-        event.preventDefault()
-        event.stopPropagation()
-        onEscape()
-      }
-    }
     document.addEventListener('mousedown', onOutside)
-    document.addEventListener('keydown', onKey)
     return () => {
       document.removeEventListener('mousedown', onOutside)
-      document.removeEventListener('keydown', onKey)
     }
   }, [open])
+
+  useShortcutHandler(
+    'workspace',
+    (event) => {
+      if (event.key !== 'Escape') return false
+      event.preventDefault()
+      event.stopPropagation()
+      onEscape()
+      return true
+    },
+    { id: 'top-bar:connection-panel', enabled: open, allowInEditable: true },
+  )
 
   if (quiet && !open) return null
 

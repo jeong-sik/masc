@@ -1,9 +1,10 @@
 /** The panel in which a person gives an element of a draft another place, size and look, and the row that makes a new draft
  *  of all that they changed. */
 
-import { useEffect, useEffectEvent, useState, type ChangeEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useState, type ChangeEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { html } from '../../lib/html'
-import { isAtMostShifted, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isAtMostShifted, isEditableTarget } from '../../lib/keyboard'
 import type { MeasuredElement } from './design-answers'
 import type { Bench, Grasp, Hands } from './design-by-hand'
 import { countOf, MOST_PX, rowOf, sayChanges, sayScreens, STILL, type Extent, type Pads } from './design-by-hand-changes'
@@ -296,24 +297,28 @@ function ByHandBar({ pinning, draft, onKept }: { pinning: Pinning; draft: number
 /** A row for each draft on display that was changed. The usual keys take back the last step, or do it again. */
 export function ByHandBars({ pinning, drafts, onKept }: { pinning: Pinning; drafts: readonly number[]; onKept: Kept }) {
   const { pointed, bench } = pinning
-  const turn = useEffectEvent((way: 'undo' | 'redo') => {
+  const turn = (way: 'undo' | 'redo') => {
     // First where the person is at work, and then in the draft that this page is about, which is the last one.
     const order = [...(pointed?.kind === 'place' ? [pointed.place.draft] : []), ...[...drafts].reverse()]
     const can = way === 'undo' ? 'canUndo' : 'canRedo'
     const hand = order.flatMap(draft => bench(draft)?.hand ?? []).find(one => one[can].peek())
     hand?.[way]()
     return hand !== undefined
-  })
-  useEffect(() => {
-    const key = (event: globalThis.KeyboardEvent) => {
+  }
+  useShortcutHandler(
+    'workspace',
+    (event) => {
       const { target } = event
-      if (event.code !== 'KeyZ' || !(event.metaKey || event.ctrlKey) || event.altKey || event.defaultPrevented || isImeComposing(event)) return
+      if (event.code !== 'KeyZ' || !(event.metaKey || event.ctrlKey) || event.altKey) return false
       // Words that somebody writes have their own way back.
-      if (isEditableTarget(target) && !(target instanceof Element && target.closest('.db-by-hand'))) return
-      if (turn(event.shiftKey ? 'redo' : 'undo')) event.preventDefault()
-    }
-    window.addEventListener('keydown', key)
-    return () => window.removeEventListener('keydown', key)
-  }, [])
+      if (isEditableTarget(target) && !(target instanceof Element && target.closest('.db-by-hand'))) return false
+      if (turn(event.shiftKey ? 'redo' : 'undo')) {
+        event.preventDefault()
+        return true
+      }
+      return false
+    },
+    { id: 'design-board:by-hand-undo', allowInEditable: true },
+  )
   return html`${drafts.map(draft => html`<${ByHandBar} key=${draft} pinning=${pinning} draft=${draft} onKept=${onKept} />`)}`
 }

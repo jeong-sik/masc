@@ -12,7 +12,7 @@ import { type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffec
 import { deepestActiveElement } from '../../lib/focus-scope'
 import { useFocusScope } from '../../lib/use-focus-scope'
 import { isEditableTarget } from '../../lib/keyboard'
-import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { isMobileViewport } from '../../shell/shell-state'
 import { SplitHandle, useSplitSize } from './split-handle'
 
@@ -118,30 +118,35 @@ export function QuickPeekDrawer(props: QuickPeekDrawerProps) {
 
     closeBtnRef.current?.focus?.()
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+    return () => {
+      previousFocusRef.current?.focus?.()
+    }
+  }, [props.open])
+
+  useShortcutHandler(
+    isOverlay ? 'modal' : 'workspace',
+    (event) => {
       if (event.key === 'Escape') {
-        if (hasOpenModalDialog(undefined, { excluding: drawerRef.current })) return
         event.preventDefault()
         event.stopPropagation()
         onCloseRef.current()
-        return
+        return true
       }
       if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'z') {
-        if (isEditableTarget(event.target)) {
-          return
-        }
-        if (hasOpenModalDialog(undefined, { excluding: drawerRef.current })) return
+        if (isEditableTarget(event.target)) return false
         event.preventDefault()
         toggleWide()
+        return true
       }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      previousFocusRef.current?.focus?.()
-    }
-  }, [props.open, toggleWide])
+      return false
+    },
+    {
+      id: 'quick-peek-drawer',
+      enabled: props.open,
+      allowInEditable: (event) => event.key === 'Escape',
+      excludeModalElement: isOverlay ? () => drawerRef.current : undefined,
+    },
+  )
 
   if (!props.open) return null
 

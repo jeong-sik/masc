@@ -19,7 +19,8 @@ import {
 import { useFocusScope } from '../lib/use-focus-scope'
 import { useBackdropPress } from '../lib/backdrop-press'
 import { currentUiLang, resolveCopy } from '../lib/copy'
-import { isDismissEscape, isEditableTarget, isImeComposing } from '../lib/keyboard'
+import { isDismissEscape, isEditableTarget } from '../lib/keyboard'
+import { useShortcutHandler } from '../core/shortcut-dispatcher'
 import { useKeyboardListNav } from '../lib/use-keyboard-list-nav'
 import type { WorkspaceId } from '../workspaces/types'
 import { ShellIcon } from './icons'
@@ -62,26 +63,31 @@ export function ShortcutHelpModal({ workspace, subroute }: ShortcutHelpModalProp
     queueMicrotask(() => inputRef.current?.focus())
   }, [open])
 
-  useEffect(() => {
-    if (!open) return
-    const onWindowKeyDown = (event: KeyboardEvent) => {
+  useShortcutHandler(
+    'modal',
+    (event) => {
       if (isDismissEscape(event)) {
         event.preventDefault()
         event.stopPropagation()
         closeShortcutHelp()
-        return
+        return true
       }
-      if (event.defaultPrevented || isImeComposing(event)) return
-      if (event.ctrlKey || event.metaKey || event.altKey) return
+      if (event.ctrlKey || event.metaKey || event.altKey) return false
       if (!isEditableTarget(event.target) && (event.key === '?' || (event.code === 'Slash' && event.shiftKey))) {
         event.preventDefault()
         event.stopPropagation()
         closeShortcutHelp()
+        return true
       }
-    }
-    window.addEventListener('keydown', onWindowKeyDown, true)
-    return () => window.removeEventListener('keydown', onWindowKeyDown, true)
-  }, [open])
+      return false
+    },
+    {
+      id: 'shortcut-help-modal',
+      enabled: open,
+      allowInEditable: (event) => event.key === 'Escape',
+      excludeModalElement: () => dialogRef.current,
+    },
+  )
 
   const groups = useMemo(
     () => groupShortcutsForContext(workspace, lang, query, subroute),

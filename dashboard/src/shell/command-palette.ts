@@ -35,6 +35,7 @@ import {
   type AuthSession,
 } from '../core/auth'
 import { rereadMountedViews, startObserverStream } from '../core/observer'
+import { useShortcutHandler } from '../core/shortcut-dispatcher'
 import { apiGet } from '../core/transport'
 import { signOut } from './sign-out'
 import type {
@@ -659,6 +660,24 @@ export function CommandPalette(): ReactElement | null {
   const open = commandPaletteOpen.value
   const dialogRef = useRef<HTMLDivElement>(null)
 
+  // Dismiss open palette via priority modal layer (above workspace/global/terminal, IME-safe).
+  useShortcutHandler(
+    'modal',
+    (event) => {
+      if (!isDismissEscape(event)) return false
+      event.preventDefault()
+      event.stopPropagation()
+      closeCommandPalette()
+      return true
+    },
+    {
+      id: 'command-palette',
+      enabled: open,
+      allowInEditable: true,
+      excludeModalElement: () => dialogRef.current,
+    },
+  )
+
   // Enter can close the palette on keydown. The next repeat then targets
   // the restored button, so keep ownership of that key through keyup.
   useEffect(() => {
@@ -668,22 +687,17 @@ export function CommandPalette(): ReactElement | null {
       if (event.key === 'Enter') release()
     }
     const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter') return
       const dialog = dialogRef.current
-      if (event.key === 'Enter') {
-        const valid = !event.defaultPrevented && !isImeComposing(event)
-        if (!event.repeat) {
-          // A native button accepts Shift+Enter as well. Releasing Shift
-          // while still holding Enter must not change who owns that press.
-          heldEnter = valid && event.target instanceof Node && !!dialog?.contains(event.target)
-            && (event.target instanceof HTMLButtonElement || isUnmodifiedKeyDown(event))
-        } else if (heldEnter && valid) {
-          event.preventDefault()
-          event.stopPropagation()
-        }
-      } else if (dialog && isDismissEscape(event)) {
+      const valid = !event.defaultPrevented && !isImeComposing(event)
+      if (!event.repeat) {
+        // A native button accepts Shift+Enter as well. Releasing Shift
+        // while still holding Enter must not change who owns that press.
+        heldEnter = valid && event.target instanceof Node && !!dialog?.contains(event.target)
+          && (event.target instanceof HTMLButtonElement || isUnmodifiedKeyDown(event))
+      } else if (heldEnter && valid) {
         event.preventDefault()
         event.stopPropagation()
-        closeCommandPalette()
       }
     }
     window.addEventListener('keydown', onWindowKeyDown, true)

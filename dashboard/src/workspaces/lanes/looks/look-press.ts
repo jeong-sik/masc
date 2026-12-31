@@ -1,6 +1,7 @@
 /** Where the hand last was, and what it meant: a press on the look, one inside what hangs over it, or one elsewhere. */
 
 import { useEffect, useMemo, useRef, type RefObject } from 'react'
+import { registerShortcutLayer } from '../../../core/shortcut-dispatcher'
 import { isDismissEscape } from '../../../lib/keyboard'
 import type { Point } from './look-hang'
 
@@ -45,13 +46,21 @@ export function usePress({ frame, stage, over, isUp, close, onRelease }: {
       if (taken.current) { taken.current = false; return }
       if (latest.current.isUp() && over.current !== null && !event.composedPath().includes(over.current)) latest.current.close()
     }, { signal: end.signal })
-    window.addEventListener('keydown', (event) => {
-      if (!latest.current.isUp() || !isDismissEscape(event)) return
-      if (!(event.target instanceof Node) || (event.target !== document.body && !frame.current?.contains(event.target))) return
-      event.preventDefault()
-      latest.current.close()
-    }, { signal: end.signal })
-    return () => end.abort()
+    const disposeEscape = registerShortcutLayer(
+      'workspace',
+      (event) => {
+        if (!latest.current.isUp() || !isDismissEscape(event)) return false
+        if (!(event.target instanceof Node) || (event.target !== document.body && !frame.current?.contains(event.target))) return false
+        event.preventDefault()
+        latest.current.close()
+        return true
+      },
+      { id: 'lanes:look-press', allowInEditable: true },
+    )
+    return () => {
+      disposeEscape()
+      end.abort()
+    }
   }, [frame, stage, over])
 
   return useMemo(() => ({ at, take: () => { taken.current = true } }), [])

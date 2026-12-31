@@ -11,6 +11,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { isDismissEscape } from '../../lib/keyboard'
 import {
   type ComponentType,
@@ -1029,16 +1030,20 @@ export function DocumentPageViewerModal({
 
   useFocusScope({ containerRef: dialogRef, active: true, initialFocus: 'container' })
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (isDismissEscape(event)) {
-        event.preventDefault()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
+  useShortcutHandler(
+    'modal',
+    (event) => {
+      if (!isDismissEscape(event)) return false
+      event.preventDefault()
+      onClose()
+      return true
+    },
+    {
+      id: 'knowledge:document-page-viewer',
+      allowInEditable: true,
+      excludeModalElement: () => dialogRef.current,
+    },
+  )
 
   useEffect(() => {
     if (!canPreview) return undefined

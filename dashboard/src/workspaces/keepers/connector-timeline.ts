@@ -7,8 +7,8 @@ import {
 } from 'lucide-react'
 import { html } from '../../lib/html'
 import { NAV_ACCESS_COPY, resolveCopy } from '../../lib/copy'
-import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
-import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
+import { isDismissEscape } from '../../lib/keyboard'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import { turnNumber } from '../../lib/turn-ref'
 import type { ConnectorTimelineTarget } from '../../routes/paths'
 import { changeRecovery, serviceKey, type ConnectorChanges } from './connector-change-feed'
@@ -344,21 +344,25 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   useEffect(() => {
     if (!panel) return
     const outside = (e: Event) => { if (!bar.current?.contains(e.target as Node)) close() }
-    const escape = (e: KeyboardEvent) => {
-      if (!isDismissEscape(e)) return
-      e.preventDefault()
-      close()
-      returnTo.current?.focus()
-    }
-    document.addEventListener('keydown', escape)
     document.addEventListener('pointerdown', outside)
     document.addEventListener('focusin', outside)
     return () => {
-      document.removeEventListener('keydown', escape)
       document.removeEventListener('pointerdown', outside)
       document.removeEventListener('focusin', outside)
     }
   }, [panel])
+
+  useShortcutHandler(
+    'workspace',
+    (e) => {
+      if (!isDismissEscape(e)) return false
+      e.preventDefault()
+      close()
+      returnTo.current?.focus()
+      return true
+    },
+    { id: 'keepers:connector-timeline-filter', enabled: Boolean(panel), allowInEditable: true },
+  )
   useLayoutEffect(() => {
     const root = start.current
     const controls = bar.current
@@ -575,17 +579,16 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   useLayoutEffect(() => {
     if (cursorRow !== null) revealCursor(start.current)
   }, [cursorRow, mode, scale])
-  useLayoutEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isImeComposing(event)) return
-      if (isEditableTarget(event.target) || isInteractiveControl(event.target)) return
-      if (hasOpenModalDialog()) return
+  useShortcutHandler(
+    'workspace',
+    (event) => {
+      if (isInteractiveControl(event.target)) return false
 
       // Alt+ArrowUp / Alt+ArrowDown jumps between sticky day headers.
       if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
         && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
         const headers = Array.from(start.current?.querySelectorAll<HTMLElement>('.ct-day') ?? [])
-        if (headers.length === 0) return
+        if (headers.length === 0) return false
         event.preventDefault()
         const pane = start.current?.closest('.ct-pane')
         const anchorTop = (pane ? pane.getBoundingClientRect().top : 0) + stickyControlsHeight(bar.current)
@@ -594,18 +597,18 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
           ? headers.find((el) => el.getBoundingClientRect().top > anchorTop + 4) ?? headers[headers.length - 1]
           : [...headers].reverse().find((el) => el.getBoundingClientRect().top < anchorTop - 4) ?? headers[0]
         targetDay?.scrollIntoView?.({ block: 'start' })
-        return
+        return true
       }
 
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false
       if (event.code === 'KeyF') {
         event.preventDefault()
         setFocused(!focused)
         close()
-        return
+        return true
       }
 
-      if (navCount === 0) return
+      if (navCount === 0) return false
 
       const moveTo = (index: number) => {
         const item = items[index]
@@ -620,40 +623,41 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         if (remaining > 0 && nextIdx === navCount - 1) {
           loadMore()
         }
-        return
+        return true
       }
 
       if (event.code === 'KeyK' || event.code === 'ArrowUp') {
         event.preventDefault()
         moveTo(Math.max(0, cursorIndex - 1))
-        return
+        return true
       }
 
       if (event.code === 'Home') {
         event.preventDefault()
         moveTo(0)
-        return
+        return true
       }
 
       if (event.code === 'End') {
         event.preventDefault()
         moveTo(navCount - 1)
         if (remaining > 0) loadMore()
-        return
+        return true
       }
 
       const item = items[cursorIndex]
       if ((event.key === ' ' || event.key === 'Enter') && item) {
         event.preventDefault()
-        if (event.repeat) return
+        if (event.repeat) return true
         if (browsing) readItem(item)
         else if (item.kind !== 'row') toggleGroup(item)
         else toggleDetail(item.row)
+        return true
       }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [focused, navCount, remaining, cursorIndex, items, loadMore, origin, expanded, openReceipts, browsing])
+      return false
+    },
+    { id: 'keepers:connector-timeline' },
+  )
   useLayoutEffect(() => {
     if (!openReceipts.size) return
     const kept = new Set<string>()

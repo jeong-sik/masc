@@ -1,7 +1,7 @@
 import { useBackdropPress } from '../../lib/backdrop-press'
 import { configFieldChoiceWord } from '../../lib/config-choice-words'
 import { html } from '../../lib/html'
-import { hasOpenModalDialog } from '../../lib/list-keyboard-shortcuts'
+import { useShortcutHandler } from '../../core/shortcut-dispatcher'
 import {
   useEffect,
   useId,
@@ -242,18 +242,23 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
 
   useEffect(() => {
     queueMicrotask(() => nameInputRef.current?.focus())
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-      if (event.key === 'Escape') {
-        if (hasOpenModalDialog(undefined, { excluding: modalRef.current })) return
-        event.preventDefault()
-        event.stopPropagation()
-        onCloseRef.current()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
+
+  useShortcutHandler(
+    'modal',
+    (event) => {
+      if (event.key !== 'Escape') return false
+      event.preventDefault()
+      event.stopPropagation()
+      onCloseRef.current()
+      return true
+    },
+    {
+      id: 'keepers:create-keeper-modal',
+      allowInEditable: true,
+      excludeModalElement: () => modalRef.current,
+    },
+  )
 
   useEffect(() => {
     void readSchema(async (signal, wanted) => {

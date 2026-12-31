@@ -8,7 +8,6 @@
 import { html } from '../lib/html'
 import {
   type ReactElement,
-  useEffect,
   useId,
   useRef,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -16,9 +15,9 @@ import {
 } from 'react'
 import { useFocusScope } from '../lib/use-focus-scope'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
+import { useShortcutHandler } from '../core/shortcut-dispatcher'
 import { NAV_ACCESS_COPY, currentUiLang, resolveCopy, tCommon } from '../lib/copy'
 import { focusNavigationControl } from '../lib/keyboard'
-import { hasOpenModalDialog } from '../lib/list-keyboard-shortcuts'
 import {
   WORKSPACE_NAV,
   currentRoute,
@@ -57,20 +56,22 @@ export function MobileNav(): ReactElement {
 
   useFocusScope({ containerRef: sheetRef, active: moreOpen })
 
-  useEffect(() => {
-    if (!moreOpen) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-      if (event.key === 'Escape') {
-        if (hasOpenModalDialog(undefined, { excluding: sheetRef.current })) return
-        event.preventDefault()
-        event.stopPropagation()
-        mobileMoreOpen.value = false
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [moreOpen])
+  useShortcutHandler(
+    'modal',
+    (event) => {
+      if (event.key !== 'Escape') return false
+      event.preventDefault()
+      event.stopPropagation()
+      mobileMoreOpen.value = false
+      return true
+    },
+    {
+      id: 'mobile-nav-more',
+      enabled: moreOpen,
+      allowInEditable: true,
+      excludeModalElement: () => sheetRef.current,
+    },
+  )
 
   const timelineActive = canAccessMemberWorkspace(session) && isKeeperTimeline(route)
   const inMore = timelineActive || moreItems.some(item => item.id === route.workspace)

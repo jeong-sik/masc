@@ -216,7 +216,7 @@ test('a drawing looks alone as it does on its page, whatever the styles do to it
 test('what is drawn again has the colour of the place where it is drawn, however deep it lies, and nothing is drawn within itself', { ...drawing, timeout: 60_000 }, async t => {
   const eyes = await startBrowser(browser!), frame = frameOf('390'), found: string[] = [], bare = '<style>body { margin: 0; color: #2b1a10 } svg { display: block }</style>'
   t.after(() => eyes.close())
-  // A loaf of its own colour among some that have it from a row, one that is seen and drawn again, and one that something is filled with. A symbol says itself how it is drawn, and the page by its name what is in it. A browser moves one where a style sheet says so, and not where the symbol does.
+  // A loaf of its own colour among some that have it from a row, one that is seen and drawn again, and one that something is filled with. A symbol says itself how it is drawn, and the page by its name what is in it. What moves one does so in the room where it is drawn.
   const page = `${bare}<style>#lined { translate: 0 2px } #lined > use { color: #5c7a3d } #gone { display: none }</style><svg viewBox="0 0 60 60" width="120" height="120"><defs><path id="crust" fill="currentColor" d="M0 0H8V8H0z"/><g id="loaf"><use href="#crust"/><path fill="#faf3e6" d="M3 3H5V5H3z"/></g>
       <g id="row"><use href="#loaf" color="#b06c34"/><use href="#loaf" x="12" color="#5c7a3d"/><use href="#loaf" x="24"/></g><symbol id="round" viewBox="0 0 8 8"><use href="#loaf"/></symbol>
       <pattern id="shelf" color="#5c7a3d" width="12" height="12" patternUnits="userSpaceOnUse"><use href="#loaf"/></pattern>
@@ -230,7 +230,7 @@ test('what is drawn again has the colour of the place where it is drawn, however
   walk(await openHand(eyes, noFonts).layout(jobOf(`${page}${knot}`), frame))
   const seen = await Promise.all([page, `${bare}${found[0]!}`].map(async html => { const one = await draw(eyes, `<!doctype html>${html}`); await one.wants(frame); return one.pixels({ x: 0, y: 0, width: 120, height: 120 }) })), { data, channels, width } = seen[0]!
   assert.deepEqual(firstApart(seen[0]!, seen[1]!), undefined)
-  assert.deepEqual([[2, 2], [26, 2], [50, 2], [2, 26], [50, 26], [2, 50], [26, 50], [74, 2], [2, 74], [72, 47], [72, 56], [90, 42], [102, 42]].map(([x, y]) => `#${Buffer.from(data.subarray((y! * width + x!) * channels, (y! * width + x!) * channels + 3)).toString('hex')}`), ['#b06c34', '#5c7a3d', '#2b1a10', '#b06c34', '#8a3b12', '#2b1a10', '#b06c34', '#8a3b12', '#5c7a3d', '#b06c34', '#5c7a3d', '#8a3b12', '#ffffff'])
+  assert.deepEqual([[2, 2], [26, 2], [50, 2], [2, 26], [50, 26], [2, 50], [26, 50], [74, 2], [2, 74], [72, 47], [72, 56], [94, 46], [106, 46]].map(([x, y]) => `#${Buffer.from(data.subarray((y! * width + x!) * channels, (y! * width + x!) * channels + 3)).toString('hex')}`), ['#b06c34', '#5c7a3d', '#2b1a10', '#b06c34', '#8a3b12', '#2b1a10', '#b06c34', '#8a3b12', '#5c7a3d', '#b06c34', '#5c7a3d', '#8a3b12', '#ffffff'])
   assert.equal(found[1]!.match(/<path/g)!.length, 2)
 })
 

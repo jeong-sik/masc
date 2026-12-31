@@ -197,13 +197,14 @@ export async function readLayout(MARK: string, OURS: string, PLAIN: Style, FREE:
         const view = use.viewportElement as SVGSVGElement, all = view.viewBox.baseVal?.width ? view.viewBox.baseVal : view.getBoundingClientRect(), its = of.viewBox.baseVal
         const room = [use.hasAttribute('width') ? width.baseVal.value : all.width, use.hasAttribute('height') ? height.baseVal.value : all.height] as const, by = its?.width ? Math.min(room[0] / its.width, room[1] / its.height) : 1
         if (its?.width) fits = `translate(${(room[0] - its.width * by) / 2} ${(room[1] - its.height * by) / 2}) scale(${by}) translate(${-its.x} ${-its.y})`
-        // It is a group here, with what it says of itself, by which a style sheet finds what is in it.
-        what = within(what, [...what.childNodes], Object.fromEntries(of.getAttributeNames().filter(name => !/^(x|y|width|height|viewBox|preserveAspectRatio|refX|refY|transform|xmlns.*)$/.test(name)).map(name => [name, of.getAttribute(name) ?? ''])))
+        // It is a group here, with what it says of itself, by which a style sheet finds what is in it. The turn of one that is seen as well is taken off for now.
+        const taken = turned.find(({ e }) => e === of), style = taken ? taken.before : of.getAttribute('style')
+        what = within(what, [...what.childNodes], { ...Object.fromEntries(of.getAttributeNames().filter(name => !/^(x|y|width|height|viewBox|preserveAspectRatio|refX|refY|style|xmlns.*)$/.test(name)).map(name => [name, of.getAttribute(name) ?? ''])), ...(style === null ? {} : { style }) })
         from.set(what, of)
       }
-      // Only a style sheet turns that group, and does so in the room around it, before it is made to fit there.
-      const group = within(use, [what], own), turn = fits && turnOf(what, getComputedStyle(what)), to = [at.some(Boolean) && `translate(${at.join(' ')})`, turn, fits].filter(Boolean).join(' ')
-      if (turn) for (const p of MOVES.slice(0, -1)) (what as SVGElement).style.setProperty(p, 'none', 'important')
+      // What turns that group does so in the room around it, before it is made to fit there.
+      const group = within(use, [what], own), turn = fits && (turnOf(what, getComputedStyle(what)) ?? what.getAttribute('transform')), to = [at.some(Boolean) && `translate(${at.join(' ')})`, turn, fits].filter(Boolean).join(' ')
+      if (turn) { what.removeAttribute('transform'); for (const p of MOVES.slice(0, -1)) (what as SVGElement).style.setProperty(p, 'none', 'important') }
       if (!to) continue
       const moved = document.createElementNS(SVG, 'g')
       moved.setAttribute('transform', to)
